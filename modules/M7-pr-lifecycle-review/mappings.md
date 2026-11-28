@@ -503,6 +503,18 @@ Any provider works — the gates use Bun and TypeScript. The only provider-speci
 piece is the thread-state export step (a forge API call), shown above for
 GitHub Actions and GitLab CI.
 
+### Auditing historical check runs and commit statuses
+
+When checking whether an automated reviewer ran during a historical observation
+window, read complete paginated history for both check runs and commit statuses
+rather than latest-only summaries (a rerun or status update after the cutoff
+can supersede an earlier record inside the window):
+
+| Forge | Complete check-run history | Complete commit-status history |
+|-------|----------------------------|--------------------------------|
+| GitHub | `GET /repos/{owner}/{repo}/commits/{ref}/check-runs?filter=all` (paginated; the endpoint defaults to `filter=latest` independently of pagination) | `GET /repos/{owner}/{repo}/commits/{ref}/statuses` (paginated per-record history, not the latest-only `/status` summary; corroborate the status creator/app or governing workflow rather than relying on `context` alone) |
+| GitLab | Paginated pipeline jobs for the commit / merge request (`GET /projects/{id}/pipelines` and `/pipelines/{pipeline_id}/jobs`) | Paginated commit statuses (`GET /projects/{id}/repository/commits/{sha}/statuses?all=true`) |
+
 ## Issue trackers
 
 | Tracker | Wiring |

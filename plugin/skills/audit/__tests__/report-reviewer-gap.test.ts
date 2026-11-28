@@ -57,8 +57,8 @@ const SURVEY4_REQUIRED = [
   "in the 90 days before the observation time",
   "Count only activity timestamped within that 90-day window",
   "review-related check results — check runs and equivalent forge status records — attributed to a named app, or a commit status whose publisher/creator or governing workflow corroborates that the reviewer actually ran; a caller-supplied status context label alone is not enough",
-  "reading paginated check-run and per-record commit-status history through the 90-day observation window rather than a latest-only combined-status summary",
-  "relied on a latest-only or unpaginated status view that cannot establish coverage through the observation window",
+  "reading complete, paginated check-run history (all runs, not a latest-only filter) and complete, paginated per-record commit-status history through the 90-day observation window",
+  "relied on a latest-only or unpaginated check-run or commit-status view that cannot establish complete history through the observation window",
   "Distinguish three states of missing host activity evidence",
   "routine turnover of ephemeral intermediate revisions",
   "materially unretained host history",
@@ -108,7 +108,7 @@ const SKILL_REQUIRED = [
   "only where confirmed observations already fix the criterion's exact rung",
   "a confirmed in-scope reviewer already proven `absent` from readable evidence applicable at the observation time",
   "never guessing `absent` when unreadable or historically unretained settings could satisfy the criterion",
-  "label them separately as live host facts",
+  "label them separately as live host observations",
 ] as const;
 
 const CRITERIA_REQUIRED = [
@@ -191,6 +191,20 @@ describe("a repository with no automated reviewer, against Team/Standard", () =>
       {
         include: CRITERIA_REQUIRED,
         exclude: ["by a named app or reviewer context"],
+      },
+    );
+    const repoRoot = fileURLToPath(new URL("../../../../", import.meta.url));
+    expectSnippets(
+      readFileSync(
+        `${repoRoot}modules/M7-pr-lifecycle-review/mappings.md`,
+        "utf8",
+      ),
+      {
+        include: [
+          "check-runs?filter=all",
+          "defaults to `filter=latest` independently of pagination",
+          "/commits/{ref}/statuses",
+        ],
       },
     );
   });

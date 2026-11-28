@@ -307,9 +307,11 @@ left on purpose; every
 criterion with its evidence and whether a probe or the agent decided it;
 the configuration fit with the starter configuration when the fit report
 has one (and, when the fit report was observed at a different commit or later
-date than a historical audit record, its live repository-host facts separated
-under their own heading with their observation date and commit so current
-settings are never read as historical enforcement); the drift; what was examined; the terms; and the guide.
+date than a historical audit record, or when the live branch tip could not be
+verified, its live repository-host facts, host-derived findings, and declined
+host findings separated under their own live-host section with their
+observation date and commit so current settings are never read as historical
+enforcement); the drift; what was examined; the terms; and the guide.
 
 The rungs' icons, from [Lucide](https://lucide.dev) (vendored with its
 licence in `<skill-dir>/scripts/report/lucide/`), differ in shape as well

@@ -23,7 +23,7 @@ import type {
   Comparison,
   CriterionChange,
 } from "../lib/record.ts";
-import { fitFactsView } from "./fit-facts.ts";
+import { fitSectionView } from "./fit-facts.ts";
 import { FILE_STEM, LABEL, plural } from "./labels.ts";
 import {
   alternativeOf,
@@ -62,7 +62,7 @@ import {
   uncoveredGaps,
   worthWhen,
 } from "./model.ts";
-import type { Fit, Recommendation } from "./source.ts";
+import type { Fit, FitFinding, Recommendation } from "./source.ts";
 
 const rungWord = (score: Score | null) =>
   score === null ? LABEL.notScored : LABEL.rung[score];
@@ -498,19 +498,45 @@ function detail(rows: ModuleRow[]): string[] {
   return out;
 }
 
-function fitFindings(fit: Fit): string[] {
+function fitFindings(findings: readonly FitFinding[], head = "###"): string[] {
   const out: string[] = [];
   for (const sev of ["error", "warning", "suggestion", "info"] as const) {
-    const rows = fit.findings.filter((f) => f.severity === sev);
+    const rows = findings.filter((f) => f.severity === sev);
     if (rows.length === 0) continue;
     out.push(
-      `### ${LABEL.severity[sev]} (${rows.length})`,
+      `${head} ${LABEL.severity[sev]} (${rows.length})`,
       "",
       ...rows.map((f) => `- ${code(`config/${f.id}`)}: ${lit(f.message)}`),
       "",
     );
   }
   return out;
+}
+
+function fitFactLines(
+  facts: readonly [string, string][],
+  head = "###",
+): string[] {
+  if (facts.length === 0) return [];
+  return [
+    `${head} ${LABEL.facts}`,
+    "",
+    ...facts.map(([k, v]) => `- ${lit(k)}: ${lit(v)}`),
+    "",
+  ];
+}
+
+function fitDeclinedLines(declined: Fit["declined"], head = "###"): string[] {
+  if (declined.length === 0) return [];
+  return [
+    `${head} ${LABEL.declinedFindings} (${declined.length})`,
+    "",
+    ...declined.map(
+      (d) =>
+        `- ${code(`config/${d.finding.id}`)}: ${lit(d.reason)} ${LABEL.revisitWhen} ${lit(d.revisit_when)}`,
+    ),
+    "",
+  ];
 }
 
 /** The starter configuration in a fence longer than any backtick run inside it, so nothing in it can close the fence. */
@@ -530,34 +556,23 @@ function draftBlock(draft: string): string[] {
   ];
 }
 
-function fitExtras(fit: Fit, record: AuditRecord): string[] {
-  const view = fitFactsView(fit, record);
-  const out: string[] = [];
-  if (view.facts.length)
+function fitBody(fit: Fit, record: AuditRecord): string[] {
+  const view = fitSectionView(fit, record);
+  const out = [
+    ...fitFindings(view.findings),
+    ...fitFactLines(view.facts),
+    ...fitDeclinedLines(view.declined),
+  ];
+  if (view.liveHeading) {
     out.push(
-      `### ${LABEL.facts}`,
-      "",
-      ...view.facts.map(([k, v]) => `- ${lit(k)}: ${lit(v)}`),
-      "",
-    );
-  if (view.live.length)
-    out.push(
-      `### ${LABEL.liveFacts}`,
+      `### ${view.liveHeading}`,
       "",
       ...(view.liveIntro ? [view.liveIntro, ""] : []),
-      ...view.live.map(([k, v]) => `- ${lit(k)}: ${lit(v)}`),
-      "",
+      ...fitFindings(view.liveFindings, "####"),
+      ...fitFactLines(view.liveFacts, "####"),
+      ...fitDeclinedLines(view.liveDeclined, "####"),
     );
-  if (fit.declined.length)
-    out.push(
-      `### ${LABEL.declinedFindings} (${fit.declined.length})`,
-      "",
-      ...fit.declined.map(
-        (d) =>
-          `- ${code(`config/${d.finding.id}`)}: ${lit(d.reason)} ${LABEL.revisitWhen} ${lit(d.revisit_when)}`,
-      ),
-      "",
-    );
+  }
   if (fit.draft) out.push(...draftBlock(fit.draft));
   return out;
 }
@@ -572,7 +587,7 @@ function config(fit: Fit | null, record: AuditRecord): string[] {
   if (!fit.configured) out.push(LABEL.configNone, "");
   if (fit.findings.every((f) => f.severity === "info"))
     out.push(LABEL.nothingToFix, "");
-  return [...out, ...fitFindings(fit), ...fitExtras(fit, record)];
+  return [...out, ...fitBody(fit, record)];
 }
 
 function drift(input: ReportInput): string[] {

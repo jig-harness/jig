@@ -144,9 +144,10 @@ version it started with. Audit again in a new session.
 Keep its **Facts** section: the integration branch, its protection and the
 required checks are evidence for steps 2 and 3 when auditing the current
 integration tip (even via `--at HEAD`); when auditing an older revision whose
-observation time is that commit's date, `fit.json`'s host facts reflect live
+observation time is that commit's date (or when the live branch tip cannot be
+verified), `fit.json`'s host facts and host-derived findings reflect live
 settings at run time rather than historical enforcement, and both report
-projections label them separately as live host facts. The profile facts (people
+projections label them separately as live host observations. The profile facts (people
 committing in the last 90 days and the last year, automation counted apart;
 CI files that name deploy, release or publish work or run on a release or a
 pushed tag, and tracked files that configure a deploy (systemd units, a

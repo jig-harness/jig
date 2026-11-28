@@ -22,33 +22,24 @@ const TITLE_HISTORY = 30;
 const COMMIT_HASH = /^[0-9a-f]{40}$/i;
 
 /**
- * Record when and at which integration-branch tip (or HEAD when no remote
- * integration branch exists) `config-fit.ts` observed the checkout and forge,
- * so historical reports can label live host facts separately from the audited
- * commit.
+ * Extract the live branch tip SHA from a forge branch response (`commit.sha`),
+ * or undefined when the response cannot verify a 40-character commit hash.
  */
-export function recordFitObservation(
-  root: string,
-  report: {
-    observed_at?: string;
-    observed_commit?: string;
-    facts: Record<string, string>;
-  },
-): void {
+export function branchTipSha(branch: unknown): string | undefined {
+  if (typeof branch !== "object" || branch === null) return undefined;
+  const commit = (branch as { commit?: unknown }).commit;
+  if (typeof commit !== "object" || commit === null) return undefined;
+  const sha = (commit as { sha?: unknown }).sha;
+  return typeof sha === "string" && COMMIT_HASH.test(sha) ? sha : undefined;
+}
+
+/**
+ * Record the calendar date when `config-fit.ts` observed the checkout and
+ * forge. `observed_commit` is set only from the forge's own live branch tip
+ * when verified — never from clone-local refs that may lag behind the forge.
+ */
+export function recordFitObservation(report: { observed_at?: string }): void {
   report.observed_at = today();
-  const branch = report.facts.integration_branch;
-  const refs =
-    branch !== undefined ? [`refs/remotes/origin/${branch}`, "HEAD"] : ["HEAD"];
-  for (const ref of refs) {
-    const rev = run("git", ["rev-parse", "--verify", "--quiet", ref], {
-      cwd: root,
-    });
-    const sha = rev.stdout.trim();
-    if (rev.code === 0 && COMMIT_HASH.test(sha)) {
-      report.observed_commit = sha;
-      return;
-    }
-  }
 }
 
 /** Why the integration branch is unknown: unchecked, or an error when it could have been read. */

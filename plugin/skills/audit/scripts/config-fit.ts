@@ -92,6 +92,7 @@ import { fileFindings } from "./lib/automation-fit.ts";
 import { guidanceFindings } from "./lib/guidance-fit.ts";
 import {
   behindIntegrationBranch,
+  branchTipSha,
   recordFitObservation,
   titlePatternFindings,
   unknownIntegrationBranch,
@@ -622,6 +623,7 @@ async function classicProtection(
   root: string,
   required: Set<string>,
   report: FitReport,
+  branchInfo: Awaited<ReturnType<typeof ghJson>>,
 ): Promise<Classic> {
   const protection = await ghCall(
     ["api", `repos/${slug}/branches/${base}/protection`],
@@ -631,12 +633,8 @@ async function classicProtection(
     if (/not protected/i.test(protection.stderr)) return "unprotected";
     // Reading protection needs admin rights; the branch itself tells any
     // reader whether it is protected at all.
-    const branch = await ghJson(
-      ["api", `repos/${slug}/branches/${base}`],
-      root,
-    );
-    return branch.ok &&
-      (branch.value as { protected?: unknown }).protected === false
+    return branchInfo.ok &&
+      (branchInfo.value as { protected?: unknown }).protected === false
       ? "unprotected"
       : "unknown";
   }
@@ -708,9 +706,17 @@ async function requiredChecks(
   base: string,
   root: string,
   report: FitReport,
+  branchInfo: Awaited<ReturnType<typeof ghJson>>,
 ): Promise<{ required: Set<string>; findings: Finding[] }> {
   const required = new Set<string>();
-  const classic = await classicProtection(slug, base, root, required, report);
+  const classic = await classicProtection(
+    slug,
+    base,
+    root,
+    required,
+    report,
+    branchInfo,
+  );
   const rules = await rulesetChecks(slug, base, root, required);
   if (classic === "unknown" || rules === null) {
     report.facts.branch_protection =
@@ -967,7 +973,19 @@ async function forgeChecks(
   report.facts.repository = slug;
   const { base, findings: baseFindings } = forgeBase(repo, report);
   if (base === null) return baseFindings;
-  const { required, findings } = await requiredChecks(slug, base, root, report);
+  const branchInfo = await ghJson(
+    ["api", `repos/${slug}/branches/${encodeURIComponent(base)}`],
+    root,
+  );
+  const tipSha = branchInfo.ok ? branchTipSha(branchInfo.value) : undefined;
+  if (tipSha !== undefined) report.observed_commit = tipSha;
+  const { required, findings } = await requiredChecks(
+    slug,
+    base,
+    root,
+    report,
+    branchInfo,
+  );
   if (!report.facts.branch_protection?.startsWith("unchecked"))
     state.required = required;
   // In this order: each reading's suggestions join the report as it runs.
@@ -2193,7 +2211,7 @@ export async function configFit(opts: {
   if (report.facts.integration_branch === undefined)
     report.findings.push(unknownIntegrationBranch(opts.root, report));
   else report.findings.push(...behindIntegrationBranch(opts.root, report));
-  recordFitObservation(opts.root, report);
+  recordFitObservation(report);
   report.findings.push(
     ...titlePatternFindings(config, opts.root, report.facts.integration_branch),
   );
