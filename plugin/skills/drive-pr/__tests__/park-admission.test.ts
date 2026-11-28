@@ -65,6 +65,29 @@ test("redaction preserves JSON shape, tolerant reads and legacy state", () => {
   expect(isUsableState(state, 999)).toBe(true);
 });
 
+test("local state keeps legacy parked recipients readable", () => {
+  const state = freshState(999);
+  state.parked.push({
+    key: "legacy-recipient",
+    kind: "finding",
+    reason: "Ask?",
+    round: 0,
+    person: "mona--lisa_acme",
+  });
+  expect(isUsableState(state, 999)).toBe(true);
+
+  state.parked = [
+    {
+      key: "legacy-recipient",
+      kind: "finding",
+      reason: "Ask?",
+      round: 0,
+      person: "mona lisa",
+    },
+  ];
+  expect(isUsableState(state, 999)).toBe(false);
+});
+
 test("foreign effective claims participate in near-limit admission", () => {
   const decision = JSON.parse(parkRecord("Keep it?")) as ParkedDecision;
   const state = freshState(999);
