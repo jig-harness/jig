@@ -187,7 +187,9 @@ export function carriesAcknowledgement(body: string): boolean {
     .map((line) => line.trim())
     .filter(
       (line) =>
-        line !== "" && !line.startsWith(">") && !/^<!--.*-->$/u.test(line),
+        line !== "" &&
+        !line.startsWith(">") &&
+        !(line.length >= 7 && line.startsWith("<!--") && line.endsWith("-->")),
     )
     .map((line) => line.replace(/`[^`]*`/gu, "").trim());
   const acknowledgement = prose.join(" ");
