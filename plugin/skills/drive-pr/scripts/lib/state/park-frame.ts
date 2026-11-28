@@ -30,12 +30,12 @@ export interface ParkedItem {
 }
 
 /** A forge login, excluding whitespace and mention syntax. */
-export function isPerson(value: unknown): value is string {
-  return isGithubLogin(value, { bot: true });
+export function isPerson(value: unknown, legacy = false): value is string {
+  return isGithubLogin(value, { bot: true, legacy });
 }
 
 /** A parked item every reader can match and render (`ParkedItem`). */
-export function isParkedItem(p: unknown): boolean {
+export function isParkedItem(p: unknown, legacy = false): boolean {
   if (typeof p !== "object" || p === null) return false;
   const e = p as Record<string, unknown>;
   return (
@@ -45,7 +45,7 @@ export function isParkedItem(p: unknown): boolean {
     (e.kind === "thread" || e.kind === "finding") &&
     typeof e.reason === "string" &&
     e.reason.length > 0 &&
-    (e.person === undefined || isPerson(e.person)) &&
+    (e.person === undefined || isPerson(e.person, legacy)) &&
     isOptionalFrame(e) &&
     typeof e.round === "number" &&
     Number.isInteger(e.round) &&

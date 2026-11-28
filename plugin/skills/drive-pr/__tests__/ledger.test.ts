@@ -238,9 +238,9 @@ describe("render and parse", () => {
     expect(parseLedger(ordinary.body)?.kind).toBe("ledger");
     expect(
       parseLedger(
-        written.body.replace('"ledgerVersion":2', '"ledgerVersion":4'),
+        written.body.replace('"ledgerVersion":2', '"ledgerVersion":5'),
       ),
-    ).toEqual({ kind: "unknown-version", version: 4 });
+    ).toEqual({ kind: "unknown-version", version: 5 });
   });
 
   it("names a version it does not read, and leaves other comments alone", () => {

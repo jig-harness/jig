@@ -558,7 +558,12 @@ export function isUsableState(v: unknown, pr: number): v is DriveState {
   if (typeof s.phase !== "string") return false;
   if (!hasUsableOptionalFields(s)) return false;
   if (!Array.isArray(s.parked)) return false;
-  if (!(s.parked as unknown[]).every(isParkedItem)) return false;
+  // Local state predates the recipient grammar version carried by forge
+  // ledgers. Read a previously persisted recipient with that grammar so a
+  // valid parked decision remains resumable; writers still use the strict
+  // default in `isParkedItem`.
+  if (!(s.parked as unknown[]).every((parked) => isParkedItem(parked, true)))
+    return false;
   // Present AND well-typed, not "well-typed if present" — see `DriveState`.
   if (!isCount(s.attempts)) return false;
   if (typeof s.attemptsHead !== "string") return false;

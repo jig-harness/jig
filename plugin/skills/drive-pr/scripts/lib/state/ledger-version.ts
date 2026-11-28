@@ -1,5 +1,7 @@
 /** The ledger shape this version reads and writes: the envelope's `v`, and `ledgerVersion` beside it. */
-export const LEDGER_VERSION = 3;
+import { isGithubLogin } from "../../../../../shared/forge-logins.ts";
+
+export const LEDGER_VERSION = 4;
 /** What an ordinary ledger is written at, so hosts that predate the managed-user grammar still read it; a managed recipient raises it on render. */
 export const OPERATOR_STOP_LEDGER_VERSION = 2;
 
@@ -17,18 +19,36 @@ export function isReadableVersion(version: unknown): boolean {
   return (
     version === 1 ||
     version === OPERATOR_STOP_LEDGER_VERSION ||
+    version === 3 ||
     version === LEDGER_VERSION
   );
 }
 
-/** The lowest ledger version that carries what a ledger holds: a managed recipient needs the newest, an operator stop the one before. */
+/** The version that can represent every recipient the ledger carries. */
 export function writtenVersion(ledger: {
   ledgerVersion: number;
   parked: readonly { person?: string | null }[];
   driver: { personStop?: unknown };
 }): number {
-  if (ledger.parked.some((park) => park.person?.includes("_") === true))
-    return LEDGER_VERSION;
+  const hasManagedRecipient = ledger.parked.some(
+    (park) => park.person?.includes("_") === true,
+  );
+  const hasLegacyRecipient = ledger.parked.some(
+    (park) =>
+      park.person !== undefined &&
+      park.person !== null &&
+      isGithubLogin(park.person, { bot: true, legacy: true }) &&
+      !isGithubLogin(park.person, { bot: true }),
+  );
+  // Version 3 carries both historical legacy recipients and managed users.
+  // Version 2 remains safe only when no managed recipient is present.
+  if (hasManagedRecipient && hasLegacyRecipient) return 3;
+  if (hasLegacyRecipient) return OPERATOR_STOP_LEDGER_VERSION;
+  // Version 3 already accepts the strict managed grammar. Keep that version
+  // when mirroring an existing v3 ledger so an ordinary rewrite does not
+  // require every older reader to understand v4.
+  if (hasManagedRecipient)
+    return ledger.ledgerVersion === 3 ? 3 : LEDGER_VERSION;
   if (ledger.driver.personStop === undefined) return ledger.ledgerVersion;
   return Math.max(ledger.ledgerVersion, OPERATOR_STOP_LEDGER_VERSION);
 }
