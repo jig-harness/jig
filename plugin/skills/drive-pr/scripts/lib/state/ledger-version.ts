@@ -30,21 +30,21 @@ export function writtenVersion(ledger: {
   parked: readonly { person?: string | null }[];
   driver: { personStop?: unknown };
 }): number {
-  // Version 3 tightened the login grammar. A persisted legacy recipient
-  // remains resumable, but it must travel in version 2 rather than making a
-  // ledger whose declared version rejects its own parked payload.
-  if (
-    ledger.parked.some(
-      (park) =>
-        park.person !== undefined &&
-        park.person !== null &&
-        isGithubLogin(park.person, { bot: true, legacy: true }) &&
-        !isGithubLogin(park.person, { bot: true }),
-    )
-  )
-    return OPERATOR_STOP_LEDGER_VERSION;
-  if (ledger.parked.some((park) => park.person?.includes("_") === true))
-    return LEDGER_VERSION;
+  const hasManagedRecipient = ledger.parked.some(
+    (park) => park.person?.includes("_") === true,
+  );
+  const hasLegacyRecipient = ledger.parked.some(
+    (park) =>
+      park.person !== undefined &&
+      park.person !== null &&
+      isGithubLogin(park.person, { bot: true, legacy: true }) &&
+      !isGithubLogin(park.person, { bot: true }),
+  );
+  // Version 3 carries both historical legacy recipients and managed users.
+  // Version 2 remains safe only when no managed recipient is present.
+  if (hasManagedRecipient && hasLegacyRecipient) return 3;
+  if (hasLegacyRecipient) return OPERATOR_STOP_LEDGER_VERSION;
+  if (hasManagedRecipient) return LEDGER_VERSION;
   if (ledger.driver.personStop === undefined) return ledger.ledgerVersion;
   return Math.max(ledger.ledgerVersion, OPERATOR_STOP_LEDGER_VERSION);
 }

@@ -88,22 +88,15 @@ test("a parked person is any GitHub login, an Enterprise Managed User's included
     return parseLedger(
       rendered.body
         .replaceAll('"ledgerVersion":2', '"ledgerVersion":4')
-        .replaceAll('"v":2', '"v":4'),
+        .replaceAll('"ledgerVersion":3', '"ledgerVersion":4')
+        .replaceAll('"v":2', '"v":4')
+        .replaceAll('"v":3', '"v":4'),
     );
   };
   const readLegacy = (person: string) => {
     const rendered = renderLedger({
       ...parked(person),
-      parked: [
-        { key: "t1", kind: "thread", reason: "why", round: 1, person },
-        {
-          key: "t2",
-          kind: "thread",
-          reason: "why",
-          round: 1,
-          person: "mona_acme",
-        },
-      ],
+      parked: [{ key: "t1", kind: "thread", reason: "why", round: 1, person }],
     } as ReturnType<typeof ledger>);
     if (!("body" in rendered)) throw new Error("the ledger did not render");
     return parseLedger(
@@ -152,7 +145,7 @@ test("a parked person is any GitHub login, an Enterprise Managed User's included
     expect(readHistoricalV3(person)?.kind).toBe("ledger");
 });
 
-test("a ledger carrying legacy and managed recipients selects a readable version", () => {
+test("a ledger carrying legacy and managed recipients selects historical version 3", () => {
   const rendered = renderLedger({
     ...ledger(),
     ledgerVersion: 3,
@@ -175,12 +168,16 @@ test("a ledger carrying legacy and managed recipients selects a readable version
   });
   expect("body" in rendered).toBe(true);
   if (!("body" in rendered)) return;
-  expect(rendered.ledger.ledgerVersion).toBe(2);
+  expect(rendered.ledger.ledgerVersion).toBe(3);
+  const data = markerText(rendered.body, "drive-pr-ledger-data");
+  expect(data.ok).toBe(true);
+  if (!data.ok) return;
+  expect(matches(payloadShape(3), JSON.parse(data.value))).toBe(true);
   expect(parseLedger(rendered.body)?.kind).toBe("ledger");
 });
 
-test("a legacy recipient with an old suffix or bot basename selects version 2", () => {
-  for (const person of [`${"a".repeat(39)}_acme`, `${"a".repeat(39)}[bot]`]) {
+test("a managed recipient with a legacy basename selects version 3", () => {
+  for (const person of [`${"a".repeat(39)}_acme`]) {
     const rendered = renderLedger({
       ...ledger(),
       parked: [
@@ -189,9 +186,27 @@ test("a legacy recipient with an old suffix or bot basename selects version 2", 
     });
     expect("body" in rendered).toBe(true);
     if (!("body" in rendered)) continue;
-    expect(rendered.ledger.ledgerVersion).toBe(2);
+    expect(rendered.ledger.ledgerVersion).toBe(3);
+    const data = markerText(rendered.body, "drive-pr-ledger-data");
+    expect(data.ok).toBe(true);
+    if (!data.ok) continue;
+    expect(matches(payloadShape(3), JSON.parse(data.value))).toBe(true);
     expect(parseLedger(rendered.body)?.kind).toBe("ledger");
   }
+});
+
+test("a legacy bot basename selects version 2", () => {
+  const person = `${"a".repeat(39)}[bot]`;
+  const rendered = renderLedger({
+    ...ledger(),
+    parked: [
+      { key: "legacy", kind: "thread", reason: "why", round: 1, person },
+    ],
+  });
+  expect("body" in rendered).toBe(true);
+  if (!("body" in rendered)) return;
+  expect(rendered.ledger.ledgerVersion).toBe(2);
+  expect(parseLedger(rendered.body)?.kind).toBe("ledger");
 });
 
 test("a parked managed person uses the narrowed ledger grammar", () => {

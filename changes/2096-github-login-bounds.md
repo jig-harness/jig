@@ -18,7 +18,8 @@ release: minor
   parked person is longer than 39 characters or has a leading, trailing or
   doubled hyphen now reads as malformed. Payload versions 1 through 3 retain
   their legacy recipient grammar; a writer uses version 2 when it carries a
-  legacy recipient, while new strict managed-recipient records use version 4.
+  legacy recipient only, version 3 when it carries both a legacy and a
+  managed recipient, and version 4 for strict managed-recipient records.
   **Consumer action:** required at configuration. Replace or remove a `dispatch.person`
   value. A tool that loads protocol URLs must move from the withdrawn v2
   URLs to v5; a tool that bundles a v2 schema can keep using its local copy.
