@@ -161,7 +161,9 @@ async function updateJobs(
   if (!scheduler.ok) return scheduler;
   const previous: SchedulerSnapshot[] = [];
   for (const change of changes) {
-    const snapshot = await snapshotScheduler(scheduler.value, change.spec);
+    const snapshot = await snapshotScheduler(scheduler.value, change.spec, {
+      removal: change.remove,
+    });
     if (!snapshot.ok) return snapshot;
     previous.push(snapshot.value);
   }

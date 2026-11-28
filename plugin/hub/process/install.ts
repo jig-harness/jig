@@ -264,7 +264,9 @@ async function writeJob(
 ): Promise<Outcome<string, string>> {
   const scheduler = detectScheduler();
   if (!scheduler.ok) return scheduler;
-  const snapshot = await snapshotScheduler(scheduler.value, spec);
+  const snapshot = await snapshotScheduler(scheduler.value, spec, {
+    removal: remove,
+  });
   if (!snapshot.ok) return snapshot;
   const updated = await updateJob(spec, remove);
   if (updated.ok) return updated;
@@ -355,7 +357,9 @@ async function hubHere(spec: JobSpec): Promise<Outcome<boolean, string>> {
   if (existsSync(installRecordPath())) return ok(true);
   const scheduler = detectScheduler();
   if (!scheduler.ok) return scheduler;
-  const snapshot = await snapshotScheduler(scheduler.value, spec);
+  const snapshot = await snapshotScheduler(scheduler.value, spec, {
+    removal: true,
+  });
   return snapshot.ok ? ok(jobPresent(snapshot.value)) : snapshot;
 }
 
