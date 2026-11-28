@@ -88,7 +88,11 @@ test("a parked person is any GitHub login, an Enterprise Managed User's included
       ],
     } as ReturnType<typeof ledger>);
     if (!("body" in rendered)) throw new Error("the ledger did not render");
-    return parseLedger(rendered.body);
+    return parseLedger(
+      rendered.body
+        .replaceAll('"ledgerVersion":2', '"ledgerVersion":3')
+        .replaceAll('"v":2', '"v":3'),
+    );
   };
   const readLegacy = (person: string) => {
     const rendered = renderLedger({
@@ -134,4 +138,31 @@ test("a parked person is any GitHub login, an Enterprise Managed User's included
     expect(readV3(person)?.kind).toBe("malformed");
   for (const person of ["mona-", "mona--lisa_acme"])
     expect(readLegacy(person)?.kind).toBe("ledger");
+});
+
+test("a ledger carrying legacy and managed recipients selects a readable version", () => {
+  const rendered = renderLedger({
+    ...ledger(),
+    ledgerVersion: 3,
+    parked: [
+      {
+        key: "legacy",
+        kind: "thread",
+        reason: "why",
+        round: 1,
+        person: "mona--lisa_acme",
+      },
+      {
+        key: "managed",
+        kind: "thread",
+        reason: "why",
+        round: 1,
+        person: "mona_acme",
+      },
+    ],
+  });
+  expect("body" in rendered).toBe(true);
+  if (!("body" in rendered)) return;
+  expect(rendered.ledger.ledgerVersion).toBe(2);
+  expect(parseLedger(rendered.body)?.kind).toBe("ledger");
 });
