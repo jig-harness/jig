@@ -557,8 +557,14 @@ export const HIDDEN_VALUE = "(hidden)";
 /** A variable's name as a shell exports it. */
 const NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
 
-/** What every refusal of an installed job tells the person to do. */
+/** What a refusal of a job plutil can read tells the person to do. */
 const CONVERT = "convert it with plutil -convert xml1, then install again";
+/**
+ * What a refusal of XML whose bytes break its own encoding tells the person
+ * to do: plutil cannot read that file either, so only re-encoding it can.
+ */
+const REENCODE =
+  "plutil cannot read it either; re-encode it as UTF-8 from the encoding it was saved in (iconv -f <that encoding> -t UTF-8), then install again";
 /** How an XML plist begins, after an optional byte order mark. */
 const XML_START = /^\s*(<\?xml|<!DOCTYPE|<plist)/;
 
@@ -598,7 +604,10 @@ export function decodedPlist(bytes: Uint8Array): Outcome<string, "unreadable"> {
     // The decoder drops the byte order mark.
     return ok(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
   } catch {
-    return failed("unreadable", `it is not valid UTF-8; ${CONVERT}`);
+    return failed(
+      "unreadable",
+      `its bytes are not valid UTF-8, the encoding it declares or XML's default; ${REENCODE}`,
+    );
   }
 }
 

@@ -194,6 +194,22 @@ describe("the installed job's bytes, read only as UTF-8", () => {
     if (refused.ok) return;
     expect(refused.failure.reason).toContain("not valid UTF-8");
     expect(refused.failure.reason).not.toContain("zq-hidden");
+    // plutil cannot read XML whose bytes break its encoding: re-encoding can.
+    expect(refused.failure.reason).not.toContain("plutil -convert");
+    expect(refused.failure.reason).toContain("iconv -f");
+  });
+
+  test("refuse a job declaring UTF-8 whose bytes are Latin-1 with the re-encoding remedy", () => {
+    const bytes = Buffer.from(
+      job(`<?xml version="1.0" encoding="UTF-8"?>`, "zq-hidden-ä"),
+      "latin1",
+    );
+    const refused = carriedEnvironment(bytes, managed);
+    expect(refused.ok).toBe(false);
+    if (refused.ok) return;
+    expect(refused.failure.reason).toContain("iconv -f");
+    expect(refused.failure.reason).not.toContain("plutil -convert");
+    expect(refused.failure.reason).not.toContain("zq-hidden");
   });
 
   test("keep a job that declares UTF-8 by its UTF8 alias", () => {
