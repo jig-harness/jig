@@ -82,7 +82,14 @@ import {
   inheritedReason,
   mayEndWithoutWork,
 } from "./inherited-head.ts";
-import { resolveMarkerSha, reviewedShaGate, skipNote } from "./reviewed-sha.ts";
+import {
+  closingBaseRefStop,
+  recheckUnstampedSkipPolicy,
+  resolveMarkerSha,
+  reviewedShaGate,
+  skipNote,
+  type UnstampedSkipPolicyProof,
+} from "./reviewed-sha.ts";
 import { readHeldEvidence, isFindingHoldCurrent } from "./held-evidence.ts";
 import { roundEvidence } from "./round-evidence.ts";
 import { churnParkReason } from "./churn-brake.ts";
@@ -422,7 +429,22 @@ async function evaluateFresh(
   // must stop the loop without a push — reported instead as states that do not
   // stop it that way. Liveness, head and base are one observation, so they are
   // read in one call and asserted together, liveness first.
+  let unstampedSkipPolicy: UnstampedSkipPolicyProof | null = null;
+  const policyStop = (stop: {
+    state: "HEAD_MOVED" | "INDETERMINATE";
+    reason: string;
+  }) =>
+    stop.state === "INDETERMINATE"
+      ? readFailure(report, stop.reason)
+      : terminal(report, stop.state, stop.reason);
   async function stillOnHead(): Promise<number> {
+    if (unstampedSkipPolicy !== null) {
+      const stale = await recheckUnstampedSkipPolicy(
+        ctx.pr,
+        unstampedSkipPolicy,
+      );
+      if (stale !== null) return policyStop(stale);
+    }
     const now = await readPrSnapshot(
       ctx.owner,
       ctx.repo,
@@ -483,17 +505,13 @@ async function evaluateFresh(
         `cannot re-read #${ctx.pr}'s base to confirm it did not move while the witnesses were gathered`,
       );
     }
-    if (
-      report.baseRefName !== "" &&
-      now.snapshot.baseRefName !== "" &&
-      now.snapshot.baseRefName !== report.baseRefName
-    ) {
-      return terminal(
-        report,
-        "HEAD_MOVED",
-        `#${ctx.pr}'s base branch changed from ${report.baseRefName} to ${now.snapshot.baseRefName} while this evaluation ran — mergeability and reviewer witnesses above describe the old base, so no terminal claim about it holds`,
-      );
-    }
+    const baseStop = closingBaseRefStop(
+      ctx.pr,
+      report.baseRefName,
+      now.snapshot.baseRefName,
+      unstampedSkipPolicy,
+    );
+    if (baseStop !== null) return policyStop(baseStop);
     if (baseNow !== report.baseHead) {
       return terminal(
         report,
@@ -957,6 +975,9 @@ async function evaluateFresh(
       marker,
       markerFull,
       sticky?.skip ?? null,
+      (proof) => {
+        unstampedSkipPolicy = proof;
+      },
     );
     if (stop?.state === "REVIEW_SKIPPED") {
       const rc = await stillOnHead();

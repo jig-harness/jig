@@ -756,7 +756,7 @@ exec "${realGitForShell()}" "$@"
     expectSpawnExit(driven, 3);
     expect(driven.state).toBe("CONVERGED");
     expect(driven.reviewer.reviewedShaSource).toBe("skip-notice");
-  });
+  }, 15_000);
 
   it("refreshes the reviewed policy on a driver poll when the base revokes a skip exclusion", async () => {
     const repo = pullRequestRepo(

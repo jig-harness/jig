@@ -132,6 +132,20 @@ export interface ReviewedShaStop {
   reason: string;
 }
 
+/** The reviewed policy source and commits an unstamped skip was judged against. */
+export interface UnstampedSkipPolicyProof {
+  branch: string;
+  commit: string;
+  source: "base" | "integration";
+  bound?: string;
+  boundBranch?: string;
+}
+
+export interface PolicyRecheckStop {
+  state: "HEAD_MOVED" | "INDETERMINATE";
+  reason: string;
+}
+
 /**
  * Judge the stamp (`marker`, resolved to `markerFull`) against
  * `report.apiHead`, setting `reviewedSha` and `reviewedShaSource`.
@@ -150,8 +164,10 @@ export async function reviewedShaGate(
   marker: string,
   markerFull: string,
   skip: SkipNotice | null,
+  onUnstampedPolicy?: (proof: UnstampedSkipPolicyProof) => void,
 ): Promise<ReviewedShaStop | null> {
-  if (marker === "") return unstampedSkipGate(pr, report, skip);
+  if (marker === "")
+    return unstampedSkipGate(pr, report, skip, onUnstampedPolicy);
   report.reviewedSha = marker;
   report.reviewedShaSource = "comment-marker";
   if (marker.length !== 40) {
@@ -224,6 +240,7 @@ async function unstampedSkipGate(
   pr: string,
   report: StatusReport,
   skip: SkipNotice | null,
+  onUnstampedPolicy?: (proof: UnstampedSkipPolicyProof) => void,
 ): Promise<ReviewedShaStop | null> {
   if (skip === null || (await resolveMarkerSha(skip.head)) !== report.apiHead) {
     report.reviewedSha = report.apiHead;
@@ -233,6 +250,7 @@ async function unstampedSkipGate(
   const notice = `its skip notice for this head reads "${skip.text}"`;
   const excluded = await skipExcludedPathsAt(pr, report);
   if ("reason" in excluded) return skippedStop(report, notice, excluded.reason);
+  onUnstampedPolicy?.(excluded.proof);
   const diffStop = await checkExcludedBases(
     report,
     notice,
@@ -342,7 +360,10 @@ async function changedPathsOutsideExcluded(
 async function skipExcludedPathsAt(
   pr: string,
   report: StatusReport,
-): Promise<{ paths: string[]; policyBase: string } | { reason: string }> {
+): Promise<
+  | { paths: string[]; policyBase: string; proof: UnstampedSkipPolicyProof }
+  | { reason: string }
+> {
   const configured = await excludedPathsConfig(pr, report);
   if ("reason" in configured) return configured;
   const value = configured.value;
@@ -365,7 +386,7 @@ async function skipExcludedPathsAt(
       reason:
         "review.skip_excluded_paths on the pull request base names a path more than once",
     };
-  return { paths, policyBase: configured.policyBase };
+  return { paths, policyBase: configured.policyBase, proof: configured.proof };
 }
 
 /** Whether `older` is an ancestor of (or equal to) `newer` in the driven clone. */
@@ -385,17 +406,25 @@ async function isAncestor(older: string, newer: string): Promise<boolean> {
 async function excludedPathsConfig(
   pr: string,
   report: StatusReport,
-): Promise<{ value: unknown; policyBase: string } | { reason: string }> {
+): Promise<
+  | { value: unknown; policyBase: string; proof: UnstampedSkipPolicyProof }
+  | { reason: string }
+> {
   // Always refresh the reviewed policy on an unstamped skip rather than
   // reusing an inherited DRIVE_PR_POLICY_BASE from an earlier poll, and bind
   // that observation to the base branch and commit being judged.
+  if (report.baseRefName === "")
+    return {
+      reason:
+        "the evaluated pull request snapshot carried no base branch name, so the refreshed policy branch cannot be verified against it",
+    };
   const root = process.env.DRIVE_PR_WORKTREE || undefined;
   const policy = await resolvePolicyBase(pr, root);
   if ("error" in policy)
     return {
       reason: `the reviewed policy base could not be resolved (${policy.error})`,
     };
-  if (report.baseRefName !== "" && policy.branch !== report.baseRefName)
+  if (policy.branch !== report.baseRefName)
     return {
       reason: `the refreshed policy targets '${policy.branch}', which does not match the evaluated base '${report.baseRefName}'`,
     };
@@ -403,11 +432,13 @@ async function excludedPathsConfig(
     return {
       reason: `the refreshed policy base (${policy.commit}) does not cover the evaluated base commit (${report.baseHead})`,
     };
+  const source: "base" | "integration" =
+    policy.bound === undefined ? "base" : "integration";
   const commit = policy.bound ?? policy.commit;
   const snapshot = readSnapshotAt(
     commit,
     policy.bound === undefined ? "pull request base" : "DRIVE_PR_POLICY_BOUND",
-    policy.bound === undefined ? "base" : "integration",
+    source,
     process.env,
     root ?? consumerRoot(),
     false,
@@ -419,9 +450,93 @@ async function excludedPathsConfig(
   if (snapshot.from !== "base")
     return { reason: "the pull request base configuration cannot be read" };
   const skipPolicy = reviewSkipPolicy(snapshot.values.review);
-  return "reason" in skipPolicy
-    ? skipPolicy
-    : { value: skipPolicy.value, policyBase: policy.commit };
+  if ("reason" in skipPolicy) return skipPolicy;
+  const proof: UnstampedSkipPolicyProof = {
+    branch: policy.branch,
+    commit: policy.commit,
+    source,
+    ...(policy.bound === undefined ? {} : { bound: policy.bound }),
+    ...(policy.boundBranch === undefined
+      ? {}
+      : { boundBranch: policy.boundBranch }),
+  };
+  return { value: skipPolicy.value, policyBase: policy.commit, proof };
+}
+
+function describePolicyProof(proof: UnstampedSkipPolicyProof): string {
+  const base = `${proof.branch}@${proof.commit}`;
+  return proof.bound === undefined
+    ? `${proof.source}:${base}`
+    : `${proof.source}:${base} (bound ${proof.boundBranch ?? "integration"}@${proof.bound})`;
+}
+
+/** Re-sample the live reviewed policy before a terminal claim resting on an unstamped skip. */
+export async function recheckUnstampedSkipPolicy(
+  pr: string,
+  proof: UnstampedSkipPolicyProof,
+): Promise<PolicyRecheckStop | null> {
+  const root = process.env.DRIVE_PR_WORKTREE || undefined;
+  const current = await resolvePolicyBase(pr, root);
+  if ("error" in current)
+    return {
+      state: "INDETERMINATE",
+      reason: `cannot re-read the reviewed policy base for #${pr} to confirm the unstamped skip policy still holds (${current.error})`,
+    };
+  const currentProof: UnstampedSkipPolicyProof = {
+    branch: current.branch,
+    commit: current.commit,
+    source: current.bound === undefined ? "base" : "integration",
+    ...(current.bound === undefined ? {} : { bound: current.bound }),
+    ...(current.boundBranch === undefined
+      ? {}
+      : { boundBranch: current.boundBranch }),
+  };
+  if (
+    currentProof.branch !== proof.branch ||
+    currentProof.commit !== proof.commit ||
+    currentProof.source !== proof.source ||
+    currentProof.bound !== proof.bound ||
+    currentProof.boundBranch !== proof.boundBranch
+  ) {
+    return {
+      state: "HEAD_MOVED",
+      reason: `#${pr}'s reviewed policy changed while this evaluation ran (${describePolicyProof(proof)} -> ${describePolicyProof(currentProof)}) — the unstamped skip policy above is stale, so no terminal claim about it holds`,
+    };
+  }
+  return null;
+}
+
+/** Compare the closing snapshot's base branch; require it whenever an unstamped skip policy was used. */
+export function closingBaseRefStop(
+  pr: string,
+  openingBaseRefName: string,
+  closingBaseRefName: string,
+  proof: UnstampedSkipPolicyProof | null,
+): PolicyRecheckStop | null {
+  if (proof !== null) {
+    if (closingBaseRefName === "")
+      return {
+        state: "INDETERMINATE",
+        reason: `cannot re-read #${pr}'s base branch name to confirm the unstamped skip policy still applies`,
+      };
+    if (closingBaseRefName !== proof.branch)
+      return {
+        state: "HEAD_MOVED",
+        reason: `#${pr}'s base branch changed from ${proof.branch} to ${closingBaseRefName} while this evaluation ran — the unstamped skip policy above describes the old base, so no terminal claim about it holds`,
+      };
+    return null;
+  }
+  if (
+    openingBaseRefName !== "" &&
+    closingBaseRefName !== "" &&
+    closingBaseRefName !== openingBaseRefName
+  ) {
+    return {
+      state: "HEAD_MOVED",
+      reason: `#${pr}'s base branch changed from ${openingBaseRefName} to ${closingBaseRefName} while this evaluation ran — mergeability and reviewer witnesses above describe the old base, so no terminal claim about it holds`,
+    };
+  }
+  return null;
 }
 
 /** `review.skip_excluded_paths` from the review section of the base configuration. */

@@ -119,7 +119,7 @@ async function refreshTrackingRef(
 
 /** A freshly fetched base-branch commit (and integration bound for a stack), or why it failed. */
 export type ResolvedPolicyBase =
-  | { commit: string; branch: string; bound?: string }
+  | { commit: string; branch: string; bound?: string; boundBranch?: string }
   | { error: string };
 
 /**
@@ -137,7 +137,9 @@ export async function resolvePolicyBase(
   if ("error" in resolved) return resolved;
   const bound = await integrationBound(root, base.ref, resolved);
   if (bound !== null && "error" in bound) return bound;
-  return bound === null ? resolved : { ...resolved, bound: bound.commit };
+  return bound === null
+    ? resolved
+    : { ...resolved, bound: bound.commit, boundBranch: bound.branch };
 }
 
 /**
@@ -168,7 +170,7 @@ async function integrationBound(
   root: string,
   baseRef: string,
   base: { commit: string },
-): Promise<{ commit: string } | { error: string } | null> {
+): Promise<{ commit: string; branch: string } | { error: string } | null> {
   const remote = readRemoteName(root);
   if ("error" in remote) return remote;
   const defaultBranch = await baseBranch(root, gitCallTimeoutSeconds(), true);
