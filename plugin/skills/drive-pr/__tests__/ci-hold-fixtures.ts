@@ -5,7 +5,7 @@ export const HEAD = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 /** The hold label of the suite's consumer configuration. */
 export const HOLD = "ci:hold";
 
-export const RELEASED_AT = "2026-09-10T10:00:00Z";
+const RELEASED_AT = "2026-09-10T10:00:00Z";
 export const RELEASED_TIMELINE = JSON.stringify([
   [
     {
