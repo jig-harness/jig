@@ -18,7 +18,12 @@ import {
   RUNGS,
   type Score,
 } from "../lib/criteria.ts";
-import type { Comparison, CriterionChange } from "../lib/record.ts";
+import type {
+  AuditRecord,
+  Comparison,
+  CriterionChange,
+} from "../lib/record.ts";
+import { fitFactsView } from "./fit-facts.ts";
 import { FILE_STEM, LABEL, plural } from "./labels.ts";
 import {
   alternativeOf,
@@ -525,14 +530,22 @@ function draftBlock(draft: string): string[] {
   ];
 }
 
-function fitExtras(fit: Fit): string[] {
+function fitExtras(fit: Fit, record: AuditRecord): string[] {
+  const view = fitFactsView(fit, record);
   const out: string[] = [];
-  const facts = Object.entries(fit.facts);
-  if (facts.length)
+  if (view.facts.length)
     out.push(
       `### ${LABEL.facts}`,
       "",
-      ...facts.map(([k, v]) => `- ${lit(k)}: ${lit(v)}`),
+      ...view.facts.map(([k, v]) => `- ${lit(k)}: ${lit(v)}`),
+      "",
+    );
+  if (view.live.length)
+    out.push(
+      `### ${LABEL.liveFacts}`,
+      "",
+      ...(view.liveIntro ? [view.liveIntro, ""] : []),
+      ...view.live.map(([k, v]) => `- ${lit(k)}: ${lit(v)}`),
       "",
     );
   if (fit.declined.length)
@@ -549,7 +562,7 @@ function fitExtras(fit: Fit): string[] {
   return out;
 }
 
-function config(fit: Fit | null): string[] {
+function config(fit: Fit | null, record: AuditRecord): string[] {
   const out = [`## ${LABEL.config}`, ""];
   if (!fit) return [...out, LABEL.noFit, ""];
   out.push(
@@ -559,7 +572,7 @@ function config(fit: Fit | null): string[] {
   if (!fit.configured) out.push(LABEL.configNone, "");
   if (fit.findings.every((f) => f.severity === "info"))
     out.push(LABEL.nothingToFix, "");
-  return [...out, ...fitFindings(fit), ...fitExtras(fit)];
+  return [...out, ...fitFindings(fit), ...fitExtras(fit, record)];
 }
 
 function drift(input: ReportInput): string[] {
@@ -622,7 +635,7 @@ export function renderReportMarkdown(input: ReportInput): string {
       : []),
     ...recommendations(input, rows, t),
     ...detail(rows),
-    ...config(input.fit),
+    ...config(input.fit, input.record),
     ...drift(input),
     ...examined(input),
   ];

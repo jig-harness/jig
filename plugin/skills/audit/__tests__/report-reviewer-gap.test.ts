@@ -38,6 +38,85 @@ const m7 = mapRows(input, targetsOf(input)).find(
 );
 const cell = (key: string) => m7?.cells.find((c) => c.criterion.key === key);
 
+function expectSnippets(
+  text: string,
+  expected: { include: readonly string[]; exclude?: readonly string[] },
+): void {
+  for (const snippet of expected.include) expect(text).toContain(snippet);
+  for (const snippet of expected.exclude ?? [])
+    expect(text).not.toContain(snippet);
+}
+
+const SURVEY4_REQUIRED = [
+  "`absent`, never",
+  "When examined",
+  "a draft's unexamined criteria stay as they are",
+  "the audit time when the audited revision is the current tip",
+  "`--at HEAD` on the current integration tip is not historical and keeps the audit time as its observation time",
+  "whichever branch they target",
+  "in the 90 days before the observation time",
+  "Count only activity timestamped within that 90-day window",
+  "review-related check results — check runs and equivalent forge status records — attributed to a named app, or a commit status whose publisher/creator or governing workflow corroborates that the reviewer actually ran; a caller-supplied status context label alone is not enough",
+  "reading paginated check-run and per-record commit-status history through the 90-day observation window rather than a latest-only combined-status summary",
+  "relied on a latest-only or unpaginated status view that cannot establish coverage through the observation window",
+  "Distinguish three states of missing host activity evidence",
+  "routine turnover of ephemeral intermediate revisions",
+  "materially unretained host history",
+  "ties a known reviewer trace to an unretained revision and that missing record could still change a required criterion's exact rung",
+  "no independent evidence ties a reviewer trace to an unretained revision, routine turnover of ephemeral intermediate revisions alone does not make the census incomplete",
+  "that surviving record is sufficient to establish the active reviewers (or `absent` when none appear)",
+  "unavailable governing evidence applicable at the observation time for a confirmed reviewer",
+  "decide whether live governing evidence applies from the audited revision and observation time, not from whether `--at` or `# snapshot:` was used",
+  "never substitute current live hosted-app settings or current live branch-protection and required-check facts (including `fit.json`'s live forge facts)",
+  "branch-protection and ruleset rules visible only to an administrator",
+  "opened by `--examine-all`",
+  "preserve and report the independently established observations",
+  "leave that criterion unresolved, and stop to report the audit incomplete",
+  "unchecked channel, materially unretained host history, or unavailable or unretained-for-observation-time reviewer configuration or enforcement",
+  "Only where confirmed observations already fix the criterion's exact rung",
+  "a confirmed in-scope reviewer is already proven `absent` from readable evidence applicable at the observation time",
+  "never guessing `absent` for a confirmed reviewer whose unreadable or historically unretained settings could satisfy the criterion",
+] as const;
+
+const SURVEY4_FORBIDDEN = [
+  "Ignore PRs",
+  "targeting any branch, not only",
+  "by a named app or reviewer context",
+  "a confirmed reviewer already fails the criterion",
+  "for either kind of missing evidence — an unchecked channel or unretained host history",
+] as const;
+
+const PREAMBLE_REQUIRED = [
+  "review-related check results — check runs and equivalent forge status records — attributed to a named app, or a commit status whose publisher/creator or governing workflow corroborates that the reviewer actually ran; a caller-supplied status context label alone is not enough",
+  "`fit.json` reads current live host settings, which apply only when the audited revision is the current integration tip",
+  "Decide whether live host settings apply from the audited revision and observation time, not from whether `--at` or `# snapshot:` was used",
+  "do not treat live settings as historical enforcement",
+] as const;
+
+const SURVEY3_REQUIRED = [
+  "Decide whether live repository-host settings apply from the audited revision and observation time",
+  "even via `--at HEAD`",
+  "When auditing an older revision whose observation time is that commit's date",
+  "never credit live protection, ruleset, required-check, review, conversation-resolution or bypass facts from `fit.json`",
+] as const;
+
+const SKILL_REQUIRED = [
+  "materially unretained host history including a known reviewer trace on an unretained revision as distinguished from routine turnover alone of ephemeral intermediate revisions in survey 4",
+  "unavailable governing evidence applicable at the observation time for a confirmed reviewer",
+  "missing historical settings in a historical audit even when current live settings or `fit.json` are readable",
+  "preserve and report the confirmed observations, close any unchecked channel or readable gap yourself",
+  "only where confirmed observations already fix the criterion's exact rung",
+  "a confirmed in-scope reviewer already proven `absent` from readable evidence applicable at the observation time",
+  "never guessing `absent` when unreadable or historically unretained settings could satisfy the criterion",
+  "label them separately as live host facts",
+] as const;
+
+const CRITERIA_REQUIRED = [
+  "review-related check results — check runs and equivalent forge status records — attributed to a named app, or a commit status whose publisher/creator or governing workflow corroborates that the reviewer actually ran; a caller-supplied status context label alone is not enough",
+  "with none, this is absent",
+  "with none, there is no reviewer whose source is independent: absent",
+] as const;
+
 describe("a repository with no automated reviewer, against Team/Standard", () => {
   test("the missing reviewer is an M7 gap, not ruled out by the shape", () => {
     expect(
@@ -75,139 +154,44 @@ describe("a repository with no automated reviewer, against Team/Standard", () =>
     );
   });
 
-  test("the scoring guidance behind the scores says a missing reviewer is absent, and a draft leaves unexamined criteria alone", () => {
+  test("the scoring guidance behind the scores enforces reviewer evidence, status history, and observation-time rules", () => {
     const root = fileURLToPath(new URL("../", import.meta.url));
-    const survey = readFileSync(
-      `${root}references/survey-prompts/04-review-learning-loop.md`,
-      "utf8",
+    const norm = (rel: string) =>
+      readFileSync(`${root}${rel}`, "utf8")
+        .replace(/^>\s?/gm, "")
+        .replace(/\s+/g, " ");
+
+    expectSnippets(
+      readFileSync(
+        `${root}references/survey-prompts/04-review-learning-loop.md`,
+        "utf8",
+      ),
+      { include: SURVEY4_REQUIRED, exclude: SURVEY4_FORBIDDEN },
     );
-    expect(survey).toContain("`absent`, never");
-    expect(survey).toContain("When examined");
-    expect(survey).toContain("a draft's unexamined criteria stay as they are");
-    expect(survey).toContain(
-      "the audit time when the audited revision is the current tip",
+    expectSnippets(norm("references/survey-prompts/00-shared-preamble.md"), {
+      include: PREAMBLE_REQUIRED,
+      exclude: [
+        "or reviewer context's",
+        "historical audit (`--at` or `# snapshot:`)",
+      ],
+    });
+    expectSnippets(
+      norm("references/survey-prompts/03-automation-enforcement.md"),
+      { include: SURVEY3_REQUIRED },
     );
-    expect(survey).toContain("the `--at` option");
-    expect(survey).toContain("clean checkout of an older commit");
-    expect(survey).toContain("whichever branch they target");
-    expect(survey).not.toContain("Ignore PRs");
-    expect(survey).not.toContain("targeting any branch, not only");
-    expect(survey).toContain("in the 90 days before the observation time");
-    expect(survey).toContain(
-      "Count only activity timestamped within that 90-day window",
-    );
-    expect(survey).toContain(
-      "review-related check results — check runs and equivalent forge status records",
-    );
-    expect(survey).toContain(
-      "a check-channel lookup that omitted check runs or equivalent commit-status records",
-    );
-    expect(survey).toContain(
-      "Distinguish three states of missing host activity evidence",
-    );
-    expect(survey).toContain(
-      "routine turnover of ephemeral intermediate revisions",
-    );
-    expect(survey).toContain("materially unretained host history");
-    expect(survey).toContain(
-      "ties a known reviewer trace to an unretained revision and that missing record could still change a required criterion's exact rung",
-    );
-    expect(survey).toContain(
-      "no independent evidence ties a reviewer trace to an unretained revision, routine turnover of ephemeral intermediate revisions alone does not make the census incomplete",
-    );
-    expect(survey).toContain(
-      "that surviving record is sufficient to establish the active reviewers (or `absent` when none appear)",
-    );
-    expect(survey).toContain(
-      "unavailable governing evidence applicable at the observation time for a confirmed reviewer",
-    );
-    expect(survey).toContain(
-      "Governing evidence must apply at the observation time",
-    );
-    expect(survey).toContain(
-      "never substitute current live hosted-app settings or current live branch-protection and required-check facts (including `fit.json`'s live forge facts)",
-    );
-    expect(survey).toContain(
-      "branch-protection and ruleset rules visible only to an administrator",
-    );
-    expect(survey).toContain("opened by `--examine-all`");
-    expect(survey).toContain(
-      "preserve and report the independently established observations",
-    );
-    expect(survey).toContain(
-      "leave that criterion unresolved, and stop to report the audit incomplete",
-    );
-    expect(survey).toContain(
-      "unchecked channel, materially unretained host history, or unavailable or unretained-for-observation-time reviewer configuration or enforcement",
-    );
-    expect(survey).toContain(
-      "Only where confirmed observations already fix the criterion's exact rung",
-    );
-    expect(survey).toContain(
-      "a confirmed in-scope reviewer is already proven `absent` from readable evidence applicable at the observation time",
-    );
-    expect(survey).toContain(
-      "never guessing `absent` for a confirmed reviewer whose unreadable or historically unretained settings could satisfy the criterion",
-    );
-    expect(survey).not.toContain(
-      "a confirmed reviewer already fails the criterion",
-    );
-    expect(survey).not.toContain(
-      "for either kind of missing evidence — an unchecked channel or unretained host history",
-    );
-    const preamble = readFileSync(
-      `${root}references/survey-prompts/00-shared-preamble.md`,
-      "utf8",
-    )
-      .replace(/^>\s?/gm, "")
-      .replace(/\s+/g, " ");
-    expect(preamble).toContain(
-      "review-related check results — check runs and equivalent forge status records",
-    );
-    expect(preamble).toContain(
-      "`fit.json` reads current live host settings, not historical host state at that commit",
-    );
-    expect(preamble).toContain(
-      "do not treat live settings as historical enforcement",
-    );
-    const skill = readFileSync(`${root}SKILL.md`, "utf8");
-    expect(skill).toContain(
-      "materially unretained host history including a known reviewer trace on an unretained revision as distinguished from routine turnover alone of ephemeral intermediate revisions in survey 4",
-    );
-    expect(skill).toContain(
-      "unavailable governing evidence applicable at the observation time for a confirmed reviewer",
-    );
-    expect(skill).toContain(
-      "missing historical settings in a historical audit even when current live settings or `fit.json` are readable",
-    );
-    expect(skill).toContain(
-      "preserve and report the confirmed observations, close any unchecked channel or readable gap yourself",
-    );
-    expect(skill).toContain(
-      "only where confirmed observations already fix the criterion's exact rung",
-    );
-    expect(skill).toContain(
-      "a confirmed in-scope reviewer already proven `absent` from readable evidence applicable at the observation time",
-    );
-    expect(skill).toContain(
-      "never guessing `absent` when unreadable or historically unretained settings could satisfy the criterion",
-    );
-    expect(skill).not.toContain(
-      "where confirmed observations already settle the score",
-    );
-    expect(skill).not.toContain(
-      "missing host evidence — an unchecked channel or unretained host history",
-    );
-    const criteria = readFileSync(
-      `${root}criteria/M7-pr-lifecycle-review.yaml`,
-      "utf8",
-    );
-    expect(criteria).toContain(
-      "review-related check results — check runs and equivalent forge status records",
-    );
-    expect(criteria).toContain("with none, this is absent");
-    expect(criteria).toContain(
-      "with none, there is no reviewer whose source is independent: absent",
+    expectSnippets(readFileSync(`${root}SKILL.md`, "utf8"), {
+      include: SKILL_REQUIRED,
+      exclude: [
+        "where confirmed observations already settle the score",
+        "missing host evidence — an unchecked channel or unretained host history",
+      ],
+    });
+    expectSnippets(
+      readFileSync(`${root}criteria/M7-pr-lifecycle-review.yaml`, "utf8"),
+      {
+        include: CRITERIA_REQUIRED,
+        exclude: ["by a named app or reviewer context"],
+      },
     );
   });
 });

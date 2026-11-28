@@ -92,7 +92,9 @@ import { fileFindings } from "./lib/automation-fit.ts";
 import { guidanceFindings } from "./lib/guidance-fit.ts";
 import {
   behindIntegrationBranch,
+  recordFitObservation,
   titlePatternFindings,
+  unknownIntegrationBranch,
 } from "./lib/trunk-fit.ts";
 import { policyFindings, trustedFit } from "./lib/pr-policy-fit.ts";
 import { pathFindings } from "./lib/path-fit.ts";
@@ -164,6 +166,8 @@ export interface FitReport {
   file: string;
   configured: boolean;
   forge: "checked" | "unchecked" | "offline";
+  observed_at?: string;
+  observed_commit?: string;
   facts: Record<string, string>;
   /** What a profile suggestion rests on, and the suggestion; also summarised in `facts`. */
   profile_facts?: ProfileFacts;
@@ -2189,6 +2193,7 @@ export async function configFit(opts: {
   if (report.facts.integration_branch === undefined)
     report.findings.push(unknownIntegrationBranch(opts.root, report));
   else report.findings.push(...behindIntegrationBranch(opts.root, report));
+  recordFitObservation(opts.root, report);
   report.findings.push(
     ...titlePatternFindings(config, opts.root, report.facts.integration_branch),
   );
@@ -2227,30 +2232,6 @@ export async function configFit(opts: {
   );
   if (draft !== undefined) report.draft = draft;
   return report;
-}
-
-/** Why the integration branch is unknown: unchecked, or an error when it could have been read. */
-function unknownIntegrationBranch(root: string, report: FitReport): Finding {
-  if (run("git", ["remote", "get-url", "origin"], { cwd: root }).code !== 0)
-    return {
-      id: "unchecked:integration-branch",
-      severity: "info",
-      message:
-        "the clone has no origin remote, so the integration branch is unchecked",
-    };
-  if (report.forge !== "checked")
-    return {
-      id: "unchecked:integration-branch",
-      severity: "info",
-      message:
-        "the clone has no origin/HEAD and the forge was not read, so the integration branch is unchecked",
-    };
-  return {
-    id: "derivation:integration-branch",
-    severity: "error",
-    message:
-      "the integration branch is unknown: set repository.base_branch, or give this clone an origin/HEAD (git remote set-head origin --auto)",
-  };
 }
 
 /**

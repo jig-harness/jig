@@ -226,6 +226,15 @@ export const LABEL = {
     info: "Information",
   },
   facts: "Facts",
+  liveFacts: "Live host facts (current, not historical)",
+  liveFactsIntroDateCommit:
+    "Observed from the live repository host on {date} at {commit}, not at the audited commit {audited}: these reflect current host settings, not historical enforcement.",
+  liveFactsIntroDate:
+    "Observed from the live repository host on {date}, not at the audited commit {audited}: these reflect current host settings, not historical enforcement.",
+  liveFactsIntroCommit:
+    "Observed from the live repository host at {commit}, not at the audited commit {audited}: these reflect current host settings, not historical enforcement.",
+  liveFactsIntroFallback:
+    "Observed from the live repository host, not at the audited commit {audited}: these reflect current host settings, not historical enforcement.",
   declinedFindings: "Declined",
   revisitWhen: "Revisit when:",
   nothingToFix: "Nothing to fix.",

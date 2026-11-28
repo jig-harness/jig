@@ -49,11 +49,12 @@ import {
 } from "../../../decide/scripts/sheet-kit/inline.ts";
 import { LEVELS, meets, NOT_EXAMINED } from "../lib/criteria.ts";
 import type { Conditional } from "../lib/profiles.ts";
-import type { Comparison } from "../lib/record.ts";
+import type { AuditRecord, Comparison } from "../lib/record.ts";
 import { cellsLabel, legend, mark } from "./cells.ts";
 import { REPORT_CSS } from "./css.ts";
 import { DATA_BLOCK_ID, embeddedData } from "./data.ts";
 import { CHOICES } from "./feedback-text.ts";
+import { fitFactsView } from "./fit-facts.ts";
 import { guideSection } from "./guide.ts";
 import { GUIDE_ID } from "./guide-text.ts";
 import { LABEL, plural, SHEET_LABEL } from "./labels.ts";
@@ -593,12 +594,16 @@ function findingGroups(fit: Fit): string {
     .join("");
 }
 
-function fitExtras(fit: Fit): string {
-  const facts = Object.entries(fit.facts);
+function fitExtras(fit: Fit, record: AuditRecord): string {
+  const view = fitFactsView(fit, record);
   const parts: string[] = [];
-  if (facts.length > 0)
+  if (view.facts.length > 0)
     parts.push(
-      `<h3 class="sev-h">${esc(LABEL.facts)}</h3><dl class="kv">${facts.map(([k, v]) => `<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join("")}</dl>`,
+      `<h3 class="sev-h">${esc(LABEL.facts)}</h3><dl class="kv">${view.facts.map(([k, v]) => `<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join("")}</dl>`,
+    );
+  if (view.live.length > 0)
+    parts.push(
+      `<h3 class="sev-h">${esc(LABEL.liveFacts)}</h3>${view.liveIntro ? `<p class="intro">${esc(view.liveIntro)}</p>` : ""}<dl class="kv">${view.live.map(([k, v]) => `<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join("")}</dl>`,
     );
   if (fit.declined.length > 0)
     parts.push(
@@ -611,7 +616,7 @@ function fitExtras(fit: Fit): string {
   return parts.join("");
 }
 
-function configSection(fit: Fit | null): string {
+function configSection(fit: Fit | null, record: AuditRecord): string {
   if (!fit)
     return section(LABEL.config, `<p>${esc(LABEL.noFit)}</p>`, {
       id: "config",
@@ -623,7 +628,7 @@ function configSection(fit: Fit | null): string {
     : "";
   return section(
     LABEL.config,
-    head + clean + findingGroups(fit) + fitExtras(fit),
+    head + clean + findingGroups(fit) + fitExtras(fit, record),
     { id: "config", cls: "heavy" },
   );
 }
@@ -691,7 +696,7 @@ function sections(input: ReportInput): [string, string, string][] {
     out.push(["recs", N.recs, recsSection(ctx)]);
   out.push(
     ["detail", N.detail, detailSection(ctx)],
-    ["config", N.config, configSection(input.fit)],
+    ["config", N.config, configSection(input.fit, input.record)],
     ["drift", N.drift, driftSection(ctx)],
     ["examined", N.examined, examinedSection(ctx)],
   );

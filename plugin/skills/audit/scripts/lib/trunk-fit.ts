@@ -14,9 +14,69 @@ import {
   validateTitlePattern,
 } from "../../../../shared/title-pattern.ts";
 import { at, type Finding } from "./schema.ts";
+import { today } from "./repo.ts";
 
 /** How many recent subjects the title pattern is judged from. */
 const TITLE_HISTORY = 30;
+
+const COMMIT_HASH = /^[0-9a-f]{40}$/i;
+
+/**
+ * Record when and at which integration-branch tip (or HEAD when no remote
+ * integration branch exists) `config-fit.ts` observed the checkout and forge,
+ * so historical reports can label live host facts separately from the audited
+ * commit.
+ */
+export function recordFitObservation(
+  root: string,
+  report: {
+    observed_at?: string;
+    observed_commit?: string;
+    facts: Record<string, string>;
+  },
+): void {
+  report.observed_at = today();
+  const branch = report.facts.integration_branch;
+  const refs =
+    branch !== undefined ? [`refs/remotes/origin/${branch}`, "HEAD"] : ["HEAD"];
+  for (const ref of refs) {
+    const rev = run("git", ["rev-parse", "--verify", "--quiet", ref], {
+      cwd: root,
+    });
+    const sha = rev.stdout.trim();
+    if (rev.code === 0 && COMMIT_HASH.test(sha)) {
+      report.observed_commit = sha;
+      return;
+    }
+  }
+}
+
+/** Why the integration branch is unknown: unchecked, or an error when it could have been read. */
+export function unknownIntegrationBranch(
+  root: string,
+  report: { forge: string },
+): Finding {
+  if (run("git", ["remote", "get-url", "origin"], { cwd: root }).code !== 0)
+    return {
+      id: "unchecked:integration-branch",
+      severity: "info",
+      message:
+        "the clone has no origin remote, so the integration branch is unchecked",
+    };
+  if (report.forge !== "checked")
+    return {
+      id: "unchecked:integration-branch",
+      severity: "info",
+      message:
+        "the clone has no origin/HEAD and the forge was not read, so the integration branch is unchecked",
+    };
+  return {
+    id: "derivation:integration-branch",
+    severity: "error",
+    message:
+      "the integration branch is unknown: set repository.base_branch, or give this clone an origin/HEAD (git remote set-head origin --auto)",
+  };
+}
 
 /**
  * How many commits of the integration branch HEAD lacks, from the clone's
