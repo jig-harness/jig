@@ -1,7 +1,7 @@
 /** The ledger shape this version reads and writes: the envelope's `v`, and `ledgerVersion` beside it. */
 import { isGithubLogin } from "../../../../../shared/forge-logins.ts";
 
-export const LEDGER_VERSION = 3;
+export const LEDGER_VERSION = 4;
 /** What an ordinary ledger is written at, so hosts that predate the managed-user grammar still read it; a managed recipient raises it on render. */
 export const OPERATOR_STOP_LEDGER_VERSION = 2;
 
@@ -19,6 +19,7 @@ export function isReadableVersion(version: unknown): boolean {
   return (
     version === 1 ||
     version === OPERATOR_STOP_LEDGER_VERSION ||
+    version === 3 ||
     version === LEDGER_VERSION
   );
 }
@@ -37,7 +38,6 @@ export function writtenVersion(ledger: {
       (park) =>
         park.person !== undefined &&
         park.person !== null &&
-        park.person.length <= 39 &&
         isGithubLogin(park.person, { bot: true, legacy: true }) &&
         !isGithubLogin(park.person, { bot: true }),
     )

@@ -79,25 +79,16 @@ test("a parked person is any GitHub login, an Enterprise Managed User's included
     if (!("body" in rendered)) throw new Error("the ledger did not render");
     return parseLedger(rendered.body);
   };
-  const readV3 = (person: string) => {
+  const readStrict = (person: string) => {
     const rendered = renderLedger({
       ...parked(person),
-      parked: [
-        { key: "t1", kind: "thread", reason: "why", round: 1, person },
-        {
-          key: "t2",
-          kind: "thread",
-          reason: "why",
-          round: 1,
-          person: "mona_acme",
-        },
-      ],
+      parked: [{ key: "t1", kind: "thread", reason: "why", round: 1, person }],
     } as ReturnType<typeof ledger>);
     if (!("body" in rendered)) throw new Error("the ledger did not render");
     return parseLedger(
       rendered.body
-        .replaceAll('"ledgerVersion":2', '"ledgerVersion":3')
-        .replaceAll('"v":2', '"v":3'),
+        .replaceAll('"ledgerVersion":2', '"ledgerVersion":4')
+        .replaceAll('"v":2', '"v":4'),
     );
   };
   const readLegacy = (person: string) => {
@@ -121,9 +112,21 @@ test("a parked person is any GitHub login, an Enterprise Managed User's included
         .replaceAll('"v":3', '"v":2'),
     );
   };
+  const readHistoricalV3 = (person: string) => {
+    const rendered = renderLedger({
+      ...parked(person),
+      parked: [{ key: "t1", kind: "thread", reason: "why", round: 1, person }],
+    } as ReturnType<typeof ledger>);
+    if (!("body" in rendered)) throw new Error("the ledger did not render");
+    return parseLedger(
+      rendered.body
+        .replaceAll('"ledgerVersion":2', '"ledgerVersion":3')
+        .replaceAll('"v":2', '"v":3'),
+    );
+  };
   for (const person of ["mona_acme", "Mona_ACME", "review-bot[bot]"]) {
     expect(
-      matches(payloadShape(3), { ...parked(person), ledgerVersion: 3 }),
+      matches(payloadShape(4), { ...parked(person), ledgerVersion: 4 }),
     ).toBe(true);
     const got = read(person);
     expect(got?.kind).toBe("ledger");
@@ -137,15 +140,16 @@ test("a parked person is any GitHub login, an Enterprise Managed User's included
     "",
     "_mona",
     "a".repeat(40),
-    `${"a".repeat(39)}_acme`,
   ]) {
-    expect(matches(payloadShape(3), parked(person))).toBe(false);
+    expect(matches(payloadShape(4), parked(person))).toBe(false);
     expect(read(person)?.kind).toBe("malformed");
   }
   for (const person of ["mona-", "mona--lisa_acme"])
-    expect(readV3(person)?.kind).toBe("malformed");
+    expect(readStrict(person)?.kind).toBe("malformed");
   for (const person of ["mona-", "mona--lisa_acme"])
     expect(readLegacy(person)?.kind).toBe("ledger");
+  for (const person of ["mona-", "mona--lisa_acme"])
+    expect(readHistoricalV3(person)?.kind).toBe("ledger");
 });
 
 test("a ledger carrying legacy and managed recipients selects a readable version", () => {
@@ -175,7 +179,22 @@ test("a ledger carrying legacy and managed recipients selects a readable version
   expect(parseLedger(rendered.body)?.kind).toBe("ledger");
 });
 
-test("a parked managed person remains readable in a legacy ledger", () => {
+test("a legacy recipient with an old suffix or bot basename selects version 2", () => {
+  for (const person of [`${"a".repeat(39)}_acme`, `${"a".repeat(39)}[bot]`]) {
+    const rendered = renderLedger({
+      ...ledger(),
+      parked: [
+        { key: "legacy", kind: "thread", reason: "why", round: 1, person },
+      ],
+    });
+    expect("body" in rendered).toBe(true);
+    if (!("body" in rendered)) continue;
+    expect(rendered.ledger.ledgerVersion).toBe(2);
+    expect(parseLedger(rendered.body)?.kind).toBe("ledger");
+  }
+});
+
+test("a parked managed person uses the narrowed ledger grammar", () => {
   const l = {
     ...ledger(),
     parked: [
@@ -190,11 +209,11 @@ test("a parked managed person remains readable in a legacy ledger", () => {
   };
   const rendered = renderLedger(l);
   if (!("body" in rendered)) throw new Error("the ledger did not render");
-  expect(rendered.ledger.ledgerVersion).toBe(3);
-  const v3 = parseLedger(rendered.body);
-  expect(v3?.kind).toBe("ledger");
-  if (v3?.kind === "ledger")
-    expect(v3.ledger.parked[0]?.person).toBe("mona_acme");
+  expect(rendered.ledger.ledgerVersion).toBe(4);
+  const v4 = parseLedger(rendered.body);
+  expect(v4?.kind).toBe("ledger");
+  if (v4?.kind === "ledger")
+    expect(v4.ledger.parked[0]?.person).toBe("mona_acme");
   const data = markerText(rendered.body, "drive-pr-ledger-data");
   if (!data.ok) throw new Error(data.failure.reason);
   const enveloped = JSON.parse(data.value) as Record<string, unknown>;
@@ -208,7 +227,7 @@ test("a parked managed person remains readable in a legacy ledger", () => {
   } = enveloped;
   const body = (json: unknown) =>
     rendered.body.replace(data.value, JSON.stringify(json));
-  for (const version of [1, 2]) {
+  for (const version of [1, 2, 3]) {
     for (const json of [
       { ...enveloped, v: version, ledgerVersion: version },
       { ...payload, ledgerVersion: version },

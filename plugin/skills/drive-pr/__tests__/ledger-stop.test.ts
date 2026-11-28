@@ -79,7 +79,7 @@ describe("drives.ts --stop marks the stopped driver's ledger", () => {
   );
 
   it.skipIf(posixStop)(
-    "keeps version 3 when it stops a drive whose ledger parks a question for a managed user",
+    "keeps version 4 when it stops a drive whose ledger parks a question for a managed user",
     async () => {
       const parked: Ledger["parked"] = [
         {
@@ -92,7 +92,7 @@ describe("drives.ts --stop marks the stopped driver's ledger", () => {
       ];
       const s = stage({}, [], parked);
       writeState(s.leaf, "999", { ...freshState(999), rounds: 2, parked });
-      expect(ledgerOf(s)?.ledgerVersion).toBe(3);
+      expect(ledgerOf(s)?.ledgerVersion).toBe(4);
       const owner = Bun.spawn(
         [
           process.execPath,
@@ -109,7 +109,7 @@ describe("drives.ts --stop marks the stopped driver's ledger", () => {
       expectSpawnExit(r, 0);
       const stopped = ledgerOf(s);
       expect(stopped?.driver.personStop?.reason).toBe("maintenance");
-      expect(stopped?.ledgerVersion).toBe(3);
+      expect(stopped?.ledgerVersion).toBe(4);
       expect(stopped?.parked[0]?.person).toBe("mona_acme");
     },
     60_000,

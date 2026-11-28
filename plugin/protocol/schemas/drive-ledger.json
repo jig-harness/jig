@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://jig-harness.dev/protocol/comment-markers/v4/schemas/drive-ledger.json",
+  "$id": "https://jig-harness.dev/protocol/comment-markers/v5/schemas/drive-ledger.json",
   "anyOf": [
     {
       "allOf": [
@@ -13,7 +13,7 @@
             "v": {
               "type": "integer",
               "minimum": 1,
-              "maximum": 3
+              "maximum": 4
             },
             "key": {
               "type": "string",
@@ -62,7 +62,7 @@
           "type": "object",
           "properties": {
             "ledgerVersion": {
-              "enum": [1, 2]
+              "enum": [1, 2, 3]
             },
             "generation": {
               "type": "integer",
@@ -894,7 +894,7 @@
               }
             },
             "v": {
-              "enum": [1, 2]
+              "enum": [1, 2, 3]
             }
           },
           "required": [
@@ -934,7 +934,7 @@
             "v": {
               "type": "integer",
               "minimum": 1,
-              "maximum": 3
+              "maximum": 4
             },
             "key": {
               "type": "string",
@@ -983,7 +983,7 @@
           "type": "object",
           "properties": {
             "ledgerVersion": {
-              "enum": [3]
+              "enum": [4]
             },
             "generation": {
               "type": "integer",
@@ -1815,7 +1815,7 @@
               }
             },
             "v": {
-              "enum": [3]
+              "enum": [4]
             }
           },
           "required": [
@@ -1848,7 +1848,7 @@
       "type": "object",
       "properties": {
         "ledgerVersion": {
-          "enum": [1, 2]
+          "enum": [1, 2, 3]
         },
         "generation": {
           "type": "integer",
@@ -2697,7 +2697,7 @@
       "type": "object",
       "properties": {
         "ledgerVersion": {
-          "enum": [3]
+          "enum": [4]
         },
         "generation": {
           "type": "integer",

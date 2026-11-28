@@ -254,7 +254,7 @@ describe("stable JSON writers", () => {
       narrative: [42],
     });
   });
-  test("the published ledger schema takes a managed parked person at version 3 only", () => {
+  test("the published ledger schema preserves managed parked people in legacy versions", () => {
     const ledger = ledgerFromState(freshState(12), {
       generation: 1,
       driver: {
@@ -278,26 +278,26 @@ describe("stable JSON writers", () => {
     const rendered = renderLedger(ledger);
     if (!("body" in rendered)) throw new Error("ledger did not render");
     const enveloped = markerJson(rendered.body, "drive-pr-ledger-data");
-    expect(enveloped.v).toBe(3);
+    expect(enveloped.v).toBe(4);
     expectSchemaAccepts(published("drive-ledger"), enveloped);
     expectSchemaAccepts(published("drive-ledger"), {
       ...ledger,
-      ledgerVersion: 3,
+      ledgerVersion: 4,
     });
-    for (const version of [1, 2]) {
-      expectSchemaRejects(published("drive-ledger"), {
+    for (const version of [1, 2, 3]) {
+      expectSchemaAccepts(published("drive-ledger"), {
         ...enveloped,
         v: version,
-        ledgerVersion: version,
-      });
-      expectSchemaRejects(published("drive-ledger"), {
-        ...ledger,
         ledgerVersion: version,
       });
       expectSchemaAccepts(published("drive-ledger"), {
         ...ledger,
         ledgerVersion: version,
-        parked: [{ ...ledger.parked[0], person: "mona" }],
+      });
+      expectSchemaRejects(published("drive-ledger"), {
+        ...ledger,
+        ledgerVersion: 4,
+        parked: [{ ...ledger.parked[0], person: "mona--lisa_acme" }],
       });
     }
   });

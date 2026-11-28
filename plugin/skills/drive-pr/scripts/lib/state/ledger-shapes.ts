@@ -275,12 +275,13 @@ const payload = <const V extends readonly number[]>(
 
 /**
  * The ledger's fields by the versions that share them. Versions 1 and 2 use
- * the legacy grammar so a ledger that carries a legacy recipient remains
- * readable when the writer selects version 2 for the whole payload.
+ * the legacy grammar so historical ledgers that carry a legacy recipient
+ * remain readable. Version 4 is the first ledger version written with the
+ * narrowed grammar.
  */
 export const LEDGER_PAYLOADS = [
-  payload([1, 2], LEGACY_GITHUB_LOGIN_SOURCE),
-  payload([3], GITHUB_LOGIN_SOURCE),
+  payload([1, 2, 3], LEGACY_GITHUB_LOGIN_SOURCE),
+  payload([4], GITHUB_LOGIN_SOURCE),
 ] as const;
 
 /**

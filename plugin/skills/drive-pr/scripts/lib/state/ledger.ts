@@ -510,7 +510,7 @@ function isParkedList(v: unknown, legacy = false): boolean {
 }
 
 function ledgerFault(v: Record<string, unknown>): string {
-  const legacy = (v.ledgerVersion as number) < 3;
+  const legacy = (v.ledgerVersion as number) < 4;
   // These checks interpret fields after their shared JSON descriptions hold.
   const semantic: Record<string, () => boolean> = {
     parked: () => isParkedList(v.parked, legacy),

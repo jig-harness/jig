@@ -1,7 +1,7 @@
 {
   "chapter": "comment-markers",
   "title": "Hidden comment markers on the forge and the tracker",
-  "version": 4,
+  "version": 5,
   "status": "stable",
   "fields": {
     "kind": {
@@ -128,7 +128,7 @@
       "fieldType": null,
       "fieldRequired": null,
       "medium": "forge",
-      "version": 3,
+      "version": 4,
       "key": "^[1-9]\\d*$",
       "writtenBy": "Jig",
       "meaning": "The drive's resumable state, mirrored onto the pull request at each round boundary, park and takeover: who drives it, its round, what is parked and how the drive stands, so a drive started in another clone or on another machine resumes where the last one left off. Only a driver writes it; of two ledgers the earliest trusted comment is the ledger."
@@ -141,7 +141,7 @@
       "fieldType": null,
       "fieldRequired": null,
       "medium": "forge",
-      "version": 3,
+      "version": 4,
       "key": "^[1-9]\\d*$",
       "writtenBy": "Jig",
       "meaning": "The drive's resumable state, mirrored onto the pull request at each round boundary, park and takeover: who drives it, its round, what is parked and how the drive stands, so a drive started in another clone or on another machine resumes where the last one left off. Only a driver writes it; of two ledgers the earliest trusted comment is the ledger."
@@ -843,7 +843,7 @@
                 "v": {
                   "type": "integer",
                   "minimum": 1,
-                  "maximum": 3
+                  "maximum": 4
                 },
                 "key": {
                   "type": "string",
@@ -892,7 +892,7 @@
               "type": "object",
               "properties": {
                 "ledgerVersion": {
-                  "enum": [1, 2]
+                  "enum": [1, 2, 3]
                 },
                 "generation": {
                   "type": "integer",
@@ -1728,7 +1728,7 @@
                   }
                 },
                 "v": {
-                  "enum": [1, 2]
+                  "enum": [1, 2, 3]
                 }
               },
               "required": [
@@ -1768,7 +1768,7 @@
                 "v": {
                   "type": "integer",
                   "minimum": 1,
-                  "maximum": 3
+                  "maximum": 4
                 },
                 "key": {
                   "type": "string",
@@ -1817,7 +1817,7 @@
               "type": "object",
               "properties": {
                 "ledgerVersion": {
-                  "enum": [3]
+                  "enum": [4]
                 },
                 "generation": {
                   "type": "integer",
@@ -2653,7 +2653,7 @@
                   }
                 },
                 "v": {
-                  "enum": [3]
+                  "enum": [4]
                 }
               },
               "required": [
@@ -2686,7 +2686,7 @@
           "type": "object",
           "properties": {
             "ledgerVersion": {
-              "enum": [1, 2]
+              "enum": [1, 2, 3]
             },
             "generation": {
               "type": "integer",
@@ -3547,7 +3547,7 @@
           "type": "object",
           "properties": {
             "ledgerVersion": {
-              "enum": [3]
+              "enum": [4]
             },
             "generation": {
               "type": "integer",
