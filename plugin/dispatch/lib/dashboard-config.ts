@@ -1,12 +1,18 @@
 /**
- * The machine file's `dashboard` section: the address the dashboard listens
- * on, whether it demands its token, the front host names a tokenless
- * dashboard answers to and the address a front publishes.
+ * The machine file's `dashboard` section (`machine-config.ts`): the address
+ * the dashboard listens on, whether it demands its token, the host names a
+ * tokenless front forwards under, the front's own address, and the private
+ * Unix socket the dashboard also listens on.
  */
 import { isMapping } from "../../shared/config-layers.ts";
 import { ok } from "../../shared/outcome.ts";
 import { FRONT_RULES, shownFront } from "./dashboard-front.ts";
-import { isLoopback, type Listen, parseListen } from "./listen.ts";
+import {
+  isLoopback,
+  type Listen,
+  parseListen,
+  socketPathProblem,
+} from "./listen.ts";
 import {
   type Checked,
   each,
@@ -16,7 +22,13 @@ import {
   text,
 } from "./machine-values.ts";
 
-const DASHBOARD_KEYS = ["listen", "require_token", "allowed_hosts", "front"];
+const DASHBOARD_KEYS = [
+  "listen",
+  "require_token",
+  "allowed_hosts",
+  "front",
+  "socket",
+];
 
 /** The dashboard's address; `null` when the file names none. */
 export function dashboard(value: unknown): Checked<Listen | null> {
@@ -69,12 +81,13 @@ export function dashboardAllowedHosts(value: unknown): Checked<string[]> {
  * or parameter in its path, whose host is a name or a private address other
  * than loopback and link-local. It is printed in URL-canonical form, so it must not
  * carry a token anywhere. A name is taken as written: Jig never resolves it,
- * nor infers how far it reaches. Only a tokenless dashboard has a front to
- * name.
+ * nor infers how far it reaches. Only a tokenless dashboard or one with a
+ * private socket has a front to name.
  */
 export function dashboardFront(
   value: unknown,
   requireToken: boolean,
+  hasSocket = false,
 ): Checked<string | null> {
   const given = isMapping(value) ? value.front : undefined;
   if (given === undefined || given === null) return ok(null);
@@ -89,9 +102,33 @@ export function dashboardFront(
     invalid(`dashboard.front: ${shownFront(url)} ${why}`);
   const broken = FRONT_RULES.find(([holds]) => !holds(url, address.value));
   if (broken !== undefined) return refuse(broken[1]);
-  if (requireToken)
+  // The private socket answers without the token, so a front that targets it
+  // may sit beside a dashboard whose loopback port still asks for one.
+  if (requireToken && !hasSocket)
     return refuse(
-      "needs dashboard.require_token: false, since a front's address carries no token and only a dashboard that asks for none answers it",
+      "needs dashboard.require_token: false (or dashboard.socket, which a front targets without a token), since a front's address carries no token and only a listener that asks for none answers it",
     );
   return ok(url.href);
+}
+
+/**
+ * The private Unix socket the dashboard also listens on, for a front to
+ * target: an absolute path short enough for a socket address, beside a
+ * `dashboard.listen`, which the reader is configured and installed by.
+ */
+export function dashboardSocket(
+  value: unknown,
+  listen: Listen | null,
+): Checked<string | null> {
+  const given = isMapping(value) ? value.socket : undefined;
+  if (given === undefined || given === null) return ok(null);
+  const path = text(given, "dashboard.socket");
+  if (!path.ok) return path;
+  const problem = socketPathProblem(path.value);
+  if (problem !== null) return invalid(`dashboard.socket ${problem}`);
+  if (listen === null)
+    return invalid(
+      "dashboard.socket needs dashboard.listen: the socket is a second listener beside the address",
+    );
+  return path;
 }

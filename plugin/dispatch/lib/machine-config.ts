@@ -55,6 +55,7 @@
  *   require_token: true     # false only with a loopback listen: a front authenticates
  *   allowed_hosts: []       # host names that front forwards under (tokenless only)
  *   # front: https://host.example.ts.net:8443/ # that front's token-free address (tokenless only)
+ *   # socket: /run/user/1000/jig-dashboard.sock # a second listener, mode 0600, for a front to target
  * records:
  *   shared: forge
  * send: true
@@ -80,18 +81,19 @@ import { failed, ok, type Outcome } from "../../shared/outcome.ts";
 import { DEFAULT_DISPATCHER_SHARE } from "../../shared/outbound/budget.ts";
 import { load } from "../../shared/yaml.ts";
 import {
+  dashboard,
+  dashboardAllowedHosts,
+  dashboardFront,
+  dashboardRequireToken,
+  dashboardSocket,
+} from "./dashboard-config.ts";
+import {
   DEFAULT_STARTUP_THRESHOLD,
   FAILURE_DEFAULTS,
   type FailureGrouping,
   type FailureSettings,
 } from "./failures.ts";
 import type { Listen } from "./listen.ts";
-import {
-  dashboard,
-  dashboardAllowedHosts,
-  dashboardFront,
-  dashboardRequireToken,
-} from "./machine-dashboard-config.ts";
 import { type LoadSettings, loadSettings } from "./load-config.ts";
 import {
   type NotifyChannelConfig,
@@ -223,8 +225,10 @@ export interface MachineConfig {
   dashboardRequireToken: boolean;
   /** The host names a front forwards under (`dashboard.allowed_hosts`), lower-cased; empty unless the file lists some. */
   dashboardAllowedHosts: string[];
-  /** The token-free HTTPS address a private-network front publishes for the dashboard (`dashboard.front`), in its canonical form; `null` unless the file names one, which only `require_token: false` accepts. */
+  /** The token-free HTTPS address a private-network front publishes for the dashboard (`dashboard.front`), in its canonical form; `null` unless the file names one, which only `require_token: false` or `dashboard.socket` accepts. */
   dashboardFront: string | null;
+  /** The absolute path of the private Unix socket the dashboard also listens on (`dashboard.socket`); `null` unless the file names one. */
+  dashboardSocket: string | null;
   /** Where the records another host reads are shared (`records.shared`). */
   sharedRecords: SharedMedium;
   /** Whether `jig send` may write a request from this machine (`send`); `true` unless the file says `false`. */
@@ -765,6 +769,42 @@ function limits(
   });
 }
 
+/** The dashboard's address, token rule, front host names, front address and private socket. */
+function dashboardSettings(
+  value: unknown,
+): Checked<
+  Pick<
+    MachineConfig,
+    | "dashboardListen"
+    | "dashboardRequireToken"
+    | "dashboardAllowedHosts"
+    | "dashboardFront"
+    | "dashboardSocket"
+  >
+> {
+  const listen = dashboard(value);
+  if (!listen.ok) return listen;
+  const requireToken = dashboardRequireToken(value);
+  if (!requireToken.ok) return requireToken;
+  const allowedHosts = dashboardAllowedHosts(value);
+  if (!allowedHosts.ok) return allowedHosts;
+  const socket = dashboardSocket(value, listen.value);
+  if (!socket.ok) return socket;
+  const front = dashboardFront(
+    value,
+    requireToken.value,
+    socket.value !== null,
+  );
+  if (!front.ok) return front;
+  return ok({
+    dashboardListen: listen.value,
+    dashboardRequireToken: requireToken.value,
+    dashboardAllowedHosts: allowedHosts.value,
+    dashboardFront: front.value,
+    dashboardSocket: socket.value,
+  });
+}
+
 /** The dashboard, the shared records, and whether `jig send` and the change probe run here. */
 function surfaces(
   top: Record<string, unknown>,
@@ -776,6 +816,7 @@ function surfaces(
     | "dashboardRequireToken"
     | "dashboardAllowedHosts"
     | "dashboardFront"
+    | "dashboardSocket"
     | "sharedRecords"
     | "send"
     | "changeProbe"
@@ -783,14 +824,8 @@ function surfaces(
 > {
   const failureSettings = failures(top.failures);
   if (!failureSettings.ok) return failureSettings;
-  const dashboardListen = dashboard(top.dashboard);
-  if (!dashboardListen.ok) return dashboardListen;
-  const requireToken = dashboardRequireToken(top.dashboard);
-  if (!requireToken.ok) return requireToken;
-  const allowedHosts = dashboardAllowedHosts(top.dashboard);
-  if (!allowedHosts.ok) return allowedHosts;
-  const front = dashboardFront(top.dashboard, requireToken.value);
-  if (!front.ok) return front;
+  const dash = dashboardSettings(top.dashboard);
+  if (!dash.ok) return dash;
   const sharedRecords = records(top.records);
   if (!sharedRecords.ok) return sharedRecords;
   const send = flag(top.send, "send", true);
@@ -799,10 +834,7 @@ function surfaces(
   if (!changeProbe.ok) return changeProbe;
   return ok({
     failures: failureSettings.value,
-    dashboardListen: dashboardListen.value,
-    dashboardRequireToken: requireToken.value,
-    dashboardAllowedHosts: allowedHosts.value,
-    dashboardFront: front.value,
+    ...dash.value,
     sharedRecords: sharedRecords.value,
     send: send.value,
     changeProbe: changeProbe.value,

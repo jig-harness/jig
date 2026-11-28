@@ -404,6 +404,21 @@ changes are marked **Breaking** and say what a consumer changes.
 - M0's skill-invocation fallback gate recognizes generated-file exemption banners
   within the first 5 lines after a leading frontmatter block of any length.
 
+## [0.329.0] - 2026-11-28
+
+The dispatch dashboard can also listen on a private Unix socket for a private-network front to target.
+
+### Added
+
+- `dashboard.socket` in the machine's dispatch file names an absolute path. The reader then also listens there, on a socket created mode 0600 so only its own user and root can open it, with the same read routes and the same `405` to every request that is not a read as its address, and no token to carry. A front points at it with `tailscale serve --bg --https=8443 unix:<path>`; [phone-access.md](plugin/phone-access.md#a-private-socket-for-the-front) says how, and holds the probe a person runs to see what the front adds to a request. Changing the setting restarts the installed reader.
+- `jig dispatch dashboard --status` prints a `socket:` and a `funnel:` line and now fails when the configured socket is missing, is not mode 0600 and the reader's own, or does not answer, and when Tailscale Funnel publishes a route to the socket or the dashboard's port. A Funnel for another service is not named.
+
+## [0.328.1] - 2026-11-28
+
+### Fixed
+
+- Setting `review.reviewer_app: coderabbitai` selects CodeRabbit’s bot account by default for bot-thread discovery and safe chat acknowledgements. An explicit `review.bots` list replaces that default for bot-thread discovery and chat acknowledgements; reviewer evidence is read from `review.reviewer_app` and `review.reviewer_check_pattern` and is unaffected by `review.bots`.
+
 ## [0.328.0] - 2026-11-28
 
 ### Fixed
@@ -11866,7 +11881,9 @@ warns.**
 - First packaged release of the `resolve-review-comments` skill, installed per
   worktree from a pinned release.
 
-[Unreleased]: https://github.com/jig-harness/jig/compare/v0.328.0...HEAD
+[Unreleased]: https://github.com/jig-harness/jig/compare/v0.329.0...HEAD
+[0.329.0]: https://github.com/jig-harness/jig/compare/v0.328.1...v0.329.0
+[0.328.1]: https://github.com/jig-harness/jig/compare/v0.328.0...v0.328.1
 [0.328.0]: https://github.com/jig-harness/jig/compare/v0.327.2...v0.328.0
 [0.327.2]: https://github.com/jig-harness/jig/compare/v0.327.1...v0.327.2
 [0.327.1]: https://github.com/jig-harness/jig/compare/v0.327.0...v0.327.1

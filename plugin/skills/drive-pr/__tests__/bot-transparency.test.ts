@@ -52,28 +52,23 @@ function readsThroughConfig(
   reviewerApp: string | null,
   declared = false,
 ): boolean[] {
-  const dir = mkdtempSync(join(tmpdir(), "bot-transparency-"));
-  try {
-    const overlay = join(dir, "overlay.yaml");
-    writeFileSync(
-      overlay,
-      [
-        "review:",
-        ...(reviewerApp === null ? [] : [`  reviewer_app: "${reviewerApp}"`]),
-        "  bots:",
-        '    - login: "example-review[bot]"',
-        '      chat_marker: "<!-- example-chat -->"',
-        ...(declared
-          ? [
-              "  severity_formats:",
-              '    - login: "example-review[bot]"',
-              "      shape: bold-token",
-              "      severities: { blocker: blocker, high: high, medium: medium, low: low }",
-            ]
-          : []),
-      ].join("\n"),
-    );
-    const script = [
+  return readsOverlay(
+    [
+      "review:",
+      ...(reviewerApp === null ? [] : [`  reviewer_app: "${reviewerApp}"`]),
+      "  bots:",
+      '    - login: "example-review[bot]"',
+      '      chat_marker: "<!-- example-chat -->"',
+      ...(declared
+        ? [
+            "  severity_formats:",
+            '    - login: "example-review[bot]"',
+            "      shape: bold-token",
+            "      severities: { blocker: blocker, high: high, medium: medium, low: low }",
+          ]
+        : []),
+    ].join("\n"),
+    [
       `import { isTransparentFollowUp } from ${JSON.stringify(join(SCRIPTS, "lib/bot-confirmation.ts"))};`,
       `import { qualifyingOutcome } from ${JSON.stringify(join(SCRIPTS, "lib/outcome.ts"))};`,
       "const reads = [",
@@ -82,7 +77,15 @@ function readsThroughConfig(
       '  "<!-- example-chat -->\\nNoted.",',
       '].map((body) => isTransparentFollowUp({ authorLogin: "example-review", body }, qualifyingOutcome));',
       "console.log(JSON.stringify(reads));",
-    ].join("\n");
+    ].join("\n"),
+  );
+}
+
+function readsOverlay(config: string, script: string): boolean[] {
+  const dir = mkdtempSync(join(tmpdir(), "bot-transparency-"));
+  try {
+    const overlay = join(dir, "overlay.yaml");
+    writeFileSync(overlay, config);
     const env = Object.fromEntries(
       Object.entries(process.env).filter(
         ([k]) => !k.startsWith("DRIVE_PR_") && !k.startsWith("JIG__"),
@@ -90,7 +93,7 @@ function readsThroughConfig(
     );
     const result = spawnSync("bun", ["-e", script], {
       cwd: dir,
-      env: { ...env, JIG_OVERLAY: overlay },
+      env: { ...env, JIG_OVERLAY: overlay, JIG_USER_LAYER: "off" },
       encoding: "utf8",
     });
     expectSpawnExit(
@@ -111,8 +114,212 @@ const ACKNOWLEDGEMENT = [
 ].join("\n");
 
 describe("a transparent follow-up", () => {
+  test.each([
+    ["", true],
+    ['  bots: ["example-review[bot]"]', false],
+    ["  bots: []", false],
+  ])(
+    "uses the effective bot list for chat acknowledgements (%s)",
+    (bots, expected) => {
+      const script = [
+        `import { isTransparentFollowUp } from ${JSON.stringify(join(SCRIPTS, "lib/bot-confirmation.ts"))};`,
+        `import { qualifyingOutcome } from ${JSON.stringify(join(SCRIPTS, "lib/outcome.ts"))};`,
+        `console.log(JSON.stringify([isTransparentFollowUp({ authorLogin: "coderabbitai[bot]", body: ${JSON.stringify(ACKNOWLEDGEMENT)} }, qualifyingOutcome)]));`,
+      ].join("\n");
+      expect(
+        readsOverlay(`review:\n  reviewer_app: coderabbitai\n${bots}`, script),
+      ).toEqual([expected]);
+    },
+  );
+
+  test("does not default an invalid bot declaration", () => {
+    const script = [
+      `import { isTransparentFollowUp } from ${JSON.stringify(join(SCRIPTS, "lib/bot-confirmation.ts"))};`,
+      `import { qualifyingOutcome } from ${JSON.stringify(join(SCRIPTS, "lib/outcome.ts"))};`,
+      `console.log(JSON.stringify([isTransparentFollowUp({ authorLogin: "coderabbitai[bot]", body: ${JSON.stringify(ACKNOWLEDGEMENT)} }, qualifyingOutcome)]));`,
+    ].join("\n");
+    expect(
+      readsOverlay(
+        "review:\n  reviewer_app: coderabbitai\n  bots: coderabbitai[bot]",
+        script,
+      ),
+    ).toEqual([false]);
+  });
+
   test("a listed bot's chat acknowledgement with no outcome token and no severity line", () => {
     expect(transparent("coderabbitai", ACKNOWLEDGEMENT)).toBe(true);
+  });
+
+  test("a two-line acknowledgement", () => {
+    expect(
+      transparent(
+        "coderabbitai",
+        `${CODERABBIT_CHAT_MARKER}\nThanks for the update!\nNothing further is required.`,
+      ),
+    ).toBe(true);
+  });
+
+  test("generated chat prose without an acknowledgement is not transparent", () => {
+    const body = [
+      CODERABBIT_CHAT_MARKER,
+      "The fix misses another call site in the same guard.",
+    ].join("\n");
+    expect(transparent("coderabbitai", body)).toBe(false);
+  });
+
+  test.each([
+    [
+      "a negated acknowledgement",
+      "Noted, but it is not true that nothing further is required.",
+    ],
+    [
+      "a quoted acknowledgement",
+      "The earlier message said `Thanks, nothing further is required.`",
+    ],
+    [
+      "an acknowledgement followed by feedback",
+      "Thanks, nothing further is required. The guard still permits unauthorized requests.",
+    ],
+    [
+      "a mixed acknowledgement and finding clause",
+      "Thanks, nothing further is required, but the guard still permits unauthorized requests.",
+    ],
+    [
+      "visible feedback between two comments",
+      "<!-- status --> The guard still accepts invalid input.\u2028<!-- end -->",
+    ],
+    [
+      "a callout reporting a remaining defect",
+      "Thanks, nothing further is required.\n> [!WARNING]\n> The guard still accepts invalid input.",
+    ],
+    ["a negation inside a code span", "Nothing further is `not` required."],
+    [
+      "feedback between two comments that each hold a backtick",
+      "Nothing further is required.\n<!-- ` --> The guard still accepts invalid input. <!-- ` -->",
+    ],
+    [
+      "an ordinary quoted defect report",
+      "Thanks, nothing further is required.\n> The guard still accepts invalid input.",
+    ],
+    ["a quoted acknowledgement line", "> Nothing further is required."],
+    [
+      "a quoted acknowledgement beside a real one",
+      "> Nothing further is required.\nThanks, nothing further is required.",
+    ],
+    [
+      "a code-formatted defect report line",
+      "Thanks, nothing further is required.\n`The guard still accepts invalid input.`",
+    ],
+    [
+      "feedback before a closing acknowledgement",
+      "Thanks. The guard still permits unauthorized requests. Nothing further is required.",
+    ],
+  ])("does not accept %s", (_name, prose) => {
+    expect(
+      transparent("coderabbitai", `${CODERABBIT_CHAT_MARKER}\n${prose}`),
+    ).toBe(false);
+  });
+
+  test("a literal mention of the confirmation marker in a code span is not a confirmation", () => {
+    expect(
+      transparent(
+        "coderabbitai",
+        `The marker \`${CODERABBIT_CONFIRMATION_MARKER}\` appears here, but the finding is still open.`,
+      ),
+    ).toBe(false);
+  });
+
+  test("a marker inside a double-backtick span or a fenced block is not a confirmation", () => {
+    const m = CODERABBIT_CONFIRMATION_MARKER;
+    for (const body of [
+      `Literal: \`\`${m}\`\` and the finding is still open.`,
+      `~~~\n${m}\n~~~\nThe finding is still open.`,
+      `\`\`\`\n${m}\n\`\`\`\nThe finding is still open.`,
+    ])
+      expect(transparent("coderabbitai", body)).toBe(false);
+    expect(transparent("coderabbitai", `${m}\nDone.`)).toBe(true);
+  });
+
+  test("an indented code line holding comment syntax stays visible beside an acknowledgement", () => {
+    const body = `${CODERABBIT_CHAT_MARKER}\nNothing further is required.\n\n    <!-- hidden? -->`;
+    expect(transparent("coderabbitai", body)).toBe(false);
+  });
+
+  test("code spans removed from a body never join the text around them into the confirmation marker", () => {
+    const m = CODERABBIT_CONFIRMATION_MARKER;
+    const cut = Math.floor(m.length / 2);
+    expect(
+      transparent(
+        "coderabbitai",
+        `${m.slice(0, cut)}\`x\`${m.slice(cut)}\nThe guard still permits unauthorized requests.`,
+      ),
+    ).toBe(false);
+  });
+
+  test("a removed code span never completes a multiline confirmation marker", () => {
+    const bots = botMarkers([
+      {
+        login: "example-review[bot]",
+        confirmation_marker: "<!-- confirmed\n-->",
+      },
+    ]);
+    expect(
+      isTransparentFollowUp(
+        {
+          authorLogin: "example-review",
+          body: "<!-- confirmed`x`-->\nThe guard still permits unauthorized requests.",
+        },
+        qualifyingOutcome,
+        bots,
+      ),
+    ).toBe(false);
+  });
+
+  test("a marker nested inside a longer HTML comment is not a confirmation", () => {
+    const m = CODERABBIT_CONFIRMATION_MARKER;
+    expect(
+      transparent(
+        "coderabbitai",
+        `<!-- \`${m}\` -->\nThe guard is still missing.`,
+      ),
+    ).toBe(false);
+    expect(
+      transparent("coderabbitai", `<!-- ${m} -->\nThe guard is still missing.`),
+    ).toBe(false);
+  });
+
+  test("a comment removed from a body never joins the text around it into a marker", () => {
+    const bots = botMarkers([
+      { login: "example-review[bot]", confirmation_marker: "confirmed\ndone" },
+    ]);
+    const t = (body: string) =>
+      isTransparentFollowUp(
+        { authorLogin: "example-review", body },
+        qualifyingOutcome,
+        bots,
+      );
+    expect(t("confirmed<!-- status -->done\nThe guard is still missing.")).toBe(
+      false,
+    );
+    expect(t("confirmed\ndone")).toBe(true);
+  });
+
+  test("a composite marker of a comment and text is recognised in place", () => {
+    const bots = botMarkers([
+      {
+        login: "example-review[bot]",
+        confirmation_marker: "<!-- confirmed -->Done",
+      },
+    ]);
+    const t = (body: string) =>
+      isTransparentFollowUp(
+        { authorLogin: "example-review", body },
+        qualifyingOutcome,
+        bots,
+      );
+    expect(t("<!-- confirmed -->Done")).toBe(true);
+    expect(t("<!-- confirmed -->Other")).toBe(false);
+    expect(t("<!-- x <!-- confirmed -->Done")).toBe(false);
   });
 
   test("the login matches without regard to case or a [bot] suffix", () => {
