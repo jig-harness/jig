@@ -82,7 +82,14 @@ import {
   inheritedReason,
   mayEndWithoutWork,
 } from "./inherited-head.ts";
-import { resolveMarkerSha, reviewedShaGate, skipNote } from "./reviewed-sha.ts";
+import {
+  closingBaseRefStop,
+  recheckUnstampedSkipPolicy,
+  resolveMarkerSha,
+  reviewedShaGate,
+  skipNote,
+  type UnstampedSkipPolicyProof,
+} from "./reviewed-sha.ts";
 import { readHeldEvidence, isFindingHoldCurrent } from "./held-evidence.ts";
 import { roundEvidence } from "./round-evidence.ts";
 import { churnParkReason } from "./churn-brake.ts";
@@ -422,7 +429,22 @@ async function evaluateFresh(
   // must stop the loop without a push — reported instead as states that do not
   // stop it that way. Liveness, head and base are one observation, so they are
   // read in one call and asserted together, liveness first.
+  let unstampedSkipPolicy: UnstampedSkipPolicyProof | null = null;
+  const policyStop = (stop: {
+    state: "HEAD_MOVED" | "INDETERMINATE";
+    reason: string;
+  }) =>
+    stop.state === "INDETERMINATE"
+      ? readFailure(report, stop.reason)
+      : terminal(report, stop.state, stop.reason);
   async function stillOnHead(): Promise<number> {
+    if (unstampedSkipPolicy !== null) {
+      const stale = await recheckUnstampedSkipPolicy(
+        ctx.pr,
+        unstampedSkipPolicy,
+      );
+      if (stale !== null) return policyStop(stale);
+    }
     const now = await readPrSnapshot(
       ctx.owner,
       ctx.repo,
@@ -483,6 +505,13 @@ async function evaluateFresh(
         `cannot re-read #${ctx.pr}'s base to confirm it did not move while the witnesses were gathered`,
       );
     }
+    const baseStop = closingBaseRefStop(
+      ctx.pr,
+      report.baseRefName,
+      now.snapshot.baseRefName,
+      unstampedSkipPolicy,
+    );
+    if (baseStop !== null) return policyStop(baseStop);
     if (baseNow !== report.baseHead) {
       return terminal(
         report,
@@ -867,12 +896,12 @@ async function evaluateFresh(
       if (report.reviewerConclusion === "skipped") {
         // A conclusion the job never reached. It attested to nothing, unless
         // the reviewer's own sticky carries a skip notice naming this head:
-        // that goes on to the reviewed-SHA gate, which decides whether the
-        // last review stands for it (`reviewed-sha.ts`). The sticky is read
-        // once and shared with that gate.
+        // the reviewed-SHA gate decides whether an earlier review covers
+        // the head or whether nothing remained to review. Both gates use
+        // the same sticky read.
         earlySticky = await reviewerStamp(ctx, earlySticky);
         const noticeHead =
-          earlySticky?.skip == null || earlySticky.sha === ""
+          earlySticky?.skip == null
             ? ""
             : await resolveMarkerSha(earlySticky.skip.head);
         if (noticeHead !== report.apiHead) {
@@ -941,10 +970,14 @@ async function evaluateFresh(
     // Second witness: the reviewer's stamp must name THIS head, or the head
     // it reviewed before skipping this one unchanged (`reviewed-sha.ts`).
     const stop = await reviewedShaGate(
+      ctx.pr,
       report,
       marker,
       markerFull,
       sticky?.skip ?? null,
+      (proof) => {
+        unstampedSkipPolicy = proof;
+      },
     );
     if (stop?.state === "REVIEW_SKIPPED") {
       const rc = await stillOnHead();
