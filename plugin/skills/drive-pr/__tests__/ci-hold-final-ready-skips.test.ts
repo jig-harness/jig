@@ -6,83 +6,19 @@ import { expectSpawnExit } from "../../../../lib/test-helpers/expect-spawn-exit.
 import { writeFakeProgram } from "../../../../lib/test-helpers/fake-program.ts";
 import { scriptArgv } from "../../../../lib/test-helpers/script-argv.ts";
 import { stateDirIdentityToken } from "../scripts/lib/state/lease.ts";
-import { freshState } from "../scripts/lib/state/schema.ts";
 import { scopedStateDir } from "./scoped-state-dir.ts";
-import { writeState } from "./state-rows.ts";
+import {
+  HEAD,
+  RELEASED_TIMELINE,
+  runsWith,
+  seedReleasedHold,
+} from "./ci-hold-fixtures.ts";
 
-const HEAD = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
-const HOLD = "ci:hold";
 const HOLD_OVERLAY = join(import.meta.dir, "fixtures", "overlay.yaml");
-const RELEASED_AT = "2026-09-10T10:00:00Z";
-const RELEASED_TIMELINE = JSON.stringify([
-  [
-    {
-      node_id: "LE_released",
-      event: "unlabeled",
-      label: { name: HOLD },
-      actor: { login: "drive-user" },
-      created_at: RELEASED_AT,
-    },
-  ],
-]);
-
-function seedReleasedHold(stateDir: string): void {
-  writeState(stateDir, "999", {
-    ...freshState(999),
-    ciHold: {
-      phase: "released",
-      eventId: "LE_released",
-      createdAt: RELEASED_AT,
-      checkRunWatermark: 0,
-      source: "external",
-      actor: "drive-user",
-      head: HEAD,
-    },
-  });
-}
-
 function writeGhStub(path: string, body: string): void {
   const rest = body.replace(/^#!\/[^\n]*\n/, "");
   writeFakeProgram(path, `#!/usr/bin/env bash\n${rest}`);
 }
-
-const runsWith = (
-  testsConclusion: string,
-  schemaGateConclusion: string,
-): string =>
-  JSON.stringify([
-    {
-      check_runs: [
-        {
-          id: 1,
-          name: "code-quality-and-build",
-          head_sha: HEAD,
-          status: "completed",
-          conclusion: "success",
-          created_at: "2026-09-10T10:01:00Z",
-          started_at: "2026-09-10T10:01:00Z",
-        },
-        {
-          id: 2,
-          name: "tests",
-          head_sha: HEAD,
-          status: "completed",
-          conclusion: testsConclusion,
-          created_at: "2026-09-10T10:01:00Z",
-          started_at: "2026-09-10T10:01:00Z",
-        },
-        {
-          id: 3,
-          name: "Schema gate",
-          head_sha: HEAD,
-          status: "completed",
-          conclusion: schemaGateConclusion,
-          created_at: "2026-09-10T10:01:00Z",
-          started_at: "2026-09-10T10:01:00Z",
-        },
-      ],
-    },
-  ]);
 
 function withNewerRun(
   conclusion: string,

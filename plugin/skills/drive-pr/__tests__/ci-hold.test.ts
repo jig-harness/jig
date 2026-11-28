@@ -1,3 +1,10 @@
+import {
+  HEAD,
+  HOLD,
+  RELEASED_TIMELINE,
+  runsWith,
+  seedReleasedHold,
+} from "./ci-hold-fixtures.ts";
 import { scopedStateDir } from "./scoped-state-dir.ts";
 import { stateText, writeState } from "./state-rows.ts";
 import { describe, expect, it } from "bun:test";
@@ -20,42 +27,11 @@ import { expectSpawnExit } from "../../../../lib/test-helpers/expect-spawn-exit.
 import { writeFakeProgram } from "../../../../lib/test-helpers/fake-program.ts";
 import { scriptArgv } from "../../../../lib/test-helpers/script-argv.ts";
 
-const HEAD = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
-/** The hold label and required checks of the suite's consumer configuration. */
-const HOLD = "ci:hold";
 const REQUIRED = ["code-quality-and-build", "tests", "Schema gate"];
 /** The drive suite's consumer configuration, which declares both. */
 const HOLD_OVERLAY = join(import.meta.dir, "fixtures", "overlay.yaml");
 /** One required check on its own, for the single-check freshness cases. */
 const WITNESS = ["Schema gate"];
-
-const RELEASED_AT = "2026-09-10T10:00:00Z";
-const RELEASED_TIMELINE = JSON.stringify([
-  [
-    {
-      node_id: "LE_released",
-      event: "unlabeled",
-      label: { name: HOLD },
-      actor: { login: "drive-user" },
-      created_at: RELEASED_AT,
-    },
-  ],
-]);
-
-function seedReleasedHold(stateDir: string): void {
-  writeState(stateDir, "999", {
-    ...freshState(999),
-    ciHold: {
-      phase: "released",
-      eventId: "LE_released",
-      createdAt: RELEASED_AT,
-      checkRunWatermark: 0,
-      source: "external",
-      actor: "drive-user",
-      head: HEAD,
-    },
-  });
-}
 
 function writeGhStub(path: string, body: string): void {
   const guard = `#!/usr/bin/env bash
@@ -1624,44 +1600,6 @@ esac
       },
     );
   }
-
-  const runsWith = (
-    testsConclusion: string,
-    schemaGateConclusion: string,
-  ): string =>
-    JSON.stringify([
-      {
-        check_runs: [
-          {
-            id: 1,
-            name: "code-quality-and-build",
-            head_sha: HEAD,
-            status: "completed",
-            conclusion: "success",
-            created_at: "2026-09-10T10:01:00Z",
-            started_at: "2026-09-10T10:01:00Z",
-          },
-          {
-            id: 2,
-            name: "tests",
-            head_sha: HEAD,
-            status: "completed",
-            conclusion: testsConclusion,
-            created_at: "2026-09-10T10:01:00Z",
-            started_at: "2026-09-10T10:01:00Z",
-          },
-          {
-            id: 3,
-            name: "Schema gate",
-            head_sha: HEAD,
-            status: "completed",
-            conclusion: schemaGateConclusion,
-            created_at: "2026-09-10T10:01:00Z",
-            started_at: "2026-09-10T10:01:00Z",
-          },
-        ],
-      },
-    ]);
 
   it("reports ready over a genuinely green, unheld head", () => {
     const { bin, stateDir } = fakeGh(runsWith("success", "success"));
