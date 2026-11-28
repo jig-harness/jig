@@ -181,7 +181,10 @@ export function carriesFindingShape(
  * work. Its generated marker alone is deliberately insufficient: CodeRabbit
  * uses it for findings as well as acknowledgements.
  */
-export function carriesAcknowledgement(body: string): boolean {
+export function carriesAcknowledgement(
+  body: string,
+  qualifyingOutcome: (body: string) => unknown = () => null,
+): boolean {
   // Remove only real comment spans; visible text between or after them stays.
   const visible = body.replace(/<!--[\s\S]*?-->/gu, "\n");
   // A GitHub alert (`> [!WARNING]`) is a substantive finding, never an echo.
@@ -189,10 +192,22 @@ export function carriesAcknowledgement(body: string): boolean {
   const prose = visible
     .split(/\r\n|[\n\r\u2028\u2029]/u)
     .map((line) => line.trim())
-    .filter((line) => line !== "" && !line.startsWith(">"))
-    // Only a leading code-formatted mention is dropped; other code spans
-    // stay so a negation inside one still reaches the negative check.
-    .map((line) => line.replace(/^`[^`]*`\s*/u, "").trim());
+    .filter((line) => line !== "")
+    // A quoted line is ignored only when it echoes the author's outcome
+    // reply; other quoted text stays, so a quoted defect report keeps the
+    // acknowledgement from classifying as transparent.
+    .filter(
+      (line) =>
+        !(
+          line.startsWith(">") &&
+          qualifyingOutcome(line.replace(/^[>\s]+/u, "")) !== null
+        ),
+    )
+    .map((line) => line.replace(/^[>\s]+/u, ""))
+    // Only a leading code-formatted mention is dropped; every other code
+    // span stays so its content still reaches the checks below.
+    .map((line) => line.replace(/^`@[A-Za-z0-9_./-]+`\s*/u, "").trim())
+    .filter((line) => line !== "");
   const acknowledgement = prose.join(" ");
   if (acknowledgement === "") return false;
 
@@ -237,7 +252,8 @@ export function isTransparentFollowUp(
   return (
     bot.chatMarker !== null &&
     body.includes(bot.chatMarker) &&
-    (!bot.chatNeedsAcknowledgement || carriesAcknowledgement(body)) &&
+    (!bot.chatNeedsAcknowledgement ||
+      carriesAcknowledgement(body, qualifyingOutcome)) &&
     hasSeverityFormat(author, formats) &&
     !carriesFindingShape(body, author, formats)
   );

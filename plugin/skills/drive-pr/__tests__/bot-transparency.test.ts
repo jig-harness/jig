@@ -194,6 +194,14 @@ describe("a transparent follow-up", () => {
     ],
     ["a negation inside a code span", "Nothing further is `not` required."],
     [
+      "an ordinary quoted defect report",
+      "Thanks, nothing further is required.\n> The guard still accepts invalid input.",
+    ],
+    [
+      "a code-formatted defect report line",
+      "Thanks, nothing further is required.\n`The guard still accepts invalid input.`",
+    ],
+    [
       "feedback before a closing acknowledgement",
       "Thanks. The guard still permits unauthorized requests. Nothing further is required.",
     ],
