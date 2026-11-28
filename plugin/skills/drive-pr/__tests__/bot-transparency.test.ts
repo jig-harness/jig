@@ -194,6 +194,10 @@ describe("a transparent follow-up", () => {
     ],
     ["a negation inside a code span", "Nothing further is `not` required."],
     [
+      "feedback between two comments that each hold a backtick",
+      "Nothing further is required.\n<!-- ` --> The guard still accepts invalid input. <!-- ` -->",
+    ],
+    [
       "an ordinary quoted defect report",
       "Thanks, nothing further is required.\n> The guard still accepts invalid input.",
     ],

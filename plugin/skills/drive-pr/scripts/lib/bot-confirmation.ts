@@ -163,7 +163,13 @@ export function maskCode(body: string): string {
   const state: BlockState = { fence: null, prevBlank: true, indented: false };
   for (const line of body.split(/\r\n|[\n\r]/u))
     out.push(maskBlockLine(line, state));
-  return out.join("\n").replace(/(`+)[\s\S]*?(?<!`)\1(?!`)/gu, "\u0000");
+  // An HTML comment and a code span compete left to right: whichever opens
+  // first owns the text, so a backtick inside a comment is not a span.
+  return out
+    .join("\n")
+    .replace(/<!--[\s\S]*?-->|(`+)[\s\S]*?(?<!`)\1(?!`)/gu, (m) =>
+      m.startsWith("<!--") ? m : "\u0000",
+    );
 }
 
 interface BlockState {
