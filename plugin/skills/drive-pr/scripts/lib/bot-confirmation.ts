@@ -199,7 +199,7 @@ export function carriesAcknowledgement(body: string): boolean {
     "(?:nothing further|no further (?:action|changes?|feedback|work))(?:\\s+is)?\\s+(?:requested|needed|required)(?:\\s+on\\s+(?:this|the)\\s+thread)?";
   const sentences = acknowledgement.match(/[^.!?]+[.!?]?/gu) ?? [];
   const acknowledgementSentence = new RegExp(
-    `^(?:${noFurther}|(?:acknowledged?|confirm(?:ed|ing)?|noted|thanks?|thank you|understood)(?:\\s+(?:for|on)\\s+(?:the\\s+)?(?:update|fix|reply|confirmation))?(?:[:,]\\s*(?:the\\s+)?(?:fix|change|reply)\\s+is\\s+(?:noted|acknowledged))?(?:\\s*(?:,|and)\\s*)?${noFurther}|(?:acknowledged?|confirm(?:ed|ing)?|noted|thanks?|thank you|understood)(?:\\s+(?:for|on)\\s+(?:the\\s+)?(?:update|fix|reply|confirmation))?)[.!?]?$`,
+    `^(?:${noFurther}|(?:acknowledged?|confirm(?:ed|ing)?|noted|thanks?|thank you|understood)(?:\\s+(?:for|on)\\s+(?:the\\s+)?(?:update|fix|reply|confirmation))?(?:[:,]\\s*(?:the\\s+)?(?:fix|change|reply)\\s+is\\s+(?:noted|acknowledged))?(?:\\s*,\\s*and\\s+|\\s*,\\s*|\\s+and\\s+)?${noFurther}|(?:acknowledged?|confirm(?:ed|ing)?|noted|thanks?|thank you|understood)(?:\\s+(?:for|on)\\s+(?:the\\s+)?(?:update|fix|reply|confirmation))?)[.!?]?$`,
     "iu",
   );
 
