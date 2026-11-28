@@ -404,6 +404,19 @@ changes are marked **Breaking** and say what a consumer changes.
 - M0's skill-invocation fallback gate recognizes generated-file exemption banners
   within the first 5 lines after a leading frontmatter block of any length.
 
+## [0.327.1] - 2026-11-28
+
+### Changed
+
+- The configuration reference explains when a reviewer that skips drafts can
+  delay the merge-ready announcement after the drive converges.
+
+### Fixed
+
+- The review drive can finish on an unchanged pull request when a label event
+  skips a required check that already ran on the current commit and the pull
+  request has never had the CI hold label.
+
 ## [0.327.0] - 2026-11-28
 
 ### Added
@@ -11811,7 +11824,8 @@ warns.**
 - First packaged release of the `resolve-review-comments` skill, installed per
   worktree from a pinned release.
 
-[Unreleased]: https://github.com/jig-harness/jig/compare/v0.327.0...HEAD
+[Unreleased]: https://github.com/jig-harness/jig/compare/v0.327.1...HEAD
+[0.327.1]: https://github.com/jig-harness/jig/compare/v0.327.0...v0.327.1
 [0.327.0]: https://github.com/jig-harness/jig/compare/v0.326.0...v0.327.0
 [0.326.0]: https://github.com/jig-harness/jig/compare/v0.325.1...v0.326.0
 [0.325.1]: https://github.com/jig-harness/jig/compare/v0.325.0...v0.325.1
