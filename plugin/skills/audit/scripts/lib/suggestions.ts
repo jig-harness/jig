@@ -14,7 +14,17 @@ import {
   repoSlug,
   stacking,
 } from "../../../../shared/detect.ts";
+import { reviewerProfile } from "../../../../shared/reviewer-profiles.ts";
 import { at } from "./schema.ts";
+
+/** Whether `review.bots` is a list or a known reviewer app supplies its bot. */
+export function botsSupplied(config: Record<string, unknown>): boolean {
+  const app = at(config, "review.reviewer_app");
+  return (
+    Array.isArray(at(config, "review.bots")) ||
+    (typeof app === "string" && reviewerProfile(app)?.botLogin !== undefined)
+  );
+}
 
 /** A value the repository implies for one field, and the fact that shows it. */
 export interface Suggestion {

@@ -84,7 +84,6 @@ import {
 } from "../../../shared/consumer.ts";
 import { parseTrackerConfig } from "../../do-item/scripts/lib/tracker/config.ts";
 import { openTracker } from "../../do-item/scripts/lib/tracker/index.ts";
-import { reviewerProfile } from "../../../shared/reviewer-profiles.ts";
 import { trackerProbeable } from "./lib/tracker-probe.ts";
 import { trackerFindings, reachTracker } from "./lib/tracker-fit.ts";
 import { ghCall } from "../../../shared/proc.ts";
@@ -138,6 +137,7 @@ import {
   withoutAssignments,
 } from "../../../shared/detect.ts";
 import {
+  botsSupplied,
   catalogSuggestion,
   repoSlugSuggestion,
   stackingSuggestion,
@@ -770,20 +770,14 @@ async function reviewBotFindings(
   report: FitReport,
 ): Promise<Finding[]> {
   const authors = reviewerCounts(pulls);
-  const declaredBots = texts(at(config, "review.bots"), "login");
-  const findings: Finding[] = declaredBots
+  const findings: Finding[] = texts(at(config, "review.bots"), "login")
     .filter((bot) => !authors.has(normalLogin(bot)))
     .map((bot) => ({
       id: `contradiction:review.bots:${bot}`,
       severity: "warning",
       message: `review.bots names ${bot}, which reviewed or commented on none of the last ${pulls.length} merged pull requests`,
     }));
-  const app = at(config, "review.reviewer_app");
-  if (
-    Array.isArray(at(config, "review.bots")) ||
-    (typeof app === "string" && reviewerProfile(app)?.botLogin)
-  )
-    return findings;
+  if (botsSupplied(config)) return findings;
   const { found, unconfirmed } = await reviewBots(pulls, root);
   const bots = found.map((bot) =>
     suggest(

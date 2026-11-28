@@ -300,17 +300,11 @@ export function skipNoticeMarker(): string {
   );
 }
 
-/**
- * `review.bots` as entries, each a login or `{login, …markers}`; `undefined`
- * when neither a list nor a known reviewer app supplies entries. An explicit
- * list replaces the app default. Entries of another shape are dropped.
- */
+/** `review.bots` entries, else a known reviewer app's bot; else `undefined`. */
 export function reviewBotEntries(): (string | ReviewBot)[] | undefined {
   const bots = section("review").bots;
-  if (bots === undefined) {
-    const profile = reviewerProfile(reviewerApp());
-    return profile ? [reviewerBotLogin(reviewerApp())] : undefined;
-  }
+  if (bots === undefined && reviewerProfile(reviewerApp()))
+    return [reviewerBotLogin(reviewerApp())];
   if (!Array.isArray(bots)) return undefined;
   return bots.filter(
     (b): b is string | ReviewBot =>
@@ -320,11 +314,6 @@ export function reviewBotEntries(): (string | ReviewBot)[] | undefined {
         typeof (b as { login?: unknown }).login === "string" &&
         (b as { login: string }).login !== ""),
   );
-}
-
-/** Whether the consumer explicitly configured a bot list. */
-export function hasConfiguredReviewBots(): boolean {
-  return section("review").bots !== undefined;
 }
 
 /** `review.bots`: the logins the review skill treats as reviewers. */
