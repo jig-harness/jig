@@ -33,6 +33,7 @@ import {
   decodedPlist,
 } from "./job-environment.ts";
 import type { JobSpec } from "./job-spec.ts";
+import { unchangedLaunchdFile } from "./launchd-saved.ts";
 
 function cronMarker(spec: JobSpec): string {
   return `# ${spec.name}`;
@@ -851,6 +852,8 @@ async function restore(snapshot: SchedulerSnapshot): Promise<void> {
     await execute(["crontab", "-"], snapshot.files.crontab ?? "");
     return;
   }
+  const target = `gui/${process.getuid?.()}/${snapshot.spec.label}`;
+  if (unchangedLaunchdFile(snapshot) && (await launchdLoaded(target))) return;
   await stopReplacement(snapshot.scheduler === "launchd", snapshot.spec);
   for (const [path, text] of Object.entries(snapshot.files)) {
     const kept = snapshot.undecoded?.[path] ?? text;
