@@ -236,6 +236,25 @@ describe("a transparent follow-up", () => {
     ).toBe(false);
   });
 
+  test("a removed code span never completes a multiline confirmation marker", () => {
+    const bots = botMarkers([
+      {
+        login: "example-review[bot]",
+        confirmation_marker: "<!-- confirmed\n-->",
+      },
+    ]);
+    expect(
+      isTransparentFollowUp(
+        {
+          authorLogin: "example-review",
+          body: "<!-- confirmed`x`-->\nThe guard still permits unauthorized requests.",
+        },
+        qualifyingOutcome,
+        bots,
+      ),
+    ).toBe(false);
+  });
+
   test("the login matches without regard to case or a [bot] suffix", () => {
     expect(transparent("CodeRabbitAI[bot]", ACKNOWLEDGEMENT)).toBe(true);
   });

@@ -254,7 +254,7 @@ export function isTransparentFollowUp(
   if (carriesOutcome(body, qualifyingOutcome)) return false;
   if (
     bot.confirmationMarker !== null &&
-    body.replace(/`[^`]*`/gu, "\n").includes(bot.confirmationMarker)
+    body.replace(/`[^`]*`/gu, "\u0000").includes(bot.confirmationMarker)
   )
     return true;
   return (
