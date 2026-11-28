@@ -97,6 +97,12 @@ describe("a repository with no automated reviewer, against Team/Standard", () =>
       "Count only activity timestamped within that 90-day window",
     );
     expect(survey).toContain(
+      "review-related check results — check runs and equivalent forge status records",
+    );
+    expect(survey).toContain(
+      "a check-channel lookup that omitted check runs or equivalent commit-status records",
+    );
+    expect(survey).toContain(
       "Distinguish three states of missing host activity evidence",
     );
     expect(survey).toContain(
@@ -104,13 +110,22 @@ describe("a repository with no automated reviewer, against Team/Standard", () =>
     );
     expect(survey).toContain("materially unretained host history");
     expect(survey).toContain(
-      "routine turnover of ephemeral intermediate revisions does not make the census incomplete",
+      "ties a known reviewer trace to an unretained revision and that missing record could still change a required criterion's exact rung",
+    );
+    expect(survey).toContain(
+      "no independent evidence ties a reviewer trace to an unretained revision, routine turnover of ephemeral intermediate revisions alone does not make the census incomplete",
     );
     expect(survey).toContain(
       "that surviving record is sufficient to establish the active reviewers (or `absent` when none appear)",
     );
     expect(survey).toContain(
-      "inaccessible governing evidence about a confirmed reviewer",
+      "unavailable governing evidence applicable at the observation time for a confirmed reviewer",
+    );
+    expect(survey).toContain(
+      "Governing evidence must apply at the observation time",
+    );
+    expect(survey).toContain(
+      "never substitute current live hosted-app settings or current live branch-protection and required-check facts (including `fit.json`'s live forge facts)",
     );
     expect(survey).toContain(
       "branch-protection and ruleset rules visible only to an administrator",
@@ -123,16 +138,16 @@ describe("a repository with no automated reviewer, against Team/Standard", () =>
       "leave that criterion unresolved, and stop to report the audit incomplete",
     );
     expect(survey).toContain(
-      "unchecked channel, materially unretained host history, or inaccessible reviewer configuration or enforcement",
+      "unchecked channel, materially unretained host history, or unavailable or unretained-for-observation-time reviewer configuration or enforcement",
     );
     expect(survey).toContain(
       "Only where confirmed observations already fix the criterion's exact rung",
     );
     expect(survey).toContain(
-      "a confirmed in-scope reviewer is already proven `absent` from readable evidence",
+      "a confirmed in-scope reviewer is already proven `absent` from readable evidence applicable at the observation time",
     );
     expect(survey).toContain(
-      "never guessing `absent` for a confirmed reviewer whose unreadable settings could satisfy the criterion",
+      "never guessing `absent` for a confirmed reviewer whose unreadable or historically unretained settings could satisfy the criterion",
     );
     expect(survey).not.toContain(
       "a confirmed reviewer already fails the criterion",
@@ -140,12 +155,30 @@ describe("a repository with no automated reviewer, against Team/Standard", () =>
     expect(survey).not.toContain(
       "for either kind of missing evidence — an unchecked channel or unretained host history",
     );
+    const preamble = readFileSync(
+      `${root}references/survey-prompts/00-shared-preamble.md`,
+      "utf8",
+    )
+      .replace(/^>\s?/gm, "")
+      .replace(/\s+/g, " ");
+    expect(preamble).toContain(
+      "review-related check results — check runs and equivalent forge status records",
+    );
+    expect(preamble).toContain(
+      "`fit.json` reads current live host settings, not historical host state at that commit",
+    );
+    expect(preamble).toContain(
+      "do not treat live settings as historical enforcement",
+    );
     const skill = readFileSync(`${root}SKILL.md`, "utf8");
     expect(skill).toContain(
-      "materially unretained host history as distinguished from routine turnover of ephemeral intermediate revisions in survey 4",
+      "materially unretained host history including a known reviewer trace on an unretained revision as distinguished from routine turnover alone of ephemeral intermediate revisions in survey 4",
     );
     expect(skill).toContain(
-      "inaccessible configuration, policy source, or host enforcement for a confirmed reviewer",
+      "unavailable governing evidence applicable at the observation time for a confirmed reviewer",
+    );
+    expect(skill).toContain(
+      "missing historical settings in a historical audit even when current live settings or `fit.json` are readable",
     );
     expect(skill).toContain(
       "preserve and report the confirmed observations, close any unchecked channel or readable gap yourself",
@@ -154,10 +187,10 @@ describe("a repository with no automated reviewer, against Team/Standard", () =>
       "only where confirmed observations already fix the criterion's exact rung",
     );
     expect(skill).toContain(
-      "a confirmed in-scope reviewer already proven `absent` from readable evidence",
+      "a confirmed in-scope reviewer already proven `absent` from readable evidence applicable at the observation time",
     );
     expect(skill).toContain(
-      "never guessing `absent` when unreadable settings could satisfy the criterion",
+      "never guessing `absent` when unreadable or historically unretained settings could satisfy the criterion",
     );
     expect(skill).not.toContain(
       "where confirmed observations already settle the score",
@@ -168,6 +201,9 @@ describe("a repository with no automated reviewer, against Team/Standard", () =>
     const criteria = readFileSync(
       `${root}criteria/M7-pr-lifecycle-review.yaml`,
       "utf8",
+    );
+    expect(criteria).toContain(
+      "review-related check results — check runs and equivalent forge status records",
     );
     expect(criteria).toContain("with none, this is absent");
     expect(criteria).toContain(

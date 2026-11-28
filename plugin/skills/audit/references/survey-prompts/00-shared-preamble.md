@@ -21,7 +21,8 @@
 > advisory` lacks what a higher rung needs (usually CI): score what you
 > observe, no higher than the rung it names. When the draft begins with a
 > `# snapshot:` line, the audit scores that commit: read the repository's
-> files in the folder it names, not in the checkout.
+> files in the folder it names, not in the checkout (remember that `fit.json`
+> reads current live host settings, not historical host state at that commit).
 >
 > Return two things. First, your synthesis, as the survey prompt asks.
 > Second, answers for every criterion of **your survey's modules** that the
@@ -68,7 +69,7 @@ Calibration rules (learned from audit runs):
   app installation the host reports, a workflow that runs the tool, or
   host-side evidence of the app's reviews;
   "running" is shown by a workflow that runs it or host-side evidence of its
-  reviews (a named app's reviews, comments or check runs), as evidence: a configuration file alone shows intent, and one that already
+  reviews (a named app's or reviewer context's reviews, comments, or review-related check results — check runs and equivalent forge status records), as evidence: a configuration file alone shows intent, and one that already
   does Y is not a gap to recommend.
 - **Configured is not installed in every checkout.** A hook manager's
   configuration shows the hooks a checkout gets once the manager is
@@ -92,7 +93,12 @@ Calibration rules (learned from audit runs):
   guessing (auditors: prefer a full clone).
 - **Checked in does not mean required.** A CI workflow is a merge gate only
   when repository-host settings require its result. Take those settings from
-  `fit.json`; where it marks them unchecked, mark enforcement unchecked too.
+  `fit.json` when auditing the current integration tip; where it marks them
+  unchecked, or in a historical audit (`--at` or `# snapshot:`) where
+  `fit.json` reflects current live host settings rather than the audited
+  revision's observation time, do not treat live settings as historical
+  enforcement and mark historical enforcement unchecked or unavailable unless
+  historical host evidence confirms it.
 - **Do not reproduce secrets as evidence.** Report that a credential-bearing
   URL or config exists and name its location, but never print the credential.
 - **Stay in your survey's lane** to avoid double-counting: hooks/CI/lint
