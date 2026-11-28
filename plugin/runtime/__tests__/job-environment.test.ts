@@ -184,33 +184,25 @@ describe("the installed job's bytes, read only as UTF-8", () => {
     expect(refused.failure.reason).toContain("windows-1252");
   });
 
-  test("refuse bytes that are not UTF-8 even with no declared encoding", () => {
-    const bytes = Buffer.from(
-      job(`<?xml version="1.0"?>`, "zq-hidden-ä"),
-      "latin1",
-    );
-    const refused = carriedEnvironment(bytes, managed);
-    expect(refused.ok).toBe(false);
-    if (refused.ok) return;
-    expect(refused.failure.reason).toContain("not valid UTF-8");
-    expect(refused.failure.reason).not.toContain("zq-hidden");
-    // plutil cannot read XML whose bytes break its encoding: re-encoding can.
-    expect(refused.failure.reason).not.toContain("plutil -convert");
-    expect(refused.failure.reason).toContain("iconv -f");
-  });
-
-  test("refuse a job declaring UTF-8 whose bytes are Latin-1 with the re-encoding remedy", () => {
-    const bytes = Buffer.from(
-      job(`<?xml version="1.0" encoding="UTF-8"?>`, "zq-hidden-ä"),
-      "latin1",
-    );
-    const refused = carriedEnvironment(bytes, managed);
-    expect(refused.ok).toBe(false);
-    if (refused.ok) return;
-    expect(refused.failure.reason).toContain("iconv -f");
-    expect(refused.failure.reason).not.toContain("plutil -convert");
-    expect(refused.failure.reason).not.toContain("zq-hidden");
-  });
+  for (const [name, declaration] of [
+    ["even with no declared encoding", `<?xml version="1.0"?>`],
+    [
+      "though the job declares UTF-8, with the re-encoding remedy",
+      `<?xml version="1.0" encoding="UTF-8"?>`,
+    ],
+  ] as const) {
+    test(`refuse bytes that are not UTF-8 ${name}`, () => {
+      const bytes = Buffer.from(job(declaration, "zq-hidden-ä"), "latin1");
+      const refused = carriedEnvironment(bytes, managed);
+      expect(refused.ok).toBe(false);
+      if (refused.ok) return;
+      expect(refused.failure.reason).toContain("not valid UTF-8");
+      expect(refused.failure.reason).not.toContain("zq-hidden");
+      // plutil cannot read XML whose bytes break its encoding: re-encoding can.
+      expect(refused.failure.reason).not.toContain("plutil -convert");
+      expect(refused.failure.reason).toContain("iconv -f");
+    });
+  }
 
   test("keep a job that declares UTF-8 by its UTF8 alias", () => {
     const bytes = utf8(job(`<?xml version="1.0" encoding="UTF8"?>`, "ä"));
