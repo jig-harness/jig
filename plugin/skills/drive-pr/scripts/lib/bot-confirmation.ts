@@ -189,13 +189,14 @@ export function carriesAcknowledgement(
   const visible = body.replace(/<!--[\s\S]*?-->/gu, "\n");
   // A GitHub alert (`> [!WARNING]`) is a substantive finding, never an echo.
   if (/^\s*>\s*\[![A-Za-z]+\]/mu.test(visible)) return false;
+  let quotedOther = false;
   const prose = visible
     .split(/\r\n|[\n\r\u2028\u2029]/u)
     .map((line) => line.trim())
     .filter((line) => line !== "")
     // A quoted line is ignored only when it echoes the author's outcome
-    // reply; other quoted text stays, so a quoted defect report keeps the
-    // acknowledgement from classifying as transparent.
+    // reply; any other quoted line is neither acknowledgement evidence nor
+    // allowed beside it, so it is kept marked and rejects the whole body.
     .filter(
       (line) =>
         !(
@@ -203,13 +204,17 @@ export function carriesAcknowledgement(
           qualifyingOutcome(line.replace(/^[>\s]+/u, "")) !== null
         ),
     )
-    .map((line) => line.replace(/^[>\s]+/u, ""))
+    .filter((line) => {
+      if (!line.startsWith(">")) return true;
+      quotedOther = true;
+      return false;
+    })
     // Only a leading code-formatted mention is dropped; every other code
     // span stays so its content still reaches the checks below.
     .map((line) => line.replace(/^`@[A-Za-z0-9_./-]+`\s*/u, "").trim())
     .filter((line) => line !== "");
   const acknowledgement = prose.join(" ");
-  if (acknowledgement === "") return false;
+  if (quotedOther || acknowledgement === "") return false;
 
   const noFurther =
     "(?:nothing further|no further (?:action|changes?|feedback|work))(?:\\s+is)?\\s+(?:requested|needed|required)(?:\\s+on\\s+(?:this|the)\\s+thread)?";

@@ -197,6 +197,11 @@ describe("a transparent follow-up", () => {
       "an ordinary quoted defect report",
       "Thanks, nothing further is required.\n> The guard still accepts invalid input.",
     ],
+    ["a quoted acknowledgement line", "> Nothing further is required."],
+    [
+      "a quoted acknowledgement beside a real one",
+      "> Nothing further is required.\nThanks, nothing further is required.",
+    ],
     [
       "a code-formatted defect report line",
       "Thanks, nothing further is required.\n`The guard still accepts invalid input.`",
