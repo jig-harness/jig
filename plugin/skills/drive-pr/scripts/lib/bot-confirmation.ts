@@ -290,6 +290,18 @@ export function carriesAcknowledgement(
 }
 
 /**
+ * Does `masked` carry `marker` as a complete HTML comment of its own? A
+ * marker written inside a longer comment is that comment's text, so only a
+ * comment equal to the marker counts; a marker that is not itself a comment
+ * counts where it stands outside every comment.
+ */
+function carriesMarker(masked: string, marker: string): boolean {
+  if (!marker.startsWith("<!--"))
+    return masked.replace(/<!--[\s\S]*?-->/gu, "\n").includes(marker);
+  return (masked.match(/<!--[\s\S]*?-->/gu) ?? []).some((m) => m === marker);
+}
+
+/**
  * Is this comment, landing after a held reply, transparent to it? See the
  * module header. `bots` defaults to the configuration's; `formats` to the
  * severity formats in force.
@@ -308,7 +320,7 @@ export function isTransparentFollowUp(
   if (carriesOutcome(body, qualifyingOutcome)) return false;
   if (
     bot.confirmationMarker !== null &&
-    maskCode(body).includes(bot.confirmationMarker)
+    carriesMarker(maskCode(body), bot.confirmationMarker)
   )
     return true;
   return (

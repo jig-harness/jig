@@ -275,6 +275,19 @@ describe("a transparent follow-up", () => {
     ).toBe(false);
   });
 
+  test("a marker nested inside a longer HTML comment is not a confirmation", () => {
+    const m = CODERABBIT_CONFIRMATION_MARKER;
+    expect(
+      transparent(
+        "coderabbitai",
+        `<!-- \`${m}\` -->\nThe guard is still missing.`,
+      ),
+    ).toBe(false);
+    expect(
+      transparent("coderabbitai", `<!-- ${m} -->\nThe guard is still missing.`),
+    ).toBe(false);
+  });
+
   test("the login matches without regard to case or a [bot] suffix", () => {
     expect(transparent("CodeRabbitAI[bot]", ACKNOWLEDGEMENT)).toBe(true);
   });
