@@ -404,6 +404,12 @@ changes are marked **Breaking** and say what a consumer changes.
 - M0's skill-invocation fallback gate recognizes generated-file exemption banners
   within the first 5 lines after a leading frontmatter block of any length.
 
+## [0.328.1] - 2026-11-28
+
+### Fixed
+
+- Setting `review.reviewer_app: coderabbitai` selects CodeRabbit’s bot account by default for bot-thread discovery and safe chat acknowledgements. An explicit `review.bots` list replaces that default for bot-thread discovery and chat acknowledgements; reviewer evidence is read from `review.reviewer_app` and `review.reviewer_check_pattern` and is unaffected by `review.bots`.
+
 ## [0.328.0] - 2026-11-28
 
 ### Fixed
@@ -11866,7 +11872,8 @@ warns.**
 - First packaged release of the `resolve-review-comments` skill, installed per
   worktree from a pinned release.
 
-[Unreleased]: https://github.com/jig-harness/jig/compare/v0.328.0...HEAD
+[Unreleased]: https://github.com/jig-harness/jig/compare/v0.328.1...HEAD
+[0.328.1]: https://github.com/jig-harness/jig/compare/v0.328.0...v0.328.1
 [0.328.0]: https://github.com/jig-harness/jig/compare/v0.327.2...v0.328.0
 [0.327.2]: https://github.com/jig-harness/jig/compare/v0.327.1...v0.327.2
 [0.327.1]: https://github.com/jig-harness/jig/compare/v0.327.0...v0.327.1
