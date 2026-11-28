@@ -152,6 +152,53 @@ export interface ConfirmationCandidate {
   body: string | null;
 }
 
+/**
+ * `body` with every Markdown code construct replaced by a NUL: fenced blocks
+ * (backtick or tilde, any length), indented code blocks and code spans of any
+ * backtick-run length. Code is displayed text, never hidden markup or a
+ * marker, so the replacement stays visible to every later check.
+ */
+export function maskCode(body: string): string {
+  const out: string[] = [];
+  const state: BlockState = { fence: null, prevBlank: true, indented: false };
+  for (const line of body.split(/\r\n|[\n\r]/u))
+    out.push(maskBlockLine(line, state));
+  return out.join("\n").replace(/(`+)[\s\S]*?(?<!`)\1(?!`)/gu, "\u0000");
+}
+
+interface BlockState {
+  fence: { ch: string; len: number } | null;
+  prevBlank: boolean;
+  indented: boolean;
+}
+
+/** One line of `maskCode`'s block pass: the line, or NUL when it is code. */
+function maskBlockLine(line: string, st: BlockState): string {
+  if (maskFenceLine(line, st)) return "\u0000";
+  const blank = line.trim() === "";
+  const code =
+    !blank && /^(?: {4}|\t)/u.test(line) && (st.prevBlank || st.indented);
+  st.indented = code || (blank && st.indented);
+  st.prevBlank = blank;
+  return code ? "\u0000" : line;
+}
+
+/** Track fenced blocks; true when `line` is a fence line or inside one. */
+function maskFenceLine(line: string, st: BlockState): boolean {
+  if (st.fence !== null) {
+    const run = /^ {0,3}(`{3,}|~{3,})\s*$/u.exec(line)?.[1] ?? "";
+    if (run.startsWith(st.fence.ch) && run.length >= st.fence.len)
+      st.fence = null;
+    return true;
+  }
+  const openRun = /^ {0,3}(`{3,}|~{3,})/u.exec(line)?.[1];
+  if (openRun === undefined) return false;
+  st.fence = { ch: openRun.charAt(0), len: openRun.length };
+  st.prevBlank = false;
+  st.indented = false;
+  return true;
+}
+
 /** Does any unquoted line of `body` open with an outcome token? */
 function carriesOutcome(
   body: string,
@@ -186,7 +233,11 @@ export function carriesAcknowledgement(
   qualifyingOutcome: (body: string) => unknown = () => null,
 ): boolean {
   // Remove only real comment spans; visible text between or after them stays.
-  const visible = body.replace(/<!--[\s\S]*?-->/gu, "\n");
+  // A leading code-formatted mention is dropped before code is masked; every
+  // other code construct stays visible as a NUL.
+  const visible = maskCode(
+    body.replace(/^([ \t]*)`@[A-Za-z0-9_./-]+`[ \t]*/gmu, "$1"),
+  ).replace(/<!--[\s\S]*?-->/gu, "\n");
   // A GitHub alert (`> [!WARNING]`) is a substantive finding, never an echo.
   if (/^\s*>\s*\[![A-Za-z]+\]/mu.test(visible)) return false;
   let quotedOther = false;
@@ -209,9 +260,6 @@ export function carriesAcknowledgement(
       quotedOther = true;
       return false;
     })
-    // Only a leading code-formatted mention is dropped; every other code
-    // span stays so its content still reaches the checks below.
-    .map((line) => line.replace(/^`@[A-Za-z0-9_./-]+`\s*/u, "").trim())
     .filter((line) => line !== "");
   const acknowledgement = prose.join(" ");
   if (quotedOther || acknowledgement === "") return false;
@@ -254,7 +302,7 @@ export function isTransparentFollowUp(
   if (carriesOutcome(body, qualifyingOutcome)) return false;
   if (
     bot.confirmationMarker !== null &&
-    body.replace(/`[^`]*`/gu, "\u0000").includes(bot.confirmationMarker)
+    maskCode(body).includes(bot.confirmationMarker)
   )
     return true;
   return (

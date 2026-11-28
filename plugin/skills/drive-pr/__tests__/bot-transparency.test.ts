@@ -225,6 +225,22 @@ describe("a transparent follow-up", () => {
     ).toBe(false);
   });
 
+  test("a marker inside a double-backtick span or a fenced block is not a confirmation", () => {
+    const m = CODERABBIT_CONFIRMATION_MARKER;
+    for (const body of [
+      `Literal: \`\`${m}\`\` and the finding is still open.`,
+      `~~~\n${m}\n~~~\nThe finding is still open.`,
+      `\`\`\`\n${m}\n\`\`\`\nThe finding is still open.`,
+    ])
+      expect(transparent("coderabbitai", body)).toBe(false);
+    expect(transparent("coderabbitai", `${m}\nDone.`)).toBe(true);
+  });
+
+  test("an indented code line holding comment syntax stays visible beside an acknowledgement", () => {
+    const body = `${CODERABBIT_CHAT_MARKER}\nNothing further is required.\n\n    <!-- hidden? -->`;
+    expect(transparent("coderabbitai", body)).toBe(false);
+  });
+
   test("code spans removed from a body never join the text around them into the confirmation marker", () => {
     const m = CODERABBIT_CONFIRMATION_MARKER;
     const cut = Math.floor(m.length / 2);
