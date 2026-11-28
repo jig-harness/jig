@@ -517,15 +517,10 @@ export interface SchedulerSnapshot {
   scheduler: Scheduler;
   spec: JobSpec;
   files: Record<string, string | null>;
-  undecoded?: Record<string, UndecodedFile>;
+  undecoded?: Record<string, Uint8Array>;
   launcher: Record<string, string | null>;
   enabled: boolean;
   active: boolean;
-}
-/** A job file's exact bytes, and why they are not text a job is read from. */
-export interface UndecodedFile {
-  bytes: Uint8Array;
-  reason: string;
 }
 /** The launcher files in `directory` as they are now, `null` for one that is missing. */
 export function launcherSnapshotIn(
@@ -601,14 +596,15 @@ function readOptional(path: string): string | null {
 function readLaunchdJob(
   path: string,
   removal: boolean,
-): string | null | UndecodedFile {
+): string | null | Uint8Array {
   const bytes = readOptionalBytes(path);
   if (bytes === null) return null;
   const decoded = decodedPlist(bytes);
   if (!decoded.ok) {
-    const reason = `The installed job ${path} cannot be read: ${decoded.failure.reason}`;
-    if (removal) return { bytes, reason };
-    throw new GcError(reason);
+    if (removal) return bytes;
+    throw new GcError(
+      `The installed job ${path} cannot be read: ${decoded.failure.reason}`,
+    );
   }
   // The decoder drops a byte order mark; a restore must write it back.
   const bom = bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf;
@@ -779,7 +775,7 @@ async function readSnapshot(
     scheduler === "launchd"
       ? [`${LABEL}.plist`]
       : [`${spec.name}.service`, timerUnit(spec)];
-  const undecoded: Record<string, UndecodedFile> = {};
+  const undecoded: Record<string, Uint8Array> = {};
   const files = Object.fromEntries(
     names.map((name) => {
       const path = join(dir, name);
@@ -857,7 +853,7 @@ async function restore(snapshot: SchedulerSnapshot): Promise<void> {
   }
   await stopReplacement(snapshot.scheduler === "launchd", snapshot.spec);
   for (const [path, text] of Object.entries(snapshot.files)) {
-    const kept = snapshot.undecoded?.[path]?.bytes ?? text;
+    const kept = snapshot.undecoded?.[path] ?? text;
     if (kept === null) rmSync(path, { force: true });
     else writePrivate(path, kept);
   }

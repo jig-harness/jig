@@ -606,7 +606,7 @@ export function decodedPlist(bytes: Uint8Array): Outcome<string, "unreadable"> {
   } catch {
     return failed(
       "unreadable",
-      `its bytes are not valid UTF-8, the encoding it declares or XML's default; ${REENCODE}`,
+      `its bytes are not valid UTF-8 (the encoding it declares, or XML's default when it declares none); ${REENCODE}`,
     );
   }
 }

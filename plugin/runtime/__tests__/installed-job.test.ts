@@ -121,9 +121,7 @@ test("a launchd job kept only as bytes is present but never read as a job", () =
   const kept = {
     ...snapshot("launchd", {}),
     files: { [path]: null },
-    undecoded: {
-      [path]: { bytes: new Uint8Array([0x3c, 0xe9]), reason: "not UTF-8" },
-    },
+    undecoded: { [path]: new Uint8Array([0x3c, 0xe9]) },
   };
   expect(jobPresent(kept)).toBe(true);
   expect(readInstalledJob(kept)).toBeNull();
