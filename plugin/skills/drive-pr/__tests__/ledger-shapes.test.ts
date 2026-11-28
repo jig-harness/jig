@@ -73,6 +73,44 @@ test("a parked person is any GitHub login, an Enterprise Managed User's included
     if (!("body" in rendered)) throw new Error("the ledger did not render");
     return parseLedger(rendered.body);
   };
+  const readV3 = (person: string) => {
+    const rendered = renderLedger({
+      ...parked(person),
+      parked: [
+        { key: "t1", kind: "thread", reason: "why", round: 1, person },
+        {
+          key: "t2",
+          kind: "thread",
+          reason: "why",
+          round: 1,
+          person: "mona_acme",
+        },
+      ],
+    } as ReturnType<typeof ledger>);
+    if (!("body" in rendered)) throw new Error("the ledger did not render");
+    return parseLedger(rendered.body);
+  };
+  const readLegacy = (person: string) => {
+    const rendered = renderLedger({
+      ...parked(person),
+      parked: [
+        { key: "t1", kind: "thread", reason: "why", round: 1, person },
+        {
+          key: "t2",
+          kind: "thread",
+          reason: "why",
+          round: 1,
+          person: "mona_acme",
+        },
+      ],
+    } as ReturnType<typeof ledger>);
+    if (!("body" in rendered)) throw new Error("the ledger did not render");
+    return parseLedger(
+      rendered.body
+        .replaceAll('"ledgerVersion":3', '"ledgerVersion":2')
+        .replaceAll('"v":3', '"v":2'),
+    );
+  };
   for (const person of ["mona_acme", "Mona_ACME", "review-bot[bot]"]) {
     expect(matches(LEDGER_PAYLOAD_SHAPE, parked(person))).toBe(true);
     const got = read(person);
@@ -88,10 +126,12 @@ test("a parked person is any GitHub login, an Enterprise Managed User's included
     "_mona",
     "a".repeat(40),
     `${"a".repeat(39)}_acme`,
-    "mona-",
-    "mona--lisa_acme",
   ]) {
     expect(matches(LEDGER_PAYLOAD_SHAPE, parked(person))).toBe(false);
     expect(read(person)?.kind).toBe("malformed");
   }
+  for (const person of ["mona-", "mona--lisa_acme"])
+    expect(readV3(person)?.kind).toBe("malformed");
+  for (const person of ["mona-", "mona--lisa_acme"])
+    expect(readLegacy(person)?.kind).toBe("ledger");
 });

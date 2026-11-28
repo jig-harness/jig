@@ -599,9 +599,11 @@ make, use the entry's term instead.
 - **Enterprise Managed User** — a GitHub account that an enterprise
   manages through its identity provider: GitHub creates it when the
   identity provider provisions the user, from an identifier the identity
-  provider supplies, and its login joins a handle and the enterprise's
-  short code with an underscore (`mona_acme`), at most 39 characters in
-  all. Jig takes this login form where it reads an account's login on its
+  provider supplies. On GitHub.com, its visible login joins a handle and the
+  enterprise's short code with an underscore (`mona_acme`), at most 39
+  characters in all; other GitHub Enterprise Cloud deployments can present
+  a different visible form. Jig enforces the 39-character GitHub.com grammar
+  where it reads an account's login on its
   own (a served person, the signed-in login, a reviewer, a parked
   question's person, the owners a dashboard token answers for), but not
   where it reads a repository's owner out of a repository's name (an

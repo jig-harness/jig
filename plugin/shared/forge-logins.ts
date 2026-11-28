@@ -22,14 +22,28 @@ export function uniqueLogins(logins: readonly string[]): string[] {
 export const GITHUB_LOGIN_SOURCE =
   "(?=[A-Za-z0-9_-]{1,39}(?![A-Za-z0-9_-]))[A-Za-z0-9](?:-?[A-Za-z0-9])*(?:_[A-Za-z0-9]{3,8})?";
 
-/** An organization's name, with no leading or trailing hyphen. */
-const ORG_SOURCE = "[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?";
+/** Login grammar older Jig releases accepted in persisted forge identities. */
+export const LEGACY_GITHUB_LOGIN_SOURCE =
+  "[A-Za-z0-9][A-Za-z0-9-]{0,38}(?:_[A-Za-z0-9]{3,8})?";
+
+/** An organization's name, bounded like GitHub's login grammar. */
+const ORG_SOURCE =
+  "(?=[A-Za-z0-9-]{1,39}(?![A-Za-z0-9-]))[A-Za-z0-9](?:-?[A-Za-z0-9])*";
 
 /** The suffix GitHub gives an App's bot account (`example-bot[bot]`). */
 const BOT_SUFFIX_SOURCE = String.raw`(?:\[bot\])?`;
 
-const USER_LOGIN = new RegExp(`^${GITHUB_LOGIN_SOURCE}$`);
-const ANY_LOGIN = new RegExp(`^${GITHUB_LOGIN_SOURCE}${BOT_SUFFIX_SOURCE}$`);
+const ABSOLUTE_END = "(?![\\s\\S])";
+const USER_LOGIN = new RegExp(`^${GITHUB_LOGIN_SOURCE}${ABSOLUTE_END}`);
+const ANY_LOGIN = new RegExp(
+  `^${GITHUB_LOGIN_SOURCE}${BOT_SUFFIX_SOURCE}${ABSOLUTE_END}`,
+);
+const LEGACY_USER_LOGIN = new RegExp(
+  `^${LEGACY_GITHUB_LOGIN_SOURCE}${ABSOLUTE_END}`,
+);
+const LEGACY_ANY_LOGIN = new RegExp(
+  `^${LEGACY_GITHUB_LOGIN_SOURCE}${BOT_SUFFIX_SOURCE}${ABSOLUTE_END}`,
+);
 
 /**
  * Whether `value` is a bare GitHub login: no `@`, whitespace, slash or other
@@ -40,12 +54,16 @@ const ANY_LOGIN = new RegExp(`^${GITHUB_LOGIN_SOURCE}${BOT_SUFFIX_SOURCE}$`);
  */
 export function isGithubLogin(
   value: unknown,
-  options: { bot?: boolean } = {},
+  options: { bot?: boolean; legacy?: boolean } = {},
 ): value is string {
-  return (
-    typeof value === "string" &&
-    (options.bot === true ? ANY_LOGIN : USER_LOGIN).test(value)
-  );
+  const pattern = options.legacy
+    ? options.bot === true
+      ? LEGACY_ANY_LOGIN
+      : LEGACY_USER_LOGIN
+    : options.bot === true
+      ? ANY_LOGIN
+      : USER_LOGIN;
+  return typeof value === "string" && pattern.test(value);
 }
 
 /**
@@ -53,7 +71,7 @@ export function isGithubLogin(
  * name (never a managed user's), with or without `@`.
  */
 export const REVIEWER = new RegExp(
-  `^@?(?:${GITHUB_LOGIN_SOURCE}|${ORG_SOURCE}/[A-Za-z0-9._-]+)$`,
+  `^@?(?:${GITHUB_LOGIN_SOURCE}|${ORG_SOURCE}/[A-Za-z0-9._-]+)${ABSOLUTE_END}`,
 );
 
 /** A reviewer as `gh pr create --reviewer` takes it: without the `@`. */

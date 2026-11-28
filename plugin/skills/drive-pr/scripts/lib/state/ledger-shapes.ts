@@ -4,7 +4,10 @@ import { type Infer, s } from "../../../../../shared/shapes.ts";
 import { AUTONOMY_LEVELS } from "../../../../../shared/autonomy-values.ts";
 import type { ProbeStop } from "../status/probe-stop.ts";
 import { ANSWER_FORM_NAMES } from "../../../../../shared/decisions/decision-values.ts";
-import { GITHUB_LOGIN_SOURCE } from "../../../../../shared/forge-logins.ts";
+import {
+  GITHUB_LOGIN_SOURCE,
+  LEGACY_GITHUB_LOGIN_SOURCE,
+} from "../../../../../shared/forge-logins.ts";
 
 import {
   TAKEOVER_VERDICTS,
@@ -61,12 +64,26 @@ const parked = s.object({
   round: count,
   // A forge login; this mirrors the `isPerson` reader contract for producers.
   person: s.optional(
-    s.string({ pattern: `^${GITHUB_LOGIN_SOURCE}(?:\\[bot\\])?$` }),
+    s.string({ pattern: `^${GITHUB_LOGIN_SOURCE}(?:\\[bot\\])?(?![\\s\\S])` }),
   ),
   at: s.optional(text),
   class: s.optional(s.string({ pattern: "^[a-z][a-z0-9-]*$" })),
   record: s.optional(s.string({ pattern: "\\S" })),
   // Framing belongs to the provisional needs chapter; the park reader checks it.
+  decision: s.optional(s.object({})),
+  digest: s.optional(digest),
+});
+const legacyParked = s.object({
+  key,
+  kind: s.enum(["thread", "finding"]),
+  reason: nonempty,
+  round: count,
+  person: s.optional(
+    s.string({ pattern: `^${LEGACY_GITHUB_LOGIN_SOURCE}(?:\\[bot\\])?$` }),
+  ),
+  at: s.optional(text),
+  class: s.optional(s.string({ pattern: "^[a-z][a-z0-9-]*$" })),
+  record: s.optional(s.string({ pattern: "\\S" })),
   decision: s.optional(s.object({})),
   digest: s.optional(digest),
 });
@@ -256,6 +273,12 @@ export const LEDGER_PAYLOAD_FIELDS = {
   driver: LEDGER_DRIVER_SHAPE,
   narrative: texts,
   cut: texts,
+} as const;
+
+/** Versions 1 and 2 may carry a forge login their writers had accepted. */
+export const LEGACY_LEDGER_PAYLOAD_FIELDS = {
+  ...LEDGER_PAYLOAD_FIELDS,
+  parked: s.array(legacyParked),
 } as const;
 
 /** The envelope supplies generation and may supply ledgerVersion from its v. */

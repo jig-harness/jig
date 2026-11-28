@@ -18,6 +18,9 @@ release: minor
   parked person is longer than 39 characters or has a leading, trailing or
   doubled hyphen now reads as malformed. A reader of version 2 still
   accepts every version 3 ledger.
-  **Consumer action:** advised at machine. A tool that validates drive
-  ledgers against the published schema loads version 3, which takes only
-  GitHub's own login form.
+  **Consumer action:** required at configuration. Replace or remove a `dispatch.person`
+  value. A tool that loads protocol URLs must move from the withdrawn v2
+  URLs to v3; a tool that bundles a v2 schema can keep using its local copy.
+  A tool that validates drive ledgers against the schema loads
+  version 3, which takes only GitHub's own login form. Existing v1 and v2
+  ledger readers remain compatible with their previously accepted recipients.

@@ -558,7 +558,8 @@ export function isUsableState(v: unknown, pr: number): v is DriveState {
   if (typeof s.phase !== "string") return false;
   if (!hasUsableOptionalFields(s)) return false;
   if (!Array.isArray(s.parked)) return false;
-  if (!(s.parked as unknown[]).every(isParkedItem)) return false;
+  if (!(s.parked as unknown[]).every((parked) => isParkedItem(parked)))
+    return false;
   // Present AND well-typed, not "well-typed if present" — see `DriveState`.
   if (!isCount(s.attempts)) return false;
   if (typeof s.attemptsHead !== "string") return false;

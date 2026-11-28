@@ -167,6 +167,7 @@ The [record envelope](schemas/record-envelope.json) describes the shared
 fields. JSON records also have their own schemas: the
 [drive ledger](schemas/drive-ledger.json),
 [sent answer](schemas/drive-answer.json),
+[dispatch rearm request](schemas/dispatch-rearm-request.json),
 [claim marker](schemas/tracker-claim-marker.json),
 [claim outcome](schemas/tracker-claim-outcome.json),
 [attachment header](schemas/tracker-attachment.json) and

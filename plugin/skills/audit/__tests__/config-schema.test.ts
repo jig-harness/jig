@@ -1052,6 +1052,16 @@ test("dispatch.person accepts only usable recipient logins", () => {
     "team/person",
     "",
     "a".repeat(40),
+    "mona-",
+    "mona--lisa",
   ])
     expect(login.test(value)).toBe(false);
+  expect(checkConfig({ dispatch: { person: "mona_acme" } }, schema)).toEqual(
+    [],
+  );
+  expect(
+    checkConfig({ dispatch: { person: "mona-" } }, schema).map(
+      (finding) => finding.id,
+    ),
+  ).toEqual(["type:dispatch.person"]);
 });
