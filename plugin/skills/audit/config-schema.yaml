@@ -369,7 +369,7 @@ fields:
     items: { type: string, pattern: "^[a-z][a-z0-9-]*$" }
     read_by: [dispatch]
     repository_only: true
-    since: next
+    since: 0.326.0
   dispatch.labels.enabled:
     type: boolean
     default: false
@@ -555,7 +555,7 @@ fields:
     distinct: true
     repository_only: true
     read_by: [drive-pr]
-    since: next
+    since: 0.326.0
   review.code_scanning_severities:
     type: map
     nullable: true
