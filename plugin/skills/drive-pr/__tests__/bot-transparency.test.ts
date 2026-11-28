@@ -225,6 +225,17 @@ describe("a transparent follow-up", () => {
     ).toBe(false);
   });
 
+  test("code spans removed from a body never join the text around them into the confirmation marker", () => {
+    const m = CODERABBIT_CONFIRMATION_MARKER;
+    const cut = Math.floor(m.length / 2);
+    expect(
+      transparent(
+        "coderabbitai",
+        `${m.slice(0, cut)}\`x\`${m.slice(cut)}\nThe guard still permits unauthorized requests.`,
+      ),
+    ).toBe(false);
+  });
+
   test("the login matches without regard to case or a [bot] suffix", () => {
     expect(transparent("CodeRabbitAI[bot]", ACKNOWLEDGEMENT)).toBe(true);
   });
