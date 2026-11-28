@@ -9,7 +9,7 @@ objectives:
   - id: upstream-issues
     class: core
     purpose: Route eligible issues reported from consumer repositories (labeled source:upstream) into the core lane so field friction is prioritized ahead of unallocated backlog work
-    endState: Open source:upstream issues outside the urgent and assigned-bug lanes are ranked in the core lane ahead of unallocated non-upstream backlog items
+    endState: Ready source:upstream issues outside the urgent and assigned-bug lanes are ranked in the core lane ahead of ready unallocated non-upstream backlog items
     owner: jig maintainers
     epics:
       - scope: jig-harness/jig
