@@ -1709,9 +1709,15 @@ esac
     const { bin, stateDir } = fakeGh(
       withNewerRun("failure", "completed", "skipped"),
     );
-    expectSpawnExit(invoke(bin, stateDir), 0);
-    expectSpawnExit(invoke(bin, stateDir, true), 4);
-    expectSpawnExit(invoke(bin, stateDir, false, true), 4);
+    const ready = invoke(bin, stateDir);
+    expectSpawnExit(ready, 0);
+    expect(ready.stdout.toString().trim()).toBe("2026-09-10T10:01:00Z");
+    const strict = invoke(bin, stateDir, true);
+    expectSpawnExit(strict, 4);
+    expect(strict.stdout.toString()).toBe("");
+    const verified = invoke(bin, stateDir, false, true);
+    expectSpawnExit(verified, 4);
+    expect(verified.stdout.toString()).toBe("");
   });
 
   it.each([
@@ -1731,6 +1737,47 @@ esac
     const { bin, stateDir } = fakeGh(runsWith("success", "success"));
     expect(invoke(bin, stateDir).exitCode).toBe(0);
     expect(invoke(bin, stateDir, true).exitCode).toBe(0);
+  });
+
+  it("reports the start time from the final strict CI proof", () => {
+    const root = mkdtempSync(join(tmpdir(), "drive-pr-ci-hold-proof-time-"));
+    const bin = join(root, "bin");
+    const stateDir = scopedStateDir(join(root, "state"));
+    Bun.spawnSync(["mkdir", "-p", bin, stateDir]);
+    const gh = join(bin, "gh");
+    const calls = join(root, "check-runs-calls");
+    writeFileSync(calls, "0");
+    const firstRuns = runsWith("success", "success");
+    const [newerPage] = JSON.parse(firstRuns);
+    for (const run of newerPage.check_runs)
+      run.started_at = "2026-09-10T10:03:00Z";
+    const newerRuns = JSON.stringify([newerPage]);
+    writeGhStub(
+      gh,
+      `#!/bin/sh
+case "$1" in
+  pr) printf '%s\\n' '{"state":"OPEN","headRefOid":"${HEAD}","labels":[]}' ;;
+  api)
+    case "$*" in
+      *timeline*) printf '%s\\n' '[[]]' ;;
+      *'/status?'*) printf '%s\\n' '[{"statuses":[]}]' ;;
+      *)
+        n=$(cat ${calls})
+        echo $((n + 1)) > ${calls}
+        if [ "$n" -lt 2 ]; then
+          printf '%s\\n' '${firstRuns}'
+        else
+          printf '%s\\n' '${newerRuns}'
+        fi
+        ;;
+    esac ;;
+  *) exit 1 ;;
+esac
+`,
+    );
+    const result = invoke(bin, stateDir, true);
+    expectSpawnExit(result, 0);
+    expect(result.stdout.toString().trim()).toBe("2026-09-10T10:03:00Z");
   });
 
   it("DEFAULT (no --require-success) still reports ready over a completed-but-failed head — drive.ts depends on this", () => {
@@ -1757,7 +1804,9 @@ esac
     // — see announce-merge-ready.ts's own
     // finalCiProof() for why it, and not drive.ts, needs this.
     const { bin, stateDir } = fakeGh(runsWith("failure", "success"));
-    expect(invoke(bin, stateDir, true).exitCode).toBe(4);
+    const result = invoke(bin, stateDir, true);
+    expectSpawnExit(result, 4);
+    expect(result.stdout.toString()).toBe("");
   });
 
   it("--require-success refuses when the Schema gate witness itself completed with a non-success conclusion", () => {
@@ -1935,7 +1984,7 @@ case "$1" in
 esac
 `,
     );
-    expectSpawnExit(invoke(bin, stateDir, true), 4);
+    expect(invoke(bin, stateDir, true).exitCode).toBe(4);
   });
 
   it("catches a head change landing in the window stillCurrentForFinalReady's OWN timeline call spends on the network", () => {

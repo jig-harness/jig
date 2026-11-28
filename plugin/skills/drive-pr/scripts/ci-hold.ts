@@ -790,11 +790,25 @@ async function stillCurrentForFinalReady(
   persisted: Extract<CiHoldState, { phase: "released" }> | null,
   expectation: { emptyTimeline: true } | { latestTransitionId: string } | null,
   options: FinalProofOptions,
-): Promise<ProofRead> {
+): Promise<
+  { ok: true; startedAt: string | null } | Extract<ProofRead, { ok: false }>
+> {
   if (options.requireSuccess) {
     const proof = await finalCiProofGreen(head, persisted, options);
     if (!proof.ok) return proof;
+    const finalLive = await finalReadySnapshot(pr, head, expectation);
+    return finalLive === null
+      ? { ok: false }
+      : { ok: true, startedAt: proof.startedAt };
   }
+  return (await finalReadySnapshot(pr, head, expectation)) ?? { ok: false };
+}
+
+async function finalReadySnapshot(
+  pr: string,
+  head: string,
+  expectation: { emptyTimeline: true } | { latestTransitionId: string } | null,
+): Promise<{ ok: true; startedAt: null } | null> {
   // Timeline BEFORE head/state/held — putting the CI proof first and this
   // snapshot last is not enough if `snapshot()` (the head check) still runs
   // BEFORE `transitions()`: the head check is then not the temporally last
@@ -808,20 +822,20 @@ async function stillCurrentForFinalReady(
   // ordering puts that irreducible tail on the one fact worth protecting most.
   if (expectation !== null) {
     const finalTimeline = await transitions(pr);
-    if (finalTimeline === null) return { ok: false };
+    if (finalTimeline === null) return null;
     const timelineMatches =
       "emptyTimeline" in expectation
         ? finalTimeline.length === 0
         : latestOf(finalTimeline)?.id === expectation.latestTransitionId;
-    if (!timelineMatches) return { ok: false };
+    if (!timelineMatches) return null;
   }
   const finalLive = await snapshot(pr);
   return finalLive !== null &&
     finalLive.state === "OPEN" &&
     finalLive.head === head &&
     !finalLive.held
-    ? { ok: true }
-    : { ok: false };
+    ? { ok: true, startedAt: null }
+    : null;
 }
 
 async function verifyFinalHead(
@@ -841,7 +855,9 @@ async function verifyFinalHead(
     options,
   );
   if (!current.ok) return proofStop(current, options.classifyPending);
-  process.stdout.write(`${persisted?.createdAt ?? proof.startedAt ?? ""}\n`);
+  process.stdout.write(
+    `${persisted?.createdAt ?? current.startedAt ?? proof.startedAt ?? ""}\n`,
+  );
   return 0;
 }
 
