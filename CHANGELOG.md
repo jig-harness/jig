@@ -404,6 +404,21 @@ changes are marked **Breaking** and say what a consumer changes.
 - M0's skill-invocation fallback gate recognizes generated-file exemption banners
   within the first 5 lines after a leading frontmatter block of any length.
 
+## [0.327.2] - 2026-11-28
+
+### Fixed
+
+- `jig uninstall` can again remove a launchd job whose plist is not UTF-8.
+  The snapshot taken before a removal now keeps such a job's exact bytes
+  instead of refusing it, so the removal goes ahead, and a failed removal
+  puts the file back byte for byte. An install or `jig upgrade` still
+  refuses the job, as before.
+- When a launchd plist's bytes are not valid UTF-8 (for example ISO-8859-1
+  text with no encoding declared), the refusal now says to re-encode the
+  file as UTF-8 with `iconv`, since `plutil -convert xml1` cannot read that
+  file either. A plist that declares another encoding is still converted
+  with `plutil`.
+
 ## [0.327.1] - 2026-11-28
 
 ### Changed
@@ -11824,7 +11839,8 @@ warns.**
 - First packaged release of the `resolve-review-comments` skill, installed per
   worktree from a pinned release.
 
-[Unreleased]: https://github.com/jig-harness/jig/compare/v0.327.1...HEAD
+[Unreleased]: https://github.com/jig-harness/jig/compare/v0.327.2...HEAD
+[0.327.2]: https://github.com/jig-harness/jig/compare/v0.327.1...v0.327.2
 [0.327.1]: https://github.com/jig-harness/jig/compare/v0.327.0...v0.327.1
 [0.327.0]: https://github.com/jig-harness/jig/compare/v0.326.0...v0.327.0
 [0.326.0]: https://github.com/jig-harness/jig/compare/v0.325.1...v0.326.0
