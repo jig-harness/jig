@@ -44,7 +44,11 @@ export function writtenVersion(ledger: {
   // Version 2 remains safe only when no managed recipient is present.
   if (hasManagedRecipient && hasLegacyRecipient) return 3;
   if (hasLegacyRecipient) return OPERATOR_STOP_LEDGER_VERSION;
-  if (hasManagedRecipient) return LEDGER_VERSION;
+  // Version 3 already accepts the strict managed grammar. Keep that version
+  // when mirroring an existing v3 ledger so an ordinary rewrite does not
+  // require every older reader to understand v4.
+  if (hasManagedRecipient)
+    return ledger.ledgerVersion === 3 ? 3 : LEDGER_VERSION;
   if (ledger.driver.personStop === undefined) return ledger.ledgerVersion;
   return Math.max(ledger.ledgerVersion, OPERATOR_STOP_LEDGER_VERSION);
 }

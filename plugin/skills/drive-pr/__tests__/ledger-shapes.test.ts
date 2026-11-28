@@ -265,3 +265,27 @@ test("a parked managed person uses the narrowed ledger grammar", () => {
     "ledger",
   );
 });
+
+test("an existing v3 ledger with a strict managed recipient remains v3", () => {
+  const rendered = renderLedger({
+    ...ledger(),
+    ledgerVersion: 3,
+    parked: [
+      {
+        key: "t1",
+        kind: "thread",
+        reason: "why",
+        round: 1,
+        person: "mona_acme",
+      },
+    ],
+  });
+  expect("body" in rendered).toBe(true);
+  if (!("body" in rendered)) return;
+  expect(rendered.ledger.ledgerVersion).toBe(3);
+  const data = markerText(rendered.body, "drive-pr-ledger-data");
+  expect(data.ok).toBe(true);
+  if (!data.ok) return;
+  expect(matches(payloadShape(3), JSON.parse(data.value))).toBe(true);
+  expect(parseLedger(rendered.body)?.kind).toBe("ledger");
+});
