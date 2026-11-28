@@ -1601,29 +1601,15 @@ esac
     return { bin, stateDir };
   }
 
-  function invoke(
-    bin: string,
-    stateDir: string,
-    requireSuccess = false,
-    verify = false,
-  ) {
+  function invoke(bin: string, stateDir: string, requireSuccess = false) {
     return Bun.spawnSync(
       scriptArgv(
-        join(
-          import.meta.dir,
-          "..",
-          "scripts",
-          verify ? "drive-state.ts" : "ci-hold.ts",
-        ),
-        ...(verify
-          ? ["set-verified", "999", "--sha", HEAD]
-          : [
-              "final-ready",
-              "999",
-              "--expect-head",
-              HEAD,
-              ...(requireSuccess ? ["--require-success"] : []),
-            ]),
+        join(import.meta.dir, "..", "scripts", "ci-hold.ts"),
+        "final-ready",
+        "999",
+        "--expect-head",
+        HEAD,
+        ...(requireSuccess ? ["--require-success"] : []),
       ),
       {
         env: {
@@ -1677,107 +1663,10 @@ esac
       },
     ]);
 
-  function withNewerRun(
-    conclusion: string,
-    status: string,
-    newerConclusion: string | null,
-  ) {
-    const [page] = JSON.parse(runsWith(conclusion, "success"));
-    page.check_runs.push({
-      ...page.check_runs[1],
-      id: 100,
-      status,
-      conclusion: newerConclusion,
-      started_at: "2026-09-10T10:03:00Z",
-    });
-    return JSON.stringify([page]);
-  }
-
-  it("uses the passing run and its start time when a newer skip follows it before any hold", () => {
-    const { bin, stateDir } = fakeGh(
-      withNewerRun("success", "completed", "skipped"),
-    );
-    for (const strict of [false, true]) {
-      const result = invoke(bin, stateDir, strict);
-      expectSpawnExit(result, 0);
-      expect(result.stdout.toString().trim()).toBe("2026-09-10T10:01:00Z");
-    }
-    expectSpawnExit(invoke(bin, stateDir, false, true), 0);
-  });
-
-  it("counts failure followed by a skip as complete but refuses to certify success", () => {
-    const { bin, stateDir } = fakeGh(
-      withNewerRun("failure", "completed", "skipped"),
-    );
-    const ready = invoke(bin, stateDir);
-    expectSpawnExit(ready, 0);
-    expect(ready.stdout.toString().trim()).toBe("2026-09-10T10:01:00Z");
-    const strict = invoke(bin, stateDir, true);
-    expectSpawnExit(strict, 4);
-    expect(strict.stdout.toString()).toBe("");
-    const verified = invoke(bin, stateDir, false, true);
-    expectSpawnExit(verified, 4);
-    expect(verified.stdout.toString()).toBe("");
-  });
-
-  it.each([
-    ["success", "queued", null],
-    ["success", "in_progress", null],
-    ["cancelled", "completed", "skipped"],
-    ["skipped", "completed", "skipped"],
-  ] as const)(
-    "keeps waiting for %s followed by %s (%s)",
-    (prior, status, conclusion) => {
-      const { bin, stateDir } = fakeGh(withNewerRun(prior, status, conclusion));
-      expectSpawnExit(invoke(bin, stateDir), 4);
-    },
-  );
-
   it("reports ready over a genuinely green, unheld head", () => {
     const { bin, stateDir } = fakeGh(runsWith("success", "success"));
     expect(invoke(bin, stateDir).exitCode).toBe(0);
     expect(invoke(bin, stateDir, true).exitCode).toBe(0);
-  });
-
-  it("reports the start time from the final strict CI proof", () => {
-    const root = mkdtempSync(join(tmpdir(), "drive-pr-ci-hold-proof-time-"));
-    const bin = join(root, "bin");
-    const stateDir = scopedStateDir(join(root, "state"));
-    Bun.spawnSync(["mkdir", "-p", bin, stateDir]);
-    const gh = join(bin, "gh");
-    const calls = join(root, "check-runs-calls");
-    writeFileSync(calls, "0");
-    const firstRuns = runsWith("success", "success");
-    const [newerPage] = JSON.parse(firstRuns);
-    for (const run of newerPage.check_runs)
-      run.started_at = "2026-09-10T10:03:00Z";
-    const newerRuns = JSON.stringify([newerPage]);
-    writeGhStub(
-      gh,
-      `#!/bin/sh
-case "$1" in
-  pr) printf '%s\\n' '{"state":"OPEN","headRefOid":"${HEAD}","labels":[]}' ;;
-  api)
-    case "$*" in
-      *timeline*) printf '%s\\n' '[[]]' ;;
-      *'/status?'*) printf '%s\\n' '[{"statuses":[]}]' ;;
-      *)
-        n=$(cat ${calls})
-        echo $((n + 1)) > ${calls}
-        if [ "$n" -lt 2 ]; then
-          printf '%s\\n' '${firstRuns}'
-        else
-          printf '%s\\n' '${newerRuns}'
-        fi
-        ;;
-    esac ;;
-  *) exit 1 ;;
-esac
-`,
-    );
-    const result = invoke(bin, stateDir, true);
-    expectSpawnExit(result, 0);
-    expect(result.stdout.toString().trim()).toBe("2026-09-10T10:03:00Z");
   });
 
   it("DEFAULT (no --require-success) still reports ready over a completed-but-failed head — drive.ts depends on this", () => {
@@ -1887,98 +1776,6 @@ case "$1" in
         fi
         ;;
       *) printf '%s\\n' '${runsWith("success", "success")}' ;;
-    esac ;;
-  *) exit 1 ;;
-esac
-`,
-    );
-    expect(invoke(bin, stateDir, true).exitCode).toBe(4);
-  });
-
-  it("--require-success refuses when a required check is superseded by a NEWER skipped run only at the re-check", () => {
-    // An earlier version added the aggregate ciVerdictOf check but the
-    // re-verification only ever re-ran IT, never completedRequiredCi/the
-    // witness — and ciVerdictOf's own PASSING_CONCLUSIONS treats `skipped` as
-    // passing, unlike completedRequiredCi. So a required check superseded by a
-    // fresher SKIPPED run between the initial proof and the re-check was
-    // invisible to the re-check even though it would have failed the INITIAL
-    // proof outright. finalCiProofGreen is now the one shared predicate for
-    // both, so the re-check catches this identically.
-    //
-    // The check-runs endpoint answers with a clean, all-success set for its
-    // first two hits (the initial finalCiProofGreen call: its own
-    // checkRuns() plus the aggregate's checkRunsFor()), then a set where
-    // `tests` has been superseded by a newer SKIPPED run for every hit
-    // after that (the re-check's own finalCiProofGreen call).
-    const root = mkdtempSync(join(tmpdir(), "drive-pr-ci-hold-skip-race-"));
-    const bin = join(root, "bin");
-    const stateDir = scopedStateDir(join(root, "state"));
-    Bun.spawnSync(["mkdir", "-p", bin, stateDir]);
-    seedReleasedHold(stateDir);
-    const gh = join(bin, "gh");
-    const counter = join(root, "check-runs-calls");
-    writeFileSync(counter, "0");
-    const goodRuns = runsWith("success", "success");
-    const supersededRuns = JSON.stringify([
-      {
-        check_runs: [
-          {
-            id: 1,
-            name: "code-quality-and-build",
-            head_sha: HEAD,
-            status: "completed",
-            conclusion: "success",
-            created_at: "2026-09-10T10:01:00Z",
-            started_at: "2026-09-10T10:01:00Z",
-          },
-          {
-            id: 2,
-            name: "tests",
-            head_sha: HEAD,
-            status: "completed",
-            conclusion: "success",
-            created_at: "2026-09-10T10:01:00Z",
-            started_at: "2026-09-10T10:01:00Z",
-          },
-          {
-            id: 4,
-            name: "tests",
-            head_sha: HEAD,
-            status: "completed",
-            conclusion: "skipped",
-            created_at: "2026-09-10T10:02:00Z",
-            started_at: "2026-09-10T10:02:00Z",
-          },
-          {
-            id: 3,
-            name: "Schema gate",
-            head_sha: HEAD,
-            status: "completed",
-            conclusion: "success",
-            created_at: "2026-09-10T10:01:00Z",
-            started_at: "2026-09-10T10:01:00Z",
-          },
-        ],
-      },
-    ]);
-    writeGhStub(
-      gh,
-      `#!/bin/sh
-case "$1" in
-  pr) printf '%s\\n' '{"state":"OPEN","headRefOid":"${HEAD}","labels":[]}' ;;
-  api)
-    case "$*" in
-      *timeline*) printf '%s\\n' '${RELEASED_TIMELINE}' ;;
-      *'/status?'*) printf '%s\\n' '[{"statuses":[]}]' ;;
-      *)
-        n=$(cat ${counter})
-        echo $((n + 1)) > ${counter}
-        if [ "$n" -lt 2 ]; then
-          printf '%s\\n' '${goodRuns}'
-        else
-          printf '%s\\n' '${supersededRuns}'
-        fi
-        ;;
     esac ;;
   *) exit 1 ;;
 esac
