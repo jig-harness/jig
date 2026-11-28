@@ -404,6 +404,18 @@ changes are marked **Breaking** and say what a consumer changes.
 - M0's skill-invocation fallback gate recognizes generated-file exemption banners
   within the first 5 lines after a leading frontmatter block of any length.
 
+## [0.325.1] - 2026-11-28
+
+### Fixed
+
+- Reinstalling or upgrading a launchd job no longer alters a variable a
+  person added to it when the installed plist is not UTF-8. Jig read the job
+  as UTF-8 whatever its XML declaration said, so a non-ASCII value in an
+  ISO-8859-1 plist was changed and written back. The install now refuses a
+  job, and `jig upgrade` refuses to refresh one, that declares an encoding
+  other than UTF-8 or whose bytes are not
+  valid UTF-8, and says to convert it with `plutil -convert xml1` first.
+
 ## [0.325.0] - 2026-11-28
 
 ### Fixed
@@ -11759,7 +11771,8 @@ warns.**
 - First packaged release of the `resolve-review-comments` skill, installed per
   worktree from a pinned release.
 
-[Unreleased]: https://github.com/jig-harness/jig/compare/v0.325.0...HEAD
+[Unreleased]: https://github.com/jig-harness/jig/compare/v0.325.1...HEAD
+[0.325.1]: https://github.com/jig-harness/jig/compare/v0.325.0...v0.325.1
 [0.325.0]: https://github.com/jig-harness/jig/compare/v0.324.1...v0.325.0
 [0.324.1]: https://github.com/jig-harness/jig/compare/v0.324.0...v0.324.1
 [0.324.0]: https://github.com/jig-harness/jig/compare/v0.323.3...v0.324.0
