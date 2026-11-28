@@ -8,42 +8,31 @@ export function uniqueLogins(logins: readonly string[]): string[] {
 }
 
 /**
- * A GitHub login, as a pattern source without anchors: at most 39
- * characters in all, letters and digits with single hyphens between them
- * (none leading, trailing or doubled), and optionally one underscore and a
- * three-to-eight character alphanumeric short code, the form of an
- * Enterprise Managed User's login (`<handle>_<shortcode>`, such as
- * `mona_acme`). The short code counts toward the 39. No other underscore is
- * taken. The lookahead bounds the length, so whatever follows the login in
- * a larger pattern (`[bot]`, `/`, the end) must not be a login character.
- * A schema that cannot import this module (the audit's configuration
- * schema) spells the same source out.
+ * A GitHub login without the managed form's short code, as a pattern source
+ * without anchors: the login of an account that is not an Enterprise Managed
+ * User, and the grammar a record shaped before managed logins were taken
+ * still holds to.
  */
-export const GITHUB_LOGIN_SOURCE =
-  "(?=[A-Za-z0-9_-]{1,39}(?![A-Za-z0-9_-]))[A-Za-z0-9](?:-?[A-Za-z0-9])*(?:_[A-Za-z0-9]{3,8})?";
+export const GITHUB_UNMANAGED_LOGIN_SOURCE = "[A-Za-z0-9][A-Za-z0-9-]{0,38}";
 
-/** Login grammar older Jig releases accepted in persisted forge identities. */
-export const LEGACY_GITHUB_LOGIN_SOURCE =
-  "[A-Za-z0-9][A-Za-z0-9-]{0,38}(?:_[A-Za-z0-9]{3,8})?";
+/**
+ * A GitHub login, as a pattern source without anchors: a letter or digit,
+ * then up to 38 letters, digits or hyphens, and optionally one underscore
+ * and a three-to-eight character alphanumeric short code, the form of an
+ * Enterprise Managed User's login (`<handle>_<shortcode>`, such as
+ * `mona_acme`). No other underscore is taken. A schema that cannot import
+ * this module (the audit's configuration schema) spells the same source out.
+ */
+export const GITHUB_LOGIN_SOURCE = `${GITHUB_UNMANAGED_LOGIN_SOURCE}(?:_[A-Za-z0-9]{3,8})?`;
 
-/** An organization's name, bounded like GitHub's login grammar. */
-const ORG_SOURCE =
-  "(?=[A-Za-z0-9-]{1,39}(?![A-Za-z0-9-]))[A-Za-z0-9](?:-?[A-Za-z0-9])*";
+/** An organization's name, with no leading or trailing hyphen. */
+const ORG_SOURCE = "[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?";
 
 /** The suffix GitHub gives an App's bot account (`example-bot[bot]`). */
 const BOT_SUFFIX_SOURCE = String.raw`(?:\[bot\])?`;
 
-const ABSOLUTE_END = "(?![\\s\\S])";
-const USER_LOGIN = new RegExp(`^${GITHUB_LOGIN_SOURCE}${ABSOLUTE_END}`);
-const ANY_LOGIN = new RegExp(
-  `^${GITHUB_LOGIN_SOURCE}${BOT_SUFFIX_SOURCE}${ABSOLUTE_END}`,
-);
-const LEGACY_USER_LOGIN = new RegExp(
-  `^${LEGACY_GITHUB_LOGIN_SOURCE}${ABSOLUTE_END}`,
-);
-const LEGACY_ANY_LOGIN = new RegExp(
-  `^${LEGACY_GITHUB_LOGIN_SOURCE}${BOT_SUFFIX_SOURCE}${ABSOLUTE_END}`,
-);
+const USER_LOGIN = new RegExp(`^${GITHUB_LOGIN_SOURCE}$`);
+const ANY_LOGIN = new RegExp(`^${GITHUB_LOGIN_SOURCE}${BOT_SUFFIX_SOURCE}$`);
 
 /**
  * Whether `value` is a bare GitHub login: no `@`, whitespace, slash or other
@@ -54,16 +43,12 @@ const LEGACY_ANY_LOGIN = new RegExp(
  */
 export function isGithubLogin(
   value: unknown,
-  options: { bot?: boolean; legacy?: boolean } = {},
+  options: { bot?: boolean } = {},
 ): value is string {
-  const pattern = options.legacy
-    ? options.bot === true
-      ? LEGACY_ANY_LOGIN
-      : LEGACY_USER_LOGIN
-    : options.bot === true
-      ? ANY_LOGIN
-      : USER_LOGIN;
-  return typeof value === "string" && pattern.test(value);
+  return (
+    typeof value === "string" &&
+    (options.bot === true ? ANY_LOGIN : USER_LOGIN).test(value)
+  );
 }
 
 /**
@@ -71,7 +56,7 @@ export function isGithubLogin(
  * name (never a managed user's), with or without `@`.
  */
 export const REVIEWER = new RegExp(
-  `^@?(?:${GITHUB_LOGIN_SOURCE}|${ORG_SOURCE}/[A-Za-z0-9._-]+)${ABSOLUTE_END}`,
+  `^@?(?:${GITHUB_LOGIN_SOURCE}|${ORG_SOURCE}/[A-Za-z0-9._-]+)$`,
 );
 
 /** A reviewer as `gh pr create --reviewer` takes it: without the `@`. */

@@ -404,6 +404,32 @@ changes are marked **Breaking** and say what a consumer changes.
 - M0's skill-invocation fallback gate recognizes generated-file exemption banners
   within the first 5 lines after a leading frontmatter block of any length.
 
+## [0.325.0] - 2026-11-28
+
+### Fixed
+
+- A drive ledger at version 1 or 2 whose parked question names an
+  [Enterprise Managed User](GLOSSARY.md) login (`mona_acme`) as its person
+  now reads as damaged: Jig writes such a ledger at version 3 only, so an
+  earlier version naming one comes from no writer that follows the format.
+- **Breaking:** The [hidden comment markers](plugin/protocol/comment-markers.md)
+  protocol is now version 3. Its drive-ledger schema has one alternative per
+  group of ledger versions and takes a managed login as a parked question's
+  person only at ledger version 3. The chapter now also lists the re-arm
+  request's schema. The version 2 data file and schema addresses on the site
+  are withdrawn. **Consumer action:** required at machine. A program that
+  loads the comment-markers schemas or data file from the site moves to the
+  version 3 addresses, or loads its own copy of version 2 as
+  [Earlier versions are withdrawn](plugin/protocol/README.md#earlier-versions-are-withdrawn)
+  says. **Detect:** `text:protocol/comment-markers/v2`.
+
+## [0.324.1] - 2026-11-28
+
+### Fixed
+
+- Filing drafts whose labels require an epic now checks the actual issue type
+  and create screen together, so a field the screen omits can be left blank.
+
 ## [0.324.0] - 2026-11-28
 
 ### Changed
@@ -11733,7 +11759,9 @@ warns.**
 - First packaged release of the `resolve-review-comments` skill, installed per
   worktree from a pinned release.
 
-[Unreleased]: https://github.com/jig-harness/jig/compare/v0.324.0...HEAD
+[Unreleased]: https://github.com/jig-harness/jig/compare/v0.325.0...HEAD
+[0.325.0]: https://github.com/jig-harness/jig/compare/v0.324.1...v0.325.0
+[0.324.1]: https://github.com/jig-harness/jig/compare/v0.324.0...v0.324.1
 [0.324.0]: https://github.com/jig-harness/jig/compare/v0.323.3...v0.324.0
 [0.323.3]: https://github.com/jig-harness/jig/compare/v0.323.2...v0.323.3
 [0.323.2]: https://github.com/jig-harness/jig/compare/v0.323.1...v0.323.2

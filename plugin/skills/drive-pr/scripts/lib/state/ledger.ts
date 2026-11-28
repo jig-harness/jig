@@ -126,8 +126,7 @@ export type {
 } from "./ledger-shapes.ts";
 import {
   LEDGER_DRIVER_SHAPE,
-  LEDGER_PAYLOAD_FIELDS,
-  LEGACY_LEDGER_PAYLOAD_FIELDS,
+  ledgerPayloadFields,
   type LedgerHeld,
   type LedgerDriver,
   type LedgerClaimRef,
@@ -506,16 +505,14 @@ function isLedgerDriver(v: unknown): v is LedgerDriver {
 }
 
 /** The fields of a version-1 ledger, each checked; `''` when all hold. */
-function isParkedList(v: unknown, legacy = false): boolean {
-  return Array.isArray(v) && v.every((item) => isParkedItem(item, legacy));
+function isParkedList(v: unknown): boolean {
+  return Array.isArray(v) && v.every(isParkedItem);
 }
 
 function ledgerFault(v: Record<string, unknown>): string {
-  const legacy = (v.ledgerVersion as number) < 3;
-  const fields = legacy ? LEGACY_LEDGER_PAYLOAD_FIELDS : LEDGER_PAYLOAD_FIELDS;
   // These checks interpret fields after their shared JSON descriptions hold.
   const semantic: Record<string, () => boolean> = {
-    parked: () => isParkedList(v.parked, legacy),
+    parked: () => isParkedList(v.parked),
     takeovers: () =>
       Array.isArray(v.takeovers) &&
       v.takeovers.every(
@@ -534,7 +531,7 @@ function ledgerFault(v: Record<string, unknown>): string {
     roundsGranted: () => isOptionalRetryCount(v.roundsGranted),
     driver: () => isLedgerDriver(v.driver),
   };
-  return Object.entries(fields)
+  return Object.entries(ledgerPayloadFields(v.ledgerVersion))
     .filter(
       ([name, shape]) =>
         name !== "ledgerVersion" &&
