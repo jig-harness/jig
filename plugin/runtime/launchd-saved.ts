@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import type { SchedulerSnapshot } from "./scheduler.ts";
 
 /**
@@ -12,10 +12,6 @@ export function unchangedLaunchdFile(
   if (snapshot.scheduler !== "launchd" || !snapshot.active || !path)
     return null;
   const kept = snapshot.undecoded?.[path] ?? snapshot.files[path];
-  if (kept == null) return null;
-  try {
-    return Buffer.from(kept).equals(readFileSync(path)) ? path : null;
-  } catch {
-    return null;
-  }
+  if (kept == null || !existsSync(path)) return null;
+  return Buffer.from(kept).equals(readFileSync(path)) ? path : null;
 }
