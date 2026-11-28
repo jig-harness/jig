@@ -238,3 +238,108 @@ console.log(JSON.stringify({ label: spec.label, text: read.ok ? Object.values(re
   );
   expect(report.text).toBe(`\uFEFF${xml}`);
 });
+
+test("a removal snapshots a launchd job that is not UTF-8 and restores its exact bytes", () => {
+  const home = mkdtempSync(join(tmpdir(), "gc-launchd-remove-"));
+  const agents = join(home, "Library/LaunchAgents");
+  mkdirSync(agents, { recursive: true });
+  const installed = join(home, "installed.plist");
+  const driver = join(home, "driver.ts");
+  writeFileSync(
+    driver,
+    `import { readFileSync, rmSync } from "node:fs";
+import { restoreScheduler, snapshotScheduler } from ${JSON.stringify(scheduler)};
+import { jobPresent, readInstalledJob } from ${JSON.stringify(resolve(import.meta.dir, "../installed-job.ts"))};
+import { gcJobSpec } from ${JSON.stringify(gcJob)};
+const spec = gcJobSpec();
+const path = ${JSON.stringify(agents)} + "/" + spec.label + ".plist";
+if (process.argv[2] === "label") { console.log(JSON.stringify({ label: spec.label })); process.exit(0); }
+const strict = await snapshotScheduler("launchd", spec);
+const read = await snapshotScheduler("launchd", spec, { removal: true });
+if (!read.ok) { console.error(read.failure.reason); process.exit(1); }
+const present = jobPresent(read.value);
+const job = readInstalledJob(read.value);
+// Stand in for the removal, then a failure after it that rolls it back.
+rmSync(path);
+const restored = await restoreScheduler(read.value);
+console.log(JSON.stringify({ strict: strict.ok, present, job, restored: restored.ok, same: Buffer.compare(readFileSync(path), readFileSync(${JSON.stringify(installed)})) === 0 }));
+`,
+  );
+  const bin = join(home, "bin");
+  mkdirSync(bin);
+  writeFileSync(join(bin, "launchctl"), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+  const run = (...args: string[]) =>
+    Bun.spawnSync([process.execPath, driver, ...args], {
+      env: { ...process.env, HOME: home, PATH: `${bin}:${process.env.PATH}` },
+    });
+  const label = JSON.parse(
+    run("label").stdout.toString().trim().split("\n").at(-1) ?? "",
+  ).label as string;
+  const bytes = Buffer.concat([
+    Buffer.from('<?xml version="1.0"?><plist><dict><key>A</key><string>'),
+    Buffer.from([0xe9]),
+    Buffer.from("</string></dict></plist>"),
+  ]);
+  writeFileSync(installed, bytes);
+  writeFileSync(join(agents, `${label}.plist`), bytes);
+  const done = run();
+  expectSpawnExit(done, 0);
+  const report = JSON.parse(
+    done.stdout.toString().trim().split("\n").at(-1) ?? "",
+  );
+  expect(report).toEqual({
+    strict: false,
+    present: true,
+    job: null,
+    restored: true,
+    same: true,
+  });
+});
+
+test("a rollback leaves a loaded launchd job running when its file was never changed", () => {
+  const home = mkdtempSync(join(tmpdir(), "gc-launchd-untouched-"));
+  const agents = join(home, "Library/LaunchAgents");
+  mkdirSync(agents, { recursive: true });
+  const log = join(home, "launchctl.log");
+  const driver = join(home, "driver.ts");
+  writeFileSync(
+    driver,
+    `import { restoreScheduler, snapshotScheduler } from ${JSON.stringify(scheduler)};
+import { gcJobSpec } from ${JSON.stringify(gcJob)};
+const spec = gcJobSpec();
+if (process.argv[2] === "label") { console.log(JSON.stringify({ label: spec.label })); process.exit(0); }
+const read = await snapshotScheduler("launchd", spec, { removal: true });
+if (!read.ok) { console.error(read.failure.reason); process.exit(1); }
+const restored = await restoreScheduler(read.value);
+console.log(JSON.stringify({ restored: restored.ok }));
+`,
+  );
+  const bin = join(home, "bin");
+  mkdirSync(bin);
+  writeFileSync(
+    join(bin, "launchctl"),
+    `#!/bin/sh\necho "$@" >> ${log}\nexit 0\n`,
+    { mode: 0o755 },
+  );
+  const run = (...args: string[]) =>
+    Bun.spawnSync([process.execPath, driver, ...args], {
+      env: { ...process.env, HOME: home, PATH: `${bin}:${process.env.PATH}` },
+    });
+  const label = JSON.parse(
+    run("label").stdout.toString().trim().split("\n").at(-1) ?? "",
+  ).label as string;
+  writeFileSync(
+    join(agents, `${label}.plist`),
+    Buffer.concat([
+      Buffer.from("<plist>"),
+      Buffer.from([0xe9]),
+      Buffer.from("</plist>"),
+    ]),
+  );
+  const done = run();
+  expectSpawnExit(done, 0);
+  const calls = readFileSync(log, "utf8");
+  expect(calls).toContain("print");
+  expect(calls).not.toContain("bootout");
+  expect(calls).not.toContain("bootstrap");
+});

@@ -404,6 +404,79 @@ changes are marked **Breaking** and say what a consumer changes.
 - M0's skill-invocation fallback gate recognizes generated-file exemption banners
   within the first 5 lines after a leading frontmatter block of any length.
 
+## [0.328.0] - 2026-11-28
+
+### Fixed
+
+- A GitHub login is now held to GitHub's own form wherever Jig checks one
+  (`isGithubLogin`, a requested reviewer, `dispatch.person` and a parked
+  question's person): at most 39 characters in all, an Enterprise Managed
+  User's short code included, and no leading, trailing or doubled hyphen.
+  Before, a 39-character handle plus a short code passed, as did `mona-`
+  and `mona--lisa`. The dispatch dashboard's page now counts
+  `plugin/shared/forge-logins.ts` among its sources, so a change to the
+  check alone marks the built page stale.
+- **Breaking:** The [hidden comment markers](plugin/protocol/comment-markers.md)
+  protocol is now version 5. Its drive-ledger schema narrows a parked
+  question's person to the bounded login form above, so a ledger whose
+  parked person is longer than 39 characters or has a leading, trailing or
+  doubled hyphen now reads as malformed. Payload versions 1 through 3 retain
+  their legacy recipient grammar; a writer uses version 2 when it carries a
+  legacy recipient only, version 3 when it carries both a legacy and a
+  managed recipient, and version 4 for strict managed-recipient records.
+  **Consumer action:** required at configuration. Replace or remove a `dispatch.person`
+  value. A tool that loads protocol URLs must move from the withdrawn v2
+  URLs to v5; a tool that bundles a v2 schema can keep using its local copy.
+  A tool that validates drive ledgers against the schema loads
+  version 5, which takes only GitHub's own login form. Existing v1 through v3
+  ledger readers remain compatible with their previously accepted recipients.
+
+## [0.327.2] - 2026-11-28
+
+### Fixed
+
+- `jig uninstall` can again remove a launchd job whose plist is not UTF-8.
+  The snapshot taken before a removal now keeps such a job's exact bytes
+  instead of refusing it, so the removal goes ahead, and a failed removal
+  puts the file back byte for byte. An install or `jig upgrade` still
+  refuses the job, as before.
+- When a launchd plist's bytes are not valid UTF-8 (for example ISO-8859-1
+  text with no encoding declared), the refusal now says to re-encode the
+  file as UTF-8 with `iconv`, since `plutil -convert xml1` cannot read that
+  file either. A plist that declares another encoding is still converted
+  with `plutil`.
+
+## [0.327.1] - 2026-11-28
+
+### Changed
+
+- The configuration reference explains when a reviewer that skips drafts can
+  delay the merge-ready announcement after the drive converges.
+
+### Fixed
+
+- The review drive can finish on an unchanged pull request when a label event
+  skips a required check that already ran on the current commit and the pull
+  request has never had the CI hold label.
+
+## [0.327.0] - 2026-11-28
+
+### Added
+
+- A label taxonomy category can declare `field_only: true` for values the
+  tracker keeps in a field it reads as labels but never writes, such as a
+  Jira field behind `issue_tracker.jira.field_labels` that keeps no issue
+  facet (Fix versions read as `fixversion:2.4`). `validate-labels.ts` no
+  longer rejects those labels as unknown. It warns that each value is set on
+  the tracker field after filing, lists them under `fieldOnly` in `--json`,
+  and leaves them out of `labels`, so `--check-tracker` no longer fails
+  looking them up among the tracker's labels. `/jig:file-issue` keeps them
+  out of the labels it files and names them in its confirmation and report
+  as values to set on the field. The taxonomy lint refuses a field-only
+  category that is `recommended`, and any `requires` or `requires_category`
+  that names a field-only category or its labels. The Jira adapter still
+  refuses to write those values as labels.
+
 ## [0.326.0] - 2026-11-28
 
 ### Added
@@ -11793,7 +11866,11 @@ warns.**
 - First packaged release of the `resolve-review-comments` skill, installed per
   worktree from a pinned release.
 
-[Unreleased]: https://github.com/jig-harness/jig/compare/v0.326.0...HEAD
+[Unreleased]: https://github.com/jig-harness/jig/compare/v0.328.0...HEAD
+[0.328.0]: https://github.com/jig-harness/jig/compare/v0.327.2...v0.328.0
+[0.327.2]: https://github.com/jig-harness/jig/compare/v0.327.1...v0.327.2
+[0.327.1]: https://github.com/jig-harness/jig/compare/v0.327.0...v0.327.1
+[0.327.0]: https://github.com/jig-harness/jig/compare/v0.326.0...v0.327.0
 [0.326.0]: https://github.com/jig-harness/jig/compare/v0.325.1...v0.326.0
 [0.325.1]: https://github.com/jig-harness/jig/compare/v0.325.0...v0.325.1
 [0.325.0]: https://github.com/jig-harness/jig/compare/v0.324.1...v0.325.0

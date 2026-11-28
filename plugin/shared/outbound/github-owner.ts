@@ -225,7 +225,7 @@ export function userOf(body: string): GithubUser | null {
     return typeof id === "number" &&
       Number.isSafeInteger(id) &&
       id > 0 &&
-      isGithubLogin(login, { bot: true })
+      isGithubLogin(login, { bot: true, legacy: true })
       ? { id, login }
       : null;
   } catch (error) {
