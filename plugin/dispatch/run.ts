@@ -195,6 +195,10 @@ import {
 } from "./lib/session-startup.ts";
 import { settleUnreported } from "./lib/end-report.ts";
 import {
+  keepStewardRuntime,
+  releaseStewardRuntime,
+} from "./lib/steward-runtime.ts";
+import {
   recordAccountStartupProblem,
   recordStartupDeath,
   recordWorkingStartup,
@@ -346,12 +350,12 @@ async function tryWriteWall(
  * working directory by now), or an interactive pickup an earlier release
  * recorded. Throws when the pass's permission settings do not read.
  */
-function stageArgv(record: LaunchRecord): string[] {
+function stageArgv(record: LaunchRecord, stewardRuntime?: string): string[] {
   // `drive.pass_args` is Claude Code's: a Codex pass never reads it, so a bad value cannot stop one.
   const claudeWords = (): readonly string[] =>
     readsLaunchArgs(record) ? configuredPassArgs().words : [];
   if (record.action === "steward")
-    return stewardPassArgv(record, claudeWords());
+    return stewardPassArgv(record, claudeWords(), stewardRuntime);
   if (isDrive(record)) return driveCommand(record, driveScript());
   if (record.action === "followup")
     return followupPassArgv(record, claudeWords());
@@ -542,9 +546,38 @@ async function executeStage(
   owner?: RunOptions["owner"],
 ): Promise<number> {
   if (record.workspace === null) return 2;
+  if (record.action !== "steward") return runStageIn(id, record, owner);
+  const runtime = keepStewardRuntime();
+  if (!runtime.ok) {
+    const { reason } = runtime.failure;
+    console.error(reason);
+    settleUnreported(record, { code: 2, signal: null, output: reason }, null);
+    recordExit(id, {
+      at: currentIso(),
+      code: 2,
+      signal: null,
+      context: reason,
+    });
+    await endSharedClaim(id);
+    return 2;
+  }
+  try {
+    return await runStageIn(id, record, owner, runtime.value);
+  } finally {
+    releaseStewardRuntime(runtime.value);
+  }
+}
+
+async function runStageIn(
+  id: string,
+  record: LaunchRecord,
+  owner?: RunOptions["owner"],
+  stewardRuntime?: string,
+): Promise<number> {
+  if (record.workspace === null) return 2;
   let argv: string[];
   try {
-    argv = stageArgv(record);
+    argv = stageArgv(record, stewardRuntime);
   } catch (error) {
     console.error(`jig dispatch run: ${failureText(error)}; not starting`);
     recordExit(id, { at: currentIso(), code: 2, signal: null });
