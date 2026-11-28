@@ -594,10 +594,9 @@ function readOptional(path: string): string | null {
 }
 /**
  * A launchd job's text, never a replacement-decoded copy, which would be
- * parsed, rewritten and restored altered. Bytes that are not UTF-8 XML are
- * refused (thrown, so the snapshot is unreadable), unless `removal`, which
- * never reads the job, keeps them as they are, so a rollback writes them
- * back unchanged.
+ * parsed, rewritten and restored altered: bytes that are not UTF-8 XML are
+ * refused (thrown, so the snapshot is unreadable), or for a `removal`,
+ * which never reads the job, kept as they are for a rollback.
  */
 function readLaunchdJob(
   path: string,
