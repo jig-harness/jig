@@ -36,8 +36,9 @@ import {
   evidenceProblem,
   REVIEWER_EVIDENCE,
   type ReviewerEvidence,
+  reviewerBotLogin,
   reviewerProfile,
-} from "./reviewer-profiles.ts";
+} from "../../../../shared/reviewer-profiles.ts";
 import { attachedTree } from "./driven-branch.ts";
 import { codexPassArgsProblem } from "./codex-pass-args.ts";
 import { ghCall, git, gitCallTimeoutSeconds } from "./proc.ts";
@@ -299,13 +300,11 @@ export function skipNoticeMarker(): string {
   );
 }
 
-/**
- * `review.bots` as entries, each a login or `{login, …markers}`; `undefined`
- * when the field is not a list. Entries of another shape are dropped, as
- * this best-effort reader always has.
- */
+/** `review.bots` entries, else a known reviewer app's bot; else `undefined`. */
 export function reviewBotEntries(): (string | ReviewBot)[] | undefined {
   const bots = section("review").bots;
+  if (bots === undefined && reviewerProfile(reviewerApp()))
+    return [reviewerBotLogin(reviewerApp())];
   if (!Array.isArray(bots)) return undefined;
   return bots.filter(
     (b): b is string | ReviewBot =>
