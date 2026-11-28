@@ -216,6 +216,15 @@ describe("a transparent follow-up", () => {
     ).toBe(false);
   });
 
+  test("a literal mention of the confirmation marker in a code span is not a confirmation", () => {
+    expect(
+      transparent(
+        "coderabbitai",
+        `The marker \`${CODERABBIT_CONFIRMATION_MARKER}\` appears here, but the finding is still open.`,
+      ),
+    ).toBe(false);
+  });
+
   test("the login matches without regard to case or a [bot] suffix", () => {
     expect(transparent("CodeRabbitAI[bot]", ACKNOWLEDGEMENT)).toBe(true);
   });

@@ -252,7 +252,10 @@ export function isTransparentFollowUp(
   if (bot === undefined) return false;
   const body = c.body ?? "";
   if (carriesOutcome(body, qualifyingOutcome)) return false;
-  if (bot.confirmationMarker !== null && body.includes(bot.confirmationMarker))
+  if (
+    bot.confirmationMarker !== null &&
+    body.replace(/`[^`]*`/gu, "").includes(bot.confirmationMarker)
+  )
     return true;
   return (
     bot.chatMarker !== null &&
