@@ -288,6 +288,40 @@ describe("a transparent follow-up", () => {
     ).toBe(false);
   });
 
+  test("a comment removed from a body never joins the text around it into a marker", () => {
+    const bots = botMarkers([
+      { login: "example-review[bot]", confirmation_marker: "confirmed\ndone" },
+    ]);
+    const t = (body: string) =>
+      isTransparentFollowUp(
+        { authorLogin: "example-review", body },
+        qualifyingOutcome,
+        bots,
+      );
+    expect(t("confirmed<!-- status -->done\nThe guard is still missing.")).toBe(
+      false,
+    );
+    expect(t("confirmed\ndone")).toBe(true);
+  });
+
+  test("a composite marker of a comment and text is recognised in place", () => {
+    const bots = botMarkers([
+      {
+        login: "example-review[bot]",
+        confirmation_marker: "<!-- confirmed -->Done",
+      },
+    ]);
+    const t = (body: string) =>
+      isTransparentFollowUp(
+        { authorLogin: "example-review", body },
+        qualifyingOutcome,
+        bots,
+      );
+    expect(t("<!-- confirmed -->Done")).toBe(true);
+    expect(t("<!-- confirmed -->Other")).toBe(false);
+    expect(t("<!-- x <!-- confirmed -->Done")).toBe(false);
+  });
+
   test("the login matches without regard to case or a [bot] suffix", () => {
     expect(transparent("CodeRabbitAI[bot]", ACKNOWLEDGEMENT)).toBe(true);
   });

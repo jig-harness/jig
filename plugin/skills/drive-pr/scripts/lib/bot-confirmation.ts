@@ -289,16 +289,34 @@ export function carriesAcknowledgement(
   );
 }
 
+/** Split into alternating text spans and whole HTML comments, empties dropped. */
+function commentTokens(s: string): string[] {
+  return s.split(/(<!--[\s\S]*?-->)/u).filter((t) => t !== "");
+}
+
 /**
- * Does `masked` carry `marker` as a complete HTML comment of its own? A
- * marker written inside a longer comment is that comment's text, so only a
- * comment equal to the marker counts; a marker that is not itself a comment
- * counts where it stands outside every comment.
+ * Does `masked` carry `marker`? Both are read as a sequence of whole HTML
+ * comments and the text between them. A comment of the marker must equal a
+ * comment of the body, so a marker written inside a longer comment is that
+ * comment's text; text of the marker is matched inside one text span, never
+ * across a comment, so removing a comment cannot join two spans into a marker.
  */
 function carriesMarker(masked: string, marker: string): boolean {
-  if (!marker.startsWith("<!--"))
-    return masked.replace(/<!--[\s\S]*?-->/gu, "\n").includes(marker);
-  return (masked.match(/<!--[\s\S]*?-->/gu) ?? []).some((m) => m === marker);
+  const want = commentTokens(marker);
+  const have = commentTokens(masked);
+  const isComment = (t: string): boolean => t.startsWith("<!--");
+  for (let i = 0; i + want.length <= have.length; i++) {
+    const ok = want.every((w, k) => {
+      const h = have[i + k] as string;
+      if (isComment(w) || isComment(h)) return w === h;
+      if (want.length === 1) return h.includes(w);
+      if (k === 0) return h.endsWith(w);
+      if (k === want.length - 1) return h.startsWith(w);
+      return h === w;
+    });
+    if (ok) return true;
+  }
+  return false;
 }
 
 /**
