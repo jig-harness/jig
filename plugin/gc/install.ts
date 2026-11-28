@@ -212,7 +212,10 @@ async function writeEntry(plan: {
   // that was actually running rather than one rebuilt from this copy.
   const scheduler = detectScheduler();
   if (!scheduler.ok) return stopped(scheduler.failure);
-  const previousJob = await snapshotScheduler(scheduler.value, gcJobSpec());
+  // A removal keeps a job it cannot decode as bytes, so it can still remove it.
+  const previousJob = await snapshotScheduler(scheduler.value, gcJobSpec(), {
+    removal: noEntries,
+  });
   if (!previousJob.ok) return stopped(previousJob.failure);
   mkdirSync(dirname(machinePath), { recursive: true, mode: 0o700 });
   writeMachine(machinePath, dump({ ...values, gc: next }));

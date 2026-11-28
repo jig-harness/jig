@@ -2520,9 +2520,12 @@ depends on the scheduler.
   name replaces the kept value; to drop a kept variable, delete it from the
   job's file (`~/Library/LaunchAgents/dev.jig.dispatch.plist`, and
   `dev.jig.dispatch-probe.plist`) before reinstalling. An install refuses a
-  job file it cannot keep whole (a binary plist, which
-  `plutil -convert xml1` turns back into XML; a value that is not a string;
-  a kept value with a line break) rather than drop what it holds.
+  job file it cannot keep whole (a binary plist, or one that declares an
+  encoding other than UTF-8, either of which `plutil -convert xml1` turns
+  into UTF-8 XML; bytes that are not valid UTF-8, which only re-encoding
+  the file, with `iconv`, repairs; a value that is not a string; a kept
+  value with a line break) rather than drop what it holds. Uninstalling
+  removes such a job all the same.
   `jig upgrade` keeps the job's whole environment as it is. The preview names the variables it keeps and
   captures and shows each value as `(hidden)`. `--env` is the dispatcher's
   alone: `jig install` refuses it unless `dispatch` is the only component

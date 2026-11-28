@@ -166,10 +166,10 @@ async function removeReader(): Promise<boolean> {
   return false;
 }
 
-async function snapshotDashboardJob() {
+async function snapshotDashboardJob(removal: boolean) {
   const scheduler = detectScheduler();
   return scheduler.ok
-    ? snapshotScheduler(scheduler.value, dashboardJobSpec())
+    ? snapshotScheduler(scheduler.value, dashboardJobSpec(), { removal })
     : scheduler;
 }
 
@@ -179,7 +179,7 @@ function generationBefore(root: string, remove: boolean) {
 }
 
 async function writeDashboardJob(remove: boolean): Promise<number> {
-  const snapshot = await snapshotDashboardJob();
+  const snapshot = await snapshotDashboardJob(remove);
   if (!snapshot.ok) {
     console.error(snapshot.failure.reason);
     return 1;
