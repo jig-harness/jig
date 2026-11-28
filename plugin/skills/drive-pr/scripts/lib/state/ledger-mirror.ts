@@ -344,7 +344,7 @@ async function mirrorUnlocked(
     );
     // Preserve an existing reader-compatible version. Rendering applies the
     // version choice (`writtenVersion`), which raises it only for an operator
-    // stop (v2) or a managed recipient (v3), whichever path writes the ledger.
+    // stop (v2) or a managed recipient (v4), whichever path writes the ledger.
     return existingVersion === undefined
       ? ledger
       : { ...ledger, ledgerVersion: existingVersion };
