@@ -182,16 +182,17 @@ export function carriesFindingShape(
  * uses it for findings as well as acknowledgements.
  */
 export function carriesAcknowledgement(body: string): boolean {
-  const prose = body
-    .split("\n")
+  // Remove only real comment spans; visible text between or after them stays.
+  const visible = body.replace(/<!--[\s\S]*?-->/gu, "\n");
+  // A GitHub alert (`> [!WARNING]`) is a substantive finding, never an echo.
+  if (/^\s*>\s*\[![A-Za-z]+\]/mu.test(visible)) return false;
+  const prose = visible
+    .split(/\r\n|[\n\r\u2028\u2029]/u)
     .map((line) => line.trim())
-    .filter(
-      (line) =>
-        line !== "" &&
-        !line.startsWith(">") &&
-        !(line.length >= 7 && line.startsWith("<!--") && line.endsWith("-->")),
-    )
-    .map((line) => line.replace(/`[^`]*`/gu, "").trim());
+    .filter((line) => line !== "" && !line.startsWith(">"))
+    // Only a leading code-formatted mention is dropped; other code spans
+    // stay so a negation inside one still reaches the negative check.
+    .map((line) => line.replace(/^`[^`]*`\s*/u, "").trim());
   const acknowledgement = prose.join(" ");
   if (acknowledgement === "") return false;
 

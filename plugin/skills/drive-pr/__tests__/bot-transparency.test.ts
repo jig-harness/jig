@@ -185,6 +185,15 @@ describe("a transparent follow-up", () => {
       "Thanks, nothing further is required, but the guard still permits unauthorized requests.",
     ],
     [
+      "visible feedback between two comments",
+      "<!-- status --> The guard still accepts invalid input.\u2028<!-- end -->",
+    ],
+    [
+      "a callout reporting a remaining defect",
+      "Thanks, nothing further is required.\n> [!WARNING]\n> The guard still accepts invalid input.",
+    ],
+    ["a negation inside a code span", "Nothing further is `not` required."],
+    [
       "feedback before a closing acknowledgement",
       "Thanks. The guard still permits unauthorized requests. Nothing further is required.",
     ],
