@@ -139,7 +139,7 @@ test("a parked person is any GitHub login, an Enterprise Managed User's included
     "a".repeat(40),
     `${"a".repeat(39)}_acme`,
   ]) {
-    expect(matches(LEDGER_PAYLOAD_SHAPE, parked(person))).toBe(false);
+    expect(matches(payloadShape(3), parked(person))).toBe(false);
     expect(read(person)?.kind).toBe("malformed");
   }
   for (const person of ["mona-", "mona--lisa_acme"])
@@ -175,7 +175,7 @@ test("a ledger carrying legacy and managed recipients selects a readable version
   expect(parseLedger(rendered.body)?.kind).toBe("ledger");
 });
 
-test("a parked managed person is read only from a version 3 ledger", () => {
+test("a parked managed person remains readable in a legacy ledger", () => {
   const l = {
     ...ledger(),
     parked: [
@@ -214,12 +214,9 @@ test("a parked managed person is read only from a version 3 ledger", () => {
       { ...payload, ledgerVersion: version },
     ]) {
       const read = parseLedger(body(json));
-      expect(read).toEqual({
-        kind: "malformed",
-        reason: "ill-formed field(s): parked",
-      });
+      expect(read?.kind).toBe("ledger");
     }
-    expect(matches(payloadShape(version), l)).toBe(false);
+    expect(matches(payloadShape(version), l)).toBe(true);
     const handle = parseLedger(
       body({
         ...enveloped,

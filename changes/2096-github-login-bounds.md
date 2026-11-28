@@ -13,14 +13,14 @@ release: minor
   `plugin/shared/forge-logins.ts` among its sources, so a change to the
   check alone marks the built page stale.
 - **Breaking:** The [hidden comment markers](../plugin/protocol/comment-markers.md)
-  protocol is now version 3. Its drive-ledger schema narrows a parked
+  protocol is now version 4. Its drive-ledger schema narrows a parked
   question's person to the bounded login form above, so a ledger whose
   parked person is longer than 39 characters or has a leading, trailing or
   doubled hyphen now reads as malformed. A reader of version 2 still
-  accepts every version 3 ledger.
+  accepts every version 4 ledger that carries legacy recipients.
   **Consumer action:** required at configuration. Replace or remove a `dispatch.person`
   value. A tool that loads protocol URLs must move from the withdrawn v2
-  URLs to v3; a tool that bundles a v2 schema can keep using its local copy.
+  URLs to v4; a tool that bundles a v2 schema can keep using its local copy.
   A tool that validates drive ledgers against the schema loads
-  version 3, which takes only GitHub's own login form. Existing v1 and v2
+  version 4, which takes only GitHub's own login form. Existing v1 and v2
   ledger readers remain compatible with their previously accepted recipients.

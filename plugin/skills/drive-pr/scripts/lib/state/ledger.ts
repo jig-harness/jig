@@ -505,14 +505,15 @@ function isLedgerDriver(v: unknown): v is LedgerDriver {
 }
 
 /** The fields of a version-1 ledger, each checked; `''` when all hold. */
-function isParkedList(v: unknown): boolean {
-  return Array.isArray(v) && v.every(isParkedItem);
+function isParkedList(v: unknown, legacy = false): boolean {
+  return Array.isArray(v) && v.every((item) => isParkedItem(item, legacy));
 }
 
 function ledgerFault(v: Record<string, unknown>): string {
+  const legacy = (v.ledgerVersion as number) < 3;
   // These checks interpret fields after their shared JSON descriptions hold.
   const semantic: Record<string, () => boolean> = {
-    parked: () => isParkedList(v.parked),
+    parked: () => isParkedList(v.parked, legacy),
     takeovers: () =>
       Array.isArray(v.takeovers) &&
       v.takeovers.every(

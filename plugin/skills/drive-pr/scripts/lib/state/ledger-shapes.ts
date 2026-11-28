@@ -6,7 +6,7 @@ import type { ProbeStop } from "../status/probe-stop.ts";
 import { ANSWER_FORM_NAMES } from "../../../../../shared/decisions/decision-values.ts";
 import {
   GITHUB_LOGIN_SOURCE,
-  GITHUB_UNMANAGED_LOGIN_SOURCE,
+  LEGACY_GITHUB_LOGIN_SOURCE,
 } from "../../../../../shared/forge-logins.ts";
 
 import {
@@ -274,13 +274,12 @@ const payload = <const V extends readonly number[]>(
 });
 
 /**
- * The ledger's fields by the versions that share them. A parked item's
- * person is an Enterprise Managed User's login only from version 3: the
- * version choice (`ledger-version.ts`) writes a ledger naming one at 3, so
- * an earlier version naming one was written by no conforming writer.
+ * The ledger's fields by the versions that share them. Versions 1 and 2 use
+ * the legacy grammar so a ledger that carries a legacy recipient remains
+ * readable when the writer selects version 2 for the whole payload.
  */
 export const LEDGER_PAYLOADS = [
-  payload([1, 2], GITHUB_UNMANAGED_LOGIN_SOURCE),
+  payload([1, 2], LEGACY_GITHUB_LOGIN_SOURCE),
   payload([3], GITHUB_LOGIN_SOURCE),
 ] as const;
 
