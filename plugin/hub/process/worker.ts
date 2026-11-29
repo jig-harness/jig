@@ -75,9 +75,20 @@ else {
             id: message.id,
             ok: false,
             code: ran.failure.code,
-            reason: ran.failure.reason,
+            reason: withCause(ran.failure.reason, ran.failure.cause),
           },
     );
   });
   post({ kind: "ready" });
+}
+
+/** The reason with the messages of its cause chain, which a worker message can carry. */
+function withCause(reason: string, cause: unknown): string {
+  const parts: string[] = [];
+  for (let link = cause, depth = 0; depth < 4 && link !== undefined; depth++) {
+    parts.push(link instanceof Error ? link.message : String(link));
+    link = link instanceof Error ? link.cause : undefined;
+  }
+  const text = parts.filter((part) => !reason.includes(part)).join(" <- ");
+  return text === "" ? reason : `${reason} (cause: ${text})`;
 }

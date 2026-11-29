@@ -33,6 +33,7 @@ export function groupId(
   options: {
     platform?: NodeJS.Platform;
     directory?: (name: string) => Outcome<string, "unavailable">;
+    spawn?: typeof spawnSync;
     readGroups?: () => string;
   } = {},
 ): Outcome<number, "unavailable"> {
@@ -42,7 +43,7 @@ export function groupId(
       ((group: string) => {
         const reason = `cannot look up group ${group} in Directory Services`;
         const spawned = attempt("unavailable", reason, () =>
-          spawnSync(
+          (options.spawn ?? spawnSync)(
             "/usr/bin/dscacheutil",
             ["-q", "group", "-a", "name", group],
             { encoding: "utf8", timeout: 5000 },
@@ -50,12 +51,16 @@ export function groupId(
         );
         if (!spawned.ok) return spawned;
         const result = spawned.value;
-        return result.status === 0
-          ? ok(result.stdout)
-          : failed(
-              "unavailable",
-              `${reason}: ${result.error?.message ?? result.signal ?? `exit ${result.status}`}`,
-            );
+        if (result.status === 0 && result.error === undefined)
+          return ok(String(result.stdout));
+        const stderr = String(result.stderr ?? "")
+          .trim()
+          .slice(-500);
+        return failed(
+          "unavailable",
+          `${reason}: ${result.error?.message ?? result.signal ?? `exit ${result.status}`}${stderr === "" ? "" : `: ${stderr}`}`,
+          result.error,
+        );
       });
     const answer = lookup(name);
     if (!answer.ok) return answer;

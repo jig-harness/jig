@@ -378,3 +378,31 @@ test("group lookup resolves macOS Directory Services and reports missing groups"
     }),
   ).toEqual(failed("unavailable", "lookup failed"));
 });
+
+test("group lookup reports a failed or unspawnable Directory Services command", async () => {
+  const { groupId } = await import("../host-paths.ts");
+  const spawn = (result: object) => (() => result) as never;
+  const exited = groupId("g", {
+    platform: "darwin",
+    spawn: spawn({ status: 1, stdout: "", stderr: "no such group\n" }),
+  });
+  expect(exited.ok).toBe(false);
+  if (!exited.ok)
+    expect(exited.failure.reason).toContain("exit 1: no such group");
+  const error = new Error("ENOENT");
+  const broken = groupId("g", {
+    platform: "darwin",
+    spawn: spawn({ status: null, error, stdout: "", stderr: "" }),
+  });
+  expect(broken.ok).toBe(false);
+  if (!broken.ok) {
+    expect(broken.failure.reason).toContain("ENOENT");
+    expect(broken.failure.cause).toBe(error);
+  }
+  expect(
+    groupId("g", {
+      platform: "darwin",
+      spawn: spawn({ status: 0, stdout: "name: g\ngid: 7\n", stderr: "" }),
+    }),
+  ).toEqual(ok(7));
+});

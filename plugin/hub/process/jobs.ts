@@ -8,11 +8,12 @@
  * A module the worker loads holds `JOB_NAMES` and `jobHandlers`; a test
  * hands the worker one of its own.
  */
-import { attempt, ok } from "../../shared/outcome.ts";
+import { Defect, failed, ok, type Outcome } from "../../shared/outcome.ts";
 import { DIRECTORY_PARTITION } from "../core/partitions.ts";
 import type { HubPorts } from "../core/ports.ts";
 import type { JobHandler } from "../core/scheduling.ts";
 import { TRIM_JOB, trimmingHandler } from "../core/trimming.ts";
+import { gt, asc } from "drizzle-orm";
 import { inFlightReads } from "../storage/schema.ts";
 import type { HubSqlite } from "./sqlite.ts";
 
@@ -23,6 +24,39 @@ export interface JobModule {
     ports: HubPorts,
     sqlite: HubSqlite,
   ): ReadonlyMap<string, JobHandler>;
+}
+
+/** Partitions read per query, so the worker's event loop turns between batches. */
+const LISTING_BATCH = 500;
+
+/** One bounded page of partitions after `after`, in order. */
+function listBatch(
+  sqlite: HubSqlite,
+  after: string,
+): Outcome<string[], "unavailable"> {
+  try {
+    return ok(
+      sqlite.db
+        .selectDistinct({ partition: inFlightReads.partition })
+        .from(inFlightReads)
+        .where(gt(inFlightReads.partition, after))
+        .orderBy(asc(inFlightReads.partition))
+        .limit(LISTING_BATCH)
+        .all()
+        .map((row) => row.partition),
+    );
+  } catch (thrown) {
+    const message = thrown instanceof Error ? thrown.message : String(thrown);
+    if (sqlite.classify(thrown) === "unavailable")
+      return failed(
+        "unavailable",
+        `cannot list partitions for trimming: ${message}`,
+        thrown,
+      );
+    throw new Defect(`listing partitions for trimming threw: ${message}`, {
+      cause: thrown,
+    });
+  }
 }
 
 export const JOB_NAMES: readonly string[] = [TRIM_JOB];
@@ -40,28 +74,31 @@ export function jobHandlers(
       TRIM_JOB,
       trimmingHandler(ports, {
         partitions: async (context) => {
-          if (context.signal.aborted || ports.clock.now() >= context.deadlineAt)
-            return {
-              ok: false,
-              failure: { code: "aborted", reason: "partition listing stopped" },
-            };
-          const rows = attempt(
-            "unavailable",
-            "cannot list partitions for trimming",
-            () =>
-              sqlite.db
-                .selectDistinct({ partition: inFlightReads.partition })
-                .from(inFlightReads)
-                .all(),
-          );
-          return rows.ok
-            ? ok([
-                DIRECTORY_PARTITION,
-                ...rows.value
-                  .map((row) => row.partition)
-                  .filter((partition) => partition !== DIRECTORY_PARTITION),
-              ])
-            : rows;
+          const found: string[] = [];
+          let after = "";
+          for (;;) {
+            if (
+              context.signal.aborted ||
+              ports.clock.now() >= context.deadlineAt
+            )
+              return {
+                ok: false,
+                failure: {
+                  code: "aborted",
+                  reason: "partition listing stopped",
+                },
+              };
+            const rows = listBatch(sqlite, after);
+            if (!rows.ok) return rows;
+            found.push(...rows.value);
+            const last = rows.value.at(-1);
+            if (rows.value.length < LISTING_BATCH || last === undefined) break;
+            after = last;
+          }
+          return ok([
+            DIRECTORY_PARTITION,
+            ...found.filter((partition) => partition !== DIRECTORY_PARTITION),
+          ]);
         },
       }),
     ],
