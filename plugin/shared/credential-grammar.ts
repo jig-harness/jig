@@ -18,7 +18,7 @@
  * have, so neither reading leaves part of a value in clear. A credential
  * assignment glued to a value (after a separator, a backslash-newline, or at
  * the value's start) is read the same way. A quote glued to a bare prefix
- * that nothing closes takes its line, and a bare key inside a quoted string
+ * that nothing closes nearby takes its line, and a bare key inside a quoted string
  * (`"token=$TOKEN"`, a JSON log line's message) ends at that string's
  * closing quote.
  */
@@ -69,6 +69,7 @@ const WHITESPACE = /\s/;
 const KEY_CHAR = new RegExp(KEY_CLASS);
 const ASSIGNMENT_TAIL = /\s*[:=]\s*/y;
 const ONLY_WHITESPACE = /\s*$/y;
+const ONLY_LEADING_SPACE = /\s*/y;
 const ASSIGNMENT_START = new RegExp(
   `(?:(["'])(${KEY_CLASS}+)\\1|(${KEY_CLASS}+))\\s*[:=]`,
   "y",
@@ -103,14 +104,11 @@ function credentialAssignmentAt(text: string, at: number): boolean {
   return m !== null && isCredentialKey(m[2] ?? m[3] ?? "");
 }
 
-/** Whether a credential assignment starts at `i` and not inside a longer name. */
+/** Whether a credential assignment starts at `i`: at a quote, or at a name not inside a longer one. */
 function keyStartsAt(text: string, i: number): boolean {
   const c = text[i];
-  return (
-    !isKeyChar(text[i - 1]) &&
-    (isKeyChar(c) || isQuote(c)) &&
-    credentialAssignmentAt(text, i)
-  );
+  const starts = isQuote(c) || (isKeyChar(c) && !isKeyChar(text[i - 1]));
+  return starts && credentialAssignmentAt(text, i);
 }
 
 /** A credential assignment's key: where it starts, its name and quote, the quote enclosing it, and where its value starts. */
@@ -229,10 +227,21 @@ function quotedChar(
   return cuts && keyStartsAt(text, j) ? { cut: j } : j + 1;
 }
 
+/** How far a quote glued to a bare prefix may run past a line break to its close. */
+const GLUED_SPAN = 4096;
+
+/** The first line break in `text` from `from` to `to`, or `-1`. */
+function lineBreakIn(text: string, from: number, to: number): number {
+  const at = text.slice(from, to).indexOf("\n");
+  return at < 0 ? -1 : from + at;
+}
+
 /**
  * The quoted segment opening at `start`, see the module comment. A quote
- * glued to a bare prefix that nothing closes takes its line only: an
- * apostrophe is more likely than a secret spanning lines unclosed.
+ * glued to a bare prefix that does not close within `GLUED_SPAN` characters
+ * takes its line only: an apostrophe is more likely than a secret spanning
+ * lines unclosed. Until that many characters follow it, later text could
+ * still close it, which `unresolved` reports.
  */
 function quotedSegment(
   text: string,
@@ -244,14 +253,19 @@ function quotedSegment(
   let firstBreak = -1;
   let j = start + 1;
   while (j < text.length) {
-    if (firstBreak < 0 && text[j] === "\n") firstBreak = j;
+    if (glued && firstBreak >= 0 && j - start > GLUED_SPAN)
+      return { end: firstBreak };
     const step = quotedChar(text, j, q, cuts);
     if (typeof step !== "number") return step;
+    if (firstBreak < 0 && isSpace(text[j]))
+      firstBreak = lineBreakIn(text, j, step);
     j = step;
   }
-  return glued && firstBreak >= 0
-    ? { end: firstBreak, unresolved: `x${q}` }
-    : { open: q };
+  if (!glued || firstBreak < 0) return { open: q };
+  const settled = text.length - start > GLUED_SPAN;
+  return settled
+    ? { end: firstBreak }
+    : { end: firstBreak, unresolved: `x${q}` };
 }
 
 /**
@@ -270,6 +284,16 @@ function separatorEnds(text: string, i: number): boolean {
 }
 
 /**
+ * Whether the enclosing quote at `i` closes the string around the value
+ * starting at `at`: after its first character, and only before a boundary,
+ * not a doubled quote or more name characters (`"TOKEN=abc"def`).
+ */
+function closesEnclosing(text: string, at: number, i: number): boolean {
+  const next = text[i + 1];
+  return i > at && next !== text[i] && !isKeyChar(next);
+}
+
+/**
  * Whether `text[i]`, outside any quoted segment, ends the value starting at
  * `at`. Whitespace does, and so does the enclosing quote after the first
  * character. A quoted key's value (JSON, YAML) ends at `,`
@@ -284,7 +308,8 @@ function endsValue(
   afterQuote: boolean,
 ): boolean {
   const c = text[i] as string;
-  if (isSpace(c) || (c === rule.enclosing && i > at)) return true;
+  if (isSpace(c) || (c === rule.enclosing && closesEnclosing(text, at, i)))
+    return true;
   if (rule.quotedKey) return ",}]".includes(c);
   return afterQuote && ",;}]".includes(c) && separatorEnds(text, i);
 }
@@ -372,6 +397,32 @@ function readValue(text: string, at: number, rule: ValueRule): Value {
   return openValue(text, afterQuote ? `${q}${q}` : "x");
 }
 
+/** The most credential assignments glued one into the next that are read apart; past them a value takes its line. */
+const GLUED_KEYS = 8;
+
+/** The end of the line `at` is on. */
+function lineEnd(text: string, at: number): number {
+  const nl = text.indexOf("\n", at);
+  return nl < 0 ? text.length : nl;
+}
+
+/** Where the value of a credential assignment starting at `at` starts, and how it is read; `null` when none starts there. */
+function gluedValueStart(
+  text: string,
+  at: number,
+): { at: number; rule: ValueRule } | null {
+  ASSIGNMENT_START.lastIndex = at;
+  const m = ASSIGNMENT_START.exec(text);
+  if (m === null || !isCredentialKey(m[2] ?? m[3] ?? "")) return null;
+  ONLY_LEADING_SPACE.lastIndex = ASSIGNMENT_START.lastIndex;
+  ONLY_LEADING_SPACE.test(text);
+  const quotedKey = m[1] !== undefined;
+  return {
+    at: ONLY_LEADING_SPACE.lastIndex,
+    rule: { quotedKey, enclosing: "", cuts: false },
+  };
+}
+
 /** The spans of credential assignments, in text order, and the open one at the end. */
 class AssignmentScan {
   readonly spans: CredentialSpan[] = [];
@@ -402,17 +453,25 @@ class AssignmentScan {
   }
 
   /**
-   * A value that starts with another credential assignment is that
-   * assignment, whose key stays readable. Glued to the key, the text could
-   * also be one value: the next span is held to that reading's reach.
+   * A value that starts with another credential assignment: after
+   * whitespace, that assignment, whose key stays readable; glued to the key,
+   * one value reaching as far as either reading, the inner key included.
    */
   private keyFirst(a: Assignment, rule: ValueRule): Value {
+    const { text } = this;
     const at = a.valueStart;
-    const held = this.pending !== null && at < this.pending.hold;
-    if (isSpace(this.text[at - 1]) || held)
-      return { end: at, reach: at, open: null };
-    const other = readValue(this.text, at, { ...rule, cuts: false });
-    return { end: at, reach: other.end, open: other.open };
+    if (isSpace(text[at - 1])) return { end: at, reach: at, open: null };
+    const whole = readValue(text, at, { ...rule, cuts: false });
+    let end = whole.end;
+    let open = whole.open;
+    let inner = gluedValueStart(text, at);
+    for (let depth = 0; inner !== null && depth < GLUED_KEYS; depth++) {
+      const v = readValue(text, inner.at, { ...inner.rule, cuts: false });
+      if (v.end > end) ({ end, open } = v);
+      inner = gluedValueStart(text, inner.at);
+    }
+    if (inner !== null) end = Math.max(end, lineEnd(text, at));
+    return { end, reach: end, open };
   }
 
   /**
@@ -496,7 +555,7 @@ class LineQuotes {
       const c = this.text[this.at];
       if (c === "\n") this.inside = false;
       else if (c === '"') this.inside = !this.inside;
-      else if (c === "\\") this.at++;
+      else if (c === "\\" && this.text[this.at + 1] !== "\n") this.at++;
     }
     return this.inside;
   }
@@ -563,14 +622,19 @@ function mergeSpans(spans: CredentialSpan[]): CredentialSpan[] {
   return merged;
 }
 
-/** The earlier of two open ends. */
-function earlier(
+/**
+ * Both open ends as one: from the earlier, with a stand-in that reads as
+ * the earlier's and then the later's, joined by a name character so the
+ * later starts a word again.
+ */
+function bothOpen(
   a: CredentialScan["open"],
   b: CredentialScan["open"],
 ): CredentialScan["open"] {
   if (a === null) return b;
   if (b === null) return a;
-  return b.start < a.start ? b : a;
+  const [first, then] = b.start < a.start ? [b, a] : [a, b];
+  return { start: first.start, resume: `${first.resume}-${then.resume}` };
 }
 
 /** Every credential in `text`: assignments, `Bearer` and `Basic` values, and tokens in a known vendor's form. */
@@ -587,5 +651,5 @@ export function scanCredentials(text: string): CredentialScan {
     })),
     ...TOKENS.flatMap((p) => patternSpans(text, p, () => ({ kind: "token" }))),
   ]);
-  return { spans, open: earlier(assignments.open, schemeOpen) };
+  return { spans, open: bothOpen(assignments.open, schemeOpen) };
 }

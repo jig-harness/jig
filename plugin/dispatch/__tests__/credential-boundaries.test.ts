@@ -146,6 +146,12 @@ describe("keys glued to a value", () => {
     ],
     ["after a separator", 'token=;"password": "alphaone"'],
     ["inside a quote", 'password="a,token="bravoone alphaone"'],
+    ["quoted, after a name character", 'password=abc"token": "alphaone"'],
+    ["single-quoted, after a name character", "api_key=x'secret'= alphaone"],
+    [
+      "across a backslash-newline inside a string",
+      'echo "start \\\napi_key=ghp_"token": \n alphaone',
+    ],
   ])("%s: the glued assignment's value is masked", (_, text) => {
     expectNoSecret(maskCredentials(text, MARK), text);
     expectNoSecret(throughSpool(`${FILLER}${text}\n${FILLER}`, 4096), text);
@@ -208,5 +214,39 @@ describe("ordinary output around a credential", () => {
     expect(maskCredentials(text, MARK)).toBe(want);
     const stream = `${FILLER}${text}\n${FILLER}`;
     expect(throughSpool(stream, 4096)).toBe(maskCredentials(stream, MARK));
+  });
+});
+
+describe("values that only look like keys", () => {
+  test.each([
+    ["password=secret:alphaone", "password=[redacted]"],
+    ["password=MyPassword=alphaone", "password=[redacted]"],
+    ["TOKEN=prod-api-key:alphaone", "TOKEN=[redacted]"],
+    ['"TOKEN=abc"alphaone', '"TOKEN=[redacted]'],
+    ['"password=a""alphaone"', '"password=[redacted]"'],
+    ["'password=it''alphaone'", "'password=[redacted]'"],
+    [
+      'size 5" disk password=hunter"alphaone more"',
+      'size 5" disk password=[redacted]',
+    ],
+  ])("%j masks the whole value", (text, want) => {
+    expect(maskCredentials(text, MARK)).toBe(want);
+  });
+
+  test("a glued quote nothing closes keeps the spool's output", () => {
+    const log = `note: password=alphaone's value\n${"ordinary line\n".repeat(6000)}`;
+    const out = throughSpool(log, 4096);
+    expect(out).toBe(maskCredentials(log, MARK));
+    expect(out).toContain("ordinary line");
+    expect(out).not.toContain("alphaone");
+  });
+
+  test("a scheme open inside an open value survives a dropped line", () => {
+    const out = writeChunks([
+      `${"a".repeat(70_000)} token=[Bearer `,
+      "\nalphaonexx\nafter\n",
+    ]);
+    expect(out).not.toContain("alphaone");
+    expect(out).toContain("after");
   });
 });
