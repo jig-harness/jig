@@ -63,10 +63,7 @@ import {
 import { valueAt } from "../../../shared/config-layers.ts";
 import { attempt, failed, type Outcome } from "../../../shared/outcome.ts";
 import { currentMs, isoFromMs } from "../../../shared/time.ts";
-import {
-  ghResponseStatus,
-  ghRunFailure,
-} from "../../../shared/outbound/github.ts";
+import { ghRunFailure } from "../../../shared/outbound/github.ts";
 import { failedBy } from "../../../shared/outbound/failure.ts";
 import {
   ghCall,
@@ -706,11 +703,10 @@ function forgeRead(dir: string): ForgeRead {
         failure,
         `RATE-LIMITED until ${isoFromMs(failure.until ?? 0)}: ${failure.reason}`,
       );
-    // The concurrency-group reader deliberately treats these as a group that
-    // does not apply to this workflow run, not as a forge outage.
-    const status = ghResponseStatus(r);
-    if (status === 404 || status === 422)
-      return failed("not-in-group", `gh api ${path}: HTTP ${status}`);
+    // An absent group is the one documented response that proves this group
+    // does not apply. Other invalid requests, including 422, are inconclusive.
+    if (failure?.code === "not-found")
+      return failed("not-in-group", `gh api ${path}: ${failure.reason}`);
     if (failure !== null)
       return failedBy(
         "unreadable",
