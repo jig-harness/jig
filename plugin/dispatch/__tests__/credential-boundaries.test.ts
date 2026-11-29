@@ -286,6 +286,16 @@ describe("values that only look like keys", () => {
     expect(out).toContain("after");
   });
 
+  test("repeated drops retain bracket depth through an overlapping scheme", () => {
+    const opening = `password=${"[".repeat(65)}${"x".repeat(70_000)}`;
+    const middle = `${"x".repeat(70_000)} Bearer `;
+    const tail = `${"]".repeat(64)} \\\nsecretone\nafter\n`;
+    const out = writeChunks([opening, middle, tail]);
+    expect(out).toContain(TRUNCATED_LINE);
+    expect(out).not.toContain("secretone");
+    expect(out).toContain("after");
+  });
+
   test("a long glued quote that never closes is dropped rather than released", () => {
     const log = `note: password=alphaone's value\n${"ordinary line\n".repeat(6000)}`;
     const out = throughSpool(log, 4096);

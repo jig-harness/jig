@@ -51,8 +51,11 @@ function safeBreaks(
 }
 
 /** What scanning dropped text leaves open, including any compact continuation state. */
-function standIn(text: string): CredentialScan["open"] {
-  return scanCredentials(text).open;
+function standIn(
+  text: string,
+  resume?: Pick<NonNullable<CredentialScan["open"]>, "bracketDepth">,
+): CredentialScan["open"] {
+  return scanCredentials(text, resume).open;
 }
 
 /**
@@ -78,7 +81,7 @@ export function createRedactor(): (chunk: Buffer, final?: boolean) => Buffer {
       const joined = dropping.resume + text;
       const resume = safeBreaks(joined, dropping)[0];
       if (resume === undefined) {
-        dropping = standIn(joined);
+        dropping = standIn(joined, dropping);
         return Buffer.alloc(0);
       }
       text = joined.slice(resume);

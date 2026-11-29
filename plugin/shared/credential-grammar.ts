@@ -767,7 +767,13 @@ function bothOpen(
   if (a === null) return b;
   if (b === null) return a;
   const [first, then] = b.start < a.start ? [b, a] : [a, b];
-  return { start: first.start, resume: `${first.resume}-${then.resume}` };
+  return {
+    start: first.start,
+    resume: `${first.resume}-${then.resume}`,
+    ...(first.bracketDepth === undefined
+      ? {}
+      : { bracketDepth: first.bracketDepth }),
+  };
 }
 
 /** Every credential in `text`: assignments, `Bearer` and `Basic` values, and tokens in a known vendor's form. */
