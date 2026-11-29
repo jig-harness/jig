@@ -235,6 +235,27 @@ describe("values that only look like keys", () => {
     expect(maskCredentials(text, MARK)).toBe(want);
   });
 
+  test.each([
+    ["password=[prefix\\\nalphaone]", "alphaone"],
+    ['password=[a "b c" alphaone]', "alphaone"],
+    ['log " status password=abc"=alphaone', "alphaone"],
+  ])("%j leaves no part of the value in clear", (text, secret) => {
+    expect(maskCredentials(text, MARK)).not.toContain(secret);
+  });
+
+  test("a glued quote that closes past the span masks through its close", () => {
+    const text = `password=prefix"first\n${"x".repeat(5000)}alphaone"`;
+    expect(maskCredentials(text, MARK)).not.toContain("alphaone");
+  });
+
+  test("a deeply nested open bracket keeps a short stand-in", () => {
+    const out = throughSpool(
+      `password=${"[".repeat(300_000)}alphaone\nafter\n`,
+      4096,
+    );
+    expect(out).not.toContain("alphaone");
+  });
+
   test("a glued quote nothing closes keeps the spool's output", () => {
     const log = `note: password=alphaone's value\n${"ordinary line\n".repeat(6000)}`;
     const out = throughSpool(log, 4096);

@@ -244,7 +244,7 @@ function quotedChar(
   return j + 1;
 }
 
-/** How far a quote glued to a bare prefix may run past a line break to its close. */
+/** How many characters after a quote glued to a bare prefix settle that nothing closes it. */
 const GLUED_SPAN = 4096;
 
 /** The first line break in `text` from `from` to `to`, or `-1`. */
@@ -255,10 +255,10 @@ function lineBreakIn(text: string, from: number, to: number): number {
 
 /**
  * The quoted segment opening at `start`, see the module comment. A quote
- * glued to a bare prefix that does not close within `GLUED_SPAN` characters
- * takes its line only: an apostrophe is more likely than a secret spanning
- * lines unclosed. Until that many characters follow it, later text could
- * still close it, which `unresolved` reports.
+ * glued to a bare prefix that nothing in the text closes takes its line
+ * only: an apostrophe is more likely than a secret spanning lines unclosed.
+ * Until `GLUED_SPAN` characters follow it, later text could still close it,
+ * which `unresolved` reports.
  */
 function quotedSegment(
   text: string,
@@ -270,8 +270,6 @@ function quotedSegment(
   let firstBreak = -1;
   let j = start + 1;
   while (j < text.length) {
-    if (glued && firstBreak >= 0 && j - start > GLUED_SPAN)
-      return { end: firstBreak };
     const step = quotedChar(text, j, q, rule);
     if (typeof step !== "number") return step;
     if (firstBreak < 0 && isSpace(text[j]))
@@ -303,11 +301,18 @@ function separatorEnds(text: string, i: number): boolean {
 /**
  * Whether the enclosing quote at `i` closes the string around the value
  * starting at `at`: after its first character, and only before a boundary,
- * not a doubled quote or more name characters (`"TOKEN=abc"def`).
+ * not a doubled quote, more name characters (`"TOKEN=abc"def`) or a
+ * separator (`"x password=abc"=more`), where the quote may not enclose it.
  */
 function closesEnclosing(text: string, at: number, i: number): boolean {
   const next = text[i + 1];
-  return i > at && next !== text[i] && !isKeyChar(next);
+  return (
+    i > at &&
+    next !== text[i] &&
+    !isKeyChar(next) &&
+    next !== "=" &&
+    next !== ":"
+  );
 }
 
 /**
@@ -337,22 +342,54 @@ function bracketDepth(depth: number, c: string): number {
   return c === "]" ? Math.max(0, depth - 1) : depth;
 }
 
+/** Bracket depth at which a bracketed value stops counting and takes its line, so an open one's stand-in stays short. */
+const BRACKET_DEPTH_MAX = 64;
+
 /**
  * A bracketed value starting at `start` (a `[`): bracket groups may nest and
- * hold whitespace, an unclosed one takes its line, and the value ends at the
- * first whitespace, `,` or `}` outside every group. A password may contain
- * any number of brackets, so a `]` never ends it by itself.
+ * hold whitespace, quoted segments and backslash escapes (a backslash before
+ * a line break continues the value), an unclosed one takes its line, and the
+ * value ends at the first whitespace, `,` or `}` outside every group. A
+ * password may contain any number of brackets, so a `]` never ends it by
+ * itself. Nesting `BRACKET_DEPTH_MAX` deep takes the rest of the line.
  */
-function bracketedValue(text: string, start: number): Value {
+function bracketedValue(text: string, start: number, rule: ValueRule): Value {
+  const inner = { ...rule, cuts: false };
   let depth = 0;
   let i = start;
-  for (; i < text.length; i++) {
+  while (i < text.length) {
     const c = text[i] as string;
     const ends = depth === 0 && (isSpace(c) || c === "," || c === "}");
     if (c === "\n" || ends) return { end: i, reach: i, open: null };
-    depth = bracketDepth(depth, c);
+    if (depth >= BRACKET_DEPTH_MAX) i++;
+    else {
+      const step = bracketStep(text, i, depth, inner);
+      if ("end" in step) return step;
+      ({ next: i, depth } = step);
+    }
   }
   return openValue(text, depth > 0 ? "[".repeat(depth) : "[]x");
+}
+
+/** One step through a bracketed value at `i`: where it goes on and the depth there, or the value it ends in. */
+function bracketStep(
+  text: string,
+  i: number,
+  depth: number,
+  rule: ValueRule,
+): { next: number; depth: number } | Value {
+  const c = text[i] as string;
+  const open = "[".repeat(depth);
+  if (c === "\\") {
+    const next = skipEscape(text, i);
+    return next < 0 ? openValue(text, `${open}x\\`) : { next, depth };
+  }
+  if (isQuote(c)) {
+    const seg = quotedSegment(text, i, true, rule);
+    if ("open" in seg) return openValue(text, `${open}${seg.open}`);
+    if ("end" in seg) return { next: seg.end, depth };
+  }
+  return { next: i + 1, depth: bracketDepth(depth, c) };
 }
 
 /** A value cut short at `end`, reaching as far as the reading that does not cut it. */
@@ -400,7 +437,7 @@ function readValue(text: string, at: number, rule: ValueRule): Value {
 /** Read a value's segments from `at`, see `readValue`. */
 function readSegments(text: string, at: number, rule: ValueRule): Value {
   if (at >= text.length) return openValue(text, "");
-  if (text[at] === "[") return bracketedValue(text, at);
+  if (text[at] === "[") return bracketedValue(text, at, rule);
   let i = at;
   let afterQuote = false;
   // A glued quote nothing has closed yet: the value ends at its line, but
