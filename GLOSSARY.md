@@ -2144,10 +2144,10 @@ make, use the entry's term instead.
   type-wide and dash-prefix directories such as `service.d/`. A drop-in can,
   for example, replace a service's `ExecStart=` (the command it runs) with a
   wrapper that resolves a secret before starting the command. A timer only
-  activates a service unit, so the drop-in that changes the command belongs
-  to that service. Jig's dispatch wake reads the service unit a timer
-  activates with its drop-ins applied, so the tick it starts runs as the
-  timer's would.
+  schedules; the command it runs is the service's, so the drop-in that
+  changes the command belongs to that service. Jig installs each timer with a
+  service of the same name, and its dispatch wake reads that service with its
+  drop-ins applied, so the tick it starts runs as the timer's would.
 
 - **Wake and waiter** — A wake asks a reader to run sooner after a command
   writes a request. The request record remains authoritative: losing the
