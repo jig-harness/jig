@@ -38,10 +38,11 @@
  * `flat-rate` plan has no spend cap, since its own usage windows bound it
  * through the account's wall and `max_per_account`, as a subscription's do.
  *
- * Until the spend cap (for a metered account), the endpoint routing, the
- * redaction and the original-transcript handling are in place, a provider
- * account is parsed and reported and never admitted:
- * `PROVIDER_ADMISSION_HOLD`.
+ * Until the endpoint routing, the redaction and the original-transcript
+ * handling are in place, a provider account is parsed and reported and never
+ * admitted: `PROVIDER_ADMISSION_HOLD`. A pay-per-token account's spend cap is
+ * enforced behind it (`provider-spend.ts`), so lifting the hold admits such an
+ * account only within its cap.
  */
 import { createHash } from "node:crypto";
 import { homedir } from "node:os";
@@ -64,24 +65,40 @@ import {
   text,
 } from "./machine-values.ts";
 import { type Harness, HARNESS_VENDOR } from "./provider-environment.ts";
+import { microsOf } from "../../shared/outbound/provider-money.ts";
 
 /**
- * Why a provider account is not admitted until the spend cap (for a metered
- * account), the endpoint routing, the redaction and the original-transcript
- * work have landed. Lifting it removes the hold for flat-rate accounts too,
- * so `null` waits for all of that work;
- * `null` lifts the hold. The one place that work changes.
+ * Why a provider account is not admitted until the endpoint routing, the
+ * redaction and the original-transcript work have landed; `null` lifts the
+ * hold, for pay-per-token and flat-rate accounts alike. The one place that
+ * work changes. The spend cap is not part of it: admission checks a
+ * pay-per-token account's cap behind the hold (`provider-spend.ts`).
  */
 export const PROVIDER_ADMISSION_HOLD: string | null =
-  "a provider account is not launched on until its endpoint routing, redaction and original-transcript handling (and, for a pay-per-token account, its spend cap) are in place";
+  "a provider account is not launched on until its endpoint routing, redaction and original-transcript handling are in place";
+
+let admissionHold: string | null = PROVIDER_ADMISSION_HOLD;
+
+/**
+ * Set the hold this process admits under, returning what restores the one in
+ * force before: the seam the admission tests lift it with, to exercise what
+ * stands behind it. Nothing outside a test calls it.
+ */
+export function setProviderAdmissionHold(reason: string | null): () => void {
+  const before = admissionHold;
+  admissionHold = reason;
+  return () => {
+    admissionHold = before;
+  };
+}
 
 /** Why `account` is held back from every launch; `null` when it is not. */
 export function providerHold(
   account: Pick<MachineAccount, "provider">,
 ): string | null {
-  return account.provider === undefined || PROVIDER_ADMISSION_HOLD === null
+  return account.provider === undefined || admissionHold === null
     ? null
-    : `configured, not admitted: ${PROVIDER_ADMISSION_HOLD}`;
+    : `configured, not admitted: ${admissionHold}`;
 }
 
 /** How a provider account is billed. */
@@ -389,6 +406,8 @@ function dollars(
   if (typeof value !== "string" || !/^\d+(?:\.\d{1,6})?$/.test(value.trim()))
     return invalid(`${where} must be decimal US dollars, such as "20.00"`);
   const amount = value.trim();
+  if (microsOf(amount) === null)
+    return invalid(`${where} is too large to count in micro-dollars`);
   if (positive && !/[1-9]/.test(amount))
     return invalid(`${where} must be more than 0`);
   return ok(amount);

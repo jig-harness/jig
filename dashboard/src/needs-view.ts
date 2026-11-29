@@ -128,6 +128,7 @@ function recordedWord(n: LineNeed, tracker: Tracker): string {
     return `${itemWords(tracker).name ?? "issues"} unreachable`;
   if (n.cause === "account-sign-in") return "sign-in refused";
   if (n.cause === "account-startup") return "repeated startup failures";
+  if (n.cause === "account-credit") return "credit spent";
   return n.cause;
 }
 

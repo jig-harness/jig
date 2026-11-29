@@ -6,6 +6,7 @@
  * the next tick writes both again.
  */
 import { accountStartupNeeds } from "./account-startup.ts";
+import { creditNeeds } from "./provider-park.ts";
 import { weightReport } from "./account-report.ts";
 import { attempt, ok, type Outcome } from "../../shared/outcome.ts";
 import { pluginVersion } from "../../shared/plugin-version.ts";
@@ -540,7 +541,10 @@ function writeKept(
         receipt.runId,
         receipt.startedAt,
       );
-      fresh.needs.push(...accountStartupNeeds(machine.accounts));
+      fresh.needs.push(
+        ...accountStartupNeeds(machine.accounts),
+        ...creditNeeds(machine.accounts),
+      );
       // Even a whole tick merges: another tick may have written a newer part since this one read.
       // A tracker the tick had no credential for leaves its repositories' tracker part as last read with one.
       const line = keepTrackerPart(

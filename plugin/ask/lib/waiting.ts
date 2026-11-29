@@ -48,6 +48,7 @@ const ACTS: Record<NeedCause, PersonAct> = {
   "tracker-unreachable": "authorize the account's tracker credential",
   "account-sign-in": "sign in to the account again",
   "account-startup": "investigate the account's startup failures",
+  "account-credit": "add credit with the provider, then clear the park",
   "low-quota": "inspect the quota spending",
   "calls-failing": "inspect the failing caller",
   "state-storage": "inspect Jig state storage",

@@ -59,6 +59,7 @@ import { readTrackerAnswers } from "./tracker-answers.ts";
 import { failureText } from "./text.ts";
 import type { DispatchSection, RepoTarget } from "./types.ts";
 import type { WorkLinks } from "./work-links.ts";
+import { giveBackLaunch } from "./provider-spend.ts";
 import { currentIso } from "../../shared/time.ts";
 
 /** The longest one step's git checks run. */
@@ -467,9 +468,11 @@ async function clearRecord(
   if (off !== null) return refused(off);
   if (state.kind === "pending" && retryable(record))
     return refused(`launch record ${id}'s launch can still be retried`);
-  return removeRecordIf(id, row, root)
-    ? ok(`cleared launch record ${id}`)
-    : refused(`launch record ${id} changed while it was read`);
+  if (!removeRecordIf(id, row, root))
+    return refused(`launch record ${id} changed while it was read`);
+  // A launch that never started gives its reservation back; one that may have run keeps it.
+  if (state.kind === "pending") giveBackLaunch(record);
+  return ok(`cleared launch record ${id}`);
 }
 
 /** The ports of one repository's tick. */
