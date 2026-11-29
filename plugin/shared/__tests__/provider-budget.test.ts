@@ -208,6 +208,28 @@ describe("the day's spend", () => {
     expect(next.passes).toBe(0);
   });
 
+  test("a reservation still running after the retention window keeps holding its room", () => {
+    const path = store();
+    const first = parseMs("2026-11-01T10:00:00Z");
+    reservePass(
+      { ...reservation, launch: "old", reservedMicros: 3_000_000, at: first },
+      path,
+    );
+    const later = parseMs("2026-11-12T10:00:00Z");
+    expect(
+      reservePass(
+        {
+          ...reservation,
+          launch: "new",
+          reservedMicros: 3_000_000,
+          capMicros: 5_000_000,
+          at: later,
+        },
+        path,
+      ),
+    ).toBe(false);
+  });
+
   test("a capped reservation is refused when the day's room, read as it is written, does not cover it", () => {
     const path = store();
     const at = parseMs("2026-11-29T10:00:00Z");

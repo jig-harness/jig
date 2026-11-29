@@ -211,9 +211,11 @@ export function reservePass(
 ): boolean {
   let refused = false;
   const written = writing(path, "reserve a launch", (db) => {
-    db.query("DELETE FROM provider_pass WHERE started_at < ?").run(
-      input.at - RETENTION_MS,
-    );
+    // A reservation still holds room against the cap until its pass is settled
+    // or given back, so only settled rows age out.
+    db.query(
+      "DELETE FROM provider_pass WHERE source <> 'reserved' AND COALESCE(ended_at, started_at) < ?",
+    ).run(input.at - RETENTION_MS);
     if (input.capMicros !== undefined) {
       const day = capDay(input.at, input.zone);
       const used = usedMicros(daySpendOf(db, input.account, day));
