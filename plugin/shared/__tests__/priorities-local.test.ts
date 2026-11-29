@@ -1,0 +1,381 @@
+/**
+ * The host's individual priorities file: the fail-closed host-file reader
+ * under it, the record it must hold, and the records a repository's ranking
+ * uses with it.
+ */
+import { afterEach, describe, expect, test } from "bun:test";
+import {
+  chmodSync,
+  mkdirSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
+import { join } from "node:path";
+import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts";
+import { privateTempDir } from "../../../lib/test-helpers/private-dir.ts";
+import { readHostLocalFile } from "../host-local-file.ts";
+import {
+  effectiveRecords,
+  localPrioritiesPath,
+  type LocalPrioritiesRead,
+  readLocalPriorities,
+} from "../priorities/local.ts";
+import { classify } from "../priorities/classify.ts";
+import { item, objective, record, SCOPE } from "./priorities-fixtures.ts";
+
+const posix = process.platform !== "win32";
+const dirs: string[] = [];
+afterEach(() => {
+  for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true });
+});
+
+/** A private directory the reader trusts; on a POSIX system one must exist. */
+function home(): string {
+  const dir = privateTempDir("jig-local-priorities-");
+  if (dir === null)
+    throw new Error("no private temporary directory on this system");
+  dirs.push(dir);
+  return dir;
+}
+
+const INDIVIDUAL = `format: priorities/v1
+level: individual
+scope: me
+revision: 3
+objectives:
+  - id: focus
+    class: core
+    share: 1
+    purpose: what I work on this week
+    endState: the epic is done
+    owner: me
+    epics:
+      - scope: ${SCOPE}
+        keys: ["#200"]
+`;
+
+function write(dir: string, text: string, name = "priorities.local.yaml") {
+  const path = join(dir, name);
+  writeFileSync(path, text, { mode: 0o600 });
+  return path;
+}
+
+function gitEnv(): Record<string, string> {
+  const env: Record<string, string> = {};
+  for (const [k, v] of Object.entries(process.env))
+    if (v !== undefined && !k.startsWith("GIT_")) env[k] = v;
+  return env;
+}
+
+function git(cwd: string, ...args: string[]) {
+  return Bun.spawnSync(
+    ["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid", ...args],
+    { cwd, env: gitEnv(), stdout: "pipe", stderr: "pipe" },
+  );
+}
+
+function invalidWhy(read: LocalPrioritiesRead): string {
+  if (read.state !== "invalid")
+    throw new Error(`expected an invalid read: ${JSON.stringify(read)}`);
+  return read.why;
+}
+
+describe("the individual priorities file's path", () => {
+  test("lives in the Jig home directory, beside the weights file", () => {
+    expect(localPrioritiesPath({ JIG_HOME: "/x/home" })).toBe(
+      join("/x/home", "priorities.local.yaml"),
+    );
+  });
+});
+
+describe.skipIf(!posix)("reading the individual priorities file", () => {
+  test("an absent file is no override", () => {
+    const path = join(home(), "priorities.local.yaml");
+    expect(readLocalPriorities(path)).toEqual({
+      path,
+      state: "absent",
+      why: "absent",
+    });
+  });
+
+  test("a blank or comment-only file is no override", () => {
+    const dir = home();
+    expect(readLocalPriorities(write(dir, "")).state).toBe("absent");
+    expect(
+      readLocalPriorities(write(dir, "# nothing yet\n\n  # later\n")),
+    ).toMatchObject({ state: "absent", why: "blank" });
+  });
+
+  test("a valid individual record is read", () => {
+    const read = readLocalPriorities(write(home(), INDIVIDUAL));
+    if (read.state !== "valid") throw new Error(JSON.stringify(read));
+    expect(read.record.level).toBe("individual");
+    expect(read.record.revision).toBe(3);
+    expect(read.record.objectives.map((o) => o.id)).toEqual(["focus"]);
+  });
+
+  test("a record at another level is refused", () => {
+    const text = INDIVIDUAL.replace("level: individual", "level: repository");
+    expect(invalidWhy(readLocalPriorities(write(home(), text)))).toContain(
+      "its level is repository, not individual",
+    );
+  });
+
+  test("YAML that does not parse, an unknown field and shares above one are refused", () => {
+    const dir = home();
+    expect(
+      invalidWhy(readLocalPriorities(write(dir, "level: [individual\n"))),
+    ).toContain("is not YAML");
+    expect(
+      invalidWhy(
+        readLocalPriorities(write(dir, `${INDIVIDUAL}extra: true\n`, "b.yaml")),
+      ),
+    ).toContain("unknown field `extra`");
+    const over = INDIVIDUAL.replace("share: 1", "share: 0.7").concat(
+      `  - id: second
+    class: core
+    share: 0.6
+    purpose: p
+    endState: e
+    owner: me
+    epics:
+      - scope: ${SCOPE}
+        keys: ["#300"]
+`,
+    );
+    expect(
+      invalidWhy(readLocalPriorities(write(dir, over, "c.yaml"))),
+    ).toContain("shares total 1.3, above one");
+  });
+
+  test("a reference to an objective of its own that does not exist is refused", () => {
+    const text = INDIVIDUAL.replace(
+      `    epics:
+      - scope: ${SCOPE}
+        keys: ["#200"]
+`,
+      `    refs:
+      - level: individual
+        scope: me
+        id: nowhere
+`,
+    );
+    expect(invalidWhy(readLocalPriorities(write(home(), text)))).toContain(
+      "references individual:me:nowhere",
+    );
+  });
+
+  test("a dangling symbolic link is refused, not read as absent", () => {
+    const dir = home();
+    const path = join(dir, "priorities.local.yaml");
+    symlinkSync(join(dir, "gone.yaml"), path);
+    expect(invalidWhy(readLocalPriorities(path))).toContain(
+      "symbolic link whose target does not resolve",
+    );
+  });
+
+  test("a symbolic link to a safe file reads its target", () => {
+    const dir = home();
+    const target = write(dir, INDIVIDUAL, "kept.yaml");
+    const path = join(dir, "priorities.local.yaml");
+    symlinkSync(target, path);
+    const read = readHostLocalFile(path);
+    expect(read.ok && read.value?.realPath).toBe(target);
+    expect(readLocalPriorities(path).state).toBe("valid");
+  });
+
+  test("a directory or another non-regular file is refused", () => {
+    const dir = home();
+    const path = join(dir, "priorities.local.yaml");
+    mkdirSync(path, { mode: 0o700 });
+    expect(invalidWhy(readLocalPriorities(path))).toContain(
+      "not a regular file",
+    );
+  });
+
+  test("a file Git tracks is refused", () => {
+    const dir = home();
+    expectSpawnExit(git(dir, "init", "-q"), 0);
+    const path = write(dir, INDIVIDUAL);
+    expect(readLocalPriorities(path).state).toBe("valid");
+    expectSpawnExit(git(dir, "add", "priorities.local.yaml"), 0);
+    expect(invalidWhy(readLocalPriorities(path))).toContain(
+      "is tracked by Git",
+    );
+  });
+
+  test("a file or directory others may write is refused", () => {
+    const dir = home();
+    const path = write(dir, INDIVIDUAL);
+    chmodSync(path, 0o620);
+    expect(invalidWhy(readLocalPriorities(path))).toContain(
+      "writable by its group or by everyone",
+    );
+    chmodSync(path, 0o600);
+    chmodSync(dir, 0o777);
+    const why = invalidWhy(readLocalPriorities(path));
+    chmodSync(dir, 0o700);
+    expect(why).toContain(`the directory ${dir} is writable`);
+  });
+
+  test("a file another user owns is refused", () => {
+    const path = write(home(), INDIVIDUAL);
+    const other = (process.getuid?.() ?? 0) + 1;
+    expect(invalidWhy(readLocalPriorities(path, { uid: other }))).toContain(
+      "is owned by another user",
+    );
+  });
+
+  test("Git that cannot run refuses the file rather than reading it", () => {
+    const path = write(home(), INDIVIDUAL);
+    expect(
+      invalidWhy(readLocalPriorities(path, { git: "/nonexistent/git" })),
+    ).toContain("Git could not be run");
+  });
+});
+
+describe("reading the individual priorities file on Windows", () => {
+  test("a present file is refused, since its owner cannot be checked", () => {
+    // The file only has to exist; the platform is injected.
+    const dir = privateTempDir("jig-local-priorities-");
+    if (dir === null) {
+      expect(posix).toBe(false);
+      return;
+    }
+    dirs.push(dir);
+    const read = readLocalPriorities(write(dir, INDIVIDUAL), {
+      platform: "win32",
+    });
+    expect(invalidWhy(read)).toContain("cannot be checked on Windows");
+  });
+});
+
+const VALID: LocalPrioritiesRead = {
+  path: "/h/priorities.local.yaml",
+  state: "valid",
+  record: {
+    level: "individual",
+    scope: "me",
+    revision: 3,
+    objectives: [objective("focus", "core", ["#200"], 1)],
+  },
+};
+
+describe("the records a repository's ranking uses", () => {
+  const repoRecord = record();
+  const repo = { slug: SCOPE, scope: SCOPE, record: repoRecord };
+
+  test("with no file, the repository's record, blocked as it is", () => {
+    const absent: LocalPrioritiesRead = {
+      path: VALID.path,
+      state: "absent",
+      why: "absent",
+    };
+    expect(effectiveRecords(absent, repo, null)).toEqual({
+      records: [repoRecord],
+      blocked: null,
+      governs: false,
+    });
+    expect(effectiveRecords(absent, repo, "newest blocked").blocked).toBe(
+      "newest blocked",
+    );
+  });
+
+  test("an invalid file blocks allocation and never falls back to the repository's record", () => {
+    const out = effectiveRecords(
+      { path: VALID.path, state: "invalid", why: "it is not YAML" },
+      repo,
+      null,
+    );
+    expect(out.records).toEqual([]);
+    expect(out.blocked).toContain("individual priorities file is invalid");
+    expect(out.blocked).toContain("it is not YAML");
+  });
+
+  test("a record that names the repository replaces its record", () => {
+    const out = effectiveRecords(
+      VALID,
+      repo,
+      "the repository's newest is blocked",
+    );
+    expect(out.governs).toBe(true);
+    expect(out.blocked).toBeNull();
+    expect(out.records.map((r) => r.level)).toEqual(["individual"]);
+    // #200 is the repository's tactical epic; the individual record makes it core.
+    const items = [
+      item("#1", { parent: "#200" }),
+      item("#2", { parent: "#100" }),
+    ];
+    const classes = classify(items, out.records, out.blocked);
+    expect(classes.map((c) => [c.item.key, c.lane])).toEqual([
+      ["#1", "core"],
+      ["#2", "unallocated"],
+    ]);
+  });
+
+  test("a reference to a repository objective takes its selectors", () => {
+    const local: LocalPrioritiesRead = {
+      ...VALID,
+      record: {
+        ...VALID.record,
+        objectives: [
+          {
+            id: "theirs",
+            class: "peripheral",
+            purpose: "p",
+            endState: "e",
+            owner: "me",
+            refs: [{ level: "repository", scope: SCOPE, id: "core-goal" }],
+          },
+        ],
+      },
+    };
+    const out = effectiveRecords(local, repo, null);
+    expect(out.governs).toBe(true);
+    expect(out.records[0]?.objectives[0]).toMatchObject({
+      id: "theirs",
+      class: "peripheral",
+      epics: [{ scope: SCOPE, keys: ["#100"] }],
+    });
+    expect(out.records[0]?.objectives[0]?.refs).toBeUndefined();
+    const [c] = classify([item("#1", { parent: "#100" })], out.records, null);
+    expect(c?.lane).toBe("peripheral");
+  });
+
+  test("a reference this repository's record cannot resolve blocks allocation", () => {
+    const local: LocalPrioritiesRead = {
+      ...VALID,
+      record: {
+        ...VALID.record,
+        objectives: [
+          {
+            id: "theirs",
+            class: "core",
+            purpose: "p",
+            endState: "e",
+            owner: "me",
+            refs: [{ level: "repository", scope: SCOPE, id: "missing" }],
+          },
+        ],
+      },
+    };
+    const out = effectiveRecords(local, repo, null);
+    expect(out.governs).toBe(true);
+    expect(out.records).toEqual([]);
+    expect(out.blocked).toContain(`references repository:${SCOPE}:missing`);
+    // With no repository record, its objectives cannot resolve either.
+    expect(
+      effectiveRecords(local, { ...repo, record: null }, null).blocked,
+    ).toContain("is infeasible");
+  });
+
+  test("a record that names nothing of the repository leaves its record in charge", () => {
+    const elsewhere = { slug: "acme/other", scope: "acme/other", record: null };
+    expect(effectiveRecords(VALID, elsewhere, null)).toEqual({
+      records: [],
+      blocked: null,
+      governs: false,
+    });
+  });
+});
