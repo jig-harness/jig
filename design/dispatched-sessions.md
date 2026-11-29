@@ -429,7 +429,12 @@ environment it started with carries it too, a daemon that left the hook's
 process group or session included. `sessions(repo)` leaves out of a
 worktree's unreportable terminals each process that has no controlling
 terminal and whose environment, read from `/proc/<pid>/environ` in one probe
-per worktree, names that worktree so. The hook starts in a session of its
+per worktree, names that worktree. The process must also have started by
+the time the hook finished, with two seconds for clock granularity. While
+the hook is running, the bound is its recorded start plus its time limit
+and the same grace. Later work can inherit the environment from a daemon
+and still counts. A carrier probe that runs out of the shared process scan
+budget leaves its holders counted. The hook starts in a session of its
 own, without a terminal, so what it leaves has none; a shell a person types
 into has one, even when a server the hook started (a terminal multiplexer)
 spawned it with the hook's environment. Every other process still counts: a
