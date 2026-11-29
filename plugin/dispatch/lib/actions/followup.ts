@@ -415,7 +415,10 @@ async function launchOne(
       ? outcome
       : {
           ...outcome,
-          detail: `${outcome.detail}; ${model.failure.reason}, so the pass runs on the agent's own model`,
+          detail:
+            outcome.outcome === "launched" || outcome.outcome === "retried"
+              ? `${outcome.detail}; ${model.failure.reason}, so the pass runs on the agent's own model`
+              : `${outcome.detail}; ${model.failure.reason}`,
         },
     opened.detached,
   );

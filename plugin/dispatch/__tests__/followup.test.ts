@@ -177,6 +177,7 @@ describe("jig dispatch --apply follows up a merge", () => {
     expect(record.model).toBe("opus");
     await waitFor("the pass", () => claudeRuns(staged.w).length === 1);
     const argv = claudeRuns(staged.w)[0]?.argv ?? [];
+    expect(argv.filter((a) => a === "--model")).toHaveLength(1);
     expect(argv[argv.indexOf("--model") + 1]).toBe("opus");
   });
 

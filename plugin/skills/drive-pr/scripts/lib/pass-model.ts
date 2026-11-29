@@ -76,8 +76,9 @@ const PASS_TIER = "standard";
 /**
  * The variable naming the launch stage a drive runs as: the dispatcher's
  * wrapper sets it to `rearm` for the drives it starts, so their passes read
- * that stage's row of `routing.stages`. A drive started anywhere else runs
- * as no stage, on the all-stages row.
+ * that stage's row of `routing.stages`. The driver reads the variable when
+ * it names a stage, so a drive started with it inherited selects that row;
+ * unset, a drive runs as no stage, on the all-stages row.
  */
 export const ROUTING_STAGE_ENV = "DRIVE_PR_ROUTING_STAGE";
 
@@ -179,8 +180,30 @@ function stageCell(
   stage: Stage | undefined,
 ) {
   if (stage === undefined) return undefined;
-  const cell = routingModelCell(overlay(), runtime, PASS_TIER, stage);
+  const values = overlay();
+  // Only a row that names a standard-tier cell is a candidate; the rest of
+  // the routing table is validated when one is, never to find that none is.
+  if (!namesStageCell(values, runtime, stage)) return undefined;
+  const cell = routingModelCell(values, runtime, PASS_TIER, stage);
   return cell?.stage === true ? cell : undefined;
+}
+
+/** Whether `routing.stages.<stage>.models.<runtime>` names a standard-tier cell (or its legacy `execution` key), read without validating. */
+function namesStageCell(
+  values: Record<string, unknown>,
+  runtime: string,
+  stage: Stage,
+): boolean {
+  const walk = (node: unknown, key: string): unknown =>
+    typeof node === "object" && node !== null
+      ? (node as Record<string, unknown>)[key]
+      : undefined;
+  const routing = walk(values, "routing");
+  const row = walk(
+    walk(walk(walk(routing, "stages"), stage), "models"),
+    runtime,
+  );
+  return walk(row, PASS_TIER) != null || walk(row, "execution") != null;
 }
 
 /** A Codex pass's model as the configuration asks for it; `model` is `null` when Codex's own configuration decides. */

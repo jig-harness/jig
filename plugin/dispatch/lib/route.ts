@@ -118,9 +118,16 @@ export async function pickupRoute(
         : null;
   const effort =
     typeof route.runtime_effort === "string" ? route.runtime_effort : null;
+  // Where the model came from (`model: <m> (<field>)`), so the receipt says
+  // whether a stage row or the all-stages row proposed it.
+  const source = Array.isArray(route.reasons)
+    ? route.reasons.find(
+        (r): r is string => typeof r === "string" && r.startsWith("model: "),
+      )
+    : undefined;
   return {
     model,
     effort,
-    detail: `route ${String(route.tier)} for ${harnessOrDefault(account.vendor).label}, ${effort ?? "default effort"}, ${model ?? "default model"}`,
+    detail: `proposed implementer route ${String(route.tier)} for ${harnessOrDefault(account.vendor).label}, ${effort ?? "default effort"}, ${model ?? "default model"}${source === undefined ? "" : ` [${source}]`}`,
   };
 }

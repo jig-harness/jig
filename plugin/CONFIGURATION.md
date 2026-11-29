@@ -1058,7 +1058,7 @@ the pass itself keeps the agent's own
 | `routing.models` | map from a runtime (`claude-code`, `codex`, or any other runtime name) to `{simple, standard, complex}`, each a model the runtime takes: a [family alias](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md) or any other model identifier, which for a runtime with a list of families must have its tier declared in `routing.model_tiers` (or its older spelling `routing.family_tiers`) unless the list already names it (a family alias or a cataloged release ID such as `gpt-5.6-terra`) | `claude-code: {simple: sonnet, standard: sonnet, complex: opus}`, `codex: {simple: terra, standard: terra, complex: sol}` | do-item, drive-pr, dispatch | Where a complexity tier becomes a model: a route names a tier, never a model, and `drive.pass_model` set to a tier resolves here too (that field may also name a model directly). The dispatcher reads the row of the agent a session runs in, which the account's vendor picks: a repository names a model per runtime here, never an agent. A cell a row leaves out keeps its runtime's default; a runtime with no defaults names every tier, and a runtime with no row gets no model, its routes recorded and not applied. Claude Code is given the alias; Codex is given the model the family names today (`terra` runs as `gpt-5.6-terra`), from the plugin's one list of families (`plugin/shared/model-families.ts`); a model outside the list is given as written. A Codex pass of a drive with no model of its own runs on the `codex` row's `standard` model. The legacy keys `execution` and `strategic` read as `standard` and `complex`, and an `execution` model is also `simple`'s unless the row names `simple`; a row naming a legacy key and its new key with different models is refused. This row is the all-stages one; [`routing.stages`](#the-open-model-vocabulary) replaces a cell for one stage |
 | `routing.model_tiers` | map from a runtime to a map from a model identifier or family alias to `{tier, reason}`, the tier one of M0's `scout`, `execution`, `strategic`, `judgment` | Each listed family's tier from the plugin's list | do-item, drive-pr, dispatch | The M0 tier of a model the list does not name, which a route needs before it may use the model on a runtime that has a list of families (a runtime with none accepts any name), or of a listed family whose tier differs in this repository. Refused without a `reason`. The audit reports each surviving configured entry, not a list of live consumers: an all-stages entry may be inherited by a stage, and a stage entry is reported even before a launch reads it. Where `routing.family_tiers` declares the same model with the same tier, the `model_tiers` entry's reason is the one reported. [The open model vocabulary](#the-open-model-vocabulary) says how the layers combine |
 | `routing.family_tiers` | the same shape as `routing.model_tiers` | none | do-item, drive-pr, dispatch | The older spelling of `routing.model_tiers`; its entries are read as that key's, and a configuration that sets only this one keeps its tier classification, but each selected model must now meet the [operand rule](#the-open-model-vocabulary), so a selection that starts with a dash or holds a control character is refused. One model declared under both keys with different tiers is refused |
-| `routing.stages` | map from a stage (`pickup`, `rearm`, `followup`, `steward`) to `{models: {<runtime>: {simple, standard, complex}}}`, each cell a model as in `routing.models` | none: every stage runs on the `routing.models` row | do-item, drive-pr, dispatch | One launch stage's model for a tier, in place of the all-stages cell. A cell a stage leaves out falls through to `routing.models`. The checks of `routing.models` apply to a stage's cells beside the row they replace. [Where each stage reads its row](#the-open-model-vocabulary) says which pass reads which cell |
+| `routing.stages` | map from a stage (`pickup`, `rearm`, `followup`, `steward`) to `{models: {<runtime>: {simple, standard, complex}}}`, each cell a model as in `routing.models` | none: the `pickup` and `rearm` stages (and `steward`) run on the `routing.models` row; a follow-up's pass keeps the agent's own model | do-item, drive-pr, dispatch | One launch stage's model for a tier, in place of the all-stages cell. A cell a stage leaves out falls through to `routing.models` for a tier a route or setting names, except that a follow-up pass, and a Claude Code drive pass with no `drive.pass_model`, read only their own stage's cell and otherwise keep the agent's own model or `sonnet`. The checks of `routing.models` apply to a stage's cells beside the row they replace. [Where each stage reads its row](#the-open-model-vocabulary) says which pass reads which cell |
 | `routing.efforts` | map from a runtime to a map from an effort to the runtime's name for it | Each effort as written | do-item, dispatch | Where a runtime spells an effort differently. A dispatched Codex session takes its effort as Codex's `model_reasoning_effort` |
 
 The families each runtime knows, with the tier
@@ -1174,7 +1174,7 @@ model.
   with different tiers is refused.
 - **Where each stage reads its row.**
   - `pickup`: do-item's route (`determine_route.ts`), interactive or
-    dispatched, takes the item's tier from the `pickup` row, else
+    dispatched, selects the model for the item's tier from the `pickup` row, else
     `routing.models`; the route's reasons name the field that chose the
     model (`routing.stages.pickup.models.codex.complex`).
   - `rearm`: a drive the dispatcher starts (a re-arm, a takeover, a
@@ -1183,10 +1183,15 @@ model.
     goes through the `rearm` row first, and with no `drive.pass_model` a
     Claude Code pass runs on the row's `claude-code.standard` cell where it
     sets one, before the `sonnet` default. The driver log's `pass model:`
-    line names the field. A drive started anywhere else runs as no stage.
+    line names the field. The stage comes from the `DRIVE_PR_ROUTING_STAGE` variable, which the driver reads when it is set to a stage's name, so a drive started with it inherited selects that row too; with it unset a drive runs as no stage.
   - `followup`: a follow-up's pass runs on the row's `standard` cell for
     the admitted account's runtime where the row sets one; otherwise it
-    keeps the agent's own model, as `routing.models` is not read for it.
+    keeps the agent's own model, as `routing.models` is not read for it. The
+    model is chosen when the follow-up record is created and stored in it, so a
+    retry replays that model, and a record created before this setting keeps the
+    harness default. The dispatcher reads the row from the repository's
+    `.config/jig.yaml` on its default branch, not from user-file or `JIG__`
+    layers.
   - `steward`: the steward runs on the complex tier, from the `steward` row,
     else `routing.models`.
 

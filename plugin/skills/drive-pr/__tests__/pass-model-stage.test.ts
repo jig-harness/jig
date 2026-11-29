@@ -81,6 +81,15 @@ describe("a Claude Code pass at the rearm stage", () => {
     );
   });
 
+  it("keeps sonnet where the stage's row names no standard cell, even if the table is unreadable", () => {
+    const unreadable = () => ({
+      routing: { stages: { followup: { models: null } } },
+    });
+    expect(configuredPassModel("rearm", unreadable, unset).model).toBe(
+      "sonnet",
+    );
+  });
+
   it("resolves drive.pass_model's tier through the stage's row", () => {
     expect(configuredPassModel("rearm", rearm, () => "complex")).toEqual({
       model: "opus",

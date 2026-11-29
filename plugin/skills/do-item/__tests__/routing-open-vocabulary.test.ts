@@ -503,7 +503,7 @@ describe("the host and the repository layers", () => {
 describe("the pickup stage's row", () => {
   const staged = {
     routing: {
-      models: { codex: { complex: "sol" } },
+      models: { codex: { complex: "sol", standard: "terra-max" } },
       stages: {
         pickup: { models: { codex: { complex: "terra-max" } } },
         steward: { models: { codex: { standard: "sol" } } },
@@ -526,8 +526,10 @@ describe("the pickup stage's row", () => {
   it("routes on the all-stages cell where only another stage's row sets one", () => {
     const r = deriveRoute(facts({ type: "feature" }), rules(staged));
     expect(r.tier).toBe("standard");
-    expect(r.model).toBe("terra");
-    expect(r.reasons).toContain("model: terra (routing.models.codex.standard)");
+    expect(r.model).toBe("terra-max");
+    expect(r.reasons).toContain(
+      "model: terra-max (routing.models.codex.standard)",
+    );
   });
 });
 
