@@ -123,14 +123,11 @@ export function claimed(
   id: string,
   identity: LaunchClaim,
   exit?: number,
+  exitAt = "2026-10-30T21:00:00.000Z",
 ): void {
   claimRecord(id, identity, dispatchState(w));
   if (exit !== undefined)
-    recordExit(
-      id,
-      { at: "2026-10-30T21:00:00.000Z", code: exit, signal: null },
-      dispatchState(w),
-    );
+    recordExit(id, { at: exitAt, code: exit, signal: null }, dispatchState(w));
 }
 
 /** Poll until `check` holds, failing past the deadline. */
