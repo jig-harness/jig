@@ -308,6 +308,7 @@ it.skipIf(process.platform === "win32")(
       id,
       account: "subscription",
       token: "the-token",
+      credentialEnv: null,
     });
     const { stdout, stderr, exitCode } = await runWrapper(w, id);
     expectSpawnExit({ exitCode, stdout, stderr }, 2);

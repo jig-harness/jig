@@ -82,7 +82,11 @@ export function machineFile(
 /** A launch record as an earlier tick wrote it. */
 export function earlierRecord(
   w: World,
-  fields: Partial<LaunchRecord> & Pick<LaunchRecord, "id" | "account">,
+  fields: Partial<Omit<LaunchRecord, "credentialEnv">> &
+    Pick<LaunchRecord, "id" | "account"> & {
+      /** `null` writes a record without the field, as an earlier release did. */
+      credentialEnv?: string[] | null;
+    },
 ): LaunchRecord {
   const record: LaunchRecord = {
     version: 1,
@@ -106,9 +110,10 @@ export function earlierRecord(
     released: false,
     command: null,
     marker: null,
-    credentialEnv: [],
     ...fields,
-  };
+    credentialEnv: fields.credentialEnv ?? [],
+  } as LaunchRecord;
+  if (fields.credentialEnv === null) delete record.credentialEnv;
   writeRecord(record, dispatchState(w));
   return record;
 }
