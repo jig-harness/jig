@@ -106,6 +106,7 @@ export function earlierRecord(
     released: false,
     command: null,
     marker: null,
+    credentialEnv: [],
     ...fields,
   };
   writeRecord(record, dispatchState(w));
