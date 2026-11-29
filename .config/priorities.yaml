@@ -6,7 +6,9 @@ level: repository
 scope: jig-harness/jig
 revision: 2
 # Core objectives share starts by their declared weighted allocation. Record
-# order breaks ties only; it does not impose a strict priority between them.
+# order determines ownership when an issue matches multiple objectives, breaks
+# allocation ties, and lends a start to the first ready objective when none has
+# a positive deficit; it does not impose a strict priority between them.
 objectives:
   - id: upstream-issues
     class: core
