@@ -348,13 +348,12 @@ documented built-in default is allowed only as the fallback when neither a
 configured nor routed value applies. A persistent setting that selects an
 invocation model for a Judgment pass is a skill configuration declaration,
 not a built-in default, and is checked and audited as such. Persistent
-selections for other passes are routing configuration: a tier or alias,
-which resolves through the routing table where the runtime has one and is
-checked as it is, while a model named directly in
-a pass-model setting (Jig: `drive.pass_model`) is read as written and is not
-table-validated; the audit reports it as a persistent selection outside the table, and
-its tier is known only where the runtime's list or a tier declaration names
-the model. An explicit one-run operator choice is
+selections for other passes are routing configuration: a complexity tier
+resolves through the routing table where the runtime has a row for it and is
+checked as that row is, while a family alias or a model named directly in a
+pass-model setting (Jig: `drive.pass_model`) is read as written and is not
+table-validated. Its tier is known only where the runtime's list or a tier
+declaration names the model. An explicit one-run operator choice is
 also allowed: it is recorded as the operator's choice and wins over a metadata
 pin.
 
