@@ -258,6 +258,8 @@ describe("a glued key whose value is the next line's assignment", () => {
     'token=abc;password=\n"api_key": "alphaone"',
     "user=x,token=;password=\napi_key: alphaone",
     "token=abc;password=\napi_key = alphaone",
+    "password=xx\\\napi_key =MyPassword=alphaone",
+    "token=a;api_key =secret:alphaone",
   ])("%j masks the next assignment's value", (text) => {
     expectNoSecret(maskCredentials(text, MARK), text);
     expectNoSecret(throughSpool(`${FILLER}${text}\n${FILLER}`, 4096), text);

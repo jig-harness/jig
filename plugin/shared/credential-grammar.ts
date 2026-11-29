@@ -238,8 +238,9 @@ function quotedChar(
   if (c === q) return text[j + 1] === q ? j + 2 : { end: j + 1 };
   if (isSpace(c)) return quotedSpace(text, j, rule.cuts);
   // After whitespace, `quotedSpace` has already read the key as a cut.
-  if (!isSpace(text[j - 1]) && keyStartsAt(text, j))
-    noteGluedKey(text, j, rule);
+  if (isSpace(text[j - 1]) || !keyStartsAt(text, j)) return j + 1;
+  if (cutsBeforeGlued(text, j, rule)) return { cut: j };
+  noteGluedKey(text, j, rule);
   return j + 1;
 }
 
@@ -369,7 +370,11 @@ function valueStep(
   rule: ValueRule,
 ): Step {
   if (endsValue(text, at, i, rule, afterQuote)) return closedAt(i);
-  if (i > at && keyStartsAt(text, i)) noteGluedKey(text, i, rule);
+  if (i > at && keyStartsAt(text, i)) {
+    if (cutsBeforeGlued(text, i, rule))
+      return cutAt(text, at, bareCutEnd(text, at, i), rule);
+    noteGluedKey(text, i, rule);
+  }
   const c = text[i];
   if (isQuote(c)) {
     const seg = quotedSegment(text, i, i > at, rule);
@@ -423,7 +428,7 @@ function noteGluedKey(text: string, i: number, rule: ValueRule): void {
   }
   g.left--;
   const inner = gluedValueStart(text, i);
-  if (inner === null) return;
+  if (inner === null || inner === "assignment") return;
   const v = readValue(text, inner.at, {
     quotedKey: inner.quotedKey,
     enclosing: "",
@@ -434,6 +439,31 @@ function noteGluedKey(text: string, i: number, rule: ValueRule): void {
     g.extend = v.end;
     g.open = v.open;
   }
+}
+
+/** Where the value of a glued credential assignment at `at` starts, when it has one of its own. */
+function innerValue(
+  text: string,
+  at: number,
+): { at: number; quotedKey: boolean } | null {
+  const inner = gluedValueStart(text, at);
+  return inner === "assignment" ? null : inner;
+}
+
+/**
+ * Whether the value cuts before the glued key at `i`: when that key's value
+ * is itself an assignment, the scan reads the key, which then masks its
+ * whole value.
+ */
+function cutsBeforeGlued(text: string, i: number, rule: ValueRule): boolean {
+  return rule.cuts && gluedValueStart(text, i) === "assignment";
+}
+
+/** Where a bare value cut before a key at `i` ends: before the line break an escape let it run across. */
+function bareCutEnd(text: string, at: number, i: number): number {
+  let end = i;
+  while (end > at && isSpace(text[end - 1])) end--;
+  return end;
 }
 
 /** No glued assignment read yet. */
@@ -450,11 +480,11 @@ function lineEnd(text: string, at: number): number {
   return nl < 0 ? text.length : nl;
 }
 
-/** Where the value of a credential assignment starting at `at` starts, and how it is read; `null` when none starts there, or its value is another assignment. */
+/** Where the value of a credential assignment starting at `at` starts, and how it is read; `"assignment"` when that value is another assignment, `null` when none starts there. */
 function gluedValueStart(
   text: string,
   at: number,
-): { at: number; quotedKey: boolean } | null {
+): { at: number; quotedKey: boolean } | "assignment" | null {
   ASSIGNMENT_START.lastIndex = at;
   const m = ASSIGNMENT_START.exec(text);
   if (m === null || !isCredentialKey(m[2] ?? m[3] ?? "")) return null;
@@ -463,7 +493,7 @@ function gluedValueStart(
   const valueAt = ONLY_LEADING_SPACE.lastIndex;
   // A value that is itself the next assignment is that assignment's: the
   // scan reads it, not the value glued before it.
-  if (credentialAssignmentAt(text, valueAt)) return null;
+  if (credentialAssignmentAt(text, valueAt)) return "assignment";
   return { at: valueAt, quotedKey: m[1] !== undefined };
 }
 
@@ -513,7 +543,7 @@ class AssignmentScan {
     const whole = readValue(text, at, { ...rule, cuts: false });
     let end = whole.end;
     let open = whole.open;
-    let inner = gluedValueStart(text, at);
+    let inner = innerValue(text, at);
     for (let depth = 0; inner !== null && depth < GLUED_KEYS; depth++) {
       const v = readValue(text, inner.at, {
         quotedKey: inner.quotedKey,
@@ -522,7 +552,7 @@ class AssignmentScan {
         glued: rule.glued,
       });
       if (v.end > end) ({ end, open } = v);
-      inner = gluedValueStart(text, inner.at);
+      inner = innerValue(text, inner.at);
     }
     if (inner !== null) end = Math.max(end, lineEnd(text, at));
     return { end, reach: end, open };
