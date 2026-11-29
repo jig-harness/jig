@@ -745,14 +745,14 @@ an entry in another lane shows no button.
 
 ### 59. Provider accounts and an agent-harness interface
 
-Provider accounts and the agent-harness interface are in place. The open work
-is the provider cost and failure handling, the model vocabulary, and the
-remaining call sites that name a harness moving
-behind the existing interface (`plugin/shared/agent-harness/`) as the
-`harness-type` ratchet counter falls; an offline
-measurement of a fast model against the steward's recorded decisions; then
-pi as an opt-in third harness on one stage, per-stage profiles, and the
-default-harness ruling from the trial.
+Provider accounts and the agent-harness interface
+(`plugin/shared/agent-harness/`) are in place. What is open, one pull request
+per step: the provider cost and failure handling; the open model vocabulary;
+the remaining call sites that name a harness, moving behind the interface as
+the `harness-type` ratchet counter falls; an offline measurement of a fast
+model against the steward's recorded decisions; then pi as an opt-in third
+harness on one stage, per-stage profiles, and the default-harness ruling from
+the trial.
 
 Done when, on a dispatch host over a week: drive-pr passes run on a
 provider account with the day's spend inside its cap and every pass's cost
