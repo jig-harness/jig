@@ -2738,7 +2738,7 @@ fails, otherwise. An unknown key is refused.
 
 ## Priorities
 
-Three files declare priorities, none of them in `.config/jig.yaml`: a
+Files declaring priorities sit outside `.config/jig.yaml`: a
 repository's [priorities record](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md),
 the host's [individual priorities file](#the-individual-priorities-file),
 which overrides a repository's record on that host, and the host's

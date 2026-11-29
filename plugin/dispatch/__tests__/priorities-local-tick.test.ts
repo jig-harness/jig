@@ -12,6 +12,7 @@ import { chmodSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { privateTempDir } from "../../../lib/test-helpers/private-dir.ts";
 import { PRIORITIES_FILE } from "../../shared/priorities/record.ts";
+import { readLocalPriorities } from "../../shared/priorities/local.ts";
 import { dump } from "../../shared/yaml.ts";
 import type { QueueIssue } from "../../skills/do-item/scripts/lib/tracker/port.ts";
 import { localPrioritiesCheck } from "../component.ts";
@@ -194,191 +195,210 @@ const lanes = (r: RepoReport) =>
   part(r).ranking.shortlist.map((s) => [s.key, s.lane, s.objective]);
 const PLAN = PICKUPS.map(([k]) => k);
 
-describe("the host's individual priorities file in the tick", () => {
-  it("absent, leaves the repository's ranking as it was", () => {
-    const h = host();
-    const r = tick(h, true);
-    expect(part(r).local).toBeUndefined();
-    expect(part(r).record.source).toContain("origin/main@");
-    expect(targets(r)).toEqual(["#4", "#3", "#5", "#2", "#1"]);
-    expect(part(r).enforced?.starts[0]?.objective).toBe("core-goal");
-  });
-
-  it("valid, overrides the repository's record in the report-only ranking and leaves the selection alone", () => {
-    const h = host();
-    const path = writeLocal(
-      h,
-      individual("core", {
-        epics: [{ scope: SLUG, labels: ["peripheral-goal"] }],
-      }),
-    );
-    const r = tick(h, false);
-    expect(targets(r)).toEqual(PLAN);
-    expect(part(r).local).toEqual({
-      source: path,
-      revision: 4,
-      governs: true,
-      blocked: null,
-    });
-    // #2 is the repository's peripheral work; the individual record makes it its core objective.
-    expect(lanes(r)[0]).toEqual(["#2", "core", "mine"]);
-    expect(part(r).ranking.shortlist[0]?.owners).toEqual({
-      individual: "individual:me:mine",
-    });
-    expect(
-      part(r)
-        .ranking.unallocated.map((u) => u.key)
-        .sort(),
-    ).toEqual(["#1", "#3", "#4", "#5"]);
-    expect(priorityLines(r, "would")).toContainEqual(
-      expect.stringContaining(
-        `priorities individual file ${path}, revision 4: overrides the repository's record on this host`,
-      ),
-    );
-  });
-
-  it("valid, orders the pickups under priorities.enforce", () => {
-    const h = host();
-    writeLocal(
-      h,
-      individual("tactical", {
-        epics: [{ scope: SLUG, labels: ["peripheral-goal"] }],
-      }),
-    );
-    const r = tick(h, true);
-    expect(targets(r)[0]).toBe("#2");
-    expect(part(r).enforced?.starts[0]).toMatchObject({
-      target: "#2",
-      lane: "tactical",
-      objective: "mine",
-    });
-  });
-
-  it("resolves a reference to a repository objective against the repository's record", () => {
-    const h = host();
-    writeLocal(
-      h,
-      individual("peripheral", {
-        refs: [{ level: "repository", scope: SLUG, id: "core-goal" }],
-      }),
-    );
-    const r = tick(h, true);
-    expect(part(r).local?.governs).toBe(true);
-    expect(part(r).local?.blocked).toBeNull();
-    // The repository's core work, in the individual record's peripheral lane.
-    expect(part(r).enforced?.starts.slice(0, 2)).toEqual([
-      expect.objectContaining({ target: "#4", lane: "peripheral" }),
-      expect.objectContaining({ target: "#5", lane: "peripheral" }),
-    ]);
-  });
-
-  it("blocks allocation for a reference the repository's record cannot resolve", () => {
-    const h = host();
-    writeLocal(
-      h,
-      individual("core", {
-        refs: [{ level: "repository", scope: SLUG, id: "gone" }],
-      }),
-    );
-    const r = tick(h, true);
-    const blocked = part(r).local?.blocked ?? "";
-    expect(blocked).toContain(`references repository:${SLUG}:gone`);
-    expect(part(r).ranking.problems).toContain(blocked);
-    expect(
-      part(r).enforced?.starts.every((s) => s.lane === "unallocated"),
-    ).toBe(true);
-  });
-
-  it("names nothing of the repository: the repository's record applies", () => {
-    const h = host();
-    writeLocal(
-      h,
-      individual("core", {
-        epics: [{ scope: "example-org/other", keys: ["#9"] }],
-      }),
-    );
-    const r = tick(h, true);
-    expect(part(r).local).toMatchObject({ governs: false, blocked: null });
-    expect(targets(r)).toEqual(["#4", "#3", "#5", "#2", "#1"]);
-  });
-
-  for (const enforce of [false, true])
-    it(`invalid, blocks objective allocation without falling back to the repository's record (enforce ${enforce})`, () => {
+describe.skipIf(process.platform === "win32")(
+  "the host's individual priorities file in the tick",
+  () => {
+    it("absent, leaves the repository's ranking as it was", () => {
       const h = host();
-      writeFileSync(
-        join(h.jigHome, "weights.local.yaml"),
-        "lanes:\n  tactical: 0\n",
+      const r = tick(h, true);
+      expect(part(r).local).toBeUndefined();
+      expect(part(r).record.source).toContain("origin/main@");
+      expect(targets(r)).toEqual(["#4", "#3", "#5", "#2", "#1"]);
+      expect(part(r).enforced?.starts[0]?.objective).toBe("core-goal");
+    });
+
+    it("valid, overrides the repository's record in the report-only ranking and leaves the selection alone", () => {
+      const h = host();
+      const path = writeLocal(
+        h,
+        individual("core", {
+          epics: [{ scope: SLUG, labels: ["peripheral-goal"] }],
+        }),
       );
-      const path = writeLocal(h, "level: [individual\n");
-      const r = tick(h, enforce);
-      const p = part(r);
-      expect(p.local).toMatchObject({
+      const r = tick(h, false);
+      expect(targets(r)).toEqual(PLAN);
+      expect(part(r).local).toEqual({
         source: path,
-        revision: null,
-        governs: false,
+        revision: 4,
+        governs: true,
+        blocked: null,
       });
-      expect(p.local?.blocked).toContain(
-        "individual priorities file is invalid",
-      );
-      expect(p.local?.blocked).toContain("is not YAML");
-      expect(p.ranking.problems).toContain(p.local?.blocked ?? "");
-      // No item takes the repository's objectives.
-      expect(p.ranking.shortlist.every((s) => s.objective === null)).toBe(true);
-      // The weights file still reads, and still pauses its lane.
-      expect(p.weights.problems).toEqual([]);
+      // #2 is the repository's peripheral work; the individual record makes it its core objective.
+      expect(lanes(r)[0]).toEqual(["#2", "core", "mine"]);
+      expect(part(r).ranking.shortlist[0]?.owners).toEqual({
+        individual: "individual:me:mine",
+      });
       expect(
-        p.ranking.lanes.find((l) => l.lane === "tactical")?.inRotation,
-      ).toBe(false);
+        part(r)
+          .ranking.unallocated.map((u) => u.key)
+          .sort(),
+      ).toEqual(["#1", "#3", "#4", "#5"]);
       expect(priorityLines(r, "would")).toContainEqual(
         expect.stringContaining(
-          "priorities BLOCKED the host's individual priorities file is invalid",
+          `priorities individual file ${path}, revision 4: overrides the repository's record on this host`,
         ),
       );
-      if (!enforce) expect(targets(r)).toEqual(PLAN);
     });
 
-  it("unsafe, blocks objective allocation with the reader's refusal", () => {
-    const h = host();
-    const path = writeLocal(
-      h,
-      individual("core", { epics: [{ scope: SLUG, labels: ["core-goal"] }] }),
-    );
-    chmodSync(path, 0o666);
-    const r = tick(h, true);
-    expect(part(r).local?.blocked).toContain(
-      "writable by its group or by everyone",
-    );
-    expect(part(r).enforced?.starts.every((s) => s.objective === null)).toBe(
-      true,
-    );
-  });
-});
-
-describe("jig doctor's check of the individual priorities file", () => {
-  it("passes an absent file and a valid one", () => {
-    const h = host();
-    const absent = localPrioritiesCheck({ JIG_HOME: h.jigHome });
-    expect(absent).toMatchObject({
-      id: "dispatch:priorities-local",
-      status: "pass",
+    it("valid, orders the pickups under priorities.enforce", () => {
+      const h = host();
+      writeLocal(
+        h,
+        individual("tactical", {
+          epics: [{ scope: SLUG, labels: ["peripheral-goal"] }],
+        }),
+      );
+      const r = tick(h, true);
+      expect(targets(r)[0]).toBe("#2");
+      expect(part(r).enforced?.starts[0]).toMatchObject({
+        target: "#2",
+        lane: "tactical",
+        objective: "mine",
+      });
     });
-    expect(absent.detail).toContain("is absent");
-    writeLocal(
-      h,
-      individual("core", { epics: [{ scope: SLUG, labels: ["core-goal"] }] }),
-    );
-    const valid = localPrioritiesCheck({ JIG_HOME: h.jigHome });
-    expect(valid.status).toBe("pass");
-    expect(valid.detail).toContain("an individual record, revision 4");
-  });
 
-  it("fails a file the tick would refuse, with why and the fix", () => {
-    const h = host();
-    const path = writeLocal(h, individual("core", { epics: [] }));
-    const check = localPrioritiesCheck({ JIG_HOME: h.jigHome });
-    expect(check.status).toBe("fail");
-    expect(check.detail).toContain("must be a non-empty list");
-    expect(check.detail).toContain("blocks objective allocation on this host");
-    expect(check.fix).toContain(`fix or remove ${path}`);
+    it("resolves a reference to a repository objective against the repository's record", () => {
+      const h = host();
+      writeLocal(
+        h,
+        individual("peripheral", {
+          refs: [{ level: "repository", scope: SLUG, id: "core-goal" }],
+        }),
+      );
+      const r = tick(h, true);
+      expect(part(r).local?.governs).toBe(true);
+      expect(part(r).local?.blocked).toBeNull();
+      // The repository's core work, in the individual record's peripheral lane.
+      expect(part(r).enforced?.starts.slice(0, 2)).toEqual([
+        expect.objectContaining({ target: "#4", lane: "peripheral" }),
+        expect.objectContaining({ target: "#5", lane: "peripheral" }),
+      ]);
+    });
+
+    it("blocks allocation for a reference the repository's record cannot resolve", () => {
+      const h = host();
+      writeLocal(
+        h,
+        individual("core", {
+          refs: [{ level: "repository", scope: SLUG, id: "gone" }],
+        }),
+      );
+      const r = tick(h, true);
+      const blocked = part(r).local?.blocked ?? "";
+      expect(blocked).toContain(`references repository:${SLUG}:gone`);
+      expect(part(r).ranking.problems).toContain(blocked);
+      expect(
+        part(r).enforced?.starts.every((s) => s.lane === "unallocated"),
+      ).toBe(true);
+    });
+
+    it("names nothing of the repository: the repository's record applies", () => {
+      const h = host();
+      writeLocal(
+        h,
+        individual("core", {
+          epics: [{ scope: "example-org/other", keys: ["#9"] }],
+        }),
+      );
+      const r = tick(h, true);
+      expect(part(r).local).toMatchObject({ governs: false, blocked: null });
+      expect(targets(r)).toEqual(["#4", "#3", "#5", "#2", "#1"]);
+    });
+
+    for (const enforce of [false, true])
+      it(`invalid, blocks objective allocation without falling back to the repository's record (enforce ${enforce})`, () => {
+        const h = host();
+        writeFileSync(
+          join(h.jigHome, "weights.local.yaml"),
+          "lanes:\n  tactical: 0\n",
+        );
+        const path = writeLocal(h, "level: [individual\n");
+        const r = tick(h, enforce);
+        const p = part(r);
+        expect(p.local).toMatchObject({
+          source: path,
+          revision: null,
+          governs: false,
+        });
+        expect(p.local?.blocked).toContain(
+          "individual priorities file is invalid",
+        );
+        expect(p.local?.blocked).toContain("is not YAML");
+        expect(p.ranking.problems).toContain(p.local?.blocked ?? "");
+        // No item takes the repository's objectives.
+        expect(p.ranking.shortlist.every((s) => s.objective === null)).toBe(
+          true,
+        );
+        // The weights file still reads, and still pauses its lane.
+        expect(p.weights.problems).toEqual([]);
+        expect(
+          p.ranking.lanes.find((l) => l.lane === "tactical")?.inRotation,
+        ).toBe(false);
+        expect(priorityLines(r, "would")).toContainEqual(
+          expect.stringContaining(
+            "priorities BLOCKED the host's individual priorities file is invalid",
+          ),
+        );
+        if (!enforce) expect(targets(r)).toEqual(PLAN);
+      });
+
+    it("unsafe, blocks objective allocation with the reader's refusal", () => {
+      const h = host();
+      const path = writeLocal(
+        h,
+        individual("core", { epics: [{ scope: SLUG, labels: ["core-goal"] }] }),
+      );
+      chmodSync(path, 0o666);
+      const r = tick(h, true);
+      expect(part(r).local?.blocked).toContain(
+        "writable by its group or by everyone",
+      );
+      expect(part(r).enforced?.starts.every((s) => s.objective === null)).toBe(
+        true,
+      );
+    });
+  },
+);
+
+describe.skipIf(process.platform === "win32")(
+  "jig doctor's check of the individual priorities file",
+  () => {
+    it("passes an absent file and a valid one", () => {
+      const h = host();
+      const absent = localPrioritiesCheck({ JIG_HOME: h.jigHome });
+      expect(absent).toMatchObject({
+        id: "dispatch:priorities-local",
+        status: "pass",
+      });
+      expect(absent.detail).toContain("is absent");
+      writeLocal(
+        h,
+        individual("core", { epics: [{ scope: SLUG, labels: ["core-goal"] }] }),
+      );
+      const valid = localPrioritiesCheck({ JIG_HOME: h.jigHome });
+      expect(valid.status).toBe("pass");
+      expect(valid.detail).toContain("an individual record, revision 4");
+    });
+
+    it("fails a file the tick would refuse, with why and the fix", () => {
+      const h = host();
+      const path = writeLocal(h, individual("core", { epics: [] }));
+      const check = localPrioritiesCheck({ JIG_HOME: h.jigHome });
+      expect(check.status).toBe("fail");
+      expect(check.detail).toContain("must be a non-empty list");
+      expect(check.detail).toContain(
+        "blocks objective allocation on this host",
+      );
+      expect(check.fix).toContain(`fix or remove ${path}`);
+    });
+  },
+);
+
+describe("the individual priorities file on Windows", () => {
+  it.skipIf(process.platform !== "win32")("is refused, never read", () => {
+    const read = readLocalPriorities(
+      join("C:", "jig", "priorities.local.yaml"),
+    );
+    expect(read.state).toBe("invalid");
   });
 });

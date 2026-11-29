@@ -16,7 +16,9 @@ import {
   localPrioritiesPath,
   readLocalPriorities,
   repositoryReferenceProblem,
+  unreadableRepositoryProblem,
 } from "../shared/priorities/local.ts";
+import { originRepo } from "../shared/outbound/github-scope.ts";
 import {
   parsePrioritiesRecord,
   PRIORITIES_FILE,
@@ -66,16 +68,25 @@ function localPrioritiesProblem(root: string): string | null {
   if (local.state === "invalid")
     return `${local.why}; it blocks objective allocation on this host`;
   let text: string | null = null;
+  let unreadable = `${PRIORITIES_FILE} is absent or unreadable`;
   try {
     text = readFileSync(join(root, PRIORITIES_FILE), "utf8");
-  } catch {
-    // No record in this tree: the file's references to it are the tick's to check.
+  } catch (error) {
+    unreadable = `${PRIORITIES_FILE} cannot be read: ${error instanceof Error ? error.message : String(error)}`;
   }
   const parsed = text === null ? null : parsePrioritiesRecord(text);
-  const problem =
-    parsed?.ok === true && parsed.value.level === "repository"
-      ? repositoryReferenceProblem(local, parsed.value)
-      : null;
+  let problem: string | null = null;
+  if (parsed?.ok === true && parsed.value.level === "repository")
+    problem = repositoryReferenceProblem(local, parsed.value);
+  else {
+    if (parsed?.ok === false) unreadable = parsed.failure.reason;
+    else if (parsed?.ok === true)
+      unreadable = `${PRIORITIES_FILE} is not a repository record`;
+    // The checkout's repository is known by its origin alone.
+    const slug = originRepo(root);
+    if (slug !== null)
+      problem = unreadableRepositoryProblem(local, slug, unreadable);
+  }
   if (problem !== null) return problem;
   console.log(
     `jig dispatch check: the host's individual priorities file ${printable(local.path)} reads (revision ${local.record.revision})`,

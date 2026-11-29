@@ -30,6 +30,7 @@ import {
   parsePrioritiesRecord,
   type PrioritiesRecord,
   referenceProblems,
+  refKey,
   resolvedSelectors,
 } from "./record.ts";
 
@@ -180,6 +181,23 @@ export function repositoryReferenceProblem(
   ).blocked;
 }
 
+/**
+ * Why a valid individual record would block allocation for the repository
+ * `slug` when this checkout's record cannot be read (`unreadable` says why),
+ * or `null`: a reference to the repository's objectives cannot resolve then.
+ */
+export function unreadableRepositoryProblem(
+  local: Extract<LocalPrioritiesRead, { state: "valid" }>,
+  slug: string,
+  unreadable: string,
+): string | null {
+  return effectiveRecords(
+    local,
+    { slug, scope: slug, record: null },
+    unreadable,
+  ).blocked;
+}
+
 /** The objective with its references replaced by the selectors they resolve to. */
 function flattened(
   objective: Objective,
@@ -198,9 +216,30 @@ function names(
 ): boolean {
   return record.objectives.some(
     (o) =>
-      (o.refs ?? []).some((r) => isThisRepository(r, repo)) ||
+      referencesRepository(o, read, repo, new Set()) ||
       resolvedSelectors(o, read).some((s) => s.scope === repo.scope),
   );
+}
+
+/** Whether the objective reaches this repository's record through any chain of references, resolved or not. */
+function referencesRepository(
+  objective: Objective,
+  read: readonly PrioritiesRecord[],
+  repo: RankedRepository,
+  seen: Set<string>,
+): boolean {
+  for (const ref of objective.refs ?? []) {
+    if (isThisRepository(ref, repo)) return true;
+    const key = refKey(ref.level, ref.scope, ref.id);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    const target = read
+      .find((r) => r.level === ref.level && r.scope === ref.scope)
+      ?.objectives.find((o) => o.id === ref.id);
+    if (target !== undefined && referencesRepository(target, read, repo, seen))
+      return true;
+  }
+  return false;
 }
 
 /** Whether a reference targets this repository's record. */

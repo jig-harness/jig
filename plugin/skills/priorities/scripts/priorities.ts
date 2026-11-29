@@ -49,6 +49,7 @@ import {
   localPrioritiesPath,
   readLocalPriorities,
   repositoryReferenceProblem,
+  unreadableRepositoryProblem,
 } from "../../../shared/priorities/local.ts";
 import { latestRanking } from "../../../dispatch/lib/allocation-store.ts";
 import { readRepositoryRecord } from "../../../dispatch/lib/priorities-read.ts";
@@ -160,10 +161,18 @@ function validateLocal(given: string | undefined): number {
     return 1;
   }
   const here = readRecord(resolve(PRIORITIES_FILE));
-  const problem =
-    "record" in here && here.record.level === "repository"
-      ? repositoryReferenceProblem(read, here.record)
-      : null;
+  let problem: string | null = null;
+  if ("record" in here && here.record.level === "repository")
+    problem = repositoryReferenceProblem(read, here.record);
+  else {
+    const unreadable =
+      "problems" in here
+        ? here.problems.join("; ")
+        : `${PRIORITIES_FILE} is not a repository record`;
+    const slug = originRepo();
+    if (slug !== null)
+      problem = unreadableRepositoryProblem(read, slug, unreadable);
+  }
   if (problem !== null) {
     console.log(`${file} cannot be used for this repository:`);
     console.log(`  - ${problem}`);
@@ -353,7 +362,7 @@ function applyLocal(input: RankerInput, repo: string, file: string): boolean {
   const read =
     ranked === undefined
       ? checkoutRecord(repo)
-      : { record: ranked, blocked: null };
+      : { record: ranked, blocked: input.allocationBlocked ?? null };
   if ("failed" in read) {
     console.log(`the repository's record cannot be read: ${read.failed}`);
     return false;
@@ -366,6 +375,13 @@ function applyLocal(input: RankerInput, repo: string, file: string): boolean {
   );
   input.records = effective.records;
   input.allocationBlocked = effective.blocked;
+  if (effective.governs && effective.blocked !== null) {
+    console.log(
+      `${local.path} cannot be used for ${repo}, and it would block objective allocation on this host:`,
+    );
+    console.log(`  - ${effective.blocked}`);
+    return false;
+  }
   // A note, on stderr, so a --json answer stays one JSON document.
   console.error(
     local.state === "absent"

@@ -397,6 +397,43 @@ describe("the records a repository's ranking uses", () => {
     ).toContain("is infeasible");
   });
 
+  test("a transitive reference to a missing repository objective blocks allocation", () => {
+    const via = {
+      id: "via",
+      class: "core" as const,
+      purpose: "p",
+      endState: "e",
+      owner: "me",
+      refs: [{ level: "repository" as const, scope: SCOPE, id: "missing" }],
+    };
+    const local: LocalPrioritiesRead = {
+      ...VALID,
+      record: {
+        ...VALID.record,
+        objectives: [
+          via,
+          {
+            id: "front",
+            class: "core",
+            purpose: "p",
+            endState: "e",
+            owner: "me",
+            refs: [
+              {
+                level: "individual" as const,
+                scope: VALID.record.scope,
+                id: "via",
+              },
+            ],
+          },
+        ],
+      },
+    };
+    const out = effectiveRecords(local, repo, null);
+    expect(out.governs).toBe(true);
+    expect(out.blocked).toContain("is infeasible");
+  });
+
   test("a reference blocked because the repository's own record is unusable says so", () => {
     const local: LocalPrioritiesRead = {
       ...VALID,
