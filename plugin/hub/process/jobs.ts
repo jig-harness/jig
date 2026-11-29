@@ -13,7 +13,7 @@ import { DIRECTORY_PARTITION } from "../core/partitions.ts";
 import type { HubPorts } from "../core/ports.ts";
 import type { JobHandler } from "../core/scheduling.ts";
 import { TRIM_JOB, trimmingHandler } from "../core/trimming.ts";
-import { gt, asc } from "drizzle-orm";
+import { gt } from "../../shared/vendor/drizzle.mjs";
 import { inFlightReads } from "../storage/schema.ts";
 import type { HubSqlite } from "./sqlite.ts";
 
@@ -40,7 +40,7 @@ function listBatch(
         .selectDistinct({ partition: inFlightReads.partition })
         .from(inFlightReads)
         .where(gt(inFlightReads.partition, after))
-        .orderBy(asc(inFlightReads.partition))
+        .orderBy(inFlightReads.partition)
         .limit(LISTING_BATCH)
         .all()
         .map((row) => row.partition),
@@ -94,6 +94,8 @@ export function jobHandlers(
             const last = rows.value.at(-1);
             if (rows.value.length < LISTING_BATCH || last === undefined) break;
             after = last;
+            // The query is synchronous: hand the thread back so its messages run.
+            await new Promise<void>((resolve) => setTimeout(resolve, 0));
           }
           return ok([
             DIRECTORY_PARTITION,
