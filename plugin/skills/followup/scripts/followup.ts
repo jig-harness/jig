@@ -717,6 +717,15 @@ export function isAbsentWorkflowGroup(
 function responseStatus(response: GhRun & { stdout?: unknown }): number | null {
   const captured = ghResponseStatus(response);
   if (captured !== null) return captured;
+  // A held, unstarted, timed-out or overflowed run produced no complete
+  // answer, so whatever its stdout holds is not the forge's status.
+  if (
+    response.held !== undefined ||
+    response.spawnFailed === true ||
+    response.timedOut ||
+    response.bufferExceeded === true
+  )
+    return null;
   if (typeof response.stdout !== "string") return null;
   try {
     const body: unknown = JSON.parse(response.stdout);

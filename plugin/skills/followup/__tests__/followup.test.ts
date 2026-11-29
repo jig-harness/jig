@@ -39,6 +39,21 @@ test("reads a 422 from the error body when no status was captured", () => {
   expect(isAbsentWorkflowGroup(path, bare)).toBe(false);
 });
 
+test("never reads a body status from a run that did not finish", () => {
+  const { httpStatus: _captured, ...bare } = response(422);
+  const path =
+    "repos/{owner}/{repo}/actions/concurrency_groups/deploy?ahead_of_run=42";
+  const body = '{"message":"Validation Failed","status":"422"}';
+  for (const broken of [
+    { timedOut: true },
+    { spawnFailed: true },
+    { bufferExceeded: true },
+  ])
+    expect(
+      isAbsentWorkflowGroup(path, { ...bare, stdout: body, ...broken }),
+    ).toBe(false);
+});
+
 test("keeps other validation failures unreadable", () => {
   expect(
     isAbsentWorkflowGroup(
