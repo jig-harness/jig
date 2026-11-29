@@ -492,3 +492,122 @@ describe("the trimming job", () => {
     ]);
   });
 });
+
+test("the process trimming job discovers directory, host and repository partitions on every sweep", async () => {
+  const sqlite = openHubSqlite(join(scratch, `jobs-${++opened}.sqlite`));
+  if (!sqlite.ok) throw new Error(sqlite.failure.reason);
+  closers.push(() => sqlite.value.close());
+  const ports = Object.assign(fakePorts(), {
+    storage: createStorage(sqlite.value.db, sqlite.value),
+  });
+  const { jobHandlers } = await import("../../process/jobs.ts");
+  const handler = jobHandlers(ports, sqlite.value).get(TRIM_JOB);
+  if (handler === undefined) throw new Error("missing process trimming job");
+  const context: UnitContext = {
+    unit: "trim",
+    signal: new AbortController().signal,
+    deadlineAt: Number.MAX_SAFE_INTEGER,
+  };
+  const repository = "repo:acme/one";
+  const partitions = [
+    DIRECTORY_PARTITION,
+    "host:one",
+    repository,
+    "repo:acme/two",
+  ];
+  for (const partition of partitions) {
+    expect(
+      await ports.storage.run(context, partition, takeInFlightRead, {
+        target: "old",
+        holder: "h",
+        now: ports.clock.now(),
+      }),
+    ).toMatchObject({ ok: true, value: { taken: true } });
+  }
+  ports.advance(IN_FLIGHT_READ_MS + RETENTION.inFlightReadAfterDeadline + 1);
+  await ports.storage.run(context, repository, takeInFlightRead, {
+    target: "fresh",
+    holder: "h",
+    now: ports.clock.now(),
+  });
+  expect(await handler(context, { job: TRIM_JOB, dueAt: 0 })).toEqual(
+    ok(undefined),
+  );
+  for (const partition of partitions) {
+    expect(
+      await ports.storage.run(context, partition, readInFlightRead, {
+        target: "old",
+      }),
+    ).toEqual(ok(null));
+  }
+  const fresh = await ports.storage.run(context, repository, readInFlightRead, {
+    target: "fresh",
+  });
+  expect(fresh.ok && fresh.value !== null).toBe(true);
+  ports.advance(IN_FLIGHT_READ_MS + RETENTION.inFlightReadAfterDeadline + 1);
+  expect(await handler(context, { job: TRIM_JOB, dueAt: 0 })).toEqual(
+    ok(undefined),
+  );
+  expect(
+    await ports.storage.run(context, repository, readInFlightRead, {
+      target: "fresh",
+    }),
+  ).toEqual(ok(null));
+});
+
+test("a process sweep resumes after an emptied partition disappears from discovery", async () => {
+  const sqlite = openHubSqlite(join(scratch, `jobs-${++opened}.sqlite`));
+  if (!sqlite.ok) throw new Error(sqlite.failure.reason);
+  closers.push(() => sqlite.value.close());
+  const base = createStorage(sqlite.value.db, sqlite.value);
+  const stop = new AbortController();
+  const visited: string[] = [];
+  const storage = Object.assign(Object.create(base), {
+    run: (async (context, partition, op, input) => {
+      if (op.name === "trimExpired") {
+        visited.push(partition);
+        if (partition === "repo:acme/two" && !stop.signal.aborted) stop.abort();
+      }
+      return base.run(context, partition, op, input);
+    }) as typeof base.run,
+  });
+  const ports = Object.assign(fakePorts(), { storage });
+  const { jobHandlers } = await import("../../process/jobs.ts");
+  const handler = jobHandlers(ports, sqlite.value).get(TRIM_JOB);
+  if (handler === undefined) throw new Error("missing process trimming job");
+  const unit = (): UnitContext => ({
+    unit: "trim",
+    signal: new AbortController().signal,
+    deadlineAt: Number.MAX_SAFE_INTEGER,
+  });
+  for (const partition of ["repo:acme/one", "repo:acme/two"]) {
+    expect(
+      await storage.run(unit(), partition, takeInFlightRead, {
+        target: "old",
+        holder: "h",
+        now: ports.clock.now(),
+      }),
+    ).toMatchObject({ ok: true, value: { taken: true } });
+  }
+  ports.advance(IN_FLIGHT_READ_MS + RETENTION.inFlightReadAfterDeadline + 1);
+  const first = await handler(
+    { ...unit(), signal: stop.signal },
+    { job: TRIM_JOB, dueAt: 0 },
+  );
+  expect(first.ok).toBe(false);
+  ports.advance(10 * 60 * 1000);
+  expect(await handler(unit(), { job: TRIM_JOB, dueAt: 0 })).toEqual(
+    ok(undefined),
+  );
+  expect(visited).toEqual([
+    DIRECTORY_PARTITION,
+    "repo:acme/one",
+    "repo:acme/two",
+    "repo:acme/two",
+  ]);
+  expect(
+    await storage.run(unit(), "repo:acme/two", readInFlightRead, {
+      target: "old",
+    }),
+  ).toEqual(ok(null));
+});

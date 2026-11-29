@@ -55,7 +55,7 @@ else {
     },
   };
   const module = (await import(data.jobs)) as JobModule;
-  const handlers = module.jobHandlers(ports);
+  const handlers = module.jobHandlers(ports, sqlite);
   port.on("message", async (message: RunMessage) => {
     const handler = handlers.get(message.job);
     const ran =
@@ -75,9 +75,29 @@ else {
             id: message.id,
             ok: false,
             code: ran.failure.code,
-            reason: ran.failure.reason,
+            reason: withCause(ran.failure.reason, ran.failure.cause),
           },
     );
   });
   post({ kind: "ready" });
+}
+
+/** A thrown value as text; a value whose conversion throws still yields some. */
+function describe(value: unknown): string {
+  try {
+    return String(value);
+  } catch {
+    return Object.prototype.toString.call(value);
+  }
+}
+
+/** The reason with the messages of its cause chain, which a worker message can carry. */
+function withCause(reason: string, cause: unknown): string {
+  const parts: string[] = [];
+  for (let link = cause, depth = 0; depth < 4 && link !== undefined; depth++) {
+    parts.push(link instanceof Error ? link.message : describe(link));
+    link = link instanceof Error ? link.cause : undefined;
+  }
+  const text = parts.filter((part) => !reason.includes(part)).join(" <- ");
+  return text === "" ? reason : `${reason} (cause: ${text})`;
 }
