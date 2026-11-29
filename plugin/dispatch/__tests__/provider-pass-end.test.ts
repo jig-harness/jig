@@ -76,12 +76,16 @@ function account(
     name,
     vendor: "claude",
     configDir: temp(`provider-end-${name}-`),
-    identity: providerIdentity("example", credential, "https://example.test"),
+    identity: providerIdentity(
+      "openrouter",
+      credential,
+      "https://openrouter.ai/api",
+    ),
     maxPerAccount: 2,
     provider: {
       harness: "claude-code",
-      provider: "example",
-      baseUrl: "https://example.test",
+      provider: "openrouter",
+      baseUrl: "https://openrouter.ai/api",
       credential,
       billing,
       spendCap:
@@ -123,9 +127,9 @@ function launchOn(
     marker: null,
     sessionId: SESSION,
     provider: {
-      provider: "example",
+      provider: "openrouter",
       harness: "claude-code",
-      baseUrl: "https://example.test",
+      baseUrl: "https://openrouter.ai/api",
       identity: a.identity,
     },
   };
@@ -178,7 +182,7 @@ describe("a provider pass's cost", () => {
     const rows = ledgerReport({}).rows;
     expect(rows).toHaveLength(1);
     expect(rows[0]).toMatchObject({
-      system: "model-provider:example",
+      system: "model-provider:openrouter",
       operation: "Pickup",
       caller: "dispatch",
       unit: "micro-dollars",

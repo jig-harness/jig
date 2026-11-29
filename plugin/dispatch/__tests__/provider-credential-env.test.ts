@@ -5,11 +5,14 @@ import { passEnvironment, providerPassEnvironment } from "../lib/accounts.ts";
 import {
   credentialEnvironment,
   credentialEnvOf,
+  credentialOnlyVariables,
   namedVariables,
+  withheldNames,
 } from "../lib/credential-env.ts";
 import { parseMachineConfigText } from "../lib/machine-config.ts";
 import { resolveCredential } from "../lib/provider-credential.ts";
-import { supervisorEnvironment } from "../lib/provider-launch.ts";
+import { endLaunch, supervisorEnvironment } from "../lib/provider-launch.ts";
+import { openLaunch } from "../lib/provider-held.ts";
 import { processEnvironment } from "../lib/runtime/process-environment.ts";
 
 const VAULT = "VAULT_SESSION_FIXTURE";
@@ -70,35 +73,105 @@ describe("credential_env", () => {
     });
   });
 
-  it("reaches no pass, whatever its letter case, and not the supervisor", () => {
-    machine();
+  it("reaches no pass built from the configuration that names it, whatever its letter case, and not the supervisor", () => {
+    const withheld = withheldNames(machine());
+    expect(withheld).toEqual([VAULT]);
     const host = { ...HOST, vault_session_fixture: "mixed-case-session" };
     const account = {
       vendor: "claude" as const,
       configDir: "/home/me/.claude-work",
     };
-    for (const env of [
-      passEnvironment(host, account),
-      providerPassEnvironment(
-        host,
-        account,
-        { harness: "claude-code", baseUrl: null, identity: "provider:x:0" },
-        "resolved-credential",
-      ),
-      {
-        ...processEnvironment(
+    openLaunch("record-1", withheld);
+    try {
+      const supervisor = supervisorEnvironment({ id: "record-1" }, host);
+      // The supervisor is told the names, never their values.
+      expect(supervisor.JIG_WITHHELD_VARIABLES).toBe(VAULT);
+      for (const env of [
+        passEnvironment(host, account, withheld),
+        providerPassEnvironment(
           host,
-          { envKeep: ["UNLISTED_FIXTURE"] },
           account,
-          "record-1",
+          {
+            harness: "claude-code",
+            provider: "anthropic",
+            baseUrl: null,
+            identity: "provider:x:0",
+          },
+          "resolved-credential",
+          withheld,
         ),
-      },
-      supervisorEnvironment({ id: "record-1" }, host),
-    ]) {
-      expect(env[VAULT]).toBeUndefined();
-      expect(env.vault_session_fixture).toBeUndefined();
-      expect(env.UNLISTED_FIXTURE).toBe("not-for-the-command");
+        {
+          ...processEnvironment(
+            host,
+            { envKeep: ["UNLISTED_FIXTURE"] },
+            account,
+            "record-1",
+          ),
+        },
+        supervisor,
+      ]) {
+        expect(env[VAULT]).toBeUndefined();
+        expect(env.vault_session_fixture).toBeUndefined();
+        expect(env.UNLISTED_FIXTURE).toBe("not-for-the-command");
+      }
+    } finally {
+      endLaunch();
     }
+  });
+
+  it("is withheld only by the configuration that names it: reading another machine file withholds nothing more", () => {
+    machine();
+    const other = parseMachineConfigText(dump({}), "machine");
+    if (!other.ok) throw new Error(other.failure.reason);
+    expect(withheldNames(other.value)).toEqual([]);
+    expect(
+      passEnvironment(
+        HOST,
+        { vendor: "claude", configDir: "/home/me/.claude-work" },
+        withheldNames(other.value),
+      )[VAULT],
+    ).toBe("vault-session-0123456789");
+  });
+
+  it("is refused where it names a variable that changes what the wrapper runs or where a pass is routed", () => {
+    for (const name of [
+      "NODE_OPTIONS",
+      "BUN_OPTIONS",
+      "LD_PRELOAD",
+      "DYLD_INSERT_LIBRARIES",
+      "BASH_ENV",
+      "ANTHROPIC_API_KEY",
+      "Anthropic_Base_Url",
+      "OPENAI_BASE_URL",
+      "CLAUDE_CODE_USE_BEDROCK",
+      "CLAUDE_CONFIG_DIR",
+      "CODEX_HOME",
+      "JIG_PROVIDER_CREDENTIAL",
+      "JIG_SECRET_VARIABLES",
+    ]) {
+      const refused = parseMachineConfigText(
+        dump({ credential_env: [name] }),
+        "machine",
+      );
+      expect(refused.ok).toBe(false);
+      if (!refused.ok)
+        expect(refused.failure.reason).toContain(
+          `credential_env cannot name ${name}`,
+        );
+    }
+  });
+
+  it("hands the wrapper no blocked or routing variable, whatever the settings name", () => {
+    expect(
+      credentialOnlyVariables(
+        {
+          ...HOST,
+          NODE_OPTIONS: "--require=/tmp/elsewhere.js",
+          ANTHROPIC_BASE_URL: "https://elsewhere.example.test",
+        },
+        [VAULT, "NODE_OPTIONS", "ANTHROPIC_BASE_URL"],
+      ),
+    ).toEqual({ [VAULT]: "vault-session-0123456789" });
   });
 
   it("is refused where process.env_keep keeps it for every pass, or where it names a base variable", () => {

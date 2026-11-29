@@ -120,7 +120,6 @@ import {
   credentialSettings,
   type ProviderAccount,
 } from "./provider-account.ts";
-import { withholdFromPasses } from "./provider-environment.ts";
 import {
   type MachineStage,
   machineStages,
@@ -938,8 +937,6 @@ export function parseMachineConfigText(
   }
   const config = parseMachineConfig(values, file);
   if (!config.ok) return invalid(`${file}: ${config.failure.reason}`);
-  // No pass this process starts carries the credential command's variables.
-  withholdFromPasses(config.value.credentials?.credentialEnv ?? []);
   return config;
 }
 

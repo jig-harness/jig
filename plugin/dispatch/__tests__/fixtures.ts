@@ -404,7 +404,14 @@ if (fs.existsSync(F + "/drive-env")) {
   const names = fs.readFileSync(F + "/drive-env", "utf8").split("\\n").filter(Boolean);
   fs.writeFileSync(F + "/drive-env.json", JSON.stringify(Object.fromEntries(names.map((n) => [n, process.env[n] ?? null]))));
 }
-if (fs.existsSync(F + "/drive-echo-key")) { console.log("key " + process.env.ANTHROPIC_API_KEY); console.error("key " + process.env.ANTHROPIC_API_KEY); }
+if (fs.existsSync(F + "/drive-echo-token")) {
+  const token = process.env.ANTHROPIC_AUTH_TOKEN ?? "";
+  const half = Math.floor(token.length / 2);
+  // Each half its own write, a moment apart, so the wrapper reads the token in two pieces.
+  fs.writeSync(1, "token " + token.slice(0, half)); fs.writeSync(2, "token " + token.slice(0, half));
+  Bun.sleepSync(50);
+  fs.writeSync(1, token.slice(half) + "\\n"); fs.writeSync(2, token.slice(half) + "\\n");
+}
 const until = Date.now() + 60000;
 if (fs.existsSync(F + "/drive-stderr")) process.stderr.write(fs.readFileSync(F + "/drive-stderr"));
 while (fs.existsSync(F + "/drive-hold") && Date.now() < until) Bun.sleepSync(50);

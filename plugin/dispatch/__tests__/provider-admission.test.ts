@@ -1,5 +1,5 @@
-/** Admission of provider accounts while their hold stands, and of every account under a repository's provider allow list. */
-import { describe, expect, it } from "bun:test";
+/** Admission of provider accounts under the hold and the routing table, and of every account under a repository's provider allow list. */
+import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -13,12 +13,15 @@ import {
   slotTable,
 } from "../lib/accounts.ts";
 import { weightReport } from "../lib/account-report.ts";
+import { setDefaultLedgerPath } from "../../shared/outbound/ledger.ts";
+import { closeDatabase } from "../../shared/records/db.ts";
 import { admission } from "../lib/actions/admission.ts";
 import type { ReadRecord } from "../lib/launches.ts";
 import type { MachineAccount } from "../lib/machine-config.ts";
 import {
   PROVIDER_ADMISSION_HOLD,
   providerIdentity,
+  setProviderAdmissionHold,
 } from "../lib/provider-account.ts";
 import { type AllowList, providerRefusal } from "../lib/provider-allow.ts";
 import { waitsForRearmSlot } from "../lib/actions/admission.ts";
@@ -108,15 +111,26 @@ function record(account: MachineAccount, id: string): ReadRecord {
   };
 }
 
-describe("a provider account while its hold stands", () => {
+describe("the provider admission hold", () => {
+  it("holds no provider account back in this release", () => {
+    expect(PROVIDER_ADMISSION_HOLD).toBeNull();
+  });
+});
+
+describe("a provider account while a hold stands", () => {
   const router = provider("router", "openrouter");
   const allowAll: AllowList = {
     repo: "example-org/alpha",
     providers: ["openrouter", "anthropic", "openai"],
   };
+  const HOLD = "a release holds provider launches back";
+  let restore: () => void = () => undefined;
+  beforeEach(() => {
+    restore = setProviderAdmissionHold(HOLD);
+  });
+  afterEach(() => restore());
 
   it("is never admitted, by any admission path, even where the repository allows its provider", () => {
-    expect(PROVIDER_ADMISSION_HOLD).not.toBeNull();
     const slots = table([router]);
     for (const launch of [pass(), pass(allowAll)])
       expect(admitRearm(slots, null, launch)).toEqual({
@@ -164,7 +178,7 @@ describe("a provider account while its hold stands", () => {
       {
         account: "router",
         vendor: "claude",
-        reason: `configured, not admitted: ${PROVIDER_ADMISSION_HOLD}`,
+        reason: `configured, not admitted: ${HOLD}`,
       },
     ]);
     const [routerSlots] = table([router]);
@@ -176,6 +190,48 @@ describe("a provider account while its hold stands", () => {
         reason: expect.stringContaining("configured, not admitted"),
       },
     );
+  });
+});
+
+describe("a provider account whose harness has no route to its provider", () => {
+  it("is never admitted, even with the hold lifted, and is reported with the reason", () => {
+    const restore = setProviderAdmissionHold(null);
+    // The spend cap is read behind the hold: from a budget record of this test's own.
+    const ledger = join(
+      mkdtempSync(join(tmpdir(), "provider-admission-")),
+      "budget.sqlite",
+    );
+    setDefaultLedgerPath(ledger);
+    try {
+      const gemini = provider("gem", "gemini");
+      const allowGemini: AllowList = {
+        repo: "example-org/alpha",
+        providers: ["gemini"],
+      };
+      const reason =
+        "configured, not admitted: claude-code has no authentication mapping for gemini (it reaches anthropic, openrouter)";
+      expect(admitRearm(table([gemini]), null, pass(allowGemini))).toEqual({
+        waits: expect.stringContaining(reason),
+      });
+      expect(notAdmitted([gemini], 5400, ON)).toEqual([
+        { account: "gem", vendor: "claude", reason },
+      ]);
+      // A pair the routing table holds is admitted once the hold is lifted.
+      const router = provider("router", "openrouter");
+      expect(
+        admittedName(
+          admitRearm(
+            table([router]),
+            null,
+            pass({ repo: "example-org/alpha", providers: ["openrouter"] }),
+          ),
+        ),
+      ).toBe("router");
+    } finally {
+      restore();
+      setDefaultLedgerPath(null);
+      closeDatabase(ledger);
+    }
   });
 });
 

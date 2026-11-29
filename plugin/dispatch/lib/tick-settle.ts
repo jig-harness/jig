@@ -6,7 +6,9 @@
  * repository the tick did not read, without them, and then prunes the
  * records whose rows are in the log (`settleOutcomes`). On a tick with
  * `--apply`, each turn also has the session runtime end what an ended run
- * left (`end-runs.ts`), once per record.
+ * left (`end-runs.ts`), once per record. The close of the tick also removes
+ * what a provider account's harness kept of its sessions, on every such
+ * account no launch holds a stage on (`provider-transcripts.ts`).
  *
  * Once the tick's exit is decided, the failure ledger (failures.ts) counts
  * what failed in a row (`settleFailures`): each repository this tick read
@@ -46,6 +48,7 @@ import { aboutTargets } from "./line.ts";
 import { hasEnded } from "./log.ts";
 import { eraseStewardOutput } from "./steward.ts";
 import { pruneTranscriptCopies } from "./transcript-copy.ts";
+import { sweepProviderTranscripts } from "./provider-transcripts.ts";
 import { pruneLaunches, type ReadRecord } from "./launches.ts";
 import type { readDrives } from "./sources/ledgers.ts";
 import { allRecords, type TickContext } from "./tick-context.ts";
@@ -244,6 +247,10 @@ export async function settleOutcomes(
   const waits = waitsOutOf(context);
   eraseStewardOutput(context.nowMs, days ?? 30, context.apply?.root);
   pruneTranscriptCopies(context.nowMs, days ?? 30, context.apply?.root);
+  await sweepProviderTranscripts(
+    context.options.machine?.accounts ?? [],
+    context.apply?.root,
+  );
   return (
     unlogged.length > 0 ||
     receipt.repos.some(

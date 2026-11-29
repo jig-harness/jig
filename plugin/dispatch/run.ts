@@ -181,7 +181,10 @@ import { stateRoot } from "./receipts.ts";
 import { DEFAULT_STARTUP_THRESHOLD } from "./lib/failures.ts";
 import { writeWall } from "./lib/walls.ts";
 import { tryWriteWall } from "./lib/drive-wall.ts";
-import { settleProviderEnd } from "./lib/provider-pass-end.ts";
+import {
+  removeProviderSessions,
+  settleProviderEnd,
+} from "./lib/provider-pass-end.ts";
 import { giveBackLaunch } from "./lib/provider-spend.ts";
 import {
   failedStartup,
@@ -455,6 +458,7 @@ async function wrap(id: string, token: string): Promise<number> {
     enterAfterStage();
   }
   await finishWrapper(record);
+  providerLaunch.endLaunch();
   return code;
 }
 
@@ -518,9 +522,13 @@ async function runStageIn(
         ? { [DRIVER_REPORT_VARIABLE]: driverReportFile(id) }
         : {}),
     },
-    { ...runOptions(record), ...(owner === undefined ? {} : { owner }) },
+    {
+      ...runOptions(record),
+      ...(owner === undefined ? {} : { owner }),
+      secrets: providerLaunch.stageSecrets(record),
+    },
   );
-  return finishRun(id, record, providerLaunch.redactedRan(ran));
+  return finishRun(id, record, providerLaunch.redactedRan(ran, record));
 }
 
 /** A separate process owns the stage and its exit, surviving wrapper death to stop it. */
@@ -812,6 +820,7 @@ async function publishEnd(
     wallUnrecorded || !refusal.parked,
     refusal.refused,
   );
+  removeProviderSessions(record, ran);
   await endSharedClaim(id);
   await labelFollowupRun(id);
   printKeptReport(id);

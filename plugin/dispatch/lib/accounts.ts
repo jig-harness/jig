@@ -47,12 +47,13 @@
  * A launch for a repository is admitted only on an account whose provider
  * the repository's allow list admits (`provider-allow.ts`); an account it
  * refuses is passed over, as one of another stage is, and with none left
- * the launch waits naming `provider-not-allowed`. A provider account is
- * never admitted while `PROVIDER_ADMISSION_HOLD` stands
+ * the launch waits naming `provider-not-allowed`. A provider account whose
+ * harness has no route to its provider, or any provider account while
+ * `PROVIDER_ADMISSION_HOLD` names a reason, is never admitted
  * (`provider-account.ts`): it is reported as configured and not admitted.
- * Behind the hold, a pay-per-token provider account takes a launch only
- * while its day's spend leaves room for the launch's reservation
- * (`provider-spend.ts`), checked after its wall and before its slots.
+ * A pay-per-token provider account takes a launch only while its day's
+ * spend leaves room for the launch's reservation (`provider-spend.ts`),
+ * checked after its wall and before its slots.
  */
 import { resolve } from "node:path";
 import type { AccountWeights } from "./local-weights.ts";
@@ -94,8 +95,6 @@ import {
 import type { MachineAccount } from "./machine-config.ts";
 import { serves, type ServedStage } from "./account-stages.ts";
 import { accountWall, type Wall } from "./walls.ts";
-import { SECRET_VARIABLES } from "../../shared/credentials.ts";
-import { PROVIDER_IDENTITY_VARIABLE } from "../../skills/drive-pr/scripts/lib/identity.ts";
 import { providerHold } from "./provider-account.ts";
 import {
   capNote,
@@ -109,9 +108,8 @@ import {
   providerRefusal,
 } from "./provider-allow.ts";
 import {
-  CREDENTIAL_HANDOFF,
   type ProviderLaunch,
-  withheldFromPasses,
+  withoutRouting,
   withoutVariables,
   withProviderVariables,
 } from "./provider-environment.ts";
@@ -122,16 +120,20 @@ type Env = Record<string, string | undefined>;
  * The environment a pass billed to `account` runs in: `base` with every
  * registered harness's credential variables (the ones the drive's resolver
  * reads before a configuration directory), directory variable and session
- * markers (`CLAUDECODE`, `CODEX_…`), Jig's own provider-launch variables and
- * the credential command's (`credential_env`) removed, whatever their letter
- * case, and the account's configuration
- * directory set, so the drive's resolver and quota adapters read that
- * account and no other, and the session detects its own agent rather than
- * the wrapper's.
+ * markers (`CLAUDECODE`, `CODEX_…`), the routing namespace
+ * (`provider-environment.ts`: every vendor-prefixed endpoint, token and
+ * switch, and Jig's own provider-launch variables) and `withheld`, the
+ * credential command's variables of the configuration the caller read
+ * (`credential_env`), removed whatever their letter case, and the account's
+ * configuration directory set, so the drive's resolver and quota adapters
+ * read that account and no other, the harness reaches its vendor's own
+ * endpoint, and the session detects its own agent rather than the
+ * wrapper's.
  */
 export function passEnvironment(
   base: Env,
   account: { vendor: HarnessName; configDir: string },
+  withheld: readonly string[],
 ): Record<string, string> {
   const env: Record<string, string> = {};
   for (const [key, value] of Object.entries(base))
@@ -143,13 +145,11 @@ export function passEnvironment(
       ...credentialVariables(),
       ...directoryVariables(),
       "CLAUDECODE",
-      CREDENTIAL_HANDOFF,
-      PROVIDER_IDENTITY_VARIABLE,
-      SECRET_VARIABLES,
-      ...withheldFromPasses(),
+      ...withheld,
     ],
     ["CODEX_"],
   );
+  withoutRouting(env);
   for (const name of Object.keys(env))
     if (isSessionMarker(name)) delete env[name];
   env[harnessOrDefault(account.vendor).environment.directoryVariable] =
@@ -160,7 +160,7 @@ export function passEnvironment(
 /**
  * The environment a pass billed to a provider account runs in: the one a
  * subscription account's pass starts from (`passEnvironment`), with every
- * other provider key removed and the account's own added
+ * other provider key removed and the account's own route added
  * (`withProviderVariables`): its credential, where one is given, its base
  * URL and its identity.
  */
@@ -169,9 +169,10 @@ export function providerPassEnvironment(
   account: { vendor: HarnessName; configDir: string },
   launch: ProviderLaunch,
   credential: string | null,
+  withheld: readonly string[],
 ): Record<string, string> {
   return withProviderVariables(
-    passEnvironment(base, account),
+    passEnvironment(base, account, withheld),
     launch,
     credential,
   );
@@ -185,6 +186,7 @@ export function providerLaunchOf(
     ? undefined
     : {
         harness: account.provider.harness,
+        provider: account.provider.provider,
         baseUrl: account.provider.baseUrl,
         identity: account.identity,
       };
@@ -786,12 +788,14 @@ export type IdentityCheck = { ok: true } | { ok: false; reason: string };
  * Resolve, with the drive's own resolver, the identity a pass billed to
  * `account` would run under, and compare it with the account's `identity`.
  * The resolver runs in a child given the wrapper's environment, so what it
- * reads is what the pass reads.
+ * reads is what the pass reads; `withheld` names the credential command's
+ * variables (`credential_env`) of the configuration the tick read.
  */
 export async function checkIdentity(
   account: MachineAccount,
   timeoutSec: number,
-  settings?: ProcessSettings,
+  settings: ProcessSettings | undefined,
+  withheld: readonly string[],
 ): Promise<IdentityCheck> {
   const vendor = account.vendor;
   if (!isPassVendor(vendor))
@@ -803,7 +807,7 @@ export async function checkIdentity(
   const provider = providerLaunchOf(account);
   const environment =
     settings === undefined
-      ? passEnvironment(process.env, selected)
+      ? passEnvironment(process.env, selected, withheld)
       : processEnvironment(
           process.env,
           settings,

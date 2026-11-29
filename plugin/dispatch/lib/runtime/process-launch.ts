@@ -18,7 +18,7 @@ import {
   type ProcessSettings,
 } from "./process-environment.ts";
 import { openProcessStartupLog } from "./process-spool.ts";
-import { namedVariables } from "../credential-env.ts";
+import { credentialOnlyVariables } from "../credential-env.ts";
 import { offerProcessRequest } from "./process-ipc.ts";
 import { launchdCommand, processJobName } from "./process-service.ts";
 
@@ -159,7 +159,7 @@ export async function launchProcess(
       // A provider account's wrapper resolves its credential with these; its pass never gets them.
       ...(record.provider === undefined
         ? {}
-        : namedVariables(process.env, settings.credentialEnv ?? [])),
+        : credentialOnlyVariables(process.env, settings.credentialEnv ?? [])),
     };
     const request = await offerProcessRequest(
       { id: record.id, token, workspace: workspace.path, env },

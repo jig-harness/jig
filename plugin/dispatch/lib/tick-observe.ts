@@ -89,6 +89,7 @@ import {
   repositoryReflection,
 } from "./reflection-route.ts";
 import { observeWalls } from "./session-walls.ts";
+import { withheldNames } from "./credential-env.ts";
 import {
   type DriveClaims,
   heldElsewhere,
@@ -527,6 +528,7 @@ export async function observeRepo(
         {
           records,
           timeoutMs: context.options.machine?.runtimeTimeoutMs,
+          withheld: withheldNames(context.options.machine),
           sample: skipped === null,
         },
         repo,
@@ -724,6 +726,8 @@ async function observeRunning(
   launches: {
     records: ReadRecord[];
     timeoutMs: number | undefined;
+    /** The credential command's variables (`credential_env`), which no wall read carries. */
+    withheld: readonly string[];
     /** Whether the threads are sampled: not while the forge's budget is low. */
     sample: boolean;
   },
@@ -752,6 +756,7 @@ async function observeRunning(
     repo.slug,
     sessions,
     timeoutSec,
+    launches.withheld,
     undefined,
     bound,
   ))

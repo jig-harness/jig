@@ -1,11 +1,13 @@
 /**
  * Environment shared by the process runtime's identity probe and wrapper.
  * A subscription account's keeps the base set and the configured names,
- * never a blocked one. A provider account's starts from the same and has
- * every provider key removed besides (`provider-environment.ts`), so a name
+ * never a blocked one and nothing of the routing namespace
+ * (`provider-environment.ts`), so a name `process.env_keep` keeps, such as
+ * `ANTHROPIC_BASE_URL`, never routes a pass. A provider account's starts
+ * from the same and has every provider key removed besides, so a name
  * `process.env_keep` keeps for a subscription account's pass, such as
- * `GEMINI_API_KEY`, never reaches it; its identity and base URL are added,
- * and the wrapper adds its credential once it has resolved it.
+ * `GEMINI_API_KEY`, never reaches it; its route's identity and base URL are
+ * added, and the wrapper adds its credential once it has resolved it.
  */
 import { delimiter, isAbsolute, join, resolve } from "node:path";
 import {
@@ -20,6 +22,7 @@ import { failed, ok, type Outcome } from "../../../shared/outcome.ts";
 import { HOOK_WORKTREE_ENV } from "../../../shared/worktree-hooks.ts";
 import {
   type ProviderLaunch,
+  withoutRouting,
   withProviderVariables,
 } from "../provider-environment.ts";
 
@@ -55,7 +58,8 @@ const BLOCKED = new Set([
   "BUN_OPTIONS",
 ]);
 
-function blocked(name: string): boolean {
+/** Whether the process runtime never passes `name` on: a credential, a directory, a session marker, or what changes the program that runs. */
+export function isBlockedVariable(name: string): boolean {
   const upper = name.toUpperCase();
   return (
     BLOCKED.has(upper) ||
@@ -91,7 +95,8 @@ export function processSettings(
   for (const name of keep) {
     if (typeof name !== "string" || !/^[A-Za-z_][A-Za-z_0-9]*$/.test(name))
       return invalid("process.env_keep must list environment variable names");
-    if (blocked(name)) return invalid(`process.env_keep cannot keep ${name}`);
+    if (isBlockedVariable(name))
+      return invalid(`process.env_keep cannot keep ${name}`);
   }
   return ok({
     ...(path === undefined ? {} : { path }),
@@ -142,7 +147,7 @@ export function processEnvironment(
   for (const [name, value] of Object.entries(source))
     if (
       value !== undefined &&
-      !blocked(name) &&
+      !isBlockedVariable(name) &&
       (BASE.includes(name) ||
         name.startsWith("LC_") ||
         settings.envKeep.includes(name))
@@ -152,6 +157,7 @@ export function processEnvironment(
   env[harnessOrDefault(account.vendor).environment.directoryVariable] =
     account.configDir;
   if (launch !== undefined) env.JIG_LAUNCH = launch;
+  withoutRouting(env);
   return provider === undefined
     ? env
     : withProviderVariables(env, provider, null);

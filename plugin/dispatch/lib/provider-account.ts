@@ -38,11 +38,12 @@
  * `flat-rate` plan has no spend cap, since its own usage windows bound it
  * through the account's wall and `max_per_account`, as a subscription's do.
  *
- * Until the endpoint routing, the redaction and the original-transcript
- * handling are in place, a provider account is parsed and reported and never
- * admitted: `PROVIDER_ADMISSION_HOLD`. A pay-per-token account's spend cap is
- * enforced behind it (`provider-spend.ts`), so lifting the hold admits such an
- * account only within its cap.
+ * A provider account is admitted only where the routing table has a route
+ * for its harness and provider (`provider-environment.ts`); any other pair
+ * is parsed and reported, and never admitted. `PROVIDER_ADMISSION_HOLD` holds
+ * every provider account back while it names a reason, and names none. A
+ * pay-per-token account's spend cap is enforced at admission
+ * (`provider-spend.ts`), so such an account is admitted only within its cap.
  */
 import { createHash } from "node:crypto";
 import { homedir } from "node:os";
@@ -64,18 +65,19 @@ import {
   path,
   text,
 } from "./machine-values.ts";
-import { type Harness, HARNESS_VENDOR } from "./provider-environment.ts";
+import {
+  type Harness,
+  HARNESS_VENDOR,
+  unroutedProvider,
+} from "./provider-environment.ts";
 import { microsOf } from "../../shared/outbound/provider-money.ts";
 
 /**
- * Why a provider account is not admitted until the endpoint routing, the
- * redaction and the original-transcript work have landed; `null` lifts the
- * hold, for pay-per-token and flat-rate accounts alike. The one place that
- * work changes. The spend cap is not part of it: admission checks a
- * pay-per-token account's cap behind the hold (`provider-spend.ts`).
+ * Why every provider account is held back from admission, for pay-per-token
+ * and flat-rate accounts alike; `null` holds none back. The one place a
+ * release that must stop provider launches says so.
  */
-export const PROVIDER_ADMISSION_HOLD: string | null =
-  "a provider account is not launched on until its endpoint routing, redaction and original-transcript handling are in place";
+export const PROVIDER_ADMISSION_HOLD: string | null = null;
 
 let admissionHold: string | null = PROVIDER_ADMISSION_HOLD;
 
@@ -92,11 +94,21 @@ export function setProviderAdmissionHold(reason: string | null): () => void {
   };
 }
 
-/** Why `account` is held back from every launch; `null` when it is not. */
+/**
+ * Why `account` is held back from every launch; `null` when it is not. A
+ * provider account whose harness has no route to its provider in the
+ * routing table (`provider-environment.ts`) is never admitted, whatever the
+ * hold: its launch could not authenticate, or would authenticate the wrong
+ * way.
+ */
 export function providerHold(
   account: Pick<MachineAccount, "provider">,
 ): string | null {
-  return account.provider === undefined || admissionHold === null
+  const provider = account.provider;
+  if (provider === undefined) return null;
+  const unrouted = unroutedProvider(provider.harness, provider.provider);
+  if (unrouted !== null) return `configured, not admitted: ${unrouted}`;
+  return admissionHold === null
     ? null
     : `configured, not admitted: ${admissionHold}`;
 }
