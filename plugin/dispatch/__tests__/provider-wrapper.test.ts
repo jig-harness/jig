@@ -55,6 +55,31 @@ function files(dir: string): string[] {
   });
 }
 
+async function runWrapper(w: World, id: string) {
+  const child = Bun.spawn(
+    [
+      process.execPath,
+      "--no-env-file",
+      `--config=${BUNFIG}`,
+      RUN_TS,
+      id,
+      "the-token",
+    ],
+    {
+      cwd: w.repo,
+      env: { ...w.env, [VAULT]: "vault-session-fixture" },
+      stdout: "pipe",
+      stderr: "pipe",
+    },
+  );
+  const [stdout, stderr, exitCode] = await Promise.all([
+    new Response(child.stdout).text(),
+    new Response(child.stderr).text(),
+    child.exited,
+  ]);
+  return { stdout, stderr, exitCode };
+}
+
 it.skipIf(process.platform === "win32")(
   "hands the resolved credential through the supervisor to the stage and to nothing it records",
   async () => {
@@ -130,27 +155,7 @@ it.skipIf(process.platform === "win32")(
     );
     // The drive prints its key on both streams, in pieces a pipe may cut anywhere.
     writeFileSync(join(w.dir, "drive-echo-token"), "");
-    const child = Bun.spawn(
-      [
-        process.execPath,
-        "--no-env-file",
-        `--config=${BUNFIG}`,
-        RUN_TS,
-        id,
-        "the-token",
-      ],
-      {
-        cwd: w.repo,
-        env: { ...w.env, [VAULT]: "vault-session-fixture" },
-        stdout: "pipe",
-        stderr: "pipe",
-      },
-    );
-    const [stdout, stderr, exitCode] = await Promise.all([
-      new Response(child.stdout).text(),
-      new Response(child.stderr).text(),
-      child.exited,
-    ]);
+    const { stdout, stderr, exitCode } = await runWrapper(w, id);
     expectSpawnExit({ exitCode, stdout, stderr }, 0);
     expect(exitWritten(w, id)).toBe(true);
     // What reached the terminal names the key's place, never the key.
@@ -201,27 +206,7 @@ it.skipIf(process.platform === "win32")(
       credentialEnv: [],
     });
     writeFileSync(join(w.dir, "drive-env"), VAULT);
-    const child = Bun.spawn(
-      [
-        process.execPath,
-        "--no-env-file",
-        `--config=${BUNFIG}`,
-        RUN_TS,
-        id,
-        "the-token",
-      ],
-      {
-        cwd: w.repo,
-        env: { ...w.env, [VAULT]: "vault-session-fixture" },
-        stdout: "pipe",
-        stderr: "pipe",
-      },
-    );
-    const [stdout, stderr, exitCode] = await Promise.all([
-      new Response(child.stdout).text(),
-      new Response(child.stderr).text(),
-      child.exited,
-    ]);
+    const { stdout, stderr, exitCode } = await runWrapper(w, id);
     expectSpawnExit({ exitCode, stdout, stderr }, 0);
     const stage = JSON.parse(
       readFileSync(join(w.dir, "drive-env.json"), "utf8"),
@@ -282,27 +267,7 @@ it.skipIf(process.platform === "win32")(
       },
     });
     writeFileSync(join(w.dir, "drive-env"), VAULT);
-    const child = Bun.spawn(
-      [
-        process.execPath,
-        "--no-env-file",
-        `--config=${BUNFIG}`,
-        RUN_TS,
-        id,
-        "the-token",
-      ],
-      {
-        cwd: w.repo,
-        env: { ...w.env, [VAULT]: "vault-session-fixture" },
-        stdout: "pipe",
-        stderr: "pipe",
-      },
-    );
-    const [stdout, stderr, exitCode] = await Promise.all([
-      new Response(child.stdout).text(),
-      new Response(child.stderr).text(),
-      child.exited,
-    ]);
+    const { stdout, stderr, exitCode } = await runWrapper(w, id);
     expectSpawnExit({ exitCode, stdout, stderr }, 0);
     const stage = JSON.parse(
       readFileSync(join(w.dir, "drive-env.json"), "utf8"),
@@ -325,27 +290,7 @@ it.skipIf(process.platform === "win32")(
       credentialEnv: [VAULT],
     });
     writeFileSync(join(w.dir, "drive-env"), VAULT);
-    const child = Bun.spawn(
-      [
-        process.execPath,
-        "--no-env-file",
-        `--config=${BUNFIG}`,
-        RUN_TS,
-        id,
-        "the-token",
-      ],
-      {
-        cwd: w.repo,
-        env: { ...w.env, [VAULT]: "vault-session-fixture" },
-        stdout: "pipe",
-        stderr: "pipe",
-      },
-    );
-    const [stdout, stderr, exitCode] = await Promise.all([
-      new Response(child.stdout).text(),
-      new Response(child.stderr).text(),
-      child.exited,
-    ]);
+    const { stdout, stderr, exitCode } = await runWrapper(w, id);
     expectSpawnExit({ exitCode, stdout, stderr }, 0);
     const stage = JSON.parse(
       readFileSync(join(w.dir, "drive-env.json"), "utf8"),
@@ -378,27 +323,7 @@ it.skipIf(process.platform === "win32")(
         ),
       },
     });
-    const child = Bun.spawn(
-      [
-        process.execPath,
-        "--no-env-file",
-        `--config=${BUNFIG}`,
-        RUN_TS,
-        id,
-        "the-token",
-      ],
-      {
-        cwd: w.repo,
-        env: { ...w.env, [VAULT]: "vault-session-fixture" },
-        stdout: "pipe",
-        stderr: "pipe",
-      },
-    );
-    const [stdout, stderr, exitCode] = await Promise.all([
-      new Response(child.stdout).text(),
-      new Response(child.stderr).text(),
-      child.exited,
-    ]);
+    const { stdout, stderr, exitCode } = await runWrapper(w, id);
     expectSpawnExit({ exitCode, stdout, stderr }, 2);
     expect(stderr).toContain("the machine file does not read");
     expect(stderr).toContain("nothing started");
