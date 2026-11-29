@@ -88,6 +88,7 @@ import {
 import { hostFaultNeed, restartedNote } from "./host-fault-need.ts";
 import { wholeBatchQuestion } from "./batch-question.ts";
 import {
+  continued,
   keepsClaim,
   settleBatchSiblings,
   waitForBatchAnchor,
@@ -606,6 +607,24 @@ function planClaimed(
   planIdleClaimed(item, input, plan, held, pickup);
 }
 
+/**
+ * Whether `item` anchors `record`'s whole-batch question behind a pull
+ * request that keeps its claim, with the question still unanswered by its
+ * continuation (`continued`): the question is then raised on it.
+ */
+function awaitsOnAnchor(
+  item: ClaimedItem,
+  record: ReadRecord,
+  plan: PickupPlan,
+): boolean {
+  return (
+    wholeBatchQuestion(record) &&
+    record.record.item === item.key &&
+    !continued(record.record) &&
+    plan.quiet.some((q) => q.target === item.key && keepsClaim(q.class))
+  );
+}
+
 /** An idle claimed item no session holds: settled by its pull request, relaunched, asked about, held, or planned as idle. */
 function planIdleClaimed(
   item: ClaimedItem,
@@ -618,14 +637,7 @@ function planIdleClaimed(
   const latest = latestPickupFor(item.key, input.launches);
   if (hostFaultStop(item, input, plan, latest, pr)) return;
   if (quietByPr(item, input, pr, plan, asksPerson(latest))) {
-    if (
-      pickup.kind === "ended" &&
-      wholeBatchQuestion(pickup.record) &&
-      pickup.record.record.item === item.key &&
-      plan.quiet.some(
-        (quiet) => quiet.target === item.key && keepsClaim(quiet.class),
-      )
-    )
+    if (pickup.kind === "ended" && awaitsOnAnchor(item, pickup.record, plan))
       waitForBatchAnchor(plan, {
         item,
         input,

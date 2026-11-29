@@ -402,7 +402,9 @@ no other launch takes a member it may act on; once it ends, a member it did
 not claim is an ordinary unclaimed item. A launch that does not start gives
 the carry back for the next one. The answer reads done because the release
 carried it out, its detail names the members released and the anchor kept,
-and, once a pickup takes the carry, which launch was handed it. With no
+and, once a pickup takes the carry, which launch was handed it. Once the
+answer released every member the pass never claimed, the question is not
+raised again while the anchor keeps its claim. With no
 member left to act on, or when what carries the anchor cannot be read that
 tick, the answer is refused with why, and the person answers again once that
 changes. The anchor's release any other way, as when its pull request merges

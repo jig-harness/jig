@@ -3,7 +3,9 @@
  * so it is one need, on the batch's anchor; each claimed sibling is settled
  * once every item is planned, by whether the anchor's own plan raised it.
  */
-import type { ReadRecord } from "./launches.ts";
+import { pickupClaimed } from "./actions/pickup-hold.ts";
+import { holdsItem } from "./launch-pickups.ts";
+import type { LaunchRecord, ReadRecord } from "./launches.ts";
 import type { Holding } from "./holding.ts";
 import type { latestPickupFor } from "./pickup-host-fault.ts";
 import type { LaunchPrReading } from "./stalled-pr.ts";
@@ -30,6 +32,19 @@ export interface SiblingPlanner {
 
 const waitingSiblings = new WeakMap<PickupPlan, WaitingSibling[]>();
 
+/**
+ * Whether a whole-batch question behind an anchor that keeps its claim was
+ * answered by its continuation: the record had members beside the anchor its
+ * pass never claimed, and has released every one of them, so nothing waits
+ * on the question any longer and it is not raised again.
+ */
+export function continued(record: LaunchRecord): boolean {
+  const never = (record.batchItems ?? [])
+    .map((m) => m.key)
+    .filter((m) => m !== record.item && !pickupClaimed(record, m));
+  return never.length > 0 && never.every((m) => !holdsItem(record, m));
+}
+
 /** Whether a quiet row's class says a pull request keeps the item's claim: one carries it, or the item rests in `pr_open` under its launch's. */
 export function keepsClaim(quietClass: string): boolean {
   return quietClass === "claimed-carried" || quietClass === "claimed-pr-open";
@@ -52,8 +67,8 @@ export function waitForBatchAnchor(
  * `pr_open` under its launch's pull request, and so cannot show it, a
  * sibling surfaces the decision, keeping the anchor as its target
  * so the answer settles the whole batch without releasing the carried claim.
- * Otherwise (the anchor was released) the sibling is planned as any claimed
- * item.
+ * Otherwise (the anchor was released, or its continuation answered the
+ * question, `continued`) the sibling is planned as any claimed item.
  */
 export function settleBatchSiblings(
   plan: PickupPlan,
@@ -66,9 +81,9 @@ export function settleBatchSiblings(
         a.cause === "pickup-question" &&
         a.evidence.record === w.record.record.id,
     );
-    const carried = plan.quiet.some(
-      (q) => q.target === w.anchor && keepsClaim(q.class),
-    );
+    const carried =
+      !continued(w.record.record) &&
+      plan.quiet.some((q) => q.target === w.anchor && keepsClaim(q.class));
     const asked =
       !shows && carried
         ? planner.asked(

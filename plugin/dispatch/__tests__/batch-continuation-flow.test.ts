@@ -335,6 +335,13 @@ describe("a whole-batch question behind a carried anchor, through the tick's ord
 
     // The next plan launches the members; the first launch takes the continuation.
     const next = plan((await readLaunches(dir)).records);
+    // The answered question is not raised again while the anchor stays carried.
+    expect(next.actions.filter((a) => a.cause === "pickup-question")).toEqual(
+      [],
+    );
+    expect(
+      next.quiet.filter((q) => q.why.includes("waits on the question")),
+    ).toEqual([]);
     expect(
       next.actions.filter((a) => a.stage === "pickup").map((a) => a.target),
     ).toEqual(["#13", "#14"]);
