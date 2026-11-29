@@ -252,3 +252,24 @@ describe("values that only look like keys", () => {
     expect(out).toContain("after");
   });
 });
+
+describe("a glued key whose value is the next line's assignment", () => {
+  test.each([
+    'token=abc;password=\n"api_key": "alphaone"',
+    "user=x,token=;password=\napi_key: alphaone",
+    "token=abc;password=\napi_key = alphaone",
+  ])("%j masks the next assignment's value", (text) => {
+    expectNoSecret(maskCredentials(text, MARK), text);
+    expectNoSecret(throughSpool(`${FILLER}${text}\n${FILLER}`, 4096), text);
+  });
+
+  test.each([
+    ["glued bare keys", "token=a;".repeat(80_000)],
+    ["a chain of glued keys", "token=".repeat(80_000)],
+    ["glued keys inside a quote", `password="${"a;token=b".repeat(60_000)}"`],
+  ])("%s on one long line are read in one pass", (_, text) => {
+    const started = performance.now();
+    maskCredentials(text, MARK);
+    expect(performance.now() - started).toBeLessThan(3000);
+  });
+});

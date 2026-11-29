@@ -416,6 +416,7 @@ function readSegments(text: string, at: number, rule: ValueRule): Value {
 /** Read the value of the credential assignment glued in at `i` into `rule.glued`. */
 function noteGluedKey(text: string, i: number, rule: ValueRule): void {
   const g = rule.glued;
+  if (g.extend > i) return;
   if (g.left <= 0) {
     g.extend = Math.max(g.extend, lineEnd(text, i));
     return;
@@ -449,7 +450,7 @@ function lineEnd(text: string, at: number): number {
   return nl < 0 ? text.length : nl;
 }
 
-/** Where the value of a credential assignment starting at `at` starts, and how it is read; `null` when none starts there. */
+/** Where the value of a credential assignment starting at `at` starts, and how it is read; `null` when none starts there, or its value is another assignment. */
 function gluedValueStart(
   text: string,
   at: number,
@@ -459,7 +460,11 @@ function gluedValueStart(
   if (m === null || !isCredentialKey(m[2] ?? m[3] ?? "")) return null;
   ONLY_LEADING_SPACE.lastIndex = ASSIGNMENT_START.lastIndex;
   ONLY_LEADING_SPACE.test(text);
-  return { at: ONLY_LEADING_SPACE.lastIndex, quotedKey: m[1] !== undefined };
+  const valueAt = ONLY_LEADING_SPACE.lastIndex;
+  // A value that is itself the next assignment is that assignment's: the
+  // scan reads it, not the value glued before it.
+  if (credentialAssignmentAt(text, valueAt)) return null;
+  return { at: valueAt, quotedKey: m[1] !== undefined };
 }
 
 /** The spans of credential assignments, in text order, and the open one at the end. */
