@@ -662,7 +662,7 @@ describe("a claimed sibling of a whole-batch question whose anchor an open pull 
     ).toMatchObject([{ target: "#12" }]);
   });
 
-  it("does not surface the batch question when its anchor is merely pr-open", () => {
+  it("surfaces the batch question on an anchor resting in pr_open under its launch's pull request, its members waiting on it", () => {
     const batch = endedPickup(
       "20261114T145000Z-abcdef12",
       "2026-11-14T14:54:00Z",
@@ -690,9 +690,17 @@ describe("a claimed sibling of a whole-batch question whose anchor an open pull 
         ["#13", NOW - 2 * HOUR],
       ]),
     });
+    expect(plan.quiet).toContainEqual(
+      expect.objectContaining({ target: "#12", class: "claimed-pr-open" }),
+    );
     expect(
       plan.actions.filter((action) => action.cause === "pickup-question"),
-    ).toEqual([]);
+    ).toMatchObject([{ target: "#12" }]);
+    expect(
+      plan.quiet.filter((q) => q.why.includes("waits on the question")),
+    ).toEqual(
+      expect.arrayContaining([expect.objectContaining({ target: "#13" })]),
+    );
   });
 });
 

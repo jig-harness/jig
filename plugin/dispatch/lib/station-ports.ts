@@ -8,7 +8,7 @@
  * | run a follow-up again | the `followup` stage is on; no hold label; the earliest trusted marker is still the one the need names, this host's tick's, not marked done; no session holds the pull request | deletes that marker, so a later tick starts the follow-up again |
  * | record a follow-up done | the same | marks that marker done where it stands, as a follow-up run by hand leaves it |
  * | release a pickup's claim | the `pickup` stage is on; the tracker reads; no session holds the item; the line knows of no open pull request that carries it | moves the item to the first state a pickup starts from |
- * | continue a whole-batch question | the `pickup` stage is on; the tracker reads; the item is the anchor of the ended batch's question that names no member, and an open pull request or its `pr_open` state carries it; a member is left that the pass never claimed, no session holds and the tracker reads unclaimed (no later pickup took it), whether or not the plan has released it | releases those members in the launch record, leaving the anchor claimed, for the next pickup of one of them to be handed the answer |
+ * | continue a whole-batch question | the `pickup` stage is on; the tracker reads; the item is the anchor of the ended batch's question that names no member, and an open pull request or its `pr_open` state carries it; a member is left that the pass never claimed, the record still holds, no session holds and the tracker reads unclaimed (no later pickup took it) | releases those members in the launch record, leaving the anchor claimed, for the next pickup of one of them to be handed the answer |
  * | detach a checkout | it is idle: clean, every commit on the remote, no drive or process in it (`shared/idle-holder.ts`) | detaches it at its commit, as an open does an idle holder |
  * | re-arm a drive | the `rearm` stage is on; the dispatch labels are on; no hold label | adds the rearm label, a person's command the tick then carries out |
  * | clear a launch record | it is pending and its launch cannot be retried, or its state is unknown with every process judged, none running, no session joined to its target and no account wall resting on it | removes it, as `jig dispatch clear` does |
@@ -520,8 +520,8 @@ async function stillOpen(
 
 /**
  * The members of `record` a continuation acts on: the ones beside its
- * anchor its pass never claimed (whether or not the plan has released them
- * already) that are still open (`stillOpen`), each read once.
+ * anchor its pass never claimed that the record still holds, waiting on the
+ * question, and that are still open (`stillOpen`), each read once.
  */
 async function membersLeft(
   inputs: StationInputs,
@@ -530,7 +530,10 @@ async function membersLeft(
 ): Promise<Outcome<string[], "refused">> {
   const never = (record.batchItems ?? [])
     .map((m) => m.key)
-    .filter((m) => m !== record.item && !pickupClaimed(record, m));
+    .filter(
+      (m) =>
+        m !== record.item && !pickupClaimed(record, m) && holdsItem(record, m),
+    );
   if (never.length === 0) return ok([]);
   const sessions = await inputs.sessions();
   const left: string[] = [];
@@ -566,7 +569,7 @@ async function continueBatch(
   const scope = left.value;
   if (scope.length === 0)
     return refused(
-      `no member is left for the answer to act on: beside ${item}, launch record ${id}'s pass claimed each member, or a session or a later pickup holds it`,
+      `no member is left for the answer to act on: beside ${item}, launch record ${id}'s pass claimed each member, the record released it already, or a session or a later pickup holds it`,
     );
   const { record } = batch;
   record.releasedItems = [

@@ -57,6 +57,7 @@ import {
   writeRecord,
 } from "../launches.ts";
 import { namedMembers } from "../batch-question.ts";
+import { CONTINUATION_STEP } from "../station-answer-store.ts";
 import { holdsItem } from "../launch-pickups.ts";
 import { testLockNote } from "../test-lock-waits.ts";
 import { refusalOf } from "../pickup-refusal.ts";
@@ -160,6 +161,26 @@ function changedSince(updatedAt: string | undefined, seen: string): boolean {
 }
 
 /**
+ * The live pickup record that took a continuation (`station-answer-store.ts`)
+ * whose scope names `item`: while it runs, it may act on `item`, which no
+ * other launch takes. Once it ends, a member it did not claim is an ordinary
+ * unclaimed item again.
+ */
+function continuationHolder(
+  item: string,
+  records: readonly ReadRecord[],
+): ReadRecord | undefined {
+  return records.find(
+    ({ record, state }) =>
+      record.action === "pickup" &&
+      !record.released &&
+      holds(state) &&
+      record.answered?.step === CONTINUATION_STEP &&
+      (record.answered.scope ?? []).includes(item),
+  );
+}
+
+/**
  * What holds `item` from a new pickup. `assignee` is who the tracker's read
  * says the item is assigned to, `true` for an item assigned to someone the
  * read does not name; a caller that read no assignee passes none, so the
@@ -176,6 +197,13 @@ export function pickupHold(
   const holding = mine.find((r) => holds(r.state));
   if (holding !== undefined)
     return { kind: "held", record: holding, why: describe(holding) };
+  const continuing = continuationHolder(item, records);
+  if (continuing !== undefined)
+    return {
+      kind: "held",
+      record: continuing,
+      why: `${describe(continuing)}; it was handed the answer to its batch's question, whose scope names ${item}`,
+    };
   const latest = mine.at(-1);
   if (latest === undefined || !holdsItem(latest.record, item))
     return { kind: "none" };
@@ -300,16 +328,11 @@ function endedWhy(
  * member is about the whole batch and keeps every member while its anchor
  * (the record's first item) is held; answering it on the anchor settles them
  * all (`releaseRecord`), and so does the anchor's release any other way.
- * An anchor an open pull request carries (`carried`) keeps its claim, which
- * belongs to the pull request, so the question no longer holds the members
- * the pass never claimed; its answer goes on to them instead
- * (`continueBatch` in `station-ports.ts`).
+ * An anchor an open pull request carries, or that rests in `pr_open`, keeps
+ * its claim, and the members wait on the question all the same: its answer
+ * releases them (`continueBatch` in `station-ports.ts`).
  */
-function leftUnclaimed(
-  r: ReadRecord,
-  item: string,
-  carried: ReadonlySet<string> = NONE,
-): boolean {
+function leftUnclaimed(r: ReadRecord, item: string): boolean {
   const { record } = r;
   const members = record.batchItems?.map((i) => i.key) ?? [];
   const claimed = record.claimedItems ?? [];
@@ -324,14 +347,8 @@ function leftUnclaimed(
   if (named.length > 0) return !named.includes(item);
   // A whole-batch question waits on its anchor: once that is released, nothing holds the rest.
   const anchor = record.item;
-  return (
-    anchor !== null &&
-    anchor !== item &&
-    (!holdsItem(record, anchor) || carried.has(anchor))
-  );
+  return anchor !== null && anchor !== item && !holdsItem(record, anchor);
 }
-
-const NONE: ReadonlySet<string> = new Set();
 
 /**
  * The workspaces of ended batch pickups that left `item` unclaimed. A batch
@@ -439,10 +456,6 @@ export function recordsWanted(
  *
  * With `partial`, the read left some wanted items out, so an item missing
  * from `wanted` may still be wanted: only that return releases a record.
- *
- * `carried` holds the items an open pull request carries this tick: a
- * whole-batch question on such an anchor releases the members its pass never
- * claimed, and the anchor keeps its claim.
  */
 export function releaseEnded(
   records: ReadRecord[],
@@ -453,7 +466,6 @@ export function releaseEnded(
   root?: string,
   served: ReadonlySet<string> = new Set(),
   partial = false,
-  carried: ReadonlySet<string> = NONE,
 ): void {
   for (const r of records) {
     const { record } = r;
@@ -474,7 +486,7 @@ export function releaseEnded(
     const unclaimed = members.filter((key) => !claimedMembers.includes(key));
     const dropped = unclaimed.filter(
       (key) =>
-        leftUnclaimed(r, key, carried) ||
+        leftUnclaimed(r, key) ||
         !wantsRecord(record, key, partial ? null : wanted, returned),
     );
     if (dropped.length === 0) continue;

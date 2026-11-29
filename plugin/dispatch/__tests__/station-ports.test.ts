@@ -147,7 +147,7 @@ function batchTracker(states: Record<string, { name: string; type: string }>): {
   return { tracker, reads };
 }
 
-/** The plan's release of the batch's records with its anchor carried, as each tick runs it before the answers. */
+/** The plan's release of the batch's records with its anchor claimed, as each tick runs it before the answers. */
 async function planRelease(root: string): Promise<void> {
   releaseEnded(
     (await readLaunches(root)).records,
@@ -156,9 +156,6 @@ async function planRelease(root: string): Promise<void> {
     new Set(["#513"]),
     new Set(),
     root,
-    new Set(),
-    false,
-    new Set(["#513"]),
   );
 }
 
@@ -248,11 +245,11 @@ describe("the steps on a person's answer", () => {
     }
   });
 
-  it("continues a whole-batch question behind an open pull request after the plan released its members, reading each item once", async () => {
+  it("continues a whole-batch question behind an open pull request on the members waiting for its answer, reading each item once", async () => {
     const root = batchRoot();
     const id = wholeBatchRecord(root, ["#513"]);
     await planRelease(root);
-    expect(readEnded(id, root)?.record.releasedItems).toEqual(["#514", "#515"]);
+    expect(readEnded(id, root)?.record.releasedItems).toBeUndefined();
     const t = batchTracker({ "#513": STARTED });
     const i = inputs({ root, tracker: t.tracker, links: CARRIED });
     const ports = stationPorts(i);
@@ -301,6 +298,20 @@ describe("the steps on a person's answer", () => {
     const after = readEnded(id, root)?.record;
     expect(after?.releasedItems).toEqual(["#514", "#515"]);
     expect(after?.released).toBe(false);
+  });
+
+  it("leaves out of the continuation a member the record already released", async () => {
+    const root = batchRoot();
+    const id = wholeBatchRecord(root, ["#513"]);
+    const ended = readEnded(id, root);
+    if (ended === null) throw new Error("the record did not read");
+    writeRecord({ ...ended.record, releasedItems: ["#515"] }, root);
+    const t = batchTracker({ "#513": STARTED });
+    const continued = await stationPorts(
+      inputs({ root, tracker: t.tracker, links: CARRIED }),
+    ).continueBatch?.("#513", id);
+    expect(continued).toMatchObject({ ok: true, value: { scope: ["#514"] } });
+    expect(t.reads).toEqual(["#513", "#514"]);
   });
 
   it("leaves out of the continuation a member a later pickup claimed on the tracker", async () => {

@@ -30,6 +30,11 @@ export interface SiblingPlanner {
 
 const waitingSiblings = new WeakMap<PickupPlan, WaitingSibling[]>();
 
+/** Whether a quiet row's class says a pull request keeps the item's claim: one carries it, or the item rests in `pr_open` under its launch's. */
+export function keepsClaim(quietClass: string): boolean {
+  return quietClass === "claimed-carried" || quietClass === "claimed-pr-open";
+}
+
 /** Record a claimed sibling to settle once every item is planned. */
 export function waitForBatchAnchor(
   plan: PickupPlan,
@@ -43,8 +48,9 @@ export function waitForBatchAnchor(
 /**
  * A claimed sibling of a whole-batch question waits quietly only while the
  * anchor's own plan raised that question; the answer is the anchor's to
- * settle. When the anchor is carried by an open pull request and so cannot
- * show it, a sibling surfaces the decision, keeping the anchor as its target
+ * settle. When the anchor is carried by an open pull request, or rests in
+ * `pr_open` under its launch's pull request, and so cannot show it, a
+ * sibling surfaces the decision, keeping the anchor as its target
  * so the answer settles the whole batch without releasing the carried claim.
  * Otherwise (the anchor was released) the sibling is planned as any claimed
  * item.
@@ -61,7 +67,7 @@ export function settleBatchSiblings(
         a.evidence.record === w.record.record.id,
     );
     const carried = plan.quiet.some(
-      (q) => q.target === w.anchor && q.class === "claimed-carried",
+      (q) => q.target === w.anchor && keepsClaim(q.class),
     );
     const asked =
       !shows && carried

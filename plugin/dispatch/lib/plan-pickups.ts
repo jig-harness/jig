@@ -87,7 +87,11 @@ import {
 } from "./pickup-host-fault.ts";
 import { hostFaultNeed, restartedNote } from "./host-fault-need.ts";
 import { wholeBatchQuestion } from "./batch-question.ts";
-import { settleBatchSiblings, waitForBatchAnchor } from "./batch-siblings.ts";
+import {
+  keepsClaim,
+  settleBatchSiblings,
+  waitForBatchAnchor,
+} from "./batch-siblings.ts";
 import { relaunched, relaunchStep } from "./pickup-relaunch.ts";
 import { lockWaitStop } from "./pickup-lock-wait.ts";
 import type { TreeReader } from "./pickup-tree.ts";
@@ -619,8 +623,7 @@ function planIdleClaimed(
       wholeBatchQuestion(pickup.record) &&
       pickup.record.record.item === item.key &&
       plan.quiet.some(
-        (quiet) =>
-          quiet.target === item.key && quiet.class === "claimed-carried",
+        (quiet) => quiet.target === item.key && keepsClaim(quiet.class),
       )
     )
       waitForBatchAnchor(plan, {
