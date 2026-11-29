@@ -10,8 +10,8 @@ database people browse, filter and sort, and a
 repository the team chooses. A team that reads and triages its
 work in Jira wants the findings there, while the skills keep reading and
 writing the same events. This design describes that store, and records why
-the [class vocabulary](../GLOSSARY.md#class-vocabulary) is read from local
-files only. Everything else
+the [class vocabulary](../GLOSSARY.md#class-vocabulary) read through
+`reflection.classes_from` stays a local file. Everything else
 about reflection (the events, the computed state, the journal, the store
 contract, its conformance suite and the built stores) is described in the
 [reflect README](../plugin/skills/reflect/README.md).
