@@ -297,6 +297,29 @@ describe.skipIf(process.platform === "win32")(
       expect(diff.added.map((a: { key: string }) => a.key)).toEqual(["#201"]);
     });
 
+    test("shortlist --local-file previews a proposed file before it is put in place", () => {
+      const { home } = localHome(null);
+      const proposed = join(home, ".jig", "priorities.proposed.yaml");
+      writeFileSync(proposed, dump(INDIVIDUAL), { mode: 0o600 });
+      seedRanking(home);
+      const valid = run(["validate", "--local", "--file", proposed], home);
+      expectSpawnExit(valid, 0);
+      const result = run(
+        [
+          "shortlist",
+          "--repo",
+          "acme/widgets",
+          "--local-file",
+          proposed,
+          "--json",
+        ],
+        home,
+      );
+      expectSpawnExit(result, 0);
+      const diff = JSON.parse(result.stdout.toString()).diff;
+      expect(diff.added.map((a: { key: string }) => a.key)).toEqual(["#201"]);
+    });
+
     test("shortlist --local refuses a file the dispatcher would refuse", () => {
       const { home } = localHome("level: [individual\n");
       seedRanking(home);

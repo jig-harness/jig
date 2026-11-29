@@ -25,7 +25,7 @@ import {
   fstatSync,
   lstatSync,
   openSync,
-  readFileSync,
+  readSync,
   realpathSync,
   type Stats,
   statSync,
@@ -67,9 +67,14 @@ export function readHostLocalFile(
   try {
     link = lstatSync(path);
   } catch (error) {
-    return code(error) === "ENOENT"
+    if (code(error) !== "ENOENT")
+      return unreadable(`${path} cannot be read: ${message(error)}`);
+    const dangling = danglingAbove(path);
+    return dangling === null
       ? ok(null)
-      : unreadable(`${path} cannot be read: ${message(error)}`);
+      : unsafe(
+          `${dangling}, a directory above ${path}, is a symbolic link whose target does not resolve`,
+        );
   }
   if ((options.platform ?? process.platform) === "win32")
     return unsafe(
@@ -80,7 +85,9 @@ export function readHostLocalFile(
     realPath = realpathSync(path);
   } catch (error) {
     return link.isSymbolicLink()
-      ? unsafe(`${path} is a symbolic link whose target does not resolve`)
+      ? unsafe(
+          `${path} is a symbolic link whose target does not resolve: ${message(error)}`,
+        )
       : unreadable(`${path} cannot be resolved: ${message(error)}`);
   }
   let fd: number;
@@ -96,6 +103,35 @@ export function readHostLocalFile(
     return readOpen(fd, path, realPath, options);
   } finally {
     closeSync(fd);
+  }
+}
+
+/**
+ * The nearest existing path above a missing `path` when it is a symbolic
+ * link that does not resolve (a `$JIG_HOME` pointing nowhere), else `null`:
+ * a missing file under a dangling link is refused, never read as absent.
+ */
+function danglingAbove(path: string): string | null {
+  let at = dirname(path);
+  for (;;) {
+    let stats: Stats | null = null;
+    try {
+      stats = lstatSync(at);
+    } catch {
+      // Missing too: look further up.
+    }
+    if (stats !== null) {
+      if (!stats.isSymbolicLink()) return null;
+      try {
+        realpathSync(at);
+        return null;
+      } catch {
+        return at;
+      }
+    }
+    const parent = dirname(at);
+    if (parent === at) return null;
+    at = parent;
   }
 }
 
@@ -119,11 +155,33 @@ function readOpen(
   if (tracked !== null) return unsafe(tracked);
   const after = identityProblem(realPath, opened);
   if (after !== null) return after;
+  return readBounded(fd, path, realPath);
+}
+
+/** The open file's text, refused when it holds more than `MAX_BYTES`, however much it grew since it was opened. */
+function readBounded(
+  fd: number,
+  path: string,
+  realPath: string,
+): Outcome<HostFile, HostFileCode> {
+  const buffer = Buffer.alloc(MAX_BYTES + 1);
+  let length = 0;
   try {
-    return ok({ path, realPath, text: readFileSync(fd, "utf8") });
+    for (;;) {
+      const read = readSync(fd, buffer, length, buffer.length - length, null);
+      if (read === 0) break;
+      length += read;
+      if (length > MAX_BYTES)
+        return unsafe(`${realPath} is larger than ${MAX_BYTES} bytes`);
+    }
   } catch (error) {
     return unreadable(`${realPath} cannot be read: ${message(error)}`);
   }
+  return ok({
+    path,
+    realPath,
+    text: buffer.subarray(0, length).toString("utf8"),
+  });
 }
 
 /** Why the open file is no longer the one at its resolved path, or `null`. */
@@ -186,12 +244,16 @@ function statProblem(
 /** Why Git tracks the file or cannot say, or `null` when it does not track it. */
 function gitProblem(realPath: string, git: string): string | null {
   const env: Record<string, string> = {};
-  // A Git variable in the environment could point the check at another repository.
+  // A Git variable in the environment could point the check at another
+  // repository; the locale is pinned so Git's messages read in English.
   for (const [k, v] of Object.entries(process.env))
-    if (v !== undefined && !k.startsWith("GIT_")) env[k] = v;
+    if (v !== undefined && !k.startsWith("GIT_") && k !== "LANGUAGE")
+      env[k] = v;
+  env.LC_ALL = "C";
   const run = spawnSync(
     git,
     [
+      "--literal-pathspecs",
       "-C",
       dirname(realPath),
       "ls-files",
@@ -208,7 +270,9 @@ function gitProblem(realPath: string, git: string): string | null {
   if (run.status === 1) return null;
   const stderr = (run.stderr ?? "").trim();
   if (run.status === 128 && /not a git repository/i.test(stderr)) return null;
-  return `Git could not say whether ${realPath} is committed: ${stderr.split("\n")[0] ?? `exit ${run.status}`}`;
+  const status =
+    run.status === null ? `signal ${run.signal}` : `exit ${run.status}`;
+  return `Git could not say whether ${realPath} is committed (${status})${stderr === "" ? "" : `: ${stderr.split("\n")[0]}`}`;
 }
 
 function unsafe(reason: string): {

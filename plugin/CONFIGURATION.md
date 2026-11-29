@@ -2840,14 +2840,20 @@ objectives:
 on this host when it names that repository: an objective selects epics or
 labels in the repository's tracker scope, directly or through a reference,
 or references the repository's record (a `refs` entry with
-`level: repository` and the record's scope or the repository's
-`owner/name`). Its objectives, classes, record order and shares then govern
+`level: repository` and the repository's `owner/name` or its record's
+`scope`). Its objectives, classes, record order and shares then govern
 that repository's allocation, report-only and under
 [`priorities.enforce`](#the-machines-dispatch-file) alike. The repository's
 record is read only to resolve the file's references: a reference takes the
 referenced objective's selectors, under the file's own class and share. A
+reference resolves by the record's `scope`, so one written with the
+repository's `owner/name` resolves only where the record's scope is that
+name. A reference to another repository or to the site level is left to
+where that record is read, and selects nothing in this repository. A
 repository the file names nothing of keeps its own record. A missing, blank
-or comment-only file overrides nothing.
+or comment-only file overrides nothing. A repository's allocation counters
+are kept per objective, so the week's shares start counting afresh under the
+file's own objectives the first tick it governs.
 
 **Failing closed.** The file is read only when it is safe to read. The path
 is resolved to its real file, and the reader refuses:
@@ -2859,11 +2865,16 @@ is resolved to its real file, and the reader refuses:
   other than the reader's user or `root` owns, or that its group or everyone
   may write (a sticky directory such as `/tmp` included).
 
+Create it owner-only (`chmod 600`, in a directory only you can write, as
+`~/.jig` is by default): a file an editor writes under a `002` umask can be
+writable by its group, and is refused.
+
 It also refuses a file that is not YAML, has an unknown field, is a record
 of another level, has a lane whose shares total more than one, or has a
-reference that does not resolve. That covers a reference to an objective of
-its own record that does not exist, a cycle, and, for a repository it
-names, a reference to an objective that repository's record lacks. A refused
+reference of its own that does not resolve: a reference to an objective of
+its own record that does not exist, or a cycle. For a repository it names,
+a reference to an objective that repository's record lacks is refused
+too. A refused
 file blocks objective allocation on the host (on every repository for a
 file that does not read, on the one repository for an unresolved reference
 to it), and the tick report shows why. It never falls back to the
@@ -2878,8 +2889,10 @@ why it blocks allocation (`blocked`); it is absent when there is no file.
 `priorities.ts validate --local` checks the file as the tick reads it and
 `priorities.ts shortlist --local` previews its shortlist
 ([the `priorities` skill](skills/priorities/README.md)). `jig doctor`'s
-`dispatch:priorities-local` check and `jig dispatch check` fail a present
-file the tick would refuse.
+`dispatch:priorities-local` check fails a present file the tick would
+refuse on every repository. `jig dispatch check` and `validate --local`,
+run in a repository's checkout, also fail a reference to an objective that
+the repository's `.config/priorities.yaml` lacks.
 
 A host serving several people does not read a per-person file yet: the one
 file at `$JIG_HOME/priorities.local.yaml` applies to every repository the

@@ -179,12 +179,12 @@ describe("jig dispatch check and the host's individual priorities file", () => {
     return { home, root };
   }
 
-  async function checkWith(text: string) {
+  async function checkWith(text: string, files: Record<string, string> = {}) {
     const w = world();
     const { home, root } = jigHomeWith(text);
     try {
       w.setConfig(TRACKER);
-      checkout(w, { ".config/jig.yaml": TRACKER });
+      checkout(w, { ".config/jig.yaml": TRACKER, ...files });
       return await w.dispatch(["check"], undefined, { JIG_HOME: home });
     } finally {
       w.close();
@@ -214,6 +214,47 @@ describe("jig dispatch check and the host's individual priorities file", () => {
     expect(run.stdout).toContain("individual priorities file");
     expect(run.stdout).toContain("reads (revision 2)");
     expect(run.stdout).toContain("the tick reads the configuration");
+  });
+
+  it("fails a reference to an objective the tree's record lacks", async () => {
+    const record = [
+      "level: repository",
+      `scope: ${SLUG}`,
+      "revision: 1",
+      "objectives:",
+      "  - id: checkout-flow",
+      "    class: core",
+      "    purpose: p",
+      "    endState: e",
+      "    owner: maintainers",
+      "    epics:",
+      `      - scope: ${SLUG}`,
+      '        keys: ["#1"]',
+      "",
+    ].join("\n");
+    const typo = [
+      "level: individual",
+      "scope: me",
+      "revision: 1",
+      "objectives:",
+      "  - id: mine",
+      "    class: core",
+      "    purpose: p",
+      "    endState: e",
+      "    owner: me",
+      "    refs:",
+      "      - level: repository",
+      `        scope: ${SLUG}`,
+      "        id: chekout-flow",
+      "",
+    ].join("\n");
+    const run = await checkWith(typo, { ".config/priorities.yaml": record });
+    expectSpawnExit(run, 1);
+    expect(run.stderr).toContain(`references repository:${SLUG}:chekout-flow`);
+    const fixed = await checkWith(typo.replace("chekout", "checkout"), {
+      ".config/priorities.yaml": record,
+    });
+    expectSpawnExit(fixed, 0);
   });
 
   it("fails a file the tick would refuse, with why", async () => {

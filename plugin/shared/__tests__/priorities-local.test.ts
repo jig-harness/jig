@@ -175,6 +175,33 @@ describe.skipIf(!posix)("reading the individual priorities file", () => {
     );
   });
 
+  test("a missing file under a Jig home that is a dangling link is refused, not read as absent", () => {
+    const dir = home();
+    const jigHome = join(dir, ".jig");
+    symlinkSync(join(dir, "gone"), jigHome);
+    expect(
+      invalidWhy(readLocalPriorities(join(jigHome, "priorities.local.yaml"))),
+    ).toContain(`${jigHome}, a directory above`);
+  });
+
+  test("a file larger than a mebibyte is refused", () => {
+    const path = write(home(), `# ${"x".repeat(1024 * 1024)}\n${INDIVIDUAL}`);
+    expect(invalidWhy(readLocalPriorities(path))).toContain(
+      "is larger than 1048576 bytes",
+    );
+  });
+
+  test("a file name Git would read as a pattern is checked as itself", () => {
+    const dir = home();
+    expectSpawnExit(git(dir, "init", "-q"), 0);
+    write(dir, INDIVIDUAL, "ab.yaml");
+    expectSpawnExit(git(dir, "add", "ab.yaml"), 0);
+    // `a[b].yaml` as a pattern matches the tracked ab.yaml; as a name it is untracked.
+    expect(readLocalPriorities(write(dir, INDIVIDUAL, "a[b].yaml")).state).toBe(
+      "valid",
+    );
+  });
+
   test("a symbolic link to a safe file reads its target", () => {
     const dir = home();
     const target = write(dir, INDIVIDUAL, "kept.yaml");
@@ -368,6 +395,33 @@ describe("the records a repository's ranking uses", () => {
     expect(
       effectiveRecords(local, { ...repo, record: null }, null).blocked,
     ).toContain("is infeasible");
+  });
+
+  test("a reference blocked because the repository's own record is unusable says so", () => {
+    const local: LocalPrioritiesRead = {
+      ...VALID,
+      record: {
+        ...VALID.record,
+        objectives: [
+          {
+            id: "theirs",
+            class: "core",
+            purpose: "p",
+            endState: "e",
+            owner: "me",
+            refs: [{ level: "repository", scope: SCOPE, id: "core-goal" }],
+          },
+        ],
+      },
+    };
+    const out = effectiveRecords(
+      local,
+      { ...repo, record: null },
+      "the newest revision is infeasible",
+    );
+    expect(out.blocked).toContain(
+      "the repository's own record is not usable: the newest revision is infeasible",
+    );
   });
 
   test("a record that names nothing of the repository leaves its record in charge", () => {

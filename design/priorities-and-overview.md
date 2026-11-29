@@ -77,7 +77,9 @@ A standalone site needs no repository record: its direct selectors supply
 membership and its own shares supply ranking. Referenced objective ids must
 resolve; an absent referenced record is incomplete input, never a silent
 replacement by a direct selector. A narrower level may restrict which work
-it serves; it never widens what a broader level excludes. Each level has
+it serves; it never widens what a broader level excludes. The host's
+individual record is the exception on its own host: it replaces the
+repository's record there rather than narrowing it (see below). Each level has
 its own allocation counters: a proposed start is charged once at each
 applicable level. The lowest applicable objective share is its effective
 entitlement; unused share remains unreserved rather than being

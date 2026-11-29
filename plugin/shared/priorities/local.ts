@@ -137,12 +137,18 @@ export function effectiveRecords(
       p.from.level === "individual" &&
       (p.kind === "cycle" || isThisRepository(p.target, repo)),
   );
-  if (unresolved.length > 0)
+  if (unresolved.length > 0) {
+    const missing = unresolved.some((p) => p.kind === "missing");
+    const why =
+      missing && repositoryBlocked !== null
+        ? `; the repository's own record is not usable: ${repositoryBlocked}`
+        : "";
     return {
       records: [],
-      blocked: `the host's individual priorities file ${local.path} is infeasible for ${repo.slug} and blocks objective allocation: ${unresolved.map((p) => p.text).join("; ")}`,
+      blocked: `the host's individual priorities file ${local.path} is infeasible for ${repo.slug} and blocks objective allocation: ${unresolved.map((p) => p.text).join("; ")}${why}`,
       governs: true,
     };
+  }
   return {
     records: [
       {
@@ -153,6 +159,25 @@ export function effectiveRecords(
     blocked: null,
     governs: true,
   };
+}
+
+/**
+ * Why a valid individual record would block allocation for the repository
+ * whose record is `repository` (a reference to one of its objectives that it
+ * lacks, or a cycle), or `null`: the check `jig dispatch check` and
+ * `validate --local` run in a checkout, where the repository is known only by
+ * its record's scope.
+ */
+export function repositoryReferenceProblem(
+  local: Extract<LocalPrioritiesRead, { state: "valid" }>,
+  repository: PrioritiesRecord,
+): string | null {
+  const scope = repository.scope;
+  return effectiveRecords(
+    local,
+    { slug: scope, scope, record: repository },
+    null,
+  ).blocked;
 }
 
 /** The objective with its references replaced by the selectors they resolve to. */

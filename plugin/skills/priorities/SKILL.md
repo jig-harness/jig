@@ -60,8 +60,9 @@ dispatcher does: it refuses a dangling link, a file that is not regular, a
 file Git tracks, a file or directory above it that another user owns or
 others may write, a record that is not `individual` and a reference of its
 own that does not resolve, and exits 1 naming why, since such a file blocks
-objective allocation on the host. A missing, blank or comment-only file
-overrides nothing and exits 0. `weights` prints
+objective allocation on the host. Run in a repository's checkout, it also
+refuses a reference to an objective that checkout's `.config/priorities.yaml`
+lacks. A missing, blank or comment-only file overrides nothing and exits 0. `weights` prints
 each lane's weight and share and exits 1 when the file has a problem; a
 problem takes the lane, or every weighted lane, out of rotation, and the
 tick report names it too.
@@ -72,7 +73,7 @@ Write the proposed file to a scratch path, then compare it with the
 dispatcher's newest ranking of this repository on this host:
 
 ```sh
-bun --no-env-file --config="<skill-dir>/../../dispatch/bunfig.toml" "<skill-dir>/scripts/priorities.ts" shortlist [--repo owner/name] [--record <proposed.yaml>] [--local] [--weights <proposed-weights.yaml>] [--json]
+bun --no-env-file --config="<skill-dir>/../../dispatch/bunfig.toml" "<skill-dir>/scripts/priorities.ts" shortlist [--repo owner/name] [--record <proposed.yaml>] [--local | --local-file <proposed-local.yaml>] [--weights <proposed-weights.yaml>] [--json]
 ```
 
 It re-ranks the same tracker snapshot with the proposed record or weights
@@ -82,11 +83,12 @@ A proposed weights file with a problem exits 1 with the problems named (in
 `problems` with `--json`): fix the file before showing the diff. `--local`
 ranks with the host's individual priorities file as the tick would, its
 references resolved against the repository's record (the proposed
-`--record`, else the one the ranking used, else the one this checkout's
-default branch holds), and says on stderr whether it overrides that record.
-A file the tick would refuse exits 1 with why. To preview a proposed
-individual file, put it in place first: the dispatcher only ever reads the
-one at `$JIG_HOME/priorities.local.yaml`.
+`--record`, else the one the ranking used, else the one the default branch
+holds when run in the repository's checkout), and says on stderr whether it
+overrides that record. `--local-file <path>` does the same with a proposed
+file, read with the same checks, so write the proposal beside the current
+one in `$JIG_HOME`. A file the tick would refuse, or a repository record
+that cannot be read, exits 1 with why.
 
 ## Prepare the change
 
@@ -98,7 +100,7 @@ one at `$JIG_HOME/priorities.local.yaml`.
 - **Weights file or the individual priorities file.** Prepare a local
   diff: write the proposed file beside the current one and show `diff -u
   <current> <proposed>` with the `weights` or `validate --local --file
-  <proposed>` output and the shortlist diff. The host's owner applies it;
+  <proposed>` output and the `shortlist --local-file <proposed>` diff. The host's owner applies it;
   the dispatcher reads both files again on its next tick, with no restart.
   Keep the individual file owner-only (`chmod 600`, in an owner-only
   directory) and outside any repository. Never put an individual record or
