@@ -5,7 +5,7 @@ status: amended
 description: "Each system Jig integrates with has one transport, built from one shared library, that reuses an answer before it sends, asks a shared budget, bounds what a call can cost, records what it spent, and fails as one of a closed set of classes"
 lifecycle: permanent
 version: "1.1"
-last_updated: 2026-11-23
+last_updated: 2026-11-29
 owner: maintainers
 decision_date: 2026-11-13
 supersedes: ~

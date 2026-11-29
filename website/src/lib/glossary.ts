@@ -140,12 +140,18 @@ export interface Named {
   entries: GlossaryEntry[];
   /** A name equals the text (or its singular); otherwise the text is a word a name starts or ends with. */
   exact: boolean;
+  /**
+   * Every entry the text names by part of a name, across all its singular
+   * forms, without duplicates; `entries` when the match is exact.
+   */
+  all: GlossaryEntry[];
 }
 
 /**
  * The entries a link text names, in glossary order: those with a name equal
- * to the text (or its singular), else those with a name it starts or ends.
- * The first is the one `anchorFor` takes.
+ * to the text (or its singular), else those with a name that starts or ends
+ * with it. `entries` holds the first singular form that matches, and its first
+ * is the one `anchorFor` takes; `all` collects the partial matches of every form.
  */
 export function entriesFor(entries: GlossaryEntry[], linkText: string): Named {
   let text = linkText
@@ -153,18 +159,21 @@ export function entriesFor(entries: GlossaryEntry[], linkText: string): Named {
     .replace(/[`*_]/g, "")
     .replace(/\s+/g, " ")
     .trim();
-  text = ALIASES[text] ?? text;
-  if (!text) return { entries: [], exact: false };
+  text = Object.hasOwn(ALIASES, text) ? (ALIASES[text] ?? text) : text;
+  if (!text) return { entries: [], exact: false, all: [] };
   const candidates = singulars(text);
   for (const candidate of candidates) {
     const exact = entries.filter((e) => e.names.includes(candidate));
-    if (exact.length) return { entries: exact, exact: true };
+    if (exact.length) return { entries: exact, exact: true, all: exact };
   }
+  const all = [
+    ...new Set(candidates.flatMap((c) => partialMatches(entries, c))),
+  ];
   for (const candidate of candidates) {
     const partial = partialMatches(entries, candidate);
-    if (partial.length) return { entries: partial, exact: false };
+    if (partial.length) return { entries: partial, exact: false, all };
   }
-  return { entries: [], exact: false };
+  return { entries: [], exact: false, all };
 }
 
 /** The anchor of the entry a link text names, or null. */

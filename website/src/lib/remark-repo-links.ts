@@ -336,9 +336,9 @@ function bareLinkAnchor(
   page: string,
 ): string | null {
   const named = entriesFor(entries, text);
-  if (!named.exact && named.entries.length > 1)
+  if (!named.exact && named.all.length > 1)
     throw new Defect(
-      `${page}: the glossary link "${text}" names ${named.entries.length} entries (${named.entries.map((e) => e.anchor).join(", ")}); name one, as GLOSSARY.md#<anchor> or by its full term`,
+      `${page}: the glossary link "${text}" names ${named.all.length} entries (${named.all.map((e) => e.anchor).join(", ")}); name one, as GLOSSARY.md#<anchor> or by the entry's name without its qualifier`,
     );
   return named.entries[0]?.anchor ?? null;
 }
