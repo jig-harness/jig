@@ -1,7 +1,6 @@
-/** The exact secrets a process remembers: scoped to a launch, and bounded. */
+/** The exact secrets a process remembers: scoped to a launch. */
 import { describe, expect, it } from "bun:test";
 import {
-  MOST_REMEMBERED,
   openSecretScope,
   redactExact,
   rememberSecret,
@@ -24,23 +23,20 @@ describe("a remembered secret", () => {
     expect(masked("after-the-scope-00001")).toBe(true);
   });
 
-  it("is one of at most MOST_REMEMBERED: past the bound the oldest is forgotten first", () => {
+  it("keeps every active launch secret masked until its scope closes", () => {
     const release = openSecretScope("launch:bound");
     try {
       const values = Array.from(
-        { length: MOST_REMEMBERED + 1 },
+        { length: 257 },
         (_, i) => `bounded-secret-${String(i).padStart(4, "0")}`,
       );
       for (const value of values) rememberSecret(value);
-      expect(masked(values[0] as string)).toBe(false);
+      expect(masked(values[0] as string)).toBe(true);
       expect(masked(values[1] as string)).toBe(true);
       expect(masked(values.at(-1) as string)).toBe(true);
-      // A value passed to the mask itself is replaced whatever was forgotten.
-      expect(redactExact(`[${values[0]}]`, "<r>", [values[0] as string])).toBe(
-        "[<r>]",
-      );
     } finally {
       release();
     }
+    expect(masked("bounded-secret-0000")).toBe(false);
   });
 });

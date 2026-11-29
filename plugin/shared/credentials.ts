@@ -27,14 +27,11 @@ export { isCredentialKey };
  * in (`openSecretScope`; `null` outside every scope). Pattern masking cannot
  * recognise an opaque value printed alone, so every value here is replaced
  * wherever `maskCredentials` runs in this process. Values are kept in
- * memory only, at most `MOST_REMEMBERED` of them: past the bound the oldest
- * is forgotten, so a caller that must mask one value whatever came after it
- * passes that value to the mask itself (`redactExact`'s `values`).
+ * memory only, until their scope closes. Pattern masking cannot recognise an
+ * opaque value printed alone, so an active sink must retain every exact value
+ * it has learned rather than evicting one that a later record can still print.
  */
 const remembered = new Map<string, string | null>();
-
-/** The most exact secrets one process remembers. */
-export const MOST_REMEMBERED = 256;
 
 /** The scope a secret remembered now belongs to; `null` outside every scope. */
 let scope: string | null = null;
@@ -74,14 +71,9 @@ export function isMaskable(value: string): boolean {
 /** Remember `value` as a secret this process holds, in the scope open now, so every mask replaces it until that scope is released. */
 export function rememberSecret(value: string): void {
   if (!isMaskable(value)) return;
-  // A value first remembered outside a scope stays outside it; either way it is now the newest.
+  // A value first remembered outside a scope stays outside it.
   const owner = remembered.has(value) ? (remembered.get(value) ?? null) : scope;
-  remembered.delete(value);
   remembered.set(value, owner);
-  for (const oldest of remembered.keys()) {
-    if (remembered.size <= MOST_REMEMBERED) break;
-    remembered.delete(oldest);
-  }
 }
 
 /** The exact secrets this process masks: the remembered ones and the values of the variables `SECRET_VARIABLES` names. */
