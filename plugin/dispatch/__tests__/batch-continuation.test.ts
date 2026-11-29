@@ -12,6 +12,8 @@ import { decisionDigest } from "../../shared/decisions/digest.ts";
 import type { ParkedDecision } from "../../shared/decisions/park.ts";
 import { failed, ok, type Outcome } from "../../shared/outcome.ts";
 import type { CommentLike } from "../../skills/drive-pr/scripts/lib/answer-forms.ts";
+import type { ApplyState } from "../lib/actions/launch.ts";
+import { startWithAnswer } from "../lib/actions/pickup.ts";
 import type { LaunchRecord } from "../lib/launches.ts";
 import { stationContextOf } from "../lib/line-station.ts";
 import { pickupPassArgv } from "../lib/session.ts";
@@ -30,7 +32,7 @@ import {
   settleStationAnswers,
   type StationPorts,
 } from "../lib/station-answers.ts";
-import type { Action } from "../lib/types.ts";
+import type { Action, LaunchOutcome } from "../lib/types.ts";
 import { report as reportOf } from "./line-fixtures.ts";
 
 const SLUG = "example-org/web";
@@ -238,6 +240,26 @@ describe("the continuation carry", () => {
     );
   });
 
+  it("is never taken by a launch the anchor is part of, even with a scope member beside it", () => {
+    const dir = root();
+    continued(dir);
+    expect(
+      takeCarried(SLUG, "ENG-12", "r-5", dir, ["ENG-12", "ENG-14"]),
+    ).toBeNull();
+    expect(
+      takeCarried(SLUG, "ENG-30", "r-6", dir, ["ENG-30", "ENG-12", "ENG-14"]),
+    ).toBeNull();
+    expect(takeCarried(SLUG, "ENG-14", "r-7", dir)).toEqual(CARRY);
+  });
+
+  it("leaves the detail of a target's own carry as it was when a launch takes it", () => {
+    const dir = root();
+    const row = { ...ROW, target: "ENG-40", answer: "own 1" };
+    claimAnswer(row, { ...CARRY, step: "session" }, dir);
+    expect(takeCarried(SLUG, "ENG-40", "r-8", dir)?.step).toBe("session");
+    expect(actedAnswer(row, dir)?.detail).toBeNull();
+  });
+
   it("reads back from a launch record only with a well-formed scope", () => {
     expect(isCarriedAnswer(CARRY)).toBe(true);
     expect(isCarriedAnswer({ ...CARRY, scope: "ENG-14" })).toBe(false);
@@ -270,5 +292,62 @@ describe("the continuation's prompt", () => {
       "Act on the answer only for these members: ENG-14, ENG-15.",
     );
     expect(prompt).toContain("a member another session holds is left to it");
+  });
+});
+
+describe("a pickup launch of a scope member", () => {
+  const record = (id: string): LaunchRecord =>
+    ({ id, repo: SLUG, item: "ENG-14", action: "pickup" }) as LaunchRecord;
+  const outcome = (o: LaunchOutcome["outcome"]) =>
+    (async () => ({
+      target: "ENG-14",
+      action: "pickup",
+      outcome: o,
+      account: "a",
+      record: null,
+      detail: o,
+    })) as unknown as Parameters<typeof startWithAnswer>[4];
+
+  it("is handed the continuation in its record, with the receipt on the answer's row", async () => {
+    const dir = root();
+    continued(dir);
+    const launched = record("r-9");
+    const state = { root: dir } as ApplyState;
+    await startWithAnswer(
+      state,
+      launched,
+      undefined,
+      [] as never,
+      outcome("launched"),
+    );
+    expect(launched.answered).toEqual(CARRY);
+    expect(actedAnswer(ROW, dir)?.detail).toBe(
+      `${CONTINUED.detail}; handed to pickup r-9 of ENG-14`,
+    );
+  });
+
+  it("gives the continuation back when its launch does not start, for the next launch to take", async () => {
+    const dir = root();
+    continued(dir);
+    const state = { root: dir } as ApplyState;
+    const refusedLaunch = record("r-10");
+    await startWithAnswer(
+      state,
+      refusedLaunch,
+      undefined,
+      [] as never,
+      outcome("refused"),
+    );
+    expect(refusedLaunch.answered).toEqual(CARRY);
+    expect(actedAnswer(ROW, dir)?.detail).toBe(CONTINUED.detail);
+    const batch = { ...record("r-11"), item: "ENG-20" } as LaunchRecord;
+    await startWithAnswer(
+      state,
+      batch,
+      [{ key: "ENG-20" }, { key: "ENG-15" }],
+      [] as never,
+      outcome("launched"),
+    );
+    expect(batch.answered).toEqual(CARRY);
   });
 });

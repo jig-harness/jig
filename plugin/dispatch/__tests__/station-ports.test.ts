@@ -15,6 +15,7 @@ import type {
   Tracker,
   TrackerUser,
 } from "../../skills/do-item/scripts/lib/tracker/port.ts";
+import { releaseEnded } from "../lib/actions/pickup-hold.ts";
 import { DEFAULT_LABELS } from "../lib/labels.ts";
 import { type LaunchClaim, readLaunches } from "../lib/launches.ts";
 import { readEnded, recordExit, writeRecord } from "../lib/launches.ts";
@@ -121,16 +122,44 @@ function wholeBatchRecord(root: string, claimed: string[]): string {
   return record.id;
 }
 
-/** A tracker whose item rests in the repository's `pr_open` state. */
-function prOpenTracker(): Tracker {
-  return {
-    getIssue: async () => ({
-      state: { name: "PR Open", type: "started" },
-      nativeType: null,
-    }),
+const STARTED = { name: "In Progress", type: "started" };
+const PR_OPEN = { name: "PR Open", type: "started" };
+const TODO = { name: "Todo", type: "unstarted" };
+const CARRIED: WorkLinks = {
+  itemsOf: () => null,
+  prsOf: (item) => (item === "#513" ? [{ number: 793, url: "u" }] : []),
+};
+
+/** A tracker reading each key in the state `states` names, else Todo, and naming PR Open its `pr_open`; `reads` lists the keys it read. */
+function batchTracker(states: Record<string, { name: string; type: string }>): {
+  tracker: Tracker;
+  reads: string[];
+} {
+  const reads: string[] = [];
+  const tracker = {
+    getIssue: async (key: string) => {
+      reads.push(key);
+      return { identifier: key, state: states[key] ?? TODO, nativeType: null };
+    },
     stateName: (state: string) => (state === "pr_open" ? "PR Open" : "Todo"),
     transition: async () => undefined,
   } as unknown as Tracker;
+  return { tracker, reads };
+}
+
+/** The plan's release of the batch's records with its anchor carried, as each tick runs it before the answers. */
+async function planRelease(root: string): Promise<void> {
+  releaseEnded(
+    (await readLaunches(root)).records,
+    "example-org/web",
+    new Set(["#513", "#514", "#515"]),
+    new Set(["#513"]),
+    new Set(),
+    root,
+    new Set(),
+    false,
+    new Set(["#513"]),
+  );
 }
 
 describe("the steps on a person's answer", () => {
@@ -219,16 +248,20 @@ describe("the steps on a person's answer", () => {
     }
   });
 
-  it("continues a whole-batch question behind an open pull request: releases the unclaimed members, keeps the anchor", async () => {
+  it("continues a whole-batch question behind an open pull request after the plan released its members, reading each item once", async () => {
     const root = batchRoot();
     const id = wholeBatchRecord(root, ["#513"]);
-    const i = inputs({
-      root,
-      links: { itemsOf: () => null, prsOf: () => [{ number: 793, url: "u" }] },
-    });
+    await planRelease(root);
+    expect(readEnded(id, root)?.record.releasedItems).toEqual(["#514", "#515"]);
+    const t = batchTracker({ "#513": STARTED });
+    const i = inputs({ root, tracker: t.tracker, links: CARRIED });
     const ports = stationPorts(i);
     const released = await ports.releasePickup("#513", id);
-    expect(released.ok ? null : released.failure.code).toBe("carried");
+    expect(released.ok ? null : released.failure).toEqual({
+      code: "carried",
+      reason:
+        "open pull request #793 carries #513, which keeps its claim; its claim is not released",
+    });
     const continued = await ports.continueBatch?.("#513", id);
     expect(continued).toEqual({
       ok: true,
@@ -239,6 +272,7 @@ describe("the steps on a person's answer", () => {
         carriedBy: "open pull request #793",
       },
     });
+    expect(t.reads).toEqual(["#513", "#514", "#515"]);
     expect(i.moved).toEqual([]);
     const after = readEnded(id, root)?.record;
     expect(after?.releasedItems).toEqual(["#514", "#515"]);
@@ -248,7 +282,9 @@ describe("the steps on a person's answer", () => {
   it("continues a whole-batch question whose anchor rests in pr_open with no pull request linked", async () => {
     const root = batchRoot();
     const id = wholeBatchRecord(root, ["#513"]);
-    const i = inputs({ root, tracker: prOpenTracker() });
+    await planRelease(root);
+    const t = batchTracker({ "#513": PR_OPEN });
+    const i = inputs({ root, tracker: t.tracker });
     const ports = stationPorts(i);
     const released = await ports.releasePickup("#513", id);
     expect(released.ok ? null : released.failure.code).toBe("carried");
@@ -267,29 +303,43 @@ describe("the steps on a person's answer", () => {
     expect(after?.released).toBe(false);
   });
 
-  it("refuses a continuation with no member left to release, and one whose carriage cannot be read", async () => {
+  it("leaves out of the continuation a member a later pickup claimed on the tracker", async () => {
     const root = batchRoot();
-    const id = wholeBatchRecord(root, ["#513", "#514", "#515"]);
-    const carried = {
-      root,
-      links: {
-        itemsOf: () => null,
-        prsOf: () => [{ number: 793, url: "u" }],
-      },
-    };
-    const none = await stationPorts(inputs(carried)).continueBatch?.(
-      "#513",
-      id,
-    );
-    expect(none?.ok).toBe(false);
+    const id = wholeBatchRecord(root, ["#513"]);
+    await planRelease(root);
+    const t = batchTracker({ "#513": STARTED, "#515": STARTED });
+    const continued = await stationPorts(
+      inputs({ root, tracker: t.tracker, links: CARRIED }),
+    ).continueBatch?.("#513", id);
+    expect(continued).toMatchObject({ ok: true, value: { scope: ["#514"] } });
+  });
+
+  it("refuses a continuation with no member left to act on, and one whose carriage cannot be read", async () => {
+    const root = batchRoot();
+    const claimedByPass = wholeBatchRecord(root, ["#513", "#514", "#515"]);
+    const all = batchTracker({ "#513": STARTED });
+    const none = await stationPorts(
+      inputs({ root, tracker: all.tracker, links: CARRIED }),
+    ).continueBatch?.("#513", claimedByPass);
     expect(reasonOf(none ?? { ok: true })).toContain("no member is left");
+    expect(all.reads).toEqual(["#513"]);
+    const later = batchRoot();
+    const id = wholeBatchRecord(later, ["#513"]);
+    await planRelease(later);
+    const taken = batchTracker({
+      "#513": STARTED,
+      "#514": STARTED,
+      "#515": STARTED,
+    });
+    const allTaken = await stationPorts(
+      inputs({ root: later, tracker: taken.tracker, links: CARRIED }),
+    ).continueBatch?.("#513", id);
+    expect(reasonOf(allTaken ?? { ok: true })).toContain("no member is left");
     const unread = await stationPorts(
-      inputs({ root, links: null }),
+      inputs({ root: later, tracker: taken.tracker, links: null }),
     ).releasePickup("#513", id);
     expect(unread.ok ? null : unread.failure.code).toBe("refused");
     expect(reasonOf(unread)).toContain("cannot be told this tick");
-    expect(readEnded(id, root)?.record.releasedItems).toBeUndefined();
-    expect(readEnded(id, root)?.record.released).toBe(false);
   });
 
   it("refuses a re-arm with the stage off or the labels off, and a follow-up step with its stage off", async () => {

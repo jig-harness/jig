@@ -386,19 +386,21 @@ with no need of their own, and its answer releases every member the record
 still holds that the pass never claimed. When an open pull request carries
 the anchor (or the anchor is in `pr_open`), its claim stays with that pull
 request, so the plan stops holding the members the pass never claimed, and
-the answer goes to a continuation rather than to the anchor. The tick
-releases, in the batch's launch record, the members the pass never claimed,
-the tick has not released and no session holds, and leaves the anchor, its
-claim and its pull request untouched. The answer's carry names those members
+the answer goes to a continuation rather than to the anchor. Its scope is
+the members the pass never claimed that no session holds and no later pickup
+claimed (the tracker reads them unclaimed), whether or not the plan released
+them already; the tick releases them in the batch's launch record, reading
+the anchor and each member once, and leaves the anchor, its claim and its
+pull request untouched. The answer's carry names those members
 (its scope), the anchor and what carries it; the next pickup of any member in
-the scope, a batch's included, takes it once, and a launch of the anchor never
-does. That session is handed the chosen option with its bounds: no claim on
+the scope, a batch's included, takes it once, and a launch the anchor is part
+of never does. That session is handed the chosen option with its bounds: no claim on
 the anchor and nothing changed on its branch or pull request, the answer acted
 on only for the scope, and a member another session holds left to it. A
 launch that does not start gives the carry back for the next one. The answer
 reads done because the release carried it out, its detail names the members
 released and the anchor kept, and, once a pickup takes the carry, which
-launch was handed it. With no member left to release, or when what carries
+launch was handed it. With no member left to act on, or when what carries
 the anchor cannot be read that tick, the answer is refused with why, and the
 person answers again once that changes.
 

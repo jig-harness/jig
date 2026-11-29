@@ -234,16 +234,20 @@ function ownTask(c: CarriedAnswer | null): boolean {
   );
 }
 
-/** Whether a carry is a continuation whose scope names one of `keys`. */
+/** Whether a carry is a continuation whose scope names one of `keys`, none of them its anchor: a launch the anchor is part of never takes one. */
 function continuesFor(
   c: CarriedAnswer | null,
   keys: readonly string[],
 ): boolean {
   return (
     c?.step === CONTINUATION_STEP &&
+    (c.anchor === undefined || !keys.includes(c.anchor)) &&
     (c.scope ?? []).some((member) => keys.includes(member))
   );
 }
+
+/** What narrows the read to a target's own carries and the continuations, which `continuesFor` then checks exactly. */
+const CONTINUATION_LIKE = `%"step":"${CONTINUATION_STEP}"%`;
 
 /** The line a continuation's answer gains when launch record `record` takes it. */
 const receiptOf = (record: string) => `; handed to pickup ${record}`;
@@ -268,9 +272,14 @@ export function takeCarried(
       .query(
         `SELECT rowid, target, carry FROM station_answers
          WHERE repo = ? AND carry IS NOT NULL AND consumed_by IS NULL
+           AND (target = ? OR carry LIKE ?)
          ORDER BY claimed_at DESC, rowid DESC`,
       )
-      .all(repo) as { rowid: number; target: string; carry: string }[];
+      .all(repo, target, CONTINUATION_LIKE) as {
+      rowid: number;
+      target: string;
+      carry: string;
+    }[];
     const keys = [target, ...members];
     // A release the tick carried out whole is no task for the next session:
     // carries an earlier version persisted for it are passed over.
@@ -280,11 +289,15 @@ export function takeCarried(
     const found =
       own ?? rows.find((r) => continuesFor(carriedOf(r.carry), keys));
     if (found === undefined) return null;
-    const receipt =
-      own === undefined ? `${receiptOf(record)} of ${target}` : "";
-    db.query(
-      "UPDATE station_answers SET consumed_by = ?, detail = coalesce(detail, '') || ? WHERE rowid = ?",
-    ).run(record, receipt, found.rowid);
+    db.query("UPDATE station_answers SET consumed_by = ? WHERE rowid = ?").run(
+      record,
+      found.rowid,
+    );
+    // Only a continuation's row gains a receipt; a target's own keeps its detail as it was.
+    if (own === undefined)
+      db.query(
+        "UPDATE station_answers SET detail = coalesce(detail, '') || ? WHERE rowid = ?",
+      ).run(`${receiptOf(record)} of ${target}`, found.rowid);
     return carriedOf(found.carry);
   });
 }

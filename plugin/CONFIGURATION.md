@@ -1996,8 +1996,10 @@ question that names no member is about the whole batch: it is one need, on
 the batch's anchor, the other members wait on it with no need of their own,
 and answering it releases every member the pass never claimed. When an
 open pull request carries the anchor, or the anchor rests in `pr_open`, the
-anchor keeps its claim, and the next pickup of one of the released members
-is handed the answer, to act on for those members alone. A
+anchor keeps its claim, and the next pickup of one of the members the pass
+never claimed, that no session holds and no later pickup claimed, is handed
+the answer, to act on for those members alone; a launch the anchor is part
+of never is. A
 person's label (`jig:hold`, the human-in-the-loop or
 manual-operations label) that holds the item, in a served person's queue or
 the ready pool, while it is not claimed releases its record too: once the
