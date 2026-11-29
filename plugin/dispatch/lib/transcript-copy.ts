@@ -179,6 +179,11 @@ function embeddedJson(text: string): unknown {
 
 const escapedForms = new Map<string, string>();
 
+/** Forget escaped credential forms when the launch that supplied them closes. */
+export function forgetEscapedForms(): void {
+  escapedForms.clear();
+}
+
 /** `secret` as `JSON.stringify` writes it inside a string, computed once per secret. */
 function escapedForm(secret: string): string {
   let form = escapedForms.get(secret);

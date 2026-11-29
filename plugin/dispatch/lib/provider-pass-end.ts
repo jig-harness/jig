@@ -17,6 +17,10 @@
  * 3. **Its ceiling.** A pass whose known cost passed the account's per-run
  *    ceiling says so in the wrapper's log; its row keeps both amounts for
  *    `jig budget`.
+ * 4. **Its sessions.** Once the exit is recorded, with the cost read and the
+ *    redacted copy kept, the original transcripts of the launch's sessions
+ *    leave the account's directory (`removeProviderSessions`,
+ *    `provider-transcripts.ts`).
  *
  * Best effort: nothing here keeps the exit from being recorded.
  */
@@ -43,6 +47,7 @@ import {
 import { parkForRefusal, parkZone } from "./provider-park.ts";
 import { launchItem, spendOf } from "./provider-spend.ts";
 import { launchSessions, launchUsage } from "./provider-usage.ts";
+import { removeLaunchTranscripts } from "./provider-transcripts.ts";
 import type { Ran } from "./run-stage.ts";
 
 /** The caller a pass's ledger row names: the dispatcher that started it. */
@@ -230,4 +235,24 @@ export function settleProviderEnd(
     swallow(error, "the provider launch's end was not settled");
     return { refused: false, parked: true };
   }
+}
+
+/**
+ * Once a provider account's launch has its exit recorded: remove what its
+ * harness kept of the launch's sessions from the account's directory.
+ * Nothing for a subscription account's launch.
+ */
+export function removeProviderSessions(
+  record: LaunchRecord,
+  ran: Pick<Ran, "head">,
+  root = stateRoot(),
+): void {
+  if (record.provider === undefined) return;
+  const printed = printedSession(record, ran);
+  // A truncated round list still names the launch's own sessions.
+  const sessions = launchSessions(record, printed, root) ?? [
+    ...(typeof record.sessionId === "string" ? [record.sessionId] : []),
+    ...(printed === null ? [] : [printed]),
+  ];
+  removeLaunchTranscripts(record, sessions);
 }

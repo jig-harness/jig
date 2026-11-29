@@ -239,7 +239,11 @@ it("arms a completed process pickup's first drive without an adoption rule", asy
   mkdirSync(ws, { recursive: true });
   w.setWorkspaces([{ branch: "feature/8", linkedPR: 8, path: ws }]);
   const pickup = earlierRecord(w, {
-    id: "20261030T200000Z-01234567",
+    id: `${new Date(Date.now() - 2 * HOUR)
+      .toISOString()
+      .replace(/[-:]/g, "")
+      .replace(/\.\d+Z$/, "Z")}-01234567`,
+    createdAt: ago(2 * HOUR),
     account: "a",
     action: "pickup",
     headless: true,
@@ -264,6 +268,7 @@ it("arms a completed process pickup's first drive without an adoption rule", asy
       claimedAt: pickup.createdAt,
     },
     0,
+    ago(HOUR),
   );
   w.setPrs("open", [{ ...candidate, headRefName: "unrelated" }, unrelated]);
   expect(rearms(await tick(w))).toEqual([]);

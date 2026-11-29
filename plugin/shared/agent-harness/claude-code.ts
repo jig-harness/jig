@@ -137,6 +137,15 @@ const environment: HarnessEnvironment = {
   credentialVariables: ["CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_API_KEY"],
   isSessionMarker: (variable) => variable === "CLAUDECODE",
   sessionMarkers: () => ({ CLAUDECODE: "1" }),
+  sessionStores: [
+    "projects",
+    "file-history",
+    "todos",
+    "shell-snapshots",
+    "session-env",
+    "debug",
+    "history.jsonl",
+  ],
 };
 
 const capabilities: HarnessCapabilities = {

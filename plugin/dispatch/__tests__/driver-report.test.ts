@@ -67,7 +67,12 @@ async function runWrapper(w: World) {
 function drive(file: unknown | null): World {
   const w = world();
   current = w;
-  earlierRecord(w, { id: ID, account: "a", token: TOKEN });
+  earlierRecord(w, {
+    id: ID,
+    account: "a",
+    token: TOKEN,
+    credentialEnv: [],
+  });
   writeFileSync(join(w.dir, "drive-exit"), String(DRIVE_EXIT.MAX_ROUNDS));
   if (file !== null)
     writeFileSync(join(w.dir, "drive-report"), JSON.stringify(file));

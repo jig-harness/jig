@@ -23,7 +23,6 @@ import { waits } from "../lib/actions/launch.ts";
 import type { LaunchRecord, ReadRecord } from "../lib/launches.ts";
 import type { MachineAccount } from "../lib/machine-config.ts";
 import {
-  PROVIDER_ADMISSION_HOLD,
   providerIdentity,
   setProviderAdmissionHold,
 } from "../lib/provider-account.ts";
@@ -33,7 +32,10 @@ import type { Action } from "../lib/types.ts";
 import { writeWall } from "../lib/walls.ts";
 
 const ON = { on: true } as const;
-const ALLOW: AllowList = { repo: "example-org/alpha", providers: ["example"] };
+const ALLOW: AllowList = {
+  repo: "example-org/alpha",
+  providers: ["openrouter"],
+};
 
 let roots: string[] = [];
 let ledger = "";
@@ -63,12 +65,16 @@ function metered(
     name,
     vendor: "claude",
     configDir: `/accounts/${name}`,
-    identity: providerIdentity("example", credential, "https://example.test"),
+    identity: providerIdentity(
+      "openrouter",
+      credential,
+      "https://openrouter.ai/api",
+    ),
     maxPerAccount: 2,
     provider: {
       harness: "claude-code",
-      provider: "example",
-      baseUrl: "https://example.test",
+      provider: "openrouter",
+      baseUrl: "https://openrouter.ai/api",
       credential,
       billing: "pay-per-token",
       spendCap: { timezone: "UTC", ...cap },
@@ -99,7 +105,7 @@ function spent(account: MachineAccount, micros: number, at: number): void {
   const row = {
     launch,
     account: account.identity,
-    provider: "example",
+    provider: "openrouter",
     stage: "Rearm",
     item: null,
     repository: null,
@@ -147,20 +153,15 @@ function launchRecord(account: MachineAccount, id: string): LaunchRecord {
     command: null,
     marker: null,
     provider: {
-      provider: "example",
+      provider: "openrouter",
       harness: "claude-code",
-      baseUrl: "https://example.test",
+      baseUrl: "https://openrouter.ai/api",
       identity: account.identity,
     },
   };
 }
 
 describe("a pay-per-token provider account's spend cap", () => {
-  it("keeps the production hold in force outside this seam", () => {
-    expect(PROVIDER_ADMISSION_HOLD).not.toBeNull();
-    expect(PROVIDER_ADMISSION_HOLD).not.toContain("spend cap");
-  });
-
   it("does not start a launch whose reservation would pass the day's cap, and says why on the item", () => {
     const now = currentMs();
     const router = metered("router", { daily: "20.00", perRun: "2.50" });
@@ -296,9 +297,11 @@ describe("a pay-per-token provider account's spend cap", () => {
     });
   });
 
-  it("is still behind the hold while the hold stands", () => {
+  it("is still behind a hold while one stands", () => {
     restoreHold();
-    restoreHold = () => undefined;
+    restoreHold = setProviderAdmissionHold(
+      "a release holds provider launches back",
+    );
     const now = currentMs();
     const router = metered("router", { daily: "20.00", perRun: "2.50" });
     expect(

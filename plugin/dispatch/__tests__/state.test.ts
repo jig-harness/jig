@@ -17,6 +17,7 @@ import { PICKUP_SUCCESSORS } from "../lib/launch-conditional-result.ts";
 import { readRecord } from "../lib/launches.ts";
 import { PICKUP_SUCCESSOR_SCHEMA } from "../lib/pickup-successor-schema.ts";
 import { bootId } from "../../shared/liveness.ts";
+import { currentMs, isoFromMs, parseMs } from "../../shared/time.ts";
 import { readRows } from "../lib/log.ts";
 import { MIGRATIONS, SCHEMA_VERSION, statePath } from "../lib/state.ts";
 import { SLUG, type World, world } from "./fixtures.ts";
@@ -32,6 +33,8 @@ const JIG = resolve(import.meta.dir, "../../jig.ts");
 const BUNFIG = resolve(import.meta.dir, "../bunfig.toml");
 const CONFIG = `issue_tracker:\n  adapter: github\n  github:\n    repository: ${SLUG}\n`;
 const RECORD = "20261101T080000Z-eeeeeeee";
+/** Relative to now, so the record stays inside the retention window the dispatcher reads. */
+const RECORD_CREATED = isoFromMs(currentMs() - 3_600_000);
 
 let current: World | null = null;
 const cleanups: Array<() => void> = [];
@@ -207,7 +210,7 @@ describe("a tick killed between a launch record's end and its outcome row", () =
     earlierRecord(w, {
       id: RECORD,
       account: "a",
-      createdAt: "2026-11-01T08:00:00.000Z",
+      createdAt: RECORD_CREATED,
     });
     claimed(
       w,
@@ -218,9 +221,10 @@ describe("a tick killed between a launch record's end and its outcome row", () =
         bootId: "",
         pid: 1,
         start: "",
-        claimedAt: "2026-11-01T08:00:01.000Z",
+        claimedAt: isoFromMs(parseMs(RECORD_CREATED) + 1000),
       },
       0,
+      isoFromMs(parseMs(RECORD_CREATED) + 60_000),
     );
     // The row's write never finishes: the tick is inside it when it is killed.
     const db = connect(w);

@@ -62,6 +62,7 @@ async function probe(
   r: ReadRecord,
   cwd: string,
   timeoutSec: number,
+  withheld: readonly string[],
 ): Promise<ProbedWall | null | string> {
   const { record } = r;
   const done = await run(
@@ -72,7 +73,11 @@ async function probe(
       record.createdAt,
       record.vendor,
     ],
-    { timeoutSec, env: passEnvironment(process.env, record), stderr: "pipe" },
+    {
+      timeoutSec,
+      env: passEnvironment(process.env, record, withheld),
+      stderr: "pipe",
+    },
   );
   if (done.code !== 0)
     return `the quota probe exited ${done.code}: ${done.stderr.trim().slice(0, 200)}`;
@@ -113,13 +118,15 @@ function waitingSession(
  * Read the wall of each of `repo`'s waiting interactive sessions, keeping
  * a waiting episode on its record and the account's wall; returns what
  * could not be read, for the report: a read the tick's bound ended carries
- * its `unreachable` class, so the failure ledger counts it.
+ * its `unreachable` class, so the failure ledger counts it. Each read runs
+ * in its account's pass environment, without `withheld` (`credential_env`).
  */
 export async function observeWalls(
   records: ReadRecord[],
   repo: string,
   sessions: SessionsReport,
   timeoutSec: number,
+  withheld: readonly string[],
   root?: string,
   bound?: TickBound,
 ): Promise<WallFailure[]> {
@@ -129,7 +136,7 @@ export async function observeWalls(
     const cwd = waitingSession(r, sessions);
     if (cwd === null) continue;
     // A probe is neither started nor awaited past the tick's bound.
-    const found = await probeHeldTo(r, cwd, timeoutSec, bound);
+    const found = await probeHeldTo(r, cwd, timeoutSec, withheld, bound);
     const failure = wallFailure(r.record.id, found);
     if (failure !== null) {
       failures.push(failure);
@@ -174,12 +181,13 @@ async function probeHeldTo(
   r: ReadRecord,
   cwd: string,
   timeoutSec: number,
+  withheld: readonly string[],
   bound: TickBound | undefined,
 ): Promise<Awaited<ReturnType<typeof probe>> | Cut> {
-  if (bound === undefined) return probe(r, cwd, timeoutSec);
+  if (bound === undefined) return probe(r, cwd, timeoutSec, withheld);
   if (ended(bound)) return { cut: passedBefore("its wall was read") };
   try {
-    return await within(probe(r, cwd, timeoutSec), bound);
+    return await within(probe(r, cwd, timeoutSec, withheld), bound);
   } catch (error) {
     if (!bound.signal.aborted) throw error;
     return { cut: `the tick's deadline passed during its wall's read` };
