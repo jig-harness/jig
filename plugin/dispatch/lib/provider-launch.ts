@@ -158,10 +158,14 @@ async function openOnMachine(
   const machine = readMachine();
   const admittedWithheld = record.credentialEnv;
   const withheld =
-    admittedWithheld ??
-    (machine.ok && machine.value !== null
-      ? withheldNames(machine.value)
-      : undefined);
+    machine.ok && machine.value !== null
+      ? [
+          ...new Set([
+            ...(admittedWithheld ?? []),
+            ...withheldNames(machine.value),
+          ]),
+        ]
+      : admittedWithheld;
   if (withheld === undefined)
     return failed(
       "changed",

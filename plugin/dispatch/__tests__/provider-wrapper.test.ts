@@ -24,10 +24,12 @@ import { providerIdentity } from "../lib/provider-account.ts";
 import { OWNED_MARKER } from "../lib/provider-transcripts.ts";
 import { type World, world } from "./fixtures.ts";
 import {
+  account,
   dispatchState,
   driveRuns,
   earlierRecord,
   exitWritten,
+  machineFile,
 } from "./launch-fixtures.ts";
 
 const RUN_TS = resolve(import.meta.dir, "../run.ts");
@@ -179,6 +181,52 @@ it.skipIf(process.platform === "win32")(
         readFileSync(path).includes(Buffer.from(SENTINEL)),
     );
     expect(holding).toEqual([]);
+  },
+  60_000,
+);
+
+it.skipIf(process.platform === "win32")(
+  "withholds credential variables added after a subscription launch was admitted",
+  async () => {
+    const w = world();
+    current = w;
+    const subscription = account(w, "subscription", "subscription@example.com");
+    machineFile(w, [subscription], { credential_env: [VAULT] });
+    const id = "20261123T080000Z-abcdef23";
+    earlierRecord(w, {
+      id,
+      account: "subscription",
+      token: "the-token",
+      configDir: subscription.dir,
+      credentialEnv: [],
+    });
+    writeFileSync(join(w.dir, "drive-env"), VAULT);
+    const child = Bun.spawn(
+      [
+        process.execPath,
+        "--no-env-file",
+        `--config=${BUNFIG}`,
+        RUN_TS,
+        id,
+        "the-token",
+      ],
+      {
+        cwd: w.repo,
+        env: { ...w.env, [VAULT]: "vault-session-fixture" },
+        stdout: "pipe",
+        stderr: "pipe",
+      },
+    );
+    const [stdout, stderr, exitCode] = await Promise.all([
+      new Response(child.stdout).text(),
+      new Response(child.stderr).text(),
+      child.exited,
+    ]);
+    expectSpawnExit({ exitCode, stdout, stderr }, 0);
+    const stage = JSON.parse(
+      readFileSync(join(w.dir, "drive-env.json"), "utf8"),
+    ) as Record<string, string | null>;
+    expect(stage[VAULT]).toBeNull();
   },
   60_000,
 );
