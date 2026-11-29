@@ -2,7 +2,7 @@
 
 Version 2 · stable
 
-A [drive](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md) (the
+A [drive](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md#pr-drive-loop) (the
 loop that works a pull request's review rounds until it is ready to merge)
 reports how a round, or the whole drive, ended in two places. The round
 script, `drive-status.ts`, exits with a code and, with `--json`, writes a

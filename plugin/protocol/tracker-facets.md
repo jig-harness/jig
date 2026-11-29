@@ -10,7 +10,7 @@ The [tracker interface](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md
 (the one way Jig's skills read and write a tracker, whichever tracker it is)
 holds each facet as a canonical value, the same on every tracker. Where the
 tracker keeps the value is the facet's
-[store](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md): the
+[store](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md#facet-store): the
 tracker's own field, a custom field, or a label per value. A repository
 chooses it in `issue_tracker.facets`
 ([the configuration reference](../CONFIGURATION.md#issue_tracker)).

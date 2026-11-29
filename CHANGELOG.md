@@ -404,6 +404,109 @@ changes are marked **Breaking** and say what a consumer changes.
 - M0's skill-invocation fallback gate recognizes generated-file exemption banners
   within the first 5 lines after a leading frontmatter block of any length.
 
+## [0.331.0] - 2026-11-29
+
+### Added
+
+- `jig send steward@owner/name start` asks the dispatcher on the host that owns the repository to start one steward pass on its next tick, even when the judgment backlog is empty or already judged. A request is refused while a steward pass holds the repository or the host's hourly budget of three passes is spent; the send's output, the tick's receipt and the dashboard name the rule, and the outcome log tells requested passes from triggered ones. **Consumer action:** none.
+- A repository can choose how many times the dispatcher re-drives a stalled drive, a drive whose CI repairs ran out, or a drive stopped on a conflict with its base, before a person is told: `dispatch.redrive.stalled`, `.conflict` and `.ci` (default `1`; `0` tells a person at once). Each host caps what its repositories may ask for with `redrive_max` in its dispatch file (default `1`). **Consumer action:** none.
+- When a tick has no credential for a repository's tracker, the dispatch dashboard marks that repository "tracker kept", with the time of the reading its item cards and needs come from and the reason, and `jig ask --waiting` reports the same in a new `trackerKept` field and a text block. **Consumer action:** none.
+
+### Fixed
+
+- A Claude follow-up, steward run or headless pickup that stops on the vendor's usage-limit notice now walls its account until the reset the notice states (or for `wall_backoff` when the reset does not read), however long the pass ran. The dispatcher no longer keeps launching passes there that die at once, and a pickup stopped this way goes to another free account without asking a person. **Consumer action:** none.
+- A re-armed drive that stops because its pull request is not judgeable yet (exit 4) is no longer re-armed on the same head at once: it waits a back-off that grows each time (`not_settled.backoff`, 15 minutes), unless a review of that head, a new head or settled mergeability shows up first. After `not_settled.notify_after` (3) such stops on one head, a person is told once, with the state the drive kept reporting. **Consumer action:** none.
+- An epic whose execution plan cannot be applied, or does not name one of its open children, now raises one need on the epic (`epic-plan`: re-run the planner or remove the plan), shown in Needs you and `jig ask --waiting`, and each child it holds names that need in the Queue. A plan step waiting on its predecessors names the one it waits on and that predecessor's state. **Consumer action:** none.
+
+## [0.330.3] - 2026-11-29
+
+### Fixed
+
+- `followup.ts deploy-run` now verifies an apparent held deploy queue against GitHub's concurrency-group membership and queue positions before reporting it as `stuck`. A run that only resembles a holder by branch and status remains `moving`, avoiding an incorrect person-owed follow-up. It also continues past the documented `ahead_of_run` response for a job-level-only group, so it can check later workflow-level groups.
+
+## [0.330.2] - 2026-11-29
+
+### Fixed
+
+- The hub's hourly cleanup now removes expired records from repository and host partitions as well as the directory partition.
+- On macOS, hub install and doctor can resolve feed socket groups from Directory Services.
+
+## [0.330.1] - 2026-11-29
+
+### Changed
+
+- Added end-to-end coverage that steward passes always disable Claude Code background tasks and that legacy interactive pickups keep the host's setting, whether it is on, off or unset. Behaviour is unchanged.
+
+### Fixed
+
+- Short glossary links that opened the wrong entry now open the one they
+  mean. On the features page the launcher's *provider* opens
+  *Workspace provider*, not *Provider account*, and on the features and
+  factory pages configuration read in *layers* opens *Configuration layer*.
+  In the plugin's protocol pages a *drive* opens *PR drive loop* and its
+  *ledger* opens *Drive ledger*; in the resolve-conflicts skill *replays*
+  opens *Merge replay*; in the M7 and M13 module READMEs *rounds* opens
+  *Review round*. Each used to open the first glossary entry whose name
+  began or ended with the word. Every other short glossary link that more
+  than one entry's name matched now names its entry too, and the site's
+  build refuses a new one, naming the page and the entries, so a new
+  glossary entry cannot re-point it.
+
+## [0.330.0] - 2026-11-29
+
+### Added
+
+- A pay-per-token provider account's daily spend cap is enforced at
+  admission: a launch starts only while the day's spend (in the cap's time
+  zone) leaves room for its reservation, the per-run ceiling or else the mean
+  cost of the account's last 20 passes or a tenth of the cap, and a launch
+  the cap does not cover waits as rate-limited until midnight, its item's
+  reason naming both amounts. Every pass on a provider account is costed when
+  it ends, from the cost the provider reported, else the model's configured
+  price, else counted at its reservation, and has its row in the cost ledger
+  under `model-provider:<provider>` and its stage. Provider accounts stay
+  behind the admission hold until their endpoint routing, redaction and
+  transcript handling land; the cap then needs no further change
+  ([the spend cap](plugin/CONFIGURATION.md#the-spend-cap-a-passs-cost-and-a-providers-refusal)).
+  **Consumer action:** none.
+- `jig budget` reports each provider account's day against its daily cap,
+  with its passes, unknown and estimated costs, passes over the per-run
+  ceiling and costliest stages (`providerAccounts` in `--json`).
+  **Consumer action:** none.
+
+### Changed
+
+- A provider's refusal parks its account by class instead of as an unknown
+  usage-limit wall: a 429 waits until the reset it names, however far out up
+  to 8 days (else a minute doubling with each repeat on a pay-per-token key,
+  `wall_backoff` on a flat-rate plan), and the launch is retried without a
+  person, a drive's Claude Code pass sleeping
+  through it; a 402, or a 429 saying the credit is spent, parks the account
+  until the next day with one host need; a 401 holds it with its sign-in need.
+  A flat-rate account's window refusal is its wall until the named reset, and
+  reads no spend cap. A subscription account's walls read as before.
+  **Consumer action:** none.
+
+## [0.329.1] - 2026-11-29
+
+### Changed
+
+- The uninstall commands for the dispatcher, its dashboard reader, resource
+  collection and the hub are now covered by tests that remove a launchd job
+  whose plist is not UTF-8, and that check a failed removal puts the plist
+  back byte for byte.
+
+### Fixed
+
+- Keep the steward's instructions and commands in one private copy of the
+  dispatcher release for the duration of the pass. Report a runtime
+  installation failure when its required files are unavailable.
+- Check that every file the steward's commands import is in the copy before the
+  vendor starts, keep the copy while the pass's process tree is unconfirmed,
+  and reclaim copies an interrupted supervisor left behind.
+- Process-runtime dispatch ticks can use their full workspace-open budget for launches when notifications go through webhooks. Orca ticks keep a slot for the notices card.
+- The process runtime measures worktree preparation from the current create-hook attempt. Its carrier probes share the process scan's deadline and keep holders counted when the deadline expires.
+
 ## [0.329.0] - 2026-11-28
 
 The dispatch dashboard can also listen on a private Unix socket for a private-network front to target.
@@ -11881,7 +11984,13 @@ warns.**
 - First packaged release of the `resolve-review-comments` skill, installed per
   worktree from a pinned release.
 
-[Unreleased]: https://github.com/jig-harness/jig/compare/v0.329.0...HEAD
+[Unreleased]: https://github.com/jig-harness/jig/compare/v0.331.0...HEAD
+[0.331.0]: https://github.com/jig-harness/jig/compare/v0.330.3...v0.331.0
+[0.330.3]: https://github.com/jig-harness/jig/compare/v0.330.2...v0.330.3
+[0.330.2]: https://github.com/jig-harness/jig/compare/v0.330.1...v0.330.2
+[0.330.1]: https://github.com/jig-harness/jig/compare/v0.330.0...v0.330.1
+[0.330.0]: https://github.com/jig-harness/jig/compare/v0.329.1...v0.330.0
+[0.329.1]: https://github.com/jig-harness/jig/compare/v0.329.0...v0.329.1
 [0.329.0]: https://github.com/jig-harness/jig/compare/v0.328.1...v0.329.0
 [0.328.1]: https://github.com/jig-harness/jig/compare/v0.328.0...v0.328.1
 [0.328.0]: https://github.com/jig-harness/jig/compare/v0.327.2...v0.328.0

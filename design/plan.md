@@ -758,9 +758,10 @@ sets the agent-harness interface, an amendment brings model providers under
 [ADR-0021](../docs/adr/ADR-0021-outbound-calls-are-governed.md), and
 [design/provider-accounts.md](provider-accounts.md) has the account schema,
 the credential reference, the spend cap, the open model vocabulary and the
-per-stage profile rule. What it will build, one pull request per step: the
-open model vocabulary; the provider account kind; the spend cap, cost
-ledger and provider failure classes; the harness interface, which has Claude Code and Codex
+per-stage profile rule. The spend cap, the cost ledger's provider rows and
+the provider failure classes are built behind the provider admission hold.
+What it will build, one pull request per step: the
+open model vocabulary; the provider account kind; the harness interface, which has Claude Code and Codex
 behind it (`plugin/shared/agent-harness/`), with the call sites that still name a
 harness moving behind it as the `harness-type` ratchet counter falls; an offline
 measurement of a fast model against the steward's recorded decisions; then

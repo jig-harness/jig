@@ -31,7 +31,10 @@ import { swallow } from "../../shared/errors.ts";
 import { stateRoot } from "../receipts.ts";
 import { recordReportIfNone } from "./closing-report-store.ts";
 import { isDrive, type LaunchRecord } from "./launches.ts";
-import { reportsUsageLimit } from "./pass-output.ts";
+import {
+  reportsStewardInstallationFailure,
+  reportsUsageLimit,
+} from "./pass-output.ts";
 import { startupNext, type StartupFailure } from "./session-startup.ts";
 import { stateDb } from "./state.ts";
 import { keepTranscriptCopy } from "./transcript-copy.ts";
@@ -118,7 +121,7 @@ function sessionWrapperReport(
   const steward = record.action === "steward";
   if (seen?.startup === "quota")
     return report(
-      "The pass could not start: its account was at its usage limit.",
+      "The pass stopped: its account was at its usage limit.",
       startupNext(record.action, "quota"),
       "usage-limit",
     );
@@ -147,7 +150,19 @@ function sessionWrapperReport(
           },
       "deadline",
     );
-  if (!steward) return null;
+  return steward ? stewardWrapperReport(seen, submitted) : null;
+}
+
+function stewardWrapperReport(
+  seen: SeenEnd | null,
+  submitted: boolean,
+): ClosingReport {
+  if (!submitted && reportsStewardInstallationFailure(seen?.output ?? ""))
+    return report(
+      "The steward runtime installation failed to supply its required files. The steward submitted no records.",
+      stewardNext(false),
+      "environment",
+    );
   return report(
     `The steward pass ${howEnded(seen)} and left no closing report; it ${submitted ? "submitted its records" : "submitted no records"}.`,
     stewardNext(submitted),

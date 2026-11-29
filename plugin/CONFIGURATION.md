@@ -1935,6 +1935,9 @@ cannot supply its Bun configuration or preloads, and name the checkout with
 | `dispatch.notices_branch` | branch name, with no space | None: every notification for the repository goes to its notices workspace. A branch names the workspace a person watches instead: every notification goes to the workspace on that branch, never to the one joined to the pull request or item. The dispatcher never opens or removes it, and a notification waits, reported, while no workspace on it is open or its comment is a person's. Naming `jig-dispatch-notices`, the notices workspace's own branch, is the same as naming none | dispatch |
 | `dispatch.renotify_after` | duration, or `0s` | `24h`: a notification whose cause still stands this long after it was last sent is sent again, saying since when it has waited, until the cause goes. `0s` sends each one once | dispatch |
 | `dispatch.reviewer_failures_before_escalation` | positive whole number | `3`: how many times a drive can stop on the same pull request head after the configured reviewer says it did not complete the review. At that count the dispatcher raises one need naming the reviewer and holds automatic re-arms until the reviewer reviews that head or the head changes | dispatch |
+| `dispatch.redrive.stalled` | whole number, `0` or more | `1`: how many times the dispatcher re-drives a drive that stalled (exit `14`) at one head commit before a person is told that the same head stopped the same way again. The machine file's [`redrive_max`](#the-machines-dispatch-file) caps it on each host. `0` tells a person at the first stall, with no re-drive. The re-drives of a stall that left work in its tree still run only in that tree. For this setting and the two below, the re-drives of every host that dispatches the repository count together, and the re-drives that draw on the pull request's recovery budget still do | dispatch |
+| `dispatch.redrive.conflict` | whole number, `0` or more | `1`: how many times the dispatcher re-drives a drive that stopped on a conflict with its base (exit `9`, or a failure or a park while its pull request conflicts) at one pair of its head and its base branch's head, so its conflict-resolve round runs again; a head or a base that moves is a new attempt. Capped by the host's `redrive_max`; `0` tells a person at once | dispatch |
+| `dispatch.redrive.ci` | whole number, `0` or more | `1`: how many times the dispatcher re-drives a drive whose CI-repair passes were spent (exit `21`) at one head commit. Capped by the host's `redrive_max`; `0` tells a person at once. A head whose CI was diagnosed goes to a person whatever this says | dispatch |
 | `dispatch.labels.enabled` | `true` or `false` | `false`: no label is read or written. `true` turns the [pull request state labels](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md) on (below), for every writer (the drive, the follow-up through `jig dispatch marker` and the dispatcher's wrapper, and the dispatcher's tick): a repository with no dispatcher turns them on here too | dispatch, drive-pr |
 | `dispatch.labels.prefix` | string of at most 35 characters, with no comma and no space at either end | `jig:`: put before every label name (`jig:driving`, `jig:hold`). A repository whose label taxonomy has a convention of its own picks one that fits it | dispatch, drive-pr |
 | `dispatch.labels.only_labeled` | `true` or `false` | `false`: every open pull request is read for a drive ledger. `true` limits the dispatcher to the pull requests that carry a label of the set: one that carries none is never read, re-armed or followed up. A drive labels its own pull request (`driving` once it arms), so a drive a person arms by hand comes into the dispatcher's scope with its first label, and the dispatcher re-arms, re-drives and follows it up from then on; a person keeps one out with `hold`. Refused unless `enabled` is `true` | dispatch |
@@ -2249,12 +2252,16 @@ followup_opens_per_tick: 2          # the follow-ups' own opens, beside opens_pe
 followup_concurrency: 2             # follow-up passes running at once on this host
 receipts_days: 30
 unclaimed_after: 15m                # a started launch no wrapper claimed by then needs a person
+redrive_max: 1                      # the most re-drives per change a repository's dispatch.redrive may ask for
 failures:
   backoff: 2m                       # the wait after an action's second failure in a row, doubled after each one
   backoff_max: 1h
   notify_after: 3                   # failures in a row at which a person is told
   rerun_died: 1                     # 0: no follow-up runs again after a death or an unwritten result
   group: cause                      # this host's own failures told once per cause; scope: once per scope
+not_settled:
+  backoff: 15m                      # the wait after a re-arm stops on exit 4 on a head, doubled after each one
+  notify_after: 3                   # such stops on one head at which a person is told
 dashboard:
   listen: 100.64.0.7:8765           # jig dispatch dashboard; private or loopback only
   # require_token: false            # only with a loopback listen: a front authenticates
@@ -2329,17 +2336,20 @@ rejects any other form.
 | `process.env_keep` | `[]`. Names of additional environment variables to pass through. The run keeps the home, user, locale and temporary-directory settings, `JIG_HOME` when set, and the selected account's configuration directory. The allowlist refuses vendor credentials, account directory overrides, `CODEX_*` harness variables, `ENV`, `BASH_ENV`, and loader variables beginning with `LD_` or `DYLD_`. List a forge token variable here to pass it through |
 | `runtime_timeout` | `1m`; the deadline of each session-runtime call but opening a workspace. An answer past it counts as lost |
 | `workspace_timeout` | The Orca workspace tool's own limit on opening a workspace (a clone, the create hook and the calls around them); the deadline of opening a pull request's or an item's workspace. `opens_per_tick` plus `followup_opens_per_tick`, times this, plus eight times `runtime_timeout` is one tick's budget, and the dispatch configuration is refused when that budget exceeds 2,147,483,647 milliseconds (about 24.86 days, the longest a timer holds; each duration alone may be at most 24 days). The installed tick deadline covers that budget, with a six-hour minimum |
-| `opens_per_tick` | `4`; positive whole number of workspace opens allowed in one tick, limited further by the accounts' free slots. One open is kept for the notices workspace when the machine file enables `notify` for any repository; the budget must then be at least `2`, so launches can still proceed. A launch that needs another open waits for the next tick, with its receipt naming the budget or account constraint. A value whose workspace opens and runtime calls exceed the timer range is refused, naming `opens_per_tick`. Follow-ups never draw on it: they open from `followup_opens_per_tick` |
+| `opens_per_tick` | `4`; positive whole number of workspace opens allowed in one tick, limited further by the accounts' free slots. One open is kept for the notices workspace when the Orca runtime writes a notices card for any repository with `notify` enabled; the budget must then be at least `2`, so launches can still proceed. A launch that needs another open waits for the next tick, with its receipt naming the budget or account constraint. A value whose workspace opens and runtime calls exceed the timer range is refused, naming `opens_per_tick`. Follow-ups never draw on it: they open from `followup_opens_per_tick` |
 | `followup_opens_per_tick` | `2`; positive whole number of workspace opens the follow-ups' own lane may make in one tick, beside `opens_per_tick`: a follow-up never spends the launches' allowance or the notices workspace's reserved open, and a follow-up whose pull request already has a workspace joined to it opens none. A follow-up that needs another open waits for the next tick, its receipt entry and the dashboard's queue naming the lane's budget (`waitsOn: lane-budget`). Two allows at most two follow-up workspace opens a tick (24 an hour at the default `interval`), an upper bound reached only while `followup_concurrency` and the accounts' slots leave room, and adds only two opens to the tick's budget (`workspace_timeout`). The lane's opens count in the tick's budget, so the installed tick deadline grows with them: at the defaults it is about 8h50m (six opens of the default `workspace_timeout` and eight runtime calls) rather than the six-hour minimum. A value whose opens take that budget past the timer range (2,147,483,647 milliseconds) is refused, naming `followup_opens_per_tick` |
 | `followup_concurrency` | `2`; positive whole number of follow-up passes that may run on this host at once, counted from the launch records still holding (pending, alive or unknown). A pending record the tick reports stuck (notified to a person, held until `jig dispatch clear`) keeps its account's slot but is not counted while the runtime shows no session running on its target, so a launch that never started does not hold the lane; one whose target has a session running, or whose sessions cannot be read, is counted, since that wrapper may be running its stage without having claimed the record; a record whose state is unknown (claimed on another host, or an unreadable process table) is counted until it resolves or a person clears it. A follow-up past it waits for the next tick, named as waiting on the lane's cap (`waitsOn: lane-cap`). It is the lane's own cap: a follow-up still needs an admitted account with a free slot (`accounts[].max_per_account`), and one that finds none is named as waiting on the accounts (`waitsOn: accounts`). Two matches the lane's per-tick budget, so every follow-up one tick opens a workspace for can start; on a host whose accounts have few slots, lower it to leave slots for drives |
 | `receipts_days` | 30; days receipts, ended launch records and the transcript copies of runs that left no closing report are kept (a copy goes seven days after the steward records its run's cause, if that is sooner). One record carrying the greatest cumulative launch count per stable account identity is retained beyond this window so weighted allocation cannot restart. The outcome log is never removed |
 | `unclaimed_after` | `15m`; how long after the session runtime answered a launch as started its launch record may stay pending, with no wrapper's claim, before the tick reports it stuck: notified to a person as needing them (once, then on `dispatch.renotify_after`) and shown on the dashboard as needing a person, holding its stage and slot until `jig dispatch clear <record>`. A record claimed within it is never flagged. The wrapper claims its record as its first act, seconds after its terminal starts, and the workspace is opened before the launch, so fifteen minutes is many times a slow start and three ticks at the default `interval`. While the runtime cannot say which sessions run, the tick waits; a session it joins to the record's target is named in the notice, since that wrapper may have started its stage without claiming the record |
+| `redrive_max` | `1`; whole number, `0` or more: the most re-drives per change any repository on this host may ask for with [`dispatch.redrive`](#dispatch) (a stall's and a spent CI-repair budget's per head commit, a stop on a conflict's per pair of head and base head). A repository that asks for more is re-driven this many times; `0` hands every such stop to a person at once. The host pays for the passes, so the ceiling is its own |
 | `failures.backoff` | `2m`; how long the tick waits before trying again an action that failed twice in a row, doubled with each failure in a row after that, up to `failures.backoff_max`. A first failure is tried again at the next tick. The actions it paces are the ones a tick tries again on its own, with no record of their own that counts attempts: each pull request's dispatch label write, each notification's delivery, each nudge the runtime refused, and the end of this host's launch claim or the follow-up's answer on its marker. Launches are not among them: a launch record counts its own attempts, one lost twice is stuck (`unclaimed_after` and the records it names), and a refusal that did not change is not tried again. While an action waits, the receipt reports it waiting, with its failures in a row and its next try. The count is this host's, kept in its state database (the `failures` table), and only a tick with `--apply` keeps it. Two minutes is one tick at the interval a sweep is meant to run at; doubling reaches the hour after seven failures in a row |
 | `failures.backoff_max` | `1h`; the longest wait between two tries of an action that keeps failing. It may not be shorter than `failures.backoff` |
 | `failures.notify_after` | `3`; positive whole number of failures in a row at which the tick tells a person, once and then on `dispatch.renotify_after`, through the repository's notifications: an action that kept failing (cause `action-failing`); a repository whose turn was refused, stopped by a defect, or found a record that did not read (`repository-failing`); and this host's ticks of one scope that exited 1 (`ticks-failing`; each single-repository tick, such as a wake-up, has its own scope, and every tick of several repositories shares one). The notice names what failed, how many times in a row, since when, and the last reason. An action's notice goes to its own repository; a repository's and the ticks' go to this host's first repository listed here that it owns with `notify` enabled and whose turn is not failing (the first of them when all are failing); a host failure's notice is the same one wherever it is told, so the destination moving does not send it again. Only the host that owns a repository notifies for it. A row is removed, and its notice retires, when the action succeeds, the repository is read whole or a tick of that scope exits 0, or when the action is no longer wanted. A single-repository tick's row also goes quiet, and its notice retires, when a tick that read that repository whole exits 0: the row keeps its count and is told again, as a new notice, only if a tick of its own scope fails again. Three in a row is past a passing outage and, at the default `interval`, within about a quarter of an hour of a cause that stands. A repository whose every failed read is of a [failure class](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md) that clears by waiting does not fail the tick below this count, and a parked drive's thread the forge answers `not-found` never does ([when an outside system refuses or does not answer](#when-an-outside-system-refuses-or-does-not-answer)). How a repository's and the ticks' rows are told is `failures.group`'s |
 | `failures.rerun_died` | `1`; `0` or `1`: whether a follow-up of this host's whose pass died during its work (no result and no question, within the 6-hour session lease) or whose result or exit this host could not write (`jig dispatch result` exits `4`, whatever the pass said and however long ago) is run again once, within the pull request's recovery budget. The run again waits for the host's health check: the tick releases the follow-up's marker, and starts it again, only while the dispatcher's last run passed (`jig doctor dispatch`'s `dispatch:last-run`). While it fails, every such follow-up that is not itself a run again is held, whatever its age, with nothing released or notified, and the host's own `host-failing` notice is what a person sees by default (`ticks-failing` or `repository-failing` when `failures.group` is `scope`); once it passes, the 6-hour window applies again, and a plain death older than it goes to a person. A run again never earns another, so no other bound is taken. `0` hands each such follow-up to a person as a failed follow-up. Read when the follow-up is launched, as `wall_backoff` is. A pass whose result could not be written raises no question of its own, a pickup's included: what it asked is the host's fault |
 | `failures.startup_threshold` | `3`; consecutive unsuccessful Claude Code startups of the same class before the dispatcher backs off the account. A successful startup resets the count. A recognized sign-in refusal backs off the account immediately |
 | `failures.group` | `cause`; how this host's own failing rows (a repository's turn, a tick scope) are told. `cause` tells one notice per cause (`host-failing`), naming every scope that cause fails, each with its failures in a row, since when and its last reason, so one fault (the session runtime failing for every repository, an unreadable catalog) is told once rather than once for each repository and tick scope it touches; a scope failing with another cause is told under that cause. A row's cause is read from its last reason against a closed list: the session runtime, the state database, the configuration, the tracker, the forge, or other; a record that did not read names its system, and otherwise the first system the reason names decides, the configuration only when none failed. The notice is sent once a row of its cause reaches `failures.notify_after`, keeps its identity while another scope joins or leaves, and retires once none of its rows fails. `scope` tells each row on its own (`repository-failing`, `ticks-failing`). Either way each row counts and clears as its own, and an action's row (which does back off) is told at its own repository |
+| `not_settled.backoff` | `15m`; how long the tick waits before it re-arms a drive again after a re-arm of a drive stopped [`NOT_SETTLED`](protocol/drive-exits.md) (exit `4`, not judgeable yet: `HEAD_LAG`, `AWAITING_REVIEWER`, `STALE_REVIEW`, `HEAD_MOVED`, `MERGEABILITY_UNKNOWN`) stopped `NOT_SETTLED` again at the pull request head the forge shows now, doubled with each such stop in a row on that head. The wait ends early when the tick sees what the drive was waiting for: a review of that head, by anyone, submitted after the last stop (read for each drive that waits, one forge call a tick), a new head, or, after a stop on `MERGEABILITY_UNKNOWN`, mergeability the forge has settled. A reviewer that answers only in a comment ends no wait. While a drive waits, the tick's report says until when, what would end the wait, and the state its stops reported; a review read that fails leaves the wait standing and says so. The count is this host's, read from its launch records; a re-arm that ended any other way, or a person's rearm request, starts it again |
+| `not_settled.notify_after` | `3`; whole number from 1 to 10 of such stops in a row on one head at which the drive is a person's: the tick re-arms it no more until its head changes or a person re-arms it, and tells a person once (one needs-person event row and one notice, naming the states the drive kept reporting). A review of the head or settled mergeability still re-arms a drive under the count, and the count runs on, so a head that never settles reaches it all the same. Ten is the most the launch records keep for each pull request |
 | `records.shared` | `forge`, the only value; where this host publishes the records another host dispatching the same repository reads: a claim per drive launch on the pull request it concerns (its launch record, its host and, once it ended, its end), and the follow-up marker with the follow-up's answer. A value this version does not know is refused. The claims coordinate launches and never authorize anything a person does; the forge cannot create a comment only if none exists, so two hosts can each read themselves the holder of one launch, and the stage's own refusal (the drive's lock and ledger claim, `do-item`'s claim) is the backstop |
 | `send` | `true`; whether [`jig send`](README.md#telling-a-station-what-to-do) may write a request from this machine. `false` refuses every send, `--dry-run` included, so a machine whose sessions should only ask the line can say so once. Read by `jig send` alone; the dispatcher ignores it |
 | `detach_idle_holders` | `false`; whether a workspace open detaches, without asking a person, a checkout the workspace runtime does not list that holds the launch's branch and is busy only with changes in its tree or index: no process works in it, no drive or session lease holds it, no git operation is unfinished and every commit it holds is on the remote. The detach moves only its `HEAD`, at the same commit, so its files and changes stay where they are. A checkout with none of those changes is detached whatever this says. Off, such a checkout refuses the launch and a person is asked (**Detach the checkout**, **I'll handle it — hide this card**). Read by the dispatcher's workspace opens, on both runtimes |
@@ -2396,7 +2406,8 @@ and host checks:
 Durations are a whole number with `s`, `m` or `h`. What a run keeps lives
 under `~/.local/state/jig/dispatch/`. The files there are `receipts/` (one
 per run), `walls/` (each account's usage-limit wall, which lifts at its
-latest recorded reset), the tick's locks (`tick.lock`, which one tick
+latest recorded reset, and a provider account's park after a provider's
+refusal, with its class), the tick's locks (`tick.lock`, which one tick
 acts under at a time, and `observe/`, one per repository a tick is
 reading), the rotation cursor (`tick-index`),
 `wake/` (each repository's pending wakes and their log), `probe/` (the
@@ -2431,9 +2442,12 @@ restarted has died and frees its slot.
 A **provider account** (`kind: provider`) bills a model provider with the
 host's own key, beside the subscription accounts; its passes run in the
 harness it names. Its keys are below; any other key is refused, as anywhere
-in the file. Until the spend cap, the endpoint routing, the redaction and the original-transcript handling are in place, a provider account
+in the file. Until the endpoint routing, the redaction and the original-transcript handling are in place, a provider account
 is read, checked and reported as configured and not admitted, and nothing
-is launched on it.
+is launched on it. Its spend cap, the cost of its passes and a provider's
+refusals are enforced behind that hold
+([below](#the-spend-cap-a-passs-cost-and-a-providers-refusal)), so lifting
+the hold admits a pay-per-token account only within its cap.
 
 | Key | Default / meaning |
 |-----|-------------------|
@@ -2447,7 +2461,7 @@ is launched on it.
 | `accounts[].spend_cap.daily` | Required for `pay-per-token`; the day's spend cap in US dollars, written as a quoted decimal string (`"20.00"`), more than zero |
 | `accounts[].spend_cap.per_run` | None; the ceiling of one pass, in the same form |
 | `accounts[].spend_cap.timezone` | `UTC`; the time zone name (`Europe/Amsterdam`) whose midnight starts the cap's day |
-| `accounts[].models` | None, any model the harness accepts; the models the account may run (accepted configuration; enforcement and the fallback prices come with the spend-cap work, and no launch runs while the admission hold stands), a list of `{id, price}`, where `price` is optional (an entry with only `id` loads) and, when given, carries both `price.input` and `price.output`, what each costs in US dollars per million tokens, as quoted decimal strings, where the provider reports no cost |
+| `accounts[].models` | None, any model the harness accepts; the models the account may run (refusing a route that names a model outside the list is not enforced yet, and no launch runs while the admission hold stands), a list of `{id, price}`, where `price` is optional (an entry with only `id` loads) and, when given, carries both `price.input` and `price.output`, what each costs in US dollars per million tokens, as quoted decimal strings, where the provider reports no cost |
 
 At each launch on a provider account the dispatcher resolves its credential
 through `credential_command`, which can run three times for one new
@@ -2471,6 +2485,57 @@ a receipt, the outcome log, the state database, an error message or a
 command line: the wrapper masks the exact value in the output it keeps of
 the pass (the transcript copy it keeps masks the exact value wherever it is written, object keys included, but a field that ends partway through the credential, can still hold a part of it, and the original transcript's retention is pending work, so the guarantee is not yet complete), and a provider account's transcript is copied only by the
 process that holds its credential.
+
+#### The spend cap, a pass's cost and a provider's refusal
+
+A launch on a provider account is admitted in this order, and the first
+refusal ends it: the repository's `dispatch.allowed_providers` names the
+account's provider; the account is not parked or held (its wall); and, for a
+`pay-per-token` account, the day's remaining cap covers the launch's
+reservation. The reservation is `spend_cap.per_run` when the account sets
+it, else the mean cost of its last 20 passes with a known cost, else one
+tenth of `spend_cap.daily`. The day runs from midnight to midnight in
+`spend_cap.timezone` and counts the known costs of the passes that ended
+that day, the reservations of the passes still running, and the whole
+reservation of each pass whose cost is unknown; a remaining cap of zero or
+less covers nothing. A launch the cap does not cover is not started: it
+waits as `rate-limited` until the next midnight, and its item's reason
+names the amount the day used, the cap and the reservation. A pass that
+costs more than its reservation finishes, and the next launch is judged on
+the day's real total. A flat-rate account reads no cap.
+
+When a pass ends, its wrapper reads the usage its sessions' transcripts
+report (the pass's own session and a drive's per-round passes, under the
+account's `config_dir`) and costs it: the cost the provider reported where
+the transcript carries one, else what `models[].price` gives the input and
+output tokens (400,000 input and 40,000 output tokens at `"3.00"` and
+`"15.00"` are $1.80), marked as an estimate, else unknown, which the day
+counts at the reservation. The price counts cached input as input, so it
+does not undercount it. The pass's row in the budget record
+(`provider_pass` in `~/.local/state/jig/tracker/budget.sqlite`) keeps its
+stage, item, repository, model, tokens and cost, and the
+[cost ledger](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md)
+gains it under the system `model-provider:<provider>`, a hash of the
+account's identity, its stage (`Pickup`, `Rearm`, `Followup`, `Steward`)
+and the unit `micro-dollars`; a flat-rate plan's pass is recorded under the
+unit `flat-rate`, not priced per token. A pass that cost more than
+`spend_cap.per_run` is named in the wrapper's log and counted by
+`jig budget`; the harness is not given the ceiling to stop at yet.
+
+A provider's refusal, read from the harness program's own error forms at
+the start of a line (Claude Code's `API Error: NNN`, Codex's `ERROR: …
+unexpected status NNN` or `… last status: NNN`) or from its transcript's
+error record, parks the account by its class, and an account of
+the same provider keeps launching:
+
+| The provider answered | Class | What follows |
+|-----------------------|-------|--------------|
+| 429 | `rate-limited` | The account waits until the reset the answer named (`Retry-After`, `try again in 20s`, `resets at <time>`), however far out up to 8 days; with none named, a pay-per-token account waits a minute, doubled for each rate limit in a row up to an hour, and a flat-rate plan waits `wall_backoff`. The launch is retried then; a drive whose Claude Code pass met it sleeps through it as through a short usage window. No person is told |
+| 402, or a 429 saying the credit or quota is spent | `too-costly` | The account is parked until the next midnight in `spend_cap.timezone` (UTC for a flat-rate plan), with one host need. A person who added credit removes the park under `walls/<account>/` to start passes sooner |
+| 401 | `unauthorized` | The account is held for `wall_backoff` with its one sign-in need, as for a credential reference that does not resolve |
+
+A flat-rate account's window refusal is its wall in the same way: a 429
+with a named reset holds it until that reset.
 
 ### Account identities
 
@@ -2811,6 +2876,10 @@ dispatch:
   notices_branch: jig-dispatch-notices
   renotify_after: 24h
   reviewer_failures_before_escalation: 3
+  redrive:
+    stalled: 1
+    conflict: 1
+    ci: 1
   labels:
     enabled: true
     prefix: "jig:"
@@ -3218,6 +3287,13 @@ key configured`), with how many calls and which callers had no key
 (`noCredential` in the JSON). A logged-in `linear` client's calls are its
 own login's, labelled as such (`credentialLabel`), never shown as a hashed
 key.
+Each provider account the machine file lists gets a line for its day in
+its cap's time zone: what the day counts against the daily cap (known
+costs, running reservations and the reservations kept for unknown costs),
+its passes, how many were priced from configuration or have an unknown
+cost, how many passed the per-run ceiling, and its costliest stages; a
+flat-rate account's passes are counted, not priced (`providerAccounts` in
+the JSON).
 Waiting drive status probes record `drive-status poll wait` and
 `drive-status poll skipped` in the `polls` unit. Budget delays append
 `(REST core)` or `(GraphQL)` to the operation and name the limiting

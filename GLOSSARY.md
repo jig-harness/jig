@@ -224,7 +224,7 @@ make, use the entry's term instead.
 
 ## Enforcement
 
-- **Quality gate** — a check that must pass before work proceeds (formatting,
+- <a id="quality-gate"></a>**Quality gate** — a check that must pass before work proceeds (formatting,
   linting, type checks, tests, build).
 - **Enforcement ladder** — the ordered places a rule can live: written
   convention → editor/local script → *agent-runtime hook* → *git hook* →
@@ -434,7 +434,7 @@ make, use the entry's term instead.
   codes (a client's code union, a locale's message catalog, the public
   reference) is a *generated artifact* of it, and no code is constructed
   anywhere else. See [M15](modules/M15-contracts-errors/README.md).
-- **Orphan code** — a registered error code that nothing outside the
+- <a id="orphan-code"></a>**Orphan code** — a registered error code that nothing outside the
   *error-code registry* references: dead weight in every generated copy, and
   a code a client handles that can never arrive. Its mirror, a **reverse
   orphan**, is a code-shaped literal in a hand-written document that no
@@ -480,7 +480,7 @@ make, use the entry's term instead.
   are mandatory, which deploy tier applies). It is the *SSoT* every consumer
   reads via generated *projections*, instead of each re-hardcoding its own
   path-lists that then disagree.
-- **Seed area** — a *change-area catalog* area that a changed file matches
+- <a id="seed-area"></a>**Seed area** — a *change-area catalog* area that a changed file matches
   directly, through its `paths` or a generator's `source`: what the change
   touched. The seeds together with every area their `impliedBy` relation
   reaches, the closure, are the change's consequences; each projection reads
@@ -726,7 +726,7 @@ make, use the entry's term instead.
   relation or for retiring, not proof that nothing leads to it. An *orphan
   report* lists them as a warning, never a failure
   ([index generator](plugin/skills/docs/scripts/index/README.md#orphan-report)).
-- **Sticky stamping** — how a generator dates the documents it writes: the
+- <a id="sticky-stamping"></a>**Sticky stamping** — how a generator dates the documents it writes: the
   `last_updated` date advances, in UTC, only when the output changed, and
   otherwise keeps the date the file already carries. It keeps generated
   documents honest without rewriting files whose only change is the date
@@ -805,7 +805,7 @@ make, use the entry's term instead.
   pull requests merge, usually because it keeps in one place something every
   change adds to (a count, a list, a version). Measuring the conflicts
   finds it; moving that fact out of the shared place removes it.
-- **Merge replay** — merging the two parents of a past merge commit again,
+- <a id="merge-replay"></a>**Merge replay** — merging the two parents of a past merge commit again,
   without a working tree (`git merge-tree`), to see what conflicted then and
   why. Jig's conflict report replays every merge in a range of time and gives
   each conflicting region a *cause*: a fact every change edits in one place
@@ -976,7 +976,7 @@ make, use the entry's term instead.
   read the value, never the label or field behind it, and every filing
   through the interface is checked for all three
   ([Tracker facets chapter](plugin/protocol/tracker-facets.md)).
-- **Facet store** (store) — where a tracker keeps one *issue facet*: the
+- <a id="facet-store"></a>**Facet store** (store) — where a tracker keeps one *issue facet*: the
   tracker's own field for it (`native`, such as GitHub's or Jira's issue
   type), a custom field the repository names (`field`), or a label per
   value (`label`). Each facet has a default store per *tracker adapter*: on
@@ -1350,7 +1350,7 @@ make, use the entry's term instead.
 - **Shadow reviewer** — an in-house automated PR reviewer that runs alongside
   commercial review bots in comment-only mode, so its quality can be measured
   against them before it's ever allowed to block anything.
-- **Review lens** — one additive, numbered check taught to a reviewer (a
+- <a id="review-lens"></a>**Review lens** — one additive, numbered check taught to a reviewer (a
   prompt module or checklist bullet), typically born from a documented miss.
   A repository numbers its own (`LENS-NNN`); a *seed lens*'s `jig.` id
   (`jig.swallowed-failure`) serves as its number.
@@ -1425,7 +1425,7 @@ make, use the entry's term instead.
   with a reason. On a pull request GitHub also opens a review thread for it, a
   **code-scanning thread**; resolving that thread leaves the alert open, so the
   comment-resolution loop settles both.
-- **PR drive loop** — the procedure that wraps the *comment-resolution loop*
+- <a id="pr-drive-loop"></a>**PR drive loop** — the procedure that wraps the *comment-resolution loop*
   for unattended work on one pull request. The comment-resolution loop already
   repeats *review rounds* until the reviewers settle; the drive loop runs each
   round as a fresh agent process and adds a *lease* that fences the working
@@ -1553,7 +1553,7 @@ make, use the entry's term instead.
   `drive.pass_args` in its user file
   ([configuration](plugin/CONFIGURATION.md#a-hosts-opt-in-to-bypass)); a
   repository's file cannot set it.
-- **Drive ledger** — the resumable part of a *PR drive loop*'s saved state
+- <a id="drive-ledger"></a>**Drive ledger** — the resumable part of a *PR drive loop*'s saved state
   (its round, what it parked for a person and why, what it replied to and
   pushed, who drove it and when it last wrote), kept as one hidden-marker
   comment on the pull request itself, so a drive started in another clone or
@@ -1839,7 +1839,7 @@ make, use the entry's term instead.
   place — including local vocabulary and an explicit "cannot tell" — means it
   can be tested against the gate it feeds, instead of being re-improvised in
   every workflow that calls the gate.
-- **Review round** — one pass of the review loop: reviewers comment, the author
+- <a id="review-round"></a>**Review round** — one pass of the review loop: reviewers comment, the author
   resolves, the push re-triggers the reviewers. Because resolving *causes* the
   next round, "no open threads" is not the loop's stop condition; a round that is
   settled — every expected reviewer has reported — with nothing left is.
@@ -2136,6 +2136,19 @@ make, use the entry's term instead.
   installed as a user job needs it to remain available without a login
   session. See [dashboard availability](plugin/README.md#the-dispatcher).
 
+<a id="systemd-drop-in"></a>
+
+- **Drop-in** (systemd) — a `.conf` file whose settings systemd applies over
+  a unit file, so a host can change one setting without editing the unit. The
+  usual place is the unit's own `<unit>.d/` directory; systemd also reads
+  type-wide and dash-prefix directories such as `service.d/`. A drop-in can,
+  for example, replace a service's `ExecStart=` (the command it runs) with a
+  wrapper that resolves a secret before starting the command. A timer only
+  schedules; the command it runs is the service's, so the drop-in that
+  changes the command belongs to that service. Jig installs each timer with a
+  service of the same name, and its dispatch wake reads that service with its
+  drop-ins applied, so the tick it starts runs as the timer's would.
+
 - **Wake and waiter** — A wake asks a reader to run sooner after a command
   writes a request. The request record remains authoritative: losing the
   wake only delays reading it until the next scheduled run. A waiter is the
@@ -2417,7 +2430,7 @@ make, use the entry's term instead.
   `key = value` lines grouped under `[section]` headings. Python projects
   (`pyproject.toml`) and Rust crates (`Cargo.toml`) keep their name and
   version in it.
-- **Configuration layer** — one source of configuration values, read in a
+- <a id="configuration-layer"></a>**Configuration layer** — one source of configuration values, read in a
   fixed order so a later one overrides an earlier one: a person's own file
   for every repository, then the repository's *consumer overlay*, then
   environment variables for one run. Sections merge field by field; any
@@ -2555,8 +2568,11 @@ make, use the entry's term instead.
   the token, a *spend cap*. A launch on a provider account carries that
   credential and no other provider's key. The machine file accepts it
   today, and the dispatcher reports it as configured and not admitted while
-  the provider admission hold stands, which comes off only once the spend-cap work lands together with the endpoint-routing, redaction and original-transcript work; parking the account when the provider says its
-  credit is spent is planned
+  the provider admission hold stands, which comes off once the
+  endpoint-routing, redaction and original-transcript work lands. Behind
+  the hold its *spend cap* is enforced and a provider's refusal parks the
+  account by its class: until the reset for a rate limit, until the next
+  day for credit that is spent
   ([plugin/CONFIGURATION.md](plugin/CONFIGURATION.md#provider-accounts),
   [design/provider-accounts.md](design/provider-accounts.md)).
 - **Credential reference** — the name of a secret in a store, such as
@@ -2580,8 +2596,10 @@ make, use the entry's term instead.
   ceiling for one run. A launch the day's remaining amount does not cover
   is refused before it starts, and the cost the harness reports goes into
   the *cost ledger*. It bounds what is admitted, and a pass that finishes
-  over its reservation is not stopped. Planned
-  ([design/provider-accounts.md](design/provider-accounts.md)).
+  over its reservation is not stopped. Enforced behind the *provider
+  account*'s admission hold
+  ([plugin/CONFIGURATION.md](plugin/CONFIGURATION.md#the-spend-cap-a-passs-cost-and-a-providers-refusal),
+  [design/provider-accounts.md](design/provider-accounts.md)).
 - **Harness profile** — the configuration a stage's *agent harness* runs
   with, kept apart from the host's own configuration of that harness: its
   instructions, system-prompt text, skills and the extensions it may load.
@@ -2629,7 +2647,7 @@ make, use the entry's term instead.
 - **SSH (Secure Shell)** — the standard way to log in to another machine
   and run commands there over an encrypted connection; a *workspace runtime*
   can use it to run an agent's workspace on a remote host.
-- **Workspace provider** — the part of the *launcher* that opens the agent's
+- <a id="workspace-provider"></a>**Workspace provider** — the part of the *launcher* that opens the agent's
   workspace in one *workspace runtime*. Providers differ only in that last
   step, so adding one does not change the rest of the launcher; which exist
   and which are planned is in the
@@ -2884,7 +2902,7 @@ make, use the entry's term instead.
   serving, scheduling, outbound calls and observability only through
   *ports*: it runs no subprocess, imports no module bound to one runtime
   and touches no local file, which a gate checks.
-- **Port and adapter (hub)** — a port is one small interface through which
+- <a id="port-and-adapter"></a>**Port and adapter (hub)** — a port is one small interface through which
   the *hub*'s *portable core* asks for something its platform provides,
   such as storage or a timer; an adapter implements every port for one
   platform and runs the core there: a Bun process with SQLite (also a
@@ -3401,7 +3419,7 @@ make, use the entry's term instead.
   findings and systematic fixes across items. It never picks, starts,
   answers, re-ranks or files; the steward keeps individual stopped items.
   See [the design](design/priorities-and-overview.md#progress-review-proposals-after-mechanical-facts).
-- **Need class** — a *need* is one thing the *dispatcher* hands a person,
+- <a id="need-class"></a>**Need class** — a *need* is one thing the *dispatcher* hands a person,
   shown on the dashboard's What needs you. Its class is the kind of wait it
   is (a spent CI repair, a stalled pickup, a blocked release, a host
   fault), and each class has a place where it is settled: stopped at its

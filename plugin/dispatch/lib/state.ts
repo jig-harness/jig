@@ -672,6 +672,16 @@ export const MIGRATIONS: readonly Migration[] = [
     additive: true,
     sql: "CREATE INDEX launches_repo_pr_action_created ON launches (repo, pr, action, created_at);",
   },
+  {
+    // A person's request for one steward pass of a repository (`steward-requests.ts`): `jig send steward@… start` writes it, the tick takes it.
+    additive: true,
+    sql: `CREATE TABLE steward_requests (
+      repo TEXT PRIMARY KEY,
+      id TEXT NOT NULL,
+      requested_by TEXT NOT NULL,
+      requested_at TEXT NOT NULL
+    );`,
+  },
 ];
 
 /** The schema version this plugin writes. */

@@ -20,6 +20,7 @@ import { failed } from "../outcome.ts";
 import { isoFromMs } from "../time.ts";
 import { resolved, tokenFingerprint, unresolved } from "./account-identity.ts";
 import { routeWords } from "./route-words.ts";
+import { codexUsage } from "./transcript-usage.ts";
 import type {
   AccountIdentity,
   AgentHarness,
@@ -246,7 +247,7 @@ const capabilities: HarnessCapabilities = {
   slashCommands: false,
   permissionModes: false,
   structuredQuestion: false,
-  usage: false,
+  usage: true,
   classifyStop: false,
 };
 
@@ -298,7 +299,7 @@ export const codex: AgentHarness = {
   wallReader: NAME,
   sessionIdIn: codexSessionIn,
   transcript,
-  usage: () => NOT_SUPPLIED("usage"),
+  usage: codexUsage,
   classifyStop: () => NOT_SUPPLIED("stop classification"),
   capabilities,
 };

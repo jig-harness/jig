@@ -1,0 +1,364 @@
+/**
+ * The end of a launch on a provider account: its cost on the budget record
+ * and the ledger, and a provider's refusal parking its account by class, read
+ * from recorded answers of the harness programs. The provider admission hold
+ * is lifted for the test, so admission shows what stands behind it.
+ */
+import { afterEach, beforeEach, describe, expect, it } from "bun:test";
+import {
+  copyFileSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { closeDatabase } from "../../shared/records/db.ts";
+import { ok } from "../../shared/outcome.ts";
+import {
+  ledgerReport,
+  setDefaultLedgerPath,
+} from "../../shared/outbound/ledger.ts";
+import { launchPass } from "../../shared/outbound/provider-budget.ts";
+import { nextDayStartMs } from "../../shared/outbound/provider-money.ts";
+import { currentMs, isoFromMs, parseMs } from "../../shared/time.ts";
+import { accountStartupNeeds } from "../lib/account-startup.ts";
+import { admitRearm, type LaunchKind, slotTable } from "../lib/accounts.ts";
+import type { LaunchRecord } from "../lib/launches.ts";
+import type { MachineAccount, MachineConfig } from "../lib/machine-config.ts";
+import {
+  providerIdentity,
+  setProviderAdmissionHold,
+} from "../lib/provider-account.ts";
+import { settleProviderEnd } from "../lib/provider-pass-end.ts";
+import { creditNeeds } from "../lib/provider-park.ts";
+import { spendOf } from "../lib/provider-spend.ts";
+import { accountWall } from "../lib/walls.ts";
+
+const FIXTURES = resolve(
+  import.meta.dir,
+  "../../shared/__tests__/fixtures/provider-answers",
+);
+const SESSION = "0b6d8f2e-1c3a-4e5f-9a7b-2d4c6e8f0a1b";
+const ON = { on: true } as const;
+
+let roots: string[] = [];
+let ledger = "";
+let restoreHold: () => void = () => undefined;
+
+function temp(prefix: string): string {
+  const root = mkdtempSync(join(tmpdir(), prefix));
+  roots.push(root);
+  return root;
+}
+
+beforeEach(() => {
+  ledger = join(temp("provider-end-ledger-"), "budget.sqlite");
+  setDefaultLedgerPath(ledger);
+  restoreHold = setProviderAdmissionHold(null);
+});
+afterEach(() => {
+  restoreHold();
+  setDefaultLedgerPath(null);
+  closeDatabase(ledger);
+  for (const root of roots) rmSync(root, { recursive: true, force: true });
+  roots = [];
+});
+
+function account(
+  name: string,
+  billing: "pay-per-token" | "flat-rate",
+  zone = "UTC",
+): MachineAccount {
+  const credential = `op://Jig/${name}/credential`;
+  return {
+    name,
+    vendor: "claude",
+    configDir: temp(`provider-end-${name}-`),
+    identity: providerIdentity("example", credential, "https://example.test"),
+    maxPerAccount: 2,
+    provider: {
+      harness: "claude-code",
+      provider: "example",
+      baseUrl: "https://example.test",
+      credential,
+      billing,
+      spendCap:
+        billing === "flat-rate"
+          ? null
+          : { daily: "20.00", perRun: null, timezone: zone },
+      models: [{ id: "some-model", price: { input: "3.00", output: "15.00" } }],
+    },
+  };
+}
+
+function launchOn(
+  a: MachineAccount,
+  action: LaunchRecord["action"] = "pickup",
+): LaunchRecord {
+  return {
+    version: 1,
+    id: `launch-${a.name}`,
+    token: "t",
+    action,
+    repo: "Example-Org/Alpha",
+    repoPath: "/repos/alpha",
+    pr: null,
+    account: a.name,
+    vendor: "claude",
+    configDir: a.configDir,
+    wallBackoffMs: 3_600_000,
+    replaces: null,
+    facts: "f",
+    createdAt: isoFromMs(currentMs() - 60_000),
+    workspace: null,
+    attempts: [],
+    item: "ENG-4",
+    agentId: null,
+    model: null,
+    effort: null,
+    released: false,
+    command: null,
+    marker: null,
+    sessionId: SESSION,
+    provider: {
+      provider: "example",
+      harness: "claude-code",
+      baseUrl: "https://example.test",
+      identity: a.identity,
+    },
+  };
+}
+
+function machine(a: MachineAccount) {
+  return () =>
+    ok({ accounts: [a], wallBackoffMs: 3_600_000 } as unknown as MachineConfig);
+}
+
+/** Put the usage transcript under the account's directory, as Claude Code writes it. */
+function transcript(a: MachineAccount): void {
+  const project = join(a.configDir, "projects", "work-tree");
+  mkdirSync(project, { recursive: true });
+  copyFileSync(
+    join(FIXTURES, "claude-code-transcript-usage.jsonl"),
+    join(project, `${SESSION}.jsonl`),
+  );
+}
+
+function answer(name: string): string {
+  return readFileSync(join(FIXTURES, name), "utf8");
+}
+
+function pass(): LaunchKind {
+  return { kind: "pass", deadlineSec: 5400, codex: ON, stage: "pickup" };
+}
+
+describe("a provider pass's cost", () => {
+  it("is costed from the configured price when the provider reports none, and has its ledger row", () => {
+    const metered = account("router", "pay-per-token");
+    transcript(metered);
+    const record = launchOn(metered);
+    settleProviderEnd(
+      record,
+      { code: 0, output: "done" },
+      { readMachine: machine(metered), root: temp("provider-end-state-") },
+    );
+    expect(launchPass(record.id)).toMatchObject({
+      costMicros: 1_800_000,
+      source: "priced",
+      model: "some-model",
+      inputTokens: 400_000,
+      outputTokens: 40_000,
+      stage: "Pickup",
+      item: "ENG-4",
+      repository: "example-org/alpha",
+    });
+    expect(spendOf(metered, currentMs())?.usedMicros).toBe(1_800_000);
+    const rows = ledgerReport({}).rows;
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({
+      system: "model-provider:example",
+      operation: "Pickup",
+      caller: "dispatch",
+      unit: "micro-dollars",
+      cost: 1_800_000,
+      estimated: 1,
+      unknownCost: 0,
+      repositories: [
+        expect.objectContaining({ repository: "example-org/alpha" }),
+      ],
+    });
+  });
+
+  it("is unknown with no transcript, and keeps the reservation for the day", () => {
+    const metered = account("router", "pay-per-token");
+    const record = launchOn(metered);
+    settleProviderEnd(
+      record,
+      { code: 0 },
+      { readMachine: machine(metered), root: temp("provider-end-state-") },
+    );
+    expect(launchPass(record.id)).toMatchObject({
+      source: "unknown",
+      costMicros: null,
+      reservedMicros: 2_000_000,
+    });
+    expect(spendOf(metered, currentMs())).toMatchObject({
+      usedMicros: 2_000_000,
+      unknown: 1,
+    });
+    expect(ledgerReport({}).rows[0]).toMatchObject({ unknownCost: 1, cost: 0 });
+  });
+
+  it("is recorded as flat on a flat-rate plan, priced per token never", () => {
+    const flat = account("plan", "flat-rate");
+    transcript(flat);
+    const record = launchOn(flat);
+    settleProviderEnd(
+      record,
+      { code: 0 },
+      { readMachine: machine(flat), root: temp("provider-end-state-") },
+    );
+    expect(launchPass(record.id)).toMatchObject({
+      source: "flat",
+      costMicros: 0,
+    });
+    expect(ledgerReport({}).rows[0]).toMatchObject({
+      unit: "flat-rate",
+      cost: 0,
+    });
+  });
+});
+
+describe("a provider's refusal of a pass", () => {
+  it("429: the account waits until the reset it names, and is retried then without a person", () => {
+    const metered = account("router", "pay-per-token");
+    const root = temp("provider-end-state-");
+    const before = currentMs();
+    settleProviderEnd(
+      launchOn(metered),
+      { code: 1, output: answer("claude-code-429-try-again.txt") },
+      { readMachine: machine(metered), root },
+    );
+    const wall = accountWall(metered, before, root);
+    expect(wall).toMatchObject({ refusal: "rate-limited" });
+    const reset = parseMs(wall?.resetAt ?? "");
+    expect(reset - before).toBeGreaterThanOrEqual(20_000);
+    expect(reset - before).toBeLessThan(25_000);
+    expect(
+      admitRearm(slotTable([metered], [], before, root), null, pass()),
+    ).toEqual({
+      waits: expect.stringContaining("walled until"),
+    });
+    const after = slotTable([metered], [], reset + 1, root);
+    expect("admitted" in admitRearm(after, null, pass())).toBe(true);
+    expect(creditNeeds([metered], before, root)).toEqual([]);
+    expect(accountStartupNeeds([metered], root)).toEqual([]);
+  });
+
+  it("402: the account is parked until the next day in its cap's zone, with one need", () => {
+    const metered = account("router", "pay-per-token", "Europe/Amsterdam");
+    const root = temp("provider-end-state-");
+    const before = currentMs();
+    settleProviderEnd(
+      launchOn(metered),
+      { code: 1, output: answer("claude-code-402.txt") },
+      { readMachine: machine(metered), root },
+    );
+    const wall = accountWall(metered, before, root);
+    expect(wall).toMatchObject({
+      refusal: "too-costly",
+      resetAt: isoFromMs(nextDayStartMs(currentMs(), "Europe/Amsterdam")),
+    });
+    const needs = creditNeeds([metered], before, root);
+    expect(needs).toHaveLength(1);
+    expect(needs[0]).toMatchObject({
+      repo: "host",
+      cause: "account-credit",
+      target: "credit of account router",
+      act: "Do",
+      reason: expect.stringContaining("too costly"),
+    });
+    expect(
+      admitRearm(slotTable([metered], [], before, root), null, pass()),
+    ).toEqual({
+      waits: expect.stringContaining("walled until"),
+    });
+  });
+
+  it("401: the account fails as unauthorized, held with its one sign-in need", () => {
+    const metered = account("router", "pay-per-token");
+    const root = temp("provider-end-state-");
+    settleProviderEnd(
+      launchOn(metered),
+      { code: 1, output: answer("codex-401.txt") },
+      { readMachine: machine(metered), root },
+    );
+    const needs = accountStartupNeeds([metered], root);
+    expect(needs).toHaveLength(1);
+    expect(needs[0]).toMatchObject({ cause: "account-sign-in" });
+    expect(accountWall(metered, currentMs(), root)?.source).toContain(
+      "unauthorized",
+    );
+    expect(creditNeeds([metered], currentMs(), root)).toEqual([]);
+  });
+
+  it("another tool's 401 in the pass's output holds nothing", () => {
+    const metered = account("router", "pay-per-token");
+    const root = temp("provider-end-state-");
+    settleProviderEnd(
+      launchOn(metered),
+      { code: 1, output: "gh api returned HTTP 401: Bad credentials\n" },
+      { readMachine: machine(metered), root },
+    );
+    expect(accountWall(metered, currentMs(), root)).toBeNull();
+    expect(accountStartupNeeds([metered], root)).toEqual([]);
+  });
+
+  it("an ordinary failure parks nothing", () => {
+    const metered = account("router", "pay-per-token");
+    const root = temp("provider-end-state-");
+    settleProviderEnd(
+      launchOn(metered),
+      { code: 1, output: answer("no-refusal.txt") },
+      { readMachine: machine(metered), root },
+    );
+    expect(accountWall(metered, currentMs(), root)).toBeNull();
+  });
+
+  it("a flat-rate account's 429 with a named reset is its wall: nothing is admitted before the reset, and no spend cap is read", () => {
+    const flat = account("plan", "flat-rate");
+    const root = temp("provider-end-state-");
+    const before = currentMs();
+    settleProviderEnd(
+      launchOn(flat),
+      {
+        code: 1,
+        output: answer("flat-rate-429-reset-at.txt").replace(
+          "2026-11-29T14:00:00Z",
+          isoFromMs(before + 7_200_000),
+        ),
+      },
+      { readMachine: machine(flat), root },
+    );
+    const wall = accountWall(flat, before, root);
+    expect(wall).toMatchObject({
+      refusal: "rate-limited",
+      resetAt: isoFromMs(before + 7_200_000),
+    });
+    const walled = slotTable([flat], [], before + 3_600_000, root);
+    expect(walled[0]?.spend).toBeNull();
+    expect(admitRearm(walled, null, pass())).toEqual({
+      waits: expect.stringContaining("walled until"),
+    });
+    expect(
+      "admitted" in
+        admitRearm(
+          slotTable([flat], [], before + 7_200_001, root),
+          null,
+          pass(),
+        ),
+    ).toBe(true);
+  });
+});

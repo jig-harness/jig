@@ -3,7 +3,7 @@
 Version 1 · provisional, moved by [plan item 40](https://github.com/jig-harness/jig/issues/517), [plan item 49](https://github.com/jig-harness/jig/issues/865)
 
 Several sessions and machines can act on one pull request at once: the
-[drive](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md) that
+[drive](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md#pr-drive-loop) that
 runs its review rounds, a second driver in another clone of the repository,
 and the [dispatchers](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md)
 of several hosts that each start drives. Without a record on the pull
@@ -20,7 +20,7 @@ This chapter covers these:
   clone claims the drive of the pull request, either to
   [take it over](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md)
   from a driver whose
-  [ledger](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md)
+  [ledger](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md#drive-ledger)
   heartbeat is older than the lease window, or to start where no driver of
   its clone held it. The drive's own scripts write and read it.
 - **The launch claim** (`dispatch-launch-claim`): a dispatching host claims

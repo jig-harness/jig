@@ -1,4 +1,6 @@
 import { expect, test } from "bun:test";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fromMarkdown } from "mdast-util-from-markdown";
 import { PAGE_NAMES, remarkRepoLinks } from "./remark-repo-links.ts";
@@ -96,4 +98,56 @@ test("glossary list items keep their entry id even with a leading inline <a id>"
   expect(list?.children[0]?.data).toEqual({
     hProperties: { id: "model-tier" },
   });
+});
+
+test("a bare glossary link whose text names several entries fails, naming the page and the entries", () => {
+  const glossary = [
+    "## Terms",
+    "",
+    "- **Provider account** — an account that pays for model use.",
+    "- **Workspace provider** — what opens a workspace.",
+    "- **Drift** — a copy that no longer matches.",
+    "- **Slot** — one place for a run.",
+    "- **Slot** — the same name again.",
+    "- **Providers registry** — where providers are listed.",
+    "- **Gate** — a check.",
+    "- **Quality gate** — a check on quality.",
+    "- **Review gate** — a check on a review.",
+    "",
+  ].join("\n");
+  const root = mkdtempSync(join(tmpdir(), "glossary-ambiguity-"));
+  try {
+    writeFileSync(join(root, "GLOSSARY.md"), glossary);
+    const run = (markdown: string) => {
+      const tree = fromMarkdown(markdown);
+      remarkRepoLinks({ repoRoot: root })()(tree as never, {
+        path: join(root, "FEATURES.md"),
+      });
+      return tree;
+    };
+    expect(() => run("Opens through a [provider](GLOSSARY.md).\n")).toThrow(
+      'FEATURES.md: the glossary link "provider" names 2 entries (provider-account, workspace-provider); name one, as GLOSSARY.md#<anchor> or by the entry\'s name without its qualifier',
+    );
+    expect(() => run("Lists [providers](GLOSSARY.md).\n")).toThrow(
+      "names 3 entries (providers-registry, provider-account, workspace-provider)",
+    );
+    expect(() => run("A [constructor](GLOSSARY.md).\n")).not.toThrow();
+    const named = run(
+      "A [provider](GLOSSARY.md#workspace-provider), a [workspace provider](GLOSSARY.md), [drift](GLOSSARY.md), a [slot](GLOSSARY.md), an [account](GLOSSARY.md) and a [gate](GLOSSARY.md).\n",
+    ) as { children: { children: { url?: string }[] }[] };
+    expect(
+      named.children[0]?.children
+        .filter((c) => c.url !== undefined)
+        .map((c) => c.url),
+    ).toEqual([
+      "/glossary/#workspace-provider",
+      "/glossary/#workspace-provider",
+      "/glossary/#drift",
+      "/glossary/#slot",
+      "/glossary/#provider-account",
+      "/glossary/#gate",
+    ]);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
 });

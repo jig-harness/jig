@@ -1,0 +1,132 @@
+/**
+ * What a pass on a provider account cost, and its row in the hourly cost
+ * ledger (design/outbound-calls.md § Model providers).
+ *
+ * The cost is the one the harness or the provider reported; else what the
+ * account's configured price (`models[].price`, dollars per million input
+ * and output tokens) gives the tokens the pass reported, marked as an
+ * estimate; else unknown, which the account's day counts at the pass's
+ * reservation. A flat-rate plan's pass is not priced per token: its row says
+ * so in its unit.
+ *
+ * The ledger row is the shape every system's is: the system
+ * `model-provider:<provider>`, the credential a hash of the account's
+ * identity, the operation the stage that ran, the cost in micro-dollars.
+ */
+import { credentialKey } from "./budget.ts";
+import { recordCall } from "./ledger.ts";
+import {
+  MICROS_PER_DOLLAR,
+  pricedMicros,
+  type TokenPrice,
+} from "./provider-money.ts";
+
+/** The tokens, model and cost a harness read from a pass's usage output. */
+export interface PassUsage {
+  inputTokens: number;
+  outputTokens: number;
+  model: string | null;
+  /** The cost the program or the provider reported, US dollars; `null` when none was. */
+  costUsd: number | null;
+}
+
+/** A pass's cost and where it came from. */
+export interface PassCost {
+  /** Micro-dollars; `null` when unknown. */
+  costMicros: number | null;
+  source: "reported" | "priced" | "flat" | "unknown";
+  /** Priced from configuration rather than reported. */
+  estimated: boolean;
+}
+
+/** The price `models` gives `model`: its own entry, else the one entry the list prices when it lists only one model and the transcript named no model. */
+function priceOf(
+  model: string | null,
+  models: readonly { id: string; price?: TokenPrice }[] | null,
+): TokenPrice | null {
+  if (models === null) return null;
+  const own = models.find((entry) => entry.id === model);
+  if (own !== undefined) return own.price ?? null;
+  return model === null && models.length === 1
+    ? (models[0]?.price ?? null)
+    : null;
+}
+
+/** A pass's cost, from what it reported and the account's billing and models. */
+export function passCost(
+  usage: PassUsage | null,
+  billing: "pay-per-token" | "flat-rate",
+  models: readonly { id: string; price?: TokenPrice }[] | null,
+): PassCost {
+  if (billing === "flat-rate")
+    return { costMicros: 0, source: "flat", estimated: false };
+  if (usage === null)
+    return { costMicros: null, source: "unknown", estimated: false };
+  if (usage.costUsd !== null && Number.isFinite(usage.costUsd))
+    return {
+      costMicros: Math.max(0, Math.round(usage.costUsd * MICROS_PER_DOLLAR)),
+      source: "reported",
+      estimated: false,
+    };
+  const price = priceOf(usage.model, models);
+  const priced =
+    price === null
+      ? null
+      : pricedMicros(
+          { input: usage.inputTokens, output: usage.outputTokens },
+          price,
+        );
+  return priced === null
+    ? { costMicros: null, source: "unknown", estimated: false }
+    : { costMicros: priced, source: "priced", estimated: true };
+}
+
+/** The ledger's operation for a launch's action: the stage that ran. */
+export function stageOperation(action: string): string {
+  const stage = action === "takeover" ? "rearm" : action;
+  return `${stage.slice(0, 1).toUpperCase()}${stage.slice(1)}`;
+}
+
+/** The ledger's unit for a pass's cost: micro-dollars, or `flat-rate` for a plan not priced per token. */
+function passUnit(cost: Pick<PassCost, "source">): string {
+  return cost.source === "flat" ? "flat-rate" : "micro-dollars";
+}
+
+/** What one pass's ledger row is written from. */
+export interface PassLedgerEntry {
+  provider: string;
+  /** The account's identity; the row keeps its hash. */
+  identity: string;
+  /** The launch's action (`pickup`, `rearm`, `takeover`, `followup`, `steward`). */
+  action: string;
+  repository: string | null;
+  cost: PassCost;
+  durationMs: number;
+  at: number;
+  caller?: string;
+  path?: string;
+}
+
+/** The system a provider's passes are kept under in the ledger. */
+function providerSystem(provider: string): string {
+  return `model-provider:${provider}`;
+}
+
+/** Add one pass to its hourly ledger row; best effort, as every ledger write is. */
+export function recordPassLedger(entry: PassLedgerEntry): void {
+  const system = providerSystem(entry.provider);
+  recordCall({
+    system,
+    credential: credentialKey(system, entry.identity),
+    operation: stageOperation(entry.action),
+    ...(entry.caller === undefined ? {} : { caller: entry.caller }),
+    repository: entry.repository,
+    requests: 1,
+    cost: entry.cost.costMicros,
+    unit: passUnit(entry.cost),
+    estimated: entry.cost.estimated,
+    durationMs: entry.durationMs,
+    at: entry.at,
+    ...(entry.path === undefined ? {} : { path: entry.path }),
+  });
+}

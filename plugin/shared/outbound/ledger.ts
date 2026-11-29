@@ -109,6 +109,11 @@ export function defaultLedgerPath(): string {
   return dependencies[defaultPathKey] ?? budgetPath();
 }
 
+/** The budget database a write in this context goes to: a test's isolated one (`withLedgerPath`), else `defaultLedgerPath`. */
+export function currentLedgerPath(): string {
+  return context.getStore()?.path ?? defaultLedgerPath();
+}
+
 /** Attribute concurrent calls to one run without changing process-wide state. */
 export function withCaller<T>(caller: string, fn: () => T): T {
   return context.run({ ...context.getStore(), caller }, fn);

@@ -317,14 +317,18 @@ development and shipped as a version.
   the session to the admitted account: for a drive it starts
   `skills/drive-pr/scripts/drive.ts`, whose passes run with no person at a
   terminal, and writes the account's wall on a usage-limit
-  stop (`QUOTA_PARKED`, exit 16); for a follow-up it starts the account's agent as a
+  stop (`QUOTA_PARKED`, exit 16), or on a provider account parks it by the
+  class of the provider's refusal (`dispatch/lib/drive-wall.ts`,
+  `dispatch/lib/provider-park.ts`); for a follow-up it starts the account's agent as a
   headless pass on the follow-up command, with the host's `drive.pass_args`
   (a Codex account's: `drive.codex_bypass` and `drive.codex_pass_args`, as
   the launch record keeps them) and under the pass deadline; for a pickup it starts the account's agent
   as a headless pass on `/jig:do-item <key>` (or `work-batch` for a served
   batch), keeping its served-person claim context. It records the exit
   every way, with the last question of a follow-up pass that stopped short
-  of done, and then writes a drive's or a follow-up's end onto the
+  of done; on a provider account it first records what the launch cost on
+  the budget record and the cost ledger (`dispatch/lib/provider-pass-end.ts`),
+  and then writes a drive's or a follow-up's end onto the
   [shared claim](#shared-records-several-hosts-on-one-repository) the tick
   made for its launch. The claim is the wrapper's
   [process identity](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md),
@@ -765,7 +769,9 @@ development and shipped as a version.
   else failed, exits 9, the `unauthorized` class's status, with its own
   row in the failure ledger told at once (`dispatch/lib/no-credential.ts`,
   `dispatch/lib/line-keyless.ts`); `jig budget` and `jig doctor` name the
-  missing key with its callers. A person fixes
+  missing key with its callers, and the dispatch dashboard and
+  `jig ask --waiting` name the kept reading's time and the reason for each
+  such repository (`dispatch/lib/line-unread.ts`). A person fixes
   credentials or configuration; a missing adapter is a Jig change.
 
 ### Pickup: claim, routing, pull-request plan, intent chain

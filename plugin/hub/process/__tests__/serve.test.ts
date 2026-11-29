@@ -237,7 +237,7 @@ test("the hub refuses to start on a settings file or database directory another 
 
 test("every job a module names has a handler the worker runs, the hub's own and the test's", () => {
   for (const module of [hubJobs, { JOB_NAMES, jobHandlers }])
-    expect([...module.jobHandlers(fakePorts()).keys()].sort()).toEqual(
-      [...module.JOB_NAMES].sort(),
-    );
+    expect(
+      [...module.jobHandlers(fakePorts(), {} as never).keys()].sort(),
+    ).toEqual([...module.JOB_NAMES].sort());
 });
