@@ -170,6 +170,7 @@ import {
 } from "./lib/session.ts";
 import { failureText } from "./lib/text.ts";
 import { configuredPassArgs } from "../skills/drive-pr/scripts/lib/pass-args.ts";
+import { ROUTING_STAGE_ENV } from "../skills/drive-pr/scripts/lib/pass-model.ts";
 import { RESOLVED_PARKS_PR_ENV } from "../skills/drive-pr/scripts/lib/driver/rearm.ts";
 import {
   enterAfterStage,
@@ -513,6 +514,8 @@ async function runStageIn(
       ...(ownPass(record) ? NO_BACKGROUND_TASKS : {}),
       [LAUNCH_VARIABLE]: id,
       [RESOLVED_PARKS_PR_ENV]: resolvedParkPr(record),
+      // A drive the line starts is the rearm stage's: its passes read that row of routing.stages.
+      ...(isDrive(record) ? { [ROUTING_STAGE_ENV]: "rearm" } : {}),
       JIG_OUTBOUND_CALLER: `pass:${record.action}:${record.id}`,
       ...(isDrive(record)
         ? { [DRIVER_REPORT_VARIABLE]: driverReportFile(id) }

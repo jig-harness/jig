@@ -512,17 +512,25 @@ export function parseModels(
   return { models, stages, reported };
 }
 
+/** A model a tier runs on, and the field that named it. */
+export interface ModelCell {
+  model: string;
+  /** `routing.stages.<stage>.models.<runtime>.<tier>` or `routing.models.<runtime>.<tier>`. */
+  field: string;
+}
+
 /**
- * The model `tier` runs on for `runtime` at `stage`: the stage's cell, else
- * the all-stages one, else `undefined` (a runtime with no row). Layers are
- * already merged, so within each the highest layer that set the cell won.
+ * The model `tier` runs on for `runtime` at `stage`, with the field that set
+ * it: the stage's cell, else the all-stages one, else `undefined` (a runtime
+ * with no row). Layers are already merged, so within each the highest layer
+ * that set the cell won.
  */
-export function modelAlias(
+export function modelCell(
   parsed: Pick<ParsedModels, "models" | "stages">,
   runtime: string,
   tier: Tier,
   stage?: string,
-): string | undefined {
+): ModelCell | undefined {
   const own =
     stage !== undefined && Object.hasOwn(parsed.stages, stage)
       ? parsed.stages[stage]
@@ -531,8 +539,25 @@ export function modelAlias(
     own !== undefined && Object.hasOwn(own, runtime)
       ? own[runtime]?.[tier]
       : undefined;
-  if (cell !== undefined) return cell;
-  return Object.hasOwn(parsed.models, runtime)
+  if (cell !== undefined)
+    return {
+      model: cell,
+      field: `routing.stages.${String(stage)}.models.${runtime}.${tier}`,
+    };
+  const all = Object.hasOwn(parsed.models, runtime)
     ? parsed.models[runtime]?.[tier]
     : undefined;
+  return all === undefined
+    ? undefined
+    : { model: all, field: `routing.models.${runtime}.${tier}` };
+}
+
+/** The model `tier` runs on for `runtime` at `stage`, as `modelCell` finds it. */
+export function modelAlias(
+  parsed: Pick<ParsedModels, "models" | "stages">,
+  runtime: string,
+  tier: Tier,
+  stage?: string,
+): string | undefined {
+  return modelCell(parsed, runtime, tier, stage)?.model;
 }

@@ -623,8 +623,12 @@ standard tier of `routing.models.codex` (by default `terra`), added after
 `exec` as the model the family names (`gpt-5.6-terra`); `drive.pass_model`
 is Claude Code's and is not read for it. `--pass-model` overrides either
 vendor's model; a Codex tier or family alias resolves through
-`routing.models.codex` to its model. Any other pass command chooses its own
-model and refuses `--pass-model` (exit `2`).
+`routing.models.codex` to its model. A drive the dispatcher starts runs as
+the `rearm` stage (`DRIVE_PR_ROUTING_STAGE`): each of those tiers resolves
+through the `rearm` row of `routing.stages` first, and with no
+`drive.pass_model` a Claude Code pass runs on that row's
+`claude-code.standard` model where it names one. Any other pass command
+chooses its own model and refuses `--pass-model` (exit `2`).
 
 **The pass arguments.** A Claude Code pass command can carry extra words
 before `-p`, such as `--permission-mode bypassPermissions`, without which a

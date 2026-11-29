@@ -28,6 +28,12 @@
  * `--pass-model` differ: the setting is Claude Code's, while the flag
  * overrides either vendor and resolves tiers through that vendor's row.
  *
+ * A drive the dispatcher starts runs as the `rearm` stage
+ * (`ROUTING_STAGE_ENV`): each tier above resolves through that stage's row
+ * of `routing.stages` where it sets the cell, and with no `drive.pass_model`
+ * a Claude Code pass runs on the stage's standard cell where the row sets
+ * one, before the `sonnet` default.
+ *
  * Only the model option is read or written: the rest of the pass command
  * stays as the caller gave it, and a pass command of any other tool (a
  * wrapper, a shell) chooses its own model, so `--pass-model` is refused for
@@ -38,8 +44,10 @@ import { formatDisplayValue } from "../../../../shared/config-layers.ts";
 import { swallow } from "../../../../shared/errors.ts";
 import { runtimeModel } from "../../../../shared/model-families.ts";
 import {
-  parseRoutingModels,
   RoutingError,
+  routingModelCell,
+  type Stage,
+  STAGES,
   tierNamed,
 } from "../../../do-item/scripts/lib/routing.ts";
 import { codex } from "../../../../shared/agent-harness/codex.ts";
@@ -62,6 +70,27 @@ const PASS_RUNTIME = "claude-code";
 const CODEX_RUNTIME = "codex";
 const CODEX_TIER = "standard";
 
+/** The tier a stage's row names a pass's model with, for either runtime. */
+const PASS_TIER = "standard";
+
+/**
+ * The variable naming the launch stage a drive runs as: the dispatcher's
+ * wrapper sets it to `rearm` for the drives it starts, so their passes read
+ * that stage's row of `routing.stages`. A drive started anywhere else runs
+ * as no stage, on the all-stages row.
+ */
+export const ROUTING_STAGE_ENV = "DRIVE_PR_ROUTING_STAGE";
+
+/** The stage `ROUTING_STAGE_ENV` names, `undefined` when it names none. */
+export function passStage(
+  env: Record<string, string | undefined> = process.env,
+): Stage | undefined {
+  const value = (env[ROUTING_STAGE_ENV] ?? "").trim();
+  return (STAGES as readonly string[]).includes(value)
+    ? (value as Stage)
+    : undefined;
+}
+
 /** A pass model and where it came from, for the driver log. */
 export interface PassModel {
   model: string;
@@ -82,6 +111,7 @@ export function resolveModelValue(
   where: string,
   overlay: () => Record<string, unknown> = readOptionalOverlay,
   runtime = PASS_RUNTIME,
+  stage?: Stage,
 ): PassModel {
   if (!PASS_MODEL_PATTERN.test(value))
     throw new PassModelUsageError(
@@ -95,29 +125,62 @@ export function resolveModelValue(
       source: model === value ? where : `${where}: the model ${value} names`,
     };
   }
-  const alias = parseRoutingModels(overlay())[runtime]?.[tier];
-  if (alias === undefined)
+  const cell = routingModelCell(overlay(), runtime, tier, stage);
+  if (cell === undefined)
     throw new RoutingError(
       `${where} names the ${tier} tier, but routing.models has no ${runtime} row to resolve it through`,
     );
   const named =
     value === tier ? `the ${tier} tier` : `the ${tier} tier (${value})`;
-  const model = runtimeModel(runtime, alias);
+  const model = runtimeModel(runtime, cell.model);
   return {
     model,
-    source: `${where}: ${named}, routing.models.${runtime}.${tier}${model === alias ? "" : ` (${alias})`}`,
+    source: `${where}: ${named}, ${cell.field}${model === cell.model ? "" : ` (${cell.model})`}`,
   };
 }
 
-/** The model the configuration asks for: `drive.pass_model`, else `sonnet`. */
-export function configuredPassModel(): PassModel {
-  const value = passModelSetting();
-  if (value === undefined)
+/**
+ * The model the configuration asks for: `drive.pass_model`, a tier resolved
+ * at `stage`; else, at a stage whose row of `routing.stages` sets the
+ * standard tier's model, that model; else `sonnet`.
+ */
+export function configuredPassModel(
+  stage?: Stage,
+  overlay: () => Record<string, unknown> = readOptionalOverlay,
+  setting: () => string | undefined = passModelSetting,
+): PassModel {
+  const value = setting();
+  if (value !== undefined)
+    return resolveModelValue(
+      value,
+      "drive.pass_model",
+      overlay,
+      PASS_RUNTIME,
+      stage,
+    );
+  const own = stageCell(overlay, PASS_RUNTIME, stage);
+  if (own !== undefined) {
+    const model = runtimeModel(PASS_RUNTIME, own.model);
     return {
-      model: DEFAULT_PASS_MODEL,
-      source: "the default; drive.pass_model is not set",
+      model,
+      source: `${own.field}; drive.pass_model is not set${model === own.model ? "" : ` (${own.model})`}`,
     };
-  return resolveModelValue(value, "drive.pass_model");
+  }
+  return {
+    model: DEFAULT_PASS_MODEL,
+    source: "the default; drive.pass_model is not set",
+  };
+}
+
+/** The standard tier's cell of `stage`'s own row for `runtime`, `undefined` where the row sets none. */
+function stageCell(
+  overlay: () => Record<string, unknown>,
+  runtime: string,
+  stage: Stage | undefined,
+) {
+  if (stage === undefined) return undefined;
+  const cell = routingModelCell(overlay(), runtime, PASS_TIER, stage);
+  return cell?.field.startsWith("routing.stages.") === true ? cell : undefined;
 }
 
 /** A Codex pass's model as the configuration asks for it; `model` is `null` when Codex's own configuration decides. */
@@ -133,17 +196,18 @@ export interface CodexPassModel {
  */
 export function configuredCodexModel(
   overlay: () => Record<string, unknown> = readOptionalOverlay,
+  stage?: Stage,
 ): CodexPassModel {
-  const alias = parseRoutingModels(overlay())[CODEX_RUNTIME]?.[CODEX_TIER];
-  if (alias === undefined)
+  const cell = routingModelCell(overlay(), CODEX_RUNTIME, CODEX_TIER, stage);
+  if (cell === undefined)
     return {
       model: null,
       source: `Codex's own configuration; routing.models.${CODEX_RUNTIME} names no ${CODEX_TIER} model`,
     };
-  const model = runtimeModel(CODEX_RUNTIME, alias);
+  const model = runtimeModel(CODEX_RUNTIME, cell.model);
   return {
     model,
-    source: `routing.models.${CODEX_RUNTIME}.${CODEX_TIER}${model === alias ? "" : ` (${alias})`}`,
+    source: `${cell.field}${model === cell.model ? "" : ` (${cell.model})`}`,
   };
 }
 
@@ -393,4 +457,24 @@ export function effectivePass(
     model: chosen.model,
     source: chosen.source,
   };
+}
+
+/**
+ * The pass command with its model decided as `effectivePass` decides it,
+ * every table read at `stage` (`passStage`): a tier resolves through the
+ * stage's row of `routing.stages` where it sets the cell.
+ */
+export function effectivePassAt(
+  argv: readonly string[],
+  flag: string | undefined,
+  stage: Stage | undefined,
+): EffectivePass {
+  return effectivePass(
+    argv,
+    flag,
+    () => configuredPassModel(stage),
+    () => configuredCodexModel(readOptionalOverlay, stage),
+    (value, where, runtime = PASS_RUNTIME) =>
+      resolveModelValue(value, where, readOptionalOverlay, runtime, stage),
+  );
 }

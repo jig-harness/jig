@@ -159,6 +159,27 @@ describe("jig dispatch --apply follows up a merge", () => {
     expect(prompt).toContain(`dispatch result ${id} ${record.token} done`);
   });
 
+  it("runs the pass on the followup stage's standard model where the repository's routing.stages row sets one, and on the agent's own otherwise", async () => {
+    const { w } = fixture();
+    const unstaged = await launchedFollowup(w);
+    expect(unstaged.record.model).toBeNull();
+    await waitFor("the pass", () => claudeRuns(w).length === 1);
+    expect(claudeRuns(w)[0]?.argv).not.toContain("--model");
+    current = null;
+    writeFileSync(join(w.dir, "claude-exit"), "");
+    w.close();
+
+    const staged = fixture();
+    staged.w.setConfig(
+      `${CONFIG}routing:\n  stages:\n    followup:\n      models:\n        claude-code:\n          standard: opus\n`,
+    );
+    const { record } = await launchedFollowup(staged.w);
+    expect(record.model).toBe("opus");
+    await waitFor("the pass", () => claudeRuns(staged.w).length === 1);
+    const argv = claudeRuns(staged.w)[0]?.argv ?? [];
+    expect(argv[argv.indexOf("--model") + 1]).toBe("opus");
+  });
+
   it("holds the follow-up while its pass runs, and settles it done for good once the pass records done", async () => {
     const { w } = fixture();
     const { id, record } = await launchedFollowup(w);
