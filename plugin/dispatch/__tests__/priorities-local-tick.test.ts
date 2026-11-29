@@ -25,7 +25,6 @@ import {
   unreadableRepositoryProblem,
 } from "../../shared/priorities/local.ts";
 import { dump } from "../../shared/yaml.ts";
-import type { QueueIssue } from "../../skills/do-item/scripts/lib/tracker/port.ts";
 import { localPrioritiesCheck } from "../component.ts";
 import { priorityLines } from "../lib/priorities-lines.ts";
 import {
@@ -33,8 +32,9 @@ import {
   type PrioritiesReport,
   rankPriorities,
 } from "../lib/tick-priorities.ts";
-import type { Action, RepoReport, WantedItem } from "../lib/types.ts";
+import type { RepoReport } from "../lib/types.ts";
 import { git, scratchDir } from "./git-fixtures.ts";
+import { PICKUPS, pickup, wanted } from "./priorities-pickup-fixtures.ts";
 import { report } from "./line-fixtures.ts";
 
 const SLUG = "example-org/web";
@@ -117,56 +117,6 @@ function individual(cls: string, select: Record<string, unknown>) {
     scope: "me",
     revision: 4,
     objectives: [{ ...objective("mine", cls, select), share: 1 }],
-  };
-}
-
-function queueIssue(key: string, label: string | null): QueueIssue {
-  return {
-    identifier: key,
-    title: `item ${key}`,
-    url: null,
-    priority: 3,
-    type: "Feature",
-    size: null,
-    createdAt: "2026-11-01T00:00:00.000Z",
-    state: { id: "s1", name: "Todo", type: "unstarted" },
-    assignee: { id: "u1", name: "factory-bot" },
-    labels: label === null ? [] : [label],
-    isEpic: false,
-    hasOpenChildren: false,
-    truncated: [],
-    relations: [],
-    parent: null,
-  };
-}
-
-const PICKUPS: Array<[string, string | null]> = [
-  ["#1", null],
-  ["#2", "peripheral-goal"],
-  ["#3", "tactical-goal"],
-  ["#4", "core-goal"],
-  ["#5", "core-goal"],
-];
-
-function pickup(key: string): Action {
-  return {
-    stage: "pickup",
-    target: key,
-    record: "tracker",
-    reason: "assigned",
-    evidence: {},
-  };
-}
-
-function wanted(key: string, label: string | null): WantedItem {
-  return {
-    key,
-    title: `item ${key}`,
-    url: null,
-    state: "Todo",
-    assignee: "factory-bot",
-    assignedBy: "maintainer",
-    queueIssue: queueIssue(key, label),
   };
 }
 

@@ -289,6 +289,27 @@ const VALID: LocalPrioritiesRead = {
   },
 };
 
+/** The valid record with one objective, `theirs`, referencing a repository objective. */
+const referencing = (
+  cls: "core" | "peripheral",
+  id: string,
+): LocalPrioritiesRead => ({
+  ...VALID,
+  record: {
+    ...VALID.record,
+    objectives: [
+      {
+        id: "theirs",
+        class: cls,
+        purpose: "p",
+        endState: "e",
+        owner: "me",
+        refs: [{ level: "repository", scope: SCOPE, id }],
+      },
+    ],
+  },
+});
+
 describe("the records a repository's ranking uses", () => {
   const repoRecord = record();
   const repo = { slug: SCOPE, scope: SCOPE, record: repoRecord };
@@ -342,22 +363,7 @@ describe("the records a repository's ranking uses", () => {
   });
 
   test("a reference to a repository objective takes its selectors", () => {
-    const local: LocalPrioritiesRead = {
-      ...VALID,
-      record: {
-        ...VALID.record,
-        objectives: [
-          {
-            id: "theirs",
-            class: "peripheral",
-            purpose: "p",
-            endState: "e",
-            owner: "me",
-            refs: [{ level: "repository", scope: SCOPE, id: "core-goal" }],
-          },
-        ],
-      },
-    };
+    const local = referencing("peripheral", "core-goal");
     const out = effectiveRecords(local, repo, null);
     expect(out.governs).toBe(true);
     expect(out.records[0]?.objectives[0]).toMatchObject({
@@ -371,22 +377,7 @@ describe("the records a repository's ranking uses", () => {
   });
 
   test("a reference this repository's record cannot resolve blocks allocation", () => {
-    const local: LocalPrioritiesRead = {
-      ...VALID,
-      record: {
-        ...VALID.record,
-        objectives: [
-          {
-            id: "theirs",
-            class: "core",
-            purpose: "p",
-            endState: "e",
-            owner: "me",
-            refs: [{ level: "repository", scope: SCOPE, id: "missing" }],
-          },
-        ],
-      },
-    };
+    const local = referencing("core", "missing");
     const out = effectiveRecords(local, repo, null);
     expect(out.governs).toBe(true);
     expect(out.records).toEqual([]);
@@ -435,22 +426,7 @@ describe("the records a repository's ranking uses", () => {
   });
 
   test("a reference blocked because the repository's own record is unusable says so", () => {
-    const local: LocalPrioritiesRead = {
-      ...VALID,
-      record: {
-        ...VALID.record,
-        objectives: [
-          {
-            id: "theirs",
-            class: "core",
-            purpose: "p",
-            endState: "e",
-            owner: "me",
-            refs: [{ level: "repository", scope: SCOPE, id: "core-goal" }],
-          },
-        ],
-      },
-    };
+    const local = referencing("core", "core-goal");
     const out = effectiveRecords(
       local,
       { ...repo, record: null },
