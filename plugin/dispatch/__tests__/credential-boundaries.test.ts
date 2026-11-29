@@ -248,6 +248,16 @@ describe("values that only look like keys", () => {
     expect(maskCredentials(text, MARK)).not.toContain("alphaone");
   });
 
+  test("a glued quote closed in a later chunk never lets its value escape the spool", () => {
+    const text = `password=prefix"first\n${"ordinary line\n".repeat(3000)}secretone"`;
+    const out = writeChunks([
+      text.slice(0, text.indexOf("secretone")),
+      text.slice(text.indexOf("secretone")),
+    ]);
+    expect(out).toBe(maskCredentials(text, MARK));
+    expect(out).not.toContain("secretone");
+  });
+
   test("a deeply nested open bracket keeps a short stand-in", () => {
     const out = throughSpool(
       `password=${"[".repeat(300_000)}alphaone\nafter\n`,
@@ -256,11 +266,10 @@ describe("values that only look like keys", () => {
     expect(out).not.toContain("alphaone");
   });
 
-  test("a glued quote nothing closes keeps the spool's output", () => {
+  test("a long glued quote that never closes is dropped rather than released", () => {
     const log = `note: password=alphaone's value\n${"ordinary line\n".repeat(6000)}`;
     const out = throughSpool(log, 4096);
-    expect(out).toBe(maskCredentials(log, MARK));
-    expect(out).toContain("ordinary line");
+    expect(out).toContain("[redacted: oversized line dropped]");
     expect(out).not.toContain("alphaone");
   });
 

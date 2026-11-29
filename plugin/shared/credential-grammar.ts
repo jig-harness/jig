@@ -244,9 +244,6 @@ function quotedChar(
   return j + 1;
 }
 
-/** How many characters after a quote glued to a bare prefix settle that nothing closes it. */
-const GLUED_SPAN = 4096;
-
 /** The first line break in `text` from `from` to `to`, or `-1`. */
 function lineBreakIn(text: string, from: number, to: number): number {
   const at = text.slice(from, to).indexOf("\n");
@@ -256,9 +253,8 @@ function lineBreakIn(text: string, from: number, to: number): number {
 /**
  * The quoted segment opening at `start`, see the module comment. A quote
  * glued to a bare prefix that nothing in the text closes takes its line
- * only: an apostrophe is more likely than a secret spanning lines unclosed.
- * Until `GLUED_SPAN` characters follow it, later text could still close it,
- * which `unresolved` reports.
+ * only, but remains unresolved: a later chunk can still close it and make
+ * every intervening line part of the credential value.
  */
 function quotedSegment(
   text: string,
@@ -277,10 +273,7 @@ function quotedSegment(
     j = step;
   }
   if (!glued || firstBreak < 0) return { open: glued ? `x${q}` : q };
-  const settled = text.length - start > GLUED_SPAN;
-  return settled
-    ? { end: firstBreak }
-    : { end: firstBreak, unresolved: `x${q}` };
+  return { end: firstBreak, unresolved: `x${q}` };
 }
 
 /**
@@ -526,7 +519,8 @@ function gluedValueStart(
   const m = ASSIGNMENT_START.exec(text);
   if (m === null || !isCredentialKey(m[2] ?? m[3] ?? "")) return null;
   ONLY_LEADING_SPACE.lastIndex = ASSIGNMENT_START.lastIndex;
-  ONLY_LEADING_SPACE.test(text);
+  const whitespace = ONLY_LEADING_SPACE.exec(text);
+  if (whitespace === null) return null;
   const valueAt = ONLY_LEADING_SPACE.lastIndex;
   // A value that is itself the next assignment is that assignment's: the
   // scan reads it, not the value glued before it.
@@ -708,7 +702,7 @@ function scanAssignments(text: string): AssignmentScan {
 
 const SCHEME = /\b(Bearer|Basic)\s+[A-Za-z0-9._~+/=-]{8,}/gi;
 /** A scheme whose credential may still come: its whitespace, or fewer characters than a credential has, run to the end. */
-const SCHEME_OPEN = /\b(Bearer|Basic)(?:\s+[A-Za-z0-9._~+/=-]{0,7})?\s*$/i;
+const SCHEME_OPEN = /\b(Bearer|Basic)(?:\s+[A-Za-z0-9._~+/=-]{0,7})?$/i;
 const TOKENS = [
   /\b(?:gh[pousr]_|github_pat_|sk-|xox[abp]-|lin_api_)[A-Za-z0-9_-]{8,}/g,
   /\beyJ[A-Za-z0-9_-]{4,}\.[A-Za-z0-9_-]{4,}\.[A-Za-z0-9_-]*/g,
@@ -761,7 +755,7 @@ function bothOpen(
 /** Every credential in `text`: assignments, `Bearer` and `Basic` values, and tokens in a known vendor's form. */
 export function scanCredentials(text: string): CredentialScan {
   const assignments = scanAssignments(text);
-  const scheme = SCHEME_OPEN.exec(text);
+  const scheme = SCHEME_OPEN.exec(text.trimEnd());
   const schemeOpen =
     scheme === null ? null : { start: scheme.index, resume: `${scheme[1]} ` };
   const spans = mergeSpans([
