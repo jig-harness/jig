@@ -395,7 +395,7 @@ window is inferred from its unit and operation and marked as such.
   logged-in client's identity as that client's own login, so neither reads as
   a key that keeps failing.
 - A quota the last hour's spending would empty before it refills raises one
-  [need](../GLOSSARY.md), a class of its own in the needs registry, naming
+  [need](../GLOSSARY.md#need-class), a class of its own in the needs registry, naming
   the operations that spend it.
 - The dispatch dashboard reads the same ledger once the page shows quotas.
 
@@ -448,7 +448,7 @@ dispatcher never reads a status or a message to tell them apart:
 
 - **402 is `too-costly`: the account's credit is spent.** It is not retried,
   since waiting does not clear it. The dispatcher parks that provider account,
-  raises one [need](../GLOSSARY.md) that names the account, and starts no pass
+  raises one [need](../GLOSSARY.md#need-class) that names the account, and starts no pass
   on it until a person clears the park. A second account of the same provider
   keeps launching: the park belongs to the account, never to the provider or
   the host.
@@ -539,7 +539,7 @@ standard error and exit `4`.
 **What is reported.** `jig budget` and the tick report add a line per
 provider account: the day's spend against the cap, the passes it paid for and
 the costliest stages. A cap the last hours' spending would pass before the
-day ends raises the same low-quota [need](../GLOSSARY.md) the other systems
+day ends raises the same low-quota [need](../GLOSSARY.md#need-class) the other systems
 raise, naming the stages that spend it.
 
 **What a reader sees of an account.** A pass whose account is parked or

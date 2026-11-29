@@ -4,7 +4,7 @@ Version 1 · provisional, moved by [plan item 50](https://github.com/jig-harness
 
 Some of the work on Jig's line waits on a person: a decision only a person
 may take, a merge, a step by hand. Each such wait is a
-[need](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md). Without a
+[need](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md#need-class). Without a
 shared form for it, a person reads each one in a different place and
 answers in their own words, and the next session works out which option
 they meant: no program can tell which option was chosen, and nothing ties
@@ -41,7 +41,7 @@ A decision record is a JSON document. These write it:
 - a drive's pass that
   [parks](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md) an item
   for a person (`drive-state.ts park`); the drive keeps it with the parked
-  item, and its [ledger](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md)
+  item, and its [ledger](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md#drive-ledger)
   publishes it on the pull request;
 - a dispatched follow-up's or pickup's pass that stops for a person
   (`jig dispatch result … failed --decision <file>`, or the `decision` of

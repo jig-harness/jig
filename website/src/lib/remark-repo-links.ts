@@ -21,6 +21,7 @@
  */
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { join, relative, sep } from "node:path";
+import { Defect } from "../../../plugin/shared/outcome.ts";
 import {
   clip,
   type ModuleMeta,
@@ -30,7 +31,12 @@ import {
 } from "./data/modules.ts";
 import { parseSkills, type Skill } from "./data/skills.ts";
 import { firstParagraph } from "./source.ts";
-import { anchorFor, type GlossaryEntry, parseGlossary } from "./glossary.ts";
+import {
+  anchorFor,
+  entriesFor,
+  type GlossaryEntry,
+  parseGlossary,
+} from "./glossary.ts";
 import { REPO_URL, resolveHref } from "./routes.ts";
 
 interface MdNode {
@@ -317,11 +323,30 @@ function glossaryNode(
   }
 }
 
+/**
+ * The anchor of the entry a bare glossary link's text names. A short text
+ * that only part of several entries' names matches (`[provider](GLOSSARY.md)`
+ * beside *Provider account* and *Workspace provider*) fails the build: taking
+ * the first in glossary order would let a later entry re-point the link
+ * without anyone seeing it.
+ */
+function bareLinkAnchor(
+  entries: GlossaryEntry[],
+  text: string,
+  page: string,
+): string | null {
+  const named = entriesFor(entries, text);
+  if (!named.exact && named.all.length > 1)
+    throw new Defect(
+      `${page}: the glossary link "${text}" names ${named.all.length} entries (${named.all.map((e) => e.anchor).join(", ")}); name one, as GLOSSARY.md#<anchor> or by the entry's name without its qualifier`,
+    );
+  return named.entries[0]?.anchor ?? null;
+}
+
 export function remarkRepoLinks(options: { repoRoot: string }) {
   const entries = parseGlossary(
     readFileSync(join(options.repoRoot, "GLOSSARY.md"), "utf8"),
   );
-  const glossaryAnchor = (text: string) => anchorFor(entries, text);
   const tips: Tips = {
     actor: actorTips(options.repoRoot),
     module: moduleTips(options.repoRoot),
@@ -337,6 +362,8 @@ export function remarkRepoLinks(options: { repoRoot: string }) {
     const from = relative(options.repoRoot, abs).split(sep).join("/");
     const isGlossary = from === "GLOSSARY.md";
     const definitions = definitionsOf(tree);
+    const glossaryAnchor = (text: string) =>
+      bareLinkAnchor(entries, text, from);
     walk(tree, (node) => {
       inlineReference(node, definitions);
       if ((node.type === "link" || node.type === "definition") && node.url) {

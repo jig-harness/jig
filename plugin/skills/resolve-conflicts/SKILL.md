@@ -956,7 +956,7 @@ midnight, and `--until` ends after it. A time carries its offset from UTC
 (`2026-01-01T09:00:00+02:00`, or `Z` for UTC itself), so no range depends on
 the machine's time zone.
 
-It [replays](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md) every merge commit the repository's refs reach in the range
+It [replays](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md#merge-replay) every merge commit the repository's refs reach in the range
 (fetched pull-request heads such as `refs/pull/*/head` included; the stash
 and a forge's synthetic `refs/pull/*/merge` commits, under `refs/remotes/`
 too, left out): it merges the

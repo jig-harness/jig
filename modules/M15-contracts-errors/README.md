@@ -159,7 +159,7 @@ in the [glossary](../../GLOSSARY.md).
    and the code), checked for exact equality, never as a count: a count
    stays the same when one construction is fixed and another added. The
    registry and the code that throws must agree both ways, so an audit
-   reports [orphans](../../GLOSSARY.md), registered codes nothing references,
+   reports [orphans](../../GLOSSARY.md#orphan-code), registered codes nothing references,
    against a baseline by identity, and [reverse orphans](../../GLOSSARY.md),
    code-shaped literals in hand-written documents that no registry declares:
    a generated reference cannot hold one, a hand-written page can. M2 leaves
