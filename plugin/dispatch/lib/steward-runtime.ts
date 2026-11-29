@@ -78,16 +78,23 @@ export function reclaimAbandonedRuntimes(
   parent = tmpdir(),
   now = Date.now(),
 ): void {
+  let names: string[];
   try {
-    for (const name of readdirSync(parent)) {
+    names = readdirSync(parent);
+  } catch (error) {
+    swallow(error, "could not list abandoned steward runtime copies");
+    return;
+  }
+  for (const name of names) {
+    try {
       const match = new RegExp(`^${PREFIX}(\\d+)-`).exec(name);
       if (match === null || alive(Number(match[1]))) continue;
       const path = join(parent, name);
       if (now - statSync(path).mtimeMs < ABANDONED_AFTER_MS) continue;
       rmSync(path, { recursive: true, force: true });
+    } catch (error) {
+      swallow(error, "could not reclaim an abandoned steward runtime copy");
     }
-  } catch (error) {
-    swallow(error, "could not reclaim abandoned steward runtime copies");
   }
 }
 

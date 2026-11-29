@@ -875,8 +875,10 @@ async function publishEnd(
 ): Promise<number> {
   const { code } = ran;
   if (ran.unconfirmed || (await driverCleanupUncertain(record, ran))) {
-    uncertainStage(id);
+    // The in-memory marker first: recording the uncertainty can throw, and the
+    // runtime copy must be kept whether or not it is recorded.
     uncertainRuns.add(id);
+    uncertainStage(id);
     // Unconfirmed cleanup keeps the account slot until reconciliation or clearance.
     console.error(
       "jig dispatch run: the pass's process tree could not be shown to have ended; no exit is recorded",
