@@ -130,7 +130,7 @@ one shared change-area vocabulary, many thin per-consumer projections.
 - **Every projection reads one side of `impliedBy`, and must say which**:
   the *closure* answers "what are the consequences?" (deploy tiers,
   post-deploy actions, mandatory reviews in `review.skills`); the
-  [*seeds*](../../GLOSSARY.md) answer "what did this change touch?" (tracker
+  [*seeds*](../../GLOSSARY.md#seed-area) answer "what did this change touch?" (tracker
   labels and flags, `validation:`, `generated:`, `serialize`). Reviews fail toward
   coverage: a missed review is a defect, an extra one costs one run. Labels
   and flags fail toward accuracy: they are lasting claims on the issue

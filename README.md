@@ -11,7 +11,7 @@ procedures they run and the checks their work must pass. As a
 Jig Harness, Jig for short, takes its name from the workshop: a jig holds
 the work and guides the tool so every cut comes out the same. Jig does that
 for agents with checks every change must pass,
-called [gates](GLOSSARY.md), and instructions an agent loads for one job,
+called [gates](GLOSSARY.md#quality-gate), and instructions an agent loads for one job,
 called [skills](GLOSSARY.md). Every practice is a tool-independent rule
 first, mapped to your tools second. You adopt it one module at a time.
 

@@ -354,7 +354,7 @@ reflection before a worktree is removed. The [launcher](GLOSSARY.md) wires
 an issue tracker's "open in coding agent" button to a workspace. It assigns
 the issue and writes the whole issue to a file the agent reads. It picks the
 repository from the issue's label and opens the workspace through a
-[provider](GLOSSARY.md). Herdr is the [workspace runtime](GLOSSARY.md) the
+[provider](GLOSSARY.md#workspace-provider). Herdr is the [workspace runtime](GLOSSARY.md) the
 tooling targets first, on macOS, Linux and remote hosts. The
 [Herdr workspace tool](tools/herdr/README.md) opens an issue's branch as a
 worktree workspace, starts its agent and sends its first prompt, once. It
@@ -402,7 +402,7 @@ each one. Every upgrade since has been a merge by hand."
 A repository keeps its own values in one
 [configuration file](plugin/CONFIGURATION.md): its gate command, reviewers,
 tracker team and labels, pull-request policy, change-area catalog. Values
-are read in [layers](GLOSSARY.md), for the person, the repository and the
+are read in [layers](GLOSSARY.md#configuration-layer), for the person, the repository and the
 single run. Every field is documented with its default and the skills that
 read it, and the audit checks the configuration against the repository.
 Each binding to a named tool stands behind an interface. The skills reach

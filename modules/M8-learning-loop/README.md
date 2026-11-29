@@ -17,7 +17,7 @@ jig: it applies to *any* evaluable agent behavior, not just review.
 > Every significant miss (by a reviewer, gate, or agent) is **classified**
 > against a taxonomy, **filed with a durable identifier**, **reconstructed as a
 > replayable [eval fixture](../../GLOSSARY.md)** that pins the *pre-fix* state,
-> and **answered with an additive [lens](../../GLOSSARY.md)** (a check appended,
+> and **answered with an additive [lens](../../GLOSSARY.md#review-lens)** (a check appended,
 > never a rewrite). A fixture joins the **regression corpus only after a live
 > run validates** it (`required: false` until then). Lenses are **kept or
 > killed by measurement**, not opinion. **Reflection records are

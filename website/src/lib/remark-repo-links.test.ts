@@ -1,4 +1,6 @@
 import { expect, test } from "bun:test";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fromMarkdown } from "mdast-util-from-markdown";
 import { PAGE_NAMES, remarkRepoLinks } from "./remark-repo-links.ts";
@@ -96,4 +98,43 @@ test("glossary list items keep their entry id even with a leading inline <a id>"
   expect(list?.children[0]?.data).toEqual({
     hProperties: { id: "model-tier" },
   });
+});
+
+test("a bare glossary link whose text names several entries fails, naming the page and the entries", () => {
+  const glossary = [
+    "## Terms",
+    "",
+    "- **Provider account** — an account that pays for model use.",
+    "- **Workspace provider** — what opens a workspace.",
+    "- **Drift** — a copy that no longer matches.",
+    "",
+  ].join("\n");
+  const root = mkdtempSync(join(tmpdir(), "glossary-ambiguity-"));
+  try {
+    writeFileSync(join(root, "GLOSSARY.md"), glossary);
+    const run = (markdown: string) => {
+      const tree = fromMarkdown(markdown);
+      remarkRepoLinks({ repoRoot: root })()(tree as never, {
+        path: join(root, "FEATURES.md"),
+      });
+      return tree;
+    };
+    expect(() => run("Opens through a [provider](GLOSSARY.md).\n")).toThrow(
+      'FEATURES.md: the glossary link "provider" names 2 entries (provider-account, workspace-provider); name one, as GLOSSARY.md#<anchor> or by its full term',
+    );
+    const named = run(
+      "A [provider](GLOSSARY.md#workspace-provider), a [workspace provider](GLOSSARY.md) and [drift](GLOSSARY.md).\n",
+    ) as { children: { children: { url?: string }[] }[] };
+    expect(
+      named.children[0]?.children
+        .filter((c) => c.url !== undefined)
+        .map((c) => c.url),
+    ).toEqual([
+      "/glossary/#workspace-provider",
+      "/glossary/#workspace-provider",
+      "/glossary/#drift",
+    ]);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
 });

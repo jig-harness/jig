@@ -102,7 +102,7 @@ units off the webhook listener's event loop.
   Node-only module and touches no local file. A gate reads the core's
   imports, and those of every shared module it imports, and fails on any
   of these.
-- [Adapters](../../GLOSSARY.md) run the core. The first is the process
+- [Adapters](../../GLOSSARY.md#port-and-adapter) run the core. The first is the process
   adapter: `jig hub serve`, a Bun process with SQLite, also shipped as a
   container image. The second is a Cloudflare adapter: Workers, with one
   Durable Object per partition, and alarms and cron triggers. It stays

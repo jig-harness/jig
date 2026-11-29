@@ -144,7 +144,7 @@ Any change to an integration is reviewed against these obligations.
 
 ## Extraction (decisions-become-checks)
 
-[Gates](../../GLOSSARY.md) hold what a script can see, each a
+[Gates](../../GLOSSARY.md#quality-gate) hold what a script can see, each a
 [ratchet](../../GLOSSARY.md) over the calls that predate the rule:
 `scripts/check-outbound-boundary.ts` fails a call that leaves by any door
 but a transport (obligation 1), and `scripts/check-query-cost.ts` fails a
@@ -154,7 +154,7 @@ and 6: a transport cannot send without the budget, cannot return without a
 ledger entry, and cannot fail outside the classes. Tests with a fake of each
 system hold obligations 2 and 7 by counting requests and by reading what a
 tick reports when a system refuses. The review skill's integration
-[lens](../../GLOSSARY.md) asks each obligation as a question of any change
+[lens](../../GLOSSARY.md#review-lens) asks each obligation as a question of any change
 in the integrations' change area. Each of these arrives with the step of the design
 that builds it; until then review holds the obligation.
 
