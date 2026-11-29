@@ -317,11 +317,12 @@ const aged = run(10, {
 const window = Array.from({ length: 20 }, (_, i) =>
   run(80 + i, { createdAt: isoFromMs(NOW - (20 - i) * 2 * 60_000) }),
 );
-const since = encodeURIComponent(`>=${aged.startedAt}`);
+const since = encodeURIComponent(`>${aged.startedAt}`);
 const answers = (
   pending: RunFacts,
   over: {
     held?: RunFacts[];
+    running?: RunFacts[];
     completed?: number;
     cancelled?: number;
     listed?: RunFacts[];
@@ -336,7 +337,7 @@ const answers = (
     workflow_runs: (over.held ?? [aged]).map(rest),
   },
   [runsOf("branch=main&status=in_progress&per_page=20")]: {
-    workflow_runs: [],
+    workflow_runs: (over.running ?? []).map(rest),
   },
   [runsOf(`branch=main&status=completed&created=${since}&per_page=1`)]: {
     total_count: over.completed ?? 89,
@@ -360,8 +361,8 @@ test("a holder older than the newest runs read: reads the current run stuck once
   expect(asked.slice(3)).toEqual([
     runsOf("branch=main&status=in_progress&per_page=20"),
     runsOf("branch=main&status=waiting&per_page=20"),
-    runsOf(`branch=main&status=completed&created=${since}&per_page=1`),
     runsOf(`branch=main&status=cancelled&created=${since}&per_page=1`),
+    runsOf(`branch=main&status=completed&created=${since}&per_page=1`),
   ]);
 });
 
@@ -438,4 +439,47 @@ test("a holder older than the newest runs read: refuses a lookup answer that is 
     NOW,
   );
   expect(!read.ok && read.failure.code).toBe("unreadable");
+});
+
+test("a holder older than the newest runs read: a running one is found too", async () => {
+  const running = { ...aged, status: "in_progress" };
+  const read = await readDeployRun(
+    100,
+    forge(answers(waiting(60_000), { held: [], running: [running] }), []),
+    NOW,
+  );
+  expect(read.ok && read.value.state).toBe("stuck");
+  expect(read.ok && read.value.holder?.status).toBe("in_progress");
+});
+
+test("a holder older than the newest runs read: a run in view that ended otherwise needs no count", async () => {
+  const asked: string[] = [];
+  const listed = [run(99, { conclusion: "success" }), ...window.slice(0, 19)];
+  const read = await readDeployRun(
+    100,
+    forge(answers(waiting(60_000), { listed }), asked),
+    NOW,
+  );
+  expect(read.ok && read.value.state).toBe("moving");
+  expect(read.ok && read.value.before).toContain("success");
+  expect(asked).toHaveLength(5);
+});
+
+test("a holder older than the newest runs read: a run cancelled between the two counts never makes it stuck", async () => {
+  // One run since the holder succeeded; another is cancelled after the first count.
+  const counts = { completed: 5, cancelled: 4 };
+  const fixed = forge(answers(waiting(60_000)), []);
+  let counted = 0;
+  const racing: ForgeRead = async (path) => {
+    const status = /status=(completed|cancelled)&created=/.exec(path)?.[1];
+    if (status !== "completed" && status !== "cancelled") return fixed(path);
+    const total = counts[status];
+    if (++counted === 1) {
+      counts.completed += 1;
+      counts.cancelled += 1;
+    }
+    return ok({ total_count: total });
+  };
+  const read = await readDeployRun(100, racing, NOW);
+  expect(read.ok && read.value.state).toBe("moving");
 });

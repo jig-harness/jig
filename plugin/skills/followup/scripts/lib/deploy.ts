@@ -37,7 +37,7 @@
  * the workflow has, the branch's running and waiting runs are read, one page
  * each. A holder found that way is older than every run the newest page
  * shows, so the runs finished since it started are counted, not listed: the
- * forge's count of those that completed and of those cancelled must agree,
+ * forge's count of those cancelled, then of those completed, must agree,
  * and a count at the forge's search bound cannot be trusted. The age is then
  * the oldest waiting run seen, which never overstates it.
  *
@@ -325,7 +325,9 @@ export async function readDeployRun(
     ...older.value.filter((r) => !parsed.some((p) => p.id === r.id)),
   ];
   const found = classifyRun(run, jobs, runs, nowMs, stuckAfterMs);
-  if (found.holder === null) return ok(found);
+  // A run in view that ended otherwise already says the queue is not held.
+  if (found.holder === null || found.before.some((c) => c !== "cancelled"))
+    return ok(found);
   const counted = await countFinishedSince(run, found.holder, read);
   if (!counted.ok) return counted;
   return ok(classifyRun(run, jobs, runs, nowMs, stuckAfterMs, counted.value));
@@ -375,13 +377,19 @@ async function readHolding(
   return ok(found);
 }
 
-/** The forge's counts of `run`'s branch runs finished since `holder` started. */
+/**
+ * The forge's counts of `run`'s branch runs finished since `holder` started.
+ * The forge filters on creation, so these are the runs created after the
+ * holder's current attempt started: strictly after, so the holder itself is
+ * never counted. A run created before a rerun of the holder and started after
+ * it is seen in the newest runs but not counted here.
+ */
 async function countFinishedSince(
   run: RunFacts,
   holder: RunFacts,
   read: ForgeRead,
 ): Promise<Outcome<FinishedSince, "unreadable" | "rate-limited">> {
-  const since = encodeURIComponent(`>=${holder.startedAt}`);
+  const since = encodeURIComponent(`>${holder.startedAt}`);
   const count = async (
     status: string,
   ): Promise<Outcome<number, "unreadable" | "rate-limited">> => {
@@ -397,11 +405,12 @@ async function countFinishedSince(
           `the forge's count of workflow ${run.workflowId}'s ${status} runs is not a number`,
         );
   };
-  // Completed first: a run cancelled between the two reads leaves the
-  // counts apart, which reads moving, never stuck.
-  const completed = await count("completed");
-  if (!completed.ok) return completed;
+  // Cancelled first: the completed runs include the cancelled ones and both
+  // counts only grow, so a run that finishes between the two reads, however
+  // it ends, leaves completed above cancelled, which reads moving, never stuck.
   const cancelled = await count("cancelled");
   if (!cancelled.ok) return cancelled;
+  const completed = await count("completed");
+  if (!completed.ok) return completed;
   return ok({ completed: completed.value, cancelled: cancelled.value });
 }
