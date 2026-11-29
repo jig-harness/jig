@@ -1,7 +1,10 @@
 /**
  * The identity check before a launch: the drive's own resolver on the
- * account's environment, then, for a Claude subscription, its sign-in, and
- * for a provider account, its credential (`provider-check.ts`).
+ * account's environment, then, for a Claude subscription, its sign-in. A
+ * provider account's identity is derived from its credential reference, so
+ * its check needs no secret: the tick never runs the credential command,
+ * and the launch's wrapper resolves the credential once
+ * (`provider-launch.ts`).
  */
 import { harnessNamed } from "../../../shared/agent-harness/index.ts";
 import { claudeCode } from "../../../shared/agent-harness/claude-code.ts";
@@ -11,7 +14,7 @@ import type { LaneWait } from "../types.ts";
 import { prelaunchSignIn } from "./account-sign-in.ts";
 import { settleMs, timeLeftMs } from "./launch-deadline.ts";
 import type { ApplyState } from "./launch.ts";
-import { prelaunchCredential } from "./provider-check.ts";
+import { withheldNames } from "../credential-env.ts";
 
 /** An identity check's answer, or that the tick has no time for one: a deferral, not a verdict on the account. */
 export type IdentityAnswer =
@@ -37,19 +40,17 @@ export async function identityOf(
     state.runtime.name === "process"
       ? (state.machine.process ?? { envKeep: [] })
       : undefined;
-  const identity = await checkIdentity(slots.account, timeoutSec, settings);
+  const identity = await checkIdentity(
+    slots.account,
+    timeoutSec,
+    settings,
+    withheldNames(state.machine),
+  );
   const remaining = timeLeftMs(state);
-  if (slots.account.provider !== undefined)
-    return prelaunchCredential(
-      state,
-      slots.account,
-      identity,
-      remaining === null ||
-        remaining >=
-          settleMs(state.machine.credentials?.credentialTimeoutMs ?? 0),
-    );
   if (
     !identity.ok ||
+    // A provider account has no login to probe: its credential is the wrapper's to resolve.
+    slots.account.provider !== undefined ||
     harnessNamed(slots.account.vendor)?.capabilities.signInProbe !== true ||
     // prelaunchSignIn probes Claude Code's login; another harness needs its own probe first.
     slots.account.vendor !== claudeCode.name

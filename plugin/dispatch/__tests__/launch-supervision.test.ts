@@ -67,6 +67,7 @@ it.skipIf(
     const record = earlierRecord(w, {
       id: "20261104T090000Z-bbbbbbbb",
       account: "a",
+      credentialEnv: [],
     });
     const stage = join(w.root, "stage.ts");
     const pidFile = join(w.root, "stage-pid");

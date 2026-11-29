@@ -213,7 +213,7 @@ writeRecord({
   configDir: join(process.cwd(), "selected-account"), wallBackoffMs: 3600000,
   facts: "fixture", createdAt: Temporal.Now.instant().toString(), replaces: null,
   workspace: ws, attempts: [], agentId: null, model: null, effort: null,
-  released: false, command: null, marker: null, mark: named.mark,
+  released: false, command: null, marker: null, mark: named.mark, credentialEnv: [],
 });
 const started = await runtime.launch(ws, { kind: "headless", record: id,
   title: named.name, mark: named.mark }, "fixture", token);

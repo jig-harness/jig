@@ -82,6 +82,13 @@ export interface HarnessEnvironment {
   isSessionMarker(name: string): boolean;
   /** The variables the harness's own session would carry on `configDir`, for a child that must read as running inside it. */
   sessionMarkers(configDir: string): Record<string, string>;
+  /**
+   * The paths under the configuration directory, relative to it, where the
+   * program keeps what its sessions said and touched: transcripts, file
+   * snapshots, debug logs, history. Each entry in them that belongs to one
+   * session carries that session's id in its name.
+   */
+  sessionStores: readonly string[];
 }
 
 /**

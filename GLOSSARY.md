@@ -1994,15 +1994,24 @@ make, use the entry's term instead.
 - **Model tier** — the cost class of model an agent or
   skill runs on, named by role: *Judgment*, Strategic, Execution or *Scout*;
   it is not chosen from how important the job sounds.
-  In agent and skill metadata the tier follows from the model pin, as the
-  [model routing policy](modules/M0-instruction-architecture/reference/model-routing-policy.md)
-  sets out; a separately declared tier is checked only where the metadata
-  carries one. That pinning rule applies to agent and skill metadata. Shared
-  routing configuration instead classifies models for shared model selection:
-  its declarations are per runtime and can name a known family spelling or an
-  exact model identifier. For one runtime, every surviving declaration of the
-  same family or exact identifier — from `routing.model_tiers` or its older
-  spelling `routing.family_tiers` — must agree on its tier; conflicting
+  It is declared at one of the
+  [model routing policy](modules/M0-instruction-architecture/reference/model-routing-policy.md#declaration-points-and-the-baseline)'s
+  declaration points, and nowhere else (a *declaration point* is a surface
+  where a model's tier may be written and checked; the policy lists them, and
+  the layer-specific record of a Judgment admission and its baseline is a
+  separate source). In agent and skill metadata (and a
+  skill's judgment-pass setting) the tier follows from the model pin, a
+  *family alias*; a separately declared tier is checked only where the
+  metadata carries one. The routing configuration's model table is a
+  further declaration point: it declares no pin, but names per runtime the
+  model each *complexity tier* runs on, a family alias or an exact model
+  identifier; on a runtime with a list of known families, the configuration
+  loader refuses one whose tier it cannot tell. A model the dispatcher or a
+  skill passes from that table fills only a model field an agent's or a
+  skill's definition leaves open, so it never overrides a pin. For one
+  runtime, every surviving declaration of the same family or exact
+  identifier — from `routing.model_tiers` or its older spelling
+  `routing.family_tiers` — must agree on its tier; conflicting
   declarations are refused. A listed family alias or release identifier uses
   the plugin's known-family classification without a declaration. When both
   declaration keys name the same model with the same tier, the modern key's
@@ -2566,19 +2575,30 @@ make, use the entry's term instead.
   account pays the program's vendor a flat fee. It names a harness, a
   provider, a base URL (optional for Anthropic on Claude Code and OpenAI on Codex), a *credential reference* and, for a key billed by
   the token, a *spend cap*. A launch on a provider account carries that
-  credential and no other provider's key. The machine file accepts it
-  today, and the dispatcher reports it as configured and not admitted while
-  the provider admission hold stands, which comes off once the
-  endpoint-routing, redaction and original-transcript work lands. Behind
-  the hold its *spend cap* is enforced and a provider's refusal parks the
-  account by its class: until the reset for a rate limit, until the next
+  credential and no other provider's key, routed through the *routing
+  namespace*. The dispatcher admits it for a harness and provider pair it
+  knows how to authenticate, and reports any other pair as configured and
+  not admitted. Its *spend cap* is enforced and a provider's refusal parks
+  the account by its class: until the reset for a rate limit, until the next
   day for credit that is spent
   ([plugin/CONFIGURATION.md](plugin/CONFIGURATION.md#provider-accounts),
   [design/provider-accounts.md](design/provider-accounts.md)).
 - **Credential reference** — the name of a secret in a store, such as
   `op://Vault/item/field`, written in configuration where the secret itself
   would otherwise go. A command the host configures turns the reference
-  into the value at the moment it is needed, so the configuration never holds the value. A copy of a session's transcript masks the exact value wherever it is written, but a partial value can remain (the original transcript's retention is pending work). A *provider account*'s credential is one.
+  into the value at the moment it is needed, so the configuration never holds the value. A copy of a session's transcript masks the exact value wherever it is written, but a field that ends partway through the value can still hold a part of it; the harness's original transcript is removed once the launch ends. A *provider account*'s credential is one.
+- **Routing namespace** — the environment variables that decide where an
+  *agent harness* sends its model requests and how it authenticates: every
+  name under a vendor's prefix (`ANTHROPIC_…`, `OPENAI_…`), the cloud
+  switches and the vendors' login tokens. The *dispatcher* copies none of
+  them from the host into a launch: a subscription account's launch carries
+  none, and a *provider account*'s carries exactly what the dispatcher's
+  routing table sets for its harness and provider, so a host's own settings
+  cannot send a repository's code to a provider its *provider allow list*
+  does not name. It covers the environment a launch starts with: a
+  checkout's own harness settings can still set one inside a pass, with the
+  same trust as the checkout's hooks
+  ([design/provider-accounts.md](design/provider-accounts.md#the-routing-environment)).
 - **Agent harness** — the program that runs an AI model as an agent: it
   reads the prompt, calls the tools, edits files and ends with a result.
   Claude Code and Codex are the harnesses Jig supports. Jig
@@ -2596,8 +2616,7 @@ make, use the entry's term instead.
   ceiling for one run. A launch the day's remaining amount does not cover
   is refused before it starts, and the cost the harness reports goes into
   the *cost ledger*. It bounds what is admitted, and a pass that finishes
-  over its reservation is not stopped. Enforced behind the *provider
-  account*'s admission hold
+  over its reservation is not stopped
   ([plugin/CONFIGURATION.md](plugin/CONFIGURATION.md#the-spend-cap-a-passs-cost-and-a-providers-refusal),
   [design/provider-accounts.md](design/provider-accounts.md)).
 - **Harness profile** — the configuration a stage's *agent harness* runs
