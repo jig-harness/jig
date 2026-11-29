@@ -188,7 +188,7 @@ async function openOnMachine(
       "changed",
       "the machine file is absent, so the variables no pass may carry are unknown",
     );
-  openLaunch(record.id, withheldNames(machine.value));
+  openLaunch(record.id, withheld);
   const provider = record.provider;
   if (provider === undefined) return ok(undefined);
   return resolveLaunchCredential({ ...record, provider }, machine.value);

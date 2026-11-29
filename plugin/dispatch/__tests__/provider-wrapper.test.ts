@@ -232,6 +232,87 @@ it.skipIf(process.platform === "win32")(
 );
 
 it.skipIf(process.platform === "win32")(
+  "withholds credential variables removed after a provider launch was admitted",
+  async () => {
+    const w = world();
+    current = w;
+    const configDir = join(w.root, "config-router");
+    mkdirSync(configDir, { recursive: true });
+    const command = join(w.root, "credential.ts");
+    writeFileSync(
+      command,
+      `process.stdout.write(${JSON.stringify(`${SENTINEL}\n`)});\n`,
+    );
+    mkdirSync(join(w.home, ".jig"), { recursive: true });
+    writeFileSync(
+      join(w.home, ".jig", "dispatch.yaml"),
+      dump({
+        repositories: [{ path: w.repo, stages: ["rearm"] }],
+        credential_command: [process.execPath, command],
+        accounts: [
+          {
+            name: "router",
+            kind: "provider",
+            harness: "claude-code",
+            provider: "openrouter",
+            base_url: "https://openrouter.ai/api",
+            credential: REFERENCE,
+            spend_cap: { daily: "20.00" },
+            config_dir: configDir,
+          },
+        ],
+      }),
+    );
+    const id = "20261123T080000Z-abcdef24";
+    earlierRecord(w, {
+      id,
+      account: "router",
+      token: "the-token",
+      configDir,
+      credentialEnv: [VAULT],
+      provider: {
+        provider: "openrouter",
+        harness: "claude-code",
+        baseUrl: "https://openrouter.ai/api",
+        identity: providerIdentity(
+          "openrouter",
+          REFERENCE,
+          "https://openrouter.ai/api",
+        ),
+      },
+    });
+    writeFileSync(join(w.dir, "drive-env"), VAULT);
+    const child = Bun.spawn(
+      [
+        process.execPath,
+        "--no-env-file",
+        `--config=${BUNFIG}`,
+        RUN_TS,
+        id,
+        "the-token",
+      ],
+      {
+        cwd: w.repo,
+        env: { ...w.env, [VAULT]: "vault-session-fixture" },
+        stdout: "pipe",
+        stderr: "pipe",
+      },
+    );
+    const [stdout, stderr, exitCode] = await Promise.all([
+      new Response(child.stdout).text(),
+      new Response(child.stderr).text(),
+      child.exited,
+    ]);
+    expectSpawnExit({ exitCode, stdout, stderr }, 0);
+    const stage = JSON.parse(
+      readFileSync(join(w.dir, "drive-env.json"), "utf8"),
+    ) as Record<string, string | null>;
+    expect(stage[VAULT]).toBeNull();
+  },
+  60_000,
+);
+
+it.skipIf(process.platform === "win32")(
   "uses the admitted credential-variable list when a subscription wrapper loses the machine file",
   async () => {
     const w = world();
