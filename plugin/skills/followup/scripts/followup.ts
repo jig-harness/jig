@@ -61,9 +61,14 @@ import {
   siblingSkill,
 } from "../../../shared/consumer.ts";
 import { valueAt } from "../../../shared/config-layers.ts";
+import { swallow } from "../../../shared/errors.ts";
 import { attempt, failed, type Outcome } from "../../../shared/outcome.ts";
 import { currentMs, isoFromMs } from "../../../shared/time.ts";
-import { ghRunFailure } from "../../../shared/outbound/github.ts";
+import {
+  ghResponseStatus,
+  ghRunFailure,
+  type GhRun,
+} from "../../../shared/outbound/github.ts";
 import { failedBy } from "../../../shared/outbound/failure.ts";
 import {
   ghCall,
@@ -692,6 +697,47 @@ async function releaseCommand(args: string[]): Promise<number> {
   return 0;
 }
 
+/** Whether GitHub says a run is not in this workflow-level concurrency group. */
+export function isAbsentWorkflowGroup(
+  path: string,
+  response: GhRun & { stdout?: string },
+): boolean {
+  return (
+    /\/actions\/concurrency_groups\/[^/?]+\?[^#]*\bahead_of_run=/.test(path) &&
+    (ghRunFailure(response)?.code === "not-found" ||
+      responseStatus(response) === 422)
+  );
+}
+
+/**
+ * The status of a failed call: the one the client captured, else the
+ * `status` the forge's own JSON error body carries, which stays readable
+ * when budget governance is off and no headers are captured.
+ */
+function responseStatus(response: GhRun & { stdout?: unknown }): number | null {
+  const captured = ghResponseStatus(response);
+  if (captured !== null) return captured;
+  // A held, unstarted, timed-out or overflowed run produced no complete
+  // answer, so whatever its stdout holds is not the forge's status.
+  if (
+    response.held !== undefined ||
+    response.spawnFailed === true ||
+    response.timedOut ||
+    response.bufferExceeded === true
+  )
+    return null;
+  if (typeof response.stdout !== "string") return null;
+  try {
+    const body: unknown = JSON.parse(response.stdout);
+    if (typeof body !== "object" || body === null) return null;
+    const status = Number((body as { status?: unknown }).status);
+    return Number.isInteger(status) ? status : null;
+  } catch (err) {
+    swallow(err, "the forge's error body is not JSON");
+    return null;
+  }
+}
+
 /** `gh api <path>` in the repository, parsed. */
 function forgeRead(dir: string): ForgeRead {
   return async (path) => {
@@ -703,6 +749,11 @@ function forgeRead(dir: string): ForgeRead {
         failure,
         `RATE-LIMITED until ${isoFromMs(failure.until ?? 0)}: ${failure.reason}`,
       );
+    // `ahead_of_run` returns 422 when this run has only job-level membership
+    // in a listed group. That is equivalent to an inactive group's 404: this
+    // group cannot hold the workflow run, so another listed group may still.
+    if (failure !== null && isAbsentWorkflowGroup(path, r))
+      return failed("not-in-group", `gh api ${path}: ${failure.reason}`);
     if (failure !== null)
       return failedBy(
         "unreadable",
