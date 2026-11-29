@@ -184,7 +184,7 @@ source file on its own (`RES-001` is not found in `RES-0010`;
 of the registry (a client's union of codes, a runtime array, a message
 catalog) names every code, so it is not evidence that any of them is used;
 pass each with `--generated`, or give it a generated header. An
-[orphan](../../../../GLOSSARY.md) is a registered code with no reference. A
+[orphan](../../../../GLOSSARY.md#orphan-code) is a registered code with no reference. A
 [reverse orphan](../../../../GLOSSARY.md) is a match of the format in a
 document that no registry entry declares. The scan is textual: a comment
 that names a code counts as a reference, so the audit under-reports where

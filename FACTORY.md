@@ -310,7 +310,7 @@ repository without them gives the skills little to work from.
 - **Fitted to how the organization works.** A team adopts one module at a
   time, and no module needs another at its strictest level. The
   organization's own values live in its
-  [configuration](plugin/CONFIGURATION.md), read in [layers](GLOSSARY.md):
+  [configuration](plugin/CONFIGURATION.md), read in [layers](GLOSSARY.md#configuration-layer):
   the command that runs its checks, its reviewers, its tracker's team and
   labels. The skills read it when they run, and the audit checks it against
   the repository. Where a skill needs a named tool, an interface stands

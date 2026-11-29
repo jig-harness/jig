@@ -5,7 +5,7 @@ status: approved
 description: "Jig adds an optional shared control plane, the hub: a portable core behind small ports, its state partitioned per repository and per host, run by a process adapter (Bun and SQLite, in a container under its own OS user on a machine that runs sessions) and then a Cloudflare adapter, fed by the forge's and the tracker's signed webhooks with coalesced reads, a re-validation of active targets and an hourly reconciliation sweep, the only reader of the forge and the tracker for enrolled dispatchers, and a change feed that wakes dispatchers instead of their polling, and drives too where their polling proves to matter; hosts confirm every fact that gates a write on the forge at use and pin the hub's identity at enrollment; building it waits on a week's measurement of what hosts spend; it puts claims with leases in front of the forge and tracker claims, notices a stopped host, serves one view of every host and may offer work; no level of use requires it, hosts keep authority and their own credentials, and a hub that is down returns its hosts to dispatching alone"
 lifecycle: permanent
 version: "1.4"
-last_updated: 2026-11-17
+last_updated: 2026-11-29
 owner: maintainers
 decision_date: 2026-11-17
 supersedes: ~
@@ -102,7 +102,7 @@ units off the webhook listener's event loop.
   Node-only module and touches no local file. A gate reads the core's
   imports, and those of every shared module it imports, and fails on any
   of these.
-- [Adapters](../../GLOSSARY.md) run the core. The first is the process
+- [Adapters](../../GLOSSARY.md#port-and-adapter) run the core. The first is the process
   adapter: `jig hub serve`, a Bun process with SQLite, also shipped as a
   container image. The second is a Cloudflare adapter: Workers, with one
   Durable Object per partition, and alarms and cron triggers. It stays

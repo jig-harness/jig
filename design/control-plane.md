@@ -92,7 +92,7 @@ These rules keep each level whole:
 ### What the hub is
 
 The hub is one service: a [portable core](../GLOSSARY.md) that holds all
-of its logic, and an [adapter](../GLOSSARY.md) that runs the core on one
+of its logic, and an [adapter](../GLOSSARY.md#port-and-adapter) that runs the core on one
 kind of platform. The core reaches the world only through a few small
 [ports](../GLOSSARY.md) (storage, serving requests, scheduling, outbound
 calls and observability), and each adapter implements them for its
@@ -607,7 +607,7 @@ hub's identity key ([Reaching the hub](#reaching-the-hub-only-the-webhook-path-i
 - **Versions.** The hub answers every host whose plugin was released
   within 60 days of its own, in either direction, and refuses one outside
   that window with a coded failure that sends the host to the level below
-  and raises a [need](../GLOSSARY.md) on it. A change the capability flags
+  and raises a [need](../GLOSSARY.md#need-class) on it. A change the capability flags
   cannot carry takes `/v2/`, served beside `/v1/` for 60 days. A hub is
   upgraded before its hosts.
 
@@ -940,7 +940,7 @@ metrics `health` serves and the dashboard. An OpenTelemetry collector and
 an external heartbeat monitor are settings, off by default. That is an
 exception to M11's external-monitor invariant, and the hosts are the
 independent watcher that stands in for it: a host that cannot reach its
-hub raises a [need](../GLOSSARY.md) on its own receipt and dashboard
+hub raises a [need](../GLOSSARY.md#need-class) on its own receipt and dashboard
 within 30 minutes ([Owner duties](#owner-duties)), so a hub that dies
 is noticed by something that does not depend on it. A team that wants the
 monitor sets it, and a setting that names one is checked to be wired.
@@ -1198,7 +1198,7 @@ writes, the steward and reflection findings pause, while drives and
 pickups go on. So the hub is assumed available as a single machine is,
 not more: a host that has not reached the hub for 30 minutes, owner or
 not and from the first wave, which has no owner leases, raises a
-[need](../GLOSSARY.md) on its own receipt and dashboard, so the person who
+[need](../GLOSSARY.md#need-class) on its own receipt and dashboard, so the person who
 runs the hub is told by the hosts even when the hub cannot tell anyone,
 and that person either restores the hub or takes the repository off it
 as above.

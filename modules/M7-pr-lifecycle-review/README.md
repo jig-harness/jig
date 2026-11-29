@@ -26,7 +26,7 @@ automation, and the human checkpoints kept explicit.
 > catalog), not by reviewer memory. Every review comment ends **resolved with
 > an audit trail** — in one of a **closed set of terminal states, declared by
 > the author rather than inferred from prose** — before merge. Review is a
-> **loop over [rounds](../../GLOSSARY.md)**, and its stop condition is a round
+> **loop over [rounds](../../GLOSSARY.md#review-round)**, and its stop condition is a round
 > that finds nothing left, not a single pass. **The lifecycle does not stop at
 > the merge**: after it, each class of residual obligation (the tracker
 > state, deferred findings, out-of-tree actions, temporary scaffolding, live

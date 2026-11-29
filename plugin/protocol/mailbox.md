@@ -2,7 +2,7 @@
 
 Version 1 · stable
 
-A [drive](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md) (the
+A [drive](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md#pr-drive-loop) (the
 loop that works a pull request's review rounds until it is ready to merge)
 runs headless, with nobody at its keyboard. Its mailbox is the one way to
 steer or stop it while it runs: a person, the session that started the
