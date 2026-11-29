@@ -697,12 +697,34 @@ async function releaseCommand(args: string[]): Promise<number> {
 }
 
 /** Whether GitHub says a run is not in this workflow-level concurrency group. */
-export function isAbsentWorkflowGroup(path: string, response: GhRun): boolean {
+export function isAbsentWorkflowGroup(
+  path: string,
+  response: GhRun & { stdout?: string },
+): boolean {
   return (
     /\/actions\/concurrency_groups\/[^/?]+\?[^#]*\bahead_of_run=/.test(path) &&
     (ghRunFailure(response)?.code === "not-found" ||
-      ghResponseStatus(response) === 422)
+      responseStatus(response) === 422)
   );
+}
+
+/**
+ * The status of a failed call: the one the client captured, else the
+ * `status` the forge's own JSON error body carries, which stays readable
+ * when budget governance is off and no headers are captured.
+ */
+function responseStatus(response: GhRun & { stdout?: unknown }): number | null {
+  const captured = ghResponseStatus(response);
+  if (captured !== null) return captured;
+  if (typeof response.stdout !== "string") return null;
+  try {
+    const body: unknown = JSON.parse(response.stdout);
+    if (typeof body !== "object" || body === null) return null;
+    const status = Number((body as { status?: unknown }).status);
+    return Number.isInteger(status) ? status : null;
+  } catch {
+    return null;
+  }
 }
 
 /** `gh api <path>` in the repository, parsed. */

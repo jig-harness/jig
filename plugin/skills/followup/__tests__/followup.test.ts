@@ -20,6 +20,25 @@ test("continues past a job-level concurrency group for ahead_of_run", () => {
   ).toBe(true);
 });
 
+test("reads a 422 from the error body when no status was captured", () => {
+  const { httpStatus: _captured, ...bare } = response(422);
+  const path =
+    "repos/{owner}/{repo}/actions/concurrency_groups/deploy?ahead_of_run=42";
+  expect(
+    isAbsentWorkflowGroup(path, {
+      ...bare,
+      stdout: '{"message":"Validation Failed","status":"422"}',
+    }),
+  ).toBe(true);
+  expect(
+    isAbsentWorkflowGroup(path, {
+      ...bare,
+      stdout: '{"message":"Server Error","status":"500"}',
+    }),
+  ).toBe(false);
+  expect(isAbsentWorkflowGroup(path, bare)).toBe(false);
+});
+
 test("keeps other validation failures unreadable", () => {
   expect(
     isAbsentWorkflowGroup(
