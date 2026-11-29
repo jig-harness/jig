@@ -2145,6 +2145,19 @@ make, use the entry's term instead.
   installed as a user job needs it to remain available without a login
   session. See [dashboard availability](plugin/README.md#the-dispatcher).
 
+<a id="systemd-drop-in"></a>
+
+- **Drop-in** (systemd) — a `.conf` file whose settings systemd applies over
+  a unit file, so a host can change one setting without editing the unit. The
+  usual place is the unit's own `<unit>.d/` directory; systemd also reads
+  type-wide and dash-prefix directories such as `service.d/`. A drop-in can,
+  for example, replace a service's `ExecStart=` (the command it runs) with a
+  wrapper that resolves a secret before starting the command. A timer only
+  schedules; the command it runs is the service's, so the drop-in that
+  changes the command belongs to that service. Jig installs each timer with a
+  service of the same name, and its dispatch wake reads that service with its
+  drop-ins applied, so the tick it starts runs as the timer's would.
+
 - **Wake and waiter** — A wake asks a reader to run sooner after a command
   writes a request. The request record remains authoritative: losing the
   wake only delays reading it until the next scheduled run. A waiter is the

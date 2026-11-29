@@ -360,3 +360,49 @@ test("jig doctor hub checks the feed socket's directory", async () => {
   chmodSync(join(scratch, "doctor-feed"), 0o755);
   expect(statusOf(await doctor(file), "hub:feed")).toBe("fail");
 });
+
+test("group lookup resolves macOS Directory Services and reports missing groups", async () => {
+  const { groupId } = await import("../host-paths.ts");
+  const directory = (name: string) =>
+    name === "directory-only" ? ok("name: directory-only\ngid: 501\n") : ok("");
+  expect(groupId("directory-only", { platform: "darwin", directory })).toEqual(
+    ok(501),
+  );
+  expect(groupId("missing", { platform: "darwin", directory })).toEqual(
+    failed("unavailable", "no group named missing in Directory Services"),
+  );
+  expect(
+    groupId("missing", {
+      platform: "darwin",
+      directory: () => failed("unavailable", "lookup failed"),
+    }),
+  ).toEqual(failed("unavailable", "lookup failed"));
+});
+
+test("group lookup reports a failed or unspawnable Directory Services command", async () => {
+  const { groupId } = await import("../host-paths.ts");
+  const spawn = (result: object) => (() => result) as never;
+  const exited = groupId("g", {
+    platform: "darwin",
+    spawn: spawn({ status: 1, stdout: "", stderr: "no such group\n" }),
+  });
+  expect(exited.ok).toBe(false);
+  if (!exited.ok)
+    expect(exited.failure.reason).toContain("exit 1: no such group");
+  const error = new Error("ENOENT");
+  const broken = groupId("g", {
+    platform: "darwin",
+    spawn: spawn({ status: null, error, stdout: "", stderr: "" }),
+  });
+  expect(broken.ok).toBe(false);
+  if (!broken.ok) {
+    expect(broken.failure.reason).toContain("ENOENT");
+    expect(broken.failure.cause).toBe(error);
+  }
+  expect(
+    groupId("g", {
+      platform: "darwin",
+      spawn: spawn({ status: 0, stdout: "name: g\ngid: 7\n", stderr: "" }),
+    }),
+  ).toEqual(ok(7));
+});

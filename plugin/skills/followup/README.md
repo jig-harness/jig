@@ -71,8 +71,8 @@ follow-up again after the time the run names, and tells a person when the
 arm is still pending past `dispatch.followup_within`. A run started by hand
 reports the pending arm, and a person runs it again once the arm can
 settle. A deploy whose run cannot start is not pending: the script's
-`deploy-run` command reads a run with no jobs, behind a still-running run of its
-workflow whose queue has held cancelled runs past a bound, as `stuck` (its
+`deploy-run` command reads a run with no jobs, behind an older run of its
+workflow that is still running or waiting on an approval, however far back, and whose queue has held cancelled runs past a bound, as `stuck` (its
 workflow's concurrency group is held), and the arm records it as a step owed by a person instead of
 waiting on it.
 
