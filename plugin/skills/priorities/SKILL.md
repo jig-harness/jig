@@ -73,7 +73,7 @@ Write the proposed file to a scratch path, then compare it with the
 dispatcher's newest ranking of this repository on this host:
 
 ```sh
-bun --no-env-file --config="<skill-dir>/../../dispatch/bunfig.toml" "<skill-dir>/scripts/priorities.ts" shortlist [--repo owner/name] [--record <proposed.yaml>] [--local | --local-file <proposed-local.yaml>] [--weights <proposed-weights.yaml>] [--json]
+bun --no-env-file --config="<skill-dir>/../../dispatch/bunfig.toml" "<skill-dir>/scripts/priorities.ts" shortlist [--repo owner/name] [--record <proposed.yaml>] [--local] [--local-file <proposed-local.yaml>] [--weights <proposed-weights.yaml>] [--json]
 ```
 
 It re-ranks the same tracker snapshot with the proposed record or weights
