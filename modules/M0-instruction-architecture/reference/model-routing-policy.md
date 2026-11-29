@@ -323,7 +323,7 @@ declares.
 | Agent | `model:` in the agent's metadata, rendered into the roster | a family alias, or a value that selects no model (an inheritance selector, an absent field) | the metadata check |
 | Skill that pins a model | `model:` in that skill's own metadata | the same | the metadata check |
 | Judgment pass inside a skill | an explicit model setting in that skill's configuration | a family alias | the metadata check |
-| Routing configuration's model table | the model each complexity tier of a runtime runs on, for every stage or one stage, and an explicit tier for a model the plugin's list of families does not name or tiers differently ([Jig: `routing.models`, `routing.stages`, `routing.model_tiers`](../../../plugin/CONFIGURATION.md#routing)) | a family alias, or a model id the plugin's list of families or an explicit tier declaration classifies; a runtime with no list of families takes any model name its launch can pass | the configuration loader, which refuses, before any launch reads the table, conflicting tier declarations of one model, an explicitly declared Scout-tier model on any complexity tier, and a stricter complexity tier on a lower M0 tier than a lighter one (whenever both tiers resolve), and, only on a runtime with a list of families, a model name nothing classifies |
+| Routing configuration's model table | the model each complexity tier of a runtime runs on, for every stage or one stage, and an explicit tier for a model the plugin's list of families does not name or tiers differently ([Jig: `routing.models`, `routing.stages`, `routing.model_tiers`](../../../plugin/CONFIGURATION.md#routing)) | a family alias, or a model id the plugin's list of families or an explicit tier declaration classifies; a runtime with no list of families takes any model name its launch can pass | the configuration loader, which refuses, before any launch reads the table, conflicting tier declarations of one model, a Scout-tier model, declared or identified by the built-in family list, on any complexity tier, and a stricter complexity tier on a lower M0 tier than a lighter one (whenever both tiers resolve), and, only on a runtime with a list of families, a model name nothing classifies |
 
 #### Where a pin and the routing table meet
 
@@ -340,19 +340,21 @@ skill passing the model the routing table selects. Such a forward from the
 routing table is not an invocation-time override, on two conditions: it fills
 only a field the effective definition leaves open, so an agent's or a skill's
 own pin is kept and the routing table never replaces it; and the value is the
-one the table names, or the runtime's defined translation of it (Codex's
-`terra` launched as `gpt-5.6-terra`), never one the caller chose. Where the delegated runtime's
+one the table names, or the runtime's defined translation of it
+([mappings](../mappings.md)), never one the caller chose. Where the delegated runtime's
 model field takes only a family alias, an exact model id the table names is
 refused before the delegation, never replaced by an alias the caller picks. A
 documented built-in default is allowed only as the fallback when neither a
 configured nor routed value applies. A persistent setting that selects an
 invocation model for a Judgment pass is a skill configuration declaration,
 not a built-in default, and is checked and audited as such. Persistent
-selections for other passes are routing configuration: a tier or alias
-through the routing table, checked as it is, while a model named directly in
+selections for other passes are routing configuration: a tier or alias,
+which resolves through the routing table where the runtime has one and is
+checked as it is, while a model named directly in
 a pass-model setting (Jig: `drive.pass_model`) is read as written and is not
-table-validated; the audit finds it as a persistent setting and its model is
-classified only where the runtime's list or a tier declaration names it. An explicit one-run operator choice is
+table-validated; the audit reports it as a persistent selection outside the table, and
+its tier is known only where the runtime's list or a tier declaration names
+the model. An explicit one-run operator choice is
 also allowed: it is recorded as the operator's choice and wins over a metadata
 pin.
 
