@@ -169,15 +169,22 @@ function preparationEndsAt(tree: string): number {
 }
 
 /** Carrier answers that arrive after the scan's deadline leave holders occupied. */
+type CarrierProbe = AsyncProbeRun & { unavailableReason: () => string | null };
+
 function carrierProbe(
   probe: AsyncProbeRun,
   deadline: number,
   signal?: AbortSignal,
-): AsyncProbeRun {
+): CarrierProbe {
   const unavailable = { status: -1, stdout: "", stderr: "" };
-  return async (argv, cwd) => {
+  let unavailableReason: string | null = null;
+  const run: CarrierProbe = async (argv, cwd) => {
     const left = deadline - currentMs();
-    if (left <= 0 || signal?.aborted) return unavailable;
+    if (left <= 0 || signal?.aborted) {
+      unavailableReason ??=
+        "the carrier probe reached the runtime scan deadline";
+      return unavailable;
+    }
     const { promise, resolve: stop } =
       Promise.withResolvers<typeof unavailable>();
     const onAbort = () => stop(unavailable);
@@ -185,12 +192,19 @@ function carrierProbe(
     signal?.addEventListener("abort", onAbort, { once: true });
     try {
       const read = await Promise.race([probe(argv, cwd, left / 1000), promise]);
-      return currentMs() >= deadline || signal?.aborted ? unavailable : read;
+      if (currentMs() >= deadline || signal?.aborted) {
+        unavailableReason ??=
+          "the carrier probe reached the runtime scan deadline";
+        return unavailable;
+      }
+      return read;
     } finally {
       clearTimeout(timer);
       signal?.removeEventListener("abort", onAbort);
     }
   };
+  run.unavailableReason = () => unavailableReason;
+  return run;
 }
 
 /**
@@ -203,13 +217,13 @@ function carrierProbe(
  * started with, still counts. A listing that does not read counts as one.
  */
 async function unaccounted(
-  run: AsyncProbeRun,
+  run: CarrierProbe,
   scan: CwdScan,
   tree: string,
   known: Set<number>,
-): Promise<number> {
+): Promise<{ count: number; reason: string | null }> {
   const holders = holdersIn(scan, tree);
-  if ("unknown" in holders) return 1;
+  if ("unknown" in holders) return { count: 1, reason: holders.unknown };
   const unknown = holders.pids.filter((pid) => !known.has(Number(pid)));
   const prepared = await detachedCarriers(
     run,
@@ -217,7 +231,44 @@ async function unaccounted(
     `${HOOK_WORKTREE_ENV}=${realPath(tree)}`,
     preparationEndsAt(tree),
   );
-  return unknown.filter((pid) => !prepared.has(pid)).length;
+  return {
+    count: unknown.filter((pid) => !prepared.has(pid)).length,
+    reason: run.unavailableReason(),
+  };
+}
+
+async function describeWorkspace(
+  tree: { path: string; branch?: string | null },
+  records: ReadRecord[],
+  rows: ProcessRow[] | null,
+  join: Parameters<SessionRuntime["sessions"]>[1],
+  carriers: CarrierProbe,
+  scan: CwdScan,
+) {
+  const inTree = records.filter(
+    ({ record }) =>
+      record.workspace !== null &&
+      resolve(record.workspace.path) === resolve(tree.path),
+  );
+  const act = activity(inTree, rows);
+  const unknown = await unaccounted(carriers, scan, tree.path, act.known);
+  const branch = tree.branch ?? "";
+  const comment = inTree
+    .map(({ record }) => record.mark ?? "")
+    .filter(Boolean)
+    .join("\n");
+  return {
+    id: tree.path,
+    path: tree.path,
+    branch,
+    ...branchTargets(branch, join),
+    agents: act.agents,
+    unverifiableTerminals: unknown.count + (act.uncertain ? 1 : 0),
+    ...(unknown.reason === null ? {} : { unverifiableReason: unknown.reason }),
+    comment,
+    unread: null,
+    name: marksIn(comment).at(-1)?.name ?? branch,
+  };
 }
 
 /**
@@ -300,35 +351,16 @@ export function processRuntime(
         const workspaces = [];
         for (const tree of worktrees) {
           if (signal?.aborted) return no("the session listing was stopped");
-          const inTree = records.filter(
-            ({ record }) =>
-              record.workspace !== null &&
-              resolve(record.workspace.path) === resolve(tree.path),
-          );
-          const act = activity(inTree, rows);
-          const unknown = await unaccounted(
+          const workspace = await describeWorkspace(
+            tree,
+            records,
+            rows,
+            join,
             carriers,
             scan,
-            tree.path,
-            act.known,
           );
           if (signal?.aborted) return no("the session listing was stopped");
-          const branch = tree.branch ?? "";
-          const comment = inTree
-            .map(({ record }) => record.mark ?? "")
-            .filter(Boolean)
-            .join("\n");
-          workspaces.push({
-            id: tree.path,
-            path: tree.path,
-            branch,
-            ...branchTargets(branch, join),
-            agents: act.agents,
-            unverifiableTerminals: unknown + (act.uncertain ? 1 : 0),
-            comment,
-            unread: null,
-            name: marksIn(comment).at(-1)?.name ?? branch,
-          });
+          workspaces.push(workspace);
         }
         return { ok: true, source: SOURCE, workspaces };
       } catch (error) {

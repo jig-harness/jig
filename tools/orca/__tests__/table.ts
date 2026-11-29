@@ -136,6 +136,7 @@ export const commonDir = (path: string) =>
 export const rename = `git -C ${WT} branch -m ${ORCA_BRANCH} ${B}`;
 export const markWrite = `sh -c printf ok > ${MARK}`;
 export const takeClaim = `mkdir ${CLAIM}`;
+export const startWrite = `touch ${CLAIM}/started`;
 export const releaseClaim = `rm -rf ${CLAIM}`;
 
 /**
@@ -176,6 +177,7 @@ export const fresh: Record<string, Answer> = {
   [inspect(TOKEN)]: absent,
   [publishToken]: ok(),
   [readToken]: ok(`${TOK}\n`),
+  [startWrite]: ok(),
   [launch]: answer({ launch: { outcome: { kind: "terminal" } } }),
 };
 

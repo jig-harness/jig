@@ -45,6 +45,7 @@ import {
   RID,
   row,
   takeClaim,
+  startWrite,
   testHook,
   TOK,
   workspaceOf,
@@ -227,6 +228,7 @@ describe("the repository's create hook", () => {
     const at = calls.indexOf(HOOK);
     expect(ws.ctx.options[at]?.cwd).toBe(WT);
     expect(calls.indexOf(takeClaim)).toBeLessThan(at);
+    expect(calls.indexOf(startWrite)).toBeLessThan(at);
     expect(at).toBeLessThan(calls.indexOf(markWrite));
     expect(calls.indexOf(markWrite)).toBeLessThan(calls.indexOf(releaseClaim));
     expect(calls.indexOf(releaseClaim)).toBeLessThan(calls.indexOf(launch));

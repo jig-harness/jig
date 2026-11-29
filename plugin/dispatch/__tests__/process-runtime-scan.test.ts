@@ -85,6 +85,7 @@ console.log(JSON.stringify({
   carrierProbes: calls.filter((c) => c.length > 3).length,
   trees: listed.workspaces.length,
   timedOutHolder: boundedListing.workspaces.find((w) => w.path === holder)?.unverifiableTerminals,
+  timedOutReason: boundedListing.workspaces.find((w) => w.path === holder)?.unverifiableReason,
   unverifiable: Object.fromEntries(
     listed.workspaces.map((w) => [w.path.split("/").pop(), w.unverifiableTerminals]),
   ),
@@ -100,6 +101,9 @@ console.log(JSON.stringify({
       expect(seen.trees).toBe(WORKTREES + 1);
       expect(seen.calls).toBe(1);
       expect(seen.timedOutHolder).toBe(1);
+      expect(seen.timedOutReason).toBe(
+        "the carrier probe reached the runtime scan deadline",
+      );
       // Only the one tree with a holder asks which of them its hook started.
       expect(seen.carrierProbes).toBe(1);
       // Each worktree is judged on the one answer: only the one a process works in has a terminal.

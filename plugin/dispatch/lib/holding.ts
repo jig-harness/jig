@@ -42,7 +42,7 @@ export function holding(
   if (unreadable !== undefined)
     return {
       kind: "unknown",
-      reason: `workspace ${unreadable.path} has ${unreadable.unverifiableTerminals} terminal(s) whose agents the runtime cannot report`,
+      reason: `workspace ${unreadable.path} has ${unreadable.unverifiableTerminals} terminal(s) whose agents the runtime cannot report${unreadable.unverifiableReason === undefined ? "" : `: ${unreadable.unverifiableReason}`}`,
       workspace: unreadable.path,
     };
   const finished = mine.flatMap((w) =>
