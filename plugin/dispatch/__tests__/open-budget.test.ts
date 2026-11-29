@@ -27,7 +27,7 @@ const repo = {
 const dispatched = { name: "test", mark: "test" };
 const launch = { pr: 7, head: "feature/7", dispatched };
 const notice = { notices: "jig-dispatch-notices", dispatched };
-function state(): ApplyState {
+function state(name = "orca"): ApplyState {
   const root = mkdtempSync(join(tmpdir(), "dispatch-open-budget-"));
   roots.push(root);
   return {
@@ -39,6 +39,7 @@ function state(): ApplyState {
       repositories: [{ stages: ["notify"] }],
     } as MachineConfig,
     runtime: {
+      name,
       openWorkspace: async () => ({
         ok: true,
         detail: "opened",
@@ -66,6 +67,13 @@ it("retains the same launch allowance whether the reserved notice opens first or
       );
     expect(s.opened).toBe(4);
   }
+});
+
+it("spends the full tick allowance on launches when notifications use the process runtime", async () => {
+  const s = state("process");
+  for (let i = 0; i < 4; i++)
+    expect(await openWithinBudget(s, repo, launch)).toHaveProperty("workspace");
+  expect(await openWithinBudget(s, repo, launch)).toHaveProperty("waits");
 });
 
 it("charges failed opens to the budget too", async () => {

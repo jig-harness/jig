@@ -1,0 +1,4 @@
+{"timestamp":"2026-11-29T09:00:00.000Z","type":"session_meta","payload":{"id":"019a0000-0000-7000-8000-000000000001","cwd":"/work/tree"}}
+{"timestamp":"2026-11-29T09:00:01.000Z","type":"turn_context","payload":{"cwd":"/work/tree","model":"some-codex-model"}}
+{"timestamp":"2026-11-29T09:00:30.000Z","type":"event_msg","payload":{"type":"token_count","info":{"total_token_usage":{"input_tokens":120000,"cached_input_tokens":60000,"output_tokens":9000,"reasoning_output_tokens":4000,"total_tokens":129000}}}}
+{"timestamp":"2026-11-29T09:01:30.000Z","type":"event_msg","payload":{"type":"token_count","info":{"total_token_usage":{"input_tokens":400000,"cached_input_tokens":200000,"output_tokens":40000,"reasoning_output_tokens":10000,"total_tokens":440000}}}}

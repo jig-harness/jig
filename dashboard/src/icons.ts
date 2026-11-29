@@ -31,6 +31,7 @@ import {
   CircleSlash2,
   Clock,
   ClockAlert,
+  Coins,
   Copy,
   CopyX,
   Cpu,
@@ -264,6 +265,7 @@ export const CAUSE_ICONS = {
   "calls-failing": is(ServerCrash, "calls failing"),
   "account-sign-in": is(KeyRound, "sign-in refused"),
   "account-startup": is(TriangleAlert, "repeated startup failures"),
+  "account-credit": is(Coins, "credit spent"),
   "state-storage": is(HardDrive, "Jig state storage"),
 } satisfies Record<NeedCause, IconWord>;
 

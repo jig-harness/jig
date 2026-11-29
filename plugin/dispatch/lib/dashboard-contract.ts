@@ -131,6 +131,7 @@ export type NeedCause =
   | "tracker-unreachable"
   | "account-sign-in"
   | "account-startup"
+  | "account-credit"
   | "low-quota"
   | "calls-failing"
   | "state-storage";

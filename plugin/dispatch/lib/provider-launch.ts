@@ -40,6 +40,7 @@ import {
   withoutVariables,
 } from "./provider-environment.ts";
 import { heldCredential, holdCredential } from "./provider-held.ts";
+import { giveBackLaunch } from "./provider-spend.ts";
 import type { Ran } from "./run-stage.ts";
 
 /** The record's part of a provider account's launch; `undefined` for a subscription account. */
@@ -145,6 +146,8 @@ export async function launchCredential(
     signal: null,
     beforeStage: true,
   });
+  // Nothing started: the day's room it reserved goes back.
+  giveBackLaunch(record);
   await settle();
   return false;
 }

@@ -1,3 +1,4 @@
+import { STEWARD_INSTALLATION_FAILURE } from "./steward-runtime.ts";
 import { maskCredentials } from "../../shared/credentials.ts";
 
 /** The most output a durable digest keeps per pass. */
@@ -51,12 +52,18 @@ export function stewardNoSubmitCause(output: string): string {
   )
     return "output reports a refused skill invocation";
   if (reportsUsageLimit(output)) return "output reports a vendor usage limit";
-  if (
-    /bunfig\.toml/.test(output) &&
-    /ENOENT|Cannot find config file|no such file/i.test(output)
-  )
+  if (reportsStewardInstallationFailure(output))
     return "output reports missing installed runtime configuration";
   return output.trim() === ""
     ? "unknown; no output was retained"
     : "unknown; inspect the retained output tail";
+}
+
+/** A host preparation failure or the historical Bun error in the stage output. */
+export function reportsStewardInstallationFailure(output: string): boolean {
+  return (
+    output.startsWith(STEWARD_INSTALLATION_FAILURE) ||
+    (/bunfig\.toml/.test(output) &&
+      /ENOENT|Cannot find config file|no such file/i.test(output))
+  );
 }

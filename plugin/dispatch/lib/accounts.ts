@@ -50,6 +50,9 @@
  * the launch waits naming `provider-not-allowed`. A provider account is
  * never admitted while `PROVIDER_ADMISSION_HOLD` stands
  * (`provider-account.ts`): it is reported as configured and not admitted.
+ * Behind the hold, a pay-per-token provider account takes a launch only
+ * while its day's spend leaves room for the launch's reservation
+ * (`provider-spend.ts`), checked after its wall and before its slots.
  */
 import { resolve } from "node:path";
 import type { AccountWeights } from "./local-weights.ts";
@@ -94,6 +97,12 @@ import { accountWall, type Wall } from "./walls.ts";
 import { SECRET_VARIABLES } from "../../shared/credentials.ts";
 import { PROVIDER_IDENTITY_VARIABLE } from "../../skills/drive-pr/scripts/lib/identity.ts";
 import { providerHold } from "./provider-account.ts";
+import {
+  capNote,
+  capRefusal,
+  type SpendReading,
+  spendOf,
+} from "./provider-spend.ts";
 import {
   type AllowList,
   PROVIDER_NOT_ALLOWED,
@@ -337,6 +346,8 @@ export interface Slots {
   wall: Wall | null;
   /** A launch ended on this account's wall and the wall was never recorded: no launch is admitted until a person clears that record. */
   wallUnrecorded: boolean;
+  /** A pay-per-token provider account's day against its spend cap; `null` or absent for any other account. */
+  spend?: SpendReading | null;
 }
 
 /** The slots of the account a record bills; `undefined` when the machine file lists none. */
@@ -456,6 +467,7 @@ export function slotTable(
           }),
     wall: accountWall(account, nowMs, root),
     wallUnrecorded: unrecorded.has(account.name),
+    spend: spendOf(account, nowMs),
   }));
 }
 
@@ -477,6 +489,7 @@ export function refreshWalls(
   );
   for (const slots of table) {
     slots.wall = accountWall(slots.account, nowMs, root);
+    slots.spend = spendOf(slots.account, nowMs);
     if (unrecorded.has(slots.account.name)) slots.wallUnrecorded = true;
   }
 }
@@ -489,6 +502,7 @@ export function effectiveAccountWeight(
   return refusal !== null ||
     slots.wall !== null ||
     slots.wallUnrecorded ||
+    capRefusal(slots.spend) !== null ||
     slots.held >= slots.account.maxPerAccount
     ? 0
     : (slots.weight.configured ?? 0);
@@ -504,7 +518,8 @@ function describeSlots(table: Slots[], launch: LaunchKind): string {
       const refused = accountRefusal(s.account, launch);
       const weight = `${s.account.name} weight ${s.weight.configured ?? "unreadable"} (effective ${effectiveAccountWeight(s, refused)})`;
       if (refused !== null) return `${weight} (${refused})`;
-      return `${weight}, ${s.held}/${s.account.maxPerAccount}${s.wall === null ? "" : ` (walled until ${s.wall.resetAt})`}${s.wallUnrecorded ? " (wall not recorded)" : ""}`;
+      const capped = capRefusal(s.spend);
+      return `${weight}, ${s.held}/${s.account.maxPerAccount}${s.wall === null ? "" : ` (walled until ${s.wall.resetAt})`}${s.wallUnrecorded ? " (wall not recorded)" : ""}${capped === null ? capNote(s.spend) : ` (${capped})`}`;
     })
     .join(", ");
 }
@@ -557,6 +572,8 @@ function closed(slots: Slots, launch: LaunchKind): string | null {
   if (slots.wallUnrecorded)
     return "its wall was not recorded; it stays closed until that launch record is cleared";
   if (slots.wall !== null) return `walled until ${slots.wall.resetAt}`;
+  const capped = capRefusal(slots.spend);
+  if (capped !== null) return capped;
   return slots.held >= slots.account.maxPerAccount ? "full" : null;
 }
 
@@ -636,8 +653,16 @@ function slotWait(
         stageRefusal(s.account, launch) === null &&
         providerRefusal(s.account, allowed) !== null,
     );
-  return refusedByList
-    ? `no account the provider allow list admits has a free slot`
+  if (refusedByList)
+    return "no account the provider allow list admits has a free slot";
+  const capped = table.some(
+    (s) =>
+      !excluded.has(s.account.name) &&
+      stageRefusal(s.account, launch) === null &&
+      capRefusal(s.spend) !== null,
+  );
+  return capped
+    ? "no account has a free slot within its spend cap"
     : "no account has a free slot";
 }
 
@@ -668,6 +693,16 @@ function unallowed(
   return `${PROVIDER_NOT_ALLOWED}: ${allowed.repo}'s provider allow list admits none of the accounts that serve this launch (${refusals})`;
 }
 
+/** Why the account whose slot a takeover takes is closed to it: an unrecorded wall, a wall, or its spend cap; `null` when it is open. */
+function takenSlotBlock(slots: Slots): string | null {
+  if (slots.wallUnrecorded)
+    return `${slots.account.name}, whose slot it takes, ended on a wall that was not recorded`;
+  if (slots.wall !== null)
+    return `${slots.account.name}, whose slot it takes, is walled until ${slots.wall.resetAt}`;
+  const capped = capRefusal(slots.spend);
+  return capped === null ? null : `${slots.account.name}: ${capped}`;
+}
+
 /** A takeover uses the replaced record's account and slot only with a positive readable weight, no wall and an admitted vendor. */
 export function admitTakeover(
   table: Slots[],
@@ -692,14 +727,8 @@ export function admitTakeover(
   if (weightBlock !== null)
     return { waits: `${slots.account.name}: ${weightBlock}` };
   if (refused !== null) return { waits: `${slots.account.name}: ${refused}` };
-  if (slots.wallUnrecorded)
-    return {
-      waits: `${slots.account.name}, whose slot it takes, ended on a wall that was not recorded`,
-    };
-  if (slots.wall !== null)
-    return {
-      waits: `${slots.account.name}, whose slot it takes, is walled until ${slots.wall.resetAt}`,
-    };
+  const closedSlot = takenSlotBlock(slots);
+  if (closedSlot !== null) return { waits: closedSlot };
   // A record that no longer holds its slot gave it back: the takeover needs a free one.
   if (!holds(replaced.state) && slots.held >= slots.account.maxPerAccount)
     return {
@@ -734,14 +763,8 @@ export function admitHostDriverTakeover(
     accountRefusal(slots.account, launch) ??
     accountWeightBlock(slots);
   if (refusal !== null) return { waits: `${slots.account.name}: ${refusal}` };
-  if (slots.wallUnrecorded)
-    return {
-      waits: `${slots.account.name}, whose slot it takes, ended on a wall that was not recorded`,
-    };
-  if (slots.wall !== null)
-    return {
-      waits: `${slots.account.name}, whose slot it takes, is walled until ${slots.wall.resetAt}`,
-    };
+  const closedSlot = takenSlotBlock(slots);
+  if (closedSlot !== null) return { waits: closedSlot };
   return { admitted: slots };
 }
 

@@ -1,0 +1,381 @@
+/** A provider account's budget record, its money and its day, and the ledger row of each pass. */
+import { afterEach, describe, expect, test } from "bun:test";
+import { readFileSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { claudeCode } from "../agent-harness/claude-code.ts";
+import { codex } from "../agent-harness/codex.ts";
+import { closeDatabase } from "../records/db.ts";
+import { ledgerReport } from "../outbound/ledger.ts";
+import {
+  daySpend,
+  givePassBack,
+  launchPass,
+  meanPassCost,
+  reservePass,
+  settlePass,
+  usedMicros,
+} from "../outbound/provider-budget.ts";
+import {
+  passCost,
+  recordPassLedger,
+  stageOperation,
+} from "../outbound/provider-cost.ts";
+import {
+  capDay,
+  dollarsText,
+  microsOf,
+  nextDayStartMs,
+  pricedMicros,
+} from "../outbound/provider-money.ts";
+import { parseMs } from "../time.ts";
+
+const roots: string[] = [];
+const paths: string[] = [];
+function store(): string {
+  const root = mkdtempSync(join(tmpdir(), "jig-provider-budget-"));
+  roots.push(root);
+  const path = join(root, "budget.sqlite");
+  paths.push(path);
+  return path;
+}
+afterEach(() => {
+  for (const p of paths.splice(0)) closeDatabase(p);
+  for (const r of roots.splice(0)) rmSync(r, { recursive: true, force: true });
+});
+
+const PRICE = { input: "3.00", output: "15.00" };
+const ACCOUNT = "provider:example:0123456789ab";
+
+function fixture(name: string): string {
+  return readFileSync(
+    join(import.meta.dir, "fixtures", "provider-answers", name),
+    "utf8",
+  );
+}
+
+describe("money", () => {
+  test("dollars read as whole micro-dollars", () => {
+    expect(microsOf("20.00")).toBe(20_000_000);
+    expect(microsOf("2.5")).toBe(2_500_000);
+    expect(microsOf("0.000001")).toBe(1);
+    expect(microsOf("1.0000001")).toBeNull();
+    expect(dollarsText(1_800_000)).toBe("$1.80");
+  });
+
+  test("400,000 input and 40,000 output tokens at $3 and $15 a million are $1.80", () => {
+    expect(pricedMicros({ input: 400_000, output: 40_000 }, PRICE)).toBe(
+      1_800_000,
+    );
+  });
+
+  test("a cap's day runs midnight to midnight in its time zone", () => {
+    const at = parseMs("2026-11-29T23:30:00Z");
+    expect(capDay(at, "UTC")).toBe("2026-11-29");
+    expect(capDay(at, "Europe/Amsterdam")).toBe("2026-11-30");
+    expect(nextDayStartMs(at, "UTC")).toBe(parseMs("2026-11-30T00:00:00Z"));
+    expect(nextDayStartMs(at, "Europe/Amsterdam")).toBe(
+      parseMs("2026-11-30T23:00:00Z"),
+    );
+    // A zone whose offset is not a whole hour needs nothing special.
+    expect(nextDayStartMs(at, "Asia/Kolkata")).toBe(
+      parseMs("2026-11-30T18:30:00Z"),
+    );
+  });
+});
+
+describe("a pass's cost", () => {
+  test("a pass with no provider-reported cost is costed from the configured price, as an estimate", () => {
+    const usage = claudeCode.usage(
+      fixture("claude-code-transcript-usage.jsonl"),
+    );
+    expect(usage).toEqual({
+      ok: true,
+      value: {
+        inputTokens: 400_000,
+        outputTokens: 40_000,
+        model: "some-model",
+        costUsd: null,
+      },
+    });
+    if (!usage.ok) return;
+    expect(
+      passCost(usage.value, "pay-per-token", [
+        { id: "some-model", price: PRICE },
+      ]),
+    ).toEqual({ costMicros: 1_800_000, source: "priced", estimated: true });
+  });
+
+  test("a Codex rollout's running total is its usage", () => {
+    const usage = codex.usage(fixture("codex-rollout-usage.jsonl"));
+    expect(usage).toMatchObject({
+      ok: true,
+      value: {
+        inputTokens: 400_000,
+        outputTokens: 40_000,
+        model: "some-codex-model",
+      },
+    });
+  });
+
+  test("a reported cost comes first; with neither a cost nor a price it is unknown; a flat-rate plan's is flat", () => {
+    const usage = {
+      inputTokens: 1,
+      outputTokens: 1,
+      model: "m",
+      costUsd: 0.42,
+    };
+    expect(
+      passCost(usage, "pay-per-token", [{ id: "m", price: PRICE }]),
+    ).toEqual({
+      costMicros: 420_000,
+      source: "reported",
+      estimated: false,
+    });
+    expect(
+      passCost({ ...usage, costUsd: null }, "pay-per-token", [
+        { id: "other" },
+        { id: "m" },
+      ]),
+    ).toEqual({ costMicros: null, source: "unknown", estimated: false });
+    expect(passCost(null, "pay-per-token", null).source).toBe("unknown");
+    expect(passCost(usage, "flat-rate", null)).toEqual({
+      costMicros: 0,
+      source: "flat",
+      estimated: false,
+    });
+  });
+
+  test("every pass has a ledger row under its provider, its account's hash and its stage", () => {
+    const path = store();
+    const at = parseMs("2026-11-29T10:15:00Z");
+    recordPassLedger({
+      provider: "example",
+      identity: ACCOUNT,
+      action: "takeover",
+      repository: "Example-Org/Alpha",
+      cost: { costMicros: 1_800_000, source: "priced", estimated: true },
+      durationMs: 60_000,
+      at,
+      caller: "dispatch",
+      path,
+    });
+    recordPassLedger({
+      provider: "example",
+      identity: ACCOUNT,
+      action: "pickup",
+      repository: null,
+      cost: { costMicros: 0, source: "flat", estimated: false },
+      durationMs: 1_000,
+      at,
+      caller: "dispatch",
+      path,
+    });
+    const rows = ledgerReport({ path, since: at - 3_600_000, until: at }).rows;
+    expect(
+      rows.map((r) => [r.system, r.operation, r.unit, r.cost, r.estimated]),
+    ).toEqual([
+      ["model-provider:example", "Pickup", "flat-rate", 0, 0],
+      ["model-provider:example", "Rearm", "micro-dollars", 1_800_000, 1],
+    ]);
+    expect(
+      rows.every((r) => r.credential.startsWith("model-provider:example:")),
+    ).toBe(true);
+    expect(rows.some((r) => r.credential.includes(ACCOUNT))).toBe(false);
+    expect(stageOperation("followup")).toBe("Followup");
+  });
+});
+
+describe("the day's spend", () => {
+  const reservation = {
+    account: ACCOUNT,
+    provider: "example",
+    stage: "Rearm",
+    item: "PR #7",
+    repository: "example-org/alpha",
+    zone: "UTC",
+  };
+
+  test("a reservation still running counts on the next day", () => {
+    const path = store();
+    const at = parseMs("2026-11-29T23:50:00Z");
+    reservePass(
+      { ...reservation, launch: "late", reservedMicros: 3_000_000, at },
+      path,
+    );
+    const next = daySpend(ACCOUNT, "2026-11-30", path);
+    expect(next.runningMicros).toBe(3_000_000);
+    expect(next.passes).toBe(0);
+  });
+
+  test("a reservation still running after the retention window keeps holding its room", () => {
+    const path = store();
+    const first = parseMs("2026-11-01T10:00:00Z");
+    reservePass(
+      { ...reservation, launch: "old", reservedMicros: 3_000_000, at: first },
+      path,
+    );
+    const later = parseMs("2026-11-12T10:00:00Z");
+    expect(
+      reservePass(
+        {
+          ...reservation,
+          launch: "new",
+          reservedMicros: 3_000_000,
+          capMicros: 5_000_000,
+          at: later,
+        },
+        path,
+      ),
+    ).toBe(false);
+  });
+
+  test("a capped reservation is refused when the day's room, read as it is written, does not cover it", () => {
+    const path = store();
+    const at = parseMs("2026-11-29T10:00:00Z");
+    const capped = { ...reservation, capMicros: 5_000_000, at };
+    expect(
+      reservePass({ ...capped, launch: "a", reservedMicros: 3_000_000 }, path),
+    ).toBe(true);
+    expect(
+      reservePass({ ...capped, launch: "b", reservedMicros: 3_000_000 }, path),
+    ).toBe(false);
+    expect(daySpend(ACCOUNT, "2026-11-29", path).runningMicros).toBe(3_000_000);
+    // A launch's own earlier reservation does not count against it.
+    expect(
+      reservePass({ ...capped, launch: "a", reservedMicros: 5_000_000 }, path),
+    ).toBe(true);
+  });
+
+  test("a budget record that exists but cannot be read is unavailable", () => {
+    const path = store();
+    writeFileSync(path, "not a database");
+    expect(daySpend(ACCOUNT, "2026-11-29", path).unavailable).toBe(true);
+  });
+
+  test("counts known costs, running reservations and the reservations kept for unknown costs", () => {
+    const path = store();
+    const at = parseMs("2026-11-29T10:00:00Z");
+    reservePass(
+      { ...reservation, launch: "a", reservedMicros: 2_000_000, at },
+      path,
+    );
+    reservePass(
+      { ...reservation, launch: "b", reservedMicros: 2_000_000, at },
+      path,
+    );
+    reservePass(
+      { ...reservation, launch: "c", reservedMicros: 2_000_000, at },
+      path,
+    );
+    reservePass(
+      { ...reservation, launch: "d", reservedMicros: 2_000_000, at },
+      path,
+    );
+    const end = {
+      model: "m",
+      inputTokens: 1,
+      outputTokens: 1,
+      zone: "UTC",
+      at: at + 60_000,
+    };
+    settlePass(
+      { ...end, launch: "a", costMicros: 1_800_000, source: "priced" },
+      { ...reservation, launch: "a", reservedMicros: 0 },
+      path,
+    );
+    settlePass(
+      { ...end, launch: "b", costMicros: null, source: "unknown" },
+      { ...reservation, launch: "b", reservedMicros: 0 },
+      path,
+    );
+    givePassBack("d", path);
+    const spend = daySpend(ACCOUNT, "2026-11-29", path);
+    expect(spend).toEqual({
+      day: "2026-11-29",
+      spentMicros: 1_800_000,
+      runningMicros: 2_000_000,
+      retainedMicros: 2_000_000,
+      passes: 2,
+      unknown: 1,
+      unavailable: false,
+    });
+    expect(usedMicros(spend)).toBe(5_800_000);
+    expect(launchPass("a", path)).toMatchObject({
+      costMicros: 1_800_000,
+      source: "priced",
+      stage: "Rearm",
+      item: "PR #7",
+      model: "m",
+    });
+    expect(launchPass("d", path)).toBeNull();
+  });
+
+  test("a pass counts on the day it ends, and a launch with no reservation still gets its row", () => {
+    const path = store();
+    const start = parseMs("2026-11-29T23:50:00Z");
+    reservePass(
+      { ...reservation, launch: "late", reservedMicros: 1_000_000, at: start },
+      path,
+    );
+    const end = {
+      model: null,
+      inputTokens: null,
+      outputTokens: null,
+      zone: "UTC",
+      at: start + 20 * 60_000,
+    };
+    settlePass(
+      { ...end, launch: "late", costMicros: 500_000, source: "reported" },
+      { ...reservation, launch: "late", reservedMicros: 0 },
+      path,
+    );
+    settlePass(
+      { ...end, launch: "unreserved", costMicros: 300_000, source: "reported" },
+      { ...reservation, launch: "unreserved", reservedMicros: 0 },
+      path,
+    );
+    expect(daySpend(ACCOUNT, "2026-11-29", path).spentMicros).toBe(0);
+    expect(daySpend(ACCOUNT, "2026-11-30", path)).toMatchObject({
+      spentMicros: 800_000,
+      passes: 2,
+    });
+  });
+
+  test("the mean cost is of the latest 20 passes with a known cost", () => {
+    const path = store();
+    expect(meanPassCost(ACCOUNT, path)).toBeNull();
+    const at = parseMs("2026-11-29T00:00:00Z");
+    for (let i = 0; i < 25; i++) {
+      const launch = `p${i}`;
+      reservePass(
+        { ...reservation, launch, reservedMicros: 0, at: at + i },
+        path,
+      );
+      settlePass(
+        {
+          launch,
+          costMicros: i < 5 ? 9_000_000 : 1_000_000,
+          source: "priced",
+          model: null,
+          inputTokens: 0,
+          outputTokens: 0,
+          zone: "UTC",
+          at: at + 1_000 + i,
+        },
+        { ...reservation, launch, reservedMicros: 0 },
+        path,
+      );
+    }
+    expect(meanPassCost(ACCOUNT, path)).toBe(1_000_000);
+  });
+
+  test("a store that does not exist reads as no spending", () => {
+    const path = join(
+      mkdtempSync(join(tmpdir(), "jig-provider-none-")),
+      "none.sqlite",
+    );
+    roots.push(path.slice(0, path.lastIndexOf("/")));
+    expect(usedMicros(daySpend(ACCOUNT, "2026-11-29", path))).toBe(0);
+  });
+});

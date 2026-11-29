@@ -2555,8 +2555,11 @@ make, use the entry's term instead.
   the token, a *spend cap*. A launch on a provider account carries that
   credential and no other provider's key. The machine file accepts it
   today, and the dispatcher reports it as configured and not admitted while
-  the provider admission hold stands, which comes off only once the spend-cap work lands together with the endpoint-routing, redaction and original-transcript work; parking the account when the provider says its
-  credit is spent is planned
+  the provider admission hold stands, which comes off once the
+  endpoint-routing, redaction and original-transcript work lands. Behind
+  the hold its *spend cap* is enforced and a provider's refusal parks the
+  account by its class: until the reset for a rate limit, until the next
+  day for credit that is spent
   ([plugin/CONFIGURATION.md](plugin/CONFIGURATION.md#provider-accounts),
   [design/provider-accounts.md](design/provider-accounts.md)).
 - **Credential reference** — the name of a secret in a store, such as
@@ -2580,8 +2583,10 @@ make, use the entry's term instead.
   ceiling for one run. A launch the day's remaining amount does not cover
   is refused before it starts, and the cost the harness reports goes into
   the *cost ledger*. It bounds what is admitted, and a pass that finishes
-  over its reservation is not stopped. Planned
-  ([design/provider-accounts.md](design/provider-accounts.md)).
+  over its reservation is not stopped. Enforced behind the *provider
+  account*'s admission hold
+  ([plugin/CONFIGURATION.md](plugin/CONFIGURATION.md#the-spend-cap-a-passs-cost-and-a-providers-refusal),
+  [design/provider-accounts.md](design/provider-accounts.md)).
 - **Harness profile** — the configuration a stage's *agent harness* runs
   with, kept apart from the host's own configuration of that harness: its
   instructions, system-prompt text, skills and the extensions it may load.

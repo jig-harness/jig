@@ -29,11 +29,18 @@ The harness interface is built, with Claude Code and Codex behind it
 (`plugin/shared/agent-harness/`). The account kind, the credential command, the identity forms and the
 provider allow list are built, the list applying to dispatch launches; a
 provider account is reported as configured and not admitted while the
-provider admission hold stands, which comes off only once the spend-cap work lands together with the endpoint-routing, redaction and original-transcript work. The
-rest is not built yet: the allow list's reach over the measurement's replays
+provider admission hold stands, which comes off once the endpoint-routing,
+redaction and original-transcript work lands. Behind the hold, the spend
+cap's admission, each pass's cost on the budget record and the ledger, and
+the 402, 429 and 401 policies are built (`plugin/dispatch/lib/provider-spend.ts`,
+`provider-pass-end.ts`, `provider-park.ts`, `plugin/shared/outbound/provider-*.ts`).
+The rest is not built yet: the allow list's reach over the measurement's replays
 and the repository need when no allowed account exists, redirect
-refusal and a minimum length beyond 8 characters are not enforced, and the
-spend cap below is the design, not a shipped control.
+refusal and a minimum length beyond 8 characters are not enforced; the
+per-run ceiling is not handed to the harness as its own limit, and a pass
+over it raises no need; Codex's provider refusals inside a drive's pass are
+not read by the drive; the low-quota forecast of a cap is not raised; and
+refusing a route whose model the account's `models` lacks is not enforced.
 
 ## How it works
 
@@ -70,7 +77,7 @@ unknown key in the file is.
 | `spend_cap.daily` | decimal US dollars, as a string | required for `pay-per-token` | The day's [spend cap](#the-spend-cap) |
 | `spend_cap.per_run` | decimal US dollars, as a string | none | The ceiling of one pass |
 | `spend_cap.timezone` | a time zone name such as `Europe/Amsterdam` | `UTC` | Where the day starts |
-| `models` | list of `{id, price}` | none: any model the harness accepts | The models the account may run. A launch whose route names a model outside a given list is refused with that reason. Where the provider reports no cost, `price.input` and `price.output` give what each costs in dollars per million tokens |
+| `models` | list of `{id, price}` | none: any model the harness accepts | The models the account may run. Planned: a launch whose route names a model outside a given list is refused with that reason; today a pass on another model is priced only by its own entry and otherwise counts at its reservation. Where the provider reports no cost, `price.input` and `price.output` give what each costs in dollars per million tokens |
 | `config_dir` | absolute path | `~/.local/state/jig/harness/<name>` | The directory the harness runs with: its own state, and none of the host's configuration of that harness |
 | `max_per_account` | whole number | 2 | Slots, as today |
 | `stages` | subset of `pickup`, `rearm`, `followup`, `steward` | as today | The stages the account may serve |
@@ -210,28 +217,29 @@ subscription account has neither: its limit is the vendor's.
   `per_run` must be positive; a zero or negative value is refused at load.
 - **What counts.** The day's spend, kept in the budget record, is the cost of
   every pass that ended that day with a reported cost, plus the reservations
-  of the passes running now, plus the full reservation retained for a pass that
+  of the passes running now (on whichever day they were taken), plus the full reservation retained for a pass that
   ended with no report or with an unknown cost. A pass counts on the day it
   ends. The [ledger](outbound-calls.md#model-providers)
   holds the same costs as hourly totals for reports, and each pass's own cost
   is on its launch record.
 - **Admission is per launch.** Jig does not send the model requests, so it
   cannot refuse a request. It admits a launch if the remaining cap covers its
-  reservation, and refuses it as `rate-limited` until the boundary if not. A
+  reservation, and refuses it as `rate-limited` until the boundary if not; a
+  budget record that cannot be read is refused the same way. A
   remaining cap of zero or less covers nothing, whatever the reservation. The
   reservation is the per-run ceiling when the account has one, else the mean
   cost of the account's last 20 passes, from its launch records, else one tenth of the daily cap.
 - **The cap is not a hard stop.** A pass that costs more than its
   reservation finishes and the day's total is recomputed with its real cost; the
   next launch is refused only if the remaining cap then fails to cover its
-  reservation. The per-run ceiling is the bound on one pass: it is passed to the
-  harness as its own budget limit where the program has one. Where it has none,
-  the ceiling is checked against the usage reported when the pass ends, and a
-  pass over it is recorded and raises one need naming the account, the pass and
-  both amounts.
-- **Reporting.** A day's spend that would pass the cap before the day ends, at
-  the rate of the last hours, raises the low-quota need of the ledger, naming
-  the stages that spent it. A cap that has been reached shows on the dashboard
+  reservation. The per-run ceiling is the bound on one pass. Planned: it is passed to the
+  harness as its own budget limit where the program has one. Today the ceiling
+  is checked against the usage reported when the pass ends, and a pass over it
+  is said in the wrapper's log and kept with both amounts on its row; raising
+  one need naming the account, the pass and both amounts is planned.
+- **Reporting.** Planned: a day's spend that would pass the cap before the day
+  ends, at the rate of the last hours, raises the low-quota need of the ledger,
+  naming the stages that spent it. A cap that has been reached shows on the dashboard
   with its boundary.
 - **A unit.** The ledger records a provider account's cost in micro-dollars
   (millionths of a US dollar) and the cap is compared in the same unit, so

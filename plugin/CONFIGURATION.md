@@ -2336,7 +2336,7 @@ rejects any other form.
 | `process.env_keep` | `[]`. Names of additional environment variables to pass through. The run keeps the home, user, locale and temporary-directory settings, `JIG_HOME` when set, and the selected account's configuration directory. The allowlist refuses vendor credentials, account directory overrides, `CODEX_*` harness variables, `ENV`, `BASH_ENV`, and loader variables beginning with `LD_` or `DYLD_`. List a forge token variable here to pass it through |
 | `runtime_timeout` | `1m`; the deadline of each session-runtime call but opening a workspace. An answer past it counts as lost |
 | `workspace_timeout` | The Orca workspace tool's own limit on opening a workspace (a clone, the create hook and the calls around them); the deadline of opening a pull request's or an item's workspace. `opens_per_tick` plus `followup_opens_per_tick`, times this, plus eight times `runtime_timeout` is one tick's budget, and the dispatch configuration is refused when that budget exceeds 2,147,483,647 milliseconds (about 24.86 days, the longest a timer holds; each duration alone may be at most 24 days). The installed tick deadline covers that budget, with a six-hour minimum |
-| `opens_per_tick` | `4`; positive whole number of workspace opens allowed in one tick, limited further by the accounts' free slots. One open is kept for the notices workspace when the machine file enables `notify` for any repository; the budget must then be at least `2`, so launches can still proceed. A launch that needs another open waits for the next tick, with its receipt naming the budget or account constraint. A value whose workspace opens and runtime calls exceed the timer range is refused, naming `opens_per_tick`. Follow-ups never draw on it: they open from `followup_opens_per_tick` |
+| `opens_per_tick` | `4`; positive whole number of workspace opens allowed in one tick, limited further by the accounts' free slots. One open is kept for the notices workspace when the Orca runtime writes a notices card for any repository with `notify` enabled; the budget must then be at least `2`, so launches can still proceed. A launch that needs another open waits for the next tick, with its receipt naming the budget or account constraint. A value whose workspace opens and runtime calls exceed the timer range is refused, naming `opens_per_tick`. Follow-ups never draw on it: they open from `followup_opens_per_tick` |
 | `followup_opens_per_tick` | `2`; positive whole number of workspace opens the follow-ups' own lane may make in one tick, beside `opens_per_tick`: a follow-up never spends the launches' allowance or the notices workspace's reserved open, and a follow-up whose pull request already has a workspace joined to it opens none. A follow-up that needs another open waits for the next tick, its receipt entry and the dashboard's queue naming the lane's budget (`waitsOn: lane-budget`). Two allows at most two follow-up workspace opens a tick (24 an hour at the default `interval`), an upper bound reached only while `followup_concurrency` and the accounts' slots leave room, and adds only two opens to the tick's budget (`workspace_timeout`). The lane's opens count in the tick's budget, so the installed tick deadline grows with them: at the defaults it is about 8h50m (six opens of the default `workspace_timeout` and eight runtime calls) rather than the six-hour minimum. A value whose opens take that budget past the timer range (2,147,483,647 milliseconds) is refused, naming `followup_opens_per_tick` |
 | `followup_concurrency` | `2`; positive whole number of follow-up passes that may run on this host at once, counted from the launch records still holding (pending, alive or unknown). A pending record the tick reports stuck (notified to a person, held until `jig dispatch clear`) keeps its account's slot but is not counted while the runtime shows no session running on its target, so a launch that never started does not hold the lane; one whose target has a session running, or whose sessions cannot be read, is counted, since that wrapper may be running its stage without having claimed the record; a record whose state is unknown (claimed on another host, or an unreadable process table) is counted until it resolves or a person clears it. A follow-up past it waits for the next tick, named as waiting on the lane's cap (`waitsOn: lane-cap`). It is the lane's own cap: a follow-up still needs an admitted account with a free slot (`accounts[].max_per_account`), and one that finds none is named as waiting on the accounts (`waitsOn: accounts`). Two matches the lane's per-tick budget, so every follow-up one tick opens a workspace for can start; on a host whose accounts have few slots, lower it to leave slots for drives |
 | `receipts_days` | 30; days receipts, ended launch records and the transcript copies of runs that left no closing report are kept (a copy goes seven days after the steward records its run's cause, if that is sooner). One record carrying the greatest cumulative launch count per stable account identity is retained beyond this window so weighted allocation cannot restart. The outcome log is never removed |
@@ -2406,7 +2406,8 @@ and host checks:
 Durations are a whole number with `s`, `m` or `h`. What a run keeps lives
 under `~/.local/state/jig/dispatch/`. The files there are `receipts/` (one
 per run), `walls/` (each account's usage-limit wall, which lifts at its
-latest recorded reset), the tick's locks (`tick.lock`, which one tick
+latest recorded reset, and a provider account's park after a provider's
+refusal, with its class), the tick's locks (`tick.lock`, which one tick
 acts under at a time, and `observe/`, one per repository a tick is
 reading), the rotation cursor (`tick-index`),
 `wake/` (each repository's pending wakes and their log), `probe/` (the
@@ -2441,9 +2442,12 @@ restarted has died and frees its slot.
 A **provider account** (`kind: provider`) bills a model provider with the
 host's own key, beside the subscription accounts; its passes run in the
 harness it names. Its keys are below; any other key is refused, as anywhere
-in the file. Until the spend cap, the endpoint routing, the redaction and the original-transcript handling are in place, a provider account
+in the file. Until the endpoint routing, the redaction and the original-transcript handling are in place, a provider account
 is read, checked and reported as configured and not admitted, and nothing
-is launched on it.
+is launched on it. Its spend cap, the cost of its passes and a provider's
+refusals are enforced behind that hold
+([below](#the-spend-cap-a-passs-cost-and-a-providers-refusal)), so lifting
+the hold admits a pay-per-token account only within its cap.
 
 | Key | Default / meaning |
 |-----|-------------------|
@@ -2457,7 +2461,7 @@ is launched on it.
 | `accounts[].spend_cap.daily` | Required for `pay-per-token`; the day's spend cap in US dollars, written as a quoted decimal string (`"20.00"`), more than zero |
 | `accounts[].spend_cap.per_run` | None; the ceiling of one pass, in the same form |
 | `accounts[].spend_cap.timezone` | `UTC`; the time zone name (`Europe/Amsterdam`) whose midnight starts the cap's day |
-| `accounts[].models` | None, any model the harness accepts; the models the account may run (accepted configuration; enforcement and the fallback prices come with the spend-cap work, and no launch runs while the admission hold stands), a list of `{id, price}`, where `price` is optional (an entry with only `id` loads) and, when given, carries both `price.input` and `price.output`, what each costs in US dollars per million tokens, as quoted decimal strings, where the provider reports no cost |
+| `accounts[].models` | None, any model the harness accepts; the models the account may run (refusing a route that names a model outside the list is not enforced yet, and no launch runs while the admission hold stands), a list of `{id, price}`, where `price` is optional (an entry with only `id` loads) and, when given, carries both `price.input` and `price.output`, what each costs in US dollars per million tokens, as quoted decimal strings, where the provider reports no cost |
 
 At each launch on a provider account the dispatcher resolves its credential
 through `credential_command`, which can run three times for one new
@@ -2481,6 +2485,57 @@ a receipt, the outcome log, the state database, an error message or a
 command line: the wrapper masks the exact value in the output it keeps of
 the pass (the transcript copy it keeps masks the exact value wherever it is written, object keys included, but a field that ends partway through the credential, can still hold a part of it, and the original transcript's retention is pending work, so the guarantee is not yet complete), and a provider account's transcript is copied only by the
 process that holds its credential.
+
+#### The spend cap, a pass's cost and a provider's refusal
+
+A launch on a provider account is admitted in this order, and the first
+refusal ends it: the repository's `dispatch.allowed_providers` names the
+account's provider; the account is not parked or held (its wall); and, for a
+`pay-per-token` account, the day's remaining cap covers the launch's
+reservation. The reservation is `spend_cap.per_run` when the account sets
+it, else the mean cost of its last 20 passes with a known cost, else one
+tenth of `spend_cap.daily`. The day runs from midnight to midnight in
+`spend_cap.timezone` and counts the known costs of the passes that ended
+that day, the reservations of the passes still running, and the whole
+reservation of each pass whose cost is unknown; a remaining cap of zero or
+less covers nothing. A launch the cap does not cover is not started: it
+waits as `rate-limited` until the next midnight, and its item's reason
+names the amount the day used, the cap and the reservation. A pass that
+costs more than its reservation finishes, and the next launch is judged on
+the day's real total. A flat-rate account reads no cap.
+
+When a pass ends, its wrapper reads the usage its sessions' transcripts
+report (the pass's own session and a drive's per-round passes, under the
+account's `config_dir`) and costs it: the cost the provider reported where
+the transcript carries one, else what `models[].price` gives the input and
+output tokens (400,000 input and 40,000 output tokens at `"3.00"` and
+`"15.00"` are $1.80), marked as an estimate, else unknown, which the day
+counts at the reservation. The price counts cached input as input, so it
+does not undercount it. The pass's row in the budget record
+(`provider_pass` in `~/.local/state/jig/tracker/budget.sqlite`) keeps its
+stage, item, repository, model, tokens and cost, and the
+[cost ledger](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md)
+gains it under the system `model-provider:<provider>`, a hash of the
+account's identity, its stage (`Pickup`, `Rearm`, `Followup`, `Steward`)
+and the unit `micro-dollars`; a flat-rate plan's pass is recorded under the
+unit `flat-rate`, not priced per token. A pass that cost more than
+`spend_cap.per_run` is named in the wrapper's log and counted by
+`jig budget`; the harness is not given the ceiling to stop at yet.
+
+A provider's refusal, read from the harness program's own error forms at
+the start of a line (Claude Code's `API Error: NNN`, Codex's `ERROR: …
+unexpected status NNN` or `… last status: NNN`) or from its transcript's
+error record, parks the account by its class, and an account of
+the same provider keeps launching:
+
+| The provider answered | Class | What follows |
+|-----------------------|-------|--------------|
+| 429 | `rate-limited` | The account waits until the reset the answer named (`Retry-After`, `try again in 20s`, `resets at <time>`), however far out up to 8 days; with none named, a pay-per-token account waits a minute, doubled for each rate limit in a row up to an hour, and a flat-rate plan waits `wall_backoff`. The launch is retried then; a drive whose Claude Code pass met it sleeps through it as through a short usage window. No person is told |
+| 402, or a 429 saying the credit or quota is spent | `too-costly` | The account is parked until the next midnight in `spend_cap.timezone` (UTC for a flat-rate plan), with one host need. A person who added credit removes the park under `walls/<account>/` to start passes sooner |
+| 401 | `unauthorized` | The account is held for `wall_backoff` with its one sign-in need, as for a credential reference that does not resolve |
+
+A flat-rate account's window refusal is its wall in the same way: a 429
+with a named reset holds it until that reset.
 
 ### Account identities
 
@@ -3232,6 +3287,13 @@ key configured`), with how many calls and which callers had no key
 (`noCredential` in the JSON). A logged-in `linear` client's calls are its
 own login's, labelled as such (`credentialLabel`), never shown as a hashed
 key.
+Each provider account the machine file lists gets a line for its day in
+its cap's time zone: what the day counts against the daily cap (known
+costs, running reservations and the reservations kept for unknown costs),
+its passes, how many were priced from configuration or have an unknown
+cost, how many passed the per-run ceiling, and its costliest stages; a
+flat-rate account's passes are counted, not priced (`providerAccounts` in
+the JSON).
 Waiting drive status probes record `drive-status poll wait` and
 `drive-status poll skipped` in the `polls` unit. Budget delays append
 `(REST core)` or `(GraphQL)` to the operation and name the limiting

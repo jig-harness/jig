@@ -310,12 +310,24 @@ export type QuotaPlan =
   | { action: "sleep"; until: Temporal.Instant; ms: number; block: QuotaBlock }
   | { action: "stop"; why: string; block: QuotaBlock };
 
+/** Why a provider's refusal that is not a rate limit is not slept through. */
+const REFUSAL_STOPS: Readonly<Record<string, string>> = {
+  "too-costly":
+    "the provider refused the account as too costly (its credit is spent), which waiting does not clear",
+  unauthorized:
+    "the provider refused the account's credential, which waiting does not clear",
+};
+
 /**
  * Turn a block into the driver's move. `now` is injected rather than read so
  * the tests pin the arithmetic instead of racing it.
  */
 export function planFor(block: QuotaBlock, now: Temporal.Instant): QuotaPlan {
-  if (block.window !== "short") {
+  const stops = Object.hasOwn(REFUSAL_STOPS, block.window)
+    ? REFUSAL_STOPS[block.window]
+    : undefined;
+  if (stops !== undefined) return { action: "stop", why: stops, block };
+  if (block.window !== "short" && block.window !== "rate-limited") {
     return {
       action: "stop",
       why:
@@ -355,5 +367,10 @@ export function planFor(block: QuotaBlock, now: Temporal.Instant): QuotaPlan {
 /** One-line, log-shaped rendering of a block — the same text in every surface. */
 export function describe(block: QuotaBlock): string {
   const reset = block.resetAt === null ? "unresolved" : isoOf(block.resetAt);
+  if (
+    block.window === "rate-limited" ||
+    Object.hasOwn(REFUSAL_STOPS, block.window)
+  )
+    return `${block.vendor} provider refusal, ${block.window} (resets ${reset}): ${block.evidence}`;
   return `${block.vendor} ${block.window}-window quota wall (resets ${reset}): ${block.evidence}`;
 }

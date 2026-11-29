@@ -8,6 +8,7 @@ import {
   dropRecord,
   holdRecord,
   launchHeld,
+  RESERVATION_NOT_KEPT,
   replay,
   startRecord,
   type ApplyState,
@@ -523,7 +524,10 @@ async function startFollowup(
   record: LaunchRecord,
   slots: import("./accounts.ts").Slots,
 ): Promise<void> {
-  holdRecord(state, record, slots);
+  if (!holdRecord(state, record, slots)) {
+    unavailable(observation, targetOf(record), RESERVATION_NOT_KEPT);
+    return;
+  }
   if (
     source.record.marker === null ||
     !(await releaseMarker(observation, record, source.record.marker))

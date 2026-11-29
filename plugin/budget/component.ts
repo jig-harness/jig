@@ -1,4 +1,5 @@
-/** Read-only operation, caller and repository totals from the machine's cost ledger. */
+/** Read-only operation, caller and repository totals from the machine's cost ledger, and each provider account's day against its cap. */
+import { readMachineConfig } from "../dispatch/lib/machine-config.ts";
 import type { CommandComponent } from "../runtime/component.ts";
 import { ExitError } from "../shared/cli.ts";
 import {
@@ -12,6 +13,11 @@ import {
   NO_CREDENTIAL,
 } from "../shared/outbound/missing-credential.ts";
 import { currentMs, isoFromMs } from "../shared/time.ts";
+import {
+  type ProviderAccountSpend,
+  providerAccountSpend,
+  providerLine,
+} from "./provider-accounts.ts";
 import {
   command,
   type InferValue,
@@ -35,7 +41,7 @@ const budgetCommand = command(
     }),
   }),
   {
-    brief: message`Show what outside calls spent, by operation, caller and repository.`,
+    brief: message`Show what outside calls spent, by operation, caller and repository, and each provider account's day against its cap.`,
   },
 );
 
@@ -123,6 +129,7 @@ type BudgetAnswer = ReturnType<typeof ledgerReport> & {
   callers: BudgetTotals;
   repositories: RepositoryTotals;
   noCredential: ReturnType<typeof noCredentialGroups>;
+  providerAccounts: ProviderAccountSpend[];
 };
 
 /** The bucket of the spending no known repository took: rows written without one, and what a row holds beyond its repositories' parts. */
@@ -253,6 +260,17 @@ function printBudget(answer: BudgetAnswer, hours: number): void {
   if (answer.repositories.length === 0) console.log("  No calls recorded.");
   printNoCredential(answer);
   printBalances(answer);
+  if (answer.providerAccounts.length === 0) return;
+  console.log("Provider accounts, today against each daily cap:");
+  for (const row of answer.providerAccounts) console.log(providerLine(row));
+}
+
+/** The provider accounts the machine file lists, with their day; none when it lists none or does not read. */
+function providerAccountsAt(nowMs: number): ProviderAccountSpend[] {
+  const machine = readMachineConfig();
+  return machine.ok && machine.value !== null
+    ? providerAccountSpend(machine.value.accounts, nowMs)
+    : [];
 }
 
 function budgetMain(args: BudgetArguments): number {
@@ -273,6 +291,7 @@ function budgetMain(args: BudgetArguments): number {
     callers: budgetGroups(report.rows, "caller"),
     repositories: repositoryGroups(report.rows),
     noCredential: noCredentialGroups(report.rows),
+    providerAccounts: providerAccountsAt(until),
   };
   if (args.json) console.log(JSON.stringify(answer, null, 2));
   else printBudget(answer, hours);
