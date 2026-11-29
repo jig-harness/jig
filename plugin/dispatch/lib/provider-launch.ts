@@ -155,6 +155,17 @@ async function openOnMachine(
   record: LaunchRecord,
   readMachine: Readable,
 ): Promise<Outcome<void, LaunchCode>> {
+  // Subscription launches do not resolve a provider credential. Preserve the
+  // established no-machine-file path for them; when a machine file is
+  // available, still withhold its credential-command variables from the pass.
+  if (record.provider === undefined) {
+    const machine = readMachine();
+    openLaunch(
+      record.id,
+      machine.ok && machine.value !== null ? withheldNames(machine.value) : [],
+    );
+    return ok(undefined);
+  }
   const machine = readMachine();
   if (!machine.ok)
     return failed(

@@ -184,14 +184,28 @@ it.skipIf(process.platform === "win32")(
 );
 
 it.skipIf(process.platform === "win32")(
-  "starts nothing when the machine file does not read, since the names no pass may carry are unknown",
+  "starts no provider launch when the machine file does not read, since the names no pass may carry are unknown",
   async () => {
     const w = world();
     current = w;
     mkdirSync(join(w.home, ".jig"), { recursive: true });
     writeFileSync(join(w.home, ".jig", "dispatch.yaml"), "accounts: [\n");
     const id = "20261123T080000Z-abcdef22";
-    earlierRecord(w, { id, account: "work", token: "the-token" });
+    earlierRecord(w, {
+      id,
+      account: "router",
+      token: "the-token",
+      provider: {
+        provider: "openrouter",
+        harness: "claude-code",
+        baseUrl: "https://openrouter.ai/api",
+        identity: providerIdentity(
+          "openrouter",
+          REFERENCE,
+          "https://openrouter.ai/api",
+        ),
+      },
+    });
     const child = Bun.spawn(
       [
         process.execPath,
