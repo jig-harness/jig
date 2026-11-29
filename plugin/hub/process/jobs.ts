@@ -8,31 +8,61 @@
  * A module the worker loads holds `JOB_NAMES` and `jobHandlers`; a test
  * hands the worker one of its own.
  */
-import { ok } from "../../shared/outcome.ts";
+import { attempt, ok } from "../../shared/outcome.ts";
 import { DIRECTORY_PARTITION } from "../core/partitions.ts";
 import type { HubPorts } from "../core/ports.ts";
 import type { JobHandler } from "../core/scheduling.ts";
 import { TRIM_JOB, trimmingHandler } from "../core/trimming.ts";
+import { inFlightReads } from "../storage/schema.ts";
+import type { HubSqlite } from "./sqlite.ts";
 
 /** What a module of jobs gives the worker and the scheduler. */
 export interface JobModule {
   readonly JOB_NAMES: readonly string[];
-  jobHandlers(ports: HubPorts): ReadonlyMap<string, JobHandler>;
+  jobHandlers(
+    ports: HubPorts,
+    sqlite: HubSqlite,
+  ): ReadonlyMap<string, JobHandler>;
 }
 
 export const JOB_NAMES: readonly string[] = [TRIM_JOB];
 
-/**
- * The handlers by name. The trimming job walks the directory partition: the
- * repositories' and hosts' partitions join its list when enrollment and
- * the world view first write them.
+/** The process store discovers partitions from in-flight reads, the only table
+ * with a retention rule. Add each new retained table to this listing.
+ * A partition created after the listing is picked up on the next sweep.
  */
-export function jobHandlers(ports: HubPorts): ReadonlyMap<string, JobHandler> {
+export function jobHandlers(
+  ports: HubPorts,
+  sqlite: HubSqlite,
+): ReadonlyMap<string, JobHandler> {
   return new Map([
     [
       TRIM_JOB,
       trimmingHandler(ports, {
-        partitions: async () => ok([DIRECTORY_PARTITION]),
+        partitions: async (context) => {
+          if (context.signal.aborted || ports.clock.now() >= context.deadlineAt)
+            return {
+              ok: false,
+              failure: { code: "aborted", reason: "partition listing stopped" },
+            };
+          const rows = attempt(
+            "unavailable",
+            "cannot list partitions for trimming",
+            () =>
+              sqlite.db
+                .selectDistinct({ partition: inFlightReads.partition })
+                .from(inFlightReads)
+                .all(),
+          );
+          return rows.ok
+            ? ok([
+                DIRECTORY_PARTITION,
+                ...rows.value
+                  .map((row) => row.partition)
+                  .filter((partition) => partition !== DIRECTORY_PARTITION),
+              ])
+            : rows;
+        },
       }),
     ],
   ]);

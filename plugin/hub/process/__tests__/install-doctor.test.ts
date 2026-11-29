@@ -360,3 +360,21 @@ test("jig doctor hub checks the feed socket's directory", async () => {
   chmodSync(join(scratch, "doctor-feed"), 0o755);
   expect(statusOf(await doctor(file), "hub:feed")).toBe("fail");
 });
+
+test("group lookup resolves macOS Directory Services and reports missing groups", async () => {
+  const { groupId } = await import("../host-paths.ts");
+  const directory = (name: string) =>
+    name === "directory-only" ? ok("name: directory-only\ngid: 501\n") : ok("");
+  expect(groupId("directory-only", { platform: "darwin", directory })).toEqual(
+    ok(501),
+  );
+  expect(groupId("missing", { platform: "darwin", directory })).toEqual(
+    failed("unavailable", "no group named missing in Directory Services"),
+  );
+  expect(
+    groupId("missing", {
+      platform: "darwin",
+      directory: () => failed("unavailable", "lookup failed"),
+    }),
+  ).toEqual(failed("unavailable", "lookup failed"));
+});

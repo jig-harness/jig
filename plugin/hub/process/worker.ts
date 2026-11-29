@@ -55,7 +55,7 @@ else {
     },
   };
   const module = (await import(data.jobs)) as JobModule;
-  const handlers = module.jobHandlers(ports);
+  const handlers = module.jobHandlers(ports, sqlite);
   port.on("message", async (message: RunMessage) => {
     const handler = handlers.get(message.job);
     const ran =

@@ -15,6 +15,7 @@
  * socket's must let the front's group pass too; `feedPathBlocks` names the
  * ones that do not.
  */
+import { spawnSync } from "node:child_process";
 import {
   chmodSync,
   chownSync,
@@ -29,9 +30,48 @@ import type { HubSettings } from "./settings.ts";
 /** The group id of `name`, from the host's group database. */
 export function groupId(
   name: string,
-  readGroups: () => string = () => readFileSync("/etc/group", "utf8"),
+  options: {
+    platform?: NodeJS.Platform;
+    directory?: (name: string) => Outcome<string, "unavailable">;
+    readGroups?: () => string;
+  } = {},
 ): Outcome<number, "unavailable"> {
-  const text = attempt("unavailable", "cannot read /etc/group", readGroups);
+  if ((options.platform ?? process.platform) === "darwin") {
+    const lookup =
+      options.directory ??
+      ((group: string) => {
+        const reason = `cannot look up group ${group} in Directory Services`;
+        const spawned = attempt("unavailable", reason, () =>
+          spawnSync(
+            "/usr/bin/dscacheutil",
+            ["-q", "group", "-a", "name", group],
+            { encoding: "utf8", timeout: 5000 },
+          ),
+        );
+        if (!spawned.ok) return spawned;
+        const result = spawned.value;
+        return result.status === 0
+          ? ok(result.stdout)
+          : failed(
+              "unavailable",
+              `${reason}: ${result.error?.message ?? result.signal ?? `exit ${result.status}`}`,
+            );
+      });
+    const answer = lookup(name);
+    if (!answer.ok) return answer;
+    const foundName = answer.value?.match(/^name:\s*(.+)$/m)?.[1]?.trim();
+    const id = answer.value?.match(/^gid:\s*(\d+)\s*$/m)?.[1];
+    if (foundName === name && id !== undefined) return ok(Number(id));
+    return failed(
+      "unavailable",
+      `no group named ${name} in Directory Services`,
+    );
+  }
+  const text = attempt(
+    "unavailable",
+    "cannot read /etc/group",
+    options.readGroups ?? (() => readFileSync("/etc/group", "utf8")),
+  );
   if (!text.ok) return text;
   for (const line of text.value.split("\n")) {
     const [group, , id] = line.split(":");
