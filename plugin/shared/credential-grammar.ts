@@ -302,9 +302,7 @@ function closesEnclosing(text: string, at: number, i: number): boolean {
   return (
     i > at &&
     next !== text[i] &&
-    !isKeyChar(next) &&
-    next !== "=" &&
-    next !== ":"
+    (next === undefined || isSpace(next) || ",;}]".includes(next))
   );
 }
 
@@ -344,7 +342,8 @@ const BRACKET_DEPTH_MAX = 64;
  * a line break continues the value), an unclosed one takes its line, and the
  * value ends at the first whitespace, `,` or `}` outside every group. A
  * password may contain any number of brackets, so a `]` never ends it by
- * itself. Nesting `BRACKET_DEPTH_MAX` deep takes the rest of the line.
+ * itself. The saved open-value stand-in caps its bracket prefix, while the
+ * reader retains the full depth and continuation state.
  */
 function bracketedValue(text: string, start: number, rule: ValueRule): Value {
   const inner = { ...rule, cuts: false };
@@ -354,14 +353,14 @@ function bracketedValue(text: string, start: number, rule: ValueRule): Value {
     const c = text[i] as string;
     const ends = depth === 0 && (isSpace(c) || c === "," || c === "}");
     if (c === "\n" || ends) return { end: i, reach: i, open: null };
-    if (depth >= BRACKET_DEPTH_MAX) i++;
-    else {
-      const step = bracketStep(text, i, depth, inner);
-      if ("end" in step) return step;
-      ({ next: i, depth } = step);
-    }
+    const step = bracketStep(text, i, depth, inner);
+    if ("end" in step) return step;
+    ({ next: i, depth } = step);
   }
-  return openValue(text, depth > 0 ? "[".repeat(depth) : "[]x");
+  return openValue(
+    text,
+    depth > 0 ? "[".repeat(Math.min(depth, BRACKET_DEPTH_MAX)) : "[]x",
+  );
 }
 
 /** One step through a bracketed value at `i`: where it goes on and the depth there, or the value it ends in. */
@@ -372,7 +371,7 @@ function bracketStep(
   rule: ValueRule,
 ): { next: number; depth: number } | Value {
   const c = text[i] as string;
-  const open = "[".repeat(depth);
+  const open = "[".repeat(Math.min(depth, BRACKET_DEPTH_MAX));
   if (c === "\\") {
     const next = skipEscape(text, i);
     return next < 0 ? openValue(text, `${open}x\\`) : { next, depth };

@@ -14,4 +14,6 @@ release: patch
   close a structure around a masked quoted value are kept. Where a value's
   end is ambiguous, more is masked, never less, while the next assignment's
   key stays readable and the lines after a `"TOKEN=$TOKEN"` or a JSON log
-  message survive.
+  message survive. The grammar also keeps its continuation state beyond the
+  bounded bracket-depth stand-in and when an inferred enclosing quote is
+  followed by punctuation, preventing those paths from exposing a suffix.

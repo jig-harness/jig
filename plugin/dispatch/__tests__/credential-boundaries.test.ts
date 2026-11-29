@@ -34,6 +34,14 @@ const LEAK_CLASSES: { name: string; text: string }[] = [
     name: "an unclosed quote before an assignment whose value is already masked",
     text: 'password="romeoone token=<redacted> sierraone"',
   },
+  {
+    name: "a stray enclosing quote followed by punctuation",
+    text: 'prefix " password=alphaone"/bravoone',
+  },
+  {
+    name: "an escaped line continuation beyond the saved bracket prefix",
+    text: `password=${"[".repeat(64)}\\\ncharlieone`,
+  },
 ];
 
 /** The words of `text` that hold a synthetic value. */
