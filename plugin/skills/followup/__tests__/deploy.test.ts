@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test";
+import { expect, test } from "bun:test";
 import {
   classifyRun,
   type ForgeRead,
@@ -304,143 +304,138 @@ test("a run waiting on its environment's approval holds the queue", () => {
   expect(read.holder?.id).toBe(96);
 });
 
-describe("a holder older than the newest runs read", () => {
-  const base = "repos/{owner}/{repo}/actions";
-  const runsOf = (query: string) => `${base}/workflows/9/runs?${query}`;
-  // The holder waits on its environment's approval, long before the window.
-  const aged = run(10, {
-    status: "waiting",
-    conclusion: null,
-    createdAt: isoFromMs(NOW - 100 * STUCK_AFTER_MS),
+// A holder older than the newest runs read.
+const actions = "repos/{owner}/{repo}/actions";
+const runsOf = (query: string) => `${actions}/workflows/9/runs?${query}`;
+// The holder waits on its environment's approval, long before the window.
+const aged = run(10, {
+  status: "waiting",
+  conclusion: null,
+  createdAt: isoFromMs(NOW - 100 * STUCK_AFTER_MS),
+});
+// The newest runs read: twenty cancelled runs, the oldest past the bound.
+const window = Array.from({ length: 20 }, (_, i) =>
+  run(80 + i, { createdAt: isoFromMs(NOW - (20 - i) * 2 * 60_000) }),
+);
+const since = encodeURIComponent(`>=${aged.startedAt}`);
+const answers = (
+  pending: RunFacts,
+  over: {
+    held?: RunFacts[];
+    completed?: number;
+    cancelled?: number;
+    listed?: RunFacts[];
+  } = {},
+) => ({
+  [`${actions}/runs/100`]: rest(pending),
+  [`${actions}/runs/100/jobs?per_page=1`]: { total_count: 0, jobs: [] },
+  [runsOf("per_page=20")]: {
+    workflow_runs: [pending, ...(over.listed ?? window)].slice(0, 20).map(rest),
+  },
+  [runsOf("branch=main&status=waiting&per_page=20")]: {
+    workflow_runs: (over.held ?? [aged]).map(rest),
+  },
+  [runsOf("branch=main&status=in_progress&per_page=20")]: {
+    workflow_runs: [],
+  },
+  [runsOf(`branch=main&status=completed&created=${since}&per_page=1`)]: {
+    total_count: over.completed ?? 89,
+  },
+  [runsOf(`branch=main&status=cancelled&created=${since}&per_page=1`)]: {
+    total_count: over.cancelled ?? 89,
+  },
+});
+
+test("a holder older than the newest runs read: reads the current run stuck once the age bound is met", async () => {
+  const asked: string[] = [];
+  const pending = waiting(60_000);
+  const read = await readDeployRun(100, forge(answers(pending), asked), NOW);
+  expect(read.ok && read.value.state).toBe("stuck");
+  expect(read.ok && read.value.holder?.id).toBe(10);
+  expect(read.ok && read.value.finishedSince).toEqual({
+    completed: 89,
+    cancelled: 89,
   });
-  // The newest runs read: twenty cancelled runs, the oldest past the bound.
-  const window = Array.from({ length: 20 }, (_, i) =>
-    run(80 + i, { createdAt: isoFromMs(NOW - (20 - i) * 2 * 60_000) }),
+  // Every read is one bounded page: the lookups and the counts.
+  expect(asked.slice(3)).toEqual([
+    runsOf("branch=main&status=in_progress&per_page=20"),
+    runsOf("branch=main&status=waiting&per_page=20"),
+    runsOf(`branch=main&status=completed&created=${since}&per_page=1`),
+    runsOf(`branch=main&status=cancelled&created=${since}&per_page=1`),
+  ]);
+});
+
+test("a holder older than the newest runs read: keeps the run moving while the waiting it can see is under the bound", async () => {
+  const young = window.map((r) => ({
+    ...r,
+    createdAt: isoFromMs(NOW - 60_000),
+    startedAt: isoFromMs(NOW - 60_000),
+  }));
+  const read = await readDeployRun(
+    100,
+    forge(answers(waiting(30_000), { listed: young }), []),
+    NOW,
   );
-  const since = encodeURIComponent(`>=${aged.startedAt}`);
-  const answers = (
-    pending: RunFacts,
-    over: {
-      held?: RunFacts[];
-      completed?: number;
-      cancelled?: number;
-      listed?: RunFacts[];
-    } = {},
-  ) => ({
-    [`${base}/runs/100`]: rest(pending),
-    [`${base}/runs/100/jobs?per_page=1`]: { total_count: 0, jobs: [] },
-    [runsOf("per_page=20")]: {
-      workflow_runs: [pending, ...(over.listed ?? window)]
-        .slice(0, 20)
-        .map(rest),
-    },
-    [runsOf("branch=main&status=waiting&per_page=20")]: {
-      workflow_runs: (over.held ?? [aged]).map(rest),
-    },
-    [runsOf("branch=main&status=in_progress&per_page=20")]: {
-      workflow_runs: [],
-    },
-    [runsOf(`branch=main&status=completed&created=${since}&per_page=1`)]: {
-      total_count: over.completed ?? 89,
-    },
-    [runsOf(`branch=main&status=cancelled&created=${since}&per_page=1`)]: {
-      total_count: over.cancelled ?? 89,
-    },
-  });
+  expect(read.ok && read.value.state).toBe("moving");
+  expect(read.ok && read.value.reason).toContain("under the 30m bound");
+});
 
-  test("reads the current run stuck once the age bound is met", async () => {
-    const asked: string[] = [];
-    const pending = waiting(60_000);
-    const read = await readDeployRun(100, forge(answers(pending), asked), NOW);
-    expect(read.ok && read.value.state).toBe("stuck");
-    expect(read.ok && read.value.holder?.id).toBe(10);
-    expect(read.ok && read.value.finishedSince).toEqual({
-      completed: 89,
-      cancelled: 89,
-    });
-    // Every read is one bounded page: the lookups and the counts.
-    expect(asked.slice(3)).toEqual([
-      runsOf("branch=main&status=in_progress&per_page=20"),
-      runsOf("branch=main&status=waiting&per_page=20"),
-      runsOf(`branch=main&status=completed&created=${since}&per_page=1`),
-      runsOf(`branch=main&status=cancelled&created=${since}&per_page=1`),
-    ]);
-  });
+test("a holder older than the newest runs read: keeps the run moving when a run since the holder started ended otherwise", async () => {
+  const read = await readDeployRun(
+    100,
+    forge(answers(waiting(60_000), { completed: 95, cancelled: 89 }), []),
+    NOW,
+  );
+  expect(read.ok && read.value.state).toBe("moving");
+  expect(read.ok && read.value.reason).toContain("ended other than cancelled");
+});
 
-  test("keeps the run moving while the waiting it can see is under the bound", async () => {
-    const young = window.map((r) => ({
-      ...r,
-      createdAt: isoFromMs(NOW - 60_000),
-      startedAt: isoFromMs(NOW - 60_000),
-    }));
-    const read = await readDeployRun(
-      100,
-      forge(answers(waiting(30_000), { listed: young }), []),
-      NOW,
-    );
-    expect(read.ok && read.value.state).toBe("moving");
-    expect(read.ok && read.value.reason).toContain("under the 30m bound");
-  });
+test("a holder older than the newest runs read: keeps the run moving when the runs since the holder are too many to count", async () => {
+  const read = await readDeployRun(
+    100,
+    forge(answers(waiting(60_000), { completed: 1000, cancelled: 1000 }), []),
+    NOW,
+  );
+  expect(read.ok && read.value.state).toBe("moving");
+  expect(read.ok && read.value.reason).toContain("too many");
+});
 
-  test("keeps the run moving when a run since the holder started ended otherwise", async () => {
-    const read = await readDeployRun(
-      100,
-      forge(answers(waiting(60_000), { completed: 95, cancelled: 89 }), []),
-      NOW,
-    );
-    expect(read.ok && read.value.state).toBe("moving");
-    expect(read.ok && read.value.reason).toContain(
-      "ended other than cancelled",
-    );
-  });
+test("a holder older than the newest runs read: keeps a queue with no holder anywhere moving, after the bounded lookups", async () => {
+  const asked: string[] = [];
+  const read = await readDeployRun(
+    100,
+    forge(answers(waiting(60_000), { held: [] }), asked),
+    NOW,
+  );
+  expect(read.ok && read.value.state).toBe("moving");
+  expect(read.ok && read.value.holder).toBeNull();
+  expect(asked).toHaveLength(5);
+});
 
-  test("keeps the run moving when the runs since the holder are too many to count", async () => {
-    const read = await readDeployRun(
-      100,
-      forge(answers(waiting(60_000), { completed: 1000, cancelled: 1000 }), []),
-      NOW,
-    );
-    expect(read.ok && read.value.state).toBe("moving");
-    expect(read.ok && read.value.reason).toContain("too many");
-  });
+test("a holder older than the newest runs read: looks no further when the newest runs read are all the workflow has", async () => {
+  const asked: string[] = [];
+  const read = await readDeployRun(
+    100,
+    forge(answers(waiting(60_000), { listed: window.slice(10) }), asked),
+    NOW,
+  );
+  expect(read.ok && read.value.state).toBe("moving");
+  expect(asked).toHaveLength(3);
+});
 
-  test("keeps a queue with no holder anywhere moving, after the bounded lookups", async () => {
-    const asked: string[] = [];
-    const read = await readDeployRun(
-      100,
-      forge(answers(waiting(60_000), { held: [] }), asked),
-      NOW,
-    );
-    expect(read.ok && read.value.state).toBe("moving");
-    expect(read.ok && read.value.holder).toBeNull();
-    expect(asked).toHaveLength(5);
-  });
-
-  test("looks no further when the newest runs read are all the workflow has", async () => {
-    const asked: string[] = [];
-    const read = await readDeployRun(
-      100,
-      forge(answers(waiting(60_000), { listed: window.slice(10) }), asked),
-      NOW,
-    );
-    expect(read.ok && read.value.state).toBe("moving");
-    expect(asked).toHaveLength(3);
-  });
-
-  test("refuses a lookup answer that is not a list of runs", async () => {
-    const read = await readDeployRun(
-      100,
-      forge(
-        {
-          ...answers(waiting(60_000)),
-          [runsOf("branch=main&status=waiting&per_page=20")]: {
-            workflow_runs: [{ id: 1 }],
-          },
+test("a holder older than the newest runs read: refuses a lookup answer that is not a list of runs", async () => {
+  const read = await readDeployRun(
+    100,
+    forge(
+      {
+        ...answers(waiting(60_000)),
+        [runsOf("branch=main&status=waiting&per_page=20")]: {
+          workflow_runs: [{ id: 1 }],
         },
-        [],
-      ),
-      NOW,
-    );
-    expect(!read.ok && read.failure.code).toBe("unreadable");
-  });
+      },
+      [],
+    ),
+    NOW,
+  );
+  expect(!read.ok && read.failure.code).toBe("unreadable");
 });

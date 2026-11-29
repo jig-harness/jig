@@ -155,12 +155,13 @@ function minutes(ms: number): string {
 }
 
 /**
- * The oldest run before `run` that is running for the same branch: what holds
- * the group. The forge does not name a run's concurrency group, and a
- * workflow may key it on the branch, so only a run for the same branch is
- * evidence that it shares the queue. A running run of another branch is
- * returned apart, as `elsewhere`: it may hold the queue (a group on a
- * constant) or not, and the reading names it without judging it stuck.
+ * The oldest run before `run` that holds a queue for the same branch: running,
+ * or waiting on its environment's approval. The forge does not name a run's
+ * concurrency group, and a workflow may key it on the branch, so only a run
+ * for the same branch is evidence that it shares the queue. A holding run of
+ * another branch is returned apart, as `elsewhere`: it may hold the queue (a
+ * group on a constant) or not, and the reading names it without judging it
+ * stuck.
  */
 function holderOf(
   run: RunFacts,
@@ -179,6 +180,39 @@ function holderOf(
   };
 }
 
+/** The runs of `run`'s branch made after `holder` and started since it did. */
+function sinceHolder(
+  run: RunFacts,
+  holder: RunFacts | null,
+  runs: readonly RunFacts[],
+): RunFacts[] {
+  if (holder === null) return [];
+  return runs.filter(
+    (r) =>
+      r.id > holder.id &&
+      r.branch === run.branch &&
+      parseMs(r.startedAt) >= parseMs(holder.startedAt),
+  );
+}
+
+/** Why a run since `holder` started shows the queue is not held; `null` when none does. */
+function finishedOtherwise(
+  run: RunFacts,
+  holder: RunFacts,
+  before: readonly string[],
+  finishedSince: FinishedSince | null,
+): string | null {
+  if (before.some((c) => c !== "cancelled"))
+    return `the run is ${run.status} with no jobs, but a run since ${holder.url} started ended other than cancelled (${before.join(", ")})`;
+  if (finishedSince === null) return null;
+  const { completed, cancelled } = finishedSince;
+  if (completed >= COUNT_BOUND)
+    return `the run is ${run.status} with no jobs behind ${holder.url}, but too many runs finished since it started (${completed}) for the forge's count to show whether all were cancelled`;
+  if (completed !== cancelled)
+    return `the run is ${run.status} with no jobs, but of the ${completed} run(s) that finished since ${holder.url} started, ${completed - cancelled} ended other than cancelled`;
+  return null;
+}
+
 /** How a run reads at `nowMs`, from the run, its job count and its workflow's runs. */
 export function classifyRun(
   run: RunFacts,
@@ -189,15 +223,7 @@ export function classifyRun(
   finishedSince: FinishedSince | null = null,
 ): DeployReading {
   const { holder, elsewhere } = holderOf(run, runs);
-  const since =
-    holder === null
-      ? []
-      : runs.filter(
-          (r) =>
-            r.id > holder.id &&
-            r.branch === run.branch &&
-            parseMs(r.startedAt) >= parseMs(holder.startedAt),
-        );
+  const since = sinceHolder(run, holder, runs);
   const before = since
     .filter((r) => r.id < run.id && r.status === "completed")
     .sort((a, b) => b.id - a.id)
@@ -222,24 +248,8 @@ export function classifyRun(
         ? `the run is ${run.status} with no jobs, and no running or waiting run of its workflow holds its queue`
         : `the run is ${run.status} with no jobs; ${elsewhere.url} (branch ${elsewhere.branch ?? "unnamed"}) is ${elsewhere.status}, and whether it holds this run's queue depends on the workflow's concurrency group, which is not read, so it is not judged stuck`,
     );
-  if (before.some((c) => c !== "cancelled"))
-    return read(
-      "moving",
-      `the run is ${run.status} with no jobs, but a run since ${holder.url} started ended other than cancelled (${before.join(", ")})`,
-    );
-  if (finishedSince !== null) {
-    const { completed, cancelled } = finishedSince;
-    if (completed >= COUNT_BOUND)
-      return read(
-        "moving",
-        `the run is ${run.status} with no jobs behind ${holder.url}, but too many runs finished since it started (${completed}) for the forge's count to show whether all were cancelled`,
-      );
-    if (completed !== cancelled)
-      return read(
-        "moving",
-        `the run is ${run.status} with no jobs, but of the ${completed} run(s) that finished since ${holder.url} started, ${completed - cancelled} ended other than cancelled`,
-      );
-  }
+  const otherwise = finishedOtherwise(run, holder, before, finishedSince);
+  if (otherwise !== null) return read("moving", otherwise);
   // A run's id keeps its creation order across reruns, so each run counts from
   // its current attempt, and nothing counts from before the holder's own.
   const first = Math.max(
