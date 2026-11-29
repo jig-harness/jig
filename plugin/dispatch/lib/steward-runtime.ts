@@ -63,7 +63,7 @@ export function missingImports(root: string, entries: string[]): string[] {
       else queue.push(found);
     }
   }
-  return [...missing].sort((a, b) => a.localeCompare(b));
+  return [...missing].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
 }
 
 function alive(pid: number): boolean {
