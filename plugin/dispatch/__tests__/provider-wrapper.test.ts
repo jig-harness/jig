@@ -184,6 +184,49 @@ it.skipIf(process.platform === "win32")(
 );
 
 it.skipIf(process.platform === "win32")(
+  "uses the admitted credential-variable list when a subscription wrapper loses the machine file",
+  async () => {
+    const w = world();
+    current = w;
+    const id = "20261123T080000Z-abcdef22";
+    earlierRecord(w, {
+      id,
+      account: "subscription",
+      token: "the-token",
+      credentialEnv: [VAULT],
+    });
+    writeFileSync(join(w.dir, "drive-env"), VAULT);
+    const child = Bun.spawn(
+      [
+        process.execPath,
+        "--no-env-file",
+        `--config=${BUNFIG}`,
+        RUN_TS,
+        id,
+        "the-token",
+      ],
+      {
+        cwd: w.repo,
+        env: { ...w.env, [VAULT]: "vault-session-fixture" },
+        stdout: "pipe",
+        stderr: "pipe",
+      },
+    );
+    const [stdout, stderr, exitCode] = await Promise.all([
+      new Response(child.stdout).text(),
+      new Response(child.stderr).text(),
+      child.exited,
+    ]);
+    expectSpawnExit({ exitCode, stdout, stderr }, 0);
+    const stage = JSON.parse(
+      readFileSync(join(w.dir, "drive-env.json"), "utf8"),
+    ) as Record<string, string | null>;
+    expect(stage[VAULT]).toBeNull();
+  },
+  60_000,
+);
+
+it.skipIf(process.platform === "win32")(
   "starts no provider launch when the machine file does not read, since the names no pass may carry are unknown",
   async () => {
     const w = world();

@@ -745,23 +745,9 @@ an entry in another lane shows no button.
 
 ### 59. Provider accounts and an agent-harness interface
 
-The dispatcher bills every launch to a subscription account and runs every
-stage on Claude Code or Codex. A host with its own model-provider key
-cannot have the dispatcher use it: launch environments remove the vendors'
-credential variables, a Claude account's identity needs a login email, and
-a provider's refusal is read as a subscription wall (a 429 parked an hour
-as unknown, a 402 as a plain pass failure). Model IDs are a closed list,
-nothing records what model use costs, and the choice of agent is a
-two-value type spread through the code. The new ADR
-([ADR-0026](../docs/adr/ADR-0026-the-agent-harness-is-an-interface.md))
-sets the agent-harness interface, an amendment brings model providers under
-[ADR-0021](../docs/adr/ADR-0021-outbound-calls-are-governed.md), and
-[design/provider-accounts.md](provider-accounts.md) has the account schema,
-the credential reference, the spend cap, the open model vocabulary and the
-per-stage profile rule. Refusing a provider's redirect to another host is
-open.
-What it will build, one pull request per step: the
-open model vocabulary; the remaining call sites that name a harness moving
+Provider accounts and the agent-harness interface are in place. The open work
+is the provider cost and failure handling, the model vocabulary, and the
+remaining call sites that name a harness moving
 behind the existing interface (`plugin/shared/agent-harness/`) as the
 `harness-type` ratchet counter falls; an offline
 measurement of a fast model against the steward's recorded decisions; then

@@ -155,18 +155,25 @@ async function openOnMachine(
   record: LaunchRecord,
   readMachine: Readable,
 ): Promise<Outcome<void, LaunchCode>> {
-  // Subscription launches do not resolve a provider credential. Preserve the
-  // established no-machine-file path for them; when a machine file is
-  // available, still withhold its credential-command variables from the pass.
-  if (record.provider === undefined) {
-    const machine = readMachine();
-    openLaunch(
-      record.id,
-      machine.ok && machine.value !== null ? withheldNames(machine.value) : [],
+  const machine = readMachine();
+  const admittedWithheld = record.credentialEnv;
+  const withheld =
+    admittedWithheld ??
+    (machine.ok && machine.value !== null
+      ? withheldNames(machine.value)
+      : undefined);
+  if (withheld === undefined)
+    return failed(
+      "changed",
+      "the machine file does not read and this legacy launch has no admitted credential variable list",
     );
+  // Subscription launches do not resolve a provider credential. Preserve the
+  // no-machine-file path only when the admission record proves which
+  // credential-command variables no pass may carry.
+  if (record.provider === undefined) {
+    openLaunch(record.id, withheld);
     return ok(undefined);
   }
-  const machine = readMachine();
   if (!machine.ok)
     return failed(
       "changed",
