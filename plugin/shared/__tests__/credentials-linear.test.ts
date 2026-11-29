@@ -67,12 +67,12 @@ test("an unquoted value is masked through quoted and bare segments and stops at 
     expect(maskCredentials(input, MARK)).toBe(want);
 });
 
-test("a quoted value spans lines to its close, takes its first line when unclosed, and a suffix without a field boundary stays masked", () => {
+test("a quoted value spans lines to its close, an escaped line break continues a value, and a suffix without a field boundary stays masked", () => {
   const cases: [string, string][] = [
     ['password="alpha\nbeta"\nnext', `password=${MARK}\nnext`],
     ['password="alpha\r\nbeta" next', `password=${MARK} next`],
-    ['password="alpha\\\nstatus line', `password=${MARK}\nstatus line`],
-    ["password=abc\\\nstatus line", `password=${MARK}\nstatus line`],
+    ['password="alpha\\\nstatus line', `password=${MARK}`],
+    ["password=abc\\\nstatus line", `password=${MARK} line`],
     ['password="example",suffix', `password=${MARK}`],
     ['password="example"}tail', `password=${MARK}`],
     ['password="example"}\n', `password=${MARK}}\n`],

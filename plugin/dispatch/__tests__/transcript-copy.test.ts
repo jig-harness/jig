@@ -515,6 +515,8 @@ describe("keeping a run's transcript copy", () => {
         '{"token": "<redacted>"}',
         '{"token":',
         '{"token": "<redacted>"}',
+        '{"token": "<redacted>"}',
+        '{"token": "<redacted>"}',
         "jig-omitted",
         '\\"'.repeat(16000),
         "assistant",
