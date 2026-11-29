@@ -291,6 +291,36 @@ describe("ignored links to tracked content", () => {
     });
   });
 
+  test("a chain that leaves the worktree and comes back is not a tracked link", () => {
+    const root = linked();
+    const outside = tree({});
+    symlinkSync(join(root, "README.md"), join(outside, "back"));
+    symlinkSync(join(outside, "back"), join(root, "hop"));
+    symlinkSync("hop", join(root, "chain"));
+    expect(
+      classifyIgnored(root, ["chain", "hop"], undefined, undefined, TRACKED),
+    ).toEqual({
+      ok: true,
+      value: { rebuildable: [], setAside: [], other: ["chain", "hop"] },
+    });
+  });
+
+  test("a chain of links inside the worktree is a tracked link", () => {
+    const root = linked();
+    symlinkSync("README.md", join(root, "inner"));
+    symlinkSync("inner", join(root, "chain"));
+    expect(
+      classifyIgnored(root, ["chain"], undefined, undefined, TRACKED),
+    ).toEqual({
+      ok: true,
+      value: {
+        rebuildable: [],
+        setAside: [{ path: "chain", rule: "tracked-link" }],
+        other: [],
+      },
+    });
+  });
+
   test("without the tracked paths no link is set aside", () => {
     const root = linked();
     symlinkSync("README.md", join(root, "readme-link"));

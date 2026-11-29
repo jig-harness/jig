@@ -193,6 +193,8 @@ function dependencyEntry(
   if (directory.split("/").pop() === "node_modules") return ok(true);
   return onlyDependencyDirectories(join(root, directory), deadline);
 }
+/** The most links one chain may follow before it is not a tracked link. */
+const MAX_LINK_HOPS = 40;
 interface Scan {
   root: string;
   inputs: boolean;
@@ -218,17 +220,24 @@ function inside(root: string, target: string): string | null {
  */
 function trackedLink(scan: Scan, entry: string): boolean {
   if (scan.tracked.size === 0) return false;
-  const link = join(scan.root, entry);
-  if (!lstatSync(link).isSymbolicLink()) return false;
+  let current = join(scan.root, entry);
+  if (!lstatSync(current).isSymbolicLink()) return false;
   scan.realRoot ??= realpathSync(scan.root);
-  const target = resolve(dirname(link), readlinkSync(link));
-  if (
-    inside(scan.root, target) === null &&
-    inside(scan.realRoot, target) === null
-  )
-    return false;
+  // Every hop of the chain must stay inside the worktree: a link that leaves
+  // it and comes back through another link is not a link within it.
+  for (let hops = 0; lstatSync(current).isSymbolicLink(); hops += 1) {
+    if (hops >= MAX_LINK_HOPS) return false;
+    const directory = realpathSync(dirname(current));
+    if (
+      directory !== scan.realRoot &&
+      inside(scan.realRoot, directory) === null
+    )
+      return false;
+    current = resolve(directory, readlinkSync(current));
+    if (inside(scan.realRoot, current) === null) return false;
+  }
   // A dangling or looping link throws here, and the entry is named.
-  const path = inside(scan.realRoot, realpathSync(link));
+  const path = inside(scan.realRoot, realpathSync(current));
   return path !== null && scan.tracked.has(path);
 }
 function empty(): IgnoredContent {
