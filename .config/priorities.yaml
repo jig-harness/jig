@@ -5,6 +5,8 @@ format: priorities/v1
 level: repository
 scope: jig-harness/jig
 revision: 2
+# Core objectives share starts by their declared weighted allocation. Record
+# order breaks ties only; it does not impose a strict priority between them.
 objectives:
   - id: upstream-issues
     class: core
