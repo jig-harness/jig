@@ -349,8 +349,8 @@ configured nor routed value applies. A persistent setting that selects an
 invocation model for a Judgment pass is a skill configuration declaration,
 not a built-in default, and is checked and audited as such. Persistent
 selections for other passes are routing configuration: a complexity tier
-resolves through the routing table where the runtime has a row for it and is
-checked as that row is, while a family alias or a model named directly in a
+resolves through the routing table where the runtime has a row for it (a tier
+with no row is refused) and is checked as that row is, while a family alias or a model named directly in a
 pass-model setting (Jig: `drive.pass_model`) is read as written and is not
 table-validated. Its tier is known only where the runtime's list or a tier
 declaration names the model. An explicit one-run operator choice is
