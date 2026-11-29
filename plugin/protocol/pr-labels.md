@@ -3,7 +3,7 @@
 Version 1 · stable
 
 A repository can have Jig show on each pull request where its
-[drive](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md) or its
+[drive](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md#pr-drive-loop) or its
 follow-up after the merge stands, as a label, and can let a person tell the
 [dispatcher](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md) what
 to do with a pull request by adding one. This chapter is for a program that
