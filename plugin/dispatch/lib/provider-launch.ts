@@ -55,6 +55,7 @@ import {
   openLaunch,
 } from "./provider-held.ts";
 import { giveBackLaunch } from "./provider-spend.ts";
+import { claimAccountDirectory } from "./provider-transcripts.ts";
 import type { Ran } from "./run-stage.ts";
 
 /** The record's part of a provider account's launch; `undefined` for a subscription account. */
@@ -136,6 +137,8 @@ async function resolveLaunchCredential(
   }
   credentialResolved(account);
   holdCredential(record.id, value.value);
+  // Before the first stage writes a session there: only a directory Jig marks has its sessions removed.
+  claimAccountDirectory(account.configDir);
   return ok(undefined);
 }
 

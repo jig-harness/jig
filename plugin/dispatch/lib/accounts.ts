@@ -95,7 +95,11 @@ import {
 import type { MachineAccount } from "./machine-config.ts";
 import { serves, type ServedStage } from "./account-stages.ts";
 import { accountWall, type Wall } from "./walls.ts";
-import { providerHold } from "./provider-account.ts";
+import {
+  interactiveProviderRefusal,
+  providerHold,
+} from "./provider-account.ts";
+import { isInteractive } from "./launch-kind.ts";
 import {
   capNote,
   capRefusal,
@@ -252,6 +256,8 @@ export type LaunchKind = { codex: CodexOptIn } & {
   kind: "pass";
   deadlineSec: number;
   stage?: ServedStage;
+  /** Whether the launch is an interactive session a person attaches to, which no provider account runs. */
+  interactive?: boolean;
   /** The allow list of the repository the launch works on; absent where no repository is named (a report). */
   allowed?: AllowList;
 };
@@ -298,6 +304,7 @@ function accountRefusal(
 ): string | null {
   return (
     providerHold(account) ??
+    interactiveProviderRefusal(account, launch.interactive === true) ??
     vendorRefusal(account.vendor, launch) ??
     (launch.allowed === undefined
       ? null
@@ -536,7 +543,8 @@ function accountWeightBlock(slots: Slots): string | null {
 /** Whether an account still satisfies the local conditions on its reserved launch. */
 export function replaySlotBlock(
   slots: Slots,
-  record: Pick<LaunchRecord, "vendor" | "configDir">,
+  record: Pick<LaunchRecord, "vendor" | "configDir"> &
+    Partial<Pick<LaunchRecord, "action" | "headless">>,
   codex: CodexOptIn,
   allowed?: AllowList,
 ): string | null {
@@ -547,6 +555,11 @@ export function replaySlotBlock(
     return `${slots.account.name} no longer has the vendor and directory the launch was recorded with`;
   const refused =
     providerHold(slots.account) ??
+    interactiveProviderRefusal(
+      slots.account,
+      record.action !== undefined &&
+        isInteractive({ ...record, action: record.action }),
+    ) ??
     (allowed === undefined ? null : providerRefusal(slots.account, allowed));
   if (refused !== null) return `${slots.account.name}: ${refused}`;
   const weightBlock = accountWeightBlock(slots);

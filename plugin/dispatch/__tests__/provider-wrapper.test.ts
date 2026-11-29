@@ -21,6 +21,7 @@ import { join, resolve } from "node:path";
 import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts";
 import { dump } from "../../shared/yaml.ts";
 import { providerIdentity } from "../lib/provider-account.ts";
+import { OWNED_MARKER } from "../lib/provider-transcripts.ts";
 import { type World, world } from "./fixtures.ts";
 import {
   dispatchState,
@@ -96,6 +97,8 @@ it.skipIf(process.platform === "win32")(
     const own = join(configDir, "projects", "p", `${SESSION_ID}.jsonl`);
     const other = join(configDir, "projects", "p", `${OTHER_SESSION}.jsonl`);
     mkdirSync(join(configDir, "projects", "p"), { recursive: true });
+    // The marker an earlier first launch wrote: the directory is Jig's.
+    writeFileSync(join(configDir, OWNED_MARKER), "");
     writeFileSync(own, `${JSON.stringify({ text: SENTINEL })}\n`);
     writeFileSync(other, "{}\n");
     earlierRecord(w, {

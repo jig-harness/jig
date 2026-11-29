@@ -2479,7 +2479,10 @@ variable is removed, whatever its letter case and whatever
 its vendor's own endpoint with the login in its `config_dir`; settings the
 harness reads from that directory itself (Claude Code's `settings.json`
 `env` block, Codex's `config.toml` providers) are the host's own
-declaration and are not read. A provider account's pass also has every
+declaration and are not read, and a checkout's own settings
+(`.claude/settings.json` `env`, a trusted project's `.codex/config.toml`)
+can still set a routing variable inside a pass, with the same trust as the
+checkout's hooks. A provider account's pass also has every
 other model provider's key removed (`GEMINI_API_KEY`, `OPENROUTER_API_KEY`
 and the like), and gains what its pair's route sets: for `anthropic` on
 `claude-code`, the credential in `ANTHROPIC_API_KEY`; for `openrouter` on
@@ -2508,8 +2511,13 @@ its wrapper removes what the harness kept of the launch's sessions there
 with the harness's `history.jsonl` and Codex's `log/`, from every provider
 account no launch holds a stage on, so a launch whose wrapper died before
 that step leaves nothing past the first tick that finds its account idle.
-Do not point a provider account's `config_dir` at a directory a person's
-own sessions use.
+Only a directory Jig owns is touched: before an account's first stage the
+wrapper writes a marker (`.jig-provider-account`) into its `config_dir`
+when that directory is absent or empty, and a directory that already held
+anything, such as a person's `~/.claude` or `~/.codex`, is never marked,
+so nothing in it is removed. A provider account is never admitted for an
+interactive session, since its output is redacted as it streams; its
+stages run headless.
 
 #### The spend cap, a pass's cost and a provider's refusal
 

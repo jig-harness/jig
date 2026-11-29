@@ -25,6 +25,12 @@
  * empty, its base URL where it names one, and its identity
  * (`PROVIDER_IDENTITY_VARIABLE`), which the drive's identity resolver reads.
  * A pair the table lacks is never admitted (`provider-account.ts`).
+ *
+ * The invariant covers the environment a launch starts with, not what the
+ * harness reads after it starts. A checkout's own settings (Claude Code's
+ * `.claude/settings.json` `env`, a trusted project's `.codex/config.toml`)
+ * can still set a routing variable inside a pass: that is the checkout's
+ * trust, as its hooks are, and the repository's own reviewed files decide it.
  */
 import { SECRET_VARIABLES } from "../../shared/credentials.ts";
 import { claudeCode } from "../../shared/agent-harness/claude-code.ts";

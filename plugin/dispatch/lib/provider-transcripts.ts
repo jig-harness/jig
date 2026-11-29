@@ -24,16 +24,64 @@
  *   gone by the first tick that finds the account idle. An account that is
  *   never idle keeps a crashed launch's sessions until it is.
  *
- * Nothing here reaches outside the account's own directory, and a failure
- * only says so: the next tick tries again.
+ * Both act only on a directory Jig owns: one that holds the marker
+ * (`OWNED_MARKER`) the launch's wrapper writes before the account's first
+ * stage, and writes only into a directory that is absent or empty then
+ * (`claimAccountDirectory`). A `config_dir` that already held anything,
+ * such as a person's `~/.claude` or `~/.codex`, is never marked, so nothing
+ * in it is ever removed. Nothing here reaches outside the account's own
+ * directory, and a failure only says so: the next tick tries again.
  */
-import { rmSync } from "node:fs";
+import {
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  readdirSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { join } from "node:path";
 import { harnessNamed } from "../../shared/agent-harness/index.ts";
 import { swallow } from "../../shared/errors.ts";
 import { forEachDirEntry } from "../../skills/drive-pr/scripts/lib/quota/types.ts";
 import { holds, type LaunchRecord, readLaunches } from "./launches.ts";
 import type { MachineAccount } from "./machine-config.ts";
+
+/** The file that says a provider account's directory is Jig's own, so its session stores may be removed. */
+export const OWNED_MARKER = ".jig-provider-account";
+
+/** Whether Jig owns `configDir`: it holds the marker. */
+function owned(configDir: string): boolean {
+  return existsSync(join(configDir, OWNED_MARKER));
+}
+
+/**
+ * Before a provider account's stage: mark its directory as Jig's when it is
+ * absent or empty, creating it; whether Jig owns it. A directory that holds
+ * anything and no marker is someone else's, and stays unmarked.
+ */
+export function claimAccountDirectory(configDir: string): boolean {
+  try {
+    if (owned(configDir)) return true;
+    if (existsSync(configDir) && readdirSync(configDir).length > 0)
+      return false;
+    mkdirSync(configDir, { recursive: true, mode: 0o700 });
+    writeFileSync(
+      join(configDir, OWNED_MARKER),
+      "Jig removes the sessions kept in this provider account's directory.\n",
+      { mode: 0o600 },
+    );
+    return true;
+  } catch (error) {
+    swallow(error, "a provider account's directory could not be marked");
+    return false;
+  }
+}
+
+/** Whether `path` is a directory, not following a link; an absent path is not. */
+function isDirectory(path: string): boolean {
+  return lstatSync(path, { throwIfNoEntry: false })?.isDirectory() === true;
+}
 
 /** The most entries one removal visits, so a directory of any size costs a bounded walk. */
 const MOST_ENTRIES = 20_000;
@@ -59,7 +107,9 @@ function removeSessionEntries(
       return seen <= MOST_ENTRIES;
     });
   };
-  for (const store of stores) walk(join(configDir, store));
+  // A store that is one file (`history.jsonl`) holds every session's lines, and stays for the idle sweep.
+  for (const store of stores)
+    if (isDirectory(join(configDir, store))) walk(join(configDir, store));
   return removed;
 }
 
@@ -73,7 +123,7 @@ export function removeLaunchTranscripts(
   record: Pick<LaunchRecord, "provider" | "vendor" | "configDir">,
   sessions: readonly string[],
 ): number {
-  if (record.provider === undefined) return 0;
+  if (record.provider === undefined || !owned(record.configDir)) return 0;
   const harness = harnessNamed(record.vendor);
   if (harness === null) return 0;
   try {
@@ -90,7 +140,8 @@ export function removeLaunchTranscripts(
 
 /**
  * At a tick: remove the harness's session stores of every provider account
- * in `accounts` that no launch record holds a stage on, whatever a launch
+ * in `accounts` whose directory Jig owns and that no launch record holds a
+ * stage on, whatever a launch
  * that crashed left there; the accounts swept. A launch table that does not
  * read whole sweeps nothing, since an account it hides may be busy.
  */
@@ -109,7 +160,12 @@ export async function sweepProviderTranscripts(
     const swept: string[] = [];
     for (const account of providers) {
       const harness = harnessNamed(account.vendor);
-      if (harness === null || busy.has(account.configDir)) continue;
+      if (
+        harness === null ||
+        busy.has(account.configDir) ||
+        !owned(account.configDir)
+      )
+        continue;
       for (const store of harness.environment.sessionStores)
         rmSync(join(account.configDir, store), {
           recursive: true,

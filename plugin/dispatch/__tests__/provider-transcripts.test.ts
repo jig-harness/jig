@@ -13,6 +13,8 @@ import { type LaunchRecord, writeRecord } from "../lib/launches.ts";
 import type { MachineAccount } from "../lib/machine-config.ts";
 import { providerIdentity } from "../lib/provider-account.ts";
 import {
+  claimAccountDirectory,
+  OWNED_MARKER,
   removeLaunchTranscripts,
   sweepProviderTranscripts,
 } from "../lib/provider-transcripts.ts";
@@ -46,7 +48,9 @@ function temp(): string {
 }
 
 /** Write each of `paths` under `dir`, making its directories. */
-function place(dir: string, paths: string[]): void {
+function place(dir: string, paths: string[], marked = true): void {
+  mkdirSync(dir, { recursive: true });
+  if (marked) writeFileSync(join(dir, OWNED_MARKER), "");
   for (const path of paths) {
     mkdirSync(dirname(join(dir, path)), { recursive: true });
     writeFileSync(join(dir, path), "the pass printed its key here\n");
@@ -105,6 +109,36 @@ describe("as a provider account's launch ends", () => {
     ).toBe(0);
     for (const path of OWN)
       expect(existsSync(join(configDir, path))).toBe(true);
+  });
+});
+
+describe("a provider account's directory", () => {
+  it("is marked as Jig's only when it is absent or empty at the first launch", () => {
+    const absent = join(temp(), "absent");
+    expect(claimAccountDirectory(absent)).toBe(true);
+    expect(existsSync(join(absent, OWNED_MARKER))).toBe(true);
+    // A person's own directory already holds their sessions: it is never marked.
+    const persons = temp();
+    place(persons, OWN, false);
+    expect(claimAccountDirectory(persons)).toBe(false);
+    expect(existsSync(join(persons, OWNED_MARKER))).toBe(false);
+  });
+
+  it("keeps everything when it holds no marker, at a launch's end and at a tick", async () => {
+    const root = temp();
+    const persons = temp();
+    place(persons, [...OWN, ...OTHERS], false);
+    expect(
+      removeLaunchTranscripts(
+        { provider: PROVIDER, vendor: "claude", configDir: persons },
+        [SESSION],
+      ),
+    ).toBe(0);
+    expect(await sweepProviderTranscripts([account(persons)], root)).toEqual(
+      [],
+    );
+    for (const path of [...OWN, ...OTHERS])
+      expect(existsSync(join(persons, path))).toBe(true);
   });
 });
 

@@ -170,6 +170,20 @@ loads and is reported as configured and not admitted, naming the pair; a
 launch never reaches one. A new pair is a new row, with the test that proves
 its harness authenticates that way.
 
+**What the invariant does not cover.** It holds for the environment a launch
+starts with. Once the harness runs, it also reads the checkout's own
+settings: Claude Code's `.claude/settings.json` `env` block, or a trusted
+project's `.codex/config.toml`, can set a routing variable inside a pass.
+That is the same trust a checkout's hooks have, decided by the repository's
+own reviewed files, and Jig does not override it: starting Claude Code with
+only the user's settings would also drop the project settings that enable
+Jig's own plugin and hooks.
+
+**Interactive sessions.** A provider account's stage output is redacted as
+it streams, so a harness's terminal interface would lose its terminal. A
+provider account is therefore never admitted for an interactive session,
+and says so in its held reason; its stages run headless.
+
 **Redirects are not refused.** The loader holds a base URL's host to the
 provider's own or one `provider_hosts` names, but the harness, not Jig, sends
 the requests, and Jig cannot see or refuse a redirect a provider answers
@@ -244,7 +258,11 @@ The contract of the command:
   of every provider account no launch record holds a stage on
   (`plugin/dispatch/lib/provider-transcripts.ts`), so they are gone by the
   first tick that finds the account idle. An account that is never idle
-  keeps a crashed launch's sessions until it is.
+  keeps a crashed launch's sessions until it is. Both act only on a
+  directory Jig owns: the wrapper writes a marker into the account's
+  `config_dir` before its first stage, and only when that directory is
+  absent or empty, so a person's `~/.claude` or `~/.codex` named there is
+  never marked and nothing in it is removed.
 - `credential_env` names reach the credential command and never a pass:
   every environment a launch builds removes the names of the machine file
   its builder read, and a wrapper whose machine file does not read starts

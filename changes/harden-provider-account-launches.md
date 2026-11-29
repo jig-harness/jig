@@ -6,7 +6,7 @@ The dispatcher launches on provider accounts: a host's own key with Anthropic or
 
 ### Added
 
-- A provider account is admitted for the harness and provider pairs the dispatcher knows how to authenticate: `anthropic` and `openrouter` on `claude-code`, `openai` on `codex`. OpenRouter's key reaches Claude Code as a bearer token in `ANTHROPIC_AUTH_TOKEN`, with `ANTHROPIC_API_KEY` empty. Any other pair loads and is reported on every run as configured and not admitted, naming the pair ([provider accounts](../plugin/CONFIGURATION.md#provider-accounts)). **Consumer action:** none.
+- A provider account is admitted for the harness and provider pairs the dispatcher knows how to authenticate: `anthropic` and `openrouter` on `claude-code`, `openai` on `codex`. OpenRouter's key reaches Claude Code as a bearer token in `ANTHROPIC_AUTH_TOKEN`, with `ANTHROPIC_API_KEY` empty. Any other pair loads and is reported on every run as configured and not admitted, naming the pair, and a provider account runs headless stages only, never an interactive session ([provider accounts](../plugin/CONFIGURATION.md#provider-accounts)). **Consumer action:** none.
 
 ### Changed
 
@@ -17,6 +17,6 @@ The dispatcher launches on provider accounts: a host's own key with Anthropic or
 ### Security
 
 - A stage's standard output and error are redacted for the launch's credential as they stream, before they reach the terminal or the output spool and before the wrapper keeps any part of them, so a credential cut across two reads or across a kept part's edge is replaced whole. **Consumer action:** none.
-- What the harness kept of a provider account's sessions in its `config_dir` (transcripts, file snapshots, debug logs) is removed once the launch's exit is recorded, and each tick removes those directories from every provider account no launch holds a stage on, so a launch whose wrapper died leaves nothing past the first tick that finds its account idle. **Consumer action:** none.
+- What the harness kept of a provider account's sessions in its `config_dir` (transcripts, file snapshots, debug logs) is removed once the launch's exit is recorded, and each tick removes those directories from every provider account no launch holds a stage on, so a launch whose wrapper died leaves nothing past the first tick that finds its account idle. Only a `config_dir` Jig marked as its own is touched: the wrapper writes `.jig-provider-account` there before the account's first stage, and only when the directory is absent or empty, so a person's `~/.claude` named as a provider account's directory keeps every session. **Consumer action:** none.
 - A launch's wrapper whose machine file does not read starts nothing, since the names no pass may carry are then unknown, and every environment a launch builds removes the `credential_env` names of the machine file it read, rather than of every file the process ever read. **Consumer action:** none.
 - The exact secrets a process remembers for masking are scoped to the launch that remembered them, forgotten when it closes, and bounded at 256 per process. **Consumer action:** none.

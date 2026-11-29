@@ -2573,7 +2573,9 @@ make, use the entry's term instead.
   none, and a *provider account*'s carries exactly what the dispatcher's
   routing table sets for its harness and provider, so a host's own settings
   cannot send a repository's code to a provider its *provider allow list*
-  does not name
+  does not name. It covers the environment a launch starts with: a
+  checkout's own harness settings can still set one inside a pass, with the
+  same trust as the checkout's hooks
   ([design/provider-accounts.md](design/provider-accounts.md#the-routing-environment)).
 - **Agent harness** — the program that runs an AI model as an agent: it
   reads the prompt, calls the tools, edits files and ends with a result.

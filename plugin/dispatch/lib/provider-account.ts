@@ -113,6 +113,21 @@ export function providerHold(
     : `configured, not admitted: ${admissionHold}`;
 }
 
+/**
+ * Why a provider account runs no interactive session: its stage's output is
+ * redacted for the credential as it streams, so the harness's terminal
+ * interface would lose its terminal. `null` for a headless stage, or a
+ * subscription account.
+ */
+export function interactiveProviderRefusal(
+  account: Pick<MachineAccount, "provider">,
+  interactive: boolean,
+): string | null {
+  return account.provider !== undefined && interactive
+    ? "configured, not admitted for an interactive session: a provider account's output is redacted as it streams, so its sessions run headless only"
+    : null;
+}
+
 /** How a provider account is billed. */
 export type Billing = "pay-per-token" | "flat-rate";
 

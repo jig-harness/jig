@@ -235,6 +235,44 @@ describe("a provider account whose harness has no route to its provider", () => 
   });
 });
 
+describe("a provider account's interactive session", () => {
+  it("is never admitted: its output is redacted as it streams, so it runs headless only", () => {
+    const restore = setProviderAdmissionHold(null);
+    try {
+      const router = provider("router", "openrouter");
+      const allow: AllowList = {
+        repo: "example-org/alpha",
+        providers: ["openrouter"],
+      };
+      const [slots] = table([router]);
+      if (slots === undefined) throw new Error("no slots");
+      const interactive = {
+        ...record(router, "interactive").record,
+        action: "pickup" as const,
+      };
+      expect(replaySlotBlock(slots, interactive, ON, allow)).toContain(
+        "configured, not admitted for an interactive session",
+      );
+      expect(
+        replaySlotBlock(slots, { ...interactive, headless: true }, ON, allow) ??
+          "",
+      ).not.toContain("interactive session");
+      expect(
+        admitRearm(table([router]), null, {
+          ...pass(allow),
+          interactive: true,
+        }),
+      ).toEqual({
+        waits: expect.stringContaining(
+          "configured, not admitted for an interactive session",
+        ),
+      });
+    } finally {
+      restore();
+    }
+  });
+});
+
 describe("a repository's provider allow list", () => {
   const work = subscription("work");
   const codex = subscription("codex-work", "codex");
