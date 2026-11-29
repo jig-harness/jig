@@ -1,6 +1,6 @@
 /** A provider account's budget record, its money and its day, and the ledger row of each pass. */
 import { afterEach, describe, expect, test } from "bun:test";
-import { readFileSync, mkdtempSync, rmSync } from "node:fs";
+import { readFileSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { claudeCode } from "../agent-harness/claude-code.ts";
@@ -196,6 +196,24 @@ describe("the day's spend", () => {
     zone: "UTC",
   };
 
+  test("a reservation still running counts on the next day", () => {
+    const path = store();
+    const at = parseMs("2026-11-29T23:50:00Z");
+    reservePass(
+      { ...reservation, launch: "late", reservedMicros: 3_000_000, at },
+      path,
+    );
+    const next = daySpend(ACCOUNT, "2026-11-30", path);
+    expect(next.runningMicros).toBe(3_000_000);
+    expect(next.passes).toBe(0);
+  });
+
+  test("a budget record that exists but cannot be read is unavailable", () => {
+    const path = store();
+    writeFileSync(path, "not a database");
+    expect(daySpend(ACCOUNT, "2026-11-29", path).unavailable).toBe(true);
+  });
+
   test("counts known costs, running reservations and the reservations kept for unknown costs", () => {
     const path = store();
     const at = parseMs("2026-11-29T10:00:00Z");
@@ -241,6 +259,7 @@ describe("the day's spend", () => {
       retainedMicros: 2_000_000,
       passes: 2,
       unknown: 1,
+      unavailable: false,
     });
     expect(usedMicros(spend)).toBe(5_800_000);
     expect(launchPass("a", path)).toMatchObject({

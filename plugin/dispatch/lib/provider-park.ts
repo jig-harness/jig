@@ -215,11 +215,11 @@ export function creditNeeds(
     if (wall?.refusal !== "too-costly") return [];
     return [
       {
-        cause: "account-startup",
+        cause: "account-credit",
         act: "Do",
         stage: "steer",
         repo: "host",
-        target: `account ${account.name}`,
+        target: `credit of account ${account.name}`,
         pr: null,
         item: null,
         url: null,

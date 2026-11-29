@@ -16,13 +16,14 @@
  *   ended. A pass whose cost is unknown keeps its whole reservation for that
  *   day, as does one whose end was never recorded: neither is counted as free.
  * - **The day's spend** is everything the account's rows count on its date in
- *   the cap's time zone; a week of days is kept.
+ *   the cap's time zone, and every reservation still running, whichever day
+ *   it was taken on; a week of days is kept.
  *
  * Each pass's own row carries its stage, item, repository, model and tokens:
  * the hourly cost ledger (`ledger.ts`) sums passes by account and stage, and
- * the row here is where one pass's cost is read. A store that cannot be
- * opened records nothing and reads as no spending, as the ledger does: a
- * broken store never stops a launch on its own.
+ * the row here is where one pass's cost is read. A store that does not exist
+ * yet reads as no spending; one that exists and cannot be read reads as
+ * unavailable, which the cap refuses on.
  */
 import type { Database } from "bun:sqlite";
 import { swallow } from "../errors.ts";
@@ -87,6 +88,8 @@ export interface DaySpend {
   passes: number;
   /** Of those, the ones whose cost is unknown. */
   unknown: number;
+  /** The record could not be read; the other fields then say nothing of the day. */
+  unavailable: boolean;
 }
 
 /** Everything a day counts against the cap. */
@@ -137,26 +140,37 @@ function writing(
   path: string,
   what: string,
   write: (db: Database) => void,
-): void {
+): boolean {
   try {
     const opened = openDatabase({ path, migrations: BUDGET_MIGRATIONS });
     if (!opened.ok) {
       swallow(opened.failure, `the provider budget record: ${what}`);
-      return;
+      return false;
     }
     const db = opened.value;
     inTransaction(db, () => write(db));
+    return true;
   } catch (error) {
     swallow(error, `the provider budget record: ${what}`);
+    return false;
   }
 }
 
-/** Run `read` on the budget database at `path` without creating or migrating it; `fallback` when there is none or it has no pass table. */
-function reading<T>(path: string, fallback: T, read: (db: Database) => T): T {
+/**
+ * Run `read` on the budget database at `path` without creating or migrating
+ * it; `fallback` when there is none or it has no pass table, and `failed`
+ * (else `fallback`) when it exists but cannot be read.
+ */
+function reading<T>(
+  path: string,
+  fallback: T,
+  read: (db: Database) => T,
+  failed: T = fallback,
+): T {
   const opened = openReadOnly({ path, migrations: BUDGET_MIGRATIONS });
   if (!opened.ok) {
     swallow(opened.failure, "read the provider budget record");
-    return fallback;
+    return failed;
   }
   if (opened.value === null) return fallback;
   const db = opened.value.db;
@@ -169,7 +183,7 @@ function reading<T>(path: string, fallback: T, read: (db: Database) => T): T {
     return kept === null ? fallback : read(db);
   } catch (error) {
     swallow(error, "read the provider budget record");
-    return fallback;
+    return failed;
   } finally {
     db.close();
   }
@@ -188,12 +202,12 @@ export interface Reservation {
   at: number;
 }
 
-/** Hold `reservedMicros` of the account's day for the launch, until its end replaces it. */
+/** Hold `reservedMicros` of the account's day for the launch, until its end replaces it; whether the reservation was written. */
 export function reservePass(
   input: Reservation,
   path = currentLedgerPath(),
-): void {
-  writing(path, "reserve a launch", (db) => {
+): boolean {
+  return writing(path, "reserve a launch", (db) => {
     db.query("DELETE FROM provider_pass WHERE started_at < ?").run(
       input.at - RETENTION_MS,
     );
@@ -294,34 +308,41 @@ export function daySpend(
     retainedMicros: 0,
     passes: 0,
     unknown: 0,
+    unavailable: false,
   };
-  return reading(path, none, (db) => {
-    const row = db
-      .query(
-        `SELECT
-           COALESCE(SUM(CASE WHEN source NOT IN ('reserved', 'unknown') THEN COALESCE(cost, 0) END), 0) AS spent,
+  return reading(
+    path,
+    none,
+    (db) => {
+      const row = db
+        .query(
+          `SELECT
+           COALESCE(SUM(CASE WHEN day = ? AND source NOT IN ('reserved', 'unknown') THEN COALESCE(cost, 0) END), 0) AS spent,
            COALESCE(SUM(CASE WHEN source = 'reserved' THEN reserved END), 0) AS running,
-           COALESCE(SUM(CASE WHEN source = 'unknown' THEN reserved END), 0) AS retained,
-           COALESCE(SUM(CASE WHEN source <> 'reserved' THEN 1 END), 0) AS passes,
-           COALESCE(SUM(CASE WHEN source = 'unknown' THEN 1 END), 0) AS unknown
-         FROM provider_pass WHERE account = ? AND day = ?`,
-      )
-      .get(account, day) as {
-      spent: number;
-      running: number;
-      retained: number;
-      passes: number;
-      unknown: number;
-    };
-    return {
-      day,
-      spentMicros: row.spent,
-      runningMicros: row.running,
-      retainedMicros: row.retained,
-      passes: row.passes,
-      unknown: row.unknown,
-    };
-  });
+           COALESCE(SUM(CASE WHEN day = ? AND source = 'unknown' THEN reserved END), 0) AS retained,
+           COALESCE(SUM(CASE WHEN day = ? AND source <> 'reserved' THEN 1 END), 0) AS passes,
+           COALESCE(SUM(CASE WHEN day = ? AND source = 'unknown' THEN 1 END), 0) AS unknown
+         FROM provider_pass WHERE account = ? AND (day = ? OR source = 'reserved')`,
+        )
+        .get(day, day, day, day, account, day) as {
+        spent: number;
+        running: number;
+        retained: number;
+        passes: number;
+        unknown: number;
+      };
+      return {
+        day,
+        spentMicros: row.spent,
+        runningMicros: row.running,
+        retainedMicros: row.retained,
+        passes: row.passes,
+        unknown: row.unknown,
+        unavailable: false,
+      };
+    },
+    { ...none, unavailable: true },
+  );
 }
 
 /** The mean known cost of the account's latest passes (`MEAN_OF_PASSES`); `null` when none ended with one. */

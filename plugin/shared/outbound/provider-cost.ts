@@ -39,7 +39,7 @@ export interface PassCost {
   estimated: boolean;
 }
 
-/** The price `models` gives `model`: its own entry, else the one entry the list prices when it lists only one model. */
+/** The price `models` gives `model`: its own entry, else the one entry the list prices when it lists only one model and the transcript named no model. */
 function priceOf(
   model: string | null,
   models: readonly { id: string; price?: TokenPrice }[] | null,
@@ -47,7 +47,9 @@ function priceOf(
   if (models === null) return null;
   const own = models.find((entry) => entry.id === model);
   if (own !== undefined) return own.price ?? null;
-  return models.length === 1 ? (models[0]?.price ?? null) : null;
+  return model === null && models.length === 1
+    ? (models[0]?.price ?? null)
+    : null;
 }
 
 /** A pass's cost, from what it reported and the account's billing and models. */

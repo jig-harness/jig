@@ -702,14 +702,16 @@ function recordFinishedExit(
   record: LaunchRecord,
   ran: Ran,
   wallUnrecorded: boolean,
+  providerRefused = false,
 ): void {
   const { code, signal } = ran;
   try {
-    // Every read of the state database sits inside the boundary that keeps the
-    // exit evidence, so a database that refuses reads still leaves it.
+    // Every read of the state database sits inside the boundary that keeps the exit evidence, so a database that refuses reads still leaves it.
     const { startup, phrase } = startupOf(record, ran);
+    // A provider's refusal already walled the account for its own class and reset: the startup wall would replace it with `wall_backoff`.
     const startupWallUnrecorded =
       startup !== undefined &&
+      !providerRefused &&
       !recordStartupWall(record, startup, startupOutputOf(ran));
     // The report before the exit: a tick that reads the exit reads its report too.
     recordAndSay(id, record.action, startup, startupWallUnrecorded);
@@ -788,8 +790,14 @@ async function publishEnd(
   // The wall first: once the exit is published the record no longer holds its
   // slot, and a tick in between would admit the walled account.
   const wallUnrecorded = !(await wallRecorded(record, code));
-  settleProviderEnd(record, ran);
-  recordFinishedExit(id, record, ran, wallUnrecorded);
+  const refusal = settleProviderEnd(record, ran);
+  recordFinishedExit(
+    id,
+    record,
+    ran,
+    wallUnrecorded || !refusal.parked,
+    refusal.refused,
+  );
   await endSharedClaim(id);
   await labelFollowupRun(id);
   printKeptReport(id);

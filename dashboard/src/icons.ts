@@ -262,6 +262,7 @@ export const CAUSE_ICONS = {
   "calls-failing": is(ServerCrash, "calls failing"),
   "account-sign-in": is(KeyRound, "sign-in refused"),
   "account-startup": is(TriangleAlert, "repeated startup failures"),
+  "account-credit": is(KeyRound, "credit spent"),
   "state-storage": is(HardDrive, "Jig state storage"),
 } satisfies Record<NeedCause, IconWord>;
 

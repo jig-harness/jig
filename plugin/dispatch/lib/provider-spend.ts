@@ -50,6 +50,8 @@ export interface SpendReading {
   resetAt: string;
   /** Passes that ended on the day with no known cost, counted at their reservation. */
   unknown: number;
+  /** The budget record could not be read: nothing is known of the day, so the cap refuses. */
+  unavailable: boolean;
 }
 
 /** The cap of a pay-per-token provider account, in micro-dollars, with its ceiling and zone; `null` for any other account. */
@@ -73,9 +75,10 @@ function reservationOf(
   account: Pick<MachineAccount, "identity">,
   cap: NonNullable<ReturnType<typeof capOf>>,
 ): number {
-  return (
-    cap.perRun ?? meanPassCost(account.identity) ?? Math.floor(cap.daily / 10)
-  );
+  const reserved =
+    cap.perRun ?? meanPassCost(account.identity) ?? Math.floor(cap.daily / 10);
+  // Never zero: a zero reservation would let launches pile up without using any room.
+  return Math.max(1, reserved);
 }
 
 /** The day of a pay-per-token provider account at `nowMs`; `null` for an account with no cap. */
@@ -95,6 +98,7 @@ export function spendOf(
     reservationMicros: reservationOf(account, cap),
     resetAt: isoFromMs(nextDayStartMs(nowMs, cap.zone)),
     unknown: spend.unknown,
+    unavailable: spend.unavailable,
   };
 }
 
@@ -103,6 +107,8 @@ export function capRefusal(
   reading: SpendReading | null | undefined,
 ): string | null {
   if (reading === null || reading === undefined) return null;
+  if (reading.unavailable)
+    return `rate-limited by its spend cap until ${reading.resetAt}: the budget record could not be read, so the ${dollarsText(reading.capMicros)} daily cap on ${reading.day} (${reading.zone}) cannot be checked`;
   const remaining = reading.capMicros - reading.usedMicros;
   if (remaining > 0 && remaining >= reading.reservationMicros) return null;
   return `rate-limited by its spend cap until ${reading.resetAt}: ${dollarsText(reading.usedMicros)} of its ${dollarsText(reading.capMicros)} daily cap is spent or reserved on ${reading.day} (${reading.zone}), and a pass reserves ${dollarsText(reading.reservationMicros)}`;
@@ -147,7 +153,7 @@ export function reserveLaunch(
     cap === null
       ? 0
       : (slots.spend?.reservationMicros ?? reservationOf(slots.account, cap));
-  reservePass({
+  const written = reservePass({
     launch: record.id,
     account: slots.account.identity,
     provider: provider.provider,
@@ -158,8 +164,11 @@ export function reserveLaunch(
     zone: cap?.zone ?? "UTC",
     at: nowMs,
   });
-  if (slots.spend !== null && slots.spend !== undefined)
+  if (slots.spend !== null && slots.spend !== undefined) {
     slots.spend.usedMicros += reserved;
+    // A reservation that was not kept leaves the day unknown: the cap refuses the account's next launch this tick.
+    if (!written && cap !== null) slots.spend.unavailable = true;
+  }
 }
 
 /** Give back the reservation of a provider account's launch that is not going ahead. */

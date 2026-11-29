@@ -65,6 +65,7 @@ import {
   text,
 } from "./machine-values.ts";
 import { type Harness, HARNESS_VENDOR } from "./provider-environment.ts";
+import { microsOf } from "../../shared/outbound/provider-money.ts";
 
 /**
  * Why a provider account is not admitted until the endpoint routing, the
@@ -405,6 +406,8 @@ function dollars(
   if (typeof value !== "string" || !/^\d+(?:\.\d{1,6})?$/.test(value.trim()))
     return invalid(`${where} must be decimal US dollars, such as "20.00"`);
   const amount = value.trim();
+  if (microsOf(amount) === null)
+    return invalid(`${where} is too large to count in micro-dollars`);
   if (positive && !/[1-9]/.test(amount))
     return invalid(`${where} must be more than 0`);
   return ok(amount);

@@ -19,7 +19,7 @@ import { parseMs } from "../../shared/time.ts";
 import { forEachDirEntry } from "../../skills/drive-pr/scripts/lib/quota/types.ts";
 import { stateRoot } from "../receipts.ts";
 import type { LaunchRecord } from "./launches.ts";
-import { readRoundSessions } from "./round-sessions.ts";
+import { ROUND_SESSIONS_MAX, readRoundSessions } from "./round-sessions.ts";
 import { existingStateDb } from "./state.ts";
 
 /** The most transcript text one launch's usage is read from. */
@@ -30,7 +30,7 @@ export function launchSessions(
   record: Pick<LaunchRecord, "id" | "sessionId">,
   printed: string | null,
   root = stateRoot(),
-): string[] {
+): string[] | null {
   const sessions = new Set<string>();
   if (typeof record.sessionId === "string") sessions.add(record.sessionId);
   if (printed !== null) sessions.add(printed);
@@ -38,8 +38,10 @@ export function launchSessions(
     const row = existingStateDb(root)
       ?.query("SELECT sessions FROM launches WHERE id = ?")
       .get(record.id) as { sessions: string | null } | null | undefined;
-    for (const round of readRoundSessions(row?.sessions))
-      sessions.add(round.session);
+    const rounds = readRoundSessions(row?.sessions);
+    // A full list was truncated: sessions are missing, so the cost cannot be known.
+    if (rounds.length >= ROUND_SESSIONS_MAX) return null;
+    for (const round of rounds) sessions.add(round.session);
   } catch (error) {
     swallow(error, "a launch's round sessions were not read for its usage");
   }
@@ -49,8 +51,9 @@ export function launchSessions(
 /** What the launch's sessions report it used; `null` when nothing was read. */
 export function launchUsage(
   record: Pick<LaunchRecord, "vendor" | "configDir" | "createdAt">,
-  sessions: readonly string[],
+  sessions: readonly string[] | null,
 ): PassUsage | null {
+  if (sessions === null) return null;
   const harness = harnessNamed(record.vendor);
   if (harness === null || !harness.capabilities.usage) return null;
   const texts: string[] = [];

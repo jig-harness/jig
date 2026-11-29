@@ -16,7 +16,7 @@
  *   session's running total, and a `turn_context` naming the model. Its
  *   transcript carries no cost.
  */
-import { ok, type Outcome } from "../outcome.ts";
+import { failed, ok, type Outcome } from "../outcome.ts";
 import type { HarnessUsage, NotSupplied } from "./port.ts";
 
 type Line = Record<string, unknown>;
@@ -114,6 +114,9 @@ export function claudeCodeUsage(
     if (read !== null) requests.set(read.key, read.request);
   }
   const all = [...requests.values()];
+  // No request read: the usage is unknown, never zero.
+  if (all.length === 0)
+    return failed("not-supplied", "the transcript reports no usage");
   const costs = all.map((r) => r.cost);
   return ok({
     inputTokens: all.reduce((sum, r) => sum + r.input, 0),
@@ -132,11 +135,13 @@ export function codexUsage(text: string): Outcome<HarnessUsage, NotSupplied> {
   let output = 0;
   let session: { input: number; output: number } | null = null;
   let model: string | null = null;
+  let counted = false;
   for (const record of lines(text)) {
     const payload = mapping(record.payload);
     if (record.type === "session_meta" && session !== null) {
       input += session.input;
       output += session.output;
+      counted = true;
       session = null;
     }
     if (record.type === "turn_context" && typeof payload?.model === "string")
@@ -153,6 +158,9 @@ export function codexUsage(text: string): Outcome<HarnessUsage, NotSupplied> {
   if (session !== null) {
     input += session.input;
     output += session.output;
+    counted = true;
   }
+  if (!counted)
+    return failed("not-supplied", "the transcript reports no usage");
   return ok({ inputTokens: input, outputTokens: output, model, costUsd: null });
 }

@@ -275,7 +275,8 @@ describe("a provider's refusal of a pass", () => {
     expect(needs).toHaveLength(1);
     expect(needs[0]).toMatchObject({
       repo: "host",
-      target: "account router",
+      cause: "account-credit",
+      target: "credit of account router",
       act: "Do",
       reason: expect.stringContaining("too costly"),
     });

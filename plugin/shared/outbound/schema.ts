@@ -84,4 +84,14 @@ export const BUDGET_MIGRATIONS: readonly Migration[] = [
       started_at INTEGER NOT NULL, ended_at INTEGER
     );`,
   },
+  {
+    // The access patterns of admission and the account report: an account's
+    // passes by day, and by end time for the mean cost.
+    additive: true,
+    sql: "CREATE INDEX provider_pass_account_day ON provider_pass (account, day);",
+  },
+  {
+    additive: true,
+    sql: "CREATE INDEX provider_pass_account_end ON provider_pass (account, ended_at);",
+  },
 ];

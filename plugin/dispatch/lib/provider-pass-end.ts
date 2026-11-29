@@ -177,6 +177,12 @@ function ownPassRefusal(
   );
 }
 
+/** What a provider launch's end did about a refusal: whether the pass failed on one, and whether its park was written. */
+export interface RefusalEnd {
+  refused: boolean;
+  parked: boolean;
+}
+
 /** Park the account of a pass of the wrapper's own that failed on a provider's refusal. */
 function parkOnRefusal(
   record: LaunchRecord,
@@ -184,19 +190,25 @@ function parkOnRefusal(
   machine: MachineConfig | null,
   ran: Pick<Ran, "code" | "output" | "errors">,
   at: { nowMs: number; root: string },
-): void {
+): RefusalEnd {
   const refusal = ownPassRefusal(record, ran, at.nowMs);
-  if (refusal === null) return;
-  parkForRefusal(record, refusal, {
+  if (refusal === null) return { refused: false, parked: true };
+  const parked = parkForRefusal(record, refusal, {
     zone: parkZone(account),
     wallBackoffMs: machine?.wallBackoffMs ?? record.wallBackoffMs,
     flatRate: account?.provider?.billing === "flat-rate",
     observedMs: at.nowMs,
     root: at.root,
   });
+  return { refused: true, parked };
 }
 
-/** Settle a provider account's launch as its wrapper ends it; nothing for a subscription account's. */
+/**
+ * Settle a provider account's launch as its wrapper ends it; nothing for a
+ * subscription account's. Says whether a provider refusal was read, and its
+ * park written, so the wrapper keeps its startup classifier from walling the
+ * account again, and records an unwritten park as an unrecorded wall.
+ */
 export function settleProviderEnd(
   record: LaunchRecord,
   ran: Pick<Ran, "code" | "output" | "errors" | "head">,
@@ -204,17 +216,18 @@ export function settleProviderEnd(
     readMachine?: () => ReturnType<typeof readMachineConfig>;
     root?: string;
   } = {},
-): void {
+): RefusalEnd {
   const provider = record.provider;
-  if (provider === undefined) return;
+  if (provider === undefined) return { refused: false, parked: true };
   try {
     const at = { nowMs: currentMs(), root: options.root ?? stateRoot() };
     const read = (options.readMachine ?? (() => readMachineConfig()))();
     const machine = read.ok ? read.value : null;
     const account = accountOf(record, machine);
     settleCost({ ...record, provider }, account, ran, at);
-    parkOnRefusal(record, account, machine, ran, at);
+    return parkOnRefusal(record, account, machine, ran, at);
   } catch (error) {
     swallow(error, "the provider launch's end was not settled");
+    return { refused: false, parked: true };
   }
 }
