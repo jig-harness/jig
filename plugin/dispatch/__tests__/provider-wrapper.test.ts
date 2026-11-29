@@ -80,6 +80,19 @@ async function runWrapper(w: World, id: string) {
   return { stdout, stderr, exitCode };
 }
 
+/** Run a wrapper whose admitted record withholds `VAULT`, and read the stage environment it wrote. */
+async function stageWithVaultWithheld(
+  w: World,
+  id: string,
+): Promise<Record<string, string | null>> {
+  writeFileSync(join(w.dir, "drive-env"), VAULT);
+  const { stdout, stderr, exitCode } = await runWrapper(w, id);
+  expectSpawnExit({ exitCode, stdout, stderr }, 0);
+  return JSON.parse(
+    readFileSync(join(w.dir, "drive-env.json"), "utf8"),
+  ) as Record<string, string | null>;
+}
+
 it.skipIf(process.platform === "win32")(
   "hands the resolved credential through the supervisor to the stage and to nothing it records",
   async () => {
@@ -205,12 +218,7 @@ it.skipIf(process.platform === "win32")(
       configDir: subscription.dir,
       credentialEnv: [],
     });
-    writeFileSync(join(w.dir, "drive-env"), VAULT);
-    const { stdout, stderr, exitCode } = await runWrapper(w, id);
-    expectSpawnExit({ exitCode, stdout, stderr }, 0);
-    const stage = JSON.parse(
-      readFileSync(join(w.dir, "drive-env.json"), "utf8"),
-    ) as Record<string, string | null>;
+    const stage = await stageWithVaultWithheld(w, id);
     expect(stage[VAULT]).toBeNull();
   },
   60_000,
@@ -266,12 +274,7 @@ it.skipIf(process.platform === "win32")(
         ),
       },
     });
-    writeFileSync(join(w.dir, "drive-env"), VAULT);
-    const { stdout, stderr, exitCode } = await runWrapper(w, id);
-    expectSpawnExit({ exitCode, stdout, stderr }, 0);
-    const stage = JSON.parse(
-      readFileSync(join(w.dir, "drive-env.json"), "utf8"),
-    ) as Record<string, string | null>;
+    const stage = await stageWithVaultWithheld(w, id);
     expect(stage[VAULT]).toBeNull();
   },
   60_000,
@@ -289,12 +292,7 @@ it.skipIf(process.platform === "win32")(
       token: "the-token",
       credentialEnv: [VAULT],
     });
-    writeFileSync(join(w.dir, "drive-env"), VAULT);
-    const { stdout, stderr, exitCode } = await runWrapper(w, id);
-    expectSpawnExit({ exitCode, stdout, stderr }, 0);
-    const stage = JSON.parse(
-      readFileSync(join(w.dir, "drive-env.json"), "utf8"),
-    ) as Record<string, string | null>;
+    const stage = await stageWithVaultWithheld(w, id);
     expect(stage[VAULT]).toBeNull();
   },
   60_000,
