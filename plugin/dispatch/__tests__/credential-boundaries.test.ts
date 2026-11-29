@@ -48,13 +48,21 @@ function expectNoSecret(out: string, text: string): void {
 /** Lines of filler long enough to make the spool cut its stream around the case. */
 const FILLER = `${"x".repeat(79)}\n`.repeat(600);
 
-/** Feed `text` to a fresh spool redactor in chunks of `size` characters, and return all it wrote. */
-function throughSpool(text: string, size: number): string {
+/** Feed `chunks` to a fresh spool redactor, and return all it wrote. */
+function writeChunks(chunks: string[]): string {
   const redact = createRedactor();
   let out = "";
-  for (let i = 0; i < text.length; i += size)
-    out += redact(Buffer.from(text.slice(i, i + size))).toString("utf8");
+  for (const chunk of chunks)
+    out += redact(Buffer.from(chunk)).toString("utf8");
   return out + redact(Buffer.alloc(0), true).toString("utf8");
+}
+
+/** Feed `text` to a fresh spool redactor in chunks of `size` characters, and return all it wrote. */
+function throughSpool(text: string, size: number): string {
+  const chunks: string[] = [];
+  for (let i = 0; i < text.length; i += size)
+    chunks.push(text.slice(i, i + size));
+  return writeChunks(chunks);
 }
 
 describe("credential value boundaries", () => {
@@ -87,7 +95,9 @@ describe("credential value boundaries", () => {
       }
     });
   }
+});
 
+describe("ambiguous credential boundaries", () => {
   test("an unclosed quote keeps the next assignment's key readable", () => {
     expect(
       maskCredentials(
@@ -122,5 +132,81 @@ describe("credential value boundaries", () => {
     );
     const out = throughSpool(`${FILLER}password="alphaone\nbravoone\n`, 4096);
     expectNoSecret(out, "alphaone bravoone");
+  });
+});
+
+describe("keys glued to a value", () => {
+  test.each([
+    ["after a backslash-newline", "PASSWORD=foo\\\nAPI_KEY: alphaone"],
+    ["after a backslash-newline, quoted", 'password=\\\n"token": "alphaone"'],
+    ["at the start of the value, quoted", 'password="token": alphaone'],
+    [
+      "at the start of the value, single-quoted",
+      "password='api_key'= alphaone",
+    ],
+    ["after a separator", 'token=;"password": "alphaone"'],
+    ["inside a quote", 'password="a,token="bravoone alphaone"'],
+  ])("%s: the glued assignment's value is masked", (_, text) => {
+    expectNoSecret(maskCredentials(text, MARK), text);
+    expectNoSecret(throughSpool(`${FILLER}${text}\n${FILLER}`, 4096), text);
+  });
+});
+
+describe("an oversized line dropped by the spool", () => {
+  const long = "a".repeat(70_000);
+  test.each([
+    ["a value not started yet", [`${long} token:`, "\n  alphaone\nafter\n"]],
+    [
+      "a separator and whitespace",
+      [`${long} password= `, "\nalphaone\nafter\n"],
+    ],
+    ["a quoted key", [`${long} "api_key":`, "\nalphaone\nafter\n"]],
+    ["a key cut mid-word", [`${long} pass`, "word:\nalphaone\nafter\n"]],
+    [
+      "a quoted value after a key cut mid-word",
+      [`${long} pass`, 'word="abc\nalphaone"\nafter\n'],
+    ],
+    ["a scheme cut mid-word", [`${long} Bea`, "rer\nalphaonexx\nafter\n"]],
+    [
+      "an escaped line break after a key cut mid-word",
+      [`${long} to`, "ken=abc\\\nalphaone\nafter\n"],
+    ],
+    [
+      "an assignment inside an open quote",
+      [`${long} password="a token=`, '\nalphaone x"\nafter\n'],
+    ],
+    [
+      "a masked value at the end",
+      ["token:", "\n".repeat(40_000), "[redacted]", "alphaone\nafter\n"],
+    ],
+  ])("%s: what follows it stays masked", (_, chunks) => {
+    const out = writeChunks(chunks as string[]);
+    expect(out).not.toContain("alphaone");
+    expect(out).toContain("after");
+  });
+});
+
+describe("ordinary output around a credential", () => {
+  test.each([
+    [
+      'echo "token=$TOKEN"\nline two\nline "three"\nend',
+      'echo "token=[redacted]"\nline two\nline "three"\nend',
+    ],
+    [
+      'run --env "API_KEY=%API_KEY%" image\nok "a" b',
+      'run --env "API_KEY=[redacted]" image\nok "a" b',
+    ],
+    [
+      "it's fine: password=alphaone's\nnext line",
+      "it's fine: password=[redacted]\nnext line",
+    ],
+    [
+      '{"msg":"set token=alphaone","level":"info"}\n{"msg":"ok"}',
+      '{"msg":"set token=[redacted]","level":"info"}\n{"msg":"ok"}',
+    ],
+  ])("%j keeps the lines after the value", (text, want) => {
+    expect(maskCredentials(text, MARK)).toBe(want);
+    const stream = `${FILLER}${text}\n${FILLER}`;
+    expect(throughSpool(stream, 4096)).toBe(maskCredentials(stream, MARK));
   });
 });

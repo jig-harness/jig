@@ -57,7 +57,7 @@ test("an unquoted value is masked through quoted and bare segments and stops at 
   const cases: [string, string][] = [
     ["password=token'=opaque-fixture", `password=${MARK}`],
     ['token= "password":"example value"', `token= "password": "${MARK}"`],
-    ["password=token:opaque-fixture", `password=${MARK}`],
+    ["password=token:opaque-fixture", `password=${MARK}token=${MARK}`],
     ["password=\"alpha\"'beta gamma'", `password=${MARK}`],
     ['password=pre"alpha beta"', `password=${MARK}`],
     ['password="example",status=ready', `password=${MARK},status=ready`],

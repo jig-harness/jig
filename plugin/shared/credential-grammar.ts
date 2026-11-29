@@ -15,7 +15,12 @@
  * unterminated quote with the next assignment after it. The value then ends
  * before that assignment, whose key stays readable, and the span of the
  * assignment after it is held to reach at least as far as the quote would
- * have, so neither reading leaves part of a value in clear.
+ * have, so neither reading leaves part of a value in clear. A credential
+ * assignment glued to a value (after a separator, a backslash-newline, or at
+ * the value's start) is read the same way. A quote glued to a bare prefix
+ * that nothing closes takes its line, and a bare key inside a quoted string
+ * (`"token=$TOKEN"`, a JSON log line's message) ends at that string's
+ * closing quote.
  */
 
 /** The names a key carries when its value is a secret. */
@@ -61,44 +66,76 @@ export interface CredentialScan {
 }
 
 const WHITESPACE = /\s/;
+const KEY_CHAR = new RegExp(KEY_CLASS);
 const ASSIGNMENT_TAIL = /\s*[:=]\s*/y;
 const ONLY_WHITESPACE = /\s*$/y;
 const ASSIGNMENT_START = new RegExp(
   `(?:(["'])(${KEY_CLASS}+)\\1|(${KEY_CLASS}+))\\s*[:=]`,
   "y",
 );
-/** A value an earlier mask already replaced. */
-const MARKED = /(?:<redacted>|\[(?:redacted|launch token)\])(?!\S)/y;
+/** A value an earlier mask already replaced, followed by more text. */
+const MARKED = /(?:<redacted>|\[(?:redacted|launch token)\])(?=\s)/y;
+/** The most characters of a credential name still incomplete at the end of the text. */
+const NAME_TAIL = 12;
 
 function isSpace(c: string | undefined): boolean {
   return c !== undefined && WHITESPACE.test(c);
 }
 
-/** Whether a field of any name starts at `at`, returning its name. */
-function fieldNameAt(text: string, at: number): string | null {
+function isKeyChar(c: string | undefined): boolean {
+  return c !== undefined && KEY_CHAR.test(c);
+}
+
+function isQuote(c: string | undefined): c is string {
+  return c === '"' || c === "'";
+}
+
+/** Whether a field of any name starts at `at`. */
+function fieldStartsAt(text: string, at: number): boolean {
   ASSIGNMENT_START.lastIndex = at;
-  const m = ASSIGNMENT_START.exec(text);
-  return m === null ? null : (m[2] ?? m[3] ?? "");
+  return ASSIGNMENT_START.test(text);
 }
 
 /** Whether a credential-named assignment starts at `at`, in the grammar the scan reads. */
 function credentialAssignmentAt(text: string, at: number): boolean {
-  const name = fieldNameAt(text, at);
-  return name !== null && isCredentialKey(name);
+  ASSIGNMENT_START.lastIndex = at;
+  const m = ASSIGNMENT_START.exec(text);
+  return m !== null && isCredentialKey(m[2] ?? m[3] ?? "");
 }
 
-/** A credential assignment's key: where it starts, its name and quote, and where its value starts. */
+/** Whether a credential assignment starts at `i` and not inside a longer name. */
+function keyStartsAt(text: string, i: number): boolean {
+  const c = text[i];
+  return (
+    !isKeyChar(text[i - 1]) &&
+    (isKeyChar(c) || isQuote(c)) &&
+    credentialAssignmentAt(text, i)
+  );
+}
+
+/** A credential assignment's key: where it starts, its name and quote, the quote enclosing it, and where its value starts. */
 interface Assignment {
   index: number;
   valueStart: number;
   name: string;
   quote: string;
+  enclosing: string;
+}
+
+/** The quote either side of a name run, or `""`. */
+function quoteAround(text: string, run: RegExpExecArray): string {
+  const before = text[run.index - 1];
+  return isQuote(before) && text[run.index + run[0].length] === before
+    ? before
+    : "";
 }
 
 /**
  * Read one maximal run of name characters as a credential assignment, quoted
  * (the same quote either side) or bare. `"open"` is a credential name with
- * only whitespace after it: its separator may still come.
+ * only whitespace after it: its separator may still come. A bare key right
+ * after a quote (`"token=$TOKEN"`) is enclosed by it: that quote ends the
+ * value.
  */
 function assignmentAt(
   text: string,
@@ -106,25 +143,34 @@ function assignmentAt(
 ): Assignment | "open" | null {
   const name = run[0];
   if (!isCredentialKey(name)) return null;
-  const end = run.index + name.length;
-  const before = text[run.index - 1] ?? "";
-  const quote = (before === '"' || before === "'") && text[end] === before;
-  const tailAt = quote ? end + 1 : end;
+  const quote = quoteAround(text, run);
+  const tailAt = run.index + name.length + quote.length;
   ASSIGNMENT_TAIL.lastIndex = tailAt;
-  if (ASSIGNMENT_TAIL.test(text))
-    return {
-      index: quote ? run.index - 1 : run.index,
-      valueStart: ASSIGNMENT_TAIL.lastIndex,
-      name,
-      quote: quote ? before : "",
-    };
+  if (ASSIGNMENT_TAIL.test(text)) {
+    const before = text[run.index - 1];
+    const enclosing = quote === "" && isQuote(before) ? before : "";
+    const index = run.index - quote.length;
+    const valueStart = ASSIGNMENT_TAIL.lastIndex;
+    return { index, valueStart, name, quote, enclosing };
+  }
   ONLY_WHITESPACE.lastIndex = tailAt;
   return ONLY_WHITESPACE.test(text) ? "open" : null;
 }
 
-/** The key as the scan re-reads it, for an open value's `resume`. */
-function keyText(a: Assignment): string {
-  return a.quote === "" ? `${a.name}=` : `${a.quote}${a.name}${a.quote}:`;
+/** The key as the scan re-reads it, with the whitespace before its value, for an open value's `resume`. */
+function keyText(text: string, a: Assignment): string {
+  const key =
+    a.quote === ""
+      ? `${a.enclosing}${a.name}=`
+      : `${a.quote}${a.name}${a.quote}:`;
+  return isSpace(text[a.valueStart - 1]) ? `${key} ` : key;
+}
+
+/** How a value is read: under a quoted key, inside an enclosing quote, and whether an ambiguous key cuts it. */
+interface ValueRule {
+  quotedKey: boolean;
+  enclosing: string;
+  cuts: boolean;
 }
 
 /** Where a value ends, how far a reading that ignores ambiguity reaches, and the state it is in when it runs to the end. */
@@ -134,8 +180,24 @@ interface Value {
   open: string | null;
 }
 
+/** One step through a value: the value read, or where reading goes on. */
+type Step =
+  | { value: Value }
+  | { next: number; afterQuote: boolean; unresolved?: string | undefined };
+
 /** How a quoted segment ended: closed at `end`, cut before an assignment at `cut`, or still open at the end of the text. */
-type Segment = { end: number } | { cut: number } | { open: string };
+type Segment =
+  | { end: number; unresolved?: string | undefined }
+  | { cut: number }
+  | { open: string };
+
+function closedAt(i: number): Step {
+  return { value: { end: i, reach: i, open: null } };
+}
+
+function openValue(text: string, resume: string): Value {
+  return { end: text.length, reach: text.length, open: resume };
+}
 
 /** Skip a backslash escape at `i`, a line break (`\r\n` included) taking the place of any character; `-1` when the text ends inside it. */
 function skipEscape(text: string, i: number): number {
@@ -143,26 +205,53 @@ function skipEscape(text: string, i: number): number {
   return text.startsWith("\r\n", i + 1) ? i + 3 : i + 2;
 }
 
-/** The quoted segment opening at `start`, see the module comment. */
-function quotedSegment(text: string, start: number, cuts: boolean): Segment {
+/** Inside a quoted segment, what the whitespace run at `j` is: a cut before a credential assignment, or where reading goes on. */
+function quotedSpace(text: string, j: number, cuts: boolean): number | Segment {
+  let k = j + 1;
+  while (isSpace(text[k])) k++;
+  return cuts && credentialAssignmentAt(text, k) ? { cut: j } : k;
+}
+
+/** One character of a quoted segment closed by `q`. */
+function quotedChar(
+  text: string,
+  j: number,
+  q: string,
+  cuts: boolean,
+): number | Segment {
+  const c = text[j];
+  if (c === "\\") {
+    const next = skipEscape(text, j);
+    return next < 0 ? { open: `${q}\\` } : next;
+  }
+  if (c === q) return text[j + 1] === q ? j + 2 : { end: j + 1 };
+  if (isSpace(c)) return quotedSpace(text, j, cuts);
+  return cuts && keyStartsAt(text, j) ? { cut: j } : j + 1;
+}
+
+/**
+ * The quoted segment opening at `start`, see the module comment. A quote
+ * glued to a bare prefix that nothing closes takes its line only: an
+ * apostrophe is more likely than a secret spanning lines unclosed.
+ */
+function quotedSegment(
+  text: string,
+  start: number,
+  glued: boolean,
+  cuts: boolean,
+): Segment {
   const q = text[start] as string;
+  let firstBreak = -1;
   let j = start + 1;
   while (j < text.length) {
-    const c = text[j];
-    if (c === "\\") {
-      j = skipEscape(text, j);
-      if (j < 0) return { open: `${q}\\` };
-    } else if (c === q) {
-      if (text[j + 1] !== q) return { end: j + 1 };
-      j += 2;
-    } else if (isSpace(c)) {
-      let k = j + 1;
-      while (isSpace(text[k])) k++;
-      if (cuts && credentialAssignmentAt(text, k)) return { cut: j };
-      j = k;
-    } else j++;
+    if (firstBreak < 0 && text[j] === "\n") firstBreak = j;
+    const step = quotedChar(text, j, q, cuts);
+    if (typeof step !== "number") return step;
+    j = step;
   }
-  return { open: q };
+  return glued && firstBreak >= 0
+    ? { end: firstBreak, unresolved: `x${q}` }
+    : { open: q };
 }
 
 /**
@@ -176,25 +265,34 @@ function separatorEnds(text: string, i: number): boolean {
     next === undefined ||
     isSpace(next) ||
     ",;}]".includes(next) ||
-    fieldNameAt(text, i + 1) !== null
+    fieldStartsAt(text, i + 1)
   );
 }
 
 /**
- * Whether `text[i]`, outside any quoted segment, ends the value. A quoted
- * key's value (JSON, YAML) ends at `,` `}` and `]`; a bare key's only after a
- * closed quoted segment and a boundary, since a bare password may hold them.
+ * Whether `text[i]`, outside any quoted segment, ends the value starting at
+ * `at`. Whitespace does, and so does the enclosing quote after the first
+ * character. A quoted key's value (JSON, YAML) ends at `,`
+ * `}` and `]`; a bare key's only after a closed quoted segment and a
+ * boundary, since a bare password may hold them.
  */
 function endsValue(
   text: string,
+  at: number,
   i: number,
-  quotedKey: boolean,
+  rule: ValueRule,
   afterQuote: boolean,
 ): boolean {
   const c = text[i] as string;
-  if (isSpace(c)) return true;
-  if (quotedKey) return ",}]".includes(c);
+  if (isSpace(c) || (c === rule.enclosing && i > at)) return true;
+  if (rule.quotedKey) return ",}]".includes(c);
   return afterQuote && ",;}]".includes(c) && separatorEnds(text, i);
+}
+
+/** The bracket depth after `c`. */
+function bracketDepth(depth: number, c: string): number {
+  if (c === "[") return depth + 1;
+  return c === "]" ? Math.max(0, depth - 1) : depth;
 }
 
 /**
@@ -208,51 +306,70 @@ function bracketedValue(text: string, start: number): Value {
   let i = start;
   for (; i < text.length; i++) {
     const c = text[i] as string;
-    if (c === "\n") break;
-    if (c === "[") depth++;
-    else if (c === "]") depth = Math.max(0, depth - 1);
-    else if (depth === 0 && (isSpace(c) || c === "," || c === "}")) break;
+    const ends = depth === 0 && (isSpace(c) || c === "," || c === "}");
+    if (c === "\n" || ends) return { end: i, reach: i, open: null };
+    depth = bracketDepth(depth, c);
   }
-  const open = i < text.length ? null : depth > 0 ? "[".repeat(depth) : "[]x";
-  return { end: i, reach: i, open };
+  return openValue(text, depth > 0 ? "[".repeat(depth) : "[]x");
 }
 
-/** The state text a value open at the end resumes from, after a bare character or a closing quote. */
-function bareResume(text: string, afterQuote: boolean): string {
-  const q = text.at(-1) ?? '"';
-  return afterQuote ? `${q}${q}` : "x";
+/** A value cut short at `end`, reaching as far as the reading that does not cut it. */
+function cutAt(text: string, at: number, end: number, rule: ValueRule): Step {
+  const other = readValue(text, at, { ...rule, cuts: false });
+  return { value: { end, reach: Math.max(end, other.end), open: other.open } };
 }
 
-/** The value starting at `at`. With `cuts` off, an ambiguous quote is read as going on: the reach of the other reading. */
-function readValue(
+/** Where a bare value cut before a key at `i` ends: before the line break an escape let it run across. */
+function bareCutEnd(text: string, at: number, i: number): number {
+  let end = i;
+  while (end > at && isSpace(text[end - 1])) end--;
+  return end;
+}
+
+/** One step from `i` through a value starting at `at`. */
+function valueStep(
   text: string,
   at: number,
-  quotedKey: boolean,
-  cuts: boolean,
-): Value {
+  i: number,
+  afterQuote: boolean,
+  rule: ValueRule,
+): Step {
+  if (endsValue(text, at, i, rule, afterQuote)) return closedAt(i);
+  if (rule.cuts && i > at && keyStartsAt(text, i))
+    return cutAt(text, at, bareCutEnd(text, at, i), rule);
+  const c = text[i];
+  if (isQuote(c)) {
+    const seg = quotedSegment(text, i, i > at, rule.cuts);
+    if ("cut" in seg) return cutAt(text, at, seg.cut, rule);
+    if ("open" in seg) return { value: openValue(text, seg.open) };
+    return { next: seg.end, afterQuote: true, unresolved: seg.unresolved };
+  }
+  if (c !== "\\") return { next: i + 1, afterQuote: false };
+  const next = skipEscape(text, i);
+  return next < 0
+    ? { value: openValue(text, "x\\") }
+    : { next, afterQuote: false };
+}
+
+/** The value starting at `at`. With `cuts` off, an ambiguous key is read as part of the value: the reach of the other reading. */
+function readValue(text: string, at: number, rule: ValueRule): Value {
+  if (at >= text.length) return openValue(text, "");
   if (text[at] === "[") return bracketedValue(text, at);
   let i = at;
   let afterQuote = false;
+  // A glued quote nothing has closed yet: the value ends at its line, but
+  // later text could still close it.
+  let unresolved: string | null = null;
   while (i < text.length) {
-    if (endsValue(text, i, quotedKey, afterQuote))
-      return { end: i, reach: i, open: null };
-    const c = text[i];
-    afterQuote = c === '"' || c === "'";
-    if (afterQuote) {
-      const seg = quotedSegment(text, i, cuts);
-      if ("cut" in seg) {
-        const other = readValue(text, at, quotedKey, false);
-        return { end: seg.cut, reach: other.end, open: other.open };
-      }
-      if ("open" in seg)
-        return { end: text.length, reach: text.length, open: seg.open };
-      i = seg.end;
-    } else if (c === "\\") {
-      i = skipEscape(text, i);
-      if (i < 0) return { end: text.length, reach: text.length, open: "x\\" };
-    } else i++;
+    const step = valueStep(text, at, i, afterQuote, rule);
+    if ("value" in step)
+      return { ...step.value, open: step.value.open ?? unresolved };
+    i = step.next;
+    afterQuote = step.afterQuote;
+    unresolved ??= step.unresolved ?? null;
   }
-  return { end: i, reach: i, open: bareResume(text, afterQuote) };
+  const q = text.at(-1) as string;
+  return openValue(text, afterQuote ? `${q}${q}` : "x");
 }
 
 /** The spans of credential assignments, in text order, and the open one at the end. */
@@ -261,7 +378,6 @@ class AssignmentScan {
   open: { start: number; resume: string } | null = null;
   /** A span cut short of its hold, waiting for the assignment after it. */
   private pending: CredentialSpan | null = null;
-
   private readonly text: string;
 
   constructor(text: string) {
@@ -274,16 +390,29 @@ class AssignmentScan {
     const quotedKey = a.quote !== "";
     MARKED.lastIndex = a.valueStart;
     if (!quotedKey && MARKED.test(text)) return a.valueStart;
-    const atKey =
-      isSpace(text[a.valueStart - 1]) &&
-      credentialAssignmentAt(text, a.valueStart);
-    if (atKey) return a.valueStart;
-    const v = readValue(text, a.valueStart, quotedKey, true);
-    if (v.open !== null && v.reach === text.length)
-      this.open = { start: a.index, resume: keyText(a) + v.open };
-    if (v.end === a.valueStart) return a.valueStart;
+    const rule = { quotedKey, enclosing: a.enclosing, cuts: true };
+    const v = credentialAssignmentAt(text, a.valueStart)
+      ? this.keyFirst(a, rule)
+      : readValue(text, a.valueStart, rule);
+    if (v.open !== null)
+      this.open ??= { start: a.index, resume: keyText(text, a) + v.open };
+    if (v.end === a.valueStart && v.reach === v.end) return a.valueStart;
     const what = { kind: "assignment" as const, name: a.name, quote: a.quote };
     return this.add({ start: a.index, end: v.end, hold: v.reach, what });
+  }
+
+  /**
+   * A value that starts with another credential assignment is that
+   * assignment, whose key stays readable. Glued to the key, the text could
+   * also be one value: the next span is held to that reading's reach.
+   */
+  private keyFirst(a: Assignment, rule: ValueRule): Value {
+    const at = a.valueStart;
+    const held = this.pending !== null && at < this.pending.hold;
+    if (isSpace(this.text[at - 1]) || held)
+      return { end: at, reach: at, open: null };
+    const other = readValue(this.text, at, { ...rule, cuts: false });
+    return { end: at, reach: other.end, open: other.open };
   }
 
   /**
@@ -316,22 +445,81 @@ class AssignmentScan {
   }
 }
 
+/**
+ * A name run that reaches the end of the text may still grow into a
+ * credential name: it is open, and its stand-in keeps the quote before it
+ * and enough of its end to complete any name fragment.
+ */
+function nameOpen(
+  text: string,
+  run: RegExpExecArray,
+): { start: number; resume: string } {
+  const name = run[0];
+  const quote = isQuote(text[run.index - 1])
+    ? (text[run.index - 1] as string)
+    : "";
+  const tail = KEY_FRAGMENT.test(name) ? "token" : name.slice(-NAME_TAIL);
+  return { start: run.index - quote.length, resume: quote + tail };
+}
+
+/** A complete credential name with only whitespace after it, as a stand-in. */
+function separatorOpen(
+  text: string,
+  run: RegExpExecArray,
+): { start: number; resume: string } {
+  const quote = quoteAround(text, run);
+  const before = isQuote(text[run.index - 1])
+    ? (text[run.index - 1] as string)
+    : "";
+  return {
+    start: run.index - quote.length,
+    resume: quote === "" ? `${before}token ` : `${quote}token${quote} `,
+  };
+}
+
+/**
+ * Whether the scan stands inside a double-quoted string opened earlier on
+ * its line (a JSON log line's `"msg":"set token=…"`), counted forward once.
+ */
+class LineQuotes {
+  private at = 0;
+  private inside = false;
+  private readonly text: string;
+
+  constructor(text: string) {
+    this.text = text;
+  }
+
+  /** Whether `index` is inside such a string. */
+  insideAt(index: number): boolean {
+    for (; this.at < index; this.at++) {
+      const c = this.text[this.at];
+      if (c === "\n") this.inside = false;
+      else if (c === '"') this.inside = !this.inside;
+      else if (c === "\\") this.at++;
+    }
+    return this.inside;
+  }
+}
+
 /** Every credential assignment in `text`. */
 function scanAssignments(text: string): AssignmentScan {
   const scan = new AssignmentScan(text);
+  const quotes = new LineQuotes(text);
   const run = new RegExp(`${KEY_CLASS}+`, "g");
   for (let r = run.exec(text); r; r = run.exec(text)) {
-    const found = assignmentAt(text, r);
-    if (found === null) continue;
-    if (found === "open") {
-      const quoted = /["']/.test(text[r.index - 1] ?? "");
-      const start = quoted ? r.index - 1 : r.index;
-      scan.open ??= {
-        start,
-        resume: text.slice(start, r.index + r[0].length + (quoted ? 1 : 0)),
-      };
+    if (r.index + r[0].length === text.length) {
+      scan.open ??= nameOpen(text, r);
       break;
     }
+    const found = assignmentAt(text, r);
+    if (found === "open") {
+      scan.open ??= separatorOpen(text, r);
+      break;
+    }
+    if (found === null) continue;
+    const enclosed = found.quote === "" && quotes.insideAt(found.index);
+    if (enclosed && found.enclosing === "") found.enclosing = '"';
     run.lastIndex = scan.take(found);
   }
   scan.settle();

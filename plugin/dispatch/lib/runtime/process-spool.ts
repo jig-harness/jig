@@ -29,10 +29,7 @@ export const TRUNCATED_LINE = "[redacted: oversized line dropped]";
 function safeBreaks(text: string): number[] {
   const { spans, open } = scanCredentials(text);
   const stop = open?.start ?? text.length;
-  const covered = spans.map((s) => ({
-    start: s.start,
-    end: Math.max(s.end, s.hold),
-  }));
+  const ends = spans.map((span) => Math.max(span.end, span.hold));
   const breaks: number[] = [];
   let n = 0;
   for (
@@ -40,9 +37,9 @@ function safeBreaks(text: string): number[] {
     i >= 0 && i < stop;
     i = text.indexOf("\n", i + 1)
   ) {
-    while (n < covered.length && (covered[n]?.end ?? 0) <= i) n++;
-    if ((covered[n]?.start ?? Number.POSITIVE_INFINITY) <= i) continue;
-    breaks.push(i);
+    while (n < spans.length && (ends[n] as number) <= i) n++;
+    if (n === spans.length || (spans[n] as { start: number }).start > i)
+      breaks.push(i);
   }
   return breaks;
 }
