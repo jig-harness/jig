@@ -352,8 +352,21 @@ async function confirmStuck(
     `repos/{owner}/{repo}/actions/runs/${run.id}/concurrency_groups?per_page=100`,
   );
   if (!groups.ok) return groups;
-  if (sharesConcurrencyGroup(groups.value, run.id, reading.holder.id))
-    return ok(reading);
+  const names = groupNames(groups.value);
+  if (!names.ok) return names;
+  for (const name of names.value) {
+    const group = await read(
+      `repos/{owner}/{repo}/actions/concurrency_groups/${encodeURIComponent(name)}?ahead_of_run=${run.id}`,
+    );
+    if (!group.ok) return group;
+    const shares = sharesConcurrencyGroup(
+      group.value,
+      run.id,
+      reading.holder.id,
+    );
+    if (!shares.ok) return shares;
+    if (shares.value) return ok(reading);
+  }
   return ok({
     ...reading,
     state: "moving",
@@ -361,34 +374,73 @@ async function confirmStuck(
   });
 }
 
+/** The complete, bounded set of group names configured for a run. */
+function groupNames(value: unknown): Outcome<string[], "unreadable"> {
+  if (!isRecord(value) || !Array.isArray(value.concurrency_groups))
+    return failed(
+      "unreadable",
+      "the forge's concurrency-group listing is malformed",
+    );
+  const { concurrency_groups: groups, total_count: total } = value;
+  if (typeof total !== "number" || total < 0 || total !== groups.length)
+    return failed(
+      "unreadable",
+      "the forge's concurrency-group listing is incomplete, so the queue cannot be judged",
+    );
+  const names = groups.map((group) =>
+    isRecord(group) && typeof group.group_name === "string"
+      ? group.group_name
+      : null,
+  );
+  if (names.some((name) => name === null))
+    return failed(
+      "unreadable",
+      "the forge's concurrency-group listing names an invalid group",
+    );
+  return ok(names.filter((name): name is string => name !== null));
+}
+
 /** Whether the run and candidate holder occupy one workflow-level group in queue order. */
 function sharesConcurrencyGroup(
   value: unknown,
   runId: number,
   holderId: number,
-): boolean {
-  if (!isRecord(value) || !Array.isArray(value.concurrency_groups))
-    return false;
-  return value.concurrency_groups.some((group) => {
-    if (!isRecord(group) || !Array.isArray(group.group_members)) return false;
-    const members = group.group_members.filter(isRecord);
-    const target = members.find(
-      (member) => member.run_id === runId && member.job_id === undefined,
+): Outcome<boolean, "unreadable"> {
+  if (!isRecord(value) || !Array.isArray(value.group_members))
+    return failed(
+      "unreadable",
+      "the forge's concurrency-group members are malformed",
     );
-    const holder = members.find(
+  const members = value.group_members.filter(isRecord);
+  if (
+    members.length !== value.group_members.length ||
+    members.some(
       (member) =>
-        member.run_id === holderId &&
-        member.job_id === undefined &&
-        HOLDING.includes(member.status as string),
+        typeof member.run_id !== "number" ||
+        typeof member.status !== "string" ||
+        typeof member.position !== "number",
+    )
+  )
+    return failed(
+      "unreadable",
+      "the forge's concurrency-group members are malformed",
     );
-    return (
-      target !== undefined &&
+  const target = members.find(
+    (member) => member.run_id === runId && member.job_id === undefined,
+  );
+  const holder = members.find(
+    (member) =>
+      member.run_id === holderId &&
+      member.job_id === undefined &&
+      HOLDING.includes(member.status as string),
+  );
+  return ok(
+    target !== undefined &&
       holder !== undefined &&
       typeof target.position === "number" &&
       typeof holder.position === "number" &&
-      holder.position < target.position
-    );
-  });
+      holder.position < target.position,
+  );
 }
 
 /** The runs of a workflow's listing, or why they cannot be judged. */

@@ -127,14 +127,20 @@ const rest = (r: RunFacts) => ({
   head_branch: r.branch,
 });
 
-const groupWith = (target: RunFacts, held: RunFacts) => ({
+const groupListing = () => ({
+  total_count: 1,
   concurrency_groups: [
     {
-      group_members: [
-        { run_id: held.id, status: held.status, position: 0 },
-        { run_id: target.id, status: target.status, position: 1 },
-      ],
+      group_name: "deploy-prod",
     },
+  ],
+});
+
+const groupWith = (target: RunFacts, held: RunFacts) => ({
+  group_name: "deploy-prod",
+  group_members: [
+    { run_id: held.id, status: held.status, position: 0 },
+    { run_id: target.id, status: target.status, position: 1 },
   ],
 });
 
@@ -151,7 +157,8 @@ test("readDeployRun reads the run, its job count and its workflow's runs", async
         [`${base}/workflows/9/runs?per_page=20`]: {
           workflow_runs: [stuck, ...queue].map(rest),
         },
-        [`${base}/runs/100/concurrency_groups?per_page=100`]: groupWith(
+        [`${base}/runs/100/concurrency_groups?per_page=100`]: groupListing(),
+        [`${base}/concurrency_groups/deploy-prod?ahead_of_run=100`]: groupWith(
           stuck,
           holder(),
         ),
@@ -161,7 +168,7 @@ test("readDeployRun reads the run, its job count and its workflow's runs", async
     NOW,
   );
   expect(read.ok && read.value.state).toBe("stuck");
-  expect(asked).toHaveLength(4);
+  expect(asked).toHaveLength(5);
 });
 
 test("readDeployRun leaves a heuristic holder moving unless GitHub places both runs in one group", async () => {
@@ -177,6 +184,7 @@ test("readDeployRun leaves a heuristic holder moving unless GitHub places both r
           workflow_runs: [stuck, ...queue].map(rest),
         },
         [`${base}/runs/100/concurrency_groups?per_page=100`]: {
+          total_count: 0,
           concurrency_groups: [],
         },
       },
@@ -186,6 +194,49 @@ test("readDeployRun leaves a heuristic holder moving unless GitHub places both r
   );
   expect(read.ok && read.value.state).toBe("moving");
   expect(read.ok && read.value.reason).toContain("does not show");
+});
+
+test("readDeployRun refuses an incomplete or malformed concurrency-group answer", async () => {
+  const stuck = waiting(STUCK_AFTER_MS * 2);
+  const base = "repos/{owner}/{repo}/actions";
+  const baseAnswers = {
+    [`${base}/runs/100`]: rest(stuck),
+    [`${base}/runs/100/jobs?per_page=1`]: { total_count: 0, jobs: [] },
+    [`${base}/workflows/9/runs?per_page=20`]: {
+      workflow_runs: [stuck, ...queue].map(rest),
+    },
+  };
+  const incomplete = await readDeployRun(
+    100,
+    forge(
+      {
+        ...baseAnswers,
+        [`${base}/runs/100/concurrency_groups?per_page=100`]: {
+          total_count: 101,
+          concurrency_groups: [{ group_name: "deploy-prod" }],
+        },
+      },
+      [],
+    ),
+    NOW,
+  );
+  expect(!incomplete.ok && incomplete.failure.code).toBe("unreadable");
+
+  const malformed = await readDeployRun(
+    100,
+    forge(
+      {
+        ...baseAnswers,
+        [`${base}/runs/100/concurrency_groups?per_page=100`]: groupListing(),
+        [`${base}/concurrency_groups/deploy-prod?ahead_of_run=100`]: {
+          group_members: [{}],
+        },
+      },
+      [],
+    ),
+    NOW,
+  );
+  expect(!malformed.ok && malformed.failure.code).toBe("unreadable");
 });
 
 test("readDeployRun passes a forge failure on and refuses an answer that is not a run", async () => {
@@ -384,7 +435,8 @@ const answers = (
   [runsOf(`branch=main&status=cancelled&created=${since}&per_page=1`)]: {
     total_count: over.cancelled ?? 89,
   },
-  [`${actions}/runs/100/concurrency_groups?per_page=100`]: groupWith(
+  [`${actions}/runs/100/concurrency_groups?per_page=100`]: groupListing(),
+  [`${actions}/concurrency_groups/deploy-prod?ahead_of_run=100`]: groupWith(
     pending,
     over.held?.[0] ?? over.running?.[0] ?? aged,
   ),
@@ -407,6 +459,7 @@ test("a holder older than the newest runs read: reads the current run stuck once
     runsOf(`branch=main&status=cancelled&created=${since}&per_page=1`),
     runsOf(`branch=main&status=completed&created=${since}&per_page=1`),
     `${actions}/runs/100/concurrency_groups?per_page=100`,
+    `${actions}/concurrency_groups/deploy-prod?ahead_of_run=100`,
   ]);
 });
 
