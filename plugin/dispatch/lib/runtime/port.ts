@@ -51,6 +51,8 @@ export interface Workspace {
    * joined to a target with any is an unknown, never "no session".
    */
   unverifiableTerminals: number;
+  /** Why the runtime could not classify a terminal, when it can say. */
+  unverifiableReason?: string;
   comment: string;
   /** Null when the runtime did not report a boolean unread mark. */
   unread: boolean | null;

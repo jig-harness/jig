@@ -15,11 +15,15 @@ import {
   readFileSync,
   readlinkSync,
   realpathSync,
+  utimesSync,
   writeFileSync,
 } from "node:fs";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts";
-import { HOOK_WORKTREE_ENV } from "../../shared/worktree-hooks.ts";
+import {
+  HOOK_TIMEOUT_MS,
+  HOOK_WORKTREE_ENV,
+} from "../../shared/worktree-hooks.ts";
 import { readRecord } from "../lib/launches.ts";
 import type { TickReceipt } from "../receipts.ts";
 import { assignedIssue, SLUG, type World, world } from "./fixtures.ts";
@@ -175,6 +179,96 @@ describe.skipIf(process.platform !== "linux")(
       expect(daemon).toBeNumber();
       expect(readlinkSync(`/proc/${daemon}/cwd`)).toBe(path);
       await waitFor("the pass", () => claudeRuns(w).length === 1);
+    }, 60_000);
+
+    it("recognizes a daemon while a failed create hook retries in an old worktree", async () => {
+      const control = "retry-control";
+      const hook = DAEMON_HOOK.replace(
+        "#!/bin/sh",
+        `#!/bin/sh
+if [ ! -e "$HOOK_DAEMON_PIDS/../${control}" ]; then
+  touch "$HOOK_DAEMON_PIDS/../${control}"
+  exit 4
+fi`,
+      ).replace(
+        "exit 0",
+        `while [ ! -e "$HOOK_DAEMON_PIDS/../${control}-finish" ]; do sleep 0.02; done
+exit 0`,
+      );
+      const w = fixture(hook);
+      const tree = join(w.root, "retry-tree");
+      git(w, "worktree", "add", "-q", "-b", "retry", tree, "main");
+      const runHook = `
+import { ensureCreateHook, gitDirOf } from ${JSON.stringify(resolve(import.meta.dir, "../../shared/orca-workspace/hooks.ts"))};
+import { localContext } from ${JSON.stringify(resolve(import.meta.dir, "../../shared/orca-workspace/runner.ts"))};
+import { supervisedHook } from ${JSON.stringify(resolve(import.meta.dir, "../../shared/orca-workspace/supervised-hook.ts"))};
+const port = { host: localContext(() => {}), runHook: supervisedHook };
+const tree = ${JSON.stringify(tree)};
+try {
+  ensureCreateHook(port, tree, gitDirOf(port, tree));
+} catch (error) {
+  console.error(String(error));
+  process.exit(4);
+}
+`;
+      const start = () =>
+        Bun.spawn([process.execPath, "-e", runHook], {
+          cwd: w.root,
+          env: { ...w.env, HOOK_DAEMON_PIDS: pidDir ?? "" },
+          stdout: "pipe",
+          stderr: "pipe",
+        });
+      const first = start();
+      const [firstOut, firstError, firstExit] = await Promise.all([
+        new Response(first.stdout).text(),
+        new Response(first.stderr).text(),
+        first.exited,
+      ]);
+      expectSpawnExit(
+        { stdout: firstOut, stderr: firstError, exitCode: firstExit },
+        4,
+      );
+      expect(firstError).toContain("fix the hook");
+      const aged = (Date.now() - HOOK_TIMEOUT_MS - 60_000) / 1000;
+      utimesSync(join(tree, ".git"), aged, aged);
+      const retry = start();
+      try {
+        await waitFor("the retry's daemon", () => daemonPids().length === 1);
+        const [daemon] = daemonPids();
+        const result = Bun.spawnSync(
+          [
+            process.execPath,
+            "-e",
+            `
+import { localProbe, processRuntime } from ${JSON.stringify(resolve(import.meta.dir, "../lib/runtime/process.ts"))};
+const probe = localProbe(5);
+const runtime = processRuntime(
+  { runtimeTimeoutMs: 5_000, workspaceTimeoutMs: 5_000 },
+  (argv, cwd, timeout) => argv.length === 3
+    ? Promise.resolve({ status: 0, stdout: ${JSON.stringify(`/proc/${daemon}\t${tree}\n`)}, stderr: "" })
+    : probe(argv, cwd, timeout),
+);
+const listed = await runtime.sessions(
+  { path: ${JSON.stringify(w.repo)}, slug: ${JSON.stringify(SLUG)}, defaultBranch: "main" },
+  { keys: null, branchPattern: "", pullRequests: [] },
+);
+if (!listed.ok) throw new Error(listed.reason);
+console.log(listed.workspaces.find((workspace) => workspace.path === ${JSON.stringify(tree)})?.unverifiableTerminals);
+`,
+          ],
+          { cwd: w.root, env: w.env },
+        );
+        expectSpawnExit(result, 0);
+        expect(result.stdout.toString().trim()).toBe("0");
+      } finally {
+        writeFileSync(join(w.root, `${control}-finish`), "");
+        const [stdout, stderr, exitCode] = await Promise.all([
+          new Response(retry.stdout).text(),
+          new Response(retry.stderr).text(),
+          retry.exited,
+        ]);
+        expectSpawnExit({ stdout, stderr, exitCode }, 0);
+      }
     }, 60_000);
 
     it("still holds a pickup whose workspace a process the dispatcher did not start works in", async () => {

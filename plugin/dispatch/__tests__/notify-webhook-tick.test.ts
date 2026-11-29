@@ -6,12 +6,13 @@
  * card written. The tick runs in a child with its own home (fixtures.ts).
  */
 import { afterEach, expect, it } from "bun:test";
-import { mkdirSync } from "node:fs";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts";
 import type { ParkedItem } from "../../skills/drive-pr/scripts/lib/state/schema.ts";
 import type { TickReceipt } from "../receipts.ts";
 import {
+  assignedIssue,
   ledgerComment,
   openPr,
   SLUG,
@@ -131,6 +132,92 @@ it.skipIf(process.platform === "win32")(
       (third.repos[0]?.notifications ?? []).map((n) => [n.channel, n.outcome]),
     ).toEqual([["phone", "suppressed"]]);
     expect(posts).toHaveLength(1);
+  },
+  120_000,
+);
+
+it.skipIf(process.platform === "win32")(
+  "reserves a tick open for the Orca card and spends both opens on launches with webhooks",
+  async () => {
+    const server = Bun.serve({
+      port: 0,
+      hostname: "127.0.0.1",
+      fetch: () => new Response("ok"),
+    });
+    servers.push(server);
+    for (const runtime of ["orca", "process"]) {
+      const w = world();
+      current = w;
+      try {
+        w.setConfig(
+          `issue_tracker:\n  adapter: github\n  github:\n    repository: ${SLUG}\ndispatch:\n  identity: factory-bot\n`,
+        );
+        withOrigin(w);
+        w.setIssues([12, 13].map((n) => assignedIssue(n, "factory-bot", [])));
+        for (const n of [12, 13]) w.setAssigner(n, "maintainer", "WRITE");
+        machineFile(
+          w,
+          [{ ...account(w, "a", "a@example.com"), max: 2 }],
+          {
+            runtime,
+            process: {
+              env_keep: [
+                "DISPATCH_FAKE_DIR",
+                "LEDGER_FAKE_DIR",
+                "DRIVE_PR_STATE_DIR",
+                "JIG_GITHUB_GRAPHQL_URL",
+                "JIG_DISPATCH_DRIVE_SCRIPT",
+                "JIG_DISPATCH_DOCTOR_SCRIPT",
+                "JIG_USER_LAYER",
+                "GH_TOKEN",
+              ],
+            },
+            opens_per_tick: 2,
+            notify: {
+              channels: [
+                {
+                  name: "phone",
+                  kind: "webhook",
+                  url_env: "JIG_TEST_PHONE_URL",
+                },
+              ],
+            },
+          },
+          ["pickup", "notify"],
+        );
+        const result = await w.dispatch(["--apply", "--json"], undefined, {
+          JIG_TEST_PHONE_URL: `http://127.0.0.1:${server.port}/notice`,
+          XDG_RUNTIME_DIR: join(w.root, "absent-manager"),
+        });
+        expectSpawnExit(result, 0);
+        const receipt = JSON.parse(result.stdout) as TickReceipt;
+        const repo = receipt.repos[0];
+        expect(
+          repo?.launches?.map((entry) => [entry.outcome, entry.detail]),
+        ).toEqual(
+          runtime === "orca"
+            ? expect.arrayContaining([["launched", expect.any(String)]])
+            : [
+                ["launched", expect.any(String)],
+                ["launched", expect.any(String)],
+              ],
+        );
+        if (runtime === "orca")
+          expect(
+            repo?.launches?.filter((entry) => entry.outcome === "launched"),
+          ).toHaveLength(1);
+        if (runtime === "orca")
+          expect(
+            repo?.launches?.some((entry) =>
+              entry.detail.includes("one is kept for notifications"),
+            ),
+          ).toBe(true);
+      } finally {
+        writeFileSync(join(w.dir, "claude-exit"), "");
+        w.close();
+        current = null;
+      }
+    }
   },
   120_000,
 );

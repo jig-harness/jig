@@ -96,6 +96,7 @@ describe("openBranch", () => {
         fail(2, "ls: cannot access 'x': No such file or directory\n"),
       ],
       [`mkdir ${CLAIM}`]: ok(),
+      [`touch ${CLAIM}/started`]: ok(),
       [HOOK]: ok("installed\n"),
       [`sh -c printf ok > ${MARK}`]: ok(),
       [`rm -rf ${CLAIM}`]: ok(),

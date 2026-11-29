@@ -23,7 +23,11 @@ import {
   processTable,
   type ProcessRow,
 } from "../../../shared/process-table.ts";
-import { CREATE_HOOK_MARK } from "../../../shared/orca-workspace/hooks.ts";
+import {
+  CREATE_HOOK_CLAIM,
+  CREATE_HOOK_MARK,
+  CREATE_HOOK_STARTED,
+} from "../../../shared/orca-workspace/hooks.ts";
 import { parseGitWorktreeList } from "../../../shared/orca-workspace/git.ts";
 import { run } from "../../../shared/proc.ts";
 import { readLaunches, type ReadRecord } from "../launches.ts";
@@ -37,9 +41,9 @@ import { branchTargets } from "./branch-targets.ts";
 import { launchProcess } from "./process-launch.ts";
 import { processOpen } from "./process-workspaces.ts";
 import type { ProcessSettings } from "./process-environment.ts";
-import { swallow } from "../../../shared/errors.ts";
+import { errnoCode, swallow } from "../../../shared/errors.ts";
 import { attempt } from "../../../shared/outcome.ts";
-import { parseMs } from "../../../shared/time.ts";
+import { currentMs, parseMs } from "../../../shared/time.ts";
 
 const SOURCE = "git worktree list and dispatcher launch records";
 const BINDING = {
@@ -132,25 +136,79 @@ function gitDirectory(tree: string): string | null {
  * The latest moment, in seconds since the epoch, a process the tree's create
  * hook started can have started. Once the hook has run, its mark's time ends
  * the window exactly: nothing the hook started began after it finished.
- * Until then the worktree's creation plus the hook's time limit bounds it.
- * Work started after it inherited the marker from something else.
+ * While a hook runs, its recorded start plus its time limit bounds it.
+ * Work started later may have inherited the marker from another process.
  */
 function preparationEndsAt(tree: string): number {
   const dir = gitDirectory(tree);
-  if (dir !== null) {
-    try {
-      return statSync(join(dir, CREATE_HOOK_MARK)).mtimeMs / 1000 + 2;
-    } catch (error) {
-      // The hook has not left its mark: fall back to its time limit.
-      swallow(error, "the create hook has left no mark");
-    }
-  }
-  const born = attempt(
+  if (dir === null) return 0;
+  const started = attempt(
     "tree-unreadable",
-    "the worktree's creation time",
-    () => statSync(join(tree, ".git")).mtimeMs,
+    "the create hook's start time",
+    () => statSync(join(dir, CREATE_HOOK_CLAIM, CREATE_HOOK_STARTED)).mtimeMs,
   );
-  return born.ok ? born.value / 1000 + HOOK_TIMEOUT_MS / 1000 + 15 : 0;
+  const finished = attempt(
+    "tree-unreadable",
+    "the create hook's completion time",
+    () => statSync(join(dir, CREATE_HOOK_MARK)).mtimeMs,
+  );
+  if (finished.ok) return finished.value / 1000 + 2;
+  if (errnoCode(finished.failure.cause) !== "ENOENT") {
+    swallow(
+      finished.failure.cause,
+      "the create hook's completion time is unreadable",
+    );
+    return 0;
+  }
+  if (!started.ok && errnoCode(started.failure.cause) !== "ENOENT")
+    swallow(
+      started.failure.cause,
+      "the create hook's start time is unreadable",
+    );
+  return started.ok ? (started.value + HOOK_TIMEOUT_MS) / 1000 + 2 : 0;
+}
+
+/** Carrier answers that arrive after the scan's deadline leave holders occupied. */
+type CarrierProbe = AsyncProbeRun & { unavailableReason: () => string | null };
+
+function carrierProbe(
+  probe: AsyncProbeRun,
+  deadline: number,
+  signal?: AbortSignal,
+): CarrierProbe {
+  const unavailable = { status: -1, stdout: "", stderr: "" };
+  let unavailableReason: string | null = null;
+  const run: CarrierProbe = async (argv, cwd) => {
+    const left = deadline - currentMs();
+    if (left <= 0 || signal?.aborted) {
+      unavailableReason ??=
+        "the carrier probe reached the runtime scan deadline";
+      return unavailable;
+    }
+    const { promise, resolve: stop } =
+      Promise.withResolvers<typeof unavailable>();
+    const onAbort = () => stop(unavailable);
+    const timer = setTimeout(onAbort, left);
+    signal?.addEventListener("abort", onAbort, { once: true });
+    try {
+      const read = await Promise.race([probe(argv, cwd, left / 1000), promise]);
+      if (currentMs() >= deadline || signal?.aborted) {
+        unavailableReason ??=
+          "the carrier probe reached the runtime scan deadline";
+        return unavailable;
+      }
+      return read;
+    } finally {
+      clearTimeout(timer);
+      signal?.removeEventListener("abort", onAbort);
+    }
+  };
+  run.unavailableReason = () => {
+    const reason = unavailableReason;
+    unavailableReason = null;
+    return reason;
+  };
+  return run;
 }
 
 /**
@@ -163,13 +221,13 @@ function preparationEndsAt(tree: string): number {
  * started with, still counts. A listing that does not read counts as one.
  */
 async function unaccounted(
-  run: AsyncProbeRun,
+  run: CarrierProbe,
   scan: CwdScan,
   tree: string,
   known: Set<number>,
-): Promise<number> {
+): Promise<{ count: number; reason: string | null }> {
   const holders = holdersIn(scan, tree);
-  if ("unknown" in holders) return 1;
+  if ("unknown" in holders) return { count: 1, reason: holders.unknown };
   const unknown = holders.pids.filter((pid) => !known.has(Number(pid)));
   const prepared = await detachedCarriers(
     run,
@@ -177,7 +235,44 @@ async function unaccounted(
     `${HOOK_WORKTREE_ENV}=${realPath(tree)}`,
     preparationEndsAt(tree),
   );
-  return unknown.filter((pid) => !prepared.has(pid)).length;
+  return {
+    count: unknown.filter((pid) => !prepared.has(pid)).length,
+    reason: run.unavailableReason(),
+  };
+}
+
+async function describeWorkspace(
+  tree: { path: string; branch?: string | null },
+  records: ReadRecord[],
+  rows: ProcessRow[] | null,
+  join: Parameters<SessionRuntime["sessions"]>[1],
+  carriers: CarrierProbe,
+  scan: CwdScan,
+) {
+  const inTree = records.filter(
+    ({ record }) =>
+      record.workspace !== null &&
+      resolve(record.workspace.path) === resolve(tree.path),
+  );
+  const act = activity(inTree, rows);
+  const unknown = await unaccounted(carriers, scan, tree.path, act.known);
+  const branch = tree.branch ?? "";
+  const comment = inTree
+    .map(({ record }) => record.mark ?? "")
+    .filter(Boolean)
+    .join("\n");
+  return {
+    id: tree.path,
+    path: tree.path,
+    branch,
+    ...branchTargets(branch, join),
+    agents: act.agents,
+    unverifiableTerminals: unknown.count + (act.uncertain ? 1 : 0),
+    ...(unknown.reason === null ? {} : { unverifiableReason: unknown.reason }),
+    comment,
+    unread: null,
+    name: marksIn(comment).at(-1)?.name ?? branch,
+  };
 }
 
 /**
@@ -251,6 +346,8 @@ export function processRuntime(
         );
         // One scan answers every worktree: a scan per worktree would block
         // the event loop for as many spawns as the host has worktrees.
+        const deadline = currentMs() + machine.runtimeTimeoutMs;
+        const carriers = carrierProbe(probe, deadline, signal);
         const scan = await scanCwds(probe, {
           signal,
           deadlineMs: machine.runtimeTimeoutMs,
@@ -258,29 +355,16 @@ export function processRuntime(
         const workspaces = [];
         for (const tree of worktrees) {
           if (signal?.aborted) return no("the session listing was stopped");
-          const inTree = records.filter(
-            ({ record }) =>
-              record.workspace !== null &&
-              resolve(record.workspace.path) === resolve(tree.path),
+          const workspace = await describeWorkspace(
+            tree,
+            records,
+            rows,
+            join,
+            carriers,
+            scan,
           );
-          const act = activity(inTree, rows);
-          const unknown = await unaccounted(probe, scan, tree.path, act.known);
-          const branch = tree.branch ?? "";
-          const comment = inTree
-            .map(({ record }) => record.mark ?? "")
-            .filter(Boolean)
-            .join("\n");
-          workspaces.push({
-            id: tree.path,
-            path: tree.path,
-            branch,
-            ...branchTargets(branch, join),
-            agents: act.agents,
-            unverifiableTerminals: unknown + (act.uncertain ? 1 : 0),
-            comment,
-            unread: null,
-            name: marksIn(comment).at(-1)?.name ?? branch,
-          });
+          if (signal?.aborted) return no("the session listing was stopped");
+          workspaces.push(workspace);
         }
         return { ok: true, source: SOURCE, workspaces };
       } catch (error) {

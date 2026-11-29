@@ -404,6 +404,26 @@ changes are marked **Breaking** and say what a consumer changes.
 - M0's skill-invocation fallback gate recognizes generated-file exemption banners
   within the first 5 lines after a leading frontmatter block of any length.
 
+## [0.329.1] - 2026-11-29
+
+### Changed
+
+- The uninstall commands for the dispatcher, its dashboard reader, resource
+  collection and the hub are now covered by tests that remove a launchd job
+  whose plist is not UTF-8, and that check a failed removal puts the plist
+  back byte for byte.
+
+### Fixed
+
+- Keep the steward's instructions and commands in one private copy of the
+  dispatcher release for the duration of the pass. Report a runtime
+  installation failure when its required files are unavailable.
+- Check that every file the steward's commands import is in the copy before the
+  vendor starts, keep the copy while the pass's process tree is unconfirmed,
+  and reclaim copies an interrupted supervisor left behind.
+- Process-runtime dispatch ticks can use their full workspace-open budget for launches when notifications go through webhooks. Orca ticks keep a slot for the notices card.
+- The process runtime measures worktree preparation from the current create-hook attempt. Its carrier probes share the process scan's deadline and keep holders counted when the deadline expires.
+
 ## [0.329.0] - 2026-11-28
 
 The dispatch dashboard can also listen on a private Unix socket for a private-network front to target.
@@ -11881,7 +11901,8 @@ warns.**
 - First packaged release of the `resolve-review-comments` skill, installed per
   worktree from a pinned release.
 
-[Unreleased]: https://github.com/jig-harness/jig/compare/v0.329.0...HEAD
+[Unreleased]: https://github.com/jig-harness/jig/compare/v0.329.1...HEAD
+[0.329.1]: https://github.com/jig-harness/jig/compare/v0.329.0...v0.329.1
 [0.329.0]: https://github.com/jig-harness/jig/compare/v0.328.1...v0.329.0
 [0.328.1]: https://github.com/jig-harness/jig/compare/v0.328.0...v0.328.1
 [0.328.0]: https://github.com/jig-harness/jig/compare/v0.327.2...v0.328.0

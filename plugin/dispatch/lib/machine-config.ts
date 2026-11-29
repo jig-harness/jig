@@ -427,6 +427,7 @@ function parseMachineConfig(
   const config = parsed.value;
   if (
     config.opensPerTick < 2 &&
+    config.runtime !== "process" &&
     config.repositories.some((repo) => repo.stages.includes("notify"))
   )
     return invalid(
