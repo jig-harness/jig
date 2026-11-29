@@ -15,6 +15,11 @@ It frames the act and ask for a need that remains a person's and arrived
 with no framing; a need its pass, its drive or the tick already framed as a
 decision is left as it is.
 
+The dispatcher gives the pass a private copy of its installed release. The
+pass reads the instructions and runs read, submit and report from that copy,
+so vendor cache updates cannot remove its runtime files. If the copy cannot
+supply those files, the dispatcher records an installation failure.
+
 A pickup's or a follow-up's run that ended without a closing report, and
 whose end its wrapper could not explain, is listed in the steward's digest
 with an excerpt of its transcript: its last assistant turns and every tool
