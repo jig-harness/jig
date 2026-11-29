@@ -10,7 +10,8 @@
  * otherwise its anchor comes from the term before any parenthesis (`ssot`), so
  * the anchors stay short and survive a reworded expansion. The documents link to the glossary without an anchor, by the
  * term's own words in the link text; `anchorFor` finds the entry those words
- * name.
+ * name. A short text that only part of several entries' names matches names
+ * none of them, so such a link carries the entry's anchor instead.
  */
 
 export interface GlossaryEntry {

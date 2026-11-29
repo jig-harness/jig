@@ -330,7 +330,7 @@ function glossaryNode(
  * the first in glossary order would let a later entry re-point the link
  * without anyone seeing it.
  */
-function uniqueAnchor(
+function bareLinkAnchor(
   entries: GlossaryEntry[],
   text: string,
   page: string,
@@ -362,7 +362,8 @@ export function remarkRepoLinks(options: { repoRoot: string }) {
     const from = relative(options.repoRoot, abs).split(sep).join("/");
     const isGlossary = from === "GLOSSARY.md";
     const definitions = definitionsOf(tree);
-    const glossaryAnchor = (text: string) => uniqueAnchor(entries, text, from);
+    const glossaryAnchor = (text: string) =>
+      bareLinkAnchor(entries, text, from);
     walk(tree, (node) => {
       inlineReference(node, definitions);
       if ((node.type === "link" || node.type === "definition") && node.url) {

@@ -107,6 +107,8 @@ test("a bare glossary link whose text names several entries fails, naming the pa
     "- **Provider account** — an account that pays for model use.",
     "- **Workspace provider** — what opens a workspace.",
     "- **Drift** — a copy that no longer matches.",
+    "- **Slot** — one place for a run.",
+    "- **Slot** — the same name again.",
     "",
   ].join("\n");
   const root = mkdtempSync(join(tmpdir(), "glossary-ambiguity-"));
@@ -123,7 +125,7 @@ test("a bare glossary link whose text names several entries fails, naming the pa
       'FEATURES.md: the glossary link "provider" names 2 entries (provider-account, workspace-provider); name one, as GLOSSARY.md#<anchor> or by its full term',
     );
     const named = run(
-      "A [provider](GLOSSARY.md#workspace-provider), a [workspace provider](GLOSSARY.md) and [drift](GLOSSARY.md).\n",
+      "A [provider](GLOSSARY.md#workspace-provider), a [workspace provider](GLOSSARY.md), [drift](GLOSSARY.md) and a [slot](GLOSSARY.md).\n",
     ) as { children: { children: { url?: string }[] }[] };
     expect(
       named.children[0]?.children
@@ -133,6 +135,7 @@ test("a bare glossary link whose text names several entries fails, naming the pa
       "/glossary/#workspace-provider",
       "/glossary/#workspace-provider",
       "/glossary/#drift",
+      "/glossary/#slot",
     ]);
   } finally {
     rmSync(root, { recursive: true, force: true });
