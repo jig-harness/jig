@@ -1994,13 +1994,18 @@ make, use the entry's term instead.
 - **Model tier** — the cost class of model an agent or
   skill runs on, named by role: *Judgment*, Strategic, Execution or *Scout*;
   it is not chosen from how important the job sounds.
-  In agent and skill metadata the tier follows from the model pin, as the
-  [model routing policy](modules/M0-instruction-architecture/reference/model-routing-policy.md)
-  sets out; a separately declared tier is checked only where the metadata
-  carries one. That pinning rule applies to agent and skill metadata. Shared
-  routing configuration instead classifies models for shared model selection:
-  its declarations are per runtime and can name a known family spelling or an
-  exact model identifier. For one runtime, every surviving declaration of the
+  It is declared at one of the
+  [model routing policy](modules/M0-instruction-architecture/reference/model-routing-policy.md#declaration-points-and-the-baseline)'s
+  declaration points, and nowhere else. In agent and skill metadata (and a
+  skill's judgment-pass setting) the tier follows from the model pin, a
+  *family alias*; a separately declared tier is checked only where the
+  metadata carries one. The routing configuration's model table is the
+  other declaration point: it declares no pin, but names per runtime the
+  model each *complexity tier* runs on, a family alias or an exact model
+  identifier, and the configuration loader refuses one whose tier it cannot
+  tell. A model the dispatcher passes from that table fills only a model
+  field an agent's or a skill's definition leaves open, so it never
+  overrides a pin. For one runtime, every surviving declaration of the
   same family or exact identifier — from `routing.model_tiers` or its older
   spelling `routing.family_tiers` — must agree on its tier; conflicting
   declarations are refused. A listed family alias or release identifier uses

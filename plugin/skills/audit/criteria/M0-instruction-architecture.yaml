@@ -125,23 +125,31 @@ criteria:
     level: standard
     requires: mechanical
     statement: >-
-      Every model tier an agent or skill declares lives in its metadata (or,
-      for a judgment pass inside a skill, in that skill's configuration) as a
-      family alias, never a versioned model id (where the runtime has no
-      family aliases, the vendor's most general model name, or one central
-      name mapped to a release in a single place), a CI check over that
-      metadata enforces it, and any committed roster of the assignments is
-      generated from the metadata and drift-checked. This pin check is
-      expected-absent when a repository's agents and skills pin no model in
-      metadata or at invocation; shared routing is assessed separately.
+      Every model tier lives at one of the policy's declaration points: an
+      agent's or skill's metadata (or, for a judgment pass inside a skill,
+      that skill's configuration) as a family alias, never a versioned model
+      id (where the runtime has no family aliases, the vendor's most general
+      model name, or one central name mapped to a release in a single place),
+      enforced by a CI check over that metadata; or the routing
+      configuration's model table, as a family alias or a model id the
+      plugin's list of model families or an explicit tier declaration
+      classifies, enforced by the configuration loader. Any committed roster
+      of the metadata pins is generated from the metadata and drift-checked.
+      An agent's or skill's own pin is the definition's; a model the
+      dispatcher or a skill passes from the routing table, only for a field
+      the effective definition leaves open, is a forward from a declaration
+      point and not an invocation-time override. Expected-absent when no
+      agent or skill pins a model in metadata or at invocation and the
+      repository sets no routing model table.
     observe:
       - "every model: value in agent and skill definitions that pins a model is a bare family alias (Claude Code: fable, opus, sonnet, haiku), not a versioned id with a date or release number; an inheritance selector (Claude Code: inherit) or an absent field pins nothing and is not a pin"
       - "where a runtime has no family aliases, the pin is the vendor's undated, most general model name, or one central name the repository maps to a release in a single place; no agent or skill carries a release of its own"
       - "a model setting in a skill's configuration for a judgment pass follows the same rule"
-      - "no skill, prompt or script assigns a model at invocation time (Claude Code: the model parameter of a subagent call, a --model flag on a spawned CLI) other than by forwarding a model selected from agent or skill metadata, a documented built-in fallback used only when no configured or routed value applies, a skill's explicit pass-model configuration, an explicit recorded one-run operator choice, or the shared routing table only for a field the effective definition leaves open; such an override otherwise outranks the definition's own model and is an undeclared pin"
+      - "every model the routing configuration's model table names for a runtime with a list of model families (Jig: routing.models, routing.stages) is a family alias or a model id that list or an explicit tier declaration (Jig: routing.model_tiers, or its older spelling routing.family_tiers) classifies, and the configuration loader refuses an entry it cannot classify before a launch reads it"
+      - "no skill, prompt or script assigns a model at invocation time (Claude Code: the model parameter of a subagent call, a --model flag on a spawned CLI) other than by forwarding a model selected from agent or skill metadata, a documented built-in fallback used only when no configured or routed value applies, a skill's explicit pass-model configuration, an explicit recorded one-run operator choice, or the model the routing configuration's model table selects, passed by the dispatcher or a skill only for a field the effective definition leaves open; such a forward from the routing table is not an override, and any other value outranks the definition's own model and is an undeclared pin"
       - "a CI check reads that metadata and accepts the runtime's inheritance selector as unpinned, and rejects an unknown model family, a versioned id used as a pin, and a declared cost tier that contradicts the model; it runs whether or not a roster is kept"
       - "a roster of model assignments, where one is committed, is generated from the metadata and a CI check fails when it drifts; no per-agent assignment is kept by hand in prose"
-      - "a repository whose agents and skills pin no model in metadata or at invocation meets this pin check (expected-absent)"
+      - "a repository whose agents and skills pin no model in metadata or at invocation and that sets no routing model table meets it (expected-absent)"
     since: 0.40.0
 
   - id: judgment-tier-admission-and-baseline
