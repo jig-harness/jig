@@ -210,7 +210,7 @@ describe("a pay-per-token provider account's spend cap", () => {
     );
     const [slots] = table;
     if (slots === undefined) throw new Error("no slots");
-    reserveLaunch(slots, launchRecord(router, "first"), now);
+    expect(reserveLaunch(slots, launchRecord(router, "first"), now)).toBe(true);
     expect(launchPass("first")).toMatchObject({
       reservedMicros: 2_500_000,
       source: "reserved",

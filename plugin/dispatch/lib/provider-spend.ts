@@ -136,7 +136,8 @@ export function launchItem(
  * Reserve the day's room a launch on a provider account takes, as its record
  * is written, and add it to the slot's reading; nothing for any other
  * account. A flat-rate account's launch reserves nothing, and its row keeps
- * its pass's end.
+ * its pass's end. Returns false when a capped account's reservation could
+ * not be kept: the launch must not go ahead without it.
  */
 export function reserveLaunch(
   slots: {
@@ -145,9 +146,9 @@ export function reserveLaunch(
   },
   record: Pick<LaunchRecord, "id" | "action" | "item" | "pr" | "repo">,
   nowMs: number,
-): void {
+): boolean {
   const provider = slots.account.provider;
-  if (provider === undefined) return;
+  if (provider === undefined) return true;
   const cap = capOf(slots.account);
   const reserved =
     cap === null
@@ -169,6 +170,7 @@ export function reserveLaunch(
     // A reservation that was not kept leaves the day unknown: the cap refuses the account's next launch this tick.
     if (!written && cap !== null) slots.spend.unavailable = true;
   }
+  return written || cap === null;
 }
 
 /** Give back the reservation of a provider account's launch that is not going ahead. */

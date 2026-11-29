@@ -82,6 +82,7 @@ import {
   type ApplyState,
   dropRecord,
   holdRecord,
+  RESERVATION_NOT_KEPT,
   launchHeld,
   type Opened,
   openedFor,
@@ -424,7 +425,10 @@ async function claimAndLaunch(
     returnCarried(record.id, state.root);
     return waits(action, before, name, "tick-deadline");
   }
-  holdRecord(state, record, slots);
+  if (!holdRecord(state, record, slots)) {
+    returnCarried(record.id, state.root);
+    return refused(action, RESERVATION_NOT_KEPT, name);
+  }
   const lost = await claim(state, repo, ctx, record);
   if (lost !== null) {
     returnCarried(record.id, state.root);
