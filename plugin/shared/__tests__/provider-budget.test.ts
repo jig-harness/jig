@@ -208,6 +208,23 @@ describe("the day's spend", () => {
     expect(next.passes).toBe(0);
   });
 
+  test("a capped reservation is refused when the day's room, read as it is written, does not cover it", () => {
+    const path = store();
+    const at = parseMs("2026-11-29T10:00:00Z");
+    const capped = { ...reservation, capMicros: 5_000_000, at };
+    expect(
+      reservePass({ ...capped, launch: "a", reservedMicros: 3_000_000 }, path),
+    ).toBe(true);
+    expect(
+      reservePass({ ...capped, launch: "b", reservedMicros: 3_000_000 }, path),
+    ).toBe(false);
+    expect(daySpend(ACCOUNT, "2026-11-29", path).runningMicros).toBe(3_000_000);
+    // A launch's own earlier reservation does not count against it.
+    expect(
+      reservePass({ ...capped, launch: "a", reservedMicros: 5_000_000 }, path),
+    ).toBe(true);
+  });
+
   test("a budget record that exists but cannot be read is unavailable", () => {
     const path = store();
     writeFileSync(path, "not a database");

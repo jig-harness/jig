@@ -164,6 +164,7 @@ export function reserveLaunch(
     reservedMicros: reserved,
     zone: cap?.zone ?? "UTC",
     at: nowMs,
+    ...(cap === null ? {} : { capMicros: cap.daily }),
   });
   if (slots.spend !== null && slots.spend !== undefined) {
     slots.spend.usedMicros += reserved;

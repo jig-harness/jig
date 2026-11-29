@@ -200,6 +200,8 @@ export interface Reservation {
   reservedMicros: number;
   zone: string;
   at: number;
+  /** The day's cap: the reservation is written only while the day's remaining room, read in the same transaction, covers it. */
+  capMicros?: number;
 }
 
 /** Hold `reservedMicros` of the account's day for the launch, until its end replaces it; whether the reservation was written. */
@@ -207,10 +209,25 @@ export function reservePass(
   input: Reservation,
   path = currentLedgerPath(),
 ): boolean {
-  return writing(path, "reserve a launch", (db) => {
+  let refused = false;
+  const written = writing(path, "reserve a launch", (db) => {
     db.query("DELETE FROM provider_pass WHERE started_at < ?").run(
       input.at - RETENTION_MS,
     );
+    if (input.capMicros !== undefined) {
+      const day = capDay(input.at, input.zone);
+      const used = usedMicros(daySpendOf(db, input.account, day));
+      const own = db
+        .query(
+          "SELECT reserved FROM provider_pass WHERE launch = ? AND source = 'reserved'",
+        )
+        .get(input.launch) as { reserved: number } | null;
+      const remaining = input.capMicros - (used - (own?.reserved ?? 0));
+      if (remaining <= 0 || remaining < input.reservedMicros) {
+        refused = true;
+        return;
+      }
+    }
     db.query(
       `INSERT OR REPLACE INTO provider_pass
        (launch, account, provider, stage, item, repository, model, day, reserved, cost, source, input_tokens, output_tokens, started_at, ended_at)
@@ -227,6 +244,7 @@ export function reservePass(
       input.at,
     );
   });
+  return written && !refused;
 }
 
 /** Give back the reservation of a launch that never started; an ended pass's row stays. */
@@ -314,35 +332,40 @@ export function daySpend(
     path,
     none,
     (db) => {
-      const row = db
-        .query(
-          `SELECT
-           COALESCE(SUM(CASE WHEN day = ? AND source NOT IN ('reserved', 'unknown') THEN COALESCE(cost, 0) END), 0) AS spent,
-           COALESCE(SUM(CASE WHEN source = 'reserved' THEN reserved END), 0) AS running,
-           COALESCE(SUM(CASE WHEN day = ? AND source = 'unknown' THEN reserved END), 0) AS retained,
-           COALESCE(SUM(CASE WHEN day = ? AND source <> 'reserved' THEN 1 END), 0) AS passes,
-           COALESCE(SUM(CASE WHEN day = ? AND source = 'unknown' THEN 1 END), 0) AS unknown
-         FROM provider_pass WHERE account = ? AND (day = ? OR source = 'reserved')`,
-        )
-        .get(day, day, day, day, account, day) as {
-        spent: number;
-        running: number;
-        retained: number;
-        passes: number;
-        unknown: number;
-      };
-      return {
-        day,
-        spentMicros: row.spent,
-        runningMicros: row.running,
-        retainedMicros: row.retained,
-        passes: row.passes,
-        unknown: row.unknown,
-        unavailable: false,
-      };
+      return daySpendOf(db, account, day);
     },
     { ...none, unavailable: true },
   );
+}
+
+/** One account's day, read on an open database. */
+function daySpendOf(db: Database, account: string, day: string): DaySpend {
+  const row = db
+    .query(
+      `SELECT
+       COALESCE(SUM(CASE WHEN day = ? AND source NOT IN ('reserved', 'unknown') THEN COALESCE(cost, 0) END), 0) AS spent,
+       COALESCE(SUM(CASE WHEN source = 'reserved' THEN reserved END), 0) AS running,
+       COALESCE(SUM(CASE WHEN day = ? AND source = 'unknown' THEN reserved END), 0) AS retained,
+       COALESCE(SUM(CASE WHEN day = ? AND source <> 'reserved' THEN 1 END), 0) AS passes,
+       COALESCE(SUM(CASE WHEN day = ? AND source = 'unknown' THEN 1 END), 0) AS unknown
+     FROM provider_pass WHERE account = ? AND (day = ? OR source = 'reserved')`,
+    )
+    .get(day, day, day, day, account, day) as {
+    spent: number;
+    running: number;
+    retained: number;
+    passes: number;
+    unknown: number;
+  };
+  return {
+    day,
+    spentMicros: row.spent,
+    runningMicros: row.running,
+    retainedMicros: row.retained,
+    passes: row.passes,
+    unknown: row.unknown,
+    unavailable: false,
+  };
 }
 
 /** The mean known cost of the account's latest passes (`MEAN_OF_PASSES`); `null` when none ended with one. */
