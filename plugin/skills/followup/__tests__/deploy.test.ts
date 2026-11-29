@@ -139,8 +139,8 @@ const groupListing = () => ({
 const groupWith = (target: RunFacts, held: RunFacts) => ({
   group_name: "deploy-prod",
   group_members: [
-    { run_id: held.id, status: held.status, position: 0 },
-    { run_id: target.id, status: target.status, position: 1 },
+    { run_id: held.id, status: held.status },
+    { run_id: target.id, status: target.status },
   ],
 });
 
@@ -194,6 +194,38 @@ test("readDeployRun leaves a heuristic holder moving unless GitHub places both r
   );
   expect(read.ok && read.value.state).toBe("moving");
   expect(read.ok && read.value.reason).toContain("does not show");
+});
+
+test("readDeployRun skips inactive or job-level groups before finding the workflow holder", async () => {
+  const stuck = waiting(STUCK_AFTER_MS * 2);
+  const base = "repos/{owner}/{repo}/actions";
+  const read: ForgeRead = async (path) => {
+    if (path.endsWith("concurrency_groups/idle?ahead_of_run=100"))
+      return failed("not-in-group", "HTTP 404");
+    return forge(
+      {
+        [`${base}/runs/100`]: rest(stuck),
+        [`${base}/runs/100/jobs?per_page=1`]: { total_count: 0, jobs: [] },
+        [`${base}/workflows/9/runs?per_page=20`]: {
+          workflow_runs: [stuck, ...queue].map(rest),
+        },
+        [`${base}/runs/100/concurrency_groups?per_page=100`]: {
+          total_count: 2,
+          concurrency_groups: [
+            { group_name: "idle" },
+            { group_name: "deploy-prod" },
+          ],
+        },
+        [`${base}/concurrency_groups/deploy-prod?ahead_of_run=100`]: groupWith(
+          stuck,
+          holder(),
+        ),
+      },
+      [],
+    )(path);
+  };
+  const result = await readDeployRun(100, read, NOW);
+  expect(result.ok && result.value.state).toBe("stuck");
 });
 
 test("readDeployRun refuses an incomplete or malformed concurrency-group answer", async () => {

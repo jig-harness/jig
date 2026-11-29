@@ -26,9 +26,10 @@
  * names it for the person to judge.
  *
  * A candidate holder is found from the workflow's runs, then verified against
- * GitHub's concurrency-group membership and queue positions. Branch and
- * status alone never prove that two runs share a queue. The age counts each
- * run from its current attempt, and never from before the holder's.
+ * GitHub's concurrency-group membership and documented `ahead_of_run`
+ * ordering. Branch and status alone never prove that two runs share a queue.
+ * The age counts each run from its current attempt, and never from before the
+ * holder's.
  *
  * A holder can be older than the newest runs read: a run waiting on an
  * approval holds the queue for days while every run after it is cancelled.
@@ -268,9 +269,11 @@ export function classifyRun(
 }
 
 /** One forge read: the parsed JSON of `gh api <path>`, or why it could not be read. */
+type ForgeFailure = "unreadable" | "rate-limited" | "not-in-group";
+
 export type ForgeRead = (
   path: string,
-) => Promise<Outcome<unknown, "unreadable" | "rate-limited">>;
+) => Promise<Outcome<unknown, ForgeFailure>>;
 
 /** Read run `id` of the current repository and how it reads at `nowMs`. */
 export async function readDeployRun(
@@ -278,7 +281,7 @@ export async function readDeployRun(
   read: ForgeRead,
   nowMs: number,
   stuckAfterMs: number = STUCK_AFTER_MS,
-): Promise<Outcome<DeployReading, "unreadable" | "rate-limited">> {
+): Promise<Outcome<DeployReading, ForgeFailure>> {
   const base = "repos/{owner}/{repo}/actions";
   const runRead = await read(`${base}/runs/${id}`);
   if (!runRead.ok) return runRead;
@@ -338,15 +341,15 @@ export async function readDeployRun(
 
 /**
  * A branch and a workflow are not a concurrency group. GitHub now exposes a
- * run's actual groups, including the queue position of their members; require
- * that evidence before telling a person that a deploy is held. A forge that
- * cannot provide it is deliberately inconclusive rather than a false alarm.
+ * run's actual groups and, for each one, the items ahead of the target run;
+ * require that evidence before telling a person that a deploy is held. A forge
+ * that cannot provide it is deliberately inconclusive rather than a false alarm.
  */
 async function confirmStuck(
   run: RunFacts,
   reading: DeployReading,
   read: ForgeRead,
-): Promise<Outcome<DeployReading, "unreadable" | "rate-limited">> {
+): Promise<Outcome<DeployReading, ForgeFailure>> {
   if (reading.state !== "stuck" || reading.holder === null) return ok(reading);
   const groups = await read(
     `repos/{owner}/{repo}/actions/runs/${run.id}/concurrency_groups?per_page=100`,
@@ -358,7 +361,13 @@ async function confirmStuck(
     const group = await read(
       `repos/{owner}/{repo}/actions/concurrency_groups/${encodeURIComponent(name)}?ahead_of_run=${run.id}`,
     );
-    if (!group.ok) return group;
+    // A run's configured list includes inactive and job-level groups. The
+    // repository endpoint returns 404 for the former and 422 when this run
+    // has no workflow-level membership; neither disproves a later group.
+    if (!group.ok) {
+      if (group.failure.code === "not-in-group") continue;
+      return group;
+    }
     const shares = sharesConcurrencyGroup(
       group.value,
       run.id,
@@ -400,7 +409,7 @@ function groupNames(value: unknown): Outcome<string[], "unreadable"> {
   return ok(names.filter((name): name is string => name !== null));
 }
 
-/** Whether the run and candidate holder occupy one workflow-level group in queue order. */
+/** Whether the candidate is ahead of the run in one workflow-level group. */
 function sharesConcurrencyGroup(
   value: unknown,
   runId: number,
@@ -416,30 +425,26 @@ function sharesConcurrencyGroup(
     members.length !== value.group_members.length ||
     members.some(
       (member) =>
-        typeof member.run_id !== "number" ||
-        typeof member.status !== "string" ||
-        typeof member.position !== "number",
+        typeof member.run_id !== "number" || typeof member.status !== "string",
     )
   )
     return failed(
       "unreadable",
       "the forge's concurrency-group members are malformed",
     );
-  const target = members.find(
-    (member) => member.run_id === runId && member.job_id === undefined,
-  );
-  const holder = members.find(
-    (member) =>
-      member.run_id === holderId &&
-      member.job_id === undefined &&
-      HOLDING.includes(member.status as string),
-  );
+  // `ahead_of_run` returns items ahead of the workflow run, then that run as
+  // the final item. The documented response has no position field.
+  const target = members.at(-1);
+  if (target?.run_id !== runId || target.job_id !== undefined) return ok(false);
   return ok(
-    target !== undefined &&
-      holder !== undefined &&
-      typeof target.position === "number" &&
-      typeof holder.position === "number" &&
-      holder.position < target.position,
+    members
+      .slice(0, -1)
+      .some(
+        (member) =>
+          member.run_id === holderId &&
+          member.job_id === undefined &&
+          HOLDING.includes(member.status as string),
+      ),
   );
 }
 
@@ -472,7 +477,7 @@ function branchRuns(run: RunFacts, query: string): string {
 async function readHolding(
   run: RunFacts,
   read: ForgeRead,
-): Promise<Outcome<RunFacts[], "unreadable" | "rate-limited">> {
+): Promise<Outcome<RunFacts[], ForgeFailure>> {
   const found: RunFacts[] = [];
   for (const status of HOLDING) {
     const page = await read(
@@ -498,11 +503,11 @@ async function countFinishedSince(
   run: RunFacts,
   holder: RunFacts,
   read: ForgeRead,
-): Promise<Outcome<FinishedSince, "unreadable" | "rate-limited">> {
+): Promise<Outcome<FinishedSince, ForgeFailure>> {
   const since = encodeURIComponent(`>${holder.startedAt}`);
   const count = async (
     status: string,
-  ): Promise<Outcome<number, "unreadable" | "rate-limited">> => {
+  ): Promise<Outcome<number, ForgeFailure>> => {
     const page = await read(
       branchRuns(run, `status=${status}&created=${since}&per_page=1`),
     );
