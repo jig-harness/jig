@@ -61,6 +61,7 @@ import {
   siblingSkill,
 } from "../../../shared/consumer.ts";
 import { valueAt } from "../../../shared/config-layers.ts";
+import { swallow } from "../../../shared/errors.ts";
 import { attempt, failed, type Outcome } from "../../../shared/outcome.ts";
 import { currentMs, isoFromMs } from "../../../shared/time.ts";
 import {
@@ -722,7 +723,8 @@ function responseStatus(response: GhRun & { stdout?: unknown }): number | null {
     if (typeof body !== "object" || body === null) return null;
     const status = Number((body as { status?: unknown }).status);
     return Number.isInteger(status) ? status : null;
-  } catch {
+  } catch (err) {
+    swallow(err, "the forge's error body is not JSON");
     return null;
   }
 }
