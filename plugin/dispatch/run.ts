@@ -194,10 +194,7 @@ import {
   startupReset,
 } from "./lib/session-startup.ts";
 import { settleUnreported } from "./lib/end-report.ts";
-import {
-  keepStewardRuntime,
-  releaseStewardRuntime,
-} from "./lib/steward-runtime.ts";
+import { runStewardStage, uncertainRuns } from "./lib/steward-stage.ts";
 import {
   recordAccountStartupProblem,
   recordStartupDeath,
@@ -540,37 +537,15 @@ function supervisedEnded(id: string): boolean {
   }
 }
 
-/** Launches whose process tree could not be shown to have ended. */
-const uncertainRuns = new Set<string>();
-
 async function executeStage(
   id: string,
   record: LaunchRecord,
   owner?: RunOptions["owner"],
 ): Promise<number> {
-  if (record.workspace === null) return 2;
-  if (record.action !== "steward") return runStageIn(id, record, owner);
-  const runtime = keepStewardRuntime();
-  if (!runtime.ok) {
-    const { reason } = runtime.failure;
-    console.error(reason);
-    settleUnreported(record, { code: 2, signal: null, output: reason }, null);
-    recordExit(id, {
-      at: currentIso(),
-      code: 2,
-      signal: null,
-      context: reason,
-    });
-    await endSharedClaim(id);
-    return 2;
-  }
-  try {
-    return await runStageIn(id, record, owner, runtime.value);
-  } finally {
-    // A tree not shown to have ended may still read its copy; the next
-    // pass's reclaim removes it once its owner is gone and it is old.
-    if (!uncertainRuns.delete(id)) releaseStewardRuntime(runtime.value);
-  }
+  const run = (runtime?: string) => runStageIn(id, record, owner, runtime);
+  return record.action === "steward"
+    ? runStewardStage(id, record, endSharedClaim, run)
+    : run();
 }
 
 async function runStageIn(
@@ -875,8 +850,6 @@ async function publishEnd(
 ): Promise<number> {
   const { code } = ran;
   if (ran.unconfirmed || (await driverCleanupUncertain(record, ran))) {
-    // The in-memory marker first: recording the uncertainty can throw, and the
-    // runtime copy must be kept whether or not it is recorded.
     uncertainRuns.add(id);
     uncertainStage(id);
     // Unconfirmed cleanup keeps the account slot until reconciliation or clearance.

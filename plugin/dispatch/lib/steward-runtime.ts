@@ -12,6 +12,7 @@ import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { swallow } from "../../shared/errors.ts";
 import { attempt, failed, ok } from "../../shared/outcome.ts";
+import { currentMs } from "../../shared/time.ts";
 
 export const STEWARD_INSTALLATION_FAILURE =
   "steward runtime installation failure";
@@ -52,7 +53,8 @@ export function missingImports(root: string, entries: string[]): string[] {
         (candidate) => {
           try {
             return statSync(candidate).isFile();
-          } catch {
+          } catch (err) {
+            swallow(err, "a missing import target is reported, not thrown");
             return false;
           }
         },
@@ -76,7 +78,7 @@ function alive(pid: number): boolean {
 /** Remove copies a killed supervisor left: owner process gone and the copy old. */
 export function reclaimAbandonedRuntimes(
   parent = tmpdir(),
-  now = Date.now(),
+  now = currentMs(),
 ): void {
   let names: string[];
   try {
