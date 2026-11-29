@@ -169,6 +169,19 @@ interface ValueRule {
   quotedKey: boolean;
   enclosing: string;
   cuts: boolean;
+  glued: GluedKeys;
+}
+
+/**
+ * Credential assignments glued inside a value (after a separator, or inside
+ * a quoted segment): the value reaches at least as far as theirs, the inner
+ * key masked with it. At most `GLUED_KEYS` are read per value; past them the
+ * value takes its line.
+ */
+interface GluedKeys {
+  extend: number;
+  open: string | null;
+  left: number;
 }
 
 /** Where a value ends, how far a reading that ignores ambiguity reaches, and the state it is in when it runs to the end. */
@@ -215,7 +228,7 @@ function quotedChar(
   text: string,
   j: number,
   q: string,
-  cuts: boolean,
+  rule: ValueRule,
 ): number | Segment {
   const c = text[j];
   if (c === "\\") {
@@ -223,8 +236,11 @@ function quotedChar(
     return next < 0 ? { open: `${q}\\` } : next;
   }
   if (c === q) return text[j + 1] === q ? j + 2 : { end: j + 1 };
-  if (isSpace(c)) return quotedSpace(text, j, cuts);
-  return cuts && keyStartsAt(text, j) ? { cut: j } : j + 1;
+  if (isSpace(c)) return quotedSpace(text, j, rule.cuts);
+  // After whitespace, `quotedSpace` has already read the key as a cut.
+  if (!isSpace(text[j - 1]) && keyStartsAt(text, j))
+    noteGluedKey(text, j, rule);
+  return j + 1;
 }
 
 /** How far a quote glued to a bare prefix may run past a line break to its close. */
@@ -247,7 +263,7 @@ function quotedSegment(
   text: string,
   start: number,
   glued: boolean,
-  cuts: boolean,
+  rule: ValueRule,
 ): Segment {
   const q = text[start] as string;
   let firstBreak = -1;
@@ -255,13 +271,13 @@ function quotedSegment(
   while (j < text.length) {
     if (glued && firstBreak >= 0 && j - start > GLUED_SPAN)
       return { end: firstBreak };
-    const step = quotedChar(text, j, q, cuts);
+    const step = quotedChar(text, j, q, rule);
     if (typeof step !== "number") return step;
     if (firstBreak < 0 && isSpace(text[j]))
       firstBreak = lineBreakIn(text, j, step);
     j = step;
   }
-  if (!glued || firstBreak < 0) return { open: q };
+  if (!glued || firstBreak < 0) return { open: glued ? `x${q}` : q };
   const settled = text.length - start > GLUED_SPAN;
   return settled
     ? { end: firstBreak }
@@ -344,13 +360,6 @@ function cutAt(text: string, at: number, end: number, rule: ValueRule): Step {
   return { value: { end, reach: Math.max(end, other.end), open: other.open } };
 }
 
-/** Where a bare value cut before a key at `i` ends: before the line break an escape let it run across. */
-function bareCutEnd(text: string, at: number, i: number): number {
-  let end = i;
-  while (end > at && isSpace(text[end - 1])) end--;
-  return end;
-}
-
 /** One step from `i` through a value starting at `at`. */
 function valueStep(
   text: string,
@@ -360,11 +369,10 @@ function valueStep(
   rule: ValueRule,
 ): Step {
   if (endsValue(text, at, i, rule, afterQuote)) return closedAt(i);
-  if (rule.cuts && i > at && keyStartsAt(text, i))
-    return cutAt(text, at, bareCutEnd(text, at, i), rule);
+  if (i > at && keyStartsAt(text, i)) noteGluedKey(text, i, rule);
   const c = text[i];
   if (isQuote(c)) {
-    const seg = quotedSegment(text, i, i > at, rule.cuts);
+    const seg = quotedSegment(text, i, i > at, rule);
     if ("cut" in seg) return cutAt(text, at, seg.cut, rule);
     if ("open" in seg) return { value: openValue(text, seg.open) };
     return { next: seg.end, afterQuote: true, unresolved: seg.unresolved };
@@ -378,6 +386,14 @@ function valueStep(
 
 /** The value starting at `at`. With `cuts` off, an ambiguous key is read as part of the value: the reach of the other reading. */
 function readValue(text: string, at: number, rule: ValueRule): Value {
+  const v = readSegments(text, at, rule);
+  const g = rule.glued;
+  if (g.extend <= v.end) return v;
+  return { end: g.extend, reach: Math.max(v.reach, g.extend), open: g.open };
+}
+
+/** Read a value's segments from `at`, see `readValue`. */
+function readSegments(text: string, at: number, rule: ValueRule): Value {
   if (at >= text.length) return openValue(text, "");
   if (text[at] === "[") return bracketedValue(text, at);
   let i = at;
@@ -397,6 +413,33 @@ function readValue(text: string, at: number, rule: ValueRule): Value {
   return openValue(text, afterQuote ? `${q}${q}` : "x");
 }
 
+/** Read the value of the credential assignment glued in at `i` into `rule.glued`. */
+function noteGluedKey(text: string, i: number, rule: ValueRule): void {
+  const g = rule.glued;
+  if (g.left <= 0) {
+    g.extend = Math.max(g.extend, lineEnd(text, i));
+    return;
+  }
+  g.left--;
+  const inner = gluedValueStart(text, i);
+  if (inner === null) return;
+  const v = readValue(text, inner.at, {
+    quotedKey: inner.quotedKey,
+    enclosing: "",
+    cuts: false,
+    glued: g,
+  });
+  if (v.end >= g.extend) {
+    g.extend = v.end;
+    g.open = v.open;
+  }
+}
+
+/** No glued assignment read yet. */
+function freshGlued(): GluedKeys {
+  return { extend: 0, open: null, left: GLUED_KEYS };
+}
+
 /** The most credential assignments glued one into the next that are read apart; past them a value takes its line. */
 const GLUED_KEYS = 8;
 
@@ -410,17 +453,13 @@ function lineEnd(text: string, at: number): number {
 function gluedValueStart(
   text: string,
   at: number,
-): { at: number; rule: ValueRule } | null {
+): { at: number; quotedKey: boolean } | null {
   ASSIGNMENT_START.lastIndex = at;
   const m = ASSIGNMENT_START.exec(text);
   if (m === null || !isCredentialKey(m[2] ?? m[3] ?? "")) return null;
   ONLY_LEADING_SPACE.lastIndex = ASSIGNMENT_START.lastIndex;
   ONLY_LEADING_SPACE.test(text);
-  const quotedKey = m[1] !== undefined;
-  return {
-    at: ONLY_LEADING_SPACE.lastIndex,
-    rule: { quotedKey, enclosing: "", cuts: false },
-  };
+  return { at: ONLY_LEADING_SPACE.lastIndex, quotedKey: m[1] !== undefined };
 }
 
 /** The spans of credential assignments, in text order, and the open one at the end. */
@@ -441,7 +480,12 @@ class AssignmentScan {
     const quotedKey = a.quote !== "";
     MARKED.lastIndex = a.valueStart;
     if (!quotedKey && MARKED.test(text)) return a.valueStart;
-    const rule = { quotedKey, enclosing: a.enclosing, cuts: true };
+    const rule = {
+      quotedKey,
+      enclosing: a.enclosing,
+      cuts: true,
+      glued: freshGlued(),
+    };
     const v = credentialAssignmentAt(text, a.valueStart)
       ? this.keyFirst(a, rule)
       : readValue(text, a.valueStart, rule);
@@ -466,7 +510,12 @@ class AssignmentScan {
     let open = whole.open;
     let inner = gluedValueStart(text, at);
     for (let depth = 0; inner !== null && depth < GLUED_KEYS; depth++) {
-      const v = readValue(text, inner.at, { ...inner.rule, cuts: false });
+      const v = readValue(text, inner.at, {
+        quotedKey: inner.quotedKey,
+        enclosing: "",
+        cuts: false,
+        glued: rule.glued,
+      });
       if (v.end > end) ({ end, open } = v);
       inner = gluedValueStart(text, inner.at);
     }
@@ -568,12 +617,12 @@ function scanAssignments(text: string): AssignmentScan {
   const run = new RegExp(`${KEY_CLASS}+`, "g");
   for (let r = run.exec(text); r; r = run.exec(text)) {
     if (r.index + r[0].length === text.length) {
-      scan.open ??= nameOpen(text, r);
+      scan.open = bothOpen(scan.open, nameOpen(text, r));
       break;
     }
     const found = assignmentAt(text, r);
     if (found === "open") {
-      scan.open ??= separatorOpen(text, r);
+      scan.open = bothOpen(scan.open, separatorOpen(text, r));
       break;
     }
     if (found === null) continue;

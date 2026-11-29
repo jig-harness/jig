@@ -148,6 +148,8 @@ describe("keys glued to a value", () => {
     ["inside a quote", 'password="a,token="bravoone alphaone"'],
     ["quoted, after a name character", 'password=abc"token": "alphaone"'],
     ["single-quoted, after a name character", "api_key=x'secret'= alphaone"],
+    ["inside a quoted value", 'password="hunter2token=alphaone"'],
+    ["after a separator, inside a value", "password=abc;secret:alphaone"],
     [
       "across a backslash-newline inside a string",
       'echo "start \\\napi_key=ghp_"token": \n alphaone',
