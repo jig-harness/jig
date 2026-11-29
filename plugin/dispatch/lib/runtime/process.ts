@@ -203,7 +203,11 @@ function carrierProbe(
       signal?.removeEventListener("abort", onAbort);
     }
   };
-  run.unavailableReason = () => unavailableReason;
+  run.unavailableReason = () => {
+    const reason = unavailableReason;
+    unavailableReason = null;
+    return reason;
+  };
   return run;
 }
 

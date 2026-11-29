@@ -228,6 +228,7 @@ describe("the repository's create hook", () => {
     const at = calls.indexOf(HOOK);
     expect(ws.ctx.options[at]?.cwd).toBe(WT);
     expect(calls.indexOf(takeClaim)).toBeLessThan(at);
+    expect(calls).toContain(startWrite);
     expect(calls.indexOf(startWrite)).toBeLessThan(at);
     expect(at).toBeLessThan(calls.indexOf(markWrite));
     expect(calls.indexOf(markWrite)).toBeLessThan(calls.indexOf(releaseClaim));
