@@ -139,18 +139,23 @@ criteria:
       An agent's or skill's own pin is the definition's; a model the
       dispatcher or a skill passes from the routing table, only for a field
       the effective definition leaves open, is a forward from a declaration
-      point and not an invocation-time override. Expected-absent when no
-      agent or skill pins a model in metadata or at invocation and the
-      repository sets no routing model table.
+      point and not an invocation-time override. A routing model table
+      is in scope when any selection a launch can use comes from it: an
+      explicitly set table, or the defaults applied when the routing
+      configuration is declared (`routing: {}` included) or supplied by a
+      host layer; rows computed only for reporting are not. Expected-absent
+      when no agent or skill pins a model in metadata or at invocation and no
+      routing model table is in scope.
     observe:
       - "every model: value in agent and skill definitions that pins a model is a bare family alias (Claude Code: fable, opus, sonnet, haiku), not a versioned id with a date or release number; an inheritance selector (Claude Code: inherit) or an absent field pins nothing and is not a pin"
       - "where a runtime has no family aliases, the pin is the vendor's undated, most general model name, or one central name the repository maps to a release in a single place; no agent or skill carries a release of its own"
       - "a model setting in a skill's configuration for a judgment pass follows the same rule"
       - "every model the routing configuration's model table names for a runtime with a list of model families (Jig: routing.models, routing.stages) is a family alias or a model id that list or an explicit tier declaration (Jig: routing.model_tiers, or its older spelling routing.family_tiers) classifies, and the configuration loader refuses an entry it cannot classify before a launch reads it"
       - "no skill, prompt or script assigns a model at invocation time (Claude Code: the model parameter of a subagent call, a --model flag on a spawned CLI) other than by forwarding a model selected from agent or skill metadata, a documented built-in fallback used only when no configured or routed value applies, a skill's explicit pass-model configuration, an explicit recorded one-run operator choice, or the model the routing configuration's model table selects, passed by the dispatcher or a skill only for a field the effective definition leaves open; such a forward from the routing table is not an override, and any other value outranks the definition's own model and is an undeclared pin"
-      - "a CI check reads that metadata and accepts the runtime's inheritance selector as unpinned, and rejects an unknown model family, a versioned id used as a pin, and a declared cost tier that contradicts the model; it runs whether or not a roster is kept"
+      - "where an agent or skill definition leaves its model field open and the dispatcher or a skill forwards a model from the routing table, the forwarding boundary refuses a value the delegated runtime's model field cannot take (a classified exact release id sent to an alias-only field, as Claude Code's Agent-tool field is) before the work is claimed, rather than substituting an alias the caller picks; classification alone does not satisfy it, and a forwarding guard that exists only as a convention scores at the weakest rung"
+      - "where the repository declares metadata pins or skill-configuration pins, a CI check reads that metadata and accepts the runtime's inheritance selector as unpinned, and rejects an unknown model family, a versioned id used as a pin, and a declared cost tier that contradicts the model; it runs whether or not a roster is kept"
       - "a roster of model assignments, where one is committed, is generated from the metadata and a CI check fails when it drifts; no per-agent assignment is kept by hand in prose"
-      - "a repository whose agents and skills pin no model in metadata or at invocation and that sets no routing model table meets it (expected-absent)"
+      - "a repository whose agents and skills pin no model in metadata or at invocation and that has no routing model table in scope (as defined in the statement) meets it (expected-absent); a repository with only shared routing and no metadata pins is not scored on the metadata check"
     since: 0.40.0
 
   - id: judgment-tier-admission-and-baseline

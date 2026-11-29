@@ -432,12 +432,14 @@ The `jig` plugin keeps these families, each with the model it names today
 and its tier, in one list,
 [`plugin/shared/model-families.ts`](../../plugin/shared/model-families.ts),
 which a release updates. Jig's routing configuration's model table
-(`routing.models` and `routing.stages`, with `routing.model_tiers` for a
-model the list does not name) is the policy's
+(`routing.models` and `routing.stages`, with `routing.model_tiers`, or its
+older spelling `routing.family_tiers`, to classify a model the list does not
+name or to tier a listed family differently, the Scout restriction still
+applying) is the policy's
 [routing declaration point](reference/model-routing-policy.md#declaration-points-and-the-baseline),
 and its routing loader is that point's check: it reads the list, refuses a
 model on a runtime with a list that neither the list nor a
-`routing.model_tiers` entry classifies, maps no complexity tier of an
+`routing.model_tiers` (or `routing.family_tiers`) entry classifies, maps no complexity tier of an
 implementer's route to a Scout family, and gives no tier a Judgment family
 by default
 ([CONFIGURATION.md § `routing`](../../plugin/CONFIGURATION.md#routing)).

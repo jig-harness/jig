@@ -1996,7 +1996,10 @@ make, use the entry's term instead.
   it is not chosen from how important the job sounds.
   It is declared at one of the
   [model routing policy](modules/M0-instruction-architecture/reference/model-routing-policy.md#declaration-points-and-the-baseline)'s
-  declaration points, and nowhere else. In agent and skill metadata (and a
+  declaration points, and nowhere else (a *declaration point* is a surface
+  where a model's tier may be written and checked; the policy lists them, and
+  the layer-specific record of a Judgment admission and its baseline is a
+  separate source). In agent and skill metadata (and a
   skill's judgment-pass setting) the tier follows from the model pin, a
   *family alias*; a separately declared tier is checked only where the
   metadata carries one. The routing configuration's model table is a
