@@ -63,7 +63,11 @@ import {
 import { valueAt } from "../../../shared/config-layers.ts";
 import { attempt, failed, type Outcome } from "../../../shared/outcome.ts";
 import { currentMs, isoFromMs } from "../../../shared/time.ts";
-import { ghRunFailure } from "../../../shared/outbound/github.ts";
+import {
+  ghResponseStatus,
+  ghRunFailure,
+  type GhRun,
+} from "../../../shared/outbound/github.ts";
 import { failedBy } from "../../../shared/outbound/failure.ts";
 import {
   ghCall,
@@ -692,6 +696,15 @@ async function releaseCommand(args: string[]): Promise<number> {
   return 0;
 }
 
+/** Whether GitHub says a run is not in this workflow-level concurrency group. */
+export function isAbsentWorkflowGroup(path: string, response: GhRun): boolean {
+  return (
+    /\/actions\/concurrency_groups\/[^/?]+\?[^#]*\bahead_of_run=/.test(path) &&
+    (ghRunFailure(response)?.code === "not-found" ||
+      ghResponseStatus(response) === 422)
+  );
+}
+
 /** `gh api <path>` in the repository, parsed. */
 function forgeRead(dir: string): ForgeRead {
   return async (path) => {
@@ -703,9 +716,10 @@ function forgeRead(dir: string): ForgeRead {
         failure,
         `RATE-LIMITED until ${isoFromMs(failure.until ?? 0)}: ${failure.reason}`,
       );
-    // An absent group is the one documented response that proves this group
-    // does not apply. Other invalid requests, including 422, are inconclusive.
-    if (failure?.code === "not-found")
+    // `ahead_of_run` returns 422 when this run has only job-level membership
+    // in a listed group. That is equivalent to an inactive group's 404: this
+    // group cannot hold the workflow run, so another listed group may still.
+    if (failure !== null && isAbsentWorkflowGroup(path, r))
       return failed("not-in-group", `gh api ${path}: ${failure.reason}`);
     if (failure !== null)
       return failedBy(
