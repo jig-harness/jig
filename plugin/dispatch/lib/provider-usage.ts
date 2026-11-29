@@ -6,8 +6,9 @@
  * the tokens, the model and any reported cost from them
  * (`shared/agent-harness/transcript-usage.ts`).
  *
- * A launch with no session found, a harness that reads no usage, or
- * transcripts too large to read whole, reports no usage: its cost is unknown
+ * A launch with no session, any session whose transcript is not found, a
+ * harness that reads no usage, or transcripts too large to read whole,
+ * reports no usage: its cost is unknown
  * and its day keeps its reservation.
  */
 import { readFileSync, statSync } from "node:fs";
@@ -61,7 +62,8 @@ export function launchUsage(
       startedMs: parseMs(record.createdAt),
       walk: forEachDirEntry,
     });
-    if (path === null) continue;
+    // A session whose transcript is not found leaves the launch's cost unknown, never undercounted.
+    if (path === null) return null;
     try {
       bytes += statSync(path).size;
       if (bytes > MOST_BYTES) return null;

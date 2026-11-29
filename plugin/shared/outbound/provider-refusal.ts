@@ -2,15 +2,18 @@
  * A model provider's refusal, as a harness's program reports it, read as one
  * of the closed failure classes (design/outbound-calls.md § Model providers).
  * Jig sends no model request itself, so it reads what the program printed or
- * wrote to its transcript: `API Error: 429 …` from Claude Code, `last status:
- * 402 Payment Required` from Codex, or the status a transcript record
- * carries.
+ * wrote to its transcript, in the program's own error forms only, each at the
+ * start of a line: `API Error: 429 …` from Claude Code, `ERROR: … last status:
+ * 429` or `ERROR: unexpected status 402` from Codex, or the status a
+ * transcript record carries. Another tool's error a pass printed (a forge's
+ * `HTTP 401`) is no refusal of the account.
  *
  * - **402 is `too-costly`**: the account's credit is spent; waiting does not
  *   clear it. So is a 429 whose answer says the quota or the credit is spent
  *   (`insufficient_quota`), which some providers send for an empty balance.
  * - **429 is `rate-limited`**, with the reset its answer names
- *   (`Retry-After`, `try again in 20s`, `resets at <time>`), else none.
+ *   (`Retry-After`, `try again in 20s`, `resets at <time>`), bounded at 8
+ *   days, else none: the caller then chooses the wait (`provider-park.ts`).
  * - **401 is `unauthorized`**: the credential is missing, expired or refused.
  *
  * Anything else is no refusal of these, and the caller treats the stop as it
@@ -40,13 +43,12 @@ export interface ProviderRefusal {
 /** The shortest wait after a rate limit whose answer named no reset: the library's. */
 export const PROVIDER_RETRY_MS = 60_000;
 
-/** The longest named wait believed: a reset further out is read as none named. */
-const LONGEST_NAMED_WAIT_MS = 24 * 3_600_000;
+/** The furthest a named reset is believed: one further out is held to this bound, never shortened below it. */
+const LONGEST_NAMED_WAIT_MS = 8 * 24 * 3_600_000;
 
-const STATUS_PATTERNS: readonly RegExp[] = [
-  /\b(?:API Error|status(?: code)?|last status|unexpected status|HTTP(?:\/\d(?:\.\d)?)?)\s*:?\s*(\d{3})\b/gi,
-  /\b(\d{3})\s+(?:Too Many Requests|Payment Required|Unauthorized)\b/gi,
-];
+/** The harness programs' own error forms, each at a line's start (after an optional `[timestamp]`): Claude Code's `API Error: NNN`, Codex's `ERROR: … unexpected status NNN` or `… last status: NNN`. */
+const STATUS_PATTERN =
+  /^[ \t]*(?:\[[^\]\n]*\][ \t]*)?(?:API Error:?[ \t]*(\d{3})|ERROR:[^\n]*?(?:unexpected status|last status:?)[ \t]*(\d{3}))/gim;
 
 const CLASS_OF_STATUS: Readonly<Record<number, ProviderRefusalClass>> = {
   401: "unauthorized",
@@ -60,15 +62,12 @@ const SPENT =
 
 /** The last status in `text` this reading knows a class for; `null` when none is. */
 function reportedStatus(text: string): number | null {
-  let found: { at: number; status: number } | null = null;
-  for (const pattern of STATUS_PATTERNS)
-    for (const match of text.matchAll(pattern)) {
-      const status = Number(match[1]);
-      if (CLASS_OF_STATUS[status] === undefined) continue;
-      const at = match.index ?? 0;
-      if (found === null || at >= found.at) found = { at, status };
-    }
-  return found?.status ?? null;
+  let found: number | null = null;
+  for (const match of text.matchAll(STATUS_PATTERN)) {
+    const status = Number(match[1] ?? match[2]);
+    if (CLASS_OF_STATUS[status] !== undefined) found = status;
+  }
+  return found;
 }
 
 /** A duration as providers write it (`20s`, `1m30s`, `1.5s`, `6ms`, `2h`), in milliseconds; `null` when it does not read. */
@@ -130,24 +129,14 @@ export function classifyProviderRefusal(
     refusalClass = "too-costly";
   const reset =
     refusalClass === "rate-limited" ? namedReset(text, observedMs) : null;
-  const believed =
-    reset !== null &&
-    reset.atMs > observedMs &&
-    reset.atMs - observedMs <= LONGEST_NAMED_WAIT_MS
-      ? reset
-      : null;
+  const believed = reset !== null && reset.atMs > observedMs ? reset : null;
   return {
     class: refusalClass,
     status: reported,
-    resetAtMs: believed?.atMs ?? null,
+    resetAtMs:
+      believed === null
+        ? null
+        : Math.min(believed.atMs, observedMs + LONGEST_NAMED_WAIT_MS),
     evidence: `the provider answered ${reported} (${refusalClass})${believed === null ? "" : `, ${believed.clause}`}`,
   };
-}
-
-/** When a refusal read at `observedMs` lets the account send again: the reset it named, else the library's shortest wait. */
-export function refusalClearsAtMs(
-  refusal: Pick<ProviderRefusal, "resetAtMs">,
-  observedMs: number,
-): number {
-  return refusal.resetAtMs ?? observedMs + PROVIDER_RETRY_MS;
 }

@@ -182,6 +182,7 @@ import { DEFAULT_STARTUP_THRESHOLD } from "./lib/failures.ts";
 import { writeWall } from "./lib/walls.ts";
 import { tryWriteWall } from "./lib/drive-wall.ts";
 import { settleProviderEnd } from "./lib/provider-pass-end.ts";
+import { giveBackLaunch } from "./lib/provider-spend.ts";
 import {
   failedStartup,
   passedStartupWindow,
@@ -384,6 +385,7 @@ async function publishOwner(record: LaunchRecord, identity: ProcessIdentity) {
     signal: null,
     beforeStage: true,
   });
+  giveBackLaunch(record);
   await endSharedClaim(record.id);
   return false;
 }
@@ -481,6 +483,7 @@ async function executeStage(
   } catch (error) {
     console.error(`jig dispatch run: ${failureText(error)}; not starting`);
     recordExit(id, { at: currentIso(), code: 2, signal: null });
+    giveBackLaunch(record);
     await endSharedClaim(id);
     return 2;
   }

@@ -25,8 +25,10 @@ release: minor
 ### Changed
 
 - A provider's refusal parks its account by class instead of as an unknown
-  usage-limit wall: a 429 waits until the reset it names (else a minute) and
-  the launch is retried without a person, a drive's Claude Code pass sleeping
+  usage-limit wall: a 429 waits until the reset it names, however far out up
+  to 8 days (else a minute doubling with each repeat on a pay-per-token key,
+  `wall_backoff` on a flat-rate plan), and the launch is retried without a
+  person, a drive's Claude Code pass sleeping
   through it; a 402, or a 429 saying the credit is spent, parks the account
   until the next day with one host need; a 401 holds it with its sign-in need.
   A flat-rate account's window refusal is its wall until the named reset, and

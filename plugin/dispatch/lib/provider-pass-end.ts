@@ -164,6 +164,19 @@ function settleCost(
   sayOverCeiling(record, account, cost);
 }
 
+/** The provider's refusal a failed pass of the wrapper's own printed; `null` for a drive, a pass that succeeded, or no refusal. */
+function ownPassRefusal(
+  record: LaunchRecord,
+  ran: Pick<Ran, "code" | "output" | "errors">,
+  nowMs: number,
+) {
+  if (isDrive(record) || ran.code === null || ran.code === 0) return null;
+  return classifyProviderRefusal(
+    `${ran.output ?? ""}\n${ran.errors ?? ""}`,
+    nowMs,
+  );
+}
+
 /** Park the account of a pass of the wrapper's own that failed on a provider's refusal. */
 function parkOnRefusal(
   record: LaunchRecord,
@@ -172,17 +185,13 @@ function parkOnRefusal(
   ran: Pick<Ran, "code" | "output" | "errors">,
   at: { nowMs: number; root: string },
 ): void {
-  const { nowMs } = at;
-  if (isDrive(record) || ran.code === null || ran.code === 0) return;
-  const refusal = classifyProviderRefusal(
-    `${ran.output ?? ""}\n${ran.errors ?? ""}`,
-    nowMs,
-  );
+  const refusal = ownPassRefusal(record, ran, at.nowMs);
   if (refusal === null) return;
   parkForRefusal(record, refusal, {
     zone: parkZone(account),
     wallBackoffMs: machine?.wallBackoffMs ?? record.wallBackoffMs,
-    observedMs: nowMs,
+    flatRate: account?.provider?.billing === "flat-rate",
+    observedMs: at.nowMs,
     root: at.root,
   });
 }

@@ -78,13 +78,19 @@ function refusalClass(
     : null;
 }
 
-/** The time zone of the account's day, from the machine file. */
-function accountZone(record: LaunchRecord): string {
+/** The time zone of the account's day and whether it is a flat-rate plan, from the machine file. */
+function accountTerms(record: LaunchRecord): {
+  zone: string;
+  flatRate: boolean;
+} {
   const read = readMachineConfig();
   const account = read.ok
     ? read.value?.accounts.find((a) => a.name === record.account)
     : undefined;
-  return parkZone(account);
+  return {
+    zone: parkZone(account),
+    flatRate: account?.provider?.billing === "flat-rate",
+  };
 }
 
 /** Park a provider account by the class its drive's park names: whether the park was written, `null` when the park names no class. */
@@ -104,7 +110,7 @@ function parkedByClass(
       evidence: `the drive of PR #${record.pr}: the provider refused its pass (${refusal})`,
     },
     {
-      zone: accountZone(record),
+      ...accountTerms(record),
       wallBackoffMs: record.wallBackoffMs,
       observedMs: now,
     },

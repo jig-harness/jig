@@ -2512,13 +2512,15 @@ unit `flat-rate`, not priced per token. A pass that cost more than
 `spend_cap.per_run` is named in the wrapper's log and counted by
 `jig budget`; the harness is not given the ceiling to stop at yet.
 
-A provider's refusal, read from what the harness's program printed or
-wrote to its transcript, parks the account by its class, and an account of
+A provider's refusal, read from the harness program's own error forms at
+the start of a line (Claude Code's `API Error: NNN`, Codex's `ERROR: …
+unexpected status NNN` or `… last status: NNN`) or from its transcript's
+error record, parks the account by its class, and an account of
 the same provider keeps launching:
 
 | The provider answered | Class | What follows |
 |-----------------------|-------|--------------|
-| 429 | `rate-limited` | The account waits until the reset the answer named (`Retry-After`, `try again in 20s`, `resets at <time>`), else a minute, and the launch is retried then; a drive whose Claude Code pass met it sleeps through it as through a short usage window. No person is told |
+| 429 | `rate-limited` | The account waits until the reset the answer named (`Retry-After`, `try again in 20s`, `resets at <time>`), however far out up to 8 days; with none named, a pay-per-token account waits a minute, doubled for each rate limit in a row up to an hour, and a flat-rate plan waits `wall_backoff`. The launch is retried then; a drive whose Claude Code pass met it sleeps through it as through a short usage window. No person is told |
 | 402, or a 429 saying the credit or quota is spent | `too-costly` | The account is parked until the next midnight in `spend_cap.timezone` (UTC for a flat-rate plan), with one host need. A person who added credit removes the park under `walls/<account>/` to start passes sooner |
 | 401 | `unauthorized` | The account is held for `wall_backoff` with its one sign-in need, as for a credential reference that does not resolve |
 

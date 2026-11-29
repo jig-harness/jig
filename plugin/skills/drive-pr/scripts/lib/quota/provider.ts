@@ -11,17 +11,16 @@
  * provider's refusal, and its class is the block's `window`
  * (`shared/outbound/provider-refusal.ts`):
  *
- * - `rate-limited` (429) carries the reset the answer named, else the
- *   library's shortest wait, so `planFor` sleeps through it and the drive
- *   resumes without a person, as it does through a short window;
+ * - `rate-limited` (429) carries the reset the answer named, so `planFor`
+ *   sleeps through it and the drive resumes without a person, as it does
+ *   through a short window; with no named reset the drive stops, and the
+ *   dispatcher holds the account for the wait its billing takes
+ *   (`dispatch/lib/provider-park.ts`) before it re-arms the drive;
  * - `too-costly` (402: the credit is spent) and `unauthorized` (401) carry no
  *   reset: the drive stops and records the class in its park, which the
  *   dispatcher reads to park the account by class.
  */
-import {
-  classifyProviderRefusal,
-  refusalClearsAtMs,
-} from "../../../../../shared/outbound/provider-refusal.ts";
+import { classifyProviderRefusal } from "../../../../../shared/outbound/provider-refusal.ts";
 import { PROVIDER_IDENTITY_VARIABLE } from "../identity.ts";
 import type { QuotaBlock } from "./types.ts";
 
@@ -104,9 +103,9 @@ export function providerBlockOf(
     vendor,
     window: refusal.class,
     resetAt:
-      refusal.class === "rate-limited"
-        ? Temporal.Instant.fromEpochMilliseconds(refusalClearsAtMs(refusal, ts))
-        : null,
+      refusal.resetAtMs === null
+        ? null
+        : Temporal.Instant.fromEpochMilliseconds(refusal.resetAtMs),
     observedAt: Temporal.Instant.fromEpochMilliseconds(ts),
     evidence: refusal.evidence,
     source: path,

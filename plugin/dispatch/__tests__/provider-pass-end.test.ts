@@ -303,6 +303,18 @@ describe("a provider's refusal of a pass", () => {
     expect(creditNeeds([metered], currentMs(), root)).toEqual([]);
   });
 
+  it("another tool's 401 in the pass's output holds nothing", () => {
+    const metered = account("router", "pay-per-token");
+    const root = temp("provider-end-state-");
+    settleProviderEnd(
+      launchOn(metered),
+      { code: 1, output: "gh api returned HTTP 401: Bad credentials\n" },
+      { readMachine: machine(metered), root },
+    );
+    expect(accountWall(metered, currentMs(), root)).toBeNull();
+    expect(accountStartupNeeds([metered], root)).toEqual([]);
+  });
+
   it("an ordinary failure parks nothing", () => {
     const metered = account("router", "pay-per-token");
     const root = temp("provider-end-state-");

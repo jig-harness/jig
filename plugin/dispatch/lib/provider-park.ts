@@ -5,8 +5,10 @@
  * starts on the account until it lifts:
  *
  * - **`rate-limited`** (a 429): the wall lifts at the reset the answer named,
- *   else after the library's shortest wait, and the launch is retried then
- *   without a person: no need is raised for the wait.
+ *   however far out (to 8 days); with none named, a pay-per-token account
+ *   waits the library's minute, doubled for each rate limit in a row up to an
+ *   hour, and a flat-rate plan waits `wall_backoff`. The launch is retried
+ *   then without a person: no need is raised for the wait.
  * - **`too-costly`** (a 402, or a 429 that says the credit is spent): the
  *   account is parked until the next day boundary, in the cap's time zone
  *   (UTC for a flat-rate plan), or until a person removes the park after
@@ -19,11 +21,14 @@
  * reads no spend cap. Every other account of the same provider keeps
  * launching: a park belongs to the account, never to the provider or host.
  */
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { isMapping } from "../../shared/config-layers.ts";
 import { swallow } from "../../shared/errors.ts";
 import { nextDayStartMs } from "../../shared/outbound/provider-money.ts";
 import {
+  PROVIDER_RETRY_MS,
   type ProviderRefusal,
-  refusalClearsAtMs,
 } from "../../shared/outbound/provider-refusal.ts";
 import { currentMs, isoFromMs } from "../../shared/time.ts";
 import { stateRoot } from "../receipts.ts";
@@ -46,16 +51,87 @@ export function parkZone(
   return account?.provider?.spendCap?.timezone ?? "UTC";
 }
 
+/** The longest wait the repeats of a rate limit with no named reset grow to. */
+const LONGEST_REPEAT_WAIT_MS = 3_600_000;
+
+/** The file beside an account's walls counting its rate limits in a row with no named reset; not a wall (`walls.ts` reads only `.json`). */
+function streakPath(account: string, root: string): string {
+  return join(root, "walls", account, "rate-limit-streak");
+}
+
+/**
+ * The wait of a rate limit whose answer named no reset, on a pay-per-token
+ * account: the library's minute, doubled for each one in a row (one that
+ * follows the last within an hour of its end), up to an hour.
+ */
+function repeatWaitMs(
+  account: string,
+  observedMs: number,
+  root: string,
+): number {
+  const path = streakPath(account, root);
+  const prior = priorStreak(path, account);
+  const count =
+    prior !== null && observedMs - prior.untilMs <= LONGEST_REPEAT_WAIT_MS
+      ? Math.min(prior.count + 1, 32)
+      : 1;
+  const waitMs = Math.min(
+    PROVIDER_RETRY_MS * 2 ** (count - 1),
+    LONGEST_REPEAT_WAIT_MS,
+  );
+  try {
+    mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
+    writeFileSync(
+      path,
+      `${JSON.stringify({ count, untilMs: observedMs + waitMs })}\n`,
+      { mode: 0o600 },
+    );
+  } catch (error) {
+    swallow(error, `the rate-limit streak of ${account} was not kept`);
+  }
+  return waitMs;
+}
+
+/** The account's last rate limits in a row with no named reset: how many, and when the last one's wait ended; `null` when none is kept. */
+function priorStreak(
+  path: string,
+  account: string,
+): { count: number; untilMs: number } | null {
+  let value: unknown;
+  try {
+    value = JSON.parse(readFileSync(path, "utf8"));
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT")
+      swallow(error, `the rate-limit streak of ${account} was not read`);
+    return null;
+  }
+  return isMapping(value) &&
+    typeof value.count === "number" &&
+    typeof value.untilMs === "number"
+    ? { count: value.count, untilMs: value.untilMs }
+    : null;
+}
+
 /** When a refusal read at `observedMs` lets the account launch again. */
 function parkEndsMs(
+  account: string,
   refusal: Pick<ProviderRefusal, "class" | "resetAtMs">,
   observedMs: number,
-  zone: string,
-  wallBackoffMs: number,
+  options: {
+    zone: string;
+    wallBackoffMs: number;
+    flatRate: boolean;
+    root: string;
+  },
 ): number {
-  if (refusal.class === "too-costly") return nextDayStartMs(observedMs, zone);
-  if (refusal.class === "unauthorized") return observedMs + wallBackoffMs;
-  return refusalClearsAtMs(refusal, observedMs);
+  if (refusal.class === "too-costly")
+    return nextDayStartMs(observedMs, options.zone);
+  if (refusal.class === "unauthorized")
+    return observedMs + options.wallBackoffMs;
+  if (refusal.resetAtMs !== null) return refusal.resetAtMs;
+  // A flat-rate plan's window refusal with no named reset is its usage wall: `wall_backoff`.
+  if (options.flatRate) return observedMs + options.wallBackoffMs;
+  return observedMs + repeatWaitMs(account, observedMs, options.root);
 }
 
 /**
@@ -69,6 +145,8 @@ export function parkForRefusal(
   options: {
     zone: string;
     wallBackoffMs: number;
+    /** The account is a flat-rate plan, whose window refusal with no named reset waits `wall_backoff`. */
+    flatRate?: boolean;
     observedMs?: number;
     root?: string;
   },
@@ -89,7 +167,12 @@ export function parkForRefusal(
     return true;
   }
   const resetAt = isoFromMs(
-    parkEndsMs(refusal, observedMs, options.zone, options.wallBackoffMs),
+    parkEndsMs(account.account, refusal, observedMs, {
+      zone: options.zone,
+      wallBackoffMs: options.wallBackoffMs,
+      flatRate: options.flatRate === true,
+      root,
+    }),
   );
   try {
     writeWall(
