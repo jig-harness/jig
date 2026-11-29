@@ -277,6 +277,14 @@ it; the all-stages row at the highest layer that sets it; the default. A host
 that sets the steward's model in its user file gets it in every repository,
 unless a repository sets that stage's row itself.
 
+Two passes whose default is not a `routing.models` cell read only their
+stage's own row in place of that default, so a repository that sets no stage
+row keeps them on it: a follow-up's pass runs on the `followup` row's
+standard cell, else the agent's own model; a Claude Code pass of a drive the
+dispatcher starts runs on `drive.pass_model`, else the `rearm` row's standard
+cell, else `sonnet`. A tier either pass names resolves through the stage's
+row first, then the all-stages row.
+
 The family list's role in the audit and in the route's reasons is unchanged.
 
 ### The provider allow list

@@ -336,12 +336,7 @@ function newFollowupRecord(
     workspace,
     attempts: [],
     agentId: null,
-    model: stageOwnModel(
-      ctx.values,
-      admittedVendor(slots.account),
-      "followup",
-      FOLLOWUP_TIER,
-    ),
+    model: null,
     effort: null,
     released: false,
     command: ctx.section.followupCommand,
@@ -407,8 +402,21 @@ async function launchOne(
     { id, mark: named.mark },
     action,
   );
+  const model = stageOwnModel(
+    ctx.values,
+    record.vendor,
+    "followup",
+    FOLLOWUP_TIER,
+  );
+  if (model.ok) record.model = model.value;
+  const outcome = await claimAndLaunch(state, repo, action, ctx, record, slots);
   return leftBehind(
-    await claimAndLaunch(state, repo, action, ctx, record, slots),
+    model.ok
+      ? outcome
+      : {
+          ...outcome,
+          detail: `${outcome.detail}; ${model.failure.reason}, so the pass runs on the agent's own model`,
+        },
     opened.detached,
   );
 }

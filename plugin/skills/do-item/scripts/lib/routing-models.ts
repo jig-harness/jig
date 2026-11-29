@@ -517,6 +517,8 @@ export interface ModelCell {
   model: string;
   /** `routing.stages.<stage>.models.<runtime>.<tier>` or `routing.models.<runtime>.<tier>`. */
   field: string;
+  /** Whether the stage's own row set it, rather than the all-stages row. */
+  stage: boolean;
 }
 
 /**
@@ -543,13 +545,14 @@ export function modelCell(
     return {
       model: cell,
       field: `routing.stages.${String(stage)}.models.${runtime}.${tier}`,
+      stage: true,
     };
   const all = Object.hasOwn(parsed.models, runtime)
     ? parsed.models[runtime]?.[tier]
     : undefined;
   return all === undefined
     ? undefined
-    : { model: all, field: `routing.models.${runtime}.${tier}` };
+    : { model: all, field: `routing.models.${runtime}.${tier}`, stage: false };
 }
 
 /** The model `tier` runs on for `runtime` at `stage`, as `modelCell` finds it. */

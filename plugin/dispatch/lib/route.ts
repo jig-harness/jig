@@ -4,7 +4,8 @@
  * workspace (a branch from the repository's base, so it reads the default
  * branch's settings) for the agent the session runs in: the admitted
  * account's vendor, Claude Code (`routing.models.claude-code`) or Codex
- * (`routing.models.codex`, `routing.efforts.codex`). Only a repository that
+ * (`routing.models.codex`, `routing.efforts.codex`), each cell the `pickup`
+ * row of `routing.stages` sets taking its place. Only a repository that
  * declares `routing` gets a route applied; without one, or when the route
  * cannot be derived, the session starts on the agent's own defaults and the
  * launch says why.

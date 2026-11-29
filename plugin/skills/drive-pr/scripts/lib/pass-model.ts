@@ -180,7 +180,7 @@ function stageCell(
 ) {
   if (stage === undefined) return undefined;
   const cell = routingModelCell(overlay(), runtime, PASS_TIER, stage);
-  return cell?.field.startsWith("routing.stages.") === true ? cell : undefined;
+  return cell?.stage === true ? cell : undefined;
 }
 
 /** A Codex pass's model as the configuration asks for it; `model` is `null` when Codex's own configuration decides. */
