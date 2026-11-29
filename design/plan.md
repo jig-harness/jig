@@ -761,9 +761,9 @@ the credential reference, the spend cap, the open model vocabulary and the
 per-stage profile rule. Refusing a provider's redirect to another host is
 open.
 What it will build, one pull request per step: the
-open model vocabulary; the harness interface, which has Claude Code and Codex
-behind it (`plugin/shared/agent-harness/`), with the call sites that still name a
-harness moving behind it as the `harness-type` ratchet counter falls; an offline
+open model vocabulary; the remaining call sites that name a harness moving
+behind the existing interface (`plugin/shared/agent-harness/`) as the
+`harness-type` ratchet counter falls; an offline
 measurement of a fast model against the steward's recorded decisions; then
 pi as an opt-in third harness on one stage, per-stage profiles, and the
 default-harness ruling from the trial.
