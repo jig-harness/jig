@@ -16,7 +16,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { delimiter, join, resolve } from "node:path";
+import { delimiter, dirname, join, resolve } from "node:path";
 import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts";
 import { writeFakeProgram } from "../../../lib/test-helpers/fake-program.ts";
 import { dashboardJobSpec } from "../../dispatch/dashboard-install.ts";
@@ -144,7 +144,11 @@ try {
         ...inherited,
         HOME: home,
         JIG_HOME: jigHome,
-        PATH: `${bin}${delimiter}${process.env.PATH}`,
+        // The fake's `#!/usr/bin/env bun` finds the running Bun even when the
+        // suite was started by an absolute path.
+        PATH: [bin, dirname(process.execPath), process.env.PATH].join(
+          delimiter,
+        ),
       },
       stdout: "pipe",
       stderr: "pipe",
