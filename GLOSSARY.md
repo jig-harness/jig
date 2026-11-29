@@ -2005,9 +2005,10 @@ make, use the entry's term instead.
   identifier; on a runtime with a list of known families, the configuration
   loader refuses one whose tier it cannot tell. A model the dispatcher or a
   skill passes from that table fills only a model field an agent's or a
-  skill's definition leaves open, so it never overrides a pin. For one runtime, every surviving declaration of the
-  same family or exact identifier — from `routing.model_tiers` or its older
-  spelling `routing.family_tiers` — must agree on its tier; conflicting
+  skill's definition leaves open, so it never overrides a pin. For one
+  runtime, every surviving declaration of the same family or exact
+  identifier — from `routing.model_tiers` or its older spelling
+  `routing.family_tiers` — must agree on its tier; conflicting
   declarations are refused. A listed family alias or release identifier uses
   the plugin's known-family classification without a declaration. When both
   declaration keys name the same model with the same tier, the modern key's

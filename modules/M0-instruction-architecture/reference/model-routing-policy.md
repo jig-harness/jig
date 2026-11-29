@@ -19,7 +19,8 @@ by writing its own policy page (this file is a skeleton).
 > the repository's routing configuration's model table, which names, per
 > runtime, a family alias or a model id that the runtime's list of known
 > model families or an explicit tier declaration in that configuration
-> classifies. A check over the metadata rejects anything else there, the
+> classifies (a runtime with no such list takes any name its launch can
+> pass). A check over the metadata rejects anything else there, the
 > routing configuration's loader refuses a table entry it cannot classify on
 > a runtime that has a list of known families, and a
 > [model roster](../../../GLOSSARY.md), where one is kept, is generated from
