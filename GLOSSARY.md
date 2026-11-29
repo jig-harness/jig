@@ -2553,19 +2553,28 @@ make, use the entry's term instead.
   account pays the program's vendor a flat fee. It names a harness, a
   provider, a base URL (optional for Anthropic on Claude Code and OpenAI on Codex), a *credential reference* and, for a key billed by
   the token, a *spend cap*. A launch on a provider account carries that
-  credential and no other provider's key. The machine file accepts it
-  today, and the dispatcher reports it as configured and not admitted while
-  the provider admission hold stands, which comes off once the
-  endpoint-routing, redaction and original-transcript work lands. Behind
-  the hold its *spend cap* is enforced and a provider's refusal parks the
-  account by its class: until the reset for a rate limit, until the next
+  credential and no other provider's key, routed through the *routing
+  namespace*. The dispatcher admits it for a harness and provider pair it
+  knows how to authenticate, and reports any other pair as configured and
+  not admitted. Its *spend cap* is enforced and a provider's refusal parks
+  the account by its class: until the reset for a rate limit, until the next
   day for credit that is spent
   ([plugin/CONFIGURATION.md](plugin/CONFIGURATION.md#provider-accounts),
   [design/provider-accounts.md](design/provider-accounts.md)).
 - **Credential reference** — the name of a secret in a store, such as
   `op://Vault/item/field`, written in configuration where the secret itself
   would otherwise go. A command the host configures turns the reference
-  into the value at the moment it is needed, so the configuration never holds the value. A copy of a session's transcript masks the exact value wherever it is written, but a partial value can remain (the original transcript's retention is pending work). A *provider account*'s credential is one.
+  into the value at the moment it is needed, so the configuration never holds the value. A copy of a session's transcript masks the exact value wherever it is written, but a field that ends partway through the value can still hold a part of it; the harness's original transcript is removed once the launch ends. A *provider account*'s credential is one.
+- **Routing namespace** — the environment variables that decide where an
+  *agent harness* sends its model requests and how it authenticates: every
+  name under a vendor's prefix (`ANTHROPIC_…`, `OPENAI_…`), the cloud
+  switches and the vendors' login tokens. The *dispatcher* copies none of
+  them from the host into a launch: a subscription account's launch carries
+  none, and a *provider account*'s carries exactly what the dispatcher's
+  routing table sets for its harness and provider, so a host's own settings
+  cannot send a repository's code to a provider its *provider allow list*
+  does not name
+  ([design/provider-accounts.md](design/provider-accounts.md#the-routing-environment)).
 - **Agent harness** — the program that runs an AI model as an agent: it
   reads the prompt, calls the tools, edits files and ends with a result.
   Claude Code and Codex are the harnesses Jig supports. Jig
@@ -2583,8 +2592,7 @@ make, use the entry's term instead.
   ceiling for one run. A launch the day's remaining amount does not cover
   is refused before it starts, and the cost the harness reports goes into
   the *cost ledger*. It bounds what is admitted, and a pass that finishes
-  over its reservation is not stopped. Enforced behind the *provider
-  account*'s admission hold
+  over its reservation is not stopped
   ([plugin/CONFIGURATION.md](plugin/CONFIGURATION.md#the-spend-cap-a-passs-cost-and-a-providers-refusal),
   [design/provider-accounts.md](design/provider-accounts.md)).
 - **Harness profile** — the configuration a stage's *agent harness* runs
