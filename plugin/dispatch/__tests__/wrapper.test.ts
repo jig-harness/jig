@@ -62,15 +62,19 @@ async function runWrapper(w: World, args: string[], onStderr?: () => void) {
 
 describe("the wrapper", () => {
   it.each([
-    { action: "steward", expected: "1" },
-    { action: "pickup", expected: "0" },
+    { action: "steward", host: "0", expected: "1" },
+    { action: "steward", host: undefined, expected: "1" },
+    { action: "pickup", host: "0", expected: "0" },
+    { action: "pickup", host: "1", expected: "1" },
+    { action: "pickup", host: undefined, expected: null },
   ] as const)(
-    "sets the background-task environment for $action to $expected",
-    async ({ action, expected }) => {
+    "gives $action the background-task setting $expected when the host has $host",
+    async ({ action, host, expected }) => {
       const w = world();
       current = w;
       const id = "20261031T080000Z-abcdef15";
-      w.env.CLAUDE_CODE_DISABLE_BACKGROUND_TASKS = "0";
+      if (host === undefined) delete w.env.CLAUDE_CODE_DISABLE_BACKGROUND_TASKS;
+      else w.env.CLAUDE_CODE_DISABLE_BACKGROUND_TASKS = host;
       earlierRecord(w, {
         id,
         account: "a",

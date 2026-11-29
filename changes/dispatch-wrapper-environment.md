@@ -2,6 +2,6 @@
 release: patch
 ---
 
-### Fixed
+### Changed
 
-- Added end-to-end coverage that steward passes disable Claude Code background tasks and legacy interactive pickups preserve the host setting.
+- Added end-to-end coverage that steward passes always disable Claude Code background tasks and that legacy interactive pickups keep the host's setting, whether it is on, off or unset. Behaviour is unchanged.
