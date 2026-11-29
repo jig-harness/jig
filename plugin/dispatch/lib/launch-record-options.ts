@@ -56,6 +56,7 @@ export function optionalLaunchFields(value: Record<string, unknown>): boolean {
       "blockingFor",
       "stewardResume",
       "stewardContext",
+      "stewardRequest",
       "relaunchOf",
       "relaunchHead",
       "relaunchFault",
@@ -75,6 +76,7 @@ export function optionalLaunchFields(value: Record<string, unknown>): boolean {
       value.releasedItems,
       value.codexPassArgs,
       value.routineClasses,
+      value.credentialEnv,
     ].every(optionalStrings) &&
     optionalHostDriverReplacement(value.replacesHostDriver) &&
     [value.passTimeoutSec, value.rerunDied].every(optionalSeconds) &&

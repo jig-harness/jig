@@ -7,6 +7,7 @@ import {
   recordAccountStartupProblem,
 } from "../account-startup.ts";
 import { passEnvironment, type IdentityCheck } from "../accounts.ts";
+import { withheldNames } from "../credential-env.ts";
 import { checkClaudeSignIn, type SignInCheck } from "../claude-sign-in.ts";
 import type { MachineAccount } from "../machine-config.ts";
 import {
@@ -37,7 +38,7 @@ export async function prelaunchSignIn(
   const selected = { vendor: account.vendor, configDir: account.configDir };
   const env =
     settings === undefined
-      ? passEnvironment(process.env, selected)
+      ? passEnvironment(process.env, selected, withheldNames(state.machine))
       : processEnvironment(process.env, settings, selected);
   const checked = await checkClaudeSignIn(account.configDir, env, state.root);
   checks.set(account.name, checked);

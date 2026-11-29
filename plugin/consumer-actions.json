@@ -410,6 +410,37 @@
         }
       ],
       "retracts": []
+    },
+    {
+      "version": "0.332.0",
+      "actions": [
+        {
+          "id": "0.332.0#7217efdc",
+          "strength": "required",
+          "levels": ["machine"],
+          "description": "**Breaking:** Every launch, a subscription account's included, starts with nothing of the routing namespace of the host's environment: variables named `ANTHROPIC_…`, `OPENAI_…`, `AZURE_OPENAI_…`, `CLAUDE_CODE_USE_…`, `CLAUDE_CODE_SKIP_…` and `CODEX_…`, `CLAUDE_CODE_OAUTH_TOKEN` and `AWS_BEARER_TOKEN_BEDROCK` are removed whatever their letter case and whatever `process.env_keep` keeps, so a host's `ANTHROPIC_BASE_URL` or auth token can no longer send a repository's code to a provider its allow list does not name.",
+          "instruction": "A host that routes its subscription passes through such a variable sets it in the account's `config_dir` (Claude Code's `settings.json` `env`), or lists a provider account for that endpoint instead.",
+          "hints": [
+            {
+              "kind": "text",
+              "value": "ANTHROPIC_BASE_URL"
+            },
+            {
+              "kind": "text",
+              "value": "CLAUDE_CODE_USE_BEDROCK"
+            }
+          ]
+        },
+        {
+          "id": "0.332.0#975b2e2e",
+          "strength": "required",
+          "levels": ["machine"],
+          "description": "**Breaking:** `credential_env` refuses a name the process runtime never passes on (`PATH`, `NODE_OPTIONS`, `BUN_OPTIONS`, `ENV`, `BASH_ENV`, `LD_` and `DYLD_` variables, a vendor credential or directory, `CODEX_` variables) and a routing variable, since a launch's wrapper runs with those variables.",
+          "instruction": "Remove such a name from `credential_env` in `~/.jig/dispatch.yaml`; the file does not load until then.",
+          "hints": []
+        }
+      ],
+      "retracts": []
     }
   ]
 }

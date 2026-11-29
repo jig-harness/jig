@@ -45,6 +45,7 @@ import { callerForChild } from "../../shared/outbound/ledger.ts";
 import { missingCredentials } from "../../shared/outbound/missing-credential.ts";
 import { run } from "../../shared/proc.ts";
 import { admittedVendor, passEnvironment } from "./accounts.ts";
+import { withheldNames } from "./credential-env.ts";
 import type { LineNeed } from "./dashboard-contract.ts";
 import type { LaunchAction } from "./launches.ts";
 import type { OpenedRepo } from "./tick-observe.ts";
@@ -131,7 +132,10 @@ export interface Preflight {
 
 /** A tick's preflight under the machine file's checks. */
 export function newPreflight(
-  machine: Pick<MachineConfig, "preflight" | "runtime" | "process">,
+  machine: Pick<
+    MachineConfig,
+    "preflight" | "runtime" | "process" | "credentials"
+  >,
   probe?: TrackerProbe,
 ): Preflight {
   return {
@@ -148,6 +152,7 @@ export function newPreflight(
           machine.runtime === "process"
             ? (machine.process ?? { envKeep: [] })
             : undefined,
+          withheldNames(machine),
         )),
   };
 }
@@ -318,7 +323,8 @@ async function spawnTrackerProbe(
   account: MachineAccount,
   target: TrackerTarget,
   timeoutSec: number,
-  processSettings?: ProcessSettings,
+  processSettings: ProcessSettings | undefined,
+  withheld: readonly string[],
 ): Promise<TrackerAnswer> {
   const service = issueService(target.tracker.split(":")[0]);
   // The child's own deadline ends the tracker's request first, so its answer names the cause.
@@ -338,7 +344,7 @@ async function spawnTrackerProbe(
   };
   const env =
     processSettings === undefined
-      ? passEnvironment(process.env, selected)
+      ? passEnvironment(process.env, selected, withheld)
       : processEnvironment(process.env, processSettings, selected);
   // AsyncLocalStorage does not cross the process boundary. This child opens
   // the tracker on behalf of the tick, so retain that tick's attribution.

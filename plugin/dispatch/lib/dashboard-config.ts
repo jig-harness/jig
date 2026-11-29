@@ -1,14 +1,66 @@
 /**
- * The machine file's `dashboard` keys beside `listen` and `require_token`
- * (`machine-config.ts`): the host names a tokenless front forwards under,
- * the front's own address, and the private Unix socket the dashboard also
- * listens on.
+ * The machine file's `dashboard` section (`machine-config.ts`): the address
+ * the dashboard listens on, whether it demands its token, the host names a
+ * tokenless front forwards under, the front's own address, and the private
+ * Unix socket the dashboard also listens on.
  */
 import { isMapping } from "../../shared/config-layers.ts";
 import { ok } from "../../shared/outcome.ts";
 import { FRONT_RULES, shownFront } from "./dashboard-front.ts";
-import { type Listen, socketPathProblem } from "./listen.ts";
-import { type Checked, each, invalid, text } from "./machine-values.ts";
+import {
+  isLoopback,
+  type Listen,
+  parseListen,
+  socketPathProblem,
+} from "./listen.ts";
+import {
+  type Checked,
+  each,
+  flag,
+  invalid,
+  only,
+  text,
+} from "./machine-values.ts";
+
+const DASHBOARD_KEYS = [
+  "listen",
+  "require_token",
+  "allowed_hosts",
+  "front",
+  "socket",
+];
+
+/** The dashboard's address; `null` when the file names none. */
+export function dashboard(value: unknown): Checked<Listen | null> {
+  if (value === undefined || value === null) return ok(null);
+  if (!isMapping(value)) return invalid("dashboard must be a mapping");
+  const known = only(value, DASHBOARD_KEYS, "dashboard");
+  if (!known.ok) return known;
+  if (value.listen === undefined || value.listen === null) return ok(null);
+  const address = text(value.listen, "dashboard.listen");
+  if (!address.ok) return address;
+  const listen = parseListen(address.value);
+  return listen.ok
+    ? listen
+    : invalid(`dashboard.listen: ${listen.failure.reason}`);
+}
+
+/** Whether the dashboard demands its token. Turning it off is accepted only where nothing but a front on this host can reach the port. */
+export function dashboardRequireToken(value: unknown): Checked<boolean> {
+  const listen = dashboard(value);
+  if (!listen.ok) return listen;
+  const required = flag(
+    isMapping(value) ? value.require_token : undefined,
+    "dashboard.require_token",
+    true,
+  );
+  if (!required.ok) return required;
+  if (!required.value && (listen.value === null || !isLoopback(listen.value)))
+    return invalid(
+      "dashboard.require_token: false needs a loopback dashboard.listen (127.0.0.1 or ::1), since only a front on this host that authenticates the person may reach a page with no token",
+    );
+  return required;
+}
 
 /** The front host names a tokenless dashboard also answers to. */
 export function dashboardAllowedHosts(value: unknown): Checked<string[]> {

@@ -109,6 +109,7 @@ import { rowResult } from "./launch-result.ts";
 import { isDrive } from "./launch-kind.ts";
 import type { SessionResult } from "./session-result-types.ts";
 import { type ControlRows, controlRows, EMPTY } from "./launch-control-rows.ts";
+import { settleStewardRequestInTx } from "./steward-requests.ts";
 import { isoOf, parseMs } from "../../shared/time.ts";
 
 /** What a launch starts: a re-arm of a stopped drive, a takeover of a wedged one, a pickup's `do-item` session, or a merge's follow-up pass. */
@@ -141,6 +142,7 @@ export interface LaunchRecord extends RoutineFields {
   stewardResume?: string;
   stewardDecision?: number;
   stewardContext?: string;
+  stewardRequest?: string;
   /** For a stalled pickup's relaunch: the launch record of the pickup it finishes, in that pickup's own tree (`pickup-relaunch.ts`). */
   relaunchOf?: string;
   /** For a stalled pickup's relaunch: the tree's head when it was relaunched; one relaunch per item and head. */
@@ -158,6 +160,8 @@ export interface LaunchRecord extends RoutineFields {
   runtime?: "process";
   /** A provider account's launch: its provider and what its wrapper adds to the pass's environment beside the credential it resolves (`provider-launch.ts`); absent for a subscription account's. */
   provider?: import("./provider-environment.ts").ProviderRecord;
+  /** The credential-command variable names the machine file named when this launch was admitted. They are names, never values, and let the wrapper withhold the same names if the file changes before it starts. */
+  credentialEnv?: string[];
   action: LaunchAction;
   /** The repository's `owner/name` and its local checkout. */
   repo: string;
@@ -371,7 +375,6 @@ export function newRecordId(
     .replace(/\.\d+Z$/, "Z");
   return `${stamp}-${crypto.randomUUID().slice(0, 8)}`;
 }
-
 export function newToken(): string {
   return crypto.randomUUID().replace(/-/g, "");
 }
@@ -881,6 +884,7 @@ export function pruneLaunches(
           JSON.stringify(state.process),
           JSON.stringify(state.exit),
         );
+      settleStewardRequestInTx(db, record, state);
       remove.run(record.id);
       removeNudges.run(record.id);
       removeSettled.run(record.id);
@@ -959,7 +963,8 @@ export async function inspectRow(
  */
 export function removeRecordIf(
   id: string,
-  seen: Pick<InspectedRow, "claim" | "exit">,
+  seen: Pick<InspectedRow, "claim" | "exit"> &
+    Partial<Pick<InspectedRow, "record" | "state">>,
   root = stateRoot(),
   keepCancelled = false,
 ): boolean {
@@ -975,6 +980,8 @@ export function removeRecordIf(
       .query("DELETE FROM launches WHERE id = ? AND claim IS ? AND exit IS ?")
       .run(id, seen.claim, seen.exit);
     if (result.changes === 0) return false;
+    if (seen.record != null && seen.state !== undefined)
+      settleStewardRequestInTx(db, seen.record, seen.state);
     db.query("DELETE FROM nudges WHERE record = ?").run(id);
     removeUnwritten(root, [id]);
     return true;
