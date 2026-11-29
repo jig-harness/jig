@@ -16,6 +16,7 @@ import {
   localPrioritiesPath,
   readLocalPriorities,
   repositoryReferenceProblem,
+  unknownRepositoryProblem,
   unreadableRepositoryProblem,
 } from "../shared/priorities/local.ts";
 import { originRepo } from "../shared/outbound/github-scope.ts";
@@ -84,8 +85,10 @@ function localPrioritiesProblem(root: string): string | null {
       unreadable = `${PRIORITIES_FILE} is not a repository record`;
     // The checkout's repository is known by its origin alone.
     const slug = originRepo(root);
-    if (slug !== null)
-      problem = unreadableRepositoryProblem(local, slug, unreadable);
+    problem =
+      slug === null
+        ? unknownRepositoryProblem(local, unreadable)
+        : unreadableRepositoryProblem(local, slug, unreadable);
   }
   if (problem !== null) return problem;
   console.log(

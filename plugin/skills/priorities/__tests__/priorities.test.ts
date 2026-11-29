@@ -42,9 +42,14 @@ function env(home: string): Record<string, string> {
   return out;
 }
 
-function run(args: string[], home = join(scratch, "home"), stdin = "") {
+function run(
+  args: string[],
+  home = join(scratch, "home"),
+  stdin = "",
+  cwd = scratch,
+) {
   const result = Bun.spawnSync([process.execPath, script, ...args], {
-    cwd: scratch,
+    cwd,
     env: env(home),
     stdin: Buffer.from(stdin),
     stdout: "pipe",
@@ -54,6 +59,23 @@ function run(args: string[], home = join(scratch, "home"), stdin = "") {
     ...result,
     out: result.stdout.toString() + result.stderr.toString(),
   };
+}
+
+/** A checkout whose origin names acme/widgets and whose record holds the objective the individual file refers to. */
+function checkoutWithOrigin(): string {
+  const dir = join(scratch, "checkout");
+  mkdirSync(dir, { recursive: true });
+  for (const args of [
+    ["init", "-q"],
+    ["remote", "add", "origin", "https://github.com/acme/widgets.git"],
+  ])
+    Bun.spawnSync(["git", ...args], { cwd: dir });
+  mkdirSync(join(dir, ".config"), { recursive: true });
+  writeFileSync(
+    join(dir, ".config", "priorities.yaml"),
+    dump(record([objective("tactical-goal")])),
+  );
+  return dir;
 }
 
 let n = 0;
@@ -262,7 +284,12 @@ describe.skipIf(process.platform === "win32")(
 
     test("validate --local passes a valid individual record", () => {
       const { home } = localHome(INDIVIDUAL);
-      const result = run(["validate", "--local"], home);
+      const result = run(
+        ["validate", "--local"],
+        home,
+        "",
+        checkoutWithOrigin(),
+      );
       expectSpawnExit(result, 0);
       expect(result.out).toContain(
         "valid individual priorities record, scope me, revision 2, 1 objective(s)",
@@ -302,7 +329,12 @@ describe.skipIf(process.platform === "win32")(
       const proposed = join(home, ".jig", "priorities.proposed.yaml");
       writeFileSync(proposed, dump(INDIVIDUAL), { mode: 0o600 });
       seedRanking(home);
-      const valid = run(["validate", "--local", "--file", proposed], home);
+      const valid = run(
+        ["validate", "--local", "--file", proposed],
+        home,
+        "",
+        checkoutWithOrigin(),
+      );
       expectSpawnExit(valid, 0);
       const result = run(
         [
@@ -314,6 +346,8 @@ describe.skipIf(process.platform === "win32")(
           "--json",
         ],
         home,
+        "",
+        checkoutWithOrigin(),
       );
       expectSpawnExit(result, 0);
       const diff = JSON.parse(result.stdout.toString()).diff;

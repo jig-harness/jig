@@ -182,6 +182,23 @@ export function repositoryReferenceProblem(
 }
 
 /**
+ * Why the references of a valid individual record to repositories' objectives
+ * cannot be checked when the checkout's repository identity is unavailable,
+ * or `null` when it holds no such reference (selectors alone cannot dangle).
+ */
+export function unknownRepositoryProblem(
+  local: Extract<LocalPrioritiesRead, { state: "valid" }>,
+  unreadable: string,
+): string | null {
+  const refers = local.record.objectives.some((o) =>
+    (o.refs ?? []).some((r) => r.level === "repository"),
+  );
+  return refers
+    ? `the repository's identity is unavailable (no readable GitHub origin), so the individual file's references to repository objectives could not be checked; ${unreadable}`
+    : null;
+}
+
+/**
  * Why a valid individual record would block allocation for the repository
  * `slug` when this checkout's record cannot be read (`unreadable` says why),
  * or `null`: a reference to the repository's objectives cannot resolve then.
@@ -217,7 +234,7 @@ function names(
   return record.objectives.some(
     (o) =>
       referencesRepository(o, read, repo, new Set()) ||
-      resolvedSelectors(o, read).some((s) => s.scope === repo.scope),
+      resolvedSelectors(o, read).some((s) => sameScope(s.scope, repo.scope)),
   );
 }
 
@@ -242,6 +259,11 @@ function referencesRepository(
   return false;
 }
 
+/** Scopes are repository names, which the forge treats without case; the checkout's origin is read lowercased. */
+function sameScope(a: string, b: string): boolean {
+  return a.toLowerCase() === b.toLowerCase();
+}
+
 /** Whether a reference targets this repository's record. */
 function isThisRepository(
   ref: { level: string; scope: string },
@@ -249,7 +271,8 @@ function isThisRepository(
 ): boolean {
   return (
     ref.level === "repository" &&
-    (ref.scope === repo.slug || ref.scope === repo.record?.scope)
+    (sameScope(ref.scope, repo.slug) ||
+      (repo.record !== null && sameScope(ref.scope, repo.record.scope)))
   );
 }
 

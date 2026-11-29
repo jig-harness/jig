@@ -8,11 +8,22 @@
  * leaves the weights file read as it was.
  */
 import { afterEach, describe, expect, it } from "bun:test";
-import { chmodSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  mkdirSync,
+  mkdtempSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { privateTempDir } from "../../../lib/test-helpers/private-dir.ts";
 import { PRIORITIES_FILE } from "../../shared/priorities/record.ts";
-import { readLocalPriorities } from "../../shared/priorities/local.ts";
+import {
+  readLocalPriorities,
+  unknownRepositoryProblem,
+  unreadableRepositoryProblem,
+} from "../../shared/priorities/local.ts";
 import { dump } from "../../shared/yaml.ts";
 import type { QueueIssue } from "../../skills/do-item/scripts/lib/tracker/port.ts";
 import { localPrioritiesCheck } from "../component.ts";
@@ -396,9 +407,47 @@ describe.skipIf(process.platform === "win32")(
 
 describe("the individual priorities file on Windows", () => {
   it.skipIf(process.platform !== "win32")("is refused, never read", () => {
-    const read = readLocalPriorities(
-      join("C:", "jig", "priorities.local.yaml"),
-    );
-    expect(read.state).toBe("invalid");
+    const dir = mkdtempSync(join(tmpdir(), "jig-win-local-"));
+    const file = join(dir, "priorities.local.yaml");
+    writeFileSync(file, "scope: x\n");
+    try {
+      expect(readLocalPriorities(file).state).toBe("invalid");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
+});
+
+describe("an unreadable repository record and a differently cased origin", () => {
+  it.skipIf(process.platform === "win32")(
+    "still sees the individual file's reference to the repository",
+    () => {
+      const dir = privateTempDir("jig-case-local-");
+      if (dir === null) return;
+      try {
+        const file = join(dir, "priorities.local.yaml");
+        const record = individual("core", { epics: [] });
+        const { epics: _epics, ...rest } = record.objectives[0] as Record<
+          string,
+          unknown
+        >;
+        record.objectives[0] = {
+          ...rest,
+          refs: [{ level: "repository", scope: "Example/Widget", id: "gone" }],
+        } as never;
+        writeFileSync(file, dump(record));
+        chmodSync(file, 0o600);
+        const read = readLocalPriorities(file);
+        if (read.state !== "valid") throw new Error(`not valid: ${read.state}`);
+        expect(
+          unreadableRepositoryProblem(read, "example/widget", "unreadable"),
+        ).toContain("infeasible");
+        expect(unknownRepositoryProblem(read, "unreadable")).toContain(
+          "identity is unavailable",
+        );
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
+    },
+  );
 });

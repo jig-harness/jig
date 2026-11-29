@@ -49,6 +49,7 @@ import {
   localPrioritiesPath,
   readLocalPriorities,
   repositoryReferenceProblem,
+  unknownRepositoryProblem,
   unreadableRepositoryProblem,
 } from "../../../shared/priorities/local.ts";
 import { latestRanking } from "../../../dispatch/lib/allocation-store.ts";
@@ -170,8 +171,10 @@ function validateLocal(given: string | undefined): number {
         ? here.problems.join("; ")
         : `${PRIORITIES_FILE} is not a repository record`;
     const slug = originRepo();
-    if (slug !== null)
-      problem = unreadableRepositoryProblem(read, slug, unreadable);
+    problem =
+      slug === null
+        ? unknownRepositoryProblem(read, unreadable)
+        : unreadableRepositoryProblem(read, slug, unreadable);
   }
   if (problem !== null) {
     console.log(`${file} cannot be used for this repository:`);
