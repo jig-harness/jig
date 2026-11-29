@@ -21,6 +21,7 @@
  */
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { join, relative, sep } from "node:path";
+import { Defect } from "../../../plugin/shared/outcome.ts";
 import {
   clip,
   type ModuleMeta,
@@ -336,7 +337,7 @@ function uniqueAnchor(
 ): string | null {
   const named = entriesFor(entries, text);
   if (!named.exact && named.entries.length > 1)
-    throw new Error(
+    throw new Defect(
       `${page}: the glossary link "${text}" names ${named.entries.length} entries (${named.entries.map((e) => e.anchor).join(", ")}); name one, as GLOSSARY.md#<anchor> or by its full term`,
     );
   return named.entries[0]?.anchor ?? null;
