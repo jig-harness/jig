@@ -426,10 +426,13 @@ async function ignoredContentOf(
   ]);
   if (!ignored.ok) return ignored;
   const entries = ignored.value.split("\0").filter((entry) => entry !== "");
-  const tracked = entries.length
-    ? await trackedAtHead(path)
-    : ok(new Set<string>());
-  if (!tracked.ok) return tracked;
+  const unlinked = classifyIgnored(path, entries, undefined, regenerablePaths);
+  // Only content the other rules leave can hold a link to tracked content,
+  // so the listing of what HEAD tracks is read only then. Without it every
+  // link stays content no rule accounts for, which keeps the worktree.
+  if (!unlinked.ok || unlinked.value.other.length === 0) return unlinked;
+  const tracked = await trackedAtHead(path);
+  if (!tracked.ok) return unlinked;
   return classifyIgnored(
     path,
     entries,

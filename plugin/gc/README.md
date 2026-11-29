@@ -132,9 +132,10 @@ writer left, or a repository declaration:
   content no rule accounts for.
 - **`empty`**: a directory with nothing in it.
 
-A link is never followed for a mark, so a link named like a marked directory,
-or a tag that is a link, marks nothing. Anything else under `.context/`, such as a
-facet move's record a procedure tells a person to keep, still vetoes. The
+A link is never followed for a mark, so a link named like a marked
+directory, or a tag that is a link, marks nothing. Anything else under
+`.context/`, such as a facet move's record a procedure tells a person to
+keep, still vetoes. The
 receipt's `details.setAside` lists each path a rule set aside with its rule,
 and `details.rebuildable` the dependency directories.
 
