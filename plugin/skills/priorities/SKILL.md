@@ -1,6 +1,6 @@
 ---
 name: priorities
-description: "Change what a repository or host declares as its priorities: validate a priorities/v1 record, prepare a record change as a pull request plan or a host weights-file change as a local diff, and show how the dispatcher's shortlist would move. Never starts work or edits tracker Priority. Not for starting work (use do-item) or commanding stations (use operator)."
+description: "Change what a repository or host declares as its priorities: validate a priorities/v1 record, prepare a record change as a pull request plan or a host weights or individual priorities file change as a local diff, and show how the dispatcher's shortlist would move. Never starts work or edits tracker Priority. Not for starting work (use do-item) or commanding stations (use operator)."
 argument-hint: "[validate | weights | shortlist | the change you want]"
 disable-model-invocation: true
 ---
@@ -11,7 +11,9 @@ A [priorities record](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md)
 states a level's objectives (`priorities/v1`); the host's
 [weights file](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md)
 says how the weighted [priority lanes](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md)
-share the starts. The dispatcher ranks a shortlist from them and reports
+share the starts, and the host's individual priorities file
+(`$JIG_HOME/priorities.local.yaml`) overrides a repository's record on that
+host for one person. The dispatcher ranks a shortlist from them and reports
 it; only a host that sets `priorities.enforce` starts its pickups in that
 order. This skill prepares and checks a
 change to either and shows the shortlist it would give. The human's page is
@@ -30,7 +32,7 @@ hold, release or drive a station, to `/jig:operator`.
 | --- | --- | --- |
 | The repository's objectives, their classes, epics or shares | `.config/priorities.yaml` on the default branch | A pull request plan |
 | How the lanes share starts on this host | `$JIG_HOME/weights.local.yaml` (`~/.jig/weights.local.yaml`), `lanes:` | A local diff for the host's owner |
-| What this host serves for one person | the person's `priorities` in the host dispatch file (validated here; the dispatcher does not read it yet) | A local diff for the host's owner |
+| What this host serves for one person | `$JIG_HOME/priorities.local.yaml` (`~/.jig/priorities.local.yaml`), an `individual` record that overrides the record of each repository it names on this host | A local diff for the host's owner |
 | The site's record | the hub's operator configuration | Nothing: name the hub's procedure and stop |
 
 Write the record from the person's stated goals. Never infer objectives from
@@ -44,6 +46,7 @@ nobody to answer, stop and state the question rather than pick.
 
 ```sh
 bun "<skill-dir>/scripts/priorities.ts" validate [--file <path>]
+bun "<skill-dir>/scripts/priorities.ts" validate --local [--file <path>]
 bun "<skill-dir>/scripts/priorities.ts" weights [--file <path>]
 ```
 
@@ -51,7 +54,14 @@ bun "<skill-dir>/scripts/priorities.ts" weights [--file <path>]
 unknown field, a duplicate id, an empty selector, a negative value, a share
 above one, a lane's shares above one, both or neither of `epics` and
 `refs`), 2 for a usage error. A reference to another level's objective is a
-note: it resolves only where that level's record is read. `weights` prints
+note: it resolves only where that level's record is read. `validate
+--local` reads the host's individual priorities file (or `--file`) as the
+dispatcher does: it refuses a dangling link, a file that is not regular, a
+file Git tracks, a file or directory above it that another user owns or
+others may write, a record that is not `individual` and a reference of its
+own that does not resolve, and exits 1 naming why, since such a file blocks
+objective allocation on the host. A missing, blank or comment-only file
+overrides nothing and exits 0. `weights` prints
 each lane's weight and share and exits 1 when the file has a problem; a
 problem takes the lane, or every weighted lane, out of rotation, and the
 tick report names it too.
@@ -62,14 +72,21 @@ Write the proposed file to a scratch path, then compare it with the
 dispatcher's newest ranking of this repository on this host:
 
 ```sh
-bun --no-env-file --config="<skill-dir>/../../dispatch/bunfig.toml" "<skill-dir>/scripts/priorities.ts" shortlist [--repo owner/name] [--record <proposed.yaml>] [--weights <proposed-weights.yaml>] [--json]
+bun --no-env-file --config="<skill-dir>/../../dispatch/bunfig.toml" "<skill-dir>/scripts/priorities.ts" shortlist [--repo owner/name] [--record <proposed.yaml>] [--local] [--weights <proposed-weights.yaml>] [--json]
 ```
 
 It re-ranks the same tracker snapshot with the proposed record or weights
 and prints the positions added, removed and moved, and each lane share that
 changes. With no ranking on this host it says so: show the validation alone.
 A proposed weights file with a problem exits 1 with the problems named (in
-`problems` with `--json`): fix the file before showing the diff.
+`problems` with `--json`): fix the file before showing the diff. `--local`
+ranks with the host's individual priorities file as the tick would, its
+references resolved against the repository's record (the proposed
+`--record`, else the one the ranking used, else the one this checkout's
+default branch holds), and says on stderr whether it overrides that record.
+A file the tick would refuse exits 1 with why. To preview a proposed
+individual file, put it in place first: the dispatcher only ever reads the
+one at `$JIG_HOME/priorities.local.yaml`.
 
 ## Prepare the change
 
@@ -78,12 +95,14 @@ A proposed weights file with a problem exits 1 with the problems named (in
   `validate` output and the shortlist diff for its body. Show the plan and
   stop: the person, or the session they hand it to, opens the pull request
   under the repository's pull-request policy.
-- **Weights file or a host record.** Prepare a local diff: write the
-  proposed file beside the current one and show `diff -u <current>
-  <proposed>` with the `weights` or `validate` output and the shortlist
-  diff. The host's owner applies it; the dispatcher reads the weights file
-  again on its next tick, with no restart. Never put a host record or a
-  person's identity in a pull request.
+- **Weights file or the individual priorities file.** Prepare a local
+  diff: write the proposed file beside the current one and show `diff -u
+  <current> <proposed>` with the `weights` or `validate --local --file
+  <proposed>` output and the shortlist diff. The host's owner applies it;
+  the dispatcher reads both files again on its next tick, with no restart.
+  Keep the individual file owner-only (`chmod 600`, in an owner-only
+  directory) and outside any repository. Never put an individual record or
+  a person's identity in a pull request.
 
 ## Batchable work
 

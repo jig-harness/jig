@@ -1590,8 +1590,8 @@ not an identity or command the session invents. Its
 [procedure](skills/orchestrate/SKILL.md) names the runtime fallbacks.
 
 `priorities` reads no field of `.config/jig.yaml`. It reads the
-repository's `.config/priorities.yaml`, the host's weights file and the
-dispatcher's newest ranking ([Priorities](#priorities)), and asks
+repository's `.config/priorities.yaml`, the host's individual priorities
+file and weights file, and the dispatcher's newest ranking ([Priorities](#priorities)), and asks
 `work-batch`'s eligibility mode, under that skill's own settings, which
 issues may be batched.
 
@@ -2738,10 +2738,12 @@ fails, otherwise. An unknown key is refused.
 
 ## Priorities
 
-Two files declare priorities, neither of them in `.config/jig.yaml`: a
-repository's [priorities record](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md)
-and the host's [weights file](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md).
-The dispatcher reads both on every tick and reports the shortlist they give
+Three files declare priorities, none of them in `.config/jig.yaml`: a
+repository's [priorities record](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md),
+the host's [individual priorities file](#the-individual-priorities-file),
+which overrides a repository's record on that host, and the host's
+[weights file](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md).
+The dispatcher reads them on every tick and reports the shortlist they give
 beside what it started. They change what it starts only on a host whose
 machine file sets [`priorities.enforce: true`](#the-machines-dispatch-file):
 there its pickups start in the ranking's order. The
@@ -2797,6 +2799,91 @@ does not validate blocks objective allocation, and the report shows the
 problem with the last valid revision and its age. There is no slot count:
 `capacityLimit`, `limits` and `peripheralFloor` are refused as unknown
 fields.
+
+### The individual priorities file
+
+`$JIG_HOME/priorities.local.yaml` (`~/.jig/priorities.local.yaml` by
+default) holds one person's priorities on a host: a `priorities/v1` record
+with `level: individual`, in the format above. It is the host's own, beside
+the machine file and the weights file. It is never committed to a
+repository, never placed in the machine file and never sent to a hub
+([ADR-0028](https://github.com/jig-harness/jig/blob/main/docs/adr/ADR-0028-a-person-profile-stays-on-the-host.md)).
+The dispatcher reads it again on every tick, so a change takes effect on the
+next tick with no pull request.
+
+```yaml
+level: individual
+scope: me                  # the person the record speaks for
+revision: 1
+objectives:
+  - id: this-week
+    class: core
+    share: 1
+    purpose: Finish the checkout flow before the release
+    endState: The checkout epics are closed
+    owner: Ada
+    refs:                  # a repository objective, by its record's scope and id
+      - level: repository
+        scope: acme/widgets
+        id: checkout-flow
+  - id: quick-fixes
+    class: tactical
+    purpose: Clear the small regressions
+    endState: No open regression is older than a week
+    owner: Ada
+    epics:
+      - scope: acme/widgets
+        labels: [regression]
+```
+
+**Precedence.** The file overrides a repository's `.config/priorities.yaml`
+on this host when it names that repository: an objective selects epics or
+labels in the repository's tracker scope, directly or through a reference,
+or references the repository's record (a `refs` entry with
+`level: repository` and the record's scope or the repository's
+`owner/name`). Its objectives, classes, record order and shares then govern
+that repository's allocation, report-only and under
+[`priorities.enforce`](#the-machines-dispatch-file) alike. The repository's
+record is read only to resolve the file's references: a reference takes the
+referenced objective's selectors, under the file's own class and share. A
+repository the file names nothing of keeps its own record. A missing, blank
+or comment-only file overrides nothing.
+
+**Failing closed.** The file is read only when it is safe to read. The path
+is resolved to its real file, and the reader refuses:
+
+- a dangling symbolic link, which is never read as a missing file;
+- anything that is not a regular file;
+- a file Git tracks in a working tree;
+- a file, or a directory above it up to the filesystem root, that someone
+  other than the reader's user or `root` owns, or that its group or everyone
+  may write (a sticky directory such as `/tmp` included).
+
+It also refuses a file that is not YAML, has an unknown field, is a record
+of another level, has a lane whose shares total more than one, or has a
+reference that does not resolve. That covers a reference to an objective of
+its own record that does not exist, a cycle, and, for a repository it
+names, a reference to an objective that repository's record lacks. A refused
+file blocks objective allocation on the host (on every repository for a
+file that does not read, on the one repository for an unresolved reference
+to it), and the tick report shows why. It never falls back to the
+repository's record, and the machine file and the weights file read as
+they would without it. Urgent issues, assigned bugs and unallocated work
+still rank. On Windows a present file is refused, since its owner and
+permissions are not checked there yet.
+
+The tick report's `priorities.local` names the file (`source`), its
+`revision`, whether it governed the repository's allocation (`governs`) and
+why it blocks allocation (`blocked`); it is absent when there is no file.
+`priorities.ts validate --local` checks the file as the tick reads it and
+`priorities.ts shortlist --local` previews its shortlist
+([the `priorities` skill](skills/priorities/README.md)). `jig doctor`'s
+`dispatch:priorities-local` check and `jig dispatch check` fail a present
+file the tick would refuse.
+
+A host serving several people does not read a per-person file yet: the one
+file at `$JIG_HOME/priorities.local.yaml` applies to every repository the
+host ranks.
 
 ### The weights file
 
