@@ -2138,13 +2138,16 @@ make, use the entry's term instead.
 
 <a id="systemd-drop-in"></a>
 
-- **Drop-in** (systemd) — a file in a unit's `<unit>.d/` directory whose
-  settings systemd applies over the unit file itself, so a host can change
-  one setting without editing the unit. A drop-in can, for example, replace
-  the unit's `ExecStart=` (the command it runs) with a wrapper that resolves
-  a secret before starting the command. Jig's dispatch wake reads a timer's
-  unit with its drop-ins applied, so the tick it starts runs as the timer's
-  would.
+- **Drop-in** (systemd) — a `.conf` file whose settings systemd applies over
+  a unit file, so a host can change one setting without editing the unit. The
+  usual place is the unit's own `<unit>.d/` directory; systemd also reads
+  type-wide and dash-prefix directories such as `service.d/`. A drop-in can,
+  for example, replace a service's `ExecStart=` (the command it runs) with a
+  wrapper that resolves a secret before starting the command. A timer only
+  activates a service unit, so the drop-in that changes the command belongs
+  to that service. Jig's dispatch wake reads the service unit a timer
+  activates with its drop-ins applied, so the tick it starts runs as the
+  timer's would.
 
 - **Wake and waiter** — A wake asks a reader to run sooner after a command
   writes a request. The request record remains authoritative: losing the
