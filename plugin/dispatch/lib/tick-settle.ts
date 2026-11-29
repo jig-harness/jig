@@ -247,10 +247,11 @@ export async function settleOutcomes(
   const waits = waitsOutOf(context);
   eraseStewardOutput(context.nowMs, days ?? 30, context.apply?.root);
   pruneTranscriptCopies(context.nowMs, days ?? 30, context.apply?.root);
-  await sweepProviderTranscripts(
-    context.options.machine?.accounts ?? [],
-    context.apply?.root,
-  );
+  if (context.apply !== null)
+    await sweepProviderTranscripts(
+      context.options.machine?.accounts ?? [],
+      context.apply.root,
+    );
   return (
     unlogged.length > 0 ||
     receipt.repos.some(

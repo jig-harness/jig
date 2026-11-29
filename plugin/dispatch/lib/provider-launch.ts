@@ -56,6 +56,7 @@ import {
 } from "./provider-held.ts";
 import { giveBackLaunch } from "./provider-spend.ts";
 import { claimAccountDirectory } from "./provider-transcripts.ts";
+import { forgetEscapedForms } from "./transcript-copy.ts";
 import type { Ran } from "./run-stage.ts";
 
 /** The record's part of a provider account's launch; `undefined` for a subscription account. */
@@ -138,7 +139,11 @@ async function resolveLaunchCredential(
   credentialResolved(account);
   holdCredential(record.id, value.value);
   // Before the first stage writes a session there: only a directory Jig marks has its sessions removed.
-  claimAccountDirectory(account.configDir);
+  if (!claimAccountDirectory(account.configDir))
+    return failed(
+      "changed",
+      `${record.account}'s provider directory cannot be claimed as Jig-owned`,
+    );
   return ok(undefined);
 }
 
@@ -155,6 +160,11 @@ async function openOnMachine(
     return failed(
       "changed",
       `the machine file does not read (${machine.failure.reason}), so the variables no pass may carry are unknown`,
+    );
+  if (machine.value === null)
+    return failed(
+      "changed",
+      "the machine file is absent, so the variables no pass may carry are unknown",
     );
   openLaunch(record.id, withheldNames(machine.value));
   const provider = record.provider;
@@ -239,6 +249,7 @@ export function takeHandedCredential(id: string): void {
 /** Close the launch this process holds: its credential and every secret remembered for it are forgotten. */
 export function endLaunch(): void {
   closeLaunch();
+  forgetEscapedForms();
 }
 
 /**
