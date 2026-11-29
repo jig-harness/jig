@@ -33,11 +33,16 @@ function router(identity?: string): MachineAccount {
 
 it("resolves, with the drive's resolver and no login, to the identity the machine file derives", async () => {
   const account = router();
-  expect(await checkIdentity(account, 30)).toEqual({ ok: true });
+  expect(await checkIdentity(account, 30, undefined, [])).toEqual({ ok: true });
   // The same directory as a subscription account's has no login to resolve.
   const { provider: _provider, ...subscription } = account;
   expect(
-    await checkIdentity({ ...subscription, identity: "me@example.com" }, 30),
+    await checkIdentity(
+      { ...subscription, identity: "me@example.com" },
+      30,
+      undefined,
+      [],
+    ),
   ).toMatchObject({
     ok: false,
     reason: expect.stringContaining("no oauthAccount"),

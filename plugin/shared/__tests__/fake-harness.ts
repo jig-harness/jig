@@ -69,6 +69,7 @@ export const fakeHarness: AgentHarness = {
     credentialVariables: [FAKE_CREDENTIAL],
     isSessionMarker: (variable) => variable === FAKE_MARKER,
     sessionMarkers: () => ({ [FAKE_MARKER]: "1" }),
+    sessionStores: ["sessions"],
   },
   accountIdentity: (env) => {
     const home = env[FAKE_DIRECTORY_VARIABLE];

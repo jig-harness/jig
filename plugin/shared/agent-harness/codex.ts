@@ -233,6 +233,7 @@ const environment: HarnessEnvironment = {
   credentialVariables: ["OPENAI_API_KEY"],
   isSessionMarker: (variable) => variable.startsWith("CODEX_"),
   sessionMarkers: (configDir) => ({ CODEX_HOME: configDir }),
+  sessionStores: ["sessions", "archived_sessions", "history.jsonl", "log"],
 };
 
 const capabilities: HarnessCapabilities = {

@@ -23,11 +23,37 @@ export { isCredentialKey };
 
 /**
  * Exact secret values this process holds, such as a provider account's
- * credential resolved for a launch. Pattern masking cannot recognise an
- * opaque value printed alone, so every value here is replaced wherever
- * `maskCredentials` runs in this process. Values are kept in memory only.
+ * credential resolved for a launch, each with the scope it was remembered
+ * in (`openSecretScope`; `null` outside every scope). Pattern masking cannot
+ * recognise an opaque value printed alone, so every value here is replaced
+ * wherever `maskCredentials` runs in this process. Values are kept in
+ * memory only, at most `MOST_REMEMBERED` of them: past the bound the oldest
+ * is forgotten, so a caller that must mask one value whatever came after it
+ * passes that value to the mask itself (`redactExact`'s `values`).
  */
-const remembered = new Set<string>();
+const remembered = new Map<string, string | null>();
+
+/** The most exact secrets one process remembers. */
+export const MOST_REMEMBERED = 256;
+
+/** The scope a secret remembered now belongs to; `null` outside every scope. */
+let scope: string | null = null;
+
+/**
+ * Open the scope `name` (a launch's): every secret remembered until the
+ * returned release runs is forgotten then, unless it was remembered outside
+ * the scope first. Scopes nest: the release restores the scope in force
+ * before.
+ */
+export function openSecretScope(name: string): () => void {
+  const before = scope;
+  scope = name;
+  return () => {
+    for (const [value, owner] of remembered)
+      if (owner === name) remembered.delete(value);
+    if (scope === name) scope = before;
+  };
+}
 
 /**
  * The variable a launch names the environment variables in that hold a
@@ -45,9 +71,17 @@ export function isMaskable(value: string): boolean {
   return value.length >= SHORTEST_EXACT;
 }
 
-/** Remember `value` as a secret this process holds, so every mask replaces it. */
+/** Remember `value` as a secret this process holds, in the scope open now, so every mask replaces it until that scope is released. */
 export function rememberSecret(value: string): void {
-  if (isMaskable(value)) remembered.add(value);
+  if (!isMaskable(value)) return;
+  // A value first remembered outside a scope stays outside it; either way it is now the newest.
+  const owner = remembered.has(value) ? (remembered.get(value) ?? null) : scope;
+  remembered.delete(value);
+  remembered.set(value, owner);
+  for (const oldest of remembered.keys()) {
+    if (remembered.size <= MOST_REMEMBERED) break;
+    remembered.delete(oldest);
+  }
 }
 
 /** The exact secrets this process masks: the remembered ones and the values of the variables `SECRET_VARIABLES` names. */
@@ -58,7 +92,7 @@ function exactSecrets(): string[] {
     .map((name) => env[name.trim()] ?? "")
     .filter((value) => value.length >= SHORTEST_EXACT);
   // The longest first, so a secret that contains another is replaced whole.
-  return [...new Set([...remembered, ...named])].sort(
+  return [...new Set([...remembered.keys(), ...named])].sort(
     (a, b) => b.length - a.length,
   );
 }
