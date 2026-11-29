@@ -300,9 +300,10 @@ function endedWhy(
  * member is about the whole batch and keeps every member while its anchor
  * (the record's first item) is held; answering it on the anchor settles them
  * all (`releaseRecord`), and so does the anchor's release any other way.
- * An anchor an open pull request carries (`carried`) cannot take that answer
- * (its claim belongs to the pull request), so the question no longer holds
- * the members the pass never claimed.
+ * An anchor an open pull request carries (`carried`) keeps its claim, which
+ * belongs to the pull request, so the question no longer holds the members
+ * the pass never claimed; its answer goes on to them instead
+ * (`continueBatch` in `station-ports.ts`).
  */
 function leftUnclaimed(
   r: ReadRecord,

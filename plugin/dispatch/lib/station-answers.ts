@@ -30,7 +30,11 @@
  * refuses with why, and the outcome is kept. For a decision the tick framed
  * the step is the option's (`StationPorts`); for one a pass framed, it
  * starts that stage again, a follow-up run again or a pickup released,
- * whose next session is handed the chosen option. A need answered with the hold option leaves Needs you for these facts.
+ * whose next session is handed the chosen option. A batch's question that
+ * names no member, whose anchor an open pull request carries (or that rests
+ * in `pr_open`), is continued instead: the members its pass never claimed
+ * are released, the anchor keeps its claim, and the next pickup of one of
+ * those members is handed the option, bounded to them. A need answered with the hold option leaves Needs you for these facts.
  */
 import {
   answerView,
@@ -65,6 +69,7 @@ import {
   type AnswerRow,
   type CarriedAnswer,
   claimAnswer,
+  CONTINUATION_STEP,
   finishAnswer,
 } from "./station-answer-store.ts";
 import type { Action, RepoReport } from "./types.ts";
@@ -224,6 +229,18 @@ export function countsAsSent(
   return counted?.choice?.option === option;
 }
 
+/**
+ * What answering a whole-batch question behind a carried anchor did: the
+ * members it released (the scope of the session it is handed to), the
+ * anchor it left claimed, and what carries that anchor.
+ */
+export interface BatchContinuation {
+  detail: string;
+  scope: string[];
+  anchor: string;
+  carriedBy: string;
+}
+
 /** The steps the tick takes on a person's answer, each checking its preconditions again before it acts: what it did, or why it refused. */
 export interface StationPorts {
   /** The conversation comments of pull request or forge issue `number` in `repo`. */
@@ -251,11 +268,20 @@ export interface StationPorts {
   /** Record that a person took these releases' next step under `decision`; `null` returns them to the line. */
   takeReleases?(tags: readonly string[], decision: string | null): void;
   doneFollowup(pr: number, marker: number): Promise<Outcome<string, "refused">>;
-  /** `record` is the ended pickup's launch record the need names, released with the claim. */
+  /**
+   * `record` is the ended pickup's launch record the need names, released
+   * with the claim. `carried` refuses a whole-batch question's anchor whose
+   * claim an open pull request or its `pr_open` state keeps.
+   */
   releasePickup(
     item: string,
     record?: string | null,
-  ): Promise<Outcome<string, "refused">>;
+  ): Promise<Outcome<string, "refused" | "carried">>;
+  /** Answer the whole-batch question of launch record `record`, whose anchor `item` stays carried, by releasing the members its pass never claimed. */
+  continueBatch?(
+    item: string,
+    record: string,
+  ): Promise<Outcome<BatchContinuation, "refused">>;
   detachCheckout(
     target: string,
     branch: string,
@@ -267,6 +293,13 @@ export interface StationPorts {
 }
 
 const refused = (reason: string) => failed("refused", reason);
+
+/** A release's outcome as a step's: a carried anchor is one more refusal. */
+function asStep<T>(
+  outcome: Outcome<T, "refused" | "carried">,
+): Outcome<T, "refused"> {
+  return outcome.ok ? outcome : refused(outcome.failure.reason);
+}
 
 function evidenceNumber(action: Action, field: string): number | null {
   const value = action.evidence[field];
@@ -348,9 +381,14 @@ const DISPATCHER_STEPS: Readonly<
   tag: () => Promise.resolve(ok("a person took the manual tagging step")),
   rerun: (action, ports) => followupStep(action, ports, false),
   done: (action, ports) => followupStep(action, ports, true),
-  release: (action, ports, pr) =>
+  release: async (action, ports, pr) =>
     pr === null
-      ? ports.releasePickup(action.target, evidenceText(action, "record"))
+      ? asStep(
+          await ports.releasePickup(
+            action.target,
+            evidenceText(action, "record"),
+          ),
+        )
       : notHere("only an item's claim is released"),
   detach: (action, ports) => {
     const branch = evidenceText(action, "branch");
@@ -385,16 +423,26 @@ function dispatcherStep(
   return DISPATCHER_STEPS[id](action, ports, prOf(action.target));
 }
 
-/** The step a pass's own decision takes: its stage started again, its next session handed the option chosen. */
-function sessionStep(
+/**
+ * The step a pass's own decision takes: its stage started again, its next
+ * session handed the option chosen; a whole-batch question whose anchor
+ * stays carried is continued on the members its pass never claimed.
+ */
+async function sessionStep(
   action: Action & { cause: NeedCause },
   ports: StationPorts,
-): Promise<Outcome<string, "refused">> {
+): Promise<Outcome<string | BatchContinuation, "refused">> {
   if (action.cause === "followup-failed")
     return followupStep(action, ports, false);
-  return prOf(action.target) === null
-    ? ports.releasePickup(action.target, evidenceText(action, "record"))
-    : Promise.resolve(refused("only an item's pickup is started again"));
+  if (prOf(action.target) !== null)
+    return refused("only an item's pickup is started again");
+  const record = evidenceText(action, "record");
+  const released = await ports.releasePickup(action.target, record);
+  if (released.ok || released.failure.code !== "carried" || record === null)
+    return asStep(released);
+  return ports.continueBatch === undefined
+    ? refused(released.failure.reason)
+    : ports.continueBatch(action.target, record);
 }
 
 function pickupWaitPr(
@@ -484,11 +532,12 @@ function stepOf(
     : stationOptionId(counted.choice?.option ?? "");
 }
 
-/** What the session a step starts is handed; `null` for a step that starts none. */
+/** What the session a step starts is handed; `null` for a step that starts none. A continuation's carry names its scope, its anchor and what carries that. */
 function carryOf(
   step: ReturnType<typeof stepOf>,
   decision: LineDecision,
   counted: PendingAnswer,
+  continued: BatchContinuation | null = null,
 ): CarriedAnswer | null {
   if (
     step === undefined ||
@@ -497,7 +546,48 @@ function carryOf(
   )
     return null;
   const carried = carriedOf(decision, counted);
-  return carried === null ? null : { ...carried, step };
+  if (carried === null) return null;
+  return continued === null
+    ? { ...carried, step }
+    : {
+        ...carried,
+        step: CONTINUATION_STEP,
+        scope: continued.scope,
+        anchor: continued.anchor,
+        carriedBy: continued.carriedBy,
+      };
+}
+
+/** The step the counted answer takes, run. */
+async function stepOutcome(
+  action: Action & { cause: NeedCause },
+  step: ReturnType<typeof stepOf>,
+  waitPr: string | undefined,
+  run: { counted: PendingAnswer; row: AnswerRow; ports: StationPorts },
+  root: string | undefined,
+): Promise<Outcome<string | BatchContinuation, "refused">> {
+  const { counted, row, ports } = run;
+  if (waitPr !== undefined)
+    return holdPickupFromAnswer(row, action, counted, waitPr, root);
+  if (step === undefined)
+    return refused(
+      `${counted.choice?.option ?? ""} is not an option the dispatcher carries out`,
+    );
+  return step === "session"
+    ? sessionStep(action, ports)
+    : dispatcherStep(step, action, ports);
+}
+
+/** What a step's outcome says, and the continuation it made, if any. */
+function stepRead(outcome: Outcome<string | BatchContinuation, "refused">): {
+  detail: string;
+  continued: BatchContinuation | null;
+} {
+  if (!outcome.ok) return { detail: outcome.failure.reason, continued: null };
+  const { value } = outcome;
+  return typeof value === "string"
+    ? { detail: value, continued: null }
+    : { detail: value.detail, continued: value };
 }
 
 /** Run the counted answer's step once, and keep how it ended. */
@@ -512,22 +602,21 @@ async function act(
   const choice = counted.choice?.option ?? "";
   const step = stepOf(decision, counted);
   const waitPr = pickupWaitPr(decision, counted);
-  const outcome =
-    waitPr !== undefined
-      ? holdPickupFromAnswer(row, action, counted, waitPr, root)
-      : step === undefined
-        ? refused(`${choice} is not an option the dispatcher carries out`)
-        : step === "session"
-          ? await sessionStep(action, ports)
-          : await dispatcherStep(step, action, ports);
+  const outcome = await stepOutcome(
+    action,
+    step,
+    waitPr,
+    { counted, row, ports },
+    root,
+  );
+  const { detail, continued } = stepRead(outcome);
   const handedOff =
     waitPr !== undefined ||
     step === "hold" ||
     step === "inspect" ||
     step === "tag";
   const ended = !outcome.ok ? "refused" : handedOff ? "held" : "done";
-  const detail = outcome.ok ? outcome.value : outcome.failure.reason;
-  const carry = outcome.ok ? carryOf(step, decision, counted) : null;
+  const carry = outcome.ok ? carryOf(step, decision, counted, continued) : null;
   finishAnswer(row, ended, detail, carry, root);
   return {
     option: choice,

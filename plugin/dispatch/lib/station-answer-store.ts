@@ -11,6 +11,10 @@
  * A step that starts a session (a follow-up run again, a pickup released)
  * keeps the answer that session is handed (`carry`); the next launch of
  * that target takes it, once (`takeCarried`), and its prompt quotes it.
+ * A whole-batch question whose anchor stays carried by its pull request
+ * keeps a continuation instead: the next pickup of a member it released
+ * takes it, never a launch of the anchor, and the answer's row says which
+ * launch was handed it.
  */
 import { stateRoot } from "../receipts.ts";
 import { isMapping } from "../../shared/config-layers.ts";
@@ -31,7 +35,16 @@ export interface CarriedAnswer {
   url: string;
   /** The step that carried it; absent from carries an earlier version kept. */
   step?: string;
+  /** A continuation's members: the ones its answer released, which the session it is handed acts on alone. */
+  scope?: string[];
+  /** A continuation's anchor, whose claim stays with what carries it. */
+  anchor?: string;
+  /** What carries a continuation's anchor: its open pull request, or its `pr_open` state. */
+  carriedBy?: string;
 }
+
+/** The step of an answer whose whole-batch question's anchor stays carried: the next pickup of a member it released is handed it. */
+export const CONTINUATION_STEP = "continuation";
 
 /** One answer the tick acted on, as its row reads. */
 export interface ActedAnswer {
@@ -192,8 +205,12 @@ export function isCarriedAnswer(value: unknown): value is CarriedAnswer {
       (k) => typeof value[k] === "string",
     ) &&
     typeof value.recommended === "boolean" &&
-    (value.note === undefined || typeof value.note === "string") &&
-    (value.step === undefined || typeof value.step === "string")
+    ["note", "step", "anchor", "carriedBy"].every(
+      (k) => value[k] === undefined || typeof value[k] === "string",
+    ) &&
+    (value.scope === undefined ||
+      (Array.isArray(value.scope) &&
+        value.scope.every((k) => typeof k === "string")))
   );
 }
 
@@ -210,57 +227,89 @@ export function isCarriedReleaseDone(c: CarriedAnswer): boolean {
     : c.step === "release";
 }
 
+/** Whether a carry is no task for a launch of its own target: a release the tick carried out whole, or a continuation, which a member's pickup takes. */
+function ownTask(c: CarriedAnswer | null): boolean {
+  return (
+    c === null || (!isCarriedReleaseDone(c) && c.step !== CONTINUATION_STEP)
+  );
+}
+
+/** Whether a carry is a continuation whose scope names one of `keys`. */
+function continuesFor(
+  c: CarriedAnswer | null,
+  keys: readonly string[],
+): boolean {
+  return (
+    c?.step === CONTINUATION_STEP &&
+    (c.scope ?? []).some((member) => keys.includes(member))
+  );
+}
+
+/** The line a continuation's answer gains when launch record `record` takes it. */
+const receiptOf = (record: string) => `; handed to pickup ${record}`;
+
 /**
  * The answer the next session of `target` is handed, taken for the launch
- * record `record`: the newest carried answer no launch has taken. `null`
- * when there is none.
+ * record `record`: the newest carried answer of `target` no launch has
+ * taken, else, for a pickup, the newest untaken continuation whose scope
+ * names `target` or one of the batch's `members`, whose row then says which
+ * launch took it. `null` when there is none.
  */
 export function takeCarried(
   repo: string,
   target: string,
   record: string,
   root = stateRoot(),
+  members: readonly string[] = [],
 ): CarriedAnswer | null {
   const db = stateDb(root);
   return inTransaction(db, () => {
     const rows = db
       .query(
-        `SELECT rowid, carry FROM station_answers
-         WHERE repo = ? AND target = ? AND carry IS NOT NULL AND consumed_by IS NULL
+        `SELECT rowid, target, carry FROM station_answers
+         WHERE repo = ? AND carry IS NOT NULL AND consumed_by IS NULL
          ORDER BY claimed_at DESC, rowid DESC`,
       )
-      .all(repo, target) as { rowid: number; carry: string }[];
+      .all(repo) as { rowid: number; target: string; carry: string }[];
+    const keys = [target, ...members];
     // A release the tick carried out whole is no task for the next session:
     // carries an earlier version persisted for it are passed over.
-    const found = rows.find((r) => {
-      const c = carriedOf(r.carry);
-      return c === null || !isCarriedReleaseDone(c);
-    });
-    if (found === undefined) return null;
-    db.query("UPDATE station_answers SET consumed_by = ? WHERE rowid = ?").run(
-      record,
-      found.rowid,
+    const own = rows.find(
+      (r) => r.target === target && ownTask(carriedOf(r.carry)),
     );
+    const found =
+      own ?? rows.find((r) => continuesFor(carriedOf(r.carry), keys));
+    if (found === undefined) return null;
+    const receipt =
+      own === undefined ? `${receiptOf(record)} of ${target}` : "";
+    db.query(
+      "UPDATE station_answers SET consumed_by = ?, detail = coalesce(detail, '') || ? WHERE rowid = ?",
+    ).run(record, receipt, found.rowid);
     return carriedOf(found.carry);
   });
 }
 
-/** Give back the answer taken for launch record `record`, whose launch was discarded, so the next launch of its target is handed it. */
+/** Give back the answer taken for launch record `record`, whose launch was discarded, so the next launch of its target is handed it; a continuation's receipt for that launch is withdrawn. */
 export function returnCarried(record: string, root = stateRoot()): void {
+  const receipt = receiptOf(record);
   stateDb(root)
     .query(
-      "UPDATE station_answers SET consumed_by = NULL WHERE consumed_by = ?",
+      `UPDATE station_answers SET consumed_by = NULL,
+         detail = CASE WHEN instr(detail, ?1) > 0
+           THEN substr(detail, 1, instr(detail, ?1) - 1) ELSE detail END
+       WHERE consumed_by = ?2`,
     )
-    .run(record);
+    .run(receipt, record);
 }
 
-/** The answer a person gave the decision this target's earlier session stopped on, taken for launch record `id`, as the record carries it; nothing when there is none. */
+/** The answer a person gave the decision this target's earlier session stopped on (or, for a pickup, a continuation naming it or one of its batch's `members`), taken for launch record `id`, as the record carries it; nothing when there is none. */
 export function carried(
   repo: string,
   target: string,
   id: string,
   root = stateRoot(),
+  members: readonly string[] = [],
 ): { answered?: CarriedAnswer } {
-  const answered = takeCarried(repo, target, id, root);
+  const answered = takeCarried(repo, target, id, root, members);
   return answered === null ? {} : { answered };
 }

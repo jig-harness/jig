@@ -397,13 +397,25 @@ async function launchOne(
     marker: null,
     sessionId: sessionIdFor(vendor),
     mark: named.mark,
-    ...carried(repo.slug, action.target, id),
+    ...answerFor(state, repo, action, id, batch),
   };
   const launched = headless(await startOrReturn(state, record, slots), record);
   return leftBehind(
     { ...launched, detail: `${launched.detail}; ${route.detail}` },
     opened.detached,
   );
+}
+
+/** The answer this pickup is handed: its target's own, else a continuation naming its target or, for a batch, one of its members. */
+function answerFor(
+  state: ApplyState,
+  repo: RepoTarget,
+  action: Action,
+  id: string,
+  batch: readonly { key: string }[] | undefined,
+): ReturnType<typeof carried> {
+  const members = batch?.map((m) => m.key) ?? [];
+  return carried(repo.slug, action.target, id, state.root, members);
 }
 
 /** Start the record; a launch that did not start hands the answer it was given back to the next one. */
