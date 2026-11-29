@@ -132,8 +132,9 @@ criteria:
       model name, or one central name mapped to a release in a single place),
       enforced by a CI check over that metadata; or the routing
       configuration's model table, as a family alias or a model id the
-      plugin's list of model families or an explicit tier declaration
-      classifies, enforced by the configuration loader. Any committed roster
+      runtime's list of known model families or an explicit tier declaration
+      classifies, which the routing configuration's loader enforces on a
+      runtime that has such a list. Any committed roster
       of the metadata pins is generated from the metadata and drift-checked.
       An agent's or skill's own pin is the definition's; a model the
       dispatcher or a skill passes from the routing table, only for a field

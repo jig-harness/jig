@@ -194,7 +194,8 @@ counted by the [skill-authoring check](reference/skill-authoring/README.md).
   procedure to check it again. Model pins in agent and skill metadata are
   family aliases, checked over the metadata itself, and a roster of them,
   where one is kept, is generated from it; a routing configuration's model
-  table names only models whose tier the configuration loader can tell
+  table names, on a runtime with a list of known families, only models whose
+  tier its loader can tell
   ([model routing policy](reference/model-routing-policy.md)). Skills the
   repository maintains follow written [authoring rules](#skills).
   Instructions and skills that rely on a runtime-specific capability name its

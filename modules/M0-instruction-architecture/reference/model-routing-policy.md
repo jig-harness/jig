@@ -11,16 +11,17 @@ by writing its own policy page (this file is a skeleton).
 
 ## Invariant
 
-> A [model tier](../../../GLOSSARY.md) is declared only at one of three
+> A [model tier](../../../GLOSSARY.md) is declared only at one of the
 > [declaration points](#declaration-points-and-the-baseline): an agent's or a
 > skill's metadata and, for a judgment pass inside a skill, an explicit model
 > setting in that skill's configuration, both always as a
 > [family alias](../../../GLOSSARY.md), never as a versioned model id; and
 > the repository's routing configuration's model table, which names, per
-> runtime, a family alias or a model id that the plugin's list of model
-> families or an explicit tier declaration in that configuration classifies.
-> A check over the metadata rejects anything else there, the configuration
-> loader refuses a table entry it cannot classify, and a
+> runtime, a family alias or a model id that the runtime's list of known
+> model families or an explicit tier declaration in that configuration
+> classifies. A check over the metadata rejects anything else there, the
+> routing configuration's loader refuses a table entry it cannot classify on
+> a runtime that has a list of known families, and a
 > [model roster](../../../GLOSSARY.md), where one is kept, is generated from
 > the metadata and checked for drift. Moving a tier for cost reasons needs a
 > measured [cost per completed task](../../../GLOSSARY.md), not an argument.
@@ -110,7 +111,7 @@ resolves to its current release (with the
 the runtime documents), while a versioned id freezes the pin on a model that
 is superseded unnoticed: the tier is the policy's decision, the release the
 vendor's. A valid alias is therefore no proof of which release ran. Prose
-may name a model descriptively but never assigns one. The authoritative
+may name a model descriptively but never assigns one. A pin's authoritative
 assignment is each agent's and skill's metadata (a `model:` field in its
 front matter, or the runtime's equivalent). A CI check reads that metadata
 directly, whether or not a roster file is generated. A value that selects
@@ -308,15 +309,18 @@ an unattended path, and again after a runtime upgrade
 
 ### Declaration points and the baseline
 
-A model's tier lives in exactly one of these declaration points, so it can be
-searched for and audited:
+Each assignment's tier lives in exactly one of these declaration points, so
+it can be searched for and audited. An explicit tier declaration in the
+routing configuration classifies a model for the routing table alone: a
+pin's tier follows from its family alias, whatever the routing configuration
+declares.
 
 | Surface | Where its tier is declared | What may be written there | Its check |
 |---------|----------------------------|---------------------------|-----------|
 | Agent | `model:` in the agent's metadata, rendered into the roster | a family alias, or a value that selects no model (an inheritance selector, an absent field) | the metadata check |
 | Skill that pins a model | `model:` in that skill's own metadata | the same | the metadata check |
 | Judgment pass inside a skill | an explicit model setting in that skill's configuration | a family alias | the metadata check |
-| Routing configuration's model table | the model each complexity tier of a runtime runs on, for every stage or one stage, and an explicit tier for a model the plugin's list of families does not name or tiers differently ([Jig: `routing.models`, `routing.stages`, `routing.model_tiers`](../../../plugin/CONFIGURATION.md#routing)) | a family alias, or a model id the plugin's list of families or an explicit tier declaration classifies; a runtime with no list of families takes any model name its launch can pass | the configuration loader, which refuses an unclassified model, conflicting tier declarations of one model, a Scout-tier model on any complexity tier, and a stricter complexity tier on a lower M0 tier than a lighter one, before any launch reads the table |
+| Routing configuration's model table | the model each complexity tier of a runtime runs on, for every stage or one stage, and an explicit tier for a model the plugin's list of families does not name or tiers differently ([Jig: `routing.models`, `routing.stages`, `routing.model_tiers`](../../../plugin/CONFIGURATION.md#routing)) | a family alias, or a model id the plugin's list of families or an explicit tier declaration classifies; a runtime with no list of families takes any model name its launch can pass | the configuration loader, which, on a runtime with a list of families, refuses an unclassified model, conflicting tier declarations of one model, a Scout-tier model on any complexity tier, and a stricter complexity tier on a lower M0 tier than a lighter one, before any launch reads the table |
 
 #### Where a pin and the routing table meet
 
@@ -333,7 +337,9 @@ skill passing the model the routing table selects. Such a forward from the
 routing table is not an invocation-time override, on two conditions: it fills
 only a field the effective definition leaves open, so an agent's or a skill's
 own pin is kept and the routing table never replaces it; and the value is the
-one the table names, never one the caller chose. A
+one the table names, never one the caller chose. Where the delegated runtime's
+model field takes only a family alias, an exact model id the table names is
+refused before the delegation, never replaced by an alias the caller picks. A
 documented built-in default is allowed only as the fallback when neither a
 configured nor routed value applies. A persistent setting that selects an
 invocation model for a Judgment pass is a skill configuration declaration,

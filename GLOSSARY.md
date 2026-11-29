@@ -1999,13 +1999,13 @@ make, use the entry's term instead.
   declaration points, and nowhere else. In agent and skill metadata (and a
   skill's judgment-pass setting) the tier follows from the model pin, a
   *family alias*; a separately declared tier is checked only where the
-  metadata carries one. The routing configuration's model table is the
-  other declaration point: it declares no pin, but names per runtime the
+  metadata carries one. The routing configuration's model table is a
+  further declaration point: it declares no pin, but names per runtime the
   model each *complexity tier* runs on, a family alias or an exact model
-  identifier, and the configuration loader refuses one whose tier it cannot
-  tell. A model the dispatcher passes from that table fills only a model
-  field an agent's or a skill's definition leaves open, so it never
-  overrides a pin. For one runtime, every surviving declaration of the
+  identifier; on a runtime with a list of known families, the configuration
+  loader refuses one whose tier it cannot tell. A model the dispatcher or a
+  skill passes from that table fills only a model field an agent's or a
+  skill's definition leaves open, so it never overrides a pin. For one runtime, every surviving declaration of the
   same family or exact identifier — from `routing.model_tiers` or its older
   spelling `routing.family_tiers` — must agree on its tier; conflicting
   declarations are refused. A listed family alias or release identifier uses
