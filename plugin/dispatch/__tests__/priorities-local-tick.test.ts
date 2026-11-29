@@ -14,6 +14,7 @@ import { privateTempDir } from "../../../lib/test-helpers/private-dir.ts";
 import { PRIORITIES_FILE } from "../../shared/priorities/record.ts";
 import { dump } from "../../shared/yaml.ts";
 import type { QueueIssue } from "../../skills/do-item/scripts/lib/tracker/port.ts";
+import { localPrioritiesCheck } from "../component.ts";
 import { priorityLines } from "../lib/priorities-lines.ts";
 import {
   preparePriorities,
@@ -350,5 +351,34 @@ describe("the host's individual priorities file in the tick", () => {
     expect(part(r).enforced?.starts.every((s) => s.objective === null)).toBe(
       true,
     );
+  });
+});
+
+describe("jig doctor's check of the individual priorities file", () => {
+  it("passes an absent file and a valid one", () => {
+    const h = host();
+    const absent = localPrioritiesCheck({ JIG_HOME: h.jigHome });
+    expect(absent).toMatchObject({
+      id: "dispatch:priorities-local",
+      status: "pass",
+    });
+    expect(absent.detail).toContain("is absent");
+    writeLocal(
+      h,
+      individual("core", { epics: [{ scope: SLUG, labels: ["core-goal"] }] }),
+    );
+    const valid = localPrioritiesCheck({ JIG_HOME: h.jigHome });
+    expect(valid.status).toBe("pass");
+    expect(valid.detail).toContain("an individual record, revision 4");
+  });
+
+  it("fails a file the tick would refuse, with why and the fix", () => {
+    const h = host();
+    const path = writeLocal(h, individual("core", { epics: [] }));
+    const check = localPrioritiesCheck({ JIG_HOME: h.jigHome });
+    expect(check.status).toBe("fail");
+    expect(check.detail).toContain("must be a non-empty list");
+    expect(check.detail).toContain("blocks objective allocation on this host");
+    expect(check.fix).toContain(`fix or remove ${path}`);
   });
 });

@@ -17,6 +17,7 @@ import {
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts";
+import { privateTempDir } from "../../../lib/test-helpers/private-dir.ts";
 import { checkMain, printable } from "../check-command.ts";
 import {
   checkConfiguration,
@@ -164,6 +165,63 @@ describe("jig dispatch check fails with the tick's message", () => {
     } finally {
       w.close();
     }
+  });
+});
+
+describe("jig dispatch check and the host's individual priorities file", () => {
+  /** A Jig home the host-file reader trusts, holding `text` as the individual file. */
+  function jigHomeWith(text: string): { home: string; root: string } {
+    const root = privateTempDir("config-check-local-");
+    if (root === null) throw new Error("no private temporary directory here");
+    const home = join(root, ".jig");
+    mkdirSync(home, { mode: 0o700 });
+    writeFileSync(join(home, "priorities.local.yaml"), text, { mode: 0o600 });
+    return { home, root };
+  }
+
+  async function checkWith(text: string) {
+    const w = world();
+    const { home, root } = jigHomeWith(text);
+    try {
+      w.setConfig(TRACKER);
+      checkout(w, { ".config/jig.yaml": TRACKER });
+      return await w.dispatch(["check"], undefined, { JIG_HOME: home });
+    } finally {
+      w.close();
+      rmSync(root, { recursive: true, force: true });
+    }
+  }
+
+  it("passes a valid file and names it", async () => {
+    const run = await checkWith(
+      [
+        "level: individual",
+        "scope: me",
+        "revision: 2",
+        "objectives:",
+        "  - id: mine",
+        "    class: core",
+        "    purpose: p",
+        "    endState: e",
+        "    owner: me",
+        "    epics:",
+        `      - scope: ${SLUG}`,
+        '        keys: ["#1"]',
+        "",
+      ].join("\n"),
+    );
+    expectSpawnExit(run, 0);
+    expect(run.stdout).toContain("individual priorities file");
+    expect(run.stdout).toContain("reads (revision 2)");
+    expect(run.stdout).toContain("the tick reads the configuration");
+  });
+
+  it("fails a file the tick would refuse, with why", async () => {
+    const run = await checkWith("level: [individual\n");
+    expectSpawnExit(run, 1);
+    expect(run.stderr).toContain("jig dispatch check: host priorities:");
+    expect(run.stderr).toContain("is not YAML");
+    expect(run.stderr).toContain("blocks objective allocation on this host");
   });
 });
 
