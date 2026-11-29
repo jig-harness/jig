@@ -197,9 +197,9 @@ export type Opened =
 /** Total and launch-specific allowances count notices once. */
 function openAllowance(state: ApplyState) {
   const done = state.opened ?? 0;
-  const keeps = state.machine.repositories.some((r) =>
-    r.stages.includes("notify"),
-  );
+  const keeps =
+    state.runtime.name !== "process" &&
+    state.machine.repositories.some((r) => r.stages.includes("notify"));
   const budget = state.machine.opensPerTick ?? OPENS_PER_TICK;
   return {
     done,
@@ -254,7 +254,7 @@ function takeOpen(
 
 /**
  * Open a workspace through the runtime, within the tick's budget: a tick opens
- * at most `opens_per_tick`, one of them kept for the notices workspace, and a
+ * at most `opens_per_tick`, one of them kept when Orca writes a notices card, and a
  * launch that needs another waits for the next tick rather than run past the
  * deadline the timer gives it. A follow-up's open (`lane`) is counted against
  * `followup_opens_per_tick` instead, never against the launches' or notices'.

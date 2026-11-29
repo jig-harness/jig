@@ -42,13 +42,14 @@ it.skipIf(process.platform === "win32")(
       git("commit", "-q", "--allow-empty", "-m", "fixture");
       for (let i = 0; i < WORKTREES; i++)
         git("worktree", "add", "-q", "-b", `b${i}`, join(root, `wt${i}`));
+      const holder = join(root, "wt3");
       const fixture = join(root, "fixture.ts");
       writeFileSync(
         fixture,
         `
 import { processRuntime } from ${JSON.stringify(resolve(import.meta.dir, "../lib/runtime/process.ts"))};
 const calls: string[][] = [];
-const holder = ${JSON.stringify(join(root, "wt3"))};
+const holder = ${JSON.stringify(holder)};
 const runtime = processRuntime(
   { runtimeTimeoutMs: 8_000, workspaceTimeoutMs: 8_000 },
   async (argv) => {
@@ -65,11 +66,32 @@ const listed = await runtime.sessions(
   { keys: null, branchPattern: "", pullRequests: [] },
 );
 if (!listed.ok) throw new Error(listed.reason);
+const bounded = processRuntime(
+  { runtimeTimeoutMs: 50, workspaceTimeoutMs: 8_000 },
+  async (argv) => argv.length === 3
+    ? { status: 0, stdout: "/proc/4242\\t" + holder + "/sub\\n", stderr: "" }
+    : new Promise(() => {}),
+);
+const watchdog = setTimeout(() => { throw new Error("carrier probe exceeded the scan deadline"); }, 1_000);
+const boundedListing = await bounded.sessions(
+  { path: ${JSON.stringify(repo)}, slug: "example-org/example-repo", defaultBranch: "main" },
+  { keys: null, branchPattern: "", pullRequests: [] },
+);
+clearTimeout(watchdog);
+if (!boundedListing.ok) throw new Error(boundedListing.reason);
 console.log(JSON.stringify({
   // The listing takes three words; a carrier probe adds its entry and pids.
   calls: calls.filter((c) => c.length === 3).length,
   carrierProbes: calls.filter((c) => c.length > 3).length,
   trees: listed.workspaces.length,
+  timedOutHolder: boundedListing.workspaces.find((w) => w.path === holder)?.unverifiableTerminals,
+  timedOutReason: boundedListing.workspaces.find((w) => w.path === holder)?.unverifiableReason,
+  timedOutReasons: Object.fromEntries(
+    boundedListing.workspaces.map((w) => [
+      w.path.split("/").pop(),
+      w.unverifiableReason,
+    ]),
+  ),
   unverifiable: Object.fromEntries(
     listed.workspaces.map((w) => [w.path.split("/").pop(), w.unverifiableTerminals]),
   ),
@@ -84,6 +106,13 @@ console.log(JSON.stringify({
       const seen = JSON.parse(child.stdout.toString().trim());
       expect(seen.trees).toBe(WORKTREES + 1);
       expect(seen.calls).toBe(1);
+      expect(seen.timedOutHolder).toBe(1);
+      expect(seen.timedOutReason).toBe(
+        "the carrier probe reached the runtime scan deadline",
+      );
+      expect(seen.timedOutReasons).toEqual({
+        wt3: "the carrier probe reached the runtime scan deadline",
+      });
       // Only the one tree with a holder asks which of them its hook started.
       expect(seen.carrierProbes).toBe(1);
       // Each worktree is judged on the one answer: only the one a process works in has a terminal.
@@ -100,7 +129,7 @@ console.log(JSON.stringify({
       rmSync(root, { recursive: true, force: true });
     }
   },
-  30_000,
+  90_000,
 );
 
 it.skipIf(process.platform === "win32")(
