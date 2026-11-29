@@ -301,6 +301,27 @@ it.skipIf(process.platform === "win32")(
 );
 
 it.skipIf(process.platform === "win32")(
+  "starts no legacy subscription launch when the machine file cannot establish withheld names",
+  async () => {
+    const w = world();
+    current = w;
+    const id = "20261123T080000Z-abcdef25";
+    earlierRecord(w, {
+      id,
+      account: "subscription",
+      token: "the-token",
+    });
+    const { stdout, stderr, exitCode } = await runWrapper(w, id);
+    expectSpawnExit({ exitCode, stdout, stderr }, 2);
+    expect(stderr).toContain("legacy subscription launch");
+    expect(stderr).toContain("nothing started");
+    expect(exitWritten(w, id)).toBe(true);
+    expect(driveRuns(w)).toEqual([]);
+  },
+  60_000,
+);
+
+it.skipIf(process.platform === "win32")(
   "starts no provider launch when the machine file does not read, since the names no pass may carry are unknown",
   async () => {
     const w = world();

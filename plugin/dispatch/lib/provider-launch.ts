@@ -166,12 +166,16 @@ async function openOnMachine(
           ]),
         ]
       : admittedWithheld;
-  // Subscription launches never resolve a provider credential.  Older
-  // subscription records predate `credentialEnv`; they remain safe to run
-  // when the machine file cannot be read because they have no
-  // credential-command variables to withhold.
+  // Subscription launches never resolve a provider credential. A legacy
+  // record without its admitted list cannot prove which inherited variables
+  // must be withheld when the machine file cannot be read.
   if (record.provider === undefined) {
-    openLaunch(record.id, withheld ?? []);
+    if (withheld === undefined)
+      return failed(
+        "changed",
+        "the machine file does not read and this legacy subscription launch has no admitted credential variable list",
+      );
+    openLaunch(record.id, withheld);
     return ok(undefined);
   }
   if (withheld === undefined)
