@@ -68,6 +68,21 @@ describe("a Claude Code pass at the rearm stage", () => {
     });
   });
 
+  it("refuses a malformed stage row instead of reading it as an absent cell", () => {
+    for (const models of [
+      null,
+      { "claude-code": null },
+      { "claude-code": { standard: null } },
+    ])
+      expect(() =>
+        configuredPassModel(
+          "rearm",
+          () => ({ routing: { stages: { rearm: { models } } } }),
+          unset,
+        ),
+      ).toThrow();
+  });
+
   it("keeps the sonnet default outside a stage and at a stage whose row sets no standard cell", () => {
     expect(configuredPassModel(undefined, rearm, unset).model).toBe("sonnet");
     expect(configuredPassModel("followup", rearm, unset).model).toBe("sonnet");

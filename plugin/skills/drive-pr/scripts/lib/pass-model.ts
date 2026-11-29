@@ -198,12 +198,19 @@ function namesStageCell(
     typeof node === "object" && node !== null
       ? (node as Record<string, unknown>)[key]
       : undefined;
-  const routing = walk(values, "routing");
-  const row = walk(
-    walk(walk(walk(routing, "stages"), stage), "models"),
-    runtime,
+  const models = walk(
+    walk(walk(walk(values, "routing"), "stages"), stage),
+    "models",
   );
-  return walk(row, PASS_TIER) != null || walk(row, "execution") != null;
+  // A present but malformed `models` or runtime row is routed to validation,
+  // which refuses it, rather than read as an absent cell.
+  if (models === undefined) return false;
+  if (typeof models !== "object" || models === null) return true;
+  const row = (models as Record<string, unknown>)[runtime];
+  if (row === undefined) return false;
+  if (typeof row !== "object" || row === null) return true;
+  const tiers = row as Record<string, unknown>;
+  return PASS_TIER in tiers || "execution" in tiers;
 }
 
 /** A Codex pass's model as the configuration asks for it; `model` is `null` when Codex's own configuration decides. */
