@@ -55,7 +55,7 @@ with the review.
 |--------|---------------|
 | [Declared priorities, a progress review and the overview](priorities-and-overview.md) | 58; Later: the overview |
 | [Scheduled-failure reconciliation](scheduled-failure-reconciliation.md) | Later: reusable M11 reconciler |
-| [Reflection stores](reflection.md) | Later: the Jira store |
+| [Reflection stores](reflection.md) | Later: the Jira store; not planned: a remote class vocabulary |
 | [The audit experience](audit-experience.md) | 8 |
 | [The jig-harness.dev website](website.md) | 18; 52 |
 | [Merge conflicts, measured](merge-conflicts.md) | 22 |
