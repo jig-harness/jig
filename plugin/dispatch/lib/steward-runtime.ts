@@ -27,7 +27,7 @@ const PREFIX = "jig-steward-";
 /** A copy whose owner is gone is reclaimed after this long: a pass that outlives its supervisor ends well inside it. */
 const ABANDONED_AFTER_MS = 24 * 60 * 60 * 1000;
 const SPECIFIER =
-  /(?:\bfrom\s*|\bimport\s*\(?\s*|\brequire\(\s*)["'](\.{1,2}\/[^"']+)["']/g;
+  /(?:\bfrom\s*|\bimport[\s(]*|\brequire\(\s*)["'](\.{1,2}\/[^"']+)["']/g;
 
 /** The relative imports of the entries, followed through the copy, that do not resolve to a file. */
 export function missingImports(root: string, entries: string[]): string[] {
@@ -61,7 +61,7 @@ export function missingImports(root: string, entries: string[]): string[] {
       else queue.push(found);
     }
   }
-  return [...missing].sort();
+  return [...missing].sort((a, b) => a.localeCompare(b));
 }
 
 function alive(pid: number): boolean {
