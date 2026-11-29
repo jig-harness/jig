@@ -2,7 +2,7 @@
 import type { QueueIssue } from "../../skills/do-item/scripts/lib/tracker/port.ts";
 import type { Action, WantedItem } from "../lib/types.ts";
 
-export function queueIssue(key: string, label: string | null): QueueIssue {
+function queueIssue(key: string, label: string | null): QueueIssue {
   return {
     identifier: key,
     title: `item ${key}`,
