@@ -8,31 +8,100 @@
  * A module the worker loads holds `JOB_NAMES` and `jobHandlers`; a test
  * hands the worker one of its own.
  */
-import { ok } from "../../shared/outcome.ts";
+import { Defect, failed, ok, type Outcome } from "../../shared/outcome.ts";
 import { DIRECTORY_PARTITION } from "../core/partitions.ts";
 import type { HubPorts } from "../core/ports.ts";
 import type { JobHandler } from "../core/scheduling.ts";
 import { TRIM_JOB, trimmingHandler } from "../core/trimming.ts";
+import { gt } from "../../shared/vendor/drizzle.mjs";
+import { inFlightReads } from "../storage/schema.ts";
+import type { HubSqlite } from "./sqlite.ts";
 
 /** What a module of jobs gives the worker and the scheduler. */
 export interface JobModule {
   readonly JOB_NAMES: readonly string[];
-  jobHandlers(ports: HubPorts): ReadonlyMap<string, JobHandler>;
+  jobHandlers(
+    ports: HubPorts,
+    sqlite: HubSqlite,
+  ): ReadonlyMap<string, JobHandler>;
+}
+
+/** Partitions read per query, so the worker's event loop turns between batches. */
+const LISTING_BATCH = 500;
+
+/** One bounded page of partitions after `after`, in order. */
+function listBatch(
+  sqlite: HubSqlite,
+  after: string,
+): Outcome<string[], "unavailable"> {
+  try {
+    return ok(
+      sqlite.db
+        .selectDistinct({ partition: inFlightReads.partition })
+        .from(inFlightReads)
+        .where(gt(inFlightReads.partition, after))
+        .orderBy(inFlightReads.partition)
+        .limit(LISTING_BATCH)
+        .all()
+        .map((row) => row.partition),
+    );
+  } catch (thrown) {
+    const message = thrown instanceof Error ? thrown.message : String(thrown);
+    if (sqlite.classify(thrown) === "unavailable")
+      return failed(
+        "unavailable",
+        `cannot list partitions for trimming: ${message}`,
+        thrown,
+      );
+    throw new Defect(`listing partitions for trimming threw: ${message}`, {
+      cause: thrown,
+    });
+  }
 }
 
 export const JOB_NAMES: readonly string[] = [TRIM_JOB];
 
-/**
- * The handlers by name. The trimming job walks the directory partition: the
- * repositories' and hosts' partitions join its list when enrollment and
- * the world view first write them.
+/** The process store discovers partitions from in-flight reads, the only table
+ * with a retention rule. Add each new retained table to this listing.
+ * A partition created after the listing is picked up on the next sweep.
  */
-export function jobHandlers(ports: HubPorts): ReadonlyMap<string, JobHandler> {
+export function jobHandlers(
+  ports: HubPorts,
+  sqlite: HubSqlite,
+): ReadonlyMap<string, JobHandler> {
   return new Map([
     [
       TRIM_JOB,
       trimmingHandler(ports, {
-        partitions: async () => ok([DIRECTORY_PARTITION]),
+        partitions: async (context) => {
+          const found: string[] = [];
+          let after = "";
+          for (;;) {
+            if (
+              context.signal.aborted ||
+              ports.clock.now() >= context.deadlineAt
+            )
+              return {
+                ok: false,
+                failure: {
+                  code: "aborted",
+                  reason: "partition listing stopped",
+                },
+              };
+            const rows = listBatch(sqlite, after);
+            if (!rows.ok) return rows;
+            found.push(...rows.value);
+            const last = rows.value.at(-1);
+            if (rows.value.length < LISTING_BATCH || last === undefined) break;
+            after = last;
+            // The query is synchronous: hand the thread back so its messages run.
+            await new Promise<void>((resolve) => setTimeout(resolve, 0));
+          }
+          return ok([
+            DIRECTORY_PARTITION,
+            ...found.filter((partition) => partition !== DIRECTORY_PARTITION),
+          ]);
+        },
       }),
     ],
   ]);

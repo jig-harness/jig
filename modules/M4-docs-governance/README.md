@@ -52,7 +52,7 @@ Knowledge moves up three layers, each promoting into the next:
    as related, a warning that never blocks.
 3. **Honest freshness dates** — a diff-aware gate requires `last_updated` to
    advance whenever a doc's body changes. Generators that write into the docs
-   tree stamp the date [sticky](../../GLOSSARY.md): advanced in UTC only when
+   tree stamp the date [sticky](../../GLOSSARY.md#sticky-stamping): advanced in UTC only when
    their output changed, so they neither break the gate nor churn dates.
 4. **De-scarring rule + scar lint** — an approved doc is a clean statement of
    current truth; review findings and correction traces (strikethroughs,

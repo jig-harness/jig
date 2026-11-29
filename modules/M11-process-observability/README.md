@@ -32,7 +32,7 @@ only how they last finished.
 > that is provisioned but dark (fail-open, `TODO`, unset) is treated as worse
 > than absent and fails a gate. Dashboards make process **drift visible**, and
 > **measurements drive promote/demote decisions** for gates and review
-> [lenses](../../GLOSSARY.md) — a promotion must cite a recorded measurement
+> [lenses](../../GLOSSARY.md#review-lens) — a promotion must cite a recorded measurement
 > from a **provably live** instrument before autonomy increases.
 
 > Every **scheduled job** declares the **cadence** it is expected to produce a
