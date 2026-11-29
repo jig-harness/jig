@@ -16,6 +16,7 @@ import { swallow } from "../errors.ts";
 import { failed } from "../outcome.ts";
 import { resolved, tokenFingerprint, unresolved } from "./account-identity.ts";
 import { routeWords } from "./route-words.ts";
+import { claudeCodeUsage } from "./transcript-usage.ts";
 import type {
   AccountIdentity,
   AgentHarness,
@@ -150,7 +151,7 @@ const capabilities: HarnessCapabilities = {
   slashCommands: true,
   permissionModes: true,
   structuredQuestion: true,
-  usage: false,
+  usage: true,
   classifyStop: false,
 };
 
@@ -215,7 +216,7 @@ export const claudeCode: AgentHarness = {
   wallReader: NAME,
   sessionIdIn: () => null,
   transcript,
-  usage: () => NOT_SUPPLIED("usage"),
+  usage: claudeCodeUsage,
   classifyStop: () => NOT_SUPPLIED("stop classification"),
   capabilities,
 };

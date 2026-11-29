@@ -25,6 +25,7 @@ import {
 } from "./lib/launches.ts";
 import { existingStateDb } from "./lib/state.ts";
 import { retryable } from "./lib/stuck-launches.ts";
+import { giveBackLaunch } from "./lib/provider-spend.ts";
 import { stateRoot, takeTickLock } from "./receipts.ts";
 
 /** A tick holds the lock: try again once it is done. */
@@ -80,6 +81,9 @@ export async function clearMain(
       );
       return 2;
     }
+    // A launch that never started gives its reservation back; one that may have run keeps it.
+    if (row.record !== null && row.state.kind === "pending")
+      giveBackLaunch(row.record);
     const state = row.record === null ? "unreadable" : row.state.kind;
     console.log(JSON.stringify({ record: id, cleared: true, state }));
     return 0;

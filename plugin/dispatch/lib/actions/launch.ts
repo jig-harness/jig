@@ -4,6 +4,7 @@ import { identityOf } from "./account-identity.ts";
 import { allowListOf } from "./provider-check.ts";
 import type { AllowList } from "../provider-allow.ts";
 import { stampProvider } from "../provider-launch.ts";
+import { giveBackLaunch, reserveLaunch } from "../provider-spend.ts";
 import { accountLaunchOrdinal } from "../account-ordinal.ts";
 import {
   type CodexOptIn,
@@ -395,6 +396,7 @@ function releasable(record: LaunchRecord): boolean {
 /** Release the slot of a record the runtime answered it started nothing for. */
 function release(state: ApplyState, record: LaunchRecord): void {
   removeRecord(record.id, state.root);
+  giveBackLaunch(record);
   state.records = state.records.filter((r) => r.record.id !== record.id);
   const slots = slotsOf(state.table, record);
   if (slots !== undefined && !sharesSlot(state, record)) slots.held -= 1;
@@ -850,22 +852,30 @@ async function changedWhileOpening(
 
 /**
  * Write the record and hold its slot, before anything that acts for it:
- * from here on the record holds its stage and its account's slot.
+ * from here on the record holds its stage and its account's slot. Returns
+ * false, with nothing written or held, when a capped account's reservation
+ * was not kept: the launch is refused rather than run unreserved.
  */
 export function holdRecord(
   state: ApplyState,
   record: LaunchRecord,
   slots: Slots,
-): void {
+): boolean {
   record.accountLaunchOrdinal = accountLaunchOrdinal(state.records, record) + 1;
   stampProvider(record, slots.account);
+  if (!reserveLaunch(slots, record, currentMs())) return false;
   if (state.runtime.name === "process") record.runtime = "process";
   else delete record.runtime;
   writeRecord(record, state.root);
   if (!sharesSlot(state, record)) slots.held += 1;
   state.records.push({ record, state: { kind: "pending" }, result: null });
   state.last = slots.account.name;
+  return true;
 }
+
+/** Why a launch is refused when its provider reservation could not be kept. */
+export const RESERVATION_NOT_KEPT =
+  "the provider spend reservation could not be recorded, so the launch is not started";
 
 /** Give back the slot and remove the record of a held launch that is not going ahead. */
 export function dropRecord(state: ApplyState, record: LaunchRecord): void {
@@ -883,6 +893,7 @@ export function dropPendingRecord(
 ): boolean {
   if (!removeRecordIf(record.id, { claim: null, exit: null }, state.root, true))
     return false;
+  giveBackLaunch(record);
   state.records = state.records.filter((r) => r.record.id !== record.id);
   const slots = slotsOf(state.table, record);
   if (slots !== undefined && !sharesSlot(state, record)) slots.held -= 1;
@@ -942,7 +953,16 @@ export async function startRecord(
   slots: Slots,
   claimer?: LaunchClaimer,
 ): Promise<LaunchOutcome> {
-  holdRecord(state, record, slots);
+  if (!holdRecord(state, record, slots)) {
+    return {
+      target: targetOfRecord(record),
+      action: record.action,
+      outcome: "refused",
+      account: record.account,
+      record: null,
+      detail: RESERVATION_NOT_KEPT,
+    };
+  }
   const taken = claimer === undefined ? null : await claimer.claim(record);
   if (taken !== null && "refused" in taken) {
     if (record.cancelledAt !== undefined) dropPendingRecord(state, record);
