@@ -491,7 +491,7 @@ async function competing(
     ? sessions.workspaces.find((w) => joined(w) && w.unverifiableTerminals > 0)
     : undefined;
   if (unread !== undefined)
-    return `workspace ${unread.path} has ${unread.unverifiableTerminals} terminal(s) whose agents the runtime cannot report`;
+    return `workspace ${unread.path} has ${unread.unverifiableTerminals} terminal(s) whose agents the runtime cannot report${unread.unverifiableReason === undefined ? "" : `: ${unread.unverifiableReason}`}`;
   const own = record.workspace?.id;
   const rivals =
     held.kind === "running" ? held.workspaces.filter((w) => w.id !== own) : [];

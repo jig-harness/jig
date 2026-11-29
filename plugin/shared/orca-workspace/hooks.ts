@@ -31,6 +31,8 @@ export const CREATE_HOOK_MARK = "jig-orca-create-hook";
  * wait for the mark.
  */
 export const CREATE_HOOK_CLAIM = `${CREATE_HOOK_MARK}.claim`;
+/** The file whose modification time bounds the current create hook run. */
+export const CREATE_HOOK_STARTED = "started";
 
 /** What is at a path on the host, or that nothing is. */
 export type PathKind = "file" | "directory" | "other" | "absent";
@@ -231,6 +233,11 @@ function runClaimedHook(
 ): void {
   port.host.log(`… running ${HOOKS_DIR}/create`);
   try {
+    const started = port.host.run(["touch", `${claim}/${CREATE_HOOK_STARTED}`]);
+    if (started.status !== 0)
+      throw new OrcaError(
+        `could not record the create hook start: ${output(started)}`,
+      );
     port.runHook(port.host, path, hook, `${claim}/hook`);
   } catch (error) {
     const reason = error instanceof Error ? error.message : String(error);

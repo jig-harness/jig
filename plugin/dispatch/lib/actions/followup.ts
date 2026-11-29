@@ -572,7 +572,7 @@ async function sessionsFree(
     : undefined;
   if (unread !== undefined)
     return {
-      wait: `workspace ${unread.path} has ${unread.unverifiableTerminals} terminal(s) whose agents the runtime cannot report`,
+      wait: `workspace ${unread.path} has ${unread.unverifiableTerminals} terminal(s) whose agents the runtime cannot report${unread.unverifiableReason === undefined ? "" : `: ${unread.unverifiableReason}`}`,
       workspace: unread.path,
     };
   if (held.kind === "running")
