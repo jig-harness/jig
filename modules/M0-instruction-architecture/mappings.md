@@ -431,9 +431,17 @@ against the vendor's current lineup and pricing before relying on them.
 The `jig` plugin keeps these families, each with the model it names today
 and its tier, in one list,
 [`plugin/shared/model-families.ts`](../../plugin/shared/model-families.ts),
-which a release updates. Its routing loader reads the list: no complexity
-tier of an implementer's route maps to a Scout family, and a Judgment
-family is no tier's default
+which a release updates. Jig's routing configuration's model table
+(`routing.models` and `routing.stages`, with `routing.model_tiers`, or its
+older spelling `routing.family_tiers`, to classify a model the list does not
+name or to tier a listed family differently, the Scout restriction still
+applying) is the policy's
+[routing declaration point](reference/model-routing-policy.md#declaration-points-and-the-baseline),
+and its routing loader is that point's check: it reads the list, refuses a
+model on a runtime with a list that neither the list nor a
+`routing.model_tiers` (or `routing.family_tiers`) entry classifies, maps no complexity tier of an
+implementer's route to a Scout family, and gives no tier a Judgment family
+by default
 ([CONFIGURATION.md § `routing`](../../plugin/CONFIGURATION.md#routing)).
 
 Long prompts can cost more than their length suggests: Anthropic's pricing
@@ -461,7 +469,10 @@ checked 2026-10; re-check after a CLI upgrade.
   assigns a model outside the metadata the check reads, so the policy
   forbids it: route through a definition that carries the pin instead. A
   value the caller reads from that checked metadata or skill configuration
-  and forwards unchanged declares nothing new and is allowed.
+  and forwards unchanged declares nothing new and is allowed, and so is the
+  model the routing configuration's model table selects, passed only where
+  the definition's own `model:` leaves the field open
+  ([where a pin and the routing table meet](reference/model-routing-policy.md#where-a-pin-and-the-routing-table-meet)).
 - **A subagent in the session's own family.** A family alias in a subagent's
   `model:` front matter, or in the model passed when it is invoked, resolves
   to the session's exact model, not the family's current release, when the
