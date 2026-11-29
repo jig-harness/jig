@@ -141,11 +141,7 @@ import {
   passCommand,
 } from "../skills/drive-pr/scripts/lib/pass-command.ts";
 import { DRIVE_EXIT } from "../skills/drive-pr/scripts/lib/status/terminal-states.ts";
-import { run } from "../shared/proc.ts";
-import {
-  driveState,
-  driveTs,
-} from "../skills/drive-pr/scripts/lib/driver/paths.ts";
+import { driveTs } from "../skills/drive-pr/scripts/lib/driver/paths.ts";
 import * as providerLaunch from "./lib/provider-launch.ts";
 import {
   claimRecord,
@@ -184,6 +180,8 @@ import { writeUnwritten } from "./lib/unwritten-result.ts";
 import { stateRoot } from "./receipts.ts";
 import { DEFAULT_STARTUP_THRESHOLD } from "./lib/failures.ts";
 import { writeWall } from "./lib/walls.ts";
+import { tryWriteWall } from "./lib/drive-wall.ts";
+import { settleProviderEnd } from "./lib/provider-pass-end.ts";
 import {
   failedStartup,
   passedStartupWindow,
@@ -200,7 +198,7 @@ import {
   recordWorkingStartup,
 } from "./lib/account-startup.ts";
 import { forgetClaudeSignIn } from "./lib/claude-sign-in.ts";
-import { currentIso, currentMs, isoFromMs, parseMs } from "../shared/time.ts";
+import { currentIso, currentMs, isoFromMs } from "../shared/time.ts";
 
 const CLAIMED = 3;
 
@@ -275,71 +273,6 @@ function driveScript(): string {
 
 /** How much of a drive's usage message its exit keeps. */
 const USAGE_CHARS = 600;
-/** The reset in the drive state's quota park, read under the same trusted startup as the drive: the state script runs in the consumer's workspace. */
-async function parkedReset(pr: number): Promise<string | null> {
-  const done = await run(
-    [
-      process.execPath,
-      "--no-env-file",
-      `--config=${BUNFIG}`,
-      driveState,
-      "get",
-      String(pr),
-    ],
-    { stderr: "pipe", timeoutSec: 120 },
-  );
-  if (done.code !== 0) return null;
-  try {
-    const state: unknown = JSON.parse(done.stdout);
-    const park = (state as { quotaPark?: { resetAt?: unknown } } | null)
-      ?.quotaPark;
-    return typeof park?.resetAt === "string" ? park.resetAt : null;
-  } catch (error) {
-    swallow(error, "drive-state.ts get printed no JSON");
-    return null;
-  }
-}
-
-/** The reset the drive recorded for its park, when it is still ahead. */
-async function recordedReset(
-  pr: number,
-  nowMs: number,
-): Promise<string | null> {
-  const reset = await parkedReset(pr);
-  return reset !== null && parseMs(reset) > nowMs ? reset : null;
-}
-
-async function writeAccountWall(
-  record: LaunchRecord & { pr: number },
-): Promise<void> {
-  const now = currentMs();
-  const reset = await recordedReset(record.pr, now);
-  const path = writeWall({
-    account: record.account,
-    vendor: record.vendor,
-    configDir: record.configDir,
-    resetAt: reset ?? isoFromMs(now + record.wallBackoffMs),
-    source:
-      reset === null
-        ? `no reset recorded; wall_backoff from ${isoFromMs(now)}`
-        : `the drive's quota park on PR #${record.pr}`,
-  });
-  console.error(`jig dispatch run: ${record.account} is walled (${path})`);
-}
-
-/** Whether the account's wall was recorded; a failure is the exit's to carry, not a reason to lose the exit. */
-async function tryWriteWall(
-  record: LaunchRecord & { pr: number },
-): Promise<boolean> {
-  try {
-    await writeAccountWall(record);
-    return true;
-  } catch (error) {
-    swallow(error, `the wall of ${record.account} could not be recorded`);
-    return false;
-  }
-}
-
 /**
  * What a record starts: a drive's pass, a follow-up's or a pickup's pass
  * with the host's `drive.pass_args` (read in the workspace, which is the
@@ -852,6 +785,7 @@ async function publishEnd(
   // The wall first: once the exit is published the record no longer holds its
   // slot, and a tick in between would admit the walled account.
   const wallUnrecorded = !(await wallRecorded(record, code));
+  settleProviderEnd(record, ran);
   recordFinishedExit(id, record, ran, wallUnrecorded);
   await endSharedClaim(id);
   await labelFollowupRun(id);

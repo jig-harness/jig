@@ -4,6 +4,7 @@ import { identityOf } from "./account-identity.ts";
 import { allowListOf } from "./provider-check.ts";
 import type { AllowList } from "../provider-allow.ts";
 import { stampProvider } from "../provider-launch.ts";
+import { giveBackLaunch, reserveLaunch } from "../provider-spend.ts";
 import { accountLaunchOrdinal } from "../account-ordinal.ts";
 import {
   type CodexOptIn,
@@ -395,6 +396,7 @@ function releasable(record: LaunchRecord): boolean {
 /** Release the slot of a record the runtime answered it started nothing for. */
 function release(state: ApplyState, record: LaunchRecord): void {
   removeRecord(record.id, state.root);
+  giveBackLaunch(record);
   state.records = state.records.filter((r) => r.record.id !== record.id);
   const slots = slotsOf(state.table, record);
   if (slots !== undefined && !sharesSlot(state, record)) slots.held -= 1;
@@ -859,6 +861,7 @@ export function holdRecord(
 ): void {
   record.accountLaunchOrdinal = accountLaunchOrdinal(state.records, record) + 1;
   stampProvider(record, slots.account);
+  reserveLaunch(slots, record, currentMs());
   if (state.runtime.name === "process") record.runtime = "process";
   else delete record.runtime;
   writeRecord(record, state.root);
@@ -883,6 +886,7 @@ export function dropPendingRecord(
 ): boolean {
   if (!removeRecordIf(record.id, { claim: null, exit: null }, state.root, true))
     return false;
+  giveBackLaunch(record);
   state.records = state.records.filter((r) => r.record.id !== record.id);
   const slots = slotsOf(state.table, record);
   if (slots !== undefined && !sharesSlot(state, record)) slots.held -= 1;

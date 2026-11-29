@@ -63,6 +63,12 @@ import {
   RESET_CLAUSE_RE,
 } from "./wallclock.ts";
 import { currentMs, parseMs } from "../../../../../shared/time.ts";
+import {
+  isWallRecord,
+  mayHoldWall,
+  onProviderAccount,
+  providerBlockOf,
+} from "./provider.ts";
 
 // The measured notice (this file's header comment) is a SELF-CONTAINED text
 // block — the phrase, then the reset clause, and nothing else. Every earlier
@@ -762,6 +768,7 @@ export const claudeAdapter: QuotaAdapter = {
     let best: QuotaBlock | null = null;
     let bestAt = -1;
     let bestPath = "";
+    const provider = onProviderAccount();
 
     // Only meaningful when the correlation names THIS adapter. A Codex
     // correlation says nothing about which Claude transcript is ours — the
@@ -865,10 +872,10 @@ export const claudeAdapter: QuotaAdapter = {
       }
       // Cheap reject before parsing tens of thousands of JSON lines: a
       // transcript with no rate-limit record anywhere cannot contribute one.
-      if (!body.includes('"rate_limit"')) continue;
+      if (!mayHoldWall(body, provider)) continue;
 
       for (const line of body.split("\n")) {
-        if (!line.includes('"rate_limit"')) continue;
+        if (!mayHoldWall(line, provider)) continue;
         let record: Record<string, unknown>;
         try {
           const parsed: unknown = JSON.parse(line);
@@ -885,15 +892,13 @@ export const claudeAdapter: QuotaAdapter = {
         // `error`/`isApiErrorMessage`/`apiErrorStatus`/`cwd`/`timestamp`/
         // text fields becomes authoritative account telemetry too.
         if (record.type !== "assistant") continue;
-        if (record.error !== "rate_limit") continue;
-        // The documented shape (this file's header comment) carries further
-        // discriminators alongside `error: "rate_limit"`:
+        // The documented shape (this file's header comment) carries the
+        // discriminators `error: "rate_limit"`,
         // `isApiErrorMessage: true` and `apiErrorStatus: 429`. Without them,
         // any record that merely reuses the `rate_limit` error string for an
         // unrelated reason becomes authoritative account telemetry — able to
         // manufacture a sleep/QUOTA_PARKED for an unrelated pass failure.
-        if (record.isApiErrorMessage !== true) continue;
-        if (record.apiErrorStatus !== 429) continue;
+        if (!isWallRecord(record, provider)) continue;
         if (!belongsToWorktree(record.cwd, opts.cwd)) continue;
         const ts =
           typeof record.timestamp === "string"
@@ -942,7 +947,9 @@ export const claudeAdapter: QuotaAdapter = {
 
         bestAt = ts;
         bestPath = path;
-        best = blockOf(record, ts, path);
+        best =
+          providerBlockOf(record, ts, path, claudeVendor, provider) ??
+          blockOf(record, ts, path);
       }
     }
     if (best === null && rejectedBySession > 0) {

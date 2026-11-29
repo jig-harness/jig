@@ -445,7 +445,7 @@ a vendor's plan through its signed-in configuration directory; a
 provider with the host's own key, named by a credential reference that the
 host's `credential_command` resolves at each launch, and its pass carries
 that one key and no other provider's. A provider account is reported as
-configured and not admitted while the provider admission hold stands; the hold comes off only once the spend-cap work lands together with the endpoint-routing, redaction and original-transcript work.
+configured and not admitted while the provider admission hold stands; the hold comes off once the endpoint-routing, redaction and original-transcript work lands. Behind it, a pay-per-token account is admitted only while its daily [spend cap](CONFIGURATION.md#the-spend-cap-a-passs-cost-and-a-providers-refusal) covers the launch, each pass's cost is recorded, and a provider's refusal parks the account by its class.
 Every launch for a repository, of either kind, needs the account's provider
 on the repository's own
 [`dispatch.allowed_providers`](CONFIGURATION.md#dispatch), read from its
@@ -603,7 +603,8 @@ The [cost ledger](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md) reco
 system, hashed credential, operation and caller in the same budget database.
 The tick report shows each system's known balance, this tick's spending and
 its costliest operations. `jig budget` shows the last 24 hours grouped by
-operation, caller and repository; use `--hours 1` through `--hours 168` to choose the
+operation, caller and repository, and each provider account's day against
+its cap; use `--hours 1` through `--hours 168` to choose the
 window, or `--json` for its rows and balances. Linear complexity comes from
 `x-complexity`; GitHub query points are recorded where the answer includes
 them. Unknown costs and estimates are marked rather than presented as measured

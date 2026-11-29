@@ -45,6 +45,11 @@
  * report `unknown`, and `unknown` is treated exactly like `weekly` — stop and
  * notify. Sleeping on a guess is the one outcome that can strand a drive for
  * days, which is the failure this whole module exists to prevent.
+ *
+ * On a provider account the window is the class of the provider's refusal
+ * instead (`provider.ts`): `rate-limited` reopens at the reset it carries and
+ * is slept through as a short window is; `too-costly` and `unauthorized`
+ * stop the drive, and the class travels in its park to the dispatcher.
  */
 import {
   closeSync,
@@ -55,8 +60,9 @@ import {
   readSync,
 } from "node:fs";
 import { swallow } from "../../../../../shared/errors.ts";
+import type { ProviderRefusalClass } from "../../../../../shared/outbound/provider-refusal.ts";
 
-export type QuotaWindow = "short" | "weekly" | "unknown";
+export type QuotaWindow = "short" | "weekly" | "unknown" | ProviderRefusalClass;
 
 export interface QuotaBlock {
   /** The adapter that recognised this — `claude`, `codex`. */

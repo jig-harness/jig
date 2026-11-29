@@ -29,11 +29,18 @@ The harness interface is built, with Claude Code and Codex behind it
 (`plugin/shared/agent-harness/`). The account kind, the credential command, the identity forms and the
 provider allow list are built, the list applying to dispatch launches; a
 provider account is reported as configured and not admitted while the
-provider admission hold stands, which comes off only once the spend-cap work lands together with the endpoint-routing, redaction and original-transcript work. The
-rest is not built yet: the allow list's reach over the measurement's replays
+provider admission hold stands, which comes off once the endpoint-routing,
+redaction and original-transcript work lands. Behind the hold, the spend
+cap's admission, each pass's cost on the budget record and the ledger, and
+the 402, 429 and 401 policies are built (`plugin/dispatch/lib/provider-spend.ts`,
+`provider-pass-end.ts`, `provider-park.ts`, `plugin/shared/outbound/provider-*.ts`).
+The rest is not built yet: the allow list's reach over the measurement's replays
 and the repository need when no allowed account exists, redirect
-refusal and a minimum length beyond 8 characters are not enforced, and the
-spend cap below is the design, not a shipped control.
+refusal and a minimum length beyond 8 characters are not enforced; the
+per-run ceiling is not handed to the harness as its own limit, and a pass
+over it raises no need; Codex's provider refusals inside a drive's pass are
+not read by the drive; the low-quota forecast of a cap is not raised; and
+refusing a route whose model the account's `models` lacks is not enforced.
 
 ## How it works
 

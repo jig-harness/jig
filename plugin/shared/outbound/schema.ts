@@ -70,4 +70,18 @@ export const BUDGET_MIGRATIONS: readonly Migration[] = [
       PRIMARY KEY (hour, system, credential, operation, caller, unit, repository)
     );`,
   },
+  {
+    // Each launch on a provider account (`provider-budget.ts`): what it
+    // reserved against its account's daily cap and what it cost, on the
+    // account's date in the cap's time zone, with its stage, item,
+    // repository, model and tokens.
+    additive: true,
+    sql: `CREATE TABLE provider_pass (
+      launch TEXT PRIMARY KEY, account TEXT NOT NULL, provider TEXT NOT NULL,
+      stage TEXT NOT NULL, item TEXT, repository TEXT, model TEXT,
+      day TEXT NOT NULL, reserved INTEGER NOT NULL, cost INTEGER,
+      source TEXT NOT NULL, input_tokens INTEGER, output_tokens INTEGER,
+      started_at INTEGER NOT NULL, ended_at INTEGER
+    );`,
+  },
 ];

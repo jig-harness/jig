@@ -36,6 +36,10 @@ export interface Wall {
    */
   vendor?: string;
   configDir?: string;
+  /** A provider's refusal the wall stands for (`provider-park.ts`): its class; absent for a usage-limit wall. */
+  refusal?: "rate-limited" | "too-costly" | "unauthorized";
+  /** When that refusal was read; absent for a usage-limit wall. */
+  since?: string;
 }
 
 function wallsDir(account: string, root: string): string {
