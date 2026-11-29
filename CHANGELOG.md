@@ -404,6 +404,12 @@ changes are marked **Breaking** and say what a consumer changes.
 - M0's skill-invocation fallback gate recognizes generated-file exemption banners
   within the first 5 lines after a leading frontmatter block of any length.
 
+## [0.330.3] - 2026-11-29
+
+### Fixed
+
+- `followup.ts deploy-run` now verifies an apparent held deploy queue against GitHub's concurrency-group membership and queue positions before reporting it as `stuck`. A run that only resembles a holder by branch and status remains `moving`, avoiding an incorrect person-owed follow-up. It also continues past the documented `ahead_of_run` response for a job-level-only group, so it can check later workflow-level groups.
+
 ## [0.330.2] - 2026-11-29
 
 ### Fixed
@@ -11964,7 +11970,8 @@ warns.**
 - First packaged release of the `resolve-review-comments` skill, installed per
   worktree from a pinned release.
 
-[Unreleased]: https://github.com/jig-harness/jig/compare/v0.330.2...HEAD
+[Unreleased]: https://github.com/jig-harness/jig/compare/v0.330.3...HEAD
+[0.330.3]: https://github.com/jig-harness/jig/compare/v0.330.2...v0.330.3
 [0.330.2]: https://github.com/jig-harness/jig/compare/v0.330.1...v0.330.2
 [0.330.1]: https://github.com/jig-harness/jig/compare/v0.330.0...v0.330.1
 [0.330.0]: https://github.com/jig-harness/jig/compare/v0.329.1...v0.330.0
