@@ -21,6 +21,7 @@ import {
   earlierRecord,
   machineFile,
 } from "./launch-fixtures.ts";
+import { claudeRuns } from "./pickup-fixtures.ts";
 import { passPrompt } from "../../skills/drive-pr/scripts/lib/pass-command.ts";
 
 /** The preview's cadence in whichever scheduler's own form it was rendered: systemd, launchd or cron. */
@@ -60,6 +61,34 @@ async function runWrapper(w: World, args: string[], onStderr?: () => void) {
 }
 
 describe("the wrapper", () => {
+  it.each([
+    { action: "steward", expected: "1" },
+    { action: "pickup", expected: "0" },
+  ] as const)(
+    "sets the background-task environment for $action to $expected",
+    async ({ action, expected }) => {
+      const w = world();
+      current = w;
+      const id = "20261031T080000Z-abcdef15";
+      w.env.CLAUDE_CODE_DISABLE_BACKGROUND_TASKS = "0";
+      earlierRecord(w, {
+        id,
+        account: "a",
+        token: "the-token",
+        pr: null,
+        ...(action === "steward"
+          ? { action, headless: true }
+          : { action, item: "#12", command: "/jig:do-item #12" }),
+      });
+      writeFileSync(join(w.dir, "claude-exit"), "0");
+
+      expectSpawnExit(await runWrapper(w, [id, "the-token"]), 0);
+      expect(claudeRuns(w).map((run) => run.backgroundTasksOff)).toEqual([
+        expected,
+      ]);
+    },
+  );
+
   it("keeps later stdout after older stderr when the combined output exceeds its bound", async () => {
     const w = world();
     current = w;
