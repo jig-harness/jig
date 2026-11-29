@@ -203,7 +203,14 @@ describe("a repository with no automated reviewer, against Team/Standard", () =>
         include: [
           "check-runs?filter=all",
           "defaults to `filter=latest` independently of pagination",
+          "latest 1,000 check suites",
+          "/commits/{ref}/check-suites",
+          "/check-suites/{check_suite_id}/check-runs?filter=all",
           "/commits/{ref}/statuses",
+          "/merge_requests/{merge_request_iid}/pipelines",
+          "/jobs?include_retried=true",
+          "/trigger_jobs",
+          "downstream_pipeline",
         ],
       },
     );

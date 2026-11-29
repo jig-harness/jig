@@ -8,30 +8,50 @@ import type { AuditRecord } from "../lib/record.ts";
 import { LABEL } from "./labels.ts";
 import type { Fit, FitFinding } from "./source.ts";
 
-/**
- * Facts from `config-fit.ts` that describe live repository-host settings or
- * the current integration branch rather than an older audited commit.
- */
-const LIVE_FIT_FACT_KEYS = new Set([
-  "repository",
+/** Clone-local integration-branch facts that can also be read offline. */
+const LOCAL_TIP_FACT_KEYS = new Set([
   "integration_branch",
   "integration_branch_source",
+  "behind_integration_branch",
+]);
+
+/** Facts read directly from the live repository host. */
+const REMOTE_HOST_FACT_KEYS = new Set([
+  "repository",
   "branch_protection",
   "branch_protection_error",
   "required_checks",
   "required_reviews",
   "stacked_open_pulls",
-  "behind_integration_branch",
+]);
+
+/**
+ * Facts from `config-fit.ts` that describe live repository-host settings or
+ * the current integration branch rather than an older audited commit.
+ */
+const LIVE_FIT_FACT_KEYS = new Set([
+  ...LOCAL_TIP_FACT_KEYS,
+  ...REMOTE_HOST_FACT_KEYS,
+]);
+
+/** Findings read from clone-local integration-branch refs (also available offline). */
+const LOCAL_TIP_FINDING_EXACT = new Set([
+  "fact:behind-integration-branch",
+  "contradiction:pull_requests.title_pattern",
+  "unchecked:behind-integration-branch",
+  "unchecked:repository.base_branch",
+  "derivation:repository.base_branch",
 ]);
 
 /** Findings derived from live repository-host, tracker, or current-tip state. */
 const LIVE_HOST_FINDING_EXACT = new Set([
+  ...LOCAL_TIP_FINDING_EXACT,
   "fact:no-required-checks",
   "fact:origin-head-differs",
-  "fact:behind-integration-branch",
   "contradiction:delete-branch-on-merge",
   "contradiction:pull_requests.stacking",
-  "contradiction:pull_requests.title_pattern",
+  "contradiction:review.reviewer",
+  "contradiction:review.reviewer-unnamed",
   "suggestion:pull_requests.stacking",
   "suggestion:review.repo_slug",
   "suggestion:issue_tracker.team",
@@ -42,9 +62,6 @@ const LIVE_HOST_FINDING_EXACT = new Set([
   "unchecked:stacked-open-pulls",
   "unchecked:forge",
   "unchecked:pull_requests.labels",
-  "unchecked:behind-integration-branch",
-  "unchecked:repository.base_branch",
-  "derivation:repository.base_branch",
   "derivation:issue_tracker",
   "info:issue_tracker.pool_scope",
 ]);
@@ -85,24 +102,32 @@ function sameCommit(a: string, b: string): boolean {
 
 type ObservationScope = "verified" | "historical" | "unverified";
 
-/** Determine whether live host observations apply to `record`, are historical, or have unverified tip provenance. */
-function observationScope(fit: Fit, record: AuditRecord): ObservationScope {
-  if (
-    fit.observed_commit !== undefined &&
-    !sameCommit(fit.observed_commit, record.commit)
-  )
-    return "historical";
+/** Whether any recorded tip SHA, date, or behind-count proves `fit` postdates `record`. */
+function isHistoricalObservation(fit: Fit, record: AuditRecord): boolean {
+  const recordedCommits = [
+    fit.observed_forge_commit,
+    fit.observed_commit,
+  ].filter((c): c is string => c !== undefined);
+  if (recordedCommits.some((c) => !sameCommit(c, record.commit))) return true;
   if (fit.observed_at !== undefined && fit.observed_at > record.date)
-    return "historical";
-  if (
+    return true;
+  return (
     fit.facts.behind_integration_branch !== undefined &&
     /^[1-9]\d*\s+commit/.test(fit.facts.behind_integration_branch)
-  )
-    return "historical";
+  );
+}
+
+/** Determine whether live host observations apply to `record`, are historical, or have unverified tip provenance. */
+function observationScope(
+  fit: Fit,
+  record: AuditRecord,
+  hasLive: boolean,
+  hasRemote: boolean,
+): ObservationScope {
+  if (isHistoricalObservation(fit, record)) return "historical";
   if (
-    fit.forge === "checked" &&
-    fit.observed_at !== undefined &&
-    fit.observed_commit === undefined
+    fit.observed_forge_commit === undefined &&
+    (hasRemote || (fit.forge !== "offline" && hasLive))
   )
     return "unverified";
   return "verified";
@@ -134,22 +159,27 @@ function liveObservationNote(
   scope: Exclude<ObservationScope, "verified">,
 ): string {
   const audited = record.commit.slice(0, 7);
-  if (scope === "unverified" && fit.observed_at)
-    return LABEL.liveFactsIntroUnverified
-      .replace("{date}", fit.observed_at)
-      .replace("{audited}", audited);
-  if (fit.observed_at && fit.observed_commit)
+  if (scope === "unverified")
+    return (
+      fit.observed_at
+        ? LABEL.liveFactsIntroUnverified.replace("{date}", fit.observed_at)
+        : LABEL.liveFactsIntroUnverifiedNoDate
+    ).replace("{audited}", audited);
+  const differentCommit = [fit.observed_forge_commit, fit.observed_commit].find(
+    (c): c is string => c !== undefined && !sameCommit(c, record.commit),
+  );
+  if (fit.observed_at && differentCommit)
     return LABEL.liveFactsIntroDateCommit
       .replace("{date}", fit.observed_at)
-      .replace("{commit}", fit.observed_commit.slice(0, 7))
+      .replace("{commit}", differentCommit.slice(0, 7))
       .replace("{audited}", audited);
   if (fit.observed_at)
     return LABEL.liveFactsIntroDate
       .replace("{date}", fit.observed_at)
       .replace("{audited}", audited);
-  if (fit.observed_commit)
+  if (differentCommit)
     return LABEL.liveFactsIntroCommit
-      .replace("{commit}", fit.observed_commit.slice(0, 7))
+      .replace("{commit}", differentCommit.slice(0, 7))
       .replace("{audited}", audited);
   return LABEL.liveFactsIntroFallback.replace("{audited}", audited);
 }
@@ -166,19 +196,7 @@ function partition<T>(
 
 /** Partition `fit` so historical or unverified-tip reports label every host-derived item separately. */
 export function fitSectionView(fit: Fit, record: AuditRecord): FitSectionView {
-  const scope = observationScope(fit, record);
   const allFacts = Object.entries(fit.facts);
-  if (scope === "verified")
-    return {
-      findings: fit.findings,
-      facts: allFacts,
-      declined: fit.declined,
-      liveFindings: [],
-      liveFacts: [],
-      liveDeclined: [],
-      liveHeading: null,
-      liveIntro: null,
-    };
   const [findings, liveFindings] = partition(fit.findings, (f) =>
     isLiveHostFinding(f.id),
   );
@@ -190,6 +208,22 @@ export function fitSectionView(fit: Fit, record: AuditRecord): FitSectionView {
   );
   const hasLive =
     liveFindings.length > 0 || liveFacts.length > 0 || liveDeclined.length > 0;
+  const hasRemote =
+    liveFindings.some((f) => !LOCAL_TIP_FINDING_EXACT.has(f.id)) ||
+    liveFacts.some(([k]) => REMOTE_HOST_FACT_KEYS.has(k)) ||
+    liveDeclined.some((d) => !LOCAL_TIP_FINDING_EXACT.has(d.finding.id));
+  const scope = observationScope(fit, record, hasLive, hasRemote);
+  if (scope === "verified" || !hasLive)
+    return {
+      findings: fit.findings,
+      facts: allFacts,
+      declined: fit.declined,
+      liveFindings: [],
+      liveFacts: [],
+      liveDeclined: [],
+      liveHeading: null,
+      liveIntro: null,
+    };
   return {
     findings,
     facts,
@@ -197,11 +231,10 @@ export function fitSectionView(fit: Fit, record: AuditRecord): FitSectionView {
     liveFindings,
     liveFacts,
     liveDeclined,
-    liveHeading: hasLive
-      ? scope === "unverified"
+    liveHeading:
+      scope === "unverified"
         ? LABEL.liveHostUnverified
-        : LABEL.liveHostHistorical
-      : null,
-    liveIntro: hasLive ? liveObservationNote(fit, record, scope) : null,
+        : LABEL.liveHostHistorical,
+    liveIntro: liveObservationNote(fit, record, scope),
   };
 }

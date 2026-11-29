@@ -238,6 +238,8 @@ export const LABEL = {
     "Observed from the live repository host, not at the audited commit {audited}: these reflect current host settings, not historical enforcement.",
   liveFactsIntroUnverified:
     "Observed from the live repository host on {date}, but the live branch tip could not be verified against audited commit {audited}: treat these as live host settings, not confirmed historical enforcement.",
+  liveFactsIntroUnverifiedNoDate:
+    "Observed from the live repository host, but the live branch tip could not be verified against audited commit {audited}: treat these as live host settings, not confirmed historical enforcement.",
   declinedFindings: "Declined",
   revisitWhen: "Revisit when:",
   nothingToFix: "Nothing to fix.",

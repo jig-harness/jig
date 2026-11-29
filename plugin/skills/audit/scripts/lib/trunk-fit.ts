@@ -35,8 +35,8 @@ export function branchTipSha(branch: unknown): string | undefined {
 
 /**
  * Record the calendar date when `config-fit.ts` observed the checkout and
- * forge. `observed_commit` is set only from the forge's own live branch tip
- * when verified — never from clone-local refs that may lag behind the forge.
+ * forge. `observed_forge_commit` is set only from the forge's own live branch
+ * tip when verified — never from clone-local refs that may lag behind the forge.
  */
 export function recordFitObservation(report: { observed_at?: string }): void {
   report.observed_at = today();

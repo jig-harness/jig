@@ -168,7 +168,7 @@ export interface FitReport {
   configured: boolean;
   forge: "checked" | "unchecked" | "offline";
   observed_at?: string;
-  observed_commit?: string;
+  observed_forge_commit?: string;
   facts: Record<string, string>;
   /** What a profile suggestion rests on, and the suggestion; also summarised in `facts`. */
   profile_facts?: ProfileFacts;
@@ -978,7 +978,7 @@ async function forgeChecks(
     root,
   );
   const tipSha = branchInfo.ok ? branchTipSha(branchInfo.value) : undefined;
-  if (tipSha !== undefined) report.observed_commit = tipSha;
+  if (tipSha !== undefined) report.observed_forge_commit = tipSha;
   const { required, findings } = await requiredChecks(
     slug,
     base,

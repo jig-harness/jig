@@ -356,7 +356,9 @@ export interface Fit {
   forge: string;
   /** Calendar date (YYYY-MM-DD) the live checkout and forge were observed. */
   observed_at?: string;
-  /** Commit hash of the integration tip (or HEAD) when the fit report ran. */
+  /** Live integration-branch tip SHA verified directly from the forge API. */
+  observed_forge_commit?: string;
+  /** Legacy commit hash from older fit reports without forge-tip provenance. */
   observed_commit?: string;
   facts: Record<string, string>;
   findings: FitFinding[];
@@ -428,12 +430,26 @@ function parseAlternative(
 
 const COMMIT_HASH = /^[0-9a-f]{7,40}$/i;
 
-/** Optional observation date and commit recorded by `config-fit.ts`. */
+function parseCommitHash(
+  value: unknown,
+  key: string,
+  file: string,
+): string | undefined {
+  if (value === undefined || value === null) return undefined;
+  if (typeof value !== "string" || !COMMIT_HASH.test(value))
+    throw new FitShapeError(`${file}: ${key} must be a commit hash`);
+  return value;
+}
+
+/** Optional observation date and commit hashes recorded by `config-fit.ts`. */
 function parseObserved(
   raw: Record<string, unknown>,
   file: string,
-): Pick<Fit, "observed_at" | "observed_commit"> {
-  const out: Pick<Fit, "observed_at" | "observed_commit"> = {};
+): Pick<Fit, "observed_at" | "observed_forge_commit" | "observed_commit"> {
+  const out: Pick<
+    Fit,
+    "observed_at" | "observed_forge_commit" | "observed_commit"
+  > = {};
   if (raw.observed_at !== undefined && raw.observed_at !== null) {
     if (typeof raw.observed_at !== "string" || !isDate(raw.observed_at))
       throw new FitShapeError(
@@ -441,14 +457,18 @@ function parseObserved(
       );
     out.observed_at = raw.observed_at;
   }
-  if (raw.observed_commit !== undefined && raw.observed_commit !== null) {
-    if (
-      typeof raw.observed_commit !== "string" ||
-      !COMMIT_HASH.test(raw.observed_commit)
-    )
-      throw new FitShapeError(`${file}: observed_commit must be a commit hash`);
-    out.observed_commit = raw.observed_commit;
-  }
+  const forgeCommit = parseCommitHash(
+    raw.observed_forge_commit,
+    "observed_forge_commit",
+    file,
+  );
+  if (forgeCommit !== undefined) out.observed_forge_commit = forgeCommit;
+  const legacyCommit = parseCommitHash(
+    raw.observed_commit,
+    "observed_commit",
+    file,
+  );
+  if (legacyCommit !== undefined) out.observed_commit = legacyCommit;
   return out;
 }
 
