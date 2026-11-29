@@ -25,11 +25,10 @@
  * holder that is only slow looks the same as one that hangs, so the reading
  * names it for the person to judge.
  *
- * A run counts as holding the queue only when it is running or waiting on its
- * environment's approval, and was made for the same named branch: the forge
- * does not name a run's concurrency group, and a run with no branch name
- * shares nothing that can be shown. The age counts each run from its current
- * attempt, and never from before the holder's.
+ * A candidate holder is found from the workflow's runs, then verified against
+ * GitHub's concurrency-group membership and queue positions. Branch and
+ * status alone never prove that two runs share a queue. The age counts each
+ * run from its current attempt, and never from before the holder's.
  *
  * A holder can be older than the newest runs read: a run waiting on an
  * approval holds the queue for days while every run after it is cancelled.
@@ -317,7 +316,7 @@ export async function readDeployRun(
     shown.holder !== null ||
     parsed.length < RUNS_PAGE
   )
-    return ok(shown);
+    return confirmStuck(run, shown, read);
   const older = await readHolding(run, read);
   if (!older.ok) return older;
   const runs = [
@@ -327,10 +326,69 @@ export async function readDeployRun(
   const found = classifyRun(run, jobs, runs, nowMs, stuckAfterMs);
   // A run in view that ended otherwise already says the queue is not held.
   if (found.holder === null || found.before.some((c) => c !== "cancelled"))
-    return ok(found);
+    return confirmStuck(run, found, read);
   const counted = await countFinishedSince(run, found.holder, read);
   if (!counted.ok) return counted;
-  return ok(classifyRun(run, jobs, runs, nowMs, stuckAfterMs, counted.value));
+  return confirmStuck(
+    run,
+    classifyRun(run, jobs, runs, nowMs, stuckAfterMs, counted.value),
+    read,
+  );
+}
+
+/**
+ * A branch and a workflow are not a concurrency group. GitHub now exposes a
+ * run's actual groups, including the queue position of their members; require
+ * that evidence before telling a person that a deploy is held. A forge that
+ * cannot provide it is deliberately inconclusive rather than a false alarm.
+ */
+async function confirmStuck(
+  run: RunFacts,
+  reading: DeployReading,
+  read: ForgeRead,
+): Promise<Outcome<DeployReading, "unreadable" | "rate-limited">> {
+  if (reading.state !== "stuck" || reading.holder === null) return ok(reading);
+  const groups = await read(
+    `repos/{owner}/{repo}/actions/runs/${run.id}/concurrency_groups?per_page=100`,
+  );
+  if (!groups.ok) return groups;
+  if (sharesConcurrencyGroup(groups.value, run.id, reading.holder.id))
+    return ok(reading);
+  return ok({
+    ...reading,
+    state: "moving",
+    reason: `the run is ${run.status} with no jobs, but GitHub's concurrency-group membership does not show ${reading.holder.url} ahead of it, so the queue is not judged stuck`,
+  });
+}
+
+/** Whether the run and candidate holder occupy one workflow-level group in queue order. */
+function sharesConcurrencyGroup(
+  value: unknown,
+  runId: number,
+  holderId: number,
+): boolean {
+  if (!isRecord(value) || !Array.isArray(value.concurrency_groups))
+    return false;
+  return value.concurrency_groups.some((group) => {
+    if (!isRecord(group) || !Array.isArray(group.group_members)) return false;
+    const members = group.group_members.filter(isRecord);
+    const target = members.find(
+      (member) => member.run_id === runId && member.job_id === undefined,
+    );
+    const holder = members.find(
+      (member) =>
+        member.run_id === holderId &&
+        member.job_id === undefined &&
+        HOLDING.includes(member.status as string),
+    );
+    return (
+      target !== undefined &&
+      holder !== undefined &&
+      typeof target.position === "number" &&
+      typeof holder.position === "number" &&
+      holder.position < target.position
+    );
+  });
 }
 
 /** The runs of a workflow's listing, or why they cannot be judged. */

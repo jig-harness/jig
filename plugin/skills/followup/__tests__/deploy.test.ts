@@ -127,6 +127,17 @@ const rest = (r: RunFacts) => ({
   head_branch: r.branch,
 });
 
+const groupWith = (target: RunFacts, held: RunFacts) => ({
+  concurrency_groups: [
+    {
+      group_members: [
+        { run_id: held.id, status: held.status, position: 0 },
+        { run_id: target.id, status: target.status, position: 1 },
+      ],
+    },
+  ],
+});
+
 test("readDeployRun reads the run, its job count and its workflow's runs", async () => {
   const stuck = waiting(STUCK_AFTER_MS * 2);
   const asked: string[] = [];
@@ -140,13 +151,41 @@ test("readDeployRun reads the run, its job count and its workflow's runs", async
         [`${base}/workflows/9/runs?per_page=20`]: {
           workflow_runs: [stuck, ...queue].map(rest),
         },
+        [`${base}/runs/100/concurrency_groups?per_page=100`]: groupWith(
+          stuck,
+          holder(),
+        ),
       },
       asked,
     ),
     NOW,
   );
   expect(read.ok && read.value.state).toBe("stuck");
-  expect(asked).toHaveLength(3);
+  expect(asked).toHaveLength(4);
+});
+
+test("readDeployRun leaves a heuristic holder moving unless GitHub places both runs in one group", async () => {
+  const stuck = waiting(STUCK_AFTER_MS * 2);
+  const base = "repos/{owner}/{repo}/actions";
+  const read = await readDeployRun(
+    100,
+    forge(
+      {
+        [`${base}/runs/100`]: rest(stuck),
+        [`${base}/runs/100/jobs?per_page=1`]: { total_count: 0, jobs: [] },
+        [`${base}/workflows/9/runs?per_page=20`]: {
+          workflow_runs: [stuck, ...queue].map(rest),
+        },
+        [`${base}/runs/100/concurrency_groups?per_page=100`]: {
+          concurrency_groups: [],
+        },
+      },
+      [],
+    ),
+    NOW,
+  );
+  expect(read.ok && read.value.state).toBe("moving");
+  expect(read.ok && read.value.reason).toContain("does not show");
 });
 
 test("readDeployRun passes a forge failure on and refuses an answer that is not a run", async () => {
@@ -345,6 +384,10 @@ const answers = (
   [runsOf(`branch=main&status=cancelled&created=${since}&per_page=1`)]: {
     total_count: over.cancelled ?? 89,
   },
+  [`${actions}/runs/100/concurrency_groups?per_page=100`]: groupWith(
+    pending,
+    over.held?.[0] ?? over.running?.[0] ?? aged,
+  ),
 });
 
 test("a holder older than the newest runs read: reads the current run stuck once the age bound is met", async () => {
@@ -363,6 +406,7 @@ test("a holder older than the newest runs read: reads the current run stuck once
     runsOf("branch=main&status=waiting&per_page=20"),
     runsOf(`branch=main&status=cancelled&created=${since}&per_page=1`),
     runsOf(`branch=main&status=completed&created=${since}&per_page=1`),
+    `${actions}/runs/100/concurrency_groups?per_page=100`,
   ]);
 });
 
