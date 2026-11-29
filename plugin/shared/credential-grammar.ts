@@ -62,7 +62,7 @@ export interface CredentialScan {
    * `start`; `resume` is a short text that reads the same way from there,
    * for a reader that drops the text but must go on scanning after it.
    */
-  open: { start: number; resume: string } | null;
+  open: { start: number; resume: string; bracketDepth?: number } | null;
 }
 
 const WHITESPACE = /\s/;
@@ -170,6 +170,8 @@ interface ValueRule {
   enclosing: string;
   cuts: boolean;
   glued: GluedKeys;
+  /** The nesting depth represented by this value's one-bracket continuation stand-in. */
+  resumeBracketDepth?: number;
 }
 
 /**
@@ -189,6 +191,8 @@ interface Value {
   end: number;
   reach: number;
   open: string | null;
+  /** Exact bracket depth retained separately from the bounded continuation text. */
+  resumeBracketDepth?: number;
 }
 
 /** One step through a value: the value read, or where reading goes on. */
@@ -206,8 +210,17 @@ function closedAt(i: number): Step {
   return { value: { end: i, reach: i, open: null } };
 }
 
-function openValue(text: string, resume: string): Value {
-  return { end: text.length, reach: text.length, open: resume };
+function openValue(
+  text: string,
+  resume: string,
+  resumeBracketDepth?: number,
+): Value {
+  return {
+    end: text.length,
+    reach: text.length,
+    open: resume,
+    ...(resumeBracketDepth === undefined ? {} : { resumeBracketDepth }),
+  };
 }
 
 /** Skip a backslash escape at `i`, a line break (`\r\n` included) taking the place of any character; `-1` when the text ends inside it. */
@@ -333,22 +346,22 @@ function bracketDepth(depth: number, c: string): number {
   return c === "]" ? Math.max(0, depth - 1) : depth;
 }
 
-/** Bracket depth at which a bracketed value stops counting and takes its line, so an open one's stand-in stays short. */
-const BRACKET_DEPTH_MAX = 64;
-
 /**
  * A bracketed value starting at `start` (a `[`): bracket groups may nest and
  * hold whitespace, quoted segments and backslash escapes (a backslash before
  * a line break continues the value), an unclosed one takes its line, and the
  * value ends at the first whitespace, `,` or `}` outside every group. A
  * password may contain any number of brackets, so a `]` never ends it by
- * itself. The saved open-value stand-in caps its bracket prefix, while the
- * reader retains the full depth and continuation state.
+ * itself. The saved open-value stand-in is one bracket, while its reader
+ * retains the exact depth as continuation state.
  */
 function bracketedValue(text: string, start: number, rule: ValueRule): Value {
   const inner = { ...rule, cuts: false };
-  let depth = 0;
-  let i = start;
+  // A dropped spool segment is resumed with one `[` plus its exact depth in
+  // metadata.  Keeping the count outside the stand-in avoids both an
+  // unbounded prefix and a cap that can make a later `]` close too soon.
+  let depth = rule.resumeBracketDepth ?? 0;
+  let i = start + (rule.resumeBracketDepth === undefined ? 0 : 1);
   while (i < text.length) {
     const c = text[i] as string;
     const ends = depth === 0 && (isSpace(c) || c === "," || c === "}");
@@ -357,10 +370,7 @@ function bracketedValue(text: string, start: number, rule: ValueRule): Value {
     if ("end" in step) return step;
     ({ next: i, depth } = step);
   }
-  return openValue(
-    text,
-    depth > 0 ? "[".repeat(Math.min(depth, BRACKET_DEPTH_MAX)) : "[]x",
-  );
+  return openValue(text, depth > 0 ? "[" : "[]x", depth || undefined);
 }
 
 /** One step through a bracketed value at `i`: where it goes on and the depth there, or the value it ends in. */
@@ -371,14 +381,14 @@ function bracketStep(
   rule: ValueRule,
 ): { next: number; depth: number } | Value {
   const c = text[i] as string;
-  const open = "[".repeat(Math.min(depth, BRACKET_DEPTH_MAX));
+  const open = "[";
   if (c === "\\") {
     const next = skipEscape(text, i);
-    return next < 0 ? openValue(text, `${open}x\\`) : { next, depth };
+    return next < 0 ? openValue(text, `${open}x\\`, depth) : { next, depth };
   }
   if (isQuote(c)) {
     const seg = quotedSegment(text, i, true, rule);
-    if ("open" in seg) return openValue(text, `${open}${seg.open}`);
+    if ("open" in seg) return openValue(text, `${open}${seg.open}`, depth);
     if ("end" in seg) return { next: seg.end, depth };
   }
   return { next: i + 1, depth: bracketDepth(depth, c) };
@@ -540,7 +550,7 @@ class AssignmentScan {
   }
 
   /** Add the value of `a`, returning where the scan goes on. */
-  take(a: Assignment): number {
+  take(a: Assignment, bracketDepth?: number): number {
     const { text } = this;
     const quotedKey = a.quote !== "";
     MARKED.lastIndex = a.valueStart;
@@ -550,12 +560,21 @@ class AssignmentScan {
       enclosing: a.enclosing,
       cuts: true,
       glued: freshGlued(),
+      ...(a.index === 0 && bracketDepth !== undefined
+        ? { resumeBracketDepth: bracketDepth }
+        : {}),
     };
     const v = credentialAssignmentAt(text, a.valueStart)
       ? this.keyFirst(a, rule)
       : readValue(text, a.valueStart, rule);
     if (v.open !== null)
-      this.open ??= { start: a.index, resume: keyText(text, a) + v.open };
+      this.open ??= {
+        start: a.index,
+        resume: keyText(text, a) + v.open,
+        ...(v.resumeBracketDepth === undefined
+          ? {}
+          : { bracketDepth: v.resumeBracketDepth }),
+      };
     if (v.end === a.valueStart && v.reach === v.end) return a.valueStart;
     const what = { kind: "assignment" as const, name: a.name, quote: a.quote };
     return this.add({ start: a.index, end: v.end, hold: v.reach, what });
@@ -676,7 +695,7 @@ class LineQuotes {
 }
 
 /** Every credential assignment in `text`. */
-function scanAssignments(text: string): AssignmentScan {
+function scanAssignments(text: string, bracketDepth?: number): AssignmentScan {
   const scan = new AssignmentScan(text);
   const quotes = new LineQuotes(text);
   const run = new RegExp(`${KEY_CLASS}+`, "g");
@@ -693,7 +712,7 @@ function scanAssignments(text: string): AssignmentScan {
     if (found === null) continue;
     const enclosed = found.quote === "" && quotes.insideAt(found.index);
     if (enclosed && found.enclosing === "") found.enclosing = '"';
-    run.lastIndex = scan.take(found);
+    run.lastIndex = scan.take(found, bracketDepth);
   }
   scan.settle();
   return scan;
@@ -752,8 +771,11 @@ function bothOpen(
 }
 
 /** Every credential in `text`: assignments, `Bearer` and `Basic` values, and tokens in a known vendor's form. */
-export function scanCredentials(text: string): CredentialScan {
-  const assignments = scanAssignments(text);
+export function scanCredentials(
+  text: string,
+  resume?: Pick<NonNullable<CredentialScan["open"]>, "bracketDepth">,
+): CredentialScan {
+  const assignments = scanAssignments(text, resume?.bracketDepth);
   const scheme = SCHEME_OPEN.exec(text.trimEnd());
   const schemeOpen =
     scheme === null ? null : { start: scheme.index, resume: `${scheme[1]} ` };

@@ -1,7 +1,10 @@
 /** A run's private files are in dispatcher state, outside branch control. */
 import { closeSync, mkdirSync, openSync, rmSync, writeSync } from "node:fs";
 import { join } from "node:path";
-import { scanCredentials } from "../../../shared/credential-grammar.ts";
+import {
+  type CredentialScan,
+  scanCredentials,
+} from "../../../shared/credential-grammar.ts";
 import { maskCredentials } from "../../../shared/credentials.ts";
 import { stateRoot } from "../../receipts.ts";
 
@@ -26,8 +29,11 @@ export const TRUNCATED_LINE = "[redacted: oversized line dropped]";
  * credential text that later output could still extend. Text either side of
  * such a break masks the same apart as together.
  */
-function safeBreaks(text: string): number[] {
-  const { spans, open } = scanCredentials(text);
+function safeBreaks(
+  text: string,
+  resume?: Pick<NonNullable<CredentialScan["open"]>, "bracketDepth">,
+): number[] {
+  const { spans, open } = scanCredentials(text, resume);
   const stop = open?.start ?? text.length;
   const ends = spans.map((span) => Math.max(span.end, span.hold));
   const breaks: number[] = [];
@@ -44,9 +50,9 @@ function safeBreaks(text: string): number[] {
   return breaks;
 }
 
-/** What scanning dropped text leaves open, as text that reads the same way: empty when nothing is open. */
-function standIn(text: string): string {
-  return scanCredentials(text).open?.resume ?? "";
+/** What scanning dropped text leaves open, including any compact continuation state. */
+function standIn(text: string): CredentialScan["open"] {
+  return scanCredentials(text).open;
 }
 
 /**
@@ -63,14 +69,14 @@ function redactionBoundary(text: string): number {
 export function createRedactor(): (chunk: Buffer, final?: boolean) => Buffer {
   let redactionTail = "";
   // Dropped text whose credential may still be open, as its stand-in.
-  let dropping: string | null = null;
+  let dropping: CredentialScan["open"] = null;
   return (chunk, final = false) => {
     let text = chunk.toString("utf8");
     if (dropping !== null) {
       // Keep scanning from the dropped text's state until a line break that
       // ends every value it left open, and resume there.
-      const joined = dropping + text;
-      const resume = safeBreaks(joined)[0];
+      const joined = dropping.resume + text;
+      const resume = safeBreaks(joined, dropping)[0];
       if (resume === undefined) {
         dropping = standIn(joined);
         return Buffer.alloc(0);

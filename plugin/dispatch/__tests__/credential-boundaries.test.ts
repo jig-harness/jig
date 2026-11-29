@@ -1,6 +1,9 @@
 import { describe, expect, test } from "bun:test";
 import { maskCredentials } from "../../shared/credentials.ts";
-import { createRedactor } from "../lib/runtime/process-spool.ts";
+import {
+  TRUNCATED_LINE,
+  createRedactor,
+} from "../lib/runtime/process-spool.ts";
 
 const MARK = "[redacted]";
 
@@ -272,6 +275,15 @@ describe("values that only look like keys", () => {
       4096,
     );
     expect(out).not.toContain("alphaone");
+  });
+
+  test("a dropped bracketed value retains depth beyond its stand-in", () => {
+    const text = `password=${"[".repeat(65)}${"x".repeat(70_000)}`;
+    const tail = `${"]".repeat(64)} \\\nsecretone\nafter\n`;
+    const out = writeChunks([text, tail]);
+    expect(out).toContain(TRUNCATED_LINE);
+    expect(out).not.toContain("secretone");
+    expect(out).toContain("after");
   });
 
   test("a long glued quote that never closes is dropped rather than released", () => {
