@@ -350,7 +350,7 @@ invocation model for a Judgment pass is a skill configuration declaration,
 not a built-in default, and is checked and audited as such. Persistent
 selections for other passes are routing configuration: a complexity tier
 resolves through the routing table's model row for the runtime and that
-tier (stage rows are not consulted, and a tier with no such row is refused)
+tier (that is the all-stages row; a stage-specific row does not change it, and a tier with no such row is refused)
 and is checked as that row is, while a family alias or a model named
 directly in a pass-model setting (Jig: `drive.pass_model`) is read as
 written and is not table-validated. Its tier is known only where the
