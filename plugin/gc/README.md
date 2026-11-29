@@ -124,10 +124,16 @@ writer left, or a repository declaration:
   carries the machine block the drive writes in its first lines. Its
   narrative part is the drive's notes on rounds of a pull request that is
   merged or closed by the time gc removes the worktree.
+- **`tracked-link`**: a symbolic link whose target, resolved without leaving
+  the worktree, is a file or directory Git tracks in that worktree at its
+  HEAD, such as a second agent's skills folder linked into the tracked one.
+  The link holds no data, and its target comes back with a checkout. A link
+  to an ignored or untracked path, out of the worktree, or to nothing is
+  content no rule accounts for.
 - **`empty`**: a directory with nothing in it.
 
-A link is never followed, so a link named like a marked directory, or a tag
-that is a link, marks nothing. Anything else under `.context/`, such as a
+A link is never followed for a mark, so a link named like a marked directory,
+or a tag that is a link, marks nothing. Anything else under `.context/`, such as a
 facet move's record a procedure tells a person to keep, still vetoes. The
 receipt's `details.setAside` lists each path a rule set aside with its rule,
 and `details.rebuildable` the dependency directories.

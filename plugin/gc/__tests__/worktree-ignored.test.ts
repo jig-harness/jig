@@ -13,7 +13,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import {
   CACHEDIR_TAG_SIGNATURE,
   HANDOFF_MACHINE_BLOCK,
@@ -212,5 +212,88 @@ describe("declared regenerable ignored paths", () => {
       ok: true,
       value: { setAside: [], other: [".fallow/"] },
     });
+  });
+});
+
+describe("ignored links to tracked content", () => {
+  const TRACKED = new Set([
+    ".claude",
+    ".claude/skills",
+    ".claude/skills/review",
+    ".claude/skills/review/SKILL.md",
+    "README.md",
+  ]);
+  function linked(): string {
+    return tree({
+      ".claude/skills/review/SKILL.md": "# review\n",
+      "README.md": "# readme\n",
+      ".env.local": "SECRET=1\n",
+    });
+  }
+
+  test("a link to a tracked directory or file in the same worktree is set aside", () => {
+    const root = linked();
+    mkdirSync(join(root, ".agents", "skills"), { recursive: true });
+    symlinkSync(
+      "../../.claude/skills/review",
+      join(root, ".agents", "skills", "review"),
+    );
+    symlinkSync(join(root, "README.md"), join(root, "readme-link"));
+    expect(
+      classifyIgnored(
+        root,
+        [".agents/", "readme-link"],
+        undefined,
+        undefined,
+        TRACKED,
+      ),
+    ).toEqual({
+      ok: true,
+      value: {
+        rebuildable: [],
+        setAside: [
+          { path: ".agents/skills/review", rule: "tracked-link" },
+          { path: "readme-link", rule: "tracked-link" },
+        ],
+        other: [],
+      },
+    });
+  });
+
+  test("a link to an ignored path, outside the worktree, or to nothing keeps its content named", () => {
+    const root = linked();
+    const outside = tree({ ".claude/skills/review/SKILL.md": "# elsewhere\n" });
+    symlinkSync(".env.local", join(root, "env-link"));
+    symlinkSync(
+      join(outside, ".claude", "skills", "review"),
+      join(root, "away"),
+    );
+    symlinkSync(".claude/skills/gone", join(root, "dangling"));
+    symlinkSync(
+      `../${basename(outside)}/.claude/skills/review`,
+      join(root, "climbs-out"),
+    );
+    expect(
+      classifyIgnored(
+        root,
+        ["away", "climbs-out", "dangling", "env-link"],
+        undefined,
+        undefined,
+        TRACKED,
+      ),
+    ).toEqual({
+      ok: true,
+      value: {
+        rebuildable: [],
+        setAside: [],
+        other: ["away", "climbs-out", "dangling", "env-link"],
+      },
+    });
+  });
+
+  test("without the tracked paths no link is set aside", () => {
+    const root = linked();
+    symlinkSync("README.md", join(root, "readme-link"));
+    expect(classify(root, ["readme-link"]).other).toEqual(["readme-link"]);
   });
 });
