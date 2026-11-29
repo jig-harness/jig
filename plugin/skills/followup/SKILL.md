@@ -118,14 +118,19 @@ bun "${CLAUDE_SKILL_DIR}/scripts/followup.ts" deploy-run <run-id> [--stuck-after
 ```
 
 It prints `state` with the `reason`: `finished` (the run completed: read
-its conclusion), `moving` (it has jobs, no running run of its workflow
-holds its queue among the newest runs read (a holder is a running run for the same branch, since the forge does not name concurrency groups; a running run of another branch is named in the reading but never makes a run stuck), the blockage is younger than
-the bound, 30 minutes by default, or a run since the holder started ended
-other than cancelled) or `stuck` (no jobs, an older run of its workflow
-still running, every run since cancelled, and the first run that waited on
-that holder created at least the bound ago: the concurrency group is held
-by the run the reading names, which may be slow rather than hung, so name
-it for the person). Exit `1` is a forge it could not read (record the arm
+its conclusion), `moving` (it has jobs, no run of its workflow holds its
+queue (a holder is a run for the same branch that is running or waiting on
+its environment's approval, since the forge does not name concurrency
+groups; one of another branch is named in the reading but never makes a run
+stuck), the blockage is younger than the bound, 30 minutes by default, or a
+run since the holder started ended other than cancelled) or `stuck` (no
+jobs, an older run of its workflow still holding its queue, every run since
+cancelled, and the first run seen waiting on that holder created at least
+the bound ago: the concurrency group is held by the run the reading names,
+which may be slow rather than hung, so name it for the person). A holder
+older than the workflow's newest runs is still found: the command then
+reads its branch's running and waiting runs and counts the runs finished
+since the holder started, at most seven bounded requests in all. Exit `1` is a forge it could not read (record the arm
 `unread`), `5` a rate limit.
 Record a `moving` run `pending`, its link in the evidence (in a dispatched
 pass, in `--arm` too, so the dispatcher reads that run again before it
