@@ -1,7 +1,9 @@
 import { expect, test } from "bun:test";
 import {
   existsSync,
+  mkdirSync,
   mkdtempSync,
+  utimesSync,
   readFileSync,
   renameSync,
   rmSync,
@@ -17,6 +19,8 @@ import { keepStewardRun } from "../lib/steward.ts";
 import { closeStateDb, stateDb } from "../lib/state.ts";
 import {
   keepStewardRuntime,
+  missingImports,
+  reclaimAbandonedRuntimes,
   releaseStewardRuntime,
 } from "../lib/steward-runtime.ts";
 
@@ -144,5 +148,42 @@ test("a missing installed configuration is recorded as a failed steward run", ()
     releaseStewardRuntime(installed);
     closeStateDb(state);
     rmSync(state, { recursive: true, force: true });
+  }
+});
+
+test("a copy missing a file an entry imports fails the installation", () => {
+  const installed = copyRuntime();
+  try {
+    rmSync(join(installed, "shared", "cli.ts"));
+    expect(
+      missingImports(installed, ["skills/steward/scripts/steward.ts"]),
+    ).toContain(join("shared", "cli.ts"));
+    const missing = keepStewardRuntime(installed);
+    if (missing.ok) releaseStewardRuntime(missing.value);
+    expect(missing.ok).toBe(false);
+  } finally {
+    releaseStewardRuntime(installed);
+  }
+});
+
+test("an old copy whose owner is gone is reclaimed, a live or young one is kept", () => {
+  const parent = mkdtempSync(join(tmpdir(), "steward-parent-"));
+  try {
+    const old = new Date(Date.now() - 48 * 3600 * 1000);
+    const make = (name: string, aged: boolean) => {
+      const path = join(parent, name);
+      mkdirSync(path);
+      if (aged) utimesSync(path, old, old);
+      return path;
+    };
+    const dead = make("jig-steward-2147483646-abc", true);
+    const young = make("jig-steward-2147483646-def", false);
+    const live = make(`jig-steward-${process.pid}-ghi`, true);
+    reclaimAbandonedRuntimes(parent);
+    expect(existsSync(dead)).toBe(false);
+    expect(existsSync(young)).toBe(true);
+    expect(existsSync(live)).toBe(true);
+  } finally {
+    rmSync(parent, { recursive: true, force: true });
   }
 });

@@ -540,6 +540,9 @@ function supervisedEnded(id: string): boolean {
   }
 }
 
+/** Launches whose process tree could not be shown to have ended. */
+const uncertainRuns = new Set<string>();
+
 async function executeStage(
   id: string,
   record: LaunchRecord,
@@ -564,7 +567,9 @@ async function executeStage(
   try {
     return await runStageIn(id, record, owner, runtime.value);
   } finally {
-    releaseStewardRuntime(runtime.value);
+    // A tree not shown to have ended may still read its copy; the next
+    // pass's reclaim removes it once its owner is gone and it is old.
+    if (!uncertainRuns.delete(id)) releaseStewardRuntime(runtime.value);
   }
 }
 
@@ -871,6 +876,7 @@ async function publishEnd(
   const { code } = ran;
   if (ran.unconfirmed || (await driverCleanupUncertain(record, ran))) {
     uncertainStage(id);
+    uncertainRuns.add(id);
     // Unconfirmed cleanup keeps the account slot until reconciliation or clearance.
     console.error(
       "jig dispatch run: the pass's process tree could not be shown to have ended; no exit is recorded",

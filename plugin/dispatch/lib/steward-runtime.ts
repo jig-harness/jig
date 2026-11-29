@@ -3,11 +3,13 @@ import {
   accessSync,
   cpSync,
   mkdtempSync,
+  readFileSync,
+  readdirSync,
   rmSync,
   statSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { basename, join, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import { swallow } from "../../shared/errors.ts";
 import { attempt, failed, ok } from "../../shared/outcome.ts";
 
@@ -21,10 +23,79 @@ const REQUIRED = [
   "jig.ts",
 ];
 
+const PREFIX = "jig-steward-";
+/** A copy whose owner is gone is reclaimed after this long: a pass that outlives its supervisor ends well inside it. */
+const ABANDONED_AFTER_MS = 24 * 60 * 60 * 1000;
+const SPECIFIER =
+  /(?:\bfrom\s*|\bimport\s*\(?\s*|\brequire\(\s*)["'](\.{1,2}\/[^"']+)["']/g;
+
+/** The relative imports of the entries, followed through the copy, that do not resolve to a file. */
+export function missingImports(root: string, entries: string[]): string[] {
+  const seen = new Set<string>();
+  const missing = new Set<string>();
+  const queue = entries.map((entry) => join(root, entry));
+  while (queue.length > 0) {
+    const file = queue.pop() as string;
+    if (seen.has(file)) continue;
+    seen.add(file);
+    if (!/\.(?:ts|tsx|js|mjs)$/.test(file)) continue;
+    let text: string;
+    try {
+      text = readFileSync(file, "utf8");
+    } catch {
+      missing.add(file.slice(root.length + 1));
+      continue;
+    }
+    for (const match of text.matchAll(SPECIFIER)) {
+      const target = resolve(dirname(file), match[1] as string);
+      const found = [target, `${target}.ts`, join(target, "index.ts")].find(
+        (candidate) => {
+          try {
+            return statSync(candidate).isFile();
+          } catch {
+            return false;
+          }
+        },
+      );
+      if (found === undefined) missing.add(target.slice(root.length + 1));
+      else queue.push(found);
+    }
+  }
+  return [...missing].sort();
+}
+
+function alive(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === "EPERM";
+  }
+}
+
+/** Remove copies a killed supervisor left: owner process gone and the copy old. */
+export function reclaimAbandonedRuntimes(
+  parent = tmpdir(),
+  now = Date.now(),
+): void {
+  try {
+    for (const name of readdirSync(parent)) {
+      const match = new RegExp(`^${PREFIX}(\\d+)-`).exec(name);
+      if (match === null || alive(Number(match[1]))) continue;
+      const path = join(parent, name);
+      if (now - statSync(path).mtimeMs < ABANDONED_AFTER_MS) continue;
+      rmSync(path, { recursive: true, force: true });
+    }
+  } catch (error) {
+    swallow(error, "could not reclaim abandoned steward runtime copies");
+  }
+}
+
 /** Pin the dispatcher release outside the vendor's replaceable cache. */
 export function keepStewardRuntime(source = resolve(import.meta.dir, "../..")) {
+  reclaimAbandonedRuntimes();
   const created = attempt("installation", STEWARD_INSTALLATION_FAILURE, () =>
-    mkdtempSync(join(tmpdir(), "jig-steward-")),
+    mkdtempSync(join(tmpdir(), `${PREFIX}${process.pid}-`)),
   );
   if (!created.ok) return created;
   const directory = created.value;
@@ -43,6 +114,12 @@ export function keepStewardRuntime(source = resolve(import.meta.dir, "../..")) {
         );
       accessSync(file, constants.R_OK);
     }
+    const absent = missingImports(directory, REQUIRED);
+    if (absent.length > 0)
+      return failed(
+        "installation",
+        `${STEWARD_INSTALLATION_FAILURE}: ${absent.slice(0, 5).join(", ")} missing`,
+      );
     return ok(directory);
   });
   const validated = copied.ok ? copied.value : copied;
