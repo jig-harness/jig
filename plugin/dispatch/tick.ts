@@ -94,6 +94,7 @@ import { accountsReport } from "./lib/account-report.ts";
 import { hostCodexOptIn } from "./lib/accounts.ts";
 import { defectOf, logDefect } from "./lib/defect.ts";
 import { applyInTurns } from "./lib/apply-order.ts";
+import { hostTurns } from "./lib/host-order.ts";
 import { tickWorld, worldOf } from "./lib/world-view.ts";
 import {
   type ActedRepository,
@@ -605,7 +606,7 @@ async function actAll(
     options.machine != null &&
     owned.every((r) => asked.has(r.path) && preparedPaths.has(r.path)) &&
     [...asked].every((path) => notOwned.has(path) || preparedPaths.has(path));
-  rankPriorities(
+  const host = rankPriorities(
     context.priorities ?? [],
     context.nowMs,
     complete,
@@ -617,7 +618,7 @@ async function actAll(
     await planProjectedOverlap(context, observation);
   }
   // The launches wait until every repository is gathered, so none holds the tick's time against another's.
-  await applyInTurns(context.pending, apply?.tick ?? 0);
+  await applyInTurns(context.pending, apply?.tick ?? 0, hostTurns(host, apply));
   // A repository's observe lock is kept until its launches and close are done.
   for (const path of acted) {
     locks.get(path)?.release();

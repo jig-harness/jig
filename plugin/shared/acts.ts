@@ -187,6 +187,7 @@ const CAUSE_ACTS: Readonly<Record<string, NeedAct>> = {
   "tracker-unreachable": "Authorize",
   "low-quota": "Investigate",
   "calls-failing": "Investigate",
+  "probe-floor": "Investigate",
 };
 
 /**

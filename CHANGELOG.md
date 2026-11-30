@@ -404,6 +404,62 @@ changes are marked **Breaking** and say what a consumer changes.
 - M0's skill-invocation fallback gate recognizes generated-file exemption banners
   within the first 5 lines after a leading frontmatter block of any length.
 
+## [0.336.0] - 2026-11-30
+
+### Changed
+
+- The `pickup`, `rearm` and `followup` rows of `routing.stages` now take effect; until now only the steward read its row. do-item's route selects the model for the item's tier from the `pickup` row before `routing.models`, and its reasons name the field that chose the model. A drive the dispatcher starts runs as the `rearm` stage: its passes resolve their tiers through that row first, and with no `drive.pass_model` a Claude Code pass runs on the row's `claude-code.standard` model where it names one. A follow-up's pass runs on the `followup` row's `standard` model for the account's runtime where the row names one, and on the agent's own model otherwise. [Where each stage reads its row](plugin/CONFIGURATION.md#the-open-model-vocabulary) has the details. **Consumer action:** advised at configuration. A host or repository that already sets one of these rows should check that the model it names is the one it wants for that stage, since the row now applies. **Detect:** `config:routing.stages.pickup`, `config:routing.stages.rearm`, `config:routing.stages.followup`.
+
+## [0.335.0] - 2026-11-30
+
+### Changed
+
+- Under the machine file's `priorities.enforce`, a host that dispatches several
+  repositories now starts their pickups in one host-wide order instead of
+  repository by repository: an Urgent issue in any owned repository starts
+  before weighted-lane work in any other, then High bugs, then the weighted
+  lanes in one walk across every repository, so a start one repository's
+  ranking takes counts toward the lane the next repository's work is owed.
+  With the setting off, the repositories' turns are unchanged.
+
+## [0.334.0] - 2026-11-30
+
+### Added
+
+- The dispatcher's change probes keep to a share of their own: `probe_share`
+  in the machine file (default `0.1`) is the part of each limit's hourly
+  allowance the probes together may spend. Every probe request is recorded
+  in the cost ledger under the caller `probe` (the forge's search as
+  `ChangeProbe`) and admitted after the forge's hold and the dispatcher's
+  `outbound_share`, which the probe now keeps to as the tick does; a request
+  that would pass the share is refused until the next clock hour with
+  nothing sent. A refused or rate-limited probe wakes nothing, says why and
+  when it clears, and exits `0`
+  ([CONFIGURATION.md](plugin/CONFIGURATION.md)).
+- `change_probe` also takes a map of service to interval (`forge`,
+  `linear`, `jira`, each a duration or `true`/`false`); `true` and `false`
+  read as before, and an unknown service is refused by name. Each probe's
+  interval has a floor, its cost per run times an hour over its share of
+  the allowance: a configured interval under it is raised to it, in whole
+  minutes and on a cron host to an interval a crontab line expresses.
+  `jig dispatch install` prints each probe's configured interval, floor and
+  installed interval, and the tick's report prints the same line whenever
+  the floor raised one. The dashboard shows a `probe-floor` host need only
+  where the machine file names that service's interval (the map form) and
+  the floor from the estimate of a run's cost, not the last run's observed
+  cost, is above it. A host re-runs `jig dispatch install --yes` to write
+  the new probe interval: until then its probe keeps the timer an earlier
+  install wrote, and the report says the probe runs at most every so often.
+  A probe request whose hour of spending the ledger cannot give is refused
+  until the next hour, never admitted as unspent.
+
+### Changed
+
+- The forge's change probe keeps what its last applied run cost, and while
+  that cost puts its floor above the configured interval, an applying probe
+  that starts sooner than three quarters of the floor after the last run
+  asks nothing, so a run that grows slows the next one.
+
 ## [0.333.3] - 2026-11-30
 
 ### Fixed
@@ -12066,7 +12122,10 @@ warns.**
 - First packaged release of the `resolve-review-comments` skill, installed per
   worktree from a pinned release.
 
-[Unreleased]: https://github.com/jig-harness/jig/compare/v0.333.3...HEAD
+[Unreleased]: https://github.com/jig-harness/jig/compare/v0.336.0...HEAD
+[0.336.0]: https://github.com/jig-harness/jig/compare/v0.335.0...v0.336.0
+[0.335.0]: https://github.com/jig-harness/jig/compare/v0.334.0...v0.335.0
+[0.334.0]: https://github.com/jig-harness/jig/compare/v0.333.3...v0.334.0
 [0.333.3]: https://github.com/jig-harness/jig/compare/v0.333.2...v0.333.3
 [0.333.2]: https://github.com/jig-harness/jig/compare/v0.333.1...v0.333.2
 [0.333.1]: https://github.com/jig-harness/jig/compare/v0.333.0...v0.333.1

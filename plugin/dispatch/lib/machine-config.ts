@@ -59,7 +59,8 @@
  * records:
  *   shared: forge
  * send: true
- * change_probe: true
+ * change_probe: true    # or per service: {forge: 2m, linear: false}; probe-config.ts
+ * probe_share: 0.1      # the change probes' part of each hourly allowance
  * local_loop: { interval: 30s }  # or false: local-loop-config.ts
  * outbound_share: 0.5   # was tracker_share, which still reads
  * preflight: [tracker]   # the checks run on each account before a tracker stage: preflight-config.ts
@@ -114,6 +115,11 @@ import { HOLDER_KEYS, holderSettings } from "./holder-config.ts";
 import { type ServedPerson, servedPeople } from "./serve-config.ts";
 import { isoFromMs, parseMs } from "../../shared/time.ts";
 import { duration } from "./duration.ts";
+import {
+  type ProbeIntervals,
+  type ProbeService,
+  probeSettings,
+} from "./probe-config.ts";
 import {
   type Checked,
   count,
@@ -237,8 +243,14 @@ export interface MachineConfig {
   sharedRecords: SharedMedium;
   /** Whether `jig send` may write a request from this machine (`send`); `true` unless the file says `false`. */
   send: boolean;
-  /** Whether the change probe wakes the ticks of repositories that changed on the forge (`change_probe`); `true` unless the file says `false`. */
+  /** Whether the forge's change probe wakes the ticks of repositories that changed on the forge (`change_probe`); `true` unless the file turns it off. */
   changeProbe: boolean;
+  /** Each service's configured probe interval, `null` where its probe is off (`change_probe`, `probe-config.ts`); every one at its default when absent. */
+  probeIntervals?: ProbeIntervals;
+  /** The services whose interval `change_probe`'s map names as a duration; none when absent. */
+  probeExplicit?: ProbeService[];
+  /** The part of each limit's hourly allowance the change probes together may spend (`probe_share`); `DEFAULT_PROBE_SHARE` when absent. */
+  probeShare?: number;
   /** Whether the local loop's timer is installed and how often it runs (`local_loop`, `local-loop-config.ts`); every 30 seconds when absent. */
   localLoop?: LocalLoopSettings;
   /** The host's gauges' lines, the kinds' default reservations and whether the load factor holds launches (`load`). */
@@ -295,6 +307,7 @@ const TOP_KEYS = [
   "records",
   "send",
   "change_probe",
+  "probe_share",
   "local_loop",
   "load",
   "priorities",
@@ -828,6 +841,9 @@ function surfaces(
     | "sharedRecords"
     | "send"
     | "changeProbe"
+    | "probeIntervals"
+    | "probeExplicit"
+    | "probeShare"
     | "localLoop"
   >
 > {
@@ -839,8 +855,8 @@ function surfaces(
   if (!sharedRecords.ok) return sharedRecords;
   const send = flag(top.send, "send", true);
   if (!send.ok) return send;
-  const changeProbe = flag(top.change_probe, "change_probe", true);
-  if (!changeProbe.ok) return changeProbe;
+  const probes = probeSettings(top);
+  if (!probes.ok) return probes;
   const localLoop = localLoopSettings(top.local_loop);
   if (!localLoop.ok) return localLoop;
   return ok({
@@ -848,7 +864,7 @@ function surfaces(
     ...dash.value,
     sharedRecords: sharedRecords.value,
     send: send.value,
-    changeProbe: changeProbe.value,
+    ...probes.value,
     localLoop: localLoop.value,
   });
 }

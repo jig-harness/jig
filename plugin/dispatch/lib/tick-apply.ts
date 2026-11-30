@@ -240,6 +240,7 @@ export async function actObserved(
     shared: ctx,
     unplaced: withheldFromReplay(afterWait(context, observation.serialized)),
     book,
+    values: opened.values,
     about: aboutTargets(
       repo.slug,
       context.lineInputs.get(report.path),
@@ -268,6 +269,7 @@ export async function actObserved(
     },
   };
   context.pending.push({
+    repo: report.path,
     applyRearmRequests: () =>
       applyStages(
         apply,
@@ -337,6 +339,8 @@ interface ApplyInputs {
   unplaced: ReadonlyMap<number, string>;
   /** The failure ledger's book of the repository's actions. */
   book: ActionBook | null;
+  /** The repository's configuration as the tick read it. */
+  values: Record<string, unknown>;
   /** A target's title and link as this tick's reads gave them (`aboutTargets`). */
   about: (target: string) => { title: string | null; url: string | null };
   /** Read the answers to the needs' framed decisions and act on the ones that count (`station-answers.ts`). */
@@ -481,6 +485,7 @@ async function applyStages(
         if (enabled.has("followup"))
           await applyFollowups(apply, repo, report, {
             section,
+            values: inputs.values,
             login,
             merged: inputs.merged,
             sessions: fresh,

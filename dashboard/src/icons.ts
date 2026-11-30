@@ -263,6 +263,7 @@ export const CAUSE_ICONS = {
   "tracker-unreachable": is(Unplug, "issues unreachable"),
   "low-quota": is(Gauge, "low-quota"),
   "calls-failing": is(ServerCrash, "calls failing"),
+  "probe-floor": is(Timer, "probe floor"),
   "account-sign-in": is(KeyRound, "sign-in refused"),
   "account-startup": is(TriangleAlert, "repeated startup failures"),
   "account-credit": is(Coins, "credit spent"),

@@ -1,12 +1,20 @@
 /**
  * The change probe's timer: its job runs `dispatch probe --apply` every
- * minute from a launcher copy of its own, beside the tick's; `jig upgrade`
+ * minute by default from a launcher copy of its own, beside the tick's, at
+ * the interval install raised to the floor under it, which install prints
+ * beside the configured one; `jig upgrade`
  * refreshes it as a companion of the dispatcher's job, and leaves it out
  * where it is not installed. It carries the tick's Orca command
  * configuration, and an upgrade keeps what the installed job holds.
  */
 import { describe, expect, it } from "bun:test";
-import { existsSync, mkdtempSync, rmSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts";
@@ -57,6 +65,98 @@ describe("the change probe's job", () => {
     });
     expect(probe.env).toEqual(dispatchJobSpec(5, null, env).env ?? {});
     expect(probeJobSpec(null, {}).env).toEqual({});
+  });
+});
+
+describe("the probe's interval at install", () => {
+  it("writes the job at the installed interval", () => {
+    const probe = probeJobSpec(null, {}, {}, 10);
+    expect(probe.timerDescription).toBe(
+      "Jig dispatcher change probe every 10 minutes",
+    );
+    const job = { command: ["bun", "launcher.ts"], env: {}, spec: probe };
+    expect(jobFiles("cron", job).crontab).toMatch(
+      /^\*\/10 \* \* \* \* .* # jig-dispatch-probe\n$/,
+    );
+  });
+
+  /** `jig dispatch install`'s preview on a cron host whose last probe cost `points`, with `machine` as the machine file. */
+  function preview(points: number | string, machine: string): string {
+    const home = mkdtempSync(join(tmpdir(), "probe-install-"));
+    try {
+      const probeDir = join(
+        home,
+        ".local",
+        "state",
+        "jig",
+        "dispatch",
+        "probe",
+      );
+      mkdirSync(probeDir, { recursive: true });
+      writeFileSync(
+        join(probeDir, "state.json"),
+        typeof points === "string"
+          ? points
+          : JSON.stringify({
+              v: 1,
+              probedAt: 0,
+              updated: {},
+              checks: {},
+              slugs: {},
+              spend: { points, requests: 0 },
+            }),
+      );
+      const source = [
+        'Object.defineProperty(process, "platform", { value: "linux" });',
+        `const { installDispatch } = await import(${JSON.stringify(resolve(import.meta.dir, "../install.ts"))});`,
+        `const { parseMachineConfigText } = await import(${JSON.stringify(resolve(import.meta.dir, "../lib/machine-config.ts"))});`,
+        `const machine = parseMachineConfigText(${JSON.stringify(machine)}, "dispatch.yaml");`,
+        "if (!machine.ok) throw new Error(machine.failure.reason);",
+        'process.exit(await installDispatch({ intervalMs: null, confirm: false, uninstall: false }, "/nowhere/jig.ts", machine.value));',
+      ].join("\n");
+      const { ORCA_CLI_COMMAND, ORCA_CLI_BIN_DIR, ...outer } = process.env;
+      const r = Bun.spawnSync([process.execPath, "-e", source], {
+        env: {
+          ...outer,
+          HOME: home,
+          USERPROFILE: home,
+          JIG_HOME: join(home, ".jig"),
+          // No user manager here: the scheduler is cron.
+          XDG_RUNTIME_DIR: home,
+        },
+        timeout: 30_000,
+      });
+      expectSpawnExit(r, 0);
+      return r.stdout.toString();
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+    }
+  }
+
+  it("prints the forge probe's floor beside the interval it installs, raised on cron to one a crontab line expresses", () => {
+    // 60 points a run: 60 × 3,600 / 500 = 432 seconds, 8 minutes, 10 on cron.
+    const out = preview(60, "change_probe:\n  forge: 1m\nrepositories: []\n");
+    expect(out).toContain(
+      "change probe forge: configured 1m, floor 432s, installed every 10m: raised, since its floor is 432s",
+    );
+    expect(out).toContain("a crontab line cannot run every 8 minutes, so 10m");
+    expect(out).toMatch(/\*\/10 \* \* \* \* .*# jig-dispatch-probe/);
+  });
+
+  it("prints a floor under the configured interval without raising it", () => {
+    const out = preview(2, "repositories: []\n");
+    expect(out).toContain(
+      "change probe forge: configured 1m, floor 15s, installed every 1m\n",
+    );
+    expect(out).not.toContain("raised");
+  });
+
+  it("says when the last run's cost does not read, and floors at the estimate", () => {
+    const out = preview("not json", "repositories: []\n");
+    expect(out).toContain(
+      "change probe forge: configured 1m, floor 15s, installed every 1m; the last run's cost could not be read (",
+    );
+    expect(out).toContain("so the floor is the estimate's");
   });
 });
 

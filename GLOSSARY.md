@@ -1101,11 +1101,19 @@ make, use the entry's term instead.
   dashboard shows it beside the last tick's record, each with its age; it is
   for showing and waking, never an input to admitting a launch
   ([the dispatcher's refresh cadences](design/dark-factory-dispatch.md#refresh-cadences)).
-- **Probe share** — planned: the part of a limit's hourly allowance (default
-  a tenth) that the dispatcher's change probes together may spend, counted
-  from the cost ledger, so probes that run whether or not anything changed
-  leave room for the woken ticks and the passes. It puts a floor under each
-  probe's interval ([outbound calls](design/outbound-calls.md#probes-in-the-budget)).
+- **Probe share** — the part of a limit's hourly allowance (`probe_share`,
+  default a tenth) that the dispatcher's change probes together may spend,
+  counted from the cost ledger's `probe` rows of the current clock hour, so
+  probes that run whether or not anything changed leave room for the woken
+  ticks and the passes. A probe request that would pass it is refused until
+  the next hour, and the probe skips that run, saying why. It puts a floor
+  under each probe's interval: the cost of a run times an hour over the
+  share's part of the allowance, which install and the tick's report say
+  when it raises an interval, and the dashboard says as a need only where
+  the machine file names that interval and the floor from the design's
+  estimate, not a run's observed cost, is above it
+  ([configuration reference](plugin/CONFIGURATION.md),
+  [outbound calls](design/outbound-calls.md#probes-in-the-budget)).
 - **Load admission** — letting one more heavy run start on a machine only
   while it has room for it: the predicted load (the recent load average plus
   the cost of runs started too recently to show in it) stays under a share
@@ -2176,9 +2184,10 @@ make, use the entry's term instead.
   hosts the repositories and their pull requests) for what changed since it
   last looked, so a scheduled reader runs soon after a change rather than at
   its next full run, without the forge having to call in. Jig's dispatcher
-  probe makes one search a minute over every repository it dispatches and
-  wakes only the ticks of the repositories where a pull request was updated
-  or its checks changed; a minute with no change starts nothing.
+  probe makes one search a minute by default over every repository it
+  dispatches, inside its *probe share*, and wakes only the ticks of the
+  repositories where a pull request was updated or its checks changed; a
+  run with no change starts nothing.
 
 - **Plugin** — an installable bundle of skills and other agent extensions
   that an agent tool loads in every session. Jig ships its skills and
@@ -2548,8 +2557,11 @@ make, use the entry's term instead.
   repository's part of it. It answers "what spent this quota" without
   probing the system. Hourly totals stay 7 days
   in the budget database; `jig budget` and each tick report read them, and
-  a low-quota need names the operations projected to empty a quota, and a
-  calls-failing need names a caller outside the tick whose calls were all refused.
+  a low-quota need names the operations projected to empty a quota, a
+  calls-failing need names a caller outside the tick whose calls were all
+  refused, and a probe-floor need names a change probe whose interval the
+  machine file names under the floor the design's estimate of a run's cost
+  puts under it.
   [Plugin README](plugin/README.md#the-dispatcher).
 - **Failure class** — one of the closed set of ways a call to an outside
   system fails: rate limited (with the time it clears), unreachable, too

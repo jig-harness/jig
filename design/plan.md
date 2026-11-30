@@ -177,8 +177,8 @@ over a night are re-driven one at a time, the held ones carrying the
 
 Also open: the plan for the refresh's [cadences](dark-factory-dispatch.md#refresh-cadences)
 (a local loop, a change probe for each service, the timer sweep as the
-reconcile), steps 13 to 20 of the design's build order, which waits for a
-person's review before any step is filed.
+reconcile), steps 13, 14 and 16 to 20 of the design's build order, which
+wait for a person's review before any step is filed.
 
 ### 56. The epic planner: every epic planned, and its plan kept current
 
