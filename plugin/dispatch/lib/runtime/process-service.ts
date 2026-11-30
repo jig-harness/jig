@@ -82,8 +82,8 @@ export async function submitServiceCommand(
 /**
  * Remove a completed launchd job. A job launchd no longer holds is already
  * retired: `launchctl print` says so by its exit status, so a reworded
- * diagnostic is not read as a failure. The wording is consulted only when
- * that check itself cannot answer.
+ * diagnostic is not read as a failure. Bootout's wording is consulted only
+ * when that check itself cannot answer.
  */
 export async function retireLaunchdJob(
   job: string,
@@ -96,19 +96,22 @@ export async function retireLaunchdJob(
     timeoutSec,
     stdout: "ignore",
   });
-  if (probe.code === LAUNCHD_NO_SUCH_SERVICE) return null;
+  if (probe.code === LAUNCHD_NO_SUCH_SERVICE && !probe.timedOut) return null;
   const said = diagnostic(removed.stderr || removed.stdout);
-  if (
-    probe.code !== 0 &&
-    !probe.timedOut &&
-    /could not find service/i.test(said)
-  )
-    return null;
   const exit = removed.timedOut ? "no answer" : `exit ${removed.code}`;
+  // launchd still holds the job: bootout's own diagnostic is the cause.
+  if (probe.code === 0 && !probe.timedOut)
+    return stepFailure(
+      "job retirement",
+      `the completed launchd job could not be removed (${exit})`,
+      said,
+    );
+  if (/could not find service/i.test(said)) return null;
+  const checked = probe.timedOut ? "no answer" : `exit ${probe.code}`;
   return stepFailure(
     "job retirement",
-    `the completed launchd job could not be removed (${exit})`,
-    said,
+    `the completed launchd job could not be removed (${exit}) nor its absence confirmed (print: ${checked})`,
+    diagnostic(`${said} ${probe.stderr}`),
   );
 }
 

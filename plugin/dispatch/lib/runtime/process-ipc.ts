@@ -136,6 +136,7 @@ export async function offerProcessRequest(
         "could not seal the process launch request",
         causeText(error, omit),
       ),
+      error,
     );
   }
   if (payload.length > MAX_MESSAGE)
@@ -276,6 +277,7 @@ export async function readProcessRequest(
       socketError === undefined
         ? "the process launch environment was not accepted"
         : `the process launch environment was not accepted: ${causeText(socketError)}`,
+      socketError,
     );
   } catch {
     return failed(

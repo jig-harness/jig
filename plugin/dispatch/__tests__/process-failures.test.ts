@@ -70,7 +70,7 @@ it("records a failing scheduler's diagnostic beside its exit number, without the
 it("bounds a diagnostic to one line and leaves out the values it is told to", () => {
   const long = `${"x".repeat(DIAGNOSTIC_CHARS * 2)}\n${SECRET}`;
   const line = diagnostic(long, [SECRET]);
-  expect(line.length).toBe(DIAGNOSTIC_CHARS + 1);
+  expect(line.length).toBe(DIAGNOSTIC_CHARS);
   expect(line).not.toContain("\n");
   expect(diagnostic(`value ${SECRET} here`, omissions({ A: SECRET }))).toBe(
     `value ${OMITTED} here`,
@@ -230,6 +230,26 @@ it.skipIf(process.platform === "win32")(
     expect(await retireLaunchdJob("gui/501/jig-run-x", 5, reworded)).toBe(null);
     const removed = fakeLaunchctl({ code: 0, says: "" }, 0);
     expect(await retireLaunchdJob("gui/501/jig-run-x", 5, removed)).toBe(null);
+  },
+);
+
+it.skipIf(process.platform === "win32")(
+  "reads bootout's wording only when launchd cannot say whether it holds the job",
+  async () => {
+    const unanswered = fakeLaunchctl(
+      { code: 3, says: "Could not find service in domain" },
+      5,
+    );
+    expect(await retireLaunchdJob("gui/501/jig-run-x", 5, unanswered)).toBe(
+      null,
+    );
+    const unknown = fakeLaunchctl(
+      { code: 3, says: "Boot-out failed: 3: No such process" },
+      5,
+    );
+    expect(await retireLaunchdJob("gui/501/jig-run-x", 5, unknown)).toBe(
+      "job retirement: the completed launchd job could not be removed (exit 3) nor its absence confirmed (print: exit 5): Boot-out failed: 3: No such process",
+    );
   },
 );
 

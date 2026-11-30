@@ -46,7 +46,7 @@ export function diagnostic(text: string, omit: readonly string[] = []): string {
     .replace(/[\p{Cc}\s]+/gu, " ")
     .trim();
   return line.length > DIAGNOSTIC_CHARS
-    ? `${line.slice(0, DIAGNOSTIC_CHARS)}…`
+    ? `${line.slice(0, DIAGNOSTIC_CHARS - 1)}…`
     : line;
 }
 
