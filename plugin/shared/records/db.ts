@@ -511,9 +511,16 @@ export function openReader(spec: DatabaseSpec): Outcome<Database, OpenCode> {
   if (held !== undefined) {
     const reused = cached(spec.path);
     if (reused !== null) {
-      const kept = reusableReader(reused, spec, held.readOnly === true);
+      let kept: Outcome<Database, OpenCode> | null = null;
+      let inspectable = true;
+      try {
+        kept = reusableReader(reused, spec, held.readOnly === true);
+      } catch (error) {
+        swallow(error, "the cached connection could not be inspected");
+        inspectable = false;
+      }
       if (kept !== null) return kept;
-      if (held.readOnly === true) {
+      if (!inspectable || held.readOnly === true) {
         reused.close();
         connections.delete(spec.path);
       }
