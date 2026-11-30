@@ -178,7 +178,9 @@ describe("ci-hold.ts final-ready with skipped runs and strict proof timing", () 
       if (r.id !== 100) r.started_at = "2026-09-10T09:59:00Z";
     const { bin, stateDir } = fakeGh(JSON.stringify([page]), RELEASED_TIMELINE);
     seedReleasedHold(stateDir);
-    expectSpawnExit(invoke(bin, stateDir, true), 4);
+    const strict = invoke(bin, stateDir, true);
+    expectSpawnExit(strict, 4);
+    expect(strict.stdout.toString()).toBe("");
     expectSpawnExit(invoke(bin, stateDir, false, true), 4);
   });
 

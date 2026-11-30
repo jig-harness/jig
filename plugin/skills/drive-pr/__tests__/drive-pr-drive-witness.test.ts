@@ -30,6 +30,42 @@ const writeFixture = (f: Parameters<typeof rawFixture>[0]) =>
 
 useDrivePrSuite();
 
+/** Writes the held-label timeline and records this drive's hold on it. */
+const seedHeldCiHold = (dir: string, stateDir: string) => {
+  writeFileSync(
+    join(dir, "timeline.json"),
+    JSON.stringify([
+      {
+        node_id: "LE_1",
+        event: "labeled",
+        label: { name: "ci:hold" },
+        actor: { login: "drive-user" },
+        created_at: "2026-09-10T09:59:00Z",
+      },
+    ]),
+  );
+  return state(
+    stateDir,
+    [
+      "set-ci-hold",
+      "999",
+      "--set",
+      "held",
+      "--event-id",
+      "LE_1",
+      "--head",
+      scratchClean.head,
+      "--actor-name",
+      "drive-user",
+      "--created-at",
+      "2026-09-10T09:59:00Z",
+      "--check-run-watermark",
+      "10000",
+    ],
+    scratchClean.dir,
+  );
+};
+
 describe("drive.ts loop control", () => {
   it.skipIf(
     skipsOnWindows(
@@ -69,38 +105,7 @@ describe("drive.ts loop control", () => {
           skipped("Schema gate"),
         ],
       });
-      writeFileSync(
-        join(dir, "timeline.json"),
-        JSON.stringify([
-          {
-            node_id: "LE_1",
-            event: "labeled",
-            label: { name: "ci:hold" },
-            actor: { login: "drive-user" },
-            created_at: "2026-09-10T09:59:00Z",
-          },
-        ]),
-      );
-      const seeded = await state(
-        stateDir,
-        [
-          "set-ci-hold",
-          "999",
-          "--set",
-          "held",
-          "--event-id",
-          "LE_1",
-          "--head",
-          scratchClean.head,
-          "--actor-name",
-          "drive-user",
-          "--created-at",
-          "2026-09-10T09:59:00Z",
-          "--check-run-watermark",
-          "10000",
-        ],
-        scratchClean.dir,
-      );
+      const seeded = await seedHeldCiHold(dir, stateDir);
       expect(seeded.exitCode).toBe(0);
       rmSync(join(scratchClean.dir, ".context"), {
         recursive: true,
@@ -168,38 +173,7 @@ describe("drive.ts loop control", () => {
           },
         ],
       });
-      writeFileSync(
-        join(dir, "timeline.json"),
-        JSON.stringify([
-          {
-            node_id: "LE_1",
-            event: "labeled",
-            label: { name: "ci:hold" },
-            actor: { login: "drive-user" },
-            created_at: "2026-09-10T09:59:00Z",
-          },
-        ]),
-      );
-      const seeded = await state(
-        stateDir,
-        [
-          "set-ci-hold",
-          "999",
-          "--set",
-          "held",
-          "--event-id",
-          "LE_1",
-          "--head",
-          scratchClean.head,
-          "--actor-name",
-          "drive-user",
-          "--created-at",
-          "2026-09-10T09:59:00Z",
-          "--check-run-watermark",
-          "10000",
-        ],
-        scratchClean.dir,
-      );
+      const seeded = await seedHeldCiHold(dir, stateDir);
       expect(seeded.exitCode).toBe(0);
       rmSync(join(scratchClean.dir, ".context"), {
         recursive: true,
@@ -252,38 +226,7 @@ describe("drive.ts loop control", () => {
           labelSkip("Schema gate"),
         ],
       });
-      writeFileSync(
-        join(dir, "timeline.json"),
-        JSON.stringify([
-          {
-            node_id: "LE_1",
-            event: "labeled",
-            label: { name: "ci:hold" },
-            actor: { login: "drive-user" },
-            created_at: "2026-09-10T09:59:00Z",
-          },
-        ]),
-      );
-      const seeded = await state(
-        stateDir,
-        [
-          "set-ci-hold",
-          "999",
-          "--set",
-          "held",
-          "--event-id",
-          "LE_1",
-          "--head",
-          scratchClean.head,
-          "--actor-name",
-          "drive-user",
-          "--created-at",
-          "2026-09-10T09:59:00Z",
-          "--check-run-watermark",
-          "10000",
-        ],
-        scratchClean.dir,
-      );
+      const seeded = await seedHeldCiHold(dir, stateDir);
       expectSpawnExit(seeded, 0);
       rmSync(join(scratchClean.dir, ".context"), {
         recursive: true,
