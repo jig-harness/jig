@@ -1567,8 +1567,11 @@ another POSIX host only a process still in the pass's process group is
 found, and on Windows none is, so never rely on that cleanup there. On
 Linux, an unreadable environment can block cleanup only if the process
 could have started with or after the pass. The driver retries those reads
-within a deadline. If it still cannot inspect a possible descendant, or
-cannot list processes, it stops the drive with its locks held. If a pass
+within a deadline. If `/proc` cannot be listed but the pass has a process
+group, it falls back to the system process table and can find only tasks that
+remain in that group; a detached task can therefore escape that scan. Without
+that fallback, if it still cannot inspect a possible descendant, or cannot
+list processes, it stops the drive with its locks held. If a pass
 exits `0` with uncommitted edits and this tree's unverified holds from the
 current round, the driver stops as [`WORKTREE_UNCLEAN`](../../protocol/drive-exits.md), naming the
 unfinished held fixes. This stop does not claim convergence.
