@@ -3,8 +3,11 @@
  * `~/.jig/dispatch.yaml`): what this machine dispatches and on whose
  * accounts. A repository's own `dispatch` section says what it wants; this
  * file says which repositories this machine starts stages for, which
- * stages, and which subscription accounts it may bill. Nothing a
- * repository holds can widen it.
+ * stages, and which accounts it may bill: subscription accounts, and
+ * provider accounts that bill a model provider with the host's own key
+ * (`provider-account.ts`, `machine-accounts.ts`). Nothing a repository
+ * holds can widen it, and a repository's own `dispatch.allowed_providers`
+ * narrows which of these accounts its passes may use (`provider-allow.ts`).
  *
  * ```yaml
  * serve_defaults:          # a tracker namespace's repository for items no repository label places
@@ -21,6 +24,15 @@
  *     identity: me@example.com
  *     max_per_account: 2
  *     # stages: [pickup, followup] # the launching stages it serves; every one when left out
+ *   - name: router           # a provider account: provider-account.ts has every key
+ *     kind: provider
+ *     harness: claude-code
+ *     provider: openrouter
+ *     credential: op://Jig/router/credential   # a reference, never the key
+ *     spend_cap: {daily: "20.00"}
+ * credential_command: [op, read, --no-newline]  # resolves a provider account's reference
+ * credential_timeout: 10s
+ * credential_env: [OP_SERVICE_ACCOUNT_TOKEN]    # the host's variables that command needs; no pass carries them
  * interval: 5m
  * wall_backoff: 1h
  * runtime_timeout: 1m
@@ -30,21 +42,25 @@
  * followup_concurrency: 2
  * receipts_days: 30
  * unclaimed_after: 15m
+ * redrive_max: 1          # the most re-drives per change a repository may ask for
  * failures:
  *   backoff: 2m
  *   backoff_max: 1h
  *   notify_after: 3
  *   rerun_died: 1      # 0 runs no follow-up again after a death or an unwritten result
  *   group: cause            # or scope: one notice per failing scope
+ * not_settled: { backoff: 15m, notify_after: 3 } # exit-4 re-arms on one head: not-settled-config.ts
  * dashboard:
  *   listen: 100.64.0.7:8765
  *   require_token: true     # false only with a loopback listen: a front authenticates
  *   allowed_hosts: []       # host names that front forwards under (tokenless only)
  *   # front: https://host.example.ts.net:8443/ # that front's token-free address (tokenless only)
+ *   # socket: /run/user/1000/jig-dashboard.sock # a second listener, mode 0600, for a front to target
  * records:
  *   shared: forge
  * send: true
- * change_probe: true
+ * change_probe: true    # or per service: {forge: 2m, linear: false}; probe-config.ts
+ * probe_share: 0.1      # the change probes' part of each hourly allowance
  * outbound_share: 0.5   # was tracker_share, which still reads
  * preflight: [tracker]   # the checks run on each account before a tracker stage: preflight-config.ts
  * notify:
@@ -59,45 +75,64 @@
  * default.
  */
 import { readFileSync } from "node:fs";
-import { homedir } from "node:os";
-import { isAbsolute, join, resolve } from "node:path";
+import { join, resolve } from "node:path";
 import { isMapping, jigHome } from "../../shared/config-layers.ts";
 import { OPEN_LIMIT_MS } from "../../shared/orca-workspace/limits.ts";
 import { failed, ok, type Outcome } from "../../shared/outcome.ts";
 import { DEFAULT_DISPATCHER_SHARE } from "../../shared/outbound/budget.ts";
 import { load } from "../../shared/yaml.ts";
-import { FRONT_RULES, shownFront } from "./dashboard-front.ts";
+import {
+  dashboard,
+  dashboardAllowedHosts,
+  dashboardFront,
+  dashboardRequireToken,
+  dashboardSocket,
+} from "./dashboard-config.ts";
 import {
   DEFAULT_STARTUP_THRESHOLD,
   FAILURE_DEFAULTS,
   type FailureGrouping,
   type FailureSettings,
 } from "./failures.ts";
-import { isLoopback, type Listen, parseListen } from "./listen.ts";
+import type { Listen } from "./listen.ts";
 import { type LoadSettings, loadSettings } from "./load-config.ts";
 import {
   type NotifyChannelConfig,
   notifyChannels,
   notifyStageFault,
 } from "./notify-config.ts";
+import type { NotSettledSettings } from "./not-settled-config.ts";
+import { notSettledSettings } from "./not-settled-config.ts";
 import { type PreflightProbe, preflightSetting } from "./preflight-config.ts";
+import { redriveMax } from "./redrive-config.ts";
 import type { HolderPolicy } from "../../shared/orca-workspace/holder.ts";
 import { HOLDER_KEYS, holderSettings } from "./holder-config.ts";
 import { type ServedPerson, servedPeople } from "./serve-config.ts";
 import { isoFromMs, parseMs } from "../../shared/time.ts";
 import { duration } from "./duration.ts";
 import {
+  type ProbeIntervals,
+  type ProbeService,
+  probeSettings,
+} from "./probe-config.ts";
+import {
   type Checked,
   count,
+  distinct,
   each,
   flag,
   invalid,
   list,
   only,
-  text,
+  path,
 } from "./machine-values.ts";
+import { machineAccounts } from "./machine-accounts.ts";
 import {
-  accountStages,
+  type CredentialSettings,
+  credentialSettings,
+  type ProviderAccount,
+} from "./provider-account.ts";
+import {
   type MachineStage,
   machineStages,
   type ServedStage,
@@ -120,19 +155,23 @@ export interface MachineAccount {
   /** The account's name here, which launch records and walls are keyed by. */
   name: string;
   /**
-   * The agent tool the account bills (`claude`, `codex`): it chooses the
+   * The agent tool the account bills: it chooses the
    * agent every session on the account runs in. Any name is accepted; one
    * the drive documents no pass command for is reported and never admitted.
+   * A provider account's is its harness's program
+   * (`HARNESS_VENDOR`).
    */
   vendor: string;
   /** The account's Orca profile configuration directory (`CLAUDE_CONFIG_DIR` or `CODEX_HOME`). */
   configDir: string;
-  /** What the drive's identity resolver reads from that directory: an email address or an account id. */
+  /** What the drive's identity resolver reads from that directory: an email address or an account id; a provider account's derived `provider:<provider>:<fingerprint>`. */
   identity: string;
   /** Sessions the dispatcher may hold on it at once. */
   maxPerAccount: number;
   /** The launching stages it serves (`account-stages.ts`); absent, every one. */
   stages?: ServedStage[];
+  /** A provider account's fields (`kind: provider`); absent for a subscription account, whose vendor is its provider. */
+  provider?: ProviderAccount;
 }
 
 export interface MachineRepository {
@@ -172,6 +211,8 @@ export interface MachineConfig {
   wallBackoffMs: number;
   runtimeTimeoutMs: number;
   workspaceTimeoutMs: number;
+  /** The most re-drives per change any repository on the host may ask for (`redrive_max`, `redrive-config.ts`). */
+  redriveMax?: number;
   /** Workspace opens per tick, including the reserved notices open. */
   opensPerTick: number;
   /** The follow-ups' own workspace opens per tick, beside `opensPerTick` (`followup_opens_per_tick`). */
@@ -189,14 +230,22 @@ export interface MachineConfig {
   dashboardRequireToken: boolean;
   /** The host names a front forwards under (`dashboard.allowed_hosts`), lower-cased; empty unless the file lists some. */
   dashboardAllowedHosts: string[];
-  /** The token-free HTTPS address a private-network front publishes for the dashboard (`dashboard.front`), in its canonical form; `null` unless the file names one, which only `require_token: false` accepts. */
+  /** The token-free HTTPS address a private-network front publishes for the dashboard (`dashboard.front`), in its canonical form; `null` unless the file names one, which only `require_token: false` or `dashboard.socket` accepts. */
   dashboardFront: string | null;
+  /** The absolute path of the private Unix socket the dashboard also listens on (`dashboard.socket`); `null` unless the file names one. */
+  dashboardSocket: string | null;
   /** Where the records another host reads are shared (`records.shared`). */
   sharedRecords: SharedMedium;
   /** Whether `jig send` may write a request from this machine (`send`); `true` unless the file says `false`. */
   send: boolean;
-  /** Whether the change probe wakes the ticks of repositories that changed on the forge (`change_probe`); `true` unless the file says `false`. */
+  /** Whether the forge's change probe wakes the ticks of repositories that changed on the forge (`change_probe`); `true` unless the file turns it off. */
   changeProbe: boolean;
+  /** Each service's configured probe interval, `null` where its probe is off (`change_probe`, `probe-config.ts`); every one at its default when absent. */
+  probeIntervals?: ProbeIntervals;
+  /** The services whose interval `change_probe`'s map names as a duration; none when absent. */
+  probeExplicit?: ProbeService[];
+  /** The part of each limit's hourly allowance the change probes together may spend (`probe_share`); `DEFAULT_PROBE_SHARE` when absent. */
+  probeShare?: number;
   /** The host's gauges' lines, the kinds' default reservations and whether the load factor holds launches (`load`). */
   load: LoadSettings;
   /** Whether pickups start in the declared-priorities ranking's order (`priorities`); off when absent. */
@@ -207,6 +256,10 @@ export interface MachineConfig {
   preflight?: PreflightProbe[];
   /** The notification channels the tick sends through beside the Orca card (`notify.channels`); none when absent. */
   notifyChannels?: NotifyChannelConfig[];
+  /** How re-arms that keep stopping `NOT_SETTLED` on one head back off and when they are a person's (`not_settled`). */
+  notSettled?: NotSettledSettings;
+  /** How a provider account's credential reference is resolved (`credential_command`, `credential_timeout`, `provider_hosts`); absent where a test builds a configuration by hand. */
+  credentials?: CredentialSettings;
   /** What the open detaches beyond an idle holder without asking (`detach_idle_holders`, `rescue_unpushed`): `holder-config.ts`. */
   holders?: HolderPolicy;
 }
@@ -241,20 +294,26 @@ const TOP_KEYS = [
   "followup_concurrency",
   "receipts_days",
   "unclaimed_after",
+  "redrive_max",
   "failures",
   "dashboard",
   "records",
   "send",
   "change_probe",
+  "probe_share",
   "load",
   "priorities",
   "outbound_share",
   "tracker_share",
   "preflight",
   "notify",
+  "not_settled",
+  "credential_command",
+  "credential_timeout",
+  "credential_env",
+  "provider_hosts",
   ...HOLDER_KEYS,
 ];
-const DASHBOARD_KEYS = ["listen", "require_token", "allowed_hosts", "front"];
 const FAILURES_KEYS = [
   "backoff",
   "backoff_max",
@@ -265,14 +324,6 @@ const FAILURES_KEYS = [
 ];
 const RECORDS_KEYS = ["shared"];
 const REPOSITORY_KEYS = ["path", "stages", "followup_since", "owner"];
-const ACCOUNT_KEYS = [
-  "name",
-  "vendor",
-  "config_dir",
-  "identity",
-  "max_per_account",
-  "stages",
-];
 
 /**
  * Why the machine file, or one of its values, is refused: `unreadable` for a
@@ -285,18 +336,6 @@ export function machineConfigPath(
   env: Record<string, string | undefined> = process.env,
 ): string {
   return join(jigHome(env), "dispatch.yaml");
-}
-
-/** A path, `~/` expanded; relative paths are refused, since a timer has no working directory to read them against. */
-function path(value: unknown, where: string): Checked<string> {
-  const raw = text(value, where);
-  if (!raw.ok) return raw;
-  const expanded = raw.value.startsWith("~/")
-    ? join(homedir(), raw.value.slice(2))
-    : raw.value;
-  if (!isAbsolute(expanded))
-    return invalid(`${where} must be an absolute path: ${raw.value}`);
-  return ok(resolve(expanded));
 }
 
 function optionalDuration(
@@ -345,59 +384,6 @@ function repository(value: unknown, i: number): Checked<MachineRepository> {
     followupSince: followupSince.value,
     owner: owner.value,
   });
-}
-
-function account(value: unknown, i: number): Checked<MachineAccount> {
-  const where = `accounts[${i}]`;
-  if (!isMapping(value)) return invalid(`${where} must be a mapping`);
-  const known = only(value, ACCOUNT_KEYS, where);
-  if (!known.ok) return known;
-  const vendor = text(value.vendor, `${where}.vendor`);
-  if (!vendor.ok) return vendor;
-  if (!/^[a-z][a-z0-9-]*$/.test(vendor.value))
-    return invalid(
-      `${where}.vendor must be an agent tool's name in lowercase letters, digits and dashes (claude, codex): ${vendor.value}`,
-    );
-  const name = text(value.name, `${where}.name`);
-  if (!name.ok) return name;
-  if (!/^[A-Za-z0-9][A-Za-z0-9_.-]*$/.test(name.value))
-    return invalid(
-      `${where}.name must be letters, digits, dot, dash or underscore: ${name.value}`,
-    );
-  const configDir = path(value.config_dir, `${where}.config_dir`);
-  if (!configDir.ok) return configDir;
-  const identity = text(value.identity, `${where}.identity`);
-  if (!identity.ok) return identity;
-  const maxPerAccount = count(
-    value.max_per_account,
-    `${where}.max_per_account`,
-    DEFAULTS.maxPerAccount,
-  );
-  if (!maxPerAccount.ok) return maxPerAccount;
-  const served = accountStages(value.stages, `${where}.stages (${name.value})`);
-  if (!served.ok) return served;
-  return ok({
-    name: name.value,
-    vendor: vendor.value,
-    configDir: configDir.value,
-    identity: identity.value,
-    maxPerAccount: maxPerAccount.value,
-    ...(served.value === undefined ? {} : { stages: served.value }),
-  });
-}
-
-function distinct<T>(
-  items: T[],
-  key: (t: T) => string,
-  what: string,
-): Checked<T[]> {
-  const seen = new Set<string>();
-  for (const item of items) {
-    const k = key(item);
-    if (seen.has(k)) return invalid(`${what} listed twice: ${k}`);
-    seen.add(k);
-  }
-  return ok(items);
 }
 
 /** The longest a timer holds: the tick's overall deadline is armed with it. */
@@ -458,6 +444,7 @@ function parseMachineConfig(
   const config = parsed.value;
   if (
     config.opensPerTick < 2 &&
+    config.runtime !== "process" &&
     config.repositories.some((repo) => repo.stages.includes("notify"))
   )
     return invalid(
@@ -532,27 +519,6 @@ function serveDefaults(
   return ok(out);
 }
 
-/** The accounts, each name, identity and configuration directory listed once. */
-function accounts(value: unknown): Checked<MachineAccount[]> {
-  const raw = list(value, "accounts");
-  if (!raw.ok) return raw;
-  const read = each(raw.value, account);
-  if (!read.ok) return read;
-  const named = distinct(read.value, (a) => a.name, "an account");
-  if (!named.ok) return named;
-  const identities = distinct(
-    named.value,
-    (a) => `${a.vendor}:${a.identity.toLowerCase()}`,
-    "an account identity",
-  );
-  if (!identities.ok) return identities;
-  return distinct(
-    identities.value,
-    (a) => `${a.vendor}:${a.configDir}`,
-    "an account configuration directory",
-  );
-}
-
 /** Read repository stages together with the machine's session runtime. */
 function machineRepositories(
   top: Record<string, unknown>,
@@ -597,12 +563,61 @@ function parseValues(values: unknown, where: string): Checked<MachineConfig> {
   if (!repos.ok) return repos;
   const defaults = serveDefaults(top.serve_defaults, repos.value.repositories);
   if (!defaults.ok) return defaults;
-  const accountList = accounts(top.accounts);
-  if (!accountList.ok) return accountList;
+  const accounts = accountSettings(top);
+  if (!accounts.ok) return accounts;
   const timing = limits(top);
   if (!timing.ok) return timing;
   const shared = surfaces(top);
   if (!shared.ok) return shared;
+  const policy = hostPolicies(top);
+  if (!policy.ok) return policy;
+  return ok({
+    ...policy.value,
+    ...repos.value,
+    path: where,
+    serve: serve.value,
+    serveDefaults: defaults.value,
+    ...accounts.value,
+    ...withCredentialEnv(
+      repos.value.process,
+      accounts.value.credentials.credentialEnv,
+    ),
+    ...timing.value,
+    ...shared.value,
+  });
+}
+
+/** The host's credential settings and the accounts validated against them. */
+function accountSettings(
+  top: Record<string, unknown>,
+): Checked<{ accounts: MachineAccount[]; credentials: CredentialSettings }> {
+  const credentials = credentialSettings(top);
+  if (!credentials.ok) return credentials;
+  const accounts = machineAccounts(
+    top.accounts,
+    credentials.value,
+    DEFAULTS.maxPerAccount,
+  );
+  if (!accounts.ok) return accounts;
+  return ok({ accounts: accounts.value, credentials: credentials.value });
+}
+
+/** Host policies beyond limits and surfaces: load, steward, priorities, tracker, re-drives and holders. */
+function hostPolicies(
+  top: Record<string, unknown>,
+): Checked<
+  Pick<
+    MachineConfig,
+    | "load"
+    | "steward"
+    | "priorities"
+    | "outboundShare"
+    | "preflight"
+    | "notSettled"
+    | "redriveMax"
+    | "holders"
+  >
+> {
   const host = loadSettings(top.load);
   if (!host.ok) return host;
   const steward = stewardSettings(top.steward);
@@ -611,22 +626,40 @@ function parseValues(values: unknown, where: string): Checked<MachineConfig> {
   if (!priorities.ok) return priorities;
   const tracker = trackerSettings(top);
   if (!tracker.ok) return tracker;
+  const redrive = redriveSettings(top);
+  if (!redrive.ok) return redrive;
   const holders = holderSettings(top);
   if (!holders.ok) return holders;
   return ok({
     ...tracker.value,
+    ...redrive.value,
     ...holders.value,
-    ...repos.value,
-    path: where,
-    serve: serve.value,
-    serveDefaults: defaults.value,
-    accounts: accountList.value,
-    ...timing.value,
-    ...shared.value,
     load: host.value,
     steward: steward.value,
     priorities: priorities.value,
   });
+}
+
+/** How re-drives back off and how many a change gets (`not_settled`, `redrive_max`). */
+function redriveSettings(
+  top: Record<string, unknown>,
+): Checked<Pick<MachineConfig, "notSettled" | "redriveMax">> {
+  const notSettled = notSettledSettings(top.not_settled);
+  if (!notSettled.ok) return notSettled;
+  const redrives = redriveMax(top.redrive_max);
+  if (!redrives.ok) return redrives;
+  return ok({ notSettled: notSettled.value, redriveMax: redrives.value });
+}
+
+/** The process runtime's settings, given the credential command's variables to hand to a provider account's wrapper. */
+function withCredentialEnv(
+  settings: ProcessSettings,
+  names: string[],
+): { process: ProcessSettings } {
+  return {
+    process:
+      names.length === 0 ? settings : { ...settings, credentialEnv: names },
+  };
 }
 
 /** The tick's share of each credential's budget, and the checks run on each account before a tracker stage. */
@@ -749,6 +782,42 @@ function limits(
   });
 }
 
+/** The dashboard's address, token rule, front host names, front address and private socket. */
+function dashboardSettings(
+  value: unknown,
+): Checked<
+  Pick<
+    MachineConfig,
+    | "dashboardListen"
+    | "dashboardRequireToken"
+    | "dashboardAllowedHosts"
+    | "dashboardFront"
+    | "dashboardSocket"
+  >
+> {
+  const listen = dashboard(value);
+  if (!listen.ok) return listen;
+  const requireToken = dashboardRequireToken(value);
+  if (!requireToken.ok) return requireToken;
+  const allowedHosts = dashboardAllowedHosts(value);
+  if (!allowedHosts.ok) return allowedHosts;
+  const socket = dashboardSocket(value, listen.value);
+  if (!socket.ok) return socket;
+  const front = dashboardFront(
+    value,
+    requireToken.value,
+    socket.value !== null,
+  );
+  if (!front.ok) return front;
+  return ok({
+    dashboardListen: listen.value,
+    dashboardRequireToken: requireToken.value,
+    dashboardAllowedHosts: allowedHosts.value,
+    dashboardFront: front.value,
+    dashboardSocket: socket.value,
+  });
+}
+
 /** The dashboard, the shared records, and whether `jig send` and the change probe run here. */
 function surfaces(
   top: Record<string, unknown>,
@@ -760,36 +829,31 @@ function surfaces(
     | "dashboardRequireToken"
     | "dashboardAllowedHosts"
     | "dashboardFront"
+    | "dashboardSocket"
     | "sharedRecords"
     | "send"
     | "changeProbe"
+    | "probeIntervals"
+    | "probeExplicit"
+    | "probeShare"
   >
 > {
   const failureSettings = failures(top.failures);
   if (!failureSettings.ok) return failureSettings;
-  const dashboardListen = dashboard(top.dashboard);
-  if (!dashboardListen.ok) return dashboardListen;
-  const requireToken = dashboardRequireToken(top.dashboard);
-  if (!requireToken.ok) return requireToken;
-  const allowedHosts = dashboardAllowedHosts(top.dashboard);
-  if (!allowedHosts.ok) return allowedHosts;
-  const front = dashboardFront(top.dashboard, requireToken.value);
-  if (!front.ok) return front;
+  const dash = dashboardSettings(top.dashboard);
+  if (!dash.ok) return dash;
   const sharedRecords = records(top.records);
   if (!sharedRecords.ok) return sharedRecords;
   const send = flag(top.send, "send", true);
   if (!send.ok) return send;
-  const changeProbe = flag(top.change_probe, "change_probe", true);
-  if (!changeProbe.ok) return changeProbe;
+  const probes = probeSettings(top);
+  if (!probes.ok) return probes;
   return ok({
     failures: failureSettings.value,
-    dashboardListen: dashboardListen.value,
-    dashboardRequireToken: requireToken.value,
-    dashboardAllowedHosts: allowedHosts.value,
-    dashboardFront: front.value,
+    ...dash.value,
     sharedRecords: sharedRecords.value,
     send: send.value,
-    changeProbe: changeProbe.value,
+    ...probes.value,
   });
 }
 
@@ -871,84 +935,6 @@ export function failureSettings(
   return config?.failures ?? { ...FAILURE_DEFAULTS };
 }
 
-/** The dashboard's address; `null` when the file names none. */
-function dashboard(value: unknown): Checked<Listen | null> {
-  if (value === undefined || value === null) return ok(null);
-  if (!isMapping(value)) return invalid("dashboard must be a mapping");
-  const known = only(value, DASHBOARD_KEYS, "dashboard");
-  if (!known.ok) return known;
-  if (value.listen === undefined || value.listen === null) return ok(null);
-  const address = text(value.listen, "dashboard.listen");
-  if (!address.ok) return address;
-  const listen = parseListen(address.value);
-  return listen.ok
-    ? listen
-    : invalid(`dashboard.listen: ${listen.failure.reason}`);
-}
-
-/** Whether the dashboard demands its token. Turning it off is accepted only where nothing but a front on this host can reach the port. */
-function dashboardRequireToken(value: unknown): Checked<boolean> {
-  const listen = dashboard(value);
-  if (!listen.ok) return listen;
-  const required = flag(
-    isMapping(value) ? value.require_token : undefined,
-    "dashboard.require_token",
-    true,
-  );
-  if (!required.ok) return required;
-  if (!required.value && (listen.value === null || !isLoopback(listen.value)))
-    return invalid(
-      "dashboard.require_token: false needs a loopback dashboard.listen (127.0.0.1 or ::1), since only a front on this host that authenticates the person may reach a page with no token",
-    );
-  return required;
-}
-
-/** The front host names a tokenless dashboard also answers to. */
-function dashboardAllowedHosts(value: unknown): Checked<string[]> {
-  const listed = isMapping(value) ? value.allowed_hosts : undefined;
-  if (listed === undefined || listed === null) return ok([]);
-  if (!Array.isArray(listed))
-    return invalid("dashboard.allowed_hosts must be a list");
-  const names = each(listed, (name, i) =>
-    text(name, `dashboard.allowed_hosts[${i}]`),
-  );
-  if (!names.ok) return names;
-  return ok(names.value.map((name) => name.toLowerCase()));
-}
-
-/**
- * The address a front publishes for a phone to open: an absolute `https:`
- * URL with no user name, password, query or fragment, and no escaped query
- * or parameter in its path, whose host is a name or a private address other
- * than loopback and link-local. It is printed in URL-canonical form, so it must not
- * carry a token anywhere. A name is taken as written: Jig never resolves it,
- * nor infers how far it reaches. Only a tokenless dashboard has a front to
- * name.
- */
-function dashboardFront(
-  value: unknown,
-  requireToken: boolean,
-): Checked<string | null> {
-  const given = isMapping(value) ? value.front : undefined;
-  if (given === undefined || given === null) return ok(null);
-  const address = text(given, "dashboard.front");
-  if (!address.ok) return address;
-  if (!URL.canParse(address.value))
-    return invalid(
-      "dashboard.front is not an absolute URL (its value is withheld, since it may hold a credential)",
-    );
-  const url = new URL(address.value);
-  const refuse = (why: string) =>
-    invalid(`dashboard.front: ${shownFront(url)} ${why}`);
-  const broken = FRONT_RULES.find(([holds]) => !holds(url, address.value));
-  if (broken !== undefined) return refuse(broken[1]);
-  if (requireToken)
-    return refuse(
-      "needs dashboard.require_token: false, since a front's address carries no token and only a dashboard that asks for none answers it",
-    );
-  return ok(url.href);
-}
-
 /**
  * The machine file, or `null` when there is none. A file that cannot be read
  * or is not YAML is `unreadable`; one whose values do not validate is
@@ -987,7 +973,8 @@ export function parseMachineConfigText(
     );
   }
   const config = parseMachineConfig(values, file);
-  return config.ok ? config : invalid(`${file}: ${config.failure.reason}`);
+  if (!config.ok) return invalid(`${file}: ${config.failure.reason}`);
+  return config;
 }
 
 /** The machine file's entry for a repository path, if any. */

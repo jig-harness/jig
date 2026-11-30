@@ -404,6 +404,456 @@ changes are marked **Breaking** and say what a consumer changes.
 - M0's skill-invocation fallback gate recognizes generated-file exemption banners
   within the first 5 lines after a leading frontmatter block of any length.
 
+## [0.334.0] - 2026-11-30
+
+### Added
+
+- The dispatcher's change probes keep to a share of their own: `probe_share`
+  in the machine file (default `0.1`) is the part of each limit's hourly
+  allowance the probes together may spend. Every probe request is recorded
+  in the cost ledger under the caller `probe` (the forge's search as
+  `ChangeProbe`) and admitted after the forge's hold and the dispatcher's
+  `outbound_share`, which the probe now keeps to as the tick does; a request
+  that would pass the share is refused until the next clock hour with
+  nothing sent. A refused or rate-limited probe wakes nothing, says why and
+  when it clears, and exits `0`
+  ([CONFIGURATION.md](plugin/CONFIGURATION.md)).
+- `change_probe` also takes a map of service to interval (`forge`,
+  `linear`, `jira`, each a duration or `true`/`false`); `true` and `false`
+  read as before, and an unknown service is refused by name. Each probe's
+  interval has a floor, its cost per run times an hour over its share of
+  the allowance: a configured interval under it is raised to it, in whole
+  minutes and on a cron host to an interval a crontab line expresses.
+  `jig dispatch install` prints each probe's configured interval, floor and
+  installed interval, and the tick's report prints the same line whenever
+  the floor raised one. The dashboard shows a `probe-floor` host need only
+  where the machine file names that service's interval (the map form) and
+  the floor from the estimate of a run's cost, not the last run's observed
+  cost, is above it. A host re-runs `jig dispatch install --yes` to write
+  the new probe interval: until then its probe keeps the timer an earlier
+  install wrote, and the report says the probe runs at most every so often.
+  A probe request whose hour of spending the ledger cannot give is refused
+  until the next hour, never admitted as unspent.
+
+### Changed
+
+- The forge's change probe keeps what its last applied run cost, and while
+  that cost puts its floor above the configured interval, an applying probe
+  that starts sooner than three quarters of the floor after the last run
+  asks nothing, so a run that grows slows the next one.
+
+## [0.333.3] - 2026-11-30
+
+### Fixed
+
+- A dispatched run the process runtime (dispatch without Orca) could not start or retire now records which step failed (request preparation, socket binding, service submission, wrapper startup or job retirement) and the scheduler's or the system's own diagnostic: a refused submission carries `systemd-run`'s or `launchctl`'s message beside its exit number. The diagnostic is one line of at most 400 characters, with the run's environment values, its token and its account directory left out and credentials masked. A completed launchd job launchd no longer holds counts as retired by `launchctl print`'s exit status, so a reworded diagnostic no longer reads as a failure.
+
+## [0.333.2] - 2026-11-30
+
+### Changed
+
+- The feature pages, the factory page and the glossary say the process
+  runtime is built: on Linux and macOS a host chooses it in its machine
+  dispatch file, and Orca stays the default. The glossary names the
+  machine dispatch file.
+- The glossary has an entry for attaching to a dispatched run and a
+  person's take-over of one, told apart from a drive's takeover, and the
+  plugin's README and configuration reference link it.
+
+### Fixed
+
+- On Linux, a process that started before a review pass no longer stops
+  the drive when its environment is unreadable. The driver retries reads
+  for possible descendants and reports the program name and read error
+  when it still cannot verify that the pass's background tasks are gone.
+- A `jig dispatch log`, a `jig dispatch attach` without `--take-over` or a
+  steward's `read` run from a plugin copy newer than the dispatcher's no
+  longer migrates the host's state database across a step the dispatcher's
+  copy cannot read, which left every tick refused until the host updated. Such a command migrates only across additive
+  steps, and otherwise reads the database as it is.
+- `jig hub serve` reports each error the hub drops on purpose as a
+  `hub.dropped` event through its observability port, with the reason and
+  the error's kind and code, where before it wrote them only to the
+  machine's debug log.
+
+## [0.333.1] - 2026-11-30
+
+### Fixed
+
+- The dispatcher's test of a follow-up that ended on a rate-limit question
+  now dates its launch record relative to the day it runs. Its fixed date
+  would have left the dispatcher's 30-day launch-record retention window on
+  2026-11-30 and failed the release checks.
+
+## [0.333.0] - 2026-11-30
+
+### Added
+
+- A dispatch host can keep one person's priorities in `$JIG_HOME/priorities.local.yaml` (default `~/.jig/priorities.local.yaml`), a `priorities/v1` record at the `individual` level that is never committed and never sent to a hub. When the file names a repository, through a selector in its tracker scope or a reference to its record, it overrides that repository's `.config/priorities.yaml` on this host from the next tick. Its objectives, classes, order and shares govern the ranking, report-only and under `priorities.enforce`. A reference to one of the repository's objectives takes that objective's selectors. A missing, blank or comment-only file changes nothing. **Consumer action:** none.
+- The file is read failing closed. A dangling symbolic link, a file that is not regular, a file Git tracks, or a file or directory above it that another user owns or others may write is refused. So is a file that does not parse, is not an `individual` record, or holds a reference that does not resolve. A refused file blocks objective allocation on the host, with its reason in the tick's report, and never falls back to the repository's record. The machine file and the weights file read as before. On Windows a present file is refused until its ownership can be checked there. **Consumer action:** none.
+- The tick's report names the file, its revision, whether it governed the repository's allocation and why it blocks allocation. `priorities.ts validate --local` checks the file, `priorities.ts shortlist --local` (or `--local-file <proposal>`) previews its shortlist against the dispatcher's newest ranking, and `jig doctor` (`dispatch:priorities-local`) and `jig dispatch check` report a present file that would be refused; `jig dispatch check` and `validate --local` also check its references against the checkout's `.config/priorities.yaml`. **Consumer action:** none.
+
+### Fixed
+
+- `jig dispatch`: a batch pickup's question that names no member now waits for its answer, and takes it, when an open pull request carries the batch's anchor or the anchor rests in its `pr_open` state. The members the pass never claimed wait on the question like any other, and the question is raised on the anchor, including an anchor in `pr_open` under its own pull request. The answer leaves the anchor and its claim as they are, releases the members no session holds and the tracker reads unclaimed, and hands the chosen option to the next pickup of one of them, which acts on the answer for those members alone and makes no claim on the anchor; its launch record holds those members while it runs, and a launch the anchor is part of is never handed the answer. The answer reads done only once members were released, says which pickup it was handed to once one takes it, and is refused with why when no member is left to act on. A member of an answer's scope is launched apart from items outside it, and the answer waits, releasing nothing, while a member the record holds is still held by a session or another pickup, and is taken on a later tick once every member is free.
+
+## [0.332.0] - 2026-11-29
+
+The dispatcher launches on provider accounts: a host's own key with Anthropic or OpenRouter on Claude Code, or with OpenAI on Codex, within the account's spend cap and the repository's provider allow list.
+
+### Added
+
+- A provider account is admitted for the harness and provider pairs the dispatcher knows how to authenticate: `anthropic` and `openrouter` on `claude-code`, `openai` on `codex`. OpenRouter's key reaches Claude Code as a bearer token in `ANTHROPIC_AUTH_TOKEN`, with `ANTHROPIC_API_KEY` empty. Any other pair loads and is reported on every run as configured and not admitted, naming the pair, and a provider account runs headless stages only, never an interactive session ([provider accounts](plugin/CONFIGURATION.md#provider-accounts)). **Consumer action:** none.
+
+### Changed
+
+- **Breaking:** Every launch, a subscription account's included, starts with nothing of the routing namespace of the host's environment: variables named `ANTHROPIC_…`, `OPENAI_…`, `AZURE_OPENAI_…`, `CLAUDE_CODE_USE_…`, `CLAUDE_CODE_SKIP_…` and `CODEX_…`, `CLAUDE_CODE_OAUTH_TOKEN` and `AWS_BEARER_TOKEN_BEDROCK` are removed whatever their letter case and whatever `process.env_keep` keeps, so a host's `ANTHROPIC_BASE_URL` or auth token can no longer send a repository's code to a provider its allow list does not name. **Consumer action:** required at machine. A host that routes its subscription passes through such a variable sets it in the account's `config_dir` (Claude Code's `settings.json` `env`), or lists a provider account for that endpoint instead. **Detect:** `text:ANTHROPIC_BASE_URL`, `text:CLAUDE_CODE_USE_BEDROCK`.
+- **Breaking:** `credential_env` refuses a name the process runtime never passes on (`PATH`, `NODE_OPTIONS`, `BUN_OPTIONS`, `ENV`, `BASH_ENV`, `LD_` and `DYLD_` variables, a vendor credential or directory, `CODEX_` variables) and a routing variable, since a launch's wrapper runs with those variables. **Consumer action:** required at machine. Remove such a name from `credential_env` in `~/.jig/dispatch.yaml`; the file does not load until then.
+- A provider account's credential command runs once per launch, in the launch's wrapper; the tick no longer runs it, since the account's identity is derived from its reference. A refused credential starts nothing, gives the launch's reservation back and holds the account. **Consumer action:** none.
+
+### Security
+
+- A stage's standard output and error are redacted for the launch's credential as they stream, before they reach the terminal or the output spool and before the wrapper keeps any part of them, so a credential cut across two reads or across a kept part's edge is replaced whole. **Consumer action:** none.
+- What the harness kept of a provider account's sessions in its `config_dir` (transcripts, file snapshots, debug logs) is removed once the launch's exit is recorded, and each tick removes those directories from every provider account no launch holds a stage on, so a launch whose wrapper died leaves nothing past the first tick that finds its account idle. Only a `config_dir` Jig marked as its own is touched: the wrapper writes `.jig-provider-account` there before the account's first stage, and only when the directory is absent or empty, so a person's `~/.claude` named as a provider account's directory keeps every session. **Consumer action:** none.
+- A provider launch's wrapper whose machine file does not read starts nothing, since the names no pass may carry are then unknown. When the file reads, every environment it builds removes both the `credential_env` names the launch recorded when it was admitted and the names the current file supplies, so a newly configured credential variable cannot reach an already-admitted pass. **Consumer action:** none.
+- The exact secrets a process remembers for masking are scoped to the launch that remembered them, forgotten when it closes, and bounded at 256 per process. **Consumer action:** none.
+
+## [0.331.1] - 2026-11-29
+
+### Changed
+
+- [M0's model routing policy](modules/M0-instruction-architecture/reference/model-routing-policy.md#declaration-points-and-the-baseline) names the routing configuration's model table as a declaration point beside agent and skill metadata: it may name a family alias or a model ID the plugin's list of model families or an explicit tier declaration classifies, and the configuration loader is its check. The policy states once where an agent's or a skill's own pin and the routing table meet, and the audit criterion `model-pins-are-family-aliases` follows it, so a model the dispatcher passes from the routing table for a field the definition leaves open is no longer read as an invocation-time override. The glossary's *Model tier* entry and M0's mappings say the same.
+
+## [0.331.0] - 2026-11-29
+
+### Added
+
+- `jig send steward@owner/name start` asks the dispatcher on the host that owns the repository to start one steward pass on its next tick, even when the judgment backlog is empty or already judged. A request is refused while a steward pass holds the repository or the host's hourly budget of three passes is spent; the send's output, the tick's receipt and the dashboard name the rule, and the outcome log tells requested passes from triggered ones. **Consumer action:** none.
+- A repository can choose how many times the dispatcher re-drives a stalled drive, a drive whose CI repairs ran out, or a drive stopped on a conflict with its base, before a person is told: `dispatch.redrive.stalled`, `.conflict` and `.ci` (default `1`; `0` tells a person at once). Each host caps what its repositories may ask for with `redrive_max` in its dispatch file (default `1`). **Consumer action:** none.
+- When a tick has no credential for a repository's tracker, the dispatch dashboard marks that repository "tracker kept", with the time of the reading its item cards and needs come from and the reason, and `jig ask --waiting` reports the same in a new `trackerKept` field and a text block. **Consumer action:** none.
+
+### Fixed
+
+- A Claude follow-up, steward run or headless pickup that stops on the vendor's usage-limit notice now walls its account until the reset the notice states (or for `wall_backoff` when the reset does not read), however long the pass ran. The dispatcher no longer keeps launching passes there that die at once, and a pickup stopped this way goes to another free account without asking a person. **Consumer action:** none.
+- A re-armed drive that stops because its pull request is not judgeable yet (exit 4) is no longer re-armed on the same head at once: it waits a back-off that grows each time (`not_settled.backoff`, 15 minutes), unless a review of that head, a new head or settled mergeability shows up first. After `not_settled.notify_after` (3) such stops on one head, a person is told once, with the state the drive kept reporting. **Consumer action:** none.
+- An epic whose execution plan cannot be applied, or does not name one of its open children, now raises one need on the epic (`epic-plan`: re-run the planner or remove the plan), shown in Needs you and `jig ask --waiting`, and each child it holds names that need in the Queue. A plan step waiting on its predecessors names the one it waits on and that predecessor's state. **Consumer action:** none.
+
+## [0.330.3] - 2026-11-29
+
+### Fixed
+
+- `followup.ts deploy-run` now verifies an apparent held deploy queue against GitHub's concurrency-group membership and queue positions before reporting it as `stuck`. A run that only resembles a holder by branch and status remains `moving`, avoiding an incorrect person-owed follow-up. It also continues past the documented `ahead_of_run` response for a job-level-only group, so it can check later workflow-level groups.
+
+## [0.330.2] - 2026-11-29
+
+### Fixed
+
+- The hub's hourly cleanup now removes expired records from repository and host partitions as well as the directory partition.
+- On macOS, hub install and doctor can resolve feed socket groups from Directory Services.
+
+## [0.330.1] - 2026-11-29
+
+### Changed
+
+- Added end-to-end coverage that steward passes always disable Claude Code background tasks and that legacy interactive pickups keep the host's setting, whether it is on, off or unset. Behaviour is unchanged.
+
+### Fixed
+
+- Short glossary links that opened the wrong entry now open the one they
+  mean. On the features page the launcher's *provider* opens
+  *Workspace provider*, not *Provider account*, and on the features and
+  factory pages configuration read in *layers* opens *Configuration layer*.
+  In the plugin's protocol pages a *drive* opens *PR drive loop* and its
+  *ledger* opens *Drive ledger*; in the resolve-conflicts skill *replays*
+  opens *Merge replay*; in the M7 and M13 module READMEs *rounds* opens
+  *Review round*. Each used to open the first glossary entry whose name
+  began or ended with the word. Every other short glossary link that more
+  than one entry's name matched now names its entry too, and the site's
+  build refuses a new one, naming the page and the entries, so a new
+  glossary entry cannot re-point it.
+
+## [0.330.0] - 2026-11-29
+
+### Added
+
+- A pay-per-token provider account's daily spend cap is enforced at
+  admission: a launch starts only while the day's spend (in the cap's time
+  zone) leaves room for its reservation, the per-run ceiling or else the mean
+  cost of the account's last 20 passes or a tenth of the cap, and a launch
+  the cap does not cover waits as rate-limited until midnight, its item's
+  reason naming both amounts. Every pass on a provider account is costed when
+  it ends, from the cost the provider reported, else the model's configured
+  price, else counted at its reservation, and has its row in the cost ledger
+  under `model-provider:<provider>` and its stage. Provider accounts stay
+  behind the admission hold until their endpoint routing, redaction and
+  transcript handling land; the cap then needs no further change
+  ([the spend cap](plugin/CONFIGURATION.md#the-spend-cap-a-passs-cost-and-a-providers-refusal)).
+  **Consumer action:** none.
+- `jig budget` reports each provider account's day against its daily cap,
+  with its passes, unknown and estimated costs, passes over the per-run
+  ceiling and costliest stages (`providerAccounts` in `--json`).
+  **Consumer action:** none.
+
+### Changed
+
+- A provider's refusal parks its account by class instead of as an unknown
+  usage-limit wall: a 429 waits until the reset it names, however far out up
+  to 8 days (else a minute doubling with each repeat on a pay-per-token key,
+  `wall_backoff` on a flat-rate plan), and the launch is retried without a
+  person, a drive's Claude Code pass sleeping
+  through it; a 402, or a 429 saying the credit is spent, parks the account
+  until the next day with one host need; a 401 holds it with its sign-in need.
+  A flat-rate account's window refusal is its wall until the named reset, and
+  reads no spend cap. A subscription account's walls read as before.
+  **Consumer action:** none.
+
+## [0.329.1] - 2026-11-29
+
+### Changed
+
+- The uninstall commands for the dispatcher, its dashboard reader, resource
+  collection and the hub are now covered by tests that remove a launchd job
+  whose plist is not UTF-8, and that check a failed removal puts the plist
+  back byte for byte.
+
+### Fixed
+
+- Keep the steward's instructions and commands in one private copy of the
+  dispatcher release for the duration of the pass. Report a runtime
+  installation failure when its required files are unavailable.
+- Check that every file the steward's commands import is in the copy before the
+  vendor starts, keep the copy while the pass's process tree is unconfirmed,
+  and reclaim copies an interrupted supervisor left behind.
+- Process-runtime dispatch ticks can use their full workspace-open budget for launches when notifications go through webhooks. Orca ticks keep a slot for the notices card.
+- The process runtime measures worktree preparation from the current create-hook attempt. Its carrier probes share the process scan's deadline and keep holders counted when the deadline expires.
+
+## [0.329.0] - 2026-11-28
+
+The dispatch dashboard can also listen on a private Unix socket for a private-network front to target.
+
+### Added
+
+- `dashboard.socket` in the machine's dispatch file names an absolute path. The reader then also listens there, on a socket created mode 0600 so only its own user and root can open it, with the same read routes and the same `405` to every request that is not a read as its address, and no token to carry. A front points at it with `tailscale serve --bg --https=8443 unix:<path>`; [phone-access.md](plugin/phone-access.md#a-private-socket-for-the-front) says how, and holds the probe a person runs to see what the front adds to a request. Changing the setting restarts the installed reader.
+- `jig dispatch dashboard --status` prints a `socket:` and a `funnel:` line and now fails when the configured socket is missing, is not mode 0600 and the reader's own, or does not answer, and when Tailscale Funnel publishes a route to the socket or the dashboard's port. A Funnel for another service is not named.
+
+## [0.328.1] - 2026-11-28
+
+### Fixed
+
+- Setting `review.reviewer_app: coderabbitai` selects CodeRabbit’s bot account by default for bot-thread discovery and safe chat acknowledgements. An explicit `review.bots` list replaces that default for bot-thread discovery and chat acknowledgements; reviewer evidence is read from `review.reviewer_app` and `review.reviewer_check_pattern` and is unaffected by `review.bots`.
+
+## [0.328.0] - 2026-11-28
+
+### Fixed
+
+- A GitHub login is now held to GitHub's own form wherever Jig checks one
+  (`isGithubLogin`, a requested reviewer, `dispatch.person` and a parked
+  question's person): at most 39 characters in all, an Enterprise Managed
+  User's short code included, and no leading, trailing or doubled hyphen.
+  Before, a 39-character handle plus a short code passed, as did `mona-`
+  and `mona--lisa`. The dispatch dashboard's page now counts
+  `plugin/shared/forge-logins.ts` among its sources, so a change to the
+  check alone marks the built page stale.
+- **Breaking:** The [hidden comment markers](plugin/protocol/comment-markers.md)
+  protocol is now version 5. Its drive-ledger schema narrows a parked
+  question's person to the bounded login form above, so a ledger whose
+  parked person is longer than 39 characters or has a leading, trailing or
+  doubled hyphen now reads as malformed. Payload versions 1 through 3 retain
+  their legacy recipient grammar; a writer uses version 2 when it carries a
+  legacy recipient only, version 3 when it carries both a legacy and a
+  managed recipient, and version 4 for strict managed-recipient records.
+  **Consumer action:** required at configuration. Replace or remove a `dispatch.person`
+  value. A tool that loads protocol URLs must move from the withdrawn v2
+  URLs to v5; a tool that bundles a v2 schema can keep using its local copy.
+  A tool that validates drive ledgers against the schema loads
+  version 5, which takes only GitHub's own login form. Existing v1 through v3
+  ledger readers remain compatible with their previously accepted recipients.
+
+## [0.327.2] - 2026-11-28
+
+### Fixed
+
+- `jig uninstall` can again remove a launchd job whose plist is not UTF-8.
+  The snapshot taken before a removal now keeps such a job's exact bytes
+  instead of refusing it, so the removal goes ahead, and a failed removal
+  puts the file back byte for byte. An install or `jig upgrade` still
+  refuses the job, as before.
+- When a launchd plist's bytes are not valid UTF-8 (for example ISO-8859-1
+  text with no encoding declared), the refusal now says to re-encode the
+  file as UTF-8 with `iconv`, since `plutil -convert xml1` cannot read that
+  file either. A plist that declares another encoding is still converted
+  with `plutil`.
+
+## [0.327.1] - 2026-11-28
+
+### Changed
+
+- The configuration reference explains when a reviewer that skips drafts can
+  delay the merge-ready announcement after the drive converges.
+
+### Fixed
+
+- The review drive can finish on an unchanged pull request when a label event
+  skips a required check that already ran on the current commit and the pull
+  request has never had the CI hold label.
+
+## [0.327.0] - 2026-11-28
+
+### Added
+
+- A label taxonomy category can declare `field_only: true` for values the
+  tracker keeps in a field it reads as labels but never writes, such as a
+  Jira field behind `issue_tracker.jira.field_labels` that keeps no issue
+  facet (Fix versions read as `fixversion:2.4`). `validate-labels.ts` no
+  longer rejects those labels as unknown. It warns that each value is set on
+  the tracker field after filing, lists them under `fieldOnly` in `--json`,
+  and leaves them out of `labels`, so `--check-tracker` no longer fails
+  looking them up among the tracker's labels. `/jig:file-issue` keeps them
+  out of the labels it files and names them in its confirmation and report
+  as values to set on the field. The taxonomy lint refuses a field-only
+  category that is `recommended`, and any `requires` or `requires_category`
+  that names a field-only category or its labels. The Jira adapter still
+  refuses to write those values as labels.
+
+## [0.326.0] - 2026-11-28
+
+### Added
+
+- The dispatcher's machine file accepts a provider account (`kind: provider`), which bills a model provider with the host's own key: a harness (`claude-code` or `codex`), a provider, a base URL (omitted only for Anthropic on Claude Code and OpenAI on Codex, the harness's own default endpoint), a credential reference such as `op://Vault/item/field` (a key written in its place is refused when the file loads) and, for a `pay-per-token` key, a required daily spend cap with an optional per-run ceiling; a `flat-rate` plan takes no cap. The host's `credential_command` resolves the reference at each launch, a refusal holds the account with one need for a person, and the pass's environment carries that account's key and no other provider's. A provider account's identity is derived from its reference and base URL, so it needs no login email. Nothing is launched on a provider account while the provider admission hold is in place, whatever its billing mode: dispatch reports it as configured and not admitted until that hold is removed. A spend cap is configuration only for now; the dispatcher does not enforce it. See [provider accounts](plugin/CONFIGURATION.md#provider-accounts).
+- A repository names the model providers its code may be sent to in `dispatch.allowed_providers`, read from its default branch. The dispatcher refuses a launch on an account whose provider the list lacks, as `provider-not-allowed` naming the repository, the account and the provider. A repository with no list keeps using its Claude and OpenAI subscription accounts, so a host with only subscription accounts and repositories with no list sees no change; a list that names other providers excludes a subscription account whose vendor it lacks. See [`dispatch`](plugin/CONFIGURATION.md#dispatch).
+
+### Fixed
+
+- When a reviewer posts a skip notice for the current head without a review
+  stamp, the drive checks the diff against `review.skip_excluded_paths`. It
+  can converge when the list covers every changed path. Otherwise it stops
+  with `REVIEW_SKIPPED` so a person can arrange a review.
+- Sticky-summary evidence now ignores quoted and code examples, preserves
+  declared and newer-round findings, and keeps skip notices from replacing a
+  finding-bearing summary.
+
+### Security
+
+- A subscription account's pass environment removes `CLAUDE_CODE_OAUTH_TOKEN`, `ANTHROPIC_API_KEY`, `OPENAI_API_KEY` and each vendor's directory variable whatever their letter case, so a mixed-case name such as `Anthropic_Api_Key` no longer reaches it on a platform whose names ignore case.
+- A dispatched pass's environment no longer carries `JIG_PROVIDER_CREDENTIAL`, `JIG_PROVIDER_IDENTITY` or `JIG_SECRET_VARIABLES` from the environment it starts from; a provider account's pass gets the last two from its own launch. Nor does it carry a variable the machine file's `credential_env` names for the credential command.
+
+## [0.325.1] - 2026-11-28
+
+### Fixed
+
+- Reinstalling or upgrading a launchd job no longer alters a variable a
+  person added to it when the installed plist is not UTF-8. Jig read the job
+  as UTF-8 whatever its XML declaration said, so a non-ASCII value in an
+  ISO-8859-1 plist was changed and written back. The install now refuses a
+  job, and `jig upgrade` refuses to refresh one, that declares an encoding
+  other than UTF-8 or whose bytes are not
+  valid UTF-8, and says to convert it with `plutil -convert xml1` first.
+
+## [0.325.0] - 2026-11-28
+
+### Fixed
+
+- A drive ledger at version 1 or 2 whose parked question names an
+  [Enterprise Managed User](GLOSSARY.md) login (`mona_acme`) as its person
+  now reads as damaged: Jig writes such a ledger at version 3 only, so an
+  earlier version naming one comes from no writer that follows the format.
+- **Breaking:** The [hidden comment markers](plugin/protocol/comment-markers.md)
+  protocol is now version 3. Its drive-ledger schema has one alternative per
+  group of ledger versions and takes a managed login as a parked question's
+  person only at ledger version 3. The chapter now also lists the re-arm
+  request's schema. The version 2 data file and schema addresses on the site
+  are withdrawn. **Consumer action:** required at machine. A program that
+  loads the comment-markers schemas or data file from the site moves to the
+  version 3 addresses, or loads its own copy of version 2 as
+  [Earlier versions are withdrawn](plugin/protocol/README.md#earlier-versions-are-withdrawn)
+  says. **Detect:** `text:protocol/comment-markers/v2`.
+
+## [0.324.1] - 2026-11-28
+
+### Fixed
+
+- Filing drafts whose labels require an epic now checks the actual issue type
+  and create screen together, so a field the screen omits can be left blank.
+
+## [0.324.0] - 2026-11-28
+
+### Changed
+
+- **Breaking:** `tracker.ts create` and `update` now exit `3`, with only the reason on stderr, when the tracker or the repository's configuration refuses a well-formed request, such as filing an issue without a facet or a required label, a type or size the repository does not list, a sub-task as a parent, removing a Jira issue type, setting no priority on a Jira issue, or giving a label that stands for a facet, a field's value or a workflow state. These used to exit `2` and print the usage text after the reason. A malformed command line still exits `2` with the usage text, so a caller can now tell "the command was wrong" from "the change was refused". **Consumer action:** advised at instructions. A runbook or script that reads exit `2` from `tracker.ts create` or `update` as an incomplete filing or any of these refusals (label, field value, workflow state, facet value, parent) should read exit `3` instead. **Detect:** `text:tracker.ts create`, `text:refused to file`, `text:is not a type of this repository`, `text:gives a sub-task no children`.
+
+## [0.323.3] - 2026-11-28
+
+### Fixed
+
+- The online audit's Jira open-issue counts no longer read every open issue
+  of the project. Each count is now one estimate request
+  (`search/approximate-count`; the transport may resend one after a transient failure), shown as
+  Jira's estimate, so the count phase no longer pages through issues. The counts get 5 seconds, measured from
+  when they start, after the forge and tracker checks; past that they are
+  reported unchecked, naming the bound, and the rest of the audit goes on.
+  The estimate is of what the open read selects (statuses outside the Done
+  category, and every configured blocked status name), not each issue's
+  reading by its own type's state map, so it can differ from the issues the
+  pool reads. The full-audit time is not measured here.
+  **Consumer action:** none.
+
+## [0.323.2] - 2026-11-28
+
+### Fixed
+
+- Define reflection classes and the class vocabulary in the glossary and link to those definitions from the reflection documentation.
+
+## [0.323.1] - 2026-11-28
+
+### Fixed
+
+- A recurring-class finding the dispatcher records in the reflection store
+  now lists up to ten rows it counted: each pull request or item, when, the
+  head commit where a launch record names it, the reason and what the run's
+  closing report concluded, then summarizes any remaining rows. A drive's
+  stall that the once-per-head re-drive followed is that re-drive's to settle:
+  the dashboard and the finding leave it out of the recurrence count, and a
+  stall finding names the stalls it left out with their re-drives.
+
+## [0.323.0] - 2026-11-28
+
+### Added
+
+- A person can start an item ahead of its open blockers, on the record:
+  `tracker.ts claim <KEY> --override-blockers "<reason>"` in an interactive
+  session clears a claim's blocker refusal, and a refusal of
+  `do_item.preflight_command` whose second output line is `kind: blockers`,
+  and nothing else. Before it writes, the claim prints the open blockers and
+  what starting early risks; once it lands, it posts one comment recording
+  the person, the reason, the blockers (keeping only a blocker's key when
+  shared visibility is unverified) and a stable attempt marker so retries
+  check trusted comments before posting and report an indeterminate outcome
+  instead of duplicating a comment, carries them in the claim marker
+  (`do_item.claim_marker`) and prints them as `"override"` in its JSON. The
+  pull request it leads to carries a `## Blocker override` section naming
+  what to merge after, as advice. A dispatched or driven session
+  (`JIG_LAUNCH` set), a served or factory claim and a work-batch member's
+  claim (`--work-batch`) are refused the option, and the
+  [do-item skill](plugin/skills/do-item/SKILL.md) passes it only on the
+  person's own word. **Consumer action:** none.
+- `do_item.override_label` names a label an overridden claim adds to the
+  item; unset, none is added, and Jig never removes it
+  ([configuration](plugin/CONFIGURATION.md#do_item)). **Consumer
+  action:** none.
+
+### Changed
+
+- A claim made in an interactive session (`JIG_LAUNCH` unset), without
+  `--for`, `--factory-ancestor` or `--work-batch`, refuses an item with an
+  open `blocked_by` relation, or one whose blocker cannot be read (exit 3,
+  `"why": "blockers"`, nothing written, the blockers and the consequence
+  statement in its JSON), as a served claim already did; one the claim
+  would refuse anyway reports that refusal instead. Such a claim reads the
+  item's relations and each blocker once more. Dispatched and work-batch
+  claims are unchanged. **Consumer action:** advised at instructions. Where
+  a runbook starts a blocked item by hand, have the person claim it with
+  `--override-blockers "<reason>"` instead of removing the blocker link.
+
 ## [0.322.0] - 2026-11-28
 
 ### Added
@@ -11654,7 +12104,35 @@ warns.**
 - First packaged release of the `resolve-review-comments` skill, installed per
   worktree from a pinned release.
 
-[Unreleased]: https://github.com/jig-harness/jig/compare/v0.322.0...HEAD
+[Unreleased]: https://github.com/jig-harness/jig/compare/v0.334.0...HEAD
+[0.334.0]: https://github.com/jig-harness/jig/compare/v0.333.3...v0.334.0
+[0.333.3]: https://github.com/jig-harness/jig/compare/v0.333.2...v0.333.3
+[0.333.2]: https://github.com/jig-harness/jig/compare/v0.333.1...v0.333.2
+[0.333.1]: https://github.com/jig-harness/jig/compare/v0.333.0...v0.333.1
+[0.333.0]: https://github.com/jig-harness/jig/compare/v0.332.0...v0.333.0
+[0.332.0]: https://github.com/jig-harness/jig/compare/v0.331.1...v0.332.0
+[0.331.1]: https://github.com/jig-harness/jig/compare/v0.331.0...v0.331.1
+[0.331.0]: https://github.com/jig-harness/jig/compare/v0.330.3...v0.331.0
+[0.330.3]: https://github.com/jig-harness/jig/compare/v0.330.2...v0.330.3
+[0.330.2]: https://github.com/jig-harness/jig/compare/v0.330.1...v0.330.2
+[0.330.1]: https://github.com/jig-harness/jig/compare/v0.330.0...v0.330.1
+[0.330.0]: https://github.com/jig-harness/jig/compare/v0.329.1...v0.330.0
+[0.329.1]: https://github.com/jig-harness/jig/compare/v0.329.0...v0.329.1
+[0.329.0]: https://github.com/jig-harness/jig/compare/v0.328.1...v0.329.0
+[0.328.1]: https://github.com/jig-harness/jig/compare/v0.328.0...v0.328.1
+[0.328.0]: https://github.com/jig-harness/jig/compare/v0.327.2...v0.328.0
+[0.327.2]: https://github.com/jig-harness/jig/compare/v0.327.1...v0.327.2
+[0.327.1]: https://github.com/jig-harness/jig/compare/v0.327.0...v0.327.1
+[0.327.0]: https://github.com/jig-harness/jig/compare/v0.326.0...v0.327.0
+[0.326.0]: https://github.com/jig-harness/jig/compare/v0.325.1...v0.326.0
+[0.325.1]: https://github.com/jig-harness/jig/compare/v0.325.0...v0.325.1
+[0.325.0]: https://github.com/jig-harness/jig/compare/v0.324.1...v0.325.0
+[0.324.1]: https://github.com/jig-harness/jig/compare/v0.324.0...v0.324.1
+[0.324.0]: https://github.com/jig-harness/jig/compare/v0.323.3...v0.324.0
+[0.323.3]: https://github.com/jig-harness/jig/compare/v0.323.2...v0.323.3
+[0.323.2]: https://github.com/jig-harness/jig/compare/v0.323.1...v0.323.2
+[0.323.1]: https://github.com/jig-harness/jig/compare/v0.323.0...v0.323.1
+[0.323.0]: https://github.com/jig-harness/jig/compare/v0.322.0...v0.323.0
 [0.322.0]: https://github.com/jig-harness/jig/compare/v0.321.0...v0.322.0
 [0.321.0]: https://github.com/jig-harness/jig/compare/v0.320.0...v0.321.0
 [0.320.0]: https://github.com/jig-harness/jig/compare/v0.319.0...v0.320.0

@@ -33,15 +33,12 @@ export { decisionOf } from "./line-decision.ts";
 import { holds, targetOf } from "./launches.ts";
 import {
   type QueuedFields,
+  unplacedNeedCause,
   unplacedQueueFields,
 } from "./person-pickup-holds.ts";
 import { SERIAL_UNDECIDED } from "./contention.ts";
 import { isFailureCause } from "./failure-notices.ts";
-import {
-  type FailingCaller,
-  outboundNeeds,
-  type QuotaRisk,
-} from "./outbound-report.ts";
+import { type LedgerFindings, outboundNeeds } from "./outbound-report.ts";
 import { preflightNeeds } from "./preflight.ts";
 import { groupItems } from "./release-groups.ts";
 import { boardUnread, readyOf, storedDrive } from "./line-ready.ts";
@@ -104,12 +101,9 @@ export interface RepoStored {
   notified: Map<string, string>;
 }
 
-export interface LineInput {
+export interface LineInput extends LedgerFindings {
   /** The needs of the tick before, whose first sightings a continuing need keeps. */
   previousNeeds?: LineNeed[];
-  quotaRisks?: QuotaRisk[];
-  /** The callers whose calls all failed. */
-  failingCallers?: FailingCaller[];
   runId: string;
   startedAt: string;
   finishedAt: string;
@@ -519,12 +513,13 @@ function needsOf(
       ...heldSinceOf(action),
     };
   });
-  const refused = view.report.unplaced
-    .filter((u) => u.cause === "assigner-cannot-write")
-    .map(
-      (u): LineNeed => ({
-        cause: "assigner-cannot-write",
-        act: actOfNeed({ cause: "assigner-cannot-write" }),
+  const refused = view.report.unplaced.flatMap((u): LineNeed[] => {
+    const cause = unplacedNeedCause(u);
+    if (cause === null) return [];
+    return [
+      {
+        cause,
+        act: actOfNeed({ cause }),
         stage: "pickup",
         repo: view.slug,
         target: u.target,
@@ -540,16 +535,15 @@ function needsOf(
           view.input?.sessions,
           view.records,
         ),
-        since:
-          firstSeen(previous, view.slug, u.target, "assigner-cannot-write") ??
-          nowIso,
+        since: firstSeen(previous, view.slug, u.target, cause) ?? nowIso,
         reason: u.reason,
         question: null,
         decisions: [],
         notified: null,
         workspaces: [],
-      }),
-    );
+      },
+    ];
+  });
   return [...planned, ...refused];
 }
 
@@ -719,7 +713,7 @@ function queueOf(view: RepoView): LineQueued[] {
     .filter((u) => u.reason.startsWith(SERIAL_UNDECIDED))
     .map((u) => entry("held", "held", u.target, u.reason));
   const refused = unplaced
-    .filter((u) => u.record === "tracker")
+    .filter((u) => u.record === "tracker" && u.cause !== "epic-plan")
     .map((u) => queued(view, unplacedQueueFields(u)));
   return [planned, replayed, serial, undecided, labelled, refused].flat();
 }

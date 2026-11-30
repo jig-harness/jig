@@ -3,8 +3,11 @@
  * that runs `jig dispatch --apply` every interval, on the scheduler and
  * launcher code `jig gc install` uses (a systemd user timer, a launchd job,
  * or a crontab line), and beside it the change probe's timer, which runs
- * `jig dispatch probe --apply` every minute (`lib/change-probe.ts`) unless
- * the machine file sets `change_probe: false`. It prints the jobs first and
+ * `jig dispatch probe --apply` (`lib/change-probe.ts`) at the forge's
+ * interval in `change_probe` (a minute by default) raised to the floor the
+ * probe share puts under it (`lib/probe-floor.ts`), unless the machine file
+ * turns the forge's probe off. It prints each probe's configured interval,
+ * floor and installed interval, and why one was raised. It prints the jobs first and
  * writes them only with `--yes`; each job finds the installed copy of the
  * plugin at each run, so a plugin update reaches it without a new install.
  * What the tick starts is the machine file's to say, so the jobs are written
@@ -43,6 +46,8 @@ import {
   updateJob,
 } from "../runtime/scheduler.ts";
 import { probeRoot } from "./lib/change-probe.ts";
+import { probeLine } from "./lib/probe-floor.ts";
+import { hostProbeIntervals } from "./lib/probe-intervals.ts";
 import {
   type MachineConfig,
   machineConfigPath,
@@ -108,7 +113,7 @@ export function dispatchJobSpec(
 }
 
 /**
- * The change probe's job, every minute, with its own state directory under
+ * The change probe's job, every `minutes`, with its own state directory under
  * the dispatcher's, so its launcher copy and logs are its own. It waits for
  * the ticks it wakes, together, and a waiter starts up to `WAKE_ATTEMPTS`
  * runs a `WAKE_SPACING_MS` apart, so its deadline covers that many ticks'.
@@ -119,16 +124,20 @@ export function probeJobSpec(
   machine: MachineConfig | null = null,
   env: NodeJS.ProcessEnv = process.env,
   captured: Record<string, string> = {},
+  minutes = 1,
 ): JobSpec {
   const tick = dispatchJobSpec(1, machine, env, captured);
   return {
     name: "jig-dispatch-probe",
     label: "dev.jig.dispatch-probe",
     description: "Jig dispatcher change probe",
-    timerDescription: "Jig dispatcher change probe every minute",
+    timerDescription:
+      minutes === 1
+        ? "Jig dispatcher change probe every minute"
+        : `Jig dispatcher change probe every ${minutes} minutes`,
     stateRoot: probeRoot(),
     args: ["dispatch", "probe", "--apply"],
-    schedule: { everyMinutes: 1 },
+    schedule: { everyMinutes: minutes },
     env: tick.env ?? {},
     managedEnv: ORCA_VARIABLES,
     ...(tick.capturedEnv === undefined
@@ -161,7 +170,9 @@ async function updateJobs(
   if (!scheduler.ok) return scheduler;
   const previous: SchedulerSnapshot[] = [];
   for (const change of changes) {
-    const snapshot = await snapshotScheduler(scheduler.value, change.spec);
+    const snapshot = await snapshotScheduler(scheduler.value, change.spec, {
+      removal: change.remove,
+    });
     if (!snapshot.ok) return snapshot;
     previous.push(snapshot.value);
   }
@@ -246,6 +257,16 @@ function capturedFor(options: InstallOptions): Record<string, string> {
   return captured.value;
 }
 
+/** Each probe an install writes, with its interval, and why the last run's cost did not read: none on a removal or without a machine file. */
+function installedProbes(
+  machine: MachineConfig | null,
+  uninstall: boolean,
+): ReturnType<typeof hostProbeIntervals> {
+  return machine === null || uninstall
+    ? { intervals: [], unread: null }
+    : hostProbeIntervals(machine);
+}
+
 export async function installDispatch(
   options: InstallOptions,
   script: string,
@@ -258,6 +279,8 @@ export async function installDispatch(
       USAGE_EXIT,
       `the dispatch timer needs the machine file ${machineConfigPath()} first: it runs --apply, and that file says what it may start`,
     );
+  const probes = installedProbes(machine, options.uninstall);
+  const forge = probes.intervals.find((p) => p.service === "forge");
   const changes: JobChange[] = [
     {
       spec: dispatchJobSpec(
@@ -269,8 +292,8 @@ export async function installDispatch(
       remove: options.uninstall,
     },
     {
-      spec: probeJobSpec(machine, process.env, captured),
-      remove: options.uninstall || machine?.changeProbe === false,
+      spec: probeJobSpec(machine, process.env, captured, forge?.minutes),
+      remove: options.uninstall || forge === undefined,
     },
   ];
   for (const change of changes) {
@@ -281,6 +304,10 @@ export async function installDispatch(
     }
     console.log(preview.value);
   }
+  for (const probe of probes.intervals)
+    console.log(
+      `${probeLine(probe, true)}${probes.unread === null ? "" : `; the last run's cost could not be read (${probes.unread}), so the floor is the estimate's`}`,
+    );
   if (!options.confirm) {
     console.log("Preview only. Repeat with --yes to write the jobs.");
     return 0;

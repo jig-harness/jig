@@ -170,13 +170,18 @@ export function jobPresent(snapshot: SchedulerSnapshot): boolean {
     return (snapshot.files.crontab ?? "")
       .split("\n")
       .some((line) => line.endsWith(` # ${snapshot.spec.name}`));
-  return Object.values(snapshot.files).some((text) => text !== null);
+  return (
+    Object.values(snapshot.files).some((text) => text !== null) ||
+    Object.keys(snapshot.undecoded ?? {}).length > 0
+  );
 }
 
 /** The job the snapshot found, as its install wrote it; null when none is installed or it cannot be read. */
 export function readInstalledJob(
   snapshot: SchedulerSnapshot,
 ): InstalledJob | null {
+  // Kept only as bytes: a job is never read from a guessed decoding.
+  if (Object.keys(snapshot.undecoded ?? {}).length > 0) return null;
   const present = Object.fromEntries(
     Object.entries(snapshot.files).filter(
       (entry): entry is [string, string] => entry[1] !== null,

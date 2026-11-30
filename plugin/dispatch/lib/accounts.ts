@@ -40,7 +40,20 @@
  * Before a launch the tick resolves, with the drive's own resolver, the
  * identity the wrapper's environment yields for the admitted account
  * (`passEnvironment`), and compares it with the account's `identity`; a
- * mismatch, or an identity that does not resolve, starts nothing.
+ * mismatch, or an identity that does not resolve, starts nothing. A provider
+ * account's environment declares its derived identity, which the resolver
+ * reads before any credential, so its check needs no secret.
+ *
+ * A launch for a repository is admitted only on an account whose provider
+ * the repository's allow list admits (`provider-allow.ts`); an account it
+ * refuses is passed over, as one of another stage is, and with none left
+ * the launch waits naming `provider-not-allowed`. A provider account whose
+ * harness has no route to its provider, or any provider account while
+ * `PROVIDER_ADMISSION_HOLD` names a reason, is never admitted
+ * (`provider-account.ts`): it is reported as configured and not admitted.
+ * A pay-per-token provider account takes a launch only while its day's
+ * spend leaves room for the launch's reservation (`provider-spend.ts`),
+ * checked after its wall and before its slots.
  */
 import { resolve } from "node:path";
 import type { AccountWeights } from "./local-weights.ts";
@@ -82,6 +95,28 @@ import {
 import type { MachineAccount } from "./machine-config.ts";
 import { serves, type ServedStage } from "./account-stages.ts";
 import { accountWall, type Wall } from "./walls.ts";
+import {
+  interactiveProviderRefusal,
+  providerHold,
+} from "./provider-account.ts";
+import { isInteractive } from "./launch-kind.ts";
+import {
+  capNote,
+  capRefusal,
+  type SpendReading,
+  spendOf,
+} from "./provider-spend.ts";
+import {
+  type AllowList,
+  PROVIDER_NOT_ALLOWED,
+  providerRefusal,
+} from "./provider-allow.ts";
+import {
+  type ProviderLaunch,
+  withoutRouting,
+  withoutVariables,
+  withProviderVariables,
+} from "./provider-environment.ts";
 
 type Env = Record<string, string | undefined>;
 
@@ -89,25 +124,76 @@ type Env = Record<string, string | undefined>;
  * The environment a pass billed to `account` runs in: `base` with every
  * registered harness's credential variables (the ones the drive's resolver
  * reads before a configuration directory), directory variable and session
- * markers (`CLAUDECODE`, `CODEX_…`) removed, and the account's configuration
- * directory set, so the drive's resolver and quota adapters read that
- * account and no other, and the session detects its own agent rather than
- * the wrapper's.
+ * markers (`CLAUDECODE`, `CODEX_…`), the routing namespace
+ * (`provider-environment.ts`: every vendor-prefixed endpoint, token and
+ * switch, and Jig's own provider-launch variables) and `withheld`, the
+ * credential command's variables of the configuration the caller read
+ * (`credential_env`), removed whatever their letter case, and the account's
+ * configuration directory set, so the drive's resolver and quota adapters
+ * read that account and no other, the harness reaches its vendor's own
+ * endpoint, and the session detects its own agent rather than the
+ * wrapper's.
  */
 export function passEnvironment(
   base: Env,
   account: { vendor: HarnessName; configDir: string },
+  withheld: readonly string[],
 ): Record<string, string> {
   const env: Record<string, string> = {};
   for (const [key, value] of Object.entries(base))
     if (value !== undefined) env[key] = value;
-  for (const name of credentialVariables()) delete env[name];
+  // Whatever the letter case: a mixed-case spelling reaches the pass as surely as the exact one.
+  withoutVariables(
+    env,
+    [
+      ...credentialVariables(),
+      ...directoryVariables(),
+      "CLAUDECODE",
+      ...withheld,
+    ],
+    ["CODEX_"],
+  );
+  withoutRouting(env);
   for (const name of Object.keys(env))
     if (isSessionMarker(name)) delete env[name];
-  for (const name of directoryVariables()) delete env[name];
   env[harnessOrDefault(account.vendor).environment.directoryVariable] =
     account.configDir;
   return env;
+}
+
+/**
+ * The environment a pass billed to a provider account runs in: the one a
+ * subscription account's pass starts from (`passEnvironment`), with every
+ * other provider key removed and the account's own route added
+ * (`withProviderVariables`): its credential, where one is given, its base
+ * URL and its identity.
+ */
+export function providerPassEnvironment(
+  base: Env,
+  account: { vendor: HarnessName; configDir: string },
+  launch: ProviderLaunch,
+  credential: string | null,
+  withheld: readonly string[],
+): Record<string, string> {
+  return withProviderVariables(
+    passEnvironment(base, account, withheld),
+    launch,
+    credential,
+  );
+}
+
+/** What a provider account's launch adds to its environment; `undefined` for a subscription account. */
+export function providerLaunchOf(
+  account: Pick<MachineAccount, "identity" | "provider">,
+): ProviderLaunch | undefined {
+  return account.provider === undefined
+    ? undefined
+    : {
+        harness: account.provider.harness,
+        provider: account.provider.provider,
+        baseUrl: account.provider.baseUrl,
+        identity: account.identity,
+      };
 }
 
 /** Whether this host opted in to Codex's bypass, with the extra words a Codex pass gets, and why not when it did not. */
@@ -170,6 +256,10 @@ export type LaunchKind = { codex: CodexOptIn } & {
   kind: "pass";
   deadlineSec: number;
   stage?: ServedStage;
+  /** Whether the launch is an interactive session a person attaches to, which no provider account runs. */
+  interactive?: boolean;
+  /** The allow list of the repository the launch works on; absent where no repository is named (a report). */
+  allowed?: AllowList;
 };
 
 /** Why an account is passed over for `launch`'s stage; `null` when it serves it or no stage is named. */
@@ -203,6 +293,25 @@ function vendorRefusal(vendor: string, launch: LaunchKind): string | null {
   return null;
 }
 
+/**
+ * Why `account` is never admitted for `launch`, whatever its slots: the
+ * provider accounts' hold, its vendor, or the repository's allow list;
+ * `null` when it may be.
+ */
+function accountRefusal(
+  account: MachineAccount,
+  launch: LaunchKind,
+): string | null {
+  return (
+    providerHold(account) ??
+    interactiveProviderRefusal(account, launch.interactive === true) ??
+    vendorRefusal(account.vendor, launch) ??
+    (launch.allowed === undefined
+      ? null
+      : providerRefusal(account, launch.allowed))
+  );
+}
+
 /** The vendor of an account a launch was admitted on, which admission only allows for a vendor with a documented pass command. */
 export function admittedVendor(account: MachineAccount): HarnessName {
   const vendor = account.vendor;
@@ -227,7 +336,7 @@ export function notAdmitted(
   codex: CodexOptIn,
 ): NotAdmitted[] {
   return accounts.flatMap((account) => {
-    const reason = vendorRefusal(account.vendor, {
+    const reason = accountRefusal(account, {
       kind: "pass",
       deadlineSec,
       codex,
@@ -246,6 +355,8 @@ export interface Slots {
   wall: Wall | null;
   /** A launch ended on this account's wall and the wall was never recorded: no launch is admitted until a person clears that record. */
   wallUnrecorded: boolean;
+  /** A pay-per-token provider account's day against its spend cap; `null` or absent for any other account. */
+  spend?: SpendReading | null;
 }
 
 /** The slots of the account a record bills; `undefined` when the machine file lists none. */
@@ -365,6 +476,7 @@ export function slotTable(
           }),
     wall: accountWall(account, nowMs, root),
     wallUnrecorded: unrecorded.has(account.name),
+    spend: spendOf(account, nowMs),
   }));
 }
 
@@ -386,6 +498,7 @@ export function refreshWalls(
   );
   for (const slots of table) {
     slots.wall = accountWall(slots.account, nowMs, root);
+    slots.spend = spendOf(slots.account, nowMs);
     if (unrecorded.has(slots.account.name)) slots.wallUnrecorded = true;
   }
 }
@@ -398,6 +511,7 @@ export function effectiveAccountWeight(
   return refusal !== null ||
     slots.wall !== null ||
     slots.wallUnrecorded ||
+    capRefusal(slots.spend) !== null ||
     slots.held >= slots.account.maxPerAccount
     ? 0
     : (slots.weight.configured ?? 0);
@@ -410,10 +524,11 @@ function describeSlots(table: Slots[], launch: LaunchKind): string {
     .map((s) => {
       const passed = stageRefusal(s.account, launch);
       if (passed !== null) return `${s.account.name} (${passed})`;
-      const refused = vendorRefusal(s.account.vendor, launch);
+      const refused = accountRefusal(s.account, launch);
       const weight = `${s.account.name} weight ${s.weight.configured ?? "unreadable"} (effective ${effectiveAccountWeight(s, refused)})`;
       if (refused !== null) return `${weight} (${refused})`;
-      return `${weight}, ${s.held}/${s.account.maxPerAccount}${s.wall === null ? "" : ` (walled until ${s.wall.resetAt})`}${s.wallUnrecorded ? " (wall not recorded)" : ""}`;
+      const capped = capRefusal(s.spend);
+      return `${weight}, ${s.held}/${s.account.maxPerAccount}${s.wall === null ? "" : ` (walled until ${s.wall.resetAt})`}${s.wallUnrecorded ? " (wall not recorded)" : ""}${capped === null ? capNote(s.spend) : ` (${capped})`}`;
     })
     .join(", ");
 }
@@ -428,14 +543,25 @@ function accountWeightBlock(slots: Slots): string | null {
 /** Whether an account still satisfies the local conditions on its reserved launch. */
 export function replaySlotBlock(
   slots: Slots,
-  record: Pick<LaunchRecord, "vendor" | "configDir">,
+  record: Pick<LaunchRecord, "vendor" | "configDir"> &
+    Partial<Pick<LaunchRecord, "action" | "headless">>,
   codex: CodexOptIn,
+  allowed?: AllowList,
 ): string | null {
   if (
     slots.account.vendor !== record.vendor ||
     slots.account.configDir !== record.configDir
   )
     return `${slots.account.name} no longer has the vendor and directory the launch was recorded with`;
+  const refused =
+    providerHold(slots.account) ??
+    interactiveProviderRefusal(
+      slots.account,
+      record.action !== undefined &&
+        isInteractive({ ...record, action: record.action }),
+    ) ??
+    (allowed === undefined ? null : providerRefusal(slots.account, allowed));
+  if (refused !== null) return `${slots.account.name}: ${refused}`;
   const weightBlock = accountWeightBlock(slots);
   if (weightBlock !== null) return `${slots.account.name}: ${weightBlock}`;
   if (
@@ -454,13 +580,15 @@ export function replaySlotBlock(
 function closed(slots: Slots, launch: LaunchKind): string | null {
   const passed = stageRefusal(slots.account, launch);
   if (passed !== null) return passed;
-  const refused = vendorRefusal(slots.account.vendor, launch);
+  const refused = accountRefusal(slots.account, launch);
   if (refused !== null) return refused;
   const weightBlock = accountWeightBlock(slots);
   if (weightBlock !== null) return weightBlock;
   if (slots.wallUnrecorded)
     return "its wall was not recorded; it stays closed until that launch record is cleared";
   if (slots.wall !== null) return `walled until ${slots.wall.resetAt}`;
+  const capped = capRefusal(slots.spend);
+  if (capped !== null) return capped;
   return slots.held >= slots.account.maxPerAccount ? "full" : null;
 }
 
@@ -511,11 +639,83 @@ export function admitRearm(
     stage !== undefined &&
     table.length > 0 &&
     table.every((s) => !serves(s.account, stage));
+  const disallowed = unallowed(table, launch, excluded);
   return {
     waits: unserved
       ? `no account serves the ${stage} stage: ${describeSlots(table, launch)}`
-      : `no account has a free slot: ${describeSlots(table, launch)}`,
+      : disallowed !== null
+        ? `${disallowed}: ${describeSlots(table, launch)}`
+        : `${slotWait(table, launch, excluded)}: ${describeSlots(table, launch)}`,
   };
+}
+
+/**
+ * The wait for a slot. Where the repository's allow list refuses some account
+ * that serves the stage, the wait names that, so a free account the list
+ * refuses is not read as the reason nothing is free.
+ */
+function slotWait(
+  table: readonly Slots[],
+  launch: LaunchKind,
+  excluded: ReadonlySet<string>,
+): string {
+  const allowed = launch.allowed;
+  const refusedByList =
+    allowed !== undefined &&
+    table.some(
+      (s) =>
+        !excluded.has(s.account.name) &&
+        stageRefusal(s.account, launch) === null &&
+        providerRefusal(s.account, allowed) !== null,
+    );
+  if (refusedByList)
+    return "no account the provider allow list admits has a free slot";
+  const capped = table.some(
+    (s) =>
+      !excluded.has(s.account.name) &&
+      stageRefusal(s.account, launch) === null &&
+      capRefusal(s.spend) !== null,
+  );
+  return capped
+    ? "no account has a free slot within its spend cap"
+    : "no account has a free slot";
+}
+
+/**
+ * The repository's refusal, when its allow list is what leaves `launch`
+ * without an account: every account that serves the stage and is not
+ * passed over either way is one its list refuses.
+ */
+function unallowed(
+  table: readonly Slots[],
+  launch: LaunchKind,
+  excluded: ReadonlySet<string>,
+): string | null {
+  const allowed = launch.allowed;
+  if (allowed === undefined) return null;
+  const candidates = table.filter(
+    (s) =>
+      !excluded.has(s.account.name) && stageRefusal(s.account, launch) === null,
+  );
+  if (
+    candidates.length === 0 ||
+    candidates.some((s) => providerRefusal(s.account, allowed) === null)
+  )
+    return null;
+  const refusals = candidates
+    .map((s) => `${s.account.name}: ${providerRefusal(s.account, allowed)}`)
+    .join("; ");
+  return `${PROVIDER_NOT_ALLOWED}: ${allowed.repo}'s provider allow list admits none of the accounts that serve this launch (${refusals})`;
+}
+
+/** Why the account whose slot a takeover takes is closed to it: an unrecorded wall, a wall, or its spend cap; `null` when it is open. */
+function takenSlotBlock(slots: Slots): string | null {
+  if (slots.wallUnrecorded)
+    return `${slots.account.name}, whose slot it takes, ended on a wall that was not recorded`;
+  if (slots.wall !== null)
+    return `${slots.account.name}, whose slot it takes, is walled until ${slots.wall.resetAt}`;
+  const capped = capRefusal(slots.spend);
+  return capped === null ? null : `${slots.account.name}: ${capped}`;
 }
 
 /** A takeover uses the replaced record's account and slot only with a positive readable weight, no wall and an admitted vendor. */
@@ -524,26 +724,26 @@ export function admitTakeover(
   replaced: ReadRecord,
   deadlineSec: number,
   codex: CodexOptIn,
+  allowed?: AllowList,
 ): Admission {
   const slots = slotsOf(table, replaced.record);
   if (slots === undefined)
     return {
       waits: `the record it replaces bills ${replaced.record.account}, which the machine file no longer lists`,
     };
-  const launch: LaunchKind = { kind: "pass", deadlineSec, codex };
-  const refused = vendorRefusal(slots.account.vendor, launch);
+  const launch: LaunchKind = {
+    kind: "pass",
+    deadlineSec,
+    codex,
+    ...(allowed === undefined ? {} : { allowed }),
+  };
+  const refused = accountRefusal(slots.account, launch);
   const weightBlock = accountWeightBlock(slots);
   if (weightBlock !== null)
     return { waits: `${slots.account.name}: ${weightBlock}` };
   if (refused !== null) return { waits: `${slots.account.name}: ${refused}` };
-  if (slots.wallUnrecorded)
-    return {
-      waits: `${slots.account.name}, whose slot it takes, ended on a wall that was not recorded`,
-    };
-  if (slots.wall !== null)
-    return {
-      waits: `${slots.account.name}, whose slot it takes, is walled until ${slots.wall.resetAt}`,
-    };
+  const closedSlot = takenSlotBlock(slots);
+  if (closedSlot !== null) return { waits: closedSlot };
   // A record that no longer holds its slot gave it back: the takeover needs a free one.
   if (!holds(replaced.state) && slots.held >= slots.account.maxPerAccount)
     return {
@@ -559,26 +759,27 @@ export function admitHostDriverTakeover(
   deadlineSec: number,
   codex: CodexOptIn,
   stage: ServedStage,
+  allowed?: AllowList,
 ): Admission {
   const slots = table.find((entry) => entry.account.name === account);
   if (slots === undefined)
     return {
       waits: `the live driver's account ${account} is no longer in the machine file`,
     };
-  const launch: LaunchKind = { kind: "pass", deadlineSec, codex, stage };
+  const launch: LaunchKind = {
+    kind: "pass",
+    deadlineSec,
+    codex,
+    stage,
+    ...(allowed === undefined ? {} : { allowed }),
+  };
   const refusal =
     stageRefusal(slots.account, launch) ??
-    vendorRefusal(slots.account.vendor, launch) ??
+    accountRefusal(slots.account, launch) ??
     accountWeightBlock(slots);
   if (refusal !== null) return { waits: `${slots.account.name}: ${refusal}` };
-  if (slots.wallUnrecorded)
-    return {
-      waits: `${slots.account.name}, whose slot it takes, ended on a wall that was not recorded`,
-    };
-  if (slots.wall !== null)
-    return {
-      waits: `${slots.account.name}, whose slot it takes, is walled until ${slots.wall.resetAt}`,
-    };
+  const closedSlot = takenSlotBlock(slots);
+  if (closedSlot !== null) return { waits: closedSlot };
   return { admitted: slots };
 }
 
@@ -600,12 +801,14 @@ export type IdentityCheck = { ok: true } | { ok: false; reason: string };
  * Resolve, with the drive's own resolver, the identity a pass billed to
  * `account` would run under, and compare it with the account's `identity`.
  * The resolver runs in a child given the wrapper's environment, so what it
- * reads is what the pass reads.
+ * reads is what the pass reads; `withheld` names the credential command's
+ * variables (`credential_env`) of the configuration the tick read.
  */
 export async function checkIdentity(
   account: MachineAccount,
   timeoutSec: number,
-  settings?: ProcessSettings,
+  settings: ProcessSettings | undefined,
+  withheld: readonly string[],
 ): Promise<IdentityCheck> {
   const vendor = account.vendor;
   if (!isPassVendor(vendor))
@@ -614,6 +817,17 @@ export async function checkIdentity(
       reason: `the drive documents no pass command for the vendor ${vendor}`,
     };
   const selected = { vendor, configDir: account.configDir };
+  const provider = providerLaunchOf(account);
+  const environment =
+    settings === undefined
+      ? passEnvironment(process.env, selected, withheld)
+      : processEnvironment(
+          process.env,
+          settings,
+          selected,
+          undefined,
+          provider,
+        );
   const done = await run(
     [
       process.execPath,
@@ -626,9 +840,9 @@ export async function checkIdentity(
     {
       timeoutSec,
       env:
-        settings === undefined
-          ? passEnvironment(process.env, selected)
-          : processEnvironment(process.env, settings, selected),
+        provider === undefined
+          ? environment
+          : withProviderVariables(environment, provider, null),
     },
   );
   if (done.code !== 0)

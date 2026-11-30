@@ -235,6 +235,7 @@ describe("passEnvironment", () => {
         PATH: "/bin",
       },
       { vendor: "codex", configDir: "/codex-home" },
+      [],
     );
     expect(env).toEqual({ PATH: "/bin", CODEX_HOME: "/codex-home" });
   });

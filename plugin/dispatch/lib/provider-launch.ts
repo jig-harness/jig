@@ -1,0 +1,325 @@
+/**
+ * The wrapper's part of a launch: the machine file it reads once, the
+ * credential a provider account's launch resolves before the stage starts,
+ * the pass's environment that carries it, and the recorded text that must
+ * not.
+ *
+ * The wrapper reads the machine file once for every launch. A file that
+ * does not read starts nothing, since the names no pass may carry
+ * (`credential_env`) are then unknown; the names it reads are held for the
+ * launch (`provider-held.ts`) and every environment the launch builds
+ * removes them. The tick stamps a provider account's launch record with
+ * what its wrapper needs that is no secret (`stampProvider`): the provider,
+ * the harness, the base URL and the account's identity. The wrapper finds
+ * the account the record names with that identity in the file it read and
+ * resolves its credential, once per launch (`provider-credential.ts`); the
+ * tick never runs the credential command. A refusal holds the account and
+ * starts nothing. A headless stage runs under a separate supervisor, so the
+ * wrapper hands the value to it in the supervisor's own environment
+ * (`CREDENTIAL_HANDOFF`), and the withheld names beside it
+ * (`WITHHELD_HANDOFF`), which the supervisor removes from its environment as
+ * it starts. Both processes hold the value for the launch, so each mask
+ * they apply (the stage's output as it streams, the output spool, the
+ * transcript copy, the closing report) replaces it, and the stage's kept
+ * output is redacted for it before the exit is recorded. Closing the launch
+ * (`endLaunch`) forgets it.
+ */
+import { redactExact } from "../../shared/credentials.ts";
+import { Defect } from "../../shared/errors.ts";
+import { failed, ok, type Outcome } from "../../shared/outcome.ts";
+import { currentIso } from "../../shared/time.ts";
+import { passEnvironment, providerPassEnvironment } from "./accounts.ts";
+import { type LaunchRecord, recordExit } from "./launches.ts";
+import {
+  type MachineAccount,
+  type MachineConfig,
+  type MachineConfigCode,
+  readMachineConfig,
+} from "./machine-config.ts";
+import {
+  credentialResolved,
+  holdForCredential,
+  resolveCredential,
+} from "./provider-credential.ts";
+import { credentialEnvOf, withheldNames } from "./credential-env.ts";
+import {
+  CREDENTIAL_HANDOFF,
+  WITHHELD_HANDOFF,
+  withoutVariables,
+} from "./provider-environment.ts";
+import {
+  closeLaunch,
+  heldCredential,
+  heldWithheld,
+  holdCredential,
+  openLaunch,
+} from "./provider-held.ts";
+import { giveBackLaunch } from "./provider-spend.ts";
+import { claimAccountDirectory } from "./provider-transcripts.ts";
+import { forgetEscapedForms } from "./transcript-copy.ts";
+import type { Ran } from "./run-stage.ts";
+
+/** The record's part of a provider account's launch; `undefined` for a subscription account. */
+function providerRecordOf(
+  account: Pick<MachineAccount, "identity" | "provider">,
+): LaunchRecord["provider"] {
+  const provider = account.provider;
+  return provider === undefined
+    ? undefined
+    : {
+        provider: provider.provider,
+        harness: provider.harness,
+        baseUrl: provider.baseUrl,
+        identity: account.identity,
+      };
+}
+
+/** Stamp `record` with its account's provider launch, or leave it a subscription account's. */
+export function stampProvider(
+  record: LaunchRecord,
+  account: Pick<MachineAccount, "identity" | "provider">,
+): void {
+  const provider = providerRecordOf(account);
+  if (provider === undefined) delete record.provider;
+  else record.provider = provider;
+}
+
+type Readable = () => Outcome<MachineConfig | null, MachineConfigCode>;
+
+type LaunchCode = "unauthorized" | "unreachable" | "changed";
+
+type ProviderLaunchRecord = LaunchRecord & {
+  provider: NonNullable<LaunchRecord["provider"]>;
+};
+
+/** The machine file's account `record` was admitted on, as its canonical launch fields still describe it; `undefined` when it is no longer that account. */
+function admittedAccount(
+  record: ProviderLaunchRecord,
+  machine: MachineConfig,
+): MachineAccount | undefined {
+  const account = machine.accounts.find((a) => a.name === record.account);
+  const provider = account?.provider;
+  // The canonical launch fields: what the stage's environment is built from.
+  const same =
+    provider !== undefined &&
+    account?.identity === record.provider.identity &&
+    provider.harness === record.provider.harness &&
+    provider.baseUrl === record.provider.baseUrl &&
+    provider.provider === record.provider.provider &&
+    account.configDir === record.configDir;
+  return same ? account : undefined;
+}
+
+/**
+ * Resolve a provider launch's credential from the machine file `machine`
+ * the wrapper read, before its stage starts. A refused credential holds the
+ * account (`holdForCredential`); every failure starts nothing.
+ */
+async function resolveLaunchCredential(
+  record: ProviderLaunchRecord,
+  machine: MachineConfig | null,
+): Promise<Outcome<void, LaunchCode>> {
+  const account =
+    machine === null ? undefined : admittedAccount(record, machine);
+  if (machine === null || account?.provider === undefined)
+    return failed(
+      "changed",
+      `${record.account} is no longer the provider account the launch was admitted on`,
+    );
+  const value = await resolveCredential(
+    machine.credentials,
+    account.provider.credential,
+    credentialEnvOf(machine),
+  );
+  if (!value.ok) {
+    if (value.failure.code === "unauthorized")
+      holdForCredential(account, value.failure.reason, machine.wallBackoffMs);
+    return value;
+  }
+  credentialResolved(account);
+  holdCredential(record.id, value.value);
+  // Before the first stage writes a session there: only a directory Jig marks has its sessions removed.
+  if (!claimAccountDirectory(account.configDir))
+    return failed(
+      "changed",
+      `${record.account}'s provider directory cannot be claimed as Jig-owned`,
+    );
+  return ok(undefined);
+}
+
+/**
+ * Read the machine file once and open the launch on it: the names no pass
+ * may carry, and a provider account's credential.
+ */
+async function openOnMachine(
+  record: LaunchRecord,
+  readMachine: Readable,
+): Promise<Outcome<void, LaunchCode>> {
+  const machine = readMachine();
+  const admittedWithheld = record.credentialEnv;
+  const withheld =
+    machine.ok && machine.value !== null
+      ? [
+          ...new Set([
+            ...(admittedWithheld ?? []),
+            ...withheldNames(machine.value),
+          ]),
+        ]
+      : admittedWithheld;
+  // Subscription launches never resolve a provider credential. A legacy
+  // record without its admitted list cannot prove which inherited variables
+  // must be withheld when the machine file cannot be read.
+  if (record.provider === undefined) {
+    if (withheld === undefined)
+      return failed(
+        "changed",
+        "the machine file does not read and this legacy subscription launch has no admitted credential variable list",
+      );
+    openLaunch(record.id, withheld);
+    return ok(undefined);
+  }
+  if (withheld === undefined)
+    return failed(
+      "changed",
+      "the machine file does not read and this legacy provider launch has no admitted credential variable list",
+    );
+  if (!machine.ok)
+    return failed(
+      "changed",
+      `the machine file does not read (${machine.failure.reason}), so the variables no pass may carry are unknown`,
+    );
+  if (machine.value === null)
+    return failed(
+      "changed",
+      "the machine file is absent, so the variables no pass may carry are unknown",
+    );
+  openLaunch(record.id, withheld);
+  const provider = record.provider;
+  if (provider === undefined) return ok(undefined);
+  return resolveLaunchCredential({ ...record, provider }, machine.value);
+}
+
+/**
+ * In the wrapper: read the machine file and, for a provider account's
+ * launch, resolve its credential; when either fails, record the exit
+ * (nothing started) and settle the launch's claim with `settle`. Whether
+ * the stage may start.
+ */
+export async function launchCredential(
+  record: LaunchRecord,
+  settle: () => Promise<void>,
+  readMachine: Readable = () => readMachineConfig(),
+): Promise<boolean> {
+  const opened = await openOnMachine(record, readMachine);
+  if (opened.ok) return true;
+  closeLaunch();
+  console.error(
+    `jig dispatch run: ${opened.failure.code}: ${opened.failure.reason}; nothing started`,
+  );
+  recordExit(record.id, {
+    at: currentIso(),
+    code: 2,
+    signal: null,
+    beforeStage: true,
+  });
+  // Nothing started: the day's room it reserved goes back.
+  giveBackLaunch(record);
+  await settle();
+  return false;
+}
+
+/** The names no pass of `record` may carry, as its wrapper read them; a launch this process never opened is a defect. */
+function withheldOf(record: { id: string }): readonly string[] {
+  const names = heldWithheld(record.id);
+  if (names === null)
+    throw new Defect(
+      `${record.id} reached its stage without its wrapper reading the machine file`,
+    );
+  return names;
+}
+
+/**
+ * The environment of the wrapper's supervisor of the launch `record`: the
+ * wrapper's own, without the credential command's variables
+ * (`credential_env`), with their names in `WITHHELD_HANDOFF` and with the
+ * resolved credential where it holds one.
+ */
+export function supervisorEnvironment(
+  record: { id: string },
+  base: Record<string, string | undefined> = process.env,
+): Record<string, string> {
+  const env: Record<string, string> = {};
+  for (const [name, value] of Object.entries(base))
+    if (value !== undefined) env[name] = value;
+  const withheld = withheldOf(record);
+  withoutVariables(env, [CREDENTIAL_HANDOFF, WITHHELD_HANDOFF, ...withheld]);
+  env[WITHHELD_HANDOFF] = withheld.join(",");
+  const value = heldCredential(record.id);
+  if (value !== null) env[CREDENTIAL_HANDOFF] = value;
+  return env;
+}
+
+/** In the supervisor of the launch `id`: open the launch with what its wrapper handed over, taken out of this process's environment. */
+export function takeHandedCredential(id: string): void {
+  const value = process.env[CREDENTIAL_HANDOFF];
+  const names = process.env[WITHHELD_HANDOFF] ?? "";
+  delete process.env[CREDENTIAL_HANDOFF];
+  delete process.env[WITHHELD_HANDOFF];
+  openLaunch(
+    id,
+    names.split(",").filter((name) => name !== ""),
+  );
+  if (value === undefined || value === "") return;
+  holdCredential(id, value);
+}
+
+/** Close the launch this process holds: its credential and every secret remembered for it are forgotten. */
+export function endLaunch(): void {
+  closeLaunch();
+  forgetEscapedForms();
+}
+
+/**
+ * The environment a launch's stage runs in: a subscription account's as
+ * `passEnvironment` gives it, a provider account's with its resolved
+ * credential (`providerPassEnvironment`), each without the names its
+ * wrapper read as withheld.
+ */
+export function stageEnvironment(
+  base: Record<string, string | undefined>,
+  record: LaunchRecord,
+): Record<string, string> {
+  const withheld = withheldOf(record);
+  if (record.provider === undefined)
+    return passEnvironment(base, record, withheld);
+  const held = heldCredential(record.id);
+  if (held === null)
+    throw new Defect(
+      `${record.id} is a provider account's launch and reached its stage with no resolved credential`,
+    );
+  return providerPassEnvironment(base, record, record.provider, held, withheld);
+}
+
+/** The exact secrets the stage of `record` must never print through: its resolved credential, where this process holds one. */
+export function stageSecrets(record: { id: string }): string[] {
+  const held = heldCredential(record.id);
+  return held === null ? [] : [held];
+}
+
+/** `ran` with the launch's credential and every exact secret this process holds replaced in the text it keeps. */
+export function redactedRan(ran: Ran, record: { id: string }): Ran {
+  const mark = "<redacted>";
+  const secrets = stageSecrets(record);
+  const out: Ran = { ...ran };
+  for (const key of [
+    "output",
+    "errors",
+    "startupOutput",
+    "said",
+    "head",
+  ] as const) {
+    const text = ran[key];
+    if (text !== undefined) out[key] = redactExact(text, mark, secrets);
+  }
+  return out;
+}

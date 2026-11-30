@@ -1,0 +1,258 @@
+/**
+ * The end of a launch on a provider account, settled by its wrapper before
+ * the exit is published (design/outbound-calls.md § Model providers):
+ *
+ * 1. **Its cost.** The usage its sessions' transcripts report
+ *    (`provider-usage.ts`) is costed: the reported cost, else the configured
+ *    price, else unknown (`shared/outbound/provider-cost.ts`). The budget
+ *    record replaces the launch's reservation with it, on the day it ended
+ *    (`shared/outbound/provider-budget.ts`), and the hourly ledger gains the
+ *    pass under `model-provider:<provider>` and its stage. A flat-rate
+ *    plan's pass is recorded as flat, not priced per token.
+ * 2. **Its refusal.** A pass of the wrapper's own (a pickup's, a follow-up's,
+ *    a steward's) that failed on a provider's refusal parks its account by
+ *    class (`provider-park.ts`). A drive's refusal reaches the account through
+ *    the drive's park (`drive-wall.ts`), since the drive reads its passes'
+ *    transcripts itself.
+ * 3. **Its ceiling.** A pass whose known cost passed the account's per-run
+ *    ceiling says so in the wrapper's log; its row keeps both amounts for
+ *    `jig budget`.
+ * 4. **Its sessions.** Once the exit is recorded, with the cost read and the
+ *    redacted copy kept, the original transcripts of the launch's sessions
+ *    leave the account's directory (`removeProviderSessions`,
+ *    `provider-transcripts.ts`).
+ *
+ * Best effort: nothing here keeps the exit from being recorded.
+ */
+import { harnessNamed } from "../../shared/agent-harness/index.ts";
+import { swallow } from "../../shared/errors.ts";
+import { settlePass } from "../../shared/outbound/provider-budget.ts";
+import {
+  type PassCost,
+  type PassUsage,
+  passCost,
+  recordPassLedger,
+  stageOperation,
+} from "../../shared/outbound/provider-cost.ts";
+import { dollarsText, microsOf } from "../../shared/outbound/provider-money.ts";
+import { classifyProviderRefusal } from "../../shared/outbound/provider-refusal.ts";
+import { currentMs, parseMs } from "../../shared/time.ts";
+import { stateRoot } from "../receipts.ts";
+import { isDrive, type LaunchRecord } from "./launches.ts";
+import {
+  type MachineAccount,
+  type MachineConfig,
+  readMachineConfig,
+} from "./machine-config.ts";
+import { parkForRefusal, parkZone } from "./provider-park.ts";
+import { launchItem, spendOf } from "./provider-spend.ts";
+import { launchSessions, launchUsage } from "./provider-usage.ts";
+import { removeLaunchTranscripts } from "./provider-transcripts.ts";
+import type { Ran } from "./run-stage.ts";
+
+/** The caller a pass's ledger row names: the dispatcher that started it. */
+const CALLER = "dispatch";
+
+/** The machine file's account the launch was admitted on, by its name and identity; `undefined` when it no longer lists one. */
+function accountOf(
+  record: LaunchRecord,
+  machine: MachineConfig | null,
+): MachineAccount | undefined {
+  return machine?.accounts.find(
+    (a) =>
+      a.name === record.account &&
+      a.identity === record.provider?.identity &&
+      a.provider !== undefined,
+  );
+}
+
+/** The session id the pass's program printed at its start, for a harness that prints one. */
+function printedSession(
+  record: LaunchRecord,
+  ran: Pick<Ran, "head">,
+): string | null {
+  const harness = harnessNamed(record.vendor);
+  return harness?.capabilities.sessionId === "printed" && !isDrive(record)
+    ? harness.sessionIdIn(ran.head)
+    : null;
+}
+
+type ProviderRecord = LaunchRecord & {
+  provider: NonNullable<LaunchRecord["provider"]>;
+};
+
+/** What the launch cost, from its sessions' usage and the account's billing and models. */
+function costOf(
+  record: ProviderRecord,
+  account: MachineAccount | undefined,
+  ran: Pick<Ran, "head">,
+  root: string,
+): { usage: PassUsage | null; cost: PassCost } {
+  const provider = account?.provider;
+  const usage = launchUsage(
+    record,
+    launchSessions(record, printedSession(record, ran), root),
+  );
+  const billing = provider?.billing ?? "pay-per-token";
+  return { usage, cost: passCost(usage, billing, provider?.models ?? null) };
+}
+
+/** The row a launch that reserved nothing is recorded under, reserving what a launch on its account reserves now. */
+function fallbackRow(
+  record: ProviderRecord,
+  account: MachineAccount | undefined,
+  nowMs: number,
+) {
+  const reading = account === undefined ? null : spendOf(account, nowMs);
+  return {
+    launch: record.id,
+    account: record.provider.identity,
+    provider: record.provider.provider,
+    stage: stageOperation(record.action),
+    item: launchItem(record),
+    repository: record.repo.toLowerCase(),
+    reservedMicros: reading?.reservationMicros ?? 0,
+  };
+}
+
+/** Say in the wrapper's log that a pass cost more than its account's per-run ceiling. */
+function sayOverCeiling(
+  record: LaunchRecord,
+  account: MachineAccount | undefined,
+  cost: PassCost,
+): void {
+  const perRun = account?.provider?.spendCap?.perRun ?? null;
+  const ceiling = perRun === null ? null : microsOf(perRun);
+  if (
+    ceiling === null ||
+    cost.costMicros === null ||
+    cost.costMicros <= ceiling
+  )
+    return;
+  console.error(
+    `jig dispatch run: the pass on ${record.account} cost ${dollarsText(cost.costMicros)}, past its per-run ceiling of ${dollarsText(ceiling)}`,
+  );
+}
+
+/** Record what the launch cost, on the budget record and the ledger. */
+function settleCost(
+  record: ProviderRecord,
+  account: MachineAccount | undefined,
+  ran: Pick<Ran, "head">,
+  at: { nowMs: number; root: string },
+): void {
+  const { nowMs } = at;
+  const { usage, cost } = costOf(record, account, ran, at.root);
+  settlePass(
+    {
+      launch: record.id,
+      costMicros: cost.costMicros,
+      source: cost.source,
+      model: usage?.model ?? null,
+      inputTokens: usage?.inputTokens ?? null,
+      outputTokens: usage?.outputTokens ?? null,
+      zone: parkZone(account),
+      at: nowMs,
+    },
+    fallbackRow(record, account, nowMs),
+  );
+  recordPassLedger({
+    provider: record.provider.provider,
+    identity: record.provider.identity,
+    action: record.action,
+    repository: record.repo.toLowerCase(),
+    cost,
+    durationMs: Math.max(0, nowMs - parseMs(record.createdAt)),
+    at: nowMs,
+    caller: CALLER,
+  });
+  sayOverCeiling(record, account, cost);
+}
+
+/** The provider's refusal a failed pass of the wrapper's own printed; `null` for a drive, a pass that succeeded, or no refusal. */
+function ownPassRefusal(
+  record: LaunchRecord,
+  ran: Pick<Ran, "code" | "output" | "errors">,
+  nowMs: number,
+) {
+  if (isDrive(record) || ran.code === null || ran.code === 0) return null;
+  return classifyProviderRefusal(
+    `${ran.output ?? ""}\n${ran.errors ?? ""}`,
+    nowMs,
+  );
+}
+
+/** What a provider launch's end did about a refusal: whether the pass failed on one, and whether its park was written. */
+export interface RefusalEnd {
+  refused: boolean;
+  parked: boolean;
+}
+
+/** Park the account of a pass of the wrapper's own that failed on a provider's refusal. */
+function parkOnRefusal(
+  record: LaunchRecord,
+  account: MachineAccount | undefined,
+  machine: MachineConfig | null,
+  ran: Pick<Ran, "code" | "output" | "errors">,
+  at: { nowMs: number; root: string },
+): RefusalEnd {
+  const refusal = ownPassRefusal(record, ran, at.nowMs);
+  if (refusal === null) return { refused: false, parked: true };
+  const parked = parkForRefusal(record, refusal, {
+    zone: parkZone(account),
+    wallBackoffMs: machine?.wallBackoffMs ?? record.wallBackoffMs,
+    flatRate: account?.provider?.billing === "flat-rate",
+    observedMs: at.nowMs,
+    root: at.root,
+  });
+  return { refused: true, parked };
+}
+
+/**
+ * Settle a provider account's launch as its wrapper ends it; nothing for a
+ * subscription account's. Says whether a provider refusal was read, and its
+ * park written, so the wrapper keeps its startup classifier from walling the
+ * account again, and records an unwritten park as an unrecorded wall.
+ */
+export function settleProviderEnd(
+  record: LaunchRecord,
+  ran: Pick<Ran, "code" | "output" | "errors" | "head">,
+  options: {
+    readMachine?: () => ReturnType<typeof readMachineConfig>;
+    root?: string;
+  } = {},
+): RefusalEnd {
+  const provider = record.provider;
+  if (provider === undefined) return { refused: false, parked: true };
+  try {
+    const at = { nowMs: currentMs(), root: options.root ?? stateRoot() };
+    const read = (options.readMachine ?? (() => readMachineConfig()))();
+    const machine = read.ok ? read.value : null;
+    const account = accountOf(record, machine);
+    settleCost({ ...record, provider }, account, ran, at);
+    return parkOnRefusal(record, account, machine, ran, at);
+  } catch (error) {
+    swallow(error, "the provider launch's end was not settled");
+    return { refused: false, parked: true };
+  }
+}
+
+/**
+ * Once a provider account's launch has its exit recorded: remove what its
+ * harness kept of the launch's sessions from the account's directory.
+ * Nothing for a subscription account's launch.
+ */
+export function removeProviderSessions(
+  record: LaunchRecord,
+  ran: Pick<Ran, "head">,
+  root = stateRoot(),
+): void {
+  if (record.provider === undefined) return;
+  const printed = printedSession(record, ran);
+  // A truncated round list still names the launch's own sessions.
+  const sessions = launchSessions(record, printed, root) ?? [
+    ...(typeof record.sessionId === "string" ? [record.sessionId] : []),
+    ...(printed === null ? [] : [printed]),
+  ];
+  removeLaunchTranscripts(record, sessions);
+}

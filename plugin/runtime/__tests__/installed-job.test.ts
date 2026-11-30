@@ -8,6 +8,7 @@
 import { expect, test } from "bun:test";
 import {
   commandScriptCall,
+  jobPresent,
   launcherCall,
   readInstalledJob,
   shellWords,
@@ -113,6 +114,17 @@ test("no job is read where the scheduler holds none", () => {
       files: { "/jobs/jig-test.timer": null },
     }),
   ).toBeNull();
+});
+
+test("a launchd job kept only as bytes is present but never read as a job", () => {
+  const path = "/jobs/jig-test.plist";
+  const kept = {
+    ...snapshot("launchd", {}),
+    files: { [path]: null },
+    undecoded: { [path]: new Uint8Array([0x3c, 0xe9]) },
+  };
+  expect(jobPresent(kept)).toBe(true);
+  expect(readInstalledJob(kept)).toBeNull();
 });
 
 test("a launcher command splits into its Bun, its agent tools and the arguments it passes on", () => {

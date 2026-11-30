@@ -19,11 +19,13 @@ import { trustedAutomationOf } from "../../skills/drive-pr/scripts/lib/trusted-a
 import type { LabelConfig } from "./labels.ts";
 import { duration } from "./machine-config.ts";
 import { parseOverlap, unknownKeys } from "./overlap-config.ts";
-import { followupRoutine } from "./routine-questions.ts";
+import { allowedProviders } from "./provider-allow.ts";
+import { redriveSection } from "./redrive-config.ts";
 import {
   DEFAULT_REVIEWER_FAILURES_BEFORE_ESCALATION,
   reviewerFailurePolicy,
 } from "./reviewer-failure.ts";
+import { followupRoutine } from "./routine-questions.ts";
 import type {
   AdoptRule,
   DispatchSection,
@@ -74,6 +76,8 @@ const KEYS = [
   "pool",
   "epic_width",
   "overlap",
+  "redrive",
+  "allowed_providers",
 ];
 const ADOPT_KEYS = ["enabled", "authors", "within", "trusted_automation"];
 /** `adopt.within`'s default: a week. */
@@ -448,13 +452,16 @@ function timings(section: Record<string, unknown>): Checked<Timings> {
   });
 }
 
-/** What bounds and gates a launch: its deadline, what a priority-less item does, and the routine classes a follow-up settles unattended. */
+/** What bounds and gates a launch: its deadline, what a priority-less item does, the providers it may run on, and the routine classes a follow-up settles unattended. */
 function launchPolicy(
   section: Record<string, unknown>,
 ): Checked<
   Pick<
     DispatchSection,
-    "pickupDeadlineMs" | "missingPriority" | "followupRoutine"
+    | "pickupDeadlineMs"
+    | "missingPriority"
+    | "allowedProviders"
+    | "followupRoutine"
   >
 > {
   const pickupDeadlineMs = wait(
@@ -465,11 +472,14 @@ function launchPolicy(
   if (!pickupDeadlineMs.ok) return pickupDeadlineMs;
   const unranked = missingPriority(section.missing_priority);
   if (!unranked.ok) return unranked;
+  const providers = allowedProviders(section.allowed_providers);
+  if (!providers.ok) return providers;
   const routine = followupRoutine(section.followup_routine);
   if (!routine.ok) return routine;
   return ok({
     pickupDeadlineMs: pickupDeadlineMs.value,
     missingPriority: unranked.value,
+    ...(providers.value === null ? {} : { allowedProviders: providers.value }),
     followupRoutine: routine.value,
   });
 }
@@ -511,14 +521,12 @@ export function dispatchSection(
   if (!launching.ok) return launching;
   const ready = pool(values, section, picked.value.identity, tracker);
   if (!ready.ok) return ready;
-  const reviewerFailureThreshold = reviewerFailures(
-    section.reviewer_failures_before_escalation,
-  );
-  if (!reviewerFailureThreshold.ok) return reviewerFailureThreshold;
-  const overlap = parseOverlap(section.overlap);
-  if (!overlap.ok) return overlap;
+  const stops = stopRules(section);
+  if (!stops.ok) return stops;
+  const { overlap, reviewerFailureThreshold, redrive } = stops.value;
   return ok({
     ...(ready.value === undefined ? {} : { pool: ready.value }),
+    ...(redrive === undefined ? {} : { redrive }),
     ...picked.value,
     ...waits.value,
     ...launching.value,
@@ -528,13 +536,27 @@ export function dispatchSection(
             "dispatch.epic_width is retired and ignored. Use dispatch.overlap to weigh shared files, or use execution plan dependency edges or a serialized area for one child at a time.",
         }
       : {}),
-    overlap: overlap.value,
-    reviewerFailures: reviewerFailurePolicy(
-      values,
-      reviewerFailureThreshold.value,
-    ),
+    overlap,
+    reviewerFailures: reviewerFailurePolicy(values, reviewerFailureThreshold),
     labels: rules.value.labels,
     adopt: adopt.value,
+  });
+}
+
+/** How the section weighs shared files and settles stopped drives: `overlap`, the reviewer failures before escalation, and the re-drives per change (`redrive`). */
+function stopRules(section: Record<string, unknown>) {
+  const reviewerFailureThreshold = reviewerFailures(
+    section.reviewer_failures_before_escalation,
+  );
+  if (!reviewerFailureThreshold.ok) return reviewerFailureThreshold;
+  const overlap = parseOverlap(section.overlap);
+  if (!overlap.ok) return overlap;
+  const redrive = redriveSection(section.redrive);
+  if (!redrive.ok) return redrive;
+  return ok({
+    overlap: overlap.value,
+    reviewerFailureThreshold: reviewerFailureThreshold.value,
+    redrive: redrive.value,
   });
 }
 

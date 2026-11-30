@@ -29,8 +29,7 @@
  * | a headless claim with no confirmed cleanup after wrapper death | unknown, holding its slot |
  * | no claim | pending |
  *
- * Pending, alive and unknown records hold their stage and account slot.
- * Clear a record that cannot be retried with `jig dispatch clear`.
+ * Pending, alive and unknown records hold their stage and account slot. Clear a record that cannot be retried with `jig dispatch clear`.
  * An interactive record also ends with its agent (`actions/pickup-hold.ts`).
  *
  * What Control adds while the record runs and when it ends: a drive's
@@ -56,6 +55,7 @@ import { ordinalAnchors } from "./account-ordinal.ts";
 import { relaunchAnchors } from "./pickup-relaunch.ts";
 import {
   hasStrings,
+  isAttempt,
   isWorkspace,
   namesTarget,
   optionalLaunchFields,
@@ -109,6 +109,7 @@ import { rowResult } from "./launch-result.ts";
 import { isDrive } from "./launch-kind.ts";
 import type { SessionResult } from "./session-result-types.ts";
 import { type ControlRows, controlRows, EMPTY } from "./launch-control-rows.ts";
+import { settleStewardRequestInTx } from "./steward-requests.ts";
 import { isoOf, parseMs } from "../../shared/time.ts";
 
 /** What a launch starts: a re-arm of a stopped drive, a takeover of a wedged one, a pickup's `do-item` session, or a merge's follow-up pass. */
@@ -141,6 +142,7 @@ export interface LaunchRecord extends RoutineFields {
   stewardResume?: string;
   stewardDecision?: number;
   stewardContext?: string;
+  stewardRequest?: string;
   /** For a stalled pickup's relaunch: the launch record of the pickup it finishes, in that pickup's own tree (`pickup-relaunch.ts`). */
   relaunchOf?: string;
   /** For a stalled pickup's relaunch: the tree's head when it was relaunched; one relaunch per item and head. */
@@ -156,6 +158,10 @@ export interface LaunchRecord extends RoutineFields {
   release?: string;
   token: string;
   runtime?: "process";
+  /** A provider account's launch: its provider and what its wrapper adds to the pass's environment beside the credential it resolves (`provider-launch.ts`); absent for a subscription account's. */
+  provider?: import("./provider-environment.ts").ProviderRecord;
+  /** The credential-command variable names the machine file named when this launch was admitted. They are names, never values, and let the wrapper withhold the same names if the file changes before it starts. */
+  credentialEnv?: string[];
   action: LaunchAction;
   /** The repository's `owner/name` and its local checkout. */
   repo: string;
@@ -211,6 +217,8 @@ export interface LaunchRecord extends RoutineFields {
   /** A pickup's ended record no longer holds its item: the item left the dispatch states since; `releasedItems` lists the batch members a person's answer released alone. */
   released: boolean;
   releasedItems?: string[];
+  /** The members a whole-batch answer's continuation released to act on, kept apart from the members released because they left the queue. */
+  continuedItems?: string[];
   /** A pickup's members seen claimed (in progress) after the record ended: each releases only after it returns to the dispatch states. Absent until then. */
   claimedItems?: string[];
   /** @deprecated Kept for records written before claimedItems tracked batch members separately. */
@@ -369,7 +377,6 @@ export function newRecordId(
     .replace(/\.\d+Z$/, "Z");
   return `${stamp}-${crypto.randomUUID().slice(0, 8)}`;
 }
-
 export function newToken(): string {
   return crypto.randomUUID().replace(/-/g, "");
 }
@@ -495,15 +502,6 @@ export function targetOf(
 ): string {
   if (record.action === "steward") return "the steward";
   return record.item ?? `PR #${String(record.pr)}`;
-}
-
-function isAttempt(value: unknown): value is LaunchAttempt {
-  return (
-    isMapping(value) &&
-    typeof value.at === "string" &&
-    ["sent", "failed", "lost"].includes(value.outcome as string) &&
-    typeof value.detail === "string"
-  );
 }
 
 function isExit(value: unknown): value is LaunchExit {
@@ -888,6 +886,7 @@ export function pruneLaunches(
           JSON.stringify(state.process),
           JSON.stringify(state.exit),
         );
+      settleStewardRequestInTx(db, record, state);
       remove.run(record.id);
       removeNudges.run(record.id);
       removeSettled.run(record.id);
@@ -966,7 +965,8 @@ export async function inspectRow(
  */
 export function removeRecordIf(
   id: string,
-  seen: Pick<InspectedRow, "claim" | "exit">,
+  seen: Pick<InspectedRow, "claim" | "exit"> &
+    Partial<Pick<InspectedRow, "record" | "state">>,
   root = stateRoot(),
   keepCancelled = false,
 ): boolean {
@@ -982,6 +982,8 @@ export function removeRecordIf(
       .query("DELETE FROM launches WHERE id = ? AND claim IS ? AND exit IS ?")
       .run(id, seen.claim, seen.exit);
     if (result.changes === 0) return false;
+    if (seen.record != null && seen.state !== undefined)
+      settleStewardRequestInTx(db, seen.record, seen.state);
     db.query("DELETE FROM nudges WHERE record = ?").run(id);
     removeUnwritten(root, [id]);
     return true;

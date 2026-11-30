@@ -8,7 +8,7 @@ import { describe, expect, it } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { LaunchRecord } from "../lib/launches.ts";
-import { pickupPassArgv, stewardPassArgv } from "../lib/session.ts";
+import { pickupPassArgv } from "../lib/session.ts";
 
 const SKILLS = join(import.meta.dir, "../../skills");
 
@@ -116,7 +116,6 @@ describe("a solo pickup's prompt", () => {
 
 describe("skills a dispatched Claude pass starts", () => {
   for (const [name, argv] of [
-    ["steward", stewardPassArgv(record, [])],
     ["pickup", pickupPassArgv(record, [])],
     [
       "batch pickup",

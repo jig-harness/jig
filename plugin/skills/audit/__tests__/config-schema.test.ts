@@ -38,7 +38,7 @@ import {
   GITHUB_STATE_SOURCES,
   PRIORITY_NAMES,
 } from "../../do-item/scripts/lib/tracker/github/settings.ts";
-import { REVIEWER_EVIDENCE } from "../../drive-pr/scripts/lib/reviewer-profiles.ts";
+import { REVIEWER_EVIDENCE } from "../../../shared/reviewer-profiles.ts";
 import { specialCiSettings } from "../../drive-pr/scripts/lib/ci-special-checks.ts";
 import {
   ARM_DRIVE_MODES,
@@ -1044,14 +1044,8 @@ test("dispatch.person accepts only usable recipient logins", () => {
   expect(pattern).toBeDefined();
   if (pattern === undefined) throw new Error("missing dispatch.person pattern");
   const login = new RegExp(pattern);
-  for (const value of ["maintainer", "review-bot[bot]", "A1", "mona_acme"])
+  for (const value of ["maintainer", "review-bot[bot]", "mona_acme"])
     expect(login.test(value)).toBe(true);
-  for (const value of [
-    "not a login",
-    "@person",
-    "team/person",
-    "",
-    "a".repeat(40),
-  ])
+  for (const value of ["not a login", "@person", "mona--lisa", "", "mona-"])
     expect(login.test(value)).toBe(false);
 });

@@ -1,0 +1,39 @@
+# Jig repository priorities record (`priorities/v1`).
+# Read from `main` by the owner host's `jig dispatch` and validated against
+# plugin/CONFIGURATION.md#the-priorities-record.
+format: priorities/v1
+level: repository
+scope: jig-harness/jig
+revision: 2
+# Core objectives share starts by their declared weighted allocation. Record
+# order determines ownership when an issue matches multiple objectives, breaks
+# allocation ties, and lends a start to the first ready objective when none has
+# a positive deficit; it does not impose a strict priority between them.
+objectives:
+  - id: upstream-issues
+    class: core
+    share: 0.5
+    purpose: Route eligible issues reported from consumer repositories (labeled source:upstream) into the core lane so field friction is prioritized ahead of unallocated backlog work
+    endState: Ready source:upstream issues outside the urgent and assigned-bug lanes are ranked in the core lane ahead of ready unallocated non-upstream backlog items
+    owner: jig maintainers
+    epics:
+      - scope: jig-harness/jig
+        labels: ["source:upstream"]
+  - id: headless-mode
+    class: core
+    share: 0.3
+    purpose: Deliver headless dispatch operation across the plain-process runtime, hub control plane, and steward recovery so the line runs unattended without a desktop host
+    endState: Ready issues outside the urgent and assigned-bug lanes under the process-runtime (#1027), hub (#865), and steward (#940) epics and their standalone follow-ups (#1934, #1117, #2001, #1765) are ranked in the core lane ahead of ready unallocated backlog items
+    owner: jig maintainers
+    epics:
+      - scope: jig-harness/jig
+        keys: ["#1027", "#865", "#940", "#1934", "#1117", "#2001", "#1765"]
+  - id: pi-support
+    class: core
+    share: 0.2
+    purpose: Deliver provider accounts and the agent-harness interface so the dispatcher can run stages through Pi and governed provider credentials
+    endState: Ready issues outside the urgent and assigned-bug lanes under the provider-accounts and agent-harness epic (#1730) and its standalone follow-ups (#1884, #1885) are ranked in the core lane ahead of ready unallocated backlog items
+    owner: jig maintainers
+    epics:
+      - scope: jig-harness/jig
+        keys: ["#1730", "#1884", "#1885"]

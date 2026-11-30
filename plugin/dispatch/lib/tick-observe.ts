@@ -89,6 +89,7 @@ import {
   repositoryReflection,
 } from "./reflection-route.ts";
 import { observeWalls } from "./session-walls.ts";
+import { withheldNames } from "./credential-env.ts";
 import {
   type DriveClaims,
   heldElsewhere,
@@ -140,6 +141,7 @@ import type {
 } from "./types.ts";
 import { currentIso, isoFromMs } from "../../shared/time.ts";
 import { observeTestLockWaits } from "./test-lock-waits.ts";
+import { redriveAllowanceOf } from "./redrive-config.ts";
 import { stateRoot } from "../receipts.ts";
 
 /** What the observe phase needs: the run's options, the runtime, the tick's clock and this machine's launch records. */
@@ -504,6 +506,8 @@ export async function observeRepo(
         shared.records(forge.login),
         nowMs,
         reads,
+        context.options.machine?.notSettled,
+        redriveAllowanceOf(section, context.options.machine),
       ),
     ),
     timer.time("runtime", async () => {
@@ -527,6 +531,7 @@ export async function observeRepo(
         {
           records,
           timeoutMs: context.options.machine?.runtimeTimeoutMs,
+          withheld: withheldNames(context.options.machine),
           sample: skipped === null,
         },
         repo,
@@ -724,6 +729,8 @@ async function observeRunning(
   launches: {
     records: ReadRecord[];
     timeoutMs: number | undefined;
+    /** The credential command's variables (`credential_env`), which no wall read carries. */
+    withheld: readonly string[];
     /** Whether the threads are sampled: not while the forge's budget is low. */
     sample: boolean;
   },
@@ -752,6 +759,7 @@ async function observeRunning(
     repo.slug,
     sessions,
     timeoutSec,
+    launches.withheld,
     undefined,
     bound,
   ))

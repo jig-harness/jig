@@ -191,7 +191,7 @@ fields:
     since: 0.105.0
   dispatch.person:
     type: string
-    pattern: "^[A-Za-z0-9][A-Za-z0-9-]{0,38}(?:_[A-Za-z0-9]{3,8})?(?:\\[bot\\])?$"
+    pattern: "^(?=[A-Za-z0-9_-]{1,39}(?![A-Za-z0-9_-]))[A-Za-z0-9](?:-?[A-Za-z0-9])*(?:_[A-Za-z0-9]{3,8})?(?:\\[bot\\])?(?![\\s\\S])"
     read_by: [drive-pr]
     since: 0.161.0
   dispatch.states:
@@ -362,6 +362,32 @@ fields:
     read_by: [dispatch]
     repository_only: true
     since: 0.298.0
+  dispatch.redrive.stalled:
+    type: integer
+    min: 0
+    read_by: [dispatch]
+    repository_only: true
+    since: 0.331.0
+  dispatch.redrive.conflict:
+    type: integer
+    min: 0
+    read_by: [dispatch]
+    repository_only: true
+    since: 0.331.0
+  dispatch.redrive.ci:
+    type: integer
+    min: 0
+    read_by: [dispatch]
+    repository_only: true
+    since: 0.331.0
+  dispatch.allowed_providers:
+    type: list
+    nullable: true
+    distinct: true
+    items: { type: string, pattern: "^[a-z][a-z0-9-]*$" }
+    read_by: [dispatch]
+    repository_only: true
+    since: 0.326.0
   dispatch.labels.enabled:
     type: boolean
     default: false
@@ -541,6 +567,13 @@ fields:
     type: string
     read_by: [drive-pr, dispatch]
     since: 0.169.0
+  review.skip_excluded_paths:
+    type: list
+    items: { type: string, pattern: "^(?!\\s*$)(?!/)(?!\\\\)(?![A-Za-z]:[\\\\/])(?![\\s\\S]*//)(?![\\s\\S]*\\x00)(?![\\s\\S]*[\\r\\n\\u2028\\u2029])(?![\\s\\S]*(?:^|/)\\.{1,2}(?:/|$))(?![\\s\\S]*\\/$)[^\\r\\n\\u2028\\u2029\\u0000]+$" }
+    distinct: true
+    repository_only: true
+    read_by: [drive-pr]
+    since: 0.326.0
   review.code_scanning_severities:
     type: map
     nullable: true
@@ -1098,7 +1131,7 @@ fields:
     nullable: true
     read_by: [do-item]
     repository_only: true
-    since: next
+    since: 0.323.0
   do_item.arm_drive:
     type: enum
     values: [auto, tab, background, print]

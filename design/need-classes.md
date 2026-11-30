@@ -77,6 +77,7 @@ below is a gap, and its weekly reflection finding proposes a row.
 | A step a person owes after a merge | a failed follow-up asking about a step | at the source; by an answer for the rest |
 | A follow-up that cannot reach the tracker | a failed follow-up on every merge of one repository | at the source; the credential by a person alone, once per account |
 | A pickup's scope or batch question | a pickup's question | by an answer |
+| An epic plan that cannot place its children | `epic-plan` on the epic; its children held naming it | by a person alone, once per epic and cause |
 | A label write failing | `action-failing` on many pull requests at once | at the source |
 | A branch to keep or delete | a failed follow-up | at the source (built) |
 | A drive stopped with no exit | `stopped-unknown` | at the source (built) |
@@ -383,15 +384,55 @@ need is raised for them. A question that names no member is about the whole
 batch: it is one need, on the batch's anchor, the other members wait on it
 with no need of their own, and its answer releases every member the record
 still holds that the pass never claimed. When an open pull request carries
-the anchor (or the anchor is in `pr_open`), its claim stays with that pull
-request and the answer cannot be taken there, so the tick releases the members
-the pass never claimed and the anchor keeps its claim.
+the anchor, or the anchor rests in `pr_open`, the anchor's claim stays with
+that pull request, and the members the pass never claimed wait on the
+question like any other; the question is raised on the anchor all the same.
+Its answer goes to a continuation rather than to the anchor. The scope is the
+members the pass never claimed that the record still holds, that no session
+holds and that the tracker reads unclaimed; the tick releases them in the
+batch's launch record, reading the anchor and each member once, and leaves
+the anchor, its claim and its pull request untouched. The answer's carry
+names the scope, the anchor and what carries it; the next pickup of any
+member in the scope, a batch's included, takes it once, and a launch the
+anchor is part of never does. That session is handed the chosen option with
+its bounds: no claim on the anchor and nothing changed on its branch or pull
+request, the answer acted on only for the scope, and a member another session
+holds left to it. While it lives, its launch record holds the whole scope, so
+no other launch takes a member it may act on; once it ends, a member it did
+not claim is an ordinary unclaimed item. A launch that does not start gives
+the carry back for the next one. The answer reads done because the release
+carried it out, its detail names the members released and the anchor kept,
+and, once a pickup takes the carry, which launch was handed it. Once the
+answer released every member the pass never claimed, the question is not
+raised again while the anchor keeps its claim. With no
+member left to act on, or when what carries the anchor cannot be read that
+tick, the answer is refused with why, and the person answers again once that
+changes. The anchor's release any other way, as when its pull request merges
+and it leaves the dispatch states, frees the members as for any whole-batch
+question.
 
 A pickup hold with a dependency (a pull request to merge, an item to close)
 is not a need while the tick reads that dependency every tick: the item is a
 held row under Queue, and the hold lists nothing among what waits on a person.
 A hold with no dependency, one whose stored dependency cannot be read, and one
 whose pull request closed unmerged is a person's to release or settle.
+
+#### An epic plan that cannot place its children
+
+An epic's execution plan alone decides which of its children may start, and
+in two cases no rule will release a child it holds: the plan cannot be
+applied (its Execution Plan heading has no machine-readable block, it was
+written for another epic, or the tracker's `blocks` relations contradict
+it), or it does not name the child, such as a sub-issue added after the plan
+was written. Only a person settles either, by re-running the planner or
+removing the plan, so the epic raises one need of cause `epic-plan`, act
+Do, once per reading and cause, framed as one manual action: re-run the
+planner or remove the plan (#1144). Each child it holds says, in its Queue
+line, that it waits on that need; a child the plan leaves out reads "not in"
+the epic's plan and says it waits on the need raised. A plan
+step waiting on its predecessors is a wait that ends by itself: it names
+each predecessor and its state ("waiting on #12 (in progress)") and raises
+no need. Repositories that read the same tracker report the need once.
 
 #### A label write failing
 

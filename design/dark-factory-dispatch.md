@@ -1042,9 +1042,17 @@ Launches of one drive that keep ending the same way are backed off and
 capped from this host's launch records (`repeated-ends.ts`), whether or not
 they moved the ledger. A re-arm of a ledger stopped `4` (not judgeable yet)
 whose own run stopped `4` again at the pull request head the ledger shows now
-counts once: the next re-arm on that head waits 15 minutes after the first,
-doubling with each, and after 3 in a row the drive needs a person, notified
-once for that head and ledger. A takeover of a silent driver a launch of this
+counts once: the next re-arm on that head waits `not_settled.backoff` (15
+minutes) after the first, doubling with each, and after
+`not_settled.notify_after` (3) in a row the drive needs a person, notified
+once for that head and ledger with the states the stops reported
+(`AWAITING_REVIEWER`, `HEAD_LAG` and the rest of exit `4`'s family). The wait
+ends early on what the tick observes the stop waited for: a review of that
+head submitted after the last stop, read only for a drive that waits, or
+mergeability the forge has settled after a stop on `MERGEABILITY_UNKNOWN`;
+the count runs on, so the cap still bounds a head that never settles. While
+it waits, the tick's report says until when and what would end the wait. A
+takeover of a silent driver a launch of this
 host started that ended on a non-zero exit no other rule answers (not a
 second driver's refusal, the usage error or a wall), on the ledger facts the
 ledger still shows, counts the same way: 10 minutes after the first, doubling,
@@ -1949,7 +1957,24 @@ one of them. A tick that starts no pass says why on its
 receipt and in the line the dashboard reads: the backlog was empty, its
 members were all judged, or the hourly budget was spent.
 
-A person's on-demand start of a pass through `jig send` is not built.
+A person starts a pass on demand with `jig send steward@owner/name
+start`, for judgment now: after settling a parked item by hand, or when
+they doubt the backlog. A steward address names the repository alone
+([`jig send`](../plugin/protocol/addresses.md)). The send runs on the host
+that owns the repository and keeps the request in that host's state
+database; the host's next tick starts one pass for it whatever the backlog
+holds, empty or judged. The request is held to the same rules as a
+triggered pass: the repository's steward stage and owner, the host's budget
+of three passes in a rolling hour, and one pass holding a repository at a
+time. The send refuses a request one of them refuses already, naming the
+rule; the tick checks them again, and a request a rule refuses then is
+taken, the rule named on its receipt and in the line the dashboard reads.
+A request the tick cannot act on yet, for a read that failed or an account
+with no free slot, waits for the next tick. A requested pass reads the same
+digest a triggered one does, and the tick records the request in the
+outcome log, a `steward-requested` row naming the pass it started or a
+`steward-request-refused` row naming the rule, so the log tells requested
+passes from triggered ones.
 
 ### What it never does
 
@@ -2598,7 +2623,7 @@ lists each recurring class: a bad class (any but converged, merged and parked
 for a person) of one stage on one repository on at least three of the last
 seven host days, today included, counting the ended rows and the event rows
 that carry a class. A drift, a wait, a nudge or a hold carries none and stays
-out. The reflection route below reads the same definition
+out, as does a drive's stall its once-per-head re-drive followed. The reflection route below reads the same definition
 (`dispatch/lib/recurring.ts`). A question about yesterday is a filter, not a
 report: no report file is ever generated. The filter is the page's query
 string, so a view is a link.
@@ -2672,7 +2697,18 @@ where a person approves the change: a cap, an expectation, a skill's step.
   repository's tracker; moving it to a repository's scaffolding is a
   person's call in the review. Its description gives the repository, the
   stage, the days it occurred, the row count, the reasons the rows give most
-  often, verbatim, and the dashboard filter that shows those rows.
+  often, verbatim, each row it counted (the pull request or item, when, the
+  head commit where a launch record still names it, the reason and what the
+  run's closing report concluded; the first ten, the rest counted), and the
+  dashboard filter that shows those rows.
+- **A stall the re-drive settles is not a recurrence.** A drive's stall is
+  re-driven once per head commit. A stall the next drive launched for its
+  pull request re-drove is that re-drive's to settle, so the recurrence
+  (the dashboard's and the route's alike) leaves it out of the count, and a
+  stall finding names those it left out with their re-drives. A re-drive
+  that stalls again on its head, a stall with no head to key a re-drive on,
+  a round limit, a takeover, and a stall whose launch records have expired
+  are counted.
 - **Bounded and quiet on failure.** The append runs under the store's
   deadline (`reflection.timeout_sec`), cut to what the tick has left of its
   own. A failed append is written on the tick's receipt, leaves the finding
@@ -2789,14 +2825,15 @@ the machine file alone decides what that tick starts: Jig's Orca plugin,
 when an agent waits, blocks or finishes or a workspace is removed
 ([Waking the dispatcher](orca-integration.md)); and `jig send`, once it
 has written a record the tick reads (`assign`, `drive`, `hold`, `release`,
-`answer`), where the machine file lists the repository with the stage the
+`answer`, `start`), where the machine file lists the repository with the stage the
 tick acts under ([`jig send`](../plugin/protocol/addresses.md)). Both follow one rule: one
 tick at a time for a repository, no sooner than a minute after the last
 one started, a request made inside that minute taken by one trailing
 tick, and a tick refused for a held lock tried again after the minute. `send` keeps its pending requests on disk
 ([the wake runtime](../plugin/shared/wake.ts)), since it exits at once; its waiter runs the
 tick with the installed timer's command and environment and exits after
-it. A systemd timer's are read as systemd runs them, its drop-ins applied
+it. A systemd timer's are read as systemd runs them, from the service unit
+installed beside it (named after the timer) with its [drop-ins](../GLOSSARY.md#systemd-drop-in) applied
 (`plugin/runtime/systemd-dropins.ts`), so a drop-in that wraps the command
 to give the tick a credential gives the woken tick the same; a drop-in the
 waiter cannot reproduce starts no tick, says why in the waiter's log, and
@@ -2806,7 +2843,7 @@ them beside the tick it ran.
 A change on the forge (a review, a comment, a label a person adds, a push,
 a check that ends, a merge) wakes a tick through the **change probe**
 (`plugin/dispatch/lib/change-probe.ts`), not through an event: the host
-still opens no inbound route. Every minute its own timer, which
+still opens no inbound route. At its interval, a minute by default, its own timer, which
 `jig install dispatch` writes beside the tick's, makes one search on the
 forge over every repository the machine file dispatches: the pull requests
 updated since the last probe, open, merged or closed, and every open one's
@@ -2817,9 +2854,10 @@ the last probe, so a change the search index reports late is still found,
 and each open pull request's head and checks) and wakes, under the same
 rule, only the repositories where something changed: a minute with no
 change starts no tick, and a probe that cannot read the forge wakes nothing
-and is logged. On GitHub the search is one GraphQL call for a single page of results (further pages add calls and points), 1 point of the
-5,000 an hour, measured with eleven repositories and sixty-odd open pull
-requests, about sixty calls an hour. The probe has a timer of its own
+and is logged. On GitHub the search is one GraphQL call for a single page of results (further pages add calls and points), 2 points of the
+5,000 an hour, measured on 2026-11-30 against the cost ledger
+([outbound-calls.md](outbound-calls.md#probes-in-the-budget) has the
+count), about sixty calls an hour at a minute's interval. The probe has a timer of its own
 rather than a place in the tick's: the two run at different intervals, a
 probe inside the tick's job would wait out every sweep (the systemd and
 launchd schedulers never overlap two runs of one job; cron can, and there
@@ -2828,7 +2866,9 @@ fails or hangs then never delays a sweep. A scheduler ends whatever a job
 leaves running (systemd stops its whole control group), so the probe is the
 woken ticks' waiter itself and exits after them, the repositories' waiters
 running together. The machine
-file's `change_probe: false` turns it off. A change the line makes itself
+file's `change_probe: false` turns it off; as a map it sets each service's
+interval, which install raises to the floor the probe share puts under it
+(Refresh cadences). A change the line makes itself
 (a drive's comment, a label the tick writes) wakes a tick too, at most one
 a minute for the repository; that tick finds the records as the sweep
 would.
@@ -3145,16 +3185,39 @@ has reviewed the plan.
     the view says. Usable alone: the dashboard shows an ended run or freed
     memory within seconds, for no budget.
 15. **Probes in the budget.** A `probe` caller in the ledger on every
-    probe request; the probe share (a setting beside `outbound_share`) and
-    the floor it puts under each service's interval; `change_probe` as a
-    map of service to duration beside its boolean form; `jig dispatch
-    install` printing each floor. Tests: a request over the share is
-    refused and the probe skips that run, saying why; an interval under the
-    floor is raised to it and says so; on the cron backend a floor that no
-    crontab line expresses (30 Linear scopes on one allowance: 432 seconds)
-    installs at the next interval that one does, and says so; `change_probe: true` and `false`
-    read as before. Usable alone: the forge's probe is bounded by its
-    share, and a host can set its interval without a timer override.
+    probe request, the forge's search named `ChangeProbe`; the probe share
+    (`probe_share` beside `outbound_share`, default 0.1), admitted at the
+    forge client's governed path after the hold and the dispatcher's floor,
+    which the probe's process takes as the tick's does; the floor it puts
+    under each service's interval (`plugin/dispatch/lib/probe-floor.ts`),
+    from the last applied run's cost the probe keeps, an applying probe
+    waiting out three quarters of a floor above its configured interval
+    after the last run;
+    `change_probe` as a map of service (`forge`, `linear`, `jira`) to a
+    duration or `false` beside its boolean form; `jig dispatch install`
+    printing each floor beside the interval it installed, the tick's report
+    the same line for every raise (the probe "targets every" that
+    interval, since a host keeps its old timer until it installs again),
+    and the dashboard a `probe-floor` host need only where the machine file
+    names that service's interval and the floor from the design's estimate,
+    not the last run's observed cost, is above it. A probe-share request
+    whose hour of spending cannot be read is refused until the next hour.
+    A refused or rate-limited run wakes nothing,
+    says why and exits 0. The forge's cost figure is measured against the
+    ledger ([outbound-calls.md](outbound-calls.md#probes-in-the-budget)).
+    Tests: a request over the share is refused and the probe skips that
+    run, saying why; an interval under the floor is raised to it and says
+    so, in install, the report and the need; on the cron backend a floor
+    that no crontab line expresses (30 Linear scopes on one allowance: 432
+    seconds) installs at the next interval that one does, and says so;
+    `change_probe: true` and `false` read as before, and a map names an
+    unknown service in its error. Usable alone: the forge's probe is
+    bounded by its share, and a host can set its interval without a timer
+    override. Decided with it and left to a change of its own: a host that
+    serves several forge credentials runs the probe once for each, each
+    against its own quota owner ([#2200](https://github.com/jig-harness/jig/issues/2200)); until then only the
+    signed-in account's repositories are probed, and the report names the
+    ones it cannot see.
 16. **A Linear change probe.** The scope-level probe described above, its
     state, and its wake of every repository of the scope, the tick keeping
     its own changed-since mark. Checks `X-Complexity` against the derived cost on

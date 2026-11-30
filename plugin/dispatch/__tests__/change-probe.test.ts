@@ -5,9 +5,12 @@
  * minute with no change wakes nothing; a change the forge's search reports
  * late is still found; a forge that does not read wakes nothing and keeps
  * what the last probe saw; a run without `--apply` and a machine file with
- * the probe off write and wake nothing.
+ * the probe off write and wake nothing. In the budget: every request is the
+ * probe's; a request refused for a rate limit skips the run, waking nothing
+ * and saying why; an applying probe keeps to the floor its last run's cost
+ * puts under its interval.
  */
-import { afterEach, describe, expect, it } from "bun:test";
+import { afterEach, describe, expect, it, spyOn } from "bun:test";
 import {
   existsSync,
   mkdirSync,
@@ -20,7 +23,14 @@ import { join } from "node:path";
 import { encodeIdentity, lockIdentity } from "../../shared/liveness.ts";
 import { failed, ok, type Outcome } from "../../shared/outcome.ts";
 import {
+  failedBy,
+  type OutboundFailure,
+} from "../../shared/outbound/failure.ts";
+import { callerForChild } from "../../shared/outbound/ledger.ts";
+import { PROBE_CALLER } from "../../shared/outbound/probe-share.ts";
+import {
   FIRST_WINDOW_MS,
+  FLOOR_SLACK,
   PROBE_OVERLAP_MS,
   type ProbeForge,
   type ProbeRead,
@@ -28,6 +38,7 @@ import {
   readProbeState,
   searchTime,
 } from "../lib/change-probe.ts";
+import { probeMain } from "../probe-command.ts";
 import { LOAD_DEFAULTS } from "../lib/load-config.ts";
 import {
   type MachineConfig,
@@ -62,15 +73,26 @@ function fakeForge(clock: { at: number }) {
   const state = {
     prs: [] as FakePr[],
     down: false,
+    /** A rate-limited refusal the forge's client answers each request with, while set. */
+    limited: null as OutboundFailure | null,
+    /** What each search costs in points. */
+    cost: 1,
     searches: [] as { slugs: string[]; since: string }[],
+    /** The caller each request was made as. */
+    callers: [] as string[],
   };
   const forge: ProbeForge = {
-    slug: async (path) =>
-      SLUGS[path] === undefined
+    slug: async (path) => {
+      state.callers.push(callerForChild());
+      return SLUGS[path] === undefined
         ? failed("unreadable", `${path} has no remote`)
-        : ok(SLUGS[path] as string),
+        : ok(SLUGS[path] as string);
+    },
     search: async (slugs, since): Promise<Outcome<ProbeRead, "unreadable">> => {
       state.searches.push({ slugs: [...slugs], since });
+      state.callers.push(callerForChild());
+      if (state.limited !== null)
+        return failedBy("unreadable", state.limited, state.limited.reason);
       if (state.down)
         return failed("unreadable", "gh api graphql exited 1: HTTP 502");
       const visible = state.prs.filter(
@@ -96,7 +118,7 @@ function fakeForge(clock: { at: number }) {
           })),
         unseen: [],
         calls: 1,
-        cost: 1,
+        cost: state.cost,
         remaining: 4999,
       });
     },
@@ -135,6 +157,7 @@ function machine(changeProbe = true): MachineConfig {
     dashboardRequireToken: true,
     dashboardAllowedHosts: [],
     dashboardFront: null,
+    dashboardSocket: null,
     sharedRecords: "forge",
     send: true,
     changeProbe,
@@ -448,7 +471,7 @@ describe("the change probe", () => {
 });
 
 describe("the machine file's change_probe switch", () => {
-  it("is on unless the file says change_probe: false, and refuses anything but true or false", () => {
+  it("is on unless the file says change_probe: false, and refuses anything but true, false or a map", () => {
     const dir = mkdtempSync(join(tmpdir(), "change-probe-config-"));
     dirs.push(dir);
     const read = (body: string) => {
@@ -461,7 +484,102 @@ describe("the machine file's change_probe switch", () => {
     expect(read("change_probe: false\n")).toBe(false);
     expect(read("change_probe: sometimes\n")).toEqual({
       code: "invalid",
-      reason: expect.stringContaining("change_probe must be true or false"),
+      reason: expect.stringContaining(
+        "change_probe must be true, false or a map of service to interval",
+      ),
     });
+  });
+});
+
+describe("the change probe in the budget", () => {
+  it("makes every request as the probe, and keeps what its run cost", async () => {
+    const w = world();
+    w.forge.cost = 3;
+    await w.run();
+    expect(new Set(w.forge.callers)).toEqual(new Set([PROBE_CALLER]));
+    const kept = readProbeState(w.dir);
+    expect(kept.ok && kept.value?.spend).toEqual({ points: 3, requests: 0 });
+  });
+
+  it("skips a run whose request is refused for a rate limit: nothing woken, the state kept, and why said", async () => {
+    const w = world();
+    w.forge.prs = [pr("acme/web", 12, T0 - 3_600_000)];
+    await w.run();
+    const before = readProbeState(w.dir);
+    w.clock.at = T0 + 60_000;
+    (w.forge.prs[0] as FakePr).updatedAt = T0 + 30_000;
+    const until = Date.parse("2026-11-07T11:00:00.000Z");
+    w.forge.limited = {
+      code: "rate-limited",
+      reason:
+        "the change probes' share of GitHub's GraphQL points is spent; nothing was sent",
+      until,
+      quota: { system: "GitHub", share: true },
+    };
+    const refused = await w.run();
+    expect(refused.ok && refused.value.status).toBe("refused");
+    expect(refused.ok && refused.value.refused).toEqual({
+      reason:
+        "the change probes' share of GitHub's GraphQL points is spent; nothing was sent",
+      until: "2026-11-07T11:00:00.000Z",
+    });
+    expect(w.wakes).toEqual([]);
+    expect(readProbeState(w.dir)).toEqual(before);
+    // Once the share has room, the next probe finds the change the refused one did not.
+    w.forge.limited = null;
+    w.clock.at = T0 + 120_000;
+    const next = await w.run();
+    expect(next.ok && next.value.changes.map((c) => c.slug)).toEqual([
+      "acme/web",
+    ]);
+  });
+
+  it("prints why a refused run woke nothing, and exits 0: the budget worked as meant", async () => {
+    const w = world();
+    w.forge.limited = {
+      code: "rate-limited",
+      reason: "the change probes' share of GitHub's GraphQL points is spent",
+      until: T0 + 3_600_000,
+    };
+    const printed: string[] = [];
+    const log = spyOn(console, "log").mockImplementation((line: string) => {
+      printed.push(line);
+    });
+    try {
+      const exit = await probeMain({ apply: true, json: false }, machine(), {
+        clock: w.clock,
+        forge: w.probeForge,
+        dir: w.dir,
+        wake: async () => ok("woken"),
+      });
+      expect(exit).toBe(0);
+    } finally {
+      log.mockRestore();
+    }
+    expect(printed).toEqual([
+      "probe: a request was refused, so nothing is woken and the sweep finds what changed: the change probes' share of GitHub's GraphQL points is spent; it clears at 2026-11-07T11:00:00.000Z",
+    ]);
+  });
+
+  it("waits out the floor its last run's cost puts under its interval, and runs once it has passed", async () => {
+    const w = world();
+    // 30 points a run: 30 × 3,600 / 500 = 216 seconds, of which it waits three quarters.
+    w.forge.cost = 30;
+    await w.run();
+    w.clock.at = T0 + 60_000;
+    const early = await w.run();
+    expect(early.ok && early.value.status).toBe("waiting");
+    expect(early.ok && early.value.waiting).toEqual({
+      floorSeconds: 216,
+      next: new Date(T0 + 216_000 * FLOOR_SLACK).toISOString(),
+    });
+    expect(w.forge.searches).toHaveLength(1);
+    // A run without --apply is a person's, and asks whatever the floor.
+    expect((await w.run(false)).ok).toBe(true);
+    expect(w.forge.searches).toHaveLength(2);
+    w.clock.at = T0 + 216_000 * FLOOR_SLACK;
+    const due = await w.run();
+    expect(due.ok && due.value.status).toBe("probed");
+    expect(w.forge.searches).toHaveLength(3);
   });
 });

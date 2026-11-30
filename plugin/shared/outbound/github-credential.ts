@@ -158,7 +158,7 @@ export function activeUserIn(text: string, host: string): string | null {
     const user = /^user:\s*(["']?)([^"'\s]+)\1\s*$/.exec(line.trim());
     if (user === null) continue;
     const login = user[2] ?? "";
-    return isGithubLogin(login) ? login : null;
+    return isGithubLogin(login, { legacy: true }) ? login : null;
   }
   return null;
 }

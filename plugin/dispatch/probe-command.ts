@@ -12,10 +12,22 @@
  * together, before it exits. A probe whose forge read fails wakes nothing,
  * prints why on standard error and exits 1; the sweep runs on its own timer
  * either way.
+ *
+ * Its requests keep to the dispatcher's share of each window, as the tick's
+ * do (`outbound_share`), and to the probes' own share (`probe_share`). A
+ * request refused for a rate limit, by the budget or by the forge, is the
+ * budget working as meant, not a failure: the probe wakes nothing, prints
+ * why and when it clears, and exits 0, as does a run that starts too soon
+ * after the last for the floor under its interval.
  */
 import { ExitError } from "../shared/cli.ts";
 import { USAGE_EXIT } from "../shared/command-line.ts";
 import { failed, ok, type Outcome } from "../shared/outcome.ts";
+import {
+  DEFAULT_DISPATCHER_SHARE,
+  setDispatcherShare,
+} from "../shared/outbound/budget.ts";
+import { setProbeShare } from "../shared/outbound/probe-share.ts";
 import { probe, type ProbeDeps, type ProbeReport } from "./lib/change-probe.ts";
 import { githubProbeForge } from "./lib/change-probe-github.ts";
 import { type MachineConfig, machineConfigPath } from "./lib/machine-config.ts";
@@ -53,12 +65,26 @@ async function wakeHere(
   }
 }
 
+/** The line of a probe that read nothing, said by its status; `null` for one that probed. */
+function unprobed(report: ProbeReport): string | null {
+  switch (report.status) {
+    case "busy":
+      return "another probe is running, so this one did nothing";
+    case "off":
+      return `the change probe is off: change_probe turns the forge's off in ${machineConfigPath()}`;
+    case "waiting":
+      return `the floor under the probe's interval is ${report.waiting?.floorSeconds}s, from the last run's cost, so this one asked nothing; the next may start at ${report.waiting?.next}`;
+    case "refused":
+      return `probe: a request was refused, so nothing is woken and the sweep finds what changed: ${report.refused?.reason}${report.refused?.until == null ? "" : `; it clears at ${report.refused.until}`}`;
+    case "probed":
+      return null;
+  }
+}
+
 /** The report in lines, for a person and the scheduler's log. */
 function formatProbe(report: ProbeReport): string {
-  if (report.status === "busy")
-    return "another probe is running, so this one did nothing";
-  if (report.status === "off")
-    return `the change probe is off: change_probe is false in ${machineConfigPath()}`;
+  const said = unprobed(report);
+  if (said !== null) return said;
   const lines = [
     `probe: ${report.probed.length} repositor${report.probed.length === 1 ? "y" : "ies"}${report.since === null ? "" : ` since ${report.since}`}, ${report.calls} call(s) costing ${report.cost} point(s)${report.remaining === null ? "" : `, ${report.remaining} left`}`,
   ];
@@ -96,6 +122,9 @@ export async function probeMain(
       USAGE_EXIT,
       `jig dispatch probe needs the machine file ${machineConfigPath()}: the repositories it reads are the ones that file dispatches`,
     );
+  // The probe's requests are the dispatcher's, as the tick's are, and the probes'.
+  setDispatcherShare(machine.outboundShare ?? DEFAULT_DISPATCHER_SHARE);
+  setProbeShare(machine.probeShare ?? null);
   const result = await probe(machine, options.apply, {
     forge: githubProbeForge,
     wake: wakeHere,

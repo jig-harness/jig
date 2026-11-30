@@ -125,6 +125,8 @@ export interface PlanInput {
   launches: ReadRecord[];
   /** Since when each claimed item has been idle (the idle clock). */
   idleSince: ReadonlyMap<string, number>;
+  /** The items an untaken continuation's scope names. */
+  scopedItems?: ReadonlySet<string>;
   /** The pull requests that carry a person's `hold` label. */
   held?: ReadonlySet<number>;
   /** Under `only_labeled`: the pull requests read and found labelled. An action on any other pull request is withheld. */

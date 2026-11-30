@@ -9,7 +9,9 @@ database people browse, filter and sort, and a
 [GitHub store](../plugin/skills/reflect/README.md#github-store), issues of a
 repository the team chooses. A team that reads and triages its
 work in Jira wants the findings there, while the skills keep reading and
-writing the same events. This design describes that store. Everything else
+writing the same events. This design describes that store, and records why
+the [class vocabulary](../GLOSSARY.md#class-vocabulary) read through
+`reflection.classes_from` stays a local file. Everything else
 about reflection (the events, the computed state, the journal, the store
 contract, its conformance suite and the built stores) is described in the
 [reflect README](../plugin/skills/reflect/README.md).
@@ -73,3 +75,29 @@ tracks its work in Jira needs one.
   type and fields (the store's `init` cannot on every Jira plan), and how
   `list` walks every page of Jira's search on a large project within the
   store's deadline, since it may not return a partial set.
+
+## Class vocabulary from a remote source (not planned)
+
+`reflection.classes_from` reads a class vocabulary from a local YAML or JSON
+file and refuses a URL or a network share path ([configuration
+reference](../plugin/CONFIGURATION.md#reflection)). Jig keeps it that way: it
+does not read a vocabulary from an HTTPS address or from a file in another
+repository through the [forge](../GLOSSARY.md). A team that keeps one shared
+register of classes for many repositories distributes a local copy of it to
+each machine or repository, and keeps the copies in step itself.
+
+- **Why:** no team has shown that the local form falls short, and a remote
+  source brings costs no team has yet shown it needs: an outbound call under
+  [ADR-0021](../docs/adr/ADR-0021-outbound-calls-are-governed.md), with its
+  obligations (among them an answer reused before sending, the shared budget
+  asked, a bounded cost, the cost recorded, a failure as one of the closed
+  classes), and, for a private source, a credential path that reveals no
+  secret in configuration.
+- **When to revisit:** when a team can show that distributing a shared
+  vocabulary file causes recurring problems, such as copies drifting apart and
+  classes being coined twice as a result.
+- **What a remote source would owe:** gather carrying on with the other
+  configured classes and the stored classes when the source cannot be read, as
+  it does for a missing local file today; tests for a reachable source, an
+  unreachable one (a warning, and gathering continues), a cached answer reused
+  and an oversized answer refused; and no change to the local-file form.

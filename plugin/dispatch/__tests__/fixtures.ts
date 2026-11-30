@@ -158,6 +158,11 @@ if (args[0] === "api" && args[1] === "graphql" && args.some((a) => a.includes("r
   const open = Number(fs.readFileSync(file, "utf8"));
   out({ data: { repository: { pullRequest: { reviewThreads: { pageInfo: { hasNextPage: false }, nodes: Array.from({ length: open }, () => ({ isResolved: false })) } } } } });
 }
+if (args[0] === "api" && args[1] === "graphql" && args.some((a) => a.includes("query DispatchHeadReviews"))) {
+  // A pull request's reviews, as reviews-<pr>.json lists them: none when it does not exist.
+  const file = F + "/reviews-" + (args.find((a) => a.startsWith("pr=")) ?? "pr=0").slice(3) + ".json";
+  out({ data: { repository: { pullRequest: { reviews: { nodes: fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, "utf8")) : [] } } } } });
+}
 const single = args[0] === "api" && args.includes("-X") ? /issues\\/comments\\/(\\d+)$/.exec(args.find((a) => /issues\\/comments\\/\\d+$/.test(a)) ?? "") : null;
 if (single !== null) {
   // A comment's update or removal, on whichever pull request's file holds it; an update is refused while comment-edit-fail exists.
@@ -399,6 +404,19 @@ fs.appendFileSync(F + "/drive-runs.jsonl", JSON.stringify({
   launch: process.env.JIG_LAUNCH ?? null,
   report: process.env.JIG_DRIVER_REPORT ?? null,
 }) + "\\n");
+// A test of what a pass may carry names the variables to record (one per line in drive-env), never the whole environment.
+if (fs.existsSync(F + "/drive-env")) {
+  const names = fs.readFileSync(F + "/drive-env", "utf8").split("\\n").filter(Boolean);
+  fs.writeFileSync(F + "/drive-env.json", JSON.stringify(Object.fromEntries(names.map((n) => [n, process.env[n] ?? null]))));
+}
+if (fs.existsSync(F + "/drive-echo-token")) {
+  const token = process.env.ANTHROPIC_AUTH_TOKEN ?? "";
+  const half = Math.floor(token.length / 2);
+  // Each half its own write, a moment apart, so the wrapper reads the token in two pieces.
+  fs.writeSync(1, "token " + token.slice(0, half)); fs.writeSync(2, "token " + token.slice(0, half));
+  Bun.sleepSync(50);
+  fs.writeSync(1, token.slice(half) + "\\n"); fs.writeSync(2, token.slice(half) + "\\n");
+}
 const until = Date.now() + 60000;
 if (fs.existsSync(F + "/drive-stderr")) process.stderr.write(fs.readFileSync(F + "/drive-stderr"));
 while (fs.existsSync(F + "/drive-hold") && Date.now() < until) Bun.sleepSync(50);

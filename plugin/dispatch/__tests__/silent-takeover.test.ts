@@ -10,6 +10,7 @@ import { afterEach, describe, expect, it } from "bun:test";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { hostname } from "node:os";
 import { bootId } from "../../shared/liveness.ts";
+import { currentMs, isoFromMs, parseMs } from "../../shared/time.ts";
 import { join } from "node:path";
 import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts";
 import { writeDriverRecord } from "../../skills/drive-pr/scripts/lib/ledger-stop.ts";
@@ -41,7 +42,10 @@ import { withOrigin } from "./pickup-fixtures.ts";
 
 /** The other clone on this host the drive was armed in by hand. */
 const CLONE = "0123456789abcdef";
-const STARTED = "2026-10-30T20:00:00.000Z";
+/** Relative to now, so the launch records stay inside the retention window the dispatcher reads. */
+const STARTED = isoFromMs(currentMs() - 2 * 86_400_000);
+/** One hour before the driver started: the launch that started it was claimed then. */
+const OWNER_CLAIMED = isoFromMs(currentMs() - 2 * 86_400_000 - 3_600_000);
 
 let current: World | null = null;
 let sleeper: Bun.Subprocess | null = null;
@@ -129,6 +133,8 @@ function ended(w: World, id: string, claimedAt: string, facts: string): void {
       claimedAt,
     },
     0,
+    // Ended after the driver's run began, as a launch that started it did.
+    isoFromMs(parseMs(claimedAt) + 2 * 3_600_000),
   );
 }
 
@@ -137,12 +143,7 @@ describe("jig dispatch and a silent driver a launch started, which this host sho
     const w = fixture(`${CLONE}@${hostLabel()}`, await deadPid());
     // This machine's record started the driver: the run began after its claim, before its exit.
     const owner = "20261030T190000Z-aaaaaaaa";
-    ended(
-      w,
-      owner,
-      "2026-10-30T19:00:00.000Z",
-      "generation 2, exit null, heartbeat x",
-    );
+    ended(w, owner, OWNER_CLAIMED, "generation 2, exit null, heartbeat x");
     const plan = async () => {
       const r = await w.dispatch(["--json"]);
       expectSpawnExit(r, 0);
@@ -292,7 +293,7 @@ describe("jig dispatch --apply and a takeover drive.ts refuses as a usage error"
     ended(
       w,
       "20261030T190000Z-aaaaaaaa",
-      "2026-10-30T19:00:00.000Z",
+      OWNER_CLAIMED,
       "generation 2, exit null, heartbeat x",
     );
     const said =

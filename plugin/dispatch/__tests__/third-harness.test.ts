@@ -74,6 +74,7 @@ function launch(argv: readonly string[]): string {
   const env = passEnvironment(
     { ...process.env, [FAKE_CREDENTIAL]: "secret", [FAKE_MARKER]: "1" },
     { vendor: FAKE_NAME, configDir: "/accounts/fake-one" },
+    [],
   );
   const done = Bun.spawnSync([...argv], {
     env,
@@ -112,15 +113,20 @@ describe("a harness registered only here", () => {
     for (const argv of [
       pickupPassArgv(record, ["--host-word"]),
       followupPassArgv({ ...record, action: "followup" }, ["--host-word"]),
-      stewardPassArgv({ ...record, action: "steward" }, ["--host-word"]),
     ]) {
       expect(argv[0]).toBe(FAKE_PROGRAM);
       expect(argv).toContain("--host-word");
       expect(argv.at(-1)).toStartWith("Fake skill run: /jig:");
       expect(launch(argv)).toStartWith("Fake skill run: /jig:");
     }
-    expect(stewardPassArgv({ ...record, action: "steward" }, [])).toContain(
-      "--fake-model",
+    const steward = stewardPassArgv({ ...record, action: "steward" }, [
+      "--host-word",
+    ]);
+    expect(steward[0]).toBe(FAKE_PROGRAM);
+    expect(steward).toContain("--host-word");
+    expect(steward).toContain("--fake-model");
+    expect(launch(steward)).toStartWith(
+      "Read the steward skill instructions at ",
     );
     expect(sessionArgv(record).slice(0, 3)).toEqual([
       FAKE_PROGRAM,
@@ -136,7 +142,7 @@ describe("a harness registered only here", () => {
       HOME: "/home/someone",
     };
     const account = { vendor: FAKE_NAME, configDir: "/accounts/fake-one" };
-    const env = passEnvironment(base, account);
+    const env = passEnvironment(base, account, []);
     expect(env[FAKE_DIRECTORY_VARIABLE]).toBe("/accounts/fake-one");
     expect(env[FAKE_CREDENTIAL]).toBeUndefined();
     expect(env[FAKE_MARKER]).toBeUndefined();

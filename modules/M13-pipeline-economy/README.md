@@ -215,7 +215,7 @@ the tier and time budget that decide its row.
 
 ### 7. Hold
 
-A pull request under review takes several [rounds](../../GLOSSARY.md)
+A pull request under review takes several [rounds](../../GLOSSARY.md#review-round)
 ([M7](../M7-pr-lifecycle-review/README.md)), and each push between rounds
 is an intermediate head no one will merge; yet each runs the whole
 pipeline, heavy suites included, while the reviewer only needs the cheap

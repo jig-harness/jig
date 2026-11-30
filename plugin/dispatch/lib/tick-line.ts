@@ -6,6 +6,7 @@
  * the next tick writes both again.
  */
 import { accountStartupNeeds } from "./account-startup.ts";
+import { creditNeeds } from "./provider-park.ts";
 import { weightReport } from "./account-report.ts";
 import { attempt, ok, type Outcome } from "../../shared/outcome.ts";
 import { pluginVersion } from "../../shared/plugin-version.ts";
@@ -63,6 +64,7 @@ import { hostTimeZone } from "./host-time.ts";
 import { keepTrackerPart } from "./line-keyless.ts";
 import { keylessRepos, keylessSystems } from "./no-credential.ts";
 import { exportLog } from "./log-export.ts";
+import { raisedProbes } from "./probe-intervals.ts";
 import type { MachineConfig } from "./machine-config.ts";
 import type { SessionsReport } from "./runtime/port.ts";
 import { inTransaction, stateDb } from "./state.ts";
@@ -447,6 +449,10 @@ export function writeTickLine(
 ): void {
   const { machine } = tick;
   if (machine === null) return;
+  // The report and the dashboard both say when a probe runs slower than configured;
+  // a last run's cost that did not read leaves the needs the tick before raised.
+  const floors = raisedProbes(machine);
+  if (floors !== undefined) receipt.probeFloors = floors;
   const listed = new Set(machine.repositories.map((r) => r.path));
   const reports = receipt.repos.filter((r) => listed.has(r.path));
   const whole = readsTheMachine(machine, tick.repos);
@@ -470,8 +476,11 @@ export function writeTickLine(
 /** What the ledger gave the tick, as the line takes it: a finding the ledger did not give is left out. */
 function ledgerFindingsOf(
   receipt: TickReceipt,
-): Pick<LineInput, "quotaRisks" | "failingCallers"> {
+): Pick<LineInput, "quotaRisks" | "failingCallers" | "probeFloors"> {
   return {
+    ...(receipt.probeFloors === undefined
+      ? {}
+      : { probeFloors: receipt.probeFloors }),
     ...(receipt.quotaRisks === undefined
       ? {}
       : { quotaRisks: receipt.quotaRisks }),
@@ -540,7 +549,10 @@ function writeKept(
         receipt.runId,
         receipt.startedAt,
       );
-      fresh.needs.push(...accountStartupNeeds(machine.accounts));
+      fresh.needs.push(
+        ...accountStartupNeeds(machine.accounts),
+        ...creditNeeds(machine.accounts),
+      );
       // Even a whole tick merges: another tick may have written a newer part since this one read.
       // A tracker the tick had no credential for leaves its repositories' tracker part as last read with one.
       const line = keepTrackerPart(

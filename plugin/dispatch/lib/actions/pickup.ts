@@ -397,22 +397,36 @@ async function launchOne(
     marker: null,
     sessionId: sessionIdFor(vendor),
     mark: named.mark,
-    ...carried(repo.slug, action.target, id),
   };
-  const launched = headless(await startOrReturn(state, record, slots), record);
+  const launched = headless(
+    await startWithAnswer(state, record, batch, slots),
+    record,
+  );
   return leftBehind(
     { ...launched, detail: `${launched.detail}; ${route.detail}` },
     opened.detached,
   );
 }
 
-/** Start the record; a launch that did not start hands the answer it was given back to the next one. */
-async function startOrReturn(
+/**
+ * Start `record` with the answer its pickup is handed: its target's own,
+ * else a continuation naming its target or, for a batch, one of its
+ * `members`. A launch that did not start hands that answer back to the
+ * next one. `start` is the launch itself.
+ */
+export async function startWithAnswer(
   state: ApplyState,
   record: LaunchRecord,
+  batch: readonly { key: string }[] | undefined,
   slots: Parameters<typeof startRecord>[2],
+  start: typeof startRecord = startRecord,
 ): Promise<LaunchOutcome> {
-  const started = await startRecord(state, record, slots);
+  const members = batch?.map((m) => m.key) ?? [];
+  Object.assign(
+    record,
+    carried(record.repo, record.item ?? "", record.id, state.root, members),
+  );
+  const started = await start(state, record, slots);
   if (started.outcome !== "launched" && started.outcome !== "retried")
     returnCarried(record.id, state.root);
   return started;
@@ -491,7 +505,7 @@ async function competing(
     ? sessions.workspaces.find((w) => joined(w) && w.unverifiableTerminals > 0)
     : undefined;
   if (unread !== undefined)
-    return `workspace ${unread.path} has ${unread.unverifiableTerminals} terminal(s) whose agents the runtime cannot report`;
+    return `workspace ${unread.path} has ${unread.unverifiableTerminals} terminal(s) whose agents the runtime cannot report${unread.unverifiableReason === undefined ? "" : `: ${unread.unverifiableReason}`}`;
   const own = record.workspace?.id;
   const rivals =
     held.kind === "running" ? held.workspaces.filter((w) => w.id !== own) : [];

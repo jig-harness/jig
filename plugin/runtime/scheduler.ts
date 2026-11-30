@@ -30,8 +30,10 @@ import {
   hasUnwritableChar,
   HIDDEN_VALUE,
   maskedEnvironment,
+  decodedPlist,
 } from "./job-environment.ts";
 import type { JobSpec } from "./job-spec.ts";
+import { unchangedLaunchdFile } from "./launchd-saved.ts";
 
 function cronMarker(spec: JobSpec): string {
   return `# ${spec.name}`;
@@ -355,7 +357,8 @@ function carriedFromInstalled(
   const managed = managedEnvironment(spec);
   for (const name of Object.keys(spec.capturedEnv ?? {})) managed.add(name);
   const path = join(jobDirectory("launchd"), `${spec.label}.plist`);
-  const carried = carriedEnvironment(readOptional(path), managed);
+  // Bytes, not text: the reader refuses a job that is not UTF-8.
+  const carried = carriedEnvironment(readOptionalBytes(path), managed);
   if (!carried.ok)
     throw new GcError(
       `The installed job ${path} cannot be kept: ${carried.failure.reason}`,
@@ -366,7 +369,7 @@ function carriedFromInstalled(
  * Writes a job file only the user can read: `mode` on a write applies only
  * to a file it creates, so an existing file is narrowed too.
  */
-function writePrivate(path: string, text: string): void {
+function writePrivate(path: string, text: string | Uint8Array): void {
   // Narrow before writing, so the old permissions never cover the new text.
   if (existsSync(path)) chmodSync(path, 0o600);
   writeFileSync(path, text, { mode: 0o600 });
@@ -508,11 +511,14 @@ export async function updateJob(
  * the two independently, so each is captured and restored on its own; for
  * launchd and cron a loaded job is both. `launcher` holds the files the job
  * runs, `null` for one that did not exist, since an update replaces them too.
+ * `undecoded` holds a job file a removal's snapshot keeps only as its bytes
+ * (its `files` entry null): one not read as a job, and restored unchanged.
  */
 export interface SchedulerSnapshot {
   scheduler: Scheduler;
   spec: JobSpec;
   files: Record<string, string | null>;
+  undecoded?: Record<string, Uint8Array>;
   launcher: Record<string, string | null>;
   enabled: boolean;
   active: boolean;
@@ -580,8 +586,34 @@ function restoreLauncher(
   }
 }
 function readOptional(path: string): string | null {
+  return readOptionalBytes(path)?.toString("utf8") ?? null;
+}
+/**
+ * A launchd job's text, never a replacement-decoded copy, which would be
+ * parsed, rewritten and restored altered: bytes that are not UTF-8 XML are
+ * refused (thrown, so the snapshot is unreadable), or for a `removal`,
+ * which never reads the job, kept as they are for a rollback.
+ */
+function readLaunchdJob(
+  path: string,
+  removal: boolean,
+): string | null | Uint8Array {
+  const bytes = readOptionalBytes(path);
+  if (bytes === null) return null;
+  const decoded = decodedPlist(bytes);
+  if (!decoded.ok) {
+    if (removal) return bytes;
+    throw new GcError(
+      `The installed job ${path} cannot be read: ${decoded.failure.reason}`,
+    );
+  }
+  // The decoder drops a byte order mark; a restore must write it back.
+  const bom = bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf;
+  return bom ? `\uFEFF${decoded.value}` : decoded.value;
+}
+function readOptionalBytes(path: string): Buffer | null {
   try {
-    return readFileSync(path, "utf8");
+    return readFileSync(path);
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
     throw error;
@@ -707,14 +739,18 @@ async function systemdState(
 }
 /**
  * The job `spec` names as `scheduler` holds it now, or why its state cannot
- * be established: an unreadable state is never read as an absent job.
+ * be established: an unreadable state is never read as an absent job. A
+ * snapshot taken before a `removal` keeps a launchd job that is not UTF-8
+ * as its bytes (`undecoded`) instead, since a removal never reads the job
+ * and its rollback must put it back as it was.
  */
 export async function snapshotScheduler(
   scheduler: Scheduler,
   spec: JobSpec,
+  options: { removal?: boolean } = {},
 ): Promise<Outcome<SchedulerSnapshot, "unreadable">> {
   try {
-    return ok(await readSnapshot(scheduler, spec));
+    return ok(await readSnapshot(scheduler, spec, options.removal === true));
   } catch (error) {
     return failed("unreadable", reasonOf(error), error);
   }
@@ -722,6 +758,7 @@ export async function snapshotScheduler(
 async function readSnapshot(
   scheduler: Scheduler,
   spec: JobSpec,
+  removal: boolean,
 ): Promise<SchedulerSnapshot> {
   const launcher = launcherSnapshot(spec);
   const LABEL = spec.label;
@@ -739,8 +776,16 @@ async function readSnapshot(
     scheduler === "launchd"
       ? [`${LABEL}.plist`]
       : [`${spec.name}.service`, timerUnit(spec)];
+  const undecoded: Record<string, Uint8Array> = {};
   const files = Object.fromEntries(
-    names.map((name) => [join(dir, name), readOptional(join(dir, name))]),
+    names.map((name) => {
+      const path = join(dir, name);
+      if (scheduler !== "launchd") return [path, readOptional(path)];
+      const read = readLaunchdJob(path, removal);
+      if (read === null || typeof read === "string") return [path, read];
+      undecoded[path] = read;
+      return [path, null];
+    }),
   );
   if (scheduler === "launchd") {
     const loaded = await launchdLoaded(`gui/${process.getuid?.()}/${LABEL}`);
@@ -748,6 +793,7 @@ async function readSnapshot(
       scheduler,
       spec,
       files,
+      ...(Object.keys(undecoded).length > 0 ? { undecoded } : {}),
       launcher,
       enabled: loaded,
       active: loaded,
@@ -806,10 +852,14 @@ async function restore(snapshot: SchedulerSnapshot): Promise<void> {
     await execute(["crontab", "-"], snapshot.files.crontab ?? "");
     return;
   }
+  const target = `gui/${process.getuid?.()}/${snapshot.spec.label}`;
+  if (unchangedLaunchdFile(snapshot) && (await launchdLoaded(target))) return;
   await stopReplacement(snapshot.scheduler === "launchd", snapshot.spec);
-  for (const [path, text] of Object.entries(snapshot.files))
-    if (text === null) rmSync(path, { force: true });
-    else writePrivate(path, text);
+  for (const [path, text] of Object.entries(snapshot.files)) {
+    const kept = snapshot.undecoded?.[path] ?? text;
+    if (kept === null) rmSync(path, { force: true });
+    else writePrivate(path, kept);
+  }
   await startPrevious(snapshot);
 }
 /** Whether `files` (from `jobFiles`) differ from the job the snapshot saw. */

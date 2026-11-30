@@ -13,6 +13,7 @@ import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts"
 import { runWithFakeGh } from "../../../lib/test-helpers/run-with-fake-gh.ts";
 import {
   GITHUB_LOGIN_SOURCE,
+  LEGACY_GITHUB_LOGIN_SOURCE,
   isGithubLogin,
   REVIEWER,
   uniqueLogins,
@@ -31,6 +32,7 @@ const NOT_LOGINS = [
   " mona_acme",
   "mona_acme ",
   "mona acme",
+  "mona\n",
   "@mona_acme",
   "mona/acme",
   "../mona",
@@ -40,6 +42,12 @@ const NOT_LOGINS = [
   "-mona",
   "mona.acme",
   "a".repeat(40),
+  `${"a".repeat(39)}_acme`,
+  `${"a".repeat(34)}_acme1`,
+  "mona-",
+  "mona-_acme",
+  "mona--lisa",
+  "mona--lisa_acme",
   "mona[bot]x",
   "mona__acme",
   "mona_",
@@ -51,7 +59,14 @@ const NOT_LOGINS = [
 
 describe("isGithubLogin", () => {
   test("takes logins, Enterprise Managed Users' included", () => {
-    for (const login of ["mona", "A1", "a".repeat(39), ...EMU])
+    for (const login of [
+      "mona",
+      "A1",
+      "a".repeat(39),
+      `${"a".repeat(34)}_acme`,
+      "mona-lisa-x",
+      ...EMU,
+    ])
       expect(isGithubLogin(login)).toBe(true);
   });
 
@@ -75,6 +90,14 @@ describe("isGithubLogin", () => {
   });
 });
 
+test("forge-issued legacy identities remain readable without widening configured values", () => {
+  for (const login of ["mona-", "mona--lisa", "mona-[bot]"]) {
+    expect(isGithubLogin(login, { bot: true })).toBe(false);
+    expect(isGithubLogin(login, { bot: true, legacy: true })).toBe(true);
+  }
+  expect(LEGACY_GITHUB_LOGIN_SOURCE).not.toEqual(GITHUB_LOGIN_SOURCE);
+});
+
 test("REVIEWER takes a login with or without @, and org/team", () => {
   for (const r of [
     "mona_acme",
@@ -92,7 +115,13 @@ test("REVIEWER takes a login with or without @, and org/team", () => {
     "_mona",
     "mona_acme/team-name",
     "example-org-/team",
+    "example--org/team",
+    `${"a".repeat(40)}/team`,
     "mona__acme",
+    "a".repeat(40),
+    `@${"a".repeat(39)}_acme`,
+    "mona-",
+    "mona--lisa_acme",
   ])
     expect(REVIEWER.test(r)).toBe(false);
 });
@@ -110,8 +139,12 @@ test("serve[].forge takes an Enterprise Managed User and refuses a bot or a non-
 test("userOf reads an Enterprise Managed User and a bot from GET /user", () => {
   for (const login of [...EMU, ...BOTS])
     expect(userOf(JSON.stringify({ id: 1, login }))).toEqual({ id: 1, login });
-  for (const login of NOT_LOGINS)
+  for (const login of NOT_LOGINS.filter(
+    (login) => !isGithubLogin(login, { bot: true, legacy: true }),
+  ))
     expect(userOf(JSON.stringify({ id: 1, login }))).toBeNull();
+  for (const login of ["mona-", "mona--lisa"])
+    expect(userOf(JSON.stringify({ id: 1, login }))).toEqual({ id: 1, login });
 });
 
 test("activeUserIn reads an Enterprise Managed User from hosts.yml", () => {
@@ -132,7 +165,9 @@ test("the audit schema's dispatch.person spells out the shared login pattern", (
   const pattern = loadSchema().fields.find(
     (f) => f.path === "dispatch.person",
   )?.pattern;
-  expect(pattern).toBe(String.raw`^${GITHUB_LOGIN_SOURCE}(?:\[bot\])?$`);
+  expect(pattern).toBe(
+    String.raw`^${GITHUB_LOGIN_SOURCE}(?:\[bot\])?(?![\s\S])`,
+  );
   const login = new RegExp(pattern ?? "$^");
   for (const value of [...EMU, ...BOTS]) expect(login.test(value)).toBe(true);
   for (const value of NOT_LOGINS) expect(login.test(value)).toBe(false);

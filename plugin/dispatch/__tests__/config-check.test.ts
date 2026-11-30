@@ -17,6 +17,7 @@ import {
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts";
+import { privateTempDir } from "../../../lib/test-helpers/private-dir.ts";
 import { checkMain, printable } from "../check-command.ts";
 import {
   checkConfiguration,
@@ -166,6 +167,148 @@ describe("jig dispatch check fails with the tick's message", () => {
     }
   });
 });
+
+describe.skipIf(process.platform === "win32")(
+  "jig dispatch check and the host's individual priorities file",
+  () => {
+    /** A Jig home the host-file reader trusts, holding `text` as the individual file. */
+    function jigHomeWith(text: string): { home: string; root: string } {
+      const root = privateTempDir("config-check-local-");
+      if (root === null) throw new Error("no private temporary directory here");
+      const home = join(root, ".jig");
+      mkdirSync(home, { mode: 0o700 });
+      writeFileSync(join(home, "priorities.local.yaml"), text, { mode: 0o600 });
+      return { home, root };
+    }
+
+    async function checkWith(text: string, files: Record<string, string> = {}) {
+      const w = world();
+      const { home, root } = jigHomeWith(text);
+      try {
+        w.setConfig(TRACKER);
+        checkout(w, { ".config/jig.yaml": TRACKER, ...files });
+        return await w.dispatch(["check"], undefined, { JIG_HOME: home });
+      } finally {
+        w.close();
+        rmSync(root, { recursive: true, force: true });
+      }
+    }
+
+    it("passes a valid file and names it", async () => {
+      const run = await checkWith(
+        [
+          "level: individual",
+          "scope: me",
+          "revision: 2",
+          "objectives:",
+          "  - id: mine",
+          "    class: core",
+          "    purpose: p",
+          "    endState: e",
+          "    owner: me",
+          "    epics:",
+          `      - scope: ${SLUG}`,
+          '        keys: ["#1"]',
+          "",
+        ].join("\n"),
+      );
+      expectSpawnExit(run, 0);
+      expect(run.stdout).toContain("individual priorities file");
+      expect(run.stdout).toContain("reads (revision 2)");
+      expect(run.stdout).toContain("the tick reads the configuration");
+    });
+
+    it("fails a reference to an objective the tree's record lacks", async () => {
+      const record = [
+        "level: repository",
+        `scope: ${SLUG}`,
+        "revision: 1",
+        "objectives:",
+        "  - id: checkout-flow",
+        "    class: core",
+        "    purpose: p",
+        "    endState: e",
+        "    owner: maintainers",
+        "    epics:",
+        `      - scope: ${SLUG}`,
+        '        keys: ["#1"]',
+        "",
+      ].join("\n");
+      const typo = [
+        "level: individual",
+        "scope: me",
+        "revision: 1",
+        "objectives:",
+        "  - id: mine",
+        "    class: core",
+        "    purpose: p",
+        "    endState: e",
+        "    owner: me",
+        "    refs:",
+        "      - level: repository",
+        `        scope: ${SLUG}`,
+        "        id: chekout-flow",
+        "",
+      ].join("\n");
+      const run = await checkWith(typo, { ".config/priorities.yaml": record });
+      expectSpawnExit(run, 1);
+      expect(run.stderr).toContain(
+        `references repository:${SLUG}:chekout-flow`,
+      );
+      const fixed = await checkWith(typo.replace("chekout", "checkout"), {
+        ".config/priorities.yaml": record,
+      });
+      expectSpawnExit(fixed, 0);
+    });
+
+    it("fails a reference to the repository when its record cannot be read", async () => {
+      const ref = [
+        "level: individual",
+        "scope: me",
+        "revision: 1",
+        "objectives:",
+        "  - id: mine",
+        "    class: core",
+        "    purpose: p",
+        "    endState: e",
+        "    owner: me",
+        "    refs:",
+        "      - level: repository",
+        `        scope: ${SLUG}`,
+        "        id: anything",
+        "",
+      ].join("\n");
+      const w = world();
+      const { home, root } = jigHomeWith(ref);
+      try {
+        w.setConfig(TRACKER);
+        checkout(w, {
+          ".config/jig.yaml": TRACKER,
+          ".config/priorities.yaml": "not: [valid\n",
+        });
+        Bun.spawnSync(
+          ["git", "remote", "add", "origin", `https://github.com/${SLUG}.git`],
+          { cwd: w.repo },
+        );
+        const run = await w.dispatch(["check"], undefined, { JIG_HOME: home });
+        expectSpawnExit(run, 1);
+        expect(run.stderr).toContain("host priorities:");
+        expect(run.stderr).toContain("is infeasible");
+      } finally {
+        w.close();
+        rmSync(root, { recursive: true, force: true });
+      }
+    });
+
+    it("fails a file the tick would refuse, with why", async () => {
+      const run = await checkWith("level: [individual\n");
+      expectSpawnExit(run, 1);
+      expect(run.stderr).toContain("jig dispatch check: host priorities:");
+      expect(run.stderr).toContain("is not YAML");
+      expect(run.stderr).toContain("blocks objective allocation on this host");
+    });
+  },
+);
 
 /** A temporary checkout factory; its roots are removed after the suite. */
 const checkoutFactory = () => {

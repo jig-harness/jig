@@ -117,7 +117,7 @@ export async function runReviewPassPhase(
   );
   if (typeof dispatchReviewPassResult !== "object")
     return dispatchReviewPassResult;
-  const { passRes, passHandle } = dispatchReviewPassResult;
+  const { passRes, passHandle, passStartTicks } = dispatchReviewPassResult;
   const stateDir = await resolveStateDir();
   const finish = readPassFinish(
     stateDir,
@@ -130,7 +130,13 @@ export async function runReviewPassPhase(
   // before any verdict from its finish record releases the drive's locks.
   const pending =
     disposition.kind === "ok"
-      ? await restartAfterPendingTasks(context, round, baseEnv, passHandle?.pid)
+      ? await restartAfterPendingTasks(
+          context,
+          round,
+          baseEnv,
+          passHandle?.pid,
+          passStartTicks,
+        )
       : null;
   if (typeof pending === "number") return pending;
   if (hasCheckRunsUnreadableFinish(finish, passRes.timedOut))

@@ -11,7 +11,7 @@ unknown wall, and a 402 is a plain pass failure that is tried again on the
 next tick. Model identifiers are a closed list. Nothing records what a pass
 cost, and the choice of agent is a two-value type spread through the code.
 With this built, a host lists provider accounts beside its subscriptions. Each
-has a [spend cap](../GLOSSARY.md), a reference to its credential and a
+has a reference to its credential, a [spend cap](../GLOSSARY.md) when it is metered, and a
 provider the repository allows. Every pass's cost is in a ledger, a 429 is
 waited out and a 402 parks one account with one need. A model outside the
 known families is routed by configuration alone, and a third
@@ -26,7 +26,26 @@ failures and costs are governed is in
 [outbound-calls.md § Model providers](outbound-calls.md#model-providers); this
 page holds the account schema and everything else the build steps read.
 The harness interface is built, with Claude Code and Codex behind it
-(`plugin/shared/agent-harness/`); the rest is not built yet.
+(`plugin/shared/agent-harness/`). The account kind, the credential command, the identity forms and the
+provider allow list are built, the list applying to dispatch launches, and
+so is the hardening of a provider account's launch: the routing table and
+its namespace, stream redaction of a stage's output, removal of the
+original transcripts, the withheld names read once per launch and one
+resolution of the credential per launch. Provider accounts are admitted
+for the harness and provider pairs the routing table names
+(`plugin/dispatch/lib/provider-environment.ts`); any other pair is reported
+as configured and not admitted. The spend
+cap's admission, each pass's cost on the budget record and the ledger, and
+the 402, 429 and 401 policies are built (`plugin/dispatch/lib/provider-spend.ts`,
+`provider-pass-end.ts`, `provider-park.ts`, `plugin/shared/outbound/provider-*.ts`).
+The rest is not built yet: the allow list's reach over the measurement's replays
+and the repository need when no allowed account exists, redirect
+refusal (see [the routing environment](#the-routing-environment)) and a
+minimum length beyond 8 characters are not enforced; the
+per-run ceiling is not handed to the harness as its own limit, and a pass
+over it raises no need; Codex's provider refusals inside a drive's pass are
+not read by the drive; the low-quota forecast of a cap is not raised; and
+refusing a route whose model the account's `models` lacks is not enforced.
 
 ## How it works
 
@@ -57,12 +76,13 @@ unknown key in the file is.
 | `kind` | `provider` | required for this kind | |
 | `harness` | a registered harness (`claude-code`, `codex`, and `pi` once built) | required | The agent harness the account's passes run in |
 | `provider` | lowercase name, `^[a-z][a-z0-9-]*$` | required | The provider the account bills, spelled as a repository's allow list spells it (`openrouter`, `gemini`, `anthropic`) |
-| `base_url` | an `https://` URL | the harness's default for the provider | Where the harness sends its requests. A non-HTTPS URL is refused, except a loopback address. The host must be one the provider's profile names, or be named in the machine file's `provider_hosts` for that provider. Redirects to another host are refused, and a loopback or private-network address is admitted only when the machine file names it for the account |
+| `base_url` | an `https://` URL | the harness's own default, allowed only for `anthropic` on `claude-code` and `openai` on `codex`; otherwise required | Where the harness sends its requests. A non-HTTPS URL is refused, except a loopback address. The path carries no percent escape and no credential-shaped value, so a URL whose path does is refused. The host must be one the provider's profile names, or be named in the machine file's `provider_hosts` for that provider. Refusing a redirect to another host is deferred ([the routing environment](#the-routing-environment)). A loopback or private-network address is admitted only when the machine file names it for the account |
 | `credential` | a [credential reference](#the-credential-reference) | required | Never the credential itself |
-| `spend_cap.daily` | decimal US dollars, as a string | required | The day's [spend cap](#the-spend-cap) |
+| `billing` | `pay-per-token` or `flat-rate` | `pay-per-token` | A `flat-rate` plan has no `spend_cap`: its own usage windows bound it, through the account's wall and `max_per_account` |
+| `spend_cap.daily` | decimal US dollars, as a string | required for `pay-per-token` | The day's [spend cap](#the-spend-cap) |
 | `spend_cap.per_run` | decimal US dollars, as a string | none | The ceiling of one pass |
 | `spend_cap.timezone` | a time zone name such as `Europe/Amsterdam` | `UTC` | Where the day starts |
-| `models` | list of `{id, price}` | none: any model the harness accepts | The models the account may run. A launch whose route names a model outside a given list is refused with that reason. Where the provider reports no cost, `price.input` and `price.output` give what each costs in dollars per million tokens |
+| `models` | list of `{id, price}` | none: any model the harness accepts | The models the account may run. Planned: a launch whose route names a model outside a given list is refused with that reason; today a pass on another model is priced only by its own entry and otherwise counts at its reservation. Where the provider reports no cost, `price.input` and `price.output` give what each costs in dollars per million tokens |
 | `config_dir` | absolute path | `~/.local/state/jig/harness/<name>` | The directory the harness runs with: its own state, and none of the host's configuration of that harness |
 | `max_per_account` | whole number | 2 | Slots, as today |
 | `stages` | subset of `pickup`, `rearm`, `followup`, `steward` | as today | The stages the account may serve |
@@ -84,6 +104,8 @@ The stages are the dispatcher's launch stages: `pickup` (a `do-item` pass),
 `rearm` (a drive-pr pass), `followup` and `steward`. The routing rows, the
 harness profiles and the ledger's operations use these names.
 
+The example below is the planned shape: it names a third harness (`pi`) and a Gemini endpoint the loader does not accept yet.
+
 ```yaml
 credential_command: [op, read, --no-newline]   # see the credential reference
 accounts:
@@ -104,18 +126,70 @@ accounts:
 ```
 
 A launch on a provider account carries that account's credential and no
-other. The environment the launch starts from is the one a subscription
-account's launch starts from: the vendors' credential variables
-(`CLAUDE_CODE_OAUTH_TOKEN`, `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`) removed,
-and with them every other provider key, such as `GEMINI_API_KEY` and
-`OPENROUTER_API_KEY`, which a launch carries today. Each removal is by
-name whatever its letter case (#860 asks for the case-insensitive match, which
-is one function used by both kinds, so a mixed-case name that survives on a
-case-insensitive platform survives for neither).
-Then the harness implementation's `environment` operation adds the account's
-resolved credential under the variable name its program reads, and its base
-URL. A subscription account's launch adds only its configuration directory,
-as today; its credential is the login in that directory.
+other, routed as [the routing environment](#the-routing-environment) says.
+
+### The routing environment
+
+Where a pass sends its requests, and how it authenticates, is set by
+variables a host's own shell may also set for a person's sessions
+(`ANTHROPIC_BASE_URL`, `ANTHROPIC_AUTH_TOKEN`, `OPENAI_BASE_URL`, Claude
+Code's cloud switches). Copied into a launch, they would let an account pass
+the allow list as one provider and send a repository's code to another. So
+these variables are the dispatcher's alone.
+
+**The invariant.** Every variable in a launch's **routing namespace** was
+put there by the dispatcher's routing table, never copied from the host. The
+namespace is every name under a vendor's prefix (`ANTHROPIC_`, `OPENAI_`,
+`AZURE_OPENAI_`, `CLAUDE_CODE_USE_`, `CLAUDE_CODE_SKIP_`, and `CODEX_`, which
+goes with Codex's session markers), the login and cloud keys outside them
+(`CLAUDE_CODE_OAUTH_TOKEN`, `AWS_BEARER_TOKEN_BEDROCK`) and Jig's own launch
+variables. Each removal matches a name whatever its letter case, so a
+mixed-case spelling that survives on a case-insensitive platform survives
+for neither kind of account, and `process.env_keep` cannot keep one.
+
+- **A subscription account's launch** carries nothing of the namespace and
+  adds only its configuration directory. Its harness reaches the vendor's
+  own endpoint with the login in that directory, which is what the allow
+  list admitted. What the harness reads from that directory itself (Claude
+  Code's `settings.json` `env` block, Codex's `config.toml` providers) is the
+  host's own declaration for the account, and Jig does not read it.
+- **A provider account's launch** also removes every other provider's key
+  (`GEMINI_API_KEY`, `OPENROUTER_API_KEY` and the like), then adds what the
+  routing table gives its harness and provider: the credential under the
+  variable that pair authenticates with, the variables the pair needs empty,
+  the base URL and the account's identity.
+
+| Harness | Provider | Credential | Emptied | Base URL |
+| --- | --- | --- | --- | --- |
+| `claude-code` | `anthropic` | `ANTHROPIC_API_KEY` | none | `ANTHROPIC_BASE_URL` |
+| `claude-code` | `openrouter` | `ANTHROPIC_AUTH_TOKEN`, sent as a bearer token | `ANTHROPIC_API_KEY`, so no other key is preferred | `ANTHROPIC_BASE_URL` |
+| `codex` | `openai` | `OPENAI_API_KEY` | none | `OPENAI_BASE_URL` |
+
+A pair the table lacks (`gemini` on `claude-code`, `openrouter` on `codex`)
+loads and is reported as configured and not admitted, naming the pair; a
+launch never reaches one. A new pair is a new row, with the test that proves
+its harness authenticates that way.
+
+**What the invariant does not cover.** It holds for the environment a launch
+starts with. Once the harness runs, it also reads the checkout's own
+settings: Claude Code's `.claude/settings.json` `env` block, or a trusted
+project's `.codex/config.toml`, can set a routing variable inside a pass.
+That is the same trust a checkout's hooks have, decided by the repository's
+own reviewed files, and Jig does not override it: starting Claude Code with
+only the user's settings would also drop the project settings that enable
+Jig's own plugin and hooks.
+
+**Interactive sessions.** A provider account's stage output is redacted as
+it streams, so a harness's terminal interface would lose its terminal. A
+provider account is therefore never admitted for an interactive session,
+and says so in its held reason; its stages run headless.
+
+**Redirects are not refused.** The loader holds a base URL's host to the
+provider's own or one `provider_hosts` names, but the harness, not Jig, sends
+the requests, and Jig cannot see or refuse a redirect a provider answers
+with. Refusing one needs a request path Jig controls, such as the proxy
+[left out](#left-out) below, or a harness option that refuses cross-host
+redirects; until one exists this stays deferred.
 
 ### The credential reference
 
@@ -132,26 +206,70 @@ credential_timeout: 10s
 The contract of the command:
 
 - It is an argument list, run without a shell. Jig appends the reference as
-  the last argument, as one argument, so a reference with a space or a quote
-  in it is not interpreted.
-- It runs with the host's environment (the 1Password session it needs is
-  there), not the pass's.
+  the last argument, as one argument, so a quote or other shell character in a reference is not interpreted. The loader itself refuses a reference with whitespace in it, so address a vault item whose name has a space by its item ID, which 1Password's reference syntax accepts in place of the name.
+- It runs with a small base of the host's environment (`PATH`, the home, the
+  user, the locale and the temporary directory) and the variables
+  `credential_env` names, such as a vault's session or service-account token
+  (`OP_SERVICE_ACCOUNT_TOKEN`), never the pass's. A host whose vault needs a
+  variable lists it there.
 - Its standard output is the value. One trailing newline is removed. A value
-  that is empty, holds a newline inside it or is over 4 KiB is refused.
+  that is empty, holds a newline or a null character inside it, is under 8 characters (UTF-16 code units, as the masking counts them) or is over 4 KiB is refused.
 - It succeeds with exit 0 within `credential_timeout` (10 seconds by
   default). A non-zero exit or an empty value is `unauthorized` for that
   account: the credential is missing, expired or refused. The account is held
   with the reason, the dispatcher raises one host need for the account, and an
   account on another provider keeps launching. A timeout is `unreachable`: the
   launch waits for the next tick, as for any system that did not answer.
-- Jig resolves it at each launch and keeps the value only in the launching
-  process's memory and the pass's environment. The value is never written to a
-  launch record, a receipt, the ledger, a transcript Jig keeps, an error
-  message or a command line. Every place text is recorded (stdout, stderr and
-  transcripts) is redacted for the **exact resolved value** as well as by
-  [`plugin/shared/credentials.ts`](../plugin/shared/credentials.ts), whose
-  pattern masking recognises only credential-shaped text and cannot catch an
-  opaque value printed alone.
+- Jig resolves it **once per launch**, in the launch's wrapper, and keeps the
+  value only in the wrapper's memory, its supervisor's and the pass's
+  environment. The tick never runs the command: the account's identity is
+  derived from the reference, so admission needs no secret, and a refusal in
+  the wrapper starts nothing, gives the launch's reservation back and holds
+  the account, so later ticks pass over it. The value is never written to a
+  launch record, a receipt, the ledger, an error message or a command line.
+- Each process remembers the secrets it masks within the launch's scope
+  ([`plugin/shared/credentials.ts`](../plugin/shared/credentials.ts)): what a
+  launch remembered, its credential and what a failed command printed, is
+  forgotten when the launch closes, and a process remembers at most 256
+  values, the oldest forgotten first. Every mask that must replace the
+  launch's credential is handed it directly as well, so the bound never
+  drops it.
+- Every place text is recorded masks the **exact resolved value** as well as
+  by `credentials.ts`'s pattern masking, which recognises only
+  credential-shaped text and cannot catch an opaque value printed alone. The
+  stage's stdout and stderr are redacted **as they stream**
+  (`plugin/dispatch/lib/stream-redact.ts`): the wrapper holds back the end of
+  what it has read for as long as it could still begin the credential, so a
+  value cut across two reads is replaced whole, before anything reaches the
+  terminal or the output spool and before the wrapper keeps the start, the
+  end or the last question of the output. A retention boundary therefore
+  cuts only redacted text. The transcript copy masks the exact value
+  wherever it is written; a field that ends partway through the credential
+  can still hold a part of it.
+- **The original transcripts.** A provider account's `config_dir` is Jig's:
+  the harness keeps each session there (its transcript, file snapshots,
+  debug log; the harness's `sessionStores`), and the original can hold
+  whatever the pass printed. Once the launch's exit is recorded, with its
+  cost read and its redacted copy kept, the wrapper removes every entry of
+  those stores that carries one of the launch's session ids, leaving other
+  sessions on the account alone. A wrapper that dies before that step
+  leaves its sessions behind, unredacted, since no other process holds the
+  credential to mask them; each tick removes the whole of the session stores
+  of every provider account no launch record holds a stage on
+  (`plugin/dispatch/lib/provider-transcripts.ts`), so they are gone by the
+  first tick that finds the account idle. An account that is never idle
+  keeps a crashed launch's sessions until it is. Both act only on a
+  directory Jig owns: the wrapper writes a marker into the account's
+  `config_dir` before its first stage, and only when that directory is
+  absent or empty, so a person's `~/.claude` or `~/.codex` named there is
+  never marked and nothing in it is removed.
+- `credential_env` names reach the credential command and never a pass:
+  every environment a launch builds removes the names of the machine file
+  its builder read, and a wrapper whose machine file does not read starts
+  nothing. A name the process runtime never passes on (`PATH`,
+  `NODE_OPTIONS`, `LD_` variables and the like) or one in the routing
+  namespace is refused when the file loads, since the wrapper runs with
+  these variables.
 - `credential_command` is read only from the machine file, so a repository
   cannot choose what runs on the host. With no command, a provider account is
   refused at load with that reason. 1Password's `op://` form is one
@@ -183,8 +301,9 @@ the file's author declared to be it.
 
 ### The spend cap
 
-Every provider account has a **daily cap** and may have a **per-run ceiling**.
-A subscription account has neither: its limit is the vendor's.
+Every pay-per-token provider account has a **daily cap** and may have a
+**per-run ceiling**. A flat-rate provider account takes no cap, and a
+subscription account has neither: its limit is the vendor's.
 
 - **The day.** A day runs from midnight to midnight in `spend_cap.timezone`
   (UTC by default). The cap refills whole at the boundary and the refusal's
@@ -196,28 +315,29 @@ A subscription account has neither: its limit is the vendor's.
   `per_run` must be positive; a zero or negative value is refused at load.
 - **What counts.** The day's spend, kept in the budget record, is the cost of
   every pass that ended that day with a reported cost, plus the reservations
-  of the passes running now, plus the full reservation retained for a pass that
+  of the passes running now (on whichever day they were taken), plus the full reservation retained for a pass that
   ended with no report or with an unknown cost. A pass counts on the day it
   ends. The [ledger](outbound-calls.md#model-providers)
   holds the same costs as hourly totals for reports, and each pass's own cost
   is on its launch record.
 - **Admission is per launch.** Jig does not send the model requests, so it
   cannot refuse a request. It admits a launch if the remaining cap covers its
-  reservation, and refuses it as `rate-limited` until the boundary if not. A
+  reservation, and refuses it as `rate-limited` until the boundary if not; a
+  budget record that cannot be read is refused the same way. A
   remaining cap of zero or less covers nothing, whatever the reservation. The
   reservation is the per-run ceiling when the account has one, else the mean
   cost of the account's last 20 passes, from its launch records, else one tenth of the daily cap.
 - **The cap is not a hard stop.** A pass that costs more than its
   reservation finishes and the day's total is recomputed with its real cost; the
   next launch is refused only if the remaining cap then fails to cover its
-  reservation. The per-run ceiling is the bound on one pass: it is passed to the
-  harness as its own budget limit where the program has one. Where it has none,
-  the ceiling is checked against the usage reported when the pass ends, and a
-  pass over it is recorded and raises one need naming the account, the pass and
-  both amounts.
-- **Reporting.** A day's spend that would pass the cap before the day ends, at
-  the rate of the last hours, raises the low-quota need of the ledger, naming
-  the stages that spent it. A cap that has been reached shows on the dashboard
+  reservation. The per-run ceiling is the bound on one pass. Planned: it is passed to the
+  harness as its own budget limit where the program has one. Today the ceiling
+  is checked against the usage reported when the pass ends, and a pass over it
+  is said in the wrapper's log and kept with both amounts on its row; raising
+  one need naming the account, the pass and both amounts is planned.
+- **Reporting.** Planned: a day's spend that would pass the cap before the day
+  ends, at the rate of the last hours, raises the low-quota need of the ledger,
+  naming the stages that spent it. A cap that has been reached shows on the dashboard
   with its boundary.
 - **A unit.** The ledger records a provider account's cost in micro-dollars
   (millionths of a US dollar) and the cap is compared in the same unit, so
@@ -291,16 +411,17 @@ dispatch:
   only.
 - **Its reach.** Every launch that sends the repository's code or its tracker
   text to a provider: pickups, re-arms, follow-ups, steward passes and the
-  [measurement's](#measuring-a-fast-decision-model) replays. A session a person
+  [measurement's](#measuring-a-fast-decision-model) replays (planned: the
+  measurement is built later, and the list applies to dispatch launches now). A session a person
   starts is the person's. A harness that routes onward (OpenRouter forwards to
   the model's own provider) is allowed by the name the list holds; the list does
   not name the providers behind it.
 - **A refused launch.** The launch does not start and nothing is reserved. Its
   receipt and the dashboard line give the reason `provider-not-allowed`, naming
   the provider and the repository, as any other hold does. It raises no need
-  per launch. A repository that has work ready and no account on the host that
-  its list allows raises one need for the repository, which clears when the
-  list or the accounts change.
+  per launch. Planned, not built: a repository that has work ready and no
+  account on the host that its list allows raises one need for the
+  repository, which clears when the list or the accounts change.
 
 ### The harness profile of a stage
 

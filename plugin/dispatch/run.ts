@@ -82,7 +82,8 @@
  * wall, which lifts at the reset the notice states (`wall_backoff` from now
  * when that does not read); otherwise its cause stays unknown and the
  * account backs off for `wall_backoff`. An unreadable transcript scan
- * withholds that classification.
+ * withholds that classification. A failing pass, however long it ran, whose
+ * output or transcript ends on the usage notice is a quota wall too.
  * Before it records the exit of a pass that left no closing report, the
  * wrapper records what it saw as the report, `by: wrapper` (a pass that
  * could not start, one it stopped at its deadline, any steward pass), or,
@@ -118,6 +119,7 @@
  * so nothing started.
  */
 import { runStage, type Ran, type RunOptions } from "./lib/run-stage.ts";
+import { ownPass, startupOf, startupOutputOf } from "./lib/pass-startup.ts";
 import { driverCleanupUncertain } from "./lib/stage-cleanup.ts";
 import { runProcessEntry } from "./lib/runtime/process-entry.ts";
 import { rememberProcessOwner } from "./lib/runtime/process-owner.ts";
@@ -141,12 +143,8 @@ import {
   passCommand,
 } from "../skills/drive-pr/scripts/lib/pass-command.ts";
 import { DRIVE_EXIT } from "../skills/drive-pr/scripts/lib/status/terminal-states.ts";
-import { run } from "../shared/proc.ts";
-import {
-  driveState,
-  driveTs,
-} from "../skills/drive-pr/scripts/lib/driver/paths.ts";
-import { passEnvironment } from "./lib/accounts.ts";
+import { driveTs } from "../skills/drive-pr/scripts/lib/driver/paths.ts";
+import * as providerLaunch from "./lib/provider-launch.ts";
 import {
   claimRecord,
   isDrive,
@@ -165,8 +163,7 @@ import {
 } from "./lib/run-report.ts";
 import { DRIVER_REPORT_VARIABLE } from "../shared/driver-report.ts";
 import { settleAtExit } from "./lib/shared-launches.ts";
-import { followupEndOf, labelFollowupEnd } from "./lib/followup-label.ts";
-import { defectLine } from "../shared/pr-labels/write.ts";
+import { labelFollowupRun } from "./lib/followup-label.ts";
 import {
   followupPassArgv,
   pickupPassArgv,
@@ -183,25 +180,17 @@ import {
 } from "./lib/state.ts";
 import { writeUnwritten } from "./lib/unwritten-result.ts";
 import { stateRoot } from "./receipts.ts";
-import { DEFAULT_STARTUP_THRESHOLD } from "./lib/failures.ts";
 import { writeWall } from "./lib/walls.ts";
+import { tryWriteWall } from "./lib/drive-wall.ts";
 import {
-  failedStartup,
-  passedStartupWindow,
-  quickStartupDeath,
-  readsStartup,
-  type SignInPhrase,
-  type StartupFailure,
-  startupReset,
-} from "./lib/session-startup.ts";
+  removeProviderSessions,
+  settleProviderEnd,
+} from "./lib/provider-pass-end.ts";
+import { giveBackLaunch } from "./lib/provider-spend.ts";
+import { type StartupFailure, startupWall } from "./lib/session-startup.ts";
 import { settleUnreported } from "./lib/end-report.ts";
-import {
-  recordAccountStartupProblem,
-  recordStartupDeath,
-  recordWorkingStartup,
-} from "./lib/account-startup.ts";
-import { forgetClaudeSignIn } from "./lib/claude-sign-in.ts";
-import { currentIso, currentMs, isoFromMs, parseMs } from "../shared/time.ts";
+import { runStewardStage, uncertainRuns } from "./lib/steward-stage.ts";
+import { currentIso, currentMs } from "../shared/time.ts";
 
 const CLAIMED = 3;
 
@@ -276,97 +265,23 @@ function driveScript(): string {
 
 /** How much of a drive's usage message its exit keeps. */
 const USAGE_CHARS = 600;
-/** The reset in the drive state's quota park, read under the same trusted startup as the drive: the state script runs in the consumer's workspace. */
-async function parkedReset(pr: number): Promise<string | null> {
-  const done = await run(
-    [
-      process.execPath,
-      "--no-env-file",
-      `--config=${BUNFIG}`,
-      driveState,
-      "get",
-      String(pr),
-    ],
-    { stderr: "pipe", timeoutSec: 120 },
-  );
-  if (done.code !== 0) return null;
-  try {
-    const state: unknown = JSON.parse(done.stdout);
-    const park = (state as { quotaPark?: { resetAt?: unknown } } | null)
-      ?.quotaPark;
-    return typeof park?.resetAt === "string" ? park.resetAt : null;
-  } catch (error) {
-    swallow(error, "drive-state.ts get printed no JSON");
-    return null;
-  }
-}
-
-/** The reset the drive recorded for its park, when it is still ahead. */
-async function recordedReset(
-  pr: number,
-  nowMs: number,
-): Promise<string | null> {
-  const reset = await parkedReset(pr);
-  return reset !== null && parseMs(reset) > nowMs ? reset : null;
-}
-
-async function writeAccountWall(
-  record: LaunchRecord & { pr: number },
-): Promise<void> {
-  const now = currentMs();
-  const reset = await recordedReset(record.pr, now);
-  const path = writeWall({
-    account: record.account,
-    vendor: record.vendor,
-    configDir: record.configDir,
-    resetAt: reset ?? isoFromMs(now + record.wallBackoffMs),
-    source:
-      reset === null
-        ? `no reset recorded; wall_backoff from ${isoFromMs(now)}`
-        : `the drive's quota park on PR #${record.pr}`,
-  });
-  console.error(`jig dispatch run: ${record.account} is walled (${path})`);
-}
-
-/** Whether the account's wall was recorded; a failure is the exit's to carry, not a reason to lose the exit. */
-async function tryWriteWall(
-  record: LaunchRecord & { pr: number },
-): Promise<boolean> {
-  try {
-    await writeAccountWall(record);
-    return true;
-  } catch (error) {
-    swallow(error, `the wall of ${record.account} could not be recorded`);
-    return false;
-  }
-}
-
 /**
  * What a record starts: a drive's pass, a follow-up's or a pickup's pass
  * with the host's `drive.pass_args` (read in the workspace, which is the
  * working directory by now), or an interactive pickup an earlier release
  * recorded. Throws when the pass's permission settings do not read.
  */
-function stageArgv(record: LaunchRecord): string[] {
+function stageArgv(record: LaunchRecord, stewardRuntime?: string): string[] {
   // `drive.pass_args` is Claude Code's: a Codex pass never reads it, so a bad value cannot stop one.
   const claudeWords = (): readonly string[] =>
     readsLaunchArgs(record) ? configuredPassArgs().words : [];
   if (record.action === "steward")
-    return stewardPassArgv(record, claudeWords());
+    return stewardPassArgv(record, claudeWords(), stewardRuntime);
   if (isDrive(record)) return driveCommand(record, driveScript());
   if (record.action === "followup")
     return followupPassArgv(record, claudeWords());
   if (!isInteractive(record)) return pickupPassArgv(record, claudeWords());
   return sessionArgv(record);
-}
-
-/** Whether the wrapper runs a record's stage as a pass of its own: a follow-up's or a pickup's, under its own deadline, its last question kept. */
-function ownPass(record: LaunchRecord): boolean {
-  return (
-    record.action === "steward" ||
-    record.action === "followup" ||
-    (record.action === "pickup" && !isInteractive(record))
-  );
 }
 
 /** How the wrapper runs a record's stage: its own pass under its deadline, its last question kept; a drive with the end of its error output kept; anything else as it is. */
@@ -452,6 +367,7 @@ async function publishOwner(record: LaunchRecord, identity: ProcessIdentity) {
     signal: null,
     beforeStage: true,
   });
+  giveBackLaunch(record);
   await endSharedClaim(record.id);
   return false;
 }
@@ -501,15 +417,26 @@ async function wrap(id: string, token: string): Promise<number> {
     return CLAIMED;
   }
   if (!(await publishOwner(record, identity.value))) return 3;
+  // A provider account's credential is resolved here, before anything starts.
+  if (
+    !(await providerLaunch.launchCredential(record, () => endSharedClaim(id)))
+  )
+    return 2;
   process.chdir(record.workspace.path);
   let code: number;
   if (isInteractive(record)) {
     code = await executeStage(id, record);
   } else {
-    code = await spawnSupervisor(id, token, record.runtime === "process");
+    code = await spawnSupervisor(
+      id,
+      token,
+      record.runtime === "process",
+      providerLaunch.supervisorEnvironment(record),
+    );
     enterAfterStage();
   }
   await finishWrapper(record);
+  providerLaunch.endLaunch();
   return code;
 }
 
@@ -532,13 +459,26 @@ async function executeStage(
   record: LaunchRecord,
   owner?: RunOptions["owner"],
 ): Promise<number> {
+  const run = (runtime?: string) => runStageIn(id, record, owner, runtime);
+  return record.action === "steward"
+    ? runStewardStage(id, record, endSharedClaim, run)
+    : run();
+}
+
+async function runStageIn(
+  id: string,
+  record: LaunchRecord,
+  owner?: RunOptions["owner"],
+  stewardRuntime?: string,
+): Promise<number> {
   if (record.workspace === null) return 2;
   let argv: string[];
   try {
-    argv = stageArgv(record);
+    argv = stageArgv(record, stewardRuntime);
   } catch (error) {
     console.error(`jig dispatch run: ${failureText(error)}; not starting`);
     recordExit(id, { at: currentIso(), code: 2, signal: null });
+    giveBackLaunch(record);
     await endSharedClaim(id);
     return 2;
   }
@@ -549,7 +489,9 @@ async function executeStage(
     // it starts is a session the line started, named by its launch record.
     // A pass of its own starts no background task, as a drive's passes do.
     {
-      ...withoutRunTabMarker(passEnvironment(process.env, record)),
+      ...withoutRunTabMarker(
+        providerLaunch.stageEnvironment(process.env, record),
+      ),
       ...(ownPass(record) ? NO_BACKGROUND_TASKS : {}),
       [LAUNCH_VARIABLE]: id,
       [RESOLVED_PARKS_PR_ENV]: resolvedParkPr(record),
@@ -558,13 +500,18 @@ async function executeStage(
         ? { [DRIVER_REPORT_VARIABLE]: driverReportFile(id) }
         : {}),
     },
-    { ...runOptions(record), ...(owner === undefined ? {} : { owner }) },
+    {
+      ...runOptions(record),
+      ...(owner === undefined ? {} : { owner }),
+      secrets: providerLaunch.stageSecrets(record),
+    },
   );
-  return finishRun(id, record, ran);
+  return finishRun(id, record, providerLaunch.redactedRan(ran, record));
 }
 
 /** A separate process owns the stage and its exit, surviving wrapper death to stop it. */
 async function supervise(id: string, token: string): Promise<number> {
+  providerLaunch.takeHandedCredential(id);
   const record = readRecord(id);
   const wrapper = readStageClaim(id, token);
   if (
@@ -607,74 +554,6 @@ async function supervise(id: string, token: string): Promise<number> {
   });
 }
 
-/** Evaluate account startup before the exit hands its slot back to the tick. */
-function startupOf(
-  record: LaunchRecord,
-  ran: Ran,
-): {
-  startup?: StartupFailure;
-  phrase?: SignInPhrase;
-} {
-  if (
-    !ownPass(record) ||
-    !readsStartup(record.vendor) ||
-    ran.started === undefined ||
-    ran.exited === undefined
-  )
-    return {};
-  const started = ran.started;
-  const exited = ran.exited;
-  if (
-    readResult(record.id) !== null ||
-    ran.code === 0 ||
-    ran.said ||
-    passedStartupWindow(started, exited)
-  ) {
-    recordWorkingStartup(record, isoFromMs(started));
-    return {};
-  }
-  if (!quickStartupDeath(record, ran.code, started, exited)) return {};
-  let phrase: SignInPhrase | undefined;
-  const startup = failedStartup(
-    record,
-    ran.code,
-    started,
-    startupOutputOf(ran),
-    exited,
-    (found) => {
-      phrase = found;
-    },
-    ran.head,
-  );
-  const threshold = record.startupFailureThreshold ?? DEFAULT_STARTUP_THRESHOLD;
-  const deaths = recordStartupDeath(
-    record,
-    startup ?? "died",
-    isoFromMs(started),
-    threshold,
-  );
-  const at = isoFromMs(exited);
-  if (startup === "sign-in") {
-    recordAccountStartupProblem(record, "sign-in", at);
-    try {
-      forgetClaudeSignIn(record.configDir);
-    } catch (error) {
-      swallow(error, "the cached sign-in probe could not be dropped");
-    }
-    return phrase === undefined ? { startup } : { startup, phrase };
-  }
-  if (startup !== "quota" && deaths >= threshold) {
-    recordAccountStartupProblem(record, "breaker", at);
-    return { startup: "breaker" };
-  }
-  return startup === undefined ? {} : { startup };
-}
-
-/** What a stage printed at its start, where a vendor's usage notice would be. */
-function startupOutputOf(ran: Ran): string {
-  return ran.startupOutput ?? ran.output ?? "";
-}
-
 /** The session id a pass printed at its start (Codex's); Claude Code's is the one the tick minted (`sessionId`). */
 function sessionOf(record: LaunchRecord, ran: Ran): string | null {
   const harness = harnessNamed(record.vendor);
@@ -684,26 +563,18 @@ function sessionOf(record: LaunchRecord, ran: Ran): string | null {
 }
 
 /**
- * Wall an account before releasing the slot held by an unstarted session:
- * until the reset its usage notice states, else `wall_backoff` from now. The
- * notice is read before the write, so only the write's failure is the
- * wall's to absorb.
+ * Wall an account before releasing the slot held by a pass that stopped on
+ * its account (`startupWall`). The notice is read before the write, so only
+ * the write's failure is the wall's to absorb.
  */
 function recordStartupWall(
   record: LaunchRecord,
   startup: string,
   output: string,
 ): boolean {
-  const now = currentMs();
-  const notice = startup === "quota" ? startupReset(output, now) : null;
+  const wall = startupWall(record, startup, output, currentMs());
   try {
-    writeWall({
-      account: record.account,
-      vendor: record.vendor,
-      configDir: record.configDir,
-      resetAt: notice?.resetAt ?? isoFromMs(now + record.wallBackoffMs),
-      source: startupWallSource(startup, notice),
-    });
+    writeWall(wall);
     return true;
   } catch (error) {
     swallow(
@@ -712,18 +583,6 @@ function recordStartupWall(
     );
     return false;
   }
-}
-
-/** Where a startup wall's reset came from: the notice's reset, or the backoff, naming a notice clause that did not read. */
-function startupWallSource(
-  startup: string,
-  notice: ReturnType<typeof startupReset>,
-): string {
-  if (notice?.resetAt != null)
-    return `session could not start (${startup}); the usage notice's reset`;
-  if (notice?.clause != null)
-    return `session could not start (${startup}); the notice's "${notice.clause.slice(0, 80)}" did not read; wall_backoff`;
-  return `session could not start (${startup}); wall_backoff`;
 }
 
 /** Keep the wrapper's explanation or transcript before publishing the exit. */
@@ -754,14 +613,16 @@ function recordFinishedExit(
   record: LaunchRecord,
   ran: Ran,
   wallUnrecorded: boolean,
+  providerRefused = false,
 ): void {
   const { code, signal } = ran;
   try {
-    // Every read of the state database sits inside the boundary that keeps the
-    // exit evidence, so a database that refuses reads still leaves it.
+    // Every read of the state database sits inside the boundary that keeps the exit evidence, so a database that refuses reads still leaves it.
     const { startup, phrase } = startupOf(record, ran);
+    // A provider's refusal already walled the account for its own class and reset: the startup wall would replace it with `wall_backoff`.
     const startupWallUnrecorded =
       startup !== undefined &&
+      !providerRefused &&
       !recordStartupWall(record, startup, startupOutputOf(ran));
     // The report before the exit: a tick that reads the exit reads its report too.
     recordAndSay(id, record.action, startup, startupWallUnrecorded);
@@ -825,6 +686,7 @@ async function publishEnd(
 ): Promise<number> {
   const { code } = ran;
   if (ran.unconfirmed || (await driverCleanupUncertain(record, ran))) {
+    uncertainRuns.add(id);
     uncertainStage(id);
     // Unconfirmed cleanup keeps the account slot until reconciliation or clearance.
     console.error(
@@ -840,9 +702,17 @@ async function publishEnd(
   // The wall first: once the exit is published the record no longer holds its
   // slot, and a tick in between would admit the walled account.
   const wallUnrecorded = !(await wallRecorded(record, code));
-  recordFinishedExit(id, record, ran, wallUnrecorded);
+  const refusal = settleProviderEnd(record, ran);
+  recordFinishedExit(
+    id,
+    record,
+    ran,
+    wallUnrecorded || !refusal.parked,
+    refusal.refused,
+  );
+  removeProviderSessions(record, ran);
   await endSharedClaim(id);
-  await labelFollowup(id);
+  await labelFollowupRun(id);
   printKeptReport(id);
   return code ?? 1;
 }
@@ -864,31 +734,6 @@ async function endSharedClaim(id: string): Promise<void> {
     console.error(
       `jig dispatch run: the launch's end is not on its claim (${why}); the next tick writes it`,
     );
-}
-
-/**
- * A follow-up's end as its pull request's state label, now that its exit is
- * recorded: best effort, one line here when it is not written, and the next
- * tick corrects it; the wrapper's exit stays the stage's.
- */
-async function labelFollowup(id: string): Promise<void> {
-  let line: string | null;
-  let target = `the follow-up of launch record ${id}`;
-  try {
-    const ended = readEnded(id);
-    const outcome = ended === null ? null : followupEndOf(ended);
-    if (ended === null || outcome === null || ended.record.pr === null) return;
-    target = `PR #${ended.record.pr}`;
-    const label = await labelFollowupEnd({
-      slug: ended.record.repo,
-      pr: ended.record.pr,
-      outcome,
-    });
-    line = label.line;
-  } catch (error) {
-    line = defectLine(target, error);
-  }
-  if (line !== null) console.error(`jig dispatch run: ${line}`);
 }
 
 /**
@@ -951,9 +796,9 @@ async function trackerMain(slug: string, deadline: string): Promise<number> {
 
 /** `run.ts identity <harness>`: the account the named harness reads in this environment. */
 function identityMain(name: string): number {
-  const harness = harnessNamed(name);
-  const read = () => harness?.accountIdentity(process.env);
-  console.log(JSON.stringify(read() ?? resolveAccountIdentity([name])));
+  // A provider account's declared identity comes before the harness's own reading.
+  const program = harnessNamed(name)?.program ?? name;
+  console.log(JSON.stringify(resolveAccountIdentity([program])));
   return 0;
 }
 

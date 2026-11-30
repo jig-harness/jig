@@ -119,7 +119,7 @@ describe.skipIf(process.platform === "win32")(
         writeThread(
           fix.dir,
           true,
-          "<!-- coderabbit-ai-generated:v1 --> Acknowledged" +
+          "<!-- coderabbit-ai-generated:v1 -->\nAcknowledged, nothing further needed." +
             (newFinding ? "\n**Security** | **Major** | **Quick win**" : ""),
         );
         const r = runScript("resolve-thread.ts", ["PRRT_x"], fix, {

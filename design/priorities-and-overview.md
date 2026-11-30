@@ -66,7 +66,7 @@ and is built when the hub is.
 | Level | Proposed home and reader | Independence |
 | --- | --- | --- |
 | Repository | `.config/priorities.yaml`, read from the default branch by the owner host's dispatcher | Works with no site or individual record |
-| Individual | The host's individual priorities file: `$JIG_HOME/priorities.local.yaml` on a machine one person uses, or a per-person file beside the profile `serve[].profile` names on a host serving several ([ADR-0028](../docs/adr/ADR-0028-a-person-profile-stays-on-the-host.md)) | Restricts the work that host serves for the person; never published in a repository, never in the machine file |
+| Individual | The host's individual priorities file: `$JIG_HOME/priorities.local.yaml` on a machine one person uses, or a per-person file beside the profile `serve[].profile` names on a host serving several ([ADR-0028](../docs/adr/ADR-0028-a-person-profile-stays-on-the-host.md)) | Overrides, on that host, the record of each repository it names; never published in a repository, never in the machine file |
 | Site | The hub's configured priorities file, managed by its operator | Built with the hub, never required by a host; shared tracker scopes are groupings within this level |
 
 Coincident levels need one declaration: an absent level adds no restriction
@@ -77,7 +77,9 @@ A standalone site needs no repository record: its direct selectors supply
 membership and its own shares supply ranking. Referenced objective ids must
 resolve; an absent referenced record is incomplete input, never a silent
 replacement by a direct selector. A narrower level may restrict which work
-it serves; it never widens what a broader level excludes. Each level has
+it serves; it never widens what a broader level excludes. The host's
+individual record is the exception on its own host: it replaces the
+repository's record there rather than narrowing it (see below). Each level has
 its own allocation counters: a proposed start is charged once at each
 applicable level. The lowest applicable objective share is its effective
 entitlement; unused share remains unreserved rather than being
@@ -94,6 +96,19 @@ typo in a person's routine or profile never blocks allocation or breaks
 the machine file, which stays the host's list of whom it serves
 ([ADR-0028](../docs/adr/ADR-0028-a-person-profile-stays-on-the-host.md)).
 Like the weights file it is the host's own and never committed.
+
+On its host the individual record does not combine with a repository's
+record: it replaces it. When the record names a repository (a selector in
+the repository's tracker scope, directly or through a reference, or a
+reference to the repository's record), its objectives, classes, order and
+shares govern that repository's allocation, and the repository's record is
+read only to resolve its references, each taking the referenced objective's
+selectors. A person can so re-rank or replace a repository's objectives on
+their own host without a pull request. A repository the record names
+nothing of keeps its own record. The file is read failing closed
+(ADR-0028's reader rules): one that cannot be used blocks objective
+allocation on the host rather than hand it back to the repository's
+record, and the tick report says why.
 
 The `priorities` skill prepares a change through a pull request for a
 repository record, validates it, and shows the resulting shortlist diff.

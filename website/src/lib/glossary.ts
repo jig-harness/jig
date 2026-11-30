@@ -10,7 +10,8 @@
  * otherwise its anchor comes from the term before any parenthesis (`ssot`), so
  * the anchors stay short and survive a reworded expansion. The documents link to the glossary without an anchor, by the
  * term's own words in the link text; `anchorFor` finds the entry those words
- * name.
+ * name. A short text that only part of several entries' names matches names
+ * none of them, so such a link carries the entry's anchor instead.
  */
 
 export interface GlossaryEntry {
@@ -121,17 +122,58 @@ function singulars(text: string): string[] {
   return out;
 }
 
-/** An entry one of whose names starts or ends with the word, for a short link text. */
-function partialMatch(
+/** The entries one of whose names starts or ends with the word, for a short link text. */
+function partialMatches(
   entries: GlossaryEntry[],
   candidate: string,
-): GlossaryEntry | undefined {
-  if (candidate.length < 3) return undefined;
-  return entries.find((e) =>
+): GlossaryEntry[] {
+  if (candidate.length < 3) return [];
+  return entries.filter((e) =>
     e.names.some(
       (n) => n.startsWith(`${candidate} `) || n.endsWith(` ${candidate}`),
     ),
   );
+}
+
+/** The entries a link text names, and whether it names them by a whole name. */
+export interface Named {
+  entries: GlossaryEntry[];
+  /** A name equals the text (or its singular); otherwise the text is a word a name starts or ends with. */
+  exact: boolean;
+  /**
+   * Every entry the text names by part of a name, across all its singular
+   * forms, without duplicates; `entries` when the match is exact.
+   */
+  all: GlossaryEntry[];
+}
+
+/**
+ * The entries a link text names, in glossary order: those with a name equal
+ * to the text (or its singular), else those with a name that starts or ends
+ * with it. `entries` holds the first singular form that matches, and its first
+ * is the one `anchorFor` takes; `all` collects the partial matches of every form.
+ */
+export function entriesFor(entries: GlossaryEntry[], linkText: string): Named {
+  let text = linkText
+    .toLowerCase()
+    .replace(/[`*_]/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
+  text = Object.hasOwn(ALIASES, text) ? (ALIASES[text] ?? text) : text;
+  if (!text) return { entries: [], exact: false, all: [] };
+  const candidates = singulars(text);
+  for (const candidate of candidates) {
+    const exact = entries.filter((e) => e.names.includes(candidate));
+    if (exact.length) return { entries: exact, exact: true, all: exact };
+  }
+  const all = [
+    ...new Set(candidates.flatMap((c) => partialMatches(entries, c))),
+  ];
+  for (const candidate of candidates) {
+    const partial = partialMatches(entries, candidate);
+    if (partial.length) return { entries: partial, exact: false, all };
+  }
+  return { entries: [], exact: false, all };
 }
 
 /** The anchor of the entry a link text names, or null. */
@@ -139,19 +181,5 @@ export function anchorFor(
   entries: GlossaryEntry[],
   linkText: string,
 ): string | null {
-  let text = linkText
-    .toLowerCase()
-    .replace(/[`*_]/g, "")
-    .replace(/\s+/g, " ")
-    .trim();
-  text = ALIASES[text] ?? text;
-  if (!text) return null;
-  const candidates = singulars(text);
-  for (const candidate of candidates)
-    for (const e of entries) if (e.names.includes(candidate)) return e.anchor;
-  for (const candidate of candidates) {
-    const e = partialMatch(entries, candidate);
-    if (e) return e.anchor;
-  }
-  return null;
+  return entriesFor(entries, linkText).entries[0]?.anchor ?? null;
 }

@@ -82,7 +82,11 @@ export function machineFile(
 /** A launch record as an earlier tick wrote it. */
 export function earlierRecord(
   w: World,
-  fields: Partial<LaunchRecord> & Pick<LaunchRecord, "id" | "account">,
+  fields: Partial<Omit<LaunchRecord, "credentialEnv">> &
+    Pick<LaunchRecord, "id" | "account"> & {
+      /** `null` writes a record without the field, as an earlier release did. */
+      credentialEnv?: string[] | null;
+    },
 ): LaunchRecord {
   const record: LaunchRecord = {
     version: 1,
@@ -107,7 +111,9 @@ export function earlierRecord(
     command: null,
     marker: null,
     ...fields,
-  };
+    credentialEnv: fields.credentialEnv ?? [],
+  } as LaunchRecord;
+  if (fields.credentialEnv === null) delete record.credentialEnv;
   writeRecord(record, dispatchState(w));
   return record;
 }
@@ -117,14 +123,11 @@ export function claimed(
   id: string,
   identity: LaunchClaim,
   exit?: number,
+  exitAt = "2026-10-30T21:00:00.000Z",
 ): void {
   claimRecord(id, identity, dispatchState(w));
   if (exit !== undefined)
-    recordExit(
-      id,
-      { at: "2026-10-30T21:00:00.000Z", code: exit, signal: null },
-      dispatchState(w),
-    );
+    recordExit(id, { at: exitAt, code: exit, signal: null }, dispatchState(w));
 }
 
 /** Poll until `check` holds, failing past the deadline. */

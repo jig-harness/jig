@@ -393,9 +393,15 @@ describe("the drive ledger carries the envelope", () => {
   it("reads a newer envelope version as a ledger it does not read, and a foreign key as damage", () => {
     const rendered = renderLedger(ledger());
     if ("error" in rendered) throw new Error(rendered.error);
-    expect(parseLedger(rendered.body.replace('"v":1', '"v":4'))).toEqual({
+    expect(
+      parseLedger(
+        rendered.body
+          .replace('"v":1', '"v":5')
+          .replace('"ledgerVersion":1', '"ledgerVersion":5'),
+      ),
+    ).toEqual({
       kind: "unknown-version",
-      version: 4,
+      version: 5,
     });
     expect(parseLedger(rendered.body.replace('"v":1', '"v":2'))?.kind).toBe(
       "malformed",

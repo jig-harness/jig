@@ -1,3 +1,10 @@
+import {
+  HEAD,
+  HOLD,
+  RELEASED_TIMELINE,
+  runsWith,
+  seedReleasedHold,
+} from "./ci-hold-fixtures.ts";
 import { scopedStateDir } from "./scoped-state-dir.ts";
 import { stateText, writeState } from "./state-rows.ts";
 import { describe, expect, it } from "bun:test";
@@ -20,9 +27,6 @@ import { expectSpawnExit } from "../../../../lib/test-helpers/expect-spawn-exit.
 import { writeFakeProgram } from "../../../../lib/test-helpers/fake-program.ts";
 import { scriptArgv } from "../../../../lib/test-helpers/script-argv.ts";
 
-const HEAD = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
-/** The hold label and required checks of the suite's consumer configuration. */
-const HOLD = "ci:hold";
 const REQUIRED = ["code-quality-and-build", "tests", "Schema gate"];
 /** The drive suite's consumer configuration, which declares both. */
 const HOLD_OVERLAY = join(import.meta.dir, "fixtures", "overlay.yaml");
@@ -887,11 +891,7 @@ esac
     return { bin, stateDir };
   }
 
-  function invoke(
-    bin: string,
-    stateDir: string,
-    args: string[],
-  ): ReturnType<typeof Bun.spawnSync> {
+  function invoke(bin: string, stateDir: string, args: string[]) {
     return Bun.spawnSync(
       scriptArgv(
         join(import.meta.dir, "..", "scripts", "drive-state.ts"),
@@ -1144,6 +1144,7 @@ esac
     const bin = join(root, "bin");
     const stateDir = scopedStateDir(join(root, "state"));
     Bun.spawnSync(["mkdir", "-p", bin, stateDir]);
+    seedReleasedHold(stateDir);
     const gh = join(bin, "gh");
     const counter = join(root, "check-runs-calls");
     writeFileSync(counter, "0");
@@ -1169,7 +1170,7 @@ case "$1" in
   pr) printf '%s\\n' '{"state":"OPEN","headRefOid":"${HEAD}","labels":[]}' ;;
   api)
     case "$*" in
-      *timeline*) printf '%s\\n' '[[]]' ;;
+      *timeline*) printf '%s\\n' '${RELEASED_TIMELINE}' ;;
       *'/status?'*) printf '%s\\n' '[{"statuses":[]}]' ;;
       *)
         n=$(cat ${counter})
@@ -1191,7 +1192,7 @@ esac
       "--sha",
       HEAD,
     ]);
-    expect(result.exitCode).toBe(4);
+    expectSpawnExit(result, 4);
     const read = invoke(bin, stateDir, ["verified", "999"]);
     expect(new TextDecoder().decode(read.stdout).trim()).toBe("");
   });
@@ -1576,11 +1577,7 @@ esac
     return { bin, stateDir };
   }
 
-  function invoke(
-    bin: string,
-    stateDir: string,
-    requireSuccess = false,
-  ): ReturnType<typeof Bun.spawnSync> {
+  function invoke(bin: string, stateDir: string, requireSuccess = false) {
     return Bun.spawnSync(
       scriptArgv(
         join(import.meta.dir, "..", "scripts", "ci-hold.ts"),
@@ -1603,44 +1600,6 @@ esac
       },
     );
   }
-
-  const runsWith = (
-    testsConclusion: string,
-    schemaGateConclusion: string,
-  ): string =>
-    JSON.stringify([
-      {
-        check_runs: [
-          {
-            id: 1,
-            name: "code-quality-and-build",
-            head_sha: HEAD,
-            status: "completed",
-            conclusion: "success",
-            created_at: "2026-09-10T10:01:00Z",
-            started_at: "2026-09-10T10:01:00Z",
-          },
-          {
-            id: 2,
-            name: "tests",
-            head_sha: HEAD,
-            status: "completed",
-            conclusion: testsConclusion,
-            created_at: "2026-09-10T10:01:00Z",
-            started_at: "2026-09-10T10:01:00Z",
-          },
-          {
-            id: 3,
-            name: "Schema gate",
-            head_sha: HEAD,
-            status: "completed",
-            conclusion: schemaGateConclusion,
-            created_at: "2026-09-10T10:01:00Z",
-            started_at: "2026-09-10T10:01:00Z",
-          },
-        ],
-      },
-    ]);
 
   it("reports ready over a genuinely green, unheld head", () => {
     const { bin, stateDir } = fakeGh(runsWith("success", "success"));
@@ -1672,7 +1631,9 @@ esac
     // — see announce-merge-ready.ts's own
     // finalCiProof() for why it, and not drive.ts, needs this.
     const { bin, stateDir } = fakeGh(runsWith("failure", "success"));
-    expect(invoke(bin, stateDir, true).exitCode).toBe(4);
+    const result = invoke(bin, stateDir, true);
+    expectSpawnExit(result, 4);
+    expect(result.stdout.toString()).toBe("");
   });
 
   it("--require-success refuses when the Schema gate witness itself completed with a non-success conclusion", () => {
@@ -1753,97 +1714,6 @@ case "$1" in
         fi
         ;;
       *) printf '%s\\n' '${runsWith("success", "success")}' ;;
-    esac ;;
-  *) exit 1 ;;
-esac
-`,
-    );
-    expect(invoke(bin, stateDir, true).exitCode).toBe(4);
-  });
-
-  it("--require-success refuses when a required check is superseded by a NEWER skipped run only at the re-check", () => {
-    // An earlier version added the aggregate ciVerdictOf check but the
-    // re-verification only ever re-ran IT, never completedRequiredCi/the
-    // witness — and ciVerdictOf's own PASSING_CONCLUSIONS treats `skipped` as
-    // passing, unlike completedRequiredCi. So a required check superseded by a
-    // fresher SKIPPED run between the initial proof and the re-check was
-    // invisible to the re-check even though it would have failed the INITIAL
-    // proof outright. finalCiProofGreen is now the one shared predicate for
-    // both, so the re-check catches this identically.
-    //
-    // The check-runs endpoint answers with a clean, all-success set for its
-    // first two hits (the initial finalCiProofGreen call: its own
-    // checkRuns() plus the aggregate's checkRunsFor()), then a set where
-    // `tests` has been superseded by a newer SKIPPED run for every hit
-    // after that (the re-check's own finalCiProofGreen call).
-    const root = mkdtempSync(join(tmpdir(), "drive-pr-ci-hold-skip-race-"));
-    const bin = join(root, "bin");
-    const stateDir = scopedStateDir(join(root, "state"));
-    Bun.spawnSync(["mkdir", "-p", bin, stateDir]);
-    const gh = join(bin, "gh");
-    const counter = join(root, "check-runs-calls");
-    writeFileSync(counter, "0");
-    const goodRuns = runsWith("success", "success");
-    const supersededRuns = JSON.stringify([
-      {
-        check_runs: [
-          {
-            id: 1,
-            name: "code-quality-and-build",
-            head_sha: HEAD,
-            status: "completed",
-            conclusion: "success",
-            created_at: "2026-09-10T10:01:00Z",
-            started_at: "2026-09-10T10:01:00Z",
-          },
-          {
-            id: 2,
-            name: "tests",
-            head_sha: HEAD,
-            status: "completed",
-            conclusion: "success",
-            created_at: "2026-09-10T10:01:00Z",
-            started_at: "2026-09-10T10:01:00Z",
-          },
-          {
-            id: 4,
-            name: "tests",
-            head_sha: HEAD,
-            status: "completed",
-            conclusion: "skipped",
-            created_at: "2026-09-10T10:02:00Z",
-            started_at: "2026-09-10T10:02:00Z",
-          },
-          {
-            id: 3,
-            name: "Schema gate",
-            head_sha: HEAD,
-            status: "completed",
-            conclusion: "success",
-            created_at: "2026-09-10T10:01:00Z",
-            started_at: "2026-09-10T10:01:00Z",
-          },
-        ],
-      },
-    ]);
-    writeGhStub(
-      gh,
-      `#!/bin/sh
-case "$1" in
-  pr) printf '%s\\n' '{"state":"OPEN","headRefOid":"${HEAD}","labels":[]}' ;;
-  api)
-    case "$*" in
-      *timeline*) printf '%s\\n' '[[]]' ;;
-      *'/status?'*) printf '%s\\n' '[{"statuses":[]}]' ;;
-      *)
-        n=$(cat ${counter})
-        echo $((n + 1)) > ${counter}
-        if [ "$n" -lt 2 ]; then
-          printf '%s\\n' '${goodRuns}'
-        else
-          printf '%s\\n' '${supersededRuns}'
-        fi
-        ;;
     esac ;;
   *) exit 1 ;;
 esac
