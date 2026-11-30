@@ -71,7 +71,12 @@ export function scopeId(parts: {
 }): string {
   return createHash("sha256")
     .update(
-      JSON.stringify(["linear", parts.instance, parts.team, parts.credential]),
+      JSON.stringify({
+        adapter: "linear",
+        instance: parts.instance,
+        team: parts.team,
+        credential: parts.credential,
+      }),
     )
     .digest("hex")
     .slice(0, 16);
