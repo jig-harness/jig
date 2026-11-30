@@ -228,8 +228,13 @@ person's latest answer counts.
 - A card of several decisions posts several comments, one per decision,
   since a comment carries one record.
 - Where acts are on, any process running as the reader's user, or as
-  root, can open the socket and set the front's headers itself, as it can
-  run `jig send` itself; the act log records what it did.
+  root, can open the socket and set the front's headers itself, and the
+  act log records it under the login it named. That includes a session
+  the line launched, which `jig send` refuses a person's verbs when it
+  runs them itself: through the socket it reaches them, since the route
+  runs `jig send` without the line's variables. Until the
+  [pass trust boundary](../../GLOSSARY.md) tells a pass from the front,
+  turning acts on trusts every process of that user as the person.
 
 ## When to reopen
 

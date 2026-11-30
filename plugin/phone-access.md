@@ -306,6 +306,11 @@ Merging is never an act: it stays a person's act at the terminal.
    answers `403`. The loopback port has no act route: with its token,
    `/acts` there answers `404`.
 
+The socket trusts whoever can open it. Any process running as your user on
+the host, a session the line launched included, can open it and name a
+listed login itself, so turning acts on trusts every such process as you
+([ADR-0019](https://github.com/jig-harness/jig/blob/main/docs/adr/ADR-0019-the-dashboard-page-answers-as-the-person.md)).
+
 Turn acts off by removing `acts` from the machine file; the act log stays
 where it is.
 
