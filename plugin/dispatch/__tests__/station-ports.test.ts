@@ -15,8 +15,13 @@ import type {
   Tracker,
   TrackerUser,
 } from "../../skills/do-item/scripts/lib/tracker/port.ts";
+import { releaseEnded } from "../lib/actions/pickup-hold.ts";
 import { DEFAULT_LABELS } from "../lib/labels.ts";
-import { type LaunchClaim, readLaunches } from "../lib/launches.ts";
+import {
+  type LaunchClaim,
+  type LaunchRecord,
+  readLaunches,
+} from "../lib/launches.ts";
 import { readEnded, recordExit, writeRecord } from "../lib/launches.ts";
 import type { SessionsReport, Workspace } from "../lib/runtime/port.ts";
 import type { SharedContext } from "../lib/shared-launches.ts";
@@ -63,6 +68,100 @@ function inputs(fields: Partial<StationInputs> = {}): StationInputs & {
 const reasonOf = (
   r: { ok: boolean } & ({ failure: { reason: string } } | object),
 ) => ("failure" in r ? r.failure.reason : null);
+
+let batchRoots: string[] = [];
+afterEach(() => {
+  for (const root of batchRoots) {
+    closeStateDb(root);
+    rmSync(root, { recursive: true, force: true });
+  }
+  batchRoots = [];
+});
+
+function batchRoot(): string {
+  const root = mkdtempSync(join(tmpdir(), "jig-carried-batch-"));
+  batchRoots.push(root);
+  return root;
+}
+
+/** An ended batch pickup of #513, #514 and #515 whose question names no member, its pass having claimed `claimed`. */
+function wholeBatchRecord(root: string, claimed: string[]): string {
+  const record = {
+    version: 1,
+    id: "20261112T164041Z-carried",
+    token: "t",
+    account: "a",
+    action: "pickup",
+    repo: "example-org/web",
+    repoPath: "/srv/work/web",
+    configDir: "/tmp",
+    facts: "f",
+    vendor: "claude",
+    item: "#513",
+    pr: null,
+    workspace: null,
+    createdAt: "2026-11-12T16:40:41.000Z",
+    wallBackoffMs: 0,
+    replaces: null,
+    attempts: [],
+    released: false,
+    claimedItems: claimed,
+    batchItems: [
+      { key: "#513", person: "writer" },
+      { key: "#514", person: "writer" },
+      { key: "#515", person: "writer" },
+    ],
+  };
+  writeRecord(record as never, root);
+  recordExit(
+    record.id,
+    {
+      at: "2026-11-12T17:00:00Z",
+      code: 0,
+      signal: null,
+      said: "Question: Should the batch follow the shared approach?\n",
+    },
+    root,
+  );
+  return record.id;
+}
+
+const STARTED = { name: "In Progress", type: "started" };
+const PR_OPEN = { name: "PR Open", type: "started" };
+const TODO = { name: "Todo", type: "unstarted" };
+const CARRIED: WorkLinks = {
+  itemsOf: () => null,
+  prsOf: (item) => (item === "#513" ? [{ number: 793, url: "u" }] : []),
+};
+
+/** A tracker reading each key in the state `states` names, else Todo, and naming PR Open its `pr_open`; `reads` lists the keys it read. */
+function batchTracker(states: Record<string, { name: string; type: string }>): {
+  tracker: Tracker;
+  reads: string[];
+} {
+  const reads: string[] = [];
+  const tracker = {
+    getIssue: async (key: string) => {
+      reads.push(key);
+      return { identifier: key, state: states[key] ?? TODO, nativeType: null };
+    },
+    stateName: (state: string) => (state === "pr_open" ? "PR Open" : "Todo"),
+    transition: async () => undefined,
+  } as unknown as Tracker;
+  return { tracker, reads };
+}
+
+/** The plan's release of the batch's records with its anchor claimed, as each tick runs it before the answers. */
+async function planRelease(root: string): Promise<void> {
+  releaseEnded(
+    (await readLaunches(root)).records,
+    "example-org/web",
+    new Set(["#513", "#514", "#515"]),
+    new Set(["#513"]),
+    new Set(),
+    root,
+  );
+}
 
 describe("the steps on a person's answer", () => {
   it("releases a stalled pickup's claim to the state a pickup starts from", async () => {
@@ -150,62 +249,158 @@ describe("the steps on a person's answer", () => {
     }
   });
 
-  it("refuses a carried whole-batch question without a successor session", async () => {
-    const root = mkdtempSync(join(tmpdir(), "jig-carried-batch-"));
-    try {
-      const record = {
-        version: 1,
-        id: "20261112T164041Z-carried",
-        token: "t",
-        account: "a",
-        action: "pickup",
-        repo: "example-org/web",
-        repoPath: "/srv/work/web",
-        configDir: "/tmp",
-        facts: "f",
-        vendor: "claude",
-        item: "#513",
-        pr: null,
-        workspace: null,
-        createdAt: "2026-11-12T16:40:41.000Z",
-        wallBackoffMs: 0,
-        replaces: null,
-        attempts: [],
-        released: false,
-        claimedItems: ["#513"],
-        batchItems: [
-          { key: "#513", person: "writer" },
-          { key: "#514", person: "writer" },
-        ],
-      };
-      writeRecord(record as never, root);
-      recordExit(
-        record.id,
-        {
-          at: "2026-11-12T17:00:00Z",
-          code: 0,
-          signal: null,
-          said: "Question: Should the batch follow the shared approach?\n",
-        },
+  it("continues a whole-batch question behind an open pull request on the members waiting for its answer, reading each item once", async () => {
+    const root = batchRoot();
+    const id = wholeBatchRecord(root, ["#513"]);
+    await planRelease(root);
+    expect(readEnded(id, root)?.record.releasedItems).toBeUndefined();
+    const t = batchTracker({ "#513": STARTED });
+    const i = inputs({ root, tracker: t.tracker, links: CARRIED });
+    const ports = stationPorts(i);
+    const released = await ports.releasePickup("#513", id);
+    expect(released.ok ? null : released.failure).toEqual({
+      code: "carried",
+      reason:
+        "open pull request #793 carries #513, which keeps its claim; its claim is not released",
+    });
+    const continued = await ports.continueBatch?.("#513", id);
+    expect(continued).toEqual({
+      ok: true,
+      value: {
+        detail: expect.stringContaining("released #514, #515"),
+        scope: ["#514", "#515"],
+        anchor: "#513",
+        carriedBy: "open pull request #793",
+      },
+    });
+    expect(t.reads).toEqual(["#513", "#514", "#515"]);
+    expect(i.moved).toEqual([]);
+    const after = readEnded(id, root)?.record;
+    expect(after?.releasedItems).toEqual(["#514", "#515"]);
+    expect(after?.continuedItems).toEqual(["#514", "#515"]);
+    expect(after?.released).toBe(false);
+  });
+
+  it("waits, releasing nothing, while a member another launch record holds is pending or live, though no session shows it", async () => {
+    const root = batchRoot();
+    const id = wholeBatchRecord(root, ["#513"]);
+    await planRelease(root);
+    const ended = readEnded(id, root);
+    if (ended === null) throw new Error("the record did not read");
+    const { claimedItems: _claimed, ...base }: LaunchRecord = ended.record;
+    writeRecord(
+      {
+        ...base,
+        id: "20261112T170500Z-pending",
+        item: "#514",
+        batchItems: [{ key: "#514", person: "writer" }],
+      },
+      root,
+    );
+    const t = batchTracker({ "#513": STARTED });
+    const continued = await stationPorts(
+      inputs({ root, tracker: t.tracker, links: CARRIED }),
+    ).continueBatch?.("#513", id);
+    expect(reasonOf(continued ?? { ok: true })).toContain("#514");
+    expect(readEnded(id, root)?.record.releasedItems).toBeUndefined();
+  });
+
+  it("refuses a continuation whose sessions listing does not come back before the tick's deadline", async () => {
+    const root = batchRoot();
+    const id = wholeBatchRecord(root, ["#513"]);
+    await planRelease(root);
+    const t = batchTracker({ "#513": STARTED });
+    const hung = new AbortController();
+    const pending = stationPorts(
+      inputs({
         root,
-      );
-      const i = inputs({
-        root,
-        links: {
-          itemsOf: () => null,
-          prsOf: () => [{ number: 793, url: "u" }],
-        },
-      });
-      const result = await stationPorts(i).releasePickup("#513", record.id);
-      expect(result.ok).toBe(false);
-      expect(reasonOf(result)).toContain("cannot start a successor session");
-      expect(i.moved).toEqual([]);
-      expect(readEnded(record.id, root)?.record.releasedItems).toBeUndefined();
-      expect(readEnded(record.id, root)?.record.released).toBe(false);
-    } finally {
-      closeStateDb(root);
-      rmSync(root, { recursive: true, force: true });
-    }
+        tracker: t.tracker,
+        links: CARRIED,
+        sessions: () => new Promise<SessionsReport>(() => undefined),
+        bound: { signal: hung.signal, deadline: Date.now() + 60_000 },
+      }),
+    ).continueBatch?.("#513", id);
+    setTimeout(() => hung.abort(), 20);
+    const refused = await pending;
+    expect(reasonOf(refused ?? { ok: true })).toContain("did not list");
+    expect(readEnded(id, root)?.record.releasedItems).toBeUndefined();
+  });
+
+  it("continues a whole-batch question whose anchor rests in pr_open with no pull request linked", async () => {
+    const root = batchRoot();
+    const id = wholeBatchRecord(root, ["#513"]);
+    await planRelease(root);
+    const t = batchTracker({ "#513": PR_OPEN });
+    const i = inputs({ root, tracker: t.tracker });
+    const ports = stationPorts(i);
+    const released = await ports.releasePickup("#513", id);
+    expect(released.ok ? null : released.failure.code).toBe("carried");
+    const continued = await ports.continueBatch?.("#513", id);
+    expect(continued).toMatchObject({
+      ok: true,
+      value: {
+        scope: ["#514", "#515"],
+        anchor: "#513",
+        carriedBy: "its pr_open state, PR Open",
+      },
+    });
+    expect(i.moved).toEqual([]);
+    const after = readEnded(id, root)?.record;
+    expect(after?.releasedItems).toEqual(["#514", "#515"]);
+    expect(after?.released).toBe(false);
+  });
+
+  it("leaves out of the continuation a member the record already released", async () => {
+    const root = batchRoot();
+    const id = wholeBatchRecord(root, ["#513"]);
+    const ended = readEnded(id, root);
+    if (ended === null) throw new Error("the record did not read");
+    writeRecord({ ...ended.record, releasedItems: ["#515"] }, root);
+    const t = batchTracker({ "#513": STARTED });
+    const continued = await stationPorts(
+      inputs({ root, tracker: t.tracker, links: CARRIED }),
+    ).continueBatch?.("#513", id);
+    expect(continued).toMatchObject({ ok: true, value: { scope: ["#514"] } });
+    expect(t.reads).toEqual(["#513", "#514"]);
+  });
+
+  it("leaves out of the continuation a member a later pickup claimed on the tracker", async () => {
+    const root = batchRoot();
+    const id = wholeBatchRecord(root, ["#513"]);
+    await planRelease(root);
+    const t = batchTracker({ "#513": STARTED, "#515": STARTED });
+    const continued = await stationPorts(
+      inputs({ root, tracker: t.tracker, links: CARRIED }),
+    ).continueBatch?.("#513", id);
+    expect(continued).toMatchObject({ ok: true, value: { scope: ["#514"] } });
+  });
+
+  it("refuses a continuation with no member left to act on, and one whose carriage cannot be read", async () => {
+    const root = batchRoot();
+    const claimedByPass = wholeBatchRecord(root, ["#513", "#514", "#515"]);
+    const all = batchTracker({ "#513": STARTED });
+    const none = await stationPorts(
+      inputs({ root, tracker: all.tracker, links: CARRIED }),
+    ).continueBatch?.("#513", claimedByPass);
+    expect(reasonOf(none ?? { ok: true })).toContain("no member is left");
+    expect(all.reads).toEqual(["#513"]);
+    const later = batchRoot();
+    const id = wholeBatchRecord(later, ["#513"]);
+    await planRelease(later);
+    const taken = batchTracker({
+      "#513": STARTED,
+      "#514": STARTED,
+      "#515": STARTED,
+    });
+    const allTaken = await stationPorts(
+      inputs({ root: later, tracker: taken.tracker, links: CARRIED }),
+    ).continueBatch?.("#513", id);
+    expect(reasonOf(allTaken ?? { ok: true })).toContain("no member is left");
+    const unread = await stationPorts(
+      inputs({ root: later, tracker: taken.tracker, links: null }),
+    ).releasePickup("#513", id);
+    expect(unread.ok ? null : unread.failure.code).toBe("refused");
+    expect(reasonOf(unread)).toContain("cannot be told this tick");
   });
 
   it("refuses a re-arm with the stage off or the labels off, and a follow-up step with its stage off", async () => {

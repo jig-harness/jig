@@ -25,6 +25,7 @@ import {
   launchCredential,
   redactedRan,
   stageEnvironment,
+  stageSecrets,
   stampProvider,
 } from "../lib/provider-launch.ts";
 import { runStage } from "../lib/run-stage.ts";
@@ -128,7 +129,7 @@ async function main(): Promise<void> {
   const env = stageEnvironment(process.env, record);
   const spool = openSpool(record.id, () => undefined);
   const PASS = `
-  const key = process.env.ANTHROPIC_API_KEY;
+  const key = process.env.ANTHROPIC_AUTH_TOKEN;
   const { mkdirSync, writeFileSync } = require("node:fs");
   const dir = process.env.CLAUDE_CONFIG_DIR + "/projects/p";
   mkdirSync(dir, { recursive: true });
@@ -142,10 +143,12 @@ async function main(): Promise<void> {
     await runStage([process.execPath, "-e", PASS], workspace, env, {
       keepOutput: true,
       deadlineSec: 0,
+      secrets: stageSecrets(record),
     }),
+    record,
   );
   spool.write(
-    Buffer.from(`${ran.output ?? ""}\nraw ${env.ANTHROPIC_API_KEY}\n`),
+    Buffer.from(`${ran.output ?? ""}\nraw ${env.ANTHROPIC_AUTH_TOKEN}\n`),
   );
   spool.close();
   recordExit(record.id, {
@@ -179,7 +182,7 @@ async function main(): Promise<void> {
   const result: SentinelResult = {
     refusedStarted,
     started,
-    carried: env.ANTHROPIC_API_KEY,
+    carried: env.ANTHROPIC_AUTH_TOKEN,
     provider: record.provider,
     said: ran.said ?? null,
     copied: copy?.transcript ?? null,

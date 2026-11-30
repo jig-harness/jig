@@ -5,16 +5,20 @@
  *
  * It refuses to start when the settings file or the database directory is
  * readable by another user, opens the database in that directory, starts
- * the scheduled jobs' timers and the worker that runs them, binds the
- * listeners and records what each bound in `serve.json` in the database
- * directory, which `jig doctor hub` reads. It stops when its signal
- * aborts, and removes that record.
+ * the scheduled jobs' timers and the worker that runs them, installs the
+ * reporter that writes each error the hub drops on purpose through its
+ * observability port, binds the listeners and records what each bound in
+ * `serve.json` in the database directory, which `jig doctor hub` reads. It
+ * stops when its signal aborts, removes that record and puts back the
+ * reporter it replaced.
  */
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { systemClock } from "../../shared/clock.ts";
+import { type DropReporter, reportDroppedWith } from "../../shared/dropped.ts";
 import { attempt, failed, ok, type Outcome } from "../../shared/outcome.ts";
 import { currentIso } from "../../shared/time.ts";
+import type { ObservabilityPort } from "../core/observability.ts";
 import type { HubPorts } from "../core/ports.ts";
 import type { SchedulingPort } from "../core/scheduling.ts";
 import {
@@ -27,7 +31,7 @@ import { runUnit, type UnitContext } from "../core/unit.ts";
 import { createStorage } from "../storage/storage.ts";
 import { JOB_NAMES } from "./jobs.ts";
 import type { BoundListener } from "./listeners.ts";
-import { processObservability } from "./observability.ts";
+import { dropReporter, processObservability } from "./observability.ts";
 import { HUB_JOBS, workerRunner } from "./runner.ts";
 import { processScheduling } from "./scheduling.ts";
 import { processServing } from "./serving.ts";
@@ -64,6 +68,8 @@ export interface HubOptions {
     readonly names: readonly string[];
   };
   readonly stat?: StatReader;
+  /** The observability port; the process adapter's, on standard error, when absent. */
+  readonly observability?: ObservabilityPort;
 }
 
 export interface RunningHub {
@@ -134,11 +140,21 @@ export async function startHub(
   const sqlite = opened.value;
   const jobs = options.jobs ?? { module: HUB_JOBS, names: JOB_NAMES };
   const runner = workerRunner(file, jobs.module);
+  const observability = options.observability ?? processObservability();
   const base = {
     storage: createStorage(sqlite.db, sqlite),
     clock: systemClock,
-    observability: processObservability(),
+    observability,
   };
+  const own = dropReporter(observability);
+  let replaced: DropReporter | null = null;
+  let live = true;
+  // Once this hub stops, a hub that replaced this reporter and later puts it back still reaches what preceded it.
+  const reporter: DropReporter = (err, reason) => {
+    if (live) own(err, reason);
+    else replaced?.(err, reason);
+  };
+  replaced = reportDroppedWith(reporter);
   const scheduling = processScheduling({
     ports: base,
     runner,
@@ -163,6 +179,10 @@ export async function startHub(
     await runner.stop();
     sqlite.close();
     rmSync(join(settings.database, SERVE_RECORD), { force: true });
+    // Put back what it replaced only while its own reporter is the one installed.
+    live = false;
+    const current = reportDroppedWith(replaced);
+    if (current !== reporter) reportDroppedWith(current);
   };
   const started = await runUnit(
     ports,

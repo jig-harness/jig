@@ -36,6 +36,12 @@ interface NameFinder {
   exec(text: string): NameMatch | null;
 }
 
+/** A half-open source range which contains a credential. */
+export interface CredentialRange {
+  start: number;
+  end: number;
+}
+
 /** Match one maximal name run as a quoted or bare credential assignment; `null` when it is not one. */
 function matchNameCandidate(
   text: string,
@@ -284,11 +290,37 @@ function maskValues(
 
 /**
  * Exact secret values this process holds, such as a provider account's
- * credential resolved for a launch. Pattern masking cannot recognise an
- * opaque value printed alone, so every value here is replaced wherever
- * `maskCredentials` runs in this process. Values are kept in memory only.
+ * credential resolved for a launch, each with the scope it was remembered
+ * in (`openSecretScope`; `null` outside every scope). Pattern masking cannot
+ * recognise an opaque value printed alone, so every value here is replaced
+ * wherever `maskCredentials` runs in this process. Values are kept in
+ * memory only, at most `MOST_REMEMBERED` of them: past the bound the oldest
+ * is forgotten, so a caller that must mask one value whatever came after it
+ * passes that value to the mask itself (`redactExact`'s `values`).
  */
-const remembered = new Set<string>();
+const remembered = new Map<string, string | null>();
+
+/** The most exact secrets one process remembers. */
+export const MOST_REMEMBERED = 256;
+
+/** The scope a secret remembered now belongs to; `null` outside every scope. */
+let scope: string | null = null;
+
+/**
+ * Open the scope `name` (a launch's): every secret remembered until the
+ * returned release runs is forgotten then, unless it was remembered outside
+ * the scope first. Scopes nest: the release restores the scope in force
+ * before.
+ */
+export function openSecretScope(name: string): () => void {
+  const before = scope;
+  scope = name;
+  return () => {
+    for (const [value, owner] of remembered)
+      if (owner === name) remembered.delete(value);
+    if (scope === name) scope = before;
+  };
+}
 
 /**
  * The variable a launch names the environment variables in that hold a
@@ -306,9 +338,17 @@ export function isMaskable(value: string): boolean {
   return value.length >= SHORTEST_EXACT;
 }
 
-/** Remember `value` as a secret this process holds, so every mask replaces it. */
+/** Remember `value` as a secret this process holds, in the scope open now, so every mask replaces it until that scope is released. */
 export function rememberSecret(value: string): void {
-  if (isMaskable(value)) remembered.add(value);
+  if (!isMaskable(value)) return;
+  // A value first remembered outside a scope stays outside it; either way it is now the newest.
+  const owner = remembered.has(value) ? (remembered.get(value) ?? null) : scope;
+  remembered.delete(value);
+  remembered.set(value, owner);
+  for (const oldest of remembered.keys()) {
+    if (remembered.size <= MOST_REMEMBERED) break;
+    remembered.delete(oldest);
+  }
 }
 
 /** The exact secrets this process masks: the remembered ones and the values of the variables `SECRET_VARIABLES` names. */
@@ -319,9 +359,42 @@ function exactSecrets(): string[] {
     .map((name) => env[name.trim()] ?? "")
     .filter((value) => value.length >= SHORTEST_EXACT);
   // The longest first, so a secret that contains another is replaced whole.
-  return [...new Set([...remembered, ...named])].sort(
+  return [...new Set([...remembered.keys(), ...named])].sort(
     (a, b) => b.length - a.length,
   );
+}
+
+/** Find credential-bearing source ranges without first rewriting their neighbours. */
+export function credentialRanges(text: string): CredentialRange[] {
+  const ranges: CredentialRange[] = [];
+  const addNamed = (finder: NameFinder) => {
+    const quoted = new RegExp(QUOTED, "y");
+    const plain = /\S+/y;
+    finder.lastIndex = 0;
+    for (let match = finder.exec(text); match; match = finder.exec(text)) {
+      const at = match.index + match[0].length;
+      const end = matchValueEnd(text, at, quoted, plain, true);
+      if (end < 0) continue;
+      ranges.push({ start: match.index, end });
+      finder.lastIndex = end;
+    }
+  };
+  addNamed(nameFinder(true));
+  addNamed(nameFinder(false));
+  const patterns = [
+    /\b(?:Bearer|Basic)\s+[A-Za-z0-9._~+/=-]{8,}/gi,
+    /\b(?:gh[pousr]_|github_pat_|sk-|xox[abp]-|lin_api_)[A-Za-z0-9_-]{8,}/g,
+    /\beyJ[A-Za-z0-9_-]{4,}\.[A-Za-z0-9_-]{4,}\.[A-Za-z0-9_-]*/g,
+  ];
+  for (const pattern of patterns)
+    for (let match = pattern.exec(text); match; match = pattern.exec(text))
+      ranges.push({ start: match.index, end: match.index + match[0].length });
+  for (const value of exactSecrets())
+    for (let start = text.indexOf(value); start >= 0; ) {
+      ranges.push({ start, end: start + value.length });
+      start = text.indexOf(value, start + 1);
+    }
+  return ranges;
 }
 
 /** Replace every occurrence of each of `values` (and of every secret this process holds) in `text` with `mark`. */

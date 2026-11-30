@@ -172,7 +172,11 @@ Its timers also keep the plugin on its channel's newest version. A pinned
 machine stays where it is. A machine whose jobs an older release installed
 runs `jig upgrade` once to turn this on.
 The dispatcher starts sessions through a [session runtime](GLOSSARY.md).
-Orca is the first, and another runtime joins by implementing the same
+Each host picks one in the file where it says what it dispatches, its
+[machine dispatch file](GLOSSARY.md). Orca is one. On Linux and macOS, the other runs each session through the
+host's service manager in a plain Git worktree, with no workspace app: the
+[process runtime](GLOSSARY.md). Orca is the default until the process runtime has run on a dispatching
+host, a change the [roadmap](ROADMAP.md) holds. Another runtime joins by implementing the same
 interface. In Orca, a [plugin](https://github.com/jig-harness/orca-plugin)
 shows the line in the status bar and opens a panel on the person's inbox,
 where they answer a park. It also refuses a launch into a worktree `jig gc`
