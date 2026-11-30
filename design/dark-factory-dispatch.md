@@ -1402,7 +1402,15 @@ exit. Natural failures and pass deadlines use those ownership records too:
 released cleanup or a drive that never acquired ownership can release its
 slot, while unreadable ownership evidence holds it for a person.
 A host restart with a verifiable boot identity proves those processes ended;
-otherwise a person checks the work before clearing the record. Legacy wrapper-only claims retain their
+otherwise a person checks the work before clearing the record. A pickup's
+record held only for want of a cleanup witness, whose wrapper, supervisor
+and child this host judges all gone, reads as died instead: nothing of it is
+left to hold its item or its account's slot, so a claimed item it held takes
+the stalled-pickup path. A pickup that records of unknown state alone have
+held for longer than the stranded-hold bound (30 minutes) is notified to a
+person as needing them, once per record (once for a batch), naming the
+record, what to settle first where a process may still run, and
+`jig dispatch clear`, as a drive's stranded hold is. Legacy wrapper-only claims retain their
 earlier interpretation. A record that has neither a process
 identity nor an agent id is **pending**: it holds its stage and slot, and
 its launch is retried only under its own token, which the tick hands

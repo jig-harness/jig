@@ -711,6 +711,31 @@ export function strandedHoldNotice(
   };
 }
 
+/** A pickup a launch nobody can show running still holds (`stranded-pickups.ts`), keyed by what holds it, so it is sent once for that hold. */
+export function strandedPickupNotice(
+  slug: string,
+  target: string,
+  hold: {
+    record: string;
+    /** What it holds, after "holds": the item, or the batch's members. */
+    holds: string;
+    account: string;
+    why: string;
+    heldSince: string;
+    settle: string;
+    acts: string[];
+  },
+): Notice {
+  return {
+    ...notice(`${slug} ${target} held by launch record ${hold.record}`, [
+      `${target}: the pickup launch record ${hold.record} holds ${hold.holds} and a launch slot of account ${hold.account}, and whether its process runs is unknown: ${hold.why}. It has held it since ${hold.heldSince}.`,
+      hold.settle,
+    ]),
+    address: formatAddress({ station: "pickup", repo: slug, key: target }),
+    ...(hold.acts.length === 0 ? {} : { acts: hold.acts }),
+  };
+}
+
 /** A cause a pickup raises (a stalled pickup, a double claim, a session waiting), in the plan's own words. */
 export function pickupNotice(
   slug: string,

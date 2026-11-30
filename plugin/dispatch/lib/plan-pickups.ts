@@ -31,6 +31,11 @@
  *   need. One a recently merged pull request links is quiet too, for its
  *   follow-up. A linked pull request with no drive, or a drive that did not
  *   read, leaves the stall need, which names it.
+ * - An item only this machine's launch records of unknown state hold, the
+ *   newest older than the stranded-hold bound, is a need naming the record
+ *   and the `jig dispatch clear` that ends it (`stranded-pickups.ts`); it is
+ *   still held. A pickup record whose processes are proved gone reads as
+ *   died, so it holds nothing and its claimed item is idle as above.
  * - A session this machine launched that the runtime reports waiting for
  *   longer than `dispatch.blocked_after` is reported; it keeps its slot.
  * - An item whose latest pickup pass ended on a question, without recording
@@ -94,6 +99,7 @@ import {
   waitForBatchAnchor,
 } from "./batch-siblings.ts";
 import { relaunched, relaunchStep } from "./pickup-relaunch.ts";
+import { strandedPickup, strandedRaised } from "./stranded-pickups.ts";
 import { lockWaitStop } from "./pickup-lock-wait.ts";
 import type { TreeReader } from "./pickup-tree.ts";
 import {
@@ -266,8 +272,43 @@ function sessionsHolding(
   const held = holding(input.sessions, joined);
   const { count, evidence, who } = sessionsFor(item.key, held, input.launches);
   if (count <= 1) return { held, count, evidence };
+  // Records of unknown state alone hold it, with no session running: once
+  // past the bound that is a stranded hold with its clear remedy, not a
+  // double claim.
+  if (held.kind !== "running") {
+    const need = strandedPickup(
+      input.slug,
+      item.key,
+      input.launches,
+      input.nowMs,
+      plan.actions,
+    );
+    if (need !== null) {
+      plan.actions.push(need);
+      return null;
+    }
+    if (strandedRaised(item.key, input.launches, plan.actions)) return null;
+  }
   plan.actions.push(doubleClaim(input.slug, item, count, evidence, who));
   return null;
+}
+
+/** The need of a pickup only launch records of unknown state hold, past the bound (`stranded-pickups.ts`), where no running session joins to it. */
+function raiseStranded(
+  key: string,
+  held: Holding,
+  input: PickupInput,
+  plan: PickupPlan,
+): void {
+  if (held.kind === "running") return;
+  const need = strandedPickup(
+    input.slug,
+    key,
+    input.launches,
+    input.nowMs,
+    plan.actions,
+  );
+  if (need !== null) plan.actions.push(need);
 }
 
 /** Plan one wanted item: a double claim, a hold, a running session, a stopped pickup or a fresh one. */
@@ -296,6 +337,7 @@ function planWanted(
       reason: hold.why,
       evidence: { record: hold.record.record.id },
     });
+    raiseStranded(item.key, held, input, plan);
     return;
   }
   // A stopped pickup's need is only a notification: it still goes out where
@@ -564,6 +606,7 @@ function planClaimed(
       class: "claimed",
       why: `in ${item.state}, a session holds it: ${evidence}`,
     });
+    raiseStranded(item.key, held, input, plan);
     return;
   }
   if (

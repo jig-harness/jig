@@ -27,6 +27,30 @@ export function latestDeaths(records: ReadRecord[]): Set<string> {
   );
 }
 
+/** Why a pickup whose supervised stage ended without a cleanup witness, with every recorded process gone, reads as died. */
+export const PICKUP_GONE =
+  "its wrapper, supervisor and stage process are all gone on this host, and it recorded no exit";
+
+/**
+ * Whether a pickup held for want of a cleanup witness has every recorded
+ * process (its wrapper, supervisor and stage child) judged gone on this
+ * host: nothing of it is left to hold its item or its account's slot, so
+ * its claimed item takes the stalled-pickup path. One with a process alive,
+ * or one that could not be judged, still holds.
+ */
+function pickupGone(
+  state: Extract<LaunchState, { kind: "unknown" }>,
+  record: LaunchRecord,
+): boolean {
+  return (
+    record.action === "pickup" &&
+    state.reason === UNCONFIRMED_CLEANUP &&
+    state.liveProcess === undefined &&
+    state.unjudged !== true &&
+    state.wallUnrecorded !== true
+  );
+}
+
 /**
  * A supervised launch whose wrapper ended with no exit written is held for
  * want of a cleanup witness; the wrapper's own evidence that it could not
@@ -38,6 +62,12 @@ export function witnessedState(
   record: LaunchRecord,
   root: string,
 ): LaunchState {
+  if (state.kind === "unknown" && pickupGone(state, record))
+    return {
+      kind: "died",
+      reason: PICKUP_GONE,
+      process: state.process,
+    };
   if (
     state.kind === "unknown" &&
     state.reason === UNCONFIRMED_CLEANUP &&
