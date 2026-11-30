@@ -363,11 +363,12 @@ function refreshConnection(
  * copy migrated it additively, refused (`newer-schema`, its reason naming
  * the database's version, the reader it needs and this copy's) when it needs
  * a newer reader. A connection is reopened when the file it was opened on has
- * been removed or replaced.
+ * been removed or replaced, or when `openReader` opened it read-only.
  */
 export function openDatabase(spec: DatabaseSpec): Outcome<Database, OpenCode> {
   const sourceRefusal = sourceDatabaseRefusal(spec.path);
   if (sourceRefusal !== null) return sourceRefusal;
+  if (connections.get(spec.path)?.readOnly === true) closeDatabase(spec.path);
   const reused = cached(spec.path);
   if (reused !== null) return refreshConnection(reused, spec);
   const opened = connect(spec);

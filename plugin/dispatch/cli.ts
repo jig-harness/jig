@@ -866,6 +866,7 @@ function isRunAction(args: Subcommand): args is RunAction {
 function runAction(args: RunAction): number | Promise<number> {
   if (args.action === "line") return lineMain();
   if (args.action === "clear") return clearMain(args.record);
+  if (!args.takeOver) enterReader();
   return attachMain(args.record, { takeOver: args.takeOver });
 }
 

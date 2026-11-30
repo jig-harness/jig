@@ -211,7 +211,7 @@ describe("the state database", () => {
       version: breaking,
       min_reader: minimumReader(MIGRATIONS, breaking),
     });
-    await w.dispatch(["log"]);
+    expectSpawnExit(await w.dispatch(["log"]), 0, "jig dispatch log");
     const after = connect(w);
     expect(after.query("PRAGMA user_version").get()).toEqual({
       user_version: breaking,

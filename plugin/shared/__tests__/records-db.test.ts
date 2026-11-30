@@ -327,6 +327,20 @@ describe("openReader", () => {
     closeDatabase(path);
   });
 
+  it("gives way to openDatabase in the same process, which migrates on a writable connection", () => {
+    const path = fresh();
+    expect(openDatabase({ path, migrations: [V1] }).ok).toBe(true);
+    closeDatabase(path);
+    const spec = { path, migrations: [V1, V2_BREAKING] };
+    expect(openReader(spec).ok).toBe(true);
+    const writable = openDatabase(spec);
+    expect(writable.ok).toBe(true);
+    if (!writable.ok) return;
+    writable.value.run("INSERT INTO things (label) VALUES ('kept')");
+    expect(schemaVersion(path)).toBe(2);
+    closeDatabase(path);
+  });
+
   it("refuses a database that needs a newer reader, as openDatabase does", () => {
     const path = fresh();
     expect(openDatabase({ path, migrations: [V1, V2_BREAKING] }).ok).toBe(true);
