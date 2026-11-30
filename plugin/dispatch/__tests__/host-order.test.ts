@@ -382,23 +382,31 @@ describe("the apply phase under the host's turns", () => {
   });
 
   it("does not treat a later request as passing over an earlier start of the same repository", async () => {
-    const order: HostStart[] = [
+    const turns = cooperativeTurns([
       { repo: "/a", target: "#1" },
       { repo: "/b", target: "#2" },
       { repo: "/a", target: "#3" },
-    ];
-    const turns = cooperativeTurns(order);
-    const state = { hostTurn: turns.turn };
+    ]);
     const seen: string[] = [];
-    await turns.run(
-      [
-        repository("/a", ["#3", "#1"], state, (n) => seen.push(n)),
-        repository("/b", ["#2"], state, (n) => seen.push(n)),
-      ].map((r) => ({
-        repo: r.repo as string,
-        run: () => r.apply("background"),
-      })),
-    );
+    // /a asks for #3 before #1, so the later request really is sent first.
+    await turns.run([
+      {
+        repo: "/a",
+        run: async () => {
+          await turns.turn.wait("/a", "#3");
+          seen.push("/a:#3");
+          await turns.turn.wait("/a", "#1");
+          seen.push("/a:#1");
+        },
+      },
+      {
+        repo: "/b",
+        run: async () => {
+          await turns.turn.wait("/b", "#2");
+          seen.push("/b:#2");
+        },
+      },
+    ]);
     // The repository owing the earliest start goes first; #2 never overtakes #1.
     expect(seen.indexOf("/a:#1")).toBeLessThan(seen.indexOf("/b:#2"));
   });
