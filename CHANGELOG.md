@@ -404,6 +404,17 @@ changes are marked **Breaking** and say what a consumer changes.
 - M0's skill-invocation fallback gate recognizes generated-file exemption banners
   within the first 5 lines after a leading frontmatter block of any length.
 
+## [0.341.0] - 2026-11-30
+
+### Added
+
+- The dispatch dashboard's *What needs you* now shows a parked or stopped
+  drive's closing report, as it already did for a pickup and a follow-up:
+  the need carries what the drive concluded, and the question it parked on
+  while that park is still unanswered, from the re-arm or takeover launch
+  whose driver wrote the stop. A drive that left no report, or whose stop
+  another driver wrote, shows none.
+
 ## [0.340.0] - 2026-11-30
 
 ### Added
@@ -12278,7 +12289,8 @@ warns.**
 - First packaged release of the `resolve-review-comments` skill, installed per
   worktree from a pinned release.
 
-[Unreleased]: https://github.com/jig-harness/jig/compare/v0.340.0...HEAD
+[Unreleased]: https://github.com/jig-harness/jig/compare/v0.341.0...HEAD
+[0.341.0]: https://github.com/jig-harness/jig/compare/v0.340.0...v0.341.0
 [0.340.0]: https://github.com/jig-harness/jig/compare/v0.339.0...v0.340.0
 [0.339.0]: https://github.com/jig-harness/jig/compare/v0.338.1...v0.339.0
 [0.338.1]: https://github.com/jig-harness/jig/compare/v0.338.0...v0.338.1
