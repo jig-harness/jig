@@ -61,6 +61,9 @@ it("records the sweep, a wake's requesters, the jig command and another launcher
     JIG_STARTED_BY: "wake:send, probe:forge,wake:send",
   });
   expect(both.receipt.startedBy).toBe("wake:send,probe:forge");
+  // A name past the limit is shortened, never dropped.
+  const long = await started({ JIG_STARTED_BY: "x".repeat(400) });
+  expect(long.receipt.startedBy).toBe("x".repeat(300));
   const command = await started({ JIG_STARTED_BY: "command" });
   expect(command.receipt.startedBy).toBe("command");
   const plugin = await started({ JIG_STARTED_BY: "orca-plugin" });

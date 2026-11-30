@@ -78,8 +78,11 @@ export function broughtBy(startedBy: string | undefined): boolean {
   return tickCauses(startedBy).some(brings);
 }
 
-/** The leading causes whose joined value fits `NAME_LIMIT`: a cause is kept whole or left out, never cut. */
+/** The leading causes whose joined value fits `NAME_LIMIT`: a later cause is kept whole or left out, and a first one longer than the limit is shortened to it. */
 function wholeCauses(causes: readonly string[]): string[] {
+  const [first] = causes;
+  if (first !== undefined && first.length > NAME_LIMIT)
+    return [first.slice(0, NAME_LIMIT)];
   const kept: string[] = [];
   for (const cause of causes) {
     if (joinCauses([...kept, cause]).length > NAME_LIMIT) break;
