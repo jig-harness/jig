@@ -82,6 +82,7 @@ import type {
   ClaimedItem,
   DispatchSection,
   DrivenPr,
+  Evidence,
   HolderReading,
   LedgerClass,
   MarkedPr,
@@ -426,6 +427,25 @@ function unreportedNeed(slug: string, pr: DrivenPr, wanted: Action): Recover {
   });
 }
 
+/** The launch whose driver wrote the stop a drive's notification is about; `null` for a re-arm, or a stop no launch of this host's wrote. */
+function notifiedStop(
+  cause: NotifyCause | undefined,
+  pr: DrivenPr,
+  launches: ReadRecord[],
+): ReadRecord | null {
+  return cause === undefined ? null : stoppingLaunch(pr, launches);
+}
+
+/** A drive action's evidence: the pull request's, and what the stopping launch's closing report says. */
+function driveEvidence(pr: DrivenPr, stop: ReadRecord | null): Evidence {
+  return {
+    url: pr.url,
+    head: pr.head,
+    ...pr.evidence,
+    ...driveReportEvidence(stop),
+  };
+}
+
 /** A re-arm's ledger facts, or a notification's cause and message; `stop` is the launch whose driver wrote the notified stop (`drive-report-need.ts`). */
 function stageFields(
   slug: string,
@@ -766,18 +786,13 @@ function planDrive(
   }
   const cause = taken ? undefined : NOTIFY.get(pr.class);
   const staged = unread === null ? pr : { ...pr, why: unread };
-  const stop = cause === undefined ? null : stoppingLaunch(staged, launches);
+  const stop = notifiedStop(cause, staged, launches);
   const action: Action = {
     stage: cause === undefined ? "rearm" : "notify",
     target,
     record: "forge",
     reason: unread ?? wantReason(pr, takeover, foreign, holder, gone),
-    evidence: {
-      url: pr.url,
-      head: pr.head,
-      ...pr.evidence,
-      ...driveReportEvidence(stop),
-    },
+    evidence: driveEvidence(pr, stop),
     ...stageFields(slug, staged, cause, stop),
     ...takeoverFields(takeover, foreign, holder, gone),
   };
