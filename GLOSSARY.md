@@ -1481,6 +1481,8 @@ make, use the entry's term instead.
   but is stuck (alive with no progress) or dead with nothing left unpushed;
   it is refused against a driver that is making progress
   ([drive-pr](plugin/skills/drive-pr/README.md#picking-up-a-stopped-drive)).
+  A person's take-over of a dispatched run is another act, by another
+  actor: see [*attach and take-over*](#attach-and-take-over).
 - **Round ceiling** — the most review rounds (distinct reviewed heads) one
   pull request may spend under a *PR drive loop*, counted across every
   launch, *re-arm and takeover* (`drive.max_total_rounds`, 8 by default). A
@@ -2727,7 +2729,7 @@ make, use the entry's term instead.
   Orca is its first implementation
   ([ADR-0011](docs/adr/ADR-0011-the-dispatcher-targets-orca-first.md)); a
   *workspace runtime* becomes another by implementing the same methods. The
-  planned *process runtime* implements them with no workspace app at all.
+  *process runtime* implements them with no workspace app at all.
 - **Program status** — the state a program reports to its own terminal
   through [OSC (Operating System Command) 7501](https://www.superlogical.com/rex/docs/build/program-status):
   `idle`, `working`, `blocked`, `done` or `error`. A blocked report can say
@@ -2771,10 +2773,33 @@ make, use the entry's term instead.
   ([plugin/README.md](plugin/README.md#the-closing-report)).
 - **Process runtime** — a *session runtime* that runs a *headless pass* as
   a plain managed process in a git worktree Jig opens itself, with no
-  terminal and no desktop app; a host chooses it in its machine dispatch
-  file. Designed in
-  [design/dispatched-sessions.md](design/dispatched-sessions.md#the-process-runtime),
-  [ROADMAP.md](ROADMAP.md) item 51.
+  terminal and no desktop app, through the host's service manager. It runs
+  on Linux and macOS, not on native Windows. A host chooses it with
+  `runtime: process` in its *machine dispatch file*
+  ([configuration](plugin/CONFIGURATION.md#the-machines-dispatch-file)); Orca stays the default until the process runtime
+  has run on a dispatching host. Its design is in
+  [design/dispatched-sessions.md](design/dispatched-sessions.md#the-process-runtime).
+- **Machine dispatch file** — the one file on a host that says what its
+  *dispatcher* starts: which repositories and stages, on which accounts,
+  through which *session runtime*. Only the host sets it; a repository
+  cannot (`~/.jig/dispatch.yaml` by default,
+  [plugin/CONFIGURATION.md](plugin/CONFIGURATION.md#the-machines-dispatch-file)).
+
+<a id="attach-and-take-over"></a>
+
+- **Attach and take-over (of a dispatched run)** — what a person does to a
+  run the *dispatcher* started on the *process runtime*, from any shell on
+  the host with `jig dispatch attach <record> [--take-over]`. **Attaching**
+  follows the run: it prints the run's worktree, account and stage, then
+  its output until it ends, and leaving it leaves the run going. A
+  **take-over** hands the run to the person: it first holds the run's pull
+  request or item in the person's name so no tick starts anything on it,
+  then stops the run, records its end `by: person` (which frees the
+  account's slot), and prints the command that resumes the agent session in
+  the worktree, without running it. It differs from a drive's *takeover*
+  (*re-arm and takeover*), where a new driver replaces a stuck one and the
+  work goes on unattended; here a person takes the work out of the line
+  ([plugin/README.md](plugin/README.md#the-dispatcher)).
 - **Factory identity** — the tracker user a repository assigns an item to
   when the *dispatcher* should pick it up. An item assigned to it and in
   one of the repository's dispatch states is started, when a person with
