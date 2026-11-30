@@ -217,6 +217,8 @@ export interface LaunchRecord extends RoutineFields {
   /** A pickup's ended record no longer holds its item: the item left the dispatch states since; `releasedItems` lists the batch members a person's answer released alone. */
   released: boolean;
   releasedItems?: string[];
+  /** The members a whole-batch answer's continuation released to act on, kept apart from the members released because they left the queue. */
+  continuedItems?: string[];
   /** A pickup's members seen claimed (in progress) after the record ended: each releases only after it returns to the dispatch states. Absent until then. */
   claimedItems?: string[];
   /** @deprecated Kept for records written before claimedItems tracked batch members separately. */

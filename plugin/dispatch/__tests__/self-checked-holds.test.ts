@@ -1,8 +1,9 @@
 /**
  * What waits on a person and what the tick settles itself. A pickup hold
  * whose dependency the tick reads is a Queue row; a hold a person releases
- * is listed among what waits on one. A whole-batch question on an anchor an
- * open pull request carries releases the members its pass never claimed.
+ * is listed among what waits on one. Behind an anchor an open pull request
+ * carries, or that rests in `pr_open`, the members a whole-batch question's
+ * pass never claimed wait for its answer like any other.
  */
 import { afterEach, describe, expect, it } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
@@ -17,8 +18,6 @@ import {
   unplacedQueueFields,
 } from "../lib/person-pickup-holds.ts";
 import { closeStateDb } from "../lib/state.ts";
-import { carriedAnchors } from "../lib/tick-plan.ts";
-import type { StalledPrInput } from "../lib/stalled-pr.ts";
 import { input, report } from "./line-fixtures.ts";
 
 const AT = "2026-11-03T12:25:00.000Z";
@@ -140,69 +139,33 @@ function wholeBatchQuestion(): ReadRecord {
   } as unknown as ReadRecord;
 }
 
-function releaseWith(carried: ReadonlySet<string>): ReadRecord {
+/** One tick's release with `claimed` in progress and `wanted` among the dispatch states. */
+function releaseWith(claimed: string[], wanted: string[]): ReadRecord {
   const dir = mkdtempSync(join(tmpdir(), "jig-self-checked-"));
   roots.push(dir);
   const read = wholeBatchQuestion();
-  releaseEnded(
-    [read],
-    SLUG,
-    new Set(["#924", "#925"]),
-    new Set(["#923"]),
-    new Set(["#924", "#925"]),
-    dir,
-    new Set(),
-    false,
-    carried,
-  );
+  for (let tick = 0; tick < 2; tick++)
+    releaseEnded(
+      [read],
+      SLUG,
+      new Set(wanted),
+      new Set(claimed),
+      new Set(wanted),
+      dir,
+    );
   return read;
 }
 
-describe("the members of a batch whose whole-batch question sits on a carried anchor", () => {
-  it("are released while the anchor keeps its claim", () => {
-    const read = releaseWith(new Set(["#923"]));
-    expect(read.record.releasedItems).toEqual(["#924", "#925"]);
-    expect(read.record.released).toBe(false);
-  });
-
-  it("stay held while no open pull request carries the anchor", () => {
-    const read = releaseWith(new Set());
+describe("the members of a batch whose whole-batch question sits on an anchor that keeps its claim", () => {
+  it("wait for the answer while an open pull request carries the anchor or it rests in pr_open", () => {
+    const read = releaseWith(["#923"], ["#924", "#925"]);
     expect(read.record.releasedItems).toBeUndefined();
-  });
-});
-
-describe("the tick's carried anchors, read from the repository's pr_open state", () => {
-  const prOpen = {
-    prs: [],
-    carried: new Map(),
-    prOpen: () => "PR Open",
-  } as unknown as StalledPrInput;
-  const anchor = { key: "#923", title: "t", state: "PR Open" };
-
-  it("name an anchor in pr_open with no matched pull request, which releases its unclaimed members", () => {
-    const carried = carriedAnchors([], [anchor], prOpen);
-    expect([...carried]).toEqual(["#923"]);
-    const read = releaseWith(carried);
-    expect(read.record.releasedItems).toEqual(["#924", "#925"]);
     expect(read.record.released).toBe(false);
   });
 
-  it("leave the members held when the anchor is not in pr_open", () => {
-    const carried = carriedAnchors(
-      [],
-      [{ ...anchor, state: "In Progress" }],
-      prOpen,
-    );
-    expect(carried.size).toBe(0);
-    expect(releaseWith(carried).record.releasedItems).toBeUndefined();
-  });
-
-  it("add the plan's quiet carried rows beside it", () => {
-    const carried = carriedAnchors(
-      [{ class: "claimed-carried", target: "#923" }],
-      [],
-      undefined,
-    );
-    expect([...carried]).toEqual(["#923"]);
+  it("are freed once the anchor leaves the dispatch states, as when its pull request merges", () => {
+    const read = releaseWith([], ["#924", "#925"]);
+    expect(read.record.releasedItems).toEqual(["#923"]);
+    expect(read.record.released).toBe(true);
   });
 });

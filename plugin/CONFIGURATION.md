@@ -1994,7 +1994,13 @@ one that ended on a question holds the members the question names, and
 releases the unclaimed rest at once, whether or not it claimed any. A
 question that names no member is about the whole batch: it is one need, on
 the batch's anchor, the other members wait on it with no need of their own,
-and answering it releases every member the pass never claimed. A
+and answering it releases every member the pass never claimed. When an
+open pull request carries the anchor, or the anchor rests in `pr_open`, the
+members wait on the question all the same and the anchor keeps its claim:
+the answer releases the members no session holds and the tracker reads
+unclaimed, and the next pickup of one of them is handed the answer, to act
+on for those members alone, its launch record holding them while it runs; a
+launch the anchor is part of never is. A
 person's label (`jig:hold`, the human-in-the-loop or
 manual-operations label) that holds the item, in a served person's queue or
 the ready pool, while it is not claimed releases its record too: once the
