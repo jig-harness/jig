@@ -2948,7 +2948,7 @@ tracker reads (`localHold` in `launchOne`), so a launch the load still holds
 spends no read of its item. It does so in the act phase, after the observe
 phase has read every repository's tracker queue and pull requests, so a
 gauge wake costs a woken tick its observe reads whether or not the launch
-can start.
+can start (#2210 asks for the load to be judged first).
 
 The Orca plugin's wake-ups ([Waking the dispatcher](orca-integration.md))
 are the same events told by the runtime; the loop is their reconcile on the
