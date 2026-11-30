@@ -930,34 +930,64 @@ function cadenceAction(
   });
 }
 
-/** A subcommand's run: everything but the tick. */
-function subcommandMain(
-  args: Subcommand,
-  script: string,
-): number | Promise<number> {
+type RecordAction = Extract<
+  Subcommand,
+  { action: "result" | "report" | "release-owed" }
+>;
+
+const RECORD_ACTIONS: ReadonlySet<string> = new Set([
+  "result",
+  "report",
+  "release-owed",
+]);
+
+function isRecordAction(args: Subcommand): args is RecordAction {
+  return RECORD_ACTIONS.has(args.action);
+}
+
+/** The subcommands that settle a record created for one dispatcher run. */
+function recordAction(args: RecordAction): number | Promise<number> {
   if (args.action === "result")
     return guardedResult(args.record, args.token, () =>
       sessionResultMain(args),
     );
   if (args.action === "report")
     return reportFileMain(args.record, args.token, args.file);
-  if (args.action === "release-owed")
-    return releaseOwedMain(
-      args.record,
-      args.token,
-      args.tag,
-      args.item,
-      args.state,
-    );
+  return releaseOwedMain(
+    args.record,
+    args.token,
+    args.tag,
+    args.item,
+    args.state,
+  );
+}
+
+type ObservationAction = Extract<Subcommand, { action: "receipts" | "log" }>;
+type OtherSubcommandAction = Exclude<Subcommand, RecordAction>;
+
+const OBSERVATION_ACTIONS: ReadonlySet<string> = new Set(["receipts", "log"]);
+
+function isObservationAction(args: Subcommand): args is ObservationAction {
+  return OBSERVATION_ACTIONS.has(args.action);
+}
+
+/** The read-only commands that show receipts or the dispatcher log. */
+function observationAction(args: ObservationAction): number {
   if (args.action === "receipts") return showReceipts(args.runId);
-  if (args.action === "log") {
-    enterReader();
-    return logMain({
-      jsonl: args.jsonl,
-      acceptance: args.acceptance,
-      ...(args.since === undefined ? {} : { since: args.since }),
-    });
-  }
+  enterReader();
+  return logMain({
+    jsonl: args.jsonl,
+    acceptance: args.acceptance,
+    ...(args.since === undefined ? {} : { since: args.since }),
+  });
+}
+
+/** Every subcommand that does not settle a run record. */
+function otherSubcommandAction(
+  args: OtherSubcommandAction,
+  script: string,
+): number | Promise<number> {
+  if (isObservationAction(args)) return observationAction(args);
   if (isRunAction(args)) return runAction(args);
   if (args.action === "probe" || args.action === "sweeps")
     return cadenceAction(args);
@@ -974,6 +1004,16 @@ function subcommandMain(
     script,
     args.uninstall ? null : machineFile(),
   );
+}
+
+/** A subcommand's run: everything but the tick. */
+function subcommandMain(
+  args: Subcommand,
+  script: string,
+): number | Promise<number> {
+  return isRecordAction(args)
+    ? recordAction(args)
+    : otherSubcommandAction(args, script);
 }
 
 export async function dispatchMain(
