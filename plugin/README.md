@@ -313,8 +313,9 @@ The dashboard shows causes that need attention, and the `notify` stage
 sends them through a notification channel the machine file names, such
 as a webhook to a phone.
 
-A person follows a process run, or takes it over, from any shell on the
-host:
+A person follows a process run, or
+[takes it over](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md#attach-and-take-over),
+from any shell on the host:
 
 ```sh
 jig dispatch attach <record> [--take-over]

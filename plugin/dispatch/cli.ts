@@ -57,7 +57,7 @@ import { checkMain } from "./check-command.ts";
 import { clearMain } from "./clear.ts";
 import { installDispatch } from "./install.ts";
 import { installLabels } from "./install-labels.ts";
-import { newerStateRefusal } from "./lib/state.ts";
+import { enterReader, newerStateRefusal } from "./lib/state.ts";
 import { lineMain } from "./line-command.ts";
 import { logMain } from "./log-command.ts";
 import {
@@ -913,6 +913,7 @@ function isRunAction(args: Subcommand): args is RunAction {
 function runAction(args: RunAction): number | Promise<number> {
   if (args.action === "line") return lineMain();
   if (args.action === "clear") return clearMain(args.record);
+  if (!args.takeOver) enterReader();
   return attachMain(args.record, { takeOver: args.takeOver });
 }
 
@@ -949,12 +950,14 @@ function subcommandMain(
       args.state,
     );
   if (args.action === "receipts") return showReceipts(args.runId);
-  if (args.action === "log")
+  if (args.action === "log") {
+    enterReader();
     return logMain({
       jsonl: args.jsonl,
       acceptance: args.acceptance,
       ...(args.since === undefined ? {} : { since: args.since }),
     });
+  }
   if (isRunAction(args)) return runAction(args);
   if (args.action === "probe" || args.action === "sweeps")
     return cadenceAction(args);

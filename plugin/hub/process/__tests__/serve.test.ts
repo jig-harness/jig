@@ -17,7 +17,9 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { userInfo } from "node:os";
+import { dropped, reportDroppedWith } from "../../../shared/dropped.ts";
 import { ok } from "../../../shared/outcome.ts";
+import type { HubEvent } from "../../core/observability.ts";
 import type { HubRoutes } from "../../core/routes.ts";
 import { emptyRoutes } from "../../core/routes.ts";
 import type { RequestHandler } from "../../core/serving.ts";
@@ -38,9 +40,13 @@ const scratch = mkdtempSync(join(tmpdir(), "hub-serve-"));
 afterAll(() => rmSync(scratch, { recursive: true, force: true }));
 const identity = { uid: userInfo().uid };
 let stops: AbortController[] = [];
+/** The drop reporter before any hub started, put back after each test so no stopped hub's reporter outlives it. */
+const startingReporter = reportDroppedWith(null);
+reportDroppedWith(startingReporter);
 afterEach(async () => {
   for (const stop of stops) stop.abort();
   stops = [];
+  reportDroppedWith(startingReporter);
 });
 
 let made = 0;
@@ -240,4 +246,76 @@ test("every job a module names has a handler the worker runs, the hub's own and 
     expect(
       [...module.jobHandlers(fakePorts(), {} as never).keys()].sort(),
     ).toEqual([...module.JOB_NAMES].sort());
+});
+
+test("a started hub reports each error dropped on purpose through its observability port", async () => {
+  const events: HubEvent[] = [];
+  const observability = {
+    ...fakePorts().observability,
+    event: (_context: unknown, event: HubEvent) => {
+      events.push(event);
+      return ok(undefined);
+    },
+  };
+  const stop = new AbortController();
+  stops.push(stop);
+  const started = await startHub({
+    settings: settingsIn(SOCKET_FEED),
+    identity,
+    stop: stop.signal,
+    observability,
+    jobs: {
+      module: new URL("./slow-jobs.ts", import.meta.url).href,
+      names: JOB_NAMES,
+    },
+  });
+  if (!started.ok) throw new Error(started.failure.reason);
+  const cause = Object.assign(new TypeError("not for telemetry"), {
+    code: "gone",
+  });
+  dropped(cause, "a default is the right answer");
+  expect(events.filter((event) => event.name === "hub.dropped")).toEqual([
+    {
+      name: "hub.dropped",
+      at: expect.any(Number),
+      code: "gone",
+      fields: { reason: "a default is the right answer", error: "TypeError" },
+    },
+  ]);
+  stop.abort();
+  await started.value.stopped;
+  dropped(new Error("after"), "the hub has stopped");
+  expect(events.filter((event) => event.name === "hub.dropped")).toHaveLength(
+    1,
+  );
+});
+
+test("hubs that stop out of installation order leave the reporter that preceded both", async () => {
+  const seen: string[] = [];
+  const before = (_err: unknown, reason: string) => seen.push(reason);
+  reportDroppedWith(before);
+  const begin = async () => {
+    const stop = new AbortController();
+    stops.push(stop);
+    const started = await startHub({
+      settings: settingsIn(SOCKET_FEED),
+      identity,
+      stop: stop.signal,
+      observability: fakePorts().observability,
+      jobs: {
+        module: new URL("./slow-jobs.ts", import.meta.url).href,
+        names: JOB_NAMES,
+      },
+    });
+    if (!started.ok) throw new Error(started.failure.reason);
+    return { stop, stopped: started.value.stopped };
+  };
+  const a = await begin();
+  const b = await begin();
+  a.stop.abort();
+  await a.stopped;
+  b.stop.abort();
+  await b.stopped;
+  dropped(new Error("later"), "after both hubs");
+  expect(seen).toEqual(["after both hubs"]);
 });
