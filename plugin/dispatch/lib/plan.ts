@@ -442,7 +442,7 @@ function driveEvidence(pr: DrivenPr, stop: ReadRecord | null): Evidence {
     url: pr.url,
     head: pr.head,
     ...pr.evidence,
-    ...driveReportEvidence(stop),
+    ...driveReportEvidence(stop, pr.waiting),
   };
 }
 

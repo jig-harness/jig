@@ -6,8 +6,8 @@
  * (a park, a stop with no known cause, a stop for a person) reads the
  * report of the launch whose driver wrote that stop, never an earlier one,
  * and carries its `concluded` into the need's evidence, and its `question`
- * when it asks one, so *What needs you* shows them as it does for a pickup
- * or a follow-up. A drive's report frames a decision only at a park, and
+ * while the park it asks about is still unanswered, so *What needs you*
+ * shows them as it does for a pickup or a follow-up. A drive's report frames a decision only at a park, and
  * copies it from the parked item the need already lists among its
  * decisions, so the need takes no second copy of it. A stop no launch of
  * this host's started, or a launch that left no report, adds nothing.
@@ -15,7 +15,7 @@
 import { parseMs } from "../../shared/time.ts";
 import { isDrive, type ReadRecord } from "./launches.ts";
 import { reportEvidence } from "./report-needs.ts";
-import type { DrivenPr } from "./types.ts";
+import type { DrivenPr, WaitingPark } from "./types.ts";
 
 /** How long after its ledger's last write a stopped driver's wrapper may still be recorded exiting. */
 const EXIT_SLACK_MS = 60_000;
@@ -49,8 +49,32 @@ export function stoppingLaunch(
     : null;
 }
 
-/** The evidence a drive's need carries of the stopping launch's report: what it concluded, and the question it asks; nothing without one. */
-export function driveReportEvidence(stop: ReadRecord | null): {
+/**
+ * Whether the report's question still waits: a park the drive still waits
+ * on frames it as its decision, or the question names that park's item, as
+ * the driver writes one for a park it framed no decision for. A question a
+ * person already answered, while the drive stays parked on another, does not.
+ */
+function stillAsked(
+  question: string,
+  waiting: readonly WaitingPark[],
+): boolean {
+  return waiting.some(
+    (park) =>
+      park.decision?.call.question === question ||
+      question.includes(`${park.kind} ${park.key}:`),
+  );
+}
+
+/**
+ * The evidence a drive's need carries of the stopping launch's report: what
+ * it concluded, and the question it asks while one of `waiting`, the parks
+ * still unanswered, asks it; nothing without a report.
+ */
+export function driveReportEvidence(
+  stop: ReadRecord | null,
+  waiting: readonly WaitingPark[] = [],
+): {
   concluded?: string;
   question?: string;
 } {
@@ -59,6 +83,8 @@ export function driveReportEvidence(stop: ReadRecord | null): {
   const question = kept.report.question;
   return {
     ...reportEvidence(kept),
-    ...(question === undefined ? {} : { question }),
+    ...(question === undefined || !stillAsked(question, waiting)
+      ? {}
+      : { question }),
   };
 }

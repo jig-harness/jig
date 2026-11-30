@@ -1,8 +1,9 @@
 /**
  * A drive's need shows the drive's closing report: a parked or stopped
  * drive whose stop this host's launch produced carries that launch's
- * `concluded`, and its `question` when it asks one, onto *What needs you*;
- * a drive with no report, or a stop another driver wrote, shows none.
+ * `concluded`, and its `question` while the park it asks about still waits,
+ * onto *What needs you*; a drive with no report, or a stop another driver
+ * wrote, shows none.
  */
 import { describe, expect, it } from "bun:test";
 import type { ClosingReport } from "../../shared/closing-report.ts";
@@ -10,7 +11,7 @@ import { isoFromMs, parseMs } from "../../shared/time.ts";
 import type { ReadRecord } from "../lib/launches.ts";
 import { buildLine } from "../lib/line.ts";
 import { type PlanInput, planTick } from "../lib/plan.ts";
-import type { DrivenPr } from "../lib/types.ts";
+import type { DrivenPr, WaitingPark } from "../lib/types.ts";
 import { SLUG } from "./fixtures.ts";
 import { input as lineInput, PATH, record, report } from "./line-fixtures.ts";
 import { planInput } from "./plan-input-fixtures.ts";
@@ -24,7 +25,34 @@ const CONCLUDED =
   "HITL_PARKED: one parked item waits on a person. Fixed both review threads on the parser.";
 const QUESTION = "Should the parser accept a trailing comma?";
 
-const drive = (cls: DrivenPr["class"], heartbeat = STOPPED): DrivenPr => ({
+/** A park still waiting on its answer, framed with a decision that asks `question`. */
+const park = (key: string, question: string): WaitingPark => ({
+  key,
+  kind: "finding",
+  lines: [],
+  decision: {
+    schema: "parked-decision/v1",
+    class: "scope",
+    call: {
+      id: "a",
+      question,
+      options: [
+        { id: "yes", name: "Accept", summary: "Accept it.", pay: ["None."] },
+        { id: "no", name: "Refuse", summary: "Refuse it.", pay: ["None."] },
+      ],
+      recommended: "yes",
+      why: "The grammar allows it.",
+    },
+    steps: [],
+    alreadyDone: "Nothing.",
+  },
+});
+
+const drive = (
+  cls: DrivenPr["class"],
+  heartbeat = STOPPED,
+  waiting?: WaitingPark[],
+): DrivenPr => ({
   number: 7,
   url: `https://github.com/${SLUG}/pull/7`,
   title: "Pull request 7",
@@ -32,6 +60,7 @@ const drive = (cls: DrivenPr["class"], heartbeat = STOPPED): DrivenPr => ({
   class: cls,
   why: "stopped HITL_PARKED",
   evidence: { generation: 3, exit: 10, heartbeat, driver: "stopped" },
+  ...(waiting === undefined ? {} : { waiting }),
 });
 
 const closing = (question?: string): ClosingReport => ({
@@ -96,7 +125,7 @@ function lineNeed(input: PlanInput) {
 describe("a drive's closing report on its need", () => {
   it("shows a parked drive's concluded and question", () => {
     const input = plan({
-      drives: [drive("parked")],
+      drives: [drive("parked", STOPPED, [park("F1", QUESTION)])],
       launches: [launch(10, closing(QUESTION))],
     });
     expect(needOf(input)).toMatchObject({
@@ -109,6 +138,19 @@ describe("a drive's closing report on its need", () => {
       concluded: CONCLUDED,
       question: QUESTION,
     });
+  });
+
+  it("drops the question once its park is answered and the drive waits on another", () => {
+    const input = plan({
+      drives: [
+        drive("parked", STOPPED, [park("F2", "Should the lexer keep tabs?")]),
+      ],
+      launches: [launch(10, closing(QUESTION))],
+    });
+    expect(needOf(input)?.evidence.question).toBeUndefined();
+    const need = lineNeed(input);
+    expect(need).toMatchObject({ cause: "parked", concluded: CONCLUDED });
+    expect(need?.question).toBeNull();
   });
 
   it("shows a takeover's report on a stop with no question", () => {
@@ -132,7 +174,9 @@ describe("a drive's closing report on its need", () => {
 
   it("does not take the report of a launch whose driver did not write the stop", () => {
     const input = plan({
-      drives: [drive("parked", isoFromMs(NOW_MS - 60_000))],
+      drives: [
+        drive("parked", isoFromMs(NOW_MS - 60_000), [park("F1", QUESTION)]),
+      ],
       launches: [launch(10, closing(QUESTION))],
     });
     const need = needOf(input);
