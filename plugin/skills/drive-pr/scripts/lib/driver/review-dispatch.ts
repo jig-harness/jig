@@ -21,7 +21,11 @@ import {
 import { resolveAccountIdentity } from "./../identity.ts";
 
 import { passEnv } from "./repair.ts";
-import { newPassToken, PASS_TOKEN_VARIABLE } from "./pending-background.ts";
+import {
+  newPassToken,
+  PASS_TOKEN_VARIABLE,
+  pendingPassStart,
+} from "./pending-background.ts";
 
 import { runRoundPass, withPassRound } from "./pass-round.ts";
 
@@ -219,13 +223,18 @@ export async function dispatchReviewPass(
 ): Promise<
   | number
   | "continue"
-  | { passRes: Awaited<ReturnType<typeof run>>; passHandle: RunHandle | null }
+  | {
+      passRes: Awaited<ReturnType<typeof run>>;
+      passHandle: RunHandle | null;
+      passStartTicks: number | undefined;
+    }
 > {
   // Populated by `onSpawn` below with the fire-and-forget `pass-spawned`
   // stamp's own promise, so it can be joined once the pass itself has
   // finished — see the comment at that join point for why this ordering
   // is load-bearing.
   let passSpawnProgressStamp: Promise<unknown> | null = null;
+  let passStartTicks: number | undefined;
   // Several awaited state/account reads separate the earlier round check
   // from this spawn, and a directive sent during one of them must still
   // prevent a new pass — this checkpoint is the LAST await before the
@@ -303,7 +312,8 @@ export async function dispatchReviewPass(
         // `0` disables, matching every other deadline knob in this skill; `run()`
         // takes the absence of the field as "no deadline" rather than a zero.
         ...(spawnDeadlineSec > 0 ? { timeoutSec: spawnDeadlineSec } : {}),
-        onSpawn: () => {
+        onSpawn: (handle) => {
+          passStartTicks = pendingPassStart(handle.pid);
           passSpawnProgressStamp = run(
             tsArgv(driveState, [
               "progress",
@@ -390,5 +400,5 @@ export async function dispatchReviewPass(
     return SINGLE_INSTANCE_LOCK_EXIT;
   }
 
-  return { passRes, passHandle };
+  return { passRes, passHandle, passStartTicks };
 }
