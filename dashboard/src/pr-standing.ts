@@ -63,6 +63,7 @@ const NEED_LABEL: Record<LineNeed["cause"], string> = {
   "tracker-unreachable": "An account cannot reach the repository's issues",
   "low-quota": "Quota projected to run out",
   "calls-failing": "A caller's calls all fail",
+  "probe-floor": "Probe interval raised to its floor",
   "account-sign-in": "An account needs to sign in again",
   "account-startup": "An account repeatedly failed to start",
   "account-credit": "An account has no credit left",

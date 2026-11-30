@@ -2,11 +2,12 @@
  * The change probe: what wakes a repository's tick when something changed
  * on the forge (a review, a comment, a label a person adds, a push, a
  * check that ends, a merge, a close), rather than waiting for the next
- * sweep. Once a minute its own timer runs `jig dispatch probe --apply`,
+ * sweep. At its interval (`change_probe`, a minute by default, raised to
+ * its floor) its own timer runs `jig dispatch probe --apply`,
  * which reads every repository the machine file dispatches in one forge
  * call (`change-probe-github.ts`), compares what it read with what the last
  * probe saw, and wakes (`wake-tick.ts`, under `shared/wake.ts`'s rule) only
- * the repositories where something changed. A minute with no change starts
+ * the repositories where something changed. A run with no change starts
  * no tick. A probe that cannot read the forge wakes nothing, keeps what it
  * saw and says why; the sweep runs on its own timer whatever the probe does.
  *
@@ -26,18 +27,46 @@
  * What it keeps is one file, `probe/state.json` under the dispatcher's
  * state directory, written only by a probe that woke what it found (a run
  * without `--apply` writes nothing): the time of the last probe, what it saw,
- * and each checkout's forge repository, read again once a day.
+ * what that run cost, and each checkout's forge repository, read again once
+ * a day.
+ *
+ * **In the budget.** Every request is the probe's (`inProbe`): recorded in
+ * the cost ledger under the caller `probe` and admitted after the forge's
+ * hold and the dispatcher's floor against the probe share
+ * (`shared/outbound/probe-share.ts`). A request refused for a rate limit
+ * wakes nothing, keeps the state and says why (`refused`); the sweep finds
+ * the change. An applying probe also keeps to the floor under its interval
+ * (`probe-floor.ts`), from the last run's cost: where that floor is above
+ * the configured interval, one that starts less than `FLOOR_SLACK` of it
+ * after the last run asks nothing and says when it may (`waiting`), so a
+ * run that grew past its estimate slows the next whatever timer runs it.
  */
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { type Clock, systemClock } from "../../shared/clock.ts";
 import { errnoCode } from "../../shared/errors.ts";
 import { isRecord } from "../../shared/guards.ts";
-import { failed, ok, type Outcome } from "../../shared/outcome.ts";
+import {
+  type Failure,
+  failed,
+  ok,
+  type Outcome,
+} from "../../shared/outcome.ts";
 import { releaseHolder, takeHolder } from "../../shared/wake.ts";
 import { stateRoot } from "../receipts.ts";
 import type { MachineConfig } from "./machine-config.ts";
+import { forgeProbeMs } from "./probe-config.ts";
 import { isoFromMs, parseMs } from "../../shared/time.ts";
+import { outboundOf } from "../../shared/outbound/failure.ts";
+import {
+  DEFAULT_PROBE_SHARE,
+  inProbe,
+} from "../../shared/outbound/probe-share.ts";
+import {
+  floorSeconds,
+  forgeSpends,
+  type ObservedForgeSpend,
+} from "./probe-floor.ts";
 
 /** How far before the last probe a probe's window starts. */
 export const PROBE_OVERLAP_MS = 10 * 60_000;
@@ -47,6 +76,12 @@ export const FIRST_WINDOW_MS = 60_000;
 const MAX_WINDOW_MS = 60 * 60_000;
 /** How long a checkout's forge repository is kept before it is read again. */
 const SLUG_TTL_MS = 24 * 3_600_000;
+/**
+ * The part of its floor an applying probe waits after the last run: a
+ * timer's own slack never skips a run the installed interval allows, and
+ * the probe share holds the hour's total.
+ */
+export const FLOOR_SLACK = 0.75;
 
 /** A pull request the forge reports updated inside the window. */
 export interface ChangedPr {
@@ -104,6 +139,8 @@ export interface ProbeState {
   checks: Record<string, string>;
   /** Each checkout's forge repository, and when it was read. */
   slugs: Record<string, { slug: string; at: number }>;
+  /** What that probe's run cost: its search's GraphQL points and its listings' core requests; absent from a state kept before it. */
+  spend?: ObservedForgeSpend;
 }
 
 /** The probe's directory under the dispatcher's state directory: its state file, and its job's launcher and logs. */
@@ -171,7 +208,28 @@ export function readProbeState(
     updated,
     checks,
     slugs: slugs as ProbeState["slugs"],
+    ...spendOf(value.spend),
   });
+}
+
+/** A kept run's cost, left out when it does not read. */
+function spendOf(value: unknown): { spend?: ObservedForgeSpend } {
+  if (!isRecord(value)) return {};
+  const { points, requests } = value;
+  return typeof points === "number" &&
+    typeof requests === "number" &&
+    points >= 0 &&
+    requests >= 0
+    ? { spend: { points, requests } }
+    : {};
+}
+
+/** What the forge's last applied probe cost, from the kept state under `dir`; `null` before any. */
+export function observedForgeSpend(
+  dir: string = probeRoot(),
+): ObservedForgeSpend | null {
+  const kept = readProbeState(dir);
+  return kept.ok ? (kept.value?.spend ?? null) : null;
 }
 
 /** Keep `state`, whole: written beside the file and renamed over it. */
@@ -291,7 +349,12 @@ export interface ProbeChange {
 
 /** What one probe did. */
 export interface ProbeReport {
-  status: "off" | "probed" | "busy";
+  /** `refused`: a request was refused for a rate limit; `waiting`: too soon after the last run for its floor. */
+  status: "off" | "probed" | "busy" | "refused" | "waiting";
+  /** Why a request was refused, and when it clears (ISO); with `refused` only. */
+  refused?: { reason: string; until: string | null };
+  /** The floor that held the run back, and when the next may start (ISO); with `waiting` only. */
+  waiting?: { floorSeconds: number; next: string };
   /** The repositories it read. */
   probed: string[];
   since: string | null;
@@ -424,6 +487,10 @@ export async function probe(
   const lock = join(dir, "lock");
   if (!takeHolder(lock)) return ok({ ...EMPTY, status: "busy" });
   try {
+    const now = (deps.clock ?? systemClock).now();
+    const early = tooSoon(machine, dir, now);
+    if (early !== null)
+      return ok({ ...EMPTY, status: "waiting", waiting: early });
     return await probeOnce(machine, true, deps, dir);
   } finally {
     releaseHolder(lock);
@@ -456,6 +523,52 @@ async function readServedChanges(
     : await forge.issues(pickups, since);
 }
 
+/**
+ * When an applying probe at `now` starts too soon after the last for the
+ * floor under its interval, from the last run's cost: the floor and when
+ * the next may start; `null` when it may run. Only a floor above the
+ * configured interval, one that raises it, holds a run back: under it, the
+ * interval the timer keeps is the bound.
+ */
+function tooSoon(
+  machine: MachineConfig,
+  dir: string,
+  now: number,
+): NonNullable<ProbeReport["waiting"]> | null {
+  const kept = readProbeState(dir);
+  const previous = kept.ok ? kept.value : null;
+  if (previous === null) return null;
+  const floor = floorSeconds(
+    forgeSpends(machine, previous.spend),
+    "forge",
+    machine.probeShare ?? DEFAULT_PROBE_SHARE,
+  ).seconds;
+  if (floor * 1000 <= (forgeProbeMs(machine) ?? 0)) return null;
+  const next = previous.probedAt + floor * 1000 * FLOOR_SLACK;
+  return now >= next
+    ? null
+    : { floorSeconds: Math.ceil(floor), next: isoFromMs(next) };
+}
+
+/** A read refused for a rate limit, as the run that skipped for it; any other failure as it is. */
+function refusedOr(
+  failure: Failure<"unreadable">,
+  base: ProbeReport,
+  since: string,
+): Outcome<ProbeReport, "unreadable"> {
+  const outbound = outboundOf(failure);
+  if (outbound?.code !== "rate-limited") return { ok: false, failure };
+  return ok({
+    ...base,
+    since,
+    status: "refused",
+    refused: {
+      reason: failure.reason,
+      until: outbound.until === undefined ? null : isoFromMs(outbound.until),
+    },
+  });
+}
+
 async function probeOnce(
   machine: MachineConfig,
   apply: boolean,
@@ -468,7 +581,9 @@ async function probeOnce(
   const paths = machine.repositories
     .filter((r) => r.stages.length > 0)
     .map((r) => r.path);
-  const found = await slugs(paths, previous?.slugs ?? {}, deps.forge, now);
+  const found = await inProbe(() =>
+    slugs(paths, previous?.slugs ?? {}, deps.forge, now),
+  );
   const probed = [...new Set(Object.values(found.slugs).map((s) => s.slug))];
   const base: ProbeReport = {
     ...EMPTY,
@@ -479,15 +594,12 @@ async function probeOnce(
   };
   if (probed.length === 0) return ok(base);
   const since = searchTime(windowStart(previous, now));
-  const read = await deps.forge.search(probed, since);
-  if (!read.ok) return read;
-  const issues = await readServedChanges(
-    machine,
-    deps.forge,
-    found.slugs,
-    since,
+  const read = await inProbe(() => deps.forge.search(probed, since));
+  if (!read.ok) return refusedOr(read.failure, base, since);
+  const issues = await inProbe(() =>
+    readServedChanges(machine, deps.forge, found.slugs, since),
   );
-  if (!issues.ok) return issues;
+  if (!issues.ok) return refusedOr(issues.failure, base, since);
   read.value.changed.push(...issues.value.changed);
   read.value.calls += issues.value.calls;
   const decision = decide(previous, read.value, now);
@@ -508,6 +620,7 @@ async function probeOnce(
     updated: decision.updated,
     checks: decision.checks,
     slugs: found.slugs,
+    spend: { points: read.value.cost, requests: issues.value.calls },
   });
   return ok(
     written.ok ? report : { ...report, unkept: written.failure.reason },

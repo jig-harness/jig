@@ -61,6 +61,7 @@ import type {
 import type { NotAdmitted } from "./lib/accounts.ts";
 import type { FailureEntry } from "./lib/failures.ts";
 import type { LineLoad } from "./lib/dashboard-contract.ts";
+import type { ProbeInterval } from "./lib/probe-floor.ts";
 import type { ReflectionReport } from "./lib/reflection-route.ts";
 import { releaseOf } from "./lib/release.ts";
 import { tickFailure } from "./lib/tick-failure.ts";
@@ -142,6 +143,8 @@ export interface TickReceipt {
   quotaRisks?: QuotaRisk[];
   /** Callers outside the tick and its passes whose calls to a system all failed in the last hours. */
   failingCallers?: FailingCaller[];
+  /** The change probes whose interval the floor under it raised (`lib/probe-floor.ts`); absent from a tick with no machine file. */
+  probeFloors?: ProbeInterval[];
   repos: RepoReport[];
 }
 

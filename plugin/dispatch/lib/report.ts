@@ -312,6 +312,7 @@ export function formatReceipt(receipt: TickReceipt, path: string): string {
           "outbound: the cost ledger could not be read; spending and balances are unknown",
         ]
       : spendingLines(receipt.outbound ?? [])),
+    ...(receipt.probeFloors ?? []).map((p) => p.note),
     ...receipt.repos.flatMap((r) => [
       ...repoLines(r, receipt.apply, receipt.stageAccounts),
       "",

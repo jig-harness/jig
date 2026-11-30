@@ -38,11 +38,7 @@ import {
 } from "./person-pickup-holds.ts";
 import { SERIAL_UNDECIDED } from "./contention.ts";
 import { isFailureCause } from "./failure-notices.ts";
-import {
-  type FailingCaller,
-  outboundNeeds,
-  type QuotaRisk,
-} from "./outbound-report.ts";
+import { type LedgerFindings, outboundNeeds } from "./outbound-report.ts";
 import { preflightNeeds } from "./preflight.ts";
 import { groupItems } from "./release-groups.ts";
 import { boardUnread, readyOf, storedDrive } from "./line-ready.ts";
@@ -105,12 +101,9 @@ export interface RepoStored {
   notified: Map<string, string>;
 }
 
-export interface LineInput {
+export interface LineInput extends LedgerFindings {
   /** The needs of the tick before, whose first sightings a continuing need keeps. */
   previousNeeds?: LineNeed[];
-  quotaRisks?: QuotaRisk[];
-  /** The callers whose calls all failed. */
-  failingCallers?: FailingCaller[];
   runId: string;
   startedAt: string;
   finishedAt: string;

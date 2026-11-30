@@ -57,6 +57,7 @@ const ACTS: Record<NeedCause, PersonAct> = {
   "account-credit": "add credit with the provider, then clear the park",
   "low-quota": "inspect the quota spending",
   "calls-failing": "inspect the failing caller",
+  "probe-floor": "inspect the quota spending",
   "state-storage": "inspect Jig state storage",
 };
 

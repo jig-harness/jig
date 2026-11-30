@@ -633,6 +633,12 @@ failures continue and clears after the ledger holds none, which is up to two
 hours after they stop. A caller that starts each run with a credential of its
 own (a fresh configuration directory) shows as many credentials.
 
+A `probe-floor` need names a change probe whose interval the floor under it
+raised: its requests would pass `probe_share` at the interval `change_probe`
+asks, so it runs at the floor instead. It keeps its age while the floor
+stands and clears once the configured interval is at its floor
+([CONFIGURATION.md](CONFIGURATION.md)).
+
 A `low-quota` need names the operations spending a quota when the last hour's
 rate would empty it before its refill. It appears once per quota and clears
 when the projection recovers. The rate estimate weights partial hourly buckets
@@ -1762,19 +1768,26 @@ installs it too once the machine file exists. Install it on the host that
 runs the sessions (with Orca, the Orca server's host).
 `jig uninstall dispatch --machine --yes` removes it. Beside it, the same
 install writes the [change probe](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md)'s
-timer, which runs `jig dispatch probe --apply` every minute: one search on
+timer, which runs `jig dispatch probe --apply` every minute by default
+(`change_probe` sets the interval, raised to the floor `probe_share` puts
+under it, which install prints beside it): one search on
 the forge over every repository the machine file dispatches (each with a
 stage enabled) for the pull requests updated since the last probe (a
 review, a comment, a label, a push, a merge or a close) and every open
 one's checks, which wakes the tick of each repository where something
 changed, under the rule `jig send`'s wakes follow (below), and of no other.
-A minute with no change starts no tick. On GitHub that search is one
-GraphQL call for a single page of results (measured at 1 point of the 5,000
+A run with no change starts no tick. On GitHub that search is one
+GraphQL call for a single page of results (measured at 2 points of the 5,000
 an hour; further pages add calls and points), apart from the REST limit, made
 from outside every checkout, so the account `gh` uses there must see every
 repository: one it cannot see is named in each probe's output, and its
 changes wait for the sweep. A probe that cannot read the forge wakes
 nothing, says why and exits `1`; the sweep runs on its own timer either way.
+Each probe request is recorded under the caller `probe` and kept inside
+`probe_share`: a request the budget or the forge refuses for a rate limit
+wakes nothing, says why and when it clears, and exits `0`, as does an
+applying probe that starts too soon after the last for a floor above its
+configured interval.
 Only one applying probe runs at a time: one that finds another running does
 nothing. A probe whose wake or state write failed prints why and exits `3`.
 The probe wakes the repositories together and waits for their ticks before it exits, since a scheduler

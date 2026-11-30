@@ -59,7 +59,8 @@
  * records:
  *   shared: forge
  * send: true
- * change_probe: true
+ * change_probe: true    # or per service: {forge: 2m, linear: false}; probe-config.ts
+ * probe_share: 0.1      # the change probes' part of each hourly allowance
  * outbound_share: 0.5   # was tracker_share, which still reads
  * preflight: [tracker]   # the checks run on each account before a tracker stage: preflight-config.ts
  * notify:
@@ -109,6 +110,7 @@ import { HOLDER_KEYS, holderSettings } from "./holder-config.ts";
 import { type ServedPerson, servedPeople } from "./serve-config.ts";
 import { isoFromMs, parseMs } from "../../shared/time.ts";
 import { duration } from "./duration.ts";
+import { type ProbeIntervals, probeSettings } from "./probe-config.ts";
 import {
   type Checked,
   count,
@@ -232,8 +234,12 @@ export interface MachineConfig {
   sharedRecords: SharedMedium;
   /** Whether `jig send` may write a request from this machine (`send`); `true` unless the file says `false`. */
   send: boolean;
-  /** Whether the change probe wakes the ticks of repositories that changed on the forge (`change_probe`); `true` unless the file says `false`. */
+  /** Whether the forge's change probe wakes the ticks of repositories that changed on the forge (`change_probe`); `true` unless the file turns it off. */
   changeProbe: boolean;
+  /** Each service's configured probe interval, `null` where its probe is off (`change_probe`, `probe-config.ts`); every one at its default when absent. */
+  probeIntervals?: ProbeIntervals;
+  /** The part of each limit's hourly allowance the change probes together may spend (`probe_share`); `DEFAULT_PROBE_SHARE` when absent. */
+  probeShare?: number;
   /** The host's gauges' lines, the kinds' default reservations and whether the load factor holds launches (`load`). */
   load: LoadSettings;
   /** Whether pickups start in the declared-priorities ranking's order (`priorities`); off when absent. */
@@ -288,6 +294,7 @@ const TOP_KEYS = [
   "records",
   "send",
   "change_probe",
+  "probe_share",
   "load",
   "priorities",
   "outbound_share",
@@ -820,6 +827,8 @@ function surfaces(
     | "sharedRecords"
     | "send"
     | "changeProbe"
+    | "probeIntervals"
+    | "probeShare"
   >
 > {
   const failureSettings = failures(top.failures);
@@ -830,14 +839,14 @@ function surfaces(
   if (!sharedRecords.ok) return sharedRecords;
   const send = flag(top.send, "send", true);
   if (!send.ok) return send;
-  const changeProbe = flag(top.change_probe, "change_probe", true);
-  if (!changeProbe.ok) return changeProbe;
+  const probes = probeSettings(top);
+  if (!probes.ok) return probes;
   return ok({
     failures: failureSettings.value,
     ...dash.value,
     sharedRecords: sharedRecords.value,
     send: send.value,
-    changeProbe: changeProbe.value,
+    ...probes.value,
   });
 }
 
