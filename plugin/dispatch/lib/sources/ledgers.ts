@@ -907,7 +907,12 @@ async function driveOf(pr: OpenPr, r: Reading): Promise<DrivenPr | null> {
       ...idleForAdoption(pr, r.adoption, r.login),
     },
     ...waitingOf(classified, park, pr.author?.login),
-    parks: ledgerParks(ledger),
+    parks: ledgerParks(
+      ledger,
+      park !== undefined && "unreadable" in park === false
+        ? (park.observedReceipts ?? [])
+        : [],
+    ),
   };
 }
 

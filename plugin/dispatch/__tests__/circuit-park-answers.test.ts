@@ -15,6 +15,7 @@ import {
 import { DRIVE_EXIT } from "../../skills/drive-pr/scripts/lib/status/terminal-states.ts";
 import { classifyLedger } from "../lib/sources/ledgers.ts";
 import { readPark } from "../lib/sources/park-reading.ts";
+import { ledgerParks, parkOutcomes } from "../lib/park-events.ts";
 import { SLUG, stoppedLedger } from "./fixtures.ts";
 
 const NOW = Date.parse("2026-10-31T00:00:00.000Z");
@@ -108,6 +109,41 @@ describe("a circuit park answered to keep the drive stopped", () => {
     expect(placed.class).toBe("stopped-by-person");
     expect(placed.why).toContain(ROUND_CEILING_PARK);
     expect(placed.why).toContain("Finish by hand");
+  });
+
+  it("records the observed answer without re-arming, including after closure", async () => {
+    const ledger = stoppedLedger(7, DRIVE_EXIT.HITL_PARKED, {
+      parked: [divergence],
+    });
+    const park = await readPark(7, ledger, SLUG, [
+      answer(`answer ${DIVERGENCE_PARK}: choose Finish by hand`),
+    ]);
+    expect(park).toMatchObject({
+      observedReceipts: [{ key: DIVERGENCE_PARK }],
+    });
+    const observed =
+      park !== undefined && "unreadable" in park === false
+        ? (park.observedReceipts ?? [])
+        : [];
+    const outcomes = parkOutcomes(
+      [
+        {
+          slug: SLUG,
+          owner: true,
+          open: [],
+          drives: [],
+          finalParks: [
+            {
+              number: 7,
+              parks: ledgerParks(ledger, observed),
+            },
+          ],
+        },
+      ],
+      {},
+      "2026-10-30T23:00:00Z",
+    );
+    expect(outcomes.rows.map((row) => row.event)).toEqual(["park-answered"]);
   });
 
   it("keeps the drive stopped beside an answered ordinary park", async () => {

@@ -8,6 +8,10 @@ import {
   answerKeepsStopped,
 } from "../../../skills/drive-pr/scripts/lib/driver/circuit-park.ts";
 import type { Ledger } from "../../../skills/drive-pr/scripts/lib/state/ledger.ts";
+import {
+  receiptsFor,
+  type ResolutionReceipt,
+} from "../../../skills/drive-pr/scripts/lib/state/resolution-receipt.ts";
 import { framedDecisionLines } from "../../../skills/drive-pr/scripts/lib/state/park-frame.ts";
 import { DRIVE_EXIT } from "../../../skills/drive-pr/scripts/lib/status/terminal-states.ts";
 import { CUT_AT_BOUND, ended, secondsLeft, type TickBound } from "./bounded.ts";
@@ -25,6 +29,8 @@ export type ParkReading =
       disputed?: string[];
       /** A circuit park (`divergence-stop`, `round-ceiling`) a person answered with anything but the option that drives on: the drive stays stopped for them, as the driver's re-arm would record it. */
       circuitStop?: { key: string; choice: string };
+      /** A receipt synthesized from an answer that intentionally leaves a circuit park stopped. */
+      observedReceipts?: ResolutionReceipt[];
     }
   | { unreadable: string; failure?: ReadFailure };
 
@@ -96,10 +102,22 @@ export async function readPark(
   }
   if ("unreadable" in found) return found;
   const stop = found.answered.find(answerKeepsStopped);
+  const observedReceipts =
+    stop === undefined
+      ? []
+      : receiptsFor(
+          ledger.parked,
+          [stop],
+          stop.answers
+            .map((answer) => answer.at)
+            .sort()
+            .at(-1) ?? "",
+        );
   return {
     ...(stop === undefined
       ? {}
       : { circuitStop: { key: stop.key, choice: answeredChoice(stop) } }),
+    ...(observedReceipts.length === 0 ? {} : { observedReceipts }),
     answered: found.answered.length,
     disputed: found.disputed.map((d) => `${d.item.kind} ${d.item.key}`),
     waiting: found.waiting.map((p) => `${p.kind} ${p.key}`),

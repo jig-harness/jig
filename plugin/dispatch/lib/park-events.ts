@@ -46,7 +46,10 @@ export interface LedgerParks {
   receiptsCut?: boolean;
 }
 
-export function ledgerParks(ledger: Ledger): LedgerParks {
+export function ledgerParks(
+  ledger: Ledger,
+  observed: readonly ResolutionReceipt[] = [],
+): LedgerParks {
   return {
     parked: ledger.parked.map((p) => ({
       key: p.key,
@@ -55,7 +58,7 @@ export function ledgerParks(ledger: Ledger): LedgerParks {
       ...(p.at === undefined ? {} : { parkedAt: p.at }),
       ...(p.class === undefined ? {} : { class: p.class }),
     })),
-    resolved: ledger.resolvedParks ?? [],
+    resolved: [...(ledger.resolvedParks ?? []), ...observed],
     ...(ledger.cut.some(
       (c) => c === RESOLVED_PARKS_CUT || c === OLDER_PARKS_CUT,
     )

@@ -3,6 +3,7 @@ import { snapshotFromListing } from "../../skills/drive-pr/scripts/lib/state/led
 import { readLine } from "./line-store.ts";
 import { ledgerParks, type FinalParks } from "./park-events.ts";
 import { readFailureOf } from "./read-failures.ts";
+import { readPark } from "./sources/park-reading.ts";
 import {
   CUT_AT_BOUND,
   ended,
@@ -68,8 +69,25 @@ export async function finalParkLedgers(
         ? snapshotFromListing(listing.value, login)
         : null;
       const parsed = snapshot?.canonical?.parsed;
-      if (parsed?.kind === "ledger")
-        return { number, parks: ledgerParks(parsed.ledger) };
+      if (parsed?.kind === "ledger") {
+        const park = await readPark(
+          number,
+          parsed.ledger,
+          slug,
+          listing.ok ? listing.value : undefined,
+          {},
+          bound,
+        );
+        return {
+          number,
+          parks: ledgerParks(
+            parsed.ledger,
+            park !== undefined && "unreadable" in park === false
+              ? (park.observedReceipts ?? [])
+              : [],
+          ),
+        };
+      }
       if (
         snapshot !== null &&
         snapshot.canonical === null &&
