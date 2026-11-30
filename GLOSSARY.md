@@ -1481,6 +1481,8 @@ make, use the entry's term instead.
   but is stuck (alive with no progress) or dead with nothing left unpushed;
   it is refused against a driver that is making progress
   ([drive-pr](plugin/skills/drive-pr/README.md#picking-up-a-stopped-drive)).
+  A person's take-over of a dispatched run is another act, by another
+  actor: see [*attach and take-over*](#attach-and-take-over).
 - **Round ceiling** — the most review rounds (distinct reviewed heads) one
   pull request may spend under a *PR drive loop*, counted across every
   launch, *re-arm and takeover* (`drive.max_total_rounds`, 8 by default). A
@@ -2778,6 +2780,22 @@ make, use the entry's term instead.
   Orca stays the default until the process runtime has run on a
   dispatching host. Its design is in
   [design/dispatched-sessions.md](design/dispatched-sessions.md#the-process-runtime).
+
+<a id="attach-and-take-over"></a>
+
+- **Attach and take-over (of a dispatched run)** — what a person does to a
+  run the *dispatcher* started on the *process runtime*, from any shell on
+  the host with `jig dispatch attach <record> [--take-over]`. **Attaching**
+  follows the run: it prints the run's worktree, account and stage, then
+  its output until it ends, and leaving it leaves the run going. A
+  **take-over** hands the run to the person: it first holds the run's pull
+  request or item in the person's name so no tick starts anything on it,
+  then stops the run, records its end `by: person` (which frees the
+  account's slot), and prints the command that resumes the agent session in
+  the worktree, without running it. It differs from a drive's *takeover*
+  (*re-arm and takeover*), where a new driver replaces a stuck one and the
+  work goes on unattended; here a person takes the work out of the line
+  ([plugin/README.md](plugin/README.md#the-dispatcher)).
 - **Factory identity** — the tracker user a repository assigns an item to
   when the *dispatcher* should pick it up. An item assigned to it and in
   one of the repository's dispatch states is started, when a person with
