@@ -254,6 +254,7 @@ describe("jig upgrade's refresh", () => {
         ["jig-dispatch", "refreshed"],
         ["jig-dispatch-probe", "refreshed"],
         ["jig-dispatch-probe-jira", "refreshed"],
+        ["jig-dispatch-probe-linear", "skipped"],
         ["jig-dispatch-local", "skipped"],
         ["jig-dispatch-dashboard", "skipped"],
         ["jig command", "skipped"],

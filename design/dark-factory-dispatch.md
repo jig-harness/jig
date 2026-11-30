@@ -3279,8 +3279,32 @@ has reviewed the plan.
     ones it cannot see.
 16. **A Linear change probe.** The scope-level probe described above, its
     state, and its wake of every repository of the scope, the tick keeping
-    its own changed-since mark. Checks `X-Complexity` against the derived cost on
-    the first live answer. Tests: a comment, an assignment and a state
+    its own changed-since mark. The probe opens no repository's
+    configuration of its own: each applying tick records, for each
+    repository it opened, the Linear scope it reads (its team, the
+    credential's one-way identity, the served people, the issues its
+    reading names and the repository's `issue_tracker` section), and the
+    probe groups those entries by scope and opens each scope's tracker with
+    the credential its own job holds, asking nothing of a scope whose
+    credential there is not the tick's. A credential the tracker cannot
+    identify across processes (the `linear` command-line client's) is never
+    recorded, so a host that reads Linear only through the client has no
+    probe. The probe's own marks are the update times of the latest issue
+    and comment it saw for each scope, so one change wakes once. It runs as
+    `jig dispatch probe --service linear --apply`, the
+    `jig-dispatch-probe-linear` instance of the probe job, installed where
+    the machine file serves a person with a Linear identity or a tick
+    recorded a Linear scope; its floor counts one request a scope, every
+    scope on one key's allowance. Its requests are admitted by the Linear
+    transport against the probe share of both of Linear's units (requests,
+    and complexity points) and recorded under `probe` as
+    `TrackerChangeProbe`. A change the line itself makes on a served item
+    (a claim, a state move, a comment a pass posts) is a change like any
+    other and wakes the scope's ticks too: while agents work a scope, its
+    ticks run about once an interval, which the probe share and the floor
+    bound. Telling the line's own changes apart (by the comment's author) is
+    left to a change of its own. Checks `X-Complexity` against the derived
+    cost on the first live answer. Tests: a comment, an assignment and a state
     change on a served item each wake the scope's repositories; several
     changes between two probes, in different repositories, are all found by
     the tick that follows and none is skipped by the mark; an unrelated
