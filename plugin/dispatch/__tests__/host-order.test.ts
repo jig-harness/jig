@@ -336,47 +336,53 @@ describe("the apply phase under the host's turns", () => {
     }
   });
 
-  it("passes a start the host could not make on to the next in the order", async () => {
-    const order: HostStart[] = [
-      { repo: "/a", target: "#1" },
-      { repo: "/b", target: "#2" },
-      { repo: "/a", target: "#3" },
-      { repo: "/b", target: "#4" },
-    ];
+  async function applyCooperatively(
+    order: HostStart[],
+    build: (
+      state: { hostTurn?: HostTurn },
+      record: (name: string) => void,
+    ) => ReturnType<typeof repository>[],
+  ): Promise<string[]> {
     const turns = cooperativeTurns(order);
     const state = { hostTurn: turns.turn };
     const seen: string[] = [];
     const record = (name: string) => seen.push(name);
     await turns.run(
-      [
-        repository("/b", ["#2", "#4"], state, record),
-        repository("/a", ["#1", "#3"], state, record),
-      ].map((r) => ({
+      build(state, record).map((r) => ({
         repo: r.repo as string,
         run: () => r.apply("background"),
       })),
+    );
+    return seen;
+  }
+
+  it("passes a start the host could not make on to the next in the order", async () => {
+    const seen = await applyCooperatively(
+      [
+        { repo: "/a", target: "#1" },
+        { repo: "/b", target: "#2" },
+        { repo: "/a", target: "#3" },
+        { repo: "/b", target: "#4" },
+      ],
+      (state, record) => [
+        repository("/b", ["#2", "#4"], state, record),
+        repository("/a", ["#1", "#3"], state, record),
+      ],
     );
     expect(seen).toEqual(["/a:#1", "/b:#2", "/a:#3", "/b:#4"]);
   });
 
   it("never stalls on a repository launching against its own order", async () => {
-    const order: HostStart[] = [
-      { repo: "/a", target: "#1" },
-      { repo: "/b", target: "#2" },
-      { repo: "/a", target: "#3" },
-    ];
-    const turns = cooperativeTurns(order);
-    const state = { hostTurn: turns.turn };
-    const seen: string[] = [];
-    const record = (name: string) => seen.push(name);
-    await turns.run(
+    const seen = await applyCooperatively(
       [
+        { repo: "/a", target: "#1" },
+        { repo: "/b", target: "#2" },
+        { repo: "/a", target: "#3" },
+      ],
+      (state, record) => [
         repository("/a", ["#3", "#1"], state, record),
         repository("/b", ["#2"], state, record),
-      ].map((r) => ({
-        repo: r.repo as string,
-        run: () => r.apply("background"),
-      })),
+      ],
     );
     expect(seen.sort()).toEqual(["/a:#1", "/a:#3", "/b:#2"]);
   });
