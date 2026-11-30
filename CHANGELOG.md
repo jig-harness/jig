@@ -404,6 +404,31 @@ changes are marked **Breaking** and say what a consumer changes.
 - M0's skill-invocation fallback gate recognizes generated-file exemption banners
   within the first 5 lines after a leading frontmatter block of any length.
 
+## [0.338.0] - 2026-11-30
+
+### Added
+
+- The dispatcher records what started each tick and each launch.
+  `startedBy` on a tick's receipt is now `sweep` (the timer; an earlier
+  receipt's `timer` reads as `sweep`), `command`, `probe:forge` or
+  `wake:send`. A wake carries its requester, and a tick that several
+  requesters asked for within the wake's minute names them all. Each launch
+  record keeps the `startedBy` of the tick that launched it, and the
+  launch's ended row in the outcome log (`jig dispatch log --jsonl`) carries
+  it, never the tick that saw the launch end.
+- `jig dispatch sweeps [--days 7] [--threshold 7] [--json]` counts the
+  launches the sweep started over the last week that no wake, probe or
+  local-loop tick had already brought. It prints the sweep interval that
+  count supports: 15 minutes at or under the threshold, the default 5 above
+  it. It changes nothing: a person lengthens the interval in the machine
+  file.
+
+## [0.337.1] - 2026-11-30
+
+### Fixed
+
+- A dispatched pickup whose session died without its wrapper recording an exit (for example when the host's agent runtime restarted without a reboot) no longer holds its item and a launch slot silently. Where this host judges the pickup's wrapper, supervisor and stage process all gone, its launch record reads as died: the slot is free again and the claimed item takes the stalled-pickup path (relaunched once in its tree under `dispatch.stalled_relaunch`, else reported as stalled). A pickup held only by launch records of unknown process for longer than the stranded-hold bound (30 minutes) raises one need, on the batch for a batch's pickup, naming the record, its account and workspace, what to settle first where a process may still run, and `jig dispatch clear <record>`; `jig ask pickup@<repo>#<key>` reports it in `waitsOn`.
+
 ## [0.337.0] - 2026-11-30
 
 ### Added
@@ -12203,7 +12228,9 @@ warns.**
 - First packaged release of the `resolve-review-comments` skill, installed per
   worktree from a pinned release.
 
-[Unreleased]: https://github.com/jig-harness/jig/compare/v0.337.0...HEAD
+[Unreleased]: https://github.com/jig-harness/jig/compare/v0.338.0...HEAD
+[0.338.0]: https://github.com/jig-harness/jig/compare/v0.337.1...v0.338.0
+[0.337.1]: https://github.com/jig-harness/jig/compare/v0.337.0...v0.337.1
 [0.337.0]: https://github.com/jig-harness/jig/compare/v0.336.3...v0.337.0
 [0.336.3]: https://github.com/jig-harness/jig/compare/v0.336.2...v0.336.3
 [0.336.2]: https://github.com/jig-harness/jig/compare/v0.336.1...v0.336.2

@@ -40,11 +40,13 @@ import { join, resolve } from "node:path";
 import { attempt, failed, ok, type Outcome } from "../../shared/outcome.ts";
 import { run } from "../../shared/proc.ts";
 import {
+  requestRequesters,
   requestWake,
   type WaitEnd,
   waitAndRun,
   wakeDir,
 } from "../../shared/wake.ts";
+import { joinCauses, WAKE_CAUSE } from "./tick-starter.ts";
 import { stateRoot } from "../receipts.ts";
 import {
   MIN_TICK_DEADLINE_MS,
@@ -85,9 +87,13 @@ const WAKE_STARTER = "wake";
  */
 function woken(
   env: Record<string, string>,
-  by: string = WAKE_STARTER,
+  requesters: readonly string[] = [],
 ): Record<string, string> {
-  return { ...env, JIG_STARTED_BY: by };
+  return {
+    ...env,
+    JIG_STARTED_BY:
+      requesters.length === 0 ? WAKE_CAUSE : joinCauses(requesters),
+  };
 }
 
 /** The tick the waiter runs: its command, environment and deadline. */
@@ -214,7 +220,7 @@ export async function tickCall(
   if (test.value !== null)
     return ok({
       argv: [...test.value, ...tickArgs(path)],
-      env: woken(environment(LINE_VARIABLE), by),
+      env: woken(environment(LINE_VARIABLE), [by]),
       timeoutSec: DEFAULT_DEADLINE_SEC,
     });
   let installed: Awaited<ReturnType<typeof installedTimer>>;
@@ -256,7 +262,7 @@ function ownCall(path: string, by: string): Outcome<TickCall, "unstarted"> {
       JIG,
       ...tickArgs(path),
     ],
-    env: woken(environment(LINE_VARIABLE), by),
+    env: woken(environment(LINE_VARIABLE), [by]),
     timeoutSec:
       (machine.value === null
         ? DEFAULT_DEADLINE_SEC
@@ -277,7 +283,7 @@ function timerCall(
       ...timer.env,
       JIG_LAUNCHER_ROLE: "wake",
     },
-    by,
+    [by],
   );
   for (const name of timer.unset ?? [])
     if (!(name in timer.env)) delete env[name];
@@ -335,10 +341,11 @@ function startWaiter(path: string, dir: string): void {
 export function wakeTick(
   path: string,
   reason: string,
+  requester: string = WAKE_STARTER,
 ): Outcome<"now" | "soon", "failed"> {
   const dir = tickWakeDir(path);
   return attempt("failed", "the wake did not record", () => {
-    const requested = requestWake(dir, undefined, reason);
+    const requested = requestWake(dir, undefined, reason, requester);
     if (requested.startWaiter) startWaiter(path, dir);
     return requested.when;
   });
@@ -361,7 +368,7 @@ export async function wakeTickHere(
 ): Promise<Outcome<WaitEnd, "failed">> {
   const dir = tickWakeDir(path);
   const requested = attempt("failed", "the wake did not record", () =>
-    requestWake(dir, undefined, reason),
+    requestWake(dir, undefined, reason, by),
   );
   if (!requested.ok) return requested;
   if (!requested.value.startWaiter) return ok("elsewhere");
@@ -396,8 +403,12 @@ async function waiterMain(
       prepared = call.value;
       return ok(undefined);
     },
-    run: async () => {
-      const { argv, env, timeoutSec } = prepared;
+    run: async (taken) => {
+      const { argv, timeoutSec } = prepared;
+      const env = woken(
+        prepared.env,
+        requestRequesters(dir, taken, WAKE_CAUSE),
+      );
       const result = await run(argv, { env, cwd: homedir(), timeoutSec });
       if (result.spawnFailed)
         return failed(

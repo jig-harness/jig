@@ -27,6 +27,7 @@
  * | a claim from another host, or an unreadable process table | unknown |
  * | a legacy claim whose process is gone, or a claim from before this host last restarted, and no exit | died, with why |
  * | a headless claim with no confirmed cleanup after wrapper death | unknown, holding its slot |
+ * | a pickup's headless claim of that kind whose wrapper, supervisor and child are all judged gone here | died (`launch-recovery.ts`) |
  * | no claim | pending |
  *
  * Pending, alive and unknown records hold their stage and account slot. Clear a record that cannot be retried with `jig dispatch clear`.
@@ -54,6 +55,7 @@ import {
 import { ordinalAnchors } from "./account-ordinal.ts";
 import { relaunchAnchors } from "./pickup-relaunch.ts";
 import {
+  stampStarter,
   hasStrings,
   isAttempt,
   isWorkspace,
@@ -156,6 +158,10 @@ export interface LaunchRecord extends RoutineFields {
   id: string;
   /** The plugin release that launched it (`release.ts`), stamped when the record is first written; absent on a record written before releases were named. */
   release?: string;
+  /** Its first tick's starter; absent on older records or unnamed ticks. */
+  startedBy?: string;
+  /** The acted-on item or pull request's change time, if the tick read one. */
+  changedAt?: string;
   token: string;
   runtime?: "process";
   /** A provider account's launch: its provider and what its wrapper adds to the pass's environment beside the credential it resolves (`provider-launch.ts`); absent for a subscription account's. */
@@ -410,6 +416,7 @@ export function writeRecord(record: LaunchRecord, root = stateRoot()): void {
     const release = kept ?? (stored === null ? releaseOf() : undefined);
     if (release !== undefined) tick.release = release;
   }
+  stampStarter(tick, stored);
   const text = JSON.stringify(tick);
   const reads = isLaunchRecord(JSON.parse(text)) ? 1 : 0;
   upsertLaunchRecord(db, record, text, reads);
@@ -950,9 +957,11 @@ export async function inspectRow(
   const row = launchRow(id, root);
   if (row === null) return null;
   const rows = await processTable(timeoutSec);
+  const record = recordOf(row, root);
+  const state = stateOf(row, rows, thisHost());
   return {
-    record: recordOf(row, root),
-    state: stateOf(row, rows, thisHost()),
+    record,
+    state: record === null ? state : witnessedState(state, record, root),
     claim: row.claim,
     exit: row.exit,
   };

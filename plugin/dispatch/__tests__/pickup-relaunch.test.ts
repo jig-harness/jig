@@ -342,6 +342,14 @@ describe("a relaunch's workspace branch", () => {
     });
   });
 
+  it("does not inherit what started the launch it relaunches", () => {
+    const source = { ...SOURCE, startedBy: "wake:send" } as LaunchRecord;
+    const [action] = relaunches(planPickups(input([ended()])));
+    if (action?.relaunch === undefined) throw new Error("no relaunch planned");
+    const record = relaunchRecord(state, source, action.relaunch, slots);
+    expect(record.startedBy).toBeUndefined();
+  });
+
   it("is compared with the runtime's branch only when the record kept one", async () => {
     const open = {
       id: "w12",
