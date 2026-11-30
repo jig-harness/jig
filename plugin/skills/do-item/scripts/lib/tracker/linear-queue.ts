@@ -44,14 +44,16 @@ import type {
   ChangeAnswer,
   ChangeQuery,
   IssueRelation,
-  ScopeChange,
-  ScopeChangeAnswer,
-  ScopeChangeQuery,
   QueueRelation,
   StateNames,
   DispatchRawIssue,
 } from "./port.ts";
 import { readSignal, refuseStopped } from "./facets/bounds.ts";
+import type {
+  ScopeChange,
+  ScopeChangeAnswer,
+  ScopeChangeQuery,
+} from "./scope-probe.ts";
 
 type Pager = (
   transport: LinearTransport,

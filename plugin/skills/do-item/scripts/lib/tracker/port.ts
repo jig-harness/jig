@@ -28,6 +28,7 @@ export {
   type RelationType,
 };
 import type { StoreHealth } from "./unavailable.ts";
+import type { TrackerScopeProbe } from "./scope-probe.ts";
 import type { TrackerAssignmentWindow } from "./assignment-window.ts";
 import type { TrackerAttachments } from "./attachment.ts";
 import type { TrackerBlockedFields } from "./blocked-port.ts";
@@ -649,30 +650,6 @@ export interface ChangeAnswer {
   boundaryRows?: Readonly<Record<string, string[]>>;
 }
 
-/**
- * What a scope's change probe asks (`changeProbe`): the issues and the
- * comments updated after a time each, among the issues assigned to any of
- * `identities` in this team, those `keys` names and their children.
- */
-export interface ScopeChangeQuery {
-  /** ISO 8601 times: an issue updated after `issues`, or a comment updated after `comments`, counts. */
-  since: { issues: string; comments: string };
-  identities: ReadonlyArray<string>;
-  keys: ReadonlyArray<string>;
-}
-
-/** One record a change probe found: the issue's key and the record's update time. */
-export interface ScopeChange {
-  key: string;
-  updatedAt: string;
-}
-
-/** The latest issue and the latest comment updated after the probe's times; `null` where none was. */
-export interface ScopeChangeAnswer {
-  issue: ScopeChange | null;
-  comment: ScopeChange | null;
-}
-
 /** A label an issue can carry, with the group it belongs to; `null` = none. */
 export interface TrackerLabel {
   name: string;
@@ -695,6 +672,7 @@ export interface Tracker
     TrackerAssignmentWindow,
     TrackerBlockedFields,
     TrackerFootprints,
+    TrackerScopeProbe,
     TrackerVisibility {
   /** Native queue reads and this repository’s interpretation, for shared dispatch scopes. */
   readonly dispatchSource?: DispatchSource;
@@ -847,16 +825,6 @@ export interface Tracker
     query: ChangeQuery,
     signal?: AbortSignal,
   ): Promise<ChangeAnswer>;
-  /**
-   * Whether anything a scope serves changed after a time, in one request
-   * that asks for one record of each kind (the dispatcher's change probe
-   * between ticks). Its answer never moves a reading's changed-since mark.
-   * Optional: without it the scope has no probe.
-   */
-  changeProbe?(
-    query: ScopeChangeQuery,
-    signal?: AbortSignal,
-  ): Promise<ScopeChangeAnswer>;
   /**
    * This team's issues assigned to `identity` (a GitHub login; a Linear
    * user's email or display name) in one of `states`. An empty `states`
