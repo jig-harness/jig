@@ -66,36 +66,47 @@ export function installedSchedule(
         ? number(/<key>Hour<\/key><integer>(\d+)<\/integer>/)
         : number(/^0 (\d+) \* \* \* /);
   if (daily !== null) return { hour: daily };
-  if (scheduler === "systemd") {
-    const afterExit = number(/^OnUnitInactiveSec=(\d+)min$/m);
-    if (afterExit !== null) return { everyMinutes: afterExit, afterExit: true };
-  }
-  const minutes = interval(scheduler, number);
-  return minutes === null ? null : { everyMinutes: minutes };
-}
-
-/** An interval job's minutes, from the systemd timer, the launchd job or the crontab line. */
-function interval(
-  scheduler: Scheduler,
-  number: (pattern: RegExp) => number | null,
-): number | null {
-  if (scheduler === "systemd") return number(/^OnUnitActiveSec=(\d+)min$/m);
+  if (scheduler === "systemd") return systemdInterval(number);
   if (scheduler === "launchd") {
     const seconds = number(
       /<key>StartInterval<\/key><integer>(\d+)<\/integer>/,
     );
-    return seconds === null ? null : seconds / 60;
+    if (seconds === null) return null;
+    return seconds % 60 === 0
+      ? { everyMinutes: seconds / 60 }
+      : { everySeconds: seconds };
   }
   const minutes = number(/^\*\/(\d+) \* \* \* \* /);
-  if (minutes !== null) return minutes;
+  if (minutes !== null) return { everyMinutes: minutes };
   const hours = number(/^0 \*\/(\d+) \* \* \* /);
-  return hours === null ? null : hours * 60;
+  return hours === null ? null : { everyMinutes: hours * 60 };
+}
+
+/** A systemd timer's interval, in minutes or seconds, after each start or after each exit. */
+function systemdInterval(
+  number: (pattern: RegExp) => number | null,
+): Schedule | null {
+  for (const [key, afterExit] of [
+    ["OnUnitInactiveSec", true],
+    ["OnUnitActiveSec", false],
+  ] as const) {
+    const flag = afterExit ? { afterExit: true } : {};
+    const minutes = number(new RegExp(`^${key}=(\\d+)min$`, "m"));
+    if (minutes !== null) return { everyMinutes: minutes, ...flag };
+    const seconds = number(new RegExp(`^${key}=(\\d+)s$`, "m"));
+    if (seconds !== null) return { everySeconds: seconds, ...flag };
+  }
+  return null;
 }
 
 export function describeSchedule(schedule: Schedule): string {
-  return "hour" in schedule
-    ? `daily at ${String(schedule.hour).padStart(2, "0")}:00`
-    : `every ${schedule.everyMinutes} minute${schedule.everyMinutes === 1 ? "" : "s"}${schedule.afterExit ? " after exit" : ""}`;
+  if ("hour" in schedule)
+    return `daily at ${String(schedule.hour).padStart(2, "0")}:00`;
+  const [count, unit] =
+    "everySeconds" in schedule
+      ? [schedule.everySeconds, "second"]
+      : [schedule.everyMinutes, "minute"];
+  return `every ${count} ${unit}${count === 1 ? "" : "s"}${schedule.afterExit ? " after exit" : ""}`;
 }
 
 /**

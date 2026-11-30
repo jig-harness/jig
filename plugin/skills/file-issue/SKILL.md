@@ -392,6 +392,13 @@ parent is not filed yet, check a copy of its JSON file that carries
 belongs to the check alone, so step 10 files the child from the file
 without it (`create` refuses unknown keys). Every one passes before step 9.
 
+When [do-item](../do-item/SKILL.md) identifies a carve-out from a child of a
+planned GitHub epic, validate a standalone issue draft with the `parent`
+field omitted. Carry two `related` entries into confirmation and Step 11,
+one for the originating child and one for the epic. This also applies to
+work the epic needs to finish. Report a link failure with the new issue key
+and the missing relation so that the relation can be completed on that issue.
+
 ### 9. Confirm
 
 An already-decided review deferral in a drive uses the
@@ -466,11 +473,16 @@ on: the issue stands without its footprint.
 
 ### 11. Record the relations
 
-**exact** — For each relation agreed in step 7 or found in step 4:
+**exact** — For each relation agreed in step 7, found in step 4 or carried from
+step 8 (a carve-out's two `related` links):
 
 ```bash
-bun "${CLAUDE_SKILL_DIR}/../do-item/scripts/tracker.ts" relate "<KEY>" blocks "<TARGET>"
+bun "${CLAUDE_SKILL_DIR}/../do-item/scripts/tracker.ts" relate "<KEY>" <KIND> "<TARGET>"
 ```
+
+`<KIND>` is the agreed relation: `blocks` for a dependency, `related` for a
+carve-out's two links (never `blocks`: the originating child and the epic
+must not wait on the carve-out).
 
 `<KEY> blocks <TARGET>` means `<TARGET>` waits for `<KEY>`; a "blocked by"
 is written from the other side. `<KEY> related <TARGET>` links the two either

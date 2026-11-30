@@ -83,7 +83,8 @@ here reaches every repository at once.
   `jig upgrade --jobs-only` reads `JIG_UPGRADE_SCHEDULED=1` as a timer's
   refresh. A `dispatch` job is told what started it in `JIG_STARTED_BY`
   (`timer`, or the launcher's role, unless a caller set it already: the
-  wake waiter sets `wake`), which the tick records on its receipt. Those
+  wake waiter sets `wake`, or `local` when the local loop is the waiter),
+  which the tick records on its receipt. Those
   command lines, that line and those variables keep their meaning across
   releases as well.
 - **Failures are values; a throw is a defect**

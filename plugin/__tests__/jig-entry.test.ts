@@ -211,6 +211,7 @@ test.each([
       args: {
         action: "install",
         intervalMs: 600_000,
+        localIntervalMs: undefined,
         confirm: true,
         uninstall: false,
         env: [],
@@ -224,6 +225,7 @@ test.each([
       args: {
         action: "install",
         intervalMs: undefined,
+        localIntervalMs: undefined,
         confirm: false,
         uninstall: false,
         env: ["LINEAR_API_KEY"],

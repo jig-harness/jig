@@ -65,28 +65,44 @@ export const findingIdentityLines = (text: string) =>
 const higher = (a: number, b: number) =>
   a === 0 ? b : b === 0 ? a : Math.min(a, b);
 
-/** Read the epic through live ancestry; a native Epic type is as authoritative as its label. */
+/**
+ * Read the epic through live ancestry; a native Epic type is as authoritative
+ * as its label. Every target is the key the tracker reports, never the
+ * caller's spelling (`123` and `#123` are one GitHub issue), because the
+ * relation checks compare it with the keys `listRelations` returns.
+ */
 async function relatedTargets(
   tracker: Tracker,
   key: string | undefined,
 ): Promise<string[]> {
   if (!key) return [];
-  const targets = [key];
-  const seen = new Set<string>();
+  const targets: string[] = [];
+  const seenAliases = new Set<string>();
+  const visited = new Set<string>();
   let next: string | undefined = key;
   while (next !== undefined) {
-    if (seen.has(next) || seen.size >= 100)
+    if (seenAliases.has(next))
       throw new JigError(
         "deferral",
         `Cannot resolve epic ancestry for ${key}: cycle or depth limit`,
       );
-    seen.add(next);
+    seenAliases.add(next);
     const issue = await tracker.getIssue(next);
     if (issue === null)
       throw new JigError(
         "deferral",
         `Origin ancestry issue ${next} could not be read`,
       );
+    seenAliases.add(issue.identifier);
+    if (!visited.has(issue.identifier)) {
+      if (visited.size >= 100)
+        throw new JigError(
+          "deferral",
+          `Cannot resolve epic ancestry for ${key}: cycle or depth limit`,
+        );
+      visited.add(issue.identifier);
+    }
+    if (targets.length === 0) targets.push(issue.identifier);
     if (issue.isEpic) return [...new Set([...targets, issue.identifier])];
     next = issue.parent?.identifier;
   }

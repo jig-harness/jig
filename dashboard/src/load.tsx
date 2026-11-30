@@ -4,12 +4,16 @@
  * factor held or would have held with each kind's reservation in one fold
  * below. The gauge row is Running's own, not a shared primitive.
  */
-import type { LineSnapshot } from "../../plugin/dispatch/lib/dashboard-contract.ts";
+import type {
+  LineSnapshot,
+  LocalView,
+} from "../../plugin/dispatch/lib/dashboard-contract.ts";
 import { PanelHelp } from "./fold.tsx";
 import { GutterFold } from "./gutter.tsx";
 import { BareWord } from "./icon-word.tsx";
 import { GAUGE_ICONS, iconOf } from "./icons.ts";
 import { type GaugeRow, LINE_AT, loadView, NOT_A_SUM } from "./load-view.ts";
+import { localSources } from "./local-view.ts";
 
 /** One gauge: its icon and name, a bar from 0 to 150% with its line marked, its percent and what it read. */
 function Gauge({ row }: { row: GaugeRow }) {
@@ -101,6 +105,50 @@ export function LoadGauge({ line }: { line: LineSnapshot | null }) {
           </dl>
         </GutterFold>
       ) : null}
+    </div>
+  );
+}
+
+/**
+ * The load's two sources side by side, each with its age: the last tick's
+ * record, which admitted its launches, and the local loop's view of the
+ * host, read every few seconds, with the runs it found gone.
+ */
+export function LoadSources({
+  line,
+  local,
+  nowMs,
+}: {
+  line: LineSnapshot | null;
+  local: LocalView | null;
+  nowMs: number;
+}) {
+  const sources = localSources(line, local, nowMs);
+  if (sources === null) return null;
+  return (
+    <div className="loadSources" id="load-sources">
+      <dl className="kv">
+        {sources.rows.map((row) => (
+          <div key={row.source} style={{ display: "contents" }}>
+            <dt>{row.source}</dt>
+            <dd>
+              <span className="m">{row.figure}</span>{" "}
+              <span className="sm mut">{row.age}</span>
+            </dd>
+          </div>
+        ))}
+        <div style={{ display: "contents" }}>
+          <dt>Runs</dt>
+          <dd>
+            <span>{sources.runs}</span>
+            {sources.gone.map((g) => (
+              <div key={g.key} className="sm mut">
+                {g.text}
+              </div>
+            ))}
+          </dd>
+        </div>
+      </dl>
     </div>
   );
 }
