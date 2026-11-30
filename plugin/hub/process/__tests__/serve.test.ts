@@ -17,7 +17,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { userInfo } from "node:os";
-import { dropped } from "../../../shared/dropped.ts";
+import { dropped, reportDroppedWith } from "../../../shared/dropped.ts";
 import { ok } from "../../../shared/outcome.ts";
 import type { HubEvent } from "../../core/observability.ts";
 import type { HubRoutes } from "../../core/routes.ts";
@@ -40,9 +40,13 @@ const scratch = mkdtempSync(join(tmpdir(), "hub-serve-"));
 afterAll(() => rmSync(scratch, { recursive: true, force: true }));
 const identity = { uid: userInfo().uid };
 let stops: AbortController[] = [];
+/** The drop reporter before any hub started, put back after each test so no stopped hub's reporter outlives it. */
+const startingReporter = reportDroppedWith(null);
+reportDroppedWith(startingReporter);
 afterEach(async () => {
   for (const stop of stops) stop.abort();
   stops = [];
+  reportDroppedWith(startingReporter);
 });
 
 let made = 0;
