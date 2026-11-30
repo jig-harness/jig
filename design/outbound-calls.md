@@ -685,7 +685,10 @@ refused.
 
 ## Build order
 
-No steps remain in this design's build order.
+The remaining work is:
+
+- **The gates and the lens.** Add the outbound-boundary and query-cost gates,
+  then the review integration lens they require.
 
 ## Left out
 
