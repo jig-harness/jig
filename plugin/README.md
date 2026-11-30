@@ -2440,9 +2440,10 @@ a configured Jig dispatcher. [Google Antigravity frequently asked questions](htt
 
 Install Bun, Git and Antigravity CLI first. Tracker and review commands also
 need the credentials and tools listed under [Requirements](#requirements).
-With Antigravity CLI 1.5.19, you can
-clone Jig's `latest` release channel and let Antigravity convert the shipped
-Claude Code plugin.
+With Antigravity CLI 1.5.19, you can clone Jig's `latest` release channel and
+let Antigravity convert the shipped Claude Code plugin. Run these commands
+from a directory that will remain the parent of the `jig-release` checkout,
+not from the repository where you will later work.
 
 ```sh
 git clone --branch latest --single-branch https://github.com/jig-harness/jig.git jig-release &&
@@ -2450,8 +2451,9 @@ git clone --branch latest --single-branch https://github.com/jig-harness/jig.git
   agy plugin list --json
 ```
 
-To update, fast-forward that checkout and repeat the local install. Antigravity
-replaces its installed copy and reports the version in the plugin list.
+To update, return to that same parent directory, fast-forward the checkout and
+repeat the local install. Antigravity replaces its installed copy and reports
+the version in the plugin list.
 
 ```sh
 git -C jig-release pull --ff-only &&
