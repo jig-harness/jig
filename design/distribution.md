@@ -39,7 +39,7 @@ not a measured claim that setup friction outweighs discovery.
 | After compatibility evidence | Copilot CLI | Test the existing marketplace format before adopting another agent runtime. Manifest discovery alone proves little about hooks and scripts. | A new runtime adapter would need to establish ref selection, pins and updates. `jig upgrade` supports Claude Code and Codex only. |
 | After compatibility evidence | Cursor | Evaluate its reviewed Git-repository distribution and component support. No installation support is adopted. | Verify the installed identity, ref selection and update mechanism before extending `jig upgrade`. |
 | Deferred | OpenAI public directory | Its submission portal accepts packages, but bundled skills need new package uploads for updates. Check package eligibility and hook restrictions. | Archive package releases are a separate lifecycle from Jig's Git release channels. No automatic Git pin or `jig upgrade` compatibility is assumed. |
-| Deferred | Gemini CLI extensions | Resolve the product-status question and validate a root manifest and extension components before adoption. | Git refs can select branches, tags or commits. Jig has no Gemini upgrade adapter. |
+| Interactive | Antigravity CLI for Gemini | Antigravity CLI is Google's Gemini client for consumer subscription tiers. Use its local plugin installer interactively. Google restricts third-party wrappers around consumer accounts. | Install from the existing release channel checkout. Fast-forward the checkout and reinstall to update. |
 | Deferred | homebrew-core | An own tap is the earlier packaging experiment. Official acceptance and reproducibility requirements add work beyond it. | No formula owns the plugin version. Any future proposal must preserve the agent-owned installation path. |
 | Deferred | winget and Scoop | Revisit with Windows demand and a validated packaging artifact. Scoop's main bucket discourages elaborate install scripts. | No package-manager-owned plugin copy is proposed. Agent marketplace registrations keep their selected refs. |
 | Deferred | npm or bunx wrapper | Revisit only after the common bootstrap is validated; another published package adds release and dependency maintenance. | A wrapper owns only its own immutable version. It must leave plugin pins and updates with the agent tool. |
@@ -115,11 +115,20 @@ not an authenticated test of Jig in another runtime.
 - [Copilot CLI's reference](https://docs.github.com/en/copilot/reference/copilot-cli-reference/cli-plugin-reference)
   recognizes the Claude marketplace file location. Its component and runtime
   compatibility needs a separate test.
-- [Gemini's release guide](https://geminicli.com/docs/extensions/releasing/)
-  documents a root manifest, GitHub topic and automatic gallery discovery,
-  with branch, tag or commit selection. Unresolved: what product, tiers and
-  year does the reported June replacement notice concern? The notice was
-  not found on the current release page.
+- Antigravity evidence checked on 2026-11-30. Its local installer converts
+  the existing Claude Code manifest and preserves the version, skills and
+  sibling scripts. Reinstalling replaces the installed copy. This keeps one
+  release artifact and lets Antigravity own the install without extending
+  `jig upgrade` or adding a manifest to maintain. On CLI 1.5.19 the converter
+  also registers the turn-budget hook, which uses a different payload schema.
+  The [install instructions](../plugin/README.md#antigravity-cli) explain how
+  to disable that hook and use the review arbiter's fallback. The supported
+  route is interactive because Google restricts third-party use of consumer
+  Antigravity accounts. [Plugins](https://antigravity.google/docs/plugins/) ·
+  [Skills](https://antigravity.google/docs/skills/) ·
+  [Hooks](https://antigravity.google/docs/hooks/) ·
+  [Frequently asked questions](https://antigravity.google/docs/faq/) ·
+  [Terms](https://antigravity.google/terms)
 - [The skills installer](https://github.com/vercel-labs/skills) distributes
   selected skill folders. It does not establish a complete Jig plugin install.
 - [Home Manager's Claude Code options](https://home-manager.dev/manual/unstable/options/home-manager/programs/claude-code.html)

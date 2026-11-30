@@ -2431,9 +2431,60 @@ channel as the source's `ref`:
 A Codex workspace administrator can sync a GitHub marketplace for the team;
 point it at the `stable` branch where the sync lets you choose one.
 
+## Antigravity CLI
+
+Use Antigravity CLI (`agy`) for interactive Jig sessions. Google restricts
+third-party wrappers around consumer Antigravity accounts, so start and drive
+your own session. For an unattended Jig review loop, hand the pull request to
+a configured Jig dispatcher. [Google Antigravity frequently asked questions](https://antigravity.google/docs/faq/)
+
+Install Bun, Git and Antigravity CLI first. Tracker and review commands also
+need the credentials and tools listed under [Requirements](#requirements).
+With Antigravity CLI 1.5.19, you can
+clone Jig's `latest` release channel and let Antigravity convert the shipped
+Claude Code plugin.
+
+```sh
+git clone --branch latest --single-branch https://github.com/jig-harness/jig.git jig-release &&
+  agy plugin install ./jig-release/plugin &&
+  agy plugin list --json
+```
+
+To update, fast-forward that checkout and repeat the local install. Antigravity
+replaces its installed copy and reports the version in the plugin list.
+
+```sh
+git -C jig-release pull --ff-only &&
+  agy plugin install ./jig-release/plugin &&
+  agy plugin list --json
+```
+
+After each install or update, open `hooks.json` in the installed directory
+reported by the plugin list. Set `"enabled": false` inside the top-level
+`"jig"` entry, beside `"PreToolUse"`. The converter registers the Claude Code
+turn-budget guard, whose input format differs from Antigravity's. With that
+hook disabled, use short rounds and ask for a handoff before ending a long
+session. Antigravity uses its own hook settings and leaves the Codex hook
+registration unused. [Antigravity hook configuration](https://antigravity.google/docs/hooks/)
+
+Start a fresh Antigravity session in the repository you want to work in.
+Use `/orchestrate`, `/do-item`, `/review` or `/decide`, or ask for the skill
+by name. Give the session the absolute path from the plugin list plus
+`/skills/<name>/SKILL.md` and ask it to read the full file in sections as
+needed. Antigravity CLI 1.5.19 injects only the first 24,000 bytes of long
+skills. In commands,
+substitute that file's parent directory for `${CLAUDE_SKILL_DIR}` and keep
+the working directory in your repository. For a structured choice, ask the
+skill to use its plain-text numbered question. Antigravity skips the
+Claude Code arbiter because its tool list uses Claude Code frontmatter.
+For contested review findings,
+use the no-subagent procedure in
+[resolve-review-comments](skills/resolve-review-comments/SKILL.md) with the
+installed `agents/review-arbiter.md` as the rubric.
+
 ## Use a skill
 
-Plugin skills carry the plugin's name as a prefix.
+Claude Code and Codex qualify plugin skills with the plugin name.
 
 - **Claude Code:** type `/jig:` and pick the skill, for example
   `/jig:resolve-review-comments 123`. Claude also uses a skill on its
