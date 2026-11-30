@@ -62,6 +62,7 @@ export function optionalLaunchFields(value: Record<string, unknown>): boolean {
       "relaunchFault",
       "relaunchDependency",
       "heads",
+      "startedBy",
     ].every((k) => optionalText(value[k])) &&
     [value.marker, value.round].every(
       (v) => v === undefined || v === null || typeof v === "number",
@@ -100,9 +101,13 @@ export function optionalLaunchFields(value: Record<string, unknown>): boolean {
       value.standing === null ||
       isStandingAnswer(value.standing)) &&
     (value.answered === undefined || isCarriedAnswer(value.answered)) &&
-    [value.endedAt, value.cancelledAt, value.openedAt, value.runEndedAt].every(
-      optionalTime,
-    ) &&
+    [
+      value.endedAt,
+      value.cancelledAt,
+      value.openedAt,
+      value.runEndedAt,
+      value.changedAt,
+    ].every(optionalTime) &&
     optionalTestLockWait(value.testLockWait) &&
     isRedrive(value.redrive)
   );

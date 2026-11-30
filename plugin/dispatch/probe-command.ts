@@ -21,6 +21,9 @@ import { githubProbeForge } from "./lib/change-probe-github.ts";
 import { type MachineConfig, machineConfigPath } from "./lib/machine-config.ts";
 import { wakeTickHere } from "./lib/wake-tick.ts";
 
+/** The name the forge probe's wakes carry, which each tick it wakes records as what started it. */
+const PROBE_REQUESTER = "probe:forge";
+
 /** Exit when the forge did not read and nothing was woken. */
 const PROBE_UNREAD_EXIT = 1;
 /** Exit when an applied probe's wake did not record or its state was not written: the report is printed, the job fails. */
@@ -36,7 +39,7 @@ async function wakeHere(
   path: string,
   reason: string,
 ): Promise<Outcome<string, "failed">> {
-  const woke = await wakeTickHere(path, reason);
+  const woke = await wakeTickHere(path, reason, PROBE_REQUESTER);
   if (!woke.ok) return woke;
   switch (woke.value) {
     case "elsewhere":

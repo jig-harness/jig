@@ -50,6 +50,7 @@ import { sessionIdFor } from "../session.ts";
 import { readMarkers } from "../followup-marker.ts";
 import type { SharedContext } from "../shared-launches.ts";
 import {
+  changedAtField,
   type LaunchRecord,
   newRecordId,
   newToken,
@@ -324,6 +325,8 @@ function newFollowupRecord(
     replaces: null,
     // A run again of a follow-up that died or stopped on a routine question says so in its facts: a second failure is a person's.
     facts: action.facts ?? `merged ${pr.mergedAt}`,
+    // The change a follow-up acts on is its pull request's merge.
+    ...changedAtField(pr.mergedAt),
     createdAt: currentIso(),
     workspace,
     attempts: [],

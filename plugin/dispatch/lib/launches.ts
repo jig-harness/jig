@@ -64,6 +64,7 @@ import { readNext, type NextOwner } from "./next-owner.ts";
 import { type FramedResult, framedOf } from "./framed-result.ts";
 import { type KeptReport, readKeptReport } from "./closing-report-store.ts";
 import { releaseOf } from "./release.ts";
+import { currentTickStarter } from "./tick-starter.ts";
 import { readRoundSessions, type RoundSession } from "./round-sessions.ts";
 import {
   type PickupRefusal,
@@ -156,6 +157,10 @@ export interface LaunchRecord extends RoutineFields {
   id: string;
   /** The plugin release that launched it (`release.ts`), stamped when the record is first written; absent on a record written before releases were named. */
   release?: string;
+  /** What started the tick that launched it (`tick-starter.ts`: `sweep`, `probe:forge`, `wake:send`, …), stamped when the record is first written; never the tick that later sees it end. Absent on a record written before it was kept, or when nothing named the tick's starter. */
+  startedBy?: string;
+  /** When the item or pull request it acts on last changed, as the launching tick read it (a pickup's item's update, a follow-up's merge); absent where the read gave none. The sweep count (`sweep-count.ts`) reads it. */
+  changedAt?: string;
   token: string;
   runtime?: "process";
   /** A provider account's launch: its provider and what its wrapper adds to the pass's environment beside the credential it resolves (`provider-launch.ts`); absent for a subscription account's. */
@@ -381,6 +386,15 @@ export function newToken(): string {
   return crypto.randomUUID().replace(/-/g, "");
 }
 
+/** The record's `changedAt` from a read's time: none where the read gave none, or one that is not a time. */
+export function changedAtField(
+  at: string | null | undefined,
+): Pick<LaunchRecord, "changedAt"> {
+  return typeof at === "string" && Number.isFinite(parseMs(at))
+    ? { changedAt: at }
+    : {};
+}
+
 /** The release a stored record names, if it reads and names one. */
 function storedRelease(text: string): string | undefined {
   try {
@@ -409,6 +423,11 @@ export function writeRecord(record: LaunchRecord, root = stateRoot()): void {
     const kept = stored === null ? undefined : storedRelease(stored.record);
     const release = kept ?? (stored === null ? releaseOf() : undefined);
     if (release !== undefined) tick.release = release;
+  }
+  // What started the tick that launched it is the first write's, as the release is.
+  if (tick.startedBy === undefined && stored === null) {
+    const startedBy = currentTickStarter();
+    if (startedBy !== undefined) tick.startedBy = startedBy;
   }
   const text = JSON.stringify(tick);
   const reads = isLaunchRecord(JSON.parse(text)) ? 1 : 0;

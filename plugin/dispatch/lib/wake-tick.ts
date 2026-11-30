@@ -40,11 +40,13 @@ import { join, resolve } from "node:path";
 import { attempt, failed, ok, type Outcome } from "../../shared/outcome.ts";
 import { run } from "../../shared/proc.ts";
 import {
+  requestRequesters,
   requestWake,
   type WaitEnd,
   waitAndRun,
   wakeDir,
 } from "../../shared/wake.ts";
+import { joinCauses, WAKE_CAUSE } from "./tick-starter.ts";
 import { stateRoot } from "../receipts.ts";
 import {
   MIN_TICK_DEADLINE_MS,
@@ -75,12 +77,20 @@ function environment(drop: RegExp): Record<string, string> {
 }
 
 /**
- * `env` naming the wake waiter as what started the tick
- * (`tick-starter.ts`): it holds even when the command sets its own launcher
- * role on the way, and replaces the starter of the session that asked.
+ * `env` naming the wake's requesters as what started the tick
+ * (`tick-starter.ts`), `wake` until the run knows them: it holds even when
+ * the command sets its own launcher role on the way, and replaces the
+ * starter of the session that asked.
  */
-function woken(env: Record<string, string>): Record<string, string> {
-  return { ...env, JIG_STARTED_BY: "wake" };
+function woken(
+  env: Record<string, string>,
+  requesters: readonly string[] = [],
+): Record<string, string> {
+  return {
+    ...env,
+    JIG_STARTED_BY:
+      requesters.length === 0 ? WAKE_CAUSE : joinCauses(requesters),
+  };
 }
 
 /** The tick the waiter runs: its command, environment and deadline. */
@@ -315,18 +325,20 @@ function startWaiter(path: string, dir: string): void {
 }
 
 /**
- * Ask for a tick of the machine-file repository at `path` soon, saying who
- * asks and why (`reason`, which the waiter's log names): when it can start,
- * when idle and no sooner than a minute after the last start; or why the
- * request could not be recorded.
+ * Ask for a tick of the machine-file repository at `path` soon, saying why
+ * (`reason`, which the waiter's log names) and who asks (`requester`, the
+ * tick's `startedBy`: `wake:send`, `probe:forge`): when it can start, when
+ * idle and no sooner than a minute after the last start; or why the request
+ * could not be recorded.
  */
 export function wakeTick(
   path: string,
   reason: string,
+  requester: string,
 ): Outcome<"now" | "soon", "failed"> {
   const dir = tickWakeDir(path);
   return attempt("failed", "the wake did not record", () => {
-    const requested = requestWake(dir, undefined, reason);
+    const requested = requestWake(dir, undefined, reason, requester);
     if (requested.startWaiter) startWaiter(path, dir);
     return requested.when;
   });
@@ -343,10 +355,11 @@ export function wakeTick(
 export async function wakeTickHere(
   path: string,
   reason: string,
+  requester: string,
 ): Promise<Outcome<WaitEnd, "failed">> {
   const dir = tickWakeDir(path);
   const requested = attempt("failed", "the wake did not record", () =>
-    requestWake(dir, undefined, reason),
+    requestWake(dir, undefined, reason, requester),
   );
   if (!requested.ok) return requested;
   if (!requested.value.startWaiter) return ok("elsewhere");
@@ -378,8 +391,13 @@ async function waiterMain(path: string): Promise<WaitEnd> {
       prepared = call.value;
       return ok(undefined);
     },
-    run: async () => {
-      const { argv, env, timeoutSec } = prepared;
+    run: async (taken) => {
+      const { argv, timeoutSec } = prepared;
+      // The tick names every requester of the requests it takes.
+      const env = woken(
+        prepared.env,
+        requestRequesters(dir, taken, WAKE_CAUSE),
+      );
       const result = await run(argv, { env, cwd: homedir(), timeoutSec });
       if (result.spawnFailed)
         return failed(

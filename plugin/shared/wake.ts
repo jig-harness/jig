@@ -11,9 +11,13 @@
  *
  * - **A pending flag.** Each request is a file in the wake's `pending/`
  *   folder, created under a name no other request takes, so requests never
- *   overwrite each other. The file holds who asked and why (`send`, or the
- *   change probe's `probe: …` line), and the waiter's note for the run that
- *   takes it names them.
+ *   overwrite each other. The file holds why it was asked (`send`'s line, or
+ *   the change probe's `probe: …` line) and, on a second line, the
+ *   requester's name (`wake:send`, `probe:forge`); the waiter's note for the
+ *   run that takes it names the reasons, and the run is told the requesters
+ *   of every request it takes, so a run several requesters asked for inside
+ *   one minute names them all. A request an earlier release wrote names no
+ *   requester.
  * - **One waiter.** A detached process waits and runs the target; it holds
  *   the `waiter` file, published by a link that fails while one exists, and
  *   a second waiter exits at once. A requester starts a waiter only when no
@@ -229,28 +233,67 @@ export function requestReasons(
   names: readonly string[],
 ): string[] {
   return names.flatMap((name) => {
-    const text = readOptional(join(pendingDir(dir), name))?.trim() ?? "";
-    return text === "" ? [] : [text.split("\n", 1)[0] as string];
+    const text = readOptional(join(pendingDir(dir), name)) ?? "";
+    const reason = (text.split("\n", 1)[0] as string).trim();
+    return reason === "" ? [] : [reason];
   });
 }
 
+/** The longest requester name a request keeps. */
+const REQUESTER_LIMIT = 100;
+
+/** A requester's name as a request keeps it: one word, no separator a list of them uses, at most `REQUESTER_LIMIT` characters. */
+export function requesterName(name: string): string {
+  return name
+    .trim()
+    .replace(/[\s,]+/g, "-")
+    .slice(0, REQUESTER_LIMIT);
+}
+
 /**
- * Record a request in the wake at `dir`, with who asked and why (`reason`,
- * one line), and say whether a waiter must be started for it.
+ * The requesters the requests `names` name, in their order, each once; a
+ * request that is gone is left out, and one that names none (an earlier
+ * release's) counts as `fallback`.
+ */
+export function requestRequesters(
+  dir: string,
+  names: readonly string[],
+  fallback: string,
+): string[] {
+  const found = names.flatMap((name) => {
+    const text = readOptional(join(pendingDir(dir), name));
+    if (text === null) return [];
+    const named = requesterName(text.split("\n")[1] ?? "");
+    return [named === "" ? fallback : named];
+  });
+  return [...new Set(found)];
+}
+
+/**
+ * Record a request in the wake at `dir`, with why it was asked (`reason`,
+ * one line) and who asks (`requester`, a name: `requesterName`), and say
+ * whether a waiter must be started for it.
  */
 export function requestWake(
   dir: string,
   clock: Pick<Clock, "now"> = systemClock,
   reason = "",
+  requester = "",
 ): Requested {
   const pending = pendingDir(dir);
   mkdirSync(pending, { recursive: true, mode: 0o700 });
   const now = clock.now();
   const name = `${String(now).padStart(15, "0")}-${process.pid}-${randomBytes(4).toString("hex")}`;
-  writeFileSync(join(pending, name), reason.replace(/[\r\n]+/g, " "), {
-    flag: "wx",
-    mode: 0o600,
-  });
+  const named = requesterName(requester);
+  const line = reason.replace(/[\r\n]+/g, " ");
+  writeFileSync(
+    join(pending, name),
+    named === "" ? line : `${line}\n${named}`,
+    {
+      flag: "wx",
+      mode: 0o600,
+    },
+  );
   const waiting = liveHolder(dir) !== null;
   const last = lastStart(dir);
   const spaced = last === null || now - last >= WAKE_SPACING_MS;
@@ -262,8 +305,8 @@ export interface WaitDeps {
   clock?: Clock;
   /** Prepare the command before the spacing check; failure leaves requests pending. */
   prepare?(): Promise<Outcome<void, "unstarted">>;
-  /** Launch without asynchronous preparation, then await its bounded exit; failure when it could not start. */
-  run(): Promise<Outcome<number, "unstarted">>;
+  /** Launch without asynchronous preparation, then await its bounded exit; failure when it could not start. `taken` names the requests the run takes (`requestRequesters` reads who asked). */
+  run(taken: readonly string[]): Promise<Outcome<number, "unstarted">>;
   /** The exit code of a run that was refused and must be retried. */
   busy: number;
   /** Told why the waiter ended, or what a run returned. */
@@ -318,7 +361,7 @@ async function turn(
   const taken = pendingRequests(dir);
   count.attempts++;
   writeStarted(dir, clock.now());
-  const ran = await deps.run();
+  const ran = await deps.run(taken);
   if (!ran.ok) {
     deps.note?.(`the run did not start: ${ran.failure.reason}`);
     return "failed";

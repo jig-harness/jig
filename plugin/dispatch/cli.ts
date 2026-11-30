@@ -69,6 +69,7 @@ import {
 import { elapsed, formatReceipt } from "./lib/report.ts";
 import { markerMain } from "./marker.ts";
 import { probeMain } from "./probe-command.ts";
+import { sweepsMain } from "./sweeps-command.ts";
 import { readReceipt, receiptPaths, type TickReceipt } from "./receipts.ts";
 import { upgradeLine } from "../runtime/upgrade-record.ts";
 import {
@@ -460,6 +461,50 @@ const probe = command(
   },
 );
 
+/** A whole number of `min` or more, for `metavar`. */
+const wholeValue = (
+  metavar: "DAYS" | "COUNT",
+  min: number,
+): ValueParser<"sync", number> => ({
+  mode: "sync",
+  metavar,
+  placeholder: min,
+  parse: (input) =>
+    /^[0-9]+$/.test(input) &&
+    Number.isSafeInteger(Number(input)) &&
+    Number(input) >= min
+      ? { success: true, value: Number(input) }
+      : {
+          success: false,
+          error: message`Expected a whole number of at least ${String(min)}, but got ${input}.`,
+        },
+  format: (value) => String(value),
+});
+
+const sweeps = command(
+  "sweeps",
+  object({
+    action: constant("sweeps"),
+    days: optional(
+      option("--days", wholeValue("DAYS", 1), {
+        description: message`The days the count covers, ending now. Default: 7.`,
+      }),
+    ),
+    threshold: optional(
+      option("--threshold", wholeValue("COUNT", 0), {
+        description: message`The most launches nothing woke over the days that still support the longer interval. Default: 7, one a day.`,
+      }),
+    ),
+    json: option("--json", {
+      description: message`Print the count as JSON.`,
+    }),
+  }),
+  {
+    brief: message`Count the launches the sweep started that no wake, probe or local loop had brought, and the sweep interval that count supports.`,
+    description: message`Reads this host's tick receipts and launch records over the last week: the ticks by what started them, the launches a sweep started, the ones among them that nothing had woken (no tick a wake, a probe or the local loop started read the repository after the change and before the sweep), and the interval that count supports: 15 minutes at or under the threshold, the default 5 above it, nothing while the receipts cover less than the week. It changes nothing; a person changes the machine file's interval.`,
+  },
+);
+
 /** A port between 1 and 65535. */
 const portValue: ValueParser<"sync", number> = {
   mode: "sync",
@@ -522,7 +567,8 @@ const dispatch = (wholeMinutes: boolean) =>
         line,
         clear,
         attach,
-        probe,
+        // The change probe and the sweep count, the refresh cadences' commands; nested, as `or` takes at most fifteen.
+        or(probe, sweeps),
         tick,
       ),
       {
@@ -898,6 +944,12 @@ function subcommandMain(
   if (isRunAction(args)) return runAction(args);
   if (args.action === "probe")
     return probeMain({ apply: args.apply, json: args.json }, machineFile());
+  if (args.action === "sweeps")
+    return sweepsMain({
+      json: args.json,
+      ...(args.days === undefined ? {} : { days: args.days }),
+      ...(args.threshold === undefined ? {} : { threshold: args.threshold }),
+    });
   if (args.action === "dashboard") return dashboardAction(args, script);
   if (isRepositoryAction(args)) return repositoryAction(args);
   // `install`. A removal needs no machine file: a broken one must not keep the timer installed.
