@@ -62,6 +62,7 @@ import {
   type ActsOptions,
   actRoute,
 } from "./lib/dashboard-acts.ts";
+import { stopActChildren } from "./lib/dashboard-act-send.ts";
 import { stateRoot } from "./receipts.ts";
 
 /** The port the dashboard listens on when neither `--port` nor the address names one. */
@@ -492,6 +493,7 @@ export function serveDashboard(options: {
   return {
     url: `http://${host}:${server.port}/${token === null ? "" : `?token=${token}`}`,
     stop: () => {
+      stopActChildren();
       server.stop(true);
       if (socket?.ok) socket.value.stop();
     },

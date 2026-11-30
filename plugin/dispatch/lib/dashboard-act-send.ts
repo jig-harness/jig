@@ -74,6 +74,21 @@ export function sendEnvironment(
   return env;
 }
 
+/** The process groups of the sends running now, so the reader's shutdown can stop them. */
+const live = new Set<number>();
+
+/**
+ * Stop every send running now with its descendants. The reader calls it as
+ * it shuts down, so no child goes on with its remote write once the timer
+ * and the target lock that supervised it are gone. A reader killed without
+ * running its shutdown cannot; its child ends at its own end or the host's.
+ */
+export function stopActChildren(): void {
+  for (const pid of live)
+    attempt("kill-failed", "", () => process.kill(-pid, "SIGKILL"));
+  live.clear();
+}
+
 /** Run `jig send` as a child, killed past its deadline. */
 export const spawnSend: ActRunner = async (argv, env, deadlineMs) => {
   const started = attempt(
@@ -90,6 +105,7 @@ export const spawnSend: ActRunner = async (argv, env, deadlineMs) => {
   );
   if (!started.ok) return started;
   const child = started.value;
+  live.add(child.pid);
   let stop: () => void = () => undefined;
   const timeout = new Promise<"timeout">((done) => {
     stop = () => done("timeout");
@@ -119,6 +135,7 @@ export const spawnSend: ActRunner = async (argv, env, deadlineMs) => {
     return ok({ exit, stdout, stderr });
   } finally {
     clearTimeout(timer);
+    live.delete(child.pid);
   }
 };
 

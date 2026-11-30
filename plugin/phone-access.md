@@ -265,7 +265,8 @@ and every refused act request is a line in `~/.local/state/jig/dispatch/dashboar
 finish). The file moves to `acts.jsonl.1` past 4 MiB, replacing the one
 before; delete both to erase the record. The route is an API: the dashboard
 page does not offer a control for it yet, so use it with `curl` from a
-granted device.
+granted device. Stopping the dashboard reader stops a send in flight; a
+reader killed outright cannot, so check the target before acting again.
 Merging is never an act: it stays a person's act at the terminal.
 
 1. **Grant the devices.** In the tailnet policy file, give the devices you
