@@ -13,6 +13,10 @@
  * - `changedSince`: the tracker change probe, one request: how many of the
  *   issues assigned to the user, of the issues named, and of their children
  *   were updated after a time.
+ * - `changeProbe`: the dispatcher's scope probe between ticks, one request
+ *   over the same issues: the latest one updated after a time, and the
+ *   latest comment on one of them updated after another, one record each
+ *   (`first: 1`), since the probe only asks whether anything changed.
  */
 
 import { demandOf } from "./dispatch-source.ts";
@@ -40,6 +44,9 @@ import type {
   ChangeAnswer,
   ChangeQuery,
   IssueRelation,
+  ScopeChange,
+  ScopeChangeAnswer,
+  ScopeChangeQuery,
   QueueRelation,
   StateNames,
   DispatchRawIssue,
@@ -207,6 +214,65 @@ query TrackerChanges($filter: IssueFilter!) {
   }
 }`;
 
+/** The scope probe: one record of each selection, the latest first. */
+const PROBE_QUERY = `
+query TrackerChangeProbe($issues: IssueFilter!, $comments: CommentFilter!) {
+  issues(first: 1, filter: $issues, orderBy: updatedAt) {
+    nodes { identifier updatedAt }
+  }
+  comments(first: 1, filter: $comments, orderBy: updatedAt) {
+    nodes { updatedAt issue { identifier } }
+  }
+}`;
+
+/** The issues a served scope depends on: the team's issues assigned to `identities`, the issues `keys` names, and their children. */
+function scopeClause(
+  team: string,
+  identities: ReadonlyArray<string>,
+  keys: ReadonlyArray<string>,
+): Record<string, unknown> {
+  const groups = keyGroups(keys);
+  return {
+    or: [
+      {
+        and: [
+          { team: { key: { eq: team } } },
+          {
+            assignee: {
+              or: identities.flatMap((identity) => [
+                { email: { eqIgnoreCase: identity } },
+                { displayName: { eqIgnoreCase: identity } },
+              ]),
+            },
+          },
+        ],
+      },
+      ...groups,
+      ...groups.map((g) => ({ parent: g })),
+    ],
+  };
+}
+
+/** The one record a probe selection returned, or `null` for none. */
+function probeRecord(
+  data: Record<string, unknown>,
+  field: "issues" | "comments",
+): ScopeChange | null {
+  const nodes = record(data[field], `probed ${field}`).nodes;
+  if (!Array.isArray(nodes))
+    throw new ShapeError(`probed ${field}: unreadable`);
+  if (nodes.length === 0) return null;
+  const node = record(nodes[0], `probed ${field}[0]`);
+  const key =
+    field === "issues"
+      ? str(node.identifier, "probed issue")
+      : str(
+          record(node.issue, "probed comment's issue").identifier,
+          "probed comment's issue",
+        );
+  return { key, updatedAt: str(node.updatedAt, `probed ${field}[0]`) };
+}
+
 function assigneeClause(identity: string): Record<string, unknown> {
   return {
     assignee: {
@@ -320,6 +386,7 @@ type QueueOperations = Required<
     | "queueIssuesByKey"
     | "poolIssues"
     | "changedSince"
+    | "changeProbe"
   >
 >;
 
@@ -541,31 +608,10 @@ export function queueOperations(opts: QueueOptions): QueueOperations {
       query: ChangeQuery,
       signal?: AbortSignal,
     ): Promise<ChangeAnswer> {
-      const groups = keyGroups(query.keys);
       const filter = {
         and: [
           { updatedAt: { gt: query.since } },
-          {
-            or: [
-              {
-                and: [
-                  { team: { key: { eq: team } } },
-                  {
-                    assignee: {
-                      or: (query.identities ?? [query.identity]).flatMap(
-                        (identity) => [
-                          { email: { eqIgnoreCase: identity } },
-                          { displayName: { eqIgnoreCase: identity } },
-                        ],
-                      ),
-                    },
-                  },
-                ],
-              },
-              ...groups,
-              ...groups.map((g) => ({ parent: g })),
-            ],
-          },
+          scopeClause(team, query.identities ?? [query.identity], query.keys),
         ],
       };
       const data = record(
@@ -593,6 +639,33 @@ export function queueOperations(opts: QueueOptions): QueueOperations {
         keys: changed.map((n, i) => str(n.identifier, `changed issues[${i}]`)),
         complete: !conn.pageInfo.hasNextPage,
         latest,
+      };
+    },
+
+    async changeProbe(
+      query: ScopeChangeQuery,
+      signal?: AbortSignal,
+    ): Promise<ScopeChangeAnswer> {
+      const scope = scopeClause(team, query.identities, query.keys);
+      const data = record(
+        await transport(
+          PROBE_QUERY,
+          {
+            issues: { and: [{ updatedAt: { gt: query.since.issues } }, scope] },
+            comments: {
+              and: [
+                { updatedAt: { gt: query.since.comments } },
+                { issue: scope },
+              ],
+            },
+          },
+          signal,
+        ),
+        "data",
+      );
+      return {
+        issue: probeRecord(data, "issues"),
+        comment: probeRecord(data, "comments"),
       };
     },
   };

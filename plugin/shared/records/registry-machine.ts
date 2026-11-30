@@ -370,6 +370,22 @@ export const DISPATCHER: RecordKind[] = [
   ),
   plain(
     "machine",
+    "dispatch-probe-linear-scopes",
+    "dispatch/lib/linear-scopes.ts",
+    `${DISPATCH_DIR}probe/linear/scopes.json`,
+    1,
+    "The Linear scope each repository an applying tick opened reads: its team, its credential's one-way identity, the people it serves, the issues its reading names and the repository's issue_tracker section, so the Linear change probe asks each scope once between ticks.",
+  ),
+  plain(
+    "machine",
+    "dispatch-probe-linear",
+    "dispatch/lib/change-probe-linear.ts",
+    `${DISPATCH_DIR}probe/linear/state.json`,
+    1,
+    "The Linear change probe's own marks for each scope (the update time of the latest issue and comment it saw) and the reset a rate limit holds a scope until, so one change wakes the scope's ticks once; the tick's changed-since mark is never this.",
+  ),
+  plain(
+    "machine",
     "dispatch-dashboard-install",
     "dispatch/dashboard-install.ts",
     `${DISPATCH_DIR}dashboard/enabled`,

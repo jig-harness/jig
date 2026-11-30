@@ -72,6 +72,7 @@ import {
   TrackerRateLimited,
 } from "../../../../../shared/outbound/budget.ts";
 import { currentMs } from "../../../../../shared/time.ts";
+import { admitProbeRequest } from "../../../../../shared/outbound/probe-share.ts";
 
 export const LINEAR_API = "https://api.linear.app/graphql";
 export const LINEAR_TIMEOUT_MS = 30_000;
@@ -273,6 +274,44 @@ export function linearAnswer(
   return answer;
 }
 
+/**
+ * Linear's hourly allowances for a key, which a change probe's request
+ * spends against the probe share: requests, and complexity points
+ * ([design/outbound-calls.md](../../../../../../design/outbound-calls.md#probes-in-the-budget)).
+ */
+const PROBE_ALLOWANCES = [
+  {
+    window: "requests",
+    label: "requests",
+    allowance: 2_500,
+    measure: "requests",
+  },
+  {
+    window: "complexity",
+    label: "complexity points",
+    allowance: 3_000_000,
+    measure: "cost",
+  },
+] as const;
+
+/**
+ * Refuse a change probe's request whose share of `owner`'s allowances is
+ * spent, before it is sent: `TrackerRateLimited` until the share clears.
+ * A request that is not a probe's passes.
+ */
+function admitProbe(owner: string): void {
+  for (const limit of PROBE_ALLOWANCES) {
+    const refusal = admitProbeRequest({ system: "Linear", owner, ...limit });
+    if (refusal !== null)
+      throw new TrackerRateLimited(
+        "linear",
+        refusal.until ?? currentMs() + LINEAR_REFILL_MS,
+        refusal.reason,
+        true,
+      );
+  }
+}
+
 /** The budget a transport checks and updates, and the credential's key in it. */
 interface Governed {
   governor: BudgetGovernor;
@@ -327,6 +366,7 @@ async function postOnce(
   signal: AbortSignal,
   observation: Attempt,
 ): Promise<Answer> {
+  admitProbe(observation.credential);
   const sentAt = governed?.governor.admit("linear", governed.key);
   observation.requests = 1;
   const began = currentMs();
@@ -635,6 +675,7 @@ async function cliOnce(
   signal: AbortSignal,
   observation: Attempt,
 ): Promise<Answer> {
+  admitProbe(observation.credential);
   governed?.governor.admit("linear", governed.key);
   observation.requests = 1;
   const r = await runCli(

@@ -1,7 +1,10 @@
 /**
- * `jig dispatch probe [--apply] [--json]`: one change probe
- * (`lib/change-probe.ts`) over the repositories the machine file
- * dispatches. Without `--apply` it reads the forge and says which
+ * `jig dispatch probe [--service forge|linear] [--apply] [--json]`: one
+ * change probe over the repositories the machine file dispatches, the
+ * forge's (`lib/change-probe.ts`) by default, or Linear's
+ * (`lib/change-probe-linear.ts`), which asks each Linear scope the tick
+ * recorded once and wakes every repository of a scope that changed, each
+ * on its own timer. Without `--apply` it reads the forge and says which
  * repositories it would wake, and writes nothing. With it, it wakes each
  * changed repository's tick and keeps what it saw for the next probe: the
  * probe's own timer runs it once a minute (`install.ts`).
@@ -30,11 +33,26 @@ import {
 import { setProbeShare } from "../shared/outbound/probe-share.ts";
 import { probe, type ProbeDeps, type ProbeReport } from "./lib/change-probe.ts";
 import { githubProbeForge } from "./lib/change-probe-github.ts";
+import {
+  type LinearProbeDeps,
+  type LinearProbeReport,
+  linearProbe,
+  type OpenedScope,
+} from "./lib/change-probe-linear.ts";
+import type { ScopeEntry } from "./lib/linear-scopes.ts";
 import { type MachineConfig, machineConfigPath } from "./lib/machine-config.ts";
+import { failureText } from "./lib/text.ts";
 import { wakeTickHere } from "./lib/wake-tick.ts";
+import { trackerConfigOf } from "./lib/section.ts";
+import { openTracker } from "../skills/do-item/scripts/lib/tracker/index.ts";
 
 /** The name the forge probe's wakes carry, which each tick it wakes records as what started it. */
 const PROBE_REQUESTER = "probe:forge";
+/** The name the Linear probe's wakes carry. */
+const LINEAR_REQUESTER = "probe:linear";
+
+/** The services `--service` names, the forge's first: the default. */
+export const PROBE_COMMAND_SERVICES = ["forge", "linear"] as const;
 
 /** Exit when the forge did not read and nothing was woken. */
 const PROBE_UNREAD_EXIT = 1;
@@ -44,6 +62,8 @@ const PROBE_UNKEPT_EXIT = 3;
 export interface ProbeOptions {
   apply: boolean;
   json: boolean;
+  /** The service whose probe runs; the forge's when absent. */
+  service?: (typeof PROBE_COMMAND_SERVICES)[number];
 }
 
 /**
@@ -119,11 +139,135 @@ function formatProbe(report: ProbeReport): string {
   return lines.join("\n");
 }
 
+/**
+ * Open a Linear scope's tracker from the entry the tick wrote, with this
+ * process's credential, and say which credential identity it opened with.
+ */
+export async function openLinearScope(
+  entry: ScopeEntry & { path: string },
+): Promise<Outcome<OpenedScope, "unreadable">> {
+  try {
+    const tracker = openTracker(
+      trackerConfigOf({ issue_tracker: entry.issueTracker }, entry.slug),
+      entry.path,
+    );
+    const source = tracker.dispatchSource;
+    if (tracker.adapter !== "linear" || source === undefined)
+      return failed(
+        "unreadable",
+        `${entry.path} no longer reads a Linear tracker the probe can ask`,
+      );
+    if (source.persistent === false)
+      return failed(
+        "unreadable",
+        "this process's Linear credential is the linear client's, which no other process can identify: set LINEAR_API_KEY in the probe's environment",
+      );
+    return ok({ credential: await source.credential(), tracker });
+  } catch (error) {
+    return failed(
+      "unreadable",
+      `its tracker did not open: ${failureText(error)}`,
+      error,
+    );
+  }
+}
+
+/** The Linear probe's line of a run that asked nothing; `null` for one that probed. */
+function linearUnprobed(report: LinearProbeReport): string | null {
+  switch (report.status) {
+    case "busy":
+      return "another Linear probe is running, so this one did nothing";
+    case "off":
+      return `the Linear change probe is off: change_probe.linear turns it off in ${machineConfigPath()}`;
+    case "waiting":
+      return `the floor under the Linear probe's interval is ${report.waiting?.floorSeconds}s, so this one asked nothing; the next may start at ${report.waiting?.next}`;
+    case "probed":
+      return null;
+  }
+}
+
+/** One scope's lines. */
+function scopeLines(scope: LinearProbeReport["scopes"][number]): string[] {
+  const head = `  linear ${scope.team} (${scope.paths.length} repositor${scope.paths.length === 1 ? "y" : "ies"})`;
+  switch (scope.status) {
+    case "unchanged":
+      return [`${head}: no change since ${scope.since?.issues}: nothing woken`];
+    case "changed":
+      return [
+        `${head}: ${(scope.what ?? []).join(", ")}`,
+        ...scope.paths.map(
+          (path) =>
+            `    ${path}: ${scope.woke?.[path] ?? "would be woken (no --apply)"}`,
+        ),
+      ];
+    case "refused":
+    case "held":
+      return [
+        `${head}: ${scope.status === "held" ? "held, so nothing was asked" : "a request was refused, so nothing is woken"}: ${scope.reason}; it clears at ${scope.until}`,
+      ];
+    case "unread":
+      return [
+        `${head}: no answer, so nothing is woken and the sweep finds what changed: ${scope.reason}`,
+      ];
+    case "unresolved":
+      return [
+        `${head}: not asked, so its changes wait for the sweep: ${scope.reason}`,
+      ];
+  }
+}
+
+/** The Linear report in lines. */
+function formatLinear(report: LinearProbeReport): string {
+  const said = linearUnprobed(report);
+  if (said !== null) return said;
+  const lines = [
+    `probe linear: ${report.scopes.length} scope(s), ${report.calls} request(s)`,
+  ];
+  if (report.unregistered !== undefined)
+    lines.push(
+      `  the tick's record of the Linear scopes did not read, so none is asked: ${report.unregistered}`,
+    );
+  else if (report.scopes.length === 0)
+    lines.push(
+      "  no Linear scope recorded: an applying tick records the scopes its repositories read",
+    );
+  for (const scope of report.scopes) lines.push(...scopeLines(scope));
+  if (report.restarted !== undefined)
+    lines.push(`  the kept state was started over: ${report.restarted}`);
+  if (report.unkept !== undefined)
+    lines.push(`  what this probe saw was not kept: ${report.unkept}`);
+  return lines.join("\n");
+}
+
+/** One Linear probe, printed: exit 1 when a scope got no answer or did not open, 3 when an applied probe's wake or state did not record. */
+async function linearProbeMain(
+  options: ProbeOptions,
+  machine: MachineConfig,
+  deps: Partial<LinearProbeDeps>,
+): Promise<number> {
+  const report = await linearProbe(machine, options.apply, {
+    open: openLinearScope,
+    wake: (path, reason) => wakeHere(path, reason, LINEAR_REQUESTER),
+    ...deps,
+  });
+  console.log(
+    options.json ? JSON.stringify(report, null, 2) : formatLinear(report),
+  );
+  if (report.unkept !== undefined) return PROBE_UNKEPT_EXIT;
+  const unanswered = report.scopes.some(
+    (s) => s.status === "unread" || s.status === "unresolved",
+  );
+  return unanswered || report.unregistered !== undefined
+    ? PROBE_UNREAD_EXIT
+    : 0;
+}
+
 /** One probe over `machine`'s repositories, printed; `deps` replaces the forge, the wake or the state directory. */
 export async function probeMain(
   options: ProbeOptions,
   machine: MachineConfig | null,
   deps: Partial<ProbeDeps> = {},
+  linearDeps: Partial<LinearProbeDeps> = {},
 ): Promise<number> {
   if (machine === null)
     throw new ExitError(
@@ -133,6 +277,8 @@ export async function probeMain(
   // The probe's requests are the dispatcher's, as the tick's are, and the probes'.
   setDispatcherShare(machine.outboundShare ?? DEFAULT_DISPATCHER_SHARE);
   setProbeShare(machine.probeShare ?? null);
+  if (options.service === "linear")
+    return linearProbeMain(options, machine, linearDeps);
   const result = await probe(machine, options.apply, {
     forge: githubProbeForge,
     wake: wakeHere,
