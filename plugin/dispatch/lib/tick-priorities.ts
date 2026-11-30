@@ -16,7 +16,9 @@
  * unless the host opts in (`priorities.enforce` in the machine file): then the
  * ranking places every pickup the tick read, and the repository's pickups are
  * reordered to start in its order, a lane out of rotation starting nothing
- * (`priorities-order.ts`). A ranking that fails leaves the plan's own order.
+ * (`priorities-order.ts`), and the host starts every repository's pickups in
+ * one order across them (`host-order.ts`). A ranking that fails leaves the
+ * plan's own order.
  */
 import { answeredByAbsence } from "./absence.ts";
 import type { Database } from "bun:sqlite";
@@ -64,6 +66,7 @@ import {
   enforcePickupOrder,
   membersOf,
 } from "./priorities-order.ts";
+import type { HostRanking } from "./host-order.ts";
 import { failureText } from "./text.ts";
 import type { RepoReport, Unplaced, WantedItem } from "./types.ts";
 
@@ -193,10 +196,11 @@ export function rankPriorities(
   nowMs: number,
   complete: boolean,
   enforce = false,
-): void {
+): HostRanking | null {
   const first = prepared[0];
-  if (first === undefined) return;
+  if (first === undefined) return null;
   const orders: Array<[PreparedPriorities, Enforced]> = [];
+  let walk: HostRanking["walk"] | null = null;
   try {
     const db = stateDb(first.stateRoot);
     inTransaction(db, () => {
@@ -214,6 +218,7 @@ export function rankPriorities(
         nowMs,
         whole,
       );
+      walk = { weights: first.weights, week, epochs };
       for (const p of prepared)
         try {
           const ranked = rankOne(db, p, { epochs, week }, nowMs, enforce);
@@ -225,9 +230,19 @@ export function rankPriorities(
     });
   } catch (error) {
     for (const p of prepared) p.report.priorities = failedPart(error, enforce);
-    return;
+    return null;
   }
   for (const [p, order] of orders) applyOrder(p.report, order);
+  // Enforced, the host starts every repository's pickups in one order (`host-order.ts`).
+  if (!enforce || walk === null || orders.length === 0) return null;
+  return {
+    repos: orders.map(([p, o]) => ({
+      repo: p.report.path,
+      starts: o.order.starts,
+      members: new Map(o.actions.map((a) => [a.target, membersOf(a).length])),
+    })),
+    walk,
+  };
 }
 
 type Enforced = ReturnType<typeof enforcePickupOrder>;

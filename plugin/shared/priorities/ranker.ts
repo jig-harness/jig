@@ -211,6 +211,46 @@ export function rank(input: RankerInput): RankerOutput {
   };
 }
 
+/**
+ * The weighted lanes' starts in the order one ranking would take them, from
+ * queues already ordered within each lane: each step goes to the lane the
+ * week's charges, this walk's tentative starts and the peripheral floor owe
+ * it, as `rank` chooses, and takes that lane's next entry, counting as many
+ * starts as `starts` says it makes (a batch's members). A host walks every
+ * repository's weighted starts through one walk, so a tentative start counts
+ * once across them.
+ */
+export function weightedWalk<T>(
+  queues: ReadonlyMap<WeightedLane, readonly T[]>,
+  input: Pick<RankerInput, "weights" | "week" | "epochs">,
+  starts: (entry: T) => number | readonly WeightedLane[] = () => 1,
+): T[] {
+  const shares = laneShares(input.weights.weights);
+  const state = counters(input);
+  const left = new Map(
+    WEIGHTED_LANES.map((l) => [l, [...(queues.get(l) ?? [])]]),
+  );
+  const out: T[] = [];
+  for (;;) {
+    const readyLanes = WEIGHTED_LANES.filter(
+      (l) => shares[l] > 0 && (left.get(l)?.length ?? 0) > 0,
+    );
+    if (readyLanes.length === 0) break;
+    const owed = state.d0 + state.e + shares.peripheral - state.p;
+    const lane = chooseLane(readyLanes, shares, state, owed).lane;
+    const entry = left.get(lane)?.shift() as T;
+    out.push(entry);
+    const charged = starts(entry);
+    if (typeof charged === "number")
+      for (let k = Math.max(1, charged); k > 0; k--)
+        advance(state, lane, null, shares.peripheral);
+    else
+      for (const own of charged.length === 0 ? [lane] : charged)
+        advance(state, own, null, shares.peripheral);
+  }
+  return out;
+}
+
 function hashesOf(input: RankerInput): Record<string, string> {
   return {
     snapshot: hashOf(input.snapshot),
@@ -391,7 +431,7 @@ interface Counters {
 }
 
 /** The week's counters from its charges, each lane's counted from its epoch. */
-function counters(input: RankerInput): Counters {
+function counters(input: Pick<RankerInput, "week" | "epochs">): Counters {
   const startN = input.epochs.startN;
   const n: Record<WeightedLane, number> = {
     core: 0,
