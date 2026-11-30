@@ -8,6 +8,7 @@
  * | run a follow-up again | the `followup` stage is on; no hold label; the earliest trusted marker is still the one the need names, this host's tick's, not marked done; no session holds the pull request | deletes that marker, so a later tick starts the follow-up again |
  * | record a follow-up done | the same | marks that marker done where it stands, as a follow-up run by hand leaves it |
  * | release a pickup's claim | the `pickup` stage is on; the tracker reads; no session holds the item; the line knows of no open pull request that carries it | moves the item to the first state a pickup starts from |
+ * | continue a whole-batch question | the `pickup` stage is on; the tracker reads; the item is the anchor of the ended batch's question that names no member, and an open pull request or its `pr_open` state carries it; a member is left that the pass never claimed, the record still holds, no session holds and the tracker reads unclaimed (no later pickup took it) | releases those members in the launch record, leaving the anchor claimed, for the next pickup of one of them to be handed the answer |
  * | detach a checkout | it is idle: clean, every commit on the remote, no drive or process in it (`shared/idle-holder.ts`) | detaches it at its commit, as an open does an idle holder |
  * | re-arm a drive | the `rearm` stage is on; the dispatch labels are on; no hold label | adds the rearm label, a person's command the tick then carries out |
  * | clear a launch record | it is pending and its launch cannot be retried, or its state is unknown with every process judged, none running, no session joined to its target and no account wall resting on it | removes it, as `jig dispatch clear` does |
@@ -15,6 +16,7 @@
 import {
   CANONICAL_STATES,
   type CanonicalState,
+  type Issue,
   type Tracker,
   type TrackerUser,
 } from "../../skills/do-item/scripts/lib/tracker/port.ts";
@@ -36,15 +38,19 @@ import { openPullRequest, pullRequestLabels } from "./forge.ts";
 import { holding } from "./holding.ts";
 import { commandLabel, hasCommand } from "./labels.ts";
 import { wholeBatchQuestion } from "./batch-question.ts";
-import { holdsItem } from "./launch-pickups.ts";
+import { holdsItem, pickupItems } from "./launch-pickups.ts";
 import { pickupClaimed } from "./actions/pickup-hold.ts";
 import {
+  holds,
   inspectRow,
+  type LaunchRecord,
+  type ReadRecord,
   readEnded,
+  readLaunches,
   removeRecordIf,
   writeRecord,
 } from "./launches.ts";
-import type { TickBound } from "./sources/bounded.ts";
+import { type TickBound, within } from "./sources/bounded.ts";
 import { rerunReleaseGates } from "./release-gates.ts";
 import { recordReleasesTaken } from "./release-needs.ts";
 import { snapshotFromListing } from "../../skills/drive-pr/scripts/lib/state/ledger-forge.ts";
@@ -52,7 +58,11 @@ import { rearmableStop, writeRearmBinding } from "./rearm-binding.ts";
 import { writeCommandLabel } from "./requests.ts";
 import type { SessionsReport, Workspace } from "./runtime/port.ts";
 import type { SharedContext } from "./shared-launches.ts";
-import type { StationPorts } from "./station-answers.ts";
+import type {
+  BatchContinuation,
+  StationPorts,
+  StepFailure,
+} from "./station-answers.ts";
 import { clearBlock } from "./stranded-holds.ts";
 import { joinedTo, retryable } from "./stuck-launches.ts";
 import { readTrackerAnswers } from "./tracker-answers.ts";
@@ -60,7 +70,7 @@ import { failureText } from "./text.ts";
 import type { DispatchSection, RepoTarget } from "./types.ts";
 import type { WorkLinks } from "./work-links.ts";
 import { giveBackLaunch } from "./provider-spend.ts";
-import { currentIso } from "../../shared/time.ts";
+import { currentIso, currentMs } from "../../shared/time.ts";
 
 /** The longest one step's git checks run. */
 const STEP_LIMIT_MS = 60_000;
@@ -264,26 +274,62 @@ export function releaseRecord(
   return null;
 }
 
-/** Whether an open pull request carries `item`; an unreadable link is never carriage. */
-function carryFault(
-  inputs: StationInputs,
-  item: string,
-):
-  | { kind: "carried"; reason: string }
+/** What keeps an item's claim in place of a session (an open pull request, or its `pr_open` state), or why that cannot be told. */
+type Carriage =
+  | { kind: "carried"; reason: string; by: string }
   | { kind: "unreadable"; reason: string }
-  | null {
+  | null;
+
+/** Whether an open pull request carries `item`; an unreadable link is never carriage. */
+function carryFault(inputs: StationInputs, item: string): Carriage {
   const carried = inputs.links?.prsOf(item);
   if (carried === undefined || carried === null)
     return {
       kind: "unreadable",
       reason: `whether an open pull request carries ${item} cannot be told this tick`,
     };
-  return carried.length > 0
-    ? {
-        kind: "carried",
-        reason: `open pull request ${carried.map((p) => `#${p.number}`).join(", ")} carries ${item}`,
-      }
+  if (carried.length === 0) return null;
+  const by = `open pull request ${carried.map((p) => `#${p.number}`).join(", ")}`;
+  return { kind: "carried", reason: `${by} carries ${item}`, by };
+}
+
+/** Whether `issue` rests in the repository's `pr_open` state, read as the tick reads it (`stalled-pr.ts`). */
+function prOpenCarriage(tracker: Tracker, issue: Issue): Carriage {
+  const prOpen = tracker.stateName("pr_open", issue.nativeType ?? null)?.trim();
+  if (!prOpen || prOpen.toLowerCase() !== issue.state.name.trim().toLowerCase())
+    return null;
+  const by = `its pr_open state, ${issue.state.name}`;
+  return { kind: "carried", reason: `${issue.identifier} rests in ${by}`, by };
+}
+
+/** The ended pickup record `id` when `item` anchors its question that names no member; `null` otherwise. */
+function wholeBatchOf(
+  inputs: StationInputs,
+  item: string,
+  id: string,
+): ReadRecord | null {
+  const ended = readEnded(id, inputs.root ?? stateRoot());
+  if (ended === null) return null;
+  const { record } = ended;
+  return record.action === "pickup" &&
+    record.repo === inputs.repo.slug &&
+    record.item === item &&
+    wholeBatchQuestion(ended)
+    ? ended
     : null;
+}
+
+/** What keeps `issue`'s claim: an open pull request, or, for the anchor of a whole-batch question (`batch`), its `pr_open` state too. */
+function carriageOf(
+  inputs: StationInputs,
+  tracker: Tracker,
+  issue: Issue,
+  batch: ReadRecord | null,
+): Carriage {
+  const linked = carryFault(inputs, issue.identifier);
+  return linked !== null || batch === null
+    ? linked
+    : prOpenCarriage(tracker, issue);
 }
 
 /** Move `item` to `state`; why the tracker did not, or `null`. */
@@ -300,45 +346,144 @@ async function moveTo(
   }
 }
 
-async function releasePickup(
-  inputs: StationInputs,
-  item: string,
-  recordId: string | null,
-): Promise<Outcome<string, "refused">> {
+/** The longest one tracker read of a step waits. */
+const READ_LIMIT_MS = 60_000;
+
+/** The state categories of an item nobody has claimed. */
+const UNCLAIMED_TYPES: readonly string[] = ["backlog", "unstarted", "triage"];
+
+/** The tracker a pickup step reads through, once its stage is on; why not. */
+function pickupTracker(inputs: StationInputs): Outcome<Tracker, "refused"> {
   const off = stageOff(inputs, "pickup");
   if (off !== null) return refused(off);
-  const { tracker } = inputs;
-  if (tracker === null)
-    return refused("the issue service did not open this tick");
-  const state = startState(inputs.section);
-  if (state === null)
-    return refused(
-      "the repository's dispatch section names no state a pickup starts from",
-    );
-  let current: Awaited<ReturnType<Tracker["getIssue"]>>;
+  return inputs.tracker === null
+    ? refused("the issue service did not open this tick")
+    : ok(inputs.tracker);
+}
+
+/** The tick's sessions listing, held to one read's limit and the tick's bound; why it did not read. */
+async function boundedSessions(
+  inputs: StationInputs,
+): Promise<Outcome<SessionsReport, "refused">> {
+  const limit = AbortSignal.timeout(READ_LIMIT_MS);
+  const { bound } = inputs;
+  const signal =
+    bound === undefined ? limit : AbortSignal.any([limit, bound.signal]);
+  if (signal.aborted)
+    return refused("the sessions were not listed: the tick's deadline passed");
   try {
-    current = await tracker.getIssue(item);
+    return ok(
+      await within(inputs.sessions(), {
+        deadline: bound?.deadline ?? currentMs() + READ_LIMIT_MS,
+        signal,
+      }),
+    );
   } catch (error) {
-    return refused(`${item} did not read: ${failureText(error)}`);
+    return refused(`the sessions did not list: ${failureText(error)}`);
   }
+}
+
+/** `key` read from the tracker, held to one read's limit and the tick's bound; why it did not read. */
+async function issueOf(
+  inputs: StationInputs,
+  tracker: Tracker,
+  key: string,
+): Promise<Outcome<Issue | null, "refused">> {
+  const limit = AbortSignal.timeout(READ_LIMIT_MS);
+  const { bound } = inputs;
+  const signal =
+    bound === undefined ? limit : AbortSignal.any([limit, bound.signal]);
+  if (signal.aborted)
+    return refused(`${key} was not read: the tick's deadline passed`);
+  try {
+    const read = await within(tracker.getIssue(key), {
+      deadline: bound?.deadline ?? currentMs() + READ_LIMIT_MS,
+      signal,
+    });
+    // The issue keeps the key it was asked by, which the line names the item with.
+    return ok(read === null ? null : { ...read, identifier: key });
+  } catch (error) {
+    return refused(`${key} did not read: ${failureText(error)}`);
+  }
+}
+
+/** `item` read afresh for a pickup step, still open; why the step cannot act on it. */
+async function readItem(
+  inputs: StationInputs,
+  tracker: Tracker,
+  item: string,
+): Promise<Outcome<Issue, "refused">> {
+  const read = await issueOf(inputs, tracker, item);
+  if (!read.ok) return read;
+  const current = read.value;
   if (current === null)
     return refused(`${item} is gone from the issue service`);
   if (["completed", "canceled", "duplicate"].includes(current.state.type))
     return refused(
       `${item} is now ${current.state.name}, not a claim to release`,
     );
-  const carriedBy = carryFault(inputs, item);
-  if (carriedBy !== null) {
-    if (carriedBy.kind === "unreadable") return refused(carriedBy.reason);
+  return ok(current);
+}
+
+/** A whole-batch question's anchor as the release read it, carried; the continuation the same tick asks for goes on from it, so the anchor is read once. */
+interface CarriedAnchor {
+  tracker: Tracker;
+  batch: ReadRecord;
+  by: string;
+}
+
+/**
+ * Why a release leaves `issue` claimed: what carries it cannot be read, or
+ * something carries it, which for the anchor of a whole-batch question is
+ * `carried`, with what the release read (`keep`), so the answer can be
+ * continued on the batch's other members.
+ */
+function carriedRefusal(
+  inputs: StationInputs,
+  read: { tracker: Tracker; issue: Issue },
+  recordId: string | null,
+  keep: (anchor: CarriedAnchor) => void,
+): Outcome<never, "refused" | "carried"> | null {
+  const batch =
+    recordId === null
+      ? null
+      : wholeBatchOf(inputs, read.issue.identifier, recordId);
+  const carriedBy = carriageOf(inputs, read.tracker, read.issue, batch);
+  if (carriedBy === null) return null;
+  if (carriedBy.kind === "unreadable") return refused(carriedBy.reason);
+  const reason = `${carriedBy.reason}, which keeps its claim; its claim is not released`;
+  if (batch === null) return refused(reason);
+  keep({ tracker: read.tracker, batch, by: carriedBy.by });
+  return failed("carried", reason);
+}
+
+async function releasePickup(
+  inputs: StationInputs,
+  item: string,
+  recordId: string | null,
+  keep: (anchor: CarriedAnchor) => void,
+): Promise<Outcome<string, "refused" | "carried">> {
+  const ready = pickupTracker(inputs);
+  if (!ready.ok) return ready;
+  const tracker = ready.value;
+  const state = startState(inputs.section);
+  if (state === null)
     return refused(
-      `${carriedBy.reason}; its answer cannot start a successor session while the anchor remains carried`,
+      "the repository's dispatch section names no state a pickup starts from",
     );
-  }
+  const read = await readItem(inputs, tracker, item);
+  if (!read.ok) return read;
+  const current = read.value;
+  const carried = carriedRefusal(
+    inputs,
+    { tracker, issue: current },
+    recordId,
+    keep,
+  );
+  if (carried !== null) return carried;
   const held = await sessionHolds(inputs, (w) => w.items.includes(item), item);
   if (held !== null) return refused(held);
-  const unclaimed = ["backlog", "unstarted", "triage"].includes(
-    current.state.type,
-  );
+  const unclaimed = UNCLAIMED_TYPES.includes(current.state.type);
   const stuck = unclaimed ? null : await moveTo(tracker, item, state);
   if (stuck !== null) return refused(stuck);
   const unreleased =
@@ -349,6 +494,154 @@ async function releasePickup(
       ? `${item} was not claimed; released its ended launch record, so a later tick picks it up afresh`
       : `moved ${item} to ${state}; a later tick picks it up afresh`,
   );
+}
+
+/** The anchor `item` of launch record `id`'s whole-batch question read afresh, carried; why not. */
+async function readAnchor(
+  inputs: StationInputs,
+  item: string,
+  id: string,
+): Promise<Outcome<CarriedAnchor, "refused">> {
+  const ready = pickupTracker(inputs);
+  if (!ready.ok) return ready;
+  const tracker = ready.value;
+  const read = await readItem(inputs, tracker, item);
+  if (!read.ok) return read;
+  const batch = wholeBatchOf(inputs, item, id);
+  if (batch === null)
+    return refused(
+      `launch record ${id} is not an ended batch pickup whose question, naming no member, ${item} anchors`,
+    );
+  const carriage = carriageOf(inputs, tracker, read.value, batch);
+  if (carriage === null)
+    return refused(
+      `nothing carries ${item} any longer, so the answer is not continued; answer again to release the batch`,
+    );
+  return carriage.kind === "unreadable"
+    ? refused(carriage.reason)
+    : ok({ tracker, batch, by: carriage.by });
+}
+
+/**
+ * Whether member `key` is still the answer's to act on: no session holds
+ * it, and the tracker reads it unclaimed, so no later pickup took it; why,
+ * when either cannot be told.
+ */
+async function stillOpen(
+  inputs: StationInputs,
+  tracker: Tracker,
+  sessions: SessionsReport,
+  key: string,
+  launched: { launches: readonly ReadRecord[]; except: string },
+): Promise<Outcome<"open" | "busy" | "gone", "refused">> {
+  const held = holding(sessions, (w) => w.items.includes(key));
+  if (held.kind === "unknown")
+    return refused(
+      `whether a session holds ${key} cannot be told: ${held.reason}`,
+    );
+  if (held.kind !== "free") return ok("busy");
+  // A pickup another record holds, pending or live, has the member although no session shows it yet.
+  const taken = launched.launches.some(
+    ({ record, state }) =>
+      record.id !== launched.except &&
+      record.action === "pickup" &&
+      record.repo === inputs.repo.slug &&
+      pickupItems(record).includes(key) &&
+      holdsItem(record, key) &&
+      holds(state),
+  );
+  if (taken) return ok("busy");
+  const read = await issueOf(inputs, tracker, key);
+  if (!read.ok) return read;
+  return ok(
+    read.value !== null && UNCLAIMED_TYPES.includes(read.value.state.type)
+      ? "open"
+      : "gone",
+  );
+}
+
+/**
+ * The members of `record` a continuation acts on: the ones beside its
+ * anchor its pass never claimed that the record still holds, waiting on the
+ * question, and that are still open (`stillOpen`), each read once.
+ */
+async function membersLeft(
+  inputs: StationInputs,
+  tracker: Tracker,
+  record: LaunchRecord,
+): Promise<Outcome<{ left: string[]; busy: string[] }, "refused">> {
+  const never = (record.batchItems ?? [])
+    .map((m) => m.key)
+    .filter(
+      (m) =>
+        m !== record.item && !pickupClaimed(record, m) && holdsItem(record, m),
+    );
+  if (never.length === 0) return ok({ left: [], busy: [] });
+  const listed = await boundedSessions(inputs);
+  if (!listed.ok) return listed;
+  const sessions = listed.value;
+  const launches = await readLaunches(inputs.root ?? stateRoot());
+  const left: string[] = [];
+  const busy: string[] = [];
+  for (const m of never) {
+    const open = await stillOpen(inputs, tracker, sessions, m, {
+      launches: launches.records,
+      except: record.id,
+    });
+    if (!open.ok) return open;
+    if (open.value === "open") left.push(m);
+    else if (open.value === "busy") busy.push(m);
+  }
+  return ok({ left, busy });
+}
+
+/**
+ * Answer the whole-batch question of launch record `id`, whose anchor
+ * `item` an open pull request or its `pr_open` state carries: release the
+ * members its pass never claimed that are still open, so the next pickup of
+ * one of them is handed the answer, and leave the anchor and its claim as
+ * they are. `kept` is the anchor as this tick's release read it; without
+ * it the anchor is read afresh. A session on the anchor (its pull request's
+ * drive) does not stop it, since the anchor is not touched.
+ */
+async function continueBatch(
+  inputs: StationInputs,
+  item: string,
+  id: string,
+  kept: CarriedAnchor | undefined,
+): Promise<Outcome<BatchContinuation, StepFailure>> {
+  const anchor =
+    kept === undefined ? await readAnchor(inputs, item, id) : ok(kept);
+  if (!anchor.ok) return anchor;
+  const { tracker, batch, by } = anchor.value;
+  const left = await membersLeft(inputs, tracker, batch.record);
+  if (!left.ok) return left;
+  const scope = left.value.left;
+  // A member a session or a pending pickup holds now is not released yet, and a partial release would leave it held by this record once it frees, with the answer taken: wait for it.
+  if (left.value.busy.length > 0)
+    return failed(
+      "waiting",
+      `${left.value.busy.join(", ")} of launch record ${id} is held by a session or a pending pickup; the answer waits until it is free so every member it holds is released together`,
+    );
+  if (scope.length === 0)
+    return refused(
+      `no member is left for the answer to act on: beside ${item}, launch record ${id}'s pass claimed each member, the record released it already, or a session or a later pickup holds it`,
+    );
+  const { record } = batch;
+  record.releasedItems = [
+    ...new Set([...(record.releasedItems ?? []), ...scope]),
+  ];
+  record.continuedItems = [
+    ...new Set([...(record.continuedItems ?? []), ...scope]),
+  ];
+  writeRecord(record, inputs.root ?? stateRoot());
+  const named = scope.join(", ");
+  return ok({
+    detail: `released ${named} from launch record ${id}; ${item} keeps its claim, held by ${by}; the next pickup of ${scope.join(" or ")} is handed the answer, bounded to ${named}`,
+    scope,
+    anchor: item,
+    carriedBy: by,
+  });
 }
 
 function detachCheckout(
@@ -479,6 +772,8 @@ async function clearRecord(
 export function stationPorts(inputs: StationInputs): StationPorts {
   // The tracker's own user, asked once for the tick's every tracker need.
   let me: Promise<TrackerUser> | undefined;
+  // A carried whole-batch anchor the release read, for the continuation that follows it.
+  const anchors = new Map<string, CarriedAnchor>();
   // A read that failed or was cancelled is asked again by the next need.
   const self = (tracker: Tracker, signal: AbortSignal) => {
     if (me !== undefined) return me;
@@ -517,7 +812,15 @@ export function stationPorts(inputs: StationInputs): StationPorts {
       recordReleasesTaken(inputs.repo.slug, tags, decision, inputs.root),
     rerunFollowup: (pr, marker) => rerunFollowup(inputs, pr, marker),
     doneFollowup: (pr, marker) => doneFollowup(inputs, pr, marker),
-    releasePickup: (item, record = null) => releasePickup(inputs, item, record),
+    releasePickup: (item, record = null) =>
+      releasePickup(inputs, item, record, (anchor) =>
+        anchors.set(`${item} ${record}`, anchor),
+      ),
+    continueBatch: (item, record) => {
+      const kept = anchors.get(`${item} ${record}`);
+      anchors.delete(`${item} ${record}`);
+      return continueBatch(inputs, item, record, kept);
+    },
     detachCheckout: (_target, branch, path, stage = null) =>
       detachCheckout(inputs, branch, path, stage),
     rearmDrive: (pr) => rearmDrive(inputs, pr),

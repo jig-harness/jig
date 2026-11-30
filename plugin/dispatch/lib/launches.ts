@@ -160,6 +160,8 @@ export interface LaunchRecord extends RoutineFields {
   runtime?: "process";
   /** A provider account's launch: its provider and what its wrapper adds to the pass's environment beside the credential it resolves (`provider-launch.ts`); absent for a subscription account's. */
   provider?: import("./provider-environment.ts").ProviderRecord;
+  /** The credential-command variable names the machine file named when this launch was admitted. They are names, never values, and let the wrapper withhold the same names if the file changes before it starts. */
+  credentialEnv?: string[];
   action: LaunchAction;
   /** The repository's `owner/name` and its local checkout. */
   repo: string;
@@ -215,6 +217,8 @@ export interface LaunchRecord extends RoutineFields {
   /** A pickup's ended record no longer holds its item: the item left the dispatch states since; `releasedItems` lists the batch members a person's answer released alone. */
   released: boolean;
   releasedItems?: string[];
+  /** The members a whole-batch answer's continuation released to act on, kept apart from the members released because they left the queue. */
+  continuedItems?: string[];
   /** A pickup's members seen claimed (in progress) after the record ended: each releases only after it returns to the dispatch states. Absent until then. */
   claimedItems?: string[];
   /** @deprecated Kept for records written before claimedItems tracked batch members separately. */

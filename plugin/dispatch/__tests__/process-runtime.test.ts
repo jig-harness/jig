@@ -164,12 +164,12 @@ it.skipIf(process.platform !== "linux")(
         runner,
         `
 import { expect } from "bun:test";
-import { existsSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { expectSpawnExit } from ${JSON.stringify(helper)};
 import { dispatched } from ${JSON.stringify(port)};
 import { processRuntime } from ${JSON.stringify(runtime)};
-import { openSpool, processRunDirectory } from ${JSON.stringify(output)};
+import { openSpool, processRunDirectory, readProcessStartupLog } from ${JSON.stringify(output)};
 import { readEnded, writeRecord } from ${JSON.stringify(launches)};
 import { readWorktreeOwner } from ${JSON.stringify(owner)};
 import { processTable } from ${JSON.stringify(processTable)};
@@ -213,7 +213,7 @@ writeRecord({
   configDir: join(process.cwd(), "selected-account"), wallBackoffMs: 3600000,
   facts: "fixture", createdAt: Temporal.Now.instant().toString(), replaces: null,
   workspace: ws, attempts: [], agentId: null, model: null, effort: null,
-  released: false, command: null, marker: null, mark: named.mark,
+  released: false, command: null, marker: null, mark: named.mark, credentialEnv: [],
 });
 const started = await runtime.launch(ws, { kind: "headless", record: id,
   title: named.name, mark: named.mark }, "fixture", token);
@@ -279,6 +279,30 @@ redacted.close();
 const secretOutput = readFileSync(join(processRunDirectory(redactedId), "output.log"), "utf8");
 expect(secretOutput).not.toContain("ghp_abcdefghijklmnopqrstuvwxyz0123456789");
 expect(secretOutput).toContain("[redacted]");
+const startupId = "20261118T141627Z-34343434";
+const startupSecret = "environment-secret-value-0123456789";
+const startupDir = processRunDirectory(startupId);
+mkdirSync(startupDir, { recursive: true });
+writeFileSync(join(startupDir, "output.log"), "x".repeat(4090) + startupSecret);
+const startupDiagnostic = readProcessStartupLog(startupId, [startupSecret]);
+expect(startupDiagnostic).not.toContain(startupSecret.slice(-16));
+const overlapId = "20261118T141627Z-35353535";
+const overlapDir = processRunDirectory(overlapId);
+mkdirSync(overlapDir, { recursive: true });
+writeFileSync(join(overlapDir, "output.log"), "abcdefghijk");
+const overlapDiagnostic = readProcessStartupLog(overlapId, ["abcdefgh", "defghijk"]);
+expect(overlapDiagnostic).toBe("[omitted]");
+const unicodeId = "20261118T141627Z-36363636";
+const unicodeDir = processRunDirectory(unicodeId);
+mkdirSync(unicodeDir, { recursive: true });
+const unicodeSecret = "€secret-value";
+const unicodeBytes = Buffer.from(unicodeSecret);
+writeFileSync(join(unicodeDir, "output.log"), Buffer.concat([
+  Buffer.alloc(65535, "x"), unicodeBytes.subarray(0, 2), unicodeBytes.subarray(2),
+]));
+const unicodeDiagnostic = readProcessStartupLog(unicodeId, [unicodeSecret]);
+expect(unicodeDiagnostic).not.toContain(unicodeSecret);
+expect(unicodeDiagnostic).not.toContain("secret-value");
 const boundaryId = "20261118T141627Z-44444444";
 const boundary = openSpool(boundaryId, (error) => { throw error; });
 boundary.write(Buffer.from("prefix gh"));

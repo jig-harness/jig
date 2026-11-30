@@ -11,27 +11,42 @@ by writing its own policy page (this file is a skeleton).
 
 ## Invariant
 
-> A [model tier](../../../GLOSSARY.md) is declared only in an agent's or a
-> skill's metadata, or, for a judgment pass inside a skill, in an explicit
-> model setting in that skill's configuration, and always as a
-> [family alias](../../../GLOSSARY.md), never as a versioned model id. A check
-> over that metadata rejects anything else, and a
+> A [model tier](../../../GLOSSARY.md) is declared only at one of the
+> [declaration points](#declaration-points-and-the-baseline): an agent's or a
+> skill's metadata and, for a judgment pass inside a skill, an explicit model
+> setting in that skill's configuration, both always as a
+> [family alias](../../../GLOSSARY.md), never as a versioned model id; and
+> the repository's routing configuration's model table, which names, per
+> runtime, a family alias or a model id that the runtime's list of known
+> model families or an explicit tier declaration in that configuration
+> classifies (a runtime with no such list takes any name its launch can
+> pass). A check over the metadata rejects anything else there, the
+> routing configuration's loader refuses a table entry it cannot classify on
+> a runtime that has a list of known families, and a
 > [model roster](../../../GLOSSARY.md), where one is kept, is generated from
-> it and checked for drift. Moving a tier for cost reasons needs a measured
-> [cost per completed task](../../../GLOSSARY.md), not an argument. The
-> premium [Judgment tier](../../../GLOSSARY.md) is admitted one
+> the metadata and checked for drift. Moving a tier for cost reasons needs a
+> measured [cost per completed task](../../../GLOSSARY.md), not an argument.
+> The premium [Judgment tier](../../../GLOSSARY.md) is admitted one
 > [decision layer](../../../GLOSSARY.md) at a time, each with a named
 > [A/B baseline](../../../GLOSSARY.md).
 
-This invariant governs model pins and tier declarations in agent and skill
-metadata, including a skill's explicit judgment-pass setting. Shared routing
-configuration is separate: it classifies a model for selection by a runtime,
-and may name either a known family spelling or an exact model identifier. It
-does not admit a decision layer to the Judgment tier or provide that layer's
-baseline. A layer that selects a Judgment model through shared routing still
-records its admission and A/B baseline at the layer's own metadata or
-configuration declaration point. Routing validation and merge rules belong
-with the routing configuration, not this metadata-pinning policy.
+The metadata points declare a pin: the model an agent, a skill or its
+judgment pass runs on. The routing table declares no pin. It says which
+model each complexity tier of a runtime runs on, and, where the runtime's list of known model families or an
+explicit tier declaration classifies a model, that model's
+[M0 tier](#the-tiers), for the launches and delegations that read it. A
+runtime with no list takes any model name its launch can pass, so a selection
+there is not by itself a known tier. Where an agent's or a skill's pin and the routing
+table meet is stated once,
+[below](#where-a-pin-and-the-routing-table-meet). The routing table does not
+admit a decision layer to the Judgment tier or provide that layer's
+baseline: one row can serve several decision layers, so a layer that selects
+a Judgment model through it still records its admission and A/B baseline at
+the layer's own metadata or configuration declaration point. The routing
+table's grammar, layers and merge rules belong with the routing
+configuration
+([Jig: `routing`](../../../plugin/CONFIGURATION.md#routing)), not this
+policy.
 
 Where a runtime has no family aliases, the pin uses the vendor's most general
 model name, or one central name the repository maps to a release in a single
@@ -99,7 +114,7 @@ resolves to its current release (with the
 the runtime documents), while a versioned id freezes the pin on a model that
 is superseded unnoticed: the tier is the policy's decision, the release the
 vendor's. A valid alias is therefore no proof of which release ran. Prose
-may name a model descriptively but never assigns one. The authoritative
+may name a model descriptively but never assigns one. A pin's authoritative
 assignment is each agent's and skill's metadata (a `model:` field in its
 front matter, or the runtime's equivalent). A CI check reads that metadata
 directly, whether or not a roster file is generated. A value that selects
@@ -295,41 +310,53 @@ own account and runtime before a Judgment-tier layer becomes load-bearing on
 an unattended path, and again after a runtime upgrade
 ([observations, dated](../mappings.md#judgment-tier-access-and-data-retention)).
 
-### Metadata declaration points and the baseline
+### Declaration points and the baseline
 
-A pin's tier lives in exactly one of these metadata declaration points, so it
-can be searched for and audited:
+Each assignment's tier lives in exactly one of these declaration points, so
+it can be searched for and audited. An explicit tier declaration in the
+routing configuration classifies a model for the routing table alone: a
+pin's tier follows from its family alias, whatever the routing configuration
+declares.
 
-| Surface | Where its tier is declared |
-|---------|----------------------------|
-| Agent | `model:` in the agent's metadata, checked and rendered into the roster |
-| Skill that pins a model | `model:` in that skill's own metadata |
-| Judgment pass inside a skill | an explicit model setting in that skill's configuration |
+| Surface | Where its tier is declared | What may be written there | Its check |
+|---------|----------------------------|---------------------------|-----------|
+| Agent | `model:` in the agent's metadata, rendered into the roster | a family alias, or a value that selects no model (an inheritance selector, an absent field) | the metadata check |
+| Skill that pins a model | `model:` in that skill's own metadata | the same | the metadata check |
+| Judgment pass inside a skill | an explicit model setting in that skill's configuration | a family alias | the metadata check |
+| Routing configuration's model table | the model each complexity tier of a runtime runs on, for every stage or one stage, and an explicit tier for a model the plugin's list of families does not name or tiers differently ([Jig: `routing.models`, `routing.stages`, `routing.model_tiers`](../../../plugin/CONFIGURATION.md#routing)) | a family alias, or a model id the plugin's list of families or an explicit tier declaration classifies; a runtime with no list of families takes any model name its launch can pass | the configuration loader, which refuses, before any launch reads the table, conflicting tier declarations of one model, a Scout-tier model, declared or identified by the built-in family list, on any complexity tier, and a stricter complexity tier on a lower M0 tier than a lighter one (whenever both tiers resolve), and, only on a runtime with a list of families, a model name nothing classifies |
 
-Shared routing is not a pin declaration point: its `routing.model_tiers`,
-`routing.models`, and stage rows classify and select runtime models. It may
-use a known family spelling or an exact model identifier under the routing
-configuration's validation rules. A route can serve several decision layers,
-so it cannot stand in for their separate Judgment admissions or baselines.
+#### Where a pin and the routing table meet
 
 Never in prose, in a prompt body or in a string literal in a script, and
 never as a model chosen at invocation time (a subagent call's model
 parameter, a `--model` flag on a spawned CLI) independently of these places:
 an invocation-time value outranks the definition's own metadata
 ([Claude Code](../mappings.md#family-aliases-and-pins-in-claude-code)), and a
-tier declared in any of those places is invisible to the check and to the
+tier declared in any other place is invisible to the checks and to the
 audit. An invocation-time argument declares nothing new and is allowed only
-when it forwards a value read from one of the places above, such as a skill
-passing its own configured pass model to the subagent it calls, or when shared
-routing selects a value for a field the effective definition leaves open. A
+when it forwards a value read from one of the places above: a skill passing
+its own configured pass model to the subagent it calls, or a dispatcher or a
+skill passing the model the routing table selects. Such a forward from the
+routing table is not an invocation-time override, on two conditions: it fills
+only a field the effective definition leaves open, so an agent's or a skill's
+own pin is kept and the routing table never replaces it; and the value is the
+one the table names, or the runtime's defined translation of it
+([mappings](../mappings.md)), never one the caller chose. Where the delegated runtime's
+model field takes only a family alias, an exact model id the table names is
+refused before the delegation, never replaced by an alias the caller picks. A
 documented built-in default is allowed only as the fallback when neither a
 configured nor routed value applies. A persistent setting that selects an
 invocation model for a Judgment pass is a skill configuration declaration,
 not a built-in default, and is checked and audited as such. Persistent
-selections for other passes remain routing configuration, not pin
-declarations. An explicit one-run operator choice is
+selections for other passes are routing configuration: a complexity tier
+resolves through the routing table's model row for the runtime and that
+tier (the [configuration reference](../../../plugin/CONFIGURATION.md#the-open-model-vocabulary) says which row a launch reads and what loading the table validates)
+and is checked as that row is, while a family alias or a model named
+directly in a pass-model setting (Jig: `drive.pass_model`) is read as
+written and is not table-validated. Its tier is known only where the
+runtime's list or a tier declaration names the model. An explicit one-run operator choice is
 also allowed: it is recorded as the operator's choice and wins over a metadata
-pin. Shared routing never replaces a valid metadata pin.
+pin.
 
 **An A/B baseline is mandatory.** Every Judgment-tier assignment names its
 Strategic-tier baseline next to the assignment, in a field of its own (such
@@ -343,7 +370,7 @@ recorded with its result.
 assignment edits the layer's `model:` value or configuration setting back to
 the baseline's family alias, together with the declared cost tier beside it
 where the metadata carries one (the check rejects a tier that contradicts the
-model). Where shared routing selects the model, change the cell that selects
+model). Where the routing table selects the model, change the cell that selects
 the affected layer and check tier ordering across every affected effective
 row, including inherited rows and other cells in the same stage. Different
 runtime rows are isolated, but different complexity-tier cells in one row are

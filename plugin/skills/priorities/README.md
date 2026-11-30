@@ -20,11 +20,17 @@ shortlist those give beside what it actually started.
 - **Reads the host's weights file** (`~/.jig/weights.local.yaml`) and shows
   each lane's weight and share. A broken entry takes its lane out of
   rotation rather than guessing.
-- **Shows the shortlist diff** a proposed record or weights file would give,
-  against the dispatcher's newest ranking on the host.
+- **Checks the host's individual priorities file**
+  (`~/.jig/priorities.local.yaml`): one person's record, which overrides a
+  repository's record on that host for each repository it names. The file
+  must be the host owner's own and not committed; one the dispatcher would
+  refuse blocks objective allocation, and the check says why.
+- **Shows the shortlist diff** a proposed record, the individual file or a
+  weights file would give, against the dispatcher's newest ranking on the
+  host.
 - **Prepares the change**: a pull request plan for the repository's record,
-  a local diff for the host's weights file or a person's host record, which
-  never goes into a pull request.
+  a local diff for the host's weights file or its individual priorities
+  file, which never goes into a pull request.
 - **Asks work-batch** which issues may be batched, through its eligibility
   mode, instead of keeping its own rules.
 

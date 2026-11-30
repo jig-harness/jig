@@ -397,22 +397,36 @@ async function launchOne(
     marker: null,
     sessionId: sessionIdFor(vendor),
     mark: named.mark,
-    ...carried(repo.slug, action.target, id),
   };
-  const launched = headless(await startOrReturn(state, record, slots), record);
+  const launched = headless(
+    await startWithAnswer(state, record, batch, slots),
+    record,
+  );
   return leftBehind(
     { ...launched, detail: `${launched.detail}; ${route.detail}` },
     opened.detached,
   );
 }
 
-/** Start the record; a launch that did not start hands the answer it was given back to the next one. */
-async function startOrReturn(
+/**
+ * Start `record` with the answer its pickup is handed: its target's own,
+ * else a continuation naming its target or, for a batch, one of its
+ * `members`. A launch that did not start hands that answer back to the
+ * next one. `start` is the launch itself.
+ */
+export async function startWithAnswer(
   state: ApplyState,
   record: LaunchRecord,
+  batch: readonly { key: string }[] | undefined,
   slots: Parameters<typeof startRecord>[2],
+  start: typeof startRecord = startRecord,
 ): Promise<LaunchOutcome> {
-  const started = await startRecord(state, record, slots);
+  const members = batch?.map((m) => m.key) ?? [];
+  Object.assign(
+    record,
+    carried(record.repo, record.item ?? "", record.id, state.root, members),
+  );
+  const started = await start(state, record, slots);
   if (started.outcome !== "launched" && started.outcome !== "retried")
     returnCarried(record.id, state.root);
   return started;

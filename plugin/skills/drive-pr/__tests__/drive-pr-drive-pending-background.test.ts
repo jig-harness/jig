@@ -5,12 +5,24 @@
  */
 
 import { describe, expect, it } from "bun:test";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { expectSpawnExit } from "../../../../lib/test-helpers/expect-spawn-exit.ts";
-import { SCRIPTS, tmpRoot, useDrivePrSuite } from "./drive-pr-harness.ts";
-import { pollUntil, runDrive } from "./drive-loop-harness.ts";
+import {
+  SCRIPTS,
+  tmpRoot,
+  useDrivePrSuite,
+  writeFixture,
+} from "./drive-pr-harness.ts";
+import {
+  lockDirs,
+  lockHeld,
+  pollUntil,
+  runDrive,
+  runDriveIn,
+  worktreeLockNameFor,
+} from "./drive-loop-harness.ts";
 import { trackedTree } from "./drive-pr-pickup-fixtures.ts";
 
 useDrivePrSuite();
@@ -31,6 +43,7 @@ function passScript(
   leave: number,
   ownSession: boolean,
   work = true,
+  procRoot?: string,
 ): string {
   const script = join(tmpRoot, `${name}-999.ts`);
   const module = (m: string) =>
@@ -42,7 +55,7 @@ function passScript(
       `import { openStore } from ${module("store")};`,
       `import { resolveActor } from ${module("actor")};`,
       'import { spawn } from "node:child_process";',
-      'import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";',
+      'import { existsSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";',
       `const base = ${base};`,
       'const counter = base + "-count";',
       'const count = existsSync(counter) ? Number(readFileSync(counter, "utf8")) + 1 : 1;',
@@ -58,15 +71,49 @@ function passScript(
           ]
         : []),
       '  const pidFile = base + "-pid-" + count;',
-      `  spawn("sh", ["-c", 'echo $$ > "$0"; exec sleep 60', pidFile], { detached: ${ownSession}, stdio: "ignore" }).unref();`,
+      `  const child = spawn("sh", ["-c", 'echo $$ > "$0"; exec sleep 60', pidFile], { detached: ${ownSession}, stdio: "ignore" });`,
+      "  child.unref();",
       "  const until = Date.now() + 10_000;",
       "  while (!existsSync(pidFile) && Date.now() < until) await Bun.sleep(20);",
+      ...(procRoot === undefined
+        ? []
+        : [
+            `  symlinkSync("/proc/" + child.pid, ${JSON.stringify(procRoot)} + "/" + child.pid);`,
+          ]),
       "} else {",
       '  rmSync("unfinished.txt", { force: true });',
       "}",
     ].join("\n"),
   );
   return script;
+}
+
+const UNREADABLE_PID = 2_147_483_647;
+
+function writeProcStat(dir: string, entry: string, ticks: number): void {
+  mkdirSync(dir, { recursive: true });
+  const fields = ["S", "1", "0", ...Array<string>(16).fill("0"), String(ticks)];
+  writeFileSync(
+    join(dir, "stat"),
+    `${entry} (confined-helper) ${fields.join(" ")}\n`,
+  );
+}
+
+/** A fake process list with one owned process whose environment is denied. */
+function unreadableProc(name: string, start: number): string {
+  const root = join(tmpRoot, `${name}-proc`);
+  writeProcStat(join(root, "self"), "self", 1);
+  const candidate = join(root, String(UNREADABLE_PID));
+  writeProcStat(candidate, String(UNREADABLE_PID), start);
+  writeFileSync(join(candidate, "cmdline"), "/bin/confined-helper\0arg\0");
+  // Mode 000 exercises an actual failed read without depending on a process
+  // the host happens to run. A root test runner can bypass the file mode,
+  // so use a directory to force a read error in that case.
+  const environ = join(candidate, "environ");
+  if (process.getuid?.() === 0) mkdirSync(environ);
+  else writeFileSync(environ, "", { mode: 0 });
+  expect(() => readFileSync(environ)).toThrow(/EACCES|EPERM|EISDIR/);
+  return root;
 }
 
 /** Whether the background `sleep` of run `run` is gone. */
@@ -88,6 +135,98 @@ async function backgroundGone(name: string, run: number): Promise<boolean> {
 }
 
 describe("a successful pass that left a background task running", () => {
+  it.skipIf(process.platform !== "linux")(
+    "restarts despite an unreadable process that predates the pass",
+    async () => {
+      const name = "pending-bg-unrelated";
+      const procRoot = unreadableProc(name, 2);
+      const script = passScript(name, 1, true, true, procRoot);
+      const r = await runDrive(
+        work,
+        ["--no-head-sync", "--max-rounds", "2", "--", process.execPath, script],
+        trackedTree(name),
+        { env: { DRIVE_PR_PROC_ROOT: procRoot } },
+      );
+      expectSpawnExit({ ...r, stdout: null }, 6);
+      expect(r.stderr).toContain("RESTART_NOTICE_2");
+      expect(await backgroundGone(name, 1)).toBe(true);
+    },
+    120_000,
+  );
+
+  it.skipIf(process.platform !== "linux")(
+    "holds both locks when a possible descendant stays unreadable",
+    async () => {
+      const name = "pending-bg-persistent";
+      const procRoot = unreadableProc(name, Number.MAX_SAFE_INTEGER);
+      const script = passScript(name, 0, false);
+      const tree = trackedTree(name);
+      const { dir, stateDir } = writeFixture(work, tree);
+      const r = await runDriveIn(
+        dir,
+        stateDir,
+        ["--no-head-sync", "--max-rounds", "2", "--", process.execPath, script],
+        tree,
+        { env: { DRIVE_PR_PROC_ROOT: procRoot } },
+      );
+      expectSpawnExit({ ...r, stdout: null }, 1);
+      expect(r.stderr).toMatch(/confined-helper.*(?:EACCES|EPERM|EISDIR)/);
+      expect(r.stderr).toContain("NOT releasing this drive's locks");
+      const locks = lockDirs(dir, stateDir, await worktreeLockNameFor(tree));
+      expect(lockHeld(locks.worktree)).toBe(true);
+      expect(lockHeld(locks.pr)).toBe(true);
+    },
+    120_000,
+  );
+
+  it.skipIf(process.platform !== "linux")(
+    "finds the tasks when an unreadable candidate disappears",
+    async () => {
+      const name = "pending-bg-transient";
+      const procRoot = unreadableProc(name, 2);
+      const taskPid = UNREADABLE_PID - 1;
+      const task = join(procRoot, String(taskPid));
+      writeProcStat(task, String(taskPid), 2);
+      writeFileSync(join(task, "cmdline"), "/bin/background-task\0");
+      writeFileSync(join(task, "environ"), "JIG_DRIVE_PASS_TOKEN=fixture\0");
+      const script = join(tmpRoot, `${name}.ts`);
+      const scanner = pathToFileURL(
+        join(SCRIPTS, "lib/driver/pending-background.ts"),
+      ).href;
+      writeFileSync(
+        script,
+        [
+          `import { pendingTasks } from ${JSON.stringify(scanner)};`,
+          'import { rmSync } from "node:fs";',
+          // The scan's first synchronous /proc read sees the candidate. The
+          // retry must look again after the entry has been removed.
+          'const scan = pendingTasks({ token: "fixture", pgid: undefined, start: 2 });',
+          `rmSync(${JSON.stringify(join(procRoot, String(UNREADABLE_PID)))}, { recursive: true });`,
+          "console.log(JSON.stringify(await scan));",
+        ].join("\n"),
+      );
+      const config = join(tmpRoot, `${name}.toml`);
+      writeFileSync(config, "");
+      const probe = Bun.spawnSync(
+        [process.execPath, "--no-env-file", `--config=${config}`, script],
+        {
+          env: { ...process.env, DRIVE_PR_PROC_ROOT: procRoot },
+          stdout: "pipe",
+          stderr: "pipe",
+          timeout: 10_000,
+        },
+      );
+      expectSpawnExit(probe, 0);
+      expect(probe.stdout.toString().trim()).toBe(
+        JSON.stringify({
+          tasks: [
+            { pid: taskPid, command: "background-task", pgrp: 0, start: "2" },
+          ],
+        }),
+      );
+    },
+  );
+
   // The session of its own is found by the token in its environment, which
   // only `/proc` shows; elsewhere the pass's process group alone answers.
   for (const ownSession of process.platform === "linux"

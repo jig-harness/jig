@@ -105,12 +105,19 @@ anything. Every session it starts gets a [launch record](GLOSSARY.md) first,
 so a launch whose answer is lost is never followed by a second one.
 
 The dispatcher opens workspaces and starts agents through a
-[session runtime](GLOSSARY.md). Orca is the first one. Another runtime, Herdr
-among them, joins as a second implementation of the same interface once it
-can list a host's accounts. On Orca, the dispatcher starts pickups and
+[session runtime](GLOSSARY.md). Each host picks one in the file where it
+says what it dispatches, its [machine dispatch file](GLOSSARY.md). Two are
+supported. Orca opens its own workspaces and shows each session in
+its app. On Linux and macOS, a host can instead run every session through
+its own service manager in a plain Git worktree, with no workspace app. That
+is the [process runtime](GLOSSARY.md), and a person follows its runs, or
+takes one over, from any shell. On either, the dispatcher starts pickups and
 follow-ups as non-interactive agent runs, or [headless passes](GLOSSARY.md),
-on the account it chose. An interactive pickup session waits until the
-runtime can bind it to an account. The dispatcher ships in the plugin, and
+on the account it chose. Orca is the default until the process runtime has run on a dispatching host, a
+change the [roadmap](ROADMAP.md) holds. Another runtime, Herdr among them, joins as a further
+implementation of the same interface once it can list a host's accounts. An
+interactive pickup session on Orca waits until the runtime can bind it to an
+account. The dispatcher ships in the plugin, and
 [the `jig` command](plugin/README.md#the-jig-command) installs its timer and
 checks it.
 

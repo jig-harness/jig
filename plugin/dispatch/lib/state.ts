@@ -78,6 +78,7 @@ import {
   type OpenCode,
   openDatabase,
   openKnownColumns,
+  openReader,
   openReadOnly,
   type ReadOnlyDatabase,
   schemaVersion,
@@ -792,6 +793,7 @@ const AFTER_STAGE_COLUMNS: KnownColumns = {
 };
 
 let afterStage = false;
+let reader = false;
 
 /**
  * Mark this process as a wrapper whose stage has ended: from here on,
@@ -801,6 +803,17 @@ let afterStage = false;
  */
 export function enterAfterStage(): void {
   afterStage = true;
+}
+
+/**
+ * Mark this process as one that only reads the state database (a command
+ * that reads or reports, such as `jig dispatch log` or the steward's
+ * `read`): from here on, `stateDb` opens it through the shared module's
+ * `openReader`, so a copy newer than the dispatcher's never migrates the
+ * host's database across a step the dispatcher's copy could not read.
+ */
+export function enterReader(): void {
+  reader = true;
 }
 
 /** The database file under a state directory. */
@@ -814,7 +827,9 @@ export function statePath(root = stateRoot()): string {
  * the usage exit (its cause a `StateVersionError`, `newerStateRefusal`) when
  * a newer plugin wrote it and it needs a newer reader, unless this process is
  * a wrapper past its stage and the database keeps the columns it touches
- * (`enterAfterStage`). A database that cannot
+ * (`enterAfterStage`). A process that only reads (`enterReader`) migrates
+ * it across additive steps only, and otherwise reads it read-only at the
+ * version it is at. A database that cannot
  * be opened at all is a defect here, carrying what the platform threw as its
  * cause and its message.
  */
@@ -823,7 +838,9 @@ export function stateDb(root = stateRoot()): Database {
   const spec = { path, migrations: MIGRATIONS };
   const opened = afterStage
     ? openKnownColumns(spec, AFTER_STAGE_COLUMNS)
-    : openDatabase(spec);
+    : reader
+      ? openReader(spec)
+      : openDatabase(spec);
   if (opened.ok) return opened.value;
   const { code, reason, cause } = opened.failure;
   if (code === "migration-history" || code === "source-state")
