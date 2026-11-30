@@ -2,6 +2,7 @@ import {
   completedRequiredCi,
   type LabelTransition,
   pastCompletedSkips,
+  pastReleasedSkips,
   requiredCiStartedAt,
   requirementsWithoutRun,
 } from "./ci-hold.ts";
@@ -126,9 +127,19 @@ async function finalCiProofGreen(
   const apps = policy.requiredApps;
   const noHold = policy.holdLabel === null;
   const runs =
-    persisted === null && !noHold
-      ? pastCompletedSkips(eligible, required, head, apps)
-      : eligible;
+    persisted !== null
+      ? pastReleasedSkips(
+          eligible,
+          required,
+          head,
+          persisted.createdAt,
+          persisted.checkRunWatermark,
+          persisted.source === "external",
+          apps,
+        )
+      : noHold
+        ? eligible
+        : pastCompletedSkips(eligible, required, head, apps);
   // A required context with no check run on the head may be a legacy commit
   // status; read them only then, and never against an unlabel floor.
   const withoutRun =

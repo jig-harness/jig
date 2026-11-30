@@ -4,6 +4,7 @@ import {
   parseCheckRuns,
   parsePrSnapshot,
   pastCompletedSkips,
+  pastReleasedSkips,
   requirementsWithoutRun,
 } from "../ci-hold.ts";
 import { type CiPolicy, ciPolicy } from "../ci-policy.ts";
@@ -174,7 +175,15 @@ async function requiredChecksFresh(
   const apps = policy.requiredApps;
   if (settledHold !== null) {
     return completedRequiredCi(
-      runs,
+      pastReleasedSkips(
+        runs,
+        policy.requiredChecks,
+        sha,
+        settledHold.createdAt,
+        settledHold.checkRunWatermark,
+        settledHold.source === "external",
+        apps,
+      ),
       policy.requiredChecks,
       sha,
       settledHold.createdAt,
@@ -213,9 +222,8 @@ async function requiredChecksFresh(
 // ONE predicate for "does CI genuinely prove this head is done and green" —
 // called for the INITIAL proof AND, unchanged, for every later re-check
 // `stillFullyCurrent()` performs: an aggregate-only `ciVerdictOf` re-check
-// treats `skipped` as passing, so a newer skipped run for a required check
-// could supersede the successful post-unlabel run, even though
-// `completedRequiredCi` rejects it. Sharing one implementation makes that
+// treats `skipped` as passing, so it would accept a newer skipped run that
+// follows a held run, which `completedRequiredCi` rejects. Sharing one implementation makes that
 // class of drift impossible. Every read in it is fresh (`lib/paged-read.ts`):
 // it proves CI green.
 async function proveCiGreen(ctx: VerifyContext): Promise<CiProof> {

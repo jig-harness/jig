@@ -355,6 +355,7 @@ async function ensure(pr: string, expectedPushHead: string): Promise<number> {
     latest,
     watermark,
     persisted?.phase === "released" && persisted.source === "external",
+    policy.requiredApps,
   );
   // GitHub runs no `pull_request` workflow while the PR conflicts with its
   // base, so these checks cannot complete until a push clears the conflict.
