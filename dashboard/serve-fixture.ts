@@ -15,6 +15,7 @@ import { cli, strictOptions } from "../lib/cli.ts";
 import { serveDashboard } from "../plugin/dispatch/dashboard.ts";
 import { writeLine } from "../plugin/dispatch/lib/line-store.ts";
 import { insertRow } from "../plugin/dispatch/lib/log.ts";
+import { writeLocalView } from "../plugin/dispatch/lib/local-view-store.ts";
 import { closeStateDb, stateDb } from "../plugin/dispatch/lib/state.ts";
 import { fixture, SCENARIOS, type ScenarioId } from "./fixtures.ts";
 
@@ -55,6 +56,7 @@ async function main(): Promise<number> {
   })();
   if (chosen.line !== null)
     writeLine(chosen.line, JSON.stringify({ runId: chosen.line.runId }), root);
+  if (chosen.local !== undefined) writeLocalView(chosen.local, root);
   const fixed = Date.parse(chosen.now);
   const dashboard = serveDashboard({
     listen: { host: "127.0.0.1", port: null },

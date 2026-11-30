@@ -321,6 +321,40 @@ describe("the load", () => {
     );
 
   browserIt(
+    "shows the local loop's view beside the last tick's record, each with its age",
+    async () => {
+      const server = await served("overload");
+      const { page, context } = await runningAt(
+        requireBrowser(),
+        server,
+        PHONE,
+        true,
+      );
+      try {
+        await shows(page, ".pLine .loadSources");
+        const rows = await page
+          .locator(".pLine .loadSources dt")
+          .allTextContents();
+        expect(rows).toEqual(["Last tick", "Local view", "Runs"]);
+        const values = await page
+          .locator(".pLine .loadSources dd")
+          .allTextContents();
+        expect(values[0]).toMatch(
+          /^150% · processors binds \d+ (s|min|h) ago$/,
+        );
+        expect(values[1]).toMatch(/^64% · memory binds 1\d s ago$/);
+        expect(values[2]).toContain("2 runs: 1 alive, 1 gone");
+        expect(values[2]).toContain(
+          "PR #88 (rearm): gone, process 4242 is gone",
+        );
+      } finally {
+        await context.close();
+      }
+    },
+    TIMEOUT,
+  );
+
+  browserIt(
     "keeps every bar's line and the unread gauge's dashed edge under forced colours",
     async () => {
       const server = await served("overload");

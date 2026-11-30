@@ -8,6 +8,7 @@ import type {
   LineQueued,
   LineSession,
   LineSnapshot,
+  LocalView,
 } from "../plugin/dispatch/lib/dashboard-contract.ts";
 import type { LogRow } from "../plugin/dispatch/lib/log.ts";
 import {
@@ -60,6 +61,8 @@ export interface Fixture {
   now: string;
   line: LineSnapshot | null;
   rows: LogRow[];
+  /** The local loop's view of the host; absent where the loop wrote none. */
+  local?: LocalView;
 }
 
 function workingTwo(): LineSession[] {
@@ -665,6 +668,45 @@ function partialFixture(): Fixture {
   };
 }
 
+/** The local loop's view 12 seconds before the fixture's now: the host has room again, one run alive and one gone. */
+function localView(): LocalView {
+  const readAt = new Date(NOW_MS - 12_000).toISOString();
+  return {
+    version: 1,
+    readAt,
+    intervalMs: 30_000,
+    load: {
+      readAt,
+      factor: 0.64,
+      binds: "memory",
+      gauges: busyLoad().gauges,
+    },
+    runs: [
+      {
+        id: "20261103T153000Z-aaaaaaaa",
+        repo: API,
+        target: "PR #1207",
+        action: "rearm",
+        processes: "alive",
+        why: null,
+        readAt,
+      },
+      {
+        id: "20261103T160000Z-bbbbbbbb",
+        repo: INF,
+        target: "PR #88",
+        action: "rearm",
+        processes: "gone",
+        why: "process 4242 is gone",
+        readAt,
+      },
+    ],
+    sessions: [],
+    wakes: [],
+    woke: {},
+  };
+}
+
 /** One scenario, as the server would read it. */
 export function fixture(id: ScenarioId): Fixture {
   resetRecords();
@@ -782,6 +824,7 @@ export function fixture(id: ScenarioId): Fixture {
           load: overLoad(),
         }),
         rows: nightly(),
+        local: localView(),
       };
   }
 }

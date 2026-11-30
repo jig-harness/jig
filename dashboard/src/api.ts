@@ -118,7 +118,13 @@ export function isStateAnswer(value: unknown): value is StateAnswer {
     isZone(value.timeZone) &&
     typeof value.schema === "number" &&
     "line" in value &&
-    isLine(value.line)
+    isLine(value.line) &&
+    (value.local === undefined ||
+      value.local === null ||
+      (isRecord(value.local) &&
+        isRecord(value.local.load) &&
+        isTime(value.local.load.readAt) &&
+        Array.isArray(value.local.runs)))
   );
 }
 

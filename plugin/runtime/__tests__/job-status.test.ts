@@ -6,10 +6,11 @@
 import { expect, test } from "bun:test";
 import { join } from "node:path";
 import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts";
-import { dispatchJobSpec } from "../../dispatch/install.ts";
+import { dispatchJobSpec, localJobSpec } from "../../dispatch/install.ts";
 import { gcJobSpec } from "../../gc/job-spec.ts";
 import { describeSchedule, installedSchedule, nextRun } from "../job-status.ts";
 import type { JobSpec } from "../job-spec.ts";
+import { intervalSeconds } from "../schedule-forms.ts";
 import { jobFiles, type Scheduler } from "../scheduler.ts";
 
 const SCHEDULERS: Scheduler[] = ["systemd", "launchd", "cron"];
@@ -46,6 +47,30 @@ test.each(SCHEDULERS)(
   },
 );
 
+test.each(SCHEDULERS)(
+  "a job every so many seconds reads back as the interval %s runs, and is rewritten as written",
+  (scheduler) => {
+    for (const [seconds, cronMinutes] of [
+      [30, 1],
+      [45, 1],
+      [90, 2],
+      [420, 10],
+    ] as const) {
+      const spec = localJobSpec(seconds);
+      const text = scheduleText(scheduler, spec);
+      const read = installedSchedule(scheduler, text);
+      // launchd keeps seconds alone, so a whole number of minutes reads back as minutes.
+      expect(read === null ? null : intervalSeconds(read)).toBe(
+        scheduler === "cron" ? cronMinutes * 60 : seconds,
+      );
+      // A refresh rewrites the job from the schedule it reads back.
+      expect(
+        scheduleText(scheduler, { ...spec, schedule: read ?? spec.schedule }),
+      ).toBe(text);
+    }
+  },
+);
+
 test("a job text in no form install writes has no schedule", () => {
   for (const scheduler of SCHEDULERS)
     expect(installedSchedule(scheduler, "edited by hand")).toBeNull();
@@ -73,6 +98,7 @@ test("schedules read in words", () => {
   expect(describeSchedule({ hour: 4 })).toBe("daily at 04:00");
   expect(describeSchedule({ everyMinutes: 1 })).toBe("every 1 minute");
   expect(describeSchedule({ everyMinutes: 5 })).toBe("every 5 minutes");
+  expect(describeSchedule({ everySeconds: 30 })).toBe("every 30 seconds");
 });
 
 test("tomorrow's hour is the configured one after the clocks skipped today's", () => {

@@ -10,6 +10,7 @@ import { LinkedDetail, WorkLead } from "./work.tsx";
 import type {
   LineRepo,
   LineSnapshot,
+  LocalView,
 } from "../../plugin/dispatch/lib/dashboard-contract.ts";
 import { Evidence, Hint, PanelHelp, Pips, StageHint, Term } from "./fold.tsx";
 import { slotCard } from "./cards.ts";
@@ -17,7 +18,7 @@ import { GutterCard, GutterFold } from "./gutter.tsx";
 import { cardAttrs } from "./keys.ts";
 import { BareWord } from "./icon-word.tsx";
 import { ACCOUNT_ICONS } from "./icons.ts";
-import { LoadGauge } from "./load.tsx";
+import { LoadGauge, LoadSources } from "./load.tsx";
 import { Mark } from "./marks.tsx";
 import { TERMS } from "./status.ts";
 import {
@@ -109,9 +110,12 @@ export function RepoRows({
 export function LinePanel({
   line,
   clock,
+  local = null,
 }: {
   line: LineSnapshot | null;
   clock: Clock;
+  /** The local loop's newest view of the host; `null` before it wrote one. */
+  local?: LocalView | null;
 }) {
   const slots =
     line === null ? [] : line.sessions.map((s) => slotView(s, clock, line));
@@ -132,6 +136,7 @@ export function LinePanel({
         )}
       </div>
       <LoadGauge line={line} />
+      <LoadSources line={line} local={local} nowMs={clock.nowMs} />
       <div className="terms sm mut">
         <span>Reading it:</span>
         {TERMS.map((t) => (
