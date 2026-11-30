@@ -148,7 +148,7 @@ dashboard's private socket and hands it to `jig send`, the only writer
   origin, `Sec-Fetch-Site: same-origin` and a JSON object body.
 - **Bounded.** `merge` is never an act: merging stays a person's act at the
   terminal. At most ten sends a minute, and one act in flight per target.
-- **Recorded.** Every send (a `started` line before it runs) and every refused POST is a line in the act log,
+- **Recorded.** Every send (a `started` line before it runs) and every refused act request is a line in the act log,
   `acts.jsonl`, with the tailnet login, the forge login, the command, the
   digest, the exit and the undo text.
 - **Never attested.** `jig send` marks an answer it writes for the route

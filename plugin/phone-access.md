@@ -260,7 +260,7 @@ With acts on, the host takes a command from the page through the front and
 runs it as `jig send`, which stays the only writer. They are off until you
 turn them on, work only through the private socket above, and only for a
 tailnet login you list on a device your tailnet's policy grants. Every send
-and every refused POST is a line in `~/.local/state/jig/dispatch/dashboard/acts.jsonl`
+and every refused act request is a line in `~/.local/state/jig/dispatch/dashboard/acts.jsonl`
 (a send writes a `started` line first, so one with no later line did not
 finish). The file moves to `acts.jsonl.1` past 4 MiB, replacing the one
 before; delete both to erase the record. The route is an API: the dashboard
