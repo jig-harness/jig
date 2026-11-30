@@ -557,7 +557,7 @@ describe("the change probe in the budget", () => {
       log.mockRestore();
     }
     expect(printed).toEqual([
-      "probe: a request was refused, so nothing is woken and the sweep finds what changed: the change probes' share of GitHub's GraphQL points is spent",
+      "probe: a request was refused, so nothing is woken and the sweep finds what changed: the change probes' share of GitHub's GraphQL points is spent; it clears at 2026-11-07T11:00:00.000Z",
     ]);
   });
 
