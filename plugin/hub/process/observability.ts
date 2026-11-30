@@ -4,6 +4,7 @@
  * scheduler keeps it (the systemd journal, launchd's log file). An
  * exporter to a collector is a later step.
  */
+import type { DropReporter } from "../../shared/dropped.ts";
 import type { Defect } from "../../shared/outcome.ts";
 import { ok } from "../../shared/outcome.ts";
 import { currentMs, isoFromMs } from "../../shared/time.ts";
@@ -41,5 +42,46 @@ export function processObservability(
         message: defect.message,
         stack: defect.stack ?? null,
       }),
+  };
+}
+
+/** The unit a dropped error is reported under: it belongs to no unit's run. */
+const DROPPED_UNIT: UnitContext = {
+  unit: "hub:dropped",
+  signal: new AbortController().signal,
+  deadlineAt: Number.MAX_SAFE_INTEGER,
+};
+
+/** The kind of a dropped error, never its message: telemetry carries no text a failure holds. */
+function errorKind(err: unknown): string {
+  return err instanceof Error ? err.name : typeof err;
+}
+
+/** The error's own code, when it carries one as a string. */
+function errorCode(err: unknown): string | undefined {
+  const code =
+    typeof err === "object" && err !== null
+      ? (err as { code?: unknown }).code
+      : undefined;
+  return typeof code === "string" ? code : undefined;
+}
+
+/**
+ * The reporter `dropped()` hands each error the hub drops on purpose to:
+ * one `hub.dropped` event through `port`, with the reason the caller gave,
+ * the error's kind and its code when it has one.
+ */
+export function dropReporter(
+  port: ObservabilityPort,
+  now: () => number = currentMs,
+): DropReporter {
+  return (err, reason) => {
+    const code = errorCode(err);
+    port.event(DROPPED_UNIT, {
+      name: "hub.dropped",
+      at: now(),
+      ...(code === undefined ? {} : { code }),
+      fields: { reason, error: errorKind(err) },
+    });
   };
 }

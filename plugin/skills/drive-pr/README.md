@@ -709,7 +709,10 @@ restarts after a deadline. A pass whose process is stopped once the budget is
 spent counts as a finished pass. If the process cannot be stopped, the drive keeps
 its locks and stops with
 [`INDETERMINATE`](../../protocol/drive-exits.md), for a person to stop the
-process and re-arm. The environment check needs `/proc` (Linux). On other
+process and re-arm. The environment check needs `/proc` (Linux). The driver
+retries unreadable environments for processes that could have started with
+or after the pass. If it still cannot inspect a possible descendant, it
+reports the program name and read error and keeps its locks. On other
 POSIX hosts the driver sees only the pass's process group, and on Windows
 it sees nothing. A successful pass that leaves
 uncommitted edits and this tree's unverified holds from the current round
