@@ -404,6 +404,18 @@ changes are marked **Breaking** and say what a consumer changes.
 - M0's skill-invocation fallback gate recognizes generated-file exemption banners
   within the first 5 lines after a leading frontmatter block of any length.
 
+## [0.333.0] - 2026-11-30
+
+### Added
+
+- A dispatch host can keep one person's priorities in `$JIG_HOME/priorities.local.yaml` (default `~/.jig/priorities.local.yaml`), a `priorities/v1` record at the `individual` level that is never committed and never sent to a hub. When the file names a repository, through a selector in its tracker scope or a reference to its record, it overrides that repository's `.config/priorities.yaml` on this host from the next tick. Its objectives, classes, order and shares govern the ranking, report-only and under `priorities.enforce`. A reference to one of the repository's objectives takes that objective's selectors. A missing, blank or comment-only file changes nothing. **Consumer action:** none.
+- The file is read failing closed. A dangling symbolic link, a file that is not regular, a file Git tracks, or a file or directory above it that another user owns or others may write is refused. So is a file that does not parse, is not an `individual` record, or holds a reference that does not resolve. A refused file blocks objective allocation on the host, with its reason in the tick's report, and never falls back to the repository's record. The machine file and the weights file read as before. On Windows a present file is refused until its ownership can be checked there. **Consumer action:** none.
+- The tick's report names the file, its revision, whether it governed the repository's allocation and why it blocks allocation. `priorities.ts validate --local` checks the file, `priorities.ts shortlist --local` (or `--local-file <proposal>`) previews its shortlist against the dispatcher's newest ranking, and `jig doctor` (`dispatch:priorities-local`) and `jig dispatch check` report a present file that would be refused; `jig dispatch check` and `validate --local` also check its references against the checkout's `.config/priorities.yaml`. **Consumer action:** none.
+
+### Fixed
+
+- `jig dispatch`: a batch pickup's question that names no member now waits for its answer, and takes it, when an open pull request carries the batch's anchor or the anchor rests in its `pr_open` state. The members the pass never claimed wait on the question like any other, and the question is raised on the anchor, including an anchor in `pr_open` under its own pull request. The answer leaves the anchor and its claim as they are, releases the members no session holds and the tracker reads unclaimed, and hands the chosen option to the next pickup of one of them, which acts on the answer for those members alone and makes no claim on the anchor; its launch record holds those members while it runs, and a launch the anchor is part of is never handed the answer. The answer reads done only once members were released, says which pickup it was handed to once one takes it, and is refused with why when no member is left to act on. A member of an answer's scope is launched apart from items outside it, and the answer waits, releasing nothing, while a member the record holds is still held by a session or another pickup, and is taken on a later tick once every member is free.
+
 ## [0.332.0] - 2026-11-29
 
 The dispatcher launches on provider accounts: a host's own key with Anthropic or OpenRouter on Claude Code, or with OpenAI on Codex, within the account's spend cap and the repository's provider allow list.
@@ -12011,7 +12023,8 @@ warns.**
 - First packaged release of the `resolve-review-comments` skill, installed per
   worktree from a pinned release.
 
-[Unreleased]: https://github.com/jig-harness/jig/compare/v0.332.0...HEAD
+[Unreleased]: https://github.com/jig-harness/jig/compare/v0.333.0...HEAD
+[0.333.0]: https://github.com/jig-harness/jig/compare/v0.332.0...v0.333.0
 [0.332.0]: https://github.com/jig-harness/jig/compare/v0.331.1...v0.332.0
 [0.331.1]: https://github.com/jig-harness/jig/compare/v0.331.0...v0.331.1
 [0.331.0]: https://github.com/jig-harness/jig/compare/v0.330.3...v0.331.0
