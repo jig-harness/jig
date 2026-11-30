@@ -141,12 +141,7 @@ import { type Admit, type BaseHead, baseHeads, classed } from "./base-heads.ts";
 export type { Admit } from "./base-heads.ts";
 import { ended, passedBefore, type TickBound } from "./bounded.ts";
 import { commandLabel, hasCommand, type LabelConfig } from "../labels.ts";
-import {
-  rearmableStop,
-  classifyRearm,
-  rearmBinding,
-  type RearmStop,
-} from "../rearm-binding.ts";
+import { classifyRearm, rearmBinding } from "../rearm-binding.ts";
 import type { Listing } from "../tick-comments.ts";
 import { minutesBetween } from "../text.ts";
 import {
@@ -156,6 +151,11 @@ import {
 } from "./park-reading.ts";
 import { failedRead } from "./ledger-read-failure.ts";
 import { ledgerParks } from "../park-events.ts";
+import {
+  observedParkReceipts,
+  rearmStopOf,
+  type RearmStop,
+} from "./ledger-helpers.ts";
 import { readFailureOf } from "../read-failures.ts";
 import {
   listComments,
@@ -855,9 +855,7 @@ async function driveOf(pr: OpenPr, r: Reading): Promise<DrivenPr | null> {
       readFailed: true,
     };
   const ledger = snapshot.canonical.parsed.ledger;
-  const stop = rearmableStop(ledger)
-    ? { comment: snapshot.canonical.comment.id, generation: ledger.generation }
-    : null;
+  const stop = rearmStopOf(ledger, snapshot.canonical.comment.id);
   const request = rearmRequest(pr, r, listing.value, stop);
   const park = await readPark(
     pr.number,
@@ -907,12 +905,7 @@ async function driveOf(pr: OpenPr, r: Reading): Promise<DrivenPr | null> {
       ...idleForAdoption(pr, r.adoption, r.login),
     },
     ...waitingOf(classified, park, pr.author?.login),
-    parks: ledgerParks(
-      ledger,
-      park !== undefined && "unreadable" in park === false
-        ? (park.observedReceipts ?? [])
-        : [],
-    ),
+    parks: ledgerParks(ledger, observedParkReceipts(park)),
   };
 }
 
