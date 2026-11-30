@@ -425,12 +425,45 @@ async function ignoredContentOf(
     "-z",
   ]);
   if (!ignored.ok) return ignored;
+  const entries = ignored.value.split("\0").filter((entry) => entry !== "");
+  const unlinked = classifyIgnored(path, entries, undefined, regenerablePaths);
+  // Only content the other rules leave can hold a link to tracked content,
+  // so the listing of what HEAD tracks is read only then. Without it every
+  // link stays content no rule accounts for, which keeps the worktree.
+  if (!unlinked.ok || unlinked.value.other.length === 0) return unlinked;
+  const tracked = await trackedAtHead(path);
+  if (!tracked.ok) return unlinked;
   return classifyIgnored(
     path,
-    ignored.value.split("\0").filter((entry) => entry !== ""),
+    entries,
     undefined,
     regenerablePaths,
+    tracked.value,
   );
+}
+/**
+ * The files and directories Git tracks at the worktree's HEAD, relative to
+ * its root: what an ignored link may point at and lose nothing. A
+ * submodule's commit is no content of this worktree, so it is left out.
+ */
+async function trackedAtHead(path: string): Promise<Outcome<Set<string>>> {
+  const listed = await git(path, [
+    "ls-tree",
+    "-r",
+    "-t",
+    "--full-tree",
+    "-z",
+    "HEAD",
+  ]);
+  if (!listed.ok) return listed;
+  const tracked = new Set<string>();
+  for (const line of listed.value.split("\0")) {
+    const tab = line.indexOf("\t");
+    if (tab < 0) continue;
+    const type = line.slice(0, tab).split(" ")[1];
+    if (type === "blob" || type === "tree") tracked.add(line.slice(tab + 1));
+  }
+  return ok(tracked);
 }
 /** Uncommitted changes, index flags that hide them, and an operation in progress. */
 async function trackedState(
