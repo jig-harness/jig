@@ -149,7 +149,11 @@ import {
 } from "../rearm-binding.ts";
 import type { Listing } from "../tick-comments.ts";
 import { minutesBetween } from "../text.ts";
-import { readPark, type ParkReading } from "./park-reading.ts";
+import {
+  answeredParkClass,
+  readPark,
+  type ParkReading,
+} from "./park-reading.ts";
 import { failedRead } from "./ledger-read-failure.ts";
 import { ledgerParks } from "../park-events.ts";
 import { readFailureOf } from "../read-failures.ts";
@@ -504,16 +508,7 @@ function parkClass(park: ParkReading | undefined, forge: PrFacts): Classified {
       class: "unplaced",
       why: `stopped ${DRIVE_EXIT.HITL_PARKED} (parked), and the answers to ${park === undefined ? "its parks" : park.unreadable} could not be read`,
     };
-  if (park.waiting.length === 0 && park.circuitStop !== undefined)
-    return {
-      class: "stopped-by-person",
-      why: `stopped ${DRIVE_EXIT.HITL_PARKED} (parked), every parked item answered, and a person answered the ${park.circuitStop.key} park with ${park.circuitStop.choice}: the drive stays stopped for them until a person arms it with --past-ceiling`,
-    };
-  if (park.waiting.length === 0)
-    return {
-      class: "re-armable",
-      why: `stopped ${DRIVE_EXIT.HITL_PARKED} (parked), every parked item answered (${park.answered}): re-arm on any account`,
-    };
+  if (park.waiting.length === 0) return answeredParkClass(park);
   const disputes = park.disputed ?? [];
   const waiting = `waiting on ${park.waiting.join(", ")}${disputes.length === 0 ? "" : `; disputed answers to ${disputes.join(", ")}`}`;
   return (

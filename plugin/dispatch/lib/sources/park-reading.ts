@@ -14,6 +14,7 @@ import { CUT_AT_BOUND, ended, secondsLeft, type TickBound } from "./bounded.ts";
 import { keptParkThreads } from "./park-threads.ts";
 import { combinedFailure, readFailureOf } from "../read-failures.ts";
 import type { ReadFailure, WaitingPark } from "../types.ts";
+import type { Classified } from "./ledgers.ts";
 
 /** What answers a park's items, when the ledger stopped `HITL_PARKED`; where they did not read, the failed calls' class. */
 export type ParkReading =
@@ -120,4 +121,24 @@ export async function readPark(
       };
     }),
   };
+}
+
+/**
+ * A park every item of which is answered: re-armable, unless a person
+ * answered a circuit park with anything but the option that drives on, which
+ * keeps the drive stopped for them as the driver's re-arm would.
+ */
+export function answeredParkClass(
+  park: Exclude<ParkReading, { unreadable: string }>,
+): Classified {
+  const stop = park.circuitStop;
+  return stop === undefined
+    ? {
+        class: "re-armable",
+        why: `stopped ${DRIVE_EXIT.HITL_PARKED} (parked), every parked item answered (${park.answered}): re-arm on any account`,
+      }
+    : {
+        class: "stopped-by-person",
+        why: `stopped ${DRIVE_EXIT.HITL_PARKED} (parked), every parked item answered, and a person answered the ${stop.key} park with ${stop.choice}: the drive stays stopped for them until a person arms it with --past-ceiling`,
+      };
 }
