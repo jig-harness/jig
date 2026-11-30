@@ -81,6 +81,8 @@ export interface ParkRepo {
 export interface FinalParks {
   number: number;
   parks: LedgerParks;
+  /** False when answer reads failed, so existing receipts count but held parks remain pending. */
+  complete?: boolean;
 }
 
 /** What the line carries from the tick before. */
@@ -314,7 +316,9 @@ function goneHow(
   pr: number,
 ): Gone {
   if (repo.open !== null && !repo.open.includes(pr))
-    return repo.finalParks?.some((p) => p.number === pr) || !repo.owner
+    return repo.finalParks?.some(
+      (p) => p.number === pr && p.complete !== false,
+    ) || !repo.owner
       ? "closed"
       : "unknown";
   const d = read.get(pr);

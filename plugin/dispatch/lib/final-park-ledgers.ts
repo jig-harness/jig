@@ -89,7 +89,11 @@ export async function finalParkLedgers(
           // The answer read failed, not the ledger read. Keep receipts the
           // ledger already published; only the newly observed circuit answer
           // must wait for a later tick.
-          return { number, parks: ledgerParks(parsed.ledger) };
+          return {
+            number,
+            parks: ledgerParks(parsed.ledger),
+            complete: false,
+          };
         }
         return {
           number,
