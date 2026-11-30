@@ -270,4 +270,35 @@ describe("a pickup held only by a launch record of unknown process", () => {
       }),
     ]);
   });
+
+  it("raises the stranded need, not a double claim, when two unknown records hold one item", () => {
+    const a = read(unconfirmed({ unjudged: true }), {
+      id: "20261130T080959Z-aaaaaaaa",
+    });
+    const b = read(unconfirmed({ unjudged: true }), {
+      id: "20261130T081000Z-bbbbbbbb",
+      createdAt: isoFromMs(NOW - STRANDED_HOLD_MS - 30_000),
+    });
+    const plan = planPickups(input([a, b]));
+    expect(plan.actions.some((x) => x.cause === "double-claim")).toBe(false);
+    expect(needs(plan)).toEqual([
+      expect.objectContaining({
+        evidence: expect.objectContaining({
+          record: "20261130T081000Z-bbbbbbbb",
+        }),
+      }),
+    ]);
+  });
+
+  it("lists every batch member in the need's items, so an ask for any member finds it", () => {
+    const batch = read(unconfirmed({ unjudged: true }), {
+      batchItems: [
+        { key: "#12", person: "maintainer" },
+        { key: "#13", person: "maintainer" },
+      ],
+      claimedItems: ["#12", "#13"],
+    });
+    const plan = planPickups(input([batch], { claimed: [ITEM, SIBLING] }));
+    expect(needs(plan)[0]?.evidence.items).toBe("#12 #13");
+  });
 });

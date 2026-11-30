@@ -80,7 +80,7 @@ export function strandedPickup(
       stage: record.action,
       account: record.account,
       heldSince,
-      ...(batch ? { batch: members.join(", ") } : {}),
+      ...(batch ? { batch: members.join(", "), items: members.join(" ") } : {}),
       ...(blocked === null ? { stuck: state.reason } : { blocked }),
     },
     cause: "needs-person",

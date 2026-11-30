@@ -951,9 +951,11 @@ export async function inspectRow(
   const row = launchRow(id, root);
   if (row === null) return null;
   const rows = await processTable(timeoutSec);
+  const record = recordOf(row, root);
+  const state = stateOf(row, rows, thisHost());
   return {
-    record: recordOf(row, root),
-    state: stateOf(row, rows, thisHost()),
+    record,
+    state: record === null ? state : witnessedState(state, record, root),
     claim: row.claim,
     exit: row.exit,
   };

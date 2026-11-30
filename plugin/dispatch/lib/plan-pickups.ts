@@ -272,6 +272,22 @@ function sessionsHolding(
   const held = holding(input.sessions, joined);
   const { count, evidence, who } = sessionsFor(item.key, held, input.launches);
   if (count <= 1) return { held, count, evidence };
+  // Records of unknown state alone hold it, with no session running: once
+  // past the bound that is a stranded hold with its clear remedy, not a
+  // double claim.
+  if (held.kind !== "running") {
+    const need = strandedPickup(
+      input.slug,
+      item.key,
+      input.launches,
+      input.nowMs,
+      plan.actions,
+    );
+    if (need !== null) {
+      plan.actions.push(need);
+      return null;
+    }
+  }
   plan.actions.push(doubleClaim(input.slug, item, count, evidence, who));
   return null;
 }

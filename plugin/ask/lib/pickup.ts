@@ -102,7 +102,10 @@ const DONE_TYPES = new Set(["completed", "canceled", "duplicate"]);
 
 /** The newest tick's needs about this item. */
 function needsOf(ctx: AskContext): LineNeed[] {
-  return lineNeeds(ctx).filter((n) => n.item === ctx.address.key);
+  return lineNeeds(ctx).filter(
+    (n) =>
+      n.item === ctx.address.key || (n.covers ?? []).includes(ctx.address.key),
+  );
 }
 
 /** The tick's needs that still hold of the item as the tracker reads it now: a closed item, or one the factory identity no longer holds or waits on, has none. */
