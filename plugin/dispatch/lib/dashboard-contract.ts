@@ -652,6 +652,8 @@ export interface StateAnswer {
   line: LineSnapshot | null;
   /** The local loop's newest reading of the host, shown beside the line; `null` before the loop wrote one, absent from a server before the loop. */
   local?: LocalView | null;
+  /** Why the local loop's view did not read, when it did not: `local` is then `null` though a view was written. */
+  localUnread?: string;
 }
 
 /** A recorded run as the local loop read its processes. */
@@ -706,6 +708,8 @@ export interface LocalView {
         gauges: LineLoadGauge[];
       }
     | { readAt: string; unread: string };
+  /** Why the newest tick's line did not read, when it did not: no launch held for load is woken then. */
+  lineUnread?: string;
   /** Each recorded run that holds its stage or whose end no record shows yet. */
   runs: LocalRun[];
   sessions: LocalSessions[];

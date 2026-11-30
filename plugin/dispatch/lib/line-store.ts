@@ -17,11 +17,7 @@ import { attempt, failed, ok, type Outcome } from "../../shared/outcome.ts";
 import { pluginVersion } from "../../shared/plugin-version.ts";
 import { isSpan, isTime, isZone } from "../../shared/time-guards.ts";
 import { stateRoot } from "../receipts.ts";
-import type {
-  LineSnapshot,
-  LocalView,
-  StateAnswer,
-} from "./dashboard-contract.ts";
+import type { LineSnapshot, StateAnswer } from "./dashboard-contract.ts";
 import { readLocalView } from "./local-view-store.ts";
 import { hostTimeZone } from "./host-time.ts";
 import { readOnlyStateDb, SCHEMA_VERSION, stateDb } from "./state.ts";
@@ -492,8 +488,8 @@ export function readLine(
  * `GET /state` answers and `jig dispatch line --json` prints. `line` is
  * `null` before a tick wrote one, and when there is no state database yet,
  * which this read never creates; `local` is `null` before the loop wrote a
- * view, and when its view does not read, which leaves the line to stand
- * alone.
+ * view, and when its view does not read, which `localUnread` then says,
+ * leaving the line to stand alone.
  */
 export function stateAnswer(
   nowMs: number,
@@ -507,14 +503,16 @@ export function stateAnswer(
     plugin: pluginVersion(),
     schema: SCHEMA_VERSION,
     line: line.value,
-    local: localOf(root),
+    ...localOf(root),
   });
 }
 
-/** The local loop's view, or `null` when there is none that reads. */
-function localOf(root: string): LocalView | null {
+/** The local loop's view, `null` when there is none; one that does not read is `null` with why. */
+function localOf(root: string): Pick<StateAnswer, "local" | "localUnread"> {
   const view = readLocalView(root);
-  return view.ok ? view.value : null;
+  return view.ok
+    ? { local: view.value }
+    : { local: null, localUnread: view.failure.reason };
 }
 
 /** The receipt of the tick that wrote the stored line, with that tick's run; `null` before a tick wrote one. One row is read, so the two always belong together. */

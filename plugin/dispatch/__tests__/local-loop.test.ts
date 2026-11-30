@@ -405,6 +405,50 @@ describe("the local loop's switch and output", () => {
   });
 });
 
+describe("the local loop's view while it waits, unwritten", () => {
+  it("says a view it could not write while the woken ticks ran, and exits 1", async () => {
+    const w = fresh();
+    machineFile(w, [account(w, "a", "a@example.com")]);
+    const id = "20261130T100000Z-efefefef";
+    earlierRecord(w, { id, account: "a", createdAt: currentIso() });
+    const { child, claim } = await liveProcess();
+    claimed(w, id, claim);
+    child.kill();
+    await child.exited;
+    const dir = resolve(import.meta.dir, "..");
+    const state = join(dispatchState(w), "state.sqlite");
+    // The wake takes the table away, then waits out two intervals so the loop tries to write while it waits.
+    const source = `
+const { Database } = await import("bun:sqlite");
+const { localMain } = await import(${JSON.stringify(join(dir, "local-command.ts"))});
+const { readMachineConfig } = await import(${JSON.stringify(join(dir, "lib", "machine-config.ts"))});
+const read = readMachineConfig();
+if (!read.ok || read.value === null) throw new Error("no machine file");
+const machine = { ...read.value, localLoop: { enabled: true, intervalMs: 50 } };
+const runtime = { name: "stub", interactiveBinding: { ok: true }, sessions: async () => ({ ok: true, source: "stub", workspaces: [] }) };
+const wake = async () => {
+  const db = new Database(${JSON.stringify(state)});
+  db.run("DROP TABLE local_view");
+  db.close();
+  await Bun.sleep(300);
+  return { ok: true, value: "woken" };
+};
+process.exit(await localMain({ apply: true, json: false }, machine, { runtime, wake }));
+`;
+    const r = Bun.spawnSync([process.execPath, "-e", source], {
+      cwd: w.repo,
+      env: w.env,
+      stdout: "pipe",
+      stderr: "pipe",
+      timeout: 60_000,
+    });
+    expectSpawnExit(r, 1);
+    expect(r.stderr.toString()).toContain(
+      "jig dispatch local: the local view was not written while the woken ticks ran: no such table: local_view",
+    );
+  });
+});
+
 describe("the local loop after a wake", () => {
   it("writes the host as read after the woken tick, not as read before it", async () => {
     const w = fresh();
@@ -450,6 +494,65 @@ process.exit(await localMain({ apply: true, json: true }, read.value, { runtime,
       .local;
     expect(stored?.runs).toEqual([]);
     expect(stored?.wakes).toMatchObject([{ outcome: "woken" }]);
+  });
+});
+
+/** Run `sql` on the dispatcher's state database, as a damaged or older one would hold it. */
+function damage(w: World, sql: string): void {
+  const db = new Database(join(dispatchState(w), "state.sqlite"));
+  try {
+    db.run(sql);
+  } finally {
+    db.close();
+  }
+}
+
+describe("the local loop's failures", () => {
+  it("says why the view was not written, apart from a wake that did not record, and exits 1", async () => {
+    const w = fresh();
+    machineFile(w, [account(w, "a", "a@example.com")]);
+    await local(w);
+    damage(w, "DROP TABLE local_view");
+    const r = await w.dispatch(["local", "--apply"], undefined, wakeCommand(w));
+    expectSpawnExit(r, 1);
+    expect(r.stderr).toContain(
+      "jig dispatch local: the local view was not written: no such table: local_view",
+    );
+    expect(r.stderr).not.toContain("did not record");
+  });
+
+  it("names a tick line that does not read, which no held launch is woken from", async () => {
+    const w = fresh();
+    machineFile(w, [account(w, "a", "a@example.com")]);
+    await local(w);
+    damage(
+      w,
+      "INSERT INTO tick_line (id, run_id, line, receipt) VALUES (1, 'r', 'not json', '{}')",
+    );
+    const view = await local(w, {}, []);
+    expect(view.lineUnread).toContain("the newest tick's line is not JSON");
+    const r = await w.dispatch(["local"], undefined, wakeCommand(w));
+    expectSpawnExit(r, 0);
+    expect(r.stdout).toContain(
+      "the tick's line did not read, so no launch held for load is woken:",
+    );
+  });
+
+  it("says when the view the last run wrote does not read, and the dashboard tells it from none", async () => {
+    const w = fresh();
+    machineFile(w, [account(w, "a", "a@example.com")]);
+    await local(w);
+    damage(w, "UPDATE local_view SET view = '{}' WHERE id = 1");
+    const answer = await w.dispatch(["line", "--json"]);
+    expectSpawnExit(answer, 0);
+    const value = (JSON.parse(answer.stdout) as { value: StateAnswer }).value;
+    expect(value.local).toBeNull();
+    expect(value.localUnread).toContain("not in a form this plugin reads");
+    const r = await w.dispatch(["local", "--apply"], undefined, wakeCommand(w));
+    expectSpawnExit(r, 0);
+    expect(r.stderr).toContain(
+      "jig dispatch local: the last run's view does not read, so every condition wakes again:",
+    );
   });
 });
 

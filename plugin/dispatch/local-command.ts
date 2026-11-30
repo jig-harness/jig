@@ -49,7 +49,7 @@ import { stateRoot } from "./receipts.ts";
 /** What started a tick the local loop woke, on its receipt. */
 const LOCAL_STARTER = "local";
 
-/** Exit when the view was not written or a wake did not record: the report is printed, the job fails. */
+/** Exit when a view was not written or a wake did not record: the report is printed, each reason on standard error, the job fails. */
 const LOCAL_UNKEPT_EXIT = 1;
 
 export interface LocalOptions {
@@ -106,6 +106,10 @@ function formatLocal(view: LocalView): string {
     );
   }
   lines.push(...view.sessions.map(sessionsLine));
+  if (view.lineUnread !== undefined)
+    lines.push(
+      `  the tick's line did not read, so no launch held for load is woken: ${view.lineUnread}`,
+    );
   if (view.wakes.length === 0) lines.push("  nothing to wake");
   for (const wake of view.wakes)
     lines.push(`  wake ${wake.repo}: ${wake.why} — ${wake.outcome}`);
@@ -136,7 +140,7 @@ function viewOf(
 async function wakeAll(
   planned: readonly PlannedWake[],
   wake: LocalDeps["wake"],
-): Promise<{ recorded: string[]; wakes: LocalWake[] }> {
+): Promise<{ recorded: string[]; wakes: LocalWake[]; unrecorded: string[] }> {
   const results = await Promise.all(
     planned.map(async (p) => ({
       planned: p,
@@ -152,6 +156,13 @@ async function wakeAll(
       why: p.why,
       outcome: result.ok ? result.value : result.failure.reason,
     })),
+    unrecorded: results.flatMap(({ planned: p, result }) =>
+      result.ok
+        ? []
+        : [
+            `the wake of ${p.repo} did not record: ${result.failure.reason}; the next run wakes it again`,
+          ],
+    ),
   };
 }
 
@@ -165,6 +176,7 @@ async function refreshWhile<T>(
   machine: MachineConfig,
   deps: LocalDeps,
   carried: () => { wakes: LocalWake[]; woke: Record<string, string> },
+  problems: string[],
 ): Promise<T> {
   const intervalMs = localLoopOf(machine).intervalMs;
   let settled = false;
@@ -181,10 +193,14 @@ async function refreshWhile<T>(
     if (settled) break;
     const reading = await readLocal(machine, deps);
     const { wakes, woke } = carried();
-    writeLocalView(
+    const written = writeLocalView(
       viewOf(reading, wakes, nextWoke(reading.conditions, woke, [], "")),
       deps.root,
+      "the local view was not written while the woken ticks ran",
     );
+    // Said once, however many intervals it failed in.
+    if (!written.ok && !problems.includes(written.failure.reason))
+      problems.push(written.failure.reason);
   }
   return result;
 }
@@ -196,7 +212,7 @@ async function applyOnce(
   reading: LocalReading,
   planned: PlannedWake[],
   woke: Record<string, string>,
-): Promise<{ view: LocalView; kept: boolean }> {
+): Promise<{ view: LocalView; problems: string[] }> {
   const nowIso = isoFromMs(deps.nowMs());
   const keys = planned.flatMap((p) => p.keys);
   const asked = planned.map(({ repo, why }) => ({
@@ -210,13 +226,15 @@ async function applyOnce(
     nextWoke(reading.conditions, woke, keys, nowIso),
   );
   const written = writeLocalView(first, deps.root);
-  if (!written.ok) return { view: first, kept: false };
-  if (planned.length === 0) return { view: first, kept: true };
+  if (!written.ok) return { view: first, problems: [written.failure.reason] };
+  if (planned.length === 0) return { view: first, problems: [] };
+  const problems: string[] = [];
   const done = await refreshWhile(
     wakeAll(planned, deps.wake),
     machine,
     deps,
     () => ({ wakes: first.wakes, woke: first.woke }),
+    problems,
   );
   // The host as it is now, after the woken ticks: the views written while
   // they ran are newer than `reading`, and a run they settled is no longer gone.
@@ -227,10 +245,18 @@ async function applyOnce(
     nextWoke(latest.conditions, woke, done.recorded, nowIso),
   );
   const rewritten = writeLocalView(last, deps.root);
-  return {
-    view: last,
-    kept: rewritten.ok && done.recorded.length === keys.length,
-  };
+  if (!rewritten.ok) problems.push(rewritten.failure.reason);
+  return { view: last, problems: [...problems, ...done.unrecorded] };
+}
+
+/** What the previous run's view woke, with when; none, said on standard error, when that view does not read. */
+function previousWoke(root: string): Record<string, string> {
+  const previous = previousLocalView(root);
+  if (previous.ok) return previous.value?.woke ?? {};
+  console.error(
+    `jig dispatch local: the last run's view does not read, so every condition wakes again: ${previous.failure.reason}`,
+  );
+  return {};
 }
 
 /** One run of the local loop over `machine`, printed; `deps` replaces the runtime, the wake, the state directory or the clock. */
@@ -258,13 +284,13 @@ export async function localMain(
   }
   try {
     const reading = await readLocal(machine, deps);
-    const woke = previousLocalView(deps.root)?.woke ?? {};
+    const woke = previousWoke(deps.root);
     const planned = plannedWakes(reading.conditions, woke, deps.nowMs());
     if (!options.apply) {
       print(options, viewOf(reading, wouldWake(planned), woke));
       return 0;
     }
-    const { view, kept } = await applyOnce(
+    const { view, problems } = await applyOnce(
       machine,
       deps,
       reading,
@@ -272,11 +298,9 @@ export async function localMain(
       woke,
     );
     print(options, view);
-    if (!kept)
-      console.error(
-        "jig dispatch local: the view was not written or a wake did not record; the next run reads and wakes again",
-      );
-    return kept ? 0 : LOCAL_UNKEPT_EXIT;
+    for (const problem of problems)
+      console.error(`jig dispatch local: ${problem}`);
+    return problems.length === 0 ? 0 : LOCAL_UNKEPT_EXIT;
   } finally {
     if (options.apply) releaseHolder(lock);
   }

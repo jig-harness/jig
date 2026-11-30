@@ -337,6 +337,7 @@ export async function readLocal(
       load: gauges.view,
       runs: runs.map(({ run }) => run),
       sessions: sessions.view,
+      ...(line.ok ? {} : { lineUnread: line.failure.reason }),
     },
     conditions: [
       ...goneConditions(machine, runs),

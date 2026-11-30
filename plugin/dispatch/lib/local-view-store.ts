@@ -38,12 +38,13 @@ function isLocalView(value: unknown): value is LocalView {
   );
 }
 
-/** Replace the stored view with `view`. */
+/** Replace the stored view with `view`; a failure's reason starts with `what`, then what the database said. */
 export function writeLocalView(
   view: LocalView,
   root = stateRoot(),
+  what = "the local view was not written",
 ): Outcome<void, "unwritten"> {
-  return attempt("unwritten", "the local view was not written", () => {
+  return attempt("unwritten", what, () => {
     stateDb(root)
       .query(
         `INSERT INTO local_view (id, read_at, view) VALUES (1, ?, ?)
@@ -53,17 +54,25 @@ export function writeLocalView(
   });
 }
 
-/** The view's text, parsed; `null` when it is not a view this plugin reads, which the next run writes again. */
-function parsed(text: string): LocalView | null {
-  const value = attempt("unreadable", "not JSON", () => JSON.parse(text));
-  return value.ok && isLocalView(value.value) ? value.value : null;
+/** The view's text, parsed; a failure when it is not a view this plugin reads, which the next run writes again. */
+function parsed(text: string): Outcome<LocalView, "unreadable"> {
+  const value = attempt("unreadable", "the local view is not JSON", () =>
+    JSON.parse(text),
+  );
+  if (!value.ok) return value;
+  return isLocalView(value.value)
+    ? ok(value.value)
+    : failed(
+        "unreadable",
+        "the local view is not in a form this plugin reads; the next run of the loop writes it again",
+      );
 }
 
 /**
  * The stored view, read through a read-only connection, as the line is: a
  * reader beside the loop never migrates the database or takes its write
- * lock. `null` before the loop wrote one, on a schema before the table,
- * and for a row this plugin does not read.
+ * lock. `null` before the loop wrote one and on a schema before the
+ * table; a row this plugin does not read is a failure, as the line's is.
  */
 export function readLocalView(
   root = stateRoot(),
@@ -92,13 +101,17 @@ export function readLocalView(
     }
   });
   if (!row.ok) return row;
-  return ok(row.value === null ? null : parsed(row.value.view));
+  return row.value === null ? ok(null) : parsed(row.value.view);
 }
 
-/** The view the loop's previous run wrote, through the loop's own connection; `null` when there is none it reads. */
-export function previousLocalView(root = stateRoot()): LocalView | null {
-  const row = stateDb(root)
-    .query("SELECT view FROM local_view WHERE id = 1")
-    .get() as { view: string } | null;
-  return row === null ? null : parsed(row.view);
+/** The view the loop's previous run wrote, through the loop's own connection; `null` when there is none, a failure when it does not read. */
+export function previousLocalView(
+  root = stateRoot(),
+): Outcome<LocalView | null, "unreadable"> {
+  const row = attempt("unreadable", "the local view cannot be read", () =>
+    stateDb(root).query("SELECT view FROM local_view WHERE id = 1").get(),
+  );
+  if (!row.ok) return row;
+  const found = row.value as { view: string } | null;
+  return found === null ? ok(null) : parsed(found.view);
 }
