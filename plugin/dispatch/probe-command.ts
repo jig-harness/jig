@@ -75,7 +75,7 @@ function unprobed(report: ProbeReport): string | null {
     case "waiting":
       return `the floor under the probe's interval is ${report.waiting?.floorSeconds}s, from the last run's cost, so this one asked nothing; the next may start at ${report.waiting?.next}`;
     case "refused":
-      return `probe: a request was refused, so nothing is woken and the sweep finds what changed: ${report.refused?.reason}`;
+      return `probe: a request was refused, so nothing is woken and the sweep finds what changed: ${report.refused?.reason}${report.refused?.until == null ? "" : `; it clears at ${report.refused.until}`}`;
     case "probed":
       return null;
   }

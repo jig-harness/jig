@@ -3196,7 +3196,7 @@ has reviewed the plan.
     `change_probe` as a map of service (`forge`, `linear`, `jira`) to a
     duration or `false` beside its boolean form; `jig dispatch install`
     printing each floor beside the interval it installed, the tick's report
-    the same line for every raise (the probe "runs at most every" that
+    the same line for every raise (the probe "targets every" that
     interval, since a host keeps its old timer until it installs again),
     and the dashboard a `probe-floor` host need only where the machine file
     names that service's interval and the floor from the design's estimate,

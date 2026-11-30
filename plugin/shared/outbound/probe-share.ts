@@ -11,8 +11,11 @@
  * its own admission (the service's hold, and the dispatcher's floor, `1 -
  * outbound_share` of a window), by `admitProbeRequest`: what the probe rows
  * of the current clock hour spent on the quota owner's window, with what
- * this request is likely to cost (the most one probe request of the window
- * cost this hour, at least 1), may not pass the share of the window's
+ * this request is likely to cost (the average request of the window this
+ * hour rounded up, at least the least a request of the window costs: the
+ * ledger keeps totals, not each request's cost, so one dearer than the
+ * average can pass the share by that difference; the share is a soft bound,
+ * and the floor is raised from the next run's observed cost), may not pass the share of the window's
  * allowance. A request that would pass it is refused as `rate-limited`
  * until the next clock hour, with nothing sent, and so is one whose hour of
  * spending cannot be read: the share is never taken as unspent. The ledger keeps hourly
@@ -194,7 +197,10 @@ export function admitProbeRequest(request: {
     label: request.label,
     allowance: request.allowance,
     spent,
-    cost: Math.max(1, perRequest ?? 1),
+    cost: Math.max(
+      request.window === "complexity" ? 2 : 1,
+      Math.ceil(perRequest ?? 0),
+    ),
     share: currentProbeShare(),
     now,
   });

@@ -49,7 +49,7 @@ describe("a probe the floor slowed", () => {
       "receipt.json",
     );
     expect(text).toContain(
-      "change probe forge: configured 1m, floor 432s, runs at most every 8m: raised, since its floor is 432s",
+      "change probe forge: configured 1m, floor 432s, targets every 8m: raised, since its floor is 432s",
     );
   });
 

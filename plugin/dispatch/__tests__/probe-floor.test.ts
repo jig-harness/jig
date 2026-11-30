@@ -112,7 +112,7 @@ describe("the floor under a probe's interval", () => {
     expect(
       probeLine(probeInterval("linear", 60_000, floor, "systemd"), false),
     ).toStartWith(
-      "change probe linear: configured 1m, floor 432s, runs at most every 8m: raised",
+      "change probe linear: configured 1m, floor 432s, targets every 8m: raised",
     );
   });
 

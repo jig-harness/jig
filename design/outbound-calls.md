@@ -350,8 +350,8 @@ run asks nothing and says when it may, so a grown run slows the next
 whatever timer runs it, and a timer's own slack never skips a run the
 installed interval allows. With the figures above: the
 forge's search 15 seconds, each repository's issue listing 8 seconds for each
-repository (about 80 seconds for eleven, so the listing runs every second
-minute there while the search runs every minute), Linear's 15 seconds for one scope (a multiple of that for several scopes on one allowance), and
+repository (about 80 seconds for eleven; both reads belong to one probe run, so the
+raised interval governs the search and the listing alike), Linear's 15 seconds for one scope (a multiple of that for several scopes on one allowance), and
 Jira's 5 minutes, a fixed floor until its transport reads Jira's limit
 headers into a window. Each service's probe runs as its own job on its own timer, so an interval
 is whole minutes and the floor rounds up to one; where the scheduler is cron,

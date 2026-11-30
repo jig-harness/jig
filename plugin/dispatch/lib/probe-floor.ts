@@ -99,11 +99,11 @@ export interface ProbeInterval {
 /**
  * What a person reads of `p`: the configured interval, the floor and the
  * interval, and why it differs. Install's own output says the interval it
- * `installed`; a report says the probe runs at most that often, since a
- * host keeps the timer an earlier install wrote until it installs again.
+ * `installed`; a report gives it as the target, since a host keeps the timer an
+ * earlier install wrote until it installs again.
  */
 export function probeLine(p: ProbeInterval, installed: boolean): string {
-  const head = `change probe ${p.service}: configured ${span(p.configuredMs)}, floor ${Math.ceil(p.floorSeconds)}s, ${installed ? "installed every" : "runs at most every"} ${p.minutes}m`;
+  const head = `change probe ${p.service}: configured ${span(p.configuredMs)}, floor ${Math.ceil(p.floorSeconds)}s, ${installed ? "installed every" : "targets every"} ${p.minutes}m`;
   return p.why.length === 0
     ? head
     : `${head}${p.raised ? ": raised" : ""}, since ${p.why.join("; ")}`;
