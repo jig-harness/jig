@@ -3,7 +3,9 @@
  * schema's version with its meta row, migrated forward, used as it is when a
  * newer copy migrated it additively, refused with both versions named when it
  * needs a newer reader, and reopened when its file is replaced; past a newer
- * minimum reader, used for named columns only while the database keeps them.
+ * minimum reader, used for named columns only while the database keeps them;
+ * and, for a process that only reads, left at its version when a step it is
+ * behind is not additive.
  */
 import { Database } from "bun:sqlite";
 import { afterAll, describe, expect, it } from "bun:test";
@@ -17,6 +19,7 @@ import {
   minimumReader,
   openDatabase,
   openKnownColumns,
+  openReader,
   schemaVersion,
 } from "../records/db.ts";
 
@@ -288,5 +291,72 @@ describe("openKnownColumns", () => {
       expect(opened.failure.code).toBe("newer-schema");
       expect(opened.failure.reason).toContain("needs a reader of version 2");
     }
+  });
+});
+
+describe("openReader", () => {
+  it("leaves a database a step that is not additive behind at its version and minimum reader, read-only", () => {
+    const path = fresh();
+    expect(openDatabase({ path, migrations: [V1] }).ok).toBe(true);
+    closeDatabase(path);
+    const opened = openReader({ path, migrations: [V1, V2_BREAKING] });
+    expect(opened.ok).toBe(true);
+    if (!opened.ok) return;
+    expect(opened.value.query("SELECT name FROM things").all()).toEqual([]);
+    expect(() =>
+      opened.value.run("INSERT INTO things (name) VALUES ('x')"),
+    ).toThrow();
+    const again = openReader({ path, migrations: [V1, V2_BREAKING] });
+    expect(again.ok && again.value).toBe(opened.value);
+    closeDatabase(path);
+    expect(schemaVersion(path)).toBe(1);
+    expect(meta(path)).toMatchObject({ version: 1, min_reader: 1 });
+    expect(openDatabase({ path, migrations: [V1] }).ok).toBe(true);
+    closeDatabase(path);
+  });
+
+  it("migrates a database whose every step behind is additive, which an older copy still reads", () => {
+    const path = fresh();
+    expect(openDatabase({ path, migrations: [V1] }).ok).toBe(true);
+    closeDatabase(path);
+    const opened = openReader({ path, migrations: [V1, V2_ADDITIVE] });
+    expect(opened.ok).toBe(true);
+    closeDatabase(path);
+    expect(meta(path)).toMatchObject({ version: 2, min_reader: 1 });
+    expect(openDatabase({ path, migrations: [V1] }).ok).toBe(true);
+    closeDatabase(path);
+  });
+
+  it("gives way to openDatabase in the same process, which migrates on a writable connection", () => {
+    const path = fresh();
+    expect(openDatabase({ path, migrations: [V1] }).ok).toBe(true);
+    closeDatabase(path);
+    const spec = { path, migrations: [V1, V2_BREAKING] };
+    expect(openReader(spec).ok).toBe(true);
+    const writable = openDatabase(spec);
+    expect(writable.ok).toBe(true);
+    if (!writable.ok) return;
+    writable.value.run("INSERT INTO things (label) VALUES ('kept')");
+    expect(schemaVersion(path)).toBe(2);
+    closeDatabase(path);
+  });
+
+  it("keeps a writable connection opened by an older list behind a step that is not additive", () => {
+    const path = fresh();
+    expect(openDatabase({ path, migrations: [V1] }).ok).toBe(true);
+    const opened = openReader({ path, migrations: [V1, V2_BREAKING] });
+    expect(opened.ok).toBe(true);
+    expect(schemaVersion(path)).toBe(1);
+    expect(meta(path)).toMatchObject({ version: 1, min_reader: 1 });
+    closeDatabase(path);
+  });
+
+  it("refuses a database that needs a newer reader, as openDatabase does", () => {
+    const path = fresh();
+    expect(openDatabase({ path, migrations: [V1, V2_BREAKING] }).ok).toBe(true);
+    closeDatabase(path);
+    const opened = openReader({ path, migrations: [V1] });
+    expect(opened.ok).toBe(false);
+    if (!opened.ok) expect(opened.failure.code).toBe("newer-schema");
   });
 });

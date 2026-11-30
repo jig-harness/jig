@@ -138,4 +138,13 @@ describe("a Claude Code pass the dispatcher starts", () => {
       "permission mode: inherited (the pass command sets no --permission-mode; Claude Code's settings decide)",
     );
   }, 90_000);
+
+  it("runs its drive as the rearm stage, on that stage's row of routing.stages", async () => {
+    const printed = await drivePrinted(
+      "routing:\n  stages:\n    rearm:\n      models:\n        claude-code:\n          standard: opus\n",
+    );
+    expect(printed).toContain(
+      "pass model: opus (routing.stages.rearm.models.claude-code.standard; drive.pass_model is not set)",
+    );
+  }, 90_000);
 });

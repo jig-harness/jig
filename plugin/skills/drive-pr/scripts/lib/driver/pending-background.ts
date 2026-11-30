@@ -14,9 +14,9 @@
  * happened, within the restarts the drive has for a pass killed at its
  * deadline (`drive.pass_deadline_retries`, one count for both causes); the
  * stopped task may have been validation, so a clean tree does not excuse the
- * restart. A pass past the budget is taken as a completed pass. A scan that
- * cannot look, or cannot inspect a process of the driver's user, stops the
- * drive with its locks held. Only the program name of a task is recorded.
+ * restart. A pass past the budget is taken as a completed pass. A scan
+ * retries an unreadable possible descendant before stopping the drive
+ * with its locks held. Only the program name of a task is recorded.
  *
  * The token is read from `/proc/<pid>/environ`, so the environment scan is
  * Linux's; another POSIX host finds only the pass's own process group, and a
@@ -65,6 +65,13 @@ export interface PendingTask {
   pgrp: number | null;
   /** Its creation identity, which a signal is bound to; `''` when unread. */
   start: string;
+}
+
+interface PendingPass {
+  token: string;
+  pgid: number | undefined;
+  /** Linux creation time in clock ticks since boot. */
+  start: number | undefined;
 }
 
 /**
@@ -121,10 +128,26 @@ function statOf(
     : { state: fields[0], pgrp, start: fields[19] ?? "" };
 }
 
+function comparableTicks(start: string): number | undefined {
+  if (!/^\d+$/.test(start)) return undefined;
+  const ticks = Number(start);
+  return Number.isSafeInteger(ticks) ? ticks : undefined;
+}
+
+function startTicks(dir: string): number | undefined {
+  return comparableTicks(statOf(procFile(dir, "stat") ?? "")?.start ?? "");
+}
+
+/** Capture the kernel identity of the actual child while its PID is live. */
+export function pendingPassStart(pid: number | undefined): number | undefined {
+  if (process.platform !== "linux" || pid === undefined) return undefined;
+  return startTicks(`/proc/${pid}`);
+}
+
 /** What a look at one `/proc` entry found. */
 type Carried =
   | { kind: "no" }
-  | { kind: "unknown"; why: string }
+  | { kind: "unknown"; code: string }
   | { kind: "yes"; pgrp: number; start: string };
 
 /** Whether the entry at `dir` belongs to the user the driver runs as. */
@@ -141,11 +164,15 @@ function ownedByUs(dir: string): boolean {
 
 /**
  * Whether the live process at `dir` carries `entry` in its environment or
- * is in process group `pgid`; a zombie or a process of another user does not.
- * A process of this user whose environment cannot be read is `unknown`: it
- * may carry the token.
+ * is in process group `pgid`. An unreadable process of this user could
+ * carry the token if it started at or after the pass.
  */
-function carries(dir: string, entry: string | null, pgid?: number): Carried {
+function carries(
+  dir: string,
+  entry: string | null,
+  pgid: number | undefined,
+  passStart: number | undefined,
+): Carried {
   const text = procFile(dir, "stat");
   const stat = text === null ? null : statOf(text);
   if (stat === null || stat.state === "Z") return { kind: "no" };
@@ -153,46 +180,40 @@ function carries(dir: string, entry: string | null, pgid?: number): Carried {
   if (pgid !== undefined && stat.pgrp === pgid) return yes;
   if (entry === null) return { kind: "no" };
   const environ = environOf(dir);
-  if (environ === "denied")
-    return ownedByUs(dir) && startedSinceDriver(stat.start)
-      ? { kind: "unknown", why: `${dir}/environ could not be read` }
-      : { kind: "no" };
   if (environ === null) return { kind: "no" };
+  if (typeof environ !== "string")
+    return ownedByUs(dir) && couldDescend(stat.start, passStart)
+      ? { kind: "unknown", code: environ.code }
+      : { kind: "no" };
   return environ.split("\0").includes(entry) ? yes : { kind: "no" };
 }
 
 /**
- * Whether a process with creation identity `start` began after this driver
- * did, so it could descend from a pass the driver spawned; one that began
- * earlier (a long-running agent or key daemon) cannot. Unreadable or
- * incomparable identities count as later.
+ * Equal tick values could come from a child spawned in the same tick.
+ * Missing or incomparable identities cannot rule a candidate out.
  */
-function startedSinceDriver(start: string): boolean {
-  const own = statOf(procFile(`${procRoot()}/self`, "stat") ?? "")?.start;
-  const mine = Number(own);
-  const theirs = Number(start);
-  return !(Number.isFinite(mine) && Number.isFinite(theirs) && theirs < mine);
+function couldDescend(start: string, passStart: number | undefined): boolean {
+  const ticks = comparableTicks(start);
+  return passStart === undefined || ticks === undefined || ticks >= passStart;
 }
 
-/**
- * `dir/environ`: its text, `"denied"` when the system refused it to us, or
- * `null` when it is gone or absent.
- */
-function environOf(dir: string): string | "denied" | null {
+/** The environment's contents, why the read failed, or null when absent. */
+function environOf(dir: string): string | { code: string } | null {
   try {
     return readFileSync(`${dir}/environ`, "utf8");
   } catch (err) {
     const code = errnoCode(err);
-    if (code === "EACCES" || code === "EPERM") return "denied";
-    swallow(err, `${dir}/environ is not there`);
-    return null;
+    if (code === "ENOENT" || code === "ESRCH") return null;
+    return { code: code ?? "unknown read error" };
   }
 }
 
 /** A process's program name from `/proc`. */
 function procCommand(dir: string): string {
   return programOf(
-    (procFile(dir, "cmdline") ?? "").split("\0").find((p) => p !== "") ?? "",
+    (procFile(dir, "cmdline") ?? "").split("\0").find((p) => p !== "") ??
+      procFile(dir, "comm") ??
+      "",
   );
 }
 
@@ -201,10 +222,11 @@ function procCommand(dir: string): string {
  * group `pgid`, read from `/proc`, with the reasons a process of this user
  * could not be inspected; `null` when `/proc` cannot be listed.
  */
-export function pendingTasksLinux(
-  token: string,
-  pgid: number | undefined,
-): { tasks: PendingTask[]; uninspected: string[] } | null {
+function pendingTasksLinux({
+  token,
+  pgid,
+  start,
+}: PendingPass): { tasks: PendingTask[]; uninspected: string[] } | null {
   let entries: string[];
   try {
     entries = readdirSync(procRoot());
@@ -213,13 +235,16 @@ export function pendingTasksLinux(
     return null;
   }
   const entry = token === "" ? null : `${PASS_TOKEN_VARIABLE}=${token}`;
+  // A very short pass can exit before onSpawn reads its identity. In that
+  // case keep the driver's start as the conservative lower bound.
+  const passStart = start ?? startTicks(`${procRoot()}/self`);
   const tasks: PendingTask[] = [];
   const uninspected: string[] = [];
   for (const name of entries) {
     const pid = /^[0-9]+$/.test(name) ? Number.parseInt(name, 10) : null;
     if (pid === null || pid === process.pid) continue;
     const dir = `${procRoot()}/${name}`;
-    const found = carries(dir, entry, pgid);
+    const found = carries(dir, entry, pgid, passStart);
     if (found.kind === "yes")
       tasks.push({
         pid,
@@ -227,7 +252,10 @@ export function pendingTasksLinux(
         pgrp: found.pgrp,
         start: found.start,
       });
-    else if (found.kind === "unknown") uninspected.push(`pid ${pid}`);
+    else if (found.kind === "unknown")
+      uninspected.push(
+        `pid ${pid} (${procCommand(dir) || "program unreadable"}): environ read failed (${found.code})`,
+      );
   }
   return { tasks, uninspected };
 }
@@ -236,15 +264,13 @@ export function pendingTasksLinux(
  * The live processes a pass left running: by token and process group where
  * `/proc` answers, by process group alone on another POSIX host.
  */
-export async function pendingTasks(
-  token: string,
-  pgid: number | undefined,
-): Promise<PendingScan> {
-  const viaProc = pendingTasksLinux(token, pgid);
+async function scanPendingTasks(pass: PendingPass): Promise<PendingScan> {
+  const { pgid } = pass;
+  const viaProc = pendingTasksLinux(pass);
   if (viaProc !== null)
     return viaProc.uninspected.length > 0
       ? {
-          unknown: `${viaProc.uninspected.join(", ")} of this user could not be inspected and may carry the token`,
+          unknown: `possible pass processes could not be inspected: ${viaProc.uninspected.join(", ")}`,
         }
       : { tasks: viaProc.tasks };
   if (pgid === undefined)
@@ -275,24 +301,43 @@ const sleep = (ms: number): Promise<void> =>
 /** How long the driver waits for the tasks to be gone after its SIGKILL. */
 const KILL_WITNESS_MS = 10_000;
 const POLL_MS = 100;
+const INSPECT_RETRY_MS = 500;
+
+/** Give an unreadable process time to exit or answer before giving up. */
+async function retryUnknown(
+  pass: PendingPass,
+  scan: PendingScan,
+): Promise<PendingScan> {
+  if (process.platform !== "linux") return scan;
+  const until = currentMs() + INSPECT_RETRY_MS;
+  let latest = scan;
+  while ("unknown" in latest && currentMs() < until) {
+    await sleep(Math.min(POLL_MS, until - currentMs()));
+    latest = await scanPendingTasks(pass);
+  }
+  return latest;
+}
+
+export async function pendingTasks(pass: PendingPass): Promise<PendingScan> {
+  return retryUnknown(pass, await scanPendingTasks(pass));
+}
 
 /**
  * Scan until none is left or `waitMs` passes: the tasks still running at the
  * end, or why a scan could not look.
  */
 async function waitForTasks(
-  token: string,
-  pgid: number | undefined,
+  pass: PendingPass,
   waitMs: number,
 ): Promise<PendingScan> {
   const until = currentMs() + waitMs;
   for (;;) {
-    const scan = await pendingTasks(token, pgid);
-    // An unknown answer is retried until the wait ends: a process on its way
-    // out can be unreadable for a moment.
+    const scan = await scanPendingTasks(pass);
     if ("tasks" in scan && scan.tasks.length === 0) return scan;
-    if (currentMs() >= until) return scan;
-    await sleep(POLL_MS);
+    // A new unreadable entry on the grace period's last scan gets the same
+    // inspection window as one on a scan before signalling.
+    if (currentMs() >= until) return retryUnknown(pass, scan);
+    await sleep(Math.min(POLL_MS, until - currentMs()));
   }
 }
 
@@ -350,13 +395,10 @@ function signalOf(pid: number, sig: NodeJS.Signals): string | null {
  * none left; otherwise why they could not be witnessed gone, which the caller
  * treats as still running.
  */
-export async function stopPendingTasks(
-  token: string,
-  pgid: number | undefined,
-): Promise<string | null> {
+async function stopPendingTasks(pass: PendingPass): Promise<string | null> {
   const refused: string[] = [];
   for (const [sig, waitMs] of STOP_STEPS) {
-    const left = await signalAndWait(token, pgid, sig, waitMs, refused);
+    const left = await signalAndWait(pass, sig, waitMs, refused);
     if (left !== RUNNING) return left;
   }
   return refused.length > 0
@@ -379,13 +421,13 @@ const RUNNING = Symbol("running");
  * `RUNNING` when one is, or why a scan could not look.
  */
 async function signalAndWait(
-  token: string,
-  pgid: number | undefined,
+  pass: PendingPass,
   sig: NodeJS.Signals,
   waitMs: number,
   refused: string[],
 ): Promise<string | null | typeof RUNNING> {
-  const found = await pendingTasks(token, pgid);
+  const { pgid } = pass;
+  const found = await pendingTasks(pass);
   if ("unknown" in found) return found.unknown;
   if (found.tasks.length === 0) return null;
   // Only a process still the one the scan saw is signalled, and the group
@@ -398,7 +440,7 @@ async function signalAndWait(
     const why = signalOf(task.pid, sig);
     if (why !== null) refused.push(why);
   }
-  const left = await waitForTasks(token, pgid, waitMs);
+  const left = await waitForTasks(pass, waitMs);
   if ("unknown" in left) return left.unknown;
   return left.tasks.length === 0 ? null : RUNNING;
 }
@@ -449,12 +491,13 @@ export async function restartAfterPendingTasks(
   round: number,
   passEnv: NodeJS.ProcessEnv,
   pgid: number | undefined,
+  start: number | undefined,
 ): Promise<number | "continue" | null> {
   if (process.platform === "win32") return null;
-  const token = passEnv[PASS_TOKEN_VARIABLE] ?? "";
+  const pass = { token: passEnv[PASS_TOKEN_VARIABLE] ?? "", pgid, start };
   // A process on its way out (a helper closing after its input ended) is
   // given the driver's kill grace before it counts as left running.
-  const scan = await waitForTasks(token, pgid, KILL_ESCALATE_MS);
+  const scan = await waitForTasks(pass, KILL_ESCALATE_MS);
   if ("unknown" in scan) {
     console.error(
       `could not look for processes the pass on round ${round} left running: ${scan.unknown}. NOT releasing this drive's locks: a live task under a released lock could go on writing the tree. Stop what the pass left, then re-arm.`,
@@ -469,7 +512,7 @@ export async function restartAfterPendingTasks(
     `pass on round ${round} exited 0 with ${tasks.length} process(es) it started still running in the background; a headless pass has no next turn to receive their result:`,
   );
   for (const line of describeTasks(tasks)) console.error(line);
-  const unstopped = await stopPendingTasks(token, pgid);
+  const unstopped = await stopPendingTasks(pass);
   if (unstopped !== null) {
     console.error(
       `  They could NOT be witnessed gone (${unstopped}). NOT releasing this drive's locks: a live task under a released lock could go on writing the tree. Stop them, then re-arm.`,

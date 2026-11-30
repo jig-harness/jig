@@ -17,8 +17,9 @@
  *      labels reach, a size too large to batch, the human-in-the-loop label;
  *   4. the cap: an effort raised past `max` stays at `max`, and a raise never
  *      moves the tier;
- *   5. the translation: the tier to the runtime's family alias
- *      (`routing.models`) and the model the runtime takes for it
+ *   5. the translation: the tier to the runtime's family alias (the
+ *      `pickup` stage's cell of `routing.stages`, else `routing.models`, a
+ *      route being the pickup's) and the model the runtime takes for it
  *      (`plugin/shared/model-families.ts`), the effort to the runtime's
  *      spelling (`routing.efforts`).
  * Every part carries the rule that gave it in `reasons`.
@@ -90,11 +91,13 @@ import {
 import {
   EFFORTS,
   type Effort,
+  modelCell,
   parseRouting,
   RoutingError,
   type RoutingRules,
   SIZE_STEPS,
   type SizeStep,
+  type Stage,
   sizeStep,
   TIER_TABLE,
   type Tier,
@@ -345,7 +348,10 @@ function raisedEffort(
   return EFFORTS[step] as Effort;
 }
 
-/** The tier's family alias for the runtime, or `null`, with the reason. */
+/** The launch stage a route is for: the implementer of a pickup. */
+const ROUTE_STAGE: Stage = "pickup";
+
+/** The tier's family alias for the runtime at the pickup stage, or `null`, with the reason. */
 function modelFor(
   tier: Tier,
   runtime: string | null,
@@ -356,14 +362,13 @@ function modelFor(
     reasons.push("model: none (no runtime identified)");
     return null;
   }
-  const model = Object.hasOwn(rules.models, runtime)
-    ? (rules.models[runtime]?.[tier] ?? null)
-    : null;
-  if (model === null) {
+  const cell = modelCell(rules, runtime, tier, ROUTE_STAGE);
+  if (cell === undefined) {
     reasons.push(`model: none (no model for ${runtime})`);
     return null;
   }
-  reasons.push(`model: ${model} (routing.models.${runtime}.${tier})`);
+  const model = cell.model;
+  reasons.push(`model: ${model} (${cell.field})`);
   const given = runtimeModel(runtime, model);
   if (given !== model)
     reasons.push(`model: ${given} for ${runtime} (the model ${model} names)`);

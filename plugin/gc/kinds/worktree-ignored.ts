@@ -5,8 +5,16 @@
  * path with the rule that set it aside; everything else stays `other`, which
  * vetoes collection unless it is preserved first.
  */
-import { closeSync, lstatSync, openSync, readdirSync, readSync } from "node:fs";
-import { join } from "node:path";
+import {
+  closeSync,
+  lstatSync,
+  openSync,
+  readdirSync,
+  readlinkSync,
+  readSync,
+  realpathSync,
+} from "node:fs";
+import { dirname, isAbsolute, join, parse, relative, sep } from "node:path";
 import { detectPackageManager } from "../../shared/detect/package-manager.ts";
 import {
   CACHEDIR_TAG,
@@ -28,6 +36,9 @@ import { currentMs } from "../../shared/time.ts";
  *   the files they never need again;
  * - `drive-handoff`: a drive handoff (`.context/pr-drive-<PR>.md`) whose
  *   machine block the drive wrote;
+ * - `tracked-link`: a symbolic link whose target, resolved without leaving
+ *   the worktree, is a path Git tracks at the worktree's HEAD; the link
+ *   holds no data and its target comes back with a checkout;
  * - `empty`: a directory with nothing in it.
  */
 export type SetAsideRule =
@@ -35,6 +46,7 @@ export type SetAsideRule =
   | "cache-tag"
   | "jig-scratch"
   | "drive-handoff"
+  | "tracked-link"
   | "empty";
 export interface SetAside {
   path: string;
@@ -181,12 +193,125 @@ function dependencyEntry(
   if (directory.split("/").pop() === "node_modules") return ok(true);
   return onlyDependencyDirectories(join(root, directory), deadline);
 }
+/** The most links one chain may follow before it is not a tracked link. */
+const MAX_LINK_HOPS = 40;
 interface Scan {
   root: string;
   inputs: boolean;
   deadline: number;
   marks: Map<string, SetAsideRule | null>;
   regenerable: readonly string[];
+  tracked: ReadonlySet<string>;
+  /** The worktree's real path, read on the first link. */
+  realRoot?: string;
+}
+interface LinkWalk {
+  root: string;
+  current: string;
+  hops: number;
+  enteredRoot: boolean;
+  allowAbsolutePrefix: boolean;
+  pending: string[];
+}
+/** The path of `target` inside `root`, `/`-separated, or null when it lies outside. */
+function inside(root: string, target: string): string | null {
+  const path = relative(root, target);
+  if (path === "" || path === ".." || path.startsWith(`..${sep}`)) return null;
+  if (isAbsolute(path)) return null;
+  return path.split(sep).join("/");
+}
+/** Queue a link target without normalizing its components ahead of the walk. */
+function followLink(walk: LinkWalk, at: string): boolean {
+  if (walk.hops++ >= MAX_LINK_HOPS) return false;
+  const target = readlinkSync(at);
+  if (walk.hops === 1) {
+    walk.allowAbsolutePrefix = isAbsolute(target);
+    if (walk.allowAbsolutePrefix) walk.enteredRoot = false;
+  }
+  if (isAbsolute(target)) {
+    walk.allowAbsolutePrefix = true;
+    const root = parse(target).root;
+    walk.current = root;
+    walk.enteredRoot = false;
+    walk.pending.unshift(...target.slice(root.length).split(sep));
+  } else {
+    walk.current = dirname(at);
+    if (contains(walk.root, walk.current)) walk.enteredRoot = true;
+    walk.pending.unshift(...target.split(sep));
+  }
+  return true;
+}
+/** Whether `ancestor` contains `path`, including when both are the same path. */
+function contains(ancestor: string, path: string): boolean {
+  return ancestor === path || inside(ancestor, path) !== null;
+}
+/** Whether the component the filesystem next visits keeps this link in its worktree. */
+function visitLinkComponent(walk: LinkWalk, part: string): boolean {
+  if (part === "" || part === ".") return true;
+  if (part === "..") {
+    if (!lstatSync(walk.current).isDirectory()) return false;
+    walk.current = dirname(walk.current);
+    return contains(walk.root, walk.current);
+  }
+  const next = join(walk.current, part);
+  const stat = lstatSync(next);
+  if (stat.isSymbolicLink()) {
+    if (!walk.enteredRoot) {
+      const resolved = realpathSync(next);
+      if (!contains(resolved, walk.root)) return false;
+      walk.current = resolved;
+      walk.enteredRoot = contains(walk.root, resolved);
+      return true;
+    }
+    return followLink(walk, next);
+  }
+  const resolved = realpathSync(next);
+  if (contains(walk.root, resolved)) {
+    walk.current = resolved;
+    walk.enteredRoot = true;
+    return true;
+  }
+  if (
+    !walk.allowAbsolutePrefix ||
+    walk.enteredRoot ||
+    !contains(resolved, walk.root)
+  )
+    return false;
+  walk.current = resolved;
+  return true;
+}
+/** Follow a link target in filesystem order, including intermediate links. */
+function targetStaysInside(walk: LinkWalk, link: string): boolean {
+  if (!followLink(walk, link)) return false;
+  while (walk.pending.length > 0) {
+    if (!visitLinkComponent(walk, walk.pending.shift() as string)) return false;
+  }
+  return true;
+}
+/**
+ * Whether an entry is a symbolic link to a path Git tracks in the same
+ * worktree: its own target must lie inside the worktree, and so must the
+ * path it finally resolves to, which must be tracked at HEAD. A link to an
+ * ignored or untracked path, outside the worktree, or to nothing is not.
+ */
+function trackedLink(scan: Scan, entry: string): boolean {
+  if (scan.tracked.size === 0) return false;
+  const link = join(scan.root, entry);
+  if (!lstatSync(link).isSymbolicLink()) return false;
+  scan.realRoot ??= realpathSync(scan.root);
+  const walk: LinkWalk = {
+    root: scan.realRoot,
+    current: realpathSync(dirname(link)),
+    hops: 0,
+    enteredRoot: false,
+    allowAbsolutePrefix: false,
+    pending: [],
+  };
+  if (!targetStaysInside(walk, link)) return false;
+  // A dangling or looping link throws here, and the entry is named. `current`
+  // has no remaining link components, so this is the tracked file's path.
+  const path = inside(scan.realRoot, realpathSync(walk.current));
+  return path !== null && scan.tracked.has(path);
 }
 function empty(): IgnoredContent {
   return { rebuildable: [], setAside: [], other: [] };
@@ -262,6 +387,12 @@ function declaredEntry(scan: Scan, entry: string): boolean {
   }
   return true;
 }
+/** The rule that sets aside one entry that is not a directory, if any. */
+function fileRule(scan: Scan, entry: string): SetAsideRule | null {
+  if (driveHandoff(scan.root, entry)) return "drive-handoff";
+  if (trackedLink(scan, entry)) return "tracked-link";
+  return null;
+}
 /** One ignored entry, `/`-terminated when it is a directory. */
 function classifyEntry(
   scan: Scan,
@@ -288,11 +419,8 @@ function classifyEntry(
     if (own) return ok({ ...empty(), setAside: [{ path: entry, rule: own }] });
     return unmarkedDirectory(scan, entry);
   }
-  if (driveHandoff(scan.root, entry))
-    return ok({
-      ...empty(),
-      setAside: [{ path: entry, rule: "drive-handoff" }],
-    });
+  const rule = fileRule(scan, entry);
+  if (rule) return ok({ ...empty(), setAside: [{ path: entry, rule }] });
   return ok({ ...empty(), other: [entry] });
 }
 /**
@@ -306,13 +434,17 @@ function classifyEntry(
  * the writer leaves it: a tool's cache by the tag it writes inside its
  * directory, never by its own `.gitignore`, and Jig's own working files
  * by `.context/scratch/`, a tag, or a handoff's machine block. A link is
- * never followed. The walk fails `timed-out` once `deadline` passes.
+ * never followed for a mark; it is resolved only to tell whether it points
+ * at a path in `tracked`, the paths (files and directories, relative to
+ * `root`) Git tracks at the worktree's HEAD. The walk fails `timed-out`
+ * once `deadline` passes.
  */
 export function classifyIgnored(
   root: string,
   paths: string[],
   deadline = currentMs() + 30_000,
   regenerable: readonly string[] = DEFAULT_REGENERABLE_PATHS,
+  tracked: ReadonlySet<string> = new Set(),
 ): Outcome<IgnoredContent, "timed-out"> {
   const scan: Scan = {
     root,
@@ -320,6 +452,7 @@ export function classifyIgnored(
     deadline,
     marks: new Map(),
     regenerable,
+    tracked,
   };
   const content = empty();
   for (const path of paths) {

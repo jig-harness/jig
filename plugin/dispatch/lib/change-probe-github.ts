@@ -3,7 +3,7 @@
  * `ProbeForge`), through the signed-in `gh` command-line client under its
  * deadline.
  *
- * One GraphQL call holds two searches over every repository the probe
+ * One GraphQL call holds the pull request searches over every repository the probe
  * reads, `is:pr repo:a/b repo:c/d …`:
  *
  * - `updated:>=<since>` — the pull requests updated since then, open, merged
@@ -15,7 +15,8 @@
  *   stay while one of several checks ends. Individual check names wait
  *   for the tick's authoritative read.
  *
- * Beside them it looks each repository up, so one the signed-in account
+ * An issue search in the same call covers served pickup repositories.
+ * Beside the searches it looks each repository up, so one the signed-in account
  * cannot see is named (`unseen`) rather than read as a repository where
  * nothing changed: a search leaves such a repository out without an error.
  * A search with more than one page of results is paged in further calls,
@@ -23,6 +24,12 @@
  * call in its GraphQL points (5,000 an hour), apart from the REST limit; the
  * cost each call reports is returned with what it read, so a probe of one
  * page per search is one call and further pages add calls and points.
+ *
+ * Each call is a change probe's request (`shared/outbound/probe-share.ts`):
+ * the gh path admits it against the forge's hold, the dispatcher's floor and
+ * the probe share, and records it under the caller `probe` as
+ * `ChangeProbe`, the query's name. A request refused for a rate limit fails
+ * carrying that failure, so the probe skips the run and says why.
  *
  * The call runs from the home directory, outside every checkout, so a `gh`
  * that chooses its account by the checkout's remote uses the account it
@@ -40,7 +47,8 @@ import type {
   ProbeRead,
 } from "./change-probe.ts";
 import { repoTarget } from "./forge.ts";
-import { issueUpdates } from "./change-probe-issues.ts";
+import { failedBy } from "../../shared/outbound/failure.ts";
+import { type GhRun, ghRunFailure } from "../../shared/outbound/github.ts";
 import { parseMs } from "../../shared/time.ts";
 
 /** Results per page, GitHub's largest. */
@@ -49,10 +57,12 @@ const PAGE = 100;
 const MAX_PAGES = 10;
 const SLUG = /^[\w.-]+\/[\w.-]+$/;
 
-type Search = "changed" | "open";
+type Search = "changed" | "open" | "issues";
 
+const UPDATED_FIELDS = "number updatedAt repository { nameWithOwner }";
 const FIELDS: Record<Search, string> = {
-  changed: "number updatedAt repository { nameWithOwner }",
+  changed: UPDATED_FIELDS,
+  issues: UPDATED_FIELDS,
   open: "number repository { nameWithOwner } commits(last: 1) { nodes { commit { oid statusCheckRollup { state contexts(first: 1) { totalCount checkRunCountsByState { state count } statusContextCountsByState { state count } } } } } }",
 };
 
@@ -66,24 +76,26 @@ export function probeQuery(
     .join(", ");
   const parts = searches.map(
     (s) =>
-      `${s}: search(type: ISSUE, query: $${s}, first: ${PAGE}, after: $${s}After) { issueCount pageInfo { hasNextPage endCursor } nodes { ... on PullRequest { ${FIELDS[s]} } } }`,
+      `${s}: search(type: ISSUE, query: $${s}, first: ${PAGE}, after: $${s}After) { issueCount pageInfo { hasNextPage endCursor } nodes { ... on ${s === "issues" ? "Issue" : "PullRequest"} { ${FIELDS[s]} } } }`,
   );
   const repos = lookups.map((slug, i) => {
     const [owner, name] = slug.split("/");
     return `r${i}: repository(owner: ${JSON.stringify(owner)}, name: ${JSON.stringify(name)}) { nameWithOwner }`;
   });
-  return `query(${variables}) { rateLimit { cost remaining } ${[...parts, ...repos].join(" ")} }`;
+  return `query ChangeProbe(${variables}) { rateLimit { cost remaining } ${[...parts, ...repos].join(" ")} }`;
 }
 
 /** The two search strings for `slugs`, the first from `since` (an ISO time to the second). */
 export function probeSearches(
   slugs: readonly string[],
   since: string,
+  pickups: readonly string[],
 ): Record<Search, string> {
   const repos = slugs.map((slug) => `repo:${slug}`).join(" ");
   return {
     changed: `is:pr ${repos} updated:>=${since}`,
     open: `is:pr is:open ${repos}`,
+    issues: `is:issue ${pickups.map((slug) => `repo:${slug}`).join(" ")} updated:>=${since}`,
   };
 }
 
@@ -143,7 +155,7 @@ function searchResult(
   if (count > MAX_PAGES * PAGE)
     return failed(
       "unreadable",
-      `the ${search} search matched ${count} pull requests and GitHub returns at most ${MAX_PAGES * PAGE}`,
+      `the ${search} search matched ${count} results and GitHub returns at most ${MAX_PAGES * PAGE}`,
     );
   if (info.hasNextPage !== true) return ok({ nodes });
   return typeof info.endCursor === "string"
@@ -161,8 +173,8 @@ function answerBody(
   let body: unknown;
   try {
     body = JSON.parse(stdout);
-  } catch {
-    return failed("unreadable", "the forge's answer is not JSON");
+  } catch (error) {
+    return failed("unreadable", "the forge's answer is not JSON", error);
   }
   return isRecord(body)
     ? ok(body)
@@ -186,13 +198,21 @@ export function readPage(
   const page: Page = {
     cost: typeof rate.cost === "number" ? rate.cost : 0,
     remaining: typeof rate.remaining === "number" ? rate.remaining : null,
-    nodes: { changed: [], open: [] },
+    nodes: { changed: [], open: [], issues: [] },
     next: {},
     unseen: [],
   };
   for (const search of searches) {
     const result = searchResult(data[search], search);
     if (!result.ok) return result;
+    if (
+      search === "issues" &&
+      result.value.nodes.some((node) => changedPr(node) === null)
+    )
+      return failed(
+        "unreadable",
+        "the issue search returned an unreadable issue",
+      );
     page.nodes[search] = result.value.nodes;
     if (result.value.next !== undefined) page.next[search] = result.value.next;
   }
@@ -208,7 +228,7 @@ function slugOf(node: Record<string, unknown>): string | null {
   return typeof repo === "string" && SLUG.test(repo) ? repo : null;
 }
 
-/** A pull request the updated search found, or `null` for a node that is not one. */
+/** Read the common fields of an updated pull request or issue. */
 export function changedPr(node: unknown): ChangedPr | null {
   if (!isRecord(node)) return null;
   const slug = slugOf(node);
@@ -216,6 +236,8 @@ export function changedPr(node: unknown): ChangedPr | null {
   if (
     slug === null ||
     typeof number !== "number" ||
+    !Number.isSafeInteger(number) ||
+    number < 1 ||
     typeof updatedAt !== "string"
   )
     return null;
@@ -271,6 +293,25 @@ function checkDigest(roll: Record<string, unknown> | null): string {
     .slice(0, 12);
 }
 
+/**
+ * A run the budget refused before sending it (the forge's hold, the
+ * dispatcher's floor or the probe share) or the forge refused for its rate
+ * limit, as a failure carrying that call's `rate-limited` failure, so the
+ * probe skips the run and says why; `null` for any other run.
+ */
+function rateLimited(
+  r: GhRun,
+): ReturnType<typeof failedBy<"unreadable">> | null {
+  const refusal = r.held ?? ghRunFailure(r);
+  return refusal?.code === "rate-limited"
+    ? failedBy(
+        "unreadable",
+        refusal,
+        `the request was refused: ${refusal.reason}`,
+      )
+    : null;
+}
+
 /** Runs one call; `gh` exits 1 for an answer with errors, which `readPage` still reads. */
 async function call(
   searches: readonly Search[],
@@ -296,6 +337,8 @@ async function call(
   });
   if (r.spawnFailed)
     return failed("unreadable", `gh did not start: ${r.stderr.trim()}`);
+  const limited = rateLimited(r);
+  if (limited !== null) return limited;
   const page = readPage(r.stdout, searches, lookups);
   if (page.ok || r.code === 0) return page;
   const tail = r.stderr.trim().split("\n").at(-1) ?? "";
@@ -311,18 +354,19 @@ function gather(read: ProbeRead, page: Page): void {
   read.cost += page.cost;
   read.remaining = page.remaining;
   read.unseen.push(...page.unseen);
-  for (const pr of page.nodes.changed.map(changedPr))
+  for (const pr of [...page.nodes.changed, ...page.nodes.issues].map(changedPr))
     if (pr !== null) read.changed.push(pr);
   for (const pr of page.nodes.open.map(openPr))
     if (pr !== null) read.open.push(pr);
 }
 
-/** Every page of both searches, or why one did not read: a read in part is never decided from. */
+/** Every page of the searches, or why one did not read: a read in part is never decided from. */
 async function searchForge(
   slugs: readonly string[],
   since: string,
+  pickups: readonly string[] = [],
 ): Promise<Outcome<ProbeRead, "unreadable">> {
-  const strings = probeSearches(slugs, since);
+  const strings = probeSearches(slugs, since, pickups);
   const read: ProbeRead = {
     changed: [],
     open: [],
@@ -331,7 +375,8 @@ async function searchForge(
     remaining: null,
     calls: 0,
   };
-  let searches: Search[] = ["changed", "open"];
+  let searches: Search[] =
+    pickups.length === 0 ? ["changed", "open"] : ["changed", "open", "issues"];
   let after: Partial<Record<Search, string>> = {};
   for (let page = 0; searches.length > 0; page++) {
     if (page === MAX_PAGES)
@@ -367,5 +412,4 @@ export const githubProbeForge: ProbeForge = {
     }
   },
   search: searchForge,
-  issues: issueUpdates,
 };

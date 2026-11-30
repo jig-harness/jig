@@ -19,6 +19,8 @@ import { maskCredentials, redactExact } from "../../shared/credentials.ts";
 import {
   credentialResolved,
   holdForCredential,
+  learnPrinted,
+  MOST_VALUES_PER_COMMAND,
   resolveCredential,
 } from "../lib/provider-credential.ts";
 import { accountWall } from "../lib/walls.ts";
@@ -288,6 +290,59 @@ describe("resolving a credential reference", () => {
       maskCredentials(`value prefix<redacted>${collision}`, "[masked]"),
     ).toBe("value [masked]");
     expect(maskCredentials("<redacted>", "[masked]")).toBe("<redacted>");
+  });
+
+  it("refuses the launch when the command prints more distinct values than it may", async () => {
+    // One distinct value per line: the line is already its own trimmed form.
+    const lines = (count: number, tag: string) =>
+      `Array.from({ length: ${count} }, (_, i) => '${tag}-' + String(i).padStart(6, '0')).join('\\n')`;
+    const within = await resolveCredential(
+      command(
+        `process.stdout.write(${lines(MOST_VALUES_PER_COMMAND, "within")}); process.exit(1)`,
+      ),
+      "ref",
+      process.env,
+    );
+    expect(within).toMatchObject({
+      ok: false,
+      failure: {
+        code: "unauthorized",
+        reason: expect.stringContaining("exited 1"),
+      },
+    });
+    expect(maskCredentials("within-000000", "[masked]")).toBe("[masked]");
+
+    for (const exit of ["process.exit(1)", "process.exit(0)"]) {
+      const flood = await resolveCredential(
+        command(
+          `process.stdout.write(${lines(MOST_VALUES_PER_COMMAND + 1, "flood")}); ${exit}`,
+        ),
+        "ref",
+        process.env,
+      );
+      expect(flood).toEqual({
+        ok: false,
+        failure: {
+          code: "unauthorized",
+          reason: `the credential command printed more than ${MOST_VALUES_PER_COMMAND} distinct values, more than can be kept out of what is recorded`,
+        },
+      });
+    }
+  });
+
+  it("stops reading a command's output at the first value over the limit", () => {
+    const value = (i: number) => `scan-${String(i).padStart(6, "0")}`;
+    const count = MOST_VALUES_PER_COMMAND * 40;
+    const output = Array.from({ length: count }, (_, i) => value(i)).join(
+      "\r\n",
+    );
+    const learned = new Set<string>();
+    const within = learnPrinted(output, learned);
+    expect(learned.size).toBe(MOST_VALUES_PER_COMMAND + 1);
+    expect(within).toBe(false);
+    expect(learned.has(value(MOST_VALUES_PER_COMMAND))).toBe(true);
+    expect(learned.has(value(MOST_VALUES_PER_COMMAND + 1))).toBe(false);
+    expect(learned.has(value(count - 1))).toBe(false);
   });
 
   it("does not relay a failed credential command's stderr to its parent", async () => {

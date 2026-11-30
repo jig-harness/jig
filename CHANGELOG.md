@@ -404,6 +404,172 @@ changes are marked **Breaking** and say what a consumer changes.
 - M0's skill-invocation fallback gate recognizes generated-file exemption banners
   within the first 5 lines after a leading frontmatter block of any length.
 
+## [0.336.2] - 2026-11-30
+
+### Fixed
+
+- The audit scored a repository with no automated pull-request reviewer as
+  `expected-absent` on M7's reviewer criteria, which counts as met, so it
+  could reach M7 Standard without a reviewer and was never told to add one.
+  M7's criteria now ask, at Standard, that at least one automated reviewer
+  start comment-only under a written precision bar (one already promoted shows its comment-only history and the bar it cleared; the starting posture and bar apply to every active reviewer or lens), and the criteria about
+  where that reviewer's runtime and policy come from and how it is promoted
+  to blocking are no longer met by having no reviewer; the lint that keeps a
+  reviewer workflow bearing a secret off fork code is a gap while no lint
+  runs, even with no privileged trigger in use. The
+  [criteria format's Scoring section](plugin/skills/audit/criteria/README.md#scoring)
+  says a practice not adopted yet is a gap whichever module asks for it,
+  names a missing automated reviewer among the cases that recur, and the
+  audit's survey and methodology guidance agree. A re-audit of a repository
+  with no reviewer shows these criteria as `absent`, an M7 gap under
+  Team/Standard. **Consumer action:** none.
+- Credential masking no longer leaves part of a value in clear when a quote
+  is left unclosed before the next credential assignment, when a value
+  continues past a backslash at the end of a line, when a quoted segment
+  after a bare prefix spans lines, or when another credential key is glued
+  into the value. The masker and the dispatcher's process spool now read
+  credential values with one shared grammar, so the spool never cuts its
+  output inside a value the masker would read on, and the `}` and `]` that
+  close a structure around a masked quoted value are kept. Where a value's
+  end is ambiguous, more is masked, never less, while the next assignment's
+  key stays readable and the lines after a `"TOKEN=$TOKEN"` or a JSON log
+  message survive. The grammar also keeps its continuation state beyond the
+  bounded bracket-depth stand-in and when an inferred enclosing quote is
+  followed by punctuation, preventing those paths from exposing a suffix.
+- The exact secrets a launch remembers for masking are no longer evicted
+  after 256 per process, so none a later record could print is forgotten
+  while the launch runs. Instead a provider account's credential command
+  whose output holds more than 256 distinct values is refused as
+  `unauthorized`, and none of that output is remembered: the launch fails
+  rather than run with that output only partly masked. Its output is read a
+  line at a time and reading stops at the first value over the limit, so a
+  command that floods its output cannot exhaust the dispatcher's memory
+  first.
+
+## [0.336.1] - 2026-11-30
+
+### Changed
+
+- The dispatcher finds updated GitHub issues in the same request as pull
+  requests and open checks. Served pickup repositories can use the default
+  one-minute interval without a separate issue listing for each repository.
+
+### Fixed
+
+- `jig gc`'s `worktrees` kind no longer keeps a worktree for an ignored
+  symbolic link whose target, resolved without leaving the worktree, is a
+  path Git tracks there at HEAD, such as a second agent's skills folder
+  linked into the tracked one. The link holds no data and its target comes
+  back with a checkout; the receipt lists it in `details.setAside` with the
+  rule `tracked-link`. A link to an ignored or untracked path, out of the
+  worktree, or to nothing still keeps the worktree.
+- `jig dispatch` no longer takes memory in proportion to its receipts each
+  time it prunes them. The prune read every receipt in the retention window
+  and held them all at once, so a busy host's tick peaked near 30 gigabytes. It now
+  reads one receipt at a time, reads newer receipts only until no older one
+  can still be the latest of anything, and keeps only the repository names
+  its choice needs. Its memory no longer grows with the receipts, and it
+  keeps and removes the same receipts as before.
+
+## [0.336.0] - 2026-11-30
+
+### Changed
+
+- The `pickup`, `rearm` and `followup` rows of `routing.stages` now take effect; until now only the steward read its row. do-item's route selects the model for the item's tier from the `pickup` row before `routing.models`, and its reasons name the field that chose the model. A drive the dispatcher starts runs as the `rearm` stage: its passes resolve their tiers through that row first, and with no `drive.pass_model` a Claude Code pass runs on the row's `claude-code.standard` model where it names one. A follow-up's pass runs on the `followup` row's `standard` model for the account's runtime where the row names one, and on the agent's own model otherwise. [Where each stage reads its row](plugin/CONFIGURATION.md#the-open-model-vocabulary) has the details. **Consumer action:** advised at configuration. A host or repository that already sets one of these rows should check that the model it names is the one it wants for that stage, since the row now applies. **Detect:** `config:routing.stages.pickup`, `config:routing.stages.rearm`, `config:routing.stages.followup`.
+
+## [0.335.0] - 2026-11-30
+
+### Changed
+
+- Under the machine file's `priorities.enforce`, a host that dispatches several
+  repositories now starts their pickups in one host-wide order instead of
+  repository by repository: an Urgent issue in any owned repository starts
+  before weighted-lane work in any other, then High bugs, then the weighted
+  lanes in one walk across every repository, so a start one repository's
+  ranking takes counts toward the lane the next repository's work is owed.
+  With the setting off, the repositories' turns are unchanged.
+
+## [0.334.0] - 2026-11-30
+
+### Added
+
+- The dispatcher's change probes keep to a share of their own: `probe_share`
+  in the machine file (default `0.1`) is the part of each limit's hourly
+  allowance the probes together may spend. Every probe request is recorded
+  in the cost ledger under the caller `probe` (the forge's search as
+  `ChangeProbe`) and admitted after the forge's hold and the dispatcher's
+  `outbound_share`, which the probe now keeps to as the tick does; a request
+  that would pass the share is refused until the next clock hour with
+  nothing sent. A refused or rate-limited probe wakes nothing, says why and
+  when it clears, and exits `0`
+  ([CONFIGURATION.md](plugin/CONFIGURATION.md)).
+- `change_probe` also takes a map of service to interval (`forge`,
+  `linear`, `jira`, each a duration or `true`/`false`); `true` and `false`
+  read as before, and an unknown service is refused by name. Each probe's
+  interval has a floor, its cost per run times an hour over its share of
+  the allowance: a configured interval under it is raised to it, in whole
+  minutes and on a cron host to an interval a crontab line expresses.
+  `jig dispatch install` prints each probe's configured interval, floor and
+  installed interval, and the tick's report prints the same line whenever
+  the floor raised one. The dashboard shows a `probe-floor` host need only
+  where the machine file names that service's interval (the map form) and
+  the floor from the estimate of a run's cost, not the last run's observed
+  cost, is above it. A host re-runs `jig dispatch install --yes` to write
+  the new probe interval: until then its probe keeps the timer an earlier
+  install wrote, and the report says the probe runs at most every so often.
+  A probe request whose hour of spending the ledger cannot give is refused
+  until the next hour, never admitted as unspent.
+
+### Changed
+
+- The forge's change probe keeps what its last applied run cost, and while
+  that cost puts its floor above the configured interval, an applying probe
+  that starts sooner than three quarters of the floor after the last run
+  asks nothing, so a run that grows slows the next one.
+
+## [0.333.3] - 2026-11-30
+
+### Fixed
+
+- A dispatched run the process runtime (dispatch without Orca) could not start or retire now records which step failed (request preparation, socket binding, service submission, wrapper startup or job retirement) and the scheduler's or the system's own diagnostic: a refused submission carries `systemd-run`'s or `launchctl`'s message beside its exit number. The diagnostic is one line of at most 400 characters, with the run's environment values, its token and its account directory left out and credentials masked. A completed launchd job launchd no longer holds counts as retired by `launchctl print`'s exit status, so a reworded diagnostic no longer reads as a failure.
+
+## [0.333.2] - 2026-11-30
+
+### Changed
+
+- The feature pages, the factory page and the glossary say the process
+  runtime is built: on Linux and macOS a host chooses it in its machine
+  dispatch file, and Orca stays the default. The glossary names the
+  machine dispatch file.
+- The glossary has an entry for attaching to a dispatched run and a
+  person's take-over of one, told apart from a drive's takeover, and the
+  plugin's README and configuration reference link it.
+
+### Fixed
+
+- On Linux, a process that started before a review pass no longer stops
+  the drive when its environment is unreadable. The driver retries reads
+  for possible descendants and reports the program name and read error
+  when it still cannot verify that the pass's background tasks are gone.
+- A `jig dispatch log`, a `jig dispatch attach` without `--take-over` or a
+  steward's `read` run from a plugin copy newer than the dispatcher's no
+  longer migrates the host's state database across a step the dispatcher's
+  copy cannot read, which left every tick refused until the host updated. Such a command migrates only across additive
+  steps, and otherwise reads the database as it is.
+- `jig hub serve` reports each error the hub drops on purpose as a
+  `hub.dropped` event through its observability port, with the reason and
+  the error's kind and code, where before it wrote them only to the
+  machine's debug log.
+
+## [0.333.1] - 2026-11-30
+
+### Fixed
+
+- The dispatcher's test of a follow-up that ended on a rate-limit question
+  now dates its launch record relative to the day it runs. Its fixed date
+  would have left the dispatcher's 30-day launch-record retention window on
+  2026-11-30 and failed the release checks.
+
 ## [0.333.0] - 2026-11-30
 
 ### Added
@@ -12023,7 +12189,15 @@ warns.**
 - First packaged release of the `resolve-review-comments` skill, installed per
   worktree from a pinned release.
 
-[Unreleased]: https://github.com/jig-harness/jig/compare/v0.333.0...HEAD
+[Unreleased]: https://github.com/jig-harness/jig/compare/v0.336.2...HEAD
+[0.336.2]: https://github.com/jig-harness/jig/compare/v0.336.1...v0.336.2
+[0.336.1]: https://github.com/jig-harness/jig/compare/v0.336.0...v0.336.1
+[0.336.0]: https://github.com/jig-harness/jig/compare/v0.335.0...v0.336.0
+[0.335.0]: https://github.com/jig-harness/jig/compare/v0.334.0...v0.335.0
+[0.334.0]: https://github.com/jig-harness/jig/compare/v0.333.3...v0.334.0
+[0.333.3]: https://github.com/jig-harness/jig/compare/v0.333.2...v0.333.3
+[0.333.2]: https://github.com/jig-harness/jig/compare/v0.333.1...v0.333.2
+[0.333.1]: https://github.com/jig-harness/jig/compare/v0.333.0...v0.333.1
 [0.333.0]: https://github.com/jig-harness/jig/compare/v0.332.0...v0.333.0
 [0.332.0]: https://github.com/jig-harness/jig/compare/v0.331.1...v0.332.0
 [0.331.1]: https://github.com/jig-harness/jig/compare/v0.331.0...v0.331.1

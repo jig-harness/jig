@@ -1,16 +1,17 @@
 /**
  * The state database through real ticks: the first tick on a machine
  * creates it at the plugin's schema version, a database a newer plugin
- * wrote is refused with its version named, and a tick killed between a
+ * wrote is refused with its version named, a read command from a newer copy
+ * leaves an older database at its version, and a tick killed between a
  * launch record's end and its outcome row leaves, after the next tick,
  * exactly one row: the two are one transaction. A record only a person can
  * settle is removed with `jig dispatch clear`.
  */
 import { Database } from "bun:sqlite";
 import { afterEach, describe, expect, it } from "bun:test";
-import { existsSync } from "node:fs";
+import { existsSync, mkdirSync } from "node:fs";
 import { hostname } from "node:os";
-import { resolve } from "node:path";
+import { dirname, resolve } from "node:path";
 import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts";
 import { processTable } from "../../shared/process-table.ts";
 import { PICKUP_SUCCESSORS } from "../lib/launch-conditional-result.ts";
@@ -19,6 +20,11 @@ import { PICKUP_SUCCESSOR_SCHEMA } from "../lib/pickup-successor-schema.ts";
 import { bootId } from "../../shared/liveness.ts";
 import { currentMs, isoFromMs, parseMs } from "../../shared/time.ts";
 import { readRows } from "../lib/log.ts";
+import {
+  closeDatabase,
+  minimumReader,
+  openDatabase,
+} from "../../shared/records/db.ts";
 import { MIGRATIONS, SCHEMA_VERSION, statePath } from "../lib/state.ts";
 import { SLUG, type World, world } from "./fixtures.ts";
 import {
@@ -187,6 +193,35 @@ describe("the state database", () => {
     expect(connect(w).query("PRAGMA user_version").get()).toEqual({
       user_version: newer,
     });
+  });
+
+  it("is left at its version by a read command from a newer copy, so the older copy's tick still opens it", async () => {
+    const w = fixture();
+    const path = statePath(dispatchState(w));
+    mkdirSync(dirname(path), { recursive: true });
+    const breaking = MIGRATIONS.findLastIndex((step) => !step.additive);
+    const older = { path, migrations: MIGRATIONS.slice(0, breaking) };
+    const created = openDatabase(older);
+    expect(created.ok).toBe(true);
+    closeDatabase(path);
+    const before = connect(w)
+      .query("SELECT version, min_reader FROM db_meta WHERE id = 1")
+      .get();
+    expect(before).toEqual({
+      version: breaking,
+      min_reader: minimumReader(MIGRATIONS, breaking),
+    });
+    expectSpawnExit(await w.dispatch(["log"]), 0, "jig dispatch log");
+    const after = connect(w);
+    expect(after.query("PRAGMA user_version").get()).toEqual({
+      user_version: breaking,
+    });
+    expect(
+      after.query("SELECT version, min_reader FROM db_meta WHERE id = 1").get(),
+    ).toEqual(before);
+    const reopened = openDatabase(older);
+    expect(reopened.ok).toBe(true);
+    closeDatabase(path);
   });
 });
 

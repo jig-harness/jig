@@ -140,8 +140,11 @@ and `o` reach on the focused card; the tick strip's rows, which the
 keyboard's card order leaves out, open by their chevron or a tap. A click
 or tap anywhere else on the card opens and closes it too, unless it lands on a link, a button or a field, or
 inside what the card opened; a press that moved on its way (a scroll or a
-drag) or that ends a text selection does not count as one. An open card
-draws a line down its gutter beside what it opened. The load's holds and
+drag) or that ends a text selection does not count as one. A double-click
+that selects a word leaves the card open or closed as it was: its second
+click undoes what its first one did, so a single tap still toggles at once,
+with no wait for a second. An open card draws a line down its gutter beside
+what it opened. The load's holds and
 reservations, the accounts list and the list of repositories on Running, and
 the folds of the Help view, are headings on the same gutter, opened by their
 chevron or a tap on the heading. The accounts list starts open. On Needs you,

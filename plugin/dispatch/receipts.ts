@@ -61,6 +61,7 @@ import type {
 import type { NotAdmitted } from "./lib/accounts.ts";
 import type { FailureEntry } from "./lib/failures.ts";
 import type { LineLoad } from "./lib/dashboard-contract.ts";
+import type { ProbeInterval } from "./lib/probe-floor.ts";
 import type { ReflectionReport } from "./lib/reflection-route.ts";
 import { releaseOf } from "./lib/release.ts";
 import { tickFailure } from "./lib/tick-failure.ts";
@@ -142,6 +143,8 @@ export interface TickReceipt {
   quotaRisks?: QuotaRisk[];
   /** Callers outside the tick and its passes whose calls to a system all failed in the last hours. */
   failingCallers?: FailingCaller[];
+  /** The change probes whose interval the floor under it raised, or whose named interval is under the estimate's floor (`lib/probe-floor.ts`); absent from a tick with no machine file, or whose probe state did not read. */
+  probeFloors?: ProbeInterval[];
   repos: RepoReport[];
 }
 
@@ -391,43 +394,99 @@ export function previousFollowupSince(
   return null;
 }
 
-/** The receipts to keep whatever their age: the latest completed one overall, the latest naming each repository, and the latest holding each repository's follow-up window. */
-function newestPerRepository(paths: string[]): Set<string> {
-  const keep = new Set<string>();
-  const named = new Set<string>();
-  const windowed = new Set<string>();
-  const first = (seen: Set<string>, repo: string) => {
-    const fresh = !seen.has(repo);
-    seen.add(repo);
-    return fresh;
+/** What the prune's choice needs of one completed receipt: the repositories it names and those it holds a follow-up window for. */
+interface PruneSummary {
+  named: string[];
+  windowed: string[];
+}
+
+/** A receipt read for the prune and dropped at once, leaving what its choice needs; `undefined` when it is not a completed receipt, which no rule keeps. */
+function pruneSummary(path: string): PruneSummary | undefined {
+  const receipt = readReceipt(path);
+  if (receipt === null || !receipt.completed) return undefined;
+  return {
+    named: receipt.repos.map((repo) => repo.path),
+    windowed: receipt.repos
+      .filter((repo) => repo.followupSince)
+      .map((repo) => repo.path),
   };
-  const completed = [...paths]
-    .reverse()
-    .map((path) => ({ path, receipt: readReceipt(path) }))
-    .filter((r) => r.receipt?.completed);
-  if (completed[0] !== undefined) keep.add(completed[0].path);
-  for (const { path, receipt } of completed)
-    for (const repo of receipt?.repos ?? []) {
-      if (first(named, repo.path)) keep.add(path);
-      if (repo.followupSince && first(windowed, repo.path)) keep.add(path);
-    }
+}
+
+/** Whether a receipt's day ended before the cutoff, so the prune may remove it. */
+function pastCutoff(path: string, cutoff: number): boolean {
+  const day = parseMs(`${basename(dirname(path))}T00:00:00Z`);
+  return Number.isFinite(day) && day + 86_400_000 <= cutoff;
+}
+
+/** The repositories the receipts past the cutoff name and hold windows for: bounded by the repositories, not the receipts. */
+interface OldReceipts {
+  named: Set<string>;
+  windowed: Set<string>;
+}
+
+/** Read each receipt past the cutoff once, dropping it at once and keeping only the repositories it names and holds windows for. */
+function summarizeOld(old: Set<string>): OldReceipts {
+  const found: OldReceipts = { named: new Set(), windowed: new Set() };
+  for (const path of old) {
+    const summary = pruneSummary(path);
+    if (summary === undefined) continue;
+    for (const repo of summary.named) found.named.add(repo);
+    for (const repo of summary.windowed) found.windowed.add(repo);
+  }
+  return found;
+}
+
+/** Remove the repositories a receipt names and holds windows for from those still pending; whether it is the latest receipt for any of them. */
+function settle(summary: PruneSummary, pending: OldReceipts): boolean {
+  let latest = false;
+  for (const repo of summary.named)
+    latest = pending.named.delete(repo) || latest;
+  for (const repo of summary.windowed)
+    latest = pending.windowed.delete(repo) || latest;
+  return latest;
+}
+
+/**
+ * The receipts past the cutoff to keep whatever their age: the latest
+ * completed one overall, the latest naming each repository, and the latest
+ * holding each repository's follow-up window. Each receipt is read on its
+ * own and dropped once summarized, so the memory this takes holds one
+ * receipt and the repositories, never a summary per receipt. The newer receipts are read newest
+ * first only until each repository an old one names has a newer receipt
+ * naming it, and each it holds a window for a newer window: past that point
+ * no receipt can make an old one the latest of anything.
+ */
+function keptPastCutoff(paths: string[], old: Set<string>): Set<string> {
+  const pending = summarizeOld(old);
+  const keep = new Set<string>();
+  let newestCompleted = false;
+  const settled = () =>
+    newestCompleted && pending.named.size + pending.windowed.size === 0;
+  for (let at = paths.length - 1; at >= 0 && !settled(); at--) {
+    const path = paths[at] as string;
+    const summary = pruneSummary(path);
+    if (summary === undefined) continue;
+    const latest = settle(summary, pending) || !newestCompleted;
+    newestCompleted = true;
+    if (latest && old.has(path)) keep.add(path);
+  }
   return keep;
 }
 
-/** Remove receipts past the retention, except those `newestPerRepository` keeps. */
+/** Remove receipts past the retention, except those `keptPastCutoff` keeps. */
 export function pruneReceipts(
   nowMs: number,
   root = stateRoot(),
   days = RETENTION_DAYS,
 ): string[] {
   const paths = receiptPaths(root);
-  const keep = newestPerRepository(paths);
   const cutoff = nowMs - days * 86_400_000;
+  const old = new Set(paths.filter((path) => pastCutoff(path, cutoff)));
+  if (old.size === 0) return [];
+  const keep = keptPastCutoff(paths, old);
   const removed: string[] = [];
-  for (const path of paths) {
+  for (const path of old) {
     if (keep.has(path)) continue;
-    const day = parseMs(`${basename(dirname(path))}T00:00:00Z`);
-    if (!Number.isFinite(day) || day + 86_400_000 > cutoff) continue;
     rmSync(path, { force: true });
     removed.push(path);
   }

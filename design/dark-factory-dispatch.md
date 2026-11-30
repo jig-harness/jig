@@ -2843,7 +2843,7 @@ them beside the tick it ran.
 A change on the forge (a review, a comment, a label a person adds, a push,
 a check that ends, a merge) wakes a tick through the **change probe**
 (`plugin/dispatch/lib/change-probe.ts`), not through an event: the host
-still opens no inbound route. Every minute its own timer, which
+still opens no inbound route. At its interval, a minute by default, its own timer, which
 `jig install dispatch` writes beside the tick's, makes one search on the
 forge over every repository the machine file dispatches: the pull requests
 updated since the last probe, open, merged or closed, and every open one's
@@ -2854,9 +2854,10 @@ the last probe, so a change the search index reports late is still found,
 and each open pull request's head and checks) and wakes, under the same
 rule, only the repositories where something changed: a minute with no
 change starts no tick, and a probe that cannot read the forge wakes nothing
-and is logged. On GitHub the search is one GraphQL call for a single page of results (further pages add calls and points), 1 point of the
-5,000 an hour, measured with eleven repositories and sixty-odd open pull
-requests, about sixty calls an hour. The probe has a timer of its own
+and is logged. On GitHub the search is one GraphQL call for a single page of results (further pages add calls and points), 2 points of the
+5,000 an hour, measured on 2026-11-30 against the cost ledger
+([outbound-calls.md](outbound-calls.md#probes-in-the-budget) has the
+count), about sixty calls an hour at a minute's interval. The probe has a timer of its own
 rather than a place in the tick's: the two run at different intervals, a
 probe inside the tick's job would wait out every sweep (the systemd and
 launchd schedulers never overlap two runs of one job; cron can, and there
@@ -2865,7 +2866,9 @@ fails or hangs then never delays a sweep. A scheduler ends whatever a job
 leaves running (systemd stops its whole control group), so the probe is the
 woken ticks' waiter itself and exits after them, the repositories' waiters
 running together. The machine
-file's `change_probe: false` turns it off. A change the line makes itself
+file's `change_probe: false` turns it off; as a map it sets each service's
+interval, which install raises to the floor the probe share puts under it
+(Refresh cadences). A change the line makes itself
 (a drive's comment, a label the tick writes) wakes a tick too, at most one
 a minute for the repository; that tick finds the records as the sweep
 would.
@@ -2928,7 +2931,8 @@ wake requested by both is one tick.
 
 **The change probes.** The forge's probe is the one described under The installed timer
 (`plugin/dispatch/lib/change-probe.ts`): one GraphQL
-search for pull requests and a listing of updated issues, waking the
+request for updated pull requests, open checks, and updated issues in served
+pickup repositories, waking the
 repositories where something changed. Linear and Jira get a probe of the
 same shape:
 
@@ -3182,16 +3186,39 @@ has reviewed the plan.
     the view says. Usable alone: the dashboard shows an ended run or freed
     memory within seconds, for no budget.
 15. **Probes in the budget.** A `probe` caller in the ledger on every
-    probe request; the probe share (a setting beside `outbound_share`) and
-    the floor it puts under each service's interval; `change_probe` as a
-    map of service to duration beside its boolean form; `jig dispatch
-    install` printing each floor. Tests: a request over the share is
-    refused and the probe skips that run, saying why; an interval under the
-    floor is raised to it and says so; on the cron backend a floor that no
-    crontab line expresses (30 Linear scopes on one allowance: 432 seconds)
-    installs at the next interval that one does, and says so; `change_probe: true` and `false`
-    read as before. Usable alone: the forge's probe is bounded by its
-    share, and a host can set its interval without a timer override.
+    probe request, the forge's search named `ChangeProbe`; the probe share
+    (`probe_share` beside `outbound_share`, default 0.1), admitted at the
+    forge client's governed path after the hold and the dispatcher's floor,
+    which the probe's process takes as the tick's does; the floor it puts
+    under each service's interval (`plugin/dispatch/lib/probe-floor.ts`),
+    from the last applied run's cost the probe keeps, an applying probe
+    waiting out three quarters of a floor above its configured interval
+    after the last run;
+    `change_probe` as a map of service (`forge`, `linear`, `jira`) to a
+    duration or `false` beside its boolean form; `jig dispatch install`
+    printing each floor beside the interval it installed, the tick's report
+    the same line for every raise (the probe "targets every" that
+    interval, since a host keeps its old timer until it installs again),
+    and the dashboard a `probe-floor` host need only where the machine file
+    names that service's interval and the floor from the design's estimate,
+    not the last run's observed cost, is above it. A probe-share request
+    whose hour of spending cannot be read is refused until the next hour.
+    A refused or rate-limited run wakes nothing,
+    says why and exits 0. The forge's cost figure is measured against the
+    ledger ([outbound-calls.md](outbound-calls.md#probes-in-the-budget)).
+    Tests: a request over the share is refused and the probe skips that
+    run, saying why; an interval under the floor is raised to it and says
+    so, in install, the report and the need; on the cron backend a floor
+    that no crontab line expresses (30 Linear scopes on one allowance: 432
+    seconds) installs at the next interval that one does, and says so;
+    `change_probe: true` and `false` read as before, and a map names an
+    unknown service in its error. Usable alone: the forge's probe is
+    bounded by its share, and a host can set its interval without a timer
+    override. Decided with it and left to a change of its own: a host that
+    serves several forge credentials runs the probe once for each, each
+    against its own quota owner ([#2200](https://github.com/jig-harness/jig/issues/2200)); until then only the
+    signed-in account's repositories are probed, and the report names the
+    ones it cannot see.
 16. **A Linear change probe.** The scope-level probe described above, its
     state, and its wake of every repository of the scope, the tick keeping
     its own changed-since mark. Checks `X-Complexity` against the derived cost on
@@ -3210,15 +3237,14 @@ has reviewed the plan.
     transition each wake; a 429 holds the probe until its `Retry-After`;
     with no window read, the interval's floor is 5 minutes. Waits on step 15.
     Usable alone: as step 16, for Jira.
-18. **The forge's issue changes in the search.** The updated-issues
-    listing, one request per repository, replaced by the same GraphQL
-    search the pull-request probe makes (issues and pull requests, one
-    point for every repository), if a measured run on a host shows the
-    search reports an issue's change as the listing does. Tests: an
-    issue's comment, label and close each wake; the probe's cost does not
-    grow with a repository added. Waits on step 15 and on #1659's live
-    check. Usable alone: the forge's probe returns toward one minute at a
-    fixed cost.
+18. **The forge's issue changes in the search.** The GraphQL request reads
+    issue updates alongside pull-request updates and open checks. The
+    issue search covers only served pickup repositories. Each search
+    advances its own cursor, and the probe applies only a complete read.
+    Comments, label changes and closes wake the same way as pull-request
+    updates. The unpaged request costs two GraphQL points and its
+    estimated floor rounds up to a one-minute interval. See the dated
+    [comparison with the REST listing](outbound-calls.md#issue-search-comparison).
 19. **The hub's feed replaces the probes.** For an enrolled host, the probe
     job waits on the change feed and wakes what it names, asks no service
     while the hub answers, and runs the per-service probes again when it

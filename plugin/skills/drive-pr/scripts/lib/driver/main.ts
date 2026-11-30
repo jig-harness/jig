@@ -92,8 +92,10 @@ import { writeClosingReport } from "./closing-report.ts";
 
 import {
   type EffectivePass,
-  effectivePass,
+  effectivePassAt,
   PassModelUsageError,
+  passStage,
+  ROUTING_STAGE_ENV,
   passModelLine,
   withoutModel,
 } from "./../pass-model.ts";
@@ -643,7 +645,10 @@ function decidePass(
   args: string | undefined,
 ): EffectivePass & { args: EffectivePassArgs } {
   try {
-    const pass = effectivePass(agent, model);
+    // The stage the dispatcher started this drive as; its passes do not carry it.
+    const stage = passStage(process.env);
+    delete process.env[ROUTING_STAGE_ENV];
+    const pass = effectivePassAt(agent, model, stage);
     const extra = effectivePassArgs(pass.argv, args);
     return { ...pass, argv: extra.argv, args: extra };
   } catch (e) {

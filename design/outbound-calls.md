@@ -298,29 +298,57 @@ here.
 
 | Probe request | Unit | One run | An hour at the default interval | Against the limit | Basis |
 | --- | --- | --- | --- | --- | --- |
-| Forge: pull requests updated, and open ones' checks (one GraphQL search) | GraphQL points | 1 | 60 | 1.2% of 5,000 | Measured: eleven repositories, sixty-odd open pull requests |
-| Forge: issues updated, one listing per repository (`since`, 100 to a page) | Core requests | 1 per repository | 60 per repository | 1.2% of 5,000 for each repository | Derived: a listing whose `since` moves each run is not a repeat of the last request, so no validator answers it for free |
+| Forge: pull requests updated, open checks, and issues updated in served pickup repositories (one GraphQL request) | GraphQL points | 2 before pagination | 120 | 2.4% of 5,000 | Measured in the [issue search comparison](#issue-search-comparison). The open-check search's nested connections account for most of the cost. |
 | Linear: items and comments updated since a time, for the scope's served people and the items its reading names (one request, `first: 1` for each) | Requests; complexity points | 1; about 5 | 60; about 300 | 2.4% of 2,500; 0.01% of 3,000,000 | Derived from Linear's formula (0.1 a property, 1 an object, a connection multiplies by its page size): about 60 at the `first: 50` the in-tick read asks for today |
 | Jira: issues updated since a time, for the scope's served people and named items (one search, one result) | Requests; points | 1; about 2 | 12 at 5 minutes; about 24 | About 0.04% of the 65,000 points an hour Atlassian publishes for apps on the global pool | Derived from Atlassian's formula (1 point a request, one more for each object returned); the search's own cost is not in Atlassian's table, and the quota of a person's token is not stated as an hourly figure, so the first live answer's headers decide |
 
 Both a service's units can bind; the floor below is taken from the one that
 does.
 
-**How a probe is admitted.** In this order:
+### Issue search comparison
+
+On 2026-11-30, the majordomo dispatch host read Jig's own GitHub repository
+using the governed forge transport. Both reads used an update window starting
+at 01:40:47 UTC. The final comparison ran from 13:42:33 to 13:42:35 UTC.
+The REST listing and the issue search inside the pull-request GraphQL request
+each reported 48 issues, with identical issue numbers and update timestamps.
+Neither read needed another page. The GraphQL request that included the
+pull-request and open-check searches cost 2 points, and the REST listing
+cost 1 core request for the repository.
+
+Timeline events and issue edit timestamps in the sampled window covered
+comments, label changes, closes and body edits. An earlier comparison
+returned the same issue numbers with one timestamp that advanced between the
+two reads. The sample measures agreement on a historical window. The probe
+continues to overlap windows to catch updates that reach the index late.
+
+**How a probe is admitted.** Each request, each page of a paged read
+included, in this order, at the transport (for the forge, the `gh` client's
+governed path, `shared/outbound/probe-share.ts`):
 
 1. The service's hold. A credential the service is refusing, or a request
    that would pass the dispatcher's floor (`1 - outbound_share` of a window,
-   as for the tick), is refused with the time it clears.
+   as for the tick; the probe's process takes the machine file's share as
+   the tick's does), is refused with the time it clears.
 2. The **probe share**: probes together may spend at most `probe_share` of a
    limit's hourly allowance (default `0.1`), counted from the ledger's
    `probe` rows of the current clock hour on the quota owner's record. A
-   request that would pass it is refused until the next clock hour. The
+   request whose likely cost (the most one probe request of that window
+   cost this hour, at least 1) would take the hour's spending past it is
+   refused until the next clock hour, with nothing sent, and so is one
+   whose hour of `probe` rows the ledger cannot give: the share is never
+   taken as unspent. The
    ledger keeps hourly totals, not the time of each request, so the window is
    the clock hour, for the count, the reset and the share alike, and the floor under each interval keeps spending even
-   through it; a finer window needs finer ledger rows, which step 15 may add.
+   through it; a finer window would need finer ledger rows.
    Keeping probes inside a share of their own is what keeps a probe, which
    runs whether or not anything changed, from using the room the woken ticks
    and the passes need.
+
+A refused request ends the run: the probe wakes nothing, keeps what the last
+run saw, prints why and when the refusal clears, and exits as a run that
+went as meant (a refusal is the budget working, not a fault), so the next
+run, or the sweep, finds the change.
 
 Each probe's interval has a **floor**, the smallest interval at which its
 requests stay inside the probe share: its cost per run times 3,600 seconds,
@@ -329,18 +357,36 @@ spends against the same quota owner (several Linear teams on one person's
 allowance count together, and a Jira scope joins them once its window is
 known). A run's cost is its observed one: each page a run reads is charged,
 and a run that grows past its estimate raises the floor from the next run
-rather than spending past the share unseen. With the figures above: the
-forge's search 8 seconds, each repository's issue listing 8 seconds for each
-repository (about 80 seconds for eleven, so the listing runs every second
-minute there while the search runs every minute), Linear's 15 seconds for one scope (a multiple of that for several scopes on one allowance), and
+rather than spending past the share unseen. The forge's probe keeps what its
+last applied run cost in GraphQL points beside what it saw, and the floor takes that cost where it is above the
+figure in the table; where that floor is above the configured interval, an
+applying probe that starts less than three quarters of it after the last
+run asks nothing and says when it may, so a grown run slows the next
+whatever timer runs it, and a timer's own slack never skips a run the
+installed interval allows. With the figures above: the
+forge's combined search floors at 14.4 seconds (one minute after rounding),
+Linear's at 15 seconds for one scope (a multiple of that for several scopes on one allowance), and
 Jira's 5 minutes, a fixed floor until its transport reads Jira's limit
 headers into a window. Each service's probe runs as its own job on its own timer, so an interval
 is whole minutes and the floor rounds up to one; where the scheduler is cron,
 the floor rounds further up to an interval a crontab line expresses (one that
 divides an hour, or a whole number of hours that divides a day). A configured interval under its
-floor is raised to the floor, and install, the tick's report and the
-dashboard's quota view say so; it is never refused, so a host that sets 1
-minute everywhere gets the fastest the budget allows. The floor protects the
+floor is raised to the floor, and install and the tick's report say so:
+install prints each probe's configured interval, its floor and the
+interval it installed, with why it was raised; the tick's report prints
+the same line for every raise, saying the probe runs at most that often,
+since a host keeps the timer an earlier install wrote until it runs
+`jig dispatch install --yes` again. The dashboard shows a host need
+(`probe-floor`, Probe interval raised to its floor, act Investigate) only
+where the machine file names that service's interval (the map form) and
+the floor from the estimate in the table above, not the last run's
+observed cost, is above it: a floor a grown run raised comes and goes with
+the runs, and is the report's to say. The need keeps its age while that
+stands, is withdrawn once it does not, and is kept as it was by a tick that
+cannot read the probe's state. An interval is never refused, so a host that
+sets 1 minute everywhere gets the fastest the budget allows. On cron, an
+interval longer than the longest a crontab line runs, 12 hours, runs at
+12 hours, more often than configured, and install says so. The floor protects the
 probe's spend, not the woken ticks': a repository's tick is started at most
 once a minute whatever the probes see, and what a woken tick reads is what a
 sweep would have read for the same change, so the probe's own spending stays inside the
@@ -348,6 +394,16 @@ share. A tick woken earlier reads for the change that woke it, and changes
 that a sweep would have read together may wake several ticks, each at most a
 minute apart, so the woken ticks' reads can grow; the dispatcher's report
 counts them so the sweep interval grows on the evidence.
+
+**Each credential a host serves.** A host that serves several forge
+credentials (the machine file's `serve` entries, each person's own
+account) probes today only what the signed-in account sees, and the
+probe's report names each repository that account cannot see, whose
+changes wait for the sweep. Decided: the probe should run once for each
+forge credential the host serves, each run admitted and recorded against
+that credential's quota owner, since the floor already sums every probe
+that spends one owner's allowance. It is a change of its own, not built
+yet: [#2200](https://github.com/jig-harness/jig/issues/2200).
 
 **On an enrolled host** the probes are replaced by the hub's change feed while
 the hub answers, so they spend none of the host's budget; when the hub does
@@ -629,14 +685,10 @@ refused.
 
 ## Build order
 
-One pull request per remaining step.
+The remaining work is:
 
-- **The gates and the lens.**
-- **Probes in the budget**, steps 15 to 18 of the
-  [dispatcher's build order](dark-factory-dispatch.md#build-order): the
-  `probe` caller, the probe share and the floor under each interval, then
-  the Linear and Jira probes and the forge's issue changes in its search.
-  They wait for a person's review of that plan.
+- **The gates and the lens.** Add the outbound-boundary and query-cost gates,
+  then the review integration lens they require.
 
 ## Left out
 

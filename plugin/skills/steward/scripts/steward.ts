@@ -4,6 +4,7 @@ import { timingSafeEqual } from "node:crypto";
 import { closeSync, constants, fstatSync, openSync, readSync } from "node:fs";
 import { runMain, ExitError } from "../../../shared/cli.ts";
 import { readRecord, readEnded } from "../../../dispatch/lib/launches.ts";
+import { enterReader } from "../../../dispatch/lib/state.ts";
 import {
   readStewardDigest,
   submitStewardRecords,
@@ -96,6 +97,7 @@ function submitCommand(
 
 async function main(): Promise<number> {
   const { command, id, token, flag, file } = argumentsOf();
+  if (command === "read") enterReader();
   authorize(id, token);
   if (command === "read") readCommand(id, flag);
   else submitCommand(id, flag, file);

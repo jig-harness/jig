@@ -15,12 +15,14 @@ import {
   chmodSync,
   existsSync,
   lstatSync,
+  lutimesSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
   readFileSync,
   realpathSync,
   rmSync,
+  symlinkSync,
   utimesSync,
   writeFileSync,
 } from "node:fs";
@@ -210,7 +212,8 @@ function idle(f: ReturnType<typeof setup>): void {
   const age = (path: string): void => {
     if (lstatSync(path).isDirectory())
       for (const entry of readdirSync(path)) age(join(path, entry));
-    if (!lstatSync(path).isSymbolicLink()) utimesSync(path, then, then);
+    if (lstatSync(path).isSymbolicLink()) lutimesSync(path, then, then);
+    else utimesSync(path, then, then);
   };
   age(f.tree);
   age(join(f.repo, ".git", "worktrees", "agent-a1"));
@@ -322,6 +325,34 @@ describe.skipIf(
       details: { setAside: [{ path: ".fallow/", rule: "regenerable-path" }] },
     });
     expect(existsSync(f.tree)).toBe(false);
+  }, 60_000);
+
+  test("an ignored link to a tracked directory of the same worktree is collected and its receipt names the rule", () => {
+    const f = setup();
+    mkdirSync(join(f.tree, "dist", "skills"), { recursive: true });
+    symlinkSync(
+      "../../.config/worktree-hooks",
+      join(f.tree, "dist", "skills", "hooks"),
+    );
+    idle(f);
+    expect(line(gc(f, ["--collect"]))).toMatchObject({
+      outcome: "collected",
+      details: {
+        setAside: [{ path: "dist/skills/hooks", rule: "tracked-link" }],
+      },
+    });
+    expect(existsSync(f.tree)).toBe(false);
+  }, 60_000);
+
+  test("an ignored link out of the worktree keeps it", () => {
+    const f = setup();
+    mkdirSync(join(f.tree, "dist"));
+    symlinkSync(join(f.repo, ".config"), join(f.tree, "dist", "config"));
+    idle(f);
+    const kept = line(gc(f, ["--collect"]));
+    expect(kept.outcome).toBe("finding");
+    expect(kept.reason).toContain("dist/");
+    expect(existsSync(f.tree)).toBe(true);
   }, 60_000);
 
   test("a detached one whose commit a merged pull request brought in is collected, its branch kept", () => {
