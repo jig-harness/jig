@@ -152,7 +152,7 @@ export function readLinearScopes(
   }
   const repositories: Record<string, ScopeEntry> = {};
   const dropped: string[] = [];
-  for (const name of names.sort()) {
+  for (const name of names.sort((left, right) => left.localeCompare(right))) {
     const read = readProbeFile(join(registerDir(dir), name));
     const value = read.ok ? read.value : null;
     const entry =
@@ -242,7 +242,7 @@ export function retireLinearScopes(
         );
       }
     }
-    return ok(retired.sort());
+    return ok(retired.sort((left, right) => left.localeCompare(right)));
   } finally {
     releaseHolder(registerLock(dir));
   }
@@ -272,7 +272,9 @@ export function probeScopes(
   now: number,
 ): ProbeScope[] {
   const scopes = new Map<string, ProbeScope>();
-  for (const path of [...dispatched].sort()) {
+  for (const path of [...dispatched].sort((left, right) =>
+    left.localeCompare(right),
+  )) {
     const entry = register.repositories[path];
     if (entry === undefined || now - entry.at > ENTRY_TTL_MS) continue;
     const held = scopes.get(entry.scope);
@@ -295,7 +297,9 @@ export function probeScopes(
   }
   return [...scopes.values()].map((s) => ({
     ...s,
-    identities: [...s.identities].sort(),
-    keys: [...s.keys].sort(),
+    identities: [...s.identities].sort((left, right) =>
+      left.localeCompare(right),
+    ),
+    keys: [...s.keys].sort((left, right) => left.localeCompare(right)),
   }));
 }

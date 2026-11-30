@@ -220,7 +220,7 @@ function membersOf(scope: ProbeScope): string[] {
     ...scope.paths.map((path) => `path:${path}`),
     ...scope.identities.map((identity) => `identity:${identity}`),
     ...scope.keys.map((key) => `key:${key}`),
-  ].sort();
+  ].sort((left, right) => left.localeCompare(right));
 }
 
 function expanded(scope: ProbeScope, kept: ScopeState | undefined): boolean {
