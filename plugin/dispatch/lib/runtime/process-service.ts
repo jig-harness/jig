@@ -39,7 +39,7 @@ export function launchdCommand(id: string, argv: string[]): string[] {
 }
 
 /** launchd's exit status for a service its domain does not hold. */
-export const LAUNCHD_NO_SUCH_SERVICE = 113;
+const LAUNCHD_NO_SUCH_SERVICE = 113;
 
 /**
  * Submit a run to the service manager. A refusal records the manager's own
