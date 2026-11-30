@@ -465,6 +465,47 @@ describe("each credential's window and costs", () => {
     ]);
   });
 
+  it("keeps an unseen repository's baseline without holding back its credential's visible repositories", async () => {
+    const w = world(
+      ["acme/a", "acme/hidden"],
+      { "acme/a": bob, "acme/hidden": bob },
+      { "owner-bob": 5 },
+    );
+    w.state.prs = [
+      { slug: "acme/a", number: 1, updatedAt: T0 - 30_000, checks: "SUCCESS" },
+      {
+        slug: "acme/hidden",
+        number: 2,
+        updatedAt: T0 - 30_000,
+        checks: "SUCCESS",
+      },
+    ];
+    await w.run();
+    w.state.blind.add("acme/hidden");
+    w.clock.at = T0 + 60_000;
+    await w.run();
+    const whileHidden = readProbeState(w.deps.dir);
+    expect(whileHidden.ok && whileHidden.value?.checks["acme/hidden#2"]).toBe(
+      `${"a".repeat(40)} SUCCESS -`,
+    );
+
+    w.clock.at = T0 + 120_000;
+    w.state.searches = [];
+    await w.run();
+    expect(w.state.searches).toEqual([
+      {
+        slugs: ["acme/a", "acme/hidden"],
+        scope: "acme/a",
+        since: "2026-11-07T09:51:00Z",
+      },
+    ]);
+
+    w.state.blind.delete("acme/hidden");
+    w.clock.at = T0 + 180_000;
+    const visibleAgain = await w.run();
+    expect(visibleAgain.ok && visibleAgain.value.changes).toEqual([]);
+  });
+
   it("counts the estimate for a refused credential with no earlier cost, so the floor counts its allowance", async () => {
     const w = world(
       ["acme/a", "acme/b"],

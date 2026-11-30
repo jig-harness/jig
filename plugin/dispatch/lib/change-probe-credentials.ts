@@ -290,23 +290,45 @@ export function keepRefused(
   runs: readonly GroupRun[],
   next: { updated: Record<string, string>; checks: Record<string, string> },
 ): void {
-  if (previous === null) return;
-  const skipped = new Set(
-    runs.filter((r) => r.read === null).flatMap((r) => r.group.slugs),
+  keepFor(
+    previous,
+    new Set(runs.filter((r) => r.read === null).flatMap((r) => r.group.slugs)),
+    next,
   );
-  if (skipped.size === 0) return;
+}
+
+/** Keep what a credential could not see, so becoming visible again compares with its last known baseline. */
+export function keepUnseen(
+  previous: ProbeState | null,
+  runs: readonly GroupRun[],
+  next: { updated: Record<string, string>; checks: Record<string, string> },
+): void {
+  keepFor(
+    previous,
+    new Set(runs.flatMap(({ read }) => read?.unseen ?? [])),
+    next,
+  );
+}
+
+/** Keep each selected repository's last state without making it advance its credential's read window. */
+function keepFor(
+  previous: ProbeState | null,
+  slugs: ReadonlySet<string>,
+  next: { updated: Record<string, string>; checks: Record<string, string> },
+): void {
+  if (previous === null || slugs.size === 0) return;
   for (const [key, at] of Object.entries(previous.updated))
-    if (ofSlugs(key, skipped)) next.updated[key] = at;
+    if (ofSlugs(key, slugs)) next.updated[key] = at;
   for (const [key, seen] of Object.entries(previous.checks))
-    if (ofSlugs(key, skipped)) next.checks[key] = seen;
+    if (ofSlugs(key, slugs)) next.checks[key] = seen;
 }
 
 /**
- * When `owner`'s run last read, in epoch milliseconds: its own time, or,
- * for an owner the kept state holds no time for (one never read, a key that
- * changed, or a state that keeps no time per owner), the last probe's, so
- * its first run covers what a run of the last probe would have; `null` with
- * no state.
+ * When `owner`'s run last read, in epoch milliseconds: its own time, or the
+ * newest repository baseline in the group when an owner changed, or the last
+ * probe's time for older state. An unseen repository's older baseline does
+ * not make its visible siblings repeat that old search; the sweep owns the
+ * unseen repository until it returns. `null` means no state.
  */
 export function lastRead(
   previous: ProbeState | null,
@@ -314,11 +336,12 @@ export function lastRead(
   slugs: readonly string[] = [],
 ): number | null {
   if (previous === null) return null;
-  const perRepository = slugs
+  const own = previous.probedBy?.[owner];
+  if (own !== undefined) return own;
+  const baselines = slugs
     .map((slug) => previous.probedFor?.[slug])
     .filter((read): read is number => typeof read === "number");
-  if (perRepository.length > 0) return Math.min(...perRepository);
-  return previous.probedBy?.[owner] ?? previous.probedAt;
+  return baselines.length === 0 ? previous.probedAt : Math.max(...baselines);
 }
 
 /**

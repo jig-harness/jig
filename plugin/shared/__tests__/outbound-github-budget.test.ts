@@ -17,6 +17,7 @@ import {
   ghGovernance,
   githubCredential,
   limitsOf,
+  probeForgeOwner,
   setForgeGovernor,
   splitHeaders,
   withHeaders,
@@ -872,6 +873,15 @@ describe("what a refusal holds and what its caller is told", () => {
     expect(
       ghGovernance(["api", "user"], { env: { ...ENV }, captured: true }),
     ).not.toBeNull();
+  });
+
+  it("does not discover a probe credential when forge budgeting is off", async () => {
+    expect(
+      await probeForgeOwner(["api", "graphql"], {
+        ...ENV,
+        JIG_FORGE_BUDGET: "off",
+      }),
+    ).toBeUndefined();
   });
 });
 

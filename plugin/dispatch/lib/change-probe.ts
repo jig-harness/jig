@@ -77,6 +77,7 @@ import {
   credentialReports,
   earliestSince,
   keepRefused,
+  keepUnseen,
   lastRead,
   mergedRead,
   type ProbeCredential,
@@ -681,6 +682,7 @@ async function probeOnce(
   const read = mergedRead(runs.value);
   const decision = decide(previous, read, now);
   keepRefused(previous, runs.value, decision);
+  keepUnseen(previous, runs.value, decision);
   const report: ProbeReport = {
     ...reported(base, since, read, decision.changes, found.slugs),
     credentials: credentialReports(runs.value),
