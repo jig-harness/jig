@@ -103,18 +103,16 @@ export async function readPark(
   if ("unreadable" in found) return found;
   const stops = found.answered.filter(answerKeepsStopped);
   const stop = stops[0];
-  const observedReceipts =
-    stops.length === 0
-      ? []
-      : receiptsFor(
-          ledger.parked,
-          stops,
-          stops
-            .flatMap((stopped) => stopped.answers)
-            .map((answer) => answer.at)
-            .sort()
-            .at(-1) ?? "",
-        );
+  const observedReceipts = stops.flatMap((stopped) => {
+    const resolvedAt = stopped.answers.reduce(
+      (latest, answer) =>
+        latest === undefined || answer.at.localeCompare(latest) > 0
+          ? answer.at
+          : latest,
+      undefined as string | undefined,
+    );
+    return receiptsFor(ledger.parked, [stopped], resolvedAt ?? "");
+  });
   return {
     ...(stop === undefined
       ? {}

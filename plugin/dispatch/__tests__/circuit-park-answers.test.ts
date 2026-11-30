@@ -63,14 +63,14 @@ const ordinary: ParkedItem = {
 
 let nextId = 900;
 /** A member's answer comment on the pull request's conversation. */
-const answer = (body: string) => {
+const answer = (body: string, createdAt = "2026-10-30T22:00:00Z") => {
   const id = nextId++;
   return {
     id,
     user: { login: "a-maintainer" },
     author_association: "MEMBER",
-    created_at: "2026-10-30T22:00:00Z",
-    updated_at: "2026-10-30T22:00:00Z",
+    created_at: createdAt,
+    updated_at: createdAt,
     html_url: `https://github.com/${SLUG}/pull/7#issuecomment-${id}`,
     body,
   };
@@ -79,7 +79,12 @@ const answer = (body: string) => {
 /** The class of a ledger parked on `parked`, answered by `bodies`. */
 async function classify(parked: ParkedItem[], bodies: string[]) {
   const ledger = stoppedLedger(7, DRIVE_EXIT.HITL_PARKED, { parked });
-  const park = await readPark(7, ledger, SLUG, bodies.map(answer));
+  const park = await readPark(
+    7,
+    ledger,
+    SLUG,
+    bodies.map((body) => answer(body)),
+  );
   return classifyLedger(ledger, NOW, WINDOW, park);
 }
 
@@ -156,6 +161,28 @@ describe("a circuit park answered to keep the drive stopped", () => {
     ]);
     expect(park).toMatchObject({
       observedReceipts: [{ key: DIVERGENCE_PARK }, { key: ROUND_CEILING_PARK }],
+    });
+  });
+
+  it("timestamps each observed receipt with its own stopping answer", async () => {
+    const ledger = stoppedLedger(7, DRIVE_EXIT.HITL_PARKED, {
+      parked: [divergence, ceiling],
+    });
+    const park = await readPark(7, ledger, SLUG, [
+      answer(
+        `answer ${DIVERGENCE_PARK}: choose Finish by hand`,
+        "2026-10-30T22:00:00Z",
+      ),
+      answer(
+        `answer ${ROUND_CEILING_PARK}: choose Finish by hand`,
+        "2026-10-30T23:00:00Z",
+      ),
+    ]);
+    expect(park).toMatchObject({
+      observedReceipts: [
+        { key: DIVERGENCE_PARK, resolvedAt: "2026-10-30T22:00:00Z" },
+        { key: ROUND_CEILING_PARK, resolvedAt: "2026-10-30T23:00:00Z" },
+      ],
     });
   });
 

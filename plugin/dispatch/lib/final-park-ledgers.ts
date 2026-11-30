@@ -86,7 +86,10 @@ export async function finalParkLedgers(
             detail: `the final drive ledger's parked answers did not read (${park.unreadable}); its parks stay held for the next tick`,
             ...(park.failure === undefined ? {} : { failure: park.failure }),
           });
-          return null;
+          // The answer read failed, not the ledger read. Keep receipts the
+          // ledger already published; only the newly observed circuit answer
+          // must wait for a later tick.
+          return { number, parks: ledgerParks(parsed.ledger) };
         }
         return {
           number,
