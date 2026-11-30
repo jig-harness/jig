@@ -1805,6 +1805,27 @@ a probe run then reads nothing, and the next install removes its timer.
 dispatcher timer was installed before the probe existed gets the probe's at
 its next `jig install dispatch --yes`.
 
+Linear has a change probe of its own, on its own timer:
+`jig dispatch probe --service linear --apply`, every minute by default
+(`change_probe.linear`, raised to its floor), installed where the machine
+file serves a person with a Linear identity or a tick recorded a Linear
+scope. Each applying tick records the Linear scope each repository it
+opened reads (the tracker, its team and the credential's one-way
+identity, the people it serves, the issues its reading names). The probe
+sends one request a scope: the latest issue and the latest comment updated
+since its last answer, among the issues assigned to those people in the
+team, the issues the reading names and their children. A comment, an
+assignment, a state change or a label on any of them wakes every
+repository of the scope, and the tick that follows finds which items
+changed from its own changed-since mark, which the probe never moves. A
+rate-limited answer wakes nothing and holds the scope until the reset; a
+scope that gets no answer wakes nothing, says so and exits `1`. Its job
+reads the Linear credential from its own environment, the tick's
+`LINEAR_API_KEY` (on systemd, a drop-in for
+`jig-dispatch-probe-linear.service`): a scope whose credential there is
+not the tick's is not asked, and a host that reads Linear only through
+the `linear` command-line client has no Linear probe.
+
 The same install writes the [local loop](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md)'s
 timer, which runs `jig dispatch local --apply` every 30 seconds
 (`local_loop.interval` in the machine file, or `--local-interval` on the
