@@ -180,10 +180,10 @@ describe("the probe's interval at install", () => {
       "change probe forge: configured 1m, floor 432s, installed every 10m: raised, since its floor is 432s (60 GraphQL points a run on GitHub account bob against 500 an hour",
     );
     expect(out).toContain(
-      "\n  floor for GitHub account alice: 216s (30 GraphQL points a run against 500 an hour (probe_share 0.1 of 5,000))\n",
+      "\n  floor for GitHub account alice: 216s: 30 GraphQL points a run against 500 an hour (probe_share 0.1 of 5,000)\n",
     );
     expect(out).toContain(
-      "\n  floor for GitHub account bob: 432s (60 GraphQL points a run against 500 an hour (probe_share 0.1 of 5,000))\n",
+      "\n  floor for GitHub account bob: 432s: 60 GraphQL points a run against 500 an hour (probe_share 0.1 of 5,000)\n",
     );
   });
 

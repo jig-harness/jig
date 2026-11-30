@@ -6,7 +6,9 @@
  * owner is not established; it reports each credential's run and the
  * repositories its account cannot see, and keeps each owner's cost. A run
  * refused for a rate limit skips that credential only: its repositories
- * are neither woken nor forgotten.
+ * are neither woken nor forgotten, and its next run reads from its own last
+ * read. A repository whose owner lookup failed is read as the signed-in
+ * account, and the report says why.
  */
 import { afterEach, describe, expect, it, spyOn } from "bun:test";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
@@ -19,6 +21,7 @@ import {
 } from "../../shared/outbound/failure.ts";
 import { callerForChild } from "../../shared/outbound/ledger.ts";
 import { PROBE_CALLER } from "../../shared/outbound/probe-share.ts";
+import { isoFromMs, parseMs } from "../../shared/time.ts";
 import {
   type ProbeForge,
   type ProbeRead,
@@ -37,7 +40,7 @@ import {
 } from "../lib/machine-config.ts";
 import { probeMain } from "../probe-command.ts";
 
-const T0 = Date.parse("2026-11-07T10:00:00.000Z");
+const T0 = parseMs("2026-11-07T10:00:00.000Z");
 const ALICE = "GitHub account alice";
 const BOB = "GitHub account bob";
 
@@ -89,7 +92,7 @@ function world(
     limited: {} as Record<string, OutboundFailure>,
     /** Repositories of a credential that its account cannot see. */
     blind: new Set<string>(),
-    searches: [] as { slugs: string[]; scope: string | null }[],
+    searches: [] as { slugs: string[]; scope: string | null; since: string }[],
     callers: [] as string[],
   };
   /** Whose run a scope is: the scoped credential of that repository, else the signed-in account's. */
@@ -108,7 +111,7 @@ function world(
       _pickups,
       scope = null,
     ): Promise<Outcome<ProbeRead, "unreadable">> => {
-      state.searches.push({ slugs: [...searched], scope });
+      state.searches.push({ slugs: [...searched], scope, since });
       state.callers.push(callerForChild());
       const owner = whose(scope);
       const limited = state.limited[owner];
@@ -122,11 +125,11 @@ function world(
       const visible = state.prs.filter((pr) => seen.includes(pr.slug));
       return ok({
         changed: visible
-          .filter((pr) => pr.updatedAt >= Date.parse(since))
+          .filter((pr) => pr.updatedAt >= parseMs(since))
           .map((pr) => ({
             slug: pr.slug,
             number: pr.number,
-            updatedAt: new Date(pr.updatedAt).toISOString(),
+            updatedAt: isoFromMs(pr.updatedAt),
           })),
         open: visible.map((pr) => ({
           slug: pr.slug,
@@ -187,9 +190,14 @@ describe("the change probe with several forge credentials", () => {
     const first = await w.run();
     expect(first.ok).toBe(true);
     if (!first.ok) return;
+    // A first probe reads the last minute, for each credential.
     expect(w.state.searches).toEqual([
-      { slugs: ["acme/a"], scope: "acme/a" },
-      { slugs: ["acme/b", "acme/hidden"], scope: "acme/b" },
+      { slugs: ["acme/a"], scope: "acme/a", since: "2026-11-07T09:59:00Z" },
+      {
+        slugs: ["acme/b", "acme/hidden"],
+        scope: "acme/b",
+        since: "2026-11-07T09:59:00Z",
+      },
     ]);
     expect(new Set(w.state.callers)).toEqual(new Set([PROBE_CALLER]));
     expect(first.value.credentials).toEqual([
@@ -197,6 +205,7 @@ describe("the change probe with several forge credentials", () => {
         account: ALICE,
         owner: "owner-alice",
         probed: ["acme/a"],
+        since: "2026-11-07T09:59:00Z",
         unseen: [],
         calls: 1,
         cost: 3,
@@ -206,6 +215,7 @@ describe("the change probe with several forge credentials", () => {
         account: BOB,
         owner: "owner-bob",
         probed: ["acme/b", "acme/hidden"],
+        since: "2026-11-07T09:59:00Z",
         unseen: ["acme/hidden"],
         calls: 1,
         cost: 5,
@@ -280,7 +290,7 @@ describe("the change probe with several forge credentials", () => {
     w.clock.at = T0 + 60_000;
     (w.state.prs[0] as FakePr).updatedAt = T0 + 30_000;
     (w.state.prs[1] as FakePr).checks = "FAILURE";
-    const until = Date.parse("2026-11-07T11:00:00.000Z");
+    const until = parseMs("2026-11-07T11:00:00.000Z");
     w.state.limited["owner-bob"] = refusal(until);
     const skipped = await w.run();
     expect(skipped.ok && skipped.value.status).toBe("probed");
@@ -291,6 +301,7 @@ describe("the change probe with several forge credentials", () => {
       account: BOB,
       owner: "owner-bob",
       probed: ["acme/b"],
+      since: "2026-11-07T09:50:00Z",
       unseen: [],
       calls: 0,
       cost: 0,
@@ -346,6 +357,144 @@ describe("the change probe with several forge credentials", () => {
   });
 });
 
+describe("each credential's window and costs", () => {
+  it("reads a credential skipped for longer than the overlap from its own last read, so an update in the gap wakes", async () => {
+    const w = world(
+      ["acme/a", "acme/b"],
+      { "acme/a": alice, "acme/b": bob },
+      { "owner-alice": 3, "owner-bob": 5 },
+    );
+    w.state.prs = [
+      {
+        slug: "acme/a",
+        number: 1,
+        updatedAt: T0 - 3_600_000,
+        checks: "SUCCESS",
+      },
+      {
+        slug: "acme/b",
+        number: 2,
+        updatedAt: T0 - 3_600_000,
+        checks: "SUCCESS",
+      },
+    ];
+    await w.run();
+    // Bob's share is spent for fifteen minutes; his pull request is updated two minutes in.
+    w.state.limited["owner-bob"] = refusal(T0 + 3_600_000);
+    (w.state.prs[1] as FakePr).updatedAt = T0 + 120_000;
+    w.clock.at = T0 + 15 * 60_000;
+    const skipped = await w.run();
+    expect(skipped.ok && skipped.value.status).toBe("probed");
+    const kept = readProbeState(w.deps.dir);
+    expect(kept.ok && kept.value?.probedBy).toEqual({
+      "owner-alice": T0 + 15 * 60_000,
+      "owner-bob": T0,
+    });
+    expect(kept.ok && kept.value?.probedAt).toBe(T0 + 15 * 60_000);
+    delete w.state.limited["owner-bob"];
+    w.clock.at = T0 + 20 * 60_000;
+    w.state.searches = [];
+    const next = await w.run();
+    // Alice reads from her last read, bob from his, each the overlap before it.
+    expect(w.state.searches.map((s) => [s.scope, s.since])).toEqual([
+      ["acme/a", "2026-11-07T10:05:00Z"],
+      ["acme/b", "2026-11-07T09:50:00Z"],
+    ]);
+    expect(next.ok && next.value.since).toBe("2026-11-07T09:50:00Z");
+    expect(next.ok && next.value.changes.map((c) => c.what)).toEqual([
+      [`#2 updated ${isoFromMs(T0 + 120_000)}`],
+    ]);
+    expect(w.wakes).toEqual(["/repo/b"]);
+  });
+
+  it("reads every credential from the last probe in a state that keeps no time per owner", async () => {
+    const w = world(["acme/a"], { "acme/a": alice }, {});
+    await w.run();
+    const kept = readProbeState(w.deps.dir);
+    if (!kept.ok || kept.value === null) throw new Error("no kept state");
+    const { probedBy: _each, spends: _costs, ...older } = kept.value;
+    writeFileSync(join(w.deps.dir, "state.json"), JSON.stringify(older));
+    w.clock.at = T0 + 60_000;
+    w.state.searches = [];
+    await w.run();
+    expect(w.state.searches.map((s) => s.since)).toEqual([
+      "2026-11-07T09:50:00Z",
+    ]);
+  });
+
+  it("counts the estimate for a refused credential with no earlier cost, so the floor counts its allowance", async () => {
+    const w = world(
+      ["acme/a", "acme/b"],
+      { "acme/a": alice, "acme/b": bob },
+      { "owner-alice": 3 },
+    );
+    w.state.limited["owner-bob"] = refusal(T0 + 3_600_000);
+    await w.run();
+    const kept = readProbeState(w.deps.dir);
+    expect(kept.ok && kept.value?.spends).toEqual({
+      "owner-alice": { points: 3, requests: 0, account: ALICE },
+      "owner-bob": { points: 2, requests: 0, account: BOB },
+    });
+    // Never read, bob keeps no time of his own.
+    expect(kept.ok && kept.value?.probedBy).toEqual({ "owner-alice": T0 });
+  });
+
+  it("reads a repository whose owner lookup failed as the signed-in account, and says why", async () => {
+    const reason = "the GitHub identity lookup exceeded its deadline";
+    // acme/c's owner is the shared unverified record, which the signed-in account's run cannot see it as.
+    const w = world(
+      ["acme/a", "acme/c", "acme/d"],
+      {
+        "acme/a": alice,
+        "acme/c": {
+          owner: "unverified",
+          account: "the shared record",
+          scoped: false,
+          lookupFailed: reason,
+        },
+        "acme/d": {
+          owner: SIGNED_IN,
+          account: SIGNED_IN_ACCOUNT,
+          scoped: false,
+          lookupFailed: reason,
+        },
+      },
+      {},
+    );
+    const printed: string[] = [];
+    const log = spyOn(console, "log").mockImplementation((line: string) => {
+      printed.push(line);
+    });
+    try {
+      expect(
+        await probeMain({ apply: false, json: false }, w.config, w.deps),
+      ).toBe(0);
+      expect(
+        await probeMain({ apply: false, json: true }, w.config, w.deps),
+      ).toBe(0);
+    } finally {
+      log.mockRestore();
+    }
+    expect(w.state.searches.slice(0, 2).map((s) => [s.slugs, s.scope])).toEqual(
+      [
+        [["acme/a"], "acme/a"],
+        [["acme/c", "acme/d"], null],
+      ],
+    );
+    const lines = (printed[0] ?? "").split("\n");
+    expect(lines).toContain(
+      `  acme/c: its account's owner lookup failed (${reason}), so it was read as the signed-in account, which cannot see it; its changes wait for the sweep`,
+    );
+    expect(lines).toContain(
+      `  acme/d: its account's owner lookup failed (${reason}), so it was read as the signed-in account`,
+    );
+    expect(JSON.parse(printed[1] ?? "{}").credentials[1].lookupFailed).toEqual([
+      { slug: "acme/c", reason },
+      { slug: "acme/d", reason },
+    ]);
+  });
+});
+
 describe("the credentials the probe reads with", () => {
   const forge = (owners: Record<string, ProbeCredential | null>) =>
     ({
@@ -376,13 +525,21 @@ describe("the credentials the probe reads with", () => {
         account: ALICE,
         scope: "acme/a",
         slugs: ["acme/a", "acme/c"],
+        lookupFailed: [],
       },
-      { owner: "owner-bob", account: BOB, scope: "acme/b", slugs: ["acme/b"] },
+      {
+        owner: "owner-bob",
+        account: BOB,
+        scope: "acme/b",
+        slugs: ["acme/b"],
+        lookupFailed: [],
+      },
       {
         owner: SIGNED_IN,
         account: SIGNED_IN_ACCOUNT,
         scope: null,
         slugs: ["acme/d", "acme/e"],
+        lookupFailed: [],
       },
     ]);
   });
@@ -404,6 +561,7 @@ describe("the credentials the probe reads with", () => {
         account: SIGNED_IN_ACCOUNT,
         scope: null,
         slugs: ["acme/a", "acme/b"],
+        lookupFailed: [],
       },
     ]);
     expect(
@@ -417,6 +575,7 @@ describe("the credentials the probe reads with", () => {
         account: SIGNED_IN_ACCOUNT,
         scope: null,
         slugs: ["acme/a", "acme/b"],
+        lookupFailed: [],
       },
     ]);
   });

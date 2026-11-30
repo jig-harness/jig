@@ -410,7 +410,7 @@ process.stdout.write(head + JSON.stringify({ data: { rateLimit: { cost, remainin
         `const { inProbe } = await import(${JSON.stringify(resolve(import.meta.dir, "../../shared/outbound/probe-share.ts"))});`,
         `const { ledgerReport } = await import(${JSON.stringify(resolve(import.meta.dir, "../../shared/outbound/ledger.ts"))});`,
         'const groups = await inProbe(() => probeGroups(["acme/a", "acme/b"], githubProbeForge));',
-        'const runs = await readGroups(groups, "2026-11-07T09:50:00Z", [], githubProbeForge);',
+        'const runs = await readGroups(groups, () => "2026-11-07T09:50:00Z", [], githubProbeForge);',
         "console.log(JSON.stringify({ groups, runs, rows: ledgerReport().rows }));",
       ].join("\n");
       const {
@@ -465,6 +465,57 @@ process.stdout.write(head + JSON.stringify({ data: { rateLimit: { cost, remainin
         [owners[0], 3],
         [owners[1], 5],
       ]);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("reads a repository whose owner lookup failed as the signed-in account, saying why", () => {
+    const root = mkdtempSync(join(tmpdir(), "change-probe-lookup-"));
+    try {
+      const bin = join(root, "bin");
+      mkdirSync(bin);
+      // GitHub answers the identity lookup with a server error.
+      writeFakeProgram(
+        join(bin, "gh"),
+        `#!/usr/bin/env bun
+const args = process.argv.slice(2);
+if (args.includes("user")) { process.stderr.write("HTTP 502: Bad Gateway (https://api.github.com/user)\\n"); process.exit(1); }
+process.exit(1);
+`,
+      );
+      const source = [
+        `const { githubProbeForge } = await import(${JSON.stringify(resolve(import.meta.dir, "../lib/change-probe-github.ts"))});`,
+        `const { probeGroups } = await import(${JSON.stringify(resolve(import.meta.dir, "../lib/change-probe-credentials.ts"))});`,
+        `const { inProbe } = await import(${JSON.stringify(resolve(import.meta.dir, "../../shared/outbound/probe-share.ts"))});`,
+        'console.log(JSON.stringify(await inProbe(() => probeGroups(["acme/c"], githubProbeForge))));',
+      ].join("\n");
+      const {
+        JIG_FORGE_BUDGET: _off,
+        GH_TOKEN,
+        GITHUB_TOKEN,
+        ...outer
+      } = process.env;
+      const r = Bun.spawnSync([process.execPath, "-e", source], {
+        env: {
+          ...(outer as Record<string, string>),
+          PATH: `${bin}${delimiter}${process.env.PATH ?? ""}`,
+          HOME: root,
+          USERPROFILE: root,
+          XDG_CONFIG_HOME: join(root, ".config"),
+        },
+        timeout: 30_000,
+      });
+      expectSpawnExit(r, 0);
+      const [group] = JSON.parse(r.stdout.toString());
+      expect([group.account, group.scope, group.slugs]).toEqual([
+        "the signed-in account",
+        null,
+        ["acme/c"],
+      ]);
+      expect(group.lookupFailed).toHaveLength(1);
+      expect(group.lookupFailed[0].slug).toBe("acme/c");
+      expect(group.lookupFailed[0].reason).not.toBe("");
     } finally {
       rmSync(root, { recursive: true, force: true });
     }

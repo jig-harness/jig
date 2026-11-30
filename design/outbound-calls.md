@@ -416,12 +416,28 @@ different accounts keep apart. The repositories whose owner is not
 established, and every repository of a client that sends a token (whose
 user is the same whatever the repository), are read in one run that names
 no repository, as the signed-in account; a client that picks one account
-for every repository makes one run. Each further credential costs one more
-GraphQL search, 2 points before pagination, on its own allowance. The
-probe's report gives each credential's run (its account, the repositories
-it read, its calls, cost and remaining balance, or why it was skipped) and
-names each repository not visible to the account its run read with, whose
-changes wait for the sweep.
+for every repository makes one run. A repository whose owner lookup failed
+is read in that run too, and the report says so with the lookup's reason.
+Each further credential costs one more GraphQL search, 2 points before
+pagination, on its own allowance.
+
+Each owner's run reads from its own last read: the probe keeps, per quota
+owner, when its run last read, and starts that owner's window the overlap
+(10 minutes) before it, never more than an hour back; an owner never read
+before reads the last minute, and a kept state that holds no time per owner
+reads every owner from the last probe's time. A run refused for a rate limit leaves that owner's
+repositories exactly as the last probe kept them (every update time and
+every open pull request's head and checks), its last read time and its last
+cost (the estimate's, for an owner with none, so the floor counts its
+allowance); its next run reads the whole gap, so an update made while it
+was skipped wakes then, and an hour-long gap leaves the rest to the sweep.
+The probe's own time, which the floor's wait counts from, is the time of
+the run.
+
+The probe's report gives each credential's run (its account, where its
+window started, the repositories it read, its calls, cost and remaining
+balance, or why it was skipped) and names each repository not visible to
+the account its run read with, whose changes wait for the sweep.
 
 **On an enrolled host** the probes are replaced by the hub's change feed while
 the hub answers, so they spend none of the host's budget; when the hub does

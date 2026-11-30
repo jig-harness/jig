@@ -17,22 +17,32 @@
  * - **One run as the signed-in account** for the repositories whose owner
  *   is not established, and for every repository of a client that sends a
  *   token, whose user is the same whatever the repository: it names no
- *   repository, as a run before per-credential probing did.
+ *   repository, so the client uses the account it uses outside every
+ *   checkout. A repository whose owner lookup failed is read here, and the
+ *   report says why.
  *
  * A client that picks one account for every repository has one owner, so
  * the probe makes one run.
  *
- * A run refused for a rate limit skips that credential only: its
- * repositories keep what the last probe saw (`keepRefused`), so they are
- * neither woken nor forgotten, and the sweep finds their changes. Any other
- * failure fails the whole probe: a read in part is never decided from.
+ * Each owner's run reads from its own last read (`lastRead`): its window
+ * starts the overlap before that, so an owner whose runs were skipped reads
+ * the whole gap when it runs again, up to the longest window. A run refused
+ * for a rate limit skips that credential only: its repositories keep what
+ * the last probe saw of them, its last read time and its last cost
+ * (`keepRefused`, `readsAfter`, `spendsAfter`), so they are neither woken
+ * nor forgotten, and the next run of that credential, or the sweep, finds
+ * their changes. Any other failure fails the whole probe: a read in part is
+ * never decided from.
  */
 import { type Failure, ok, type Outcome } from "../../shared/outcome.ts";
 import { outboundOf } from "../../shared/outbound/failure.ts";
 import { inProbe } from "../../shared/outbound/probe-share.ts";
 import { isoFromMs } from "../../shared/time.ts";
 import type { ProbeForge, ProbeRead, ProbeState } from "./change-probe.ts";
-import type { ObservedForgeSpends } from "./probe-floor.ts";
+import {
+  FORGE_SEARCH_POINTS,
+  type ObservedForgeSpends,
+} from "./probe-floor.ts";
 
 /** Whose allowance a run addressing one repository spends. */
 export interface ProbeCredential {
@@ -46,6 +56,14 @@ export interface ProbeCredential {
    * the signed-in account's run.
    */
   scoped: boolean;
+  /** Why the owner lookup for this repository failed, when it did: the repository is then read as the signed-in account. */
+  lookupFailed?: string;
+}
+
+/** A repository read as the signed-in account because its owner lookup failed, and why. */
+export interface LookupFailure {
+  slug: string;
+  reason: string;
 }
 
 /** The key of the run with no scope when no owner is known for it, and of a legacy state's single cost. */
@@ -61,6 +79,8 @@ export interface ProbeGroup {
   /** The repository the run names, so the client picks the group's account; `null` for the signed-in account's run. */
   scope: string | null;
   slugs: string[];
+  /** The repositories in it whose owner lookup failed, and why. */
+  lookupFailed: LookupFailure[];
 }
 
 /** Why a credential's run was refused for a rate limit, and when that clears (ISO). */
@@ -75,6 +95,10 @@ export interface CredentialReport {
   owner: string;
   /** The repositories this credential's run read. */
   probed: string[];
+  /** Where its window started (ISO, to the second). */
+  since: string;
+  /** The repositories it read as the signed-in account because their owner lookup failed, and why. */
+  lookupFailed?: LookupFailure[];
   /** Those of them its account cannot see. */
   unseen: string[];
   calls: number;
@@ -87,6 +111,8 @@ export interface CredentialReport {
 /** One group's run: what it read, or the refusal that skipped it. */
 export interface GroupRun {
   group: ProbeGroup;
+  /** Where the run's window started (ISO, to the second). */
+  since: string;
   read: ProbeRead | null;
   refused?: ProbeRefusal;
 }
@@ -121,18 +147,22 @@ function groupOf(slug: string, found: ProbeCredential | null): ProbeGroup {
       account: found.account,
       scope: slug,
       slugs: [slug],
+      lookupFailed: [],
     };
+  const reason = found?.lookupFailed;
   return {
     owner: found?.owner ?? SIGNED_IN,
     account: SIGNED_IN_ACCOUNT,
     scope: null,
     slugs: [slug],
+    lookupFailed: reason === undefined ? [] : [{ slug, reason }],
   };
 }
 
 /** `own`'s repository added to `group`; unscoped repositories of more than one owner are one run whose owner is the client's. */
 function joined(group: ProbeGroup, own: ProbeGroup): void {
   group.slugs.push(...own.slugs);
+  group.lookupFailed.push(...own.lookupFailed);
   if (group.owner !== own.owner) group.owner = SIGNED_IN;
 }
 
@@ -147,31 +177,42 @@ function refusalOf(failure: Failure<string>): ProbeRefusal | null {
 }
 
 /**
- * Each group's run, one after another, each the probe's request: what it
- * read, or the rate-limit refusal that skipped it; any other failure as it
- * is. Each run reads the served pickup repositories among its own.
+ * Each group's run, one after another, each the probe's request, from where
+ * `sinceOf` starts its window: what it read, or the rate-limit refusal that
+ * skipped it; any other failure as it is. Each run reads the served pickup
+ * repositories among its own.
  */
 export async function readGroups(
   groups: readonly ProbeGroup[],
-  since: string,
+  sinceOf: (group: ProbeGroup) => string,
   pickups: readonly string[],
   forge: ProbeForge,
 ): Promise<Outcome<GroupRun[], "unreadable">> {
   const runs: GroupRun[] = [];
   for (const group of groups) {
+    const since = sinceOf(group);
     const own = pickups.filter((slug) => group.slugs.includes(slug));
     const read = await inProbe(() =>
       forge.search(group.slugs, since, own, group.scope),
     );
     if (read.ok) {
-      runs.push({ group, read: read.value });
+      runs.push({ group, since, read: read.value });
       continue;
     }
     const refused = refusalOf(read.failure);
     if (refused === null) return read;
-    runs.push({ group, read: null, refused });
+    runs.push({ group, since, read: null, refused });
   }
   return ok(runs);
+}
+
+/** The earliest window the runs read from (ISO, to the second); `null` with none. */
+export function earliestSince(runs: readonly GroupRun[]): string | null {
+  return runs.reduce<string | null>(
+    (earliest, run) =>
+      earliest === null || run.since < earliest ? run.since : earliest,
+    null,
+  );
 }
 
 /** The runs that read, as one read: their results together, calls and cost summed, the least known remaining. */
@@ -204,11 +245,15 @@ export function mergedRead(runs: readonly GroupRun[]): ProbeRead {
 export function credentialReports(
   runs: readonly GroupRun[],
 ): CredentialReport[] {
-  return runs.map(({ group, read, refused }) => {
+  return runs.map(({ group, since, read, refused }) => {
     const base = {
       account: group.account,
       owner: group.owner,
       probed: [...group.slugs],
+      since,
+      ...(group.lookupFailed.length === 0
+        ? {}
+        : { lookupFailed: [...group.lookupFailed] }),
     };
     if (read === null)
       return {
@@ -232,8 +277,10 @@ function ofSlugs(key: string, slugs: ReadonlySet<string>): boolean {
 
 /**
  * What the last probe saw of the refused runs' repositories, kept into
- * `next` as it was: a skipped credential's repositories are neither woken
- * nor forgotten, and the next probe compares with what was seen before.
+ * `next` as it was: every update time and every open pull request's head
+ * and checks it kept for them, whatever their age. A skipped credential's
+ * repositories are neither woken nor forgotten, and its next run compares
+ * with what was seen before the skip.
  */
 export function keepRefused(
   previous: ProbeState | null,
@@ -252,9 +299,43 @@ export function keepRefused(
 }
 
 /**
+ * When `owner`'s run last read, in epoch milliseconds: its own time, or,
+ * in a state that keeps no time per owner, the last probe's; `null` for an
+ * owner the kept state has not seen read, or with no state.
+ */
+export function lastRead(
+  previous: ProbeState | null,
+  owner: string,
+): number | null {
+  if (previous === null) return null;
+  if (previous.probedBy === undefined) return previous.probedAt;
+  return previous.probedBy[owner] ?? null;
+}
+
+/**
+ * When each quota owner's run last read, after this probe at `now`: a run
+ * that read now, a refused one its time before, unchanged (none for an
+ * owner never read); an owner no longer read is dropped.
+ */
+export function readsAfter(
+  previous: ProbeState | null,
+  runs: readonly GroupRun[],
+  now: number,
+): Record<string, number> {
+  const reads: Record<string, number> = {};
+  for (const { group, read } of runs) {
+    const before = lastRead(previous, group.owner);
+    if (read !== null) reads[group.owner] = now;
+    else if (before !== null) reads[group.owner] = before;
+  }
+  return reads;
+}
+
+/**
  * Each quota owner's cost this probe: a run that read gives its own, a
- * refused one keeps the last applied run's, and an owner no longer read
- * is dropped.
+ * refused one keeps the last applied run's, or the estimate for an owner
+ * with none, so the floor counts its allowance; an owner no longer read is
+ * dropped.
  */
 export function spendsAfter(
   previous: ObservedForgeSpends | undefined,
@@ -269,7 +350,12 @@ export function spendsAfter(
         requests: 0,
         account: group.account,
       };
-    else if (kept !== undefined) spends[group.owner] = kept;
+    else
+      spends[group.owner] = kept ?? {
+        points: FORGE_SEARCH_POINTS,
+        requests: 0,
+        account: group.account,
+      };
   }
   return spends;
 }

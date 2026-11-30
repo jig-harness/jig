@@ -136,7 +136,7 @@ export function probeLine(p: ProbeInterval, installed: boolean): string {
 export function ownerFloorLines(p: ProbeInterval): string[] {
   return (p.owners ?? []).map(
     (o) =>
-      `  floor for ${o.account}: ${Math.ceil(o.floorSeconds)}s${o.binds === null ? "" : ` (${o.binds})`}`,
+      `  floor for ${o.account}: ${Math.ceil(o.floorSeconds)}s${o.binds === null ? "" : `: ${o.binds}`}`,
   );
 }
 
@@ -194,7 +194,7 @@ export function probeInterval(
 }
 
 /** The GraphQL points one run of the forge's combined search costs, measured on a host (design/outbound-calls.md, What one run costs). */
-const FORGE_SEARCH_POINTS = 2;
+export const FORGE_SEARCH_POINTS = 2;
 /** GitHub's hourly allowance for a user, of GraphQL points. */
 const GITHUB_HOURLY_ALLOWANCE = 5_000;
 

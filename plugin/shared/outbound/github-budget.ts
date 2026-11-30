@@ -270,6 +270,8 @@ export interface ForgeOwner {
   account?: string;
   /** Whether the owner was established; `false` for the host's unverified record, absent when no owner was resolved. */
   verified?: boolean;
+  /** Why the owner could not be established, when its discovery failed: the run is then kept under the unverified record. */
+  discoveryFailure?: OutboundFailure;
   /** Tell the owner's resolver that GitHub refused the run for user `userId`'s allowance. */
   misattributed?: (userId: number) => void;
 }
@@ -310,6 +312,9 @@ export async function forgeOwner(
     owner: found.owner,
     account: found.account,
     verified: found.verified,
+    ...(found.discoveryFailure === undefined
+      ? {}
+      : { discoveryFailure: found.discoveryFailure }),
     misattributed,
   };
 }

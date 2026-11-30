@@ -418,16 +418,20 @@ async function searchForge(
  * The quota owner a governed run addressing `slug` spends, as the budget
  * finds it for that run; `null` while the budget is off. Its owner counts as
  * the repository's own only for the stored login, whose account the client
- * may pick per repository, and only once established.
+ * may pick per repository, and only once established; a discovery that
+ * failed says why, so the report can say the repository was read as the
+ * signed-in account.
  */
 async function credentialOf(slug: string): Promise<ProbeCredential | null> {
   const env = ghRepoEnvFor(slug);
   const found = await forgeOwner(["api", "graphql"], env, undefined, homedir());
   if (found === undefined) return null;
+  const reason = found.discoveryFailure?.reason;
   return {
     owner: found.owner,
     account: found.account ?? SIGNED_IN_ACCOUNT,
     scoped: found.verified === true && githubToken(env) === null,
+    ...(reason === undefined ? {} : { lookupFailed: reason }),
   };
 }
 

@@ -250,8 +250,8 @@ describe("the forge's floor on a host serving several forge credentials", () => 
       ["GitHub account bob", 432],
     ]);
     expect(forge === undefined ? [] : ownerFloorLines(forge)).toEqual([
-      "  floor for GitHub account alice: 216s (30 GraphQL points a run against 500 an hour (probe_share 0.1 of 5,000))",
-      "  floor for GitHub account bob: 432s (60 GraphQL points a run against 500 an hour (probe_share 0.1 of 5,000))",
+      "  floor for GitHub account alice: 216s: 30 GraphQL points a run against 500 an hour (probe_share 0.1 of 5,000)",
+      "  floor for GitHub account bob: 432s: 60 GraphQL points a run against 500 an hour (probe_share 0.1 of 5,000)",
     ]);
     const [one] = probeIntervals(machine(), "systemd", {
       "owner-alice": observed["owner-alice"],

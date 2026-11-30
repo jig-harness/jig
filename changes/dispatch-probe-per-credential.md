@@ -18,4 +18,10 @@ release: minor
   credential's run and names each repository not visible to its account
   ([CONFIGURATION.md](../plugin/CONFIGURATION.md)). Each further account
   costs one more GraphQL search, 2 points before pagination, on its own
-  allowance. **Consumer action:** none.
+  allowance. Each account's run reads from its own last read, so an
+  account skipped for a while reads the whole gap when it runs again, and a
+  repository whose owner lookup failed is read as the signed-in account with
+  the report saying why. With one stored `gh` login serving several
+  accounts, `jig budget` now shows the probe's requests per
+  repository-scoped credential, one row for each account's run, rather than
+  under the login itself. **Consumer action:** none.

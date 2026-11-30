@@ -18,20 +18,22 @@
  * - **Updated.** Every pull request and each served pickup repository’s
  *   issues updated inside the window, with their `updatedAt`. An update
  *   the last probes did not see, or saw at
- *   an earlier time, changed. The window starts `PROBE_OVERLAP_MS` before
- *   the last probe, so a change the forge's search index reports late is
+ *   an earlier time, changed. A run's window starts `PROBE_OVERLAP_MS`
+ *   before its quota owner's last read, so a change the forge's search index reports late is
  *   still found, and the probe keeps every time it saw inside the window,
  *   so nothing it saw already counts twice.
  * - **Checks.** Each open pull request's head commit and the state of its
  *   checks. One whose head or state differs from the last probe's changed.
  *
- * A first probe, with nothing seen before, reads the last minute.
+ * A first probe, with nothing seen before, reads the last minute, and so
+ * does the first run of a quota owner the kept state has not seen read.
  *
  * What it keeps is one file, `probe/state.json` under the dispatcher's
  * state directory, written only by a probe that woke what it found (a run
- * without `--apply` writes nothing): the time of the last probe, what it saw,
- * what that run cost on each quota owner's allowance, and each checkout's
- * forge repository, read again once a day.
+ * without `--apply` writes nothing): the time of the last probe, when each
+ * quota owner's run last read (each owner's window starts from its own), what
+ * it saw, what that run cost on each quota owner's allowance, and each
+ * checkout's forge repository, read again once a day.
  *
  * **In the budget.** Every request is the probe's (`inProbe`): recorded in
  * the cost ledger under the caller `probe` and admitted after the forge's
@@ -72,12 +74,15 @@ import {
 import {
   type CredentialReport,
   credentialReports,
+  earliestSince,
   keepRefused,
+  lastRead,
   mergedRead,
   type ProbeCredential,
   type ProbeRefusal,
   probeGroups,
   readGroups,
+  readsAfter,
   SIGNED_IN,
   spendsAfter,
 } from "./change-probe-credentials.ts";
@@ -152,8 +157,14 @@ export interface ProbeForge {
 /** What a probe keeps for the next one. */
 export interface ProbeState {
   v: 1;
-  /** When the last probe that woke what it found read the forge, in epoch milliseconds. */
+  /** When the last probe that woke what it found read the forge, in epoch milliseconds: the time its floor counts from. */
   probedAt: number;
+  /**
+   * When each quota owner's run last read, by owner key, in epoch
+   * milliseconds: a skipped owner keeps its time from before; absent from
+   * older state, where every owner reads from `probedAt`.
+   */
+  probedBy?: Record<string, number>;
   /** Each pull request or issue seen updated inside the window: `slug#number` to its `updatedAt`. */
   updated: Record<string, string>;
   /** Each open pull request's head and checks: `slug#number` to `<head> <state> <digest of each check>`. */
@@ -232,11 +243,24 @@ export function readProbeState(
   return ok({
     v: 1,
     probedAt: value.probedAt,
+    ...probedByOf(value.probedBy),
     updated,
     checks,
     slugs: slugs as ProbeState["slugs"],
     ...spendsOf(value.spend, value.spends),
   });
+}
+
+/** Each owner's last read time, left out when it is not a map; an entry a moment cannot hold is dropped. */
+function probedByOf(value: unknown): { probedBy?: Record<string, number> } {
+  if (!isRecord(value)) return {};
+  return {
+    probedBy: Object.fromEntries(
+      Object.entries(value).filter((entry): entry is [string, number] =>
+        isTime(entry[1]),
+      ),
+    ),
+  };
 }
 
 /** A kept run's cost, `null` when it does not read. */
@@ -303,10 +327,10 @@ function writeProbeState(
   }
 }
 
-/** Where a probe at `now` starts reading, in epoch milliseconds. */
-function windowStart(previous: ProbeState | null, now: number): number {
-  if (previous === null) return now - FIRST_WINDOW_MS;
-  return Math.max(previous.probedAt - PROBE_OVERLAP_MS, now - MAX_WINDOW_MS);
+/** Where a run at `now` starts reading, from when its quota owner's run last read (`null` for never), in epoch milliseconds. */
+function windowStart(last: number | null, now: number): number {
+  if (last === null) return now - FIRST_WINDOW_MS;
+  return Math.max(last - PROBE_OVERLAP_MS, now - MAX_WINDOW_MS);
 }
 
 /** An ISO time to the second, as the forge's search takes it. */
@@ -412,6 +436,7 @@ export interface ProbeReport {
   waiting?: { floorSeconds: number; next: string };
   /** The repositories it read. */
   probed: string[];
+  /** Where the earliest window of its runs started; each credential's own is in `credentials`. */
   since: string | null;
   /** Checkouts whose forge repository did not read, and why: their changes wait for the sweep. */
   unresolved: { path: string; reason: string }[];
@@ -627,11 +652,13 @@ async function probeOnce(
     ...(kept.ok ? {} : { restarted: kept.failure.reason }),
   };
   if (probed.length === 0) return ok(base);
-  const since = searchTime(windowStart(previous, now));
   const groups = await probeGroups(probed, deps.forge);
   const pickups = servedPickupSlugs(machine, found.slugs);
-  const runs = await readGroups(groups, since, pickups, deps.forge);
+  const sinceOf = (group: { owner: string }) =>
+    searchTime(windowStart(lastRead(previous, group.owner), now));
+  const runs = await readGroups(groups, sinceOf, pickups, deps.forge);
   if (!runs.ok) return runs;
+  const since = earliestSince(runs.value) as string;
   const refused = refusedAll({ ...base, since }, runs.value);
   if (refused !== null) return ok(refused);
   const read = mergedRead(runs.value);
@@ -646,6 +673,7 @@ async function probeOnce(
     await applied(report, deps.wake, dir, {
       v: 1,
       probedAt: now,
+      probedBy: readsAfter(previous, runs.value, now),
       updated: decision.updated,
       checks: decision.checks,
       slugs: found.slugs,

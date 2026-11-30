@@ -118,17 +118,33 @@ function credentialLines(credentials: readonly CredentialReport[]): string[] {
   );
 }
 
-/** Each repository not visible to the account its run read with, and whose it was. */
+/** Each repository not visible to the account its run read with, and whose it was; and each read as the signed-in account because its owner lookup failed, and why. */
 function unseenLines(report: ProbeReport): string[] {
-  const credentials = report.credentials ?? [
+  const credentials: Pick<
+    CredentialReport,
+    "account" | "unseen" | "lookupFailed"
+  >[] = report.credentials ?? [
     { account: SIGNED_IN_ACCOUNT, unseen: report.unseen },
   ];
-  return credentials.flatMap((c) =>
-    c.unseen.map(
-      (slug) =>
-        `  ${slug}: not visible to ${c.account}, so its changes wait for the sweep`,
-    ),
-  );
+  return credentials.flatMap((c) => {
+    const failed = new Map(
+      (c.lookupFailed ?? []).map((f) => [f.slug, f.reason]),
+    );
+    const unseen = c.unseen.map((slug) =>
+      failed.has(slug)
+        ? `  ${slug}: ${lookupClause(failed.get(slug))}, which cannot see it; its changes wait for the sweep`
+        : `  ${slug}: not visible to ${c.account}, so its changes wait for the sweep`,
+    );
+    const seen = [...failed]
+      .filter(([slug]) => !c.unseen.includes(slug))
+      .map(([slug, reason]) => `  ${slug}: ${lookupClause(reason)}`);
+    return [...unseen, ...seen];
+  });
+}
+
+/** Why a repository was read as the signed-in account. */
+function lookupClause(reason: string | undefined): string {
+  return `its account's owner lookup failed (${reason}), so it was read as ${SIGNED_IN_ACCOUNT}`;
 }
 
 /** Each change and how each of its checkouts' wakes went, or that nothing changed. */
