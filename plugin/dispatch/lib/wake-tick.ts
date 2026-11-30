@@ -76,11 +76,14 @@ function environment(drop: RegExp): Record<string, string> {
   );
 }
 
+/** What a tick a detached waiter runs names as its starter. */
+const WAKE_STARTER = "wake";
+
 /**
- * `env` naming the wake's requesters as what started the tick
- * (`tick-starter.ts`), `wake` until the run knows them: it holds even when
- * the command sets its own launcher role on the way, and replaces the
- * starter of the session that asked.
+ * `env` naming what started the tick (`tick-starter.ts`): the wake waiter,
+ * `wake`, or the requester whose own process is the waiter (`local`, the
+ * local loop). It holds even when the command sets its own launcher role on
+ * the way, and replaces the starter of the session that asked.
  */
 function woken(
   env: Record<string, string>,
@@ -210,13 +213,14 @@ async function systemdTimer(
 /** How the waiter runs the tick for the repository at `path`. */
 export async function tickCall(
   path: string,
+  by: string = WAKE_STARTER,
 ): Promise<Outcome<TickCall, "unstarted">> {
   const test = testCommand();
   if (!test.ok) return test;
   if (test.value !== null)
     return ok({
       argv: [...test.value, ...tickArgs(path)],
-      env: woken(environment(LINE_VARIABLE)),
+      env: woken(environment(LINE_VARIABLE), [by]),
       timeoutSec: DEFAULT_DEADLINE_SEC,
     });
   let installed: Awaited<ReturnType<typeof installedTimer>>;
@@ -237,12 +241,12 @@ export async function tickCall(
         : `the installed timer does not read: ${installed.failure.reason}`,
       installed.failure.cause,
     );
-  if (installed.value === null) return ownCall(path);
-  return ok(timerCall(installed.value, path));
+  if (installed.value === null) return ownCall(path, by);
+  return ok(timerCall(installed.value, path, by));
 }
 
 /** The tick for a machine with no installed timer: this checkout's own `jig.ts`. */
-function ownCall(path: string): Outcome<TickCall, "unstarted"> {
+function ownCall(path: string, by: string): Outcome<TickCall, "unstarted"> {
   const machine = readMachineConfig();
   if (!machine.ok)
     return failed(
@@ -258,7 +262,7 @@ function ownCall(path: string): Outcome<TickCall, "unstarted"> {
       JIG,
       ...tickArgs(path),
     ],
-    env: woken(environment(LINE_VARIABLE)),
+    env: woken(environment(LINE_VARIABLE), [by]),
     timeoutSec:
       (machine.value === null
         ? DEFAULT_DEADLINE_SEC
@@ -270,13 +274,17 @@ function ownCall(path: string): Outcome<TickCall, "unstarted"> {
 function timerCall(
   timer: { prefix: string[]; env: Record<string, string>; unset?: string[] },
   path: string,
+  by: string,
 ): TickCall {
   const deadline = Number(timer.env.JIG_LAUNCHER_DEADLINE_SEC);
-  const env = woken({
-    ...environment(SESSION_VARIABLE),
-    ...timer.env,
-    JIG_LAUNCHER_ROLE: "wake",
-  });
+  const env = woken(
+    {
+      ...environment(SESSION_VARIABLE),
+      ...timer.env,
+      JIG_LAUNCHER_ROLE: "wake",
+    },
+    [by],
+  );
   for (const name of timer.unset ?? [])
     if (!(name in timer.env)) delete env[name];
   return {
@@ -325,16 +333,15 @@ function startWaiter(path: string, dir: string): void {
 }
 
 /**
- * Ask for a tick of the machine-file repository at `path` soon, saying why
- * (`reason`, which the waiter's log names) and who asks (`requester`, the
- * tick's `startedBy`: `wake:send`, `probe:forge`): when it can start, when
- * idle and no sooner than a minute after the last start; or why the request
- * could not be recorded.
+ * Ask for a tick of the machine-file repository at `path` soon, saying who
+ * asks and why (`reason`, which the waiter's log names): when it can start,
+ * when idle and no sooner than a minute after the last start; or why the
+ * request could not be recorded.
  */
 export function wakeTick(
   path: string,
   reason: string,
-  requester: string,
+  requester: string = WAKE_STARTER,
 ): Outcome<"now" | "soon", "failed"> {
   const dir = tickWakeDir(path);
   return attempt("failed", "the wake did not record", () => {
@@ -350,21 +357,23 @@ export function wakeTick(
  * process, returning once it ends: for a caller a scheduler runs, which ends
  * every process a job leaves behind (systemd stops the job's whole control
  * group), so a detached waiter would not outlive it. `elsewhere` when another
- * waiter takes the request; otherwise how the waiter ended.
+ * waiter takes the request; otherwise how the waiter ended. The ticks this
+ * waiter runs name `by` as what started them: the requester, as a wake
+ * records no requester of its own.
  */
 export async function wakeTickHere(
   path: string,
   reason: string,
-  requester: string,
+  by: string = WAKE_STARTER,
 ): Promise<Outcome<WaitEnd, "failed">> {
   const dir = tickWakeDir(path);
   const requested = attempt("failed", "the wake did not record", () =>
-    requestWake(dir, undefined, reason, requester),
+    requestWake(dir, undefined, reason, by),
   );
   if (!requested.ok) return requested;
   if (!requested.value.startWaiter) return ok("elsewhere");
   try {
-    return ok(await waiterMain(path));
+    return ok(await waiterMain(path, by));
   } catch (error) {
     const thrown = error instanceof Error ? error.message : String(error);
     return failed("failed", `the waiter did not run: ${thrown}`, error);
@@ -372,7 +381,10 @@ export async function wakeTickHere(
 }
 
 /** The waiter: run the repository's tick under the wake's rule, then exit. */
-async function waiterMain(path: string): Promise<WaitEnd> {
+async function waiterMain(
+  path: string,
+  by: string = WAKE_STARTER,
+): Promise<WaitEnd> {
   const dir = tickWakeDir(path);
   // The log keeps the last few wakes: one past its bound starts over.
   if (
@@ -386,14 +398,13 @@ async function waiterMain(path: string): Promise<WaitEnd> {
     busy: LOCK_HELD_EXIT,
     note,
     prepare: async () => {
-      const call = await tickCall(path);
+      const call = await tickCall(path, by);
       if (!call.ok) return call;
       prepared = call.value;
       return ok(undefined);
     },
     run: async (taken) => {
       const { argv, timeoutSec } = prepared;
-      // The tick names every requester of the requests it takes.
       const env = woken(
         prepared.env,
         requestRequesters(dir, taken, WAKE_CAUSE),

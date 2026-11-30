@@ -18,7 +18,9 @@
  * `jig dispatch clear` removes a launch record only a person can settle;
  * `jig dispatch attach` follows a process run's output or takes the run over;
  * `jig dispatch probe` reads the forge for what changed since the last probe
- * and, with `--apply`, wakes those repositories' ticks; `jig dispatch check`
+ * and, with `--apply`, wakes those repositories' ticks; `jig dispatch local`
+ * reads this host alone and, with `--apply`, writes the local view and wakes
+ * the ticks it saw something for; `jig dispatch check`
  * checks the configuration a tick reads from a repository, for its CI.
  */
 import { basename, dirname } from "node:path";
@@ -69,6 +71,8 @@ import {
 import { elapsed, formatReceipt } from "./lib/report.ts";
 import { markerMain } from "./marker.ts";
 import { probeMain } from "./probe-command.ts";
+import { localMain } from "./local-command.ts";
+import { local, localIntervalValue, probe } from "./cli-loops.ts";
 import { sweepsMain } from "./sweeps-command.ts";
 import { readReceipt, receiptPaths, type TickReceipt } from "./receipts.ts";
 import { upgradeLine } from "../runtime/upgrade-record.ts";
@@ -176,6 +180,14 @@ const installation = (wholeMinutes: boolean) =>
         multiple(
           option("--interval", intervalValue(wholeMinutes), {
             description: message`How often the timer runs, in whole minutes (5m, 1h). Without it, the machine file's interval, else five minutes. The last one given wins.`,
+          }),
+        ),
+        (values) => values.at(-1),
+      ),
+      localIntervalMs: map(
+        multiple(
+          option("--local-interval", localIntervalValue, {
+            description: message`How often the local loop's timer runs, in whole seconds, minutes or hours (30s, 1m), from 10s to 1h. Without it, the machine file's local_loop.interval, else 30 seconds. Cron runs it at whole minutes. The last one given wins.`,
           }),
         ),
         (values) => values.at(-1),
@@ -444,23 +456,6 @@ const attach = command(
   },
 );
 
-const probe = command(
-  "probe",
-  object({
-    action: constant("probe"),
-    apply: option("--apply", {
-      description: message`Wake the tick of each repository that changed, and keep what the probe saw for the next one. Without it, the probe only says what it would wake, and writes nothing.`,
-    }),
-    json: option("--json", {
-      description: message`Print the probe's report as JSON.`,
-    }),
-  }),
-  {
-    brief: message`Read the forge once for what changed since the last probe, and wake those repositories' ticks.`,
-    description: message`One search over every repository the machine file dispatches: the pull requests updated since the last probe and every open one's checks. With --apply, each repository where something changed has its tick woken, under the rule jig send's wakes follow; its own timer runs it every minute. A forge that does not read wakes nothing and exits 1.`,
-  },
-);
-
 /** A whole number of `min` or more, for `metavar`. */
 const wholeValue = (
   metavar: "DAYS" | "COUNT",
@@ -545,7 +540,7 @@ const dashboard = command(
 
 /**
  * `jig dispatch`: one tick by default, with `result`, `report`, `marker`, `labels`, `check`, `dashboard`,
- * `log`, `line`, `clear`, `attach` and `probe` as its subcommands. Its `install` and `receipts`
+ * `log`, `line`, `clear`, `attach`, `probe` and `local` as its subcommands. Its `install` and `receipts`
  * subcommands do what the lifecycle verbs `jig install dispatch` and
  * `jig receipts dispatch` do, and stay for the command lines that use them,
  * hidden from help.
@@ -568,8 +563,8 @@ const dispatch = (wholeMinutes: boolean) =>
         line,
         clear,
         attach,
-        // The change probe and the sweep count, the refresh cadences' commands; nested, as `or` takes at most fifteen.
-        or(probe, sweeps),
+        // `or` takes at most fifteen parsers: the two loops and the sweep count share one place.
+        or(or(probe, local), sweeps),
         tick,
       ),
       {
@@ -917,93 +912,26 @@ function runAction(args: RunAction): number | Promise<number> {
   return attachMain(args.record, { takeOver: args.takeOver });
 }
 
-/** The refresh cadences' subcommands: the change probe and the sweep count. */
-function cadenceAction(
-  args: Extract<Subcommand, { action: "probe" | "sweeps" }>,
-): number | Promise<number> {
-  if (args.action === "probe")
-    return probeMain({ apply: args.apply, json: args.json }, machineFile());
-  return sweepsMain({
-    json: args.json,
-    ...(args.days === undefined ? {} : { days: args.days }),
-    ...(args.threshold === undefined ? {} : { threshold: args.threshold }),
-  });
+type LoopAction = Extract<Subcommand, { action: "probe" | "local" | "sweeps" }>;
+
+const LOOP_ACTIONS: ReadonlySet<string> = new Set(["probe", "local", "sweeps"]);
+
+function isLoopAction(args: Subcommand): args is LoopAction {
+  return LOOP_ACTIONS.has(args.action);
 }
 
-type RecordAction = Extract<
-  Subcommand,
-  { action: "result" | "report" | "release-owed" }
->;
-
-const RECORD_ACTIONS: ReadonlySet<string> = new Set([
-  "result",
-  "report",
-  "release-owed",
-]);
-
-function isRecordAction(args: Subcommand): args is RecordAction {
-  return RECORD_ACTIONS.has(args.action);
-}
-
-/** The subcommands that settle a record created for one dispatcher run. */
-function recordAction(args: RecordAction): number | Promise<number> {
-  if (args.action === "result")
-    return guardedResult(args.record, args.token, () =>
-      sessionResultMain(args),
-    );
-  if (args.action === "report")
-    return reportFileMain(args.record, args.token, args.file);
-  return releaseOwedMain(
-    args.record,
-    args.token,
-    args.tag,
-    args.item,
-    args.state,
-  );
-}
-
-type ObservationAction = Extract<Subcommand, { action: "receipts" | "log" }>;
-type OtherSubcommandAction = Exclude<Subcommand, RecordAction>;
-
-const OBSERVATION_ACTIONS: ReadonlySet<string> = new Set(["receipts", "log"]);
-
-function isObservationAction(args: Subcommand): args is ObservationAction {
-  return OBSERVATION_ACTIONS.has(args.action);
-}
-
-/** The read-only commands that show receipts or the dispatcher log. */
-function observationAction(args: ObservationAction): number {
-  if (args.action === "receipts") return showReceipts(args.runId);
-  enterReader();
-  return logMain({
-    jsonl: args.jsonl,
-    acceptance: args.acceptance,
-    ...(args.since === undefined ? {} : { since: args.since }),
-  });
-}
-
-/** Every subcommand that does not settle a run record. */
-function otherSubcommandAction(
-  args: OtherSubcommandAction,
-  script: string,
-): number | Promise<number> {
-  if (isObservationAction(args)) return observationAction(args);
-  if (isRunAction(args)) return runAction(args);
-  if (args.action === "probe" || args.action === "sweeps")
-    return cadenceAction(args);
-  if (args.action === "dashboard") return dashboardAction(args, script);
-  if (isRepositoryAction(args)) return repositoryAction(args);
-  // `install`. A removal needs no machine file: a broken one must not keep the timer installed.
-  return installDispatch(
-    {
-      intervalMs: args.intervalMs ?? null,
-      confirm: args.confirm,
-      uninstall: args.uninstall,
-      env: args.env,
-    },
-    script,
-    args.uninstall ? null : machineFile(),
-  );
+/** The refresh cadences: the change probe, the local loop and the sweep count. */
+function loopMain(args: LoopAction): number | Promise<number> {
+  if (args.action === "sweeps")
+    return sweepsMain({
+      json: args.json,
+      ...(args.days === undefined ? {} : { days: args.days }),
+      ...(args.threshold === undefined ? {} : { threshold: args.threshold }),
+    });
+  const options = { apply: args.apply, json: args.json };
+  return args.action === "probe"
+    ? probeMain(options, machineFile())
+    : localMain(options, machineFile());
 }
 
 /** A subcommand's run: everything but the tick. */
@@ -1011,9 +939,52 @@ function subcommandMain(
   args: Subcommand,
   script: string,
 ): number | Promise<number> {
-  return isRecordAction(args)
-    ? recordAction(args)
-    : otherSubcommandAction(args, script);
+  if (args.action === "result")
+    return guardedResult(args.record, args.token, () =>
+      sessionResultMain(args),
+    );
+  if (args.action === "report")
+    return reportFileMain(args.record, args.token, args.file);
+  if (args.action === "release-owed")
+    return releaseOwedMain(
+      args.record,
+      args.token,
+      args.tag,
+      args.item,
+      args.state,
+    );
+  if (args.action === "receipts") return showReceipts(args.runId);
+  if (args.action === "log") {
+    enterReader();
+    return logMain({
+      jsonl: args.jsonl,
+      acceptance: args.acceptance,
+      ...(args.since === undefined ? {} : { since: args.since }),
+    });
+  }
+  if (isRunAction(args)) return runAction(args);
+  if (isLoopAction(args)) return loopMain(args);
+  if (args.action === "dashboard") return dashboardAction(args, script);
+  if (isRepositoryAction(args)) return repositoryAction(args);
+  return installAction(args, script);
+}
+
+/** `install`. A removal needs no machine file: a broken one must not keep the timer installed. */
+function installAction(
+  args: Extract<Subcommand, { action: "install" }>,
+  script: string,
+): Promise<number> {
+  return installDispatch(
+    {
+      intervalMs: args.intervalMs ?? null,
+      localIntervalMs: args.localIntervalMs ?? null,
+      confirm: args.confirm,
+      uninstall: args.uninstall,
+      env: args.env,
+    },
+    script,
+    args.uninstall ? null : machineFile(),
+  );
 }
 
 export async function dispatchMain(

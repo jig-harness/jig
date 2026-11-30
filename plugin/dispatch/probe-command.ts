@@ -46,12 +46,17 @@ export interface ProbeOptions {
   json: boolean;
 }
 
-/** Wake the tick of the checkout at `path` and wait for it, saying how the waiter ended. */
-async function wakeHere(
+/**
+ * Wake the tick of the checkout at `path` and wait for it, saying how the
+ * waiter ended; the ticks it runs name `by` as their starter. A failure is
+ * a wake that did not record.
+ */
+export async function wakeHere(
   path: string,
   reason: string,
+  by: string = PROBE_REQUESTER,
 ): Promise<Outcome<string, "failed">> {
-  const woke = await wakeTickHere(path, reason, PROBE_REQUESTER);
+  const woke = await wakeTickHere(path, reason, by);
   if (!woke.ok) return woke;
   switch (woke.value) {
     case "elsewhere":

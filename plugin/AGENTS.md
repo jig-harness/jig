@@ -85,7 +85,8 @@ here reaches every repository at once.
   (`timer`, or the launcher's role, unless a caller set it already: the
   wake waiter sets the requesters of the requests it takes, `wake` for one
   that names none), which the tick records on its receipt (`timer` as
-  `sweep`) and on each launch record it writes. Those
+  `sweep`) and on each launch record it writes. The local loop's request
+  names `local`. Those
   command lines, that line and those variables keep their meaning across
   releases as well.
 - **Failures are values; a throw is a defect**

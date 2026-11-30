@@ -8,7 +8,7 @@
  *   upgrade first. A receipt an earlier release wrote says `timer`, which
  *   reads as `sweep`;
  * - `command`: the `jig` command a person or a script ran;
- * - `local`: the local loop (reserved for it; nothing sets it yet);
+ * - `local`: the local loop;
  * - `probe:<service>`: the tick a change probe woke, by the service it
  *   asked (`probe:forge`; later `probe:linear`, `probe:jira`, `probe:hub`);
  * - `wake:<requester>`: the tick a wake woke, by who asked (`wake:send`,

@@ -1084,18 +1084,22 @@ make, use the entry's term instead.
   directories, letting several agents work different branches of the same repo
   in parallel on one machine. *Avoid*: workspace for the checkout itself; a
   workspace is what a *workspace provider* opens around a worktree.
-- **Local loop** — planned: the dispatcher's fastest refresh, which reads
-  only the host it runs on (the load and memory, whether a recorded run's
-  processes are still alive, whether a session ended), calls nothing outside
-  it and so spends no *budget*. It would show what it read on the dashboard
-  and wake a repository's tick when a run ended or memory freed, and never
-  start a stage, since a launch is admitted only under the tick's own lock
+- **Local loop** — the dispatcher's fastest refresh, `jig dispatch local
+  --apply`, run by its own timer every 30 seconds unless the machine file
+  says otherwise: it reads only the host it runs on (the load and memory,
+  whether a recorded run's processes are still alive, whether a session
+  ended), calls nothing outside it and so spends no *budget*. It writes what
+  it read as the *local view* and wakes a repository's tick, once, when a run
+  ended with no end recorded, a session ended while its launch record is
+  open, or a launch held for load could now start; it never starts a stage,
+  since a launch is admitted only under the tick's own lock
   ([the dispatcher's refresh cadences](design/dark-factory-dispatch.md#refresh-cadences)).
-- **Local view** — planned: the one record the *local loop* writes in the
-  dispatcher's state database: each gauge's fill, whether each recorded run's
-  processes are alive, and each session's state, every value stamped with the
-  time it was read. The dashboard shows it beside the last tick's record; it
-  is for showing and waking, never an input to admitting a launch
+- **Local view** — the one record the *local loop* writes in the
+  dispatcher's state database: each gauge's fill and the gauge that binds,
+  whether each recorded run's processes are alive or gone, and each
+  session's state, every value stamped with the time it was read. The
+  dashboard shows it beside the last tick's record, each with its age; it is
+  for showing and waking, never an input to admitting a launch
   ([the dispatcher's refresh cadences](design/dark-factory-dispatch.md#refresh-cadences)).
 - **Probe share** — the part of a limit's hourly allowance (`probe_share`,
   default a tenth) that the dispatcher's change probes together may spend,
