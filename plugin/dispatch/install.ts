@@ -351,6 +351,28 @@ function localNote(change: JobChange): string | null {
   );
 }
 
+/** Print each job's preview, the probes' floors and the loop's cron note; false when a preview could not be built. */
+function printPreviews(
+  changes: JobChange[],
+  probes: ReturnType<typeof installedProbes>,
+): boolean {
+  for (const change of changes) {
+    const preview = jobPreviewOutcome(change.spec, change.remove);
+    if (!preview.ok) {
+      console.error(preview.failure.reason);
+      return false;
+    }
+    console.log(preview.value);
+  }
+  for (const probe of probes.intervals)
+    console.log(
+      `${probeLine(probe, true)}${probes.unread === null ? "" : `; the last run's cost could not be read (${probes.unread}), so the floor is the estimate's`}`,
+    );
+  const note = localNote(changes.at(-1) as JobChange);
+  if (note !== null) console.log(note);
+  return true;
+}
+
 export async function installDispatch(
   options: InstallOptions,
   script: string,
@@ -381,20 +403,7 @@ export async function installDispatch(
     },
     localChange(options, machine, captured),
   ];
-  for (const change of changes) {
-    const preview = jobPreviewOutcome(change.spec, change.remove);
-    if (!preview.ok) {
-      console.error(preview.failure.reason);
-      return 1;
-    }
-    console.log(preview.value);
-  }
-  for (const probe of probes.intervals)
-    console.log(
-      `${probeLine(probe, true)}${probes.unread === null ? "" : `; the last run's cost could not be read (${probes.unread}), so the floor is the estimate's`}`,
-    );
-  const note = localNote(changes.at(-1) as JobChange);
-  if (note !== null) console.log(note);
+  if (!printPreviews(changes, probes)) return 1;
   if (!options.confirm) {
     console.log("Preview only. Repeat with --yes to write the jobs.");
     return 0;

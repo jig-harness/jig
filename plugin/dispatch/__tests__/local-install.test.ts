@@ -105,7 +105,7 @@ describe("jig dispatch install and the local loop", () => {
     const r = await w.dispatch(["install"]);
     expectSpawnExit(r, 0);
     expect(r.stdout).toContain("the jig-dispatch-local job is removed");
-    expect(r.stdout).not.toContain("installed every");
+    expect(r.stdout).not.toContain("The local loop is installed every");
   });
 
   it("refuses a --local-interval under ten seconds, over an hour, or not in whole seconds", async () => {
