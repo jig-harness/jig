@@ -425,7 +425,20 @@ export function writeRecord(record: LaunchRecord, root = stateRoot()): void {
     if (release !== undefined) tick.release = release;
   }
   // What started the tick that launched it is the first write's, as the release is.
-  if (tick.startedBy === undefined && stored === null) {
+  // Later lifecycle rewrites receive the original record object, so recover the
+  // first value from storage rather than silently dropping its attribution.
+  if (stored !== null) {
+    try {
+      const found: unknown = JSON.parse(stored.record);
+      if (isMapping(found) && typeof found.startedBy === "string")
+        tick.startedBy = found.startedBy;
+    } catch (error) {
+      swallow(
+        error,
+        "a stored launch record does not read; it names no starter",
+      );
+    }
+  } else if (tick.startedBy === undefined) {
     const startedBy = currentTickStarter();
     if (startedBy !== undefined) tick.startedBy = startedBy;
   }

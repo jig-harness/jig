@@ -154,7 +154,7 @@ export function supportedInterval(
 
 /** Whether a receipt's own `startedBy` says `sweep`, as this release writes it, rather than an earlier release's `timer`. */
 function writtenAsSweep(startedBy: string | undefined): boolean {
-  return (startedBy ?? "").split(",").some((cause) => cause.trim() === "sweep");
+  return startedBy?.trim() === "sweep";
 }
 
 /** The whole days of `[sinceMs, untilMs)` the evidence covers: from the oldest sweep receipt this release wrote. */
@@ -176,7 +176,10 @@ function byCause(
   ticks: readonly TickStart[],
   inWindow: (ms: number) => boolean,
 ): Record<string, number> {
-  const counts: Record<string, number> = {};
+  const counts: Record<string, number> = Object.create(null) as Record<
+    string,
+    number
+  >;
   for (const tick of ticks) {
     if (!inWindow(tick.startedMs)) continue;
     const causes = tickCauses(tick.startedBy);
@@ -211,12 +214,10 @@ export function countSweeps(
     sweepLaunches: sweeps.length,
     unwoken,
     threshold,
-    supportedMin: supportedInterval(
-      unwoken.length,
-      coveredDays,
-      days,
-      threshold,
-    ),
+    supportedMin:
+      unread.receipts + unread.records > 0
+        ? null
+        : supportedInterval(unwoken.length, coveredDays, days, threshold),
     unread,
   };
 }
@@ -228,6 +229,8 @@ function tickOf(path: string): TickStart | "held" | "unread" {
   if (receipt.lockHeldBy !== undefined) return "held";
   const startedMs = parseMs(receipt.startedAt);
   if (!Number.isFinite(startedMs)) return "unread";
+  if (receipt.startedBy !== undefined && typeof receipt.startedBy !== "string")
+    return "unread";
   return {
     startedMs,
     startedBy: receipt.startedBy,
@@ -298,6 +301,7 @@ function launchOf(text: string): LaunchStart | null {
 /** The launch records created at or after `fromMs`, as the count reads them, and how many did not read. */
 function readLaunchStarts(
   fromMs: number,
+  untilMs: number,
   root: string,
 ): { launches: LaunchStart[]; unread: number } {
   const db = existingStateDb(root);
@@ -305,9 +309,9 @@ function readLaunchStarts(
   // Times are stored in one ISO form, so a text comparison selects by time.
   const rows = db
     .query(
-      "SELECT record FROM launches WHERE record IS NOT NULL AND created_at >= ?",
+      "SELECT record FROM launches WHERE record IS NOT NULL AND created_at >= ? AND created_at < ?",
     )
-    .all(isoFromMs(fromMs)) as { record: string }[];
+    .all(isoFromMs(fromMs), isoFromMs(untilMs)) as { record: string }[];
   const launches: LaunchStart[] = [];
   let unread = 0;
   for (const { record } of rows) {
@@ -332,7 +336,7 @@ export function sweepCount(
     () => {
       // A day before the window, for the sweep before a launch at its start.
       const read = readTickStarts(sinceMs - DAY_MS, root);
-      const stored = readLaunchStarts(sinceMs, root);
+      const stored = readLaunchStarts(sinceMs, untilMs, root);
       return countSweeps(
         read.ticks,
         stored.launches,

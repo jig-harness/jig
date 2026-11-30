@@ -472,6 +472,7 @@ const wholeValue = (
   parse: (input) =>
     /^[0-9]+$/.test(input) &&
     Number.isSafeInteger(Number(input)) &&
+    Number(input) <= 100_000 &&
     Number(input) >= min
       ? { success: true, value: Number(input) }
       : {
