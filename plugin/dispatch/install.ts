@@ -5,8 +5,10 @@
  * timer, a launchd job, or a crontab line), and beside it two more: the
  * change probe's, which runs `jig dispatch probe --apply` every minute
  * (`lib/change-probe.ts`) unless the machine file sets `change_probe:
- * false`; when configured per service, its forge interval is raised to the
- * floor the probe share puts under it (`lib/probe-floor.ts`). It prints each
+ * false`, and the Linear probe's, `jig dispatch probe --service linear
+ * --apply` (`lib/change-probe-linear.ts`), where it runs
+ * (`lib/probe-intervals.ts`); each interval is raised to the floor the
+ * probe share puts under it (`lib/probe-floor.ts`). It prints each
  * probe's configured interval, floor and installed interval, and why one
  * was raised. The local loop runs `jig dispatch local --apply`
  * every `local_loop.interval` (`local-command.ts`; `--local-interval` in
@@ -54,6 +56,7 @@ import {
   updateJob,
 } from "../runtime/scheduler.ts";
 import { probeRoot } from "./lib/change-probe.ts";
+import { linearProbeRoot } from "./lib/linear-scopes.ts";
 import { probeLine } from "./lib/probe-floor.ts";
 import { hostProbeIntervals } from "./lib/probe-intervals.ts";
 import {
@@ -165,6 +168,32 @@ export function probeJobSpec(
           deadlineSec:
             WAKE_ATTEMPTS * (tick.deadlineSec + WAKE_SPACING_MS / 1000),
         }),
+  };
+}
+
+/**
+ * The Linear change probe's job, every `minutes`: an instance of the probe
+ * job with its own name, state directory and interval, running
+ * `jig dispatch probe --service linear --apply`, and the waiter of the
+ * ticks it wakes, as the forge's is.
+ */
+export function linearProbeJobSpec(
+  machine: MachineConfig | null = null,
+  env: NodeJS.ProcessEnv = process.env,
+  captured: Record<string, string> = {},
+  minutes = 1,
+): JobSpec {
+  return {
+    ...probeJobSpec(machine, env, captured, minutes),
+    name: "jig-dispatch-probe-linear",
+    label: "dev.jig.dispatch-probe-linear",
+    description: "Jig dispatcher Linear change probe",
+    timerDescription:
+      minutes === 1
+        ? "Jig dispatcher Linear change probe every minute"
+        : `Jig dispatcher Linear change probe every ${minutes} minutes`,
+    stateRoot: linearProbeRoot(),
+    args: ["dispatch", "probe", "--service", "linear", "--apply"],
   };
 }
 
@@ -387,6 +416,7 @@ export async function installDispatch(
     );
   const probes = installedProbes(machine, options.uninstall);
   const forge = probes.intervals.find((p) => p.service === "forge");
+  const linear = probes.intervals.find((p) => p.service === "linear");
   const changes: JobChange[] = [
     {
       spec: dispatchJobSpec(
@@ -400,6 +430,10 @@ export async function installDispatch(
     {
       spec: probeJobSpec(machine, process.env, captured, forge?.minutes),
       remove: options.uninstall || forge === undefined,
+    },
+    {
+      spec: linearProbeJobSpec(machine, process.env, captured, linear?.minutes),
+      remove: options.uninstall || linear === undefined,
     },
     localChange(options, machine, captured),
   ];
