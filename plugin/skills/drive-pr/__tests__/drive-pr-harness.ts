@@ -174,10 +174,7 @@ export interface Fixture {
   ciHeld?: boolean;
   /** Create an untracked file during set-verified's first exact PR snapshot. */
   dirtyOnFinalVerify?: boolean;
-  /**
-   * Leave out the successful runs of the required checks the fixture lists
-   * below `checkRuns`, so `checkRuns` holds every run of them.
-   */
+  /** Add no successful required-check runs: `checkRuns` holds all of them. */
   withoutRequiredSuccess?: boolean;
   /** check-runs on `head`. Omit the reviewer entry to model modes 2 and 4. */
   checkRuns?: Array<{
@@ -1938,9 +1935,7 @@ if [ "\${1:-}" = "pr" ] && [ "\${2:-}" = "edit" ]; then
   done
   [ -n "$action" ] || { echo "gh-stub: unsupported pr edit" >&2; exit 1; }
   remove_failed=0
-  if [ "$action" = "unlabeled" ] && [ -f "$F/remove-label-fails" ]; then
-    remove_failed=1
-  fi
+  [ "$action" = "unlabeled" ] && [ -f "$F/remove-label-fails" ] && remove_failed=1
   if [ "$action" = "labeled" ]; then
     jq '.labels = ((.labels + [{name:"ci:hold"}]) | unique_by(.name))' "$F/pr-view.json" > "$F/pr-view.json.tmp"
   else

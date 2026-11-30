@@ -284,7 +284,7 @@ describe("drive.ts loop control", () => {
         ],
         scratchClean.dir,
       );
-      expect(seeded.exitCode).toBe(0);
+      expectSpawnExit(seeded, 0);
       rmSync(join(scratchClean.dir, ".context"), {
         recursive: true,
         force: true,
