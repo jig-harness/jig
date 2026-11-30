@@ -295,7 +295,12 @@ a shape [M13](https://github.com/jig-harness/jig/blob/main/modules/M13-pipeline-
 forbids) is judged by its newest run that is not a skip: a queued or
 running run is still waited for, a cancelled one is left to the cancelled-run
 recovery, and a check with only skipped runs keeps the wait. After a release,
-the newest run is judged, and a skip there is never complete.
+completed skips are looked past only to a successful run that started after
+the release and above the check-run watermark (each label change adds a newer
+skip on a repository whose CI mirrors results on label events); otherwise the
+newest run is judged, a held run never witnesses, and a skip is never
+complete. The final-CI proof, the verified-state check and the precondition
+for re-adding the hold read the same rule.
 When no hold label is live or owned and the checks the hold waits for have
 not completed, `ensure` reads the PR's mergeability. GitHub runs no
 `pull_request` CI on a PR that conflicts with its base, so on a `CONFLICTING`

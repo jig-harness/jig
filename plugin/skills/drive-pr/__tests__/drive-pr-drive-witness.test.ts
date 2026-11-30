@@ -23,6 +23,7 @@ import {
   state,
 } from "./drive-loop-harness.ts";
 import { skipsOnWindows } from "../../../../lib/test-helpers/windows-skip.ts";
+import { expectSpawnExit } from "../../../../lib/test-helpers/expect-spawn-exit.ts";
 
 const writeFixture = (f: Parameters<typeof rawFixture>[0]) =>
   rawFixture(f, scratchClean.dir);
@@ -218,6 +219,90 @@ describe("drive.ts loop control", () => {
       expect(r.stderr).toContain("verdict has stayed 'pending: tests'");
       expect(r.stderr).not.toContain("stopping for /fix-ci");
       expect(r.stderr).not.toContain("RAN_THE_PASS");
+    },
+  );
+
+  it.skipIf(skipLongDriveFixture)(
+    "converges when the required checks passed after the release and then gained label events' skips, and again on a re-arm",
+    async () => {
+      // A repository whose CI mirrors results on label events: each label
+      // change adds a newer completed skip of every required check on the
+      // unchanged head. The harness lists these skips above the required
+      // checks' successful runs, and the release moves both past the
+      // watermark, so each check's newest run after the release is a skip
+      // that follows a fresh success.
+      const labelSkip = (name: string): CheckRunFixture => ({
+        name,
+        status: "completed",
+        conclusion: "skipped",
+        app: "github-actions",
+        started: "2026-09-10T10:03:00Z",
+      });
+      const { dir, stateDir } = writeFixture({
+        threads: [],
+        head: scratchClean.head,
+        reviewedSha: scratchClean.head,
+        ciHeld: true,
+        checkRuns: [
+          REVIEWER_RUN,
+          DORMANT_ARM,
+          labelSkip("code-quality-and-build"),
+          labelSkip("tests"),
+          labelSkip("Schema gate"),
+        ],
+      });
+      writeFileSync(
+        join(dir, "timeline.json"),
+        JSON.stringify([
+          {
+            node_id: "LE_1",
+            event: "labeled",
+            label: { name: "ci:hold" },
+            actor: { login: "drive-user" },
+            created_at: "2026-09-10T09:59:00Z",
+          },
+        ]),
+      );
+      const seeded = await state(
+        stateDir,
+        [
+          "set-ci-hold",
+          "999",
+          "--set",
+          "held",
+          "--event-id",
+          "LE_1",
+          "--head",
+          scratchClean.head,
+          "--actor-name",
+          "drive-user",
+          "--created-at",
+          "2026-09-10T09:59:00Z",
+          "--check-run-watermark",
+          "10000",
+        ],
+        scratchClean.dir,
+      );
+      expect(seeded.exitCode).toBe(0);
+      rmSync(join(scratchClean.dir, ".context"), {
+        recursive: true,
+        force: true,
+      });
+      const drive = () =>
+        runDriveIn(
+          dir,
+          stateDir,
+          ["--keep-draft", "--no-head-sync", "--", ...PASS_LOUD],
+          undefined,
+          { env: { DRIVE_PR_FINAL_CI_WITNESS_POLLS: "1" } },
+        );
+      for (const r of [await drive(), await drive()]) {
+        expect(r.stderr).not.toContain(
+          "no fresh exact-head required-check witness",
+        );
+        expectSpawnExit(r, 0);
+        expect(r.stderr).not.toContain("RAN_THE_PASS");
+      }
     },
   );
 });

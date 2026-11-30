@@ -36,7 +36,10 @@ function withNewerRun(
   return JSON.stringify([page]);
 }
 
-function fakeGh(checkRunsJson: string): { bin: string; stateDir: string } {
+function fakeGh(
+  checkRunsJson: string,
+  timelineJson = "[[]]",
+): { bin: string; stateDir: string } {
   const root = mkdtempSync(join(tmpdir(), "drive-pr-ci-hold-skips-"));
   const bin = join(root, "bin");
   const stateDir = scopedStateDir(join(root, "state"));
@@ -48,7 +51,7 @@ case "$1" in
   pr) printf '%s\\n' '{"state":"OPEN","headRefOid":"${HEAD}","labels":[]}' ;;
   api)
     case "$*" in
-      *timeline*) printf '%s\\n' '[[]]' ;;
+      *timeline*) printf '%s\\n' '${timelineJson}' ;;
       *'/status?'*) printf '%s\\n' '[{"statuses":[]}]' ;;
       *) printf '%s\\n' '${checkRunsJson}' ;;
     esac ;;
@@ -138,6 +141,47 @@ describe("ci-hold.ts final-ready with skipped runs and strict proof timing", () 
     },
   );
 
+  /** A released hold whose required checks then gained a label event's skip. */
+  const released = (prior: string, status: string, newer: string | null) => {
+    const gh = fakeGh(withNewerRun(prior, status, newer), RELEASED_TIMELINE);
+    seedReleasedHold(gh.stateDir);
+    return gh;
+  };
+
+  it("after a release, is ready on the passing post-release run when a label event's skip follows it", () => {
+    const { bin, stateDir } = released("success", "completed", "skipped");
+    for (const strict of [false, true]) {
+      const result = invoke(bin, stateDir, strict);
+      expectSpawnExit(result, 0);
+      // After a release, final-ready reports the release's time.
+      expect(result.stdout.toString().trim()).toBe("2026-09-10T10:00:00Z");
+    }
+    expectSpawnExit(invoke(bin, stateDir, false, true), 0);
+  });
+
+  it.each([
+    ["failure", "completed", "skipped"],
+    ["success", "queued", null],
+    ["success", "in_progress", null],
+  ] as const)(
+    "after a release, does not witness %s followed by %s (%s)",
+    (prior, status, conclusion) => {
+      const { bin, stateDir } = released(prior, status, conclusion);
+      expectSpawnExit(invoke(bin, stateDir, true), 4);
+      expectSpawnExit(invoke(bin, stateDir, false, true), 4);
+    },
+  );
+
+  it("after a release, never witnesses through a held run started before it", () => {
+    const [page] = JSON.parse(withNewerRun("success", "completed", "skipped"));
+    for (const r of page.check_runs)
+      if (r.id !== 100) r.started_at = "2026-09-10T09:59:00Z";
+    const { bin, stateDir } = fakeGh(JSON.stringify([page]), RELEASED_TIMELINE);
+    seedReleasedHold(stateDir);
+    expectSpawnExit(invoke(bin, stateDir, true), 4);
+    expectSpawnExit(invoke(bin, stateDir, false, true), 4);
+  });
+
   it("reports the start time from the final strict CI proof", () => {
     const root = mkdtempSync(join(tmpdir(), "drive-pr-ci-hold-proof-time-"));
     const bin = join(root, "bin");
@@ -179,7 +223,7 @@ esac
     expect(result.stdout.toString().trim()).toBe("2026-09-10T10:03:00Z");
   });
 
-  it("--require-success refuses when a required check is superseded by a NEWER skipped run only at the re-check", () => {
+  it("--require-success refuses when a required check gains a NEWER running run only at the re-check", () => {
     const root = mkdtempSync(join(tmpdir(), "drive-pr-ci-hold-skip-race-"));
     const bin = join(root, "bin");
     const stateDir = scopedStateDir(join(root, "state"));
@@ -214,8 +258,8 @@ esac
             id: 4,
             name: "tests",
             head_sha: HEAD,
-            status: "completed",
-            conclusion: "skipped",
+            status: "in_progress",
+            conclusion: null,
             created_at: "2026-09-10T10:02:00Z",
             started_at: "2026-09-10T10:02:00Z",
           },

@@ -4,7 +4,9 @@
  * required job. Before the hold is first added, the hold's precondition looks
  * past completed skips to the newest run that is not one; a queued or running
  * run still waits, a cancelled one is left to the cancelled-run recovery, and
- * a skip is never itself complete. After a hold release, the newest run is judged.
+ * a skip is never itself complete. After a hold release, it looks past
+ * completed skips only to a successful run that started after the release and
+ * above the check-run watermark.
  */
 import { describe, expect, it } from "bun:test";
 import { readFileSync, writeFileSync } from "node:fs";
@@ -16,6 +18,8 @@ import {
   completedHoldPrecondition,
   completedRequiredCi,
   pastCompletedSkips,
+  pastReleasedSkips,
+  requiredCiStartedAt,
 } from "../scripts/lib/ci-hold.ts";
 import { useDrivePrSuite } from "./drive-pr-harness.ts";
 import { createFindingsFinishRoundFixtures } from "./drive-pr-findings-finish-round-fixtures.ts";
@@ -105,19 +109,6 @@ describe("the hold precondition on a head whose newest run is a skip", () => {
     expect(neverHeld(runs)).toBe(false);
   });
 
-  it("keeps the newest run after a release: a skip after the unlabel is not complete", () => {
-    const unlabel = {
-      id: "LE_2",
-      event: "unlabeled" as const,
-      actor: "drive-user",
-      createdAt: "2026-09-10T10:00:00Z",
-    };
-    const runs = thenSkipped((id, n) => run(id, n, "success"));
-    expect(completedHoldPrecondition(runs, REQUIRED, HEAD, unlabel)).toBe(
-      false,
-    );
-  });
-
   it("looks past skips separately for each pinned app", () => {
     const runs = [
       { ...run(1, "tests", "success"), appId: 11 },
@@ -148,6 +139,149 @@ describe("the hold precondition on a head whose newest run is a skip", () => {
         true,
       ),
     ).toBe(false);
+  });
+});
+
+describe("after a hold release, a label event's skip that follows a fresh success", () => {
+  const RELEASED = "2026-09-10T10:00:00Z";
+  const BEFORE = "2026-09-10T09:59:00Z";
+  const unlabel = {
+    id: "LE_2",
+    event: "unlabeled" as const,
+    actor: "drive-user",
+    createdAt: RELEASED,
+  };
+
+  /** The final-CI proof's reading: success required, from the release on. */
+  const witnessed = (
+    runs: CheckRunLite[],
+    { watermark = 0, strict = false, success = true } = {},
+    apps?: ReadonlyMap<string, readonly number[]>,
+  ) =>
+    completedRequiredCi(
+      pastReleasedSkips(
+        runs,
+        REQUIRED,
+        HEAD,
+        RELEASED,
+        watermark,
+        strict,
+        apps,
+      ),
+      REQUIRED,
+      HEAD,
+      RELEASED,
+      success,
+      watermark,
+      strict,
+      false,
+      { apps },
+    );
+
+  it("judges the successful run after the release, and reports its start", () => {
+    const runs = thenSkipped((id, n) => run(id, n, "success"));
+    expect(witnessed(runs)).toBe(true);
+    expect(witnessed(runs, { strict: true })).toBe(true);
+    const judged = pastReleasedSkips(runs, REQUIRED, HEAD, RELEASED);
+    expect(requiredCiStartedAt(judged, REQUIRED, HEAD)).toBe(STARTED);
+    expect(completedHoldPrecondition(runs, REQUIRED, HEAD, unlabel)).toBe(true);
+  });
+
+  it("looks past several label events' skips", () => {
+    const runs = REQUIRED.flatMap((name, i) => [
+      run(i + 1, name, "success"),
+      ...[100, 200, 300].map((id) =>
+        run(id + i, name, "skipped", "completed", LATER),
+      ),
+    ]);
+    expect(witnessed(runs)).toBe(true);
+  });
+
+  it("never witnesses through a held run started before the release", () => {
+    const runs = thenSkipped((id, n) =>
+      run(id, n, "success", "completed", BEFORE),
+    );
+    expect(witnessed(runs)).toBe(false);
+    expect(completedHoldPrecondition(runs, REQUIRED, HEAD, unlabel)).toBe(
+      false,
+    );
+  });
+
+  it("never witnesses through a run at or below the watermark", () => {
+    const runs = thenSkipped((id, n) => run(id, n, "success"));
+    expect(witnessed(runs, { watermark: 2 })).toBe(false);
+    expect(completedHoldPrecondition(runs, REQUIRED, HEAD, unlabel, 2)).toBe(
+      false,
+    );
+  });
+
+  it("needs a start strictly after an external release", () => {
+    const runs = thenSkipped((id, n) =>
+      run(id, n, "success", "completed", RELEASED),
+    );
+    expect(witnessed(runs)).toBe(true);
+    expect(witnessed(runs, { strict: true })).toBe(false);
+  });
+
+  it("still waits for a queued or running run newer than the skips", () => {
+    for (const status of ["queued", "in_progress"]) {
+      const runs = REQUIRED.flatMap((name, i) => [
+        run(i + 1, name, "success"),
+        run(i + 100, name, "skipped", "completed", LATER),
+        run(i + 200, name, null, status, null),
+      ]);
+      expect(witnessed(runs)).toBe(false);
+      expect(witnessed(runs, { success: false })).toBe(false);
+    }
+  });
+
+  it.each(["failure", "cancelled", "timed_out"])(
+    "does not witness a %s run before the skips",
+    (conclusion) => {
+      const runs = thenSkipped((id, n) => run(id, n, conclusion));
+      expect(witnessed(runs)).toBe(false);
+      expect(witnessed(runs, { success: false })).toBe(false);
+    },
+  );
+
+  it("does not witness a completed run without a conclusion before the skips", () => {
+    expect(witnessed(thenSkipped((id, n) => run(id, n, null)))).toBe(false);
+  });
+
+  it("never reads a check with only skips after the release as witnessed", () => {
+    const runs = [
+      run(1, "tests", "success"),
+      run(100, "tests", "skipped", "completed", LATER),
+      run(101, "Schema gate", "skipped", "completed", LATER),
+    ];
+    expect(witnessed(runs)).toBe(false);
+  });
+
+  it("judges each pinned app on its own runs", () => {
+    const pinned = (id: number, name: string, c: string, appId: number) => ({
+      ...run(id, name, c, "completed", c === "skipped" ? LATER : STARTED),
+      appId,
+    });
+    const apps = new Map(REQUIRED.map((name) => [name, [11, 22]]));
+    const both = REQUIRED.flatMap((name, i) => [
+      pinned(i + 1, name, "success", 11),
+      pinned(i + 10, name, "success", 22),
+      pinned(i + 100, name, "skipped", 11),
+      pinned(i + 110, name, "skipped", 22),
+    ]);
+    expect(witnessed(both, {}, apps)).toBe(true);
+    // App 22's only run is a skip: app 11's success does not stand in for it.
+    const oneApp = REQUIRED.flatMap((name, i) => [
+      pinned(i + 1, name, "success", 11),
+      pinned(i + 100, name, "skipped", 11),
+      pinned(i + 110, name, "skipped", 22),
+    ]);
+    expect(witnessed(oneApp, {}, apps)).toBe(false);
+  });
+
+  it("sets nothing aside when the release time cannot be read", () => {
+    const runs = thenSkipped((id, n) => run(id, n, "success"));
+    expect(pastReleasedSkips(runs, REQUIRED, HEAD, "not a time")).toBe(runs);
   });
 });
 
