@@ -1,21 +1,24 @@
 #!/usr/bin/env bun
 /**
  * Check and preview a priorities change without making one: validate a
- * `priorities/v1` record, read the host's lane weights, show how a proposed
- * record or weights file would change the dispatcher's newest shortlist, and
+ * `priorities/v1` record or the host's individual priorities file
+ * (`$JIG_HOME/priorities.local.yaml`), read the host's lane weights, show how
+ * a proposed record, the individual file or a weights file would change the
+ * dispatcher's newest shortlist, and
  * ask `work-batch`'s eligibility mode which issues may be batched.
  *
  * It never launches work, never writes the tracker and never edits a
  * tracker Priority: every subcommand only reads and prints.
  *
  * Usage:
- *     bun priorities.ts validate [--file <path>]
+ *     bun priorities.ts validate [--local] [--file <path>]
  *     bun priorities.ts weights [--file <path>]
- *     bun priorities.ts shortlist [--repo owner/name] [--record <path>] [--weights <path>] [--json]
+ *     bun priorities.ts shortlist [--repo owner/name] [--record <path>] [--local | --local-file <path>] [--weights <path>] [--json]
  *     bun priorities.ts batchable --issues <file.json>
  *
- * Exit codes: 0 done (a valid record, a shortlist or a diff printed);
- * 1 an invalid record or weights file, or an unreadable state database;
+ * Exit codes: 0 done (a valid record, an absent individual file, a shortlist
+ * or a diff printed); 1 an invalid record, individual file or weights file,
+ * or an unreadable state database;
  * 2 usage.
  */
 import { readFileSync } from "node:fs";
@@ -41,14 +44,24 @@ import {
   readLaneWeights,
   weightsFilePath,
 } from "../../../shared/priorities/weights.ts";
+import {
+  effectiveRecords,
+  localPrioritiesPath,
+  readLocalPriorities,
+  repositoryReferenceProblem,
+  unknownRepositoryProblem,
+  unreadableRepositoryProblem,
+} from "../../../shared/priorities/local.ts";
 import { latestRanking } from "../../../dispatch/lib/allocation-store.ts";
+import { readRepositoryRecord } from "../../../dispatch/lib/priorities-read.ts";
+import { currentMs } from "../../../shared/time.ts";
 import { readOnlyStateDb } from "../../../dispatch/lib/state.ts";
 import { shortlistDiff, type ShortlistDiff } from "./lib/diff.ts";
 
 const USAGE = [
-  "usage: priorities.ts validate [--file <path>]",
+  "usage: priorities.ts validate [--local] [--file <path>]",
   "       priorities.ts weights [--file <path>]",
-  "       priorities.ts shortlist [--repo owner/name] [--record <path>] [--weights <path>] [--json]",
+  "       priorities.ts shortlist [--repo owner/name] [--record <path>] [--local | --local-file <path>] [--weights <path>] [--json]",
   "       priorities.ts batchable --issues <file.json>",
 ].join("\n");
 
@@ -108,7 +121,9 @@ function readRecord(
 }
 
 function validate(args: string[]): number {
-  const file = resolve(options(args, ["file"]).get("file") ?? PRIORITIES_FILE);
+  const opts = options(args, ["file"], ["local"]);
+  if (opts.has("local")) return validateLocal(opts.get("file"));
+  const file = resolve(opts.get("file") ?? PRIORITIES_FILE);
   const read = readRecord(file);
   if ("problems" in read) {
     console.log(`${file} is not a valid priorities/v1 record:`);
@@ -120,6 +135,55 @@ function validate(args: string[]): number {
     console.log(`  note: ${n}; it resolves where that record is read`);
   console.log(
     `${file}: valid priorities/v1 record, ${record.level} level, scope ${record.scope}, revision ${record.revision}, ${record.objectives.length} objective(s)`,
+  );
+  return 0;
+}
+
+/**
+ * Check the host's individual priorities file as the dispatcher reads it:
+ * its place, owner and permissions, that Git does not track it, and that it
+ * holds a valid individual record. An absent file is no override, so it
+ * passes.
+ */
+function validateLocal(given: string | undefined): number {
+  const file = resolve(given ?? localPrioritiesPath());
+  const read = readLocalPriorities(file);
+  if (read.state === "absent") {
+    console.log(
+      `${file}: ${read.why === "blank" ? "blank" : "absent"}, so it overrides nothing: each repository's own record applies`,
+    );
+    return 0;
+  }
+  if (read.state === "invalid") {
+    console.log(
+      `${file} cannot be used, and it would block objective allocation on this host:`,
+    );
+    console.log(`  - ${read.why}`);
+    return 1;
+  }
+  const here = readRecord(resolve(PRIORITIES_FILE));
+  let problem: string | null = null;
+  if ("record" in here && here.record.level === "repository")
+    problem = repositoryReferenceProblem(read, here.record);
+  else {
+    const unreadable =
+      "problems" in here
+        ? here.problems.join("; ")
+        : `${PRIORITIES_FILE} is not a repository record`;
+    const slug = originRepo();
+    problem =
+      slug === null
+        ? unknownRepositoryProblem(read, unreadable)
+        : unreadableRepositoryProblem(read, slug, unreadable);
+  }
+  if (problem !== null) {
+    console.log(`${file} cannot be used for this repository:`);
+    console.log(`  - ${problem}`);
+    return 1;
+  }
+  const { record } = read;
+  console.log(
+    `${file}: valid individual priorities record, scope ${record.scope}, revision ${record.revision}, ${record.objectives.length} objective(s); it overrides the record of each repository it names on this host`,
   );
   return 0;
 }
@@ -164,7 +228,11 @@ function noRanking(repo: string, opts: ReturnType<typeof options>): number {
 }
 
 function shortlist(args: string[]): number {
-  const opts = options(args, ["repo", "record", "weights"], ["json"]);
+  const opts = options(
+    args,
+    ["repo", "record", "weights", "local-file"],
+    ["json", "local"],
+  );
   const repo = opts.get("repo") ?? originRepo();
   if (repo === null)
     usage("no --repo given and no origin remote to derive it from");
@@ -172,7 +240,7 @@ function shortlist(args: string[]): number {
   if (ranking === "failed") return 1;
   if (ranking === null) return noRanking(repo, opts);
   const input = structuredClone(ranking.input);
-  const proposing = applyProposals(input, opts);
+  const proposing = applyProposals(input, opts, repo);
   if (proposing === "failed") return 1;
   const proposed = rank(input);
   const diff = shortlistDiff(ranking.output, proposed);
@@ -237,16 +305,19 @@ function proposalsRead(opts: ReturnType<typeof options>): boolean {
   const recordFile = opts.get("record");
   const recordOk =
     recordFile === undefined || readProposedRecord(recordFile) !== null;
+  const local = localFile(opts);
+  const localOk = local === undefined || validateLocal(local) === 0;
   const weightsFile = opts.get("weights");
   const weights =
     weightsFile === undefined ? null : readLaneWeights(resolve(weightsFile));
   for (const p of weights?.problems ?? []) console.log(`  problem: ${p}`);
-  return recordOk && (weights?.problems.length ?? 0) === 0;
+  return recordOk && localOk && (weights?.problems.length ?? 0) === 0;
 }
 
 function applyProposals(
   input: RankerInput,
   opts: ReturnType<typeof options>,
+  repo: string,
 ): { weightsProposed: boolean } | "failed" {
   const recordFile = opts.get("record");
   if (recordFile !== undefined) {
@@ -258,10 +329,101 @@ function applyProposals(
     ];
     input.allocationBlocked = null;
   }
+  const local = localFile(opts);
+  if (local !== undefined && !applyLocal(input, repo, local)) return "failed";
   const weightsFile = opts.get("weights");
   if (weightsFile !== undefined)
     input.weights = readLaneWeights(resolve(weightsFile));
   return { weightsProposed: weightsFile !== undefined };
+}
+
+/** The individual priorities file a shortlist ranks with: `--local-file`, `--local`'s host file, or none. */
+function localFile(opts: ReturnType<typeof options>): string | undefined {
+  const given = opts.get("local-file");
+  if (given !== undefined) return resolve(given);
+  return opts.has("local") ? localPrioritiesPath() : undefined;
+}
+
+/**
+ * Rank with an individual priorities file as the tick would: the records it
+ * governs with, its references resolved against the repository's record (the
+ * proposed one, else the one the ranking used, else the one this checkout's
+ * default branch holds when the checkout is the repository). `false` after
+ * reporting a file the dispatcher would refuse, or a repository record that
+ * cannot be read.
+ */
+function applyLocal(input: RankerInput, repo: string, file: string): boolean {
+  const local = readLocalPriorities(file);
+  if (local.state === "invalid") {
+    console.log(
+      `${local.path} cannot be used, and it would block objective allocation on this host:`,
+    );
+    console.log(`  - ${local.why}`);
+    return false;
+  }
+  const ranked = input.records.find((r) => r.level === "repository");
+  const read =
+    ranked === undefined
+      ? checkoutRecord(repo)
+      : { record: ranked, blocked: input.allocationBlocked ?? null };
+  if ("failed" in read) {
+    console.log(`the repository's record cannot be read: ${read.failed}`);
+    return false;
+  }
+  const scope = input.snapshot.items[0]?.scope ?? repo;
+  const effective = effectiveRecords(
+    local,
+    { slug: repo, scope, record: read.record },
+    read.blocked,
+  );
+  input.records = effective.records;
+  input.allocationBlocked = effective.blocked;
+  if (effective.governs && effective.blocked !== null) {
+    console.log(
+      `${local.path} cannot be used for ${repo}, and it would block objective allocation on this host:`,
+    );
+    console.log(`  - ${effective.blocked}`);
+    return false;
+  }
+  // A note, on stderr, so a --json answer stays one JSON document.
+  console.error(
+    local.state === "absent"
+      ? `  note: ${local.path} is ${local.why}, so the repository's record applies`
+      : effective.governs
+        ? `  note: ${local.path} (revision ${local.record.revision}) overrides the repository's record`
+        : `  note: ${local.path} names nothing of ${repo}, so the repository's record applies`,
+  );
+  return true;
+}
+
+/**
+ * The record `repo`'s default branch holds, read from this checkout when it
+ * is `repo`; why it cannot be read otherwise.
+ */
+function checkoutRecord(
+  repo: string,
+):
+  | Pick<ReturnType<typeof readRepositoryRecord>, "record" | "blocked">
+  | { failed: string } {
+  const here = originRepo();
+  if (here !== repo)
+    return {
+      failed: `the dispatcher's ranking of ${repo} holds no repository record, and this checkout is ${here ?? "no repository"}, not ${repo}: run from its checkout, or pass its record with --record`,
+    };
+  const head = Bun.spawnSync(
+    ["git", "symbolic-ref", "--short", "refs/remotes/origin/HEAD"],
+    { stdout: "pipe", stderr: "pipe" },
+  );
+  if (head.exitCode !== 0)
+    return {
+      failed: `origin's default branch is not known here (${head.stderr.toString().trim() || `exit ${head.exitCode}`}): run git remote set-head origin --auto, or pass the record with --record`,
+    };
+  const branch = head.stdout
+    .toString()
+    .trim()
+    .replace(/^origin\//, "");
+  const read = readRepositoryRecord(process.cwd(), branch, currentMs());
+  return read.complete ? read : { failed: read.source };
 }
 
 function printDiff(

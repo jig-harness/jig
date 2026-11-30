@@ -4,10 +4,17 @@
  * ranking, and the hand-off of batchable signals to work-batch.
  */
 import { afterAll, describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  mkdirSync,
+  mkdtempSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expectSpawnExit } from "../../../../lib/test-helpers/expect-spawn-exit.ts";
+import { privateTempDir } from "../../../../lib/test-helpers/private-dir.ts";
 import { dump } from "../../../shared/yaml.ts";
 import { rank } from "../../../shared/priorities/ranker.ts";
 import {
@@ -18,7 +25,11 @@ import {
 
 const script = join(import.meta.dir, "..", "scripts", "priorities.ts");
 const scratch = mkdtempSync(join(tmpdir(), "jig-priorities-"));
-afterAll(() => rmSync(scratch, { recursive: true, force: true }));
+const privateHomes: string[] = [];
+afterAll(() => {
+  rmSync(scratch, { recursive: true, force: true });
+  for (const h of privateHomes) rmSync(h, { recursive: true, force: true });
+});
 
 /** The child's environment, its home moved under the scratch directory. */
 function env(home: string): Record<string, string> {
@@ -31,9 +42,14 @@ function env(home: string): Record<string, string> {
   return out;
 }
 
-function run(args: string[], home = join(scratch, "home"), stdin = "") {
+function run(
+  args: string[],
+  home = join(scratch, "home"),
+  stdin = "",
+  cwd = scratch,
+) {
   const result = Bun.spawnSync([process.execPath, script, ...args], {
-    cwd: scratch,
+    cwd,
     env: env(home),
     stdin: Buffer.from(stdin),
     stdout: "pipe",
@@ -43,6 +59,23 @@ function run(args: string[], home = join(scratch, "home"), stdin = "") {
     ...result,
     out: result.stdout.toString() + result.stderr.toString(),
   };
+}
+
+/** A checkout whose origin names acme/widgets and whose record holds the objective the individual file refers to. */
+function checkoutWithOrigin(): string {
+  const dir = join(scratch, "checkout");
+  mkdirSync(dir, { recursive: true });
+  for (const args of [
+    ["init", "-q"],
+    ["remote", "add", "origin", "https://github.com/acme/widgets.git"],
+  ])
+    Bun.spawnSync(["git", ...args], { cwd: dir });
+  mkdirSync(join(dir, ".config"), { recursive: true });
+  writeFileSync(
+    join(dir, ".config", "priorities.yaml"),
+    dump(record([objective("tactical-goal")])),
+  );
+  return dir;
 }
 
 let n = 0;
@@ -167,6 +200,173 @@ describe("weights", () => {
   });
 });
 
+/** Save a dispatcher ranking of acme/widgets under `home`: #101 under the core epic #100 proposed, #201 under the tactical epic #200 behind it. */
+function seedRanking(home: string): void {
+  const root = join(home, ".local", "state", "jig", "dispatch");
+  mkdirSync(root, { recursive: true });
+  const ranked = input({
+    snapshot: {
+      readAt: "2026-11-17T06:00:00.000Z",
+      items: [
+        epic("#100"),
+        item("#101", { parent: "#100" }),
+        epic("#200"),
+        item("#201", { parent: "#200" }),
+      ],
+    },
+    capacity: { starts: 1 },
+  });
+  const output = rank(ranked);
+  const seed = join(scratch, `seed-${n++}.ts`);
+  const plugin = join(import.meta.dir, "..", "..", "..");
+  writeFileSync(
+    seed,
+    [
+      `import { stateDb } from ${JSON.stringify(join(plugin, "dispatch/lib/state.ts"))};`,
+      `import { ALLOCATION_TABLES_SQL, saveRanking } from ${JSON.stringify(join(plugin, "dispatch/lib/allocation-store.ts"))};`,
+      `const db = stateDb(${JSON.stringify(root)});`,
+      `if (db.query("SELECT 1 FROM sqlite_master WHERE name = 'allocation_ranking'").get() === null) db.exec(ALLOCATION_TABLES_SQL);`,
+      `saveRanking(db, "acme/widgets", ${JSON.stringify(ranked)}, ${JSON.stringify(output)}, {}, 1);`,
+      "db.close();",
+    ].join("\n"),
+  );
+  const seeded = Bun.spawnSync([process.execPath, seed], {
+    env: env(home),
+    stdout: "pipe",
+    stderr: "pipe",
+  });
+  expectSpawnExit(seeded, 0, "seed");
+}
+
+/** A home the host-file reader trusts, with its individual priorities file holding `value`; the file's path. */
+function localHome(value: unknown): { home: string; path: string } {
+  const home = privateTempDir("jig-priorities-local-");
+  if (home === null) throw new Error("no private temporary directory here");
+  privateHomes.push(home);
+  mkdirSync(join(home, ".jig"), { mode: 0o700 });
+  const path = join(home, ".jig", "priorities.local.yaml");
+  if (value !== null)
+    writeFileSync(path, typeof value === "string" ? value : dump(value), {
+      mode: 0o600,
+    });
+  return { home, path };
+}
+
+/** An individual record whose one core objective takes the repository's tactical objective. */
+const INDIVIDUAL = {
+  level: "individual",
+  scope: "me",
+  revision: 2,
+  objectives: [
+    {
+      id: "mine",
+      class: "core",
+      share: 1,
+      purpose: "this week's focus",
+      endState: "the tactical epic is done",
+      owner: "me",
+      refs: [
+        { level: "repository", scope: "acme/widgets", id: "tactical-goal" },
+      ],
+    },
+  ],
+};
+
+describe.skipIf(process.platform === "win32")(
+  "the individual priorities file",
+  () => {
+    test("validate --local passes an absent file", () => {
+      const { home, path } = localHome(null);
+      const result = run(["validate", "--local"], home);
+      expectSpawnExit(result, 0);
+      expect(result.out).toContain(`${path}: absent, so it overrides nothing`);
+    });
+
+    test("validate --local passes a valid individual record", () => {
+      const { home } = localHome(INDIVIDUAL);
+      const result = run(
+        ["validate", "--local"],
+        home,
+        "",
+        checkoutWithOrigin(),
+      );
+      expectSpawnExit(result, 0);
+      expect(result.out).toContain(
+        "valid individual priorities record, scope me, revision 2, 1 objective(s)",
+      );
+    });
+
+    test("validate --local refuses a record at another level, and an unsafe file", () => {
+      const wrong = localHome({ ...INDIVIDUAL, level: "repository" });
+      const refused = run(["validate", "--local"], wrong.home);
+      expectSpawnExit(refused, 1);
+      expect(refused.out).toContain("its level is repository, not individual");
+      const open = localHome(INDIVIDUAL);
+      chmodSync(open.path, 0o666);
+      const unsafe = run(["validate", "--local"], open.home);
+      expectSpawnExit(unsafe, 1);
+      expect(unsafe.out).toContain("writable by its group or by everyone");
+    });
+
+    test("shortlist --local previews the file against the dispatcher's newest shortlist", () => {
+      const { home } = localHome(INDIVIDUAL);
+      seedRanking(home);
+      const result = run(
+        ["shortlist", "--repo", "acme/widgets", "--local", "--json"],
+        home,
+      );
+      expectSpawnExit(result, 0);
+      expect(result.stderr.toString()).toContain(
+        "overrides the repository's record",
+      );
+      const diff = JSON.parse(result.stdout.toString()).diff;
+      expect(diff.removed.map((r: { key: string }) => r.key)).toEqual(["#101"]);
+      expect(diff.added.map((a: { key: string }) => a.key)).toEqual(["#201"]);
+    });
+
+    test("shortlist --local-file previews a proposed file before it is put in place", () => {
+      const { home } = localHome(null);
+      const proposed = join(home, ".jig", "priorities.proposed.yaml");
+      writeFileSync(proposed, dump(INDIVIDUAL), { mode: 0o600 });
+      seedRanking(home);
+      const valid = run(
+        ["validate", "--local", "--file", proposed],
+        home,
+        "",
+        checkoutWithOrigin(),
+      );
+      expectSpawnExit(valid, 0);
+      const result = run(
+        [
+          "shortlist",
+          "--repo",
+          "acme/widgets",
+          "--local-file",
+          proposed,
+          "--json",
+        ],
+        home,
+        "",
+        checkoutWithOrigin(),
+      );
+      expectSpawnExit(result, 0);
+      const diff = JSON.parse(result.stdout.toString()).diff;
+      expect(diff.added.map((a: { key: string }) => a.key)).toEqual(["#201"]);
+    });
+
+    test("shortlist --local refuses a file the dispatcher would refuse", () => {
+      const { home } = localHome("level: [individual\n");
+      seedRanking(home);
+      const result = run(
+        ["shortlist", "--repo", "acme/widgets", "--local"],
+        home,
+      );
+      expectSpawnExit(result, 1);
+      expect(result.out).toContain("would block objective allocation");
+    });
+  },
+);
+
 describe("shortlist", () => {
   test("with no dispatcher ranking it says so", () => {
     const result = run(
@@ -189,40 +389,7 @@ describe("shortlist", () => {
 
   test("shows how a proposed weights file changes the dispatcher's newest shortlist", () => {
     const home = join(scratch, "ranked-home");
-    const root = join(home, ".local", "state", "jig", "dispatch");
-    mkdirSync(root, { recursive: true });
-    const ranked = input({
-      snapshot: {
-        readAt: "2026-11-17T06:00:00.000Z",
-        items: [
-          epic("#100"),
-          item("#101", { parent: "#100" }),
-          epic("#200"),
-          item("#201", { parent: "#200" }),
-        ],
-      },
-      capacity: { starts: 1 },
-    });
-    const output = rank(ranked);
-    const seed = join(scratch, "seed.ts");
-    const plugin = join(import.meta.dir, "..", "..", "..");
-    writeFileSync(
-      seed,
-      [
-        `import { stateDb } from ${JSON.stringify(join(plugin, "dispatch/lib/state.ts"))};`,
-        `import { ALLOCATION_TABLES_SQL, saveRanking } from ${JSON.stringify(join(plugin, "dispatch/lib/allocation-store.ts"))};`,
-        `const db = stateDb(${JSON.stringify(root)});`,
-        `if (db.query("SELECT 1 FROM sqlite_master WHERE name = 'allocation_ranking'").get() === null) db.exec(ALLOCATION_TABLES_SQL);`,
-        `saveRanking(db, "acme/widgets", ${JSON.stringify(ranked)}, ${JSON.stringify(output)}, {}, 1);`,
-        "db.close();",
-      ].join("\n"),
-    );
-    const seeded = Bun.spawnSync([process.execPath, seed], {
-      env: env(home),
-      stdout: "pipe",
-      stderr: "pipe",
-    });
-    expectSpawnExit(seeded, 0, "seed");
+    seedRanking(home);
     const same = run(["shortlist", "--repo", "acme/widgets"], home);
     expectSpawnExit(same, 0);
     expect(same.out).toContain("leaves the shortlist as it is");

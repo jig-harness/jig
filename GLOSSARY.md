@@ -3366,7 +3366,10 @@ make, use the entry's term instead.
 - **Priorities record** — a versioned declaration (`priorities/v1`) of
   objectives, their purposes, end states, owners, classes and shares at site,
   repository or individual level; a repository's is `.config/priorities.yaml`,
-  checked by the `priorities` skill. A mechanical ranker reads it with a
+  and a host's individual one, the *individual priorities file*, is
+  `$JIG_HOME/priorities.local.yaml`, never committed, which overrides on that
+  host the record of each repository it names. Both are checked by the
+  `priorities` skill. A mechanical ranker reads it with a
   tracker snapshot and the host's *lane* weights to propose a reproducible
   shortlist; a person picks from it.
   See [the design](design/priorities-and-overview.md) and
