@@ -2,6 +2,8 @@
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { run } from "../../../shared/proc.ts";
+import type { RuntimeReceipt } from "./port.ts";
+import { diagnostic, stepFailure } from "./process-diagnostic.ts";
 import { processRunDirectory } from "./process-spool.ts";
 
 export function processJobName(id: string): string {
@@ -36,16 +38,88 @@ export function launchdCommand(id: string, argv: string[]): string[] {
   return ["/bin/launchctl", "bootstrap", `gui/${process.getuid?.()}`, plist];
 }
 
+/** launchd's exit status for a service its domain does not hold. */
+export const LAUNCHD_NO_SUCH_SERVICE = 113;
+
+/**
+ * Submit a run to the service manager. A refusal records the manager's own
+ * diagnostic beside its exit number, without the run's environment.
+ */
+export async function submitServiceCommand(
+  command: string[],
+  id: string,
+  timeoutMs: number,
+  omit: readonly string[],
+): Promise<RuntimeReceipt> {
+  const done = await run(command, {
+    cwd: import.meta.dir,
+    timeoutSec: Math.max(1, Math.ceil(timeoutMs / 1000)),
+    stderr: "pipe",
+  });
+  if (done.timedOut)
+    return {
+      ok: false,
+      lost: true,
+      detail: stepFailure(
+        "service submission",
+        "the process service manager did not answer before its deadline",
+      ),
+    };
+  if (done.code === 0)
+    return { ok: true, detail: `started process run ${processJobName(id)}` };
+  const said = diagnostic(done.stderr || done.stdout, omit);
+  return {
+    ok: false,
+    lost: true,
+    detail: stepFailure(
+      "service submission",
+      `the process service manager did not confirm the run (exit ${done.code})`,
+      said,
+    ),
+  };
+}
+
+/**
+ * Remove a completed launchd job. A job launchd no longer holds is already
+ * retired: `launchctl print` says so by its exit status, so a reworded
+ * diagnostic is not read as a failure. The wording is consulted only when
+ * that check itself cannot answer.
+ */
+export async function retireLaunchdJob(
+  job: string,
+  timeoutSec: number,
+  launchctl = "/bin/launchctl",
+): Promise<string | null> {
+  const removed = await run([launchctl, "bootout", job], { timeoutSec });
+  if (removed.code === 0) return null;
+  const probe = await run([launchctl, "print", job], {
+    timeoutSec,
+    stdout: "ignore",
+  });
+  if (probe.code === LAUNCHD_NO_SUCH_SERVICE) return null;
+  const said = diagnostic(removed.stderr || removed.stdout);
+  if (
+    probe.code !== 0 &&
+    !probe.timedOut &&
+    /could not find service/i.test(said)
+  )
+    return null;
+  const exit = removed.timedOut ? "no answer" : `exit ${removed.code}`;
+  return stepFailure(
+    "job retirement",
+    `the completed launchd job could not be removed (${exit})`,
+    said,
+  );
+}
+
 export async function retireProcessJob(
   id: string,
   timeoutSec: number,
 ): Promise<string | null> {
-  const name = processJobName(id);
   if (process.platform !== "darwin") return null;
-  const job = `gui/${process.getuid?.()}/${name}`;
-  const removed = await run(["/bin/launchctl", "bootout", job], { timeoutSec });
-  if (removed.code !== 0 && !/could not find service/i.test(removed.stderr))
-    return "the completed launchd job could not be removed";
+  const job = `gui/${process.getuid?.()}/${processJobName(id)}`;
+  const problem = await retireLaunchdJob(job, timeoutSec);
+  if (problem !== null) return problem;
   rmSync(join(processRunDirectory(id), "run.plist"), { force: true });
   return null;
 }

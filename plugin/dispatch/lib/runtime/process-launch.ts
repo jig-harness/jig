@@ -8,7 +8,6 @@ import {
   localContext,
   withLimit,
 } from "../../../shared/orca-workspace/runner.ts";
-import { run } from "../../../shared/proc.ts";
 import { currentMs } from "../../../shared/time.ts";
 import { stateRoot } from "../../receipts.ts";
 import { readRecord } from "../launches.ts";
@@ -20,7 +19,18 @@ import {
 import { openProcessStartupLog } from "./process-spool.ts";
 import { credentialOnlyVariables } from "../credential-env.ts";
 import { offerProcessRequest } from "./process-ipc.ts";
-import { launchdCommand, processJobName } from "./process-service.ts";
+import {
+  causeText,
+  diagnostic,
+  omissions,
+  type ProcessStep,
+  stepFailure,
+} from "./process-diagnostic.ts";
+import {
+  launchdCommand,
+  processJobName,
+  submitServiceCommand,
+} from "./process-service.ts";
 
 const BUNFIG = resolve(import.meta.dir, "../../bunfig.toml");
 const RUN = resolve(import.meta.dir, "../../run.ts");
@@ -49,7 +59,10 @@ async function detached(
         settle({
           ok: false,
           lost: true,
-          detail: "the process launcher did not answer within its deadline",
+          detail: stepFailure(
+            "service submission",
+            "the process launcher did not answer within its deadline",
+          ),
         }),
       timeoutMs,
     );
@@ -60,8 +73,15 @@ async function detached(
     child.once("spawn", () =>
       finish({ ok: true, detail: "started a detached process session" }),
     );
-    child.once("error", () =>
-      finish({ ok: false, detail: "the detached process could not start" }),
+    child.once("error", (error) =>
+      finish({
+        ok: false,
+        detail: stepFailure(
+          "service submission",
+          "the detached process could not start",
+          causeText(error),
+        ),
+      }),
     );
   });
 }
@@ -70,6 +90,7 @@ async function submit(
   id: string,
   argv: string[],
   timeoutMs: number,
+  omit: readonly string[],
 ): Promise<RuntimeReceipt> {
   const scheduler = detectScheduler();
   if (scheduler.ok && scheduler.value === "cron")
@@ -92,26 +113,13 @@ async function submit(
   if (command === null)
     return {
       ok: false,
-      detail: "no process service manager is supported on this host",
+      detail: stepFailure(
+        "service submission",
+        "no process service manager is supported on this host",
+        scheduler.ok ? "" : diagnostic(scheduler.failure.reason),
+      ),
     };
-  const done = await run(command, {
-    cwd: import.meta.dir,
-    timeoutSec: Math.max(1, Math.ceil(timeoutMs / 1000)),
-    stderr: "pipe",
-  });
-  if (done.timedOut)
-    return {
-      ok: false,
-      lost: true,
-      detail: "the process service manager did not answer before its deadline",
-    };
-  return done.code === 0
-    ? { ok: true, detail: `started process run ${processJobName(id)}` }
-    : {
-        ok: false,
-        lost: true,
-        detail: `the process service manager did not confirm the run (exit ${done.code})`,
-      };
+  return submitServiceCommand(command, id, timeoutMs, omit);
 }
 
 export async function launchProcess(
@@ -127,6 +135,9 @@ export async function launchProcess(
       ok: false,
       detail: "the process runtime does not run interactive sessions",
     };
+  // What a throw interrupted, and what its diagnostic must not carry.
+  let step: ProcessStep = "workspace check";
+  let omit: readonly string[] = [token];
   try {
     const until = currentMs() + timeoutMs;
     assertLinkedWorktree(
@@ -137,6 +148,7 @@ export async function launchProcess(
       workspace.path,
       "launch a process session",
     );
+    step = "launch record check";
     const record = readRecord(stage.record);
     if (
       record?.runtime !== "process" ||
@@ -146,8 +158,13 @@ export async function launchProcess(
     )
       return {
         ok: false,
-        detail: "the process launch does not match its record",
+        detail: stepFailure(
+          step,
+          "the process launch does not match its record",
+        ),
       };
+    step = "request preparation";
+    omit = omissions(undefined, token, record.configDir);
     const env = {
       ...processEnvironment(
         process.env,
@@ -161,17 +178,22 @@ export async function launchProcess(
         ? {}
         : credentialOnlyVariables(process.env, settings.credentialEnv ?? [])),
     };
+    omit = omissions(env, token, record.configDir);
     const request = await offerProcessRequest(
       { id: record.id, token, workspace: workspace.path, env },
       Math.max(1, until - currentMs()),
     );
     if (!request.ok) return { ok: false, detail: request.failure.reason };
     try {
+      step = "service submission";
       const left = until - currentMs();
       if (left < 1)
         return {
           ok: false,
-          detail: "the process request spent the launch deadline",
+          detail: stepFailure(
+            "request preparation",
+            "the process request spent the launch deadline",
+          ),
         };
       const argv = [
         process.execPath,
@@ -183,23 +205,24 @@ export async function launchProcess(
         record.id,
         stateRoot(),
       ];
-      const submitted = await submit(record.id, argv, left);
+      const submitted = await submit(record.id, argv, left, omit);
       if (!submitted.ok) return submitted;
+      step = "wrapper startup";
       return (await request.value.accepted)
         ? submitted
         : {
             ok: false,
             lost: true,
-            detail:
+            detail: stepFailure(
+              step,
               "the service manager acknowledged the run but the wrapper did not accept its request",
+              "the run's startup log or the service manager's journal has the wrapper's own diagnostic",
+            ),
           };
     } finally {
       request.value.close();
     }
   } catch (error) {
-    return {
-      ok: false,
-      detail: error instanceof Error ? error.message : String(error),
-    };
+    return { ok: false, detail: stepFailure(step, causeText(error, omit)) };
   }
 }
