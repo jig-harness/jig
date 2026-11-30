@@ -477,8 +477,12 @@ on: the issue stands without its footprint.
 step 8 (a carve-out's two `related` links):
 
 ```bash
-bun "${CLAUDE_SKILL_DIR}/../do-item/scripts/tracker.ts" relate "<KEY>" blocks "<TARGET>"
+bun "${CLAUDE_SKILL_DIR}/../do-item/scripts/tracker.ts" relate "<KEY>" <KIND> "<TARGET>"
 ```
+
+`<KIND>` is the agreed relation: `blocks` for a dependency, `related` for a
+carve-out's two links (never `blocks`: the originating child and the epic
+must not wait on the carve-out).
 
 `<KEY> blocks <TARGET>` means `<TARGET>` waits for `<KEY>`; a "blocked by"
 is written from the other side. `<KEY> related <TARGET>` links the two either

@@ -1402,8 +1402,11 @@ implementation. Skip this check for issues about the repository's own code.
    leave placement pending.
 
    For a planned epic, file a standalone follow-up through
-   `issue_tracker.file_command` where the repository sets one, and through
-   [file-issue](../file-issue/SKILL.md) otherwise. Give it the placement
+   `issue_tracker.file_command` where the repository sets one; where it
+   sets none, ask the user to file it, handing over the placement and links
+   below. Before the pull request exists, [file-issue](../file-issue/SKILL.md)
+   confirms with the person at every autonomy level (its step 9 has no
+   `skip` without a pull request); that is expected, not a stall. Give it the placement
    (no parent) and native `related` links to the originating child and the
    epic. Use this placement for every carve-out, including work the epic
    needs to finish. A person can add that issue to the plan and attach it
