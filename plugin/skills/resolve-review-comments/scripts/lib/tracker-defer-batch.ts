@@ -77,23 +77,32 @@ async function relatedTargets(
 ): Promise<string[]> {
   if (!key) return [];
   const targets: string[] = [];
-  const seen = new Set<string>();
+  const seenAliases = new Set<string>();
+  const visited = new Set<string>();
   let next: string | undefined = key;
   while (next !== undefined) {
-    if (seen.has(next) || seen.size >= 100)
+    if (seenAliases.has(next))
       throw new JigError(
         "deferral",
         `Cannot resolve epic ancestry for ${key}: cycle or depth limit`,
       );
-    seen.add(next);
+    seenAliases.add(next);
     const issue = await tracker.getIssue(next);
     if (issue === null)
       throw new JigError(
         "deferral",
         `Origin ancestry issue ${next} could not be read`,
       );
+    seenAliases.add(issue.identifier);
+    if (!visited.has(issue.identifier)) {
+      if (visited.size >= 100)
+        throw new JigError(
+          "deferral",
+          `Cannot resolve epic ancestry for ${key}: cycle or depth limit`,
+        );
+      visited.add(issue.identifier);
+    }
     if (targets.length === 0) targets.push(issue.identifier);
-    seen.add(issue.identifier);
     if (issue.isEpic) return [...new Set([...targets, issue.identifier])];
     next = issue.parent?.identifier;
   }

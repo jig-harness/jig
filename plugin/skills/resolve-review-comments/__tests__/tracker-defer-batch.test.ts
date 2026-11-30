@@ -323,6 +323,35 @@ describe("tracker-independent deferral batches", () => {
       expect(f.links).toEqual([[batch.identifier, "related", "#7"]]);
     });
 
+  test("a bare GitHub origin can traverse 100 canonical issues", async () => {
+    const f = fixture("github");
+    for (let number = 1; number <= 100; number += 1)
+      f.issues.set(`#${number}`, {
+        ...must(f.issues.get("SRC-1")),
+        id: `#${number}`,
+        identifier: `#${number}`,
+        parent: number === 100 ? null : { identifier: `#${number + 1}` },
+        isEpic: number === 100,
+      });
+    const canonical = (key: string) => (/^\d+$/.test(key) ? `#${key}` : key);
+    const getIssue = f.tracker.getIssue;
+    f.tracker.getIssue = async (key) => getIssue(canonical(key));
+    const input = {
+      repo: "example/project",
+      pr: "42",
+      type: "bug",
+      identity: "one",
+      text: "finding",
+      category: "correctness",
+      priority: 3,
+      labels: ["pr-followup"],
+      originating: "1",
+    };
+    const batch = await deferToTracker(f.tracker, input);
+    expect(batch.created).toBe(true);
+    expect(f.links).toContainEqual([batch.identifier, "related", "#1"]);
+  });
+
   test("retry is idempotent, and a closed batch is never appended to", async () => {
     const f = fixture("github");
     const input = {
