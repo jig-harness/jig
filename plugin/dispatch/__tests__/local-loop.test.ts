@@ -356,6 +356,103 @@ process.exit(code);
   });
 });
 
+describe("the local loop's switch and output", () => {
+  it("with local_loop: false and --apply reads, writes and wakes nothing, and says so in one line", async () => {
+    const w = fresh();
+    machineFile(w, [account(w, "a", "a@example.com")], { local_loop: false });
+    const id = "20261130T100000Z-ffffffff";
+    earlierRecord(w, { id, account: "a", createdAt: currentIso() });
+    const { child, claim } = await liveProcess();
+    claimed(w, id, claim);
+    child.kill();
+    await child.exited;
+    const r = await w.dispatch(["local", "--apply"], undefined, wakeCommand(w));
+    expectSpawnExit(r, 0);
+    expect(r.stdout.trim().split("\n")).toEqual([
+      `the local loop is off: local_loop is false in ${join(w.home, ".jig", "dispatch.yaml")}`,
+    ]);
+    expect(rows(w, "local_view")).toBe(0);
+    expect(woken(w)).toEqual([]);
+    // A run without --apply still reads and shows the host.
+    const shown = await local(w, {}, []);
+    expect(shown.runs).toMatchObject([{ id, processes: "gone" }]);
+  });
+
+  it("prints nothing from an applying run with nothing to wake, and the wakes when there are some", async () => {
+    const w = fresh();
+    machineFile(w, [account(w, "a", "a@example.com")]);
+    const quiet = await w.dispatch(
+      ["local", "--apply"],
+      undefined,
+      wakeCommand(w),
+    );
+    expectSpawnExit(quiet, 0);
+    expect(quiet.stdout).toBe("");
+    expect(rows(w, "local_view")).toBe(1);
+    const id = "20261130T100000Z-abababab";
+    earlierRecord(w, { id, account: "a", createdAt: currentIso() });
+    const { child, claim } = await liveProcess();
+    claimed(w, id, claim);
+    child.kill();
+    await child.exited;
+    const woke = await w.dispatch(
+      ["local", "--apply"],
+      undefined,
+      wakeCommand(w),
+    );
+    expectSpawnExit(woke, 0);
+    expect(woke.stdout).toContain(`wake ${w.repo}:`);
+  });
+});
+
+describe("the local loop after a wake", () => {
+  it("writes the host as read after the woken tick, not as read before it", async () => {
+    const w = fresh();
+    machineFile(w, [account(w, "a", "a@example.com")]);
+    const id = "20261130T100000Z-cdcdcdcd";
+    earlierRecord(w, { id, account: "a", createdAt: currentIso() });
+    const { child, claim } = await liveProcess();
+    claimed(w, id, claim);
+    child.kill();
+    await child.exited;
+    const dir = resolve(import.meta.dir, "..");
+    // The wake stands in for the tick it starts: it records the run's end, as the tick would.
+    const source = `
+const { localMain } = await import(${JSON.stringify(join(dir, "local-command.ts"))});
+const { readMachineConfig } = await import(${JSON.stringify(join(dir, "lib", "machine-config.ts"))});
+const { recordExit, readRecord, writeRecord } = await import(${JSON.stringify(join(dir, "lib", "launches.ts"))});
+const read = readMachineConfig();
+if (!read.ok || read.value === null) throw new Error("no machine file");
+const runtime = { name: "stub", interactiveBinding: { ok: true }, sessions: async () => ({ ok: true, source: "stub", workspaces: [] }) };
+const wake = async () => {
+  const at = new Date().toISOString();
+  recordExit(${JSON.stringify(id)}, { at, code: 0, signal: null });
+  writeRecord({ ...readRecord(${JSON.stringify(id)}), endedAt: at });
+  return { ok: true, value: "woken" };
+};
+process.exit(await localMain({ apply: true, json: true }, read.value, { runtime, wake }));
+`;
+    const r = Bun.spawnSync([process.execPath, "-e", source], {
+      cwd: w.repo,
+      env: w.env,
+      stdout: "pipe",
+      stderr: "pipe",
+      timeout: 60_000,
+    });
+    expectSpawnExit(r, 0);
+    const printed = JSON.parse(r.stdout.toString()) as LocalView;
+    expect(printed.wakes).toMatchObject([{ repo: w.repo, outcome: "woken" }]);
+    expect(printed.runs).toEqual([]);
+    expect(printed.woke).toEqual({});
+    const after = await w.dispatch(["line", "--json"]);
+    expectSpawnExit(after, 0);
+    const stored = (JSON.parse(after.stdout) as { value: StateAnswer }).value
+      .local;
+    expect(stored?.runs).toEqual([]);
+    expect(stored?.wakes).toMatchObject([{ outcome: "woken" }]);
+  });
+});
+
 describe("the local loop stays on this host", () => {
   it("makes no forge or tracker call and writes no launch record, receipt or ledger row", async () => {
     const w = fresh();

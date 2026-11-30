@@ -3198,7 +3198,7 @@ has reviewed the plan.
 14. **The local loop.** `jig dispatch local [--apply] [--json]` and its
     timer (`jig-dispatch-local`, its launcher copy under `local/`),
     `local_loop` in the machine file (`true`, `false`, or `interval:` in
-    whole seconds of at least 10) and `--local-interval` on
+    whole seconds, minutes or hours, from 10 seconds to an hour) and `--local-interval` on
     `jig dispatch install`; the scheduler's job schedule takes an interval in
     seconds (`everySeconds`: launchd's `StartInterval`, systemd's
     `OnUnitActiveSec=<n>s` with `AccuracySec=1s`), which cron runs at the

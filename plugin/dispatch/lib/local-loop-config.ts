@@ -4,7 +4,7 @@
  *
  * ```yaml
  * local_loop:
- *   interval: 30s     # whole seconds, at least 10s
+ *   interval: 30s     # whole seconds, minutes or hours, from 10s to 1h
  * # local_loop: false  # no local loop: the next install removes its timer
  * ```
  *
@@ -29,21 +29,27 @@ export interface LocalLoopSettings {
 export const LOCAL_LOOP_DEFAULT_MS = 30_000;
 /** The shortest interval the loop takes: each run reads every launch record and the process table. */
 const LOCAL_LOOP_MIN_MS = 10_000;
+/** The longest: an hour, the longest step a crontab line keeps for an interval under a day that is not a divisor of one. */
+const LOCAL_LOOP_MAX_MS = 3_600_000;
 
 const DEFAULTS: LocalLoopSettings = {
   enabled: true,
   intervalMs: LOCAL_LOOP_DEFAULT_MS,
 };
 
-/** An interval for the loop, `where` naming the setting or option it came from: whole seconds, at least the minimum. */
+/** An interval for the loop, `where` naming the setting or option it came from: whole seconds, minutes or hours, from 10s to 1h. */
 export function localInterval(value: unknown, where: string): Checked<number> {
   const ms = duration(value, where);
-  if (!ms.ok) return invalid(ms.failure.reason);
-  if (ms.value % 1000 !== 0) return invalid(`${where} must be whole seconds`);
+  if (!ms.ok)
+    return invalid(
+      `${where} must be whole seconds, minutes or hours, such as 30s or 1m: ${String(value)}`,
+    );
   if (ms.value < LOCAL_LOOP_MIN_MS)
     return invalid(
       `${where} must be at least ${LOCAL_LOOP_MIN_MS / 1000}s: ${String(value)}`,
     );
+  if (ms.value > LOCAL_LOOP_MAX_MS)
+    return invalid(`${where} must be at most 1h: ${String(value)}`);
   return ok(ms.value);
 }
 

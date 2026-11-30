@@ -62,6 +62,8 @@ describe("the local loop's job", () => {
     );
     expect(jobFiles("cron", job(90)).crontab).toMatch(/^\*\/2 \* \* \* \* /);
     expect(jobFiles("cron", job(420)).crontab).toMatch(/^\*\/10 \* \* \* \* /);
+    // The longest interval the loop takes still has a crontab line.
+    expect(jobFiles("cron", job(3600)).crontab).toMatch(/^0 \*\/1 \* \* \* /);
   });
 
   it("says, on cron alone, the whole minutes it installed beside the interval configured", () => {
@@ -106,11 +108,19 @@ describe("jig dispatch install and the local loop", () => {
     expect(r.stdout).not.toContain("installed every");
   });
 
-  it("refuses a --local-interval under ten seconds or not in whole seconds", async () => {
+  it("refuses a --local-interval under ten seconds, over an hour, or not in whole seconds", async () => {
     const w = fresh();
     const short = await w.dispatch(["install", "--local-interval", "5s"]);
     expectSpawnExit(short, 2);
     expect(short.stderr).toContain("at least 10s");
+    const long = await w.dispatch(["install", "--local-interval", "61m"]);
+    expectSpawnExit(long, 2);
+    expect(long.stderr).toContain("at most 1h");
+    for (const value of ["30.5s", "1500ms"]) {
+      const fraction = await w.dispatch(["install", "--local-interval", value]);
+      expectSpawnExit(fraction, 2);
+      expect(fraction.stderr).toContain("whole seconds, minutes or hours");
+    }
   });
 
   it.skipIf(process.platform !== "linux")(
@@ -148,16 +158,28 @@ describe("the machine file's local_loop", () => {
       enabled: true,
       intervalMs: 60_000,
     });
+    // An hour is the longest: a crontab line runs it every hour.
+    expect(read({ interval: "1h" })).toEqual({
+      enabled: true,
+      intervalMs: 3_600_000,
+    });
   });
 
-  it("refuses an interval under ten seconds, an unknown key and another value", () => {
+  it("refuses an interval under ten seconds, over an hour or not whole, an unknown key and another value", () => {
     const reason = (value: unknown) => {
       const read = localLoopSettings(value);
       return read.ok ? null : read.failure.reason;
     };
     expect(reason({ interval: "5s" })).toContain("at least 10s");
+    expect(reason({ interval: "61m" })).toContain("at most 1h");
+    expect(reason({ interval: "2h" })).toContain("at most 1h");
+    expect(reason({ interval: "30.5s" })).toContain(
+      "whole seconds, minutes or hours",
+    );
     expect(reason({ every: "30s" })).toContain("unknown key");
     expect(reason("30s")).toContain("must be true, false or a mapping");
-    expect(reason({ interval: "soon" })).toContain("positive duration");
+    expect(reason({ interval: "soon" })).toContain(
+      "whole seconds, minutes or hours",
+    );
   });
 });

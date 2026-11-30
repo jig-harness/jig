@@ -186,7 +186,7 @@ const installation = (wholeMinutes: boolean) =>
       localIntervalMs: map(
         multiple(
           option("--local-interval", localIntervalValue, {
-            description: message`How often the local loop's timer runs, in whole seconds (30s, 1m), at least 10s. Without it, the machine file's local_loop.interval, else 30 seconds. Cron runs it at whole minutes. The last one given wins.`,
+            description: message`How often the local loop's timer runs, in whole seconds, minutes or hours (30s, 1m), from 10s to 1h. Without it, the machine file's local_loop.interval, else 30 seconds. Cron runs it at whole minutes. The last one given wins.`,
           }),
         ),
         (values) => values.at(-1),

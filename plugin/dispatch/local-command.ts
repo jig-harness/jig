@@ -12,7 +12,10 @@
  * probe is: the scheduler ends whatever a job leaves running. While it waits
  * it reads the host again every interval and writes the view, so the
  * dashboard's view stays fresh; what those readings would wake waits for the
- * next run. One applying run at a time holds `local/lock` under the
+ * next run. Once the woken ticks end it reads the host again, so the view it
+ * leaves is the newest. With `--apply` and `local_loop: false` it reads,
+ * writes and wakes nothing, and says so; an applying run with nothing to
+ * wake prints nothing unless `--json` asks for the view. One applying run at a time holds `local/lock` under the
  * dispatcher's state directory; another finds it held and does nothing.
  *
  * It makes no call outside the host and writes no launch record, receipt
@@ -107,6 +110,17 @@ function formatLocal(view: LocalView): string {
   for (const wake of view.wakes)
     lines.push(`  wake ${wake.repo}: ${wake.why} — ${wake.outcome}`);
   return lines.join("\n");
+}
+
+/**
+ * Print `view`: as JSON, or in lines. An applying run with nothing to wake
+ * prints nothing in lines, so the scheduler's log of a timer that runs every
+ * few seconds grows only when the loop woke a tick.
+ */
+function print(options: LocalOptions, view: LocalView): void {
+  if (options.json) console.log(JSON.stringify(view, null, 2));
+  else if (!options.apply || view.wakes.length > 0)
+    console.log(formatLocal(view));
 }
 
 /** The view a reading writes, with the wakes it asked for and what it keeps of what was woken. */
@@ -204,10 +218,13 @@ async function applyOnce(
     deps,
     () => ({ wakes: first.wakes, woke: first.woke }),
   );
+  // The host as it is now, after the woken ticks: the views written while
+  // they ran are newer than `reading`, and a run they settled is no longer gone.
+  const latest = await readLocal(machine, deps);
   const last = viewOf(
-    reading,
+    latest,
     done.wakes,
-    nextWoke(reading.conditions, woke, done.recorded, nowIso),
+    nextWoke(latest.conditions, woke, done.recorded, nowIso),
   );
   const rewritten = writeLocalView(last, deps.root);
   return {
@@ -227,11 +244,13 @@ export async function localMain(
       USAGE_EXIT,
       `jig dispatch local needs the machine file ${machineConfigPath()}: the repositories it reads are the ones that file dispatches`,
     );
-  const deps = { ...defaults(machine), ...given };
-  const print = (view: LocalView) =>
+  if (options.apply && !localLoopOf(machine).enabled) {
     console.log(
-      options.json ? JSON.stringify(view, null, 2) : formatLocal(view),
+      `the local loop is off: local_loop is false in ${machineConfigPath()}`,
     );
+    return 0;
+  }
+  const deps = { ...defaults(machine), ...given };
   const lock = join(localRoot(deps.root), "lock");
   if (options.apply && !takeHolder(lock)) {
     console.log("another local loop run is running, so this one did nothing");
@@ -242,7 +261,7 @@ export async function localMain(
     const woke = previousLocalView(deps.root)?.woke ?? {};
     const planned = plannedWakes(reading.conditions, woke, deps.nowMs());
     if (!options.apply) {
-      print(viewOf(reading, wouldWake(planned), woke));
+      print(options, viewOf(reading, wouldWake(planned), woke));
       return 0;
     }
     const { view, kept } = await applyOnce(
@@ -252,7 +271,7 @@ export async function localMain(
       planned,
       woke,
     );
-    print(view);
+    print(options, view);
     if (!kept)
       console.error(
         "jig dispatch local: the view was not written or a wake did not record; the next run reads and wakes again",
