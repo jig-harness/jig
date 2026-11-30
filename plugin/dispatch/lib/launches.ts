@@ -409,6 +409,30 @@ function storedRelease(text: string): string | undefined {
 }
 
 /**
+ * What started the tick that launched a record is the first write's, as the
+ * release is. Later lifecycle rewrites receive the original record object,
+ * so the first value is recovered from storage rather than dropped.
+ */
+function stampStarter(
+  tick: { startedBy?: string },
+  stored: { record: string } | null,
+): void {
+  if (stored === null) {
+    if (tick.startedBy !== undefined) return;
+    const startedBy = currentTickStarter();
+    if (startedBy !== undefined) tick.startedBy = startedBy;
+    return;
+  }
+  try {
+    const found: unknown = JSON.parse(stored.record);
+    if (isMapping(found) && typeof found.startedBy === "string")
+      tick.startedBy = found.startedBy;
+  } catch (error) {
+    swallow(error, "a stored launch record does not read; it names no starter");
+  }
+}
+
+/**
  * Write (or rewrite) the tick's part of a record. The samples and episodes
  * live in their own tables, written where they are observed.
  */
@@ -424,24 +448,7 @@ export function writeRecord(record: LaunchRecord, root = stateRoot()): void {
     const release = kept ?? (stored === null ? releaseOf() : undefined);
     if (release !== undefined) tick.release = release;
   }
-  // What started the tick that launched it is the first write's, as the release is.
-  // Later lifecycle rewrites receive the original record object, so recover the
-  // first value from storage rather than silently dropping its attribution.
-  if (stored !== null) {
-    try {
-      const found: unknown = JSON.parse(stored.record);
-      if (isMapping(found) && typeof found.startedBy === "string")
-        tick.startedBy = found.startedBy;
-    } catch (error) {
-      swallow(
-        error,
-        "a stored launch record does not read; it names no starter",
-      );
-    }
-  } else if (tick.startedBy === undefined) {
-    const startedBy = currentTickStarter();
-    if (startedBy !== undefined) tick.startedBy = startedBy;
-  }
+  stampStarter(tick, stored);
   const text = JSON.stringify(tick);
   const reads = isLaunchRecord(JSON.parse(text)) ? 1 : 0;
   upsertLaunchRecord(db, record, text, reads);
