@@ -613,7 +613,7 @@ function jobWorkflowsAt(
  * do not, so remove that suffix before comparing the two representations.
  */
 function workflowPath(path: string): string | null {
-  const found = /^(.*\.ya?ml)(?:@.+)?$/.exec(path);
+  const found = /^(.+?\.ya?ml)(?:@.+)?$/.exec(path);
   return found?.[1] ?? null;
 }
 
@@ -663,12 +663,12 @@ function missingWorkflowChecks(
     workflows.flatMap(({ app }) => (app === undefined ? [] : [app])),
   );
   const [actionsApp] = actionsApps.size === 1 ? actionsApps : [];
-  // A run from another event can omit a push-only job. It is not evidence
-  // that the required push check will never arrive.
   const pushWorkflows = workflows.filter(
     (workflow) => workflow.event === REQUIRED_CHECK_EVENT,
   );
-  const active = pushWorkflows.filter(
+  // Any active run for the owning workflow can still publish the required
+  // check, regardless of which event started it.
+  const active = workflows.filter(
     ({ run }) => text(run, "status") !== "completed",
   );
 

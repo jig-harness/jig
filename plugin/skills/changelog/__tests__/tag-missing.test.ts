@@ -34,6 +34,7 @@ test("a missing required job waits for its workflow, then fails without holding 
   let status = "in_progress";
   let path = workflow;
   let concurrent = ".github/workflows/other.yml";
+  let concurrentEvent = "push";
   const gh: Gh = (args) => {
     const endpoint = args.at(-1) ?? "";
     if (endpoint.includes("/check-runs"))
@@ -59,7 +60,7 @@ test("a missing required job waits for its workflow, then fails without holding 
             {
               id: 43,
               path: concurrent,
-              event: "push",
+              event: concurrentEvent,
               status: "in_progress",
             },
           ],
@@ -90,7 +91,14 @@ test("a missing required job waits for its workflow, then fails without holding 
     "pending",
     "pending",
   ]);
+  concurrent = workflow;
+  concurrentEvent = "workflow_dispatch";
+  expect(plan(root, host).versions.map((v) => v.state)).toEqual([
+    "pending",
+    "pending",
+  ]);
   concurrent = ".github/workflows/other.yml";
+  concurrentEvent = "push";
   const result = plan(root, host);
   expect(result.versions.map((v) => v.state)).toEqual(["failed", "ready"]);
   expect(result.versions[0]?.checks).toMatchObject([
@@ -122,7 +130,7 @@ test("only a completed push run with the workflow's documented path proves a che
           workflow_runs: [
             {
               id: 42,
-              path: `${path}@main`,
+              path: `${path}@feature/config.yml`,
               event,
               status: "completed",
               html_url: "https://example.test/runs/42",
