@@ -33,6 +33,7 @@
  *   the walk reports the limit once (`served.ts`).
  */
 import { coalesce } from "../../../shared/outbound/coalesce.ts";
+import { failed, ok, type Outcome } from "../../../shared/outcome.ts";
 import { OutboundError } from "../../../shared/outbound/failure.ts";
 import { cacheForTracker } from "./tracker-cache.ts";
 import { ended, within } from "./bounded.ts";
@@ -675,20 +676,25 @@ function queueCacheKey(
   return `${adapter}:${team}:queue:${identity}:${config}`;
 }
 
-/** Read the dependencies of a native queue without opening or advancing it. */
-export function cachedNativeProbeKeys(
+/** Read saved dependencies, preserving a corrupt snapshot as a probe failure. */
+export function cachedNativeProbeKeysResult(
   adapter: Tracker["adapter"],
   instance: string,
   team: string,
   credential: string,
   identity: string,
   cache: { get(key: string): unknown },
-): string[] {
+): Outcome<string[], "unreadable"> {
   const fingerprint = `${instance}|#${nativeQueueConfigKey(credential)}`;
-  const snapshot = snapshotOf(
-    cache.get(queueCacheKey(adapter, team, identity, fingerprint)),
-  );
-  return snapshot === null ? [] : watched(snapshot);
+  const value = cache.get(queueCacheKey(adapter, team, identity, fingerprint));
+  if (value === null || value === undefined) return ok([]);
+  const snapshot = snapshotOf(value);
+  return snapshot === null
+    ? failed(
+        "unreadable",
+        `the saved ${adapter} queue for ${identity} is invalid`,
+      )
+    : ok(watched(snapshot));
 }
 
 /** The saved dependencies of one native person queue, for the scope's combined probe. */

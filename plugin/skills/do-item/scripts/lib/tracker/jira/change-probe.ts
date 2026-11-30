@@ -1,5 +1,5 @@
 /** The dispatcher's existence check, kept separate from a tick's change read. */
-import { projectFilter, stringList, keyList, KEY } from "./jql.ts";
+import { stringList, keyList, KEY } from "./jql.ts";
 import { record } from "./read.ts";
 import { JiraApiError, type JiraTransport } from "./transport.ts";
 
@@ -21,16 +21,17 @@ export async function jiraChange(
   const clauses = [
     ...(query.identities.length === 0
       ? []
-      : [`assignee in ${stringList(query.identities)}`]),
+      : [
+          `(project = ${project} AND assignee in ${stringList(query.identities)})`,
+        ]),
     ...(keys.length === 0 ? [] : [`key in ${keyList(keys)}`]),
   ];
   if (clauses.length === 0) return false;
-  const jql = projectFilter(
-    project,
+  const jql = [
     `(${clauses.join(" OR ")})`,
     `updated >= ${Math.trunc(query.since)}`,
     `updated < ${Math.trunc(query.before)}`,
-  );
+  ].join(" AND ");
   const answer = record(
     await transport(
       {

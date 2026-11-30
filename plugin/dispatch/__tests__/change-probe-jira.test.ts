@@ -69,7 +69,7 @@ function fake(dir: string): {
         probe: true,
       });
       expect(jql).toContain(
-        'project = APP AND (assignee in ("served") OR key in (APP-7))',
+        '((project = APP AND assignee in ("served")) OR key in (APP-7))',
       );
       expect(maxResults).toBe(1);
       const lower = Number(jql.match(/updated >= (\d+)/)?.[1]);
@@ -78,8 +78,8 @@ function fake(dir: string): {
         ({ updated, assignee, key }) =>
           updated >= lower &&
           updated < upper &&
-          key.startsWith("APP-") &&
-          (assignee === "served" || key === "APP-7"),
+          ((key.startsWith("APP-") && assignee === "served") ||
+            key === "APP-7"),
       );
       return {
         issues: matched.slice(0, maxResults),

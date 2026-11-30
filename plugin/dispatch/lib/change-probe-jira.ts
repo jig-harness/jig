@@ -32,6 +32,7 @@ import { answerText } from "./tracker-probe.ts";
 
 /** Jira's enhanced search is eventually consistent. Leave the freshest updates for the next search. */
 const INDEX_LAG_MS = 30_000;
+const SEARCH_OVERLAP_MS = INDEX_LAG_MS;
 const ESTIMATED_POINTS = 2;
 
 interface ScopeState {
@@ -44,6 +45,7 @@ interface ScopeState {
 interface Kept {
   v: 1;
   startedAt: number;
+  nextScope?: number;
   scopes: Record<string, ScopeState>;
 }
 
@@ -255,7 +257,9 @@ async function probeScope(
     report,
     state: {
       owner: scope.owner,
-      checkedAt: through,
+      // Re-read the final index-lag window: Jira can publish an issue after
+      // its update timestamp has already fallen behind the previous bound.
+      checkedAt: through - SEARCH_OVERLAP_MS,
       retryAt: null,
       cost: report.estimatedPoints,
     },
@@ -350,7 +354,11 @@ async function readScopes(
 ): Promise<{ reports: ScopeReport[]; woke: boolean }> {
   const reports: ScopeReport[] = [];
   const wakes: Promise<boolean>[] = [];
-  for (const { scope, previous } of scopes) {
+  const start = next.nextScope ?? 0;
+  const ordered = scopes.map(
+    (_, index) => scopes[(start + index) % scopes.length] as PreparedScope,
+  );
+  for (const { scope, previous } of ordered) {
     const result = await probeScope(scope, previous, now, deps);
     next.scopes[scope.id] = result.state;
     reports.push(result.report);
@@ -363,6 +371,7 @@ async function readScopes(
         }),
       );
   }
+  next.nextScope = scopes.length === 0 ? 0 : (start + 1) % scopes.length;
   return { reports, woke: (await Promise.all(wakes)).every(Boolean) };
 }
 
@@ -397,7 +406,12 @@ async function runJiraProbe(
     );
     if (waiting !== null) return { ...report, status: "waiting", ...waiting };
   }
-  const next: Kept = { v: 1, startedAt: kept?.startedAt ?? now, scopes: {} };
+  const next: Kept = {
+    v: 1,
+    startedAt: kept?.startedAt ?? now,
+    nextScope: kept?.nextScope ?? 0,
+    scopes: {},
+  };
   const { reports, woke } = await readScopes(scopes, next, now, apply, deps);
   const unkept = apply ? keepState(dir, next, woke) : undefined;
   return {

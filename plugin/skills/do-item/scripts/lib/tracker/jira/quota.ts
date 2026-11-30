@@ -29,7 +29,10 @@ interface JiraBudgetKeys {
 export function jiraBudgetKeys(base: string, header: string): JiraBudgetKeys {
   return {
     credential: jiraBudgetKey(base, header),
-    app: credentialKey("jira", `app quota ${header}`),
+    // Jira does not expose a stable app id with every credential. Until it
+    // does, one conservative host-wide pool is safer than treating a token
+    // rotation as a fresh global-app allowance.
+    app: credentialKey("jira", "app quota"),
   };
 }
 
