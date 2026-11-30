@@ -4,6 +4,7 @@ import { identityOf } from "./account-identity.ts";
 import { allowListOf } from "./provider-check.ts";
 import type { AllowList } from "../provider-allow.ts";
 import { stampProvider } from "../provider-launch.ts";
+import { withheldNames } from "../credential-env.ts";
 import { giveBackLaunch, reserveLaunch } from "../provider-spend.ts";
 import { accountLaunchOrdinal } from "../account-ordinal.ts";
 import {
@@ -863,6 +864,7 @@ export function holdRecord(
 ): boolean {
   record.accountLaunchOrdinal = accountLaunchOrdinal(state.records, record) + 1;
   stampProvider(record, slots.account);
+  record.credentialEnv = [...withheldNames(state.machine)];
   if (!reserveLaunch(slots, record, currentMs())) return false;
   if (state.runtime.name === "process") record.runtime = "process";
   else delete record.runtime;

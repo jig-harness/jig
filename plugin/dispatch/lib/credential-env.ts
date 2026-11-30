@@ -9,12 +9,21 @@
  * with this one function, so the command sees the same variables in both.
  * Under `runtime: process` the runtime hands the named variables to the
  * wrapper of a provider account's launch, and to nothing else. No pass ever
- * carries them: every stage environment removes them
- * (`withholdFromPasses`, `provider-environment.ts`).
+ * carries them: every stage environment removes the names of the
+ * configuration its builder read (`withheldNames`), and a wrapper whose
+ * machine file does not read starts nothing (`provider-launch.ts`).
+ *
+ * A name the process runtime would never pass on (`PATH`, `NODE_OPTIONS`,
+ * `LD_…`, a harness's credential or directory variable), a name in the
+ * routing namespace (`ANTHROPIC_…`, `OPENAI_…`) and the base names are
+ * refused at load: the wrapper runs with these variables, so they must not
+ * change what the wrapper runs or where a pass is routed.
  */
 import { ok } from "../../shared/outcome.ts";
 import type { MachineConfig } from "./machine-config.ts";
 import { type Checked, invalid } from "./machine-values.ts";
+import { isRoutingVariable } from "./provider-environment.ts";
+import { isBlockedVariable } from "./runtime/process-environment.ts";
 
 /** The variables every credential command gets from the host, beside the ones `credential_env` names. */
 const BASE = ["PATH", "HOME", "USER", "LOGNAME", "LANG", "TMPDIR"];
@@ -56,6 +65,11 @@ export function credentialEnvNames(
     return invalid(
       `credential_env cannot name ${base}: every credential command already gets it, and a pass needs it`,
     );
+  const unsafe = names.find(isUnsafeCredentialName);
+  if (unsafe !== undefined)
+    return invalid(
+      `credential_env cannot name ${unsafe}: a launch's wrapper runs with these variables, and that one would change what it runs or where a pass is routed`,
+    );
   const kept = new Set(
     (Array.isArray(envKeep) ? envKeep : [])
       .filter((name): name is string => typeof name === "string")
@@ -69,6 +83,18 @@ export function credentialEnvNames(
   return ok([...new Set(names)]);
 }
 
+/** Whether a launch's wrapper must never receive `name` as a credential command's variable. */
+function isUnsafeCredentialName(name: string): boolean {
+  return isBlockedVariable(name) || isRoutingVariable(name);
+}
+
+/** The credential command's variable names of `machine`, which no pass built from it may carry; none without a machine file. */
+export function withheldNames(
+  machine: Pick<MachineConfig, "credentials"> | null | undefined,
+): readonly string[] {
+  return machine?.credentials?.credentialEnv ?? [];
+}
+
 /** The values of `names` in `source`, matched whatever their letter case. */
 export function namedVariables(
   source: Record<string, string | undefined>,
@@ -80,6 +106,21 @@ export function namedVariables(
     if (value !== undefined && wanted.has(name.toUpperCase()))
       out[name] = value;
   return out;
+}
+
+/**
+ * The `credential_env` variables of `source` a provider account's wrapper
+ * receives, without any name the process runtime blocks or the routing
+ * namespace holds, whatever the machine file that named them allowed.
+ */
+export function credentialOnlyVariables(
+  source: Record<string, string | undefined>,
+  names: readonly string[],
+): Record<string, string> {
+  return namedVariables(
+    source,
+    names.filter((name) => !isUnsafeCredentialName(name)),
+  );
 }
 
 /**

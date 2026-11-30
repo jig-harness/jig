@@ -1,31 +1,41 @@
 /**
- * The model-provider variables a launch's environment removes, and the ones
- * a provider account's launch adds back.
+ * Where a launch's harness sends its model requests, and how it
+ * authenticates: the **routing namespace** of its environment.
  *
- * Every removal matches a name whatever its letter case: environment names
- * are case-insensitive on Windows, so `Anthropic_Api_Key` would otherwise
- * survive the copy and bill the key instead of the account. One function
- * serves both kinds of account.
+ * The invariant: every variable in the routing namespace that a launch
+ * carries was put there by the routing table below, never copied from the
+ * host. The namespace is every name under a vendor's prefix
+ * (`ROUTING_PREFIXES`: `ANTHROPIC_…`, `OPENAI_…`, `AZURE_OPENAI_…`, Claude
+ * Code's cloud switches `CLAUDE_CODE_USE_…` and `CLAUDE_CODE_SKIP_…`), the
+ * credential and switch names outside those prefixes (`ROUTING_NAMES`) and
+ * Jig's own launch variables; `CODEX_…` is removed with Codex's session
+ * markers (`accounts.ts`, `runtime/process-environment.ts`). Each removal
+ * matches a name whatever its letter case: environment names are
+ * case-insensitive on Windows, so `Anthropic_Base_Url` would otherwise
+ * survive the copy.
  *
- * A subscription account's launch removes the vendors' credential variables
- * (`SUBSCRIPTION_CREDENTIALS`), each vendor's directory variable and the
- * harness markers. A provider account's launch starts from that same
- * environment and removes every provider key besides (`PROVIDER_KEYS`),
- * then adds its own credential under the variable its harness reads, its
- * base URL where it names one, and its identity
+ * A subscription account's launch carries nothing of the namespace: its
+ * harness reaches the vendor's own endpoint with the login in its
+ * configuration directory, so a host's `ANTHROPIC_BASE_URL`, auth token or
+ * custom headers cannot send a repository's code to a provider its allow
+ * list does not name. A provider account's launch also removes every other
+ * provider's key (`OTHER_PROVIDER_KEYS`), then adds what the routing table
+ * (`ROUTES`) gives its harness and provider: its credential under the
+ * variable that pair authenticates with, the variables that pair needs
+ * empty, its base URL where it names one, and its identity
  * (`PROVIDER_IDENTITY_VARIABLE`), which the drive's identity resolver reads.
+ * A pair the table lacks is never admitted (`provider-account.ts`).
+ *
+ * The invariant covers the environment a launch starts with, not what the
+ * harness reads after it starts. A checkout's own settings (Claude Code's
+ * `.claude/settings.json` `env`, a trusted project's `.codex/config.toml`)
+ * can still set a routing variable inside a pass: that is the checkout's
+ * trust, as its hooks are, and the repository's own reviewed files decide it.
  */
 import { SECRET_VARIABLES } from "../../shared/credentials.ts";
 import { claudeCode } from "../../shared/agent-harness/claude-code.ts";
 import { codex } from "../../shared/agent-harness/codex.ts";
 import { PROVIDER_IDENTITY_VARIABLE } from "../../skills/drive-pr/scripts/lib/identity.ts";
-
-/** The credential variables the drive's resolver reads before a configuration directory. */
-const SUBSCRIPTION_CREDENTIALS = [
-  "CLAUDE_CODE_OAUTH_TOKEN",
-  "ANTHROPIC_API_KEY",
-  "OPENAI_API_KEY",
-] as const;
 
 /**
  * The variable the wrapper hands a resolved credential to its supervisor
@@ -34,22 +44,34 @@ const SUBSCRIPTION_CREDENTIALS = [
 export const CREDENTIAL_HANDOFF = "JIG_PROVIDER_CREDENTIAL";
 
 /**
- * Every model provider's key, token and endpoint variable a provider
- * account's launch removes before it adds its own: the vendors' credentials,
- * the keys of the providers a harness may reach, the endpoint variables that
- * would send a pass elsewhere, and the switches that move Claude Code to
- * another cloud's billing.
+ * The variable the wrapper hands its supervisor the names no pass may
+ * carry in (`credential_env`, comma-separated names and never a value);
+ * never part of a pass's environment.
  */
-export const PROVIDER_KEYS = [
-  ...SUBSCRIPTION_CREDENTIALS,
-  "ANTHROPIC_AUTH_TOKEN",
-  "ANTHROPIC_CUSTOM_HEADERS",
-  "ANTHROPIC_BASE_URL",
+export const WITHHELD_HANDOFF = "JIG_WITHHELD_VARIABLES";
+
+/** The vendors' prefixes: every name under one is the routing table's alone. */
+export const ROUTING_PREFIXES = [
+  "ANTHROPIC_",
+  "OPENAI_",
+  "AZURE_OPENAI_",
+  "CLAUDE_CODE_USE_",
+  "CLAUDE_CODE_SKIP_",
+] as const;
+
+/** The routing names outside the prefixes: a vendor's login token and cloud key, and Jig's own launch variables. */
+const ROUTING_NAMES = [
+  "CLAUDE_CODE_OAUTH_TOKEN",
+  "AWS_BEARER_TOKEN_BEDROCK",
+  CREDENTIAL_HANDOFF,
+  WITHHELD_HANDOFF,
+  PROVIDER_IDENTITY_VARIABLE,
+  SECRET_VARIABLES,
+] as const;
+
+/** Every other model provider's key and switch a provider account's launch removes besides. */
+const OTHER_PROVIDER_KEYS = [
   "CODEX_API_KEY",
-  "OPENAI_BASE_URL",
-  "OPENAI_ORG_ID",
-  "OPENAI_PROJECT_ID",
-  "AZURE_OPENAI_API_KEY",
   "OPENROUTER_API_KEY",
   "GEMINI_API_KEY",
   "GOOGLE_API_KEY",
@@ -63,32 +85,21 @@ export const PROVIDER_KEYS = [
   "ZAI_API_KEY",
   "MINIMAX_API_KEY",
   "OPENCODE_API_KEY",
-  "AWS_BEARER_TOKEN_BEDROCK",
-  "CLAUDE_CODE_USE_BEDROCK",
-  "CLAUDE_CODE_USE_VERTEX",
-  "CLAUDE_CODE_USE_FOUNDRY",
-  "CLAUDE_CODE_USE_ANTHROPIC_AWS",
-  "CLAUDE_CODE_USE_ANTHROPIC_GOOGLE_CLOUD",
-  "CLAUDE_CODE_USE_MANTLE",
-  CREDENTIAL_HANDOFF,
-  PROVIDER_IDENTITY_VARIABLE,
-  SECRET_VARIABLES,
 ] as const;
 
-/** Name prefixes a provider account's launch removes whatever follows them. */
-const PROVIDER_PREFIXES = ["OPENAI_", "ANTHROPIC_", "AZURE_OPENAI_"] as const;
+/** Every name a provider account's launch removes before the routing table adds its own (with `ROUTING_PREFIXES`). */
+export const PROVIDER_KEYS = [
+  ...ROUTING_NAMES,
+  ...OTHER_PROVIDER_KEYS,
+] as const;
 
-/** The variables no pass carries on this host (`credential_env`), as the machine file read here names them. */
-let withheld: readonly string[] = [];
-
-/** Withhold `names` from every pass's environment this process builds from now on. */
-export function withholdFromPasses(names: readonly string[]): void {
-  withheld = [...new Set([...withheld, ...names])];
-}
-
-/** The variables no pass this process starts may carry (`withholdFromPasses`). */
-export function withheldFromPasses(): readonly string[] {
-  return withheld;
+/** Whether `name` is in the routing namespace, whatever its letter case. */
+export function isRoutingVariable(name: string): boolean {
+  const upper = name.toUpperCase();
+  return (
+    ROUTING_NAMES.some((n) => n === upper) ||
+    ROUTING_PREFIXES.some((prefix) => upper.startsWith(prefix))
+  );
 }
 
 /** `env` without the variables `names` lists and those that start with one of `prefixes`, whatever their letter case. */
@@ -107,6 +118,13 @@ export function withoutVariables(
   return env;
 }
 
+/** `env` with nothing of the routing namespace: what every launch starts from. */
+export function withoutRouting(
+  env: Record<string, string>,
+): Record<string, string> {
+  return withoutVariables(env, ROUTING_NAMES, ROUTING_PREFIXES);
+}
+
 /** The harnesses a provider account may run in: each vendor's own program. */
 export const HARNESS_VENDOR = {
   "claude-code": claudeCode.program,
@@ -114,55 +132,101 @@ export const HARNESS_VENDOR = {
 } satisfies Record<string, string>;
 export type Harness = keyof typeof HARNESS_VENDOR;
 
+/** How one harness reaches one provider: the variables the routing table sets. */
+interface ProviderRoute {
+  /** The variable the resolved credential goes in. */
+  credential: string;
+  /** The variable the base URL goes in. */
+  baseUrl: string;
+  /** Variables set to the empty string, so the harness does not prefer another way to authenticate. */
+  emptied: readonly string[];
+}
+
 /**
- * The variables a harness's program reads its provider credential and its
- * endpoint from. Claude Code reads Anthropic's names and Codex OpenAI's,
- * whichever provider the base URL reaches.
+ * The routing table: for each harness, the providers it authenticates to
+ * and how. Claude Code reaches Anthropic with an API key; OpenRouter's
+ * Anthropic-compatible endpoint takes its key as a bearer token
+ * (`ANTHROPIC_AUTH_TOKEN`), with `ANTHROPIC_API_KEY` empty so Claude Code
+ * sends no other key. Codex reaches OpenAI with an API key. Any other pair
+ * has no route and is not admitted.
  */
-const HARNESS_VARIABLES: Record<
-  Harness,
-  { credential: string; baseUrl: string }
-> = {
+const ROUTES: Record<Harness, Readonly<Record<string, ProviderRoute>>> = {
   "claude-code": {
-    credential: "ANTHROPIC_API_KEY",
-    baseUrl: "ANTHROPIC_BASE_URL",
+    anthropic: {
+      credential: "ANTHROPIC_API_KEY",
+      baseUrl: "ANTHROPIC_BASE_URL",
+      emptied: [],
+    },
+    openrouter: {
+      credential: "ANTHROPIC_AUTH_TOKEN",
+      baseUrl: "ANTHROPIC_BASE_URL",
+      emptied: ["ANTHROPIC_API_KEY"],
+    },
   },
-  codex: { credential: "OPENAI_API_KEY", baseUrl: "OPENAI_BASE_URL" },
+  codex: {
+    openai: {
+      credential: "OPENAI_API_KEY",
+      baseUrl: "OPENAI_BASE_URL",
+      emptied: [],
+    },
+  },
 };
 
-/** What a provider account's launch adds to its environment, beside its configuration directory. */
+/** How `harness` reaches `provider`; `null` when the routing table has no route for the pair. */
+function providerRoute(
+  harness: Harness,
+  provider: string,
+): ProviderRoute | null {
+  const routes = ROUTES[harness];
+  return Object.hasOwn(routes, provider) ? (routes[provider] ?? null) : null;
+}
+
+/** Why `provider` on `harness` is not admitted: the routing table has no route for it; `null` when it has one. */
+export function unroutedProvider(
+  harness: Harness,
+  provider: string,
+): string | null {
+  if (providerRoute(harness, provider) !== null) return null;
+  const known = Object.keys(ROUTES[harness]).join(", ");
+  return `${harness} has no authentication mapping for ${provider} (it reaches ${known})`;
+}
+
+/** What a provider account's launch adds to its environment, beside its configuration directory, and what its launch record carries. */
 export interface ProviderLaunch {
   harness: Harness;
+  /** The provider it bills, as a repository's allow list spells it. */
+  provider: string;
   /** Where the harness sends its requests; `null` for the program's own default. */
   baseUrl: string | null;
   /** The derived identity (`provider:<provider>:<fingerprint>`). */
   identity: string;
 }
 
-/** What a provider account's launch record carries: its provider, beside what its environment adds. */
-export interface ProviderRecord extends ProviderLaunch {
-  provider: string;
-}
+/** What a provider account's launch record carries. */
+export type ProviderRecord = ProviderLaunch;
 
 /**
- * Remove every provider key from `env` and add the account's own: its
- * identity, its base URL where it names one, and its resolved credential
+ * Remove the routing namespace and every other provider's key from `env`
+ * and add the account's own route: its identity, its base URL where it
+ * names one, the variables its route empties, and its resolved credential
  * where one is given (`null` for a read that needs no secret, such as the
- * identity check).
+ * identity check). A pair with no route gets its identity and nothing
+ * else, so a launch on it cannot authenticate; admission never reaches one.
  */
 export function withProviderVariables(
   env: Record<string, string>,
   launch: ProviderLaunch,
   credential: string | null,
 ): Record<string, string> {
-  // The prefixes also catch variables the list does not name, such as a vendor's workload identity settings, which a harness selects ahead of an injected key.
-  withoutVariables(env, PROVIDER_KEYS, PROVIDER_PREFIXES);
-  const names = HARNESS_VARIABLES[launch.harness];
+  withoutVariables(env, PROVIDER_KEYS, ROUTING_PREFIXES);
   env[PROVIDER_IDENTITY_VARIABLE] = launch.identity;
-  if (launch.baseUrl !== null) env[names.baseUrl] = launch.baseUrl;
+  const route = providerRoute(launch.harness, launch.provider);
+  if (route === null) return env;
+  for (const name of route.emptied) env[name] = "";
+  if (launch.baseUrl !== null) env[route.baseUrl] = launch.baseUrl;
   if (credential !== null) {
-    env[names.credential] = credential;
-    env[SECRET_VARIABLES] = names.credential;
+    env[route.credential] = credential;
+    env[SECRET_VARIABLES] = route.credential;
   }
   return env;
 }

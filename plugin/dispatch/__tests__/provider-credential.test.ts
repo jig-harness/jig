@@ -1,15 +1,14 @@
 /** A provider account's credential, resolved through the host's command, and what a refusal holds. */
 import { describe, expect, it } from "bun:test";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts";
 import { accountStartupNeeds } from "../lib/account-startup.ts";
 import type { ApplyState } from "../lib/actions/launch.ts";
-import {
-  allowListOf,
-  prelaunchCredential,
-} from "../lib/actions/provider-check.ts";
+import { allowListOf } from "../lib/actions/provider-check.ts";
+import { identityOf } from "../lib/actions/account-identity.ts";
+import type { Slots } from "../lib/accounts.ts";
 import { providerRefusal } from "../lib/provider-allow.ts";
 import type { MachineAccount } from "../lib/machine-config.ts";
 import {
@@ -17,8 +16,11 @@ import {
   providerIdentity,
 } from "../lib/provider-account.ts";
 import { maskCredentials, redactExact } from "../../shared/credentials.ts";
-import { resolveCredential } from "../lib/provider-credential.ts";
-import { existingStateDb } from "../lib/state.ts";
+import {
+  credentialResolved,
+  holdForCredential,
+  resolveCredential,
+} from "../lib/provider-credential.ts";
 import { accountWall } from "../lib/walls.ts";
 
 /** A credential command that runs `script` with Bun, the reference its last argument. */
@@ -382,30 +384,24 @@ describe("resolving a credential reference", () => {
   });
 });
 
-describe("a provider account's credential before a launch", () => {
-  function state(settings: CredentialSettings, root: string): ApplyState {
-    return {
-      machine: { credentials: settings, wallBackoffMs: 3_600_000 },
-      root,
-    } as unknown as ApplyState;
-  }
-
-  it("refuses when the command fails: unauthorized, the account held, and one need however often it fails", async () => {
+describe("a provider account's refused credential", () => {
+  it("holds the account with one need however often it is refused, and a resolution lifts the need", async () => {
     const root = mkdtempSync(join(tmpdir(), "provider-credential-"));
-    const refused = state(command(REFUSE), root);
     for (let i = 0; i < 2; i++) {
-      const answer = await prelaunchCredential(
-        refused,
-        ROUTER,
-        { ok: true },
-        true,
+      const value = await resolveCredential(
+        command(REFUSE),
+        ROUTER.provider?.credential ?? "",
+        {},
       );
-      expect(answer).toEqual({
+      expect(value).toMatchObject({
         ok: false,
-        reason: expect.stringMatching(
-          /^unauthorized: the credential command exited 1/,
-        ),
+        failure: {
+          code: "unauthorized",
+          reason: expect.stringMatching(/^the credential command exited 1/),
+        },
       });
+      if (!value.ok)
+        holdForCredential(ROUTER, value.failure.reason, 3_600_000, root);
     }
     expect(accountWall(ROUTER, Date.now(), root)?.source).toContain(
       "the credential was refused (unauthorized)",
@@ -420,36 +416,31 @@ describe("a provider account's credential before a launch", () => {
         "make its reference op://Jig/router/credential resolve",
       ),
     });
-    // The refusal itself is what is asserted; the caller's reservation (`holdRecord`) is not exercised here, so an empty table shows only that this function writes no launch.
-    const launches = existingStateDb(root)
-      ?.query("SELECT COUNT(*) AS n FROM launches")
-      .get() as { n: number } | undefined;
-    expect(launches?.n ?? 0).toBe(0);
-    // A resolution that succeeds again lifts the need.
-    const answered = await prelaunchCredential(
-      state(command(ECHO_REFERENCE), root),
-      ROUTER,
-      { ok: true },
-      true,
-    );
-    expect(answered).toEqual({ ok: true });
+    credentialResolved(ROUTER, root);
     expect(accountStartupNeeds([ROUTER], root)).toEqual([]);
   });
+});
 
-  it("waits for the next tick when the command does not answer, holding nothing", async () => {
+describe("the tick's check of a provider account before a launch", () => {
+  it("runs no credential command: the identity is derived, and the wrapper resolves the credential once", async () => {
     const root = mkdtempSync(join(tmpdir(), "provider-credential-"));
-    const answer = await prelaunchCredential(
-      state(command("await Bun.sleep(10_000)", 1000), root),
-      ROUTER,
-      { ok: true },
-      true,
-    );
-    expect(answer).toMatchObject({
-      waits: expect.stringContaining("unreachable"),
-      waitsOn: "accounts",
-    });
-    expect(accountWall(ROUTER, Date.now(), root)).toBeNull();
-    expect(accountStartupNeeds([ROUTER], root)).toEqual([]);
+    const ran = join(root, "ran");
+    const state = {
+      machine: {
+        credentials: command(
+          `require("node:fs").writeFileSync(${JSON.stringify(ran)}, "ran"); process.stdout.write("value-for-the-tick")`,
+        ),
+        runtimeTimeoutMs: 30_000,
+        wallBackoffMs: 3_600_000,
+      },
+      runtime: { name: "tab" },
+      root,
+    } as unknown as ApplyState;
+    const identity = await identityOf(state, {
+      account: { ...ROUTER, configDir: root },
+    } as unknown as Slots);
+    expect(identity).toEqual({ ok: true });
+    expect(existsSync(ran)).toBe(false);
   });
 });
 

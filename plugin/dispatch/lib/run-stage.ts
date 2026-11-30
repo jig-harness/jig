@@ -1,6 +1,6 @@
 /** Runs a stage with bounded output, process cleanup and parent-death supervision. */
 import { spawn, type ChildProcess } from "node:child_process";
-import { StringDecoder } from "node:string_decoder";
+import type { Readable } from "node:stream";
 import type { Outcome } from "../../shared/outcome.ts";
 import { swallow } from "../../shared/errors.ts";
 import {
@@ -15,6 +15,7 @@ import { QuestionTail } from "./question-tail.ts";
 import { QUESTION_PREFIX } from "./session.ts";
 import { NO_WATCH, watchWindowsTree } from "./windows-tree.ts";
 import { registerStageProcess } from "./launch-supervision.ts";
+import { StageStream } from "./stream-redact.ts";
 
 const FORWARDED = ["SIGINT", "SIGTERM", "SIGHUP"] as const;
 const QUESTION_CHARS = 1000;
@@ -54,6 +55,8 @@ export interface RunOptions {
   keepOutput: boolean;
   keepErrors?: boolean;
   deadlineSec: number;
+  /** Exact secrets replaced in the stage's output as it streams (`stream-redact.ts`); a stage with any has both streams piped. */
+  secrets?: readonly string[];
   owner?: {
     id: string;
     token: string;
@@ -127,6 +130,30 @@ async function drainOutput(
   if (!drained()) releasePipe(child);
 }
 
+/** Forward `data` to `to`, pausing `from` while `to` is full. */
+function relay(
+  to: NodeJS.WriteStream,
+  data: Buffer | string,
+  from: Readable | null,
+): void {
+  if (data.length === 0) return;
+  if (!to.write(data)) {
+    from?.pause();
+    to.once("drain", () => from?.resume());
+  }
+}
+
+/** The stage's standard streams: both piped where its output is kept or its secrets replaced. */
+function stageStdio(
+  options: RunOptions,
+  redacts: boolean,
+): ["inherit", "pipe" | "inherit", "pipe" | "inherit"] | "inherit" {
+  if (options.keepOutput || redacts) return ["inherit", "pipe", "pipe"];
+  return options.keepErrors === true
+    ? ["inherit", "inherit", "pipe"]
+    : "inherit";
+}
+
 /** Let go of a pass's output pipe that a surviving descendant holds open. */
 function releasePipe(child: ChildProcess): void {
   child.stdout?.removeAllListeners("data");
@@ -148,8 +175,9 @@ export function runStage(
     let timedOut = false;
     let stdout = "";
     let stderr = "";
-    const stdoutDecoder = new StringDecoder("utf8");
-    const stderrDecoder = new StringDecoder("utf8");
+    const secrets = options.secrets ?? [];
+    const out = new StageStream(secrets);
+    const err = new StageStream(secrets);
     // A pass under a deadline leads its own process group, so the deadline reaches what the agent started too.
     const grouped =
       (options.owner !== undefined || options.deadlineSec > 0) &&
@@ -162,11 +190,7 @@ export function runStage(
       cwd,
       env,
       detached: grouped,
-      stdio: options.keepOutput
-        ? ["inherit", "pipe", "pipe"]
-        : options.keepErrors === true
-          ? ["inherit", "inherit", "pipe"]
-          : "inherit",
+      stdio: stageStdio(options, out.redacts),
     });
     const watch = treed
       ? watchWindowsTree(
@@ -190,42 +214,41 @@ export function runStage(
       child.kill(name);
     };
     const tail = new QuestionTail(QUESTION_PREFIX, QUESTION_CHARS);
-    let drained = !options.keepOutput;
+    let drained = child.stdout === null;
     const keepCombined = (decoded: string) => {
       output = (output + decoded).slice(-8192);
       if (head.length < HEAD_CHARS)
         head = (head + decoded).slice(0, HEAD_CHARS);
     };
+    const toTail = (data: Buffer | string) =>
+      tail.write(typeof data === "string" ? Buffer.from(data) : data);
     child.stdout?.on("data", (chunk: Buffer) => {
-      const decoded = stdoutDecoder.write(chunk);
-      stdout = (stdout + decoded).slice(-8192);
-      keepCombined(decoded);
-      if (!process.stdout.write(chunk)) {
-        child.stdout?.pause();
-        process.stdout.once("drain", () => child.stdout?.resume());
-      }
-      tail.write(chunk);
+      const { text, forward } = out.take(chunk);
+      stdout = (stdout + text).slice(-8192);
+      keepCombined(text);
+      relay(process.stdout, forward, child.stdout);
+      toTail(forward);
     });
     child.stdout?.on("end", () => {
-      const decoded = stdoutDecoder.end();
-      stdout = (stdout + decoded).slice(-8192);
-      output = (output + decoded).slice(-8192);
+      const { text, forward } = out.finish();
+      stdout = (stdout + text).slice(-8192);
+      output = (output + text).slice(-8192);
+      relay(process.stdout, forward, null);
+      toTail(forward);
       drained = true;
     });
     let stderrDrained = child.stderr === null;
     child.stderr?.on("data", (chunk: Buffer) => {
-      const decoded = stderrDecoder.write(chunk);
-      stderr = (stderr + decoded).slice(-8192);
-      keepCombined(decoded);
-      if (!process.stderr.write(chunk)) {
-        child.stderr?.pause();
-        process.stderr.once("drain", () => child.stderr?.resume());
-      }
+      const { text, forward } = err.take(chunk);
+      stderr = (stderr + text).slice(-8192);
+      keepCombined(text);
+      relay(process.stderr, forward, child.stderr);
     });
     child.stderr?.on("end", () => {
-      const decoded = stderrDecoder.end();
-      stderr = (stderr + decoded).slice(-8192);
-      output = (output + decoded).slice(-8192);
+      const { text, forward } = err.finish();
+      stderr = (stderr + text).slice(-8192);
+      output = (output + text).slice(-8192);
+      relay(process.stderr, forward, null);
       stderrDrained = true;
     });
     let stopping = false;

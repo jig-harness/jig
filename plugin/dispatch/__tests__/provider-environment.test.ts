@@ -7,7 +7,10 @@ import {
 } from "../lib/accounts.ts";
 import type { MachineAccount } from "../lib/machine-config.ts";
 import { providerIdentity } from "../lib/provider-account.ts";
-import { PROVIDER_KEYS } from "../lib/provider-environment.ts";
+import {
+  PROVIDER_KEYS,
+  ROUTING_PREFIXES,
+} from "../lib/provider-environment.ts";
 import { processEnvironment } from "../lib/runtime/process-environment.ts";
 
 /** The host's environment as a tick sees it: its own settings, and every provider's key. */
@@ -22,6 +25,12 @@ const HOST = {
   OPENAI_API_KEY: "host-openai",
   ANTHROPIC_AUTH_TOKEN: "host-auth-token",
   ANTHROPIC_BASE_URL: "https://elsewhere.example.test",
+  ANTHROPIC_CUSTOM_HEADERS: "X-Route: elsewhere",
+  ANTHROPIC_BEDROCK_BASE_URL: "https://bedrock.example.test",
+  OPENAI_BASE_URL: "https://elsewhere.example.test/v1",
+  CLAUDE_CODE_USE_BEDROCK: "1",
+  CLAUDE_CODE_SKIP_BEDROCK_AUTH: "1",
+  AWS_BEARER_TOKEN_BEDROCK: "host-bedrock",
   OPENROUTER_API_KEY: "host-openrouter",
   GEMINI_API_KEY: "host-gemini",
   GOOGLE_API_KEY: "host-google",
@@ -32,7 +41,7 @@ const HOST = {
   CODEX_SANDBOX: "seatbelt",
 };
 
-/** The subscription account's environment as the dispatcher built it before provider accounts. */
+/** The subscription account's environment as the dispatcher built it before provider accounts, less the routing namespace. */
 function previousPassEnvironment(
   base: Record<string, string | undefined>,
   account: { vendor: "claude" | "codex"; configDir: string },
@@ -49,6 +58,14 @@ function previousPassEnvironment(
   for (const name of Object.keys(env))
     if (name === "CLAUDECODE" || name.startsWith("CODEX_")) delete env[name];
   for (const name of ["CLAUDE_CONFIG_DIR", "CODEX_HOME"]) delete env[name];
+  for (const name of Object.keys(env))
+    if (
+      /^(ANTHROPIC_|OPENAI_|AZURE_OPENAI_|CLAUDE_CODE_USE_|CLAUDE_CODE_SKIP_)/.test(
+        name,
+      ) ||
+      name === "AWS_BEARER_TOKEN_BEDROCK"
+    )
+      delete env[name];
   env[account.vendor === "claude" ? "CLAUDE_CONFIG_DIR" : "CODEX_HOME"] =
     account.configDir;
   return env;
@@ -86,17 +103,23 @@ const PROVIDER: Account = {
   },
 };
 
-/** The provider keys `env` holds, by name. */
+/** The provider keys and routing variables `env` holds, by name. */
 function providerKeys(env: Record<string, string>): Record<string, string> {
   const names = new Set(PROVIDER_KEYS.map((n) => n.toUpperCase()));
   return Object.fromEntries(
-    Object.entries(env).filter(([name]) => names.has(name.toUpperCase())),
+    Object.entries(env).filter(
+      ([name]) =>
+        names.has(name.toUpperCase()) ||
+        ROUTING_PREFIXES.some((prefix) =>
+          name.toUpperCase().startsWith(prefix),
+        ),
+    ),
   );
 }
 
 describe("a launch's environment", () => {
-  it("is the same as before for a subscription account, and carries only its own key for a provider account", () => {
-    const subscription = passEnvironment(HOST, SUBSCRIPTION);
+  it("carries nothing of the routing namespace for a subscription account, and only its own route for a provider account", () => {
+    const subscription = passEnvironment(HOST, SUBSCRIPTION, []);
     const launch = providerLaunchOf(PROVIDER);
     expect(launch).toBeDefined();
     if (launch === undefined) return;
@@ -105,21 +128,22 @@ describe("a launch's environment", () => {
       PROVIDER,
       launch,
       "resolved-router-key",
+      [],
     );
     expect(subscription).toEqual(previousPassEnvironment(HOST, SUBSCRIPTION));
-    // The subscription account's pass still carries the keys it carried before.
+    // A subscription account's pass reaches its vendor's own endpoint: no host endpoint, token, header or cloud switch reaches it.
     expect(providerKeys(subscription)).toEqual({
-      ANTHROPIC_AUTH_TOKEN: "host-auth-token",
-      ANTHROPIC_BASE_URL: "https://elsewhere.example.test",
       OPENROUTER_API_KEY: "host-openrouter",
       GEMINI_API_KEY: "host-gemini",
       GOOGLE_API_KEY: "host-google",
     });
+    // OpenRouter on Claude Code: a bearer token, with the API key empty.
     expect(providerKeys(provider)).toEqual({
-      ANTHROPIC_API_KEY: "resolved-router-key",
+      ANTHROPIC_AUTH_TOKEN: "resolved-router-key",
+      ANTHROPIC_API_KEY: "",
       ANTHROPIC_BASE_URL: "https://openrouter.ai/api",
       JIG_PROVIDER_IDENTITY: PROVIDER.identity,
-      JIG_SECRET_VARIABLES: "ANTHROPIC_API_KEY",
+      JIG_SECRET_VARIABLES: "ANTHROPIC_AUTH_TOKEN",
     });
     // Everything that is no provider's key is as the subscription account's pass has it.
     const rest = (env: Record<string, string>) =>
@@ -132,6 +156,45 @@ describe("a launch's environment", () => {
     });
   });
 
+  it("gives an Anthropic provider account on Claude Code its key as the API key", () => {
+    const anthropic: Account = {
+      ...PROVIDER,
+      provider: {
+        ...(PROVIDER.provider as NonNullable<MachineAccount["provider"]>),
+        provider: "anthropic",
+        baseUrl: null,
+      },
+    };
+    const launch = providerLaunchOf(anthropic);
+    if (launch === undefined) throw new Error("no provider launch");
+    expect(
+      providerKeys(
+        providerPassEnvironment(HOST, anthropic, launch, "resolved", []),
+      ),
+    ).toEqual({
+      ANTHROPIC_API_KEY: "resolved",
+      JIG_PROVIDER_IDENTITY: anthropic.identity,
+      JIG_SECRET_VARIABLES: "ANTHROPIC_API_KEY",
+    });
+  });
+
+  it("gives a pair the routing table lacks no credential at all", () => {
+    const gemini: Account = {
+      ...PROVIDER,
+      provider: {
+        ...(PROVIDER.provider as NonNullable<MachineAccount["provider"]>),
+        provider: "gemini",
+      },
+    };
+    const launch = providerLaunchOf(gemini);
+    if (launch === undefined) throw new Error("no provider launch");
+    expect(
+      providerKeys(
+        providerPassEnvironment(HOST, gemini, launch, "resolved", []),
+      ),
+    ).toEqual({ JIG_PROVIDER_IDENTITY: gemini.identity });
+  });
+
   it("gives a Codex provider account its key under OpenAI's names", () => {
     const codex: Account = {
       ...PROVIDER,
@@ -139,6 +202,7 @@ describe("a launch's environment", () => {
       provider: {
         ...(PROVIDER.provider as NonNullable<MachineAccount["provider"]>),
         harness: "codex",
+        provider: "openai",
         baseUrl: null,
       },
     };
@@ -149,6 +213,7 @@ describe("a launch's environment", () => {
       { vendor: "codex", configDir: codex.configDir },
       launch,
       "resolved",
+      [],
     );
     expect(providerKeys(env)).toEqual({
       OPENAI_API_KEY: "resolved",
@@ -167,8 +232,9 @@ describe("a launch's environment", () => {
       Claude_Code_OAuth_Token: "mixed-oauth",
       claude_config_dir: "/another",
       Codex_Home: "/another-codex",
+      Anthropic_Base_Url: "https://elsewhere.example.test",
     };
-    expect(passEnvironment(mixed, SUBSCRIPTION)).toEqual({
+    expect(passEnvironment(mixed, SUBSCRIPTION, [])).toEqual({
       PATH: "/usr/bin",
       CLAUDE_CONFIG_DIR: SUBSCRIPTION.configDir,
     });
@@ -180,19 +246,27 @@ describe("a launch's environment", () => {
         PROVIDER,
         launch,
         null,
+        [],
       ),
     ).toEqual({
       PATH: "/usr/bin",
       CLAUDE_CONFIG_DIR: PROVIDER.configDir,
+      ANTHROPIC_API_KEY: "",
       ANTHROPIC_BASE_URL: "https://openrouter.ai/api",
       JIG_PROVIDER_IDENTITY: PROVIDER.identity,
     });
   });
 
-  it("drops, in the process runtime, a provider key env_keep keeps for a subscription account's pass", () => {
+  it("drops, in the process runtime, a routing variable env_keep keeps for any pass, and a provider key it keeps for a subscription account's", () => {
     const settings = {
       path: "/installed/bin",
-      envKeep: ["GEMINI_API_KEY", "GH_TOKEN"],
+      envKeep: [
+        "GEMINI_API_KEY",
+        "GH_TOKEN",
+        "ANTHROPIC_BASE_URL",
+        "ANTHROPIC_CUSTOM_HEADERS",
+        "CLAUDE_CODE_USE_BEDROCK",
+      ],
     };
     const subscription = processEnvironment(
       HOST,
@@ -202,6 +276,9 @@ describe("a launch's environment", () => {
     );
     expect(subscription.GEMINI_API_KEY).toBe("host-gemini");
     expect(subscription.GH_TOKEN).toBe("forge-fixture");
+    expect(providerKeys({ ...subscription })).toEqual({
+      GEMINI_API_KEY: "host-gemini",
+    });
     const provider = processEnvironment(
       HOST,
       settings,
@@ -216,6 +293,7 @@ describe("a launch's environment", () => {
       GH_TOKEN: "forge-fixture",
       CLAUDE_CONFIG_DIR: PROVIDER.configDir,
       JIG_LAUNCH: "record-2",
+      ANTHROPIC_API_KEY: "",
       ANTHROPIC_BASE_URL: "https://openrouter.ai/api",
       JIG_PROVIDER_IDENTITY: PROVIDER.identity,
     });

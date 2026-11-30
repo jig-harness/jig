@@ -160,6 +160,8 @@ export interface LaunchRecord extends RoutineFields {
   runtime?: "process";
   /** A provider account's launch: its provider and what its wrapper adds to the pass's environment beside the credential it resolves (`provider-launch.ts`); absent for a subscription account's. */
   provider?: import("./provider-environment.ts").ProviderRecord;
+  /** The credential-command variable names the machine file named when this launch was admitted. They are names, never values, and let the wrapper withhold the same names if the file changes before it starts. */
+  credentialEnv?: string[];
   action: LaunchAction;
   /** The repository's `owner/name` and its local checkout. */
   repo: string;

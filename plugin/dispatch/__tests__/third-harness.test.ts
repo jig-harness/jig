@@ -74,6 +74,7 @@ function launch(argv: readonly string[]): string {
   const env = passEnvironment(
     { ...process.env, [FAKE_CREDENTIAL]: "secret", [FAKE_MARKER]: "1" },
     { vendor: FAKE_NAME, configDir: "/accounts/fake-one" },
+    [],
   );
   const done = Bun.spawnSync([...argv], {
     env,
@@ -141,7 +142,7 @@ describe("a harness registered only here", () => {
       HOME: "/home/someone",
     };
     const account = { vendor: FAKE_NAME, configDir: "/accounts/fake-one" };
-    const env = passEnvironment(base, account);
+    const env = passEnvironment(base, account, []);
     expect(env[FAKE_DIRECTORY_VARIABLE]).toBe("/accounts/fake-one");
     expect(env[FAKE_CREDENTIAL]).toBeUndefined();
     expect(env[FAKE_MARKER]).toBeUndefined();

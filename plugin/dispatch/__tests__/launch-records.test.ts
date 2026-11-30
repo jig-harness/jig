@@ -153,6 +153,11 @@ it("records a new launch after the greatest ordinal, even when a resume copied a
 it("reads legacy launch records but rejects invalid account launch ordinals", () => {
   const original = record("ordinal-validation");
   expect(isLaunchRecord(original)).toBe(true);
+  expect(isLaunchRecord({ ...original, credentialEnv: ["VAULT_TOKEN"] })).toBe(
+    true,
+  );
+  for (const bad of [null, "VAULT_TOKEN", [1], {}])
+    expect(isLaunchRecord({ ...original, credentialEnv: bad })).toBe(false);
   expect(isLaunchRecord({ ...original, accountLaunchOrdinal: 1 })).toBe(true);
   expect(
     isLaunchRecord({ ...original, runEndedAt: "2026-11-01T12:00:00.000Z" }),
