@@ -55,8 +55,11 @@ export function localInterval(value: unknown, where: string): Checked<number> {
 
 /** `local_loop` read: a flag, or a mapping with its `interval`. */
 export function localLoopSettings(value: unknown): Checked<LocalLoopSettings> {
-  if (value === undefined || value === null || value === true)
-    return ok({ ...DEFAULTS });
+  if (value === undefined || value === true) return ok({ ...DEFAULTS });
+  if (value === null)
+    return invalid(
+      "local_loop must not be empty; use true, false or a mapping with an interval",
+    );
   if (value === false) return ok({ ...DEFAULTS, enabled: false });
   if (!isMapping(value))
     return invalid(
@@ -64,8 +67,9 @@ export function localLoopSettings(value: unknown): Checked<LocalLoopSettings> {
     );
   const known = only(value, ["interval"], "local_loop");
   if (!known.ok) return known;
-  if (value.interval === undefined || value.interval === null)
-    return ok({ ...DEFAULTS });
+  if (value.interval === undefined) return ok({ ...DEFAULTS });
+  if (value.interval === null)
+    return invalid("local_loop.interval must not be empty");
   const interval = localInterval(value.interval, "local_loop.interval");
   if (!interval.ok) return interval;
   return ok({ enabled: true, intervalMs: interval.value });

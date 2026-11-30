@@ -60,7 +60,7 @@ export interface LoadView {
 }
 
 /** A fill as a percent; one under its line never rounds up to "100%", which reads as at the line. */
-const percentOf = (fill: number) =>
+export const percentOf = (fill: number) =>
   `${fill < 1 ? Math.min(99, Math.round(fill * 100)) : Math.round(fill * 100)}%`;
 
 /** A share of the bar, rounded to a tenth of a percent. */

@@ -103,15 +103,3 @@ export function readLocalView(
   if (!row.ok) return row;
   return row.value === null ? ok(null) : parsed(row.value.view);
 }
-
-/** The view the loop's previous run wrote, through the loop's own connection; `null` when there is none, a failure when it does not read. */
-export function previousLocalView(
-  root = stateRoot(),
-): Outcome<LocalView | null, "unreadable"> {
-  const row = attempt("unreadable", "the local view cannot be read", () =>
-    stateDb(root).query("SELECT view FROM local_view WHERE id = 1").get(),
-  );
-  if (!row.ok) return row;
-  const found = row.value as { view: string } | null;
-  return found === null ? ok(null) : parsed(found.view);
-}

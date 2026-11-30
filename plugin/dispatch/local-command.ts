@@ -32,7 +32,7 @@ import type { LocalView, LocalWake } from "./lib/dashboard-contract.ts";
 import { factorText } from "./lib/load.ts";
 import { localLoopOf, localRoot } from "./lib/local-loop-config.ts";
 import { type LocalReading, readLocal } from "./lib/local-view.ts";
-import { previousLocalView, writeLocalView } from "./lib/local-view-store.ts";
+import { readLocalView, writeLocalView } from "./lib/local-view-store.ts";
 import {
   nextWoke,
   type PlannedWake,
@@ -125,6 +125,12 @@ function print(options: LocalOptions, view: LocalView): void {
   if (options.json) console.log(JSON.stringify(view, null, 2));
   else if (!options.apply || view.wakes.length > 0)
     console.log(formatLocal(view));
+}
+
+/** Print a successful no-op in the requested representation. */
+function skipped(options: LocalOptions, reason: string): void {
+  if (options.json) console.log(JSON.stringify({ skipped: true, reason }));
+  else console.log(reason);
 }
 
 /** The view a reading writes, with the wakes it asked for and what it keeps of what was woken. */
@@ -251,7 +257,7 @@ async function applyOnce(
 
 /** What the previous run's view woke, with when; none, said on standard error, when that view does not read. */
 function previousWoke(root: string): Record<string, string> {
-  const previous = previousLocalView(root);
+  const previous = readLocalView(root);
   if (previous.ok) return previous.value?.woke ?? {};
   console.error(
     `jig dispatch local: the last run's view does not read, so every condition wakes again: ${previous.failure.reason}`,
@@ -271,7 +277,8 @@ export async function localMain(
       `jig dispatch local needs the machine file ${machineConfigPath()}: the repositories it reads are the ones that file dispatches`,
     );
   if (options.apply && !localLoopOf(machine).enabled) {
-    console.log(
+    skipped(
+      options,
       `the local loop is off: local_loop is false in ${machineConfigPath()}`,
     );
     return 0;
@@ -279,11 +286,18 @@ export async function localMain(
   const deps = { ...defaults(machine), ...given };
   const lock = join(localRoot(deps.root), "lock");
   if (options.apply && !takeHolder(lock)) {
-    console.log("another local loop run is running, so this one did nothing");
+    skipped(
+      options,
+      "another local loop run is running, so this one did nothing",
+    );
     return 0;
   }
   try {
     const reading = await readLocal(machine, deps);
+    if (reading.view.lineUnread !== undefined)
+      console.error(
+        `jig dispatch local: the tick's line did not read: ${reading.view.lineUnread}`,
+      );
     const woke = previousWoke(deps.root);
     const planned = plannedWakes(reading.conditions, woke, deps.nowMs());
     if (!options.apply) {

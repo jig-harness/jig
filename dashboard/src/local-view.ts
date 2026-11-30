@@ -11,7 +11,7 @@ import type {
   LocalView,
 } from "../../plugin/dispatch/lib/dashboard-contract.ts";
 import { ago, plural } from "./format.ts";
-import { GAUGE_NAMES } from "./load-view.ts";
+import { GAUGE_NAMES, percentOf } from "./load-view.ts";
 
 export interface SourceRow {
   /** "Last tick" or "Local view". */
@@ -36,8 +36,6 @@ export function ageOf(thenMs: number, nowMs: number): string {
   return seconds < 60 ? `${seconds} s ago` : `${ago(thenMs, nowMs)} ago`;
 }
 
-const percent = (fill: number) => `${Math.round(fill * 100)}%`;
-
 function figureOf(
   factor: number | null,
   binds: LoadGauge | null,
@@ -46,7 +44,7 @@ function figureOf(
   if (unread !== undefined) return `gauges not read: ${unread}`;
   return factor === null || binds === null
     ? "no gauge read"
-    : `${percent(factor)} · ${GAUGE_NAMES[binds].toLowerCase()} binds`;
+    : `${percentOf(factor)} · ${GAUGE_NAMES[binds].toLowerCase()} binds`;
 }
 
 function runsText(view: LocalView): string {

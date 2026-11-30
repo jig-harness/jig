@@ -154,6 +154,7 @@ describe("the machine file's local_loop", () => {
     expect(read(undefined)).toEqual({ enabled: true, intervalMs: 30_000 });
     expect(read(true)).toEqual({ enabled: true, intervalMs: 30_000 });
     expect(read(false)).toEqual({ enabled: false, intervalMs: 30_000 });
+    expect(read(null)).toContain("must not be empty");
     expect(read({ interval: "1m" })).toEqual({
       enabled: true,
       intervalMs: 60_000,
@@ -181,5 +182,6 @@ describe("the machine file's local_loop", () => {
     expect(reason({ interval: "soon" })).toContain(
       "whole seconds, minutes or hours",
     );
+    expect(reason({ interval: null })).toContain("must not be empty");
   });
 });
