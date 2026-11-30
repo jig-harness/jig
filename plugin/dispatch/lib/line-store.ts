@@ -17,7 +17,12 @@ import { attempt, failed, ok, type Outcome } from "../../shared/outcome.ts";
 import { pluginVersion } from "../../shared/plugin-version.ts";
 import { isSpan, isTime, isZone } from "../../shared/time-guards.ts";
 import { stateRoot } from "../receipts.ts";
-import type { LineSnapshot, StateAnswer } from "./dashboard-contract.ts";
+import type {
+  LineSnapshot,
+  LocalView,
+  StateAnswer,
+} from "./dashboard-contract.ts";
+import { readLocalView } from "./local-view-store.ts";
 import { hostTimeZone } from "./host-time.ts";
 import { readOnlyStateDb, SCHEMA_VERSION, stateDb } from "./state.ts";
 import { isoFromMs } from "../../shared/time.ts";
@@ -483,9 +488,12 @@ export function readLine(
 
 /**
  * The newest tick's line with the reader's own facts (its clock, its plugin,
- * the schema it reads): what `GET /state` answers and `jig dispatch line
- * --json` prints. `line` is `null` before a tick wrote one, and when there is
- * no state database yet, which this read never creates.
+ * the schema it reads) and the local loop's newest view of the host: what
+ * `GET /state` answers and `jig dispatch line --json` prints. `line` is
+ * `null` before a tick wrote one, and when there is no state database yet,
+ * which this read never creates; `local` is `null` before the loop wrote a
+ * view, and when its view does not read, which leaves the line to stand
+ * alone.
  */
 export function stateAnswer(
   nowMs: number,
@@ -499,7 +507,14 @@ export function stateAnswer(
     plugin: pluginVersion(),
     schema: SCHEMA_VERSION,
     line: line.value,
+    local: localOf(root),
   });
+}
+
+/** The local loop's view, or `null` when there is none that reads. */
+function localOf(root: string): LocalView | null {
+  const view = readLocalView(root);
+  return view.ok ? view.value : null;
 }
 
 /** The receipt of the tick that wrote the stored line, with that tick's run; `null` before a tick wrote one. One row is read, so the two always belong together. */

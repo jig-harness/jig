@@ -1,26 +1,34 @@
 /**
- * `jig dispatch install [--interval 5m] [--yes] [--uninstall]`: the timer
- * that runs `jig dispatch --apply` every interval, on the scheduler and
- * launcher code `jig gc install` uses (a systemd user timer, a launchd job,
- * or a crontab line), and beside it the change probe's timer, which runs
- * `jig dispatch probe --apply` every minute (`lib/change-probe.ts`) unless
- * the machine file sets `change_probe: false`. It prints the jobs first and
- * writes them only with `--yes`; each job finds the installed copy of the
- * plugin at each run, so a plugin update reaches it without a new install.
- * What the tick starts is the machine file's to say, so the jobs are written
- * only when there is one; a removal takes both away.
+ * `jig dispatch install [--interval 5m] [--local-interval 30s] [--yes]
+ * [--uninstall]`: the timer that runs `jig dispatch --apply` every interval,
+ * on the scheduler and launcher code `jig gc install` uses (a systemd user
+ * timer, a launchd job, or a crontab line), and beside it two more: the
+ * change probe's, which runs `jig dispatch probe --apply` every minute
+ * (`lib/change-probe.ts`) unless the machine file sets `change_probe:
+ * false`, and the local loop's, which runs `jig dispatch local --apply`
+ * every `local_loop.interval` (`local-command.ts`; `--local-interval` in
+ * its place, 30 seconds when neither says) unless the file sets
+ * `local_loop: false`. launchd and systemd run the loop at its interval in
+ * seconds; cron has whole minutes only, so there it runs at the interval
+ * rounded up to a minute that divides an hour, and the install prints that
+ * beside the configured one. It prints the jobs first and writes them only
+ * with `--yes`; each job finds the installed copy of the plugin at each
+ * run, so a plugin update reaches it without a new install. What the tick
+ * starts is the machine file's to say, so the jobs are written only when
+ * there is one; a removal takes them all away.
  *
  * A launchd job keeps the variables a person added to the installed one
  * (`runtime/job-environment.ts`), and `--env NAME`, repeatable, writes the
- * named variable's value from the installing shell into both jobs: the way a
- * macOS host gives its scheduled tick a tracker or notification credential.
+ * named variable's value from the installing shell into every job: the way
+ * a macOS host gives its scheduled tick a tracker or notification
+ * credential.
  *
- * The probe has a timer of its own rather than a place in the tick's: the
- * two run at different intervals, a probe inside the tick's job would wait
- * out every sweep (systemd and launchd never overlap two runs of one job;
- * cron can, and there the probe's holder lock keeps two applying probes
- * apart), and a probe that fails or hangs then never delays a sweep, nor a
- * sweep a probe.
+ * The probe and the loop each have a timer of their own rather than a
+ * place in the tick's: they run at different intervals, either inside the
+ * tick's job would wait out every sweep (systemd and launchd never overlap
+ * two runs of one job; cron can, and there each one's holder lock keeps two
+ * applying runs apart), and one that fails or hangs then never delays a
+ * sweep, nor a sweep it.
  */
 import { resolve } from "node:path";
 import { ExitError, failureExit } from "../shared/cli.ts";
@@ -44,6 +52,12 @@ import {
 } from "../runtime/scheduler.ts";
 import { probeRoot } from "./lib/change-probe.ts";
 import {
+  LOCAL_LOOP_DEFAULT_MS,
+  localLoopOf,
+  localRoot,
+} from "./lib/local-loop-config.ts";
+import { cronMinutes } from "../runtime/schedule-forms.ts";
+import {
   type MachineConfig,
   machineConfigPath,
   MIN_TICK_DEADLINE_MS,
@@ -56,6 +70,8 @@ import { WAKE_ATTEMPTS, WAKE_SPACING_MS } from "../shared/wake.ts";
 interface InstallOptions {
   /** `--interval`, whole minutes in milliseconds; null takes the machine file's. */
   intervalMs: number | null;
+  /** `--local-interval`, whole seconds in milliseconds; null or absent takes the machine file's. */
+  localIntervalMs?: number | null;
   confirm: boolean;
   uninstall: boolean;
   /** `--env`, the names of the variables to capture from the installing shell. */
@@ -141,6 +157,45 @@ export function probeJobSpec(
             WAKE_ATTEMPTS * (tick.deadlineSec + WAKE_SPACING_MS / 1000),
         }),
   };
+}
+
+/**
+ * The local loop's job, every `seconds`, with its own state directory under
+ * the dispatcher's, its launcher copy and logs its own. Under its timer the
+ * loop waits for the ticks it wakes, as the probe does, so it takes the
+ * probe's deadline and the tick's Orca command configuration.
+ */
+export function localJobSpec(
+  seconds: number = LOCAL_LOOP_DEFAULT_MS / 1000,
+  machine: MachineConfig | null = null,
+  env: NodeJS.ProcessEnv = process.env,
+  captured: Record<string, string> = {},
+): JobSpec {
+  const probe = probeJobSpec(machine, env, captured);
+  return {
+    ...probe,
+    name: "jig-dispatch-local",
+    label: "dev.jig.dispatch-local",
+    description: "Jig dispatcher local loop",
+    timerDescription: `Jig dispatcher local loop every ${seconds} seconds`,
+    stateRoot: localRoot(),
+    args: ["dispatch", "local", "--apply"],
+    schedule: { everySeconds: seconds },
+  };
+}
+
+/**
+ * What an install says of the loop's interval on `scheduler`: on cron, the
+ * whole minutes it installed beside the interval configured; `null` where
+ * the scheduler runs the interval as configured.
+ */
+export function localIntervalNote(
+  scheduler: string,
+  configuredMs: number,
+): string | null {
+  if (scheduler !== "cron") return null;
+  const minutes = cronMinutes(configuredMs / 1000);
+  return `The local loop is installed every ${minutes} minute${minutes === 1 ? "" : "s"} on cron, which has whole minutes only; its configured interval is ${configuredMs / 1000}s.`;
 }
 
 /** One job an install writes or removes. */
@@ -248,6 +303,35 @@ function capturedFor(options: InstallOptions): Record<string, string> {
   return captured.value;
 }
 
+/** The local loop's job: at `--local-interval`, else the machine file's; removed with the rest, or when the file sets `local_loop: false`. */
+function localChange(
+  options: InstallOptions,
+  machine: MachineConfig | null,
+  captured: Record<string, string>,
+): JobChange {
+  const loop = localLoopOf(machine);
+  const ms = options.localIntervalMs ?? loop.intervalMs;
+  return {
+    spec: localJobSpec(ms / 1000, machine, process.env, captured),
+    remove: options.uninstall || !loop.enabled,
+  };
+}
+
+/** The cron note for the loop's job an install writes; `null` for a removal or another scheduler. */
+function localNote(change: JobChange): string | null {
+  const scheduler = detectScheduler();
+  if (
+    change.remove ||
+    !scheduler.ok ||
+    !("everySeconds" in change.spec.schedule)
+  )
+    return null;
+  return localIntervalNote(
+    scheduler.value,
+    change.spec.schedule.everySeconds * 1000,
+  );
+}
+
 export async function installDispatch(
   options: InstallOptions,
   script: string,
@@ -274,6 +358,7 @@ export async function installDispatch(
       spec: probeJobSpec(machine, process.env, captured),
       remove: options.uninstall || machine?.changeProbe === false,
     },
+    localChange(options, machine, captured),
   ];
   for (const change of changes) {
     const preview = jobPreviewOutcome(change.spec, change.remove);
@@ -283,6 +368,8 @@ export async function installDispatch(
     }
     console.log(preview.value);
   }
+  const note = localNote(changes.at(-1) as JobChange);
+  if (note !== null) console.log(note);
   if (!options.confirm) {
     console.log("Preview only. Repeat with --yes to write the jobs.");
     return 0;

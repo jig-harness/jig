@@ -60,6 +60,7 @@
  *   shared: forge
  * send: true
  * change_probe: true
+ * local_loop: { interval: 30s }  # or false: local-loop-config.ts
  * outbound_share: 0.5   # was tracker_share, which still reads
  * preflight: [tracker]   # the checks run on each account before a tracker stage: preflight-config.ts
  * notify:
@@ -95,6 +96,10 @@ import {
 } from "./failures.ts";
 import type { Listen } from "./listen.ts";
 import { type LoadSettings, loadSettings } from "./load-config.ts";
+import {
+  type LocalLoopSettings,
+  localLoopSettings,
+} from "./local-loop-config.ts";
 import {
   type NotifyChannelConfig,
   notifyChannels,
@@ -234,6 +239,8 @@ export interface MachineConfig {
   send: boolean;
   /** Whether the change probe wakes the ticks of repositories that changed on the forge (`change_probe`); `true` unless the file says `false`. */
   changeProbe: boolean;
+  /** Whether the local loop's timer is installed and how often it runs (`local_loop`, `local-loop-config.ts`); every 30 seconds when absent. */
+  localLoop?: LocalLoopSettings;
   /** The host's gauges' lines, the kinds' default reservations and whether the load factor holds launches (`load`). */
   load: LoadSettings;
   /** Whether pickups start in the declared-priorities ranking's order (`priorities`); off when absent. */
@@ -288,6 +295,7 @@ const TOP_KEYS = [
   "records",
   "send",
   "change_probe",
+  "local_loop",
   "load",
   "priorities",
   "outbound_share",
@@ -805,7 +813,7 @@ function dashboardSettings(
   });
 }
 
-/** The dashboard, the shared records, and whether `jig send` and the change probe run here. */
+/** The dashboard, the shared records, and whether `jig send`, the change probe and the local loop run here. */
 function surfaces(
   top: Record<string, unknown>,
 ): Checked<
@@ -820,6 +828,7 @@ function surfaces(
     | "sharedRecords"
     | "send"
     | "changeProbe"
+    | "localLoop"
   >
 > {
   const failureSettings = failures(top.failures);
@@ -832,12 +841,15 @@ function surfaces(
   if (!send.ok) return send;
   const changeProbe = flag(top.change_probe, "change_probe", true);
   if (!changeProbe.ok) return changeProbe;
+  const localLoop = localLoopSettings(top.local_loop);
+  if (!localLoop.ok) return localLoop;
   return ok({
     failures: failureSettings.value,
     ...dash.value,
     sharedRecords: sharedRecords.value,
     send: send.value,
     changeProbe: changeProbe.value,
+    localLoop: localLoop.value,
   });
 }
 

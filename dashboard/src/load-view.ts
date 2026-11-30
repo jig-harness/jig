@@ -4,7 +4,8 @@ import type {
   LoadGauge,
 } from "../../plugin/dispatch/lib/dashboard-contract.ts";
 
-const NAMES: Record<LoadGauge, string> = {
+/** Each gauge's name as the page says it. */
+export const GAUGE_NAMES: Record<LoadGauge, string> = {
   memory: "Memory",
   processors: "Processors",
   "test-lock": "Test lock",
@@ -77,7 +78,7 @@ function rowOf(
   g: LineLoad["gauges"][number],
   binds: LoadGauge | null,
 ): GaugeRow {
-  const name = NAMES[g.gauge];
+  const name = GAUGE_NAMES[g.gauge];
   const line = `line: ${g.line}`;
   if (g.fill === null)
     return {
@@ -113,7 +114,7 @@ export function loadView(load: LineLoad): LoadView {
     binds:
       load.binds === null
         ? "no gauge read"
-        : `${NAMES[load.binds].toLowerCase()} binds`,
+        : `${GAUGE_NAMES[load.binds].toLowerCase()} binds`,
     gauges: load.gauges.map((g) => rowOf(g, load.binds)),
     title: titleOf(load),
     reservations: load.reservations.map((r) => ({

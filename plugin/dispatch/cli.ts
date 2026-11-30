@@ -18,7 +18,9 @@
  * `jig dispatch clear` removes a launch record only a person can settle;
  * `jig dispatch attach` follows a process run's output or takes the run over;
  * `jig dispatch probe` reads the forge for what changed since the last probe
- * and, with `--apply`, wakes those repositories' ticks; `jig dispatch check`
+ * and, with `--apply`, wakes those repositories' ticks; `jig dispatch local`
+ * reads this host alone and, with `--apply`, writes the local view and wakes
+ * the ticks it saw something for; `jig dispatch check`
  * checks the configuration a tick reads from a repository, for its CI.
  */
 import { basename, dirname } from "node:path";
@@ -69,6 +71,8 @@ import {
 import { elapsed, formatReceipt } from "./lib/report.ts";
 import { markerMain } from "./marker.ts";
 import { probeMain } from "./probe-command.ts";
+import { localMain } from "./local-command.ts";
+import { local, localIntervalValue, probe } from "./cli-loops.ts";
 import { readReceipt, receiptPaths, type TickReceipt } from "./receipts.ts";
 import { upgradeLine } from "../runtime/upgrade-record.ts";
 import {
@@ -175,6 +179,14 @@ const installation = (wholeMinutes: boolean) =>
         multiple(
           option("--interval", intervalValue(wholeMinutes), {
             description: message`How often the timer runs, in whole minutes (5m, 1h). Without it, the machine file's interval, else five minutes. The last one given wins.`,
+          }),
+        ),
+        (values) => values.at(-1),
+      ),
+      localIntervalMs: map(
+        multiple(
+          option("--local-interval", localIntervalValue, {
+            description: message`How often the local loop's timer runs, in whole seconds (30s, 1m), at least 10s. Without it, the machine file's local_loop.interval, else 30 seconds. Cron runs it at whole minutes. The last one given wins.`,
           }),
         ),
         (values) => values.at(-1),
@@ -443,23 +455,6 @@ const attach = command(
   },
 );
 
-const probe = command(
-  "probe",
-  object({
-    action: constant("probe"),
-    apply: option("--apply", {
-      description: message`Wake the tick of each repository that changed, and keep what the probe saw for the next one. Without it, the probe only says what it would wake, and writes nothing.`,
-    }),
-    json: option("--json", {
-      description: message`Print the probe's report as JSON.`,
-    }),
-  }),
-  {
-    brief: message`Read the forge once for what changed since the last probe, and wake those repositories' ticks.`,
-    description: message`One search over every repository the machine file dispatches: the pull requests updated since the last probe and every open one's checks. With --apply, each repository where something changed has its tick woken, under the rule jig send's wakes follow; its own timer runs it every minute. A forge that does not read wakes nothing and exits 1.`,
-  },
-);
-
 /** A port between 1 and 65535. */
 const portValue: ValueParser<"sync", number> = {
   mode: "sync",
@@ -499,7 +494,7 @@ const dashboard = command(
 
 /**
  * `jig dispatch`: one tick by default, with `result`, `report`, `marker`, `labels`, `check`, `dashboard`,
- * `log`, `line`, `clear`, `attach` and `probe` as its subcommands. Its `install` and `receipts`
+ * `log`, `line`, `clear`, `attach`, `probe` and `local` as its subcommands. Its `install` and `receipts`
  * subcommands do what the lifecycle verbs `jig install dispatch` and
  * `jig receipts dispatch` do, and stay for the command lines that use them,
  * hidden from help.
@@ -522,7 +517,8 @@ const dispatch = (wholeMinutes: boolean) =>
         line,
         clear,
         attach,
-        probe,
+        // `or` takes at most fifteen parsers: the two loops that wake ticks share one place.
+        or(probe, local),
         tick,
       ),
       {
@@ -870,6 +866,22 @@ function runAction(args: RunAction): number | Promise<number> {
   return attachMain(args.record, { takeOver: args.takeOver });
 }
 
+type LoopAction = Extract<Subcommand, { action: "probe" | "local" }>;
+
+const LOOP_ACTIONS: ReadonlySet<string> = new Set(["probe", "local"]);
+
+function isLoopAction(args: Subcommand): args is LoopAction {
+  return LOOP_ACTIONS.has(args.action);
+}
+
+/** The two loops that wake ticks, over the machine file's repositories: the change probe and the local loop. */
+function loopMain(args: LoopAction): Promise<number> {
+  const options = { apply: args.apply, json: args.json };
+  return args.action === "probe"
+    ? probeMain(options, machineFile())
+    : localMain(options, machineFile());
+}
+
 /** A subcommand's run: everything but the tick. */
 function subcommandMain(
   args: Subcommand,
@@ -899,14 +911,21 @@ function subcommandMain(
     });
   }
   if (isRunAction(args)) return runAction(args);
-  if (args.action === "probe")
-    return probeMain({ apply: args.apply, json: args.json }, machineFile());
+  if (isLoopAction(args)) return loopMain(args);
   if (args.action === "dashboard") return dashboardAction(args, script);
   if (isRepositoryAction(args)) return repositoryAction(args);
-  // `install`. A removal needs no machine file: a broken one must not keep the timer installed.
+  return installAction(args, script);
+}
+
+/** `install`. A removal needs no machine file: a broken one must not keep the timer installed. */
+function installAction(
+  args: Extract<Subcommand, { action: "install" }>,
+  script: string,
+): Promise<number> {
   return installDispatch(
     {
       intervalMs: args.intervalMs ?? null,
+      localIntervalMs: args.localIntervalMs ?? null,
       confirm: args.confirm,
       uninstall: args.uninstall,
       env: args.env,

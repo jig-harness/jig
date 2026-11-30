@@ -5,6 +5,7 @@
  */
 import type {
   LineSnapshot,
+  LocalView,
   RowsAnswer,
   StateAnswer,
 } from "../../plugin/dispatch/lib/dashboard-contract.ts";
@@ -19,6 +20,8 @@ export interface PageView {
   /** The last state the server returned; `null` before it returned one. */
   answer: StateAnswer | null;
   line: LineSnapshot | null;
+  /** The local loop's newest view of the host; `null` before it wrote one. */
+  local: LocalView | null;
   clock: Clock;
   /** Whether either read found the server not answering. */
   gone: boolean;
@@ -37,9 +40,16 @@ export interface PageView {
 /** What the page knows from the server's own answer, or nothing before one. */
 function answered(answer: StateAnswer | null) {
   if (answer === null)
-    return { line: null, timeZone: "UTC", lastRead: null, version: null };
+    return {
+      line: null,
+      local: null,
+      timeZone: "UTC",
+      lastRead: null,
+      version: null,
+    };
   return {
     line: answer.line,
+    local: answer.local ?? null,
     timeZone: answer.timeZone,
     lastRead: clock(Date.parse(answer.now), answer.timeZone),
     version: `plugin ${answer.plugin ?? "not known"}`,
@@ -75,6 +85,7 @@ export function pageView(
   return {
     answer,
     line: known.line,
+    local: known.local,
     clock: { nowMs, timeZone: known.timeZone },
     gone,
     overdue,
