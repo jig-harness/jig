@@ -151,6 +151,22 @@ function strandedSince(
     : null;
 }
 
+/** The newest of `holders` when every one of them is of unknown state; `null` when any is otherwise, or there is none. */
+export function soleUnknown(holders: readonly ReadRecord[]): {
+  record: ReadRecord["record"];
+  state: Extract<LaunchState, { kind: "unknown" }>;
+} | null {
+  const newest = [...holders].sort((a, b) =>
+    a.record.createdAt.localeCompare(b.record.createdAt),
+  );
+  const read = newest.at(-1);
+  if (read === undefined || newest.some((r) => r.state.kind !== "unknown"))
+    return null;
+  return read.state.kind === "unknown"
+    ? { record: read.record, state: read.state }
+    : null;
+}
+
 /** The need of a drive that only this machine's launch records of unknown state hold, whatever its class; `null` while any holder is otherwise. */
 export function strandedByRecord(
   slug: string,
@@ -158,16 +174,12 @@ export function strandedByRecord(
   launches: readonly ReadRecord[],
   nowMs: number,
 ): StrandedHold | null {
-  const holders = launches
-    .filter(
-      (r) => isDrive(r.record) && r.record.pr === pr.number && holds(r.state),
-    )
-    .sort((a, b) => a.record.createdAt.localeCompare(b.record.createdAt));
-  const read = holders.at(-1);
-  if (read === undefined || holders.some((r) => r.state.kind !== "unknown"))
-    return null;
+  const holders = launches.filter(
+    (r) => isDrive(r.record) && r.record.pr === pr.number && holds(r.state),
+  );
+  const read = soleUnknown(holders);
+  if (read === null) return null;
   const { record, state } = read;
-  if (state.kind !== "unknown") return null;
   if (
     needsProof(pr.class, pr.running === true) &&
     holders.some((r) => r.state.kind === "unknown" && !provedGone(r.state))
