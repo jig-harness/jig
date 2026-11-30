@@ -334,6 +334,25 @@ describe("ignored links to tracked content", () => {
     });
   });
 
+  test("accepts an absolute target from an intermediate in-worktree link", () => {
+    const root = linked();
+    symlinkSync(join(root, ".claude"), join(root, "portal"));
+    symlinkSync("portal/skills/review/SKILL.md", join(root, "link"));
+    expect(
+      classifyIgnored(root, ["link"], undefined, undefined, TRACKED),
+    ).toMatchObject({
+      value: { setAside: [{ path: "link", rule: "tracked-link" }] },
+    });
+  });
+
+  test("rejects dot-dot after a regular file in a link target", () => {
+    const root = linked();
+    symlinkSync("README.md/../README.md", join(root, "link"));
+    expect(
+      classifyIgnored(root, ["link"], undefined, undefined, TRACKED),
+    ).toMatchObject({ value: { setAside: [], other: ["link"] } });
+  });
+
   test("without the tracked paths no link is set aside", () => {
     const root = linked();
     symlinkSync("README.md", join(root, "readme-link"));

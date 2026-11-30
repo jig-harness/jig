@@ -229,30 +229,56 @@ function followLink(walk: LinkWalk, at: string): boolean {
     if (walk.allowAbsolutePrefix) walk.enteredRoot = false;
   }
   if (isAbsolute(target)) {
+    walk.allowAbsolutePrefix = true;
     const root = parse(target).root;
     walk.current = root;
+    walk.enteredRoot = false;
     walk.pending.unshift(...target.slice(root.length).split(sep));
   } else {
     walk.current = dirname(at);
+    if (contains(walk.root, walk.current)) walk.enteredRoot = true;
     walk.pending.unshift(...target.split(sep));
   }
   return true;
 }
+/** Whether `ancestor` contains `path`, including when both are the same path. */
+function contains(ancestor: string, path: string): boolean {
+  return ancestor === path || inside(ancestor, path) !== null;
+}
 /** Whether the component the filesystem next visits keeps this link in its worktree. */
 function visitLinkComponent(walk: LinkWalk, part: string): boolean {
   if (part === "" || part === ".") return true;
-  walk.current =
-    part === ".." ? dirname(walk.current) : join(walk.current, part);
-  const within =
-    walk.current === walk.root || inside(walk.root, walk.current) !== null;
-  if (within) walk.enteredRoot = true;
-  if (!within && (!walk.allowAbsolutePrefix || walk.enteredRoot)) return false;
-  if (part === "..") return true;
-  const stat = lstatSync(walk.current);
-  if (!stat.isSymbolicLink()) return true;
-  if (!walk.enteredRoot && realpathSync(walk.current) !== walk.root)
+  if (part === "..") {
+    if (!lstatSync(walk.current).isDirectory()) return false;
+    walk.current = dirname(walk.current);
+    return contains(walk.root, walk.current);
+  }
+  const next = join(walk.current, part);
+  const stat = lstatSync(next);
+  if (stat.isSymbolicLink()) {
+    if (!walk.enteredRoot) {
+      const resolved = realpathSync(next);
+      if (!contains(resolved, walk.root)) return false;
+      walk.current = resolved;
+      walk.enteredRoot = contains(walk.root, resolved);
+      return true;
+    }
+    return followLink(walk, next);
+  }
+  const resolved = realpathSync(next);
+  if (contains(walk.root, resolved)) {
+    walk.current = resolved;
+    walk.enteredRoot = true;
+    return true;
+  }
+  if (
+    !walk.allowAbsolutePrefix ||
+    walk.enteredRoot ||
+    !contains(resolved, walk.root)
+  )
     return false;
-  return followLink(walk, walk.current);
+  walk.current = resolved;
+  return true;
 }
 /** Follow a link target in filesystem order, including intermediate links. */
 function targetStaysInside(walk: LinkWalk, link: string): boolean {
