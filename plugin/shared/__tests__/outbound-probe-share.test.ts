@@ -7,7 +7,7 @@
  * request that is not a probe's spends no part of the share.
  */
 import { afterEach, describe, expect, it, setSystemTime } from "bun:test";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { budgetGovernor, memoryBudgetStore } from "../outbound/budget.ts";
@@ -99,7 +99,8 @@ function forge(cost: number) {
         env: ENV,
       },
     );
-  return { search, sent };
+  const rateLimit = () => runner(["api", "rate_limit"], { env: ENV });
+  return { search, rateLimit, sent };
 }
 
 describe("the probe share", () => {
@@ -201,5 +202,46 @@ describe("the probe share", () => {
     const failure = ghRunFailure(held);
     expect(failure?.code).toBe("rate-limited");
     expect(failure?.reason).not.toContain("change probes' share");
+  });
+
+  it("refuses a probe request whose hour of spending cannot be read, never taking the share as unspent", async () => {
+    setSystemTime(NOW);
+    setForgeGovernor(
+      budgetGovernor(memoryBudgetStore(), { share: () => null }),
+      null,
+      false,
+    );
+    const path = databasePath();
+    writeFileSync(path, "not a database");
+    const gh = forge(1);
+    const refused = await withLedgerPath(path, () =>
+      inProbe(() => gh.search()),
+    );
+    expect(gh.sent).toHaveLength(0);
+    const failure = ghRunFailure(refused);
+    expect(failure?.code).toBe("rate-limited");
+    expect(failure?.until).toBe(parseMs("2026-11-07T11:00:00.000Z"));
+    expect(failure?.reason).toContain(
+      "the change probes' spending of GitHub's GraphQL points this hour cannot be read",
+    );
+  });
+
+  it("never refuses a route that spends no limit, however spent the share", async () => {
+    setSystemTime(NOW);
+    setProbeShare(0.0001);
+    setForgeGovernor(
+      budgetGovernor(memoryBudgetStore(), { share: () => null }),
+      null,
+      false,
+    );
+    const gh = forge(1);
+    await withLedgerPath(databasePath(), async () => {
+      // Half a point an hour: a search, at least a point, is refused.
+      await inProbe(() => gh.search());
+      expect(gh.sent).toHaveLength(0);
+      await inProbe(() => gh.rateLimit());
+    });
+    expect(gh.sent).toHaveLength(1);
+    expect(gh.sent[0]?.slice(0, 2)).toEqual(["api", "rate_limit"]);
   });
 });

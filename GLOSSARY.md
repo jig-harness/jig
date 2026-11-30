@@ -1104,8 +1104,10 @@ make, use the entry's term instead.
   ticks and the passes. A probe request that would pass it is refused until
   the next hour, and the probe skips that run, saying why. It puts a floor
   under each probe's interval: the cost of a run times an hour over the
-  share's part of the allowance, which install, the tick's report and the
-  dashboard say when it raises an interval
+  share's part of the allowance, which install and the tick's report say
+  when it raises an interval, and the dashboard says as a need only where
+  the machine file names that interval and the floor from the design's
+  estimate, not a run's observed cost, is above it
   ([configuration reference](plugin/CONFIGURATION.md),
   [outbound calls](design/outbound-calls.md#probes-in-the-budget)).
 - **Load admission** — letting one more heavy run start on a machine only
@@ -2551,8 +2553,9 @@ make, use the entry's term instead.
   in the budget database; `jig budget` and each tick report read them, and
   a low-quota need names the operations projected to empty a quota, a
   calls-failing need names a caller outside the tick whose calls were all
-  refused, and a probe-floor need names a change probe the probe share's
-  floor runs slower than configured.
+  refused, and a probe-floor need names a change probe whose interval the
+  machine file names under the floor the design's estimate of a run's cost
+  puts under it.
   [Plugin README](plugin/README.md#the-dispatcher).
 - **Failure class** — one of the closed set of ways a call to an outside
   system fails: rate limited (with the time it clears), unreachable, too

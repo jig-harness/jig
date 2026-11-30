@@ -92,15 +92,21 @@ function probeShare(value: unknown): Checked<number> {
 export function probeSettings(top: Record<string, unknown>): Checked<{
   changeProbe: boolean;
   probeIntervals: ProbeIntervals;
+  probeExplicit: ProbeService[];
   probeShare: number;
 }> {
   const intervals = probeIntervals(top.change_probe);
   if (!intervals.ok) return intervals;
   const share = probeShare(top.probe_share);
   if (!share.ok) return share;
+  const map = isMapping(top.change_probe) ? top.change_probe : {};
   return ok({
     changeProbe: intervals.value.forge !== null,
     probeIntervals: intervals.value,
+    // The services whose interval the file names as a duration.
+    probeExplicit: PROBE_SERVICES.filter(
+      (service) => typeof map[service] === "string",
+    ),
     probeShare: share.value,
   });
 }

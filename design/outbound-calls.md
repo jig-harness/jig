@@ -319,7 +319,9 @@ governed path, `shared/outbound/probe-share.ts`):
    `probe` rows of the current clock hour on the quota owner's record. A
    request whose likely cost (the most one probe request of that window
    cost this hour, at least 1) would take the hour's spending past it is
-   refused until the next clock hour, with nothing sent. The
+   refused until the next clock hour, with nothing sent, and so is one
+   whose hour of `probe` rows the ledger cannot give: the share is never
+   taken as unspent. The
    ledger keeps hourly totals, not the time of each request, so the window is
    the clock hour, for the count, the reset and the share alike, and the floor under each interval keeps spending even
    through it; a finer window would need finer ledger rows.
@@ -355,14 +357,22 @@ headers into a window. Each service's probe runs as its own job on its own timer
 is whole minutes and the floor rounds up to one; where the scheduler is cron,
 the floor rounds further up to an interval a crontab line expresses (one that
 divides an hour, or a whole number of hours that divides a day). A configured interval under its
-floor is raised to the floor, and install, the tick's report and the
-dashboard say so: install prints each probe's configured interval, its
-floor and the interval it installed, with why it was raised; the tick's
-report prints the same line; and the dashboard shows one host need for each
-probe the floor slowed (`probe-floor`, Probe interval raised to its floor),
-withdrawn once the configured interval is at its floor. It is never
-refused, so a host that sets 1 minute everywhere gets the fastest the budget
-allows. The floor protects the
+floor is raised to the floor, and install and the tick's report say so:
+install prints each probe's configured interval, its floor and the
+interval it installed, with why it was raised; the tick's report prints
+the same line for every raise, saying the probe runs at most that often,
+since a host keeps the timer an earlier install wrote until it runs
+`jig dispatch install --yes` again. The dashboard shows a host need
+(`probe-floor`, Probe interval raised to its floor, act Investigate) only
+where the machine file names that service's interval (the map form) and
+the floor from the estimate in the table above, not the last run's
+observed cost, is above it: a floor a grown run raised comes and goes with
+the runs, and is the report's to say. The need keeps its age while that
+stands, is withdrawn once it does not, and is kept as it was by a tick that
+cannot read the probe's state. An interval is never refused, so a host that
+sets 1 minute everywhere gets the fastest the budget allows. On cron, an
+interval longer than the longest a crontab line runs, 12 hours, runs at
+12 hours, more often than configured, and install says so. The floor protects the
 probe's spend, not the woken ticks': a repository's tick is started at most
 once a minute whatever the probes see, and what a woken tick reads is what a
 sweep would have read for the same change, so the probe's own spending stays inside the

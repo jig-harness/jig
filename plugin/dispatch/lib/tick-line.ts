@@ -449,8 +449,10 @@ export function writeTickLine(
 ): void {
   const { machine } = tick;
   if (machine === null) return;
-  // The report and the dashboard both say when a probe runs slower than configured.
-  receipt.probeFloors = raisedProbes(machine);
+  // The report and the dashboard both say when a probe runs slower than configured;
+  // a last run's cost that did not read leaves the needs the tick before raised.
+  const floors = raisedProbes(machine);
+  if (floors !== undefined) receipt.probeFloors = floors;
   const listed = new Set(machine.repositories.map((r) => r.path));
   const reports = receipt.repos.filter((r) => listed.has(r.path));
   const whole = readsTheMachine(machine, tick.repos);
@@ -476,7 +478,9 @@ function ledgerFindingsOf(
   receipt: TickReceipt,
 ): Pick<LineInput, "quotaRisks" | "failingCallers" | "probeFloors"> {
   return {
-    probeFloors: receipt.probeFloors ?? [],
+    ...(receipt.probeFloors === undefined
+      ? {}
+      : { probeFloors: receipt.probeFloors }),
     ...(receipt.quotaRisks === undefined
       ? {}
       : { quotaRisks: receipt.quotaRisks }),

@@ -14,12 +14,16 @@
  * this request is likely to cost (the most one probe request of the window
  * cost this hour, at least 1), may not pass the share of the window's
  * allowance. A request that would pass it is refused as `rate-limited`
- * until the next clock hour, with nothing sent. The ledger keeps hourly
+ * until the next clock hour, with nothing sent, and so is one whose hour of
+ * spending cannot be read: the share is never taken as unspent. The ledger keeps hourly
  * totals, so the clock hour is the window for the count, the reset and the
  * share alike.
  */
 import { currentMs, isoFromMs } from "../time.ts";
-import { callerForChild, ledgerReport, withCaller } from "./ledger.ts";
+import { attempt, failed, ok, type Outcome } from "../outcome.ts";
+import { openReadOnly } from "../records/db.ts";
+import { callerForChild, currentLedgerPath, withCaller } from "./ledger.ts";
+import { BUDGET_MIGRATIONS } from "./schema.ts";
 import { type OutboundFailure, outboundFailure } from "./failure.ts";
 
 /** The caller every change probe's request is recorded under. */
@@ -98,39 +102,62 @@ function round(n: number): string {
   return (Math.round(n * 100) / 100).toLocaleString("en-US");
 }
 
-/** The window a ledger row spent: as it recorded, else the one its unit suggests. */
-function rowWindow(row: { window?: string | null; unit: string }): string {
-  return row.window ?? (row.unit === "points" ? "complexity" : "requests");
-}
-
 /**
  * What the probe rows of the clock hour holding `now` spent on `owner`'s
- * `window`, and the most one of their requests cost (`null` with none).
- * An unknown cost counts as the least a request costs.
+ * `window`, and the most one of their requests cost (`null` with none): one
+ * query over the hour's `probe` rows and the quota owner and window beside
+ * each. A row that names no owner is its credential's, and one that names
+ * no window spent the one its unit suggests. An unknown cost counts as the
+ * least a request costs. Absent storage has spent nothing; storage that
+ * does not read is a failure, so the share is never taken as unspent.
  */
 function probeSpent(
   owner: string,
   window: string,
-  now: number = currentMs(),
-  path?: string,
-): { spent: number; perRequest: number | null } {
-  const report = ledgerReport({
-    since: Math.floor(now / HOUR) * HOUR,
-    until: now,
-    caller: PROBE_CALLER,
-    ...(path === undefined ? {} : { path }),
-  });
-  let spent = 0;
-  let perRequest: number | null = null;
-  for (const row of report.rows) {
-    if ((row.owner ?? row.credential) !== owner) continue;
-    if (rowWindow(row) !== window) continue;
-    const cost = row.cost + row.unknownCost;
-    spent += cost;
-    if (row.requests > 0)
-      perRequest = Math.max(perRequest ?? 0, cost / row.requests);
+  now: number,
+  path: string = currentLedgerPath(),
+): Outcome<{ spent: number; perRequest: number | null }, "unreadable"> {
+  const opened = openReadOnly({ path, migrations: BUDGET_MIGRATIONS });
+  if (!opened.ok)
+    return failed("unreadable", opened.failure.reason, opened.failure);
+  if (opened.value === null) return ok({ spent: 0, perRequest: null });
+  const { db } = opened.value;
+  try {
+    const rows = attempt("unreadable", `${path} does not read`, () => {
+      const has = (table: string) =>
+        db
+          .query("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?")
+          .get(table) !== null;
+      if (!has("outbound_cost")) return [];
+      const quota = has("outbound_cost_quota");
+      return db
+        .query(
+          `SELECT c.requests, c.cost + c.unknown_cost AS spent, ${
+            quota
+              ? "COALESCE(q.owner, c.credential) AS owner, COALESCE(q.quota_window, CASE c.unit WHEN 'points' THEN 'complexity' ELSE 'requests' END) AS window FROM outbound_cost c LEFT JOIN outbound_cost_quota q USING (hour, system, credential, operation, caller, unit)"
+              : "c.credential AS owner, CASE c.unit WHEN 'points' THEN 'complexity' ELSE 'requests' END AS window FROM outbound_cost c"
+          } WHERE c.hour = ? AND c.caller = ?`,
+        )
+        .all(Math.floor(now / HOUR) * HOUR, PROBE_CALLER) as {
+        requests: number;
+        spent: number;
+        owner: string;
+        window: string;
+      }[];
+    });
+    if (!rows.ok) return rows;
+    let spent = 0;
+    let perRequest: number | null = null;
+    for (const row of rows.value) {
+      if (row.owner !== owner || row.window !== window) continue;
+      spent += row.spent;
+      if (row.requests > 0)
+        perRequest = Math.max(perRequest ?? 0, row.spent / row.requests);
+    }
+    return ok({ spent, perRequest });
+  } finally {
+    db.close();
   }
-  return { spent, perRequest };
 }
 
 /**
@@ -148,7 +175,18 @@ export function admitProbeRequest(request: {
   if (!probing() || request.allowance === null || request.allowance <= 0)
     return null;
   const now = request.now ?? currentMs();
-  const { spent, perRequest } = probeSpent(request.owner, request.window, now);
+  const read = probeSpent(request.owner, request.window, now);
+  if (!read.ok)
+    return outboundFailure(
+      "rate-limited",
+      `the change probes' spending of ${request.system}'s ${request.label} this hour cannot be read, so the probe share cannot admit the request: ${read.failure.reason}; nothing was sent, and it is asked again from ${isoFromMs(nextHour(now))}`,
+      {
+        until: nextHour(now),
+        account: request.owner,
+        quota: { system: request.system, share: true },
+      },
+    );
+  const { spent, perRequest } = read.value;
   return probeShareRefusal({
     system: request.system,
     owner: request.owner,

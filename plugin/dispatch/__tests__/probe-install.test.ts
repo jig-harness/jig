@@ -81,7 +81,7 @@ describe("the probe's interval at install", () => {
   });
 
   /** `jig dispatch install`'s preview on a cron host whose last probe cost `points`, with `machine` as the machine file. */
-  function preview(points: number, machine: string): string {
+  function preview(points: number | string, machine: string): string {
     const home = mkdtempSync(join(tmpdir(), "probe-install-"));
     try {
       const probeDir = join(
@@ -95,14 +95,16 @@ describe("the probe's interval at install", () => {
       mkdirSync(probeDir, { recursive: true });
       writeFileSync(
         join(probeDir, "state.json"),
-        JSON.stringify({
-          v: 1,
-          probedAt: 0,
-          updated: {},
-          checks: {},
-          slugs: {},
-          spend: { points, requests: 0 },
-        }),
+        typeof points === "string"
+          ? points
+          : JSON.stringify({
+              v: 1,
+              probedAt: 0,
+              updated: {},
+              checks: {},
+              slugs: {},
+              spend: { points, requests: 0 },
+            }),
       );
       const source = [
         'Object.defineProperty(process, "platform", { value: "linux" });',
@@ -147,6 +149,14 @@ describe("the probe's interval at install", () => {
       "change probe forge: configured 1m, floor 15s, installed every 1m\n",
     );
     expect(out).not.toContain("raised");
+  });
+
+  it("says when the last run's cost does not read, and floors at the estimate", () => {
+    const out = preview("not json", "repositories: []\n");
+    expect(out).toContain(
+      "change probe forge: configured 1m, floor 15s, installed every 1m; the last run's cost could not be read (",
+    );
+    expect(out).toContain("so the floor is the estimate's");
   });
 });
 

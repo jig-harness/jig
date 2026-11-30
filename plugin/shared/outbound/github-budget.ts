@@ -511,6 +511,8 @@ function probeAdmission(
   key: string,
   limits: readonly string[],
 ): OutboundFailure | null {
+  // A route that spends no limit (`rate_limit`) is never refused by the share.
+  if (limits.length === 0) return null;
   const spent =
     PROBE_WINDOWS[limits.length === 1 ? (limits[0] ?? "") : "graphql"];
   if (spent === undefined) return null;

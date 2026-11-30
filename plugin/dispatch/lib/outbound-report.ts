@@ -11,7 +11,7 @@ import {
 import { GITHUB_WINDOW_NAMES } from "../../shared/outbound/github-budget.ts";
 import { currentMs, isoFromMs } from "../../shared/time.ts";
 import type { LineNeed } from "./dashboard-contract.ts";
-import type { ProbeInterval } from "./probe-floor.ts";
+import { type ProbeInterval, probeLine } from "./probe-floor.ts";
 
 const HOUR = 3_600_000;
 
@@ -523,40 +523,43 @@ export function outboundNeeds(
 }
 
 /**
- * One continuing host need per probe the floor slowed: its job runs less
- * often than the machine file asks. It is withdrawn once the configured
- * interval is at its floor or the floor falls under it.
+ * One continuing host need per probe a person should look at: the machine
+ * file names its interval, and the floor from the design's estimate of a
+ * run's cost is above it. A floor raised only by a run that grew is the
+ * report's to say. The need is withdrawn once the interval is at the floor.
  */
 function probeFloorNeeds(
   floors: readonly ProbeInterval[],
   previous: readonly LineNeed[],
   nowIso: string,
 ): LineNeed[] {
-  return floors.map((probe): LineNeed => {
-    const target = `change probe ${probe.service}`;
-    const known = previous.find(
-      (n) =>
-        n.repo === "host" && n.cause === "probe-floor" && n.target === target,
-    );
-    return {
-      cause: "probe-floor",
-      act: "Investigate",
-      stage: "rearm",
-      repo: "host",
-      target,
-      pr: null,
-      item: null,
-      url: null,
-      title: "Probe interval raised to its floor",
-      workspace: null,
-      since: known?.since ?? nowIso,
-      reason: `${probe.note}. The probe runs every ${probe.minutes}m whatever change_probe asks; set change_probe.${probe.service} to ${probe.minutes}m or more, or raise probe_share, to clear this.`,
-      question: null,
-      decisions: [],
-      notified: known?.notified ?? null,
-      workspaces: [],
-    };
-  });
+  return floors
+    .filter((probe) => probe.needed)
+    .map((probe): LineNeed => {
+      const target = `change probe ${probe.service}`;
+      const known = previous.find(
+        (n) =>
+          n.repo === "host" && n.cause === "probe-floor" && n.target === target,
+      );
+      return {
+        cause: "probe-floor",
+        act: "Investigate",
+        stage: "rearm",
+        repo: "host",
+        target,
+        pr: null,
+        item: null,
+        url: null,
+        title: "Probe interval raised to its floor",
+        workspace: null,
+        since: known?.since ?? nowIso,
+        reason: `${probeLine(probe, false)}. The interval change_probe.${probe.service} names is under the floor the design's estimate of a run's cost puts under it; set it to ${probe.minutes}m or more, or raise probe_share, to clear this.`,
+        question: null,
+        decisions: [],
+        notified: known?.notified ?? null,
+        workspaces: [],
+      };
+    });
 }
 
 /** One continuing host need per quota; an absent risk withdraws its need on the next tick. */

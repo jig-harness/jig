@@ -110,7 +110,11 @@ import { HOLDER_KEYS, holderSettings } from "./holder-config.ts";
 import { type ServedPerson, servedPeople } from "./serve-config.ts";
 import { isoFromMs, parseMs } from "../../shared/time.ts";
 import { duration } from "./duration.ts";
-import { type ProbeIntervals, probeSettings } from "./probe-config.ts";
+import {
+  type ProbeIntervals,
+  type ProbeService,
+  probeSettings,
+} from "./probe-config.ts";
 import {
   type Checked,
   count,
@@ -238,6 +242,8 @@ export interface MachineConfig {
   changeProbe: boolean;
   /** Each service's configured probe interval, `null` where its probe is off (`change_probe`, `probe-config.ts`); every one at its default when absent. */
   probeIntervals?: ProbeIntervals;
+  /** The services whose interval `change_probe`'s map names as a duration; none when absent. */
+  probeExplicit?: ProbeService[];
   /** The part of each limit's hourly allowance the change probes together may spend (`probe_share`); `DEFAULT_PROBE_SHARE` when absent. */
   probeShare?: number;
   /** The host's gauges' lines, the kinds' default reservations and whether the load factor holds launches (`load`). */
@@ -828,6 +834,7 @@ function surfaces(
     | "send"
     | "changeProbe"
     | "probeIntervals"
+    | "probeExplicit"
     | "probeShare"
   >
 > {

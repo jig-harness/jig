@@ -46,7 +46,7 @@ import {
   updateJob,
 } from "../runtime/scheduler.ts";
 import { probeRoot } from "./lib/change-probe.ts";
-import type { ProbeInterval } from "./lib/probe-floor.ts";
+import { probeLine } from "./lib/probe-floor.ts";
 import { hostProbeIntervals } from "./lib/probe-intervals.ts";
 import {
   type MachineConfig,
@@ -257,12 +257,14 @@ function capturedFor(options: InstallOptions): Record<string, string> {
   return captured.value;
 }
 
-/** Each probe an install writes, with its interval: none on a removal or without a machine file. */
+/** Each probe an install writes, with its interval, and why the last run's cost did not read: none on a removal or without a machine file. */
 function installedProbes(
   machine: MachineConfig | null,
   uninstall: boolean,
-): ProbeInterval[] {
-  return machine === null || uninstall ? [] : hostProbeIntervals(machine);
+): ReturnType<typeof hostProbeIntervals> {
+  return machine === null || uninstall
+    ? { intervals: [], unread: null }
+    : hostProbeIntervals(machine);
 }
 
 export async function installDispatch(
@@ -278,7 +280,7 @@ export async function installDispatch(
       `the dispatch timer needs the machine file ${machineConfigPath()} first: it runs --apply, and that file says what it may start`,
     );
   const probes = installedProbes(machine, options.uninstall);
-  const forge = probes.find((p) => p.service === "forge");
+  const forge = probes.intervals.find((p) => p.service === "forge");
   const changes: JobChange[] = [
     {
       spec: dispatchJobSpec(
@@ -302,7 +304,10 @@ export async function installDispatch(
     }
     console.log(preview.value);
   }
-  for (const probe of probes) console.log(probe.note);
+  for (const probe of probes.intervals)
+    console.log(
+      `${probeLine(probe, true)}${probes.unread === null ? "" : `; the last run's cost could not be read (${probes.unread}), so the floor is the estimate's`}`,
+    );
   if (!options.confirm) {
     console.log("Preview only. Repeat with --yes to write the jobs.");
     return 0;

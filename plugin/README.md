@@ -633,10 +633,13 @@ failures continue and clears after the ledger holds none, which is up to two
 hours after they stop. A caller that starts each run with a credential of its
 own (a fresh configuration directory) shows as many credentials.
 
-A `probe-floor` need names a change probe whose interval the floor under it
-raised: its requests would pass `probe_share` at the interval `change_probe`
-asks, so it runs at the floor instead. It keeps its age while the floor
-stands and clears once the configured interval is at its floor
+A `probe-floor` need names a change probe whose interval `change_probe`
+names (its map form) under the floor the estimate of a run's cost puts
+under it: its requests would pass `probe_share` at that interval, so it
+runs at the floor instead. A floor raised only because a run cost more than
+the estimate is said in the tick's report, not as a need. It keeps its age
+while the floor stands, clears once the named interval is at its floor, and
+stays as it was while the probe's state does not read
 ([CONFIGURATION.md](CONFIGURATION.md)).
 
 A `low-quota` need names the operations spending a quota when the last hour's

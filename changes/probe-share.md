@@ -21,9 +21,15 @@ release: minor
   the allowance: a configured interval under it is raised to it, in whole
   minutes and on a cron host to an interval a crontab line expresses.
   `jig dispatch install` prints each probe's configured interval, floor and
-  installed interval, the tick's report prints the same line when the floor
-  raised one, and the dashboard shows a `probe-floor` host need until the
-  configured interval is at its floor.
+  installed interval, and the tick's report prints the same line whenever
+  the floor raised one. The dashboard shows a `probe-floor` host need only
+  where the machine file names that service's interval (the map form) and
+  the floor from the estimate of a run's cost, not the last run's observed
+  cost, is above it. A host re-runs `jig dispatch install --yes` to write
+  the new probe interval: until then its probe keeps the timer an earlier
+  install wrote, and the report says the probe runs at most every so often.
+  A probe request whose hour of spending the ledger cannot give is refused
+  until the next hour, never admitted as unspent.
 
 ### Changed
 

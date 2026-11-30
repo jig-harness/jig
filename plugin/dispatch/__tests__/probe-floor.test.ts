@@ -14,6 +14,7 @@ import {
   type ProbeSpend,
   probeInterval,
   probeIntervals,
+  probeLine,
 } from "../lib/probe-floor.ts";
 import type { MachineConfig } from "../lib/machine-config.ts";
 
@@ -75,7 +76,7 @@ describe("the floor under a probe's interval", () => {
     const floor = floorSeconds(LINEAR_SCOPES, "linear", 0.1);
     const systemd = probeInterval("linear", 60_000, floor, "systemd");
     expect([systemd.minutes, systemd.raised]).toEqual([8, true]);
-    expect(systemd.note).toBe(
+    expect(probeLine(systemd, true)).toBe(
       "change probe linear: configured 1m, floor 432s, installed every 8m: raised, since its floor is 432s (30 requests a run (30 probes on one allowance) against 250 an hour (probe_share 0.1 of 2,500)), 8m in whole minutes",
     );
   });
@@ -85,8 +86,8 @@ describe("the floor under a probe's interval", () => {
     const cron = probeInterval("linear", 60_000, floor, "cron");
     expect(cron.minutes).toBe(10);
     expect(cron.raised).toBe(true);
-    expect(cron.note).toContain("installed every 10m: raised");
-    expect(cron.note).toContain(
+    expect(probeLine(cron, true)).toContain("installed every 10m: raised");
+    expect(probeLine(cron, true)).toContain(
       "a crontab line cannot run every 8 minutes, so 10m",
     );
   });
@@ -95,15 +96,36 @@ describe("the floor under a probe's interval", () => {
     const floor = { seconds: 14.4, binds: "2 GraphQL points a run" };
     const kept = probeInterval("forge", 120_000, floor, "cron");
     expect([kept.minutes, kept.raised]).toEqual([2, false]);
-    expect(kept.note).toBe(
+    expect(probeLine(kept, true)).toBe(
       "change probe forge: configured 2m, floor 15s, installed every 2m",
     );
     // A configured span that is not whole minutes rounds up, and is not raised by the floor.
     const rounded = probeInterval("forge", 90_000, floor, "systemd");
     expect([rounded.minutes, rounded.raised]).toEqual([2, false]);
-    expect(rounded.note).toContain(
+    expect(probeLine(rounded, true)).toContain(
       "an interval is whole minutes, so 90s is 2m",
     );
+  });
+
+  it("says a report's probe runs at most that often, since a host keeps an earlier timer until it installs again", () => {
+    const floor = floorSeconds(LINEAR_SCOPES, "linear", 0.1);
+    expect(
+      probeLine(probeInterval("linear", 60_000, floor, "systemd"), false),
+    ).toStartWith(
+      "change probe linear: configured 1m, floor 432s, runs at most every 8m: raised",
+    );
+  });
+
+  it("on cron, says an interval longer than any crontab line runs more often than configured", () => {
+    const quiet = { seconds: 14.4, binds: null };
+    const long = probeInterval("forge", 24 * 3_600_000, quiet, "cron");
+    expect([long.minutes, long.raised]).toEqual([720, false]);
+    expect(probeLine(long, true)).toBe(
+      "change probe forge: configured 1440m, floor 15s, installed every 720m, since no crontab line runs every 1440 minutes, so it runs more often than configured, at the longest one a crontab line expresses, 720m",
+    );
+    expect(
+      probeInterval("forge", 24 * 3_600_000, quiet, "systemd").why,
+    ).toEqual([]);
   });
 
   it("rounds to the intervals a crontab line expresses", () => {
@@ -140,6 +162,28 @@ describe("the forge probe's floor", () => {
     expect(
       forgeSpends(serving, { points: 9, requests: 0 }).map((s) => s.perRun),
     ).toEqual([9, 1]);
+  });
+
+  it("asks a person to look only where the file names an interval under the estimate's floor, not where a run grew", () => {
+    const grown = probeIntervals(machine(), "systemd", {
+      points: 30,
+      requests: 0,
+    });
+    expect(grown.map((p) => [p.raised, p.needed])).toEqual([[true, false]]);
+    const named = machine({
+      probeIntervals: { forge: 60_000, linear: null, jira: null },
+      probeExplicit: ["forge"],
+      probeShare: 0.002,
+    });
+    // 2 points a run against 10 an hour: a floor of 720 seconds, over the minute named.
+    expect(
+      probeIntervals(named, "systemd").map((p) => [p.raised, p.needed]),
+    ).toEqual([[true, true]]);
+    expect(
+      probeIntervals({ ...named, probeExplicit: [] }, "systemd").map(
+        (p) => p.needed,
+      ),
+    ).toEqual([false]);
   });
 
   it("raises the forge's interval once its observed run costs past the share's room for a minute", () => {

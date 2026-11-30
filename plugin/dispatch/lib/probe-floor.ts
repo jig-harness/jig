@@ -85,8 +85,28 @@ export interface ProbeInterval {
   minutes: number;
   /** Whether the floor, or the cron rounding above it, put the installed interval above the configured one in whole minutes. */
   raised: boolean;
-  /** What a person reads: the configured interval, the floor and the installed one, and why it was raised. */
-  note: string;
+  /** Why the interval differs from the one configured, each reason a clause; empty when it does not. */
+  why: string[];
+  /**
+   * Whether a person should look: the machine file names this service's
+   * interval and the floor from the design's estimate, not a run's
+   * observed cost, is above it. A floor raised only by a run that grew is
+   * the report's to say, and comes and goes with the runs.
+   */
+  needed: boolean;
+}
+
+/**
+ * What a person reads of `p`: the configured interval, the floor and the
+ * interval, and why it differs. Install's own output says the interval it
+ * `installed`; a report says the probe runs at most that often, since a
+ * host keeps the timer an earlier install wrote until it installs again.
+ */
+export function probeLine(p: ProbeInterval, installed: boolean): string {
+  const head = `change probe ${p.service}: configured ${span(p.configuredMs)}, floor ${Math.ceil(p.floorSeconds)}s, ${installed ? "installed every" : "runs at most every"} ${p.minutes}m`;
+  return p.why.length === 0
+    ? head
+    : `${head}${p.raised ? ": raised" : ""}, since ${p.why.join("; ")}`;
 }
 
 /** `ms` as a person reads a configured interval. */
@@ -122,23 +142,23 @@ export function probeInterval(
     why.push(
       `a crontab line cannot run every ${whole} minutes, so ${minutes}m`,
     );
-  if (minutes < whole)
+  if (minutes < configured)
     why.push(
-      `no crontab line runs every ${whole} minutes; it runs at the longest one, ${minutes}m, and the probe share refuses what passes it`,
+      `no crontab line runs every ${whole} minutes, so it runs more often than configured, at the longest one a crontab line expresses, ${minutes}m`,
     );
-  const raised = minutes > configured;
-  const head = `change probe ${service}: configured ${span(configuredMs)}, floor ${Math.ceil(floor.seconds)}s, installed every ${minutes}m`;
+  else if (minutes < whole)
+    why.push(
+      `no crontab line runs every ${whole} minutes, so it runs at the longest one, ${minutes}m, under its floor, and the probe share refuses what passes it`,
+    );
   return {
     service,
     configuredMs,
     floorSeconds: floor.seconds,
     binds: floor.binds,
     minutes,
-    raised,
-    note:
-      why.length === 0
-        ? head
-        : `${head}${raised ? ": raised" : ""}, since ${why.join("; ")}`,
+    raised: minutes > configured,
+    why,
+    needed: false,
   };
 }
 
@@ -191,5 +211,13 @@ export function probeIntervals(
   if (forge === null) return [];
   const share = machine.probeShare ?? DEFAULT_PROBE_SHARE;
   const floor = floorSeconds(forgeSpends(machine, observed), "forge", share);
-  return [probeInterval("forge", forge, floor, scheduler)];
+  const estimate = floorSeconds(forgeSpends(machine), "forge", share);
+  return [
+    {
+      ...probeInterval("forge", forge, floor, scheduler),
+      needed:
+        (machine.probeExplicit ?? []).includes("forge") &&
+        estimate.seconds * 1000 > forge,
+    },
+  ];
 }

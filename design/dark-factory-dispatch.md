@@ -3196,8 +3196,13 @@ has reviewed the plan.
     `change_probe` as a map of service (`forge`, `linear`, `jira`) to a
     duration or `false` beside its boolean form; `jig dispatch install`
     printing each floor beside the interval it installed, the tick's report
-    the same line, and the dashboard a `probe-floor` host need while a
-    floor raises an interval. A refused or rate-limited run wakes nothing,
+    the same line for every raise (the probe "runs at most every" that
+    interval, since a host keeps its old timer until it installs again),
+    and the dashboard a `probe-floor` host need only where the machine file
+    names that service's interval and the floor from the design's estimate,
+    not the last run's observed cost, is above it. A probe-share request
+    whose hour of spending cannot be read is refused until the next hour.
+    A refused or rate-limited run wakes nothing,
     says why and exits 0. The forge's cost figure is measured against the
     ledger ([outbound-calls.md](outbound-calls.md#probes-in-the-budget)).
     Tests: a request over the share is refused and the probe skips that

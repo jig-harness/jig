@@ -224,12 +224,12 @@ function spendOf(value: unknown): { spend?: ObservedForgeSpend } {
     : {};
 }
 
-/** What the forge's last applied probe cost, from the kept state under `dir`; `null` before any. */
+/** What the forge's last applied probe cost, from the kept state under `dir`; `null` before any; a state that does not read is a failure. */
 export function observedForgeSpend(
   dir: string = probeRoot(),
-): ObservedForgeSpend | null {
+): Outcome<ObservedForgeSpend | null, "unreadable"> {
   const kept = readProbeState(dir);
-  return kept.ok ? (kept.value?.spend ?? null) : null;
+  return kept.ok ? ok(kept.value?.spend ?? null) : kept;
 }
 
 /** Keep `state`, whole: written beside the file and renamed over it. */

@@ -143,7 +143,7 @@ export interface TickReceipt {
   quotaRisks?: QuotaRisk[];
   /** Callers outside the tick and its passes whose calls to a system all failed in the last hours. */
   failingCallers?: FailingCaller[];
-  /** The change probes whose interval the floor under it raised (`lib/probe-floor.ts`); absent from a tick with no machine file. */
+  /** The change probes whose interval the floor under it raised, or whose named interval is under the estimate's floor (`lib/probe-floor.ts`); absent from a tick with no machine file, or whose probe state did not read. */
   probeFloors?: ProbeInterval[];
   repos: RepoReport[];
 }
