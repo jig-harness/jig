@@ -135,7 +135,7 @@ dashboard's private socket and hands it to `jig send`, the only writer
   and the server answers as a reader alone.
 - **Socket only.** The paths exist on the private socket, which only the
   reader's user and root can open and a private-network front targets;
-  never on the TCP address.
+  never on the address `dashboard.listen` names.
 - **A listed login on a granted device.** Each request needs a tailnet
   login `dashboard.acts.logins` lists, as the front names it, and the
   tailnet grant's capability `jig-harness.dev/cap/dashboard` with
@@ -143,7 +143,7 @@ dashboard's private socket and hands it to `jig send`, the only writer
 - **Plan, then send.** A plan runs `jig send … --dry-run` and answers the
   plan, its digest and a single-use nonce for that login, good for five
   minutes; a send names the nonce and the digest, and runs the same
-  command once without `--dry-run`. A POST needs the dashboard's own
+  command once without `--dry-run`. Both need the dashboard's own
   origin, `Sec-Fetch-Site: same-origin` and a JSON object body.
 - **Bounded.** `merge` is never an act: merging stays a person's act at the
   terminal. At most ten sends a minute, and one act in flight per target.
