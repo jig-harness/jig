@@ -6,8 +6,10 @@
  * appended as one last argument, with the environment of the process that
  * resolves it (the host's, where a vault's session lives), within
  * `credential_timeout`. Its standard output is the value, one trailing
- * newline (LF or CRLF) removed; an empty value, one with a line break inside it, one
- * under 8 characters or one over 4 KiB is refused. It runs with the base and the
+ * newline (LF or CRLF) removed; an empty value, one with a line break inside
+ * it, one under 8 characters or one over 4 KiB is refused, and so is output,
+ * whatever the command's exit, that holds more distinct values than
+ * `MOST_VALUES_PER_COMMAND`. It runs with the base and the
  * `credential_env` variables of the resolving process's environment
  * (`credential-env.ts`), the same in the tick and in the wrapper.
  *
@@ -46,34 +48,94 @@ export type CredentialCode = "unauthorized" | "unreachable";
 const LONGEST_VALUE = 4096;
 
 /**
- * What captured command output teaches this process: every line it printed on
- * standard output is remembered, so no later record carries it. Its error
- * output is never quoted, since an opaque secret printed only there could not
- * be recognised.
+ * The most distinct exact values one credential command's output may teach
+ * this process. Every value learned stays remembered, and is searched for in
+ * every masked record, until the launch closes, so a command that prints
+ * more is refused (`unauthorized`) and none of its output is remembered: the
+ * launch fails rather than run with output only partly masked. A credential
+ * is one line and a vault's error output a few, so 256 is far above any
+ * honest command while bounding what one launch holds.
  */
-function learnPrinted(stdout: string): void {
-  const lines = stdout.split(/\r?\n/);
-  for (const part of [...lines, ...lines.map((line) => line.trim())]) {
+export const MOST_VALUES_PER_COMMAND = 256;
+
+/**
+ * What captured command output would teach this process, added to `into`:
+ * every line it printed and the opaque fragments around a sink's marker, so
+ * once remembered no later record carries them. Only a maskable value is
+ * kept. Its error output is never quoted, since an opaque secret printed only
+ * there could not be recognised.
+ *
+ * The output is read one line, and one fragment, at a time, and reading stops
+ * at the first value that would take `into` past `MOST_VALUES_PER_COMMAND`:
+ * `false` then, and `into` holds one value over the limit. Output of any size
+ * is never split whole, so what reading it holds stays bounded by the limit.
+ */
+export function learnPrinted(text: string, into: Set<string>): boolean {
+  const keep = (value: string): boolean => {
+    if (isMaskable(value)) into.add(value);
+    return into.size <= MOST_VALUES_PER_COMMAND;
+  };
+  for (const line of linesOf(text)) {
+    const trimmed = line.trim();
     // Keep the full failed line as an exact mask too. Splitting alone loses a
     // credential whose pieces either side of a replacement marker are too
     // short to be maskable on their own.
-    if (part !== "" && canRememberWholeFailedLine(part)) rememberSecret(part);
+    for (const part of trimmed === line ? [line] : [line, trimmed]) {
+      if (part !== "" && canRememberWholeFailedLine(part) && !keep(part))
+        return false;
+    }
     // Keep the marker emitted by a sink recognizable, but remember every
     // maskable opaque fragment around it. A failed command can print a real
     // credential beside a replacement marker on the same line.
-    for (const fragment of part
-      .split(new RegExp(`(${MARKERS.map(escapeRegExp).join("|")})`))
-      .map((value) => value.trim())) {
-      if (fragment !== "" && !collidesWithMarker(fragment))
-        rememberSecret(fragment);
+    for (const fragment of opaqueFragments(line)) {
+      if (fragment !== "" && !collidesWithMarker(fragment) && !keep(fragment))
+        return false;
     }
+  }
+  return true;
+}
+
+/** Each line of `text`, split at LF or CRLF, read one at a time. */
+function* linesOf(text: string): Generator<string> {
+  let start = 0;
+  for (;;) {
+    const end = text.indexOf("\n", start);
+    if (end === -1) {
+      yield text.slice(start);
+      return;
+    }
+    yield text.slice(start, text[end - 1] === "\r" ? end - 1 : end);
+    start = end + 1;
   }
 }
 
-/** Remember captured output without exposing it in a recorded failure reason. */
-function learnCommandOutput(stdout: string, stderrTail: string): void {
-  learnPrinted(stdout);
-  learnPrinted(stderrTail);
+/** The trimmed text between a sink's markers in `line`, read one piece at a time. */
+function* opaqueFragments(line: string): Generator<string> {
+  let start = 0;
+  for (const marker of line.matchAll(MARKER_PATTERN)) {
+    yield line.slice(start, marker.index).trim();
+    start = marker.index + marker[0].length;
+  }
+  yield line.slice(start).trim();
+}
+
+/**
+ * Remember captured output without exposing it in a recorded failure reason;
+ * the refusal when it holds more distinct values than `MOST_VALUES_PER_COMMAND`,
+ * in which case nothing is remembered.
+ */
+function learnCommandOutput(
+  stdout: string,
+  stderrTail: string,
+): Outcome<string, CredentialCode> | null {
+  const values = new Set<string>();
+  if (!learnPrinted(stdout, values) || !learnPrinted(stderrTail, values))
+    return failed(
+      "unauthorized",
+      `the credential command printed more than ${MOST_VALUES_PER_COMMAND} distinct values, more than can be kept out of what is recorded`,
+    );
+  for (const value of values) rememberSecret(value);
+  return null;
 }
 
 function escapeRegExp(value: string): string {
@@ -88,6 +150,9 @@ const MARKERS = [
   TRUNCATED_LINE,
   OMITTED_LINE_TEXT,
 ];
+
+/** Any of the sink markers, for walking the fragments of a line between them. */
+const MARKER_PATTERN = new RegExp(MARKERS.map(escapeRegExp).join("|"), "g");
 
 /** Whether a value is itself a sink replacement rather than opaque output. */
 function isReplacementMarker(value: string): boolean {
@@ -121,34 +186,42 @@ function commandFailure(
 ): Outcome<string, CredentialCode> | null {
   if (done.bufferExceeded) {
     // Only the bounded head is kept: the overflow chunk is never retained.
-    learnCommandOutput(
-      done.stdout.slice(0, LONGEST_VALUE + 3),
-      done.stderrTail,
-    );
-    return failed(
-      "unauthorized",
-      "the credential command printed a value over 4 KiB",
+    return (
+      learnCommandOutput(
+        done.stdout.slice(0, LONGEST_VALUE + 3),
+        done.stderrTail,
+      ) ??
+      failed(
+        "unauthorized",
+        "the credential command printed a value over 4 KiB",
+      )
     );
   }
   if (done.timedOut) {
-    learnCommandOutput(done.stdout, done.stderrTail);
-    return failed(
-      "unreachable",
-      `the credential command did not answer within ${timeoutSec}s; a later tick tries again`,
+    return (
+      learnCommandOutput(done.stdout, done.stderrTail) ??
+      failed(
+        "unreachable",
+        `the credential command did not answer within ${timeoutSec}s; a later tick tries again`,
+      )
     );
   }
   if (done.code !== 0) {
-    learnCommandOutput(done.stdout, done.stderrTail);
-    return failed(
-      "unauthorized",
-      `the credential command ${done.spawnFailed === true ? "could not start" : `exited ${done.code}`}; its error output is not recorded`,
+    return (
+      learnCommandOutput(done.stdout, done.stderrTail) ??
+      failed(
+        "unauthorized",
+        `the credential command ${done.spawnFailed === true ? "could not start" : `exited ${done.code}`}; its error output is not recorded`,
+      )
     );
   }
   if (done.groupSurvived === true) {
-    learnCommandOutput(done.stdout, done.stderrTail);
-    return failed(
-      "unauthorized",
-      "the credential command left a background process running; it was stopped, and its value is not used",
+    return (
+      learnCommandOutput(done.stdout, done.stderrTail) ??
+      failed(
+        "unauthorized",
+        "the credential command left a background process running; it was stopped, and its value is not used",
+      )
     );
   }
   return null;
@@ -221,7 +294,8 @@ export async function resolveCredential(
   if (failure !== null) return failure;
   // Learn captured output before refusing marker-shaped values too: a failed
   // value can contain a marker beside opaque material that must stay masked.
-  learnCommandOutput(done.stdout, done.stderrTail);
+  const flood = learnCommandOutput(done.stdout, done.stderrTail);
+  if (flood !== null) return flood;
   return validateCredentialValue(done.stdout);
 }
 
