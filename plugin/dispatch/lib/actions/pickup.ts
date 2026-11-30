@@ -624,6 +624,7 @@ export async function applyPickups(
   });
   const ranked = pickupSequence(state, report, wanted);
   const launch = async (action: Action) => {
+    await state.startTurn?.(report.path, action.target);
     const outcome = await launchOne(state, repo, action, ctx);
     report.launches.push(outcome);
     return outcome;
