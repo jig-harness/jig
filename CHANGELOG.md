@@ -404,6 +404,31 @@ changes are marked **Breaking** and say what a consumer changes.
 - M0's skill-invocation fallback gate recognizes generated-file exemption banners
   within the first 5 lines after a leading frontmatter block of any length.
 
+## [0.336.1] - 2026-11-30
+
+### Changed
+
+- The dispatcher finds updated GitHub issues in the same request as pull
+  requests and open checks. Served pickup repositories can use the default
+  one-minute interval without a separate issue listing for each repository.
+
+### Fixed
+
+- `jig gc`'s `worktrees` kind no longer keeps a worktree for an ignored
+  symbolic link whose target, resolved without leaving the worktree, is a
+  path Git tracks there at HEAD, such as a second agent's skills folder
+  linked into the tracked one. The link holds no data and its target comes
+  back with a checkout; the receipt lists it in `details.setAside` with the
+  rule `tracked-link`. A link to an ignored or untracked path, out of the
+  worktree, or to nothing still keeps the worktree.
+- `jig dispatch` no longer takes memory in proportion to its receipts each
+  time it prunes them. The prune read every receipt in the retention window
+  and held them all at once, so a busy host's tick peaked near 30 gigabytes. It now
+  reads one receipt at a time, reads newer receipts only until no older one
+  can still be the latest of anything, and keeps only the repository names
+  its choice needs. Its memory no longer grows with the receipts, and it
+  keeps and removes the same receipts as before.
+
 ## [0.336.0] - 2026-11-30
 
 ### Changed
@@ -12122,7 +12147,8 @@ warns.**
 - First packaged release of the `resolve-review-comments` skill, installed per
   worktree from a pinned release.
 
-[Unreleased]: https://github.com/jig-harness/jig/compare/v0.336.0...HEAD
+[Unreleased]: https://github.com/jig-harness/jig/compare/v0.336.1...HEAD
+[0.336.1]: https://github.com/jig-harness/jig/compare/v0.336.0...v0.336.1
 [0.336.0]: https://github.com/jig-harness/jig/compare/v0.335.0...v0.336.0
 [0.335.0]: https://github.com/jig-harness/jig/compare/v0.334.0...v0.335.0
 [0.334.0]: https://github.com/jig-harness/jig/compare/v0.333.3...v0.334.0
