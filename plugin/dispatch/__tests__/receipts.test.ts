@@ -302,8 +302,10 @@ describe("pruneReceipts", () => {
     // and days on both sides of the retention, against the rule read over
     // every receipt at once.
     let seed = 7;
+    let windows = 0;
+    let windowlessLatest = 0;
     const next = (n: number) => {
-      seed = (seed * 1_103_515_245 + 12_345) % 2_147_483_648;
+      seed = (seed * 48_271) % 2_147_483_647;
       return seed % n;
     };
     for (let round = 0; round < 40; round++) {
@@ -331,12 +333,28 @@ describe("pruneReceipts", () => {
         `2026-${String(4 + (round % 6)).padStart(2, "0")}-01T00:00:00Z`,
       );
       const paths = receiptPaths(dir);
+      const latest = [...paths]
+        .reverse()
+        .map((path) => readReceipt(path))
+        .find((r) => r?.completed);
+      if (
+        latest !== undefined &&
+        latest !== null &&
+        !latest.repos.some((r) => r.followupSince)
+      )
+        windowlessLatest++;
+      for (const path of paths)
+        for (const repo of readReceipt(path)?.repos ?? [])
+          if (repo.followupSince) windows++;
       const expected = removedAtOnce(paths, now, 30);
       expect(pruneReceipts(now, dir, 30)).toEqual(expected);
       expect(receiptPaths(dir)).toEqual(
         paths.filter((path) => !expected.includes(path)),
       );
     }
+    // The walk must reach valid windows and a latest receipt without one.
+    expect(windows).toBeGreaterThan(0);
+    expect(windowlessLatest).toBeGreaterThan(0);
   });
 });
 

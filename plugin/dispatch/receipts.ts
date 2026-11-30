@@ -418,24 +418,18 @@ function pastCutoff(path: string, cutoff: number): boolean {
   return Number.isFinite(day) && day + 86_400_000 <= cutoff;
 }
 
-/** The receipts past the cutoff, each summarized, and the repositories they name and hold windows for. */
+/** The repositories the receipts past the cutoff name and hold windows for: bounded by the repositories, not the receipts. */
 interface OldReceipts {
-  summaries: Map<string, PruneSummary>;
   named: Set<string>;
   windowed: Set<string>;
 }
 
-/** Read each receipt past the cutoff once, keeping its summary and the repositories it names and holds windows for. */
+/** Read each receipt past the cutoff once, dropping it at once and keeping only the repositories it names and holds windows for. */
 function summarizeOld(old: Set<string>): OldReceipts {
-  const found: OldReceipts = {
-    summaries: new Map(),
-    named: new Set(),
-    windowed: new Set(),
-  };
+  const found: OldReceipts = { named: new Set(), windowed: new Set() };
   for (const path of old) {
     const summary = pruneSummary(path);
     if (summary === undefined) continue;
-    found.summaries.set(path, summary);
     for (const repo of summary.named) found.named.add(repo);
     for (const repo of summary.windowed) found.windowed.add(repo);
   }
@@ -456,8 +450,8 @@ function settle(summary: PruneSummary, pending: OldReceipts): boolean {
  * The receipts past the cutoff to keep whatever their age: the latest
  * completed one overall, the latest naming each repository, and the latest
  * holding each repository's follow-up window. Each receipt is read on its
- * own and dropped once summarized, so the memory this takes does not grow
- * with the receipts the retention holds. The newer receipts are read newest
+ * own and dropped once summarized, so the memory this takes holds one
+ * receipt and the repositories, never a summary per receipt. The newer receipts are read newest
  * first only until each repository an old one names has a newer receipt
  * naming it, and each it holds a window for a newer window: past that point
  * no receipt can make an old one the latest of anything.
@@ -470,9 +464,7 @@ function keptPastCutoff(paths: string[], old: Set<string>): Set<string> {
     newestCompleted && pending.named.size + pending.windowed.size === 0;
   for (let at = paths.length - 1; at >= 0 && !settled(); at--) {
     const path = paths[at] as string;
-    const summary = old.has(path)
-      ? pending.summaries.get(path)
-      : pruneSummary(path);
+    const summary = pruneSummary(path);
     if (summary === undefined) continue;
     const latest = settle(summary, pending) || !newestCompleted;
     newestCompleted = true;
