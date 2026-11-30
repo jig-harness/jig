@@ -404,6 +404,34 @@ changes are marked **Breaking** and say what a consumer changes.
 - M0's skill-invocation fallback gate recognizes generated-file exemption banners
   within the first 5 lines after a leading frontmatter block of any length.
 
+## [0.333.2] - 2026-11-30
+
+### Changed
+
+- The feature pages, the factory page and the glossary say the process
+  runtime is built: on Linux and macOS a host chooses it in its machine
+  dispatch file, and Orca stays the default. The glossary names the
+  machine dispatch file.
+- The glossary has an entry for attaching to a dispatched run and a
+  person's take-over of one, told apart from a drive's takeover, and the
+  plugin's README and configuration reference link it.
+
+### Fixed
+
+- On Linux, a process that started before a review pass no longer stops
+  the drive when its environment is unreadable. The driver retries reads
+  for possible descendants and reports the program name and read error
+  when it still cannot verify that the pass's background tasks are gone.
+- A `jig dispatch log`, a `jig dispatch attach` without `--take-over` or a
+  steward's `read` run from a plugin copy newer than the dispatcher's no
+  longer migrates the host's state database across a step the dispatcher's
+  copy cannot read, which left every tick refused until the host updated. Such a command migrates only across additive
+  steps, and otherwise reads the database as it is.
+- `jig hub serve` reports each error the hub drops on purpose as a
+  `hub.dropped` event through its observability port, with the reason and
+  the error's kind and code, where before it wrote them only to the
+  machine's debug log.
+
 ## [0.333.1] - 2026-11-30
 
 ### Fixed
@@ -12032,7 +12060,8 @@ warns.**
 - First packaged release of the `resolve-review-comments` skill, installed per
   worktree from a pinned release.
 
-[Unreleased]: https://github.com/jig-harness/jig/compare/v0.333.1...HEAD
+[Unreleased]: https://github.com/jig-harness/jig/compare/v0.333.2...HEAD
+[0.333.2]: https://github.com/jig-harness/jig/compare/v0.333.1...v0.333.2
 [0.333.1]: https://github.com/jig-harness/jig/compare/v0.333.0...v0.333.1
 [0.333.0]: https://github.com/jig-harness/jig/compare/v0.332.0...v0.333.0
 [0.332.0]: https://github.com/jig-harness/jig/compare/v0.331.1...v0.332.0
