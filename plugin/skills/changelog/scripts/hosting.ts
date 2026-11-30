@@ -16,6 +16,7 @@ import { decodeJson, isRecord } from "../../../shared/guards.ts";
 import { gitEnv, tryGit } from "./notes-dir.ts";
 import { parseRemote } from "./remote.ts";
 import { isoFromMs } from "../../../shared/time.ts";
+import { load } from "../../../shared/yaml.ts";
 
 /** Runs `gh` with `args` in `cwd`; its output, or null when it cannot answer. */
 export type Gh = (args: string[], cwd: string) => string | null;
@@ -90,7 +91,10 @@ export interface Hosting {
   /** The checks `branch`'s rules require, every source of rules combined. */
   requiredChecks(branch: string): Answer<RequiredCheck[]>;
   /** The newest result of each check on `commit` itself, check runs and commit statuses both. */
-  commitChecks(commit: string): Answer<CommitCheck[]>;
+  commitChecks(
+    commit: string,
+    required?: readonly RequiredCheck[],
+  ): Answer<CommitCheck[]>;
   /** Run the failed and cancelled jobs of workflow run `run` again; null when asked, else why not. */
   rerun(run: number): string | null;
 }
@@ -535,6 +539,156 @@ function newestStatuses(statuses: Record<string, unknown>[]): CommitCheck[] {
   return [...seen.values()];
 }
 
+interface WorkflowJobs {
+  names: Set<string>;
+  possiblePrefixes: string[];
+}
+
+/** Literal names identify a producer. A generated name can only keep a check waiting. */
+function recordJob(jobs: WorkflowJobs, id: string, job: unknown): void {
+  if (!isRecord(job)) return;
+  const name = job.name ?? id;
+  if (typeof name !== "string") return;
+  const expression = name.indexOf("${{");
+  if (expression >= 0) {
+    jobs.possiblePrefixes.push(name.slice(0, expression));
+    return;
+  }
+  const matrix = isRecord(job.strategy)
+    ? "matrix" in job.strategy
+    : "strategy" in job;
+  if (matrix) jobs.possiblePrefixes.push(`${name} (`);
+  if ("uses" in job) jobs.possiblePrefixes.push(`${name} / `);
+  else if (!matrix) jobs.names.add(name);
+}
+
+/** The check names one workflow can report, or null when its YAML is unreadable. */
+function workflowJobs(source: string, location: string): WorkflowJobs | null {
+  let workflow: unknown;
+  try {
+    workflow = load(source);
+  } catch (error) {
+    swallow(error, `the workflow at ${location} is unreadable`);
+    return null;
+  }
+  const jobs: WorkflowJobs = { names: new Set(), possiblePrefixes: [] };
+  if (isRecord(workflow) && isRecord(workflow.jobs))
+    for (const [id, job] of Object.entries(workflow.jobs))
+      recordJob(jobs, id, job);
+  return jobs;
+}
+
+/** The jobs in each workflow at the releasing commit. */
+function jobWorkflowsAt(
+  root: string,
+  commit: string,
+): Map<string, WorkflowJobs> | null {
+  const paths = tryGit(root, [
+    "ls-tree",
+    "-z",
+    "--name-only",
+    "-r",
+    commit,
+    "--",
+    ".github/workflows/",
+  ]);
+  if (paths === null) return null;
+  const workflows = new Map<string, WorkflowJobs>();
+  for (const path of paths.split("\0")) {
+    if (!/^\.github\/workflows\/[^/]+\.ya?ml$/.test(path)) continue;
+    const location = `${commit}:${path}`;
+    const source = tryGit(root, ["show", location]);
+    if (source === null) return null;
+    const jobs = workflowJobs(source, location);
+    if (!jobs) return null;
+    workflows.set(path, jobs);
+  }
+  return workflows;
+}
+
+/** A terminal failure inferred from the workflow that should have reported a job. */
+function missingWorkflowChecks(
+  root: string,
+  commit: string,
+  required: readonly RequiredCheck[],
+  reported: readonly CommitCheck[],
+  checkRuns: readonly Record<string, unknown>[],
+  runs: readonly Record<string, unknown>[],
+): CommitCheck[] {
+  const missing = required.flatMap(({ name, apps }) =>
+    (apps.length ? apps : [null]).flatMap((app) =>
+      reported.some(
+        (check) => check.name === name && (app === null || check.app === app),
+      )
+        ? []
+        : [{ name, app }],
+    ),
+  );
+  if (!missing.length || !runs.length) return [];
+  const jobWorkflows = jobWorkflowsAt(root, commit);
+  if (!jobWorkflows?.size) return [];
+
+  const appsBySuite = new Map<number, number>();
+  for (const check of checkRuns) {
+    const suite = isRecord(check.check_suite)
+      ? whole(check.check_suite.id)
+      : undefined;
+    const app = isRecord(check.app) ? whole(check.app.id) : undefined;
+    if (suite !== undefined && app !== undefined) appsBySuite.set(suite, app);
+  }
+  const workflows = runs
+    .flatMap((run) => {
+      const path = text(run, "path") ?? "";
+      const id = whole(run.id);
+      if (id === undefined) return [];
+      const suite = whole(run.check_suite_id);
+      const app = suite === undefined ? undefined : appsBySuite.get(suite);
+      return [{ run, id, path, app }];
+    })
+    .sort((a, b) => b.id - a.id);
+  // All Actions workflows on this repository use the same Actions app. A run
+  // with no jobs can borrow its identity from another Actions suite on the commit.
+  const actionsApps = new Set(
+    workflows.flatMap(({ app }) => (app === undefined ? [] : [app])),
+  );
+  const [actionsApp] = actionsApps.size === 1 ? actionsApps : [];
+  const active = workflows.filter(
+    ({ run }) => text(run, "status") !== "completed",
+  );
+
+  return missing.flatMap(({ name, app }) => {
+    const owners = [...jobWorkflows].filter(([, jobs]) => jobs.names.has(name));
+    const path = owners[0]?.[0];
+    if (owners.length !== 1) return [];
+    if (
+      active.some(
+        (workflow) =>
+          workflow.path === path ||
+          (jobWorkflows
+            .get(workflow.path)
+            ?.possiblePrefixes.some((prefix) => name.startsWith(prefix)) ??
+            true),
+      )
+    )
+      return [];
+    const newest = workflows.find((workflow) => workflow.path === path);
+    if (!newest || (app !== null && (newest.app ?? actionsApp) !== app))
+      return [];
+    const url = text(newest.run, "html_url");
+    if (!url) return [];
+    return [
+      {
+        name,
+        app,
+        kind: "check-run",
+        outcome: "failed",
+        conclusion: `workflow run ${newest.id} completed and never reported this check`,
+        url,
+      },
+    ];
+  });
+}
+
 /** GitHub, through `gh`. */
 export function github(
   root: string,
@@ -636,20 +790,22 @@ export function github(
         })),
       };
     },
-    commitChecks(commit) {
+    commitChecks(commit, required = []) {
       const at = encodeURIComponent(commit);
-      const checkRuns = apiPages(
-        gh,
-        root,
-        `repos/{owner}/{repo}/commits/${at}/check-runs?filter=all&per_page=100`,
-      );
-      if (!checkRuns.known) return checkRuns;
+      // Observe completion before looking for the final check. Reading in
+      // reverse order can miss a check created as the workflow finishes.
       const runs = apiPages(
         gh,
         root,
         `repos/{owner}/{repo}/actions/runs?head_sha=${at}&per_page=100`,
       );
       if (!runs.known) return runs;
+      const checkRuns = apiPages(
+        gh,
+        root,
+        `repos/{owner}/{repo}/commits/${at}/check-runs?filter=all&per_page=100`,
+      );
+      if (!checkRuns.known) return checkRuns;
       const statuses = apiPages(
         gh,
         root,
@@ -664,11 +820,22 @@ export function github(
           known: false,
           detail: `gh answered the checks of ${commit.slice(0, 7)} with something unreadable`,
         };
+      const reported = [
+        ...newestCheckRuns(checkRunList, runList),
+        ...newestStatuses(statusList),
+      ];
       return {
         known: true,
         value: [
-          ...newestCheckRuns(checkRunList, runList),
-          ...newestStatuses(statusList),
+          ...reported,
+          ...missingWorkflowChecks(
+            root,
+            commit,
+            required,
+            reported,
+            checkRunList,
+            runList,
+          ),
         ],
       };
     },
