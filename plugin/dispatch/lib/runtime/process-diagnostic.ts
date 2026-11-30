@@ -64,12 +64,10 @@ export function omitValues(text: string, omit: readonly string[]): string {
 type Redaction = { start: number; end: number; mark: string };
 
 /** Combine overlapping redactions without changing the text used to find either one. */
-function redactRanges(text: string, ranges: readonly Redaction[]): string {
-  const ordered = [...ranges].sort(
-    (a, b) => a.start - b.start || b.end - a.end,
-  );
+function redactRanges(text: string, ranges: Redaction[]): string {
+  ranges.sort((a, b) => a.start - b.start || b.end - a.end);
   const merged: Redaction[] = [];
-  for (const range of ordered) {
+  for (const range of ranges) {
     const previous = merged.at(-1);
     if (previous !== undefined && range.start < previous.end) {
       previous.end = Math.max(previous.end, range.end);

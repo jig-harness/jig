@@ -119,7 +119,7 @@ export async function retireLaunchdJob(
       `the completed launchd job could not be removed (${exit})`,
       said,
     );
-  if (/^could not find service(?: in domain)?$/i.test(raw.trim())) return null;
+  if (/^could not find service(?: in domain)?$/i.test(said)) return null;
   const checked = probe.timedOut ? "no answer" : `exit ${probe.code}`;
   return stepFailure(
     "job retirement",
