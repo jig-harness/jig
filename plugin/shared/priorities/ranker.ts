@@ -223,7 +223,7 @@ export function rank(input: RankerInput): RankerOutput {
 export function weightedWalk<T>(
   queues: ReadonlyMap<WeightedLane, readonly T[]>,
   input: Pick<RankerInput, "weights" | "week" | "epochs">,
-  starts: (entry: T) => number = () => 1,
+  starts: (entry: T) => number | readonly WeightedLane[] = () => 1,
 ): T[] {
   const shares = laneShares(input.weights.weights);
   const state = counters(input);
@@ -240,8 +240,13 @@ export function weightedWalk<T>(
     const lane = chooseLane(readyLanes, shares, state, owed).lane;
     const entry = left.get(lane)?.shift() as T;
     out.push(entry);
-    for (let k = Math.max(1, starts(entry)); k > 0; k--)
-      advance(state, lane, null, shares.peripheral);
+    const charged = starts(entry);
+    if (typeof charged === "number")
+      for (let k = Math.max(1, charged); k > 0; k--)
+        advance(state, lane, null, shares.peripheral);
+    else
+      for (const own of charged.length === 0 ? [lane] : charged)
+        advance(state, own, null, shares.peripheral);
   }
   return out;
 }

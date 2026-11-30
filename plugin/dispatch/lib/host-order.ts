@@ -34,7 +34,29 @@ export interface HostRanking {
   walk: Pick<RankerInput, "weights" | "week" | "epochs">;
 }
 
-type Tagged = HostStart & { lane: Lane | "unallocated"; members: number };
+type Tagged = HostStart & {
+  lane: Lane | "unallocated";
+  /** The lanes this start charges, a batch's members each their own. */
+  charges: WeightedLane[];
+  unranked: boolean;
+};
+
+/** The lanes a start charges: each member's own weighted lane, the placing lane for one that carries none; empty for a single item. */
+function chargesOf(s: OrderedStart, members: number): WeightedLane[] {
+  const placing = (WEIGHTED_LANES as readonly string[]).includes(s.lane)
+    ? [s.lane as WeightedLane]
+    : [];
+  const own = s.memberLanes;
+  if (own === undefined || own.length !== members)
+    return placing.length === 0 || members < 2
+      ? []
+      : Array(members).fill(placing[0]);
+  return own.map((l) =>
+    (WEIGHTED_LANES as readonly string[]).includes(l)
+      ? (l as WeightedLane)
+      : (placing[0] as WeightedLane),
+  );
+}
 
 /** The host's start order, the repositories alternating in `turnOrder` (checkout paths; one it does not name goes last). */
 export function hostStartOrder(
@@ -53,7 +75,8 @@ export function hostStartOrder(
       repo: r.repo,
       target: s.target,
       lane: s.lane,
-      members: r.members?.get(s.target) ?? 1,
+      charges: chargesOf(s, r.members?.get(s.target) ?? 1),
+      unranked: s.unranked === true,
     })),
   );
   const part = (keep: (lane: Tagged["lane"]) => boolean) =>
@@ -61,8 +84,8 @@ export function hostStartOrder(
   const queues = new Map<WeightedLane, Tagged[]>(
     WEIGHTED_LANES.map((lane) => [lane, part((l) => l === lane)]),
   );
-  // A batch's members each charge a start when claimed, so each counts in the walk.
-  const walked = weightedWalk(queues, ranking.walk, (s) => s.members);
+  // A batch's members each charge a start when claimed, so each counts in the walk, in its own lane.
+  const walked = weightedWalk(queues, ranking.walk, (s) => s.charges);
   const taken = new Set(walked);
   // A lane out of rotation is withheld before this; any start the walk did not take still keeps its place after it.
   const rest = [...queues.values()].flat().filter((s) => !taken.has(s));
@@ -71,7 +94,8 @@ export function hostStartOrder(
     ...part((l) => l === "bug-high"),
     ...walked,
     ...rest,
-    ...part((l) => l === "unallocated"),
+    ...part((l) => l === "unallocated").filter((s) => !s.unranked),
+    ...part((l) => l === "unallocated").filter((s) => s.unranked),
   ].map(({ repo, target }) => ({ repo, target }));
 }
 

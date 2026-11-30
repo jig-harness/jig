@@ -124,18 +124,30 @@ export function cooperativeTurns(order: readonly HostStart[]): {
     // The earliest start whose turn has come; none can be only by a
     // repository launching against its own order, so the earliest goes on.
     const entries = [...waiting].sort((a, b) => a[1].index - b[1].index);
+    // A repository's admission can ask for a later pickup before an earlier one, so a later request never settles
+    // the earlier starts; where nothing is clear, the repository owing the earliest unsettled start goes on.
+    const owes = (repo: string) => {
+      const i = order.findIndex((s, k) => s.repo === repo && !settled[k]);
+      return i < 0 ? order.length : i;
+    };
     const chosen =
-      entries.find(([repo, w]) => clear(repo, w.index)) ?? entries[0];
+      entries.find(([repo, w]) => clear(repo, w.index)) ??
+      [...entries].sort(
+        (a, b) => owes(a[0]) - owes(b[0]) || a[1].index - b[1].index,
+      )[0];
     if (chosen === undefined) return;
     waiting.delete(chosen[0]);
+    settled[chosen[1].index] = true;
     chosen[1].go();
   };
   const place = (repo: string, target: string) => at.get(`${repo}\n${target}`);
   const wait = (repo: string, target: string) => {
     const index = place(repo, target);
     if (index === undefined) return Promise.resolve();
-    settle(repo, index);
-    if (clear(repo, index)) return Promise.resolve();
+    if (clear(repo, index)) {
+      settled[index] = true;
+      return Promise.resolve();
+    }
     return new Promise<void>((go) => {
       waiting.set(repo, { index, go });
       next();

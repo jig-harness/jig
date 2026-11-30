@@ -205,6 +205,48 @@ describe("the host's start order", () => {
     ]);
   });
 
+  it("charges each batch member to its own lane in the walk", () => {
+    const ranking: HostRanking = {
+      repos: [
+        {
+          repo: "/a",
+          starts: [
+            {
+              ...start("#1", "core"),
+              memberLanes: ["core", "tactical", "tactical"],
+            },
+          ],
+          members: new Map([["#1", 3]]),
+        },
+        { repo: "/b", starts: [start("#2", "core"), start("#3", "tactical")] },
+      ],
+      walk: walk({ core: 50, tactical: 50 }),
+    };
+    // Two of #1's members charge tactical, so core is owed the next start.
+    expect(targets(hostStartOrder(ranking, ["/a", "/b"]))).toEqual([
+      "/a:#1",
+      "/b:#2",
+      "/b:#3",
+    ]);
+  });
+
+  it("places unranked pickups after every repository's unallocated ones", () => {
+    const ranking: HostRanking = {
+      repos: [
+        {
+          repo: "/a",
+          starts: [{ ...start("#1", "unallocated"), unranked: true }],
+        },
+        { repo: "/b", starts: [start("#2", "unallocated")] },
+      ],
+      walk: walk(),
+    };
+    expect(targets(hostStartOrder(ranking, ["/a", "/b"]))).toEqual([
+      "/b:#2",
+      "/a:#1",
+    ]);
+  });
+
   it("counts the week's charges and keeps each repository's order within a lane", () => {
     const ranking: HostRanking = {
       repos: [
@@ -337,6 +379,28 @@ describe("the apply phase under the host's turns", () => {
       })),
     );
     expect(seen.sort()).toEqual(["/a:#1", "/a:#3", "/b:#2"]);
+  });
+
+  it("does not treat a later request as passing over an earlier start of the same repository", async () => {
+    const order: HostStart[] = [
+      { repo: "/a", target: "#1" },
+      { repo: "/b", target: "#2" },
+      { repo: "/a", target: "#3" },
+    ];
+    const turns = cooperativeTurns(order);
+    const state = { hostTurn: turns.turn };
+    const seen: string[] = [];
+    await turns.run(
+      [
+        repository("/a", ["#3", "#1"], state, (n) => seen.push(n)),
+        repository("/b", ["#2"], state, (n) => seen.push(n)),
+      ].map((r) => ({
+        repo: r.repo as string,
+        run: () => r.apply("background"),
+      })),
+    );
+    // The repository owing the earliest start goes first; #2 never overtakes #1.
+    expect(seen.indexOf("/a:#1")).toBeLessThan(seen.indexOf("/b:#2"));
   });
 
   it("finishes every repository's group before it reports one that failed", async () => {
