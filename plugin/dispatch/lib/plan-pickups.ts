@@ -99,7 +99,7 @@ import {
   waitForBatchAnchor,
 } from "./batch-siblings.ts";
 import { relaunched, relaunchStep } from "./pickup-relaunch.ts";
-import { strandedPickup } from "./stranded-pickups.ts";
+import { strandedPickup, strandedRaised } from "./stranded-pickups.ts";
 import { lockWaitStop } from "./pickup-lock-wait.ts";
 import type { TreeReader } from "./pickup-tree.ts";
 import {
@@ -287,6 +287,7 @@ function sessionsHolding(
       plan.actions.push(need);
       return null;
     }
+    if (strandedRaised(item.key, input.launches, plan.actions)) return null;
   }
   plan.actions.push(doubleClaim(input.slug, item, count, evidence, who));
   return null;

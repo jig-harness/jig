@@ -38,6 +38,19 @@ function heldItems(record: ReadRecord["record"], item: string): string[] {
   return members.length === 0 ? [item] : members;
 }
 
+/** Whether `raised` already carries the stranded need of the record that alone holds `item` (a batch's, raised for another member). */
+export function strandedRaised(
+  item: string,
+  launches: ReadRecord[],
+  raised: readonly Action[],
+): boolean {
+  const held = soleUnknown(holdingRecords(item, launches));
+  return (
+    held !== null &&
+    raised.some((a) => a.evidence[RECORD_FIELD] === held.record.id)
+  );
+}
+
 /**
  * The need of a pickup that only this machine's launch records of unknown
  * state hold, past the bound; `null` inside it, while any holder is
