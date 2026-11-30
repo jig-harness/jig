@@ -2981,12 +2981,24 @@ evidence: each tick's receipt names what started it (`sweep`, a probe's
 service, `local`, a wake's requester), so a tick that ends no launch is
 counted too, and each outcome-log row, one for each ended launch, names
 what started the launch, which is not the tick that later observed its end;
-a sweep counts the actions it started that no earlier wake or probe had already
-brought. A host lengthens its interval, to 15 minutes at first, after a
+a sweep counts the actions it started that no earlier wake, probe or local
+loop had already brought. An action is **brought** when a tick a wake, a
+probe or the local loop started read its repository after the change the
+action acts on (a pickup's item's last update, a follow-up's merge; for an
+action that names none, such as a drive's re-arm, the repository's previous
+sweep, since an older change would have been started by it) and before the
+sweep; a steward pass, which acts on the dispatcher's own state, is not
+counted. A host lengthens its interval, to 15 minutes at first, after a
 week in which that count is low enough that a quarter-hour of delay would
-have mattered to nobody, and shortens it again when the count rises. The
-dispatcher never changes the interval on its own: the report prints the
-count and the interval it supports, and a person changes the machine file.
+have mattered to nobody, and shortens it again when the count rises. **Low
+enough** is at most 7 in the week, one a day by default (`jig dispatch
+sweeps --threshold` takes another): a launch a day that waits up to ten
+more minutes matters to nobody, while several a day mean the probes miss a
+common change. The dispatcher never changes the interval on its own:
+`jig dispatch sweeps` prints the count and the interval it supports (15
+minutes at or under the threshold, the default 5 above it, none while the
+host's receipts cover less than the week), and a person changes the
+machine file.
 
 **A host enrolled in a hub.** The hub ([ADR-0016](../docs/adr/ADR-0016-an-optional-hub-for-hosts-that-keep-authority.md),
 [control-plane.md](control-plane.md#the-change-feed)) takes the forge's and
@@ -3160,16 +3172,25 @@ The steps below are the plan for the refresh cadences. They are
 listed in the order they are built; none is filed for pickup until a person
 has reviewed the plan.
 
-13. **Name what started a tick.** Each tick's receipt carries its cause
-    (`sweep`, a probe's service, `local`, or a wake's requester), and each
-    outcome-log row the cause of the tick that started its launch, kept
-    apart from the tick that observed the launch end; a sweep counts the actions it started that no earlier
-    wake or probe had brought, reported with the interval the count
-    supports. Tests: a wake's tick, a probe's tick and a timer's tick each
-    record their cause; a sweep that starts a pickup no wake saw counts one,
-    and one that starts only what a wake had already brought counts none.
-    Usable alone: a host sees what its sweeps still find that nothing woke,
-    which is what step 20 reads.
+13. **Name what started a tick.** Each tick's receipt carries its cause in
+    `startedBy`: `sweep` (a receipt that says `timer`, as an earlier release
+    wrote, reads as `sweep`), `command`, a probe by its service
+    (`probe:forge`), `local`, or a wake by its requester (`wake:send`, `wake`
+    for a request that names none); a wake request carries its requester,
+    and a tick several requesters asked for within the wake's minute names
+    them all, joined by commas. Each launch record keeps the `startedBy` of
+    the tick that launched it, and its outcome-log row carries that value,
+    kept apart from the tick that observed the launch end and from the
+    row's `cause`. `jig dispatch sweeps` counts the actions a sweep started
+    that no earlier wake, probe or local-loop tick had brought, and prints
+    the interval the count supports (The timer sweep, above). Tests: a
+    wake's tick, a timer's tick and a command's tick each record their
+    cause, and two requesters inside the minute are both recorded; a launch
+    a wake started and a later sweep saw end keeps the wake's value in its
+    row; a sweep that starts a pickup no wake saw counts one, and one that
+    starts only what a wake had already brought counts none. Usable alone: a
+    host sees what its sweeps still find that nothing woke, which is what
+    step 20 reads.
 14. **The local loop.** `jig dispatch local --apply` and its timer,
     `local_loop` in the machine file and `--local-interval` on install; the
     scheduler takes an interval in seconds (cron keeps a minute); the local

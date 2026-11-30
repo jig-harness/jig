@@ -270,7 +270,8 @@ jig dispatch [--apply] [--repo <path>]... [--followup-since <date>] [--json]
 `jig dispatch --help` lists its options, and `jig dispatch dashboard --help`,
 `jig dispatch log --help`, `jig dispatch line --help`,
 `jig dispatch clear --help`, `jig dispatch attach --help`,
-`jig dispatch probe --help` and `jig dispatch check --help` list those of
+`jig dispatch probe --help`, `jig dispatch sweeps --help` and
+`jig dispatch check --help` list those of
 each subcommand. For each
 repository (`--repo`, else the machine file's, else the current one) it
 prints every action it would take, each with the record that wants it and
@@ -1798,6 +1799,36 @@ launchd jobs, for a tracker or notification credential the scheduled tick
 needs, and a reinstall keeps every variable a person added to the installed
 launchd job; the preview names those variables and never shows their
 values ([the scheduled tick's environment](CONFIGURATION.md#the-scheduled-ticks-environment)).
+
+**What started a tick, and the sweep count.** Each tick's receipt, and each
+launch record the tick writes, names what started the tick (`startedBy`),
+and each launch's ended row in the outcome log carries its record's value,
+never that of the tick that later saw the launch end (the row's `cause` is a
+different thing: why the run fell short). The values:
+
+| `startedBy` | What started the tick |
+| --- | --- |
+| `sweep` | The installed timer, every interval. A receipt an earlier release wrote says `timer`, which reads as `sweep` |
+| `command` | A person or a script ran `jig dispatch` |
+| `probe:forge` | The forge's change probe woke it (later `probe:linear`, `probe:jira`, `probe:hub`) |
+| `local` | The local loop woke it (reserved: nothing sets it yet) |
+| `wake:send` | `jig send` woke it; another requester names itself as `wake:<name>` |
+| `wake` | A wake whose request named no requester (one an earlier release wrote) |
+
+A tick several requesters asked for within the wake's minute names them
+all, joined by commas (`probe:forge,wake:send`); a launcher outside Jig may
+give its own name in `JIG_STARTED_BY`, which is kept.
+`jig dispatch sweeps [--days 7] [--threshold 7] [--json]` reads this host's
+receipts and launch records and prints the ticks by what started them, the
+launches the sweep started, and those among them that nothing had woken: no
+tick a wake, a probe or the local loop started had read the repository after
+the change the launch acts on (a pickup's item's last update, a follow-up's
+merge; for a launch that names none, such as a drive's re-arm, the
+repository's previous sweep) and before the sweep. It ends with the sweep
+interval that count supports: 15 minutes when at most the threshold (7 a
+week, one a day, by default) went unwoken, the default 5 minutes above it,
+and nothing while the receipts cover less than the week. It changes
+nothing: a person lengthens the interval in the machine file.
 
 The session runtime it reads and launches in is
 [Orca](https://www.onorca.dev) (`ORCA_CLI_COMMAND`, else the command in
