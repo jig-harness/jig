@@ -146,7 +146,8 @@ export async function startHub(
     clock: systemClock,
     observability,
   };
-  const replaced = reportDroppedWith(dropReporter(observability));
+  const reporter = dropReporter(observability);
+  const replaced = reportDroppedWith(reporter);
   const scheduling = processScheduling({
     ports: base,
     runner,
@@ -171,7 +172,9 @@ export async function startHub(
     await runner.stop();
     sqlite.close();
     rmSync(join(settings.database, SERVE_RECORD), { force: true });
-    reportDroppedWith(replaced);
+    // Put back what it replaced only while its own reporter is the one installed.
+    const current = reportDroppedWith(replaced);
+    if (current !== reporter) reportDroppedWith(current);
   };
   const started = await runUnit(
     ports,
