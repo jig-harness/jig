@@ -35,10 +35,10 @@
  */
 import { basename, dirname } from "node:path";
 import { isMapping } from "../../shared/config-layers.ts";
-import { attempt, type Outcome } from "../../shared/outcome.ts";
+import { attempt, Defect, type Outcome } from "../../shared/outcome.ts";
 import { isoFromMs, parseMs } from "../../shared/time.ts";
 import { receiptOrWhy, receiptPaths } from "../receipts.ts";
-import { existingStateDb } from "./state.ts";
+import { readOnlyStateDb } from "./state.ts";
 import { broughtBy, isSweep, tickCauses } from "./tick-starter.ts";
 
 /** The days the count covers. */
@@ -304,22 +304,31 @@ function readLaunchStarts(
   untilMs: number,
   root: string,
 ): { launches: LaunchStart[]; unread: number } {
-  const db = existingStateDb(root);
-  if (db === null) return { launches: [], unread: 0 };
-  // Times are stored in one ISO form, so a text comparison selects by time.
-  const rows = db
-    .query(
-      "SELECT record FROM launches WHERE record IS NOT NULL AND created_at >= ? AND created_at < ?",
-    )
-    .all(isoFromMs(fromMs), isoFromMs(untilMs)) as { record: string }[];
-  const launches: LaunchStart[] = [];
-  let unread = 0;
-  for (const { record } of rows) {
-    const launch = launchOf(record);
-    if (launch === null) unread++;
-    else launches.push(launch);
+  const opened = readOnlyStateDb(root);
+  if (!opened.ok)
+    throw new Defect(opened.failure.reason, {
+      cause: opened.failure.cause,
+    });
+  if (opened.value === null) return { launches: [], unread: 0 };
+  const { db } = opened.value;
+  try {
+    // Times are stored in one ISO form, so a text comparison selects by time.
+    const rows = db
+      .query(
+        "SELECT record FROM launches WHERE record IS NOT NULL AND created_at >= ? AND created_at < ?",
+      )
+      .all(isoFromMs(fromMs), isoFromMs(untilMs)) as { record: string }[];
+    const launches: LaunchStart[] = [];
+    let unread = 0;
+    for (const { record } of rows) {
+      const launch = launchOf(record);
+      if (launch === null) unread++;
+      else launches.push(launch);
+    }
+    return { launches, unread };
+  } finally {
+    db.close();
   }
-  return { launches, unread };
 }
 
 /** The count over the `days` before `untilMs`, from this host's receipts and launch records; or why they did not read. */
