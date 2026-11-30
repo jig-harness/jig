@@ -3,15 +3,28 @@
  * repository's ranking in one order (`host-order.ts`), and the apply phase
  * starting the pickups in it across repositories (`apply-order.ts`).
  */
-import { describe, expect, it } from "bun:test";
-import type { Lane } from "../../shared/priorities/lanes.ts";
+import { afterEach, describe, expect, it } from "bun:test";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { item } from "../../shared/__tests__/priorities-fixtures.ts";
+import { DEFAULT_WEIGHTS, type Lane } from "../../shared/priorities/lanes.ts";
+import type { SnapshotItem } from "../../shared/priorities/snapshot.ts";
 import {
   applyInTurns,
   cooperativeTurns,
   type HostStart,
+  type HostTurn,
+  inHostPlace,
   type PendingRepository,
-  type StartTurn,
 } from "../lib/apply-order.ts";
+import { closeStateDb } from "../lib/state.ts";
+import {
+  type PreparedPriorities,
+  rankPriorities,
+} from "../lib/tick-priorities.ts";
+import { report } from "./line-fixtures.ts";
+import { pickup } from "./priorities-pickup-fixtures.ts";
 import {
   type HostRanking,
   hostStartOrder,
@@ -48,19 +61,24 @@ const walk = (
 const targets = (order: readonly HostStart[]) =>
   order.map((s) => `${s.repo}:${s.target}`);
 
-/** A repository whose background group launches its pickups in its own order through the host's turn, starting each while the host has a slot. */
+/** A repository whose background group launches its pickups as `applyPickups` does: in their places in the host's order, each through the host's turn, starting each while the host has a slot. */
 function repository(
   repo: string,
   pickups: readonly string[],
-  state: { startTurn?: StartTurn },
+  state: { hostTurn?: HostTurn },
   launch: (name: string) => void,
 ): PendingRepository {
   return {
     repo,
     apply: async (group) => {
       if (group !== "background") return;
-      for (const target of pickups) {
-        await state.startTurn?.(repo, target);
+      const ordered = inHostPlace(
+        state.hostTurn,
+        repo,
+        pickups.map((target) => ({ target })),
+      );
+      for (const { target } of ordered) {
+        await state.hostTurn?.wait(repo, target);
         // A launch reads its item again before it starts: a real await.
         await Promise.resolve();
         launch(`${repo}:${target}`);
@@ -100,7 +118,7 @@ describe("the host's start order", () => {
       "/b:#9",
       "/a:#1",
     ]);
-    const state: { startTurn?: StartTurn } = {};
+    const state: { hostTurn?: HostTurn } = {};
     const host = slots(1);
     // Tick 0: the first repository leads the turn and would take the one slot.
     await applyInTurns(
@@ -113,7 +131,7 @@ describe("the host's start order", () => {
     );
     expect(host.started).toEqual(["/b:#9"]);
     expect(host.attempted).toEqual(["/b:#9", "/a:#1"]);
-    expect(state.startTurn).toBeUndefined();
+    expect(state.hostTurn).toBeUndefined();
   });
 
   it("counts a tentative weighted start in one repository toward the next repository's lane choice", () => {
@@ -129,6 +147,57 @@ describe("the host's start order", () => {
       walk: walk(),
     };
     // The first repository's core start is counted: the tactical lane is owed the next one.
+    expect(targets(hostStartOrder(ranking, ["/a", "/b"]))).toEqual([
+      "/a:#1",
+      "/b:#3",
+      "/b:#2",
+    ]);
+  });
+
+  it("starts the lane the walk owes when the host has fewer slots than pickups, whatever a repository's own order", async () => {
+    const ranking: HostRanking = {
+      repos: [
+        {
+          repo: "/a",
+          starts: [start("#1", "core"), start("#2", "tactical")],
+        },
+        { repo: "/b", starts: [start("#3", "core"), start("#4", "core")] },
+      ],
+      walk: walk(),
+    };
+    expect(targets(hostStartOrder(ranking, ["/b", "/a"]))).toEqual([
+      "/b:#3",
+      "/a:#2",
+      "/a:#1",
+      "/b:#4",
+    ]);
+    const state: { hostTurn?: HostTurn } = {};
+    const host = slots(2);
+    // Tick 2 turns the order: the second repository leads.
+    await applyInTurns(
+      [
+        repository("/a", ["#1", "#2"], state, host.launch),
+        repository("/b", ["#3", "#4"], state, host.launch),
+      ],
+      2,
+      hostTurns(ranking, state),
+    );
+    expect(host.started).toEqual(["/b:#3", "/a:#2"]);
+  });
+
+  it("counts each member of a batch as a tentative start", () => {
+    const ranking: HostRanking = {
+      repos: [
+        {
+          repo: "/a",
+          starts: [start("#1", "core")],
+          members: new Map([["#1", 3]]),
+        },
+        { repo: "/b", starts: [start("#2", "core"), start("#3", "tactical")] },
+      ],
+      walk: walk({ core: 80, tactical: 20 }),
+    };
+    // Alone, #1 would leave core owed the next start; its three members are not.
     expect(targets(hostStartOrder(ranking, ["/a", "/b"]))).toEqual([
       "/a:#1",
       "/b:#3",
@@ -207,7 +276,7 @@ describe("the host's start order", () => {
 describe("the apply phase under the host's turns", () => {
   it("with the setting off, keeps the repositories' turns", async () => {
     for (const tick of [0, 2]) {
-      const state: { startTurn?: StartTurn } = {};
+      const state: { hostTurn?: HostTurn } = {};
       const host = slots(1);
       await applyInTurns(
         [
@@ -233,7 +302,7 @@ describe("the apply phase under the host's turns", () => {
       { repo: "/b", target: "#4" },
     ];
     const turns = cooperativeTurns(order);
-    const state = { startTurn: turns.turn };
+    const state = { hostTurn: turns.turn };
     const seen: string[] = [];
     const record = (name: string) => seen.push(name);
     await turns.run(
@@ -255,7 +324,7 @@ describe("the apply phase under the host's turns", () => {
       { repo: "/a", target: "#3" },
     ];
     const turns = cooperativeTurns(order);
-    const state = { startTurn: turns.turn };
+    const state = { hostTurn: turns.turn };
     const seen: string[] = [];
     const record = (name: string) => seen.push(name);
     await turns.run(
@@ -280,19 +349,82 @@ describe("the apply phase under the host's turns", () => {
       {
         repo: "/a",
         run: async () => {
-          await turns.turn("/a", "#1");
+          await turns.turn.wait("/a", "#1");
           return Promise.reject(new Error("boom"));
         },
       },
       {
         repo: "/b",
         run: async () => {
-          await turns.turn("/b", "#2");
+          await turns.turn.wait("/b", "#2");
           seen.push("/b:#2");
         },
       },
     ]);
     await expect(result).rejects.toThrow("boom");
     expect(seen).toEqual(["/b:#2"]);
+  });
+});
+
+describe("the tick's ranking hands the host its order", () => {
+  const dirs: string[] = [];
+  afterEach(() => {
+    for (const dir of dirs.splice(0)) {
+      closeStateDb(dir);
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+  const NOW = Date.parse("2026-11-18T08:00:00Z");
+  const prepared = (
+    dir: string,
+    path: string,
+    items: SnapshotItem[],
+  ): PreparedPriorities => ({
+    report: report({
+      path,
+      slug: `o/${path.slice(1)}`,
+      actions: items.map((i) => pickup(i.key)),
+    }),
+    slug: `o/${path.slice(1)}`,
+    read: {
+      record: null,
+      source: "none",
+      blocked: null,
+      lastValid: null,
+      complete: true,
+    },
+    trackerComplete: true,
+    weights: {
+      weights: { ...DEFAULT_WEIGHTS },
+      source: "defaults",
+      problems: [],
+    },
+    snapshot: { readAt: "2026-11-18T08:00:00.000Z", items },
+    records: [],
+    allocationBlocked: null,
+    stateRoot: dir,
+  });
+  const both = () => {
+    const dir = mkdtempSync(join(tmpdir(), "jig-host-order-"));
+    dirs.push(dir);
+    return [
+      prepared(dir, "/a", [item("#1", { type: "bug" })]),
+      prepared(dir, "/b", [item("#9", { priority: 1 })]),
+    ];
+  };
+
+  it("on, orders the second repository's Urgent pickup before the first repository's weighted one", () => {
+    const host = rankPriorities(both(), NOW, true, true);
+    expect(host).not.toBeNull();
+    expect(targets(hostStartOrder(host as HostRanking, ["/a", "/b"]))).toEqual([
+      "/b:#9",
+      "/a:#1",
+    ]);
+    expect(hostTurns(host, {})).toBeDefined();
+  });
+
+  it("off, hands the host no order, so the repositories keep their turns", () => {
+    expect(rankPriorities(both(), NOW, true, false)).toBeNull();
+    expect(hostTurns(null, {})).toBeUndefined();
   });
 });

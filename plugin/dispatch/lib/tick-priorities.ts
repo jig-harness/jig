@@ -239,6 +239,7 @@ export function rankPriorities(
     repos: orders.map(([p, o]) => ({
       repo: p.report.path,
       starts: o.order.starts,
+      members: new Map(o.actions.map((a) => [a.target, membersOf(a).length])),
     })),
     walk,
   };

@@ -215,13 +215,15 @@ export function rank(input: RankerInput): RankerOutput {
  * The weighted lanes' starts in the order one ranking would take them, from
  * queues already ordered within each lane: each step goes to the lane the
  * week's charges, this walk's tentative starts and the peripheral floor owe
- * it, as `rank` chooses, and takes that lane's next entry. A host walks every
+ * it, as `rank` chooses, and takes that lane's next entry, counting as many
+ * starts as `starts` says it makes (a batch's members). A host walks every
  * repository's weighted starts through one walk, so a tentative start counts
  * once across them.
  */
 export function weightedWalk<T>(
   queues: ReadonlyMap<WeightedLane, readonly T[]>,
   input: Pick<RankerInput, "weights" | "week" | "epochs">,
+  starts: (entry: T) => number = () => 1,
 ): T[] {
   const shares = laneShares(input.weights.weights);
   const state = counters(input);
@@ -236,8 +238,10 @@ export function weightedWalk<T>(
     if (readyLanes.length === 0) break;
     const owed = state.d0 + state.e + shares.peripheral - state.p;
     const lane = chooseLane(readyLanes, shares, state, owed).lane;
-    out.push(left.get(lane)?.shift() as T);
-    advance(state, lane, null, shares.peripheral);
+    const entry = left.get(lane)?.shift() as T;
+    out.push(entry);
+    for (let k = Math.max(1, starts(entry)); k > 0; k--)
+      advance(state, lane, null, shares.peripheral);
   }
   return out;
 }

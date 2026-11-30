@@ -1,5 +1,5 @@
 /** Account admission, launch records and outcomes shared by the apply stages. */
-import type { StartTurn } from "../apply-order.ts";
+import type { HostTurn } from "../apply-order.ts";
 import type { SignInChecks } from "./account-sign-in.ts";
 import { identityOf } from "./account-identity.ts";
 import { allowListOf } from "./provider-check.ts";
@@ -89,8 +89,8 @@ export { rotated } from "./launch-rotation.ts";
 /** What `--apply` carries across a tick's repositories. */
 export interface ApplyState {
   machine: MachineConfig;
-  /** Under the host's `priorities.enforce`, where a pickup's launch waits for the host order's earlier starts in other repositories (`apply-order.ts`). */
-  startTurn?: StartTurn;
+  /** Under the host's `priorities.enforce`, the pickups' places in the host's order and where a launch waits for its earlier starts in other repositories (`apply-order.ts`). */
+  hostTurn?: HostTurn;
   runtime: SessionRuntime;
   /** Every launch record, the ones this tick writes appended. */
   records: ReadRecord[];

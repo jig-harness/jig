@@ -30,6 +30,7 @@
  * retried once, under its own record and token, never as a fresh launch.
  * The tick writes nothing to the tracker: `do-item`'s claim does.
  */
+import { inHostPlace } from "../apply-order.ts";
 import { leftBehind } from "./followup-lane.ts";
 import { renderBranchName } from "../../../skills/drive-pr/scripts/lib/pr-policy.ts";
 import { carried, returnCarried } from "../station-answer-store.ts";
@@ -622,9 +623,13 @@ export async function applyPickups(
         )
         .filter((person): person is string => person !== undefined) ?? [],
   });
-  const ranked = pickupSequence(state, report, wanted);
+  const ranked = inHostPlace(
+    state.hostTurn,
+    report.path,
+    pickupSequence(state, report, wanted),
+  );
   const launch = async (action: Action) => {
-    await state.startTurn?.(report.path, action.target);
+    await state.hostTurn?.wait(report.path, action.target);
     const outcome = await launchOne(state, repo, action, ctx);
     report.launches.push(outcome);
     return outcome;

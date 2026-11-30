@@ -26,14 +26,19 @@ export interface HostStart {
   target: string;
 }
 
-/** Waits, before a pickup's launch, until every earlier start in the host's order that another repository owns has launched or been passed over. */
-export type StartTurn = (repo: string, target: string) => Promise<void>;
+/** A repository's pickups' turns in the host's order. */
+export interface HostTurn {
+  /** Where the host's order places a repository's start; `undefined` when it names none. */
+  place(repo: string, target: string): number | undefined;
+  /** Waits, before a pickup's launch, until every earlier start in the host's order that another repository owns has launched or been passed over. */
+  wait(repo: string, target: string): Promise<void>;
+}
 
 /** Under the host's `priorities.enforce`: the host-wide start order, and where the pickup launches find their turn. */
 export interface HostTurns {
   /** The host's start order, given the repositories in this tick's turn order. */
   order(repos: readonly string[]): readonly HostStart[];
-  bind(turn: StartTurn | undefined): void;
+  bind(turn: HostTurn | undefined): void;
 }
 
 /**
@@ -96,7 +101,7 @@ interface Waiting {
 
 /** The turn-taking itself: only one task runs at a time, and a task yields only at a launch that is not yet its turn. */
 export function cooperativeTurns(order: readonly HostStart[]): {
-  turn: StartTurn;
+  turn: HostTurn;
   run(tasks: Array<{ repo: string; run: () => Promise<void> }>): Promise<void>;
 } {
   const at = new Map<string, number>();
@@ -125,8 +130,9 @@ export function cooperativeTurns(order: readonly HostStart[]): {
     waiting.delete(chosen[0]);
     chosen[1].go();
   };
-  const turn: StartTurn = (repo, target) => {
-    const index = at.get(`${repo}\n${target}`);
+  const place = (repo: string, target: string) => at.get(`${repo}\n${target}`);
+  const wait = (repo: string, target: string) => {
+    const index = place(repo, target);
     if (index === undefined) return Promise.resolve();
     settle(repo, index);
     if (clear(repo, index)) return Promise.resolve();
@@ -138,27 +144,54 @@ export function cooperativeTurns(order: readonly HostStart[]): {
   const run = (tasks: Array<{ repo: string; run: () => Promise<void> }>) =>
     new Promise<void>((resolve, reject) => {
       let left = tasks.length;
-      let failure: { error: unknown } | null = null;
+      const failures: unknown[] = [];
       if (left === 0) return resolve();
       const end = (repo: string) => {
         settle(repo);
         left--;
         if (left > 0) return next();
-        if (failure === null) resolve();
-        else reject(failure.error);
+        if (failures.length === 0) resolve();
+        else
+          reject(
+            failures.length === 1
+              ? failures[0]
+              : new AggregateError(
+                  failures,
+                  `the background launches failed in ${failures.length} repositories`,
+                ),
+          );
       };
+      // Every repository's group runs to its end, and a throw anywhere in the hand-over rejects the whole rather than leaving it pending.
       unstarted = tasks.map((t) => () => {
-        t.run().then(
-          () => end(t.repo),
-          (error: unknown) => {
-            failure ??= { error };
-            end(t.repo);
-          },
-        );
+        Promise.resolve()
+          .then(() => t.run())
+          .then(
+            () => end(t.repo),
+            (error: unknown) => {
+              failures.push(error);
+              end(t.repo);
+            },
+          )
+          .catch(reject);
       });
       next();
     });
-  return { turn, run };
+  return { turn: { place, wait }, run };
+}
+
+/** A repository's pickups in the host's order; one the order does not name keeps its place after them. */
+export function inHostPlace<T extends { target: string }>(
+  turn: HostTurn | undefined,
+  repo: string,
+  actions: readonly T[],
+): T[] {
+  if (turn === undefined) return [...actions];
+  const at = (a: T) => turn.place(repo, a.target) ?? Number.POSITIVE_INFINITY;
+  return [...actions].sort((a, b) => {
+    const x = at(a);
+    const y = at(b);
+    return x === y ? 0 : x < y ? -1 : 1;
+  });
 }
 
 /** The launch callbacks belonging to this global group. */
