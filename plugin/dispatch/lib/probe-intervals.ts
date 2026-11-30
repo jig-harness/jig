@@ -6,8 +6,16 @@
  */
 import { detectScheduler } from "../../runtime/scheduler.ts";
 import { observedForgeSpend } from "./change-probe.ts";
+import { jiraProbeFloors } from "./change-probe-jira.ts";
+import { hasJiraProbeScope } from "./jira-probe-scopes.ts";
 import type { MachineConfig } from "./machine-config.ts";
-import { type ProbeInterval, probeIntervals } from "./probe-floor.ts";
+import { JIRA_DEFAULT_PROBE_MS, jiraProbeMs } from "./probe-config.ts";
+import {
+  type ProbeInterval,
+  probeInterval,
+  probeIntervals,
+} from "./probe-floor.ts";
+import { answerText } from "./tracker-probe.ts";
 
 /**
  * Each running probe's interval here, and why the forge's last run's cost
@@ -18,16 +26,54 @@ import { type ProbeInterval, probeIntervals } from "./probe-floor.ts";
 export function hostProbeIntervals(
   machine: MachineConfig,
   dir?: string,
+  includeUndiscoveredJira = false,
 ): { intervals: ProbeInterval[]; unread: string | null } {
   const scheduler = detectScheduler();
   const observed = observedForgeSpend(dir);
+  const kind = scheduler.ok ? scheduler.value : "systemd";
+  const intervals = probeIntervals(
+    machine,
+    kind,
+    observed.ok ? observed.value : null,
+  );
+  let unread = observed.ok ? null : observed.failure.reason;
+  const jira = jiraProbeMs(machine);
+  try {
+    if (
+      jira !== null &&
+      (includeUndiscoveredJira || hasJiraProbeScope(machine))
+    ) {
+      const {
+        observed: floor,
+        estimate,
+        unread: jiraUnread,
+      } = jiraProbeFloors(machine);
+      unread ??= jiraUnread;
+      intervals.push({
+        ...probeInterval("jira", jira, floor, kind),
+        needed:
+          machine.probeExplicit?.includes("jira") === true &&
+          estimate.seconds * 1000 > jira,
+      });
+    }
+  } catch (error) {
+    unread ??= answerText(error);
+    if (jira !== null && includeUndiscoveredJira)
+      intervals.push(
+        probeInterval(
+          "jira",
+          jira,
+          {
+            seconds: JIRA_DEFAULT_PROBE_MS / 1000,
+            binds: "a Jira hourly quota has yet to be observed",
+          },
+          kind,
+        ),
+      );
+  }
   return {
-    intervals: probeIntervals(
-      machine,
-      scheduler.ok ? scheduler.value : "systemd",
-      observed.ok ? observed.value : null,
-    ),
-    unread: observed.ok ? null : observed.failure.reason,
+    intervals,
+    unread,
   };
 }
 

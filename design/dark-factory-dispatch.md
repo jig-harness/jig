@@ -3288,13 +3288,17 @@ has reviewed the plan.
     nothing and holds the probe until the reset. Waits on step 15. Usable
     alone: a Linear item's comment reaches the tick in a minute, not a
     sweep.
-17. **A Jira change probe.** The same for Jira: the JQL search, and the
-    transport's profile reading Jira's limit headers into a window of the
-    budget record, which is what lets the floor under Jira's interval be
-    computed rather than fixed. Tests: a comment, an assignment and a
-    transition each wake; a 429 holds the probe until its `Retry-After`;
-    with no window read, the interval's floor is 5 minutes. Waits on step 15.
-    Usable alone: as step 16, for Jira.
+17. **A Jira change probe.** The Jira job runs one Jira Query Language
+    (JQL) search per served instance, credential and project. It asks for
+    one issue updated since its last read and wakes every repository in
+    that scope on a match. Each tick keeps its own changed-since mark.
+    The transport records Jira's hourly point quota and any reported
+    balance from its rate-limit headers. Before Jira advertises an hourly
+    quota, the floor is five minutes. An HTTP 429 holds requests until
+    the transport's bounded `Retry-After` expires. Tests cover issue
+    updates, scope wakes, the tick's independent mark, and probe admission
+    and timing. After release, check the search's estimated cost against
+    a live answer on a host that serves Jira.
 18. **The forge's issue changes in the search.** The GraphQL request reads
     issue updates alongside pull-request updates and open checks. The
     issue search covers only served pickup repositories. Each search

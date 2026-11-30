@@ -38,7 +38,7 @@ import { cacheForTracker } from "./tracker-cache.ts";
 import { ended, within } from "./bounded.ts";
 import type { FacetBound } from "./tracker-facets.ts";
 import { failureText } from "../text.ts";
-import { nativeSharedView } from "./native-view.ts";
+import { nativeQueueConfigKey, nativeSharedView } from "./native-view.ts";
 import {
   isRateLimited,
   type TrackerRateLimited,
@@ -666,6 +666,31 @@ export function poolScope(tracker: Tracker): string {
   return `${trackerScope(tracker)}#${configIdentity(tracker)}#${tracker.readinessKey ?? ""}`;
 }
 
+function queueCacheKey(
+  adapter: Tracker["adapter"],
+  team: string,
+  identity: string,
+  config: string,
+): string {
+  return `${adapter}:${team}:queue:${identity}:${config}`;
+}
+
+/** Read the dependencies of a native queue without opening or advancing it. */
+export function cachedNativeProbeKeys(
+  adapter: Tracker["adapter"],
+  instance: string,
+  team: string,
+  credential: string,
+  identity: string,
+  cache: { get(key: string): unknown },
+): string[] {
+  const fingerprint = `${instance}|#${nativeQueueConfigKey(credential)}`;
+  const snapshot = snapshotOf(
+    cache.get(queueCacheKey(adapter, team, identity, fingerprint)),
+  );
+  return snapshot === null ? [] : watched(snapshot);
+}
+
 /** The saved dependencies of one native person queue, for the scope's combined probe. */
 function savedProbe(
   tracker: Tracker,
@@ -677,7 +702,12 @@ function savedProbe(
   watermarks?: Readonly<Record<string, string>> | undefined;
   boundaryRows?: Readonly<Record<string, ReadonlyArray<string>>> | undefined;
 } | null {
-  const key = `${tracker.adapter}:${tracker.team}:queue:${identity}:${configIdentity(tracker)}`;
+  const key = queueCacheKey(
+    tracker.adapter,
+    tracker.team,
+    identity,
+    configIdentity(tracker),
+  );
   const snapshot = snapshotOf(cache.get<unknown>(key));
   return snapshot === null
     ? null
@@ -702,7 +732,12 @@ async function openView(
   cache: PickupReads,
   shape?: string,
 ): Promise<ServedView> {
-  const key = `${tracker.adapter}:${tracker.team}:queue:${identity}:${configIdentity(tracker)}`;
+  const key = queueCacheKey(
+    tracker.adapter,
+    tracker.team,
+    identity,
+    configIdentity(tracker),
+  );
   const previous = snapshotOf(cache.get<unknown>(key));
   const kept = previous?.shape === shape ? previous : null;
   const save = (s: Snapshot) =>

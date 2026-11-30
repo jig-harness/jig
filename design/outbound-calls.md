@@ -366,8 +366,11 @@ whatever timer runs it, and a timer's own slack never skips a run the
 installed interval allows. With the figures above: the
 forge's combined search floors at 14.4 seconds (one minute after rounding),
 Linear's at 15 seconds for one scope (a multiple of that for several scopes on one allowance), and
-Jira's 5 minutes, a fixed floor until its transport reads Jira's limit
-headers into a window. Each service's probe runs as its own job on its own timer, so an interval
+Jira's five minutes until the transport reads an hourly point quota.
+Jira reports that quota in `RateLimit-Policy` and reports the reset and,
+when available, the remaining points in `RateLimit`. The transport also
+reads the beta-prefixed forms. Jira's per-second request limits describe
+a separate allowance. See [Jira Cloud rate limiting](https://developer.atlassian.com/cloud/jira/platform/rate-limiting/). Each service's probe runs as its own job on its own timer, so an interval
 is whole minutes and the floor rounds up to one; where the scheduler is cron,
 the floor rounds further up to an interval a crontab line expresses (one that
 divides an hour, or a whole number of hours that divides a day). A configured interval under its

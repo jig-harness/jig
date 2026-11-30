@@ -40,6 +40,7 @@ import {
   installDispatch,
   localJobSpec,
   probeJobSpec,
+  jiraProbeJobSpec,
 } from "./install.ts";
 import { dashboardJobSpec } from "./dashboard-install.ts";
 import { installLabels } from "./install-labels.ts";
@@ -200,6 +201,7 @@ export const dispatchComponent: Component<DispatchArguments> = {
   // The change probe's and the local loop's jobs, which its install writes beside the tick's and upgrade keeps.
   companionJobs: () => [
     probeJobSpec(readableMachine()),
+    jiraProbeJobSpec(readableMachine()),
     localJobSpec(undefined, readableMachine()),
     dashboardJobSpec(),
   ],

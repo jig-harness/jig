@@ -1,0 +1,316 @@
+import { describe, expect, it } from "bun:test";
+import { existsSync, mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { callerForChild } from "../../shared/outbound/ledger.ts";
+import {
+  credentialKey,
+  TrackerRateLimited,
+} from "../../shared/outbound/budget.ts";
+import { ok } from "../../shared/outcome.ts";
+import { isoFromMs } from "../../shared/time.ts";
+import type { JiraRequest } from "../../skills/do-item/scripts/lib/tracker/jira/transport.ts";
+import {
+  liveJiraProbe,
+  probeJira,
+  type JiraProbeDeps,
+} from "../lib/change-probe-jira.ts";
+import {
+  jiraProbeScopes,
+  rememberJiraRepository,
+  type JiraProbeScope,
+} from "../lib/jira-probe-scopes.ts";
+import {
+  parseMachineConfigText,
+  type MachineConfig,
+} from "../lib/machine-config.ts";
+import type { PickupReads } from "../lib/pickup-reads.ts";
+import { readSection } from "../lib/section.ts";
+
+const MINUTE = 60_000;
+const BEGIN = Date.parse("2026-02-01T10:00:00Z");
+const machineRead = parseMachineConfigText(
+  "change_probe: { forge: false, jira: 1m }",
+  "test.yaml",
+);
+if (!machineRead.ok) throw new Error(machineRead.failure.reason);
+const machine: MachineConfig = machineRead.value;
+
+function fake(dir: string): {
+  deps: JiraProbeDeps;
+  clock: { now: number };
+  calls: JiraRequest[];
+  wakes: string[];
+  issues: { key: string; assignee: string | null; updated: number }[];
+  scope: JiraProbeScope;
+} {
+  const clock = { now: BEGIN };
+  const calls: JiraRequest[] = [];
+  const wakes: string[] = [];
+  const issues: { key: string; assignee: string | null; updated: number }[] =
+    [];
+  const scope: JiraProbeScope = {
+    id: "site/project/credential",
+    project: "APP",
+    owner: "jira:credential",
+    paths: ["/repos/app", "/repos/app-documentation"],
+    identities: ["served"],
+    keys: ["APP-7"],
+    async transport(request) {
+      expect(callerForChild()).toBe("probe");
+      calls.push(request);
+      const { jql, maxResults } = request.body as {
+        jql: string;
+        maxResults: number;
+      };
+      expect(request).toMatchObject({
+        method: "POST",
+        path: "search/jql",
+        probe: true,
+      });
+      expect(jql).toContain(
+        'project = APP AND (assignee in ("served") OR key in (APP-7))',
+      );
+      expect(maxResults).toBe(1);
+      const lower = Number(jql.match(/updated >= (\d+)/)?.[1]);
+      const upper = Number(jql.match(/updated < (\d+)/)?.[1]);
+      const matched = issues.filter(
+        ({ updated, assignee, key }) =>
+          updated >= lower &&
+          updated < upper &&
+          key.startsWith("APP-") &&
+          (assignee === "served" || key === "APP-7"),
+      );
+      return {
+        issues: matched.slice(0, maxResults),
+        isLast: matched.length <= maxResults,
+      };
+    },
+  };
+  return {
+    deps: {
+      ...liveJiraProbe,
+      dir,
+      clock: { now: () => clock.now },
+      scopes: async () => ok([scope]),
+      wake: async (path) => {
+        wakes.push(path);
+        return ok("woken");
+      },
+      allowance: () => null,
+    },
+    clock,
+    calls,
+    wakes,
+    issues,
+    scope,
+  };
+}
+
+async function fixture(fn: (dir: string) => Promise<void>): Promise<void> {
+  const dir = mkdtempSync(join(tmpdir(), "jira-change-probe-"));
+  try {
+    await fn(dir);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+describe("the Jira change probe", () => {
+  it("uses one existence search for each scope and wakes it for a comment, assignment or transition", async () => {
+    await fixture(async (dir) => {
+      const { deps, clock, calls, wakes, issues, scope } = fake(dir);
+      // A comment on a named issue and a newer update in an unrelated project.
+      issues.push({ key: "APP-7", assignee: null, updated: BEGIN - MINUTE });
+      issues.push({
+        key: "OTHER-1",
+        assignee: "served",
+        updated: BEGIN - 1000,
+      });
+      const dry = await probeJira(machine, false, deps);
+      expect(dry.scopes[0]?.status).toBe("changed");
+      expect(wakes).toEqual([]);
+      expect(existsSync(join(dir, "state.json"))).toBe(false);
+
+      const comment = await probeJira(machine, true, deps);
+      expect(comment.scopes[0]).toMatchObject({
+        status: "changed",
+        calls: 1,
+        estimatedPoints: 2,
+      });
+      expect(wakes.splice(0)).toEqual(scope.paths);
+
+      // A new assignment enters the served queue without being named before.
+      const assigned = {
+        key: "APP-8",
+        assignee: "served",
+        updated: BEGIN + MINUTE,
+      };
+      issues.push(assigned);
+      clock.now += 5 * MINUTE;
+      const assignment = await probeJira(machine, true, deps);
+      expect(assignment.scopes[0]?.status).toBe("changed");
+      expect(wakes.splice(0)).toEqual(scope.paths);
+
+      // Jira updates the timestamp of a state transition on the same issue.
+      assigned.updated = clock.now + MINUTE;
+      clock.now += 5 * MINUTE;
+      const transition = await probeJira(machine, true, deps);
+      expect(transition.scopes[0]?.status).toBe("changed");
+      expect(wakes.splice(0)).toEqual(scope.paths);
+
+      clock.now += 5 * MINUTE;
+      const unchanged = await probeJira(machine, true, deps);
+      expect(unchanged.scopes[0]).toMatchObject({
+        status: "unchanged",
+        calls: 1,
+        estimatedPoints: 1,
+      });
+      expect(wakes).toEqual([]);
+      expect(calls).toHaveLength(5);
+    });
+  });
+
+  it("holds the scope through Retry-After without waking or advancing the saved boundary", async () => {
+    await fixture(async (dir) => {
+      const { deps, clock, calls, wakes, scope } = fake(dir);
+      const original = scope.transport;
+      const reset = BEGIN + 12 * MINUTE;
+      scope.transport = async (request, signal) => {
+        if (clock.now === BEGIN) {
+          calls.push(request);
+          throw new TrackerRateLimited("jira", reset, "HTTP 429");
+        }
+        return original(request, signal);
+      };
+      const refused = await probeJira(machine, true, deps);
+      expect(refused.scopes[0]).toMatchObject({
+        status: "refused",
+        until: isoFromMs(reset),
+      });
+      for (const passed of [5, 10]) {
+        clock.now = BEGIN + passed * MINUTE;
+        const held = await probeJira(machine, true, deps);
+        expect(held.scopes[0]).toMatchObject({
+          status: "refused",
+          until: isoFromMs(reset),
+        });
+      }
+      expect(wakes).toEqual([]);
+      expect(calls).toHaveLength(1);
+      clock.now = reset;
+      const cleared = await probeJira(machine, true, deps);
+      expect(cleared.scopes[0]?.status).toBe("unchanged");
+      expect(calls).toHaveLength(2);
+    });
+  });
+
+  it("uses five minutes before a quota answer and computes the floor from the observed allowance", async () => {
+    await fixture(async (dir) => {
+      const { deps, clock, calls } = fake(dir);
+      await probeJira(machine, true, deps);
+      clock.now += MINUTE;
+      expect(await probeJira(machine, true, deps)).toMatchObject({
+        status: "waiting",
+        floorSeconds: 300,
+        next: isoFromMs(BEGIN + 5 * MINUTE),
+      });
+      // Two points per search at a 10% share of 120 points an hour gives ten minutes.
+      deps.allowance = () => 120;
+      clock.now = BEGIN + 5 * MINUTE;
+      expect(await probeJira(machine, true, deps)).toMatchObject({
+        status: "waiting",
+        floorSeconds: 600,
+        next: isoFromMs(BEGIN + 10 * MINUTE),
+      });
+      expect(calls).toHaveLength(1);
+      clock.now = BEGIN + 10 * MINUTE;
+      expect(
+        (await probeJira(machine, true, deps)).scopes[0]?.hourlyAllowance,
+      ).toBe(120);
+      expect(calls).toHaveLength(2);
+    });
+  });
+
+  it("finds Jira scopes and watched keys in tick data without moving the tick's watermark", async () => {
+    await fixture(async (dir) => {
+      const { deps, clock, scope } = fake(dir);
+      const entries = new Map<string, unknown>();
+      const cache: PickupReads = {
+        get: <T>(key: string) => (entries.get(key) as T | undefined) ?? null,
+        set: (key, value) => {
+          entries.set(key, value);
+        },
+      };
+      const configured = parseMachineConfigText(
+        `repositories:
+  - path: ${scope.paths[0]}
+    stages: [pickup]
+  - path: ${scope.paths[1]}
+    stages: [rearm]
+serve:
+  - name: Example
+    forge: []
+    tracker: { jira: served }
+`,
+        "test.yaml",
+      );
+      if (!configured.ok) throw new Error(configured.failure.reason);
+      const site = "https://example.atlassian.net";
+      const section = readSection(
+        `issue_tracker: { adapter: jira, team: APP, jira: { site: ${site} } }`,
+        "main:.config/jig.yaml",
+      );
+      if (!section.ok) throw new Error(section.failure.reason);
+      for (const [i, path] of scope.paths.entries())
+        rememberJiraRepository(
+          {
+            ...section.value,
+            repo: { path, slug: `test/repo-${i}`, defaultBranch: "main" },
+          },
+          cache,
+        );
+
+      const env = {
+        JIRA_EMAIL: "operator@example.com",
+        JIRA_API_TOKEN: "mock-token",
+      };
+      const credential = credentialKey(
+        "jira",
+        `Basic ${Buffer.from("operator@example.com:mock-token").toString("base64")}`,
+      );
+      const saved = `jira:APP:queue:served:${site}|#native-v1:${credential}`;
+      cache.set(saved, {
+        version: 1,
+        readAt: clock.now,
+        fullAt: clock.now,
+        since: isoFromMs(clock.now - MINUTE),
+        open: [],
+        progress: [],
+        pool: { "APP-7": null },
+      });
+      const before = JSON.stringify(cache.get(saved));
+      deps.scopes = async () => {
+        const found = await jiraProbeScopes(configured.value, cache, env);
+        if (!found.ok) throw new Error(found.failure.reason);
+        const scopes = found.value;
+        expect(scopes).toHaveLength(1);
+        expect(scopes[0]).toMatchObject({
+          identities: ["served"],
+          project: "APP",
+          paths: scope.paths,
+          keys: ["APP-7"],
+        });
+        return ok(
+          scopes.map((found) => ({
+            ...found,
+            transport: scope.transport,
+          })),
+        );
+      };
+      const report = await probeJira(configured.value, true, deps);
+      expect(report.scopes[0]?.status).toBe("unchanged");
+      expect(JSON.stringify(cache.get(saved))).toBe(before);
+    });
+  });
+});

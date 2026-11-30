@@ -30,7 +30,14 @@ import {
 import { setProbeShare } from "../shared/outbound/probe-share.ts";
 import { probe, type ProbeDeps, type ProbeReport } from "./lib/change-probe.ts";
 import { githubProbeForge } from "./lib/change-probe-github.ts";
+import {
+  type JiraProbeReport,
+  liveJiraProbe,
+  probeJira,
+} from "./lib/change-probe-jira.ts";
+import { hasJiraProbeScope } from "./lib/jira-probe-scopes.ts";
 import { type MachineConfig, machineConfigPath } from "./lib/machine-config.ts";
+import { jiraProbeMs } from "./lib/probe-config.ts";
 import { wakeTickHere } from "./lib/wake-tick.ts";
 
 /** The name the forge probe's wakes carry, which each tick it wakes records as what started it. */
@@ -44,6 +51,7 @@ const PROBE_UNKEPT_EXIT = 3;
 export interface ProbeOptions {
   apply: boolean;
   json: boolean;
+  jira?: boolean;
 }
 
 /**
@@ -119,6 +127,48 @@ function formatProbe(report: ProbeReport): string {
   return lines.join("\n");
 }
 
+function formatJira(report: JiraProbeReport): string {
+  if (report.status !== "probed")
+    return `Jira probe: ${report.status}${report.reason === undefined ? "" : ` (${report.reason})`}${report.next === undefined ? "" : `, floor ${report.floorSeconds}s, next at ${report.next}`}`;
+  const lines = report.scopes.flatMap((scope) => [
+    `  ${scope.project}: ${scope.status}, ${scope.calls} answered search(es), estimated ${scope.estimatedPoints} Jira points, hourly quota ${scope.hourlyAllowance ?? "unobserved"}${scope.remaining == null ? "" : `, ${scope.remaining} remaining`}${scope.quotaResetsAt == null ? "" : `, resets at ${scope.quotaResetsAt}`}${scope.until === undefined ? "" : `, retry after ${scope.until}`}${scope.reason === undefined ? "" : ` (${scope.reason})`}`,
+    ...(scope.status === "changed"
+      ? scope.paths.map(
+          (path) =>
+            `    ${path}: ${scope.wakes?.[path] ?? "would be woken (no --apply)"}`,
+        )
+      : []),
+  ]);
+  if (report.unkept !== undefined) lines.push(`  ${report.unkept}`);
+  return [`Jira probe: ${report.scopes.length} scope(s)`, ...lines].join("\n");
+}
+
+function jiraProbeExit(report: JiraProbeReport): number {
+  if (report.unkept !== undefined) return PROBE_UNKEPT_EXIT;
+  if (
+    report.status === "unreadable" ||
+    report.scopes.some((scope) => scope.status === "unreadable")
+  )
+    return PROBE_UNREAD_EXIT;
+  return 0;
+}
+
+function printProbe(
+  forge: ProbeReport | null,
+  jira: JiraProbeReport | null,
+  json: boolean,
+): void {
+  if (forge === null && jira === null) return;
+  if (json) {
+    console.log(
+      JSON.stringify(jira === null ? forge : { ...forge, jira }, null, 2),
+    );
+    return;
+  }
+  if (forge !== null) console.log(formatProbe(forge));
+  if (jira !== null) console.log(formatJira(jira));
+}
+
 /** One probe over `machine`'s repositories, printed; `deps` replaces the forge, the wake or the state directory. */
 export async function probeMain(
   options: ProbeOptions,
@@ -133,21 +183,37 @@ export async function probeMain(
   // The probe's requests are the dispatcher's, as the tick's are, and the probes'.
   setDispatcherShare(machine.outboundShare ?? DEFAULT_DISPATCHER_SHARE);
   setProbeShare(machine.probeShare ?? null);
+  const jira = () =>
+    probeJira(machine, options.apply, {
+      ...liveJiraProbe,
+      wake: (path, reason) => wakeHere(path, reason, "probe:jira"),
+    });
+  if (options.jira === true) {
+    const report = await jira();
+    console.log(
+      options.json ? JSON.stringify(report, null, 2) : formatJira(report),
+    );
+    return jiraProbeExit(report);
+  }
+  const tracker =
+    !options.apply &&
+    jiraProbeMs(machine) !== null &&
+    hasJiraProbeScope(machine)
+      ? await jira()
+      : null;
   const result = await probe(machine, options.apply, {
     forge: githubProbeForge,
     wake: wakeHere,
     ...deps,
   });
   if (!result.ok) {
+    printProbe(null, tracker, options.json);
     console.error(
       `jig dispatch probe: the forge did not read, so nothing is woken: ${result.failure.reason}`,
     );
     return PROBE_UNREAD_EXIT;
   }
-  console.log(
-    options.json
-      ? JSON.stringify(result.value, null, 2)
-      : formatProbe(result.value),
-  );
-  return result.value.unkept === undefined ? 0 : PROBE_UNKEPT_EXIT;
+  printProbe(result.value, tracker, options.json);
+  if (result.value.unkept !== undefined) return PROBE_UNKEPT_EXIT;
+  return tracker === null ? 0 : jiraProbeExit(tracker);
 }

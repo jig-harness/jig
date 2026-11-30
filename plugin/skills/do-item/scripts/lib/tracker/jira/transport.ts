@@ -47,7 +47,6 @@ import {
 } from "../../../../../../shared/outbound/retry.ts";
 import {
   type BudgetGovernor,
-  credentialKey,
   defaultGovernor,
   FALLBACK_LIMIT_MS,
   TrackerRateLimited,
@@ -64,6 +63,12 @@ import {
   resolveJiraCredential,
 } from "./credential.ts";
 import { currentMs } from "../../../../../../shared/time.ts";
+import {
+  admitJira,
+  jiraBudgetKey,
+  jiraProbePoints,
+  observeJiraQuota,
+} from "./quota.ts";
 
 /** How to repair an absent or refused Jira credential. */
 export const JIRA_CREDENTIAL_HELP =
@@ -89,6 +94,8 @@ export interface JiraRequest {
   body?: unknown;
   /** A read-only POST, such as search/jql; GETs are reads by definition. */
   idempotent?: boolean;
+  /** A probe's single search, charged in estimated Jira points. */
+  probe?: true;
   /** A multipart form sent instead of `body`: a file upload, which Jira takes only with its no-check header. */
   form?: FormData;
   /** Resolve to the answer's body as bytes rather than JSON: a file's content. */
@@ -479,24 +486,23 @@ function leasedSender(
 ): () => Promise<Read> {
   const what = `${request.method} ${request.path}`;
   const url = requestUrl(base, request);
-  const keyOf = (header: string) => credentialKey("jira", `${base} ${header}`);
   let header = headerOf(lease.header, bound);
   const once = (): Promise<Read> => {
-    const key = keyOf(header);
+    const key = jiraBudgetKey(base, header);
     const observation: Attempt = {
       system: "jira",
       credential: key,
       operation: restOperation(request.method, request.path),
       requests: 0,
       cost: null,
-      unit: "requests",
-      estimated: false,
+      unit: request.probe ? "points" : "requests",
+      estimated: request.probe === true,
     };
     const began = currentMs();
     return recordAttempt(
       observation,
       async () => {
-        governor?.admit("jira", key);
+        const admitted = admitJira(governor, key, request.probe === true);
         observation.requests = 1;
         observation.cost = 1;
         const res = await send(
@@ -506,6 +512,7 @@ function leasedSender(
           bound,
           what,
         );
+        observeJiraQuota(governor, key, res.headers, admitted);
         const refused = observeLimit(res, key, what, governor);
         if (refused !== null) {
           void discardBody(res, bound);
@@ -514,9 +521,10 @@ function leasedSender(
         if (request.bytes === true && res.ok)
           return { res, bytes: await fileBytes(res, bound, what) };
         const text = await bodyText(res, bound, what);
-        return res.ok
-          ? { res, text, data: answerBody(text, res.status, what) }
-          : { res, text };
+        if (!res.ok) return { res, text };
+        const data = answerBody(text, res.status, what);
+        if (request.probe) observation.cost = jiraProbePoints(data);
+        return { res, text, data };
       },
       (answer) =>
         responseFailure(answer.res, currentMs() - began)?.code ?? null,
@@ -524,7 +532,7 @@ function leasedSender(
   };
   return async () => {
     let answer = await once();
-    if (answer.res.status === 401) {
+    if (answer.res.status === 401 && !request.probe) {
       const renewed = await lease.renew(bound);
       if (renewed !== null) {
         try {
@@ -602,7 +610,9 @@ export function httpTransport(
       system,
       () =>
         retryRead(timed, {
-          read: request.method === "GET" || request.idempotent === true,
+          read:
+            !request.probe &&
+            (request.method === "GET" || request.idempotent === true),
           signal: bound,
           deadlineAt,
           failureOf,
@@ -662,15 +672,30 @@ export function defaultTransport(
       });
     };
   }
-  const refusal = bearerOnSite(credential.value, base);
+  return jiraTransportWithCredential(
+    base,
+    credential.value,
+    jiraAuthorization(credential.value),
+    fetchImpl,
+  );
+}
+
+/** Use the same credential lease for scope discovery and the governed search. */
+export function jiraTransportWithCredential(
+  base: string,
+  credential: JiraCredential,
+  authorization: JiraAuthorization,
+  fetchImpl: typeof fetch = fetch,
+): JiraTransport {
+  const refusal = bearerOnSite(credential, base);
   if (refusal !== null)
     return async () => {
       throw new JiraApiError(refusal, { code: "unauthorized" });
     };
-  const variable = bearerVariable(credential.value);
+  const variable = bearerVariable(credential);
   return httpTransport(
     base,
-    jiraAuthorization(credential.value),
+    authorization,
     fetchImpl,
     defaultGovernor(),
     variable === null || new URL(base).hostname === "api.atlassian.com"
