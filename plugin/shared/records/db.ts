@@ -49,6 +49,13 @@
  * non-additive step keeps every such caller working only when it leaves the
  * named columns as they are, in name and in meaning.
  *
+ * **A reader from a newer copy.** A process that only reads opens the
+ * database through `openReader`. It migrates the database only across
+ * additive steps; when a step the database is behind is not additive, it
+ * reads the file as it is, read-only, so a read command from a copy newer
+ * than the one that owns the database never raises its minimum reader past
+ * that owner.
+ *
  * **The instance.** The meta row also holds a random id minted when the row
  * is first written. A database deleted and created again, or another file put
  * in its place, has another id, so a process handed a database's id by its
@@ -255,6 +262,8 @@ interface Open {
   db: Database;
   dev: number;
   ino: number;
+  /** Opened read-only by `openReader`, so nothing migrates it. */
+  readOnly?: boolean;
 }
 
 const connections = new Map<string, Open>();
@@ -452,9 +461,45 @@ function openRaw(spec: DatabaseSpec): Database {
 }
 
 /** Keeps `db` as the process's connection to `path`, when the file has an identity. */
-function cacheConnection(path: string, db: Database): void {
+function cacheConnection(path: string, db: Database, readOnly = false): void {
   const id = fileId(path);
-  if (id !== null) connections.set(path, { db, ...id });
+  if (id !== null) connections.set(path, { db, ...id, readOnly });
+}
+
+/** Whether moving a database at `version` to this copy's schema runs a step that is not additive, which a copy that knows only `version` could no longer read. */
+function breaksOlderReaders(spec: DatabaseSpec, version: number): boolean {
+  return spec.migrations.slice(version).some((step) => !step.additive);
+}
+
+/**
+ * The database at `spec.path` for a process that only reads it, held as
+ * `openDatabase` holds its connection. It is migrated as `openDatabase`
+ * migrates it while every step it is behind is additive, since an older copy
+ * still reads it then. When a step it is behind is not additive, it is
+ * opened read-only and left at its version and minimum reader, so a reader
+ * from a newer copy never moves the database past the copy that owns it; a
+ * query that needs what the newer schema adds then fails as SQLite fails it.
+ * A database that needs a newer reader is refused as `openDatabase` refuses
+ * it. A missing file is created as `openDatabase` creates it.
+ */
+export function openReader(spec: DatabaseSpec): Outcome<Database, OpenCode> {
+  const sourceRefusal = sourceDatabaseRefusal(spec.path);
+  if (sourceRefusal !== null) return sourceRefusal;
+  if (connections.get(spec.path)?.readOnly === true) {
+    const reused = cached(spec.path);
+    if (reused !== null) return ok(reused);
+  }
+  if (!connections.has(spec.path)) {
+    const probed = openReadOnly(spec);
+    if (!probed.ok) return probed;
+    const found = probed.value;
+    if (found?.behind && breaksOlderReaders(spec, found.version)) {
+      cacheConnection(spec.path, found.db, true);
+      return ok(found.db);
+    }
+    found?.db.close();
+  }
+  return openDatabase(spec);
 }
 
 /**

@@ -11,3 +11,11 @@ release: patch
 - The glossary has an entry for attaching to a dispatched run and a
   person's take-over of one, told apart from a drive's takeover, and the
   plugin's README and configuration reference link it.
+
+### Fixed
+
+- A `jig dispatch log` or a steward's `read` run from a plugin copy newer
+  than the dispatcher's no longer migrates the host's state database across
+  a step the dispatcher's copy cannot read, which left every tick refused
+  until the host updated. Such a command migrates only across additive
+  steps, and otherwise reads the database as it is.
