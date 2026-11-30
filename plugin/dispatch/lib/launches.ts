@@ -27,6 +27,7 @@
  * | a claim from another host, or an unreadable process table | unknown |
  * | a legacy claim whose process is gone, or a claim from before this host last restarted, and no exit | died, with why |
  * | a headless claim with no confirmed cleanup after wrapper death | unknown, holding its slot |
+ * | a pickup's headless claim of that kind whose wrapper, supervisor and child are all judged gone here | died (`launch-recovery.ts`) |
  * | no claim | pending |
  *
  * Pending, alive and unknown records hold their stage and account slot. Clear a record that cannot be retried with `jig dispatch clear`.

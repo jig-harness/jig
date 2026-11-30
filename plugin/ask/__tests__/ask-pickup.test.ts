@@ -23,7 +23,16 @@ import {
   stationContextOf,
   stationDecision,
 } from "../../dispatch/lib/line-station.ts";
+import { isoFromMs, parseMs } from "../../shared/time.ts";
 import { writeLine } from "../../dispatch/lib/line-store.ts";
+import { buildLine } from "../../dispatch/lib/line.ts";
+import { STRANDED_HOLD_MS } from "../../dispatch/lib/stranded-holds.ts";
+import { strandedPickup } from "../../dispatch/lib/stranded-pickups.ts";
+import {
+  input as lineInput,
+  record as launchRecord,
+  report,
+} from "../../dispatch/__tests__/line-fixtures.ts";
 import { setPersonPickupHold } from "../../dispatch/lib/person-pickup-holds.ts";
 import type { AskAnswer } from "../lib/answer.ts";
 import { type AskWorld, askWorld, REPO } from "./ask-fixtures.ts";
@@ -210,6 +219,50 @@ describe("jig ask pickup", () => {
     expect(JSON.stringify(answer.waitsOn)).not.toContain(
       "release the pickup hold",
     );
+  });
+
+  it("says a claimed pickup a launch record of unknown process holds past the bound waits on a person, not on nothing", async () => {
+    const w = world();
+    const nowMs = parseMs("2026-11-12T10:00:00.000Z");
+    const held = launchRecord(
+      {
+        id: "20261112T090000Z-aaaaaaaa",
+        action: "pickup",
+        repo: REPO,
+        pr: null,
+        item: "#13",
+        createdAt: isoFromMs(nowMs - STRANDED_HOLD_MS - 60_000),
+      },
+      {
+        kind: "unknown",
+        reason: "the supervised stage ended without confirmed cleanup",
+        process: {
+          hostId: "h",
+          host: "h",
+          bootId: "b",
+          pid: 1,
+          start: "s",
+          claimedAt: "2026-11-12T09:00:00.000Z",
+        },
+        unjudged: true,
+      },
+    );
+    const need = strandedPickup(REPO, "#13", [held], nowMs);
+    if (need === null) throw new TypeError("the fixture raises no need");
+    const line = buildLine(
+      lineInput({
+        reports: [report({ slug: REPO, actions: [need] })],
+        records: [held],
+      }),
+    );
+    writeLine(line, "{}", w.state);
+    const r = await w.ask([`pickup@${REPO}#13`, "--json"]);
+    expectSpawnExit(r, 0);
+    const { waitsOn } = JSON.parse(r.stdout) as AskAnswer;
+    expect(waitsOn).not.toBe("none");
+    expect(
+      typeof waitsOn === "object" && "why" in waitsOn ? waitsOn.why : "",
+    ).toContain("launch record 20261112T090000Z-aaaaaaaa holds the item");
   });
 
   it("says a need's answer is unreadable, and why, rather than only that it waits", async () => {
