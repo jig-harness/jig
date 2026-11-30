@@ -250,8 +250,9 @@ describe("a plan, then a send", () => {
     expect(answer.value.undo).toBe(
       "answer again; each person's latest answer counts,\nso a later answer replaces this one",
     );
-    expect(fake.calls).toHaveLength(2);
-    const call = fake.calls[1] as Call;
+    expect(fake.calls).toHaveLength(3);
+    expect(fake.calls[1]?.argv).toContain("--dry-run");
+    const call = fake.calls[2] as Call;
     expect(call.argv).not.toContain("--dry-run");
     expect(call.argv.slice(4)).toEqual([
       "send",
@@ -261,7 +262,8 @@ describe("a plan, then a send", () => {
       "--approve",
     ]);
     expect(call.env).toEqual({ PATH: "/bin", JIG_SEND_VIA: "hub" });
-    const [line] = acts(w);
+    const [begun, line] = acts(w);
+    expect(begun).toMatchObject({ act: "send", outcome: "started" });
     expect(line).toMatchObject({
       act: "send",
       outcome: "sent",
@@ -383,7 +385,28 @@ describe("the guard", () => {
     const body = { nonce: plan.nonce, digest: plan.digest };
     expect((await post(w, "/act/send", body)).status).toBe(200);
     await expectRefused(await post(w, "/act/send", body), w, "nonce-refused");
-    expect(fake.calls).toHaveLength(2);
+    expect(fake.calls).toHaveLength(3);
+  });
+
+  it("refuses a send whose plan changed since it was confirmed", async () => {
+    let dry = 0;
+    const run: ActRunner = async (argv) =>
+      ok({
+        exit: 0,
+        stdout: argv.includes("--dry-run")
+          ? `${PLAN}${dry++ === 0 ? "" : "\n  writes as  other"}`
+          : "sent",
+        stderr: "",
+      });
+    const w = world({ run });
+    const plan = await planned(w);
+    const sent = await post(w, "/act/send", {
+      nonce: plan.nonce,
+      digest: plan.digest,
+    });
+    expect(sent.status).toBe(409);
+    expect(await sent.text()).toContain("plan-changed");
+    expect(acts(w).map((l) => l.outcome)).toEqual(["started", "refused"]);
   });
 
   it("refuses an unknown or expired nonce", async () => {
@@ -633,6 +656,12 @@ console.log(${JSON.stringify(PLAN)});
       via: string | null;
     }>;
     expect(calls).toEqual([
+      {
+        argv: ["send", "--dry-run", ADDRESS, "answer", ...args],
+        launch: null,
+        drive: null,
+        via: "hub",
+      },
       {
         argv: ["send", "--dry-run", ADDRESS, "answer", ...args],
         launch: null,

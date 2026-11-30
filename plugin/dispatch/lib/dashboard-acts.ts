@@ -19,12 +19,13 @@
  * a JSON object body sent as `application/json`, within its size. `merge`
  * is refused: merging stays a person's act at the terminal. At most ten
  * plans and ten sends start a minute, and one act at a time runs per
- * target. Every send and every refused POST is a line in the act log.
+ * target. Every send (a `started` line before it runs, then its end) and every refused POST is a line in the act log; a send runs only when its plan, run again, still has the confirmed digest.
  *
  * The body is checked in `dashboard-act-request.ts`; `jig send` is run, with
  * no shell and without the line's variables, by `dashboard-act-send.ts`.
  */
 import { randomBytes } from "node:crypto";
+import { failed } from "../../shared/outcome.ts";
 import { isoFromMs } from "../../shared/time.ts";
 import {
   type ActLine,
@@ -310,7 +311,56 @@ class ActRoute {
     if (!this.sendAllowed()) return this.refuse(described, tooMany("sends"));
     const spent = this.spend(nonce, held, asker, digest);
     if (!spent.ok) return this.refuse(described, spent.refusal);
-    return this.sent(described, await this.runOnce(spent.value, false));
+    const begun = appendAct(this.logPath, {
+      ...described,
+      at: isoFromMs(this.options.now()),
+      outcome: "started",
+    });
+    if (!begun.ok)
+      return this.refuse(
+        described,
+        refusal(
+          500,
+          begun.failure.code,
+          `nothing was sent: the act log cannot be written (${begun.failure.reason})`,
+        ),
+      );
+    const ran = await this.runConfirmed(spent.value, held?.digest ?? "");
+    if (!ran.ok && ran.failure.code === "plan-changed")
+      return this.refuse(
+        described,
+        refusal(409, ran.failure.code, ran.failure.reason),
+      );
+    return this.sent(described, ran);
+  }
+
+  /** Plan `request` again and, only when the plan is still `digest`, send it; the target is held throughout. */
+  private async runConfirmed(
+    request: ActRequest,
+    digest: string,
+  ): Promise<Awaited<ReturnType<ActRunner>>> {
+    const { run = spawnSend, entry = JIG } = this.options;
+    const environment = sendEnvironment(
+      this.options.environment?.() ?? process.env,
+    );
+    const deadline = this.options.deadlineMs ?? SEND_DEADLINE_MS;
+    this.running.add(request.target);
+    try {
+      const again = await run(
+        sendArgv(entry, request, true),
+        environment,
+        deadline,
+      );
+      if (!again.ok) return again;
+      if (again.value.exit !== 0 || planDigest(again.value.stdout) !== digest)
+        return failed(
+          "plan-changed",
+          "the plan changed since it was confirmed (its target or the forge login moved); plan the act again",
+        );
+      return await run(sendArgv(entry, request, false), environment, deadline);
+    } finally {
+      this.running.delete(request.target);
+    }
   }
 
   /** Spend the nonce, whatever follows; the plan it was issued for when it may be sent. */

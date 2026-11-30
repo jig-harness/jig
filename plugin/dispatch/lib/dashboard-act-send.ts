@@ -33,7 +33,9 @@ export type ActRunner = (
   argv: readonly string[],
   env: Record<string, string>,
   deadlineMs: number,
-) => Promise<Outcome<SendRun, "act-unstarted" | "act-timed-out">>;
+) => Promise<
+  Outcome<SendRun, "act-unstarted" | "act-timed-out" | "plan-changed">
+>;
 
 /** `jig send`'s words as the route passes them: the address, the verb, its arguments. */
 export interface SendWords {
@@ -81,29 +83,40 @@ export const spawnSend: ActRunner = async (argv, env, deadlineMs) => {
       Bun.spawn([...argv], {
         env,
         stdin: "ignore",
+        detached: true,
         stdout: "pipe",
         stderr: "pipe",
       }),
   );
   if (!started.ok) return started;
   const child = started.value;
-  let timedOut = false;
+  let stop: () => void = () => undefined;
+  const timeout = new Promise<"timeout">((done) => {
+    stop = () => done("timeout");
+  });
   const timer = setTimeout(() => {
-    timedOut = true;
+    // The child leads its own process group, so its descendants (a forge
+    // client) are stopped with it; the pipes are not waited for.
+    attempt("kill-failed", "", () => process.kill(-child.pid, "SIGKILL"));
     child.kill("SIGKILL");
+    stop();
   }, deadlineMs);
   try {
-    const [stdout, stderr, exit] = await Promise.all([
+    const finished = Promise.all([
       new Response(child.stdout).text(),
       new Response(child.stderr).text(),
       child.exited,
     ]);
-    return timedOut
-      ? failed(
-          "act-timed-out",
-          `jig send did not finish within ${deadlineMs / 1000} s and was stopped; what it wrote before then stands`,
-        )
-      : ok({ exit, stdout, stderr });
+    const result = await Promise.race([finished, timeout]);
+    if (result === "timeout") {
+      finished.catch(() => undefined);
+      return failed(
+        "act-timed-out",
+        `jig send did not finish within ${deadlineMs / 1000} s and was stopped with its descendants; the remote effect is unknown, so check the target before acting again`,
+      );
+    }
+    const [stdout, stderr, exit] = result;
+    return ok({ exit, stdout, stderr });
   } finally {
     clearTimeout(timer);
   }

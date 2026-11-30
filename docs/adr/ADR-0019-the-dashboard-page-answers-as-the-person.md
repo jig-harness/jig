@@ -143,11 +143,12 @@ dashboard's private socket and hands it to `jig send`, the only writer
 - **Plan, then send.** A plan runs `jig send … --dry-run` and answers the
   plan, its digest and a single-use nonce for that login, good for five
   minutes; a send names the nonce and the digest, and runs the same
-  command once without `--dry-run`. Both need the dashboard's own
+  command once without `--dry-run`, after running the plan again and finding
+  its digest unchanged. Both need the dashboard's own
   origin, `Sec-Fetch-Site: same-origin` and a JSON object body.
 - **Bounded.** `merge` is never an act: merging stays a person's act at the
   terminal. At most ten sends a minute, and one act in flight per target.
-- **Recorded.** Every act and every refusal is a line in the act log,
+- **Recorded.** Every send (a `started` line before it runs) and every refused POST is a line in the act log,
   `acts.jsonl`, with the tailnet login, the forge login, the command, the
   digest, the exit and the undo text.
 - **Never attested.** `jig send` marks an answer it writes for the route

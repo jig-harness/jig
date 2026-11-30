@@ -259,8 +259,13 @@ socket file itself.
 With acts on, the host takes a command from the page through the front and
 runs it as `jig send`, which stays the only writer. They are off until you
 turn them on, work only through the private socket above, and only for a
-tailnet login you list on a device your tailnet's policy grants. Every act
-and every refusal is a line in `~/.local/state/jig/dispatch/dashboard/acts.jsonl`.
+tailnet login you list on a device your tailnet's policy grants. Every send
+and every refused POST is a line in `~/.local/state/jig/dispatch/dashboard/acts.jsonl`
+(a send writes a `started` line first, so one with no later line did not
+finish). The file moves to `acts.jsonl.1` past 4 MiB, replacing the one
+before; delete both to erase the record. The route is an API: the dashboard
+page does not offer a control for it yet, so use it with `curl` from a
+granted device.
 Merging is never an act: it stays a person's act at the terminal.
 
 1. **Grant the devices.** In the tailnet policy file, give the devices you

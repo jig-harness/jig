@@ -16,6 +16,8 @@ const BODY_BYTES = 16 * 1024;
 const MAX_ARGS = 16;
 /** The longest string in a request. */
 const MAX_TEXT = 1000;
+/** How long the body may take to arrive; a slower client is cut off. */
+const BODY_DEADLINE_MS = 10_000;
 
 /** A refusal before anything runs: the status it answers with, its code and reason. */
 export interface Refusal {
@@ -113,7 +115,7 @@ export function actRequest(
     address,
     verb,
     args: args.value,
-    target: `${station}@${name}#${key.toLowerCase()}`,
+    target: `${station}@${name}#${key.replace(/^#/, "").toLowerCase()}`,
   });
 }
 
@@ -164,13 +166,36 @@ async function cappedText(request: Request): Promise<string | null> {
   if (request.body === null) return "";
   const reader = request.body.getReader();
   const chunks: Uint8Array[] = [];
-  let size = 0;
+  let late = false;
+  const timer = setTimeout(() => {
+    late = true;
+    reader.cancel().catch(() => undefined);
+  }, BODY_DEADLINE_MS);
+  try {
+    return await readChunks(reader, chunks, () => late, 0);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function readChunks(
+  reader: {
+    read(): Promise<
+      { done: true; value?: undefined } | { done: false; value: Uint8Array }
+    >;
+    cancel(): Promise<void>;
+  },
+  chunks: Uint8Array[],
+  late: () => boolean,
+  start: number,
+): Promise<string | null> {
+  let size = start;
   for (;;) {
     const next = await reader.read().then(
       (chunk) => chunk,
       () => null,
     );
-    if (next === null) return null;
+    if (next === null || late()) return null;
     if (next.done) break;
     size += next.value.byteLength;
     if (size > BODY_BYTES) {
