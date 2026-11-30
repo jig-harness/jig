@@ -17,7 +17,9 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { userInfo } from "node:os";
+import { dropped } from "../../../shared/dropped.ts";
 import { ok } from "../../../shared/outcome.ts";
+import type { HubEvent } from "../../core/observability.ts";
 import type { HubRoutes } from "../../core/routes.ts";
 import { emptyRoutes } from "../../core/routes.ts";
 import type { RequestHandler } from "../../core/serving.ts";
@@ -240,4 +242,46 @@ test("every job a module names has a handler the worker runs, the hub's own and 
     expect(
       [...module.jobHandlers(fakePorts(), {} as never).keys()].sort(),
     ).toEqual([...module.JOB_NAMES].sort());
+});
+
+test("a started hub reports each error dropped on purpose through its observability port", async () => {
+  const events: HubEvent[] = [];
+  const observability = {
+    ...fakePorts().observability,
+    event: (_context: unknown, event: HubEvent) => {
+      events.push(event);
+      return ok(undefined);
+    },
+  };
+  const stop = new AbortController();
+  stops.push(stop);
+  const started = await startHub({
+    settings: settingsIn(SOCKET_FEED),
+    identity,
+    stop: stop.signal,
+    observability,
+    jobs: {
+      module: new URL("./slow-jobs.ts", import.meta.url).href,
+      names: JOB_NAMES,
+    },
+  });
+  if (!started.ok) throw new Error(started.failure.reason);
+  const cause = Object.assign(new TypeError("not for telemetry"), {
+    code: "gone",
+  });
+  dropped(cause, "a default is the right answer");
+  expect(events.filter((event) => event.name === "hub.dropped")).toEqual([
+    {
+      name: "hub.dropped",
+      at: expect.any(Number),
+      code: "gone",
+      fields: { reason: "a default is the right answer", error: "TypeError" },
+    },
+  ]);
+  stop.abort();
+  await started.value.stopped;
+  dropped(new Error("after"), "the hub has stopped");
+  expect(events.filter((event) => event.name === "hub.dropped")).toHaveLength(
+    1,
+  );
 });

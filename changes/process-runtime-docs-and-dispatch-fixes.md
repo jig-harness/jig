@@ -19,3 +19,6 @@ release: patch
   a step the dispatcher's copy cannot read, which left every tick refused
   until the host updated. Such a command migrates only across additive
   steps, and otherwise reads the database as it is.
+- `jig hub serve` reports each error the hub drops on purpose as a
+  `hub.dropped` event through its observability port, with the reason and
+  the error's kind and code, where before it wrote nothing.
