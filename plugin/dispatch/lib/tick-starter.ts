@@ -78,6 +78,16 @@ export function broughtBy(startedBy: string | undefined): boolean {
   return tickCauses(startedBy).some(brings);
 }
 
+/** The leading causes whose joined value fits `NAME_LIMIT`: a cause is kept whole or left out, never cut. */
+function wholeCauses(causes: readonly string[]): string[] {
+  const kept: string[] = [];
+  for (const cause of causes) {
+    if (joinCauses([...kept, cause]).length > NAME_LIMIT) break;
+    kept.push(cause);
+  }
+  return kept;
+}
+
 /** What started this tick, kept for the launches it records (`currentTickStarter`). */
 let current: string | undefined;
 
@@ -92,7 +102,7 @@ export function takeTickStarter(
   const named = env[STARTED_BY_ENV]?.trim();
   delete env[STARTED_BY_ENV];
   if (named) {
-    const causes = tickCauses(named.slice(0, NAME_LIMIT));
+    const causes = wholeCauses(tickCauses(named));
     current = causes.length === 0 ? undefined : joinCauses(causes);
   } else
     current =

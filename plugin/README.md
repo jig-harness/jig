@@ -1827,8 +1827,16 @@ merge; for a launch that names none, such as a drive's re-arm, the
 repository's previous sweep) and before the sweep. It ends with the sweep
 interval that count supports: 15 minutes when at most the threshold (7 a
 week, one a day, by default) went unwoken, the default 5 minutes above it,
-and nothing while the receipts cover less than the week. It changes
-nothing: a person lengthens the interval in the machine file.
+and nothing while the evidence covers less than the week. The evidence
+starts at the oldest receipt that names its tick `sweep`, since an earlier
+release's receipts say `timer` and its launch records name no starter, so
+a host has its first answer a week after it takes this release, and a
+machine file whose `receipts_days` is under 8 never has one. A receipt or
+a launch record that does not read is left out, and the report says the
+count is incomplete. Two approximations hold until the local loop and the
+tracker probes exist: a pickup's change is its item's last update, and a
+drive's re-arm after a pass ended on the host counts as one nothing woke.
+It changes nothing: a person lengthens the interval in the machine file.
 
 The session runtime it reads and launches in is
 [Orca](https://www.onorca.dev) (`ORCA_CLI_COMMAND`, else the command in

@@ -6,11 +6,12 @@
  * records.
  */
 import { afterEach, describe, expect, it } from "bun:test";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { isoFromMs } from "../../shared/time.ts";
 import { type LaunchRecord, writeRecord } from "../lib/launches.ts";
+import { existingStateDb } from "../lib/state.ts";
 import {
   countSweeps,
   DEFAULT_INTERVAL_MIN,
@@ -192,7 +193,8 @@ describe("jig dispatch sweeps", () => {
         facts: "",
         createdAt: isoFromMs(at),
         changedAt: isoFromMs(changed),
-        startedBy,
+        // An earlier release's record names no starter.
+        ...(startedBy === "" ? {} : { startedBy }),
         workspace: null,
         attempts: [],
         agentId: null,
@@ -217,7 +219,7 @@ describe("jig dispatch sweeps", () => {
   it("prints the week's count and the interval it supports", () => {
     roots.push(mkdtempSync(join(tmpdir(), "sweep-count-")));
     // A week and a day of sweeps: the receipts cover the window.
-    receipt(NOW - 8 * DAY, "timer");
+    receipt(NOW - 8 * DAY + MIN, "sweep");
     receipt(SWEEP - MIN, "wake:send");
     receipt(SWEEP, "sweep");
     // One pickup a wake had brought, one nothing woke.
@@ -253,7 +255,7 @@ describe("jig dispatch sweeps", () => {
         "sweep",
       );
     expect(report().at(-1)).toBe(
-      "  supports: nothing yet; the receipts cover 0 of the 7 days",
+      "  supports: nothing yet; the sweep receipts this release writes cover 0 of the 7 days",
     );
     receipt(NOW - 8 * DAY, "sweep");
     const lines = report();
@@ -262,6 +264,45 @@ describe("jig dispatch sweeps", () => {
     );
     expect(lines.at(-1)).toBe(
       `  supports: the default ${DEFAULT_INTERVAL_MIN}-minute sweep interval (more than 7 launches nothing woke in 7 days)`,
+    );
+  });
+
+  it("supports nothing on the receipts and records an earlier release wrote, which name the timer or no starter", () => {
+    roots.push(mkdtempSync(join(tmpdir(), "sweep-count-")));
+    for (let day = 8; day > 0; day--) receipt(NOW - day * DAY + MIN, "timer");
+    record("before", "#30", SWEEP + 1_000, SWEEP - 30 * MIN, "");
+    receipt(SWEEP, "sweep");
+    const lines = report();
+    expect(lines).toContain(
+      "  the sweep started 0 launch(es); nothing had woken 0 of them",
+    );
+    expect(lines.at(-1)).toBe(
+      "  supports: nothing yet; the sweep receipts this release writes cover 0 of the 7 days",
+    );
+  });
+
+  it("says the count is incomplete when a receipt or a launch record does not read", () => {
+    roots.push(mkdtempSync(join(tmpdir(), "sweep-count-")));
+    receipt(NOW - 8 * DAY + MIN, "sweep");
+    receipt(SWEEP, "sweep");
+    const day = join(
+      roots[0] as string,
+      "receipts",
+      isoFromMs(SWEEP).slice(0, 10),
+    );
+    writeFileSync(
+      join(
+        day,
+        `${newRunId(Temporal.Instant.fromEpochMilliseconds(SWEEP + MIN))}.json`,
+      ),
+      "not a receipt",
+    );
+    record("unreadable", "#40", SWEEP + 1_000, SWEEP - MIN, "sweep");
+    existingStateDb(roots[0])
+      ?.query("UPDATE launches SET record = 'not json' WHERE id = 'unreadable'")
+      .run();
+    expect(report()).toContain(
+      "  incomplete: 1 receipt(s) and 1 launch record(s) did not read and are left out of the count",
     );
   });
 });

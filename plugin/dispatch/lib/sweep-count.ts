@@ -18,15 +18,26 @@
  * Over a week, a count at most `UNWOKEN_THRESHOLD` (one a day) supports the
  * longer interval, `LONGER_INTERVAL_MIN` minutes: a quarter-hour's delay on
  * that few launches would have mattered to nobody. A higher count supports
- * the default interval. With less than the week's receipts on the host, the
- * report says so and supports nothing yet. A steward pass acts on the
- * dispatcher's own state, not on a change outside, and is not counted.
+ * the default interval. The evidence starts at the oldest receipt that names
+ * its tick `sweep`: an earlier release wrote `timer`, and its launch records
+ * name no starter, so a host covers the window a week after it takes this
+ * release, and the report supports nothing before that. Inputs that do not
+ * read are left out and counted, and the report says the count is
+ * incomplete. A steward pass acts on the dispatcher's own state, not on a
+ * change outside, and is not counted.
+ *
+ * Two approximations hold until later steps. A pickup's change is its
+ * item's last update, which a comment moves and an eligibility that arrives
+ * elsewhere (a blocker closing, capacity freeing) does not. And a drive's
+ * re-arm after a pass ended on the host is a change no wake or probe brings
+ * before the local loop exists, so each such re-arm counts as one nothing
+ * woke.
  */
 import { basename, dirname } from "node:path";
 import { isMapping } from "../../shared/config-layers.ts";
-import { swallow } from "../../shared/errors.ts";
+import { attempt, type Outcome } from "../../shared/outcome.ts";
 import { isoFromMs, parseMs } from "../../shared/time.ts";
-import { readReceipt, receiptPaths } from "../receipts.ts";
+import { receiptOrWhy, receiptPaths } from "../receipts.ts";
 import { existingStateDb } from "./state.ts";
 import { broughtBy, isSweep, tickCauses } from "./tick-starter.ts";
 
@@ -61,12 +72,18 @@ export interface LaunchStart {
   changedMs: number | null;
 }
 
+/** The inputs the count could not read and leaves out. */
+export interface Unread {
+  receipts: number;
+  records: number;
+}
+
 /** The count over the window. */
 export interface SweepCount {
   since: string;
   until: string;
   days: number;
-  /** The days the host's receipts cover, at most `days`. */
+  /** The days of the window the evidence covers, from the oldest receipt that names its tick `sweep` (an earlier release's said `timer`, and its launch records name no starter), at most `days`. */
   coveredDays: number;
   /** Ticks in the window by what started them (`none` for a receipt that names nothing). */
   ticks: Record<string, number>;
@@ -75,8 +92,9 @@ export interface SweepCount {
   /** Of those, the ones nothing woke. */
   unwoken: LaunchStart[];
   threshold: number;
-  /** The interval, in minutes, the count supports; `null` while the receipts cover less than the window. */
+  /** The interval, in minutes, the count supports; `null` while the evidence covers less than the window. */
   supportedMin: number | null;
+  unread: Unread;
 }
 
 /** Whether a launch is one the count weighs: a sweep's, acting on a change outside. */
@@ -134,26 +152,52 @@ export function supportedInterval(
   return unwoken <= threshold ? LONGER_INTERVAL_MIN : DEFAULT_INTERVAL_MIN;
 }
 
-/** The count over `[sinceMs, untilMs)` from the ticks and launches given; `oldestMs` is the start of the oldest receipt on the host. */
-export function countSweeps(
+/** Whether a receipt's own `startedBy` says `sweep`, as this release writes it, rather than an earlier release's `timer`. */
+function writtenAsSweep(startedBy: string | undefined): boolean {
+  return (startedBy ?? "").split(",").some((cause) => cause.trim() === "sweep");
+}
+
+/** The whole days of `[sinceMs, untilMs)` the evidence covers: from the oldest sweep receipt this release wrote. */
+function covered(
   ticks: readonly TickStart[],
-  launches: readonly LaunchStart[],
-  window: { sinceMs: number; untilMs: number; oldestMs: number | null },
-  threshold = UNWOKEN_THRESHOLD,
-): SweepCount {
-  const { sinceMs, untilMs, oldestMs } = window;
-  const days = Math.round((untilMs - sinceMs) / DAY_MS);
-  const coveredMs =
-    oldestMs === null ? 0 : untilMs - Math.max(oldestMs, sinceMs);
-  const coveredDays = Math.max(0, Math.floor(coveredMs / DAY_MS));
-  const inWindow = (ms: number) => ms >= sinceMs && ms < untilMs;
-  const byCause: Record<string, number> = {};
+  sinceMs: number,
+  untilMs: number,
+): number {
+  const starts = ticks
+    .filter((tick) => writtenAsSweep(tick.startedBy))
+    .map((tick) => tick.startedMs);
+  if (starts.length === 0) return 0;
+  const from = Math.max(Math.min(...starts), sinceMs);
+  return Math.max(0, Math.floor((untilMs - from) / DAY_MS));
+}
+
+/** The ticks in the window by what started them. */
+function byCause(
+  ticks: readonly TickStart[],
+  inWindow: (ms: number) => boolean,
+): Record<string, number> {
+  const counts: Record<string, number> = {};
   for (const tick of ticks) {
     if (!inWindow(tick.startedMs)) continue;
     const causes = tickCauses(tick.startedBy);
     for (const cause of causes.length === 0 ? ["none"] : causes)
-      byCause[cause] = (byCause[cause] ?? 0) + 1;
+      counts[cause] = (counts[cause] ?? 0) + 1;
   }
+  return counts;
+}
+
+/** The count over `[sinceMs, untilMs)` from the ticks and launches given, and the inputs that did not read. */
+export function countSweeps(
+  ticks: readonly TickStart[],
+  launches: readonly LaunchStart[],
+  window: { sinceMs: number; untilMs: number },
+  threshold = UNWOKEN_THRESHOLD,
+  unread: Unread = { receipts: 0, records: 0 },
+): SweepCount {
+  const { sinceMs, untilMs } = window;
+  const days = Math.round((untilMs - sinceMs) / DAY_MS);
+  const coveredDays = Math.min(days, covered(ticks, sinceMs, untilMs));
+  const inWindow = (ms: number) => ms >= sinceMs && ms < untilMs;
   const sweeps = launches.filter(
     (launch) => inWindow(launch.createdMs) && counted(launch),
   );
@@ -162,131 +206,141 @@ export function countSweeps(
     since: isoFromMs(sinceMs),
     until: isoFromMs(untilMs),
     days,
-    coveredDays: Math.min(days, coveredDays),
-    ticks: byCause,
+    coveredDays,
+    ticks: byCause(ticks, inWindow),
     sweepLaunches: sweeps.length,
     unwoken,
     threshold,
     supportedMin: supportedInterval(
       unwoken.length,
-      Math.min(days, coveredDays),
+      coveredDays,
       days,
       threshold,
     ),
+    unread,
   };
 }
 
-/** A receipt's tick as the count reads it; `null` for a file that holds none, or a tick that found its repositories held and read none. */
-function tickOf(path: string): TickStart | null {
-  const receipt = readReceipt(path);
-  if (receipt === null || receipt.lockHeldBy !== undefined) return null;
+/** A receipt's tick as the count reads it: `held` for a tick that found its repositories held and read none, `unread` for a file that holds no receipt. */
+function tickOf(path: string): TickStart | "held" | "unread" {
+  const receipt = receiptOrWhy(path);
+  if (typeof receipt === "string") return "unread";
+  if (receipt.lockHeldBy !== undefined) return "held";
   const startedMs = parseMs(receipt.startedAt);
-  return Number.isFinite(startedMs)
-    ? {
-        startedMs,
-        startedBy: receipt.startedBy,
-        repos: receipt.repos.map((repo) => repo.path),
-      }
-    : null;
+  if (!Number.isFinite(startedMs)) return "unread";
+  return {
+    startedMs,
+    startedBy: receipt.startedBy,
+    repos: receipt.repos.map((repo) => repo.path),
+  };
 }
 
-/** The start of the oldest receipt on the host, from its first file; `null` when it holds none. */
-function oldestStart(paths: readonly string[]): number | null {
-  const first = paths[0] === undefined ? null : readReceipt(paths[0]);
-  const ms = first === null ? Number.NaN : parseMs(first.startedAt);
-  return Number.isFinite(ms) ? ms : null;
-}
-
-/** The receipts' ticks that started at or after `fromMs`, and the start of the oldest receipt on the host. */
+/** The receipts' ticks that started at or after `fromMs`, and how many receipts did not read. */
 function readTickStarts(
   fromMs: number,
   root: string,
-): { ticks: TickStart[]; oldestMs: number | null } {
+): { ticks: TickStart[]; unread: number } {
   const fromDay = isoFromMs(fromMs).slice(0, 10);
-  const paths = receiptPaths(root);
+  const ticks: TickStart[] = [];
+  let unread = 0;
   // The receipts are kept by day: an older day's are not read.
-  const ticks = paths
-    .filter((path) => basename(dirname(path)) >= fromDay)
-    .map(tickOf)
-    .filter(
-      (tick): tick is TickStart => tick !== null && tick.startedMs >= fromMs,
-    );
-  return { ticks, oldestMs: oldestStart(paths) };
+  for (const path of receiptPaths(root)) {
+    if (basename(dirname(path)) < fromDay) continue;
+    const tick = tickOf(path);
+    if (tick === "unread") unread++;
+    else if (tick !== "held" && tick.startedMs >= fromMs) ticks.push(tick);
+  }
+  return { ticks, unread };
+}
+
+/** The target a stored record acts on: its pull request, else its item. */
+function targetOfStored(value: Record<string, unknown>): string {
+  if (typeof value.pr === "number") return `#${value.pr}`;
+  return typeof value.item === "string" ? value.item : "";
+}
+
+/** A time a stored record holds, in epoch milliseconds; `null` when it holds none that parses. */
+function storedMs(value: unknown): number | null {
+  const ms = typeof value === "string" ? parseMs(value) : Number.NaN;
+  return Number.isFinite(ms) ? ms : null;
 }
 
 /** A stored launch record as the count reads it; `null` for one that does not read. */
 function launchOf(text: string): LaunchStart | null {
-  let value: unknown;
-  try {
-    value = JSON.parse(text);
-  } catch (error) {
-    swallow(
-      error,
-      "a stored launch record does not read; the count leaves it out",
-    );
-    return null;
-  }
+  const parsed = attempt("unreadable", "the record is not JSON", () =>
+    JSON.parse(text),
+  );
+  const value: unknown = parsed.ok ? parsed.value : null;
+  if (!isMapping(value)) return null;
+  const { id, action, repo, repoPath } = value;
+  const createdMs = storedMs(value.createdAt);
   if (
-    !isMapping(value) ||
-    typeof value.id !== "string" ||
-    typeof value.action !== "string" ||
-    typeof value.repo !== "string" ||
-    typeof value.repoPath !== "string" ||
-    typeof value.createdAt !== "string"
+    typeof id !== "string" ||
+    typeof action !== "string" ||
+    typeof repo !== "string" ||
+    typeof repoPath !== "string" ||
+    createdMs === null
   )
     return null;
-  const createdMs = parseMs(value.createdAt);
-  if (!Number.isFinite(createdMs)) return null;
-  const changedMs =
-    typeof value.changedAt === "string" ? parseMs(value.changedAt) : Number.NaN;
-  const target =
-    typeof value.pr === "number"
-      ? `#${value.pr}`
-      : typeof value.item === "string"
-        ? value.item
-        : "";
   return {
-    id: value.id,
-    action: value.action,
-    target,
-    repo: value.repo,
-    repoPath: value.repoPath,
+    id,
+    action,
+    target: targetOfStored(value),
+    repo,
+    repoPath,
     createdMs,
     startedBy:
       typeof value.startedBy === "string" ? value.startedBy : undefined,
-    changedMs: Number.isFinite(changedMs) ? changedMs : null,
+    changedMs: storedMs(value.changedAt),
   };
 }
 
-/** The launch records created at or after `fromMs`, as the count reads them. */
-function readLaunchStarts(fromMs: number, root: string): LaunchStart[] {
+/** The launch records created at or after `fromMs`, as the count reads them, and how many did not read. */
+function readLaunchStarts(
+  fromMs: number,
+  root: string,
+): { launches: LaunchStart[]; unread: number } {
   const db = existingStateDb(root);
-  if (db === null) return [];
+  if (db === null) return { launches: [], unread: 0 };
+  // Times are stored in one ISO form, so a text comparison selects by time.
   const rows = db
-    .query("SELECT record FROM launches WHERE record IS NOT NULL")
-    .all() as { record: string }[];
-  return rows.flatMap(({ record }) => {
+    .query(
+      "SELECT record FROM launches WHERE record IS NOT NULL AND created_at >= ?",
+    )
+    .all(isoFromMs(fromMs)) as { record: string }[];
+  const launches: LaunchStart[] = [];
+  let unread = 0;
+  for (const { record } of rows) {
     const launch = launchOf(record);
-    return launch === null || launch.createdMs < fromMs ? [] : [launch];
-  });
+    if (launch === null) unread++;
+    else launches.push(launch);
+  }
+  return { launches, unread };
 }
 
-/** The count over the `days` before `untilMs`, from this host's receipts and launch records. */
+/** The count over the `days` before `untilMs`, from this host's receipts and launch records; or why they did not read. */
 export function sweepCount(
   root: string,
   untilMs: number,
   days = SWEEP_COUNT_DAYS,
   threshold = UNWOKEN_THRESHOLD,
-): SweepCount {
+): Outcome<SweepCount, "unreadable"> {
   const sinceMs = untilMs - days * DAY_MS;
-  // A day before the window, for the sweep before a launch at its start.
-  const { ticks, oldestMs } = readTickStarts(sinceMs - DAY_MS, root);
-  const launches = readLaunchStarts(sinceMs, root);
-  return countSweeps(
-    ticks,
-    launches,
-    { sinceMs, untilMs, oldestMs },
-    threshold,
+  return attempt(
+    "unreadable",
+    "the receipts or the launch records did not read",
+    () => {
+      // A day before the window, for the sweep before a launch at its start.
+      const read = readTickStarts(sinceMs - DAY_MS, root);
+      const stored = readLaunchStarts(sinceMs, root);
+      return countSweeps(
+        read.ticks,
+        stored.launches,
+        { sinceMs, untilMs },
+        threshold,
+        { receipts: read.unread, records: stored.unread },
+      );
+    },
   );
 }
 
@@ -306,9 +360,14 @@ export function sweepCountLines(count: SweepCount, shown = 20): string[] {
     );
   if (count.unwoken.length > shown)
     lines.push(`    and ${count.unwoken.length - shown} more`);
+  const { receipts, records } = count.unread;
+  if (receipts + records > 0)
+    lines.push(
+      `  incomplete: ${receipts} receipt(s) and ${records} launch record(s) did not read and are left out of the count`,
+    );
   lines.push(
     count.supportedMin === null
-      ? `  supports: nothing yet; the receipts cover ${count.coveredDays} of the ${count.days} days`
+      ? `  supports: nothing yet; the sweep receipts this release writes cover ${count.coveredDays} of the ${count.days} days`
       : count.supportedMin === LONGER_INTERVAL_MIN
         ? `  supports: a ${LONGER_INTERVAL_MIN}-minute sweep interval (at most ${count.threshold} launches nothing woke in ${count.days} days)`
         : `  supports: the default ${DEFAULT_INTERVAL_MIN}-minute sweep interval (more than ${count.threshold} launches nothing woke in ${count.days} days)`,

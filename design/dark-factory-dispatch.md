@@ -2988,7 +2988,10 @@ action acts on (a pickup's item's last update, a follow-up's merge; for an
 action that names none, such as a drive's re-arm, the repository's previous
 sweep, since an older change would have been started by it) and before the
 sweep; a steward pass, which acts on the dispatcher's own state, is not
-counted. A host lengthens its interval, to 15 minutes at first, after a
+counted. A pickup's change is its item's last update, which a comment moves
+and an eligibility that arrives elsewhere (a blocker closing) does not, and
+a re-arm after a pass ended on the host is brought by nothing until the
+local loop exists: both are approximations step 20's reader weighs. A host lengthens its interval, to 15 minutes at first, after a
 week in which that count is low enough that a quarter-hour of delay would
 have mattered to nobody, and shortens it again when the count rises. **Low
 enough** is at most 7 in the week, one a day by default (`jig dispatch
@@ -2997,8 +3000,8 @@ more minutes matters to nobody, while several a day mean the probes miss a
 common change. The dispatcher never changes the interval on its own:
 `jig dispatch sweeps` prints the count and the interval it supports (15
 minutes at or under the threshold, the default 5 above it, none while the
-host's receipts cover less than the week), and a person changes the
-machine file.
+receipts that name their tick `sweep` cover less than the week), and a
+person changes the machine file.
 
 **A host enrolled in a hub.** The hub ([ADR-0016](../docs/adr/ADR-0016-an-optional-hub-for-hosts-that-keep-authority.md),
 [control-plane.md](control-plane.md#the-change-feed)) takes the forge's and
