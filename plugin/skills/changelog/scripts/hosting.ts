@@ -612,9 +612,19 @@ function jobWorkflowsAt(
  * GitHub's workflow-runs API appends the workflow ref to its path. Git trees
  * do not, so remove that suffix before comparing the two representations.
  */
-function workflowPath(path: string): string | null {
-  const found = /^(.+?\.ya?ml)(?:@.+)?$/.exec(path);
-  return found?.[1] ?? null;
+function workflowPath(
+  path: string,
+  workflows: ReadonlyMap<string, WorkflowJobs>,
+): string | null {
+  // A workflow filename and its ref may both contain ".yml" or "@". Match
+  // the known workflow paths instead of trying to split that ambiguous string.
+  return (
+    [...workflows.keys()]
+      .sort((a, b) => b.length - a.length)
+      .find(
+        (workflow) => path === workflow || path.startsWith(`${workflow}@`),
+      ) ?? null
+  );
 }
 
 /** A terminal failure inferred from the workflow that should have reported a job. */
@@ -649,7 +659,7 @@ function missingWorkflowChecks(
   }
   const workflows = runs
     .flatMap((run) => {
-      const path = workflowPath(text(run, "path") ?? "");
+      const path = workflowPath(text(run, "path") ?? "", jobWorkflows);
       const id = whole(run.id);
       if (id === undefined) return [];
       const suite = whole(run.check_suite_id);

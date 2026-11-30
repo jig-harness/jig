@@ -162,6 +162,40 @@ test("only a completed push run with the workflow's documented path proves a che
   });
 });
 
+test("a workflow filename containing @ is not split as part of its ref", () => {
+  const path = ".github/workflows/verify.yml@extra.yml";
+  const root = repository({
+    [path]: "jobs:\n  verify: {}\n",
+  });
+  const gh: Gh = (args) => {
+    const endpoint = args.at(-1) ?? "";
+    if (endpoint.includes("/actions/runs"))
+      return JSON.stringify([
+        {
+          workflow_runs: [
+            {
+              id: 42,
+              path: `${path}@main`,
+              event: "push",
+              status: "completed",
+              html_url: "https://example.test/runs/42",
+            },
+          ],
+        },
+      ]);
+    if (endpoint.includes("/check-runs")) return '[{"check_runs":[]}]';
+    if (endpoint.includes("/status")) return '[{"statuses":[]}]';
+    throw new Error(`unexpected endpoint ${endpoint}`);
+  };
+
+  expect(
+    github(root, gh).commitChecks(head(root), [{ name: "verify", apps: [] }]),
+  ).toMatchObject({
+    known: true,
+    value: [{ name: "verify", outcome: "failed" }],
+  });
+});
+
 test("a matrix job and a reusable workflow caller do not own their bare names", () => {
   const path = ".github/workflows/test.yml";
   const root = repository({
