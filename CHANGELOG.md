@@ -404,6 +404,18 @@ changes are marked **Breaking** and say what a consumer changes.
 - M0's skill-invocation fallback gate recognizes generated-file exemption banners
   within the first 5 lines after a leading frontmatter block of any length.
 
+## [0.335.0] - 2026-11-30
+
+### Changed
+
+- Under the machine file's `priorities.enforce`, a host that dispatches several
+  repositories now starts their pickups in one host-wide order instead of
+  repository by repository: an Urgent issue in any owned repository starts
+  before weighted-lane work in any other, then High bugs, then the weighted
+  lanes in one walk across every repository, so a start one repository's
+  ranking takes counts toward the lane the next repository's work is owed.
+  With the setting off, the repositories' turns are unchanged.
+
 ## [0.334.0] - 2026-11-30
 
 ### Added
@@ -12104,7 +12116,8 @@ warns.**
 - First packaged release of the `resolve-review-comments` skill, installed per
   worktree from a pinned release.
 
-[Unreleased]: https://github.com/jig-harness/jig/compare/v0.334.0...HEAD
+[Unreleased]: https://github.com/jig-harness/jig/compare/v0.335.0...HEAD
+[0.335.0]: https://github.com/jig-harness/jig/compare/v0.334.0...v0.335.0
 [0.334.0]: https://github.com/jig-harness/jig/compare/v0.333.3...v0.334.0
 [0.333.3]: https://github.com/jig-harness/jig/compare/v0.333.2...v0.333.3
 [0.333.2]: https://github.com/jig-harness/jig/compare/v0.333.1...v0.333.2
