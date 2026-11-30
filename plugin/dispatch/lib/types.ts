@@ -210,6 +210,8 @@ export interface WaitingPark {
   /** Every person's latest answer to it, stale ones included; absent when it has none. */
   answers?: import("../../skills/drive-pr/scripts/lib/state/pass-handoff.ts").PendingAnswer[];
   decision?: import("../../shared/decisions/park.ts").ParkedDecision;
+  /** The park's reason, which the driver turns into the report's question when it framed no decision. */
+  reason?: string;
   person?: string;
   key: string;
   kind: "thread" | "finding";
