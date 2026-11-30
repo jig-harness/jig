@@ -20,12 +20,11 @@
  * `ENTRY_TTL_MS` is not probed, since the tick that wrote it has stopped.
  */
 import { createHash } from "node:crypto";
-import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { errnoCode } from "../../shared/errors.ts";
 import { isRecord } from "../../shared/guards.ts";
 import { failed, ok, type Outcome } from "../../shared/outcome.ts";
 import { probeRoot } from "./change-probe.ts";
+import { readProbeFile, writeProbeFile } from "./probe-file.ts";
 
 /** How long an entry is probed after the tick that wrote it: past it, that tick has stopped. */
 export const ENTRY_TTL_MS = 24 * 3_600_000;
@@ -94,12 +93,9 @@ function entryOf(value: unknown): ScopeEntry | null {
   const identities = strings(value.identities);
   const keys = strings(value.keys);
   const { scope, team, instance, credential, slug, at } = value;
+  const named = [scope, team, instance, credential, slug];
   if (
-    typeof scope !== "string" ||
-    typeof team !== "string" ||
-    typeof instance !== "string" ||
-    typeof credential !== "string" ||
-    typeof slug !== "string" ||
+    !named.every((v) => typeof v === "string") ||
     typeof at !== "number" ||
     !Number.isFinite(at) ||
     identities === null ||
@@ -107,13 +103,13 @@ function entryOf(value: unknown): ScopeEntry | null {
   )
     return null;
   return {
-    scope,
-    team,
-    instance,
-    credential,
+    scope: scope as string,
+    team: team as string,
+    instance: instance as string,
+    credential: credential as string,
     identities,
     keys,
-    slug,
+    slug: slug as string,
     issueTracker: value.issueTracker,
     at,
   };
@@ -123,19 +119,10 @@ function entryOf(value: unknown): ScopeEntry | null {
 export function readLinearScopes(
   dir: string = linearProbeRoot(),
 ): Outcome<LinearScopes, "unreadable"> {
-  let text: string;
-  try {
-    text = readFileSync(registerPath(dir), "utf8");
-  } catch (error) {
-    if (errnoCode(error) === "ENOENT") return ok({ v: 1, repositories: {} });
-    return failed("unreadable", `${registerPath(dir)} does not read`, error);
-  }
-  let value: unknown;
-  try {
-    value = JSON.parse(text);
-  } catch {
-    return failed("unreadable", `${registerPath(dir)} is not JSON`);
-  }
+  const read = readProbeFile(registerPath(dir));
+  if (!read.ok) return read;
+  const value = read.value;
+  if (value === null) return ok({ v: 1, repositories: {} });
   if (!isRecord(value) || value.v !== 1 || !isRecord(value.repositories))
     return failed("unreadable", `${registerPath(dir)} is not a scope register`);
   const repositories: Record<string, ScopeEntry> = {};
@@ -161,15 +148,7 @@ export function writeLinearScopes(
   for (const path of opened) delete repositories[path];
   Object.assign(repositories, entries);
   const register: LinearScopes = { v: 1, repositories };
-  try {
-    mkdirSync(dir, { recursive: true, mode: 0o700 });
-    const temporary = `${registerPath(dir)}.${process.pid}.tmp`;
-    writeFileSync(temporary, `${JSON.stringify(register)}\n`, { mode: 0o600 });
-    renameSync(temporary, registerPath(dir));
-    return ok(undefined);
-  } catch (error) {
-    return failed("unwritten", `${registerPath(dir)} was not written`, error);
-  }
+  return writeProbeFile(registerPath(dir), register);
 }
 
 /** One scope as the probe asks about it: every live entry's people, issues and repositories together. */

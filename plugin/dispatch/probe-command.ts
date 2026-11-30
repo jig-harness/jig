@@ -109,6 +109,18 @@ function unprobed(report: ProbeReport): string | null {
   }
 }
 
+/** What a report says of its kept state: started over, or not kept. */
+function keptLines(report: { restarted?: string; unkept?: string }): string[] {
+  return [
+    ...(report.restarted === undefined
+      ? []
+      : [`  the kept state was started over: ${report.restarted}`]),
+    ...(report.unkept === undefined
+      ? []
+      : [`  what this probe saw was not kept: ${report.unkept}`]),
+  ];
+}
+
 /** The report in lines, for a person and the scheduler's log. */
 function formatProbe(report: ProbeReport): string {
   const said = unprobed(report);
@@ -132,18 +144,14 @@ function formatProbe(report: ProbeReport): string {
     lines.push(
       `  ${path}: its forge repository did not read (${reason}), so its changes wait for the sweep`,
     );
-  if (report.restarted !== undefined)
-    lines.push(`  the kept state was started over: ${report.restarted}`);
-  if (report.unkept !== undefined)
-    lines.push(`  what this probe saw was not kept: ${report.unkept}`);
-  return lines.join("\n");
+  return [...lines, ...keptLines(report)].join("\n");
 }
 
 /**
  * Open a Linear scope's tracker from the entry the tick wrote, with this
  * process's credential, and say which credential identity it opened with.
  */
-export async function openLinearScope(
+async function openLinearScope(
   entry: ScopeEntry & { path: string },
 ): Promise<Outcome<OpenedScope, "unreadable">> {
   try {
@@ -232,11 +240,7 @@ function formatLinear(report: LinearProbeReport): string {
       "  no Linear scope recorded: an applying tick records the scopes its repositories read",
     );
   for (const scope of report.scopes) lines.push(...scopeLines(scope));
-  if (report.restarted !== undefined)
-    lines.push(`  the kept state was started over: ${report.restarted}`);
-  if (report.unkept !== undefined)
-    lines.push(`  what this probe saw was not kept: ${report.unkept}`);
-  return lines.join("\n");
+  return [...lines, ...keptLines(report)].join("\n");
 }
 
 /** One Linear probe, printed: exit 1 when a scope got no answer or did not open, 3 when an applied probe's wake or state did not record. */

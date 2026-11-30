@@ -42,10 +42,8 @@
  * What it keeps is `linear/state.json` under the probe's directory, beside
  * the forge's state, written only by an applying probe.
  */
-import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { type Clock, systemClock } from "../../shared/clock.ts";
-import { errnoCode } from "../../shared/errors.ts";
 import { isRecord } from "../../shared/guards.ts";
 import { isRateLimited } from "../../shared/outbound/budget.ts";
 import {
@@ -71,6 +69,7 @@ import type { MachineConfig } from "./machine-config.ts";
 import { linearProbeMs } from "./probe-config.ts";
 import { floorSeconds, linearSpends } from "./probe-floor.ts";
 import { failureText } from "./text.ts";
+import { readProbeFile, writeProbeFile } from "./probe-file.ts";
 
 /** What the probe keeps of one scope. */
 interface ScopeState {
@@ -176,19 +175,10 @@ function scopeStateOf(value: unknown): ScopeState | null {
 export function readLinearProbeState(
   dir: string = linearProbeRoot(),
 ): Outcome<LinearProbeState | null, "unreadable"> {
-  let text: string;
-  try {
-    text = readFileSync(statePath(dir), "utf8");
-  } catch (error) {
-    if (errnoCode(error) === "ENOENT") return ok(null);
-    return failed("unreadable", `${statePath(dir)} does not read`, error);
-  }
-  let value: unknown;
-  try {
-    value = JSON.parse(text);
-  } catch {
-    return failed("unreadable", `${statePath(dir)} is not JSON`);
-  }
+  const read = readProbeFile(statePath(dir));
+  if (!read.ok) return read;
+  const value = read.value;
+  if (value === null) return ok(null);
   if (
     !isRecord(value) ||
     value.v !== 1 ||
@@ -203,21 +193,6 @@ export function readLinearProbeState(
     if (scope !== null) scopes[id] = scope;
   }
   return ok({ v: 1, probedAt: value.probedAt, scopes });
-}
-
-function writeLinearProbeState(
-  dir: string,
-  state: LinearProbeState,
-): Outcome<void, "unwritten"> {
-  try {
-    mkdirSync(dir, { recursive: true, mode: 0o700 });
-    const temporary = `${statePath(dir)}.${process.pid}.tmp`;
-    writeFileSync(temporary, `${JSON.stringify(state)}\n`, { mode: 0o600 });
-    renameSync(temporary, statePath(dir));
-    return ok(undefined);
-  } catch (error) {
-    return failed("unwritten", `${statePath(dir)} was not written`, error);
-  }
 }
 
 /** The later of two ISO times. */
@@ -239,77 +214,120 @@ function changesOf(answer: ScopeChangeAnswer): string[] {
   ];
 }
 
+/** One scope's run: its report, the state it keeps next, and whether it sent a request. */
+interface ScopeRun {
+  report: LinearScopeReport;
+  next: ScopeState | undefined;
+  asked: boolean;
+}
+
+/** A run that asked nothing and keeps the scope's state. */
+function unasked(
+  report: LinearScopeReport,
+  kept: ScopeState | undefined,
+): ScopeRun {
+  return { report, next: kept, asked: false };
+}
+
+/**
+ * The scope's change probe, opened here, or the run that stops short of
+ * asking: a rate limit still holding it, a tracker that does not open, or a
+ * credential that is not the one the tick read the scope with.
+ */
+async function readyScope(
+  scope: ProbeScope,
+  kept: ScopeState | undefined,
+  deps: LinearProbeDeps,
+  now: number,
+): Promise<NonNullable<Tracker["changeProbe"]> | ScopeRun> {
+  const base = { scope: scope.scope, team: scope.team, paths: scope.paths };
+  if (kept?.heldUntil !== undefined && kept.heldUntil > now)
+    return unasked(
+      {
+        ...base,
+        status: "held",
+        reason: "a rate limit refused its last request",
+        until: isoFromMs(kept.heldUntil),
+      },
+      kept,
+    );
+  const opened = await deps.open(scope.first);
+  if (!opened.ok)
+    return unasked(
+      { ...base, status: "unresolved", reason: opened.failure.reason },
+      kept,
+    );
+  const probe = opened.value.tracker.changeProbe;
+  if (opened.value.credential !== scope.credential)
+    return unasked(
+      {
+        ...base,
+        status: "unresolved",
+        reason:
+          "the credential here is not the one the tick reads this scope with",
+      },
+      kept,
+    );
+  if (probe === undefined)
+    return unasked(
+      {
+        ...base,
+        status: "unresolved",
+        reason: "its tracker has no change probe",
+      },
+      kept,
+    );
+  return probe;
+}
+
+/** A request that failed: refused for a rate limit, which holds the scope until its reset, or unanswered. */
+function failedRun(
+  base: Pick<LinearScopeReport, "scope" | "team" | "paths">,
+  since: { issues: string; comments: string },
+  kept: ScopeState | undefined,
+  error: unknown,
+): ScopeRun {
+  if (isRateLimited(error))
+    return {
+      report: {
+        ...base,
+        status: "refused",
+        since,
+        reason: failureText(error),
+        until: isoFromMs(error.resetAt),
+      },
+      next: { ...since, heldUntil: error.resetAt },
+      asked: true,
+    };
+  return {
+    report: { ...base, status: "unread", since, reason: failureText(error) },
+    next: kept,
+    asked: true,
+  };
+}
+
 /** One scope's request, and what it changes in the scope's kept state. */
 async function probeScope(
   scope: ProbeScope,
   kept: ScopeState | undefined,
   deps: LinearProbeDeps,
   now: number,
-): Promise<{
-  report: LinearScopeReport;
-  next: ScopeState | undefined;
-  asked: boolean;
-}> {
+): Promise<ScopeRun> {
+  const probe = await readyScope(scope, kept, deps, now);
+  if (typeof probe !== "function") return probe;
   const base = { scope: scope.scope, team: scope.team, paths: scope.paths };
-  if (kept?.heldUntil !== undefined && kept.heldUntil > now)
-    return {
-      report: {
-        ...base,
-        status: "held",
-        reason: "a rate limit refused its last request",
-        until: isoFromMs(kept.heldUntil),
-      },
-      next: kept,
-      asked: false,
-    };
   const start = isoFromMs(now - FIRST_WINDOW_MS);
   const since = {
     issues: kept?.issues ?? start,
     comments: kept?.comments ?? start,
   };
-  const opened = await deps.open(scope.first);
-  if (!opened.ok)
-    return {
-      report: { ...base, status: "unresolved", reason: opened.failure.reason },
-      next: kept,
-      asked: false,
-    };
-  const probe = opened.value.tracker.changeProbe;
-  const reason =
-    opened.value.credential !== scope.credential
-      ? "the credential here is not the one the tick reads this scope with"
-      : probe === undefined
-        ? "its tracker has no change probe"
-        : null;
-  if (reason !== null || probe === undefined)
-    return {
-      report: { ...base, status: "unresolved", reason: reason ?? "" },
-      next: kept,
-      asked: false,
-    };
   let answer: ScopeChangeAnswer;
   try {
     answer = await inProbe(() =>
       probe({ since, identities: scope.identities, keys: scope.keys }),
     );
   } catch (error) {
-    if (isRateLimited(error))
-      return {
-        report: {
-          ...base,
-          status: "refused",
-          since,
-          reason: failureText(error),
-          until: isoFromMs(error.resetAt),
-        },
-        next: { ...since, heldUntil: error.resetAt },
-        asked: true,
-      };
-    return {
-      report: { ...base, status: "unread", since, reason: failureText(error) },
-      next: kept,
-      asked: true,
-    };
+    return failedRun(base, since, kept, error);
   }
   const what = changesOf(answer);
   return {
@@ -404,6 +422,36 @@ export async function linearProbe(
   }
 }
 
+/**
+ * Wake the changed scopes and keep each scope's next state: a scope whose
+ * wake did not record keeps its marks, so the next probe wakes it again.
+ * The report says what was not kept.
+ */
+async function applyRuns(
+  runs: readonly ScopeRun[],
+  report: LinearProbeReport,
+  previous: LinearProbeState | null,
+  deps: LinearProbeDeps,
+  where: { dir: string; now: number },
+): Promise<LinearProbeReport> {
+  const recorded = await wakeChanged(report.scopes, deps.wake);
+  const next: Record<string, ScopeState> = {};
+  for (const run of runs) {
+    const id = run.report.scope;
+    const keep = recorded.get(id) === false ? previous?.scopes[id] : run.next;
+    if (keep !== undefined) next[id] = keep;
+  }
+  const written = writeProbeFile(statePath(where.dir), {
+    v: 1,
+    probedAt: where.now,
+    scopes: next,
+  } satisfies LinearProbeState);
+  if (!written.ok) return { ...report, unkept: written.failure.reason };
+  return [...recorded.values()].every(Boolean)
+    ? report
+    : { ...report, unkept: "a wake did not record" };
+}
+
 async function probeOnce(
   machine: MachineConfig,
   apply: boolean,
@@ -424,12 +472,9 @@ async function probeOnce(
   const scopes = probeScopes(register.value, dispatched, now);
   const kept = readLinearProbeState(dir);
   const previous = kept.ok ? kept.value : null;
-  const restarted = kept.ok ? {} : { restarted: kept.failure.reason };
-  if (apply) {
-    const early = tooSoon(machine, previous, scopes.length, now);
-    if (early !== null) return { ...EMPTY, status: "waiting", waiting: early };
-  }
-  const runs = [];
+  const early = apply ? tooSoon(machine, previous, scopes.length, now) : null;
+  if (early !== null) return { ...EMPTY, status: "waiting", waiting: early };
+  const runs: ScopeRun[] = [];
   // One scope at a time: a host has few, and each request is bounded by the transport's deadline.
   for (const scope of scopes)
     runs.push(
@@ -439,27 +484,7 @@ async function probeOnce(
     status: "probed",
     scopes: runs.map((r) => r.report),
     calls: runs.filter((r) => r.asked).length,
-    ...restarted,
+    ...(kept.ok ? {} : { restarted: kept.failure.reason }),
   };
-  if (!apply) return report;
-  const recorded = await wakeChanged(report.scopes, deps.wake);
-  const next: Record<string, ScopeState> = {};
-  for (const [i, run] of runs.entries()) {
-    const id = report.scopes[i]?.scope ?? "";
-    // A wake that did not record keeps the marks, so the next probe wakes it again.
-    const keep = recorded.get(id) === false ? previous?.scopes[id] : run.next;
-    if (keep !== undefined) next[id] = keep;
-  }
-  const written = writeLinearProbeState(dir, {
-    v: 1,
-    probedAt: now,
-    scopes: next,
-  });
-  const unwoken = [...recorded.values()].some((r) => !r);
-  const unkept = !written.ok
-    ? written.failure.reason
-    : unwoken
-      ? "a wake did not record"
-      : undefined;
-  return unkept === undefined ? report : { ...report, unkept };
+  return apply ? applyRuns(runs, report, previous, deps, { dir, now }) : report;
 }
