@@ -17,7 +17,11 @@ import type {
 } from "../../skills/do-item/scripts/lib/tracker/port.ts";
 import { releaseEnded } from "../lib/actions/pickup-hold.ts";
 import { DEFAULT_LABELS } from "../lib/labels.ts";
-import { type LaunchClaim, readLaunches } from "../lib/launches.ts";
+import {
+  type LaunchClaim,
+  type LaunchRecord,
+  readLaunches,
+} from "../lib/launches.ts";
 import { readEnded, recordExit, writeRecord } from "../lib/launches.ts";
 import type { SessionsReport, Workspace } from "../lib/runtime/port.ts";
 import type { SharedContext } from "../lib/shared-launches.ts";
@@ -273,7 +277,52 @@ describe("the steps on a person's answer", () => {
     expect(i.moved).toEqual([]);
     const after = readEnded(id, root)?.record;
     expect(after?.releasedItems).toEqual(["#514", "#515"]);
+    expect(after?.continuedItems).toEqual(["#514", "#515"]);
     expect(after?.released).toBe(false);
+  });
+
+  it("leaves out of the continuation a member another launch record holds, pending or live, though no session shows it", async () => {
+    const root = batchRoot();
+    const id = wholeBatchRecord(root, ["#513"]);
+    await planRelease(root);
+    const ended = readEnded(id, root);
+    if (ended === null) throw new Error("the record did not read");
+    const { claimedItems: _claimed, ...base }: LaunchRecord = ended.record;
+    writeRecord(
+      {
+        ...base,
+        id: "20261112T170500Z-pending",
+        item: "#514",
+        batchItems: [{ key: "#514", person: "writer" }],
+      },
+      root,
+    );
+    const t = batchTracker({ "#513": STARTED });
+    const continued = await stationPorts(
+      inputs({ root, tracker: t.tracker, links: CARRIED }),
+    ).continueBatch?.("#513", id);
+    expect(continued).toMatchObject({ ok: true, value: { scope: ["#515"] } });
+  });
+
+  it("refuses a continuation whose sessions listing does not come back before the tick's deadline", async () => {
+    const root = batchRoot();
+    const id = wholeBatchRecord(root, ["#513"]);
+    await planRelease(root);
+    const t = batchTracker({ "#513": STARTED });
+    const hung = new AbortController();
+    const pending = stationPorts(
+      inputs({
+        root,
+        tracker: t.tracker,
+        links: CARRIED,
+        sessions: () => new Promise<SessionsReport>(() => undefined),
+        bound: { signal: hung.signal, deadline: Date.now() + 60_000 },
+      }),
+    ).continueBatch?.("#513", id);
+    setTimeout(() => hung.abort(), 20);
+    const refused = await pending;
+    expect(reasonOf(refused ?? { ok: true })).toContain("did not list");
+    expect(readEnded(id, root)?.record.releasedItems).toBeUndefined();
   });
 
   it("continues a whole-batch question whose anchor rests in pr_open with no pull request linked", async () => {

@@ -38,13 +38,15 @@ import { openPullRequest, pullRequestLabels } from "./forge.ts";
 import { holding } from "./holding.ts";
 import { commandLabel, hasCommand } from "./labels.ts";
 import { wholeBatchQuestion } from "./batch-question.ts";
-import { holdsItem } from "./launch-pickups.ts";
+import { holdsItem, pickupItems } from "./launch-pickups.ts";
 import { pickupClaimed } from "./actions/pickup-hold.ts";
 import {
+  holds,
   inspectRow,
   type LaunchRecord,
   type ReadRecord,
   readEnded,
+  readLaunches,
   removeRecordIf,
   writeRecord,
 } from "./launches.ts";
@@ -355,6 +357,28 @@ function pickupTracker(inputs: StationInputs): Outcome<Tracker, "refused"> {
     : ok(inputs.tracker);
 }
 
+/** The tick's sessions listing, held to one read's limit and the tick's bound; why it did not read. */
+async function boundedSessions(
+  inputs: StationInputs,
+): Promise<Outcome<SessionsReport, "refused">> {
+  const limit = AbortSignal.timeout(READ_LIMIT_MS);
+  const { bound } = inputs;
+  const signal =
+    bound === undefined ? limit : AbortSignal.any([limit, bound.signal]);
+  if (signal.aborted)
+    return refused("the sessions were not listed: the tick's deadline passed");
+  try {
+    return ok(
+      await within(inputs.sessions(), {
+        deadline: bound?.deadline ?? currentMs() + READ_LIMIT_MS,
+        signal,
+      }),
+    );
+  } catch (error) {
+    return refused(`the sessions did not list: ${failureText(error)}`);
+  }
+}
+
 /** `key` read from the tracker, held to one read's limit and the tick's bound; why it did not read. */
 async function issueOf(
   inputs: StationInputs,
@@ -504,6 +528,7 @@ async function stillOpen(
   tracker: Tracker,
   sessions: SessionsReport,
   key: string,
+  launched: { launches: readonly ReadRecord[]; except: string },
 ): Promise<Outcome<boolean, "refused">> {
   const held = holding(sessions, (w) => w.items.includes(key));
   if (held.kind === "unknown")
@@ -511,6 +536,17 @@ async function stillOpen(
       `whether a session holds ${key} cannot be told: ${held.reason}`,
     );
   if (held.kind !== "free") return ok(false);
+  // A pickup another record holds, pending or live, has the member although no session shows it yet.
+  const taken = launched.launches.some(
+    ({ record, state }) =>
+      record.id !== launched.except &&
+      record.action === "pickup" &&
+      record.repo === inputs.repo.slug &&
+      pickupItems(record).includes(key) &&
+      holdsItem(record, key) &&
+      holds(state),
+  );
+  if (taken) return ok(false);
   const read = await issueOf(inputs, tracker, key);
   if (!read.ok) return read;
   return ok(
@@ -535,10 +571,16 @@ async function membersLeft(
         m !== record.item && !pickupClaimed(record, m) && holdsItem(record, m),
     );
   if (never.length === 0) return ok([]);
-  const sessions = await inputs.sessions();
+  const listed = await boundedSessions(inputs);
+  if (!listed.ok) return listed;
+  const sessions = listed.value;
+  const launches = await readLaunches(inputs.root ?? stateRoot());
   const left: string[] = [];
   for (const m of never) {
-    const open = await stillOpen(inputs, tracker, sessions, m);
+    const open = await stillOpen(inputs, tracker, sessions, m, {
+      launches: launches.records,
+      except: record.id,
+    });
     if (!open.ok) return open;
     if (open.value) left.push(m);
   }
@@ -574,6 +616,9 @@ async function continueBatch(
   const { record } = batch;
   record.releasedItems = [
     ...new Set([...(record.releasedItems ?? []), ...scope]),
+  ];
+  record.continuedItems = [
+    ...new Set([...(record.continuedItems ?? []), ...scope]),
   ];
   writeRecord(record, inputs.root ?? stateRoot());
   const named = scope.join(", ");

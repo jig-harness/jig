@@ -234,7 +234,7 @@ function ownTask(c: CarriedAnswer | null): boolean {
   );
 }
 
-/** Whether a carry is a continuation whose scope names one of `keys`, none of them its anchor: a launch the anchor is part of never takes one. */
+/** Whether a carry is a continuation whose scope holds every one of `keys`, none of them its anchor: a launch the anchor is part of, or one that also carries an item outside the scope, never takes one, since its session would be handed scope and claim instructions that disagree. */
 function continuesFor(
   c: CarriedAnswer | null,
   keys: readonly string[],
@@ -242,7 +242,7 @@ function continuesFor(
   return (
     c?.step === CONTINUATION_STEP &&
     (c.anchor === undefined || !keys.includes(c.anchor)) &&
-    (c.scope ?? []).some((member) => keys.includes(member))
+    keys.every((key) => (c.scope ?? []).includes(key))
   );
 }
 
@@ -256,7 +256,7 @@ const receiptOf = (record: string) => `; handed to pickup ${record}`;
  * The answer the next session of `target` is handed, taken for the launch
  * record `record`: the newest carried answer of `target` no launch has
  * taken, else, for a pickup, the newest untaken continuation whose scope
- * names `target` or one of the batch's `members`, whose row then says which
+ * names `target` and every one of the batch's `members`, whose row then says which
  * launch took it. `null` when there is none.
  */
 export function takeCarried(

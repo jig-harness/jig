@@ -4,6 +4,7 @@
  * claimed and is handed, as a continuation, to the next pickup of one of
  * them, never to the anchor's; the answer's row says what carried it out.
  */
+import { continued as continuedAnswer } from "../lib/batch-siblings.ts";
 import { afterEach, describe, expect, it } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -231,12 +232,17 @@ describe("the continuation carry", () => {
     expect(takeCarried(SLUG, "ENG-14", "r-2", dir)).toEqual(CARRY);
     returnCarried("r-2", dir);
     expect(actedAnswer(ROW, dir)?.detail).toBe(CONTINUED.detail);
-    expect(takeCarried(SLUG, "ENG-20", "r-4", dir)).toBeNull();
+    expect(takeCarried(SLUG, "ENG-15", "r-3", dir)).toEqual(CARRY);
+    returnCarried("r-3", dir);
+    // A batch carrying an item outside the scope never takes it.
     expect(
       takeCarried(SLUG, "ENG-20", "r-4", dir, ["ENG-20", "ENG-15"]),
+    ).toBeNull();
+    expect(
+      takeCarried(SLUG, "ENG-15", "r-4", dir, ["ENG-15", "ENG-14"]),
     ).toEqual(CARRY);
     expect(actedAnswer(ROW, dir)?.detail).toBe(
-      `${CONTINUED.detail}; handed to pickup r-4 of ENG-20`,
+      `${CONTINUED.detail}; handed to pickup r-4 of ENG-15`,
     );
   });
 
@@ -340,14 +346,46 @@ describe("a pickup launch of a scope member", () => {
     );
     expect(refusedLaunch.answered).toEqual(CARRY);
     expect(actedAnswer(ROW, dir)?.detail).toBe(CONTINUED.detail);
-    const batch = { ...record("r-11"), item: "ENG-20" } as LaunchRecord;
+    const unrelated = { ...record("r-12"), item: "ENG-20" } as LaunchRecord;
     await startWithAnswer(
       state,
-      batch,
+      unrelated,
       [{ key: "ENG-20" }, { key: "ENG-15" }],
       [] as never,
       outcome("launched"),
     );
+    expect(unrelated.answered).toBeUndefined();
+    const batch = { ...record("r-11"), item: "ENG-15" } as LaunchRecord;
+    await startWithAnswer(
+      state,
+      batch,
+      [{ key: "ENG-15" }, { key: "ENG-14" }],
+      [] as never,
+      outcome("launched"),
+    );
     expect(batch.answered).toEqual(CARRY);
+  });
+});
+
+describe("whether a continuation answered a whole-batch question", () => {
+  const base = {
+    item: "ENG-12",
+    released: false,
+    batchItems: [{ key: "ENG-12" }, { key: "ENG-14" }, { key: "ENG-15" }],
+  } as unknown as LaunchRecord;
+
+  it("holds only when a continuation released the members, not when they left the queue", () => {
+    const left = { ...base, releasedItems: ["ENG-14", "ENG-15"] };
+    expect(continuedAnswer(left)).toBe(false);
+    expect(
+      continuedAnswer({ ...left, continuedItems: ["ENG-14", "ENG-15"] }),
+    ).toBe(true);
+    expect(
+      continuedAnswer({
+        ...base,
+        releasedItems: ["ENG-14"],
+        continuedItems: ["ENG-14"],
+      }),
+    ).toBe(false);
   });
 });

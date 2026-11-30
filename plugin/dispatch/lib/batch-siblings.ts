@@ -34,15 +34,17 @@ const waitingSiblings = new WeakMap<PickupPlan, WaitingSibling[]>();
 
 /**
  * Whether a whole-batch question behind an anchor that keeps its claim was
- * answered by its continuation: the record had members beside the anchor its
- * pass never claimed, and has released every one of them, so nothing waits
- * on the question any longer and it is not raised again.
+ * answered by its continuation: a continuation released members of the
+ * record, and every member beside the anchor its pass never claimed is now
+ * released, so nothing waits on the question any longer and it is not raised
+ * again. A member that merely left the queue is no answer.
  */
 export function continued(record: LaunchRecord): boolean {
+  if ((record.continuedItems ?? []).length === 0) return false;
   const never = (record.batchItems ?? [])
     .map((m) => m.key)
     .filter((m) => m !== record.item && !pickupClaimed(record, m));
-  return never.length > 0 && never.every((m) => !holdsItem(record, m));
+  return never.every((m) => !holdsItem(record, m));
 }
 
 /** Whether a quiet row's class says a pull request keeps the item's claim: one carries it, or the item rests in `pr_open` under its launch's. */
