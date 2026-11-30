@@ -35,7 +35,12 @@ import {
   strictDispatchCommand,
   winningIntervalArguments,
 } from "./cli.ts";
-import { dispatchJobSpec, installDispatch, probeJobSpec } from "./install.ts";
+import {
+  dispatchJobSpec,
+  installDispatch,
+  localJobSpec,
+  probeJobSpec,
+} from "./install.ts";
 import { dashboardJobSpec } from "./dashboard-install.ts";
 import { installLabels } from "./install-labels.ts";
 import { keylessCheck } from "./lib/keyless-doctor.ts";
@@ -192,8 +197,12 @@ export const dispatchComponent: Component<DispatchArguments> = {
       ? winningIntervalArguments(argv)
       : null,
   job,
-  // The change probe's job, which its install writes beside the tick's and upgrade keeps.
-  companionJobs: () => [probeJobSpec(readableMachine()), dashboardJobSpec()],
+  // The change probe's and the local loop's jobs, which its install writes beside the tick's and upgrade keeps.
+  companionJobs: () => [
+    probeJobSpec(readableMachine()),
+    localJobSpec(undefined, readableMachine()),
+    dashboardJobSpec(),
+  ],
   missingOptIn,
   install: async (request) => {
     const timer = await installDispatch(

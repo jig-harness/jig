@@ -61,6 +61,7 @@
  * send: true
  * change_probe: true    # or per service: {forge: 2m, linear: false}; probe-config.ts
  * probe_share: 0.1      # the change probes' part of each hourly allowance
+ * local_loop: { interval: 30s }  # or false: local-loop-config.ts
  * outbound_share: 0.5   # was tracker_share, which still reads
  * preflight: [tracker]   # the checks run on each account before a tracker stage: preflight-config.ts
  * notify:
@@ -96,6 +97,10 @@ import {
 } from "./failures.ts";
 import type { Listen } from "./listen.ts";
 import { type LoadSettings, loadSettings } from "./load-config.ts";
+import {
+  type LocalLoopSettings,
+  localLoopSettings,
+} from "./local-loop-config.ts";
 import {
   type NotifyChannelConfig,
   notifyChannels,
@@ -246,6 +251,8 @@ export interface MachineConfig {
   probeExplicit?: ProbeService[];
   /** The part of each limit's hourly allowance the change probes together may spend (`probe_share`); `DEFAULT_PROBE_SHARE` when absent. */
   probeShare?: number;
+  /** Whether the local loop's timer is installed and how often it runs (`local_loop`, `local-loop-config.ts`); every 30 seconds when absent. */
+  localLoop?: LocalLoopSettings;
   /** The host's gauges' lines, the kinds' default reservations and whether the load factor holds launches (`load`). */
   load: LoadSettings;
   /** Whether pickups start in the declared-priorities ranking's order (`priorities`); off when absent. */
@@ -301,6 +308,7 @@ const TOP_KEYS = [
   "send",
   "change_probe",
   "probe_share",
+  "local_loop",
   "load",
   "priorities",
   "outbound_share",
@@ -818,7 +826,7 @@ function dashboardSettings(
   });
 }
 
-/** The dashboard, the shared records, and whether `jig send` and the change probe run here. */
+/** The dashboard, the shared records, and whether `jig send`, the change probe and the local loop run here. */
 function surfaces(
   top: Record<string, unknown>,
 ): Checked<
@@ -836,6 +844,7 @@ function surfaces(
     | "probeIntervals"
     | "probeExplicit"
     | "probeShare"
+    | "localLoop"
   >
 > {
   const failureSettings = failures(top.failures);
@@ -848,12 +857,15 @@ function surfaces(
   if (!send.ok) return send;
   const probes = probeSettings(top);
   if (!probes.ok) return probes;
+  const localLoop = localLoopSettings(top.local_loop);
+  if (!localLoop.ok) return localLoop;
   return ok({
     failures: failureSettings.value,
     ...dash.value,
     sharedRecords: sharedRecords.value,
     send: send.value,
     ...probes.value,
+    localLoop: localLoop.value,
   });
 }
 

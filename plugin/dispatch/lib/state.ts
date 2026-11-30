@@ -20,6 +20,7 @@
  * | `pickup_holds` | repository and tracker item | the operator's login and time of the hold, kept until release |
  * | `log` | outcome row | each row once: it is written in the same transaction as what it records; its `target` column, the piece of work, is indexed with the repository; an ended row's closing-report `cause` and writer (`report_by`) are columns too |
  * | `tick_line` | the newest tick from the machine file | one row, replaced by each such tick: the line as it found it and its receipt, which `jig dispatch dashboard` reads |
+ * | `local_view` | the local loop's newest run | one row, replaced by each applying run: what it read of this host, each value with when it was read, and the wakes it asked for, which `jig dispatch dashboard` shows beside the tick's line and no tick reads |
  * | `reflection_findings` | finding the reflection route made of a recurring class | its id, derived from the repository, stage, class and week: the event as every append sends it, pending until the store reports it stored |
  * | `load_samples` | kind of launch and sample | the memory one running session of that kind used at one tick; only each kind's newest samples are kept (`load-samples.ts`) |
  * | `merge_reads` | repository and merged pull request in the follow-up window | the follow-up markers a tick last read on it, and the launch claims where an ended launch of this host's needed them, at its `updatedAt` then and as the forge login that read them; replaced by each read, removed by a write the tick makes on it |
@@ -681,6 +682,15 @@ export const MIGRATIONS: readonly Migration[] = [
       id TEXT NOT NULL,
       requested_by TEXT NOT NULL,
       requested_at TEXT NOT NULL
+    );`,
+  },
+  {
+    // The local loop's one record, the local view (`local-view-store.ts`): what it last read of this host, replaced by each run.
+    additive: true,
+    sql: `CREATE TABLE local_view (
+      id INTEGER PRIMARY KEY CHECK (id = 1),
+      read_at TEXT NOT NULL,
+      view TEXT NOT NULL
     );`,
   },
 ];

@@ -2,8 +2,9 @@
  * Which scheduled job the platform scheduler code writes: its names on each
  * scheduler, where its launcher and logs live, what it runs and when. Each
  * component of the `jig` command names its own: resource collection's daily
- * run (`gc/job-spec.ts`) and the dispatcher's tick, every few minutes
- * (`dispatch/install.ts`), both written by the same code.
+ * run (`gc/job-spec.ts`), the dispatcher's tick, every few minutes, and
+ * its local loop, every few seconds (`dispatch/install.ts`), all written by
+ * the same code.
  */
 export interface JobSpec {
   /** The systemd units' and cron marker's name, e.g. `jig-gc`. */
@@ -18,8 +19,15 @@ export interface JobSpec {
   stateRoot: string;
   /** The installed `jig.ts` arguments the job runs. */
   args: string[];
-  /** A local hour every day, or every so many minutes. */
-  schedule: { hour: number } | { everyMinutes: number; afterExit?: boolean };
+  /**
+   * A local hour every day, or every so many minutes or seconds. An interval
+   * in seconds runs as written on launchd and systemd; cron has whole
+   * minutes only (`schedule-forms.ts`).
+   */
+  schedule:
+    | { hour: number }
+    | { everyMinutes: number; afterExit?: boolean }
+    | { everySeconds: number; afterExit?: boolean };
   /** Extra environment the job runs with, beyond the scheduler's own. */
   env?: Record<string, string>;
   /**
