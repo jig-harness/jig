@@ -2931,7 +2931,8 @@ wake requested by both is one tick.
 
 **The change probes.** The forge's probe is the one described under The installed timer
 (`plugin/dispatch/lib/change-probe.ts`): one GraphQL
-search for pull requests and a listing of updated issues, waking the
+request for updated pull requests, open checks, and updated issues in served
+pickup repositories, waking the
 repositories where something changed. Linear and Jira get a probe of the
 same shape:
 
@@ -3260,15 +3261,14 @@ has reviewed the plan.
     transition each wake; a 429 holds the probe until its `Retry-After`;
     with no window read, the interval's floor is 5 minutes. Waits on step 15.
     Usable alone: as step 16, for Jira.
-18. **The forge's issue changes in the search.** The updated-issues
-    listing, one request per repository, replaced by the same GraphQL
-    search the pull-request probe makes (issues and pull requests, one
-    point for every repository), if a measured run on a host shows the
-    search reports an issue's change as the listing does. Tests: an
-    issue's comment, label and close each wake; the probe's cost does not
-    grow with a repository added. Waits on step 15 and on #1659's live
-    check. Usable alone: the forge's probe returns toward one minute at a
-    fixed cost.
+18. **The forge's issue changes in the search.** The GraphQL request reads
+    issue updates alongside pull-request updates and open checks. The
+    issue search covers only served pickup repositories. Each search
+    advances its own cursor, and the probe applies only a complete read.
+    Comments, label changes and closes wake the same way as pull-request
+    updates. The unpaged request costs two GraphQL points and its
+    estimated floor rounds up to a one-minute interval. See the dated
+    [comparison with the REST listing](outbound-calls.md#issue-search-comparison).
 19. **The hub's feed replaces the probes.** For an enrolled host, the probe
     job waits on the change feed and wakes what it names, asks no service
     while the hub answers, and runs the per-service probes again when it

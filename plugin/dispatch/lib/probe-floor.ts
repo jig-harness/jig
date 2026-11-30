@@ -162,9 +162,9 @@ export function probeInterval(
   };
 }
 
-/** The GraphQL points one run of the forge's pull-request search costs, measured on a host (design/outbound-calls.md, What one run costs). */
+/** The GraphQL points one run of the forge's combined search costs, measured on a host (design/outbound-calls.md, What one run costs). */
 const FORGE_SEARCH_POINTS = 2;
-/** GitHub's hourly allowance for a user, of core requests and of GraphQL points alike. */
+/** GitHub's hourly allowance for a user, of GraphQL points. */
 const GITHUB_HOURLY_ALLOWANCE = 5_000;
 
 /** What the forge's last applied run spent, from its kept state; absent before any. */
@@ -173,31 +173,18 @@ export interface ObservedForgeSpend {
   requests: number;
 }
 
-/**
- * What the forge's probe spends each run: its search's GraphQL points, and
- * the core requests of its listing of updated issues (one a page, one page
- * at least for each repository with the pickup stage, on a host that
- * serves people); the observed run where it costs more than the estimate.
- * Both are the signed-in account's allowance.
- */
+/** The probe spends GraphQL points. Older probe states also record REST listing costs. */
 export function forgeSpends(
-  machine: Pick<MachineConfig, "repositories" | "serve">,
   observed?: ObservedForgeSpend | null,
 ): ProbeSpend[] {
-  const pickups =
-    (machine.serve?.length ?? 0) === 0
-      ? 0
-      : machine.repositories.filter((r) => r.stages.includes("pickup")).length;
-  const spend = (unit: string, estimate: number, seen: number | undefined) => ({
-    service: "forge" as const,
-    owner: "github",
-    unit,
-    perRun: Math.max(estimate, seen ?? 0),
-    allowance: GITHUB_HOURLY_ALLOWANCE,
-  });
   return [
-    spend("GraphQL points", FORGE_SEARCH_POINTS, observed?.points),
-    spend("core requests", pickups, observed?.requests),
+    {
+      service: "forge",
+      owner: "github",
+      unit: "GraphQL points",
+      perRun: Math.max(FORGE_SEARCH_POINTS, observed?.points ?? 0),
+      allowance: GITHUB_HOURLY_ALLOWANCE,
+    },
   ];
 }
 
@@ -210,8 +197,8 @@ export function probeIntervals(
   const forge = forgeProbeMs(machine);
   if (forge === null) return [];
   const share = machine.probeShare ?? DEFAULT_PROBE_SHARE;
-  const floor = floorSeconds(forgeSpends(machine, observed), "forge", share);
-  const estimate = floorSeconds(forgeSpends(machine), "forge", share);
+  const floor = floorSeconds(forgeSpends(observed), "forge", share);
+  const estimate = floorSeconds(forgeSpends(), "forge", share);
   return [
     {
       ...probeInterval("forge", forge, floor, scheduler),
