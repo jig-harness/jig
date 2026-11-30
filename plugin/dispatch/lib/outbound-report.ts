@@ -11,6 +11,7 @@ import {
 import { GITHUB_WINDOW_NAMES } from "../../shared/outbound/github-budget.ts";
 import { currentMs, isoFromMs } from "../../shared/time.ts";
 import type { LineNeed } from "./dashboard-contract.ts";
+import { type ProbeInterval, probeLine } from "./probe-floor.ts";
 
 const HOUR = 3_600_000;
 
@@ -487,13 +488,22 @@ export function ledgerFindings(
   };
 }
 
+/** What the tick found of the host's outbound spending: from the ledger, and the probes the floor slowed. */
+export interface LedgerFindings {
+  quotaRisks?: QuotaRisk[];
+  /** The callers whose calls all failed. */
+  failingCallers?: FailingCaller[];
+  /** The change probes whose interval the floor under it raised. */
+  probeFloors?: ProbeInterval[];
+}
+
 /**
- * The line's host needs from the ledger: one per quota and one per failing
- * caller. A finding the ledger did not give (it did not read) keeps the
- * needs of the tick before.
+ * The line's host needs from the ledger: one per quota, one per failing
+ * caller and one per probe the floor slowed. A finding the ledger did not
+ * give (it did not read) keeps the needs of the tick before.
  */
 export function outboundNeeds(
-  found: { quotaRisks?: QuotaRisk[]; failingCallers?: FailingCaller[] },
+  found: LedgerFindings,
   previous: readonly LineNeed[],
   nowIso: string,
 ): LineNeed[] {
@@ -506,7 +516,50 @@ export function outboundNeeds(
     ...(found.failingCallers === undefined
       ? kept("calls-failing")
       : failingCallerNeeds(found.failingCallers, previous, nowIso)),
+    ...(found.probeFloors === undefined
+      ? kept("probe-floor")
+      : probeFloorNeeds(found.probeFloors, previous, nowIso)),
   ];
+}
+
+/**
+ * One continuing host need per probe a person should look at: the machine
+ * file names its interval, and the floor from the design's estimate of a
+ * run's cost is above it. A floor raised only by a run that grew is the
+ * report's to say. The need is withdrawn once the interval is at the floor.
+ */
+function probeFloorNeeds(
+  floors: readonly ProbeInterval[],
+  previous: readonly LineNeed[],
+  nowIso: string,
+): LineNeed[] {
+  return floors
+    .filter((probe) => probe.needed)
+    .map((probe): LineNeed => {
+      const target = `change probe ${probe.service}`;
+      const known = previous.find(
+        (n) =>
+          n.repo === "host" && n.cause === "probe-floor" && n.target === target,
+      );
+      return {
+        cause: "probe-floor",
+        act: "Investigate",
+        stage: "rearm",
+        repo: "host",
+        target,
+        pr: null,
+        item: null,
+        url: null,
+        title: "Probe interval raised to its floor",
+        workspace: null,
+        since: known?.since ?? nowIso,
+        reason: `${probeLine(probe, false)}. The interval change_probe.${probe.service} names is under the floor the design's estimate of a run's cost puts under it; set it to ${probe.minutes}m or more, or raise probe_share, to clear this.`,
+        question: null,
+        decisions: [],
+        notified: known?.notified ?? null,
+        workspaces: [],
+      };
+    });
 }
 
 /** One continuing host need per quota; an absent risk withdraws its need on the next tick. */

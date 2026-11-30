@@ -1,4 +1,5 @@
 /** A tick's receipt as the terminal reads it. */
+import { probeLine } from "./probe-floor.ts";
 import { priorityLines } from "./priorities-lines.ts";
 import { overlapLines } from "./overlap-reasons.ts";
 import { spendingLines } from "./outbound-report.ts";
@@ -312,6 +313,9 @@ export function formatReceipt(receipt: TickReceipt, path: string): string {
           "outbound: the cost ledger could not be read; spending and balances are unknown",
         ]
       : spendingLines(receipt.outbound ?? [])),
+    ...(receipt.probeFloors ?? [])
+      .filter((p) => p.raised)
+      .map((p) => probeLine(p, false)),
     ...receipt.repos.flatMap((r) => [
       ...repoLines(r, receipt.apply, receipt.stageAccounts),
       "",

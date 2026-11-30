@@ -134,6 +134,7 @@ export type NeedCause =
   | "account-credit"
   | "low-quota"
   | "calls-failing"
+  | "probe-floor"
   | "state-storage";
 
 /** One thing the line waits on a person for. */

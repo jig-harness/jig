@@ -100,6 +100,7 @@ import {
 import { ok, type Outcome } from "../outcome.ts";
 import { type GhRun, ghResponseStatus, ghRunFailure } from "./github.ts";
 import { defaultLedgerPath, recordCall, UNATTRIBUTED } from "./ledger.ts";
+import { admitProbeRequest } from "./probe-share.ts";
 
 export { refusedUser } from "./github-refusal.ts";
 export { githubCredential } from "./github-credential.ts";
@@ -450,7 +451,16 @@ export function ghGovernance(
   return {
     owner: key,
     argv,
-    admit: () => request.admit(),
+    admit() {
+      const admitted = request.admit();
+      if (!("sentAt" in admitted)) return admitted;
+      // A change probe's request keeps, after the hold and the dispatcher's
+      // floor, to the probes' own share of the window (`probe-share.ts`).
+      const refused = probeAdmission(key, limits);
+      if (refused === null) return admitted;
+      request.release(admitted.sentAt);
+      return { refused };
+    },
     observe(result, sentAt, tookMs) {
       if (result.held !== undefined || result.spawnFailed === true) {
         request.release(sentAt);
@@ -483,6 +493,37 @@ export function ghGovernance(
       };
     },
   };
+}
+
+/** GitHub's hourly allowance of core requests and of GraphQL points for a user, where the record has not read one. */
+const GITHUB_HOURLY_ALLOWANCE = 5_000;
+
+/** The ledger's name and a person's for each hourly limit a probe request may spend; the search limit resets each minute and is left to its own. */
+const PROBE_WINDOWS: Readonly<
+  Record<string, { window: "requests" | "complexity"; label: string }>
+> = {
+  core: { window: "requests", label: "core requests" },
+  graphql: { window: "complexity", label: "GraphQL points" },
+};
+
+/** The probe share's refusal of a run spending `limits` on `key`'s record; `null` when it is admitted or is no probe's. */
+function probeAdmission(
+  key: string,
+  limits: readonly string[],
+): OutboundFailure | null {
+  // A route that spends no limit (`rate_limit`) is never refused by the share.
+  if (limits.length === 0) return null;
+  const spent =
+    PROBE_WINDOWS[limits.length === 1 ? (limits[0] ?? "") : "graphql"];
+  if (spent === undefined) return null;
+  const record = override === null ? machine().store.read(key) : null;
+  return admitProbeRequest({
+    system: "GitHub",
+    owner: key,
+    window: spent.window,
+    label: spent.label,
+    allowance: record?.[spent.window].limit ?? GITHUB_HOURLY_ALLOWANCE,
+  });
 }
 
 /** How one GraphQL request sent over HTTPS goes: what it is admitted against, and how its answer is recorded. */
