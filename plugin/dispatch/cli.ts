@@ -915,6 +915,19 @@ function runAction(args: RunAction): number | Promise<number> {
   return attachMain(args.record, { takeOver: args.takeOver });
 }
 
+/** The refresh cadences' subcommands: the change probe and the sweep count. */
+function cadenceAction(
+  args: Extract<Subcommand, { action: "probe" | "sweeps" }>,
+): number | Promise<number> {
+  if (args.action === "probe")
+    return probeMain({ apply: args.apply, json: args.json }, machineFile());
+  return sweepsMain({
+    json: args.json,
+    ...(args.days === undefined ? {} : { days: args.days }),
+    ...(args.threshold === undefined ? {} : { threshold: args.threshold }),
+  });
+}
+
 /** A subcommand's run: everything but the tick. */
 function subcommandMain(
   args: Subcommand,
@@ -942,14 +955,8 @@ function subcommandMain(
       ...(args.since === undefined ? {} : { since: args.since }),
     });
   if (isRunAction(args)) return runAction(args);
-  if (args.action === "probe")
-    return probeMain({ apply: args.apply, json: args.json }, machineFile());
-  if (args.action === "sweeps")
-    return sweepsMain({
-      json: args.json,
-      ...(args.days === undefined ? {} : { days: args.days }),
-      ...(args.threshold === undefined ? {} : { threshold: args.threshold }),
-    });
+  if (args.action === "probe" || args.action === "sweeps")
+    return cadenceAction(args);
   if (args.action === "dashboard") return dashboardAction(args, script);
   if (isRepositoryAction(args)) return repositoryAction(args);
   // `install`. A removal needs no machine file: a broken one must not keep the timer installed.

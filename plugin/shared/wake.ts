@@ -243,7 +243,7 @@ export function requestReasons(
 const REQUESTER_LIMIT = 100;
 
 /** A requester's name as a request keeps it: one word, no separator a list of them uses, at most `REQUESTER_LIMIT` characters. */
-export function requesterName(name: string): string {
+function requesterName(name: string): string {
   return name
     .trim()
     .replace(/[\s,]+/g, "-")

@@ -107,10 +107,7 @@ function sweepBefore(
  * sweep that started it: a tick of theirs read its repository after its
  * change and before that sweep.
  */
-export function brought(
-  launch: LaunchStart,
-  ticks: readonly TickStart[],
-): boolean {
+function brought(launch: LaunchStart, ticks: readonly TickStart[]): boolean {
   const sweep = sweepBefore(ticks, launch.repoPath, launch.createdMs);
   const before = sweep ?? launch.createdMs;
   const after =
@@ -179,32 +176,42 @@ export function countSweeps(
   };
 }
 
+/** A receipt's tick as the count reads it; `null` for a file that holds none, or a tick that found its repositories held and read none. */
+function tickOf(path: string): TickStart | null {
+  const receipt = readReceipt(path);
+  if (receipt === null || receipt.lockHeldBy !== undefined) return null;
+  const startedMs = parseMs(receipt.startedAt);
+  return Number.isFinite(startedMs)
+    ? {
+        startedMs,
+        startedBy: receipt.startedBy,
+        repos: receipt.repos.map((repo) => repo.path),
+      }
+    : null;
+}
+
+/** The start of the oldest receipt on the host, from its first file; `null` when it holds none. */
+function oldestStart(paths: readonly string[]): number | null {
+  const first = paths[0] === undefined ? null : readReceipt(paths[0]);
+  const ms = first === null ? Number.NaN : parseMs(first.startedAt);
+  return Number.isFinite(ms) ? ms : null;
+}
+
 /** The receipts' ticks that started at or after `fromMs`, and the start of the oldest receipt on the host. */
-export function readTickStarts(
+function readTickStarts(
   fromMs: number,
   root: string,
 ): { ticks: TickStart[]; oldestMs: number | null } {
   const fromDay = isoFromMs(fromMs).slice(0, 10);
-  const ticks: TickStart[] = [];
-  let oldestMs: number | null = null;
   const paths = receiptPaths(root);
-  for (const [at, path] of paths.entries()) {
-    // The receipts are kept by day: an older day's are not read, but the oldest one says how far back they go.
-    if (basename(dirname(path)) < fromDay && at > 0) continue;
-    const receipt = readReceipt(path);
-    if (receipt === null) continue;
-    const startedMs = parseMs(receipt.startedAt);
-    if (!Number.isFinite(startedMs)) continue;
-    if (oldestMs === null || startedMs < oldestMs) oldestMs = startedMs;
-    // A tick that found its repositories held read none of them.
-    if (startedMs < fromMs || receipt.lockHeldBy !== undefined) continue;
-    ticks.push({
-      startedMs,
-      startedBy: receipt.startedBy,
-      repos: receipt.repos.map((repo) => repo.path),
-    });
-  }
-  return { ticks, oldestMs };
+  // The receipts are kept by day: an older day's are not read.
+  const ticks = paths
+    .filter((path) => basename(dirname(path)) >= fromDay)
+    .map(tickOf)
+    .filter(
+      (tick): tick is TickStart => tick !== null && tick.startedMs >= fromMs,
+    );
+  return { ticks, oldestMs: oldestStart(paths) };
 }
 
 /** A stored launch record as the count reads it; `null` for one that does not read. */
@@ -252,7 +259,7 @@ function launchOf(text: string): LaunchStart | null {
 }
 
 /** The launch records created at or after `fromMs`, as the count reads them. */
-export function readLaunchStarts(fromMs: number, root: string): LaunchStart[] {
+function readLaunchStarts(fromMs: number, root: string): LaunchStart[] {
   const db = existingStateDb(root);
   if (db === null) return [];
   const rows = db

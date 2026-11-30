@@ -33,13 +33,13 @@ const STARTED_BY_ENV = "JIG_STARTED_BY";
 const NAME_LIMIT = 300;
 
 /** The timer's tick. */
-export const SWEEP_CAUSE = "sweep";
+const SWEEP_CAUSE = "sweep";
 /** What an earlier release called the timer's tick. */
 const LEGACY_SWEEP = "timer";
 /** A wake whose request named no requester. */
 export const WAKE_CAUSE = "wake";
 /** The local loop's wake. */
-export const LOCAL_CAUSE = "local";
+const LOCAL_CAUSE = "local";
 
 /** The causes a `startedBy` value names, in its order, each once, `timer` read as `sweep`; none for an absent value. */
 export function tickCauses(startedBy: string | undefined): string[] {
