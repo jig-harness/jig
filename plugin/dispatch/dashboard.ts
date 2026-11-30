@@ -10,10 +10,13 @@
  * Each snapshot or log read answers with its value or a
  * coded failure; the one catch around them is the defect boundary, so a bug
  * reaches the log with its stack and the page with its code alone. The
- * database's WAL mode lets it read while a tick writes, and nothing is written
- * to disk. It has no route that writes: a card's Send posts a person's answer
- * from their browser to GitHub with their own token, which never reaches this
- * server.
+ * database's WAL mode lets it read while a tick writes. A card's Send posts a
+ * person's answer from their browser to GitHub with their own token, which
+ * never reaches this server. The one route that leads to a write is the act
+ * route (`lib/dashboard-acts.ts`): only on the private socket, only when the
+ * machine file sets `dashboard.acts`, it hands a granted person's confirmed
+ * act to `jig send`, the writer, and appends each act and refusal to its act
+ * log. Without that setting nothing is written to disk.
  *
  * It listens on the address the machine file names (`dashboard.listen`),
  * which must lie in the private or loopback ranges (`lib/listen.ts`), so a
@@ -26,7 +29,8 @@
  * With `dashboard.socket` it also listens on a Unix socket created mode 0600
  * (`dashboard-socket.ts`), which a private-network front targets: the same
  * routes and the same refusals, with no token and no `Host` check, since
- * only its owner and root can open the socket and no browser can.
+ * only its owner and root can open the socket and no browser can; with
+ * `dashboard.acts`, the act route's paths besides.
  * The page names a web app manifest and its icons (`GET /manifest.webmanifest`,
  * `GET /icons/*`), which a phone's browser reads to offer the page as an app.
  * They are static, and answer under the same checks as the rest: an installed
@@ -52,6 +56,12 @@ import { readLine, readLineReceipt, stateAnswer } from "./lib/line-store.ts";
 import { authorityAllowed, isLoopback, type Listen } from "./lib/listen.ts";
 import { existingStateDb } from "./lib/state.ts";
 import { bindSocket } from "./dashboard-socket.ts";
+import {
+  ACT_PATHS,
+  type ActSettings,
+  type ActsOptions,
+  actRoute,
+} from "./lib/dashboard-acts.ts";
 import { stateRoot } from "./receipts.ts";
 
 /** The port the dashboard listens on when neither `--port` nor the address names one. */
@@ -332,6 +342,8 @@ export function serveDashboard(options: {
   readPr?: ReturnType<typeof prReader>;
   /** The live-check report; until one is supplied `GET /checks` answers `checks-unavailable`. */
   readChecks?: ChecksReader;
+  /** Who may act through the private socket (`dashboard.acts`) and the front's address; no act route when absent. */
+  acts?: Omit<ActsOptions, "root" | "now">;
 }): Dashboard {
   const token =
     options.token === undefined
@@ -351,6 +363,10 @@ export function serveDashboard(options: {
 
   const readPr = options.readPr ?? prReader(root);
   const reads = readsOf(root, now, options.readChecks);
+  const acts =
+    options.acts === undefined || options.socket === undefined
+      ? null
+      : actRoute({ ...options.acts, root, now });
 
   async function route(request: Request, url: URL): Promise<Response> {
     if (url.pathname === "/pr")
@@ -412,6 +428,11 @@ export function serveDashboard(options: {
     onSocket: boolean,
   ): Promise<Response> {
     const url = new URL(request.url);
+    if (onSocket && acts !== null && ACT_PATHS.has(url.pathname))
+      return withinBoundary(request, url, async () => {
+        const act = await acts(request, url.pathname);
+        return answered(act.body, request, act.status);
+      });
     if (request.method !== "GET")
       return answered(
         failed("not-allowed", "this dashboard only reads"),
@@ -420,8 +441,17 @@ export function serveDashboard(options: {
       );
     const turned = onSocket ? null : turnedAway(request, url);
     if (turned !== null) return turned;
+    return withinBoundary(request, url, () => route(request, url));
+  }
+
+  /** The defect boundary around answering one request. */
+  async function withinBoundary(
+    request: Request,
+    url: URL,
+    work: () => Promise<Response>,
+  ): Promise<Response> {
     try {
-      return await route(request, url);
+      return await work();
     } catch (defect) {
       console.error(
         "jig dispatch dashboard: a defect while answering",
@@ -476,6 +506,7 @@ export async function dashboardMain(
   requireToken = true,
   allowedHosts: readonly string[] = [],
   socket: string | null = null,
+  acts: ActSettings | null = null,
 ): Promise<number> {
   if (listen === null)
     throw new ExitError(
@@ -487,12 +518,17 @@ export async function dashboardMain(
   const dashboard = serveDashboard({
     listen,
     ...(socket === null ? {} : { socket }),
+    ...(acts === null ? {} : { acts }),
     ...(port === undefined ? {} : { port }),
     ...(requireToken ? {} : { token: null, allowedHosts }),
   });
   console.log(`jig dispatch dashboard: ${dashboard.url}`);
   if (socket !== null)
     console.log(`Also listening on the private socket ${socket} (mode 0600).`);
+  if (socket !== null && acts !== null)
+    console.log(
+      `It takes acts on that socket from ${acts.logins.join(", ")}, through jig send.`,
+    );
   console.log(
     "It reads what the dispatcher recorded when the page asks; Ctrl-C stops it.",
   );

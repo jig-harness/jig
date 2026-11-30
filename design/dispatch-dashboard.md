@@ -644,7 +644,10 @@ passes run with the person's forge login, so a commit button the host
 serves could be pressed by any process running as the person, a pass
 included. So the server gains no write route until item 40 settles whose
 write is a person's; stage 3 then settles which proof that a person is
-present each of its commits asks for. Answers to parked decisions are not
+present each of its commits asks for. The act route
+([ADR-0019](../docs/adr/ADR-0019-the-dashboard-page-answers-as-the-person.md#the-act-route))
+writes nothing itself: off by default and on the private socket alone, it
+hands a listed person's confirmed act to `jig send` and never merges. Answers to parked decisions are not
 among them: they go by Send.
 
 **The Orca panel's writes.** The panel's answer box and merge button run

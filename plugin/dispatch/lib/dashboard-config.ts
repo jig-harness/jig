@@ -1,8 +1,8 @@
 /**
  * The machine file's `dashboard` section (`machine-config.ts`): the address
  * the dashboard listens on, whether it demands its token, the host names a
- * tokenless front forwards under, the front's own address, and the private
- * Unix socket the dashboard also listens on.
+ * tokenless front forwards under, the front's own address, the private
+ * Unix socket the dashboard also listens on, and who may act through it.
  */
 import { isMapping } from "../../shared/config-layers.ts";
 import { ok } from "../../shared/outcome.ts";
@@ -28,7 +28,14 @@ const DASHBOARD_KEYS = [
   "allowed_hosts",
   "front",
   "socket",
+  "acts",
 ];
+
+/** The tailnet logins the act route on the private socket answers (`dashboard.acts`). */
+export interface DashboardActs {
+  /** Lower-cased, each once. */
+  logins: string[];
+}
 
 /** The dashboard's address; `null` when the file names none. */
 export function dashboard(value: unknown): Checked<Listen | null> {
@@ -131,4 +138,42 @@ export function dashboardSocket(
       "dashboard.socket needs dashboard.listen: the socket is a second listener beside the address",
     );
   return path;
+}
+
+/**
+ * Who may act through the private socket (`dashboard.acts`): a mapping with
+ * a nonempty `logins` list of tailnet logins, beside `dashboard.socket`,
+ * the only listener the act route is on, and `dashboard.front`, the origin
+ * an act must come from; `null`, and no act route, when the file names none.
+ */
+export function dashboardActs(
+  value: unknown,
+  socket: string | null,
+  front: string | null,
+): Checked<DashboardActs | null> {
+  const given = isMapping(value) ? value.acts : undefined;
+  if (given === undefined || given === null) return ok(null);
+  if (!isMapping(given))
+    return invalid("dashboard.acts must be a mapping with a logins list");
+  const known = only(given, ["logins"], "dashboard.acts");
+  if (!known.ok) return known;
+  if (!Array.isArray(given.logins) || given.logins.length === 0)
+    return invalid(
+      "dashboard.acts.logins must be a nonempty list of the tailnet logins that may act",
+    );
+  const logins = each(given.logins, (login, i) =>
+    text(login, `dashboard.acts.logins[${i}]`),
+  );
+  if (!logins.ok) return logins;
+  if (socket === null)
+    return invalid(
+      "dashboard.acts needs dashboard.socket: the act route is on the private socket alone",
+    );
+  if (front === null)
+    return invalid(
+      "dashboard.acts needs dashboard.front: an act is taken only from the front's own origin",
+    );
+  return ok({
+    logins: [...new Set(logins.value.map((login) => login.toLowerCase()))],
+  });
 }

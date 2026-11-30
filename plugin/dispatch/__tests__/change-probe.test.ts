@@ -158,6 +158,7 @@ function machine(changeProbe = true): MachineConfig {
     dashboardAllowedHosts: [],
     dashboardFront: null,
     dashboardSocket: null,
+    dashboardActs: null,
     sharedRecords: "forge",
     send: true,
     changeProbe,

@@ -2929,8 +2929,19 @@ make, use the entry's term instead.
   request header, but the dashboard does not use that identity for
   per-repository access control. A reverse proxy with an identity provider,
   or an *SSH* tunnel, does the same job. A front never publishes
-  to the open internet, and it does not let the dashboard write. See
+  to the open internet. The dashboard reads the viewer's identity only for
+  its *act route*, where the host's owner turns that on; otherwise a front
+  does not let the dashboard write. See
   [design/dispatch-dashboard.md](design/dispatch-dashboard.md#a-front-on-a-private-network).
+- **Act route** — the *dispatch dashboard*'s guarded way to take a
+  person's command through its *private-network front* and hand it to
+  `jig send`, which writes it: off unless the machine file sets
+  `dashboard.acts`, only on the dashboard's private socket, only for a
+  listed tailnet login on a device the tailnet's grant names, a dry run's
+  plan first and the send confirmed against that plan's digest. Every act
+  and refusal is a line in its act log; an answer it sends is marked
+  `via: "hub"` and is never an *attested class*'s answer
+  ([ADR-0019](docs/adr/ADR-0019-the-dashboard-page-answers-as-the-person.md#the-act-route)).
 - **WebAuthn** — the browser standard for asking a credential on a device or
   security key to authenticate a person. Local verification can require the
   device's unlock; it does not prove to Jig that a forge comment came from

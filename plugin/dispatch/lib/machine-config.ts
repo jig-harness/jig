@@ -56,6 +56,7 @@
  *   allowed_hosts: []       # host names that front forwards under (tokenless only)
  *   # front: https://host.example.ts.net:8443/ # that front's token-free address (tokenless only)
  *   # socket: /run/user/1000/jig-dashboard.sock # a second listener, mode 0600, for a front to target
+ *   # acts: {logins: [me@example.com]} # the act route on that socket: dashboard-acts.ts
  * records:
  *   shared: forge
  * send: true
@@ -83,6 +84,8 @@ import { DEFAULT_DISPATCHER_SHARE } from "../../shared/outbound/budget.ts";
 import { load } from "../../shared/yaml.ts";
 import {
   dashboard,
+  type DashboardActs,
+  dashboardActs,
   dashboardAllowedHosts,
   dashboardFront,
   dashboardRequireToken,
@@ -234,6 +237,8 @@ export interface MachineConfig {
   dashboardFront: string | null;
   /** The absolute path of the private Unix socket the dashboard also listens on (`dashboard.socket`); `null` unless the file names one. */
   dashboardSocket: string | null;
+  /** The tailnet logins the act route on the private socket answers (`dashboard.acts`); `null`, and no act route, unless the file names them, which needs `socket` and `front`. */
+  dashboardActs: DashboardActs | null;
   /** Where the records another host reads are shared (`records.shared`). */
   sharedRecords: SharedMedium;
   /** Whether `jig send` may write a request from this machine (`send`); `true` unless the file says `false`. */
@@ -782,7 +787,7 @@ function limits(
   });
 }
 
-/** The dashboard's address, token rule, front host names, front address and private socket. */
+/** The dashboard's address, token rule, front host names, front address, private socket and act logins. */
 function dashboardSettings(
   value: unknown,
 ): Checked<
@@ -793,6 +798,7 @@ function dashboardSettings(
     | "dashboardAllowedHosts"
     | "dashboardFront"
     | "dashboardSocket"
+    | "dashboardActs"
   >
 > {
   const listen = dashboard(value);
@@ -809,12 +815,15 @@ function dashboardSettings(
     socket.value !== null,
   );
   if (!front.ok) return front;
+  const acts = dashboardActs(value, socket.value, front.value);
+  if (!acts.ok) return acts;
   return ok({
     dashboardListen: listen.value,
     dashboardRequireToken: requireToken.value,
     dashboardAllowedHosts: allowedHosts.value,
     dashboardFront: front.value,
     dashboardSocket: socket.value,
+    dashboardActs: acts.value,
   });
 }
 
@@ -830,6 +839,7 @@ function surfaces(
     | "dashboardAllowedHosts"
     | "dashboardFront"
     | "dashboardSocket"
+    | "dashboardActs"
     | "sharedRecords"
     | "send"
     | "changeProbe"

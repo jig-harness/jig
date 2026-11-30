@@ -1654,7 +1654,10 @@ The settings panel refuses a second token for one owner, or a second token
 that names no owner. The page tests each token by asking GitHub
 which login it signs in as, names that login, keeps the token in that
 browser's local storage alone and forgets each on request; the dashboard's
-server never receives one and has no route that writes. Make a fine-grained
+server never receives one. Its one route that leads to a write is the act
+route, off unless the machine file sets `dashboard.acts`, which hands a
+listed person's confirmed command on the private socket to `jig send`
+([CONFIGURATION.md](CONFIGURATION.md)). Make a fine-grained
 personal access token limited to the repositories the dashboard shows, with
 Issues and Pull requests set to read and write, and a short expiry. Its
 answers count as `jig send`'s do, by the drive's rule for an author. Any
