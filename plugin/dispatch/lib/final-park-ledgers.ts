@@ -78,14 +78,19 @@ export async function finalParkLedgers(
           {},
           bound,
         );
+        if (park !== undefined && "unreadable" in park) {
+          report.records.push({
+            record: "forge",
+            source: `gh ${slug}#${number}`,
+            ok: false,
+            detail: `the final drive ledger's parked answers did not read (${park.unreadable}); its parks stay held for the next tick`,
+            ...(park.failure === undefined ? {} : { failure: park.failure }),
+          });
+          return null;
+        }
         return {
           number,
-          parks: ledgerParks(
-            parsed.ledger,
-            park !== undefined && "unreadable" in park === false
-              ? (park.observedReceipts ?? [])
-              : [],
-          ),
+          parks: ledgerParks(parsed.ledger, park?.observedReceipts ?? []),
         };
       }
       if (

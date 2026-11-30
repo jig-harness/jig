@@ -101,14 +101,16 @@ export async function readPark(
     };
   }
   if ("unreadable" in found) return found;
-  const stop = found.answered.find(answerKeepsStopped);
+  const stops = found.answered.filter(answerKeepsStopped);
+  const stop = stops[0];
   const observedReceipts =
-    stop === undefined
+    stops.length === 0
       ? []
       : receiptsFor(
           ledger.parked,
-          [stop],
-          stop.answers
+          stops,
+          stops
+            .flatMap((stopped) => stopped.answers)
             .map((answer) => answer.at)
             .sort()
             .at(-1) ?? "",

@@ -146,6 +146,19 @@ describe("a circuit park answered to keep the drive stopped", () => {
     expect(outcomes.rows.map((row) => row.event)).toEqual(["park-answered"]);
   });
 
+  it("records every circuit answer that keeps a closed drive stopped", async () => {
+    const ledger = stoppedLedger(7, DRIVE_EXIT.HITL_PARKED, {
+      parked: [divergence, ceiling],
+    });
+    const park = await readPark(7, ledger, SLUG, [
+      answer(`answer ${DIVERGENCE_PARK}: choose Finish by hand`),
+      answer(`answer ${ROUND_CEILING_PARK}: choose Finish by hand`),
+    ]);
+    expect(park).toMatchObject({
+      observedReceipts: [{ key: DIVERGENCE_PARK }, { key: ROUND_CEILING_PARK }],
+    });
+  });
+
   it("keeps the drive stopped beside an answered ordinary park", async () => {
     const placed = await classify(
       [ordinary, divergence],
