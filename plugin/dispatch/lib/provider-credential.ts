@@ -61,25 +61,62 @@ export const MOST_VALUES_PER_COMMAND = 256;
 /**
  * What captured command output would teach this process, added to `into`:
  * every line it printed and the opaque fragments around a sink's marker, so
- * once remembered no later record carries them. Its error output is never
- * quoted, since an opaque secret printed only there could not be recognised.
+ * once remembered no later record carries them. Only a maskable value is
+ * kept. Its error output is never quoted, since an opaque secret printed only
+ * there could not be recognised.
+ *
+ * The output is read one line, and one fragment, at a time, and reading stops
+ * at the first value that would take `into` past `MOST_VALUES_PER_COMMAND`:
+ * `false` then, and `into` holds one value over the limit. Output of any size
+ * is never split whole, so what reading it holds stays bounded by the limit.
  */
-function learnPrinted(stdout: string, into: Set<string>): void {
-  const lines = stdout.split(/\r?\n/);
-  for (const part of [...lines, ...lines.map((line) => line.trim())]) {
+export function learnPrinted(text: string, into: Set<string>): boolean {
+  const keep = (value: string): boolean => {
+    if (isMaskable(value)) into.add(value);
+    return into.size <= MOST_VALUES_PER_COMMAND;
+  };
+  for (const line of linesOf(text)) {
+    const trimmed = line.trim();
     // Keep the full failed line as an exact mask too. Splitting alone loses a
     // credential whose pieces either side of a replacement marker are too
     // short to be maskable on their own.
-    if (part !== "" && canRememberWholeFailedLine(part)) into.add(part);
+    for (const part of trimmed === line ? [line] : [line, trimmed]) {
+      if (part !== "" && canRememberWholeFailedLine(part) && !keep(part))
+        return false;
+    }
     // Keep the marker emitted by a sink recognizable, but remember every
     // maskable opaque fragment around it. A failed command can print a real
     // credential beside a replacement marker on the same line.
-    for (const fragment of part
-      .split(new RegExp(`(${MARKERS.map(escapeRegExp).join("|")})`))
-      .map((value) => value.trim())) {
-      if (fragment !== "" && !collidesWithMarker(fragment)) into.add(fragment);
+    for (const fragment of opaqueFragments(line)) {
+      if (fragment !== "" && !collidesWithMarker(fragment) && !keep(fragment))
+        return false;
     }
   }
+  return true;
+}
+
+/** Each line of `text`, split at LF or CRLF, read one at a time. */
+function* linesOf(text: string): Generator<string> {
+  let start = 0;
+  for (;;) {
+    const end = text.indexOf("\n", start);
+    if (end === -1) {
+      yield text.slice(start);
+      return;
+    }
+    yield text.slice(start, text[end - 1] === "\r" ? end - 1 : end);
+    start = end + 1;
+  }
+}
+
+/** The trimmed text between a sink's markers in `line`, read one piece at a time. */
+function* opaqueFragments(line: string): Generator<string> {
+  let start = 0;
+  for (const marker of line.matchAll(MARKER_PATTERN)) {
+    yield line.slice(start, marker.index).trim();
+    start = marker.index + marker[0].length;
+  }
+  yield line.slice(start).trim();
 }
 
 /**
@@ -92,15 +129,12 @@ function learnCommandOutput(
   stderrTail: string,
 ): Outcome<string, CredentialCode> | null {
   const values = new Set<string>();
-  learnPrinted(stdout, values);
-  learnPrinted(stderrTail, values);
-  const maskable = [...values].filter(isMaskable);
-  if (maskable.length > MOST_VALUES_PER_COMMAND)
+  if (!learnPrinted(stdout, values) || !learnPrinted(stderrTail, values))
     return failed(
       "unauthorized",
       `the credential command printed more than ${MOST_VALUES_PER_COMMAND} distinct values, more than can be kept out of what is recorded`,
     );
-  for (const value of maskable) rememberSecret(value);
+  for (const value of values) rememberSecret(value);
   return null;
 }
 
@@ -116,6 +150,9 @@ const MARKERS = [
   TRUNCATED_LINE,
   OMITTED_LINE_TEXT,
 ];
+
+/** Any of the sink markers, for walking the fragments of a line between them. */
+const MARKER_PATTERN = new RegExp(MARKERS.map(escapeRegExp).join("|"), "g");
 
 /** Whether a value is itself a sink replacement rather than opaque output. */
 function isReplacementMarker(value: string): boolean {

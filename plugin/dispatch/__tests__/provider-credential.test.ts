@@ -19,6 +19,7 @@ import { maskCredentials, redactExact } from "../../shared/credentials.ts";
 import {
   credentialResolved,
   holdForCredential,
+  learnPrinted,
   MOST_VALUES_PER_COMMAND,
   resolveCredential,
 } from "../lib/provider-credential.ts";
@@ -327,6 +328,21 @@ describe("resolving a credential reference", () => {
         },
       });
     }
+  });
+
+  it("stops reading a command's output at the first value over the limit", () => {
+    const value = (i: number) => `scan-${String(i).padStart(6, "0")}`;
+    const count = MOST_VALUES_PER_COMMAND * 40;
+    const output = Array.from({ length: count }, (_, i) => value(i)).join(
+      "\r\n",
+    );
+    const learned = new Set<string>();
+    const within = learnPrinted(output, learned);
+    expect(learned.size).toBe(MOST_VALUES_PER_COMMAND + 1);
+    expect(within).toBe(false);
+    expect(learned.has(value(MOST_VALUES_PER_COMMAND))).toBe(true);
+    expect(learned.has(value(MOST_VALUES_PER_COMMAND + 1))).toBe(false);
+    expect(learned.has(value(count - 1))).toBe(false);
   });
 
   it("does not relay a failed credential command's stderr to its parent", async () => {

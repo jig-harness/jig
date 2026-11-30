@@ -22,4 +22,7 @@ release: patch
   while the launch runs. Instead a provider account's credential command
   whose output holds more than 256 distinct values is refused as
   `unauthorized`, and none of that output is remembered: the launch fails
-  rather than run with that output only partly masked.
+  rather than run with that output only partly masked. Its output is read a
+  line at a time and reading stops at the first value over the limit, so a
+  command that floods its output cannot exhaust the dispatcher's memory
+  first.
