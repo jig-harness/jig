@@ -185,4 +185,34 @@ describe("a drive's closing report on its need", () => {
     expect(need?.evidence.concluded).toBeUndefined();
     expect(need?.evidence.question).toBeUndefined();
   });
+
+  it("shows the question of an unframed park whose reason already is one", () => {
+    const reason = "Should the parser accept a trailing comma?";
+    const unframed: WaitingPark = {
+      key: "F2",
+      kind: "finding",
+      lines: [],
+      reason,
+    };
+    const input = plan({
+      drives: [drive("parked", STOPPED, [unframed])],
+      launches: [launch(10, closing(reason))],
+    });
+    expect(needOf(input)).toMatchObject({ evidence: { question: reason } });
+  });
+
+  it("does not take the report of a launch when another driver, started before it, wrote the stop", () => {
+    const later = drive("parked", STOPPED, [park("F1", QUESTION)]);
+    later.evidence = {
+      ...later.evidence,
+      started: isoFromMs(NOW_MS - 4_000_000),
+    };
+    const input = plan({
+      drives: [later],
+      launches: [launch(10, closing(QUESTION))],
+    });
+    const need = needOf(input);
+    expect(need?.launched).toBeUndefined();
+    expect(need?.evidence.concluded).toBeUndefined();
+  });
 });

@@ -12,9 +12,11 @@
  * decisions, so the need takes no second copy of it. A stop no launch of
  * this host's started, or a launch that left no report, adds nothing.
  */
+import { asQuestion } from "../../skills/drive-pr/scripts/lib/driver/closing-report.ts";
 import { parseMs } from "../../shared/time.ts";
 import { isDrive, type ReadRecord } from "./launches.ts";
 import { reportEvidence } from "./report-needs.ts";
+import type { ParkedItem } from "../../skills/drive-pr/scripts/lib/state/park-frame.ts";
 import type { DrivenPr, WaitingPark } from "./types.ts";
 
 /** How long after its ledger's last write a stopped driver's wrapper may still be recorded exiting. */
@@ -23,9 +25,10 @@ const EXIT_SLACK_MS = 60_000;
 /**
  * This machine's latest drive launch of the pull request, when it produced
  * the stop its ledger shows: it ended with the ledger's exit, and the
- * ledger was last written between its launch and its exit, so its ended row
- * holds the stop. A stop written after the exit is another driver's:
- * `null`.
+ * ledger was last written between its launch and its exit, and the driver
+ * that wrote it started inside that span (when the ledger names its start),
+ * so its ended row holds the stop. A stop written after the exit, or by a
+ * driver that started outside the launch, is another driver's: `null`.
  */
 export function stoppingLaunch(
   pr: DrivenPr,
@@ -41,10 +44,15 @@ export function stoppingLaunch(
     latest.state.exit.code !== (pr.evidence.exit ?? null)
   )
     return null;
+  const from = parseMs(latest.record.createdAt);
+  const to = parseMs(latest.state.exit.at);
   const beat = parseMs(String(pr.evidence.heartbeat));
-  return Number.isFinite(beat) &&
-    beat >= parseMs(latest.record.createdAt) &&
-    beat <= parseMs(latest.state.exit.at) + EXIT_SLACK_MS
+  const started =
+    typeof pr.evidence.started === "string"
+      ? parseMs(pr.evidence.started)
+      : null;
+  if (started !== null && !(started >= from && started <= to)) return null;
+  return Number.isFinite(beat) && beat >= from && beat <= to + EXIT_SLACK_MS
     ? latest
     : null;
 }
@@ -62,7 +70,13 @@ function stillAsked(
   return waiting.some(
     (park) =>
       park.decision?.call.question === question ||
-      question.includes(`${park.kind} ${park.key}:`),
+      question.includes(`${park.kind} ${park.key}:`) ||
+      (park.reason !== undefined &&
+        asQuestion({
+          kind: park.kind,
+          key: park.key,
+          reason: park.reason,
+        } as ParkedItem) === question),
   );
 }
 
