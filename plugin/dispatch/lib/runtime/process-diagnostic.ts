@@ -63,7 +63,9 @@ export function omitValues(text: string, omit: readonly string[]): string {
 
 /** One bounded line of `text` with every omitted value and credential removed. */
 export function diagnostic(text: string, omit: readonly string[] = []): string {
-  const line = maskCredentials(omitValues(text, omit), "[redacted]")
+  // Recognize credential assignments before a short omitted value can split
+  // their keys (for example, omitting `C` from `SECRET=value`).
+  const line = omitValues(maskCredentials(text, "[redacted]"), omit)
     .replace(/[\p{Cc}\s]+/gu, " ")
     .trim();
   return line.length > DIAGNOSTIC_CHARS

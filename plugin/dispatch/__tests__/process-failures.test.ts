@@ -81,6 +81,9 @@ it("bounds a diagnostic to one line and leaves out the values it is told to", ()
   expect(
     diagnostic("could not start C service", omissions({ LANG: "C" })),
   ).toBe("could not start [omitted] service");
+  expect(diagnostic("SECRET=opaque-value", ["C"])).toBe(
+    "SE[omitted]RET=[redacted]",
+  );
   expect(diagnostic("abcdefghijk", ["abcdefgh", "defghijk"])).toBe(OMITTED);
 });
 
@@ -248,6 +251,9 @@ it.skipIf(process.platform === "win32")(
     expect(await retireLaunchdJob("gui/501/jig-run-x", 5, unanswered)).toBe(
       null,
     );
+    expect(
+      await retireLaunchdJob("gui/501/jig-run-x", 5, unanswered, ["C"]),
+    ).toBe(null);
     const unknown = fakeLaunchctl(
       { code: 3, says: "Boot-out failed: 3: No such process" },
       5,
