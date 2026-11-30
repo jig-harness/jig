@@ -25,6 +25,7 @@
  * | stopped `CONVERGED` at the verified head and mergeable, `PR_NOT_OPEN` (`5`), `TAKEN_OVER` (`20`) | done |
  * | stopped with an explicit person's-stop record, `MAILBOX_STOPPED` (`18`), `MAILBOX_PAUSE_TIMEOUT` (`19`) | stopped-by-person |
  * | stopped with no exit and no person's-stop record | re-armable (stopped-unknown once its recovery budget is spent) |
+ * | stopped `HITL_PARKED` (`8`), every parked item answered, a circuit park (`divergence-stop`, `round-ceiling`) answered with anything but the option that drives on | stopped-by-person, as the driver's re-arm would record it (`answerKeepsStopped`) |
  * | stopped `HITL_PARKED` (`8`), every parked item answered | re-armable |
  * | stopped `QUOTA_PARKED` (`16`), `NOT_SETTLED` (`4`), including a spent poll budget | re-armable (`NOT_SETTLED` re-arms that stop the same way on one head back off, then are a person's: `repeated-ends.ts`) |
  * | stopped `WORKTREE_UNCLEAN` (`12`), head known and not yet recovered | stale: settle original tree once per head |
@@ -502,6 +503,11 @@ function parkClass(park: ParkReading | undefined, forge: PrFacts): Classified {
     return {
       class: "unplaced",
       why: `stopped ${DRIVE_EXIT.HITL_PARKED} (parked), and the answers to ${park === undefined ? "its parks" : park.unreadable} could not be read`,
+    };
+  if (park.waiting.length === 0 && park.circuitStop !== undefined)
+    return {
+      class: "stopped-by-person",
+      why: `stopped ${DRIVE_EXIT.HITL_PARKED} (parked), every parked item answered, and a person answered the ${park.circuitStop.key} park with ${park.circuitStop.choice}: the drive stays stopped for them until a person arms it with --past-ceiling`,
     };
   if (park.waiting.length === 0)
     return {

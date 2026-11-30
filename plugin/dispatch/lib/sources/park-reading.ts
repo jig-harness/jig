@@ -3,6 +3,10 @@ import {
   parkAnswers,
   threadComments,
 } from "../../../skills/drive-pr/scripts/lib/driver/rearm.ts";
+import {
+  answeredChoice,
+  answerKeepsStopped,
+} from "../../../skills/drive-pr/scripts/lib/driver/circuit-park.ts";
 import type { Ledger } from "../../../skills/drive-pr/scripts/lib/state/ledger.ts";
 import { framedDecisionLines } from "../../../skills/drive-pr/scripts/lib/state/park-frame.ts";
 import { DRIVE_EXIT } from "../../../skills/drive-pr/scripts/lib/status/terminal-states.ts";
@@ -18,6 +22,8 @@ export type ParkReading =
       waiting: string[];
       parks?: WaitingPark[];
       disputed?: string[];
+      /** A circuit park (`divergence-stop`, `round-ceiling`) a person answered with anything but the option that drives on: the drive stays stopped for them, as the driver's re-arm would record it. */
+      circuitStop?: { key: string; choice: string };
     }
   | { unreadable: string; failure?: ReadFailure };
 
@@ -87,28 +93,31 @@ export async function readPark(
       ...(failure === undefined ? {} : { failure }),
     };
   }
-  return "unreadable" in found
-    ? found
-    : {
-        answered: found.answered.length,
-        disputed: found.disputed.map((d) => `${d.item.kind} ${d.item.key}`),
-        waiting: found.waiting.map((p) => `${p.kind} ${p.key}`),
-        parks: found.waiting.map((p) => {
-          const disputed = found.disputed.find((d) => d.item.key === p.key);
-          const stale = found.stale.find((d) => d.item.key === p.key);
-          const answers = found.responses.find((d) => d.item.key === p.key);
-          return {
-            ...(p.person === undefined ? {} : { person: p.person }),
-            key: p.key,
-            kind: p.kind,
-            ...(p.digest === undefined ? {} : { digest: p.digest }),
-            ...(p.at === undefined ? {} : { parkedAt: p.at }),
-            ...(stale === undefined ? {} : { stale: stale.answers }),
-            lines: framedDecisionLines(p),
-            ...(p.decision === undefined ? {} : { decision: p.decision }),
-            ...(disputed === undefined ? {} : { disputed: disputed.answers }),
-            ...(answers === undefined ? {} : { answers: answers.answers }),
-          };
-        }),
+  if ("unreadable" in found) return found;
+  const stop = found.answered.find(answerKeepsStopped);
+  return {
+    ...(stop === undefined
+      ? {}
+      : { circuitStop: { key: stop.key, choice: answeredChoice(stop) } }),
+    answered: found.answered.length,
+    disputed: found.disputed.map((d) => `${d.item.kind} ${d.item.key}`),
+    waiting: found.waiting.map((p) => `${p.kind} ${p.key}`),
+    parks: found.waiting.map((p) => {
+      const disputed = found.disputed.find((d) => d.item.key === p.key);
+      const stale = found.stale.find((d) => d.item.key === p.key);
+      const answers = found.responses.find((d) => d.item.key === p.key);
+      return {
+        ...(p.person === undefined ? {} : { person: p.person }),
+        key: p.key,
+        kind: p.kind,
+        ...(p.digest === undefined ? {} : { digest: p.digest }),
+        ...(p.at === undefined ? {} : { parkedAt: p.at }),
+        ...(stale === undefined ? {} : { stale: stale.answers }),
+        lines: framedDecisionLines(p),
+        ...(p.decision === undefined ? {} : { decision: p.decision }),
+        ...(disputed === undefined ? {} : { disputed: disputed.answers }),
+        ...(answers === undefined ? {} : { answers: answers.answers }),
       };
+    }),
+  };
 }
