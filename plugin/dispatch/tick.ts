@@ -782,6 +782,9 @@ async function actAndClose(
   const { receipt, context } = started;
   try {
     await timer.time("act", () => actAll(started, observe, locks));
+    // Include admissions and holds in the receipt's reported load.
+    if (context.apply?.load !== undefined)
+      receipt.load = loadReport(context.apply.load);
     await timer.time("close", () => closeTick(started, timer));
   } catch (error) {
     // A defect outside every repository's turn: the receipt is still written, and says the tick did not complete.
