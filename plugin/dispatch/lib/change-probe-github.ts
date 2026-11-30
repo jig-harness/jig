@@ -1,10 +1,9 @@
 /**
  * The change probe's forge reads on GitHub (`change-probe.ts`'s
- * `ProbeForge`), through the signed-in `gh` command-line client under its
- * deadline.
+ * `ProbeForge`), through the `gh` command-line client under its deadline.
  *
- * One GraphQL call holds the pull request searches over every repository the probe
- * reads, `is:pr repo:a/b repo:c/d …`:
+ * One GraphQL call holds the pull request searches over every repository
+ * one credential's run reads, `is:pr repo:a/b repo:c/d …`:
  *
  * - `updated:>=<since>` — the pull requests updated since then, open, merged
  *   or closed: a comment, a review, a label, a push, a merge and a close
@@ -16,7 +15,7 @@
  *   for the tick's authoritative read.
  *
  * An issue search in the same call covers served pickup repositories.
- * Beside the searches it looks each repository up, so one the signed-in account
+ * Beside the searches it looks each repository up, so one the run's account
  * cannot see is named (`unseen`) rather than read as a repository where
  * nothing changed: a search leaves such a repository out without an error.
  * A search with more than one page of results is paged in further calls,
@@ -31,21 +30,35 @@
  * `ChangeProbe`, the query's name. A request refused for a rate limit fails
  * carrying that failure, so the probe skips the run and says why.
  *
- * The call runs from the home directory, outside every checkout, so a `gh`
- * that chooses its account by the checkout's remote uses the account it
- * uses outside one; that account must be able to read every repository.
+ * **Which account.** A client may pick its account by the repository a
+ * command addresses, as a host serving several people's accounts does. The
+ * probe asks which quota owner a run addressing each repository spends
+ * (`credential`: the budget's owner, `forgeOwner`, found once a day per
+ * repository and shared with the tick) and makes one run per owner
+ * (`change-probe-credentials.ts`). A run with a scope carries
+ * `GH_REPO=<scope>`, so the client picks that repository's account and the
+ * budget admits and records the run under its owner; a run with none, the
+ * signed-in account's, names no repository. Every call runs from the home
+ * directory, outside every checkout, so no checkout's remote picks for it.
  */
 import { createHash } from "node:crypto";
 import { homedir } from "node:os";
 import { isRecord } from "../../shared/guards.ts";
 import { failed, ok, type Outcome } from "../../shared/outcome.ts";
-import { ghCall, ghRepoEnv } from "../../skills/drive-pr/scripts/lib/proc.ts";
+import { ghCall } from "../../skills/drive-pr/scripts/lib/proc.ts";
+import { ghRepoEnvFor } from "../../shared/gh-repo-env.ts";
+import { forgeOwner } from "../../shared/outbound/github-budget.ts";
+import { githubToken } from "../../shared/outbound/github-credential.ts";
 import type {
   ChangedPr,
   OpenPr,
   ProbeForge,
   ProbeRead,
 } from "./change-probe.ts";
+import {
+  type ProbeCredential,
+  SIGNED_IN_ACCOUNT,
+} from "./change-probe-credentials.ts";
 import { repoTarget } from "./forge.ts";
 import { failedBy } from "../../shared/outbound/failure.ts";
 import { type GhRun, ghRunFailure } from "../../shared/outbound/github.ts";
@@ -312,12 +325,13 @@ function rateLimited(
     : null;
 }
 
-/** Runs one call; `gh` exits 1 for an answer with errors, which `readPage` still reads. */
+/** Runs one call, as the account a run addressing `scope` spends; `gh` exits 1 for an answer with errors, which `readPage` still reads. */
 async function call(
   searches: readonly Search[],
   lookups: readonly string[],
   strings: Record<Search, string>,
   after: Partial<Record<Search, string>>,
+  scope: string | null,
 ): Promise<Outcome<Page, "unreadable">> {
   const args = [
     "api",
@@ -332,7 +346,7 @@ async function call(
   }
   const r = await ghCall(args, {
     stderr: "pipe",
-    env: ghRepoEnv(),
+    env: ghRepoEnvFor(scope),
     cwd: homedir(),
   });
   if (r.spawnFailed)
@@ -365,6 +379,7 @@ async function searchForge(
   slugs: readonly string[],
   since: string,
   pickups: readonly string[] = [],
+  scope: string | null = null,
 ): Promise<Outcome<ProbeRead, "unreadable">> {
   const strings = probeSearches(slugs, since, pickups);
   const read: ProbeRead = {
@@ -389,6 +404,7 @@ async function searchForge(
       page === 0 ? slugs : [],
       strings,
       after,
+      scope,
     );
     if (!answer.ok) return answer;
     gather(read, answer.value);
@@ -396,6 +412,23 @@ async function searchForge(
     after = answer.value.next;
   }
   return ok(read);
+}
+
+/**
+ * The quota owner a governed run addressing `slug` spends, as the budget
+ * finds it for that run; `null` while the budget is off. Its owner counts as
+ * the repository's own only for the stored login, whose account the client
+ * may pick per repository, and only once established.
+ */
+async function credentialOf(slug: string): Promise<ProbeCredential | null> {
+  const env = ghRepoEnvFor(slug);
+  const found = await forgeOwner(["api", "graphql"], env, undefined, homedir());
+  if (found === undefined) return null;
+  return {
+    owner: found.owner,
+    account: found.account ?? SIGNED_IN_ACCOUNT,
+    scoped: found.verified === true && githubToken(env) === null,
+  };
 }
 
 /** GitHub, through `gh`: the forge the probe reads by default. */
@@ -411,5 +444,6 @@ export const githubProbeForge: ProbeForge = {
       );
     }
   },
+  credential: credentialOf,
   search: searchForge,
 };

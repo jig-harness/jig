@@ -12,10 +12,18 @@ import {
   floorSeconds,
   type ProbeSpend,
   probeInterval,
+  forgeSpends,
+  ownerFloorLines,
   probeIntervals,
   probeLine,
 } from "../lib/probe-floor.ts";
 import type { MachineConfig } from "../lib/machine-config.ts";
+import { SIGNED_IN } from "../lib/change-probe-credentials.ts";
+
+/** A last run of the signed-in account's that cost `points`. */
+const signedIn = (points: number, requests = 0) => ({
+  [SIGNED_IN]: { points, requests },
+});
 
 /** Thirty Linear scopes on one person's allowance, one request a run each. */
 const LINEAR_SCOPES: ProbeSpend[] = Array.from({ length: 30 }, () => ({
@@ -138,17 +146,18 @@ describe("the floor under a probe's interval", () => {
   });
 });
 
-describe("the forge probe's floor", () => {
-  const machine = (fields: Partial<MachineConfig> = {}) =>
-    ({
-      changeProbe: true,
-      repositories: [
-        { path: "/a", stages: ["pickup"], followupSince: null, owner: true },
-        { path: "/b", stages: ["rearm"], followupSince: null, owner: true },
-      ],
-      ...fields,
-    }) as MachineConfig;
+/** A machine file probing the forge, with `fields` over it. */
+const machine = (fields: Partial<MachineConfig> = {}) =>
+  ({
+    changeProbe: true,
+    repositories: [
+      { path: "/a", stages: ["pickup"], followupSince: null, owner: true },
+      { path: "/b", stages: ["rearm"], followupSince: null, owner: true },
+    ],
+    ...fields,
+  }) as MachineConfig;
 
+describe("the forge probe's floor", () => {
   it("keeps the one-minute interval with 1 or 13 pickup repositories and ignores old listing costs", () => {
     for (const count of [1, 13]) {
       const serving = machine({
@@ -161,18 +170,16 @@ describe("the forge probe's floor", () => {
         })),
       });
       expect(
-        probeIntervals(serving, "systemd", { points: 2, requests: 13 }).map(
-          (p) => [p.minutes, p.floorSeconds],
-        ),
+        probeIntervals(serving, "systemd", signedIn(2, 13)).map((p) => [
+          p.minutes,
+          p.floorSeconds,
+        ]),
       ).toEqual([[1, 14.4]]);
     }
   });
 
   it("asks a person to look only where the file names an interval under the estimate's floor, not where a run grew", () => {
-    const grown = probeIntervals(machine(), "systemd", {
-      points: 30,
-      requests: 0,
-    });
+    const grown = probeIntervals(machine(), "systemd", signedIn(30));
     expect(grown.map((p) => [p.raised, p.needed])).toEqual([[true, false]]);
     const named = machine({
       probeIntervals: { forge: 60_000, linear: null, jira: null },
@@ -196,18 +203,60 @@ describe("the forge probe's floor", () => {
       ["forge", 1, false],
     ]);
     // 30 points a run: 30 × 3,600 / 500 = 216 seconds, 4 minutes.
-    const grown = probeIntervals(machine(), "systemd", {
-      points: 30,
-      requests: 0,
-    });
+    const grown = probeIntervals(machine(), "systemd", signedIn(30));
     expect(grown.map((p) => [p.minutes, p.raised])).toEqual([[4, true]]);
     expect(probeIntervals(machine({ changeProbe: false }), "systemd")).toEqual(
       [],
     );
-    const wider = probeIntervals(machine({ probeShare: 0.5 }), "systemd", {
-      points: 30,
-      requests: 0,
-    });
+    const wider = probeIntervals(
+      machine({ probeShare: 0.5 }),
+      "systemd",
+      signedIn(30),
+    );
     expect(wider.map((p) => [p.minutes, p.raised])).toEqual([[1, false]]);
+  });
+});
+
+describe("the forge's floor on a host serving several forge credentials", () => {
+  // Alice's run costs 30 points, bob's 60: 216 and 432 seconds on their own allowances.
+  const observed = {
+    "owner-alice": { points: 30, requests: 0, account: "GitHub account alice" },
+    "owner-bob": { points: 60, requests: 0, account: "GitHub account bob" },
+  };
+
+  it("computes each quota owner's floor on its own and binds on the largest", () => {
+    const spends = forgeSpends(observed);
+    expect(spends.map((s) => [s.owner, s.perRun])).toEqual([
+      ["owner-alice", 30],
+      ["owner-bob", 60],
+    ]);
+    const floor = floorSeconds(spends, "forge", 0.1);
+    // Not 90 points on one allowance (648 seconds): each owner's own.
+    expect(floor.seconds).toBe(432);
+    expect(floor.binds).toContain(
+      "60 GraphQL points a run on GitHub account bob",
+    );
+    // An owner's cost never falls under the estimate.
+    expect(
+      forgeSpends({ "owner-carol": { points: 0, requests: 0 } })[0]?.perRun,
+    ).toBe(2);
+  });
+
+  it("gives each owner's floor beside the interval, and none with one owner", () => {
+    const [forge] = probeIntervals(machine(), "systemd", observed);
+    expect([forge?.floorSeconds, forge?.minutes]).toEqual([432, 8]);
+    expect(forge?.owners?.map((o) => [o.account, o.floorSeconds])).toEqual([
+      ["GitHub account alice", 216],
+      ["GitHub account bob", 432],
+    ]);
+    expect(forge === undefined ? [] : ownerFloorLines(forge)).toEqual([
+      "  floor for GitHub account alice: 216s (30 GraphQL points a run against 500 an hour (probe_share 0.1 of 5,000))",
+      "  floor for GitHub account bob: 432s (60 GraphQL points a run against 500 an hour (probe_share 0.1 of 5,000))",
+    ]);
+    const [one] = probeIntervals(machine(), "systemd", {
+      "owner-alice": observed["owner-alice"],
+    });
+    expect(one?.owners).toBeUndefined();
+    expect(one === undefined ? ["none"] : ownerFloorLines(one)).toEqual([]);
   });
 });

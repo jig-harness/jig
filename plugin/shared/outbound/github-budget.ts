@@ -268,6 +268,8 @@ export interface ForgeOwner {
   owner: string;
   /** Whose allowance the record keeps, for a person (`OwnerResolution.account`); absent when no owner was resolved. */
   account?: string;
+  /** Whether the owner was established; `false` for the host's unverified record, absent when no owner was resolved. */
+  verified?: boolean;
   /** Tell the owner's resolver that GitHub refused the run for user `userId`'s allowance. */
   misattributed?: (userId: number) => void;
 }
@@ -300,10 +302,16 @@ export async function forgeOwner(
     return {
       owner: unverifiedOwner(host),
       account: unverifiedAccount(host),
+      verified: false,
       misattributed,
     };
   }
-  return { owner: found.owner, account: found.account, misattributed };
+  return {
+    owner: found.owner,
+    account: found.account,
+    verified: found.verified,
+    misattributed,
+  };
 }
 
 /** Resolve the login through quota-owner discovery. Undefined means discovery does not apply. */

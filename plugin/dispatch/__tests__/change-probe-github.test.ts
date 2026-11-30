@@ -334,3 +334,139 @@ process.stdout.write(head + JSON.stringify({ data }));
     }
   });
 });
+
+describe("the probe's GitHub search per credential", () => {
+  it("names the run's scope in GH_REPO, so the client picks its account, and names none for the signed-in account's run", () => {
+    const root = mkdtempSync(join(tmpdir(), "change-probe-scope-"));
+    try {
+      const bin = join(root, "bin");
+      mkdirSync(bin);
+      const calls = join(root, "calls.jsonl");
+      writeFileSync(calls, "");
+      writeFakeProgram(
+        join(bin, "gh"),
+        `#!/usr/bin/env bun
+const fs = require("node:fs");
+fs.appendFileSync(${JSON.stringify(calls)}, JSON.stringify(process.env.GH_REPO ?? null) + "\\n");
+const empty = { issueCount: 0, pageInfo: { hasNextPage: false, endCursor: null }, nodes: [] };
+process.stdout.write(JSON.stringify({ data: { rateLimit: { cost: 1, remaining: 4999 }, changed: empty, open: empty, r0: { nameWithOwner: "acme/web" } } }));
+`,
+      );
+      const source = [
+        `const { githubProbeForge } = await import(${JSON.stringify(resolve(import.meta.dir, "../lib/change-probe-github.ts"))});`,
+        'const scoped = await githubProbeForge.search(["acme/web"], "2026-11-07T09:50:00Z", [], "acme/web");',
+        'const signedIn = await githubProbeForge.search(["acme/web"], "2026-11-07T09:50:00Z", []);',
+        "console.log(JSON.stringify([scoped.ok, signedIn.ok]));",
+      ].join("\n");
+      const r = Bun.spawnSync([process.execPath, "-e", source], {
+        env: {
+          ...(process.env as Record<string, string>),
+          PATH: `${bin}${delimiter}${process.env.PATH ?? ""}`,
+          HOME: root,
+          // An inherited repository never picks the account of a run.
+          GH_REPO: "acme/elsewhere",
+        },
+        timeout: 30_000,
+      });
+      expectSpawnExit(r, 0);
+      expect(JSON.parse(r.stdout.toString())).toEqual([true, true]);
+      expect(
+        readFileSync(calls, "utf8")
+          .trim()
+          .split("\n")
+          .map((line) => JSON.parse(line)),
+      ).toEqual(["acme/web", null]);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("reads each account's repositories in its own run, admitted and recorded under that account's quota owner as the probe's", () => {
+    const root = mkdtempSync(join(tmpdir(), "change-probe-owners-"));
+    try {
+      const bin = join(root, "bin");
+      mkdirSync(bin);
+      const calls = join(root, "calls.jsonl");
+      writeFileSync(calls, "");
+      // The client picks alice's account for acme/a and bob's for acme/b, by GH_REPO.
+      writeFakeProgram(
+        join(bin, "gh"),
+        `#!/usr/bin/env bun
+const fs = require("node:fs");
+const args = process.argv.slice(2);
+const repo = process.env.GH_REPO ?? null;
+const who = repo === "acme/a" ? { login: "alice", id: 11 } : repo === "acme/b" ? { login: "bob", id: 22 } : { login: "default", id: 33 };
+fs.appendFileSync(${JSON.stringify(calls)}, JSON.stringify({ repo, user: args.includes("user") }) + "\\n");
+const head = args.includes("--include") ? "HTTP/2.0 200 OK\\nX-Ratelimit-Resource: graphql\\nX-Ratelimit-Limit: 5000\\nX-Ratelimit-Remaining: 4000\\n\\n" : "";
+if (args.includes("user")) { process.stdout.write(head.replace("graphql", "core") + JSON.stringify(who)); process.exit(0); }
+const empty = { issueCount: 0, pageInfo: { hasNextPage: false, endCursor: null }, nodes: [] };
+const cost = who.login === "alice" ? 3 : 5;
+process.stdout.write(head + JSON.stringify({ data: { rateLimit: { cost, remaining: 4000 }, changed: empty, open: empty, r0: { nameWithOwner: repo } } }));
+`,
+      );
+      const source = [
+        `const { githubProbeForge } = await import(${JSON.stringify(resolve(import.meta.dir, "../lib/change-probe-github.ts"))});`,
+        `const { probeGroups, readGroups } = await import(${JSON.stringify(resolve(import.meta.dir, "../lib/change-probe-credentials.ts"))});`,
+        `const { inProbe } = await import(${JSON.stringify(resolve(import.meta.dir, "../../shared/outbound/probe-share.ts"))});`,
+        `const { ledgerReport } = await import(${JSON.stringify(resolve(import.meta.dir, "../../shared/outbound/ledger.ts"))});`,
+        'const groups = await inProbe(() => probeGroups(["acme/a", "acme/b"], githubProbeForge));',
+        'const runs = await readGroups(groups, "2026-11-07T09:50:00Z", [], githubProbeForge);',
+        "console.log(JSON.stringify({ groups, runs, rows: ledgerReport().rows }));",
+      ].join("\n");
+      const {
+        JIG_FORGE_BUDGET: _off,
+        GH_TOKEN,
+        GITHUB_TOKEN,
+        ...outer
+      } = process.env;
+      const r = Bun.spawnSync([process.execPath, "-e", source], {
+        env: {
+          ...(outer as Record<string, string>),
+          PATH: `${bin}${delimiter}${process.env.PATH ?? ""}`,
+          HOME: root,
+          USERPROFILE: root,
+          XDG_CONFIG_HOME: join(root, ".config"),
+        },
+        timeout: 30_000,
+      });
+      expectSpawnExit(r, 0);
+      const out = JSON.parse(r.stdout.toString());
+      expect(
+        out.groups.map((g: { account: string; scope: string | null }) => [
+          g.account,
+          g.scope,
+        ]),
+      ).toEqual([
+        ["GitHub account alice", "acme/a"],
+        ["GitHub account bob", "acme/b"],
+      ]);
+      const owners = out.groups.map((g: { owner: string }) => g.owner);
+      expect(new Set(owners).size).toBe(2);
+      expect(out.runs.ok).toBe(true);
+      expect(
+        out.runs.value.map((run: { read: { cost: number } }) => run.read.cost),
+      ).toEqual([3, 5]);
+      const searches = readFileSync(calls, "utf8")
+        .trim()
+        .split("\n")
+        .map((line) => JSON.parse(line) as { repo: string; user: boolean })
+        .filter((call) => !call.user)
+        .map((call) => call.repo);
+      expect(searches).toEqual(["acme/a", "acme/b"]);
+      const probeRows = out.rows.filter(
+        (row: { caller: string; operation: string }) =>
+          row.caller === "probe" && row.operation === "ChangeProbe",
+      );
+      expect(
+        probeRows
+          .map((row: { owner: string; cost: number }) => [row.owner, row.cost])
+          .sort((a: [string, number], b: [string, number]) => a[1] - b[1]),
+      ).toEqual([
+        [owners[0], 3],
+        [owners[1], 5],
+      ]);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+});

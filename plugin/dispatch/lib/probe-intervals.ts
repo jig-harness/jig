@@ -5,7 +5,7 @@
  * applied run's cost (`change-probe.ts`).
  */
 import { detectScheduler } from "../../runtime/scheduler.ts";
-import { observedForgeSpend } from "./change-probe.ts";
+import { observedForgeSpends } from "./change-probe.ts";
 import type { MachineConfig } from "./machine-config.ts";
 import { type ProbeInterval, probeIntervals } from "./probe-floor.ts";
 
@@ -20,7 +20,7 @@ export function hostProbeIntervals(
   dir?: string,
 ): { intervals: ProbeInterval[]; unread: string | null } {
   const scheduler = detectScheduler();
-  const observed = observedForgeSpend(dir);
+  const observed = observedForgeSpends(dir);
   return {
     intervals: probeIntervals(
       machine,

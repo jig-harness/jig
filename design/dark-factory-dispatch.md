@@ -3272,11 +3272,10 @@ has reviewed the plan.
     `change_probe: true` and `false` read as before, and a map names an
     unknown service in its error. Usable alone: the forge's probe is
     bounded by its share, and a host can set its interval without a timer
-    override. Decided with it and left to a change of its own: a host that
-    serves several forge credentials runs the probe once for each, each
-    against its own quota owner ([#2200](https://github.com/jig-harness/jig/issues/2200)); until then only the
-    signed-in account's repositories are probed, and the report names the
-    ones it cannot see.
+    override. A host that serves several forge credentials runs the forge's
+    probe once for each, each run admitted and recorded against its own
+    quota owner, its floor computed per owner, and the report names, for
+    each credential, the repositories its account cannot see.
 16. **A Linear change probe.** The scope-level probe described above, its
     state, and its wake of every repository of the scope, the tick keeping
     its own changed-since mark. Checks `X-Complexity` against the derived cost on

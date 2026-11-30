@@ -81,7 +81,10 @@ describe("the probe's interval at install", () => {
   });
 
   /** `jig dispatch install`'s preview on a cron host whose last probe cost `points`, with `machine` as the machine file. */
-  function preview(points: number | string, machine: string): string {
+  function preview(
+    points: number | string | Record<string, unknown>,
+    machine: string,
+  ): string {
     const home = mkdtempSync(join(tmpdir(), "probe-install-"));
     try {
       const probeDir = join(
@@ -103,7 +106,9 @@ describe("the probe's interval at install", () => {
               updated: {},
               checks: {},
               slugs: {},
-              spend: { points, requests: 0 },
+              ...(typeof points === "number"
+                ? { spend: { points, requests: 0 } }
+                : points),
             }),
       );
       const source = [
@@ -149,6 +154,37 @@ describe("the probe's interval at install", () => {
       "change probe forge: configured 1m, floor 15s, installed every 1m\n",
     );
     expect(out).not.toContain("raised");
+  });
+
+  it("prints each quota owner's floor where the forge probe reads with several credentials", () => {
+    // Alice's run cost 30 points, bob's 60: 216 and 432 seconds, the larger binding.
+    const out = preview(
+      {
+        spend: { points: 60, requests: 0 },
+        spends: {
+          "owner-alice": {
+            points: 30,
+            requests: 0,
+            account: "GitHub account alice",
+          },
+          "owner-bob": {
+            points: 60,
+            requests: 0,
+            account: "GitHub account bob",
+          },
+        },
+      },
+      "repositories: []\n",
+    );
+    expect(out).toContain(
+      "change probe forge: configured 1m, floor 432s, installed every 10m: raised, since its floor is 432s (60 GraphQL points a run on GitHub account bob against 500 an hour",
+    );
+    expect(out).toContain(
+      "\n  floor for GitHub account alice: 216s (30 GraphQL points a run against 500 an hour (probe_share 0.1 of 5,000))\n",
+    );
+    expect(out).toContain(
+      "\n  floor for GitHub account bob: 432s (60 GraphQL points a run against 500 an hour (probe_share 0.1 of 5,000))\n",
+    );
   });
 
   it("says when the last run's cost does not read, and floors at the estimate", () => {

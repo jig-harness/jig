@@ -1784,13 +1784,16 @@ changed, under the rule `jig send`'s wakes follow (below), and of no other.
 A run with no change starts no tick. On GitHub that search is one
 GraphQL call for a single page of results (measured at 2 points of the 5,000
 an hour; further pages add calls and points), apart from the REST limit, made
-from outside every checkout, so the account `gh` uses there must see every
-repository: one it cannot see is named in each probe's output, and its
-changes wait for the sweep. A probe that cannot read the forge wakes
+from outside every checkout. Where `gh` picks its account by the repository
+a command addresses (a host serving several people's accounts), the search
+runs once for each account, each over the repositories that account is used
+for and kept to that account's allowance; one an account cannot see is named
+in the probe's output with the account, and its changes wait for the sweep. A probe that cannot read the forge wakes
 nothing, says why and exits `1`; the sweep runs on its own timer either way.
 Each probe request is recorded under the caller `probe` and kept inside
-`probe_share`: a request the budget or the forge refuses for a rate limit
-wakes nothing, says why and when it clears, and exits `0`, as does an
+`probe_share` of its account's allowance: a request the budget or the forge
+refuses for a rate limit skips that account's search (the others still wake
+what changed), says why and when it clears, and exits `0`, as does an
 applying probe that starts too soon after the last for a floor above its
 configured interval.
 Only one applying probe runs at a time: one that finds another running does

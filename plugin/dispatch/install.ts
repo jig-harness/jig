@@ -54,7 +54,7 @@ import {
   updateJob,
 } from "../runtime/scheduler.ts";
 import { probeRoot } from "./lib/change-probe.ts";
-import { probeLine } from "./lib/probe-floor.ts";
+import { ownerFloorLines, probeLine } from "./lib/probe-floor.ts";
 import { hostProbeIntervals } from "./lib/probe-intervals.ts";
 import {
   LOCAL_LOOP_DEFAULT_MS,
@@ -364,10 +364,12 @@ function printPreviews(
     }
     console.log(preview.value);
   }
-  for (const probe of probes.intervals)
+  for (const probe of probes.intervals) {
     console.log(
       `${probeLine(probe, true)}${probes.unread === null ? "" : `; the last run's cost could not be read (${probes.unread}), so the floor is the estimate's`}`,
     );
+    for (const line of ownerFloorLines(probe)) console.log(line);
+  }
   const note = localNote(changes.at(-1) as JobChange);
   if (note !== null) console.log(note);
   return true;

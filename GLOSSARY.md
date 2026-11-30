@@ -2185,7 +2185,8 @@ make, use the entry's term instead.
   last looked, so a scheduled reader runs soon after a change rather than at
   its next full run, without the forge having to call in. Jig's dispatcher
   probe makes one search a minute by default over every repository it
-  dispatches, inside its *probe share*, and wakes only the ticks of the
+  dispatches (one for each forge account it reads them with, on a host
+  serving several), inside its *probe share*, and wakes only the ticks of the
   repositories where a pull request was updated or its checks changed; a
   run with no change starts nothing.
 - **Sweep and what started a tick** — the sweep is the dispatcher's

@@ -21,6 +21,11 @@
  * probe keeps its last applied run's cost in its state, every page it read
  * counted), never below the estimate this module states, so a run that
  * grows past its estimate raises the floor from the next run.
+ *
+ * The forge's probe runs once for each forge credential the host serves
+ * (`change-probe-credentials.ts`), each run on its quota owner's allowance,
+ * so it keeps each owner's last cost and spends one `ProbeSpend` per owner:
+ * each owner's floor is its own, and the probe's is the largest of them.
  */
 import type { MachineConfig } from "./machine-config.ts";
 import { forgeProbeMs, type ProbeService } from "./probe-config.ts";
@@ -34,6 +39,8 @@ export interface ProbeSpend {
   service: ProbeService;
   /** The allowance's owner: probes naming the same owner and unit spend one allowance. */
   owner: string;
+  /** Whose allowance the owner's is, for a person; absent where the service has one owner. */
+  account?: string;
   /** The unit, as a person reads it (`GraphQL points`). */
   unit: string;
   perRun: number;
@@ -49,7 +56,9 @@ export function floorSeconds(
 ): { seconds: number; binds: string | null } {
   let seconds = 0;
   let binds: string | null = null;
-  for (const own of spends.filter((s) => s.service === service)) {
+  const forService = spends.filter((s) => s.service === service);
+  const owners = new Set(forService.map((s) => s.owner)).size;
+  for (const own of forService) {
     const together = spends.filter(
       (s) => s.owner === own.owner && s.unit === own.unit,
     );
@@ -59,7 +68,7 @@ export function floorSeconds(
     const floor = (perRun * 3_600) / room;
     if (floor <= seconds) continue;
     seconds = floor;
-    binds = `${n(perRun)} ${own.unit} a run${together.length > 1 ? ` (${together.length} probes on one allowance)` : ""} against ${n(room)} an hour (probe_share ${share} of ${n(own.allowance)})`;
+    binds = `${n(perRun)} ${own.unit} a run${together.length > 1 ? ` (${together.length} probes on one allowance)` : ""}${owners > 1 && own.account !== undefined ? ` on ${own.account}` : ""} against ${n(room)} an hour (probe_share ${share} of ${n(own.allowance)})`;
   }
   return { seconds, binds };
 }
@@ -94,6 +103,20 @@ export interface ProbeInterval {
    * the report's to say, and comes and goes with the runs.
    */
   needed: boolean;
+  /**
+   * Each quota owner's own floor, where the probe spends more than one
+   * owner's allowance (the forge's, on a host serving several forge
+   * credentials); absent with one.
+   */
+  owners?: OwnerFloor[];
+}
+
+/** One quota owner's floor under a probe's interval. */
+export interface OwnerFloor {
+  /** Whose allowance, for a person. */
+  account: string;
+  floorSeconds: number;
+  binds: string | null;
 }
 
 /**
@@ -107,6 +130,14 @@ export function probeLine(p: ProbeInterval, installed: boolean): string {
   return p.why.length === 0
     ? head
     : `${head}${p.raised ? ": raised" : ""}, since ${p.why.join("; ")}`;
+}
+
+/** What a person reads of each quota owner's floor under `p`, a line each; none where it spends one owner's allowance. */
+export function ownerFloorLines(p: ProbeInterval): string[] {
+  return (p.owners ?? []).map(
+    (o) =>
+      `  floor for ${o.account}: ${Math.ceil(o.floorSeconds)}s${o.binds === null ? "" : ` (${o.binds})`}`,
+  );
 }
 
 /** `ms` as a person reads a configured interval. */
@@ -167,44 +198,83 @@ const FORGE_SEARCH_POINTS = 2;
 /** GitHub's hourly allowance for a user, of GraphQL points. */
 const GITHUB_HOURLY_ALLOWANCE = 5_000;
 
-/** What the forge's last applied run spent, from its kept state; absent before any. */
+/** What the forge's last applied run spent on one quota owner's allowance, from its kept state. */
 export interface ObservedForgeSpend {
   points: number;
   requests: number;
+  /** Whose allowance, for a person; absent from older state. */
+  account?: string;
 }
 
-/** The probe spends GraphQL points. Older probe states also record REST listing costs. */
+/** What the forge's last applied run spent, by quota owner key; absent before any. */
+export type ObservedForgeSpends = Record<string, ObservedForgeSpend>;
+
+/**
+ * The probe spends GraphQL points: one spending for each quota owner its
+ * last applied run read with, each at least the estimate; the estimate on
+ * one owner before any run. Older probe states also record REST listing
+ * costs.
+ */
 export function forgeSpends(
-  observed?: ObservedForgeSpend | null,
+  observed?: ObservedForgeSpends | null,
 ): ProbeSpend[] {
-  return [
-    {
-      service: "forge",
-      owner: "github",
-      unit: "GraphQL points",
-      perRun: Math.max(FORGE_SEARCH_POINTS, observed?.points ?? 0),
-      allowance: GITHUB_HOURLY_ALLOWANCE,
-    },
-  ];
+  const owners = Object.entries(observed ?? {});
+  if (owners.length === 0)
+    return [
+      {
+        service: "forge",
+        owner: "github",
+        unit: "GraphQL points",
+        perRun: FORGE_SEARCH_POINTS,
+        allowance: GITHUB_HOURLY_ALLOWANCE,
+      },
+    ];
+  return owners.map(([owner, spent]) => ({
+    service: "forge",
+    owner,
+    ...(spent.account === undefined ? {} : { account: spent.account }),
+    unit: "GraphQL points",
+    perRun: Math.max(FORGE_SEARCH_POINTS, spent.points),
+    allowance: GITHUB_HOURLY_ALLOWANCE,
+  }));
+}
+
+/** Each owner's own floor, where `spends` holds more than one owner's; `undefined` with one. */
+function ownerFloors(
+  spends: readonly ProbeSpend[],
+  share: number,
+): OwnerFloor[] | undefined {
+  if (spends.length < 2) return undefined;
+  return spends.map((spend) => {
+    const floor = floorSeconds([spend], spend.service, share);
+    return {
+      account: spend.account ?? spend.owner,
+      floorSeconds: floor.seconds,
+      binds: floor.binds,
+    };
+  });
 }
 
 /** Each running probe's interval on this host: the forge's, while it is on. */
 export function probeIntervals(
   machine: MachineConfig,
   scheduler: SchedulerKind,
-  observed?: ObservedForgeSpend | null,
+  observed?: ObservedForgeSpends | null,
 ): ProbeInterval[] {
   const forge = forgeProbeMs(machine);
   if (forge === null) return [];
   const share = machine.probeShare ?? DEFAULT_PROBE_SHARE;
-  const floor = floorSeconds(forgeSpends(observed), "forge", share);
+  const spends = forgeSpends(observed);
+  const floor = floorSeconds(spends, "forge", share);
   const estimate = floorSeconds(forgeSpends(), "forge", share);
+  const owners = ownerFloors(spends, share);
   return [
     {
       ...probeInterval("forge", forge, floor, scheduler),
       needed:
         (machine.probeExplicit ?? []).includes("forge") &&
         estimate.seconds * 1000 > forge,
+      ...(owners === undefined ? {} : { owners }),
     },
   ];
 }
