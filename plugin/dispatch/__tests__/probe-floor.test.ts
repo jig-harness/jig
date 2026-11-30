@@ -10,7 +10,6 @@ import {
   CRON_MINUTES,
   cronMinutes,
   floorSeconds,
-  forgeSpends,
   type ProbeSpend,
   probeInterval,
   probeIntervals,
@@ -150,18 +149,23 @@ describe("the forge probe's floor", () => {
       ...fields,
     }) as MachineConfig;
 
-  it("estimates the search's points and one listing a pickup repository on a serving host, and takes a run that cost more", () => {
-    expect(forgeSpends(machine()).map((s) => [s.unit, s.perRun])).toEqual([
-      ["GraphQL points", 2],
-      ["core requests", 0],
-    ]);
-    const serving = machine({
-      serve: [{ name: "me", forge: ["me"], tracker: {} }],
-    });
-    expect(forgeSpends(serving).map((s) => s.perRun)).toEqual([2, 1]);
-    expect(
-      forgeSpends(serving, { points: 9, requests: 0 }).map((s) => s.perRun),
-    ).toEqual([9, 1]);
+  it("keeps the one-minute interval with 1 or 13 pickup repositories and ignores old listing costs", () => {
+    for (const count of [1, 13]) {
+      const serving = machine({
+        serve: [{ name: "me", forge: ["me"], tracker: {} }],
+        repositories: Array.from({ length: count }, (_, i) => ({
+          path: `/repo-${i}`,
+          stages: ["pickup"],
+          followupSince: null,
+          owner: true,
+        })),
+      });
+      expect(
+        probeIntervals(serving, "systemd", { points: 2, requests: 13 }).map(
+          (p) => [p.minutes, p.floorSeconds],
+        ),
+      ).toEqual([[1, 14.4]]);
+    }
   });
 
   it("asks a person to look only where the file names an interval under the estimate's floor, not where a run grew", () => {

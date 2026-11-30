@@ -45,7 +45,7 @@ const page = (
 
 describe("the probe's GitHub call", () => {
   it("holds both searches over every repository, and looks each one up", () => {
-    const query = probeQuery(SEARCHES, ["acme/web", "acme/api"]);
+    const query = probeQuery([...SEARCHES, "issues"], ["acme/web", "acme/api"]);
     expect(query).toContain(
       "changed: search(type: ISSUE, query: $changed, first: 100, after: $changedAfter)",
     );
@@ -55,15 +55,19 @@ describe("the probe's GitHub call", () => {
     expect(query).toContain(
       'r1: repository(owner: "acme", name: "api") { nameWithOwner }',
     );
+    expect(query).toContain("... on Issue { number updatedAt");
     expect(query).toContain("checkRunCountsByState { state count }");
     expect(query).not.toContain("contexts(first: 100)");
     expect(query).not.toContain("... on CheckRun");
     expect(
-      probeSearches(["acme/web", "acme/api"], "2026-11-07T10:00:00Z"),
+      probeSearches(["acme/web", "acme/api"], "2026-11-07T10:00:00Z", [
+        "acme/web",
+      ]),
     ).toEqual({
       changed:
         "is:pr repo:acme/web repo:acme/api updated:>=2026-11-07T10:00:00Z",
       open: "is:pr is:open repo:acme/web repo:acme/api",
+      issues: "is:issue repo:acme/web updated:>=2026-11-07T10:00:00Z",
     });
   });
 
@@ -180,7 +184,7 @@ describe("the probe's GitHub call", () => {
 });
 
 describe("the probe's GitHub search", () => {
-  it("pages a search past its first hundred results in a further call holding only that search", () => {
+  it("reads issue changes with the PRs at the same cost for 1 and 13 repos, with a second call only for the paged search", () => {
     const root = mkdtempSync(join(tmpdir(), "change-probe-github-"));
     try {
       const bin = join(root, "bin");
@@ -198,6 +202,7 @@ const has = (name) => args.some((a) => a.startsWith(name + "="));
 const pr = (n) => ({ number: n, updatedAt: "2026-11-07T10:00:00Z", repository: { nameWithOwner: "acme/web" }, commits: { nodes: [{ commit: { oid: "h" + n, statusCheckRollup: { state: "SUCCESS" } } }] } });
 const data = { rateLimit: { cost: 1, remaining: 4990 } };
 if (has("changed")) data.changed = { issueCount: 1, pageInfo: { hasNextPage: false, endCursor: null }, nodes: [pr(1)] };
+if (has("issues")) data.issues = { issueCount: 1, pageInfo: { hasNextPage: false, endCursor: null }, nodes: [pr(7)] };
 if (has("openAfter")) data.open = { issueCount: 1, pageInfo: { hasNextPage: false, endCursor: null }, nodes: [pr(3)] };
 else if (has("open")) data.open = { issueCount: 3, pageInfo: { hasNextPage: true, endCursor: "c1" }, nodes: [pr(1), pr(2)] };
 if (args.some((a) => a.includes("r0: repository"))) data.r0 = { nameWithOwner: "acme/web" };
@@ -206,39 +211,50 @@ process.stdout.write(JSON.stringify({ data }));
       );
       const source = [
         `const { githubProbeForge } = await import(${JSON.stringify(resolve(import.meta.dir, "../lib/change-probe-github.ts"))});`,
-        `console.log(JSON.stringify(await githubProbeForge.search(["acme/web"], "2026-11-07T09:50:00Z")));`,
+        `const repos = Array.from({length: Number(process.argv[1])}, (_, i) => i === 0 ? "acme/web" : "acme/repo-" + i);`,
+        `console.log(JSON.stringify(await githubProbeForge.search(repos, "2026-11-07T09:50:00Z", repos)));`,
       ].join("\n");
       const env: Record<string, string> = {
         ...(process.env as Record<string, string>),
         PATH: `${bin}${delimiter}${process.env.PATH ?? ""}`,
         HOME: root,
       };
-      const r = Bun.spawnSync([process.execPath, "-e", source], {
-        env,
-        timeout: 30_000,
-      });
-      expectSpawnExit(r, 0);
-      const read = JSON.parse(r.stdout.toString());
-      expect(read.ok).toBe(true);
-      expect(
-        read.value.changed.map((p: { number: number }) => p.number),
-      ).toEqual([1]);
-      expect(read.value.open.map((p: { number: number }) => p.number)).toEqual([
-        1, 2, 3,
-      ]);
-      expect([read.value.calls, read.value.cost, read.value.unseen]).toEqual([
-        2,
-        2,
-        [],
-      ]);
-      const made = readFileSync(calls, "utf8")
-        .trim()
-        .split("\n")
-        .map((line) => JSON.parse(line) as string[]);
-      expect(made).toHaveLength(2);
-      expect(made[1]?.some((a) => a.startsWith("changed="))).toBe(false);
-      expect(made[1]).toContain("openAfter=c1");
-      expect(made[1]?.some((a) => a.includes("r0: repository"))).toBe(false);
+      for (const count of [1, 13]) {
+        writeFileSync(calls, "");
+        const r = Bun.spawnSync(
+          [process.execPath, "-e", source, String(count)],
+          {
+            env,
+            timeout: 30_000,
+          },
+        );
+        expectSpawnExit(r, 0);
+        const read = JSON.parse(r.stdout.toString());
+        expect(read.ok).toBe(true);
+        expect(
+          read.value.changed.map((p: { number: number }) => p.number),
+        ).toEqual([1, 7]);
+        expect(
+          read.value.open.map((p: { number: number }) => p.number),
+        ).toEqual([1, 2, 3]);
+        expect([read.value.calls, read.value.cost, read.value.unseen]).toEqual([
+          2,
+          2,
+          Array.from({ length: count - 1 }, (_, i) => `acme/repo-${i + 1}`),
+        ]);
+        const made = readFileSync(calls, "utf8")
+          .trim()
+          .split("\n")
+          .map((line) => JSON.parse(line) as string[]);
+        expect(made).toHaveLength(2);
+        expect(
+          made[0]?.find((arg) => arg.startsWith("issues="))?.match(/repo:/g),
+        ).toHaveLength(count);
+        expect(made[1]?.some((a) => a.startsWith("issues="))).toBe(false);
+        expect(made[1]?.some((a) => a.startsWith("changed="))).toBe(false);
+        expect(made[1]).toContain("openAfter=c1");
+        expect(made[1]?.some((a) => a.includes("r0: repository"))).toBe(false);
+      }
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
