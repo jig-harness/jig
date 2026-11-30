@@ -1,7 +1,15 @@
 /** A run's private files are in dispatcher state, outside branch control. */
-import { closeSync, mkdirSync, openSync, rmSync, writeSync } from "node:fs";
+import {
+  closeSync,
+  mkdirSync,
+  openSync,
+  readFileSync,
+  rmSync,
+  writeSync,
+} from "node:fs";
 import { join } from "node:path";
 import { maskCredentials } from "../../../shared/credentials.ts";
+import { attempt } from "../../../shared/outcome.ts";
 import { stateRoot } from "../../receipts.ts";
 
 export function processRunDirectory(id: string): string {
@@ -260,6 +268,16 @@ export function openSpool(
 /** Retain bootstrap errors without keeping the tick's descriptors open. */
 export function openProcessStartupLog(id: string): number {
   return openOutput(id, "a");
+}
+
+/** The bounded tail a wrapper wrote before it accepted its launch request. */
+export function readProcessStartupLog(id: string): string {
+  const read = attempt(
+    "startup-log-unreadable",
+    "the process startup log",
+    () => readFileSync(join(processRunDirectory(id), "output.log"), "utf8"),
+  );
+  return read.ok ? read.value.slice(-4096) : "";
 }
 
 function openOutput(id: string, flags: "w" | "a"): number {

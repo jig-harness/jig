@@ -75,8 +75,10 @@ it("bounds a diagnostic to one line and leaves out the values it is told to", ()
   expect(diagnostic(`value ${SECRET} here`, omissions({ A: SECRET }))).toBe(
     `value ${OMITTED} here`,
   );
-  // Short values are words a diagnostic needs, not request contents.
-  expect(omissions({ LANG: "C", TERM: "dumb" })).toEqual([]);
+  expect(diagnostic("short abc123", omissions({ A: "abc123" }))).toBe(
+    "short [omitted]",
+  );
+  expect(diagnostic("abcdefghijk", ["abcdefgh", "defghijk"])).toBe(OMITTED);
 });
 
 it("names request preparation when the request cannot be prepared, without its contents", async () => {

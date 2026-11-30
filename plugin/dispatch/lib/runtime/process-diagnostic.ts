@@ -18,8 +18,6 @@ export type ProcessStep =
 
 /** How many characters of a diagnostic a recorded failure keeps. */
 export const DIAGNOSTIC_CHARS = 400;
-/** Shorter values are common words and paths' fragments, not request contents. */
-const OMIT_MIN_CHARS = 8;
 export const OMITTED = "[omitted]";
 
 /** What a run's diagnostic must never carry: its environment's values and its secrets. */
@@ -32,7 +30,7 @@ export function omissions(
     ...new Set(
       all.filter(
         (value): value is string =>
-          typeof value === "string" && value.length >= OMIT_MIN_CHARS,
+          typeof value === "string" && value.length > 0,
       ),
     ),
   ].sort((a, b) => b.length - a.length);
@@ -40,8 +38,27 @@ export function omissions(
 
 /** One bounded line of `text` with every omitted value and credential removed. */
 export function diagnostic(text: string, omit: readonly string[] = []): string {
-  let line = text;
-  for (const value of omit) line = line.split(value).join(OMITTED);
+  const ranges: Array<{ start: number; end: number }> = [];
+  for (const value of omit)
+    for (let start = text.indexOf(value); start >= 0; ) {
+      ranges.push({ start, end: start + value.length });
+      start = text.indexOf(value, start + 1);
+    }
+  ranges.sort((a, b) => a.start - b.start || b.end - a.end);
+  const merged: Array<{ start: number; end: number }> = [];
+  for (const range of ranges) {
+    const previous = merged.at(-1);
+    if (previous !== undefined && range.start < previous.end)
+      previous.end = Math.max(previous.end, range.end);
+    else merged.push({ ...range });
+  }
+  let last = 0;
+  let line = "";
+  for (const range of merged) {
+    line += text.slice(last, range.start) + OMITTED;
+    last = range.end;
+  }
+  line += text.slice(last);
   line = maskCredentials(line, "[redacted]")
     .replace(/[\p{Cc}\s]+/gu, " ")
     .trim();

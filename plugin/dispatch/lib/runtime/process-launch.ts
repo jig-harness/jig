@@ -1,7 +1,7 @@
 /** Start a headless wrapper outside the scheduled tick's service. */
 import { closeSync } from "node:fs";
 import { spawn } from "node:child_process";
-import { resolve } from "node:path";
+import { join, resolve } from "node:path";
 import { detectScheduler } from "../../../runtime/scheduler.ts";
 import { assertLinkedWorktree } from "../../../shared/orca-workspace/git.ts";
 import {
@@ -16,7 +16,11 @@ import {
   processEnvironment,
   type ProcessSettings,
 } from "./process-environment.ts";
-import { openProcessStartupLog } from "./process-spool.ts";
+import {
+  openProcessStartupLog,
+  processRunDirectory,
+  readProcessStartupLog,
+} from "./process-spool.ts";
 import { credentialOnlyVariables } from "../credential-env.ts";
 import { offerProcessRequest } from "./process-ipc.ts";
 import {
@@ -106,6 +110,7 @@ async function submit(
             `--unit=${processJobName(id)}`,
             "--collect",
             "--property=Type=exec",
+            `--property=StandardError=file:${join(processRunDirectory(id), "output.log")}`,
             "--",
             ...clean.map((arg) => arg.replace(/\$/g, () => "$$")),
           ]
@@ -216,7 +221,8 @@ export async function launchProcess(
             detail: stepFailure(
               step,
               "the service manager acknowledged the run but the wrapper did not accept its request",
-              "the run's startup log or the service manager's journal has the wrapper's own diagnostic",
+              diagnostic(readProcessStartupLog(record.id), omit) ||
+                "the run's startup log or the service manager's journal has the wrapper's own diagnostic",
             ),
           };
     } finally {

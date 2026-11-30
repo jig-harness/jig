@@ -87,7 +87,7 @@ export async function runProcessEntry(
     // A bootstrap with an expired or refused request has no wrapper to
     // write an exit. It still owns the scheduler job and must retire it.
     try {
-      const problem = await retireProcessJob(id, 5);
+      const problem = await retireProcessJob(id, 5, prepared.omit);
       if (problem !== null) report(problem);
     } catch (error) {
       report(

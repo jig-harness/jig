@@ -5,6 +5,7 @@ import { run } from "../../../shared/proc.ts";
 import type { RuntimeReceipt } from "./port.ts";
 import { diagnostic, stepFailure } from "./process-diagnostic.ts";
 import { processRunDirectory } from "./process-spool.ts";
+import { currentMs } from "../../../shared/time.ts";
 
 export function processJobName(id: string): string {
   return `jig-run-${id}`;
@@ -23,6 +24,7 @@ export function launchdCommand(id: string, argv: string[]): string[] {
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   const plist = join(dir, "run.plist");
   const args = argv.map((arg) => `<string>${xml(arg)}</string>`).join("");
+  const output = join(dir, "output.log");
   writeFileSync(
     plist,
     `<?xml version="1.0" encoding="UTF-8"?>
@@ -30,6 +32,7 @@ export function launchdCommand(id: string, argv: string[]): string[] {
 <plist version="1.0"><dict>
 <key>Label</key><string>${processJobName(id)}</string>
 <key>ProgramArguments</key><array>${args}</array>
+<key>StandardErrorPath</key><string>${xml(output)}</string>
 <key>RunAtLoad</key><true/>
 </dict></plist>
 `,
@@ -89,15 +92,24 @@ export async function retireLaunchdJob(
   job: string,
   timeoutSec: number,
   launchctl = "/bin/launchctl",
+  omit: readonly string[] = [],
 ): Promise<string | null> {
+  const deadline = currentMs() + timeoutSec * 1000;
   const removed = await run([launchctl, "bootout", job], { timeoutSec });
   if (removed.code === 0) return null;
+  const remainingMs = deadline - currentMs();
+  if (remainingMs <= 0)
+    return stepFailure(
+      "job retirement",
+      "the completed launchd job could not be removed and its absence could not be confirmed before the deadline",
+      diagnostic(removed.stderr || removed.stdout, omit),
+    );
   const probe = await run([launchctl, "print", job], {
-    timeoutSec,
+    timeoutSec: Math.max(0.001, remainingMs / 1000),
     stdout: "ignore",
   });
   if (probe.code === LAUNCHD_NO_SUCH_SERVICE && !probe.timedOut) return null;
-  const said = diagnostic(removed.stderr || removed.stdout);
+  const said = diagnostic(removed.stderr || removed.stdout, omit);
   const exit = removed.timedOut ? "no answer" : `exit ${removed.code}`;
   // launchd still holds the job: bootout's own diagnostic is the cause.
   if (probe.code === 0 && !probe.timedOut)
@@ -111,17 +123,23 @@ export async function retireLaunchdJob(
   return stepFailure(
     "job retirement",
     `the completed launchd job could not be removed (${exit}) nor its absence confirmed (print: ${checked})`,
-    diagnostic(`${said} ${probe.stderr}`),
+    diagnostic(`${said} ${probe.stderr}`, omit),
   );
 }
 
 export async function retireProcessJob(
   id: string,
   timeoutSec: number,
+  omit: readonly string[] = [],
 ): Promise<string | null> {
   if (process.platform !== "darwin") return null;
   const job = `gui/${process.getuid?.()}/${processJobName(id)}`;
-  const problem = await retireLaunchdJob(job, timeoutSec);
+  const problem = await retireLaunchdJob(
+    job,
+    timeoutSec,
+    "/bin/launchctl",
+    omit,
+  );
   if (problem !== null) return problem;
   rmSync(join(processRunDirectory(id), "run.plist"), { force: true });
   return null;
