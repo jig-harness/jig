@@ -380,21 +380,26 @@ function driveReserve(
   };
 }
 
-/** Why a pass of `kind` in `repo` waits on validation capacity; `null` when it fits. */
-export function validationHold(
+interface ValidationRefusal {
+  detail: string;
+  driveRoomGauge?: LineLoadGauge;
+}
+
+/** Why a pass waits and, for drive-room holds, the forecast that held it. */
+export function validationRefusal(
   load: ValidationLoad,
   line: number,
   kind: ValidationKind,
   pickupDeadlineMs: number,
   repo?: string,
   immediate = false,
-): string | null {
+): ValidationRefusal | null {
   // A launch setting the lock refuses fails validation whatever the lock's
   // occupancy, so it is judged before the occupancy reading.
   if (load.waitInvalid !== undefined)
-    return `waits on validation capacity: ${load.waitInvalid}`;
+    return { detail: `waits on validation capacity: ${load.waitInvalid}` };
   if (load.slotsInvalid !== undefined)
-    return `waits on validation capacity: ${load.slotsInvalid}`;
+    return { detail: `waits on validation capacity: ${load.slotsInvalid}` };
   const { demand } = load;
   if ("unread" in demand) return null;
   const state = {
@@ -406,60 +411,121 @@ export function validationHold(
   const own = forecast(state, kind, deadline, state.admittedRuns);
   if (own === null) return null;
   if (own.fill === null || own.fill > line)
-    return `waits on validation capacity: ${describe(state, own)}`;
+    return { detail: `waits on validation capacity: ${describe(state, own)}` };
   if (kind === "pickup") {
-    // Reserve this pickup and a drive in the pickup's window. The independent
-    // drive-window check only judges work committed before this pickup, which
-    // has not yet been admitted by its caller.
-    const reservedDemand = driveReserve(state, own.ownRuns);
-    const reserved = forecast(
-      state,
-      "drive",
-      0,
-      0,
-      reservedDemand,
-      own.waitWindowMs,
-    );
-    const drive = forecast(
-      state,
-      "drive",
-      state.driveDeadlineMs,
-      state.admittedRuns,
-    );
-    for (const result of [reserved, drive]) {
-      if (result !== null && (result.fill === null || result.fill > line))
-        return `waits on validation capacity to keep room for a drive: ${describe(state, result)}`;
-    }
+    const drive = driveRoomHold({ ...state, demand }, own, line);
+    if (drive !== null)
+      return {
+        detail: `waits on validation capacity to keep room for a drive: ${describe(state, drive)}`,
+        driveRoomGauge: forecastGauge(
+          state,
+          line,
+          drive,
+          "keeps room for a drive",
+        ),
+      };
   }
   return null;
 }
 
-/** A representative new pickup on the default deadline, before this tick spends capacity. */
+/** Why a launch waits on validation capacity, or null when it fits. */
+export function validationHold(
+  load: ValidationLoad,
+  line: number,
+  kind: ValidationKind,
+  pickupDeadlineMs: number,
+  repo?: string,
+  immediate = false,
+): string | null {
+  return (
+    validationRefusal(load, line, kind, pickupDeadlineMs, repo, immediate)
+      ?.detail ?? null
+  );
+}
+
+/** First drive-room forecast that would hold the representative pickup. */
+function driveRoomHold(
+  state: ValidationLoad & { demand: ValidationDemand },
+  own: ValidationForecast,
+  line: number,
+): ValidationForecast | null {
+  // Reserve the pickup and a drive in the pickup's window. The independent
+  // drive-window check judges only the work committed before this pickup.
+  const reserved = forecast(
+    state,
+    "drive",
+    0,
+    0,
+    driveReserve(state, own.ownRuns),
+    own.waitWindowMs,
+  );
+  if (reserved !== null && (reserved.fill === null || reserved.fill > line))
+    return reserved;
+  const drive = forecast(
+    state,
+    "drive",
+    state.driveDeadlineMs,
+    state.admittedRuns,
+  );
+  return drive !== null && (drive.fill === null || drive.fill > line)
+    ? drive
+    : null;
+}
+
+function gaugeReading(
+  share: number,
+  fill: number | null,
+  reads: string,
+): LineLoadGauge {
+  return {
+    gauge: "validation",
+    fill,
+    reads,
+    line: `${Math.round(share * 100)}% of validation capacity`,
+  };
+}
+
+function forecastGauge(
+  state: ValidationLoad,
+  share: number,
+  result: ValidationForecast,
+  window: string,
+): LineLoadGauge {
+  // A pass deadline can refuse a forecast even when its longest individual
+  // wait fits. Show that refusal above the line too.
+  const fill =
+    result.fill === null
+      ? Math.max(
+          1.01,
+          result.capacity > 0 ? result.required / result.capacity / share : 1,
+        )
+      : result.fill / share;
+  return gaugeReading(
+    share,
+    Math.min(fill, Number.MAX_SAFE_INTEGER),
+    `${describe(state, result)}; ${window}`,
+  );
+}
+
+/** Forecast a new pickup on the default deadline with this tick's admissions counted. */
 export function validationGauge(
   state: ValidationLoad,
   share: number,
 ): LineLoadGauge {
-  const line = `${Math.round(share * 100)}% of validation capacity`;
-  const result = forecast(state, "pickup", DEFAULT_PICKUP_DEADLINE_MS, 0);
   const invalid = state.waitInvalid ?? state.slotsInvalid;
-  const reads =
-    invalid !== undefined
-      ? invalid
-      : result === null
-        ? "unread" in state.demand
-          ? state.demand.unread
-          : "test lock unread"
-        : describe(state, result);
-  return {
-    gauge: "validation",
-    fill:
-      invalid !== undefined
-        ? // Refused outright, as an unfit forecast is: at the line.
-          1
-        : result === null
-          ? null
-          : Math.min((result.fill ?? share) / share, Number.MAX_SAFE_INTEGER),
-    reads,
-    line,
-  };
+  if (invalid !== undefined) return gaugeReading(share, 1, invalid);
+  const { demand } = state;
+  if ("unread" in demand) return gaugeReading(share, null, demand.unread);
+  const own = forecast(
+    state,
+    "pickup",
+    DEFAULT_PICKUP_DEADLINE_MS,
+    state.admittedRuns,
+  );
+  if (own === null) return gaugeReading(share, null, "test lock unread");
+  const pickup = forecastGauge(state, share, own, "pickup window");
+  const drive = driveRoomHold({ ...state, demand }, own, share);
+  if (drive === null) return pickup;
+  const room = forecastGauge(state, share, drive, "keeps room for a drive");
+  return (room.fill ?? 0) > (pickup.fill ?? 0) ? room : pickup;
 }

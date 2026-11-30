@@ -926,7 +926,7 @@ describe("the wait window a pass's validation has", () => {
       admittedRuns: 0,
     };
     expect(validationGauge(state, 1).reads).toBe(
-      "0 runs ahead, about 0 min at 1 concurrent runs of 2 min, capacity 30 in a 60 min wait window (default: the test stage's hour, LOCK_TIMEOUT unset)",
+      "0 runs ahead, about 0 min at 1 concurrent runs of 2 min, capacity 30 in a 60 min wait window (default: the test stage's hour, LOCK_TIMEOUT unset); pickup window",
     );
   });
 
