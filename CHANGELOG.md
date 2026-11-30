@@ -404,6 +404,48 @@ changes are marked **Breaking** and say what a consumer changes.
 - M0's skill-invocation fallback gate recognizes generated-file exemption banners
   within the first 5 lines after a leading frontmatter block of any length.
 
+## [0.336.2] - 2026-11-30
+
+### Fixed
+
+- The audit scored a repository with no automated pull-request reviewer as
+  `expected-absent` on M7's reviewer criteria, which counts as met, so it
+  could reach M7 Standard without a reviewer and was never told to add one.
+  M7's criteria now ask, at Standard, that at least one automated reviewer
+  start comment-only under a written precision bar (one already promoted shows its comment-only history and the bar it cleared; the starting posture and bar apply to every active reviewer or lens), and the criteria about
+  where that reviewer's runtime and policy come from and how it is promoted
+  to blocking are no longer met by having no reviewer; the lint that keeps a
+  reviewer workflow bearing a secret off fork code is a gap while no lint
+  runs, even with no privileged trigger in use. The
+  [criteria format's Scoring section](plugin/skills/audit/criteria/README.md#scoring)
+  says a practice not adopted yet is a gap whichever module asks for it,
+  names a missing automated reviewer among the cases that recur, and the
+  audit's survey and methodology guidance agree. A re-audit of a repository
+  with no reviewer shows these criteria as `absent`, an M7 gap under
+  Team/Standard. **Consumer action:** none.
+- Credential masking no longer leaves part of a value in clear when a quote
+  is left unclosed before the next credential assignment, when a value
+  continues past a backslash at the end of a line, when a quoted segment
+  after a bare prefix spans lines, or when another credential key is glued
+  into the value. The masker and the dispatcher's process spool now read
+  credential values with one shared grammar, so the spool never cuts its
+  output inside a value the masker would read on, and the `}` and `]` that
+  close a structure around a masked quoted value are kept. Where a value's
+  end is ambiguous, more is masked, never less, while the next assignment's
+  key stays readable and the lines after a `"TOKEN=$TOKEN"` or a JSON log
+  message survive. The grammar also keeps its continuation state beyond the
+  bounded bracket-depth stand-in and when an inferred enclosing quote is
+  followed by punctuation, preventing those paths from exposing a suffix.
+- The exact secrets a launch remembers for masking are no longer evicted
+  after 256 per process, so none a later record could print is forgotten
+  while the launch runs. Instead a provider account's credential command
+  whose output holds more than 256 distinct values is refused as
+  `unauthorized`, and none of that output is remembered: the launch fails
+  rather than run with that output only partly masked. Its output is read a
+  line at a time and reading stops at the first value over the limit, so a
+  command that floods its output cannot exhaust the dispatcher's memory
+  first.
+
 ## [0.336.1] - 2026-11-30
 
 ### Changed
@@ -12147,7 +12189,8 @@ warns.**
 - First packaged release of the `resolve-review-comments` skill, installed per
   worktree from a pinned release.
 
-[Unreleased]: https://github.com/jig-harness/jig/compare/v0.336.1...HEAD
+[Unreleased]: https://github.com/jig-harness/jig/compare/v0.336.2...HEAD
+[0.336.2]: https://github.com/jig-harness/jig/compare/v0.336.1...v0.336.2
 [0.336.1]: https://github.com/jig-harness/jig/compare/v0.336.0...v0.336.1
 [0.336.0]: https://github.com/jig-harness/jig/compare/v0.335.0...v0.336.0
 [0.335.0]: https://github.com/jig-harness/jig/compare/v0.334.0...v0.335.0
