@@ -5,16 +5,17 @@
  * sweep. At its interval (`change_probe`, a minute by default, raised to
  * its floor) its own timer runs `jig dispatch probe --apply`,
  * which reads every repository the machine file dispatches in one forge
- * call (`change-probe-github.ts`), compares what it read with what the last
+ * GraphQL request before pagination (`change-probe-github.ts`), compares what it read with what the last
  * probe saw, and wakes (`wake-tick.ts`, under `shared/wake.ts`'s rule) only
  * the repositories where something changed. A run with no change starts
  * no tick. A probe that cannot read the forge wakes nothing, keeps what it
  * saw and says why; the sweep runs on its own timer whatever the probe does.
  *
- * What it compares, per pull request (`slug#number`):
+ * What it compares, keyed by repository and number (`slug#number`):
  *
- * - **Updated.** Each pull request the forge reports updated inside the
- *   window, with its `updatedAt`. One the last probes did not see, or saw at
+ * - **Updated.** Every pull request and each served pickup repository’s
+ *   issues updated inside the window, with their `updatedAt`. An update
+ *   the last probes did not see, or saw at
  *   an earlier time, changed. The window starts `PROBE_OVERLAP_MS` before
  *   the last probe, so a change the forge's search index reports late is
  *   still found, and the probe keeps every time it saw inside the window,
@@ -83,7 +84,7 @@ const SLUG_TTL_MS = 24 * 3_600_000;
  */
 export const FLOOR_SLACK = 0.75;
 
-/** A pull request the forge reports updated inside the window. */
+/** A pull request or issue the forge reports updated inside the window. */
 export interface ChangedPr {
   slug: string;
   number: number;
@@ -114,17 +115,13 @@ export interface ProbeRead {
 
 /** The forge reads the probe makes; GitHub's is `githubProbeForge`. */
 export interface ProbeForge {
-  /** Issue updates for served pickups; read only on pickup-enabled repositories. */
-  issues?(
-    slugs: readonly string[],
-    since: string,
-  ): Promise<Outcome<{ changed: ChangedPr[]; calls: number }, "unreadable">>;
   /** The forge repository (`owner/name`) the checkout at `path` belongs to. */
   slug(path: string): Promise<Outcome<string, "unreadable">>;
-  /** The pull requests of `slugs` updated at or after `since`, and every open one's checks. */
+  /** Updated pull requests and open checks for `slugs`, plus updated issues for `pickups`. */
   search(
     slugs: readonly string[],
     since: string,
+    pickups: readonly string[],
   ): Promise<Outcome<ProbeRead, "unreadable">>;
 }
 
@@ -133,13 +130,13 @@ export interface ProbeState {
   v: 1;
   /** When the last probe that woke what it found read the forge, in epoch milliseconds. */
   probedAt: number;
-  /** Each pull request seen updated inside the window: `slug#number` to its `updatedAt`. */
+  /** Each pull request or issue seen updated inside the window: `slug#number` to its `updatedAt`. */
   updated: Record<string, string>;
   /** Each open pull request's head and checks: `slug#number` to `<head> <state> <digest of each check>`. */
   checks: Record<string, string>;
   /** Each checkout's forge repository, and when it was read. */
   slugs: Record<string, { slug: string; at: number }>;
-  /** What that probe's run cost: its search's GraphQL points and its listings' core requests; absent from a state kept before it. */
+  /** What that probe's search cost in GraphQL points; absent from older state. */
   spend?: ObservedForgeSpend;
 }
 
@@ -498,29 +495,23 @@ export async function probe(
 }
 
 /** The issue probe is bounded to the host's served pickup repositories. */
-async function readServedChanges(
+function servedPickupSlugs(
   machine: MachineConfig,
-  forge: ProbeForge,
   slugs: Record<string, { slug: string }>,
-  since: string,
-): Promise<Outcome<{ changed: ChangedPr[]; calls: number }, "unreadable">> {
-  if ((machine.serve?.length ?? 0) === 0 || forge.issues === undefined)
-    return ok({ changed: [], calls: 0 });
+): string[] {
+  if ((machine.serve?.length ?? 0) === 0) return [];
   const pickupPaths = new Set(
     machine.repositories
       .filter((r) => r.stages.includes("pickup"))
       .map((r) => r.path),
   );
-  const pickups = [
+  return [
     ...new Set(
       Object.entries(slugs)
         .filter(([path]) => pickupPaths.has(path))
         .map(([, value]) => value.slug),
     ),
   ];
-  return pickups.length === 0
-    ? ok({ changed: [], calls: 0 })
-    : await forge.issues(pickups, since);
 }
 
 /**
@@ -539,7 +530,7 @@ function tooSoon(
   const previous = kept.ok ? kept.value : null;
   if (previous === null) return null;
   const floor = floorSeconds(
-    forgeSpends(machine, previous.spend),
+    forgeSpends(previous.spend),
     "forge",
     machine.probeShare ?? DEFAULT_PROBE_SHARE,
   ).seconds;
@@ -594,14 +585,9 @@ async function probeOnce(
   };
   if (probed.length === 0) return ok(base);
   const since = searchTime(windowStart(previous, now));
-  const read = await inProbe(() => deps.forge.search(probed, since));
+  const pickups = servedPickupSlugs(machine, found.slugs);
+  const read = await inProbe(() => deps.forge.search(probed, since, pickups));
   if (!read.ok) return refusedOr(read.failure, base, since);
-  const issues = await inProbe(() =>
-    readServedChanges(machine, deps.forge, found.slugs, since),
-  );
-  if (!issues.ok) return refusedOr(issues.failure, base, since);
-  read.value.changed.push(...issues.value.changed);
-  read.value.calls += issues.value.calls;
   const decision = decide(previous, read.value, now);
   const report = reported(
     base,
@@ -620,7 +606,7 @@ async function probeOnce(
     updated: decision.updated,
     checks: decision.checks,
     slugs: found.slugs,
-    spend: { points: read.value.cost, requests: issues.value.calls },
+    spend: { points: read.value.cost, requests: 0 },
   });
   return ok(
     written.ok ? report : { ...report, unkept: written.failure.reason },

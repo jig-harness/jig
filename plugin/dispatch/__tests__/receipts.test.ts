@@ -11,7 +11,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import {
   bootId,
   decodeIdentity,
@@ -30,7 +30,7 @@ import {
   type TickReceipt,
   writeReceipt,
 } from "../receipts.ts";
-import { isoFromMs, isoOf } from "../../shared/time.ts";
+import { isoFromMs, isoOf, parseMs } from "../../shared/time.ts";
 
 const roots: string[] = [];
 function root(): string {
@@ -280,7 +280,107 @@ describe("pruneReceipts", () => {
     expect(removed).not.toContain(windowed);
     expect(previousFollowupSince("/a", dir)).toBe("2026-01-01T00:00:00Z");
   });
+
+  it("keeps the latest completed receipt past the retention when it names no repository", () => {
+    const dir = root();
+    const at = (day: string, completed: boolean) => {
+      const r = receipt(day, "/a", "");
+      r.repos = [];
+      r.completed = completed;
+      return writeReceipt(r, dir);
+    };
+    const earlier = at("2026-01-01", true);
+    const latest = at("2026-02-01", true);
+    const failed = at("2026-03-01", false);
+    const removed = pruneReceipts(parseMs("2026-06-01T00:00:00Z"), dir);
+    expect(removed).toEqual([earlier, failed]);
+    expect(receiptPaths(dir)).toEqual([latest]);
+  });
+
+  it("removes exactly what the retention rule removes when read over every receipt at once", () => {
+    // A seeded walk over repositories, windows, failed and unreadable ticks
+    // and days on both sides of the retention, against the rule read over
+    // every receipt at once.
+    let seed = 7;
+    let windows = 0;
+    let windowlessLatest = 0;
+    const next = (n: number) => {
+      seed = (seed * 48_271) % 2_147_483_647;
+      return seed % n;
+    };
+    for (let round = 0; round < 40; round++) {
+      const dir = root();
+      const repos = ["/a", "/b", "/c", "/d"];
+      for (let n = 0; n < 30; n++) {
+        const month = String(1 + next(6)).padStart(2, "0");
+        const day = String(1 + next(28)).padStart(2, "0");
+        const r = receipt(`2026-${month}-${day}`, "/a", "");
+        const [entry] = r.repos;
+        if (entry === undefined) continue;
+        r.completed = next(5) !== 0;
+        r.repos = repos
+          .filter(() => next(3) === 0)
+          .map((path) => ({
+            ...entry,
+            path,
+            followupSince:
+              [null, "", r.startedAt, r.startedAt][next(4)] ?? null,
+          }));
+        writeReceipt(r, dir);
+      }
+      // Some rounds put every receipt past the retention.
+      const now = parseMs(
+        `2026-${String(4 + (round % 6)).padStart(2, "0")}-01T00:00:00Z`,
+      );
+      const paths = receiptPaths(dir);
+      const latest = [...paths]
+        .reverse()
+        .map((path) => readReceipt(path))
+        .find((r) => r?.completed);
+      if (
+        latest !== undefined &&
+        latest !== null &&
+        !latest.repos.some((r) => r.followupSince)
+      )
+        windowlessLatest++;
+      for (const path of paths)
+        for (const repo of readReceipt(path)?.repos ?? [])
+          if (repo.followupSince) windows++;
+      const expected = removedAtOnce(paths, now, 30);
+      expect(pruneReceipts(now, dir, 30)).toEqual(expected);
+      expect(receiptPaths(dir)).toEqual(
+        paths.filter((path) => !expected.includes(path)),
+      );
+    }
+    // The walk must reach valid windows and a latest receipt without one.
+    expect(windows).toBeGreaterThan(0);
+    expect(windowlessLatest).toBeGreaterThan(0);
+  });
 });
+
+/** The receipts the prune removes, as it chose them reading every receipt at once. */
+function removedAtOnce(paths: string[], nowMs: number, days: number): string[] {
+  const keep = new Set<string>();
+  const named = new Set<string>();
+  const windowed = new Set<string>();
+  const completed = [...paths]
+    .reverse()
+    .map((path) => ({ path, receipt: readReceipt(path) }))
+    .filter((r) => r.receipt?.completed);
+  if (completed[0] !== undefined) keep.add(completed[0].path);
+  for (const { path, receipt } of completed)
+    for (const repo of receipt?.repos ?? []) {
+      if (!named.has(repo.path)) keep.add(path);
+      named.add(repo.path);
+      if (repo.followupSince && !windowed.has(repo.path)) keep.add(path);
+      if (repo.followupSince) windowed.add(repo.path);
+    }
+  const cutoff = nowMs - days * 86_400_000;
+  return paths.filter((path) => {
+    const day = parseMs(`${basename(dirname(path))}T00:00:00Z`);
+    return !keep.has(path) && day + 86_400_000 <= cutoff;
+  });
+}
 
 describe("takeTickLock", () => {
   it("lets one tick hold the lock and only its owner release it", () => {

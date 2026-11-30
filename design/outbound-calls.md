@@ -298,13 +298,29 @@ here.
 
 | Probe request | Unit | One run | An hour at the default interval | Against the limit | Basis |
 | --- | --- | --- | --- | --- | --- |
-| Forge: pull requests updated, and open ones' checks (one GraphQL search) | GraphQL points | 2 | 120 | 2.4% of 5,000 | Measured 2026-11-30 against the ledger: one dry run over fourteen repositories (four of them visible to the signed-in account) made five calls, this search one of them at 2 points by its own `rateLimit.cost`; each of the 23 searches the probe's timer made in the two hours before cost 2 points (46 in all). The second point is the open search's nested connections: GitHub counts `commits(last: 1)` and its `contexts(first: 1)` for each of up to 100 pull requests, 202 requests in all, which it divides by 100 and rounds to 2 |
-| Forge: issues updated, one listing per repository (`since`, 100 to a page) | Core requests | 1 per repository | 60 per repository | 1.2% of 5,000 for each repository | Measured 2026-11-30 in the same run: the other four calls, one listing of one page for each of the four repositories with the pickup stage, 1 core request each; a listing whose `since` moves each run is not a repeat of the last request, so no validator answers it for free |
+| Forge: pull requests updated, open checks, and issues updated in served pickup repositories (one GraphQL request) | GraphQL points | 2 before pagination | 120 | 2.4% of 5,000 | Measured in the [issue search comparison](#issue-search-comparison). The open-check search's nested connections account for most of the cost. |
 | Linear: items and comments updated since a time, for the scope's served people and the items its reading names (one request, `first: 1` for each) | Requests; complexity points | 1; about 5 | 60; about 300 | 2.4% of 2,500; 0.01% of 3,000,000 | Derived from Linear's formula (0.1 a property, 1 an object, a connection multiplies by its page size): about 60 at the `first: 50` the in-tick read asks for today |
 | Jira: issues updated since a time, for the scope's served people and named items (one search, one result) | Requests; points | 1; about 2 | 12 at 5 minutes; about 24 | About 0.04% of the 65,000 points an hour Atlassian publishes for apps on the global pool | Derived from Atlassian's formula (1 point a request, one more for each object returned); the search's own cost is not in Atlassian's table, and the quota of a person's token is not stated as an hourly figure, so the first live answer's headers decide |
 
 Both a service's units can bind; the floor below is taken from the one that
 does.
+
+### Issue search comparison
+
+On 2026-11-30, the majordomo dispatch host read Jig's own GitHub repository
+using the governed forge transport. Both reads used an update window starting
+at 01:40:47 UTC. The final comparison ran from 13:42:33 to 13:42:35 UTC.
+The REST listing and the issue search inside the pull-request GraphQL request
+each reported 48 issues, with identical issue numbers and update timestamps.
+Neither read needed another page. The GraphQL request that included the
+pull-request and open-check searches cost 2 points, and the REST listing
+cost 1 core request for the repository.
+
+Timeline events and issue edit timestamps in the sampled window covered
+comments, label changes, closes and body edits. An earlier comparison
+returned the same issue numbers with one timestamp that advanced between the
+two reads. The sample measures agreement on a historical window. The probe
+continues to overlap windows to catch updates that reach the index late.
 
 **How a probe is admitted.** Each request, each page of a paged read
 included, in this order, at the transport (for the forge, the `gh` client's
@@ -342,16 +358,14 @@ allowance count together, and a Jira scope joins them once its window is
 known). A run's cost is its observed one: each page a run reads is charged,
 and a run that grows past its estimate raises the floor from the next run
 rather than spending past the share unseen. The forge's probe keeps what its
-last applied run cost beside what it saw (its search's points and its
-listings' requests), and the floor takes that cost where it is above the
+last applied run cost in GraphQL points beside what it saw, and the floor takes that cost where it is above the
 figure in the table; where that floor is above the configured interval, an
 applying probe that starts less than three quarters of it after the last
 run asks nothing and says when it may, so a grown run slows the next
 whatever timer runs it, and a timer's own slack never skips a run the
 installed interval allows. With the figures above: the
-forge's search 15 seconds, each repository's issue listing 8 seconds for each
-repository (about 80 seconds for eleven; both reads belong to one probe run, so the
-raised interval governs the search and the listing alike), Linear's 15 seconds for one scope (a multiple of that for several scopes on one allowance), and
+forge's combined search floors at 14.4 seconds (one minute after rounding),
+Linear's at 15 seconds for one scope (a multiple of that for several scopes on one allowance), and
 Jira's 5 minutes, a fixed floor until its transport reads Jira's limit
 headers into a window. Each service's probe runs as its own job on its own timer, so an interval
 is whole minutes and the floor rounds up to one; where the scheduler is cron,
@@ -671,14 +685,10 @@ refused.
 
 ## Build order
 
-One pull request per remaining step.
+The remaining work is:
 
-- **The gates and the lens.**
-- **Probes in the budget**, steps 16 to 18 of the
-  [dispatcher's build order](dark-factory-dispatch.md#build-order): the
-  Linear and Jira probes, then the forge's issue changes in its search, on
-  the `probe` caller, the probe share and the floor step 15 built. They
-  wait for a person's review of that plan.
+- **The gates and the lens.** Add the outbound-boundary and query-cost gates,
+  then the review integration lens they require.
 
 ## Left out
 
