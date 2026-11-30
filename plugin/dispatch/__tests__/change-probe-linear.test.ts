@@ -48,6 +48,7 @@ import {
   ENTRY_TTL_MS,
   probeScopes,
   readLinearScopes,
+  retireLinearScopes,
   type ScopeEntry,
   scopeId,
   writeLinearScopes,
@@ -725,6 +726,26 @@ describe("the Linear scope register", () => {
     const report = await linearProbe(machine(), false, h.deps);
     expect(report.dropped).toEqual(["0000000000000000.json"]);
     expect(report.scopes).toHaveLength(2);
+  });
+
+  it("retires stale entries and entries for repositories no longer dispatched", () => {
+    const dir = tempDir();
+    writeLinearScopes(
+      [WEB, API, DESIGN],
+      {
+        [WEB]: entry("ENG"),
+        [API]: entry("ENG", [], T0 - ENTRY_TTL_MS - 1),
+        [DESIGN]: entry("DES"),
+      },
+      dir,
+    );
+    expect(retireLinearScopes([WEB], T0, dir)).toEqual(
+      ok([API, DESIGN].sort()),
+    );
+    const register = readLinearScopes(dir);
+    expect(register.ok && Object.keys(register.value.repositories)).toEqual([
+      WEB,
+    ]);
   });
 });
 

@@ -256,13 +256,17 @@ export function recordLinearScopes(
     if (
       tracker.adapter !== "linear" ||
       tracker.dispatchSource?.persistent === false ||
-      repo === undefined ||
-      credential === undefined
+      repo === undefined
     )
       return;
     const path = repo.repo.path;
     const reading = read.readings[i];
-    if (reading?.status !== "fulfilled") {
+    if (
+      credential === undefined ||
+      reading?.status !== "fulfilled" ||
+      reading.value.limited != null ||
+      reading.value.unavailable !== undefined
+    ) {
       unread.add(path);
       return;
     }

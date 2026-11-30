@@ -29,6 +29,7 @@ import { isRecord } from "../../shared/guards.ts";
 import { failed, ok, type Outcome } from "../../shared/outcome.ts";
 import { probeRoot } from "./change-probe.ts";
 import { readProbeFile, writeProbeFile } from "./probe-file.ts";
+import { releaseHolder, takeHolder } from "../../shared/wake.ts";
 
 /** How long an entry is probed after the tick that wrote it: past it, that tick has stopped. */
 export const ENTRY_TTL_MS = 24 * 3_600_000;
@@ -65,6 +66,7 @@ export function linearProbeRoot(root?: string): string {
 }
 
 const registerDir = (dir: string) => join(dir, "scopes");
+const registerLock = (dir: string) => join(dir, "scopes-lock");
 
 /** A scope's identity from its parts; the credential is already one-way. */
 export function scopeId(parts: {
@@ -174,6 +176,20 @@ export function writeLinearScopes(
   entries: Readonly<Record<string, ScopeEntry>>,
   dir: string = linearProbeRoot(),
 ): Outcome<void, "unwritten"> {
+  if (!takeHolder(registerLock(dir)))
+    return failed("unwritten", "the Linear scopes register is busy");
+  try {
+    return writeLinearScopesUnlocked(opened, entries, dir);
+  } finally {
+    releaseHolder(registerLock(dir));
+  }
+}
+
+function writeLinearScopesUnlocked(
+  opened: readonly string[],
+  entries: Readonly<Record<string, ScopeEntry>>,
+  dir: string,
+): Outcome<void, "unwritten"> {
   const unwritten: string[] = [];
   for (const path of new Set([...opened, ...Object.keys(entries)])) {
     const file = entryPath(dir, path);
@@ -198,6 +214,38 @@ export function writeLinearScopes(
   return unwritten.length === 0
     ? ok(undefined)
     : failed("unwritten", unwritten.join("; "));
+}
+
+/** Remove entries no current dispatcher can use, under the register's writer lock. */
+export function retireLinearScopes(
+  dispatched: readonly string[],
+  now: number,
+  dir: string = linearProbeRoot(),
+): Outcome<string[], "unreadable"> {
+  if (!takeHolder(registerLock(dir)))
+    return failed("unreadable", "the Linear scopes register is busy");
+  try {
+    const read = readLinearScopes(dir);
+    if (!read.ok) return read;
+    const active = new Set(dispatched);
+    const retired: string[] = [];
+    for (const [path, entry] of Object.entries(read.value.repositories)) {
+      if (active.has(path) && now - entry.at <= ENTRY_TTL_MS) continue;
+      try {
+        rmSync(entryPath(dir, path), { force: true });
+        retired.push(path);
+      } catch (error) {
+        return failed(
+          "unreadable",
+          `${entryPath(dir, path)} was not removed: ${error instanceof Error ? error.message : String(error)}`,
+          error,
+        );
+      }
+    }
+    return ok(retired.sort());
+  } finally {
+    releaseHolder(registerLock(dir));
+  }
 }
 
 /** One scope as the probe asks about it: every live entry's people, issues and repositories together. */

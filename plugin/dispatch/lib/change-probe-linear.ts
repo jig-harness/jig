@@ -62,6 +62,7 @@ import {
   probeScopes,
   type ProbeScope,
   readLinearScopes,
+  retireLinearScopes,
   type ScopeEntry,
 } from "./linear-scopes.ts";
 import type { MachineConfig } from "./machine-config.ts";
@@ -77,6 +78,8 @@ interface ScopeState {
   comments: string;
   /** Until when a rate limit holds the scope, epoch milliseconds. */
   heldUntil?: number;
+  /** The memberships this watermark covers, so an expanded scope rewinds once. */
+  members?: string[];
 }
 
 /** What the probe keeps for the next one. */
@@ -133,6 +136,8 @@ export interface LinearProbeReport {
   calls: number;
   /** Why the register did not read: no scope is probed. */
   unregistered?: string;
+  /** Entries retired because their repository is no longer dispatched or their tick stopped. */
+  retired?: string[];
   /** The register's files that did not read: their repositories are not probed. */
   dropped?: string[];
   /** Why the kept state was started over. */
@@ -163,12 +168,20 @@ function scopeStateOf(value: unknown): ScopeState | null {
     Number.isNaN(parseMs(comments))
   )
     return null;
+  const members = value.members;
+  if (
+    members !== undefined &&
+    (!Array.isArray(members) ||
+      !members.every((member) => typeof member === "string"))
+  )
+    return null;
   return {
     issues,
     comments,
     ...(typeof heldUntil === "number" && Number.isFinite(heldUntil)
       ? { heldUntil }
       : {}),
+    ...(members === undefined ? {} : { members: [...members] }),
   };
 }
 
@@ -201,6 +214,36 @@ function later(a: string, b: string | undefined): string {
   return b !== undefined && parseMs(b) > parseMs(a) ? b : a;
 }
 
+/** The watched memberships a scope watermark covers. Prefixes keep unlike values distinct. */
+function membersOf(scope: ProbeScope): string[] {
+  return [
+    ...scope.paths.map((path) => `path:${path}`),
+    ...scope.identities.map((identity) => `identity:${identity}`),
+    ...scope.keys.map((key) => `key:${key}`),
+  ].sort();
+}
+
+function expanded(scope: ProbeScope, kept: ScopeState | undefined): boolean {
+  const members = kept?.members;
+  return (
+    kept !== undefined &&
+    (members === undefined ||
+      membersOf(scope).some((member) => !members.includes(member)))
+  );
+}
+
+function stateFor(
+  scope: ProbeScope,
+  since: { issues: string; comments: string },
+  heldUntil?: number,
+): ScopeState {
+  return {
+    ...since,
+    members: membersOf(scope),
+    ...(heldUntil === undefined ? {} : { heldUntil }),
+  };
+}
+
 /** What one answer says changed. */
 function changesOf(answer: ScopeChangeAnswer): string[] {
   return [
@@ -219,6 +262,8 @@ function changesOf(answer: ScopeChangeAnswer): string[] {
 interface ScopeRun {
   report: LinearScopeReport;
   next: ScopeState | undefined;
+  /** The state before this request, retained when a changed scope's wake fails. */
+  askedFrom?: ScopeState;
   asked: boolean;
 }
 
@@ -287,6 +332,7 @@ function failedRun(
   since: { issues: string; comments: string },
   kept: ScopeState | undefined,
   error: unknown,
+  scope: ProbeScope,
 ): ScopeRun {
   if (isRateLimited(error))
     return {
@@ -297,12 +343,14 @@ function failedRun(
         reason: failureText(error),
         until: isoFromMs(error.resetAt),
       },
-      next: { ...since, heldUntil: error.resetAt },
+      next: stateFor(scope, since, error.resetAt),
       asked: true,
     };
   return {
     report: { ...base, status: "unread", since, reason: failureText(error) },
-    next: kept,
+    // Keep the first request's window too: otherwise a prolonged outage
+    // repeatedly moves the start forward and can miss a change between tries.
+    next: kept ?? stateFor(scope, since),
     asked: true,
   };
 }
@@ -318,9 +366,10 @@ async function probeScope(
   if (typeof probe !== "function") return probe;
   const base = { scope: scope.scope, team: scope.team, paths: scope.paths };
   const start = isoFromMs(now - FIRST_WINDOW_MS);
+  const rewind = expanded(scope, kept);
   const since = {
-    issues: kept?.issues ?? start,
-    comments: kept?.comments ?? start,
+    issues: rewind ? start : (kept?.issues ?? start),
+    comments: rewind ? start : (kept?.comments ?? start),
   };
   let answer: ScopeChangeAnswer;
   try {
@@ -328,7 +377,7 @@ async function probeScope(
       probe({ since, identities: scope.identities, keys: scope.keys }),
     );
   } catch (error) {
-    return failedRun(base, since, kept, error);
+    return failedRun(base, since, kept, error, scope);
   }
   const what = changesOf(answer);
   return {
@@ -338,10 +387,11 @@ async function probeScope(
       since,
       what,
     },
-    next: {
+    next: stateFor(scope, {
       issues: later(since.issues, answer.issue?.updatedAt),
       comments: later(since.comments, answer.comment?.updatedAt),
-    },
+    }),
+    askedFrom: stateFor(scope, since),
     asked: true,
   };
 }
@@ -443,7 +493,7 @@ async function applyRuns(
     // A scope whose wake did not record keeps the marks it asked from.
     const keep =
       recorded.get(id) === false
-        ? (run.report.since ?? previous?.scopes[id])
+        ? (run.askedFrom ?? previous?.scopes[id])
         : run.next;
     if (keep !== undefined) next[id] = keep;
   }
@@ -465,6 +515,10 @@ async function probeOnce(
   dir: string,
 ): Promise<LinearProbeReport> {
   const now = (deps.clock ?? systemClock).now();
+  const dispatched = machine.repositories
+    .filter((r) => r.stages.length > 0)
+    .map((r) => r.path);
+  const retired = apply ? retireLinearScopes(dispatched, now, dir) : null;
   const register = readLinearScopes(dir);
   if (!register.ok)
     return {
@@ -472,9 +526,6 @@ async function probeOnce(
       status: "probed",
       unregistered: register.failure.reason,
     };
-  const dispatched = machine.repositories
-    .filter((r) => r.stages.length > 0)
-    .map((r) => r.path);
   const scopes = probeScopes(register.value, dispatched, now);
   const kept = readLinearProbeState(dir);
   const previous = kept.ok ? kept.value : null;
@@ -494,6 +545,12 @@ async function probeOnce(
     ...(register.value.dropped.length === 0
       ? {}
       : { dropped: register.value.dropped }),
+    ...(retired?.ok && retired.value.length > 0
+      ? { retired: retired.value }
+      : {}),
+    ...(retired !== null && !retired.ok
+      ? { unregistered: retired.failure.reason }
+      : {}),
   };
   return apply ? applyRuns(runs, report, previous, deps, { dir, now }) : report;
 }
