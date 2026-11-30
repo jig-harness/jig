@@ -36,6 +36,12 @@ interface NameFinder {
   exec(text: string): NameMatch | null;
 }
 
+/** A half-open source range which contains a credential. */
+export interface CredentialRange {
+  start: number;
+  end: number;
+}
+
 /** Match one maximal name run as a quoted or bare credential assignment; `null` when it is not one. */
 function matchNameCandidate(
   text: string,
@@ -356,6 +362,39 @@ function exactSecrets(): string[] {
   return [...new Set([...remembered.keys(), ...named])].sort(
     (a, b) => b.length - a.length,
   );
+}
+
+/** Find credential-bearing source ranges without first rewriting their neighbours. */
+export function credentialRanges(text: string): CredentialRange[] {
+  const ranges: CredentialRange[] = [];
+  const addNamed = (finder: NameFinder) => {
+    const quoted = new RegExp(QUOTED, "y");
+    const plain = /\S+/y;
+    finder.lastIndex = 0;
+    for (let match = finder.exec(text); match; match = finder.exec(text)) {
+      const at = match.index + match[0].length;
+      const end = matchValueEnd(text, at, quoted, plain, true);
+      if (end < 0) continue;
+      ranges.push({ start: match.index, end });
+      finder.lastIndex = end;
+    }
+  };
+  addNamed(nameFinder(true));
+  addNamed(nameFinder(false));
+  const patterns = [
+    /\b(?:Bearer|Basic)\s+[A-Za-z0-9._~+/=-]{8,}/gi,
+    /\b(?:gh[pousr]_|github_pat_|sk-|xox[abp]-|lin_api_)[A-Za-z0-9_-]{8,}/g,
+    /\beyJ[A-Za-z0-9_-]{4,}\.[A-Za-z0-9_-]{4,}\.[A-Za-z0-9_-]*/g,
+  ];
+  for (const pattern of patterns)
+    for (let match = pattern.exec(text); match; match = pattern.exec(text))
+      ranges.push({ start: match.index, end: match.index + match[0].length });
+  for (const value of exactSecrets())
+    for (let start = text.indexOf(value); start >= 0; ) {
+      ranges.push({ start, end: start + value.length });
+      start = text.indexOf(value, start + 1);
+    }
+  return ranges;
 }
 
 /** Replace every occurrence of each of `values` (and of every secret this process holds) in `text` with `mark`. */
