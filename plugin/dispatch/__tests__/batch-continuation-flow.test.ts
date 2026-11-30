@@ -373,6 +373,84 @@ describe("a whole-batch question behind a carried anchor, through the tick's ord
   });
 });
 
+describe("a whole-batch answer while a member is held", () => {
+  it("is not taken until the member is free, then releases every member", async () => {
+    const dir = root();
+    const records = await questionedBatch(dir);
+    const question = plan(records).actions.find(
+      (a) => a.cause === "pickup-question",
+    );
+    if (question === undefined) throw new Error("no question was raised");
+    let sessions: Parameters<typeof stationPorts>[0]["sessions"] =
+      async () => ({
+        ok: true,
+        source: "test",
+        workspaces: [
+          {
+            ...(idleSessions.ok ? idleSessions.workspaces[0] : {}),
+            items: ["#13"],
+            agents: [{ state: "working" }],
+          },
+        ] as never,
+      });
+    const ports = {
+      ...stationPorts({
+        repo: {
+          path: "/work/example-repo",
+          slug: SLUG,
+          defaultBranch: "main",
+        },
+        enabled: new Set(["pickup"]),
+        section: {
+          states: ["todo"],
+          labels: { ...DEFAULT_LABELS, enabled: false },
+        } as unknown as DispatchSection,
+        shared: {} as SharedContext,
+        login: "drive-bot",
+        tracker: tracker().tracker,
+        issueRepository: SLUG,
+        links: {
+          itemsOf: () => null,
+          prsOf: (item) => (item === "#12" ? [{ number: 31, url: URL }] : []),
+        },
+        sessions: () => sessions(),
+        root: dir,
+      }),
+      trackerComments: async () =>
+        ok({ comments: [answer], own: { name: "Jig Factory", comments: [] } }),
+    };
+    const settle = async () => {
+      const report = reportOf({
+        actions: [
+          {
+            ...question,
+            framed: { decision, digest, at: "2026-11-14T15:00:00.000Z" },
+          },
+        ],
+      });
+      await settleStationAnswers(
+        SLUG,
+        report,
+        stationContextOf(SLUG, {
+          tracker: { adapter: "linear" },
+          links: { itemsOf: () => null, prsOf: () => [] },
+        }),
+        ports,
+        dir,
+      );
+      return report.actions[0]?.answered?.acted;
+    };
+    const waiting = await settle();
+    expect(waiting?.outcome).toBeNull();
+    expect(readEnded(RECORD, dir)?.record.releasedItems).toBeUndefined();
+    sessions = async () => ({ ok: true, source: "test", workspaces: [] });
+    expect(await settle()).toMatchObject({
+      outcome: "done",
+      detail: expect.stringContaining("released #13, #14"),
+    });
+  });
+});
+
 describe("a live pickup that took a continuation", () => {
   it("holds the rest of its scope from the pool while it runs, and frees it once it ends without claiming it", async () => {
     const dir = root();

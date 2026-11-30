@@ -58,7 +58,11 @@ import { rearmableStop, writeRearmBinding } from "./rearm-binding.ts";
 import { writeCommandLabel } from "./requests.ts";
 import type { SessionsReport, Workspace } from "./runtime/port.ts";
 import type { SharedContext } from "./shared-launches.ts";
-import type { BatchContinuation, StationPorts } from "./station-answers.ts";
+import type {
+  BatchContinuation,
+  StationPorts,
+  StepFailure,
+} from "./station-answers.ts";
 import { clearBlock } from "./stranded-holds.ts";
 import { joinedTo, retryable } from "./stuck-launches.ts";
 import { readTrackerAnswers } from "./tracker-answers.ts";
@@ -605,7 +609,7 @@ async function continueBatch(
   item: string,
   id: string,
   kept: CarriedAnchor | undefined,
-): Promise<Outcome<BatchContinuation, "refused">> {
+): Promise<Outcome<BatchContinuation, StepFailure>> {
   const anchor =
     kept === undefined ? await readAnchor(inputs, item, id) : ok(kept);
   if (!anchor.ok) return anchor;
@@ -615,7 +619,8 @@ async function continueBatch(
   const scope = left.value.left;
   // A member a session or a pending pickup holds now is not released yet, and a partial release would leave it held by this record once it frees, with the answer taken: wait for it.
   if (left.value.busy.length > 0)
-    return refused(
+    return failed(
+      "waiting",
       `${left.value.busy.join(", ")} of launch record ${id} is held by a session or a pending pickup; the answer waits until it is free so every member it holds is released together`,
     );
   if (scope.length === 0)

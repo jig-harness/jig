@@ -139,6 +139,17 @@ export function finishAnswer(
     );
 }
 
+/** Give back the claim on `row` of a step that has not taken effect, so the next tick runs it again. */
+export function unclaimAnswer(row: AnswerRow, root = stateRoot()): void {
+  stateDb(root)
+    .query(
+      `DELETE FROM station_answers
+       WHERE repo = ? AND target = ? AND key = ? AND digest = ? AND answer = ?
+         AND outcome IS NULL`,
+    )
+    .run(row.repo, row.target, row.key, row.digest, row.answer);
+}
+
 /** The row of an answer the tick already claimed; `null` when it has none. */
 export function actedAnswer(
   row: Omit<AnswerRow, "author" | "option">,

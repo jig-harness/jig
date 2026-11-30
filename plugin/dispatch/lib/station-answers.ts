@@ -71,6 +71,7 @@ import {
   claimAnswer,
   CONTINUATION_STEP,
   finishAnswer,
+  unclaimAnswer,
 } from "./station-answer-store.ts";
 import type { Action, RepoReport } from "./types.ts";
 import { currentMs, isoFromMs, parseMs } from "../../shared/time.ts";
@@ -281,7 +282,7 @@ export interface StationPorts {
   continueBatch?(
     item: string,
     record: string,
-  ): Promise<Outcome<BatchContinuation, "refused">>;
+  ): Promise<Outcome<BatchContinuation, StepFailure>>;
   detachCheckout(
     target: string,
     branch: string,
@@ -291,6 +292,9 @@ export interface StationPorts {
   rearmDrive(pr: number): Promise<Outcome<string, "refused">>;
   clearRecord(record: string): Promise<Outcome<string, "refused">>;
 }
+
+/** How a step can fail: `refused` ends the answer, `waiting` leaves it unclaimed so the next tick runs the step again. */
+export type StepFailure = "refused" | "waiting";
 
 const refused = (reason: string) => failed("refused", reason);
 
@@ -431,7 +435,7 @@ function dispatcherStep(
 async function sessionStep(
   action: Action & { cause: NeedCause },
   ports: StationPorts,
-): Promise<Outcome<string | BatchContinuation, "refused">> {
+): Promise<Outcome<string | BatchContinuation, StepFailure>> {
   if (action.cause === "followup-failed")
     return followupStep(action, ports, false);
   if (prOf(action.target) !== null)
@@ -565,7 +569,7 @@ async function stepOutcome(
   waitPr: string | undefined,
   run: { counted: PendingAnswer; row: AnswerRow; ports: StationPorts },
   root: string | undefined,
-): Promise<Outcome<string | BatchContinuation, "refused">> {
+): Promise<Outcome<string | BatchContinuation, StepFailure>> {
   const { counted, row, ports } = run;
   if (waitPr !== undefined)
     return holdPickupFromAnswer(row, action, counted, waitPr, root);
@@ -579,7 +583,7 @@ async function stepOutcome(
 }
 
 /** What a step's outcome says, and the continuation it made, if any. */
-function stepRead(outcome: Outcome<string | BatchContinuation, "refused">): {
+function stepRead(outcome: Outcome<string | BatchContinuation, StepFailure>): {
   detail: string;
   continued: BatchContinuation | null;
 } {
@@ -615,6 +619,16 @@ async function act(
     step === "hold" ||
     step === "inspect" ||
     step === "tag";
+  if (!outcome.ok && outcome.failure.code === "waiting") {
+    unclaimAnswer(row, root);
+    return {
+      option: choice,
+      author: counted.author,
+      answer: row.answer,
+      outcome: null,
+      detail,
+    };
+  }
   const ended = !outcome.ok ? "refused" : handedOff ? "held" : "done";
   const carry = outcome.ok ? carryOf(step, decision, counted, continued) : null;
   finishAnswer(row, ended, detail, carry, root);
