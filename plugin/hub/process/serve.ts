@@ -15,7 +15,7 @@
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { systemClock } from "../../shared/clock.ts";
-import { reportDroppedWith } from "../../shared/dropped.ts";
+import { type DropReporter, reportDroppedWith } from "../../shared/dropped.ts";
 import { attempt, failed, ok, type Outcome } from "../../shared/outcome.ts";
 import { currentIso } from "../../shared/time.ts";
 import type { ObservabilityPort } from "../core/observability.ts";
@@ -146,8 +146,15 @@ export async function startHub(
     clock: systemClock,
     observability,
   };
-  const reporter = dropReporter(observability);
-  const replaced = reportDroppedWith(reporter);
+  const own = dropReporter(observability);
+  let replaced: DropReporter | null = null;
+  let live = true;
+  // Once this hub stops, a hub that replaced this reporter and later puts it back still reaches what preceded it.
+  const reporter: DropReporter = (err, reason) => {
+    if (live) own(err, reason);
+    else replaced?.(err, reason);
+  };
+  replaced = reportDroppedWith(reporter);
   const scheduling = processScheduling({
     ports: base,
     runner,
@@ -173,6 +180,7 @@ export async function startHub(
     sqlite.close();
     rmSync(join(settings.database, SERVE_RECORD), { force: true });
     // Put back what it replaced only while its own reporter is the one installed.
+    live = false;
     const current = reportDroppedWith(replaced);
     if (current !== reporter) reportDroppedWith(current);
   };

@@ -473,6 +473,27 @@ function breaksOlderReaders(spec: DatabaseSpec, version: number): boolean {
 }
 
 /**
+ * What `openReader` answers from a connection this process already holds, or
+ * `null` when it must open the database afresh. A connection that stands at a
+ * version a step that is not additive lies ahead of is kept as it is, so the
+ * reader never migrates past the copy that owns the file; one the schema now
+ * refuses is refused again, and a read-only one that could now be migrated
+ * safely is dropped.
+ */
+function reusableReader(
+  db: Database,
+  spec: DatabaseSpec,
+  readOnly: boolean,
+): Outcome<Database, OpenCode> | null {
+  const inspected = inspectDatabase(db, spec);
+  if (inspected.refusal !== null) return readOnly ? inspected.refusal : null;
+  if (!readOnly && !inspected.write) return null;
+  if (!inspected.write || breaksOlderReaders(spec, userVersion(db)))
+    return ok(db);
+  return null;
+}
+
+/**
  * The database at `spec.path` for a process that only reads it, held as
  * `openDatabase` holds its connection. It is migrated as `openDatabase`
  * migrates it while every step it is behind is additive, since an older copy
@@ -486,9 +507,17 @@ function breaksOlderReaders(spec: DatabaseSpec, version: number): boolean {
 export function openReader(spec: DatabaseSpec): Outcome<Database, OpenCode> {
   const sourceRefusal = sourceDatabaseRefusal(spec.path);
   if (sourceRefusal !== null) return sourceRefusal;
-  if (connections.get(spec.path)?.readOnly === true) {
+  const held = connections.get(spec.path);
+  if (held !== undefined) {
     const reused = cached(spec.path);
-    if (reused !== null) return ok(reused);
+    if (reused !== null) {
+      const kept = reusableReader(reused, spec, held.readOnly === true);
+      if (kept !== null) return kept;
+      if (held.readOnly === true) {
+        reused.close();
+        connections.delete(spec.path);
+      }
+    }
   }
   if (!connections.has(spec.path)) {
     const probed = openReadOnly(spec);

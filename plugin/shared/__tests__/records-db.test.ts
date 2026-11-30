@@ -341,6 +341,16 @@ describe("openReader", () => {
     closeDatabase(path);
   });
 
+  it("keeps a writable connection opened by an older list behind a step that is not additive", () => {
+    const path = fresh();
+    expect(openDatabase({ path, migrations: [V1] }).ok).toBe(true);
+    const opened = openReader({ path, migrations: [V1, V2_BREAKING] });
+    expect(opened.ok).toBe(true);
+    expect(schemaVersion(path)).toBe(1);
+    expect(meta(path)).toMatchObject({ version: 1, min_reader: 1 });
+    closeDatabase(path);
+  });
+
   it("refuses a database that needs a newer reader, as openDatabase does", () => {
     const path = fresh();
     expect(openDatabase({ path, migrations: [V1, V2_BREAKING] }).ok).toBe(true);

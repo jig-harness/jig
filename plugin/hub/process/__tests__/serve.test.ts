@@ -289,3 +289,33 @@ test("a started hub reports each error dropped on purpose through its observabil
     1,
   );
 });
+
+test("hubs that stop out of installation order leave the reporter that preceded both", async () => {
+  const seen: string[] = [];
+  const before = (_err: unknown, reason: string) => seen.push(reason);
+  reportDroppedWith(before);
+  const begin = async () => {
+    const stop = new AbortController();
+    stops.push(stop);
+    const started = await startHub({
+      settings: settingsIn(SOCKET_FEED),
+      identity,
+      stop: stop.signal,
+      observability: fakePorts().observability,
+      jobs: {
+        module: new URL("./slow-jobs.ts", import.meta.url).href,
+        names: JOB_NAMES,
+      },
+    });
+    if (!started.ok) throw new Error(started.failure.reason);
+    return { stop, stopped: started.value.stopped };
+  };
+  const a = await begin();
+  const b = await begin();
+  a.stop.abort();
+  await a.stopped;
+  b.stop.abort();
+  await b.stopped;
+  dropped(new Error("later"), "after both hubs");
+  expect(seen).toEqual(["after both hubs"]);
+});
