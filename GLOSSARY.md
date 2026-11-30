@@ -2727,7 +2727,7 @@ make, use the entry's term instead.
   Orca is its first implementation
   ([ADR-0011](docs/adr/ADR-0011-the-dispatcher-targets-orca-first.md)); a
   *workspace runtime* becomes another by implementing the same methods. The
-  planned *process runtime* implements them with no workspace app at all.
+  *process runtime* implements them with no workspace app at all.
 - **Program status** — the state a program reports to its own terminal
   through [OSC (Operating System Command) 7501](https://www.superlogical.com/rex/docs/build/program-status):
   `idle`, `working`, `blocked`, `done` or `error`. A blocked report can say
@@ -2771,10 +2771,13 @@ make, use the entry's term instead.
   ([plugin/README.md](plugin/README.md#the-closing-report)).
 - **Process runtime** — a *session runtime* that runs a *headless pass* as
   a plain managed process in a git worktree Jig opens itself, with no
-  terminal and no desktop app; a host chooses it in its machine dispatch
-  file. Designed in
-  [design/dispatched-sessions.md](design/dispatched-sessions.md#the-process-runtime),
-  [ROADMAP.md](ROADMAP.md) item 51.
+  terminal and no desktop app, through the host's service manager. It runs
+  on Linux and macOS; a native Windows host dispatches through Orca. A host
+  chooses it with `runtime: process` in its
+  [machine dispatch file](plugin/CONFIGURATION.md#the-machines-dispatch-file);
+  Orca stays the default until the process runtime has run on a
+  dispatching host. Its design is in
+  [design/dispatched-sessions.md](design/dispatched-sessions.md#the-process-runtime).
 - **Factory identity** — the tracker user a repository assigns an item to
   when the *dispatcher* should pick it up. An item assigned to it and in
   one of the repository's dispatch states is started, when a person with
