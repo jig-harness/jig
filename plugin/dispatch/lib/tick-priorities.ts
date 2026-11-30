@@ -3,8 +3,11 @@
  * ([design](../../../design/priorities-and-overview.md#computed-ranking-proposes-a-shortlist)).
  * After each repository's plan, on the host that owns the repository, it
  * builds the tracker snapshot from the pickups the tick already read (no
- * further tracker call), reads the repository record and the host's weights
- * file again and keeps them for the tick (`preparePriorities`). Once every
+ * further tracker call), reads the repository record, the host's individual
+ * priorities file and its weights file again and keeps them for the tick
+ * (`preparePriorities`). A valid individual file that names the repository
+ * overrides its record on this host, and an invalid one blocks objective
+ * allocation rather than fall back to it (`shared/priorities/local.ts`). Once every
  * repository is planned, `rankPriorities` opens the week (writing the
  * completed week's row once), records the lanes' ready transitions once for
  * the host, from the union of every prepared repository's ready lanes, then
@@ -38,6 +41,12 @@ import {
 } from "../../shared/priorities/weights.ts";
 import { classify } from "../../shared/priorities/classify.ts";
 import {
+  effectiveRecords,
+  localPrioritiesPath,
+  type LocalPrioritiesRead,
+  readLocalPriorities,
+} from "../../shared/priorities/local.ts";
+import {
   type ItemClass,
   openWeek,
   pruneCharges,
@@ -66,10 +75,20 @@ export interface PrioritiesReport {
   record: Omit<PrioritiesRecordRead, "record" | "complete"> & {
     revision: number | null;
   };
+  /** The host's individual priorities file, when one is present: where it is, its revision, whether it governed this repository's allocation, and why it blocks allocation. */
+  local?: LocalPrioritiesPart;
   weights: { source: string; problems: string[] };
   ranking: RankerOutput;
   /** Under the host's `priorities.enforce`: the order the pickups start in, and the pickups the ranking held back. */
   enforced?: EnforcedOrder;
+}
+
+/** The individual priorities file's part of a report. */
+export interface LocalPrioritiesPart {
+  source: string;
+  revision: number | null;
+  governs: boolean;
+  blocked: string | null;
 }
 
 /** What the ranking reads from the tick. */
@@ -102,6 +121,8 @@ export interface PreparedPriorities {
   snapshot: TrackerSnapshot;
   records: RankerInput["records"];
   allocationBlocked: string | null;
+  /** The individual priorities file's part of the report; absent when there is no file. */
+  local?: LocalPrioritiesPart;
   stateRoot?: string;
 }
 
@@ -117,6 +138,13 @@ export function preparePriorities(
       input.nowMs,
       input.deadlineMs,
     );
+    const local = readLocalPriorities(localPrioritiesPath(input.env));
+    const effective = effectiveRecords(
+      local,
+      { slug: input.slug, scope: input.scope, record: read.record },
+      read.blocked,
+    );
+    const part = localPart(local, effective);
     return {
       report,
       slug: input.slug,
@@ -127,14 +155,30 @@ export function preparePriorities(
         readAt: currentIso(),
         items: snapshotItems(input, notStarted(report)),
       },
-      records: read.record === null ? [] : [read.record],
-      allocationBlocked: read.blocked,
+      records: effective.records,
+      allocationBlocked: effective.blocked,
+      ...(part === null ? {} : { local: part }),
       ...(input.stateRoot === undefined ? {} : { stateRoot: input.stateRoot }),
     };
   } catch (error) {
     report.priorities = failedPart(error, input.enforce === true);
     return null;
   }
+}
+
+/** The report's part for the individual file; `null` when there is none. */
+function localPart(
+  local: LocalPrioritiesRead,
+  effective: ReturnType<typeof effectiveRecords>,
+): LocalPrioritiesPart | null {
+  if (local.state === "absent") return null;
+  return {
+    source: local.path,
+    revision: local.state === "valid" ? local.record.revision : null,
+    governs: effective.governs,
+    blocked:
+      local.state === "invalid" || effective.governs ? effective.blocked : null,
+  };
 }
 
 /**
@@ -245,6 +289,7 @@ function rankOne(
       lastValid: p.read.lastValid,
       revision: p.read.record?.revision ?? null,
     },
+    ...(p.local === undefined ? {} : { local: p.local }),
     weights: { source: p.weights.source, problems: p.weights.problems },
     ranking: output,
   };

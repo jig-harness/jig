@@ -4,8 +4,10 @@
  * lifecycle verbs' install, uninstall, status, doctor and receipts, built
  * from `install.ts` and `receipts.ts`. Its own checks for `jig doctor` are
  * that its machine file reads, that Orca, the session runtime it works
- * through, resolves where its timer runs, and that no tick of the last day
- * ran without a tracker credential (`lib/keyless-doctor.ts`).
+ * through, resolves where its timer runs, that no tick of the last day
+ * ran without a tracker credential (`lib/keyless-doctor.ts`), and that the
+ * host's individual priorities file, when there is one, is one a tick uses
+ * (`localPrioritiesCheck`).
  *
  * Its opt-in is the machine file (`~/.jig/dispatch.yaml`): the timer starts
  * drives on the accounts that file names, so `jig install` with no component
@@ -44,6 +46,10 @@ import {
   readMachineConfig,
 } from "./lib/machine-config.ts";
 import { lastTick } from "./receipts.ts";
+import {
+  localPrioritiesPath,
+  readLocalPriorities,
+} from "../shared/priorities/local.ts";
 
 /**
  * The tick's job, by its names, arguments and deadline: what `jig run` runs
@@ -98,6 +104,36 @@ function orcaCheck(job: InstalledJob | null): DoctorCheck {
       };
 }
 
+/**
+ * Whether a tick can use the host's individual priorities file: absent (no
+ * override) passes, and so does a valid individual record; a file the tick
+ * would refuse fails, since it blocks objective allocation on the host.
+ */
+export function localPrioritiesCheck(
+  env: Record<string, string | undefined>,
+): DoctorCheck {
+  const id = "dispatch:priorities-local";
+  const read = readLocalPriorities(localPrioritiesPath(env));
+  if (read.state === "absent")
+    return {
+      id,
+      status: "pass",
+      detail: `${read.path} is ${read.why}: each repository's own priorities record applies`,
+    };
+  if (read.state === "valid")
+    return {
+      id,
+      status: "pass",
+      detail: `${read.path} reads: an individual record, revision ${read.record.revision}, that overrides the record of each repository it names on this host`,
+    };
+  return {
+    id,
+    status: "fail",
+    detail: `${read.why}; it blocks objective allocation on this host`,
+    fix: `fix or remove ${read.path} (CONFIGURATION.md, the host's individual priorities file), then check it with the priorities skill's validate --local`,
+  };
+}
+
 async function doctor({ job }: DoctorContext): Promise<DoctorCheck[]> {
   const id = "dispatch:machine-file";
   const path = machineConfigPath(job?.env ?? process.env);
@@ -127,6 +163,7 @@ async function doctor({ job }: DoctorContext): Promise<DoctorCheck[]> {
         fix: `write ${path} (CONFIGURATION.md's section on the machine's dispatch file), or remove the timer with jig uninstall dispatch --machine`,
       };
   }
+  const local = localPrioritiesCheck(job?.env ?? process.env);
   if (file.status === "skip" && job === null)
     return [
       file,
@@ -135,9 +172,10 @@ async function doctor({ job }: DoctorContext): Promise<DoctorCheck[]> {
         status: "skip",
         detail: "the dispatcher is not set up on this machine",
       },
+      local,
     ];
   // The ticks of the last day that had no tracker credential, with their callers.
-  return [file, orcaCheck(job), keylessCheck({ nowMs: currentMs() })];
+  return [file, orcaCheck(job), keylessCheck({ nowMs: currentMs() }), local];
 }
 
 export const dispatchComponent: Component<DispatchArguments> = {

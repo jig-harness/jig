@@ -18,7 +18,6 @@
  * against the work in flight (`overlap-plan.ts`), to order their launch attempts.
  */
 import { slotTable } from "./accounts.ts";
-import { inPrOpen } from "./stalled-pr.ts";
 import { driversOf } from "./host-drivers.ts";
 import { planSteers, readNudges, settlePending } from "./actions/steer.ts";
 import {
@@ -30,12 +29,13 @@ import { planFailureNotices } from "./failure-notices.ts";
 import { readOutcomes, settleFollowups } from "./followup-outcomes.ts";
 import { readReleases, reconcileReleases } from "./followup-releases.ts";
 import { readIdle, updateIdle } from "./idle.ts";
+import { continuationScopeKeys } from "./station-answer-store.ts";
 import { type ReadRecord, settledEnds } from "./launches.ts";
 import { holdBack, type PlanInput, planTick } from "./plan.ts";
 import type { SessionsReport } from "./runtime/port.ts";
 import { deadlineOf, type TickContext } from "./tick-context.ts";
 import type { RepoObservation } from "./tick-observe.ts";
-import type { ClaimedItem, RepoReport } from "./types.ts";
+import type { RepoReport } from "./types.ts";
 import { judgesOrders, orderByStewardRecords } from "./steward-orders.ts";
 import type { Tracker } from "../../skills/do-item/scripts/lib/tracker/port.ts";
 import { bodyLinker } from "../../skills/do-item/scripts/lib/linked-pr.ts";
@@ -369,6 +369,7 @@ function planRepo(
     retried: settledEnds(),
     rerunsHeld: context.rerunsHeld ?? null,
     idleSince: readIdle(repo),
+    scopedItems: continuationScopeKeys(repo),
     nowMs,
   });
   report.actions.push(...plan.actions);
@@ -424,30 +425,7 @@ function planRepo(
     undefined,
     new Set(input.claimed.filter((c) => c.served === true).map((c) => c.key)),
     input.partial === true,
-    carriedAnchors(plan.quiet, input.claimed, input.prOpen),
   );
-}
-
-/**
- * The claimed items whose work an open pull request carries: the quiet rows
- * the plan reported for one, and each item resting in the repository's
- * `pr_open` state, whether or not a pull request was matched to it.
- */
-export function carriedAnchors(
-  quiet: readonly { class: string; target: string }[],
-  claimed: readonly ClaimedItem[],
-  prOpen: StalledPrInput | undefined,
-): Set<string> {
-  const carried = new Set(
-    quiet
-      .filter(
-        (q) => q.class === "claimed-carried" || q.class === "claimed-pr-open",
-      )
-      .map((q) => q.target),
-  );
-  if (prOpen === undefined) return carried;
-  for (const c of claimed) if (inPrOpen(c, prOpen)) carried.add(c.key);
-  return carried;
 }
 
 /**

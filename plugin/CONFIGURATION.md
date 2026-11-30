@@ -1590,8 +1590,8 @@ not an identity or command the session invents. Its
 [procedure](skills/orchestrate/SKILL.md) names the runtime fallbacks.
 
 `priorities` reads no field of `.config/jig.yaml`. It reads the
-repository's `.config/priorities.yaml`, the host's weights file and the
-dispatcher's newest ranking ([Priorities](#priorities)), and asks
+repository's `.config/priorities.yaml`, the host's individual priorities
+file and weights file, and the dispatcher's newest ranking ([Priorities](#priorities)), and asks
 `work-batch`'s eligibility mode, under that skill's own settings, which
 issues may be batched.
 
@@ -1994,7 +1994,13 @@ one that ended on a question holds the members the question names, and
 releases the unclaimed rest at once, whether or not it claimed any. A
 question that names no member is about the whole batch: it is one need, on
 the batch's anchor, the other members wait on it with no need of their own,
-and answering it releases every member the pass never claimed. A
+and answering it releases every member the pass never claimed. When an
+open pull request carries the anchor, or the anchor rests in `pr_open`, the
+members wait on the question all the same and the anchor keeps its claim:
+the answer releases the members no session holds and the tracker reads
+unclaimed, and the next pickup of one of them is handed the answer, to act
+on for those members alone, its launch record holding them while it runs; a
+launch the anchor is part of never is. A
 person's label (`jig:hold`, the human-in-the-loop or
 manual-operations label) that holds the item, in a served person's queue or
 the ready pool, while it is not claimed releases its record too: once the
@@ -2781,10 +2787,12 @@ fails, otherwise. An unknown key is refused.
 
 ## Priorities
 
-Two files declare priorities, neither of them in `.config/jig.yaml`: a
-repository's [priorities record](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md)
-and the host's [weights file](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md).
-The dispatcher reads both on every tick and reports the shortlist they give
+Files declaring priorities sit outside `.config/jig.yaml`: a
+repository's [priorities record](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md),
+the host's [individual priorities file](#the-individual-priorities-file),
+which overrides a repository's record on that host, and the host's
+[weights file](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md).
+The dispatcher reads them on every tick and reports the shortlist they give
 beside what it started. They change what it starts only on a host whose
 machine file sets [`priorities.enforce: true`](#the-machines-dispatch-file):
 there its pickups start in the ranking's order. The
@@ -2840,6 +2848,104 @@ does not validate blocks objective allocation, and the report shows the
 problem with the last valid revision and its age. There is no slot count:
 `capacityLimit`, `limits` and `peripheralFloor` are refused as unknown
 fields.
+
+### The individual priorities file
+
+`$JIG_HOME/priorities.local.yaml` (`~/.jig/priorities.local.yaml` by
+default) holds one person's priorities on a host: a `priorities/v1` record
+with `level: individual`, in the format above. It is the host's own, beside
+the machine file and the weights file. It is never committed to a
+repository, never placed in the machine file and never sent to a hub
+([ADR-0028](https://github.com/jig-harness/jig/blob/main/docs/adr/ADR-0028-a-person-profile-stays-on-the-host.md)).
+The dispatcher reads it again on every tick, so a change takes effect on the
+next tick with no pull request.
+
+```yaml
+level: individual
+scope: me                  # the person the record speaks for
+revision: 1
+objectives:
+  - id: this-week
+    class: core
+    share: 1
+    purpose: Finish the checkout flow before the release
+    endState: The checkout epics are closed
+    owner: Ada
+    refs:                  # a repository objective, by its record's scope and id
+      - level: repository
+        scope: acme/widgets
+        id: checkout-flow
+  - id: quick-fixes
+    class: tactical
+    purpose: Clear the small regressions
+    endState: No open regression is older than a week
+    owner: Ada
+    epics:
+      - scope: acme/widgets
+        labels: [regression]
+```
+
+**Precedence.** The file overrides a repository's `.config/priorities.yaml`
+on this host when it names that repository: an objective selects epics or
+labels in the repository's tracker scope, directly or through a reference,
+or references the repository's record (a `refs` entry with
+`level: repository` and the repository's `owner/name` or its record's
+`scope`). Its objectives, classes, record order and shares then govern
+that repository's allocation, report-only and under
+[`priorities.enforce`](#the-machines-dispatch-file) alike. The repository's
+record is read only to resolve the file's references: a reference takes the
+referenced objective's selectors, under the file's own class and share. A
+reference resolves by the record's `scope`, so one written with the
+repository's `owner/name` resolves only where the record's scope is that
+name. A reference to another repository or to the site level is left to
+where that record is read, and selects nothing in this repository. A
+repository the file names nothing of keeps its own record. A missing, blank
+or comment-only file overrides nothing. A repository's allocation counters
+are kept per objective, so the week's shares start counting afresh under the
+file's own objectives the first tick it governs.
+
+**Failing closed.** The file is read only when it is safe to read. The path
+is resolved to its real file, and the reader refuses:
+
+- a dangling symbolic link, which is never read as a missing file;
+- anything that is not a regular file;
+- a file Git tracks in a working tree;
+- a file, or a directory above it up to the filesystem root, that someone
+  other than the reader's user or `root` owns, or that its group or everyone
+  may write (a sticky directory such as `/tmp` included).
+
+Create it owner-only (`chmod 600`, in a directory only you can write, as
+`~/.jig` is by default): a file an editor writes under a `002` umask can be
+writable by its group, and is refused.
+
+It also refuses a file that is not YAML, has an unknown field, is a record
+of another level, has a lane whose shares total more than one, or has a
+reference of its own that does not resolve: a reference to an objective of
+its own record that does not exist, or a cycle. For a repository it names,
+a reference to an objective that repository's record lacks is refused
+too. A refused
+file blocks objective allocation on the host (on every repository for a
+file that does not read, on the one repository for an unresolved reference
+to it), and the tick report shows why. It never falls back to the
+repository's record, and the machine file and the weights file read as
+they would without it. Urgent issues, assigned bugs and unallocated work
+still rank. On Windows a present file is refused, since its owner and
+permissions are not checked there yet.
+
+The tick report's `priorities.local` names the file (`source`), its
+`revision`, whether it governed the repository's allocation (`governs`) and
+why it blocks allocation (`blocked`); it is absent when there is no file.
+`priorities.ts validate --local` checks the file as the tick reads it and
+`priorities.ts shortlist --local` previews its shortlist
+([the `priorities` skill](skills/priorities/README.md)). `jig doctor`'s
+`dispatch:priorities-local` check fails a present file the tick would
+refuse on every repository. `jig dispatch check` and `validate --local`,
+run in a repository's checkout, also fail a reference to an objective that
+the repository's `.config/priorities.yaml` lacks.
+
+A host serving several people does not read a per-person file yet: the one
+file at `$JIG_HOME/priorities.local.yaml` applies to every repository the
+host ranks.
 
 ### The weights file
 

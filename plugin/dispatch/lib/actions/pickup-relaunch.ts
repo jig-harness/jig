@@ -242,6 +242,7 @@ export function relaunchRecord(
     "relaunchLockWait",
     "testLockWait",
     "releasedItems",
+    "continuedItems",
     "codexPassArgs",
   ] as const)
     delete record[field];

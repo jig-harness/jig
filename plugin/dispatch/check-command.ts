@@ -3,11 +3,27 @@
  * from a repository with the tick's own readers (`lib/config-check.ts`), for
  * the repository's CI. Each reading the tick would refuse is printed with
  * the tick's sentence, and the command exits 1; a configuration the tick
- * reads whole exits 0.
+ * reads whole exits 0. The host's individual priorities file, which a tick
+ * reads beside the repository's record, is checked too when it is present,
+ * with its references to the record this tree holds: one the tick would
+ * refuse blocks objective allocation, so it fails the check. An absent file,
+ * as on a CI runner, adds nothing.
  */
-import { existsSync, statSync } from "node:fs";
+import { existsSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { checkConfiguration } from "./lib/config-check.ts";
+import {
+  localPrioritiesPath,
+  readLocalPriorities,
+  repositoryReferenceProblem,
+  unknownRepositoryProblem,
+  unreadableRepositoryProblem,
+} from "../shared/priorities/local.ts";
+import { originRepo } from "../shared/outbound/github-scope.ts";
+import {
+  parsePrioritiesRecord,
+  PRIORITIES_FILE,
+} from "../shared/priorities/record.ts";
 
 /** Exit when the tick would refuse a reading. */
 const CHECK_FAILED_EXIT = 1;
@@ -41,6 +57,46 @@ function checkoutProblem(root: string): string | null {
   return null;
 }
 
+/**
+ * Why the host's individual priorities file would block objective
+ * allocation: it cannot be used at all, or it references an objective the
+ * record in `root` lacks. `null` when it is absent or usable; a usable file
+ * is named on standard output.
+ */
+function localPrioritiesProblem(root: string): string | null {
+  const local = readLocalPriorities(localPrioritiesPath());
+  if (local.state === "absent") return null;
+  if (local.state === "invalid")
+    return `${local.why}; it blocks objective allocation on this host`;
+  let text: string | null = null;
+  let unreadable = `${PRIORITIES_FILE} is absent or unreadable`;
+  try {
+    text = readFileSync(join(root, PRIORITIES_FILE), "utf8");
+  } catch (error) {
+    unreadable = `${PRIORITIES_FILE} cannot be read: ${error instanceof Error ? error.message : String(error)}`;
+  }
+  const parsed = text === null ? null : parsePrioritiesRecord(text);
+  let problem: string | null = null;
+  if (parsed?.ok === true && parsed.value.level === "repository")
+    problem = repositoryReferenceProblem(local, parsed.value);
+  else {
+    if (parsed?.ok === false) unreadable = parsed.failure.reason;
+    else if (parsed?.ok === true)
+      unreadable = `${PRIORITIES_FILE} is not a repository record`;
+    // The checkout's repository is known by its origin alone.
+    const slug = originRepo(root);
+    problem =
+      slug === null
+        ? unknownRepositoryProblem(local, unreadable)
+        : unreadableRepositoryProblem(local, slug, unreadable);
+  }
+  if (problem !== null) return problem;
+  console.log(
+    `jig dispatch check: the host's individual priorities file ${printable(local.path)} reads (revision ${local.record.revision})`,
+  );
+  return null;
+}
+
 export function checkMain(root: string): number {
   const problem = checkoutProblem(root);
   if (problem !== null) {
@@ -50,7 +106,12 @@ export function checkMain(root: string): number {
     return CHECK_FAILED_EXIT;
   }
   const findings = checkConfiguration(root);
-  if (findings.length === 0) {
+  const localProblem = localPrioritiesProblem(root);
+  if (localProblem !== null)
+    console.error(
+      `jig dispatch check: host priorities: ${printable(localProblem)}`,
+    );
+  if (findings.length === 0 && localProblem === null) {
     console.log(
       `jig dispatch check: the tick reads the configuration in ${printable(root)} whole: its dispatch section, its tracker and issue facets, and its change-area catalog`,
     );
