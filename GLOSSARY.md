@@ -2775,7 +2775,8 @@ make, use the entry's term instead.
   a plain managed process in a git worktree Jig opens itself, with no
   terminal and no desktop app, through the host's service manager. It runs
   on Linux and macOS, not on native Windows. A host chooses it with
-  `runtime: process` in its *machine dispatch file*; Orca stays the default until the process runtime
+  `runtime: process` in its *machine dispatch file*
+  ([configuration](plugin/CONFIGURATION.md#the-machines-dispatch-file)); Orca stays the default until the process runtime
   has run on a dispatching host. Its design is in
   [design/dispatched-sessions.md](design/dispatched-sessions.md#the-process-runtime).
 - **Machine dispatch file** — the one file on a host that says what its
