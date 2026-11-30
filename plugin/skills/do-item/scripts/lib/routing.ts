@@ -48,8 +48,10 @@ import {
 import {
   declaredTiers,
   type FamilyTiers,
+  type ModelCell,
   type ModelRow,
   modelAlias,
+  modelCell,
   parseFamilyTiers,
   parseModels,
   parseModelTiers,
@@ -74,7 +76,9 @@ export {
 } from "./routing-fields.ts";
 export {
   DEFAULT_MODELS,
+  type ModelCell,
   type ModelRow,
+  modelCell,
   type Stage,
   STAGES,
 } from "./routing-models.ts";
@@ -459,6 +463,27 @@ export function parseRoutingModels(
     out[runtime] = row;
   }
   return out;
+}
+
+/**
+ * The model `tier` runs on for `runtime` at `stage`, with the field that
+ * named it (`modelCell`), from a parsed overlay, every default applied and
+ * every check made; `undefined` for a runtime with no row. Throws, naming
+ * the field, as `parseRouting` does.
+ */
+export function routingModelCell(
+  overlay: Record<string, unknown>,
+  runtime: string,
+  tier: Tier,
+  stage?: Stage,
+): ModelCell | undefined {
+  const { section } = sectionOf(overlay);
+  const parsed = parseModels(
+    section.models,
+    declaredFrom(section),
+    section.stages,
+  );
+  return modelCell(parsed, runtime, tier, stage);
 }
 
 /** The labels a declared raise list names that a label taxonomy does not declare. */
