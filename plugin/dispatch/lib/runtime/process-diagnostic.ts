@@ -30,16 +30,14 @@ export function omissions(
     ...new Set(
       all.filter(
         (value): value is string =>
-          // One- and two-character values are common locale and flag values;
-          // omitting each occurrence makes the recorded cause unreadable.
-          typeof value === "string" && value.length >= 3,
+          typeof value === "string" && value.length > 0,
       ),
     ),
   ].sort((a, b) => b.length - a.length);
 }
 
-/** One bounded line of `text` with every omitted value and credential removed. */
-export function diagnostic(text: string, omit: readonly string[] = []): string {
+/** Replace every exact omitted value without leaking an overlap's suffix. */
+export function omitValues(text: string, omit: readonly string[]): string {
   const ranges: Array<{ start: number; end: number }> = [];
   for (const value of omit)
     for (let start = text.indexOf(value); start >= 0; ) {
@@ -55,13 +53,17 @@ export function diagnostic(text: string, omit: readonly string[] = []): string {
     else merged.push({ ...range });
   }
   let last = 0;
-  let line = "";
+  let redacted = "";
   for (const range of merged) {
-    line += text.slice(last, range.start) + OMITTED;
+    redacted += text.slice(last, range.start) + OMITTED;
     last = range.end;
   }
-  line += text.slice(last);
-  line = maskCredentials(line, "[redacted]")
+  return redacted + text.slice(last);
+}
+
+/** One bounded line of `text` with every omitted value and credential removed. */
+export function diagnostic(text: string, omit: readonly string[] = []): string {
+  const line = maskCredentials(omitValues(text, omit), "[redacted]")
     .replace(/[\p{Cc}\s]+/gu, " ")
     .trim();
   return line.length > DIAGNOSTIC_CHARS

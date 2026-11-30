@@ -80,7 +80,7 @@ it("bounds a diagnostic to one line and leaves out the values it is told to", ()
   );
   expect(
     diagnostic("could not start C service", omissions({ LANG: "C" })),
-  ).toBe("could not start C service");
+  ).toBe("could not start [omitted] service");
   expect(diagnostic("abcdefghijk", ["abcdefgh", "defghijk"])).toBe(OMITTED);
 });
 

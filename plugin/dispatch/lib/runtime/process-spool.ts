@@ -11,7 +11,7 @@ import { join } from "node:path";
 import { maskCredentials } from "../../../shared/credentials.ts";
 import { attempt } from "../../../shared/outcome.ts";
 import { stateRoot } from "../../receipts.ts";
-import { OMITTED, diagnostic } from "./process-diagnostic.ts";
+import { diagnostic, omitValues } from "./process-diagnostic.ts";
 
 export function processRunDirectory(id: string): string {
   return join(stateRoot(), "runs", id);
@@ -150,8 +150,10 @@ function redactionBoundary(text: string): number {
 function createRedactor(): (chunk: Buffer, final?: boolean) => Buffer {
   let redactionTail = "";
   let dropping: ScanState | null = null;
+  const decoder = new TextDecoder();
   return (chunk, final = false) => {
-    let text = chunk.toString("utf8");
+    let text = decoder.decode(chunk, { stream: !final });
+    if (final) text += decoder.decode();
     if (dropping !== null) {
       // The dropped text may have left a value open: keep scanning it until
       // a line break that ends it, and resume there.
@@ -198,8 +200,7 @@ function createOmissionRedactor(
   );
   const reserve = Math.max(0, ...values.map((value) => value.length));
   let pending = "";
-  const mask = (text: string) =>
-    values.reduce((result, value) => result.replaceAll(value, OMITTED), text);
+  const mask = (text: string) => omitValues(text, values);
   return (chunk, final = false) => {
     pending += chunk;
     let boundary = final ? pending.length : pending.length - reserve;
