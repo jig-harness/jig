@@ -48,6 +48,7 @@ import { admittedVendor, codexLaunchFields } from "../accounts.ts";
 import { holding } from "../holding.ts";
 import { sessionIdFor } from "../session.ts";
 import { type LaunchRecord, newRecordId, newToken } from "../launches.ts";
+import { changedAtField } from "../launch-record-options.ts";
 import { personPickupHolds, pickupHoldReason } from "../person-pickup-holds.ts";
 import { conditionalRecords } from "../plan-pickup-conditions.ts";
 import { pickupRoute } from "../route.ts";
@@ -387,6 +388,7 @@ async function launchOne(
     ...batchRecordFields(batch, ctx.section),
     replaces: null,
     facts: `state ${after.issue.state.name}, assignee ${after.issue.assignee?.name ?? "nobody"}`,
+    ...changedAtField(after.issue.updatedAt),
     createdAt: currentIso(),
     workspace,
     attempts: [],

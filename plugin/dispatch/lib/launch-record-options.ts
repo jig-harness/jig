@@ -4,6 +4,37 @@ import { isStandingAnswer } from "./routine-questions.ts";
 import { isCarriedAnswer } from "./station-answer-store.ts";
 import { HARNESS_VENDOR, type Harness } from "./provider-environment.ts";
 import { parseMs } from "../../shared/time.ts";
+import { currentTickStarter } from "./tick-starter.ts";
+import { swallow } from "../../shared/errors.ts";
+
+/** A record field only when a read supplied a valid change time. */
+export function changedAtField(at: string | null | undefined): {
+  changedAt?: string;
+} {
+  return typeof at === "string" && Number.isFinite(parseMs(at))
+    ? { changedAt: at }
+    : {};
+}
+
+/** Preserve the starter originally stamped on a launch record. */
+export function stampStarter(
+  tick: { startedBy?: string },
+  stored: { record: string } | null,
+): void {
+  if (stored === null) {
+    const startedBy = currentTickStarter();
+    if (tick.startedBy === undefined && startedBy !== undefined)
+      tick.startedBy = startedBy;
+    return;
+  }
+  try {
+    const found: unknown = JSON.parse(stored.record);
+    if (isMapping(found) && typeof found.startedBy === "string")
+      tick.startedBy = found.startedBy;
+  } catch (error) {
+    swallow(error, "a stored launch record does not read; it names no starter");
+  }
+}
 
 function optionalText(value: unknown): boolean {
   return value === undefined || value === null || typeof value === "string";
@@ -62,6 +93,7 @@ export function optionalLaunchFields(value: Record<string, unknown>): boolean {
       "relaunchFault",
       "relaunchDependency",
       "heads",
+      "startedBy",
     ].every((k) => optionalText(value[k])) &&
     [value.marker, value.round].every(
       (v) => v === undefined || v === null || typeof v === "number",
@@ -100,9 +132,13 @@ export function optionalLaunchFields(value: Record<string, unknown>): boolean {
       value.standing === null ||
       isStandingAnswer(value.standing)) &&
     (value.answered === undefined || isCarriedAnswer(value.answered)) &&
-    [value.endedAt, value.cancelledAt, value.openedAt, value.runEndedAt].every(
-      optionalTime,
-    ) &&
+    [
+      value.endedAt,
+      value.cancelledAt,
+      value.openedAt,
+      value.runEndedAt,
+      value.changedAt,
+    ].every(optionalTime) &&
     optionalTestLockWait(value.testLockWait) &&
     isRedrive(value.redrive)
   );

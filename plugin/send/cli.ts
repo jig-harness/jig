@@ -439,11 +439,18 @@ function dispatchedPath(resolved: ResolvedAddress, plan: Plan): string | null {
   );
 }
 
+/** The name a wake `jig send` asks for carries, which the woken tick records as what started it. */
+const SEND_REQUESTER = "wake:send";
+
 /** Wake the tick that reads what `plan` wrote: the tick it woke, for the reader line, or `null` when it woke none. */
 function wake(resolved: ResolvedAddress, plan: Plan): string | null {
   const path = dispatchedPath(resolved, plan);
   if (path === null) return null;
-  const woke = wakeTick(path, `send: ${plan.verb} ${plan.address}`);
+  const woke = wakeTick(
+    path,
+    `send: ${plan.verb} ${plan.address}`,
+    SEND_REQUESTER,
+  );
   if (!woke.ok) {
     console.error(
       shown(

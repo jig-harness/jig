@@ -73,6 +73,7 @@ import { markerMain } from "./marker.ts";
 import { probeMain } from "./probe-command.ts";
 import { localMain } from "./local-command.ts";
 import { local, localIntervalValue, probe } from "./cli-loops.ts";
+import { sweeps, sweepsMain } from "./sweeps-command.ts";
 import { readReceipt, receiptPaths, type TickReceipt } from "./receipts.ts";
 import { upgradeLine } from "../runtime/upgrade-record.ts";
 import {
@@ -493,11 +494,8 @@ const dashboard = command(
 );
 
 /**
- * `jig dispatch`: one tick by default, with `result`, `report`, `marker`, `labels`, `check`, `dashboard`,
- * `log`, `line`, `clear`, `attach`, `probe` and `local` as its subcommands. Its `install` and `receipts`
- * subcommands do what the lifecycle verbs `jig install dispatch` and
- * `jig receipts dispatch` do, and stay for the command lines that use them,
- * hidden from help.
+ * `jig dispatch`: one tick by default, with its named commands. `install` and
+ * `receipts` preserve their lifecycle-verb behavior, hidden from help.
  */
 const dispatch = (wholeMinutes: boolean) =>
   command(
@@ -517,8 +515,7 @@ const dispatch = (wholeMinutes: boolean) =>
         line,
         clear,
         attach,
-        // `or` takes at most fifteen parsers: the two loops that wake ticks share one place.
-        or(probe, local),
+        or(or(probe, local), sweeps),
         tick,
       ),
       {
@@ -866,16 +863,21 @@ function runAction(args: RunAction): number | Promise<number> {
   return attachMain(args.record, { takeOver: args.takeOver });
 }
 
-type LoopAction = Extract<Subcommand, { action: "probe" | "local" }>;
+type LoopAction = Extract<Subcommand, { action: "probe" | "local" | "sweeps" }>;
 
-const LOOP_ACTIONS: ReadonlySet<string> = new Set(["probe", "local"]);
+const LOOP_ACTIONS: ReadonlySet<string> = new Set(["probe", "local", "sweeps"]);
 
 function isLoopAction(args: Subcommand): args is LoopAction {
   return LOOP_ACTIONS.has(args.action);
 }
 
-/** The two loops that wake ticks, over the machine file's repositories: the change probe and the local loop. */
-function loopMain(args: LoopAction): Promise<number> {
+function loopMain(args: LoopAction): number | Promise<number> {
+  if (args.action === "sweeps")
+    return sweepsMain({
+      json: args.json,
+      ...(args.days === undefined ? {} : { days: args.days }),
+      ...(args.threshold === undefined ? {} : { threshold: args.threshold }),
+    });
   const options = { apply: args.apply, json: args.json };
   return args.action === "probe"
     ? probeMain(options, machineFile())

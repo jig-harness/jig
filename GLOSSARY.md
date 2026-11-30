@@ -2188,6 +2188,18 @@ make, use the entry's term instead.
   dispatches, inside its *probe share*, and wakes only the ticks of the
   repositories where a pull request was updated or its checks changed; a
   run with no change starts nothing.
+- **Sweep and what started a tick** — the sweep is the dispatcher's
+  scheduled tick, run by its timer over every repository, which catches what
+  a wake or a change probe missed. Each tick records what started it
+  (`startedBy`): `sweep`, `command` (a person or a script ran it), a change
+  probe by its service (`probe:forge`), the local loop (`local`), or a wake by
+  who asked for it (`wake:send`), several of them when several asked within
+  the wake's minute. Each launch keeps the value of the tick that started it,
+  never that of the tick that later saw it end.
+- **Sweep count** — the launches the sweep started over a week that no tick a
+  wake, a probe or the local loop started had already brought (read the
+  repository after the change and before the sweep). A low count is the
+  evidence a person needs to make the sweep's interval longer.
 
 - **Plugin** — an installable bundle of skills and other agent extensions
   that an agent tool loads in every session. Jig ships its skills and
