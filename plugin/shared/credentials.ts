@@ -27,9 +27,11 @@ export { isCredentialKey };
  * in (`openSecretScope`; `null` outside every scope). Pattern masking cannot
  * recognise an opaque value printed alone, so every value here is replaced
  * wherever `maskCredentials` runs in this process. Values are kept in
- * memory only, until their scope closes. Pattern masking cannot recognise an
- * opaque value printed alone, so an active sink must retain every exact value
- * it has learned rather than evicting one that a later record can still print.
+ * memory only, until their scope closes, and none is evicted before then: a
+ * later record can still print it. What bounds them is their source: a
+ * credential command whose output holds too many values is refused before
+ * any is remembered (`MOST_VALUES_PER_COMMAND` in
+ * `dispatch/lib/provider-credential.ts`).
  */
 const remembered = new Map<string, string | null>();
 

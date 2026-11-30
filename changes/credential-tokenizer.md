@@ -17,3 +17,9 @@ release: patch
   message survive. The grammar also keeps its continuation state beyond the
   bounded bracket-depth stand-in and when an inferred enclosing quote is
   followed by punctuation, preventing those paths from exposing a suffix.
+- The exact secrets a launch remembers for masking are no longer evicted
+  after 256 per process, so none a later record could print is forgotten
+  while the launch runs. Instead a provider account's credential command
+  whose output holds more than 256 distinct values is refused as
+  `unauthorized`, and none of that output is remembered: the launch fails
+  rather than run with that output only partly masked.
