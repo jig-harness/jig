@@ -1,7 +1,8 @@
 /**
  * What started a tick, for its receipt (`startedBy`): `timer` (the installed
  * timer's launcher, which runs the scheduled upgrade first), `wake` (Jig's
- * wake waiter, `wake-tick.ts`), `command` (the `jig` command a person or a
+ * wake waiter, `wake-tick.ts`), `local` (the local loop, waiting on the tick
+ * it woke, `local-command.ts`), `command` (the `jig` command a person or a
  * script ran), or the name another launcher gives itself in
  * `JIG_STARTED_BY`. The launcher passes `JIG_STARTED_BY` from its own role
  * (`runtime/launcher.ts`), and the wake waiter sets it itself, so a command

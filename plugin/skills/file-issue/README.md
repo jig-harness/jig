@@ -39,6 +39,10 @@ show you the whole plan, and only after you accept it create the issues and
 their relations. Planning reads the issue, its comments and its relations
 and proposes a change the same way.
 
+When `do-item` files a carve-out from a child of a planned GitHub epic,
+the new issue is standalone. GitHub's native related links connect it to both
+the originating child and the epic.
+
 When you say who takes the work, the filing hands the issue to the line:
 `jig send … assign` for the repository's factory identity, `hand-off.ts`
 for a person this host serves. Linear leaves changes made in an issue's

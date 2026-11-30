@@ -1402,7 +1402,15 @@ exit. Natural failures and pass deadlines use those ownership records too:
 released cleanup or a drive that never acquired ownership can release its
 slot, while unreadable ownership evidence holds it for a person.
 A host restart with a verifiable boot identity proves those processes ended;
-otherwise a person checks the work before clearing the record. Legacy wrapper-only claims retain their
+otherwise a person checks the work before clearing the record. A pickup's
+record held only for want of a cleanup witness, whose wrapper, supervisor
+and child this host judges all gone, reads as died instead: nothing of it is
+left to hold its item or its account's slot, so a claimed item it held takes
+the stalled-pickup path. A pickup that records of unknown state alone have
+held for longer than the stranded-hold bound (30 minutes) is notified to a
+person as needing them, once per record (once for a batch), naming the
+record, what to settle first where a process may still run, and
+`jig dispatch clear`, as a drive's stranded hold is. Legacy wrapper-only claims retain their
 earlier interpretation. A record that has neither a process
 identity nor an agent id is **pending**: it holds its stage and slot, and
 its launch is retried only under its own token, which the tick hands
@@ -2899,30 +2907,59 @@ two faster cadences only start a tick earlier. Neither adds a way to act:
 what a tick may start is still decided by the tick alone.
 
 **The local loop.** Every interval its own timer runs `jig dispatch local
---apply`, which reads this host and writes one record, the **local view**
-(in the dispatcher's state database): each gauge's fill and which gauge
-binds, each recorded run's process alive or gone, and each session's
-state, every value stamped with the time it was read. The dashboard's line
-shows the local view beside the last tick's record, each with its age, so a
-run that ended or memory that freed up shows within one local interval, not
-one sweep. The loop makes no outbound call and spends no headroom, and it
-never launches: a launch is admitted only under the act lock, where the
-tick reads the gauges once so that two ticks never spend the same headroom
-(see the load factor above). The local view is for showing and waking and
-is never an input to admission: a tick under the act lock reads the gauges
-again. Two things the loop writes to nothing a tick owns: not a launch
-record, not a receipt, not a ledger.
+--apply` (`plugin/dispatch/local-command.ts`), which reads this host and
+writes one record, the **local view** (the `local_view` row of the
+dispatcher's state database): each gauge's fill and which gauge binds, read
+by the reader the tick's load factor uses (`readTickLoad`, without recording
+samples; the forge's gauge is the balance the machine's budget record holds
+from an answer in the last minute, since the loop asks the forge nothing),
+each recorded run's processes alive, gone, pending or unjudged, as the
+tick's launch reads judge them, and each machine-file repository's sessions
+from the session runtime's list, every value stamped with the time it was
+read. The dashboard's line shows the local view beside the last tick's
+record, each with its age, so a run that ended or memory that freed up
+shows within one local interval, not one sweep. The loop makes no outbound
+call and spends no headroom, and it never launches: a launch is admitted
+only under the act lock, where the tick reads the gauges once so that two
+ticks never spend the same headroom (see the load factor above). The local
+view is for showing and waking and is never an input to admission: a tick
+under the act lock reads the gauges again, and no tick reads the view. The
+loop writes to nothing a tick owns: not a launch record, not a receipt, not
+a ledger.
 
 The loop wakes a repository's tick, under the wake rule above (one tick at
 a time, no sooner than a minute after the last, a request inside that
 minute taken by one trailing tick), when it sees what a tick would act on:
 
 - a recorded run whose processes are gone and whose end no record shows;
-- a session that ended while its launch record stays open;
-- a gauge that fell back under its line while a launch for that repository
-  waits on it (a launch held for load). A tick now judges a held pickup's
-  load and slots before it reads the tracker, so the wake costs a tick's
-  reads only when the launch can start.
+- an interactive session whose agent the runtime reports finished while its
+  launch record stays open, which the tick then ends;
+- a launch the newest tick held for load (a hold on the line, `held: true`)
+  that the gauges read now would let start: under enforcement it is judged
+  as the tick judges a launch before its tracker reads (`holdsBefore`), on a
+  copy of the reading, so the judgment reserves nothing; without
+  enforcement, the gauge that held it must read under its line.
+
+Each condition wakes once while it holds: the view keeps every condition it
+woke a tick for, with when, and drops one that no longer holds. A launch
+held for load may wake again, at most once a sweep interval and only after a
+tick has held it since, since the woken tick may have found the host full
+again. The woken tick's receipt names `local` as what started it, through
+`JIG_STARTED_BY`. Under its timer the loop is the waiter of the ticks it
+wakes, as the change probe is, since a scheduler ends what a job leaves
+running; while it waits it reads the host again every interval and writes
+the view, and what those readings would wake waits for its next run. Once
+the woken ticks end it reads the host once more and writes that reading, so
+the last view shows what the woken ticks settled. A run that wakes nothing
+prints nothing, and with `local_loop: false` an applying run reads, writes
+and wakes nothing.
+
+A tick judges a held pickup's load and slots before that launch's fresh
+tracker reads (`localHold` in `launchOne`), so a launch the load still holds
+spends no read of its item. It does so in the act phase, after the observe
+phase has read every repository's tracker queue and pull requests, so a
+gauge wake costs a woken tick its observe reads whether or not the launch
+can start (#2210 asks for the load to be judged first).
 
 The Orca plugin's wake-ups ([Waking the dispatcher](orca-integration.md))
 are the same events told by the runtime; the loop is their reconcile on the
@@ -3174,17 +3211,29 @@ has reviewed the plan.
     and one that starts only what a wake had already brought counts none.
     Usable alone: a host sees what its sweeps still find that nothing woke,
     which is what step 20 reads.
-14. **The local loop.** `jig dispatch local --apply` and its timer,
-    `local_loop` in the machine file and `--local-interval` on install; the
-    scheduler takes an interval in seconds (cron keeps a minute); the local
-    view and its record; the dashboard's line showing it with its age; the
-    wakes. Tests: a run whose processes are killed shows as gone
-    within one local interval and wakes its repository once; a gauge back
-    under its line wakes only a repository with a launch waiting on it; the
-    loop makes no outbound call and writes no launch record, receipt or
-    ledger row; a tick under the act lock reads the gauges itself whatever
-    the view says. Usable alone: the dashboard shows an ended run or freed
-    memory within seconds, for no budget.
+14. **The local loop.** `jig dispatch local [--apply] [--json]` and its
+    timer (`jig-dispatch-local`, its launcher copy under `local/`),
+    `local_loop` in the machine file (`true`, `false`, or `interval:` in
+    whole seconds, minutes or hours, from 10 seconds to an hour) and `--local-interval` on
+    `jig dispatch install`; the scheduler's job schedule takes an interval in
+    seconds (`everySeconds`: launchd's `StartInterval`, systemd's
+    `OnUnitActiveSec=<n>s` with `AccuracySec=1s`), which cron runs at the
+    interval rounded up to a minute that divides an hour, the install
+    printing it beside the configured one; the local view, its `local_view`
+    row and its read in the dashboard's `GET /state` (`local`); the
+    dashboard's Running view showing it beside the last tick's record, each
+    with its age, and the runs it found gone; the wakes, each condition once,
+    named `local` through `JIG_STARTED_BY`. Tests: a run whose processes are
+    killed shows as gone at the loop's next run and wakes its repository
+    once; a session that ended with its launch record open wakes its
+    repository; a gauge back under its line wakes only a repository with a
+    launch waiting on it; the loop makes no forge or tracker call and writes
+    no launch record, receipt or ledger row; a tick under the act lock reads
+    the gauges itself whatever the view says; the view is rewritten every
+    interval while the loop waits for a tick it woke; install writes the
+    loop's timer on launchd, systemd and cron, `local_loop: false` removes
+    it, and the cron rounding is printed. Usable alone: the dashboard shows
+    an ended run or freed memory within seconds, for no budget.
 15. **Probes in the budget.** A `probe` caller in the ledger on every
     probe request, the forge's search named `ChangeProbe`; the probe share
     (`probe_share` beside `outbound_share`, default 0.1), admitted at the

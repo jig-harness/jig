@@ -103,6 +103,12 @@
       "The newest tick's line and receipt: what `jig dispatch dashboard` shows above the log, and what `jig dispatch line --json` answers with."
     ],
     [
+      "dispatch-local-view",
+      "dispatch/lib/local-view-store.ts",
+      "local_view",
+      "The local loop's newest reading of this host: each gauge's fill and the gauge that binds, whether each recorded run's processes are alive or gone, and each session's state, every value with when it was read, and the wakes the loop asked for. The dashboard shows it beside the tick's line; no tick reads it, so it never decides a launch."
+    ],
+    [
       "dispatch-settled-end",
       "dispatch/lib/launches.ts",
       "settled_ends",
