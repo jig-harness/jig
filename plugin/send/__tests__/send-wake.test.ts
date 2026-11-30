@@ -39,6 +39,8 @@ interface WakeWorld extends SendWorld {
   hold: string;
   /** The arguments of each tick the stand-in ran. */
   ticks(): string[][];
+  /** What each tick the stand-in ran was told started it (`JIG_STARTED_BY`). */
+  starters(): string[];
 }
 
 let current: WakeWorld | null = null;
@@ -80,14 +82,17 @@ const ADDRESS = `drive@${REPO}#12`;
 function world(stages = "[rearm]"): WakeWorld {
   const w = sendWorld();
   const log = join(w.root, "ticks.jsonl");
+  const starters = join(w.root, "starters.txt");
   const hold = join(w.root, "hold-tick");
   const stub = join(w.root, "fake-tick.ts");
   writeFileSync(log, "");
+  writeFileSync(starters, "");
   writeFileSync(
     stub,
     [
       `const fs = require("node:fs");`,
       `fs.appendFileSync(${JSON.stringify(log)}, JSON.stringify(process.argv.slice(2)) + "\\n");`,
+      `fs.appendFileSync(${JSON.stringify(starters)}, (process.env.JIG_STARTED_BY ?? "") + "\\n");`,
       `const until = Date.now() + 30_000;`,
       `while (fs.existsSync(${JSON.stringify(hold)}) && Date.now() < until) Bun.sleepSync(50);`,
       "",
@@ -109,6 +114,7 @@ function world(stages = "[rearm]"): WakeWorld {
         .split("\n")
         .filter((line) => line !== "")
         .map((line) => JSON.parse(line) as string[]),
+    starters: () => readFileSync(starters, "utf8").split("\n").slice(0, -1),
   };
   return current;
 }
@@ -133,6 +139,8 @@ describe("jig send wakes the tick that reads its record", () => {
     );
     await waitFor("the woken tick", () => w.ticks().length === 1);
     expect(w.ticks()).toEqual([["dispatch", "--apply", "--repo", w.repo]]);
+    // The woken tick is told that jig send's wake started it.
+    expect(w.starters()).toEqual(["wake:send"]);
     await waitFor("the waiter to exit", () => waiterPid(w) === null);
     expect(pending(w)).toBe(0);
   });

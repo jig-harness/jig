@@ -244,6 +244,7 @@ export function relaunchRecord(
     "releasedItems",
     "continuedItems",
     "codexPassArgs",
+    "startedBy",
   ] as const)
     delete record[field];
   if (relaunch.fault !== undefined) record.relaunchFault = relaunch.fault;

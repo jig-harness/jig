@@ -3201,16 +3201,25 @@ The steps below are the plan for the refresh cadences. They are
 listed in the order they are built; none is filed for pickup until a person
 has reviewed the plan.
 
-13. **Name what started a tick.** Each tick's receipt carries its cause
-    (`sweep`, a probe's service, `local`, or a wake's requester), and each
-    outcome-log row the cause of the tick that started its launch, kept
-    apart from the tick that observed the launch end; a sweep counts the actions it started that no earlier
-    wake or probe had brought, reported with the interval the count
-    supports. Tests: a wake's tick, a probe's tick and a timer's tick each
-    record their cause; a sweep that starts a pickup no wake saw counts one,
-    and one that starts only what a wake had already brought counts none.
-    Usable alone: a host sees what its sweeps still find that nothing woke,
-    which is what step 20 reads.
+13. **Name what started a tick.** Each tick's receipt carries its cause in
+    `startedBy`: `sweep` (a receipt that says `timer`, as an earlier release
+    wrote, reads as `sweep`), `command`, a probe by its service
+    (`probe:forge`), `local`, or a wake by its requester (`wake:send`, `wake`
+    for a request that names none); a wake request carries its requester,
+    and a tick several requesters asked for within the wake's minute names
+    them all, joined by commas. Each launch record keeps the `startedBy` of
+    the tick that launched it, and its outcome-log row carries that value,
+    kept apart from the tick that observed the launch end and from the
+    row's `cause`. `jig dispatch sweeps` counts the actions a sweep started
+    that no earlier wake, probe or local-loop tick had brought, and prints
+    the interval the count supports (The timer sweep, above). Tests: a
+    wake's tick, a timer's tick and a command's tick each record their
+    cause, and two requesters inside the minute are both recorded; a launch
+    a wake started and a later sweep saw end keeps the wake's value in its
+    row; a sweep that starts a pickup no wake saw counts one, and one that
+    starts only what a wake had already brought counts none. Usable alone: a
+    host sees what its sweeps still find that nothing woke, which is what
+    step 20 reads.
 14. **The local loop.** `jig dispatch local [--apply] [--json]` and its
     timer (`jig-dispatch-local`, its launcher copy under `local/`),
     `local_loop` in the machine file (`true`, `false`, or `interval:` in

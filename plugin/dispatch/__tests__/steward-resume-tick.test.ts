@@ -111,6 +111,7 @@ function fixture(
     item: kind === "pickup" ? "#12" : null,
     workspace: { id: "repo-1::/ws/0", path: w.repo },
     headless: true,
+    startedBy: "wake:send",
     ...(kind === "pickup"
       ? {
           servedPerson: "factory-bot",
@@ -219,6 +220,7 @@ describe("steward resume launch replay", () => {
       if (!record) return;
       expect(record.relaunchOf).toBeUndefined();
       expect(record.relaunchHead).toBeUndefined();
+      expect(record.startedBy).not.toBe("wake:send");
       const prompt =
         (kind === "pickup"
           ? pickupPassArgv(record, [])

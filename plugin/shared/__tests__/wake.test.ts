@@ -17,6 +17,7 @@ import {
   lastStart,
   pendingRequests,
   requestReasons,
+  requestRequesters,
   requestWake,
   WAKE_ATTEMPTS,
   WAKE_SPACING_MS,
@@ -290,5 +291,55 @@ describe("a wake's waiter", () => {
       end: "idle",
       runs: 1,
     });
+  });
+});
+
+describe("a wake's requesters", () => {
+  it("tells the run every requester of the requests it takes, each once, and reads an unnamed request as the fallback", async () => {
+    const dir = wake();
+    const clock = fakeClock();
+    // Requests inside the minute, a millisecond apart, so they read in the order made.
+    requestWake(dir, clock, "probe: #12 changed", "probe:forge");
+    clock.at += 1;
+    requestWake(dir, clock, "send: drive #12", "wake:send");
+    clock.at += 1;
+    requestWake(dir, clock, "send: hold #12", "wake:send");
+    clock.at += 1;
+    // A request an earlier release wrote names no requester.
+    requestWake(dir, clock, "send: stop #12");
+    const told: string[][] = [];
+    const end = await waitAndRun(dir, {
+      clock,
+      busy: BUSY,
+      run: async (taken) => {
+        told.push(requestRequesters(dir, taken, "wake"));
+        expect(requestReasons(dir, taken)).toEqual([
+          "probe: #12 changed",
+          "send: drive #12",
+          "send: hold #12",
+          "send: stop #12",
+        ]);
+        return ok(0);
+      },
+    });
+    expect(end).toEqual({ end: "idle", runs: 1 });
+    expect(told).toEqual([["probe:forge", "wake:send", "wake"]]);
+  });
+
+  it("keeps a requester's name to one word without the separator a list of them uses", async () => {
+    const dir = wake();
+    const clock = fakeClock();
+    requestWake(dir, clock, "", " orca plugin,wake ");
+    const told: string[][] = [];
+    await waitAndRun(dir, {
+      clock,
+      busy: BUSY,
+      run: async (taken) => {
+        told.push(requestRequesters(dir, taken, "wake"));
+        expect(requestReasons(dir, taken)).toEqual([]);
+        return ok(0);
+      },
+    });
+    expect(told).toEqual([["orca-plugin-wake"]]);
   });
 });

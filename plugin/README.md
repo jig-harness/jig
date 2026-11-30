@@ -270,7 +270,7 @@ jig dispatch [--apply] [--repo <path>]... [--followup-since <date>] [--json]
 `jig dispatch --help` lists its options, and `jig dispatch dashboard --help`,
 `jig dispatch log --help`, `jig dispatch line --help`,
 `jig dispatch clear --help`, `jig dispatch attach --help`,
-`jig dispatch probe --help`, `jig dispatch local --help` and
+`jig dispatch probe --help`, `jig dispatch local --help`, `jig dispatch sweeps --help` and
 `jig dispatch check --help` list those of
 each subcommand. For each
 repository (`--repo`, else the machine file's, else the current one) it
