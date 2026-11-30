@@ -400,10 +400,10 @@ interface PruneSummary {
   windowed: string[];
 }
 
-/** A receipt read for the prune and dropped at once, leaving what its choice needs; `null` when it is not a completed receipt, which no rule keeps. */
-function pruneSummary(path: string): PruneSummary | null {
+/** A receipt read for the prune and dropped at once, leaving what its choice needs; `undefined` when it is not a completed receipt, which no rule keeps. */
+function pruneSummary(path: string): PruneSummary | undefined {
   const receipt = readReceipt(path);
-  if (receipt === null || !receipt.completed) return null;
+  if (receipt === null || !receipt.completed) return undefined;
   return {
     named: receipt.repos.map((repo) => repo.path),
     windowed: receipt.repos
@@ -418,6 +418,39 @@ function pastCutoff(path: string, cutoff: number): boolean {
   return Number.isFinite(day) && day + 86_400_000 <= cutoff;
 }
 
+/** The receipts past the cutoff, each summarized, and the repositories they name and hold windows for. */
+interface OldReceipts {
+  summaries: Map<string, PruneSummary>;
+  named: Set<string>;
+  windowed: Set<string>;
+}
+
+function summarizeOld(old: Set<string>): OldReceipts {
+  const found: OldReceipts = {
+    summaries: new Map(),
+    named: new Set(),
+    windowed: new Set(),
+  };
+  for (const path of old) {
+    const summary = pruneSummary(path);
+    if (summary === undefined) continue;
+    found.summaries.set(path, summary);
+    for (const repo of summary.named) found.named.add(repo);
+    for (const repo of summary.windowed) found.windowed.add(repo);
+  }
+  return found;
+}
+
+/** Strike off the repositories a receipt names and holds windows for; whether it was the latest to do so for any of them. */
+function settle(summary: PruneSummary, pending: OldReceipts): boolean {
+  let latest = false;
+  for (const repo of summary.named)
+    latest = pending.named.delete(repo) || latest;
+  for (const repo of summary.windowed)
+    latest = pending.windowed.delete(repo) || latest;
+  return latest;
+}
+
 /**
  * The receipts past the cutoff to keep whatever their age: the latest
  * completed one overall, the latest naming each repository, and the latest
@@ -429,30 +462,20 @@ function pastCutoff(path: string, cutoff: number): boolean {
  * no receipt can make an old one the latest of anything.
  */
 function keptPastCutoff(paths: string[], old: Set<string>): Set<string> {
-  const summaries = new Map<string, PruneSummary>();
-  const named = new Set<string>();
-  const windowed = new Set<string>();
-  for (const path of old) {
-    const summary = pruneSummary(path);
-    if (summary === null) continue;
-    summaries.set(path, summary);
-    for (const repo of summary.named) named.add(repo);
-    for (const repo of summary.windowed) windowed.add(repo);
-  }
+  const pending = summarizeOld(old);
   const keep = new Set<string>();
   let newestCompleted = false;
-  for (let at = paths.length - 1; at >= 0; at--) {
-    if (newestCompleted && named.size === 0 && windowed.size === 0) break;
+  const settled = () =>
+    newestCompleted && pending.named.size + pending.windowed.size === 0;
+  for (let at = paths.length - 1; at >= 0 && !settled(); at--) {
     const path = paths[at] as string;
     const summary = old.has(path)
-      ? (summaries.get(path) ?? null)
+      ? pending.summaries.get(path)
       : pruneSummary(path);
-    if (summary === null) continue;
-    let kept = !newestCompleted;
+    if (summary === undefined) continue;
+    const latest = settle(summary, pending) || !newestCompleted;
     newestCompleted = true;
-    for (const repo of summary.named) kept = named.delete(repo) || kept;
-    for (const repo of summary.windowed) kept = windowed.delete(repo) || kept;
-    if (kept && old.has(path)) keep.add(path);
+    if (latest && old.has(path)) keep.add(path);
   }
   return keep;
 }
