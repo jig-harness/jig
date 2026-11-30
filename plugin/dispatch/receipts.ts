@@ -394,43 +394,83 @@ export function previousFollowupSince(
   return null;
 }
 
-/** The receipts to keep whatever their age: the latest completed one overall, the latest naming each repository, and the latest holding each repository's follow-up window. */
-function newestPerRepository(paths: string[]): Set<string> {
-  const keep = new Set<string>();
+/** What the prune's choice needs of one completed receipt: the repositories it names and those it holds a follow-up window for. */
+interface PruneSummary {
+  named: string[];
+  windowed: string[];
+}
+
+/** A receipt read for the prune and dropped at once, leaving what its choice needs; `null` when it is not a completed receipt, which no rule keeps. */
+function pruneSummary(path: string): PruneSummary | null {
+  const receipt = readReceipt(path);
+  if (receipt === null || !receipt.completed) return null;
+  return {
+    named: receipt.repos.map((repo) => repo.path),
+    windowed: receipt.repos
+      .filter((repo) => repo.followupSince)
+      .map((repo) => repo.path),
+  };
+}
+
+/** Whether a receipt's day ended before the cutoff, so the prune may remove it. */
+function pastCutoff(path: string, cutoff: number): boolean {
+  const day = parseMs(`${basename(dirname(path))}T00:00:00Z`);
+  return Number.isFinite(day) && day + 86_400_000 <= cutoff;
+}
+
+/**
+ * The receipts past the cutoff to keep whatever their age: the latest
+ * completed one overall, the latest naming each repository, and the latest
+ * holding each repository's follow-up window. Each receipt is read on its
+ * own and dropped once summarized, so the memory this takes does not grow
+ * with the receipts the retention holds. The newer receipts are read newest
+ * first only until each repository an old one names has a newer receipt
+ * naming it, and each it holds a window for a newer window: past that point
+ * no receipt can make an old one the latest of anything.
+ */
+function keptPastCutoff(paths: string[], old: Set<string>): Set<string> {
+  const summaries = new Map<string, PruneSummary>();
   const named = new Set<string>();
   const windowed = new Set<string>();
-  const first = (seen: Set<string>, repo: string) => {
-    const fresh = !seen.has(repo);
-    seen.add(repo);
-    return fresh;
-  };
-  const completed = [...paths]
-    .reverse()
-    .map((path) => ({ path, receipt: readReceipt(path) }))
-    .filter((r) => r.receipt?.completed);
-  if (completed[0] !== undefined) keep.add(completed[0].path);
-  for (const { path, receipt } of completed)
-    for (const repo of receipt?.repos ?? []) {
-      if (first(named, repo.path)) keep.add(path);
-      if (repo.followupSince && first(windowed, repo.path)) keep.add(path);
-    }
+  for (const path of old) {
+    const summary = pruneSummary(path);
+    if (summary === null) continue;
+    summaries.set(path, summary);
+    for (const repo of summary.named) named.add(repo);
+    for (const repo of summary.windowed) windowed.add(repo);
+  }
+  const keep = new Set<string>();
+  let newestCompleted = false;
+  for (let at = paths.length - 1; at >= 0; at--) {
+    if (newestCompleted && named.size === 0 && windowed.size === 0) break;
+    const path = paths[at] as string;
+    const summary = old.has(path)
+      ? (summaries.get(path) ?? null)
+      : pruneSummary(path);
+    if (summary === null) continue;
+    let kept = !newestCompleted;
+    newestCompleted = true;
+    for (const repo of summary.named) kept = named.delete(repo) || kept;
+    for (const repo of summary.windowed) kept = windowed.delete(repo) || kept;
+    if (kept && old.has(path)) keep.add(path);
+  }
   return keep;
 }
 
-/** Remove receipts past the retention, except those `newestPerRepository` keeps. */
+/** Remove receipts past the retention, except those `keptPastCutoff` keeps. */
 export function pruneReceipts(
   nowMs: number,
   root = stateRoot(),
   days = RETENTION_DAYS,
 ): string[] {
   const paths = receiptPaths(root);
-  const keep = newestPerRepository(paths);
   const cutoff = nowMs - days * 86_400_000;
+  const old = new Set(paths.filter((path) => pastCutoff(path, cutoff)));
+  if (old.size === 0) return [];
+  const keep = keptPastCutoff(paths, old);
   const removed: string[] = [];
-  for (const path of paths) {
+  for (const path of old) {
     if (keep.has(path)) continue;
-    const day = parseMs(`${basename(dirname(path))}T00:00:00Z`);
-    if (!Number.isFinite(day) || day + 86_400_000 > cutoff) continue;
     rmSync(path, { force: true });
     removed.push(path);
   }
