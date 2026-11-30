@@ -46,7 +46,8 @@ import { holding, liveAgents } from "./holding.ts";
 import type { FollowupOutcome } from "./followup-outcomes.ts";
 import type { FollowupRelease } from "./followup-releases.ts";
 import { planDrift } from "./expectations.ts";
-import { isDrive, type ReadRecord } from "./launches.ts";
+import type { ReadRecord } from "./launches.ts";
+import { driveReportEvidence, stoppingLaunch } from "./drive-report-need.ts";
 import { parkNotice, stopNotice, unreportedNotice } from "./notices.ts";
 import { goneUnlaunched } from "./recovery-facts.ts";
 import { automationStartBlock } from "./automation.ts";
@@ -92,7 +93,6 @@ import type {
   Unplaced,
   WantedItem,
 } from "./types.ts";
-import { parseMs } from "../../shared/time.ts";
 
 export interface PlanInput {
   values?: Record<string, unknown>;
@@ -426,12 +426,12 @@ function unreportedNeed(slug: string, pr: DrivenPr, wanted: Action): Recover {
   });
 }
 
-/** A re-arm's ledger facts, or a notification's cause and message. */
+/** A re-arm's ledger facts, or a notification's cause and message; `stop` is the launch whose driver wrote the notified stop (`drive-report-need.ts`). */
 function stageFields(
   slug: string,
   pr: DrivenPr,
   cause: NotifyCause | undefined,
-  launches: ReadRecord[],
+  stop: ReadRecord | null,
 ): Pick<Action, "facts" | "redrive" | "cause" | "notice" | "launched"> {
   if (cause === undefined)
     return {
@@ -441,36 +441,8 @@ function stageFields(
   return {
     cause,
     notice: cause === "parked" ? parkNotice(slug, pr) : stopNotice(slug, pr),
-    ...(stoppedOurs(pr, launches) ? { launched: true as const } : {}),
+    ...(stop === null ? {} : { launched: true as const }),
   };
-}
-
-/** How long after its ledger's last write a stopped driver's wrapper may still be recorded exiting. */
-const EXIT_SLACK_MS = 60_000;
-
-/**
- * Whether this machine's latest drive of the pull request produced the stop
- * its ledger shows: it ended with the ledger's exit, and the ledger was last
- * written between its launch and its exit, so its ended row holds the stop.
- * A stop written after the exit is another driver's.
- */
-function stoppedOurs(pr: DrivenPr, launches: ReadRecord[]): boolean {
-  const latest = launches
-    .filter((r) => isDrive(r.record) && r.record.pr === pr.number)
-    .sort((a, b) => a.record.createdAt.localeCompare(b.record.createdAt))
-    .at(-1);
-  if (
-    latest === undefined ||
-    latest.state.kind !== "ended" ||
-    latest.state.exit.code !== (pr.evidence.exit ?? null)
-  )
-    return false;
-  const beat = parseMs(String(pr.evidence.heartbeat));
-  return (
-    Number.isFinite(beat) &&
-    beat >= parseMs(latest.record.createdAt) &&
-    beat <= parseMs(latest.state.exit.at) + EXIT_SLACK_MS
-  );
 }
 
 /** Another host's launch claim whose launch started the driver a takeover replaces. */
@@ -794,13 +766,19 @@ function planDrive(
   }
   const cause = taken ? undefined : NOTIFY.get(pr.class);
   const staged = unread === null ? pr : { ...pr, why: unread };
+  const stop = cause === undefined ? null : stoppingLaunch(staged, launches);
   const action: Action = {
     stage: cause === undefined ? "rearm" : "notify",
     target,
     record: "forge",
     reason: unread ?? wantReason(pr, takeover, foreign, holder, gone),
-    evidence: { url: pr.url, head: pr.head, ...pr.evidence },
-    ...stageFields(slug, staged, cause, launches),
+    evidence: {
+      url: pr.url,
+      head: pr.head,
+      ...pr.evidence,
+      ...driveReportEvidence(stop),
+    },
+    ...stageFields(slug, staged, cause, stop),
     ...takeoverFields(takeover, foreign, holder, gone),
   };
   want(

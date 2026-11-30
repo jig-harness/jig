@@ -154,7 +154,10 @@ others can read it.
   each with its `concluded`, `suggested_next` and `cause`. The log view
   shows them on the run's line and filters on `cause` and `by`. *What needs
   you* shows a report's `question` and `decision` where it shows a pass's
-  `Question:` today, with `concluded` beside them as context. Where the
+  `Question:` today, with `concluded` beside them as context. A drive's
+  need (a park, or a stop for a person) reads the report of the re-arm or
+  takeover launch whose driver wrote the stop; its decision is already the
+  parked item's, which the need lists. Where the
   agent's `suggested_next` and the tick's `next` differ, the page shows
   both and decides nothing.
 - `jig ask <pull request|item>`: the status card gains a *Last run* line:
