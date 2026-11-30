@@ -175,7 +175,7 @@ describe("after a hold release, a label event's skip that follows a fresh succes
       watermark,
       strict,
       false,
-      { apps },
+      apps === undefined ? {} : { apps },
     );
 
   it("judges the successful run after the release, and reports its start", () => {

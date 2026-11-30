@@ -60,6 +60,7 @@ describe("drive.ts loop control", () => {
         head: scratchClean.head,
         reviewedSha: scratchClean.head,
         ciHeld: true,
+        withoutRequiredSuccess: true,
         checkRuns: [
           REVIEWER_RUN,
           DORMANT_ARM,
@@ -300,7 +301,7 @@ describe("drive.ts loop control", () => {
         expect(r.stderr).not.toContain(
           "no fresh exact-head required-check witness",
         );
-        expectSpawnExit(r, 0);
+        expectSpawnExit({ ...r, stdout: "" }, 0);
         expect(r.stderr).not.toContain("RAN_THE_PASS");
       }
     },

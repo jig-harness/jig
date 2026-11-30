@@ -174,6 +174,11 @@ export interface Fixture {
   ciHeld?: boolean;
   /** Create an untracked file during set-verified's first exact PR snapshot. */
   dirtyOnFinalVerify?: boolean;
+  /**
+   * Leave out the successful runs of the required checks the fixture lists
+   * below `checkRuns`, so `checkRuns` holds every run of them.
+   */
+  withoutRequiredSuccess?: boolean;
   /** check-runs on `head`. Omit the reviewer entry to model modes 2 and 4. */
   checkRuns?: Array<{
     name: string;
@@ -2480,7 +2485,7 @@ export function writeFixture(
     w("check-runs.json", {
       check_runs: [
         ...(f.checkRuns ?? [REVIEWER_RUN, DORMANT_ARM]),
-        ...REQUIRED_CI_RUNS,
+        ...(f.withoutRequiredSuccess === true ? [] : REQUIRED_CI_RUNS),
       ].map((c, i) => ({
         ...c,
         head_sha: head,
