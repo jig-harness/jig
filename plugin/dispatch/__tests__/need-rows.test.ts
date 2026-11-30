@@ -15,7 +15,8 @@ import { type LaunchRecord, readRecord, writeRecord } from "../lib/launches.ts";
 import { recordNeedRows } from "../lib/need-rows.ts";
 import { releaseOf } from "../lib/release.ts";
 import { closeStateDb, stateDb } from "../lib/state.ts";
-import { REPO } from "./line-fixtures.ts";
+import { buildLine } from "../lib/line.ts";
+import { input, REPO, report } from "./line-fixtures.ts";
 
 const ID = "20261101T000000Z-aaaaaaaa";
 const T = (minute: number): string =>
@@ -64,6 +65,28 @@ function line(needs: LineNeed[], minute: number): void {
 }
 
 describe("need rows", () => {
+  it("keeps a stalled need visible and open through consecutive unread ticks", () => {
+    let needs = [need()];
+    line(needs, 1);
+    const unread = report({
+      quiet: [
+        {
+          target: "ENG-4",
+          class: "claimed-unread",
+          why: "open pull requests did not read this tick",
+        },
+      ],
+    });
+    for (const minute of [2, 3]) {
+      needs = buildLine(
+        input({ reports: [unread], previousNeeds: needs }),
+      ).needs;
+      line(needs, minute);
+    }
+    expect(needs).toEqual([need()]);
+    expect(rows().map((row) => row.event)).toEqual(["need-opened"]);
+  });
+
   it("writes one open row when a need appears, and none while it stays", () => {
     line([need()], 1);
     line([need()], 2);

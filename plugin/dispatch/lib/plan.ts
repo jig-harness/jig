@@ -125,6 +125,8 @@ export interface PlanInput {
   launches: ReadRecord[];
   /** Since when each claimed item has been idle (the idle clock). */
   idleSince: ReadonlyMap<string, number>;
+  /** First tick in the current run of unread open pull requests. */
+  prUnreadSince?: number;
   /** The items an untaken continuation's scope names. */
   scopedItems?: ReadonlySet<string>;
   /** The pull requests that carry a person's `hold` label. */

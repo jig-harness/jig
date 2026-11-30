@@ -185,6 +185,7 @@ export type PickupClass =
   | "pickup-ended"
   | "pickup-refused"
   | "claimed-idle"
+  | "claimed-unread"
   | "claimed"
   | "claimed-by-person"
   | "claimed-pr-open"
@@ -878,6 +879,8 @@ export interface RepoReport {
     /** `answered-hold`: a need a person answered with the hold option, kept off Needs you for its facts (`station-answers.ts`). */
     class: LedgerClass | PickupClass | FollowupClass | "answered-hold";
     why: string;
+    /** A notice whose cause this tick could not settle. Keep its delivery records. */
+    standingNoticeKey?: string;
     /** For `claimed-carried`: the pull request that carries the item, and its drive's state. */
     carried?: {
       pr: number;

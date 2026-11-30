@@ -16,6 +16,7 @@
  * | `followup_outcomes` | repository and merged pull request | the latest attempt's outcome, with the question its pass stopped on and that question's routine class |
  * | `followup_releases` | repository and merged pull request | the one stale claim the tick released, pending until the forge deleted its marker |
  * | `idle` | repository and claimed item | the stall clock starts once |
+ * | `pr_unread` | repository | the first unread open pull request listing in the current outage |
  * | `holds` | repository and pull request held behind another in a serialized area | the hold's start, written with its event row |
  * | `pickup_holds` | repository and tracker item | the operator's login and time of the hold, kept until release |
  * | `log` | outcome row | each row once: it is written in the same transaction as what it records; its `target` column, the piece of work, is indexed with the repository; an ended row's closing-report `cause` and writer (`report_by`) are columns too |
@@ -692,6 +693,10 @@ export const MIGRATIONS: readonly Migration[] = [
       read_at TEXT NOT NULL,
       view TEXT NOT NULL
     );`,
+  },
+  {
+    additive: true,
+    sql: "CREATE TABLE pr_unread (repo TEXT PRIMARY KEY, since INTEGER NOT NULL);",
   },
 ];
 
