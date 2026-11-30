@@ -564,7 +564,7 @@ export function completedHoldPrecondition(
       0,
       false,
       false,
-      { apps },
+      apps === undefined ? {} : { apps },
     );
   if (latest.event !== "unlabeled") return false;
   return completedRequiredCi(
@@ -584,7 +584,7 @@ export function completedHoldPrecondition(
     watermark,
     strictAfter,
     false,
-    { apps },
+    apps === undefined ? {} : { apps },
   );
 }
 
