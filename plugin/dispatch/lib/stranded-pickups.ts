@@ -19,37 +19,22 @@
  */
 import { isoFromMs, parseMs } from "../../shared/time.ts";
 import { holdingRecords } from "./actions/pickup-hold.ts";
-import type { LaunchState, ReadRecord } from "./launches.ts";
+import type { ReadRecord } from "./launches.ts";
 import { strandedPickupNotice } from "./notices.ts";
 import {
   clearBlock,
+  soleUnknown,
   STRANDED_HOLD_MS,
   STRANDED_HOLD_TEXT,
 } from "./stranded-holds.ts";
 import type { Action } from "./types.ts";
 
-type Unknown = Extract<LaunchState, { kind: "unknown" }>;
-
 /** The evidence field that names the record a stranded pickup's need is about: a batch's members find their batch's need by it. */
 const RECORD_FIELD = "strandedRecord";
 
-/** The record of unknown state that alone holds `item`, the newest of those that hold it; `null` while any holder is otherwise, or none holds it. */
-function strandedHolder(
-  item: string,
-  launches: ReadRecord[],
-): { read: ReadRecord; state: Unknown } | null {
-  const holders = holdingRecords(item, launches).sort((a, b) =>
-    a.record.createdAt.localeCompare(b.record.createdAt),
-  );
-  const read = holders.at(-1);
-  if (read === undefined || holders.some((r) => r.state.kind !== "unknown"))
-    return null;
-  return read.state.kind === "unknown" ? { read, state: read.state } : null;
-}
-
 /** The members a batch's record holds, or the item alone. */
-function heldItems(read: ReadRecord, item: string): string[] {
-  const members = read.record.batchItems?.map((i) => i.key) ?? [];
+function heldItems(record: ReadRecord["record"], item: string): string[] {
+  const members = record.batchItems?.map((i) => i.key) ?? [];
   return members.length === 0 ? [item] : members;
 }
 
@@ -66,15 +51,14 @@ export function strandedPickup(
   nowMs: number,
   raised: readonly Action[] = [],
 ): Action | null {
-  const held = strandedHolder(item, launches);
+  const held = soleUnknown(holdingRecords(item, launches));
   if (held === null) return null;
-  const { read, state } = held;
-  const { record } = read;
+  const { record, state } = held;
   if (raised.some((a) => a.evidence[RECORD_FIELD] === record.id)) return null;
   const since = parseMs(record.createdAt);
   if (!Number.isFinite(since) || nowMs - since < STRANDED_HOLD_MS) return null;
   const heldSince = isoFromMs(since);
-  const members = heldItems(read, item);
+  const members = heldItems(record, item);
   const batch = record.batchItems !== undefined && members.length > 1;
   const target = batch ? (record.item ?? members[0] ?? item) : item;
   const holds = batch ? `the batch of ${members.join(", ")}` : `the item`;
