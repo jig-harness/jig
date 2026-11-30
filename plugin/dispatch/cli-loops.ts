@@ -53,7 +53,7 @@ export const local = command(
   object({
     action: constant("local"),
     apply: option("--apply", {
-      description: message`Write the local view to the state database and wake the tick of each repository where it saw what a tick would act on, printing only the ticks it woke unless --json asks for the view. With local_loop: false in the machine file it does nothing. Without it, the run only prints what it read and would wake.`,
+      description: message`Write the local view to the state database and wake the tick of each repository where it saw what a tick would act on, printing nothing when it wakes nothing and the view with its wakes when it wakes a tick, unless --json asks for the view. With local_loop: false in the machine file it does nothing. Without it, the run only prints what it read and would wake.`,
     }),
     json: option("--json", {
       description: message`Print the local view as JSON.`,

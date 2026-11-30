@@ -2937,7 +2937,11 @@ again. The woken tick's receipt names `local` as what started it, through
 `JIG_STARTED_BY`. Under its timer the loop is the waiter of the ticks it
 wakes, as the change probe is, since a scheduler ends what a job leaves
 running; while it waits it reads the host again every interval and writes
-the view, and what those readings would wake waits for its next run.
+the view, and what those readings would wake waits for its next run. Once
+the woken ticks end it reads the host once more and writes that reading, so
+the last view shows what the woken ticks settled. A run that wakes nothing
+prints nothing, and with `local_loop: false` an applying run reads, writes
+and wakes nothing.
 
 A tick judges a held pickup's load and slots before that launch's fresh
 tracker reads (`localHold` in `launchOne`), so a launch the load still holds
