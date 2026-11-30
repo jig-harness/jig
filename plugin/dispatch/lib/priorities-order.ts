@@ -35,6 +35,10 @@ export interface OrderedStart {
   lane: Lane | "unallocated";
   objective: string | null;
   why: string;
+  /** Each member's own lane (a batch's claims each charge it), in `membersOf` order; absent for a single item. */
+  memberLanes?: Array<Lane | "unallocated">;
+  /** Set when the ranking did not read the pickup at all: it follows the unallocated work. */
+  unranked?: true;
 }
 
 /** The pickups' start order the ranking set this tick, and the pickups it held back. */
@@ -193,6 +197,17 @@ function place(
     keys.length < 2
       ? ""
       : `; batch ordered by ${by}, members' lanes ${keys.map((k) => `${k} ${classes[k]?.lane ?? "unclassified"}`).join(", ")}`;
+  const memberLanes = (): Pick<OrderedStart, "memberLanes"> =>
+    keys.length < 2
+      ? {}
+      : {
+          memberLanes: keys.map((k) => {
+            const lane = classes[k]?.lane;
+            return lane === undefined || lane === "excluded"
+              ? "unallocated"
+              : lane;
+          }),
+        };
   const ranked = best(keys, (k) => places.positions.get(k)?.at);
   const position = ranked === null ? undefined : places.positions.get(ranked);
   if (position !== undefined)
@@ -205,6 +220,7 @@ function place(
         lane: position.p.lane,
         objective: position.p.objective,
         why: `position ${position.p.position}: ${position.p.reason}${lanes(ranked as string)}`,
+        ...memberLanes(),
       },
     };
   const loose = best(keys, (k) => places.unallocated.get(k)?.at);
@@ -219,6 +235,7 @@ function place(
         lane: "unallocated",
         objective: null,
         why: `after the ranked work, unallocated: ${free.reason}${lanes(loose as string)}`,
+        ...memberLanes(),
       },
     };
   const reason = keys
@@ -233,6 +250,7 @@ function place(
       lane: "unallocated",
       objective: null,
       why: `after the ranked and unallocated work, not ranked: ${reason ?? "the ranking did not read it"}`,
+      unranked: true,
     },
   };
 }

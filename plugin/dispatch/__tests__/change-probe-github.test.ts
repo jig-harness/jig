@@ -4,7 +4,9 @@
  * read as quiet; any other error the forge returns fails the read; a search
  * with more than one page is paged in further calls holding only the
  * searches that still have pages; nodes that are not pull requests are
- * dropped.
+ * dropped. Through the governed `gh` path, each request is the probe's in
+ * the cost ledger, and one that would pass the probe share is refused with
+ * nothing sent.
  */
 import { describe, expect, it } from "bun:test";
 import {
@@ -237,6 +239,78 @@ process.stdout.write(JSON.stringify({ data }));
       expect(made[1]?.some((a) => a.startsWith("changed="))).toBe(false);
       expect(made[1]).toContain("openAfter=c1");
       expect(made[1]?.some((a) => a.includes("r0: repository"))).toBe(false);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("the probe's GitHub search in the budget", () => {
+  it("records each request under the caller probe as ChangeProbe, and refuses the one over the probe share with nothing sent", () => {
+    const root = mkdtempSync(join(tmpdir(), "change-probe-budget-"));
+    try {
+      const bin = join(root, "bin");
+      mkdirSync(bin);
+      const calls = join(root, "calls.jsonl");
+      writeFileSync(calls, "");
+      // Each search costs 300 points: the second would pass the 500 of a 0.1 share.
+      writeFakeProgram(
+        join(bin, "gh"),
+        `#!/usr/bin/env bun
+const fs = require("node:fs");
+const args = process.argv.slice(2);
+fs.appendFileSync(${JSON.stringify(calls)}, JSON.stringify(args) + "\\n");
+const head = args.includes("--include") ? "HTTP/2.0 200 OK\\nX-Ratelimit-Resource: graphql\\nX-Ratelimit-Limit: 5000\\nX-Ratelimit-Remaining: 4000\\n\\n" : "";
+if (args.includes("user")) { process.stdout.write(head + JSON.stringify({ login: "prober", id: 7 })); process.exit(0); }
+const empty = { issueCount: 0, pageInfo: { hasNextPage: false, endCursor: null }, nodes: [] };
+const data = { rateLimit: { cost: 300, remaining: 4000 }, changed: empty, open: empty, r0: { nameWithOwner: "acme/web" } };
+process.stdout.write(head + JSON.stringify({ data }));
+`,
+      );
+      const source = [
+        `const { githubProbeForge } = await import(${JSON.stringify(resolve(import.meta.dir, "../lib/change-probe-github.ts"))});`,
+        `const { inProbe } = await import(${JSON.stringify(resolve(import.meta.dir, "../../shared/outbound/probe-share.ts"))});`,
+        `const { ledgerReport } = await import(${JSON.stringify(resolve(import.meta.dir, "../../shared/outbound/ledger.ts"))});`,
+        'const search = () => inProbe(() => githubProbeForge.search(["acme/web"], "2026-11-07T09:50:00Z"));',
+        "const first = await search();",
+        "const second = await search();",
+        "console.log(JSON.stringify({ first, second, rows: ledgerReport().rows }));",
+      ].join("\n");
+      const { JIG_FORGE_BUDGET: _off, ...outer } = process.env;
+      const env: Record<string, string> = {
+        ...(outer as Record<string, string>),
+        PATH: `${bin}${delimiter}${process.env.PATH ?? ""}`,
+        HOME: root,
+        USERPROFILE: root,
+        GH_TOKEN: "probe-budget-token",
+      };
+      const r = Bun.spawnSync([process.execPath, "-e", source], {
+        env,
+        timeout: 30_000,
+      });
+      expectSpawnExit(r, 0);
+      const out = JSON.parse(r.stdout.toString());
+      expect(out.first.ok).toBe(true);
+      expect(out.second.ok).toBe(false);
+      expect(out.second.failure.outbound.code).toBe("rate-limited");
+      expect(out.second.failure.reason).toContain(
+        "the change probes' share of GitHub's GraphQL points is spent",
+      );
+      const searches = readFileSync(calls, "utf8")
+        .trim()
+        .split("\n")
+        .filter((line) => line.includes("graphql"));
+      expect(searches).toHaveLength(1);
+      const probe = out.rows.filter(
+        (row: { caller: string; operation: string }) =>
+          row.caller === "probe" && row.operation === "ChangeProbe",
+      );
+      expect(
+        probe.map((row: { requests: number; cost: number }) => [
+          row.requests,
+          row.cost,
+        ]),
+      ).toEqual([[1, 300]]);
     } finally {
       rmSync(root, { recursive: true, force: true });
     }

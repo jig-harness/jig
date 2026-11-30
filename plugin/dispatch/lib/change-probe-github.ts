@@ -24,6 +24,12 @@
  * cost each call reports is returned with what it read, so a probe of one
  * page per search is one call and further pages add calls and points.
  *
+ * Each call is a change probe's request (`shared/outbound/probe-share.ts`):
+ * the gh path admits it against the forge's hold, the dispatcher's floor and
+ * the probe share, and records it under the caller `probe` as
+ * `ChangeProbe`, the query's name. A request refused for a rate limit fails
+ * carrying that failure, so the probe skips the run and says why.
+ *
  * The call runs from the home directory, outside every checkout, so a `gh`
  * that chooses its account by the checkout's remote uses the account it
  * uses outside one; that account must be able to read every repository.
@@ -40,7 +46,7 @@ import type {
   ProbeRead,
 } from "./change-probe.ts";
 import { repoTarget } from "./forge.ts";
-import { issueUpdates } from "./change-probe-issues.ts";
+import { issueUpdates, rateLimited } from "./change-probe-issues.ts";
 import { parseMs } from "../../shared/time.ts";
 
 /** Results per page, GitHub's largest. */
@@ -72,7 +78,7 @@ export function probeQuery(
     const [owner, name] = slug.split("/");
     return `r${i}: repository(owner: ${JSON.stringify(owner)}, name: ${JSON.stringify(name)}) { nameWithOwner }`;
   });
-  return `query(${variables}) { rateLimit { cost remaining } ${[...parts, ...repos].join(" ")} }`;
+  return `query ChangeProbe(${variables}) { rateLimit { cost remaining } ${[...parts, ...repos].join(" ")} }`;
 }
 
 /** The two search strings for `slugs`, the first from `since` (an ISO time to the second). */
@@ -296,6 +302,8 @@ async function call(
   });
   if (r.spawnFailed)
     return failed("unreadable", `gh did not start: ${r.stderr.trim()}`);
+  const limited = rateLimited(r);
+  if (limited !== null) return limited;
   const page = readPage(r.stdout, searches, lookups);
   if (page.ok || r.code === 0) return page;
   const tail = r.stderr.trim().split("\n").at(-1) ?? "";
