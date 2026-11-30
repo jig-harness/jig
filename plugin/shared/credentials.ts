@@ -91,6 +91,25 @@ function exactSecrets(): string[] {
   );
 }
 
+/** A half-open source range which contains a credential. */
+export interface CredentialRange {
+  start: number;
+  end: number;
+}
+
+/** Find credential-bearing source ranges without first rewriting their neighbours: the shared grammar's spans and every exact secret this process holds. */
+export function credentialRanges(text: string): CredentialRange[] {
+  const ranges: CredentialRange[] = scanCredentials(text).spans.map(
+    ({ start, end }) => ({ start, end }),
+  );
+  for (const value of exactSecrets())
+    for (let start = text.indexOf(value); start >= 0; ) {
+      ranges.push({ start, end: start + value.length });
+      start = text.indexOf(value, start + 1);
+    }
+  return ranges;
+}
+
 /** Replace every occurrence of each of `values` (and of every secret this process holds) in `text` with `mark`. */
 export function redactExact(
   text: string,

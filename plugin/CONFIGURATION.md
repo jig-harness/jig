@@ -1590,8 +1590,8 @@ not an identity or command the session invents. Its
 [procedure](skills/orchestrate/SKILL.md) names the runtime fallbacks.
 
 `priorities` reads no field of `.config/jig.yaml`. It reads the
-repository's `.config/priorities.yaml`, the host's weights file and the
-dispatcher's newest ranking ([Priorities](#priorities)), and asks
+repository's `.config/priorities.yaml`, the host's individual priorities
+file and weights file, and the dispatcher's newest ranking ([Priorities](#priorities)), and asks
 `work-batch`'s eligibility mode, under that skill's own settings, which
 issues may be batched.
 
@@ -1994,7 +1994,13 @@ one that ended on a question holds the members the question names, and
 releases the unclaimed rest at once, whether or not it claimed any. A
 question that names no member is about the whole batch: it is one need, on
 the batch's anchor, the other members wait on it with no need of their own,
-and answering it releases every member the pass never claimed. A
+and answering it releases every member the pass never claimed. When an
+open pull request carries the anchor, or the anchor rests in `pr_open`, the
+members wait on the question all the same and the anchor keeps its claim:
+the answer releases the members no session holds and the tracker reads
+unclaimed, and the next pickup of one of them is handed the answer, to act
+on for those members alone, its launch record holding them while it runs; a
+launch the anchor is part of never is. A
 person's label (`jig:hold`, the human-in-the-loop or
 manual-operations label) that holds the item, in a served person's queue or
 the ready pool, while it is not claimed releases its record too: once the
@@ -2271,7 +2277,8 @@ dashboard:
 records:
   shared: forge                     # where another host reads this host's launches
 send: true                          # false refuses every jig send from this machine
-change_probe: true                  # false turns off the minute-by-minute change probe
+change_probe: true                  # false turns the change probes off; or per service: {forge: 2m, linear: false}
+probe_share: 0.1                    # the part of each hourly allowance the change probes together may spend
 detach_idle_holders: false          # true: detach an unused, pushed checkout that holds a launch's branch, changes and all
 rescue_unpushed: false              # true (with detach_idle_holders): keep its unpushed commits on a rescue branch, then detach it
 outbound_share: 0.5                 # share of each credential's rate limit, a tracker's or the forge's, the tick's calls may use
@@ -2331,7 +2338,7 @@ rejects any other form.
 | `provider_hosts` | None; a mapping from a provider's name to the host names a provider account's `base_url` may name beyond the provider's own API. A loopback or private-network address is never a provider's own, so it needs an entry here too. Each entry is read in lowercase, so an uppercase spelling is accepted; a port, or an IPv6 literal not written in the form the URL parser gives (compressed, in brackets: `[::1]`, not `[0:0:0:0:0:0:0:1]`), is refused |
 | `interval` | `5m`; how often the installed timer runs the tick, in whole minutes (`jig dispatch install --interval` overrides it) |
 | `wall_backoff` | `1h`; how long an account stays out of admission after a pass stops on [`QUOTA_PARKED`](protocol/drive-exits.md) when the drive recorded no reset, and after an unsuccessful Claude Code follow-up, pickup or steward startup that writes no transcript, result or question within its first minute. A startup whose output holds a recognized usage-limit notice is walled until the reset the notice states instead, read in the zone it names (the host's when it names none) and at most eight days out; the backoff applies when that reset cannot be read, and to a startup with no such notice |
-| `runtime` | `orca`; on Linux and macOS, set `process` to dispatch headless runs through the host's service manager and open plain git worktrees. The machine file is the only runtime selector. The process runtime writes no Orca card, so a repository's `notify` stage on it needs a channel under `notify.channels`, and a file that enables the stage with none is refused, naming the field; it starts the first drive for a finished pickup through the usual drive admission checks, including `dispatch.labels.only_labeled`. A person follows a process run, or takes it over, with `jig dispatch attach <record> [--take-over]` ([README.md](README.md)) |
+| `runtime` | `orca`; on Linux and macOS, set `process` to dispatch headless runs through the host's service manager and open plain git worktrees. The machine file is the only runtime selector. The process runtime writes no Orca card, so a repository's `notify` stage on it needs a channel under `notify.channels`, and a file that enables the stage with none is refused, naming the field; it starts the first drive for a finished pickup through the usual drive admission checks, including `dispatch.labels.only_labeled`. A person follows a process run, or [takes it over](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md#attach-and-take-over), with `jig dispatch attach <record> [--take-over]` ([README.md](README.md)) |
 | `process.path` | The scheduled tick's `PATH`, recorded by `jig install`. Overrides the path supplied to the run and its account identity check |
 | `process.env_keep` | `[]`. Names of additional environment variables to pass through. The run keeps the home, user, locale and temporary-directory settings, `JIG_HOME` when set, and the selected account's configuration directory. The allowlist refuses vendor credentials, account directory overrides, `CODEX_*` harness variables, `ENV`, `BASH_ENV`, and loader variables beginning with `LD_` or `DYLD_`. A variable of the [routing namespace](#provider-accounts) (`ANTHROPIC_…`, `OPENAI_…`, the cloud switches) is accepted here and removed from every launch all the same. List a forge token variable here to pass it through |
 | `runtime_timeout` | `1m`; the deadline of each session-runtime call but opening a workspace. An answer past it counts as lost |
@@ -2354,7 +2361,8 @@ rejects any other form.
 | `send` | `true`; whether [`jig send`](README.md#telling-a-station-what-to-do) may write a request from this machine. `false` refuses every send, `--dry-run` included, so a machine whose sessions should only ask the line can say so once. Read by `jig send` alone; the dispatcher ignores it |
 | `detach_idle_holders` | `false`; whether a workspace open detaches, without asking a person, a checkout the workspace runtime does not list that holds the launch's branch and is busy only with changes in its tree or index: no process works in it, no drive or session lease holds it, no git operation is unfinished and every commit it holds is on the remote. The detach moves only its `HEAD`, at the same commit, so its files and changes stay where they are. A checkout with none of those changes is detached whatever this says. Off, such a checkout refuses the launch and a person is asked (**Detach the checkout**, **I'll handle it — hide this card**). Read by the dispatcher's workspace opens, on both runtimes |
 | `rescue_unpushed` | `false`; with `detach_idle_holders` on, whether the open also detaches such a checkout when its only other reason is commits the remote lacks. It first keeps those commits on a [rescue branch](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md): a local branch of the clone, `jig-rescue/<tree>-<time>` (the tree's directory name and the UTC moment), which the dispatcher never pushes and `jig gc` never collects. Where the remote has the branch, the branch is then moved back to the remote's copy, so the open can check it out. The launch's receipt names the rescue branch and the clone, and so does a comment on the pull request (one forge call per rescue). A rescue that cannot be made, or read back, leaves the checkout as it was and asks a person. `true` without `detach_idle_holders` is refused. Read by the dispatcher's workspace opens, on both runtimes |
-| `change_probe` | `true`; whether the change probe runs: every minute, `jig dispatch probe --apply` (its own timer, which `jig install dispatch` writes beside the tick's) reads the forge once for the pull requests of every repository listed here with a stage, and wakes the tick of each repository where one was updated or its checks changed since the last probe. `false` makes a probe read and wake nothing, and the next `jig install dispatch --yes` removes its timer. Read by `jig dispatch probe` and the dispatcher's install |
+| `change_probe` | `true`; which services' change probes run and how often. `true` runs every service's at its default interval (the forge's and Linear's a minute, Jira's 5 minutes), `false` none; a map names a service (`forge`, `linear`, `jira`) with a duration (`2m`) or `true`/`false`, and a service it leaves out runs at its default; a service outside those three is refused, the error naming it. This version runs the forge's probe; `linear` and `jira` are read and kept for their probes. The forge's probe is `jig dispatch probe --apply` on its own timer, which `jig install dispatch` writes beside the tick's: it reads the forge once for the pull requests of every repository listed here with a stage, and wakes the tick of each repository where one was updated or its checks changed since the last probe. Its interval is the one set here raised to its **floor**, the shortest interval at which its requests stay inside `probe_share`: its cost per run, summed over every probe on the same allowance, times 3,600 seconds over `probe_share` of the allowance (the forge's search costs 2 GraphQL points a run, so its floor is 15 seconds; a serving host's issue listings add a core request for each repository with the pickup stage), in whole minutes, and on a cron host the next interval a crontab line expresses (one that divides an hour, or whole hours that divide a day). The cost is the last applied run's where it was higher, so a run that grows raises the floor, and while the floor is above the configured interval an applying probe that starts less than three quarters of it after the last run asks nothing. An interval under its floor is raised, never refused: `jig dispatch install` prints each probe's configured interval, floor and installed interval with why it was raised (and, when the probe's state does not read, that the floor is the estimate's); the tick's report prints the same line for every raise, saying the probe runs at most that often, since a host keeps the timer an earlier install wrote until `jig dispatch install --yes` writes the new one; and the dashboard shows a `probe-floor` host need (act Investigate) only where this map names the service's interval and the floor from the estimate, not the last run's observed cost, is above it, until the named interval is at that floor. On cron, an interval above 12 hours, the longest a crontab line runs, runs every 12 hours, more often than configured, and install says so. A forge turned off makes a probe read and wake nothing, and the next `jig install dispatch --yes` removes its timer. Read by `jig dispatch probe`, the dispatcher's install and its tick |
+| `probe_share` | `0.1`; the part of each limit's hourly allowance the change probes together may spend, a number above 0 and at most 1. Every probe request is recorded in the cost ledger under the caller `probe` and admitted, after the service's hold and the dispatcher's share of the window (`outbound_share`, which the probe keeps to as the tick does), against the `probe` rows of the current clock hour on the quota owner's record: a request that would take them past this share is refused until the next clock hour, with nothing sent. A refused run wakes nothing, keeps what the last probe saw, prints why and when it clears, and exits 0; the sweep, or the next probe, finds the change. It also sets the floor under each probe's interval (`change_probe`). Read by `jig dispatch probe`, the dispatcher's install and its tick |
 | `outbound_share` | `0.5`; the share of each rate-limit window, a tracker credential's or the forge's, the tick's own calls may use, a number above 0 and at most 1. `tracker_share`, its older name, still reads; a file that names both is refused. Every process on the host shares one record of each quota owner's budget (`~/.local/state/jig/tracker/budget.sqlite`, keyed by the system and a hash of the quota owner: a tracker's credential itself, or for the forge the owner its credential belongs to, below): each answer updates it, and while the system refuses the credential (Linear's `RATELIMITED`, an HTTP 429, GitHub's primary or secondary limit) no request leaves the host before the reset the answer named. The tick's calls stop, with the same wait, once a window has no more than `1 - outbound_share` of its limit left, which keeps the rest for the passes it starts and for people; Linear's windows refill continuously, so the reads resume once the refill brings the window back above that floor (seconds when it is only a little below, minutes when a pass has left a larger deficit), where a window that resets whole (GitHub's) waits for its reset. A tick that meets the limit reports the tracker once as rate limited until the reset, keeps showing the served queue it last read, and its pickups wait; a pickup pass the limit stops before it has claimed the item records `waits` and starts again after the reset; one that meets it after the claim waits within its deadline or records `failed`. Linear's request and complexity windows and Jira's `Retry-After` are read. GitHub's core, GraphQL and search limits are each a window of the record of the forge credential's quota owner, since GitHub counts them per user across all of a user's personal tokens and per installation across all of its tokens: the `gh` client's token or its stored login is asked once who it is (`gh api user`, kept for a week for a token and a day for a stored login, tried again after 15 minutes when it fails), an installation token's owner is the installation `JIG_GITHUB_INSTALLATION_ID` declares, and a credential whose owner cannot be established shares one record per host with every other such credential, so they can only spend less together, and a hold on one holds them all. A record an earlier release kept under the credential's own key seeds the owner's, its hold kept. Each run is recorded there: a `gh api` call reads the rate-limit headers of its answer, a GraphQL answer that selects `rateLimit` its GraphQL balance, and the other subcommands, which show no headers, each reserve a point of the GraphQL balance, the least a query costs, and are accounted from the `rate_limit` endpoint, which the tick reads at most once and only when no answer reported the core window in the last minute, and from their refusals. A GitHub primary limit whose headers name a limit the record keeps a window for and say it is spent holds that limit until its reset; a secondary limit, or a refusal that shows no headers, holds the credential until its `retry-after`, else for a minute, doubled for each refusal in a row up to fifteen, the refusals of one burst counting once. The `rate_limit` endpoint's answer replaces the balances the record holds, and a conditional request (`If-None-Match`, which GitHub does not charge when nothing changed) whose answer's headers are read reserves nothing, while one run with `--silent`, or whose output is not captured, reserves a request, since its headers cannot say whether GitHub charged it. A REST call is admitted against the window it spends, a GraphQL call against the GraphQL window, and another subcommand against both; a read of `rate_limit` costs nothing and is refused only while the credential is held. The tick's forge budget, its optional reads and `load.forge_floor` read the same record, and the tick report's `outbound github` line shows its core and GraphQL balances |
 | `preflight` | `[tracker]`; the checks the tick runs on each account before it launches a stage that touches the tracker (a follow-up, a pickup, or the steward's resume of one), a list of distinct names; `[]` runs none. `tracker` reads the repository's tracker headless through the tracker port (`Tracker.reach`, which reads no issue), in the repository's checkout and the environment a pass billed to the account runs in, so it reads the credential such a pass would; each account is asked at most once per tick for each tracker, within `runtime_timeout`. An account the tracker refuses, or whose read gives no answer by that deadline (a credential waiting on an approval), takes none of the repository's tracker stages that tick: each launch tries another account, or waits naming the answers, and the dashboard shows one need per account for the whole host, `tracker-unreachable`, act Authorize, its repository `host`, naming every repository it holds and the answer. A rate limit, a server error or the network holds nothing and leaves the stage to its own handling of them (`outbound_share`); neither does a configuration that opens no tracker, which the stage's own failure reports. A later tick whose answer passes clears the need; the probe runs only in a tick that has a tracker launch to start. A drive's re-arm or takeover and the steward's own pass are not checked. A value other than a list of known checks is refused. Read by the dispatcher's tick |
 | `notify.channels[]` | Empty; the [notification channels](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md) the tick sends each notification through, beside the Orca card it writes on `runtime: orca`. Each keeps its own records: a notification is sent once on each channel, again after `dispatch.renotify_after` while its cause stands, and a delivery that keeps failing backs off in the failure ledger under `notice <name> <key>` and, past `failures.notify_after`, is notified as failing through a channel that still delivers. A channel starts from what stands on each repository separately: on the first tick it can send there, that repository's standing causes are recorded as known without sending (the tick's receipt says once how many), so only a cause that appears or changes afterwards is sent. A repository first reached on a later tick starts the same way, silently. A repository's start is written only once its causes are recorded and its records were read whole, so a tick that fails part way starts it again. After the start the usual rules apply: a cause is repeated on `dispatch.renotify_after` while it stands and dropped when it leaves. A lasting cause (drifting, ready, a stopped drive with no cause read, a failed re-arm, a reviewer failure, a usage refusal) is never repeated, and one recorded as known without sending stays suppressed on that channel, even if it leaves and returns under the same key; only a new key sends it. With `dispatch.renotify_after` at `0s` no cause is repeated. A renamed channel is a new one, as is one whose records were dropped or that has none (a channel upgraded from a release that kept none starts silently too, whatever its earlier delivery failures); `orca-card` is never started this way. On `runtime: process`, which writes no card, a repository's `notify` stage needs at least one. Read by the dispatcher's tick |
@@ -2781,10 +2789,12 @@ fails, otherwise. An unknown key is refused.
 
 ## Priorities
 
-Two files declare priorities, neither of them in `.config/jig.yaml`: a
-repository's [priorities record](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md)
-and the host's [weights file](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md).
-The dispatcher reads both on every tick and reports the shortlist they give
+Files declaring priorities sit outside `.config/jig.yaml`: a
+repository's [priorities record](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md),
+the host's [individual priorities file](#the-individual-priorities-file),
+which overrides a repository's record on that host, and the host's
+[weights file](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md).
+The dispatcher reads them on every tick and reports the shortlist they give
 beside what it started. They change what it starts only on a host whose
 machine file sets [`priorities.enforce: true`](#the-machines-dispatch-file):
 there its pickups start in the ranking's order. The
@@ -2840,6 +2850,104 @@ does not validate blocks objective allocation, and the report shows the
 problem with the last valid revision and its age. There is no slot count:
 `capacityLimit`, `limits` and `peripheralFloor` are refused as unknown
 fields.
+
+### The individual priorities file
+
+`$JIG_HOME/priorities.local.yaml` (`~/.jig/priorities.local.yaml` by
+default) holds one person's priorities on a host: a `priorities/v1` record
+with `level: individual`, in the format above. It is the host's own, beside
+the machine file and the weights file. It is never committed to a
+repository, never placed in the machine file and never sent to a hub
+([ADR-0028](https://github.com/jig-harness/jig/blob/main/docs/adr/ADR-0028-a-person-profile-stays-on-the-host.md)).
+The dispatcher reads it again on every tick, so a change takes effect on the
+next tick with no pull request.
+
+```yaml
+level: individual
+scope: me                  # the person the record speaks for
+revision: 1
+objectives:
+  - id: this-week
+    class: core
+    share: 1
+    purpose: Finish the checkout flow before the release
+    endState: The checkout epics are closed
+    owner: Ada
+    refs:                  # a repository objective, by its record's scope and id
+      - level: repository
+        scope: acme/widgets
+        id: checkout-flow
+  - id: quick-fixes
+    class: tactical
+    purpose: Clear the small regressions
+    endState: No open regression is older than a week
+    owner: Ada
+    epics:
+      - scope: acme/widgets
+        labels: [regression]
+```
+
+**Precedence.** The file overrides a repository's `.config/priorities.yaml`
+on this host when it names that repository: an objective selects epics or
+labels in the repository's tracker scope, directly or through a reference,
+or references the repository's record (a `refs` entry with
+`level: repository` and the repository's `owner/name` or its record's
+`scope`). Its objectives, classes, record order and shares then govern
+that repository's allocation, report-only and under
+[`priorities.enforce`](#the-machines-dispatch-file) alike. The repository's
+record is read only to resolve the file's references: a reference takes the
+referenced objective's selectors, under the file's own class and share. A
+reference resolves by the record's `scope`, so one written with the
+repository's `owner/name` resolves only where the record's scope is that
+name. A reference to another repository or to the site level is left to
+where that record is read, and selects nothing in this repository. A
+repository the file names nothing of keeps its own record. A missing, blank
+or comment-only file overrides nothing. A repository's allocation counters
+are kept per objective, so the week's shares start counting afresh under the
+file's own objectives the first tick it governs.
+
+**Failing closed.** The file is read only when it is safe to read. The path
+is resolved to its real file, and the reader refuses:
+
+- a dangling symbolic link, which is never read as a missing file;
+- anything that is not a regular file;
+- a file Git tracks in a working tree;
+- a file, or a directory above it up to the filesystem root, that someone
+  other than the reader's user or `root` owns, or that its group or everyone
+  may write (a sticky directory such as `/tmp` included).
+
+Create it owner-only (`chmod 600`, in a directory only you can write, as
+`~/.jig` is by default): a file an editor writes under a `002` umask can be
+writable by its group, and is refused.
+
+It also refuses a file that is not YAML, has an unknown field, is a record
+of another level, has a lane whose shares total more than one, or has a
+reference of its own that does not resolve: a reference to an objective of
+its own record that does not exist, or a cycle. For a repository it names,
+a reference to an objective that repository's record lacks is refused
+too. A refused
+file blocks objective allocation on the host (on every repository for a
+file that does not read, on the one repository for an unresolved reference
+to it), and the tick report shows why. It never falls back to the
+repository's record, and the machine file and the weights file read as
+they would without it. Urgent issues, assigned bugs and unallocated work
+still rank. On Windows a present file is refused, since its owner and
+permissions are not checked there yet.
+
+The tick report's `priorities.local` names the file (`source`), its
+`revision`, whether it governed the repository's allocation (`governs`) and
+why it blocks allocation (`blocked`); it is absent when there is no file.
+`priorities.ts validate --local` checks the file as the tick reads it and
+`priorities.ts shortlist --local` previews its shortlist
+([the `priorities` skill](skills/priorities/README.md)). `jig doctor`'s
+`dispatch:priorities-local` check fails a present file the tick would
+refuse on every repository. `jig dispatch check` and `validate --local`,
+run in a repository's checkout, also fail a reference to an objective that
+the repository's `.config/priorities.yaml` lacks.
+
+A host serving several people does not read a per-person file yet: the one
+file at `$JIG_HOME/priorities.local.yaml` applies to every repository the
+host ranks.
 
 ### The weights file
 

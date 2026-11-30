@@ -1,0 +1,298 @@
+/**
+ * A host's own declaration file, read failing closed
+ * ([ADR-0028](../../docs/adr/ADR-0028-a-person-profile-stays-on-the-host.md)):
+ * a file a person keeps beside the machine file, never committed and never
+ * sent anywhere, such as `$JIG_HOME/priorities.local.yaml`.
+ *
+ * A path with nothing at it is absent. Any other path is resolved to its real
+ * target, so a dangling symbolic link is refused rather than read as absent.
+ * The target is opened once and every byte comes from that open file, which
+ * must be a regular file. The reader then refuses a file, its directory or
+ * any ancestor directory up to the filesystem root that anyone but its owner
+ * may write, or that someone other than the reader's user or `root` owns (a
+ * sticky directory such as `/tmp` is no exception), and a target Git tracks
+ * in a working tree. The open file's device and inode are compared with the
+ * resolved path's before and after the Git check, so a link or directory
+ * swapped up to the end of the check is a refusal too.
+ *
+ * Windows keeps ownership in access-control lists, which this reader does
+ * not read yet, so a present file is refused there.
+ */
+import { spawnSync } from "node:child_process";
+import {
+  closeSync,
+  constants,
+  fstatSync,
+  lstatSync,
+  openSync,
+  readSync,
+  realpathSync,
+  type Stats,
+  statSync,
+} from "node:fs";
+import { basename, dirname } from "node:path";
+import { failed, ok, type Outcome } from "./outcome.ts";
+
+/** The largest file the reader reads: a declaration file is a few kilobytes. */
+const MAX_BYTES = 1024 * 1024;
+
+/** How long the Git check may take. */
+const GIT_TIMEOUT_MS = 10_000;
+
+/** The administrative user, whose files and directories are trusted with the reader's own. */
+const ROOT_UID = 0;
+
+export type HostFileCode = "host-file-unreadable" | "host-file-unsafe";
+
+/** What was read: the file's text and the real path it came from. */
+export interface HostFile {
+  path: string;
+  realPath: string;
+  text: string;
+}
+
+/** What a test replaces: the platform, the reader's user and the Git program. */
+export interface HostFileOptions {
+  platform?: NodeJS.Platform;
+  uid?: number;
+  git?: string;
+}
+
+/** The file at `path`: its text, `null` when nothing is there, or why it is refused. */
+export function readHostLocalFile(
+  path: string,
+  options: HostFileOptions = {},
+): Outcome<HostFile | null, HostFileCode> {
+  let link: Stats;
+  try {
+    link = lstatSync(path);
+  } catch (error) {
+    if (code(error) !== "ENOENT")
+      return unreadable(`${path} cannot be read: ${message(error)}`);
+    const dangling = danglingAbove(path);
+    return dangling === null
+      ? ok(null)
+      : unsafe(
+          `${dangling}, a directory above ${path}, is a symbolic link whose target does not resolve`,
+        );
+  }
+  if ((options.platform ?? process.platform) === "win32")
+    return unsafe(
+      `${path}: its owner and permissions cannot be checked on Windows, so it is not read`,
+    );
+  let realPath: string;
+  try {
+    realPath = realpathSync(path);
+  } catch (error) {
+    return link.isSymbolicLink()
+      ? unsafe(
+          `${path} is a symbolic link whose target does not resolve: ${message(error)}`,
+        )
+      : unreadable(`${path} cannot be resolved: ${message(error)}`);
+  }
+  let fd: number;
+  try {
+    fd = openSync(
+      realPath,
+      constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK,
+    );
+  } catch (error) {
+    return unreadable(`${realPath} cannot be opened: ${message(error)}`);
+  }
+  try {
+    return readOpen(fd, path, realPath, options);
+  } finally {
+    closeSync(fd);
+  }
+}
+
+/**
+ * The nearest existing path above a missing `path` when it is a symbolic
+ * link that does not resolve (a `$JIG_HOME` pointing nowhere), else `null`:
+ * a missing file under a dangling link is refused, never read as absent.
+ */
+function danglingAbove(path: string): string | null {
+  let at = dirname(path);
+  for (;;) {
+    let stats: Stats | null = null;
+    try {
+      stats = lstatSync(at);
+    } catch {
+      // Missing too: look further up.
+    }
+    if (stats !== null) {
+      if (!stats.isSymbolicLink()) return null;
+      try {
+        realpathSync(at);
+        return null;
+      } catch {
+        return at;
+      }
+    }
+    const parent = dirname(at);
+    if (parent === at) return null;
+    at = parent;
+  }
+}
+
+function readOpen(
+  fd: number,
+  path: string,
+  realPath: string,
+  options: HostFileOptions,
+): Outcome<HostFile, HostFileCode> {
+  const opened = fstatSync(fd);
+  if (!opened.isFile())
+    return unsafe(`${realPath} is not a regular file, so it is not read`);
+  if (opened.size > MAX_BYTES)
+    return unsafe(`${realPath} is larger than ${MAX_BYTES} bytes`);
+  const uid = options.uid ?? process.getuid?.() ?? -1;
+  const owner = ownershipProblem(realPath, opened, uid);
+  if (owner !== null) return unsafe(owner);
+  const swapped = identityProblem(realPath, opened);
+  if (swapped !== null) return swapped;
+  const tracked = gitProblem(realPath, options.git ?? "git");
+  if (tracked !== null) return unsafe(tracked);
+  const after = identityProblem(realPath, opened);
+  if (after !== null) return after;
+  return readBounded(fd, path, realPath);
+}
+
+/** The open file's text, refused when it holds more than `MAX_BYTES`, however much it grew since it was opened. */
+function readBounded(
+  fd: number,
+  path: string,
+  realPath: string,
+): Outcome<HostFile, HostFileCode> {
+  const buffer = Buffer.alloc(MAX_BYTES + 1);
+  let length = 0;
+  try {
+    for (;;) {
+      const read = readSync(fd, buffer, length, buffer.length - length, null);
+      if (read === 0) break;
+      length += read;
+      if (length > MAX_BYTES)
+        return unsafe(`${realPath} is larger than ${MAX_BYTES} bytes`);
+    }
+  } catch (error) {
+    return unreadable(`${realPath} cannot be read: ${message(error)}`);
+  }
+  return ok({
+    path,
+    realPath,
+    text: buffer.subarray(0, length).toString("utf8"),
+  });
+}
+
+/** Why the open file is no longer the one at its resolved path, or `null`. */
+function identityProblem(
+  realPath: string,
+  opened: Stats,
+): { ok: false; failure: { code: HostFileCode; reason: string } } | null {
+  let now: Stats;
+  try {
+    now = statSync(realPath);
+  } catch (error) {
+    return unsafe(`${realPath} changed while it was read: ${message(error)}`);
+  }
+  return now.dev === opened.dev && now.ino === opened.ino
+    ? null
+    : unsafe(`${realPath} was replaced while it was read`);
+}
+
+/**
+ * Why the file or a directory above it is not the reader's own: another
+ * user owns it, or someone other than its owner may write it.
+ */
+function ownershipProblem(
+  realPath: string,
+  opened: Stats,
+  uid: number,
+): string | null {
+  const fileProblem = statProblem(realPath, opened, uid, "file");
+  if (fileProblem !== null) return fileProblem;
+  let dir = dirname(realPath);
+  for (;;) {
+    let stats: Stats;
+    try {
+      stats = statSync(dir);
+    } catch (error) {
+      return `${dir}, a directory above ${realPath}, cannot be inspected: ${message(error)}`;
+    }
+    const problem = statProblem(dir, stats, uid, "directory");
+    if (problem !== null)
+      return `${problem}, so ${realPath} beneath it is not read`;
+    const parent = dirname(dir);
+    if (parent === dir) return null;
+    dir = parent;
+  }
+}
+
+function statProblem(
+  path: string,
+  stats: Stats,
+  uid: number,
+  what: "file" | "directory",
+): string | null {
+  if (stats.uid !== uid && stats.uid !== ROOT_UID)
+    return `the ${what} ${path} is owned by another user (uid ${stats.uid})`;
+  if ((stats.mode & 0o022) !== 0)
+    return `the ${what} ${path} is writable by its group or by everyone (mode ${(stats.mode & 0o7777).toString(8)})`;
+  return null;
+}
+
+/** Why Git tracks the file or cannot say, or `null` when it does not track it. */
+function gitProblem(realPath: string, git: string): string | null {
+  const env: Record<string, string> = {};
+  // A Git variable in the environment could point the check at another
+  // repository; the locale is pinned so Git's messages read in English.
+  for (const [k, v] of Object.entries(process.env))
+    if (v !== undefined && !k.startsWith("GIT_") && k !== "LANGUAGE")
+      env[k] = v;
+  env.LC_ALL = "C";
+  const run = spawnSync(
+    git,
+    [
+      "--literal-pathspecs",
+      "-C",
+      dirname(realPath),
+      "ls-files",
+      "--error-unmatch",
+      "--",
+      basename(realPath),
+    ],
+    { encoding: "utf8", env, timeout: GIT_TIMEOUT_MS },
+  );
+  if (run.error !== undefined)
+    return `Git could not be run to check that ${realPath} is not committed: ${run.error.message}`;
+  if (run.status === 0)
+    return `${realPath} is tracked by Git; a host's own declarations are never committed`;
+  if (run.status === 1) return null;
+  const stderr = (run.stderr ?? "").trim();
+  if (run.status === 128 && /not a git repository/i.test(stderr)) return null;
+  const status =
+    run.status === null ? `signal ${run.signal}` : `exit ${run.status}`;
+  return `Git could not say whether ${realPath} is committed (${status})${stderr === "" ? "" : `: ${stderr.split("\n")[0]}`}`;
+}
+
+function unsafe(reason: string): {
+  ok: false;
+  failure: { code: HostFileCode; reason: string };
+} {
+  return failed("host-file-unsafe", reason);
+}
+
+function unreadable(reason: string): {
+  ok: false;
+  failure: { code: HostFileCode; reason: string };
+} {
+  return failed("host-file-unreadable", reason);
+}
+
+function code(error: unknown): string | undefined {
+  return (error as NodeJS.ErrnoException).code;
+}
+
+function message(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}

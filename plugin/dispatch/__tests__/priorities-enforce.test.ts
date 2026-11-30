@@ -19,7 +19,6 @@ import {
 import type { SnapshotItem } from "../../shared/priorities/snapshot.ts";
 import { closeWeek, type WeekCharge } from "../../shared/priorities/week.ts";
 import { dump } from "../../shared/yaml.ts";
-import type { QueueIssue } from "../../skills/do-item/scripts/lib/tracker/port.ts";
 import {
   input,
   item,
@@ -36,8 +35,9 @@ import {
   type PrioritiesReport,
   rankPriorities,
 } from "../lib/tick-priorities.ts";
-import type { Action, RepoReport, WantedItem } from "../lib/types.ts";
+import type { Action, RepoReport } from "../lib/types.ts";
 import { git, scratchDir } from "./git-fixtures.ts";
+import { PICKUPS, pickup, wanted } from "./priorities-pickup-fixtures.ts";
 import { report } from "./line-fixtures.ts";
 
 const SLUG = "example-org/web";
@@ -83,57 +83,6 @@ function checkout(): string {
   git(dir, "update-ref", "refs/remotes/origin/main", "HEAD");
   return dir;
 }
-
-function queueIssue(key: string, label: string | null): QueueIssue {
-  return {
-    identifier: key,
-    title: `item ${key}`,
-    url: null,
-    priority: 3,
-    type: "Feature",
-    size: null,
-    createdAt: "2026-11-01T00:00:00.000Z",
-    state: { id: "s1", name: "Todo", type: "unstarted" },
-    assignee: { id: "u1", name: "factory-bot" },
-    labels: label === null ? [] : [label],
-    isEpic: false,
-    hasOpenChildren: false,
-    truncated: [],
-    relations: [],
-    parent: null,
-  };
-}
-
-function wanted(key: string, label: string | null): WantedItem {
-  return {
-    key,
-    title: `item ${key}`,
-    url: null,
-    state: "Todo",
-    assignee: "factory-bot",
-    assignedBy: "maintainer",
-    queueIssue: queueIssue(key, label),
-  };
-}
-
-function pickup(key: string): Action {
-  return {
-    stage: "pickup",
-    target: key,
-    record: "tracker",
-    reason: "assigned",
-    evidence: {},
-  };
-}
-
-/** The tick's pickups, labelled into lanes, in the plan's order: unallocated first, so an enforced order differs from it. */
-const PICKUPS: Array<[string, string | null]> = [
-  ["#1", null],
-  ["#2", "peripheral-goal"],
-  ["#3", "tactical-goal"],
-  ["#4", "core-goal"],
-  ["#5", "core-goal"],
-];
 
 interface Host {
   repo: string;

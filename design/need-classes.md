@@ -384,9 +384,32 @@ need is raised for them. A question that names no member is about the whole
 batch: it is one need, on the batch's anchor, the other members wait on it
 with no need of their own, and its answer releases every member the record
 still holds that the pass never claimed. When an open pull request carries
-the anchor (or the anchor is in `pr_open`), its claim stays with that pull
-request and the answer cannot be taken there, so the tick releases the members
-the pass never claimed and the anchor keeps its claim.
+the anchor, or the anchor rests in `pr_open`, the anchor's claim stays with
+that pull request, and the members the pass never claimed wait on the
+question like any other; the question is raised on the anchor all the same.
+Its answer goes to a continuation rather than to the anchor. The scope is the
+members the pass never claimed that the record still holds, that no session
+holds and that the tracker reads unclaimed; the tick releases them in the
+batch's launch record, reading the anchor and each member once, and leaves
+the anchor, its claim and its pull request untouched. The answer's carry
+names the scope, the anchor and what carries it; the next pickup of any
+member in the scope, a batch's included, takes it once, and a launch the
+anchor is part of never does. That session is handed the chosen option with
+its bounds: no claim on the anchor and nothing changed on its branch or pull
+request, the answer acted on only for the scope, and a member another session
+holds left to it. While it lives, its launch record holds the whole scope, so
+no other launch takes a member it may act on; once it ends, a member it did
+not claim is an ordinary unclaimed item. A launch that does not start gives
+the carry back for the next one. The answer reads done because the release
+carried it out, its detail names the members released and the anchor kept,
+and, once a pickup takes the carry, which launch was handed it. Once the
+answer released every member the pass never claimed, the question is not
+raised again while the anchor keeps its claim. With no
+member left to act on, or when what carries the anchor cannot be read that
+tick, the answer is refused with why, and the person answers again once that
+changes. The anchor's release any other way, as when its pull request merges
+and it leaves the dispatch states, frees the members as for any whole-batch
+question.
 
 A pickup hold with a dependency (a pull request to merge, an item to close)
 is not a need while the tick reads that dependency every tick: the item is a

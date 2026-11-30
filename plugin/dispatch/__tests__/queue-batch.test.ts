@@ -76,6 +76,16 @@ it("batches small launchable items of one area and preserves fixed served contex
     { key: "#1", person: "alex" },
     { key: "#2", person: "alex" },
   ]);
+  // A member of a continuation's scope launches apart from the rest.
+  expect(
+    batchPickups(
+      actions.map((a) => ({ ...a, evidence: { servedPerson: "alex" } })),
+      items,
+      { do_item: { agents: { codearea_areas: { "area:tools": "tools" } } } },
+      root,
+      new Set(["#1"]),
+    ),
+  ).toHaveLength(2);
   for (const item of items) if (item.queueIssue) item.queueIssue.priority = 1;
   expect(
     batchPickups(

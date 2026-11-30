@@ -17,9 +17,13 @@ export type DropReporter = (err: unknown, reason: string) => void;
 
 let reporter: DropReporter | null = null;
 
-/** Install the platform's reporter for dropped errors; `null` removes it. */
-export function reportDroppedWith(next: DropReporter | null): void {
+/** Install the platform's reporter for dropped errors; `null` removes it. Returns the reporter it replaced, for a caller that puts it back. */
+export function reportDroppedWith(
+  next: DropReporter | null,
+): DropReporter | null {
+  const previous = reporter;
   reporter = next;
+  return previous;
 }
 
 /** Drop `err` deliberately: `reason` says why carrying on is right. */

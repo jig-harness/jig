@@ -1,6 +1,6 @@
 /**
  * The priorities part of a repository's report as a person reads it: the
- * record the ranking used, the weights file's problems, each weighted lane's
+ * record the ranking used, the host's individual priorities file, the weights file's problems, each weighted lane's
  * share beside its starts this week, the floor owed, the shortlist, and what
  * dispatch actually started this tick beside it. Under the host's
  * `priorities.enforce` the ranking set the pickups' order: each start then
@@ -9,6 +9,7 @@
  * its paused lane.
  */
 import type { EnforcedOrder, OrderedStart } from "./priorities-order.ts";
+import type { LocalPrioritiesPart } from "./tick-priorities.ts";
 import type { RepoReport } from "./types.ts";
 
 /** How many shortlist positions the report shows. */
@@ -19,6 +20,7 @@ export function priorityLines(r: RepoReport, verb: string): string[] {
   if (p === undefined) return [];
   if ("failed" in p) return [`  priorities ${p.failed}`];
   const lines: string[] = recordLines(p.record);
+  if (p.local !== undefined) lines.push(...localLines(p.local));
   for (const problem of p.weights.problems)
     lines.push(`  priorities weights: ${problem}`);
   const { ranking } = p;
@@ -91,6 +93,17 @@ function recordLines(
     lines.push(
       `  priorities last valid revision ${record.lastValid.revision} (${record.lastValid.commit}), ${record.lastValid.ageDays} day(s) old`,
     );
+  return lines;
+}
+
+/** The host's individual priorities file: whether it governed the repository's allocation, and why it blocks it. */
+function localLines(local: LocalPrioritiesPart): string[] {
+  const rev = local.revision === null ? "" : `, revision ${local.revision}`;
+  const lines = [
+    `  priorities individual file ${local.source}${rev}: ${local.governs ? "overrides the repository's record on this host" : local.blocked === null ? "names nothing of this repository, so the repository's record applies" : "cannot be used"}`,
+  ];
+  if (local.blocked !== null)
+    lines.push(`  priorities BLOCKED ${local.blocked}`);
   return lines;
 }
 

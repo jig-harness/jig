@@ -1097,11 +1097,19 @@ make, use the entry's term instead.
   time it was read. The dashboard shows it beside the last tick's record; it
   is for showing and waking, never an input to admitting a launch
   ([the dispatcher's refresh cadences](design/dark-factory-dispatch.md#refresh-cadences)).
-- **Probe share** — planned: the part of a limit's hourly allowance (default
-  a tenth) that the dispatcher's change probes together may spend, counted
-  from the cost ledger, so probes that run whether or not anything changed
-  leave room for the woken ticks and the passes. It puts a floor under each
-  probe's interval ([outbound calls](design/outbound-calls.md#probes-in-the-budget)).
+- **Probe share** — the part of a limit's hourly allowance (`probe_share`,
+  default a tenth) that the dispatcher's change probes together may spend,
+  counted from the cost ledger's `probe` rows of the current clock hour, so
+  probes that run whether or not anything changed leave room for the woken
+  ticks and the passes. A probe request that would pass it is refused until
+  the next hour, and the probe skips that run, saying why. It puts a floor
+  under each probe's interval: the cost of a run times an hour over the
+  share's part of the allowance, which install and the tick's report say
+  when it raises an interval, and the dashboard says as a need only where
+  the machine file names that interval and the floor from the design's
+  estimate, not a run's observed cost, is above it
+  ([configuration reference](plugin/CONFIGURATION.md),
+  [outbound calls](design/outbound-calls.md#probes-in-the-budget)).
 - **Load admission** — letting one more heavy run start on a machine only
   while it has room for it: the predicted load (the recent load average plus
   the cost of runs started too recently to show in it) stays under a share
@@ -1481,6 +1489,8 @@ make, use the entry's term instead.
   but is stuck (alive with no progress) or dead with nothing left unpushed;
   it is refused against a driver that is making progress
   ([drive-pr](plugin/skills/drive-pr/README.md#picking-up-a-stopped-drive)).
+  A person's take-over of a dispatched run is another act, by another
+  actor: see [*attach and take-over*](#attach-and-take-over).
 - **Round ceiling** — the most review rounds (distinct reviewed heads) one
   pull request may spend under a *PR drive loop*, counted across every
   launch, *re-arm and takeover* (`drive.max_total_rounds`, 8 by default). A
@@ -2170,9 +2180,10 @@ make, use the entry's term instead.
   hosts the repositories and their pull requests) for what changed since it
   last looked, so a scheduled reader runs soon after a change rather than at
   its next full run, without the forge having to call in. Jig's dispatcher
-  probe makes one search a minute over every repository it dispatches and
-  wakes only the ticks of the repositories where a pull request was updated
-  or its checks changed; a minute with no change starts nothing.
+  probe makes one search a minute by default over every repository it
+  dispatches, inside its *probe share*, and wakes only the ticks of the
+  repositories where a pull request was updated or its checks changed; a
+  run with no change starts nothing.
 
 - **Plugin** — an installable bundle of skills and other agent extensions
   that an agent tool loads in every session. Jig ships its skills and
@@ -2542,8 +2553,11 @@ make, use the entry's term instead.
   repository's part of it. It answers "what spent this quota" without
   probing the system. Hourly totals stay 7 days
   in the budget database; `jig budget` and each tick report read them, and
-  a low-quota need names the operations projected to empty a quota, and a
-  calls-failing need names a caller outside the tick whose calls were all refused.
+  a low-quota need names the operations projected to empty a quota, a
+  calls-failing need names a caller outside the tick whose calls were all
+  refused, and a probe-floor need names a change probe whose interval the
+  machine file names under the floor the design's estimate of a run's cost
+  puts under it.
   [Plugin README](plugin/README.md#the-dispatcher).
 - **Failure class** — one of the closed set of ways a call to an outside
   system fails: rate limited (with the time it clears), unreachable, too
@@ -2727,7 +2741,7 @@ make, use the entry's term instead.
   Orca is its first implementation
   ([ADR-0011](docs/adr/ADR-0011-the-dispatcher-targets-orca-first.md)); a
   *workspace runtime* becomes another by implementing the same methods. The
-  planned *process runtime* implements them with no workspace app at all.
+  *process runtime* implements them with no workspace app at all.
 - **Program status** — the state a program reports to its own terminal
   through [OSC (Operating System Command) 7501](https://www.superlogical.com/rex/docs/build/program-status):
   `idle`, `working`, `blocked`, `done` or `error`. A blocked report can say
@@ -2771,10 +2785,33 @@ make, use the entry's term instead.
   ([plugin/README.md](plugin/README.md#the-closing-report)).
 - **Process runtime** — a *session runtime* that runs a *headless pass* as
   a plain managed process in a git worktree Jig opens itself, with no
-  terminal and no desktop app; a host chooses it in its machine dispatch
-  file. Designed in
-  [design/dispatched-sessions.md](design/dispatched-sessions.md#the-process-runtime),
-  [ROADMAP.md](ROADMAP.md) item 51.
+  terminal and no desktop app, through the host's service manager. It runs
+  on Linux and macOS, not on native Windows. A host chooses it with
+  `runtime: process` in its *machine dispatch file*
+  ([configuration](plugin/CONFIGURATION.md#the-machines-dispatch-file)); Orca stays the default until the process runtime
+  has run on a dispatching host. Its design is in
+  [design/dispatched-sessions.md](design/dispatched-sessions.md#the-process-runtime).
+- **Machine dispatch file** — the one file on a host that says what its
+  *dispatcher* starts: which repositories and stages, on which accounts,
+  through which *session runtime*. Only the host sets it; a repository
+  cannot (`~/.jig/dispatch.yaml` by default,
+  [plugin/CONFIGURATION.md](plugin/CONFIGURATION.md#the-machines-dispatch-file)).
+
+<a id="attach-and-take-over"></a>
+
+- **Attach and take-over (of a dispatched run)** — what a person does to a
+  run the *dispatcher* started on the *process runtime*, from any shell on
+  the host with `jig dispatch attach <record> [--take-over]`. **Attaching**
+  follows the run: it prints the run's worktree, account and stage, then
+  its output until it ends, and leaving it leaves the run going. A
+  **take-over** hands the run to the person: it first holds the run's pull
+  request or item in the person's name so no tick starts anything on it,
+  then stops the run, records its end `by: person` (which frees the
+  account's slot), and prints the command that resumes the agent session in
+  the worktree, without running it. It differs from a drive's *takeover*
+  (*re-arm and takeover*), where a new driver replaces a stuck one and the
+  work goes on unattended; here a person takes the work out of the line
+  ([plugin/README.md](plugin/README.md#the-dispatcher)).
 - **Factory identity** — the tracker user a repository assigns an item to
   when the *dispatcher* should pick it up. An item assigned to it and in
   one of the repository's dispatch states is started, when a person with
@@ -3366,7 +3403,10 @@ make, use the entry's term instead.
 - **Priorities record** — a versioned declaration (`priorities/v1`) of
   objectives, their purposes, end states, owners, classes and shares at site,
   repository or individual level; a repository's is `.config/priorities.yaml`,
-  checked by the `priorities` skill. A mechanical ranker reads it with a
+  and a host's individual one, the *individual priorities file*, is
+  `$JIG_HOME/priorities.local.yaml`, never committed, which overrides on that
+  host the record of each repository it names. Both are checked by the
+  `priorities` skill. A mechanical ranker reads it with a
   tracker snapshot and the host's *lane* weights to propose a reproducible
   shortlist; a person picks from it.
   See [the design](design/priorities-and-overview.md) and

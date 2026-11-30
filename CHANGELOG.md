@@ -404,6 +404,99 @@ changes are marked **Breaking** and say what a consumer changes.
 - M0's skill-invocation fallback gate recognizes generated-file exemption banners
   within the first 5 lines after a leading frontmatter block of any length.
 
+## [0.334.0] - 2026-11-30
+
+### Added
+
+- The dispatcher's change probes keep to a share of their own: `probe_share`
+  in the machine file (default `0.1`) is the part of each limit's hourly
+  allowance the probes together may spend. Every probe request is recorded
+  in the cost ledger under the caller `probe` (the forge's search as
+  `ChangeProbe`) and admitted after the forge's hold and the dispatcher's
+  `outbound_share`, which the probe now keeps to as the tick does; a request
+  that would pass the share is refused until the next clock hour with
+  nothing sent. A refused or rate-limited probe wakes nothing, says why and
+  when it clears, and exits `0`
+  ([CONFIGURATION.md](plugin/CONFIGURATION.md)).
+- `change_probe` also takes a map of service to interval (`forge`,
+  `linear`, `jira`, each a duration or `true`/`false`); `true` and `false`
+  read as before, and an unknown service is refused by name. Each probe's
+  interval has a floor, its cost per run times an hour over its share of
+  the allowance: a configured interval under it is raised to it, in whole
+  minutes and on a cron host to an interval a crontab line expresses.
+  `jig dispatch install` prints each probe's configured interval, floor and
+  installed interval, and the tick's report prints the same line whenever
+  the floor raised one. The dashboard shows a `probe-floor` host need only
+  where the machine file names that service's interval (the map form) and
+  the floor from the estimate of a run's cost, not the last run's observed
+  cost, is above it. A host re-runs `jig dispatch install --yes` to write
+  the new probe interval: until then its probe keeps the timer an earlier
+  install wrote, and the report says the probe runs at most every so often.
+  A probe request whose hour of spending the ledger cannot give is refused
+  until the next hour, never admitted as unspent.
+
+### Changed
+
+- The forge's change probe keeps what its last applied run cost, and while
+  that cost puts its floor above the configured interval, an applying probe
+  that starts sooner than three quarters of the floor after the last run
+  asks nothing, so a run that grows slows the next one.
+
+## [0.333.3] - 2026-11-30
+
+### Fixed
+
+- A dispatched run the process runtime (dispatch without Orca) could not start or retire now records which step failed (request preparation, socket binding, service submission, wrapper startup or job retirement) and the scheduler's or the system's own diagnostic: a refused submission carries `systemd-run`'s or `launchctl`'s message beside its exit number. The diagnostic is one line of at most 400 characters, with the run's environment values, its token and its account directory left out and credentials masked. A completed launchd job launchd no longer holds counts as retired by `launchctl print`'s exit status, so a reworded diagnostic no longer reads as a failure.
+
+## [0.333.2] - 2026-11-30
+
+### Changed
+
+- The feature pages, the factory page and the glossary say the process
+  runtime is built: on Linux and macOS a host chooses it in its machine
+  dispatch file, and Orca stays the default. The glossary names the
+  machine dispatch file.
+- The glossary has an entry for attaching to a dispatched run and a
+  person's take-over of one, told apart from a drive's takeover, and the
+  plugin's README and configuration reference link it.
+
+### Fixed
+
+- On Linux, a process that started before a review pass no longer stops
+  the drive when its environment is unreadable. The driver retries reads
+  for possible descendants and reports the program name and read error
+  when it still cannot verify that the pass's background tasks are gone.
+- A `jig dispatch log`, a `jig dispatch attach` without `--take-over` or a
+  steward's `read` run from a plugin copy newer than the dispatcher's no
+  longer migrates the host's state database across a step the dispatcher's
+  copy cannot read, which left every tick refused until the host updated. Such a command migrates only across additive
+  steps, and otherwise reads the database as it is.
+- `jig hub serve` reports each error the hub drops on purpose as a
+  `hub.dropped` event through its observability port, with the reason and
+  the error's kind and code, where before it wrote them only to the
+  machine's debug log.
+
+## [0.333.1] - 2026-11-30
+
+### Fixed
+
+- The dispatcher's test of a follow-up that ended on a rate-limit question
+  now dates its launch record relative to the day it runs. Its fixed date
+  would have left the dispatcher's 30-day launch-record retention window on
+  2026-11-30 and failed the release checks.
+
+## [0.333.0] - 2026-11-30
+
+### Added
+
+- A dispatch host can keep one person's priorities in `$JIG_HOME/priorities.local.yaml` (default `~/.jig/priorities.local.yaml`), a `priorities/v1` record at the `individual` level that is never committed and never sent to a hub. When the file names a repository, through a selector in its tracker scope or a reference to its record, it overrides that repository's `.config/priorities.yaml` on this host from the next tick. Its objectives, classes, order and shares govern the ranking, report-only and under `priorities.enforce`. A reference to one of the repository's objectives takes that objective's selectors. A missing, blank or comment-only file changes nothing. **Consumer action:** none.
+- The file is read failing closed. A dangling symbolic link, a file that is not regular, a file Git tracks, or a file or directory above it that another user owns or others may write is refused. So is a file that does not parse, is not an `individual` record, or holds a reference that does not resolve. A refused file blocks objective allocation on the host, with its reason in the tick's report, and never falls back to the repository's record. The machine file and the weights file read as before. On Windows a present file is refused until its ownership can be checked there. **Consumer action:** none.
+- The tick's report names the file, its revision, whether it governed the repository's allocation and why it blocks allocation. `priorities.ts validate --local` checks the file, `priorities.ts shortlist --local` (or `--local-file <proposal>`) previews its shortlist against the dispatcher's newest ranking, and `jig doctor` (`dispatch:priorities-local`) and `jig dispatch check` report a present file that would be refused; `jig dispatch check` and `validate --local` also check its references against the checkout's `.config/priorities.yaml`. **Consumer action:** none.
+
+### Fixed
+
+- `jig dispatch`: a batch pickup's question that names no member now waits for its answer, and takes it, when an open pull request carries the batch's anchor or the anchor rests in its `pr_open` state. The members the pass never claimed wait on the question like any other, and the question is raised on the anchor, including an anchor in `pr_open` under its own pull request. The answer leaves the anchor and its claim as they are, releases the members no session holds and the tracker reads unclaimed, and hands the chosen option to the next pickup of one of them, which acts on the answer for those members alone and makes no claim on the anchor; its launch record holds those members while it runs, and a launch the anchor is part of is never handed the answer. The answer reads done only once members were released, says which pickup it was handed to once one takes it, and is refused with why when no member is left to act on. A member of an answer's scope is launched apart from items outside it, and the answer waits, releasing nothing, while a member the record holds is still held by a session or another pickup, and is taken on a later tick once every member is free.
+
 ## [0.332.0] - 2026-11-29
 
 The dispatcher launches on provider accounts: a host's own key with Anthropic or OpenRouter on Claude Code, or with OpenAI on Codex, within the account's spend cap and the repository's provider allow list.
@@ -12011,7 +12104,12 @@ warns.**
 - First packaged release of the `resolve-review-comments` skill, installed per
   worktree from a pinned release.
 
-[Unreleased]: https://github.com/jig-harness/jig/compare/v0.332.0...HEAD
+[Unreleased]: https://github.com/jig-harness/jig/compare/v0.334.0...HEAD
+[0.334.0]: https://github.com/jig-harness/jig/compare/v0.333.3...v0.334.0
+[0.333.3]: https://github.com/jig-harness/jig/compare/v0.333.2...v0.333.3
+[0.333.2]: https://github.com/jig-harness/jig/compare/v0.333.1...v0.333.2
+[0.333.1]: https://github.com/jig-harness/jig/compare/v0.333.0...v0.333.1
+[0.333.0]: https://github.com/jig-harness/jig/compare/v0.332.0...v0.333.0
 [0.332.0]: https://github.com/jig-harness/jig/compare/v0.331.1...v0.332.0
 [0.331.1]: https://github.com/jig-harness/jig/compare/v0.331.0...v0.331.1
 [0.331.0]: https://github.com/jig-harness/jig/compare/v0.330.3...v0.331.0

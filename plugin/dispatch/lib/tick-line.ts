@@ -64,6 +64,7 @@ import { hostTimeZone } from "./host-time.ts";
 import { keepTrackerPart } from "./line-keyless.ts";
 import { keylessRepos, keylessSystems } from "./no-credential.ts";
 import { exportLog } from "./log-export.ts";
+import { raisedProbes } from "./probe-intervals.ts";
 import type { MachineConfig } from "./machine-config.ts";
 import type { SessionsReport } from "./runtime/port.ts";
 import { inTransaction, stateDb } from "./state.ts";
@@ -448,6 +449,10 @@ export function writeTickLine(
 ): void {
   const { machine } = tick;
   if (machine === null) return;
+  // The report and the dashboard both say when a probe runs slower than configured;
+  // a last run's cost that did not read leaves the needs the tick before raised.
+  const floors = raisedProbes(machine);
+  if (floors !== undefined) receipt.probeFloors = floors;
   const listed = new Set(machine.repositories.map((r) => r.path));
   const reports = receipt.repos.filter((r) => listed.has(r.path));
   const whole = readsTheMachine(machine, tick.repos);
@@ -471,8 +476,11 @@ export function writeTickLine(
 /** What the ledger gave the tick, as the line takes it: a finding the ledger did not give is left out. */
 function ledgerFindingsOf(
   receipt: TickReceipt,
-): Pick<LineInput, "quotaRisks" | "failingCallers"> {
+): Pick<LineInput, "quotaRisks" | "failingCallers" | "probeFloors"> {
   return {
+    ...(receipt.probeFloors === undefined
+      ? {}
+      : { probeFloors: receipt.probeFloors }),
     ...(receipt.quotaRisks === undefined
       ? {}
       : { quotaRisks: receipt.quotaRisks }),

@@ -276,10 +276,35 @@ describe("the card with gutter", () => {
         await page.mouse.up();
         expect(await expanded(card)).toBe("false");
 
-        // A double-click selects a word and leaves the card as it was.
+        // A double-click selects a word and leaves the card as it was, closed or open.
+        const selected = () =>
+          page.evaluate(() => String(window.getSelection()).trim());
         await page.mouse.click(1, 1);
         await page.mouse.dblclick(title.x + 4, title.y + title.height / 2);
+        expect(await selected()).not.toBe("");
         expect(await expanded(card)).toBe("false");
+        await page.mouse.click(1, 1);
+        await card.focus();
+        await page.keyboard.press("o");
+        await until(
+          "o opened the card to double-click",
+          async () => (await expanded(card)) === "true",
+        );
+        const opened = await card.locator(".itemTitle").evaluate((node) => {
+          const text = document.createRange();
+          text.selectNodeContents(node);
+          const { x, y, height } = text.getBoundingClientRect();
+          return { x, y, height };
+        });
+        await page.mouse.dblclick(opened.x + 4, opened.y + opened.height / 2);
+        expect(await selected()).not.toBe("");
+        expect(await expanded(card)).toBe("true");
+        await card.focus();
+        await page.keyboard.press("Enter");
+        await until(
+          "Enter closed the double-clicked card",
+          async () => (await expanded(card)) === "false",
+        );
 
         await page.mouse.click(1, 1);
         await card.focus();

@@ -29,7 +29,11 @@ import type { LaunchRecord, LaunchState } from "./launches.ts";
 import type { BatchItem } from "./queue-batch.ts";
 import type { RecordedResult } from "./session-result-types.ts";
 import { offeredClasses, routineQuestion } from "./routine-questions.ts";
-import { isCarriedReleaseDone } from "./station-answer-store.ts";
+import {
+  type CarriedAnswer,
+  CONTINUATION_STEP,
+  isCarriedReleaseDone,
+} from "./station-answer-store.ts";
 import { STEWARD_RESUME } from "./steward.ts";
 import { NEED_ACTS } from "../../shared/acts.ts";
 import { PARKED_DECISION_SCHEMA } from "../../shared/decisions/decision-values.ts";
@@ -187,6 +191,22 @@ function relaunchLines(
 }
 
 /**
+ * The bounds a continuation's session works in: the answer was given on a
+ * whole-batch question whose anchor's claim stays with what carries it, so
+ * the session leaves the anchor alone and acts only for the members the
+ * answer released.
+ */
+function continuationLines(answer: CarriedAnswer): string[] {
+  if (answer.step !== CONTINUATION_STEP || answer.anchor === undefined)
+    return [];
+  const { anchor } = answer;
+  return [
+    `The answer was given on the whole-batch question of ${anchor}, whose claim stays with ${answer.carriedBy ?? "its pull request"}: make no claim on ${anchor} and change nothing of its branch or pull request.`,
+    `Act on the answer only for these members: ${(answer.scope ?? []).join(", ")}. Claim each through the tracker claim command before working it; a member another session holds is left to it, and a refused claim leaves that member alone.`,
+  ];
+}
+
+/**
  * A person's answer to the decision an earlier session of this target
  * stopped on (`station-answer-store.ts`), quoted as data: the option they
  * chose as the decision states it, and their note, which may narrow the
@@ -202,6 +222,7 @@ function answeredLines(record: Pick<LaunchRecord, "answered">): string[] {
     "```json",
     JSON.stringify(answer).replace(/`/g, "\\u0060"),
     "```",
+    ...continuationLines(answer),
     "Carry out the option they chose as the decision states it, narrowed by their note when there is one, and never wider. When you cannot apply it, or the note asks for more than the option allows, stop and frame the decision again.",
   ];
 }
