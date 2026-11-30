@@ -12,6 +12,7 @@ import { hostname } from "node:os";
 import { join } from "node:path";
 import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts";
 import { bootId } from "../../shared/liveness.ts";
+import { currentMs, isoFromMs, isoOf } from "../../shared/time.ts";
 import { claimBody } from "../../shared/records/forge-claims.ts";
 import {
   FOLLOWUP_CLAIM,
@@ -22,6 +23,7 @@ import { waitEnd, waitStreak, waitUntil } from "../lib/followup-waits.ts";
 import { routineRerun } from "../lib/routine-reruns.ts";
 import {
   claimRecord,
+  newRecordId,
   type ReadRecord,
   readEnded,
   readRecord,
@@ -191,32 +193,37 @@ const OLD = "20261031T130000Z-aaaaaaaa";
 
 it("starts again a follow-up that ended on a rate-limit question before passes recorded waits, its marker answered failed", async () => {
   const w = fixture();
+  // Relative to now, so the record stays inside the retention window the tick reads.
+  const created = Temporal.Instant.fromEpochMilliseconds(
+    currentMs() - 2 * 3_600_000,
+  );
+  const ended = newRecordId(created).replace(/-[0-9a-f]{8}$/, "-aaaaaaaa");
   earlierRecord(w, {
-    id: OLD,
+    id: ended,
     account: "a",
     action: "followup",
     pr: 9,
     command: "/followup",
     marker: 902,
-    facts: "merged 2026-10-31T12:00:00Z",
-    createdAt: "2026-10-31T13:00:00.000Z",
+    facts: `merged ${isoFromMs(created.epochMilliseconds - 3_600_000)}`,
+    createdAt: isoOf(created),
   });
   claimRecord(
-    OLD,
+    ended,
     {
       hostId: "",
       host: hostname(),
       bootId: bootId(),
       pid: 1,
       start: "x",
-      claimedAt: "2026-10-31T13:00:00.000Z",
+      claimedAt: isoOf(created),
     },
     dispatchState(w),
   );
   recordExit(
-    OLD,
+    ended,
     {
-      at: "2026-10-31T13:05:00.000Z",
+      at: isoFromMs(created.epochMilliseconds + 5 * 60_000),
       code: 0,
       signal: null,
       said: RATE_LIMITED,
@@ -229,7 +236,7 @@ it("starts again a follow-up that ended on a rate-limit question before passes r
       claimBody(
         FOLLOWUP_CLAIM,
         tickClaim(
-          OLD,
+          ended,
           { pr: 9, writer: { host: "sha256:0123456789abcdef" } },
           "failed",
         ),
@@ -238,7 +245,7 @@ it("starts again a follow-up that ended on a rate-limit question before passes r
     ),
   ]);
 
-  await released(w, OLD);
+  await released(w, ended);
   const runs = claudeRuns(w).length;
   const [again] = launches(await applyTick(w, false));
   expect(again).toMatchObject({ action: "followup", outcome: "launched" });
