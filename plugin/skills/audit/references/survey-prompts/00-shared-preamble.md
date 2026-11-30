@@ -65,11 +65,12 @@ Calibration rules (learned from audit runs):
   checked-in wiring, host-side evidence of its reviews).
 - **Configured to do Y needs the line; installed needs the app.** A claim
   that "tool X is configured to do Y" quotes the configuration line that
-  does Y, with its path and line number. "Installed" or "running" needs an
-  app installation the host reports, a workflow that runs the tool, or, for
-  a hosted reviewer, its reviews, comments or check results on recent pull
-  requests, as evidence: a configuration file alone shows intent, and one
-  that already does Y is not a gap to recommend.
+  does Y, with its path and line number. "Installed" needs an app
+  installation the host reports or a workflow that runs the tool; "running"
+  needs that workflow, or, for a hosted reviewer, reviews, comments or check
+  results its own app or bot account posted on recent pull requests. A
+  configuration file alone shows intent, and one that already does Y is not
+  a gap to recommend.
 - **Configured is not installed in every checkout.** A hook manager's
   configuration shows the hooks a checkout gets once the manager is
   installed, not that they run; say what installs it (a dependency install

@@ -264,10 +264,12 @@ that disagree, and say what is still unscored. Before accepting a survey's answe
 against the files: every `mechanical` score and one claim per module.
 Score from the survey
 results; read the files yourself where a survey did not settle a criterion. A
-survey that reports a required criterion unresolved, because a host channel
-it needed went unchecked, has not answered it: close the gap yourself, and if
-you cannot, stop and report the audit incomplete, naming the criterion and the
-evidence you could not read. A
+survey that reports a required criterion unresolved, because evidence that
+could change its score could not be read (an unchecked host channel, or a
+setting only an administrator can see), has not answered it: close the gap
+yourself, and if you cannot, stop and report the audit incomplete, naming the
+criterion and the evidence you could not read. A criterion that evidence
+cannot change is scored as usual. A
 probe's `absent` stands unless you find what the probe could not see; then
 score it and replace the evidence with your own. Evidence beginning `probe: `
 marks a score the probe decided, and the sheet credits the probe only for

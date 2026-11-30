@@ -97,7 +97,7 @@ describe("a repository with no automated reviewer, against Team/Standard", () =>
       "with no automated reviewer M7's reviewer criteria score `absent`, never `expected-absent`",
     );
     expect(survey4).toContain(
-      "When a channel went unchecked and the repository has no reviewer wiring, do not conclude absence",
+      "do not settle a reviewer criterion that the missing evidence could change",
     );
     expect(guidance("SKILL.md")).toContain(
       "stop and report the audit incomplete, naming the criterion",
