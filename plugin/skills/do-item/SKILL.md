@@ -1387,6 +1387,37 @@ implementation. Skip this check for issues about the repository's own code.
      update;
    - a follow-up issue to file for a deliberate scope cut.
 
+   **Scope carve-out from a planned GitHub epic (exact):** Do this before
+   the pull-request opening step above, so the PR opens with the placement in
+   its body; for a carve-out found after the PR is open, file it the same
+   way and edit the body. Before filing work cut from a GitHub epic child's
+   scope, read the epic's current description. The epic is planned when the
+   description has an `## Execution Plan` section or the Step 4b selector
+   reports `present: true`. Use the usual planless filing when the
+   description has no such section and the selector reports
+   `present: false`. A missing, duplicate or malformed plan block is a
+   planned epic here: it stops delegating further children (Step 4a), not
+   the filing of a carve-out this session already cut. If the epic cannot
+   be read or plan status cannot be determined, report the failure and
+   leave placement pending.
+
+   For a planned epic, file a standalone follow-up through
+   `issue_tracker.file_command` where the repository sets one; where it
+   sets none, ask the user to file it, handing over the placement and links
+   below. Before the pull request exists, [file-issue](../file-issue/SKILL.md)
+   confirms with the person at every autonomy level (its step 9 has no
+   `skip` without a pull request); that is expected, not a stall. Give it the placement
+   (no parent) and native `related` links to the originating child and the
+   epic. Use this placement for every carve-out, including work the epic
+   needs to finish. A person can add that issue to the plan and attach it
+   to the epic.
+
+   Record each carve-out in the body's `## Out-of-tree follow-ups`
+   section. Name each carve-out's issue and placement. For an issue filed
+   as related, name both links and, if the epic needs the work to finish,
+   say that adding the issue to the plan and attaching it are owed. Report
+   any missing link or pending filing in the same section.
+
    If there are none, write
    `## Out-of-tree follow-ups\n\n_None — merging this PR completes the issue._`
    Explicit "none" is required; silence is not. The user should never have

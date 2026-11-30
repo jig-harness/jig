@@ -270,7 +270,8 @@ jig dispatch [--apply] [--repo <path>]... [--followup-since <date>] [--json]
 `jig dispatch --help` lists its options, and `jig dispatch dashboard --help`,
 `jig dispatch log --help`, `jig dispatch line --help`,
 `jig dispatch clear --help`, `jig dispatch attach --help`,
-`jig dispatch probe --help` and `jig dispatch check --help` list those of
+`jig dispatch probe --help`, `jig dispatch local --help` and
+`jig dispatch check --help` list those of
 each subcommand. For each
 repository (`--repo`, else the machine file's, else the current one) it
 prints every action it would take, each with the record that wants it and
@@ -1805,16 +1806,33 @@ and writes nothing. `change_probe: false` in the machine file turns it off:
 a probe run then reads nothing, and the next install removes its timer.
 `jig upgrade` refreshes the probe's timer with the tick's; a machine whose
 dispatcher timer was installed before the probe existed gets the probe's at
-its next `jig install dispatch --yes`. `jig install dispatch
+its next `jig install dispatch --yes`.
+
+The same install writes the [local loop](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md)'s
+timer, which runs `jig dispatch local --apply` every 30 seconds
+(`local_loop.interval` in the machine file, or `--local-interval` on the
+earlier `jig dispatch install` form): it reads this host alone, the gauges
+the load factor reads, whether each recorded run's processes are alive,
+and each session's state, writes that as the [local view](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md),
+which the dashboard's Running view shows beside the last tick's record with
+each one's age, and wakes a repository's tick once, its receipt naming
+`local` as what started it, when a recorded run's processes are gone with
+no end recorded, a session ended while its launch record is open, or a
+launch held for load could now start. It calls nothing outside the host and
+starts nothing itself. On cron, which has whole minutes only, it runs at the
+interval rounded up to a minute, and the install prints that beside the
+interval configured. `local_loop: false` removes its timer at the next
+install, and a machine whose timer was installed before the loop existed gets
+it at its next `jig install dispatch --yes`. `jig install dispatch
 --repo <path>` also lists the [state labels](#the-dispatcher) that
 repository turns on and lacks, and those whose description an earlier
 release wrote, and creates or updates them with `--yes`, as
 `jig dispatch labels` does with no job installed. The earlier
-`jig dispatch install [--interval 5m] [--env NAME] [--yes] [--uninstall]`
+`jig dispatch install [--interval 5m] [--local-interval 30s] [--env NAME] [--yes] [--uninstall]`
 keeps working, and is the one form that sets an interval other than the
 machine file's. On macOS, `jig install dispatch --env NAME` (repeatable)
-writes the named variable's value from the installing shell into both
-launchd jobs, for a tracker or notification credential the scheduled tick
+writes the named variable's value from the installing shell into every
+launchd job, for a tracker or notification credential the scheduled tick
 needs, and a reinstall keeps every variable a person added to the installed
 launchd job; the preview names those variables and never shows their
 values ([the scheduled tick's environment](CONFIGURATION.md#the-scheduled-ticks-environment)).
@@ -1826,7 +1844,7 @@ the names Orca installs its command under; on Linux a bare `orca` is often
 GNOME's screen reader),
 behind an interface a second runtime can be added to. A timer's environment
 holds none of a login shell's, so the install writes the two variables, as
-the shell that runs it sets them, into both the tick's job and the probe's.
+the shell that runs it sets them, into the tick's job, the probe's and the local loop's.
 The repository's
 values are its [`dispatch` section](CONFIGURATION.md#dispatch), read from
 its default branch on the forge.

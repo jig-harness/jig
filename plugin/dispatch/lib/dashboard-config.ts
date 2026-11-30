@@ -7,6 +7,7 @@
 import { isMapping } from "../../shared/config-layers.ts";
 import { ok } from "../../shared/outcome.ts";
 import { FRONT_RULES, shownFront } from "./dashboard-front.ts";
+import type { MachineConfig } from "./machine-config.ts";
 import {
   isLoopback,
   type Listen,
@@ -175,5 +176,45 @@ export function dashboardActs(
     );
   return ok({
     logins: [...new Set(logins.value.map((login) => login.toLowerCase()))],
+  });
+}
+
+/** The dashboard's address, token rule, front host names, front address, private socket and act logins. */
+export function dashboardSettings(
+  value: unknown,
+): Checked<
+  Pick<
+    MachineConfig,
+    | "dashboardListen"
+    | "dashboardRequireToken"
+    | "dashboardAllowedHosts"
+    | "dashboardFront"
+    | "dashboardSocket"
+    | "dashboardActs"
+  >
+> {
+  const listen = dashboard(value);
+  if (!listen.ok) return listen;
+  const requireToken = dashboardRequireToken(value);
+  if (!requireToken.ok) return requireToken;
+  const allowedHosts = dashboardAllowedHosts(value);
+  if (!allowedHosts.ok) return allowedHosts;
+  const socket = dashboardSocket(value, listen.value);
+  if (!socket.ok) return socket;
+  const front = dashboardFront(
+    value,
+    requireToken.value,
+    socket.value !== null,
+  );
+  if (!front.ok) return front;
+  const acts = dashboardActs(value, socket.value, front.value);
+  if (!acts.ok) return acts;
+  return ok({
+    dashboardListen: listen.value,
+    dashboardRequireToken: requireToken.value,
+    dashboardAllowedHosts: allowedHosts.value,
+    dashboardFront: front.value,
+    dashboardSocket: socket.value,
+    dashboardActs: acts.value,
   });
 }

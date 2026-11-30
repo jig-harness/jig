@@ -4,7 +4,8 @@ import type {
   LoadGauge,
 } from "../../plugin/dispatch/lib/dashboard-contract.ts";
 
-const NAMES: Record<LoadGauge, string> = {
+/** Each gauge's name as the page says it. */
+export const GAUGE_NAMES: Record<LoadGauge, string> = {
   memory: "Memory",
   processors: "Processors",
   "test-lock": "Test lock",
@@ -59,7 +60,7 @@ export interface LoadView {
 }
 
 /** A fill as a percent; one under its line never rounds up to "100%", which reads as at the line. */
-const percentOf = (fill: number) =>
+export const percentOf = (fill: number) =>
   `${fill < 1 ? Math.min(99, Math.round(fill * 100)) : Math.round(fill * 100)}%`;
 
 /** A share of the bar, rounded to a tenth of a percent. */
@@ -77,7 +78,7 @@ function rowOf(
   g: LineLoad["gauges"][number],
   binds: LoadGauge | null,
 ): GaugeRow {
-  const name = NAMES[g.gauge];
+  const name = GAUGE_NAMES[g.gauge];
   const line = `line: ${g.line}`;
   if (g.fill === null)
     return {
@@ -113,7 +114,7 @@ export function loadView(load: LineLoad): LoadView {
     binds:
       load.binds === null
         ? "no gauge read"
-        : `${NAMES[load.binds].toLowerCase()} binds`,
+        : `${GAUGE_NAMES[load.binds].toLowerCase()} binds`,
     gauges: load.gauges.map((g) => rowOf(g, load.binds)),
     title: titleOf(load),
     reservations: load.reservations.map((r) => ({

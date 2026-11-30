@@ -26,6 +26,14 @@ pull request closes unmerged, the dispatcher asks a person to resolve
 the dependency. A person can place a conditional hold from the line.
 See [pickup holds](../../README.md#telling-a-station-what-to-do).
 
+## Scope carve-outs from planned GitHub epics
+
+When a pickup cuts work from a child of a planned GitHub epic, Jig files the
+work as a standalone issue with native related links to the child and the
+epic. The pull request's Out-of-tree follow-ups section records the issue and
+its placement. If the epic needs that work to finish, a person adds the issue
+to the execution plan and attaches it to the epic.
+
 ## The epic closure sweep
 
 A coordinator can propose closure for open epics on demand. The sweep reads

@@ -62,6 +62,7 @@
  * send: true
  * change_probe: true    # or per service: {forge: 2m, linear: false}; probe-config.ts
  * probe_share: 0.1      # the change probes' part of each hourly allowance
+ * local_loop: { interval: 30s }  # or false: local-loop-config.ts
  * outbound_share: 0.5   # was tracker_share, which still reads
  * preflight: [tracker]   # the checks run on each account before a tracker stage: preflight-config.ts
  * notify:
@@ -82,15 +83,7 @@ import { OPEN_LIMIT_MS } from "../../shared/orca-workspace/limits.ts";
 import { failed, ok, type Outcome } from "../../shared/outcome.ts";
 import { DEFAULT_DISPATCHER_SHARE } from "../../shared/outbound/budget.ts";
 import { load } from "../../shared/yaml.ts";
-import {
-  dashboard,
-  type DashboardActs,
-  dashboardActs,
-  dashboardAllowedHosts,
-  dashboardFront,
-  dashboardRequireToken,
-  dashboardSocket,
-} from "./dashboard-config.ts";
+import { type DashboardActs, dashboardSettings } from "./dashboard-config.ts";
 import {
   DEFAULT_STARTUP_THRESHOLD,
   FAILURE_DEFAULTS,
@@ -99,6 +92,10 @@ import {
 } from "./failures.ts";
 import type { Listen } from "./listen.ts";
 import { type LoadSettings, loadSettings } from "./load-config.ts";
+import {
+  type LocalLoopSettings,
+  localLoopSettings,
+} from "./local-loop-config.ts";
 import {
   type NotifyChannelConfig,
   notifyChannels,
@@ -251,6 +248,8 @@ export interface MachineConfig {
   probeExplicit?: ProbeService[];
   /** The part of each limit's hourly allowance the change probes together may spend (`probe_share`); `DEFAULT_PROBE_SHARE` when absent. */
   probeShare?: number;
+  /** Whether the local loop's timer is installed and how often it runs (`local_loop`, `local-loop-config.ts`); every 30 seconds when absent. */
+  localLoop?: LocalLoopSettings;
   /** The host's gauges' lines, the kinds' default reservations and whether the load factor holds launches (`load`). */
   load: LoadSettings;
   /** Whether pickups start in the declared-priorities ranking's order (`priorities`); off when absent. */
@@ -306,6 +305,7 @@ const TOP_KEYS = [
   "send",
   "change_probe",
   "probe_share",
+  "local_loop",
   "load",
   "priorities",
   "outbound_share",
@@ -787,47 +787,7 @@ function limits(
   });
 }
 
-/** The dashboard's address, token rule, front host names, front address, private socket and act logins. */
-function dashboardSettings(
-  value: unknown,
-): Checked<
-  Pick<
-    MachineConfig,
-    | "dashboardListen"
-    | "dashboardRequireToken"
-    | "dashboardAllowedHosts"
-    | "dashboardFront"
-    | "dashboardSocket"
-    | "dashboardActs"
-  >
-> {
-  const listen = dashboard(value);
-  if (!listen.ok) return listen;
-  const requireToken = dashboardRequireToken(value);
-  if (!requireToken.ok) return requireToken;
-  const allowedHosts = dashboardAllowedHosts(value);
-  if (!allowedHosts.ok) return allowedHosts;
-  const socket = dashboardSocket(value, listen.value);
-  if (!socket.ok) return socket;
-  const front = dashboardFront(
-    value,
-    requireToken.value,
-    socket.value !== null,
-  );
-  if (!front.ok) return front;
-  const acts = dashboardActs(value, socket.value, front.value);
-  if (!acts.ok) return acts;
-  return ok({
-    dashboardListen: listen.value,
-    dashboardRequireToken: requireToken.value,
-    dashboardAllowedHosts: allowedHosts.value,
-    dashboardFront: front.value,
-    dashboardSocket: socket.value,
-    dashboardActs: acts.value,
-  });
-}
-
-/** The dashboard, the shared records, and whether `jig send` and the change probe run here. */
+/** The dashboard, the shared records, and whether `jig send`, the change probe and the local loop run here. */
 function surfaces(
   top: Record<string, unknown>,
 ): Checked<
@@ -846,6 +806,7 @@ function surfaces(
     | "probeIntervals"
     | "probeExplicit"
     | "probeShare"
+    | "localLoop"
   >
 > {
   const failureSettings = failures(top.failures);
@@ -858,12 +819,15 @@ function surfaces(
   if (!send.ok) return send;
   const probes = probeSettings(top);
   if (!probes.ok) return probes;
+  const localLoop = localLoopSettings(top.local_loop);
+  if (!localLoop.ok) return localLoop;
   return ok({
     failures: failureSettings.value,
     ...dash.value,
     sharedRecords: sharedRecords.value,
     send: send.value,
     ...probes.value,
+    localLoop: localLoop.value,
   });
 }
 

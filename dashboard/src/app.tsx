@@ -587,7 +587,7 @@ function CardView({
   if (tab === "running")
     return (
       <PanelBoundary name="What is running" className="pLine" reads={line}>
-        <LinePanel line={line} clock={clock} />
+        <LinePanel line={line} clock={clock} local={view.local} />
       </PanelBoundary>
     );
   if (tab === "queue")
