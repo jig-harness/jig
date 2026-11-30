@@ -291,6 +291,26 @@ export async function forgeOwner(
   cwd?: string,
 ): Promise<ForgeOwner | undefined> {
   if (limitsOf(args) === null || !forgeBudgetOn(env)) return undefined;
+  return resolveForgeOwner(args, env, deadlineMs, cwd);
+}
+
+/** Resolve the credential a probe uses even while admission is disabled. */
+export async function probeForgeOwner(
+  args: readonly string[],
+  env: Record<string, string | undefined> = process.env,
+  deadlineMs?: number,
+  cwd?: string,
+): Promise<ForgeOwner | undefined> {
+  if (limitsOf(args) === null) return undefined;
+  return resolveForgeOwner(args, env, deadlineMs, cwd);
+}
+
+async function resolveForgeOwner(
+  args: readonly string[],
+  env: Record<string, string | undefined>,
+  deadlineMs?: number,
+  cwd?: string,
+): Promise<ForgeOwner | undefined> {
   const owners = override === null ? machine().owners : overrideOwners;
   if (owners === null) return { owner: githubCredential(env) };
   const scope = ghRunScope(args, env, cwd);

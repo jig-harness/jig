@@ -47,7 +47,7 @@ import { isRecord } from "../../shared/guards.ts";
 import { failed, ok, type Outcome } from "../../shared/outcome.ts";
 import { ghCall } from "../../skills/drive-pr/scripts/lib/proc.ts";
 import { ghRepoEnvFor } from "../../shared/gh-repo-env.ts";
-import { forgeOwner } from "../../shared/outbound/github-budget.ts";
+import { probeForgeOwner } from "../../shared/outbound/github-budget.ts";
 import { githubToken } from "../../shared/outbound/github-credential.ts";
 import type {
   ChangedPr,
@@ -424,7 +424,12 @@ async function searchForge(
  */
 async function credentialOf(slug: string): Promise<ProbeCredential | null> {
   const env = ghRepoEnvFor(slug);
-  const found = await forgeOwner(["api", "graphql"], env, undefined, homedir());
+  const found = await probeForgeOwner(
+    ["api", "graphql"],
+    env,
+    undefined,
+    homedir(),
+  );
   if (found === undefined) return null;
   const reason = found.discoveryFailure?.reason;
   return {

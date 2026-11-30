@@ -415,6 +415,14 @@ export function githubOwnerResolver(deps: {
         ? `GitHub account ${e.login}`
         : (named.get(e.owner) ??
           "the GitHub account a rate-limit refusal named"),
+    ...(!e.verified && e.retryAt > clock()
+      ? {
+          discoveryFailure: outboundFailure(
+            "unreachable",
+            `the earlier owner lookup is waiting to retry at ${new Date(e.retryAt).toISOString()}`,
+          ),
+        }
+      : {}),
   });
 
   /** The key the owner of `credential` is kept under for `scope`; a token's owner has no scope. */

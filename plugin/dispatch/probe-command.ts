@@ -163,7 +163,16 @@ function changeLines(report: ProbeReport): string[] {
 function formatProbe(report: ProbeReport): string {
   const said = unprobed(report);
   const credentials = credentialLines(report.credentials ?? []);
-  if (said !== null) return [said, ...credentials].join("\n");
+  if (said !== null)
+    return [
+      said,
+      ...credentials,
+      ...unseenLines(report),
+      ...report.unresolved.map(
+        ({ path, reason }) =>
+          `  ${path}: its forge repository did not read (${reason}), so its changes wait for the sweep`,
+      ),
+    ].join("\n");
   const lines = [
     `probe: ${repositories(report.probed.length)}${report.since === null ? "" : ` since ${report.since}`}, ${spent(report)}`,
     ...credentials,

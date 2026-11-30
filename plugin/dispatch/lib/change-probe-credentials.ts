@@ -151,7 +151,10 @@ function groupOf(slug: string, found: ProbeCredential | null): ProbeGroup {
     };
   const reason = found?.lookupFailed;
   return {
-    owner: found?.owner ?? SIGNED_IN,
+    owner:
+      found?.lookupFailed === undefined
+        ? (found?.owner ?? SIGNED_IN)
+        : SIGNED_IN,
     account: SIGNED_IN_ACCOUNT,
     scope: null,
     slugs: [slug],
@@ -308,8 +311,13 @@ export function keepRefused(
 export function lastRead(
   previous: ProbeState | null,
   owner: string,
+  slugs: readonly string[] = [],
 ): number | null {
   if (previous === null) return null;
+  const perRepository = slugs
+    .map((slug) => previous.probedFor?.[slug])
+    .filter((read): read is number => typeof read === "number");
+  if (perRepository.length > 0) return Math.min(...perRepository);
   return previous.probedBy?.[owner] ?? previous.probedAt;
 }
 
@@ -329,6 +337,23 @@ export function readsAfter(
     if (read !== null) reads[group.owner] = now;
     else if (before !== null) reads[group.owner] = before;
   }
+  return reads;
+}
+
+/** Each repository's last successful read, retained while its account changes or discovery backs off. */
+export function readsForAfter(
+  previous: ProbeState | null,
+  runs: readonly GroupRun[],
+  now: number,
+): Record<string, number> {
+  const reads: Record<string, number> = {};
+  for (const { group, read } of runs)
+    for (const slug of group.slugs) {
+      const before =
+        previous?.probedFor?.[slug] ?? lastRead(previous, group.owner);
+      if (read !== null && !read.unseen.includes(slug)) reads[slug] = now;
+      else if (before !== null) reads[slug] = before;
+    }
   return reads;
 }
 

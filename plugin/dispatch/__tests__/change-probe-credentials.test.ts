@@ -442,6 +442,29 @@ describe("each credential's window and costs", () => {
     ]);
   });
 
+  it("keeps a repository's last visible read while owner discovery falls back", async () => {
+    const owners: Record<string, ProbeCredential | null> = { "acme/a": alice };
+    const w = world(["acme/a"], owners, {});
+    await w.run();
+    owners["acme/a"] = {
+      owner: "unverified",
+      account: "the shared record",
+      scoped: false,
+      lookupFailed: "the identity lookup timed out",
+    };
+    w.state.blind.add("acme/a");
+    w.clock.at = T0 + 15 * 60_000;
+    await w.run();
+    owners["acme/a"] = alice;
+    w.state.blind.delete("acme/a");
+    w.clock.at = T0 + 20 * 60_000;
+    w.state.searches = [];
+    await w.run();
+    expect(w.state.searches).toEqual([
+      { slugs: ["acme/a"], scope: "acme/a", since: "2026-11-07T09:50:00Z" },
+    ]);
+  });
+
   it("counts the estimate for a refused credential with no earlier cost, so the floor counts its allowance", async () => {
     const w = world(
       ["acme/a", "acme/b"],

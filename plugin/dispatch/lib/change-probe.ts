@@ -84,6 +84,7 @@ import {
   probeGroups,
   readGroups,
   readsAfter,
+  readsForAfter,
   SIGNED_IN,
   spendsAfter,
 } from "./change-probe-credentials.ts";
@@ -166,6 +167,8 @@ export interface ProbeState {
    * older state, where every owner reads from `probedAt`.
    */
   probedBy?: Record<string, number>;
+  /** When each repository was last successfully read, retained across account discovery changes. */
+  probedFor?: Record<string, number>;
   /** Each pull request or issue seen updated inside the window: `slug#number` to its `updatedAt`. */
   updated: Record<string, string>;
   /** Each open pull request's head and checks: `slug#number` to `<head> <state> <digest of each check>`. */
@@ -245,6 +248,7 @@ export function readProbeState(
     v: 1,
     probedAt: value.probedAt,
     ...probedByOf(value.probedBy),
+    ...probedForOf(value.probedFor),
     updated,
     checks,
     slugs: slugs as ProbeState["slugs"],
@@ -257,6 +261,18 @@ function probedByOf(value: unknown): { probedBy?: Record<string, number> } {
   if (!isRecord(value)) return {};
   return {
     probedBy: Object.fromEntries(
+      Object.entries(value).filter((entry): entry is [string, number] =>
+        isTime(entry[1]),
+      ),
+    ),
+  };
+}
+
+/** Each repository's last read time, left out when a legacy state has none. */
+function probedForOf(value: unknown): { probedFor?: Record<string, number> } {
+  if (!isRecord(value)) return {};
+  return {
+    probedFor: Object.fromEntries(
       Object.entries(value).filter((entry): entry is [string, number] =>
         isTime(entry[1]),
       ),
@@ -655,8 +671,8 @@ async function probeOnce(
   if (probed.length === 0) return ok(base);
   const groups = await probeGroups(probed, deps.forge);
   const pickups = servedPickupSlugs(machine, found.slugs);
-  const sinceOf = (group: { owner: string }) =>
-    searchTime(windowStart(lastRead(previous, group.owner), now));
+  const sinceOf = (group: { owner: string; slugs: readonly string[] }) =>
+    searchTime(windowStart(lastRead(previous, group.owner, group.slugs), now));
   const runs = await readGroups(groups, sinceOf, pickups, deps.forge);
   if (!runs.ok) return runs;
   const since = earliestSince(runs.value) as string;
@@ -675,6 +691,7 @@ async function probeOnce(
       v: 1,
       probedAt: now,
       probedBy: readsAfter(previous, runs.value, now),
+      probedFor: readsForAfter(previous, runs.value, now),
       updated: decision.updated,
       checks: decision.checks,
       slugs: found.slugs,
