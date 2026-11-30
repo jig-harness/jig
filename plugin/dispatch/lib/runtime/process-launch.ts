@@ -18,6 +18,7 @@ import {
 } from "./process-environment.ts";
 import {
   openProcessStartupLog,
+  ensureProcessRunDirectory,
   processRunDirectory,
   readProcessStartupLog,
 } from "./process-spool.ts";
@@ -99,6 +100,10 @@ async function submit(
   const scheduler = detectScheduler();
   if (scheduler.ok && scheduler.value === "cron")
     return detached(id, argv, timeoutMs);
+  // systemd opens StandardError before it starts the wrapper, unlike the
+  // bootstrap paths that create the spool after launch.
+  if (scheduler.ok && scheduler.value === "systemd")
+    ensureProcessRunDirectory(id);
   const clean = ["/usr/bin/env", "-i", ...argv];
   const command =
     scheduler.ok && scheduler.value === "launchd"
@@ -221,7 +226,7 @@ export async function launchProcess(
             detail: stepFailure(
               step,
               "the service manager acknowledged the run but the wrapper did not accept its request",
-              diagnostic(readProcessStartupLog(record.id), omit) ||
+              readProcessStartupLog(record.id, omit) ||
                 "the run's startup log or the service manager's journal has the wrapper's own diagnostic",
             ),
           };

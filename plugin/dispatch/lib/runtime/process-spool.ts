@@ -3,7 +3,7 @@ import {
   closeSync,
   mkdirSync,
   openSync,
-  readFileSync,
+  readSync,
   rmSync,
   writeSync,
 } from "node:fs";
@@ -11,9 +11,17 @@ import { join } from "node:path";
 import { maskCredentials } from "../../../shared/credentials.ts";
 import { attempt } from "../../../shared/outcome.ts";
 import { stateRoot } from "../../receipts.ts";
+import { OMITTED, diagnostic } from "./process-diagnostic.ts";
 
 export function processRunDirectory(id: string): string {
   return join(stateRoot(), "runs", id);
+}
+
+/** Create the private directory a service manager must open before its wrapper runs. */
+export function ensureProcessRunDirectory(id: string): string {
+  const dir = processRunDirectory(id);
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  return dir;
 }
 
 const OUTPUT_LIMIT = 4 * 1024 * 1024;
@@ -181,6 +189,45 @@ function createRedactor(): (chunk: Buffer, final?: boolean) => Buffer {
   };
 }
 
+/** Mask exact environment values before a bounded diagnostic tail is retained. */
+function createOmissionRedactor(
+  omit: readonly string[],
+): (chunk: string, final?: boolean) => string {
+  const values = [...new Set(omit.filter((value) => value.length > 0))].sort(
+    (a, b) => b.length - a.length,
+  );
+  const reserve = Math.max(0, ...values.map((value) => value.length));
+  let pending = "";
+  const mask = (text: string) =>
+    values.reduce((result, value) => result.replaceAll(value, OMITTED), text);
+  return (chunk, final = false) => {
+    pending += chunk;
+    let boundary = final ? pending.length : pending.length - reserve;
+    if (boundary <= 0) return "";
+    // A complete omission may straddle the provisional boundary. Keep its
+    // prefix with the next chunk, rather than emitting a secret suffix.
+    for (;;) {
+      let adjusted = boundary;
+      for (const value of values) {
+        let start = pending.indexOf(
+          value,
+          Math.max(0, boundary - value.length + 1),
+        );
+        while (start >= 0 && start < boundary) {
+          if (start + value.length > boundary)
+            adjusted = Math.min(adjusted, start);
+          start = pending.indexOf(value, start + 1);
+        }
+      }
+      if (adjusted === boundary) break;
+      boundary = adjusted;
+    }
+    const ready = pending.slice(0, boundary);
+    pending = pending.slice(boundary);
+    return mask(ready);
+  };
+}
+
 /** Keep the tail in memory and bound the file even while a large chunk arrives. */
 export function openSpool(
   id: string,
@@ -270,19 +317,52 @@ export function openProcessStartupLog(id: string): number {
   return openOutput(id, "a");
 }
 
-/** The bounded tail a wrapper wrote before it accepted its launch request. */
-export function readProcessStartupLog(id: string): string {
+/**
+ * The bounded, redacted tail a wrapper wrote before it accepted its launch
+ * request.  Systemd writes this file itself, so redact its whole stream before
+ * retaining the tail: slicing raw bytes first could leave a secret's suffix
+ * outside the exact-value omission range.
+ */
+export function readProcessStartupLog(
+  id: string,
+  omit: readonly string[] = [],
+): string {
   const read = attempt(
     "startup-log-unreadable",
     "the process startup log",
-    () => readFileSync(join(processRunDirectory(id), "output.log"), "utf8"),
+    () => {
+      const fd = openSync(join(processRunDirectory(id), "output.log"), "r");
+      try {
+        const redact = createRedactor();
+        const omitValues = createOmissionRedactor(omit);
+        const buffer = Buffer.alloc(64 * 1024);
+        let tail = Buffer.alloc(0);
+        for (;;) {
+          const bytes = readSync(fd, buffer, 0, buffer.length, null);
+          if (bytes === 0) break;
+          const safe = omitValues(
+            redact(buffer.subarray(0, bytes)).toString("utf8"),
+          );
+          if (safe !== "")
+            tail = Buffer.concat([tail, Buffer.from(safe)]).subarray(-4096);
+        }
+        const final = omitValues(
+          redact(Buffer.alloc(0), true).toString("utf8"),
+          true,
+        );
+        if (final !== "")
+          tail = Buffer.concat([tail, Buffer.from(final)]).subarray(-4096);
+        return diagnostic(tail.toString("utf8"));
+      } finally {
+        closeSync(fd);
+      }
+    },
   );
-  return read.ok ? read.value.slice(-4096) : "";
+  return read.ok ? read.value : "";
 }
 
 function openOutput(id: string, flags: "w" | "a"): number {
-  const dir = processRunDirectory(id);
-  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  const dir = ensureProcessRunDirectory(id);
   return openSync(join(dir, "output.log"), flags, 0o600);
 }
 

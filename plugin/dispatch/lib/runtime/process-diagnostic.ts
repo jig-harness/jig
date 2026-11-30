@@ -30,7 +30,9 @@ export function omissions(
     ...new Set(
       all.filter(
         (value): value is string =>
-          typeof value === "string" && value.length > 0,
+          // One- and two-character values are common locale and flag values;
+          // omitting each occurrence makes the recorded cause unreadable.
+          typeof value === "string" && value.length >= 3,
       ),
     ),
   ].sort((a, b) => b.length - a.length);
