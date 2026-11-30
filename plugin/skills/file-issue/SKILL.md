@@ -473,7 +473,8 @@ on: the issue stands without its footprint.
 
 ### 11. Record the relations
 
-**exact** — For each relation agreed in step 7 or found in step 4:
+**exact** — For each relation agreed in step 7, found in step 4 or carried from
+step 8 (a carve-out's two `related` links):
 
 ```bash
 bun "${CLAUDE_SKILL_DIR}/../do-item/scripts/tracker.ts" relate "<KEY>" blocks "<TARGET>"
