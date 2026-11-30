@@ -187,6 +187,30 @@ describe("after a hold release, a label event's skip that follows a fresh succes
     expect(completedHoldPrecondition(runs, REQUIRED, HEAD, unlabel)).toBe(true);
   });
 
+  it("judges each pinned publisher separately in the re-add precondition", () => {
+    const apps = new Map([["tests", [11, 22]]]);
+    const runs: CheckRunLite[] = [
+      { ...run(1, "tests", "success"), appId: 11 },
+      { ...run(2, "tests", "skipped", "completed", LATER), appId: 22 },
+      { ...run(3, "Schema gate", "success") },
+    ];
+    const required = ["tests", "Schema gate"];
+    expect(
+      completedHoldPrecondition(runs, required, HEAD, unlabel, 0, false, apps),
+    ).toBe(false);
+    expect(
+      completedHoldPrecondition(
+        [...runs, { ...run(4, "tests", "success"), appId: 22 }],
+        required,
+        HEAD,
+        unlabel,
+        0,
+        false,
+        apps,
+      ),
+    ).toBe(true);
+  });
+
   it("looks past several label events' skips", () => {
     const runs = REQUIRED.flatMap((name, i) => [
       run(i + 1, name, "success"),

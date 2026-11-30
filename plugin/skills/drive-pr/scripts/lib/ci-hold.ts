@@ -551,13 +551,20 @@ export function completedHoldPrecondition(
   latest: LabelTransition | null,
   watermark = 0,
   strictAfter = false,
+  apps?: ReadonlyMap<string, readonly number[]>,
 ): boolean {
   if (required.length === 0) return false;
   if (latest === null)
     return completedRequiredCi(
-      pastCompletedSkips(runs, required, head),
+      pastCompletedSkips(runs, required, head, apps),
       required,
       head,
+      undefined,
+      false,
+      0,
+      false,
+      false,
+      { apps },
     );
   if (latest.event !== "unlabeled") return false;
   return completedRequiredCi(
@@ -568,6 +575,7 @@ export function completedHoldPrecondition(
       latest.createdAt,
       watermark,
       strictAfter,
+      apps,
     ),
     required,
     head,
@@ -575,6 +583,8 @@ export function completedHoldPrecondition(
     false,
     watermark,
     strictAfter,
+    false,
+    { apps },
   );
 }
 

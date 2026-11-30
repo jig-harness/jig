@@ -290,9 +290,9 @@ With a hold label, the PR-open head runs full CI. Before the first
 intermediate fix push, `finish-round.ts` waits until every required check has
 completed, adds the label, and records the resulting GitHub timeline-event id.
 Until the label is first added, a required check whose newest run is a
-completed skip (a label event's run on a workflow that skips the required job,
-a shape [M13](https://github.com/jig-harness/jig/blob/main/modules/M13-pipeline-economy/README.md#7-hold)
-forbids) is judged by its newest run that is not a skip: a queued or
+completed skip (a label event's run on a pipeline that skips the required job,
+a nonconforming shape [M13](https://github.com/jig-harness/jig/blob/main/modules/M13-pipeline-economy/README.md#7-hold)
+forbids: a conforming mirror runs the required check and repeats the newest real result) is judged by its newest run that is not a skip: a queued or
 running run is still waited for, a cancelled one is left to the cancelled-run
 recovery, and a check with only skipped runs keeps the wait. After a release,
 completed skips are looked past only to a successful run that started after
