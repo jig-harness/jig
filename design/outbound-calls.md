@@ -685,14 +685,7 @@ refused.
 
 ## Build order
 
-One pull request per remaining step.
-
-- **The gates and the lens.**
-- **Probes in the budget**, steps 16 to 18 of the
-  [dispatcher's build order](dark-factory-dispatch.md#build-order): the
-  Linear and Jira probes, then the forge's issue changes in its search, on
-  the `probe` caller, the probe share and the floor step 15 built. They
-  wait for a person's review of that plan.
+No steps remain in this design's build order.
 
 ## Left out
 

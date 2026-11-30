@@ -10,7 +10,7 @@ const dirs: string[] = [];
 afterEach(() => {
   for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true });
 });
-it("wakes served pickups on a comment, label and close, and remembers an unchanged issue", async () => {
+it("wakes served pickups when an issue result's update timestamp advances, and remembers an unchanged issue", async () => {
   const dir = mkdtempSync(join(tmpdir(), "served-probe-"));
   dirs.push(dir);
   const file = join(dir, "dispatch.yaml");
@@ -70,7 +70,7 @@ it("wakes served pickups on a comment, label and close, and remembers an unchang
   const second = await run();
   expect(second.ok && second.value.changes).toEqual([]);
   expect(wakes).toHaveLength(1);
-  for (const change of ["label", "close"]) {
+  for (const change of ["later update", "another later update"]) {
     clock.at += 60_000;
     updatedAt = new Date(clock.at).toISOString();
     const next = await run();

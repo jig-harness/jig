@@ -184,7 +184,7 @@ describe("the probe's GitHub call", () => {
 });
 
 describe("the probe's GitHub search", () => {
-  it("reads issue changes with the PRs at the same cost for 1 and 13 repos, with a second call only for the paged search", () => {
+  it("aggregates the search's reported cost for 1 and 13 repos, with a second call only for the paged search", () => {
     const root = mkdtempSync(join(tmpdir(), "change-probe-github-"));
     try {
       const bin = join(root, "bin");
@@ -200,7 +200,9 @@ const args = process.argv.slice(2);
 fs.appendFileSync(${JSON.stringify(calls)}, JSON.stringify(args) + "\\n");
 const has = (name) => args.some((a) => a.startsWith(name + "="));
 const pr = (n) => ({ number: n, updatedAt: "2026-11-07T10:00:00Z", repository: { nameWithOwner: "acme/web" }, commits: { nodes: [{ commit: { oid: "h" + n, statusCheckRollup: { state: "SUCCESS" } } }] } });
-const data = { rateLimit: { cost: 1, remaining: 4990 } };
+const query = args.find((arg) => arg.startsWith("issues=")) ?? "";
+const cost = (query.match(/repo:/g) ?? []).length || 1;
+const data = { rateLimit: { cost, remaining: 5000 - cost } };
 if (has("changed")) data.changed = { issueCount: 1, pageInfo: { hasNextPage: false, endCursor: null }, nodes: [pr(1)] };
 if (has("issues")) data.issues = { issueCount: 1, pageInfo: { hasNextPage: false, endCursor: null }, nodes: [pr(7)] };
 if (has("openAfter")) data.open = { issueCount: 1, pageInfo: { hasNextPage: false, endCursor: null }, nodes: [pr(3)] };
@@ -239,7 +241,7 @@ process.stdout.write(JSON.stringify({ data }));
         ).toEqual([1, 2, 3]);
         expect([read.value.calls, read.value.cost, read.value.unseen]).toEqual([
           2,
-          2,
+          count + 1,
           Array.from({ length: count - 1 }, (_, i) => `acme/repo-${i + 1}`),
         ]);
         const made = readFileSync(calls, "utf8")
