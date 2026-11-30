@@ -443,16 +443,15 @@ const isCompletedSkip = (run: CheckRunLite): boolean =>
   run.status === "completed" && run.conclusion === "skipped";
 
 /**
- * Evidence for a pull request that has never had the hold label. Ignore
- * trailing completed skips for each required check and publisher when an
- * earlier run can be judged. Keep skips after cancellation so recovery can
- * run, and keep all skips when there is no other run.
+ * Set aside, for each required check and publisher, the completed skips newer
+ * than the newest run that is not one, when `judgeable` accepts that run.
  */
-export function pastCompletedSkips(
+function setAsideSkips(
   runs: readonly CheckRunLite[],
   required: readonly string[],
   head: string,
-  apps?: ReadonlyMap<string, readonly number[]>,
+  apps: ReadonlyMap<string, readonly number[]> | undefined,
+  judgeable: (run: CheckRunLite) => boolean,
 ): readonly CheckRunLite[] {
   const setAside = new Set<number>();
   for (const name of required) {
@@ -466,7 +465,7 @@ export function pastCompletedSkips(
         )
         .sort((a, b) => a.id - b.id);
       const judged = ofCheck.findLast((run) => !isCompletedSkip(run));
-      if (judged === undefined || judged.conclusion === "cancelled") continue;
+      if (judged === undefined || !judgeable(judged)) continue;
       for (const run of ofCheck)
         if (run.id > judged.id && isCompletedSkip(run)) setAside.add(run.id);
     }
@@ -475,11 +474,75 @@ export function pastCompletedSkips(
 }
 
 /**
+ * Evidence for a pull request that has never had the hold label. Ignore
+ * trailing completed skips for each required check and publisher when an
+ * earlier run can be judged. Keep skips after cancellation so recovery can
+ * run, and keep all skips when there is no other run.
+ */
+export function pastCompletedSkips(
+  runs: readonly CheckRunLite[],
+  required: readonly string[],
+  head: string,
+  apps?: ReadonlyMap<string, readonly number[]>,
+): readonly CheckRunLite[] {
+  return setAsideSkips(
+    runs,
+    required,
+    head,
+    apps,
+    (judged) => judged.conclusion !== "cancelled",
+  );
+}
+
+/**
+ * Evidence after a hold release. A repository whose CI mirrors results on
+ * label events adds, for each label change, a newer completed skip of every
+ * required check on the unchanged head. For each required check and
+ * publisher, set aside the completed skips newer than a successful run that
+ * started after the release (`after`, the unlabel's time; strictly after it
+ * when `strictAfter`) and above the check-run `watermark`, so that run is
+ * judged. Nothing is set aside behind a held run (started before the release
+ * or at or below the watermark), a failed, cancelled or unconcluded run, or
+ * when a queued or running run is the newest that is not a skip; a skip is
+ * never itself read as success.
+ *
+ * The rule reads the runs' order and times, not the event that started them:
+ * a check run names its suite but not the event and action behind it, a
+ * workflow run of a label change reads `pull_request` as a push's does, and
+ * an app other than Actions reports no event at all, so leaving out label
+ * events' runs would rest on metadata the forge does not give.
+ */
+export function pastReleasedSkips(
+  runs: readonly CheckRunLite[],
+  required: readonly string[],
+  head: string,
+  after: string,
+  watermark = 0,
+  strictAfter = false,
+  apps?: ReadonlyMap<string, readonly number[]>,
+): readonly CheckRunLite[] {
+  const floor = parseMs(after);
+  if (!Number.isFinite(floor)) return runs;
+  return setAsideSkips(runs, required, head, apps, (judged) => {
+    if (
+      judged.status !== "completed" ||
+      judged.conclusion !== "success" ||
+      judged.id <= watermark ||
+      judged.startedAt === null
+    )
+      return false;
+    const started = parseMs(judged.startedAt);
+    return strictAfter ? started > floor : started >= floor;
+  });
+}
+
+/**
  * Evidence required before adding or re-adding the hold: the PR-open run of
  * every required check has completed, or, after a release, the run the
- * unlabel triggered has. Only before the hold is first added does it look
- * past a newer completed skip (`pastCompletedSkips`); after a release, the
- * newest run is judged.
+ * unlabel triggered has. Before the hold is first added it looks past a
+ * newer completed skip (`pastCompletedSkips`); after a release, only past a
+ * skip that follows a successful run started after the release
+ * (`pastReleasedSkips`).
  */
 export function completedHoldPrecondition(
   runs: readonly CheckRunLite[],
@@ -488,23 +551,40 @@ export function completedHoldPrecondition(
   latest: LabelTransition | null,
   watermark = 0,
   strictAfter = false,
+  apps?: ReadonlyMap<string, readonly number[]>,
 ): boolean {
   if (required.length === 0) return false;
   if (latest === null)
     return completedRequiredCi(
-      pastCompletedSkips(runs, required, head),
+      pastCompletedSkips(runs, required, head, apps),
       required,
       head,
+      undefined,
+      false,
+      0,
+      false,
+      false,
+      apps === undefined ? {} : { apps },
     );
   if (latest.event !== "unlabeled") return false;
   return completedRequiredCi(
-    runs,
+    pastReleasedSkips(
+      runs,
+      required,
+      head,
+      latest.createdAt,
+      watermark,
+      strictAfter,
+      apps,
+    ),
     required,
     head,
     latest.createdAt,
     false,
     watermark,
     strictAfter,
+    false,
+    apps === undefined ? {} : { apps },
   );
 }
 
