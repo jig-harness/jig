@@ -143,12 +143,7 @@ session runs an older plugin than the one installed, and a session keeps the
 version it started with. Audit again in a new session.
 
 Keep its **Facts** section: the integration branch, its protection and the
-required checks are evidence for steps 2 and 3 when auditing the current
-integration tip (even via `--at HEAD`); when auditing an older revision whose
-observation time is that commit's date (or when the live branch tip cannot be
-verified), `fit.json`'s host facts and host-derived findings reflect live
-settings at run time rather than historical enforcement, and both report
-projections label them separately as live host observations. The profile facts (people
+required checks are evidence for steps 2 and 3, and the profile facts (people
 committing in the last 90 days and the last year, automation counted apart;
 CI files that name deploy, release or publish work or run on a release or a
 pushed tag, and tracked files that configure a deploy (systemd units, a
@@ -268,7 +263,11 @@ criteria, a probe's score changed (except a probe's `absent` turned
 that disagree, and say what is still unscored. Before accepting a survey's answers, verify a sample
 against the files: every `mechanical` score and one claim per module.
 Score from the survey
-results. A survey that reports a required criterion unresolved (because unavailable evidence — an unchecked activity channel, materially unretained host history including a known reviewer trace on an unretained revision as distinguished from routine turnover alone of ephemeral intermediate revisions in survey 4, or unavailable governing evidence applicable at the observation time for a confirmed reviewer, whether inaccessible configuration, policy source, or host enforcement or missing historical settings in a historical audit even when current live settings or `fit.json` are readable — could still change its exact score, including hiding another reviewer for a criterion that applies to every reviewer) is not an answer: preserve and report the confirmed observations, close any unchecked channel or readable gap yourself, and if unavailable evidence could still change the exact score of a criterion the draft requires, stop and report the audit incomplete, naming the criterion and the unavailable evidence; only where confirmed observations already fix the criterion's exact rung so the unavailable evidence can neither raise nor lower it (such as a confirmed in-scope reviewer already proven `absent` from readable evidence applicable at the observation time, never merely failing a higher pass bar that an unseen reviewer could still lower and never guessing `absent` when unreadable or historically unretained settings could satisfy the criterion) may you record that score with the gap noted instead of stopping. Read the files yourself where a survey did not settle a criterion. A
+results; read the files yourself where a survey did not settle a criterion. A
+survey that reports a required criterion unresolved, because a host channel
+it needed went unchecked, has not answered it: close the gap yourself, and if
+you cannot, stop and report the audit incomplete, naming the criterion and the
+evidence you could not read. A
 probe's `absent` stands unless you find what the probe could not see; then
 score it and replace the evidence with your own. Evidence beginning `probe: `
 marks a score the probe decided, and the sheet credits the probe only for

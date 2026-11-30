@@ -92,10 +92,7 @@ import { fileFindings } from "./lib/automation-fit.ts";
 import { guidanceFindings } from "./lib/guidance-fit.ts";
 import {
   behindIntegrationBranch,
-  branchTipSha,
-  recordFitObservation,
   titlePatternFindings,
-  unknownIntegrationBranch,
 } from "./lib/trunk-fit.ts";
 import { policyFindings, trustedFit } from "./lib/pr-policy-fit.ts";
 import { pathFindings } from "./lib/path-fit.ts";
@@ -168,8 +165,6 @@ export interface FitReport {
   file: string;
   configured: boolean;
   forge: "checked" | "unchecked" | "offline";
-  observed_at?: string;
-  observed_forge_commit?: string;
   facts: Record<string, string>;
   /** What a profile suggestion rests on, and the suggestion; also summarised in `facts`. */
   profile_facts?: ProfileFacts;
@@ -624,7 +619,6 @@ async function classicProtection(
   root: string,
   required: Set<string>,
   report: FitReport,
-  branchInfo: Awaited<ReturnType<typeof ghJson>>,
 ): Promise<Classic> {
   const protection = await ghCall(
     ["api", `repos/${slug}/branches/${base}/protection`],
@@ -634,8 +628,12 @@ async function classicProtection(
     if (/not protected/i.test(protection.stderr)) return "unprotected";
     // Reading protection needs admin rights; the branch itself tells any
     // reader whether it is protected at all.
-    return branchInfo.ok &&
-      (branchInfo.value as { protected?: unknown }).protected === false
+    const branch = await ghJson(
+      ["api", `repos/${slug}/branches/${base}`],
+      root,
+    );
+    return branch.ok &&
+      (branch.value as { protected?: unknown }).protected === false
       ? "unprotected"
       : "unknown";
   }
@@ -707,17 +705,9 @@ async function requiredChecks(
   base: string,
   root: string,
   report: FitReport,
-  branchInfo: Awaited<ReturnType<typeof ghJson>>,
 ): Promise<{ required: Set<string>; findings: Finding[] }> {
   const required = new Set<string>();
-  const classic = await classicProtection(
-    slug,
-    base,
-    root,
-    required,
-    report,
-    branchInfo,
-  );
+  const classic = await classicProtection(slug, base, root, required, report);
   const rules = await rulesetChecks(slug, base, root, required);
   if (classic === "unknown" || rules === null) {
     report.facts.branch_protection =
@@ -973,19 +963,7 @@ async function forgeChecks(
   report.facts.repository = slug;
   const { base, findings: baseFindings } = forgeBase(repo, report);
   if (base === null) return baseFindings;
-  const branchInfo = await ghJson(
-    ["api", `repos/${slug}/branches/${encodeURIComponent(base)}`],
-    root,
-  );
-  const tipSha = branchInfo.ok ? branchTipSha(branchInfo.value) : undefined;
-  if (tipSha !== undefined) report.observed_forge_commit = tipSha;
-  const { required, findings } = await requiredChecks(
-    slug,
-    base,
-    root,
-    report,
-    branchInfo,
-  );
+  const { required, findings } = await requiredChecks(slug, base, root, report);
   if (!report.facts.branch_protection?.startsWith("unchecked"))
     state.required = required;
   // In this order: each reading's suggestions join the report as it runs.
@@ -2211,7 +2189,6 @@ export async function configFit(opts: {
   if (report.facts.integration_branch === undefined)
     report.findings.push(unknownIntegrationBranch(opts.root, report));
   else report.findings.push(...behindIntegrationBranch(opts.root, report));
-  recordFitObservation(report);
   report.findings.push(
     ...titlePatternFindings(config, opts.root, report.facts.integration_branch),
   );
@@ -2250,6 +2227,30 @@ export async function configFit(opts: {
   );
   if (draft !== undefined) report.draft = draft;
   return report;
+}
+
+/** Why the integration branch is unknown: unchecked, or an error when it could have been read. */
+function unknownIntegrationBranch(root: string, report: FitReport): Finding {
+  if (run("git", ["remote", "get-url", "origin"], { cwd: root }).code !== 0)
+    return {
+      id: "unchecked:integration-branch",
+      severity: "info",
+      message:
+        "the clone has no origin remote, so the integration branch is unchecked",
+    };
+  if (report.forge !== "checked")
+    return {
+      id: "unchecked:integration-branch",
+      severity: "info",
+      message:
+        "the clone has no origin/HEAD and the forge was not read, so the integration branch is unchecked",
+    };
+  return {
+    id: "derivation:integration-branch",
+    severity: "error",
+    message:
+      "the integration branch is unknown: set repository.base_branch, or give this clone an origin/HEAD (git remote set-head origin --auto)",
+  };
 }
 
 /**

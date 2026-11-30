@@ -16,7 +16,6 @@ import { createHash } from "node:crypto";
 import { isMapping } from "../../../../shared/config-layers.ts";
 import type { GlossaryEntry } from "../../../decide/scripts/sheet-kit/inline.ts";
 import { Checker } from "../../../decide/scripts/sheet-kit/source.ts";
-import { isDate } from "../lib/repo.ts";
 import type { Severity } from "../lib/schema.ts";
 
 export const LEVERAGE = ["high", "medium", "low"] as const;
@@ -354,12 +353,6 @@ export interface Fit {
   file: string;
   configured: boolean;
   forge: string;
-  /** Calendar date (YYYY-MM-DD) the live checkout and forge were observed. */
-  observed_at?: string;
-  /** Live integration-branch tip SHA verified directly from the forge API. */
-  observed_forge_commit?: string;
-  /** Legacy commit hash from older fit reports without forge-tip provenance. */
-  observed_commit?: string;
   facts: Record<string, string>;
   findings: FitFinding[];
   declined: { finding: FitFinding; reason: string; revisit_when: string }[];
@@ -428,50 +421,6 @@ function parseAlternative(
   return { id: a.id, why: a.why as string[] };
 }
 
-const COMMIT_HASH = /^[0-9a-f]{7,40}$/i;
-
-function parseCommitHash(
-  value: unknown,
-  key: string,
-  file: string,
-): string | undefined {
-  if (value === undefined || value === null) return undefined;
-  if (typeof value !== "string" || !COMMIT_HASH.test(value))
-    throw new FitShapeError(`${file}: ${key} must be a commit hash`);
-  return value;
-}
-
-/** Optional observation date and commit hashes recorded by `config-fit.ts`. */
-function parseObserved(
-  raw: Record<string, unknown>,
-  file: string,
-): Pick<Fit, "observed_at" | "observed_forge_commit" | "observed_commit"> {
-  const out: Pick<
-    Fit,
-    "observed_at" | "observed_forge_commit" | "observed_commit"
-  > = {};
-  if (raw.observed_at !== undefined && raw.observed_at !== null) {
-    if (typeof raw.observed_at !== "string" || !isDate(raw.observed_at))
-      throw new FitShapeError(
-        `${file}: observed_at must be a calendar date, YYYY-MM-DD`,
-      );
-    out.observed_at = raw.observed_at;
-  }
-  const forgeCommit = parseCommitHash(
-    raw.observed_forge_commit,
-    "observed_forge_commit",
-    file,
-  );
-  if (forgeCommit !== undefined) out.observed_forge_commit = forgeCommit;
-  const legacyCommit = parseCommitHash(
-    raw.observed_commit,
-    "observed_commit",
-    file,
-  );
-  if (legacyCommit !== undefined) out.observed_commit = legacyCommit;
-  return out;
-}
-
 /** Read a configuration-fit report; a file of another shape is an error naming what is wrong. */
 export function parseFit(raw: unknown, file: string): Fit {
   if (
@@ -491,13 +440,11 @@ export function parseFit(raw: unknown, file: string): Fit {
     typeof raw.draft !== "string"
   )
     throw new Error(`${file}: draft must be text`);
-  const observed = parseObserved(raw, file);
   const alternative = parseAlternative(raw.profile_facts, file);
   return {
     file: raw.file,
     configured: raw.configured,
     forge: raw.forge,
-    ...observed,
     facts: parseFacts(raw.facts ?? {}, file),
     findings: raw.findings.map((f, i) =>
       parseFinding(f, `${file}: findings[${i}]`),

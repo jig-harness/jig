@@ -49,12 +49,11 @@ import {
 } from "../../../decide/scripts/sheet-kit/inline.ts";
 import { LEVELS, meets, NOT_EXAMINED } from "../lib/criteria.ts";
 import type { Conditional } from "../lib/profiles.ts";
-import type { AuditRecord, Comparison } from "../lib/record.ts";
+import type { Comparison } from "../lib/record.ts";
 import { cellsLabel, legend, mark } from "./cells.ts";
 import { REPORT_CSS } from "./css.ts";
 import { DATA_BLOCK_ID, embeddedData } from "./data.ts";
 import { CHOICES } from "./feedback-text.ts";
-import { fitSectionView } from "./fit-facts.ts";
 import { guideSection } from "./guide.ts";
 import { GUIDE_ID } from "./guide-text.ts";
 import { LABEL, plural, SHEET_LABEL } from "./labels.ts";
@@ -583,52 +582,28 @@ function detailSection(ctx: Ctx): string {
 const findingItem = (f: FitFinding) =>
   `<li><code>config/${esc(f.id)}</code>${esc(f.message)}</li>`;
 
-function findingGroups(
-  findings: readonly FitFinding[],
-  tag: "h3" | "h4" = "h3",
-): string {
+function findingGroups(fit: Fit): string {
   return (["error", "warning", "suggestion", "info"] as const)
     .map((sev) => {
-      const rows = findings.filter((f) => f.severity === sev);
+      const rows = fit.findings.filter((f) => f.severity === sev);
       return rows.length === 0
         ? ""
-        : `<${tag} class="sev-h sev-${sev}">${esc(LABEL.severity[sev])} (${rows.length})</${tag}><ul class="fl">${rows.map(findingItem).join("")}</ul>`;
+        : `<h3 class="sev-h sev-${sev}">${esc(LABEL.severity[sev])} (${rows.length})</h3><ul class="fl">${rows.map(findingItem).join("")}</ul>`;
     })
     .join("");
 }
 
-function declinedGroup(
-  declined: Fit["declined"],
-  tag: "h3" | "h4" = "h3",
-): string {
-  if (declined.length === 0) return "";
-  return `<${tag} class="sev-h">${esc(LABEL.declinedFindings)} (${declined.length})</${tag}><ul class="fl">${declined.map((d) => `<li><code>config/${esc(d.finding.id)}</code>${esc(d.reason)} ${esc(LABEL.revisitWhen)} ${esc(d.revisit_when)}</li>`).join("")}</ul>`;
-}
-
-function factsGroup(
-  facts: readonly [string, string][],
-  tag: "h3" | "h4" = "h3",
-): string {
-  if (facts.length === 0) return "";
-  return `<${tag} class="sev-h">${esc(LABEL.facts)}</${tag}><dl class="kv">${facts.map(([k, v]) => `<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join("")}</dl>`;
-}
-
-function fitBody(fit: Fit, record: AuditRecord): string {
-  const view = fitSectionView(fit, record);
-  const parts: string[] = [
-    findingGroups(view.findings),
-    factsGroup(view.facts),
-    declinedGroup(view.declined),
-  ];
-  if (view.liveHeading) {
+function fitExtras(fit: Fit): string {
+  const facts = Object.entries(fit.facts);
+  const parts: string[] = [];
+  if (facts.length > 0)
     parts.push(
-      `<h3 class="sev-h">${esc(view.liveHeading)}</h3>`,
-      view.liveIntro ? `<p class="intro">${esc(view.liveIntro)}</p>` : "",
-      findingGroups(view.liveFindings, "h4"),
-      factsGroup(view.liveFacts, "h4"),
-      declinedGroup(view.liveDeclined, "h4"),
+      `<h3 class="sev-h">${esc(LABEL.facts)}</h3><dl class="kv">${facts.map(([k, v]) => `<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join("")}</dl>`,
     );
-  }
+  if (fit.declined.length > 0)
+    parts.push(
+      `<h3 class="sev-h">${esc(LABEL.declinedFindings)} (${fit.declined.length})</h3><ul class="fl">${fit.declined.map((d) => `<li><code>config/${esc(d.finding.id)}</code>${esc(d.reason)} ${esc(LABEL.revisitWhen)} ${esc(d.revisit_when)}</li>`).join("")}</ul>`,
+    );
   if (fit.draft)
     parts.push(
       `<h3 class="sev-h">${esc(LABEL.draft)}</h3><p class="intro">${esc(LABEL.draftIntro)}</p><pre class="draft" id="draft">${esc(fit.draft)}</pre><p data-js hidden><button type="button" class="btn btn-q" data-copy="draft">${esc(SHEET_LABEL.copyDraft)}</button> <span class="done" role="status"></span></p>`,
@@ -636,7 +611,7 @@ function fitBody(fit: Fit, record: AuditRecord): string {
   return parts.join("");
 }
 
-function configSection(fit: Fit | null, record: AuditRecord): string {
+function configSection(fit: Fit | null): string {
   if (!fit)
     return section(LABEL.config, `<p>${esc(LABEL.noFit)}</p>`, {
       id: "config",
@@ -646,10 +621,11 @@ function configSection(fit: Fit | null, record: AuditRecord): string {
   const clean = fit.findings.every((f) => f.severity === "info")
     ? `<p class="ok">${esc(LABEL.nothingToFix)}</p>`
     : "";
-  return section(LABEL.config, head + clean + fitBody(fit, record), {
-    id: "config",
-    cls: "heavy",
-  });
+  return section(
+    LABEL.config,
+    head + clean + findingGroups(fit) + fitExtras(fit),
+    { id: "config", cls: "heavy" },
+  );
 }
 
 // ---------- drift, examined, terms ----------
@@ -715,7 +691,7 @@ function sections(input: ReportInput): [string, string, string][] {
     out.push(["recs", N.recs, recsSection(ctx)]);
   out.push(
     ["detail", N.detail, detailSection(ctx)],
-    ["config", N.config, configSection(input.fit, input.record)],
+    ["config", N.config, configSection(input.fit)],
     ["drift", N.drift, driftSection(ctx)],
     ["examined", N.examined, examinedSection(ctx)],
   );

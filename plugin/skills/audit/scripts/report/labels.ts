@@ -226,20 +226,6 @@ export const LABEL = {
     info: "Information",
   },
   facts: "Facts",
-  liveHostHistorical: "Live host observations (current, not historical)",
-  liveHostUnverified: "Live host observations (branch tip unverified)",
-  liveFactsIntroDateCommit:
-    "Observed from the live repository host on {date} at {commit}, not at the audited commit {audited}: these reflect current host settings, not historical enforcement.",
-  liveFactsIntroDate:
-    "Observed from the live repository host on {date}, not at the audited commit {audited}: these reflect current host settings, not historical enforcement.",
-  liveFactsIntroCommit:
-    "Observed from the live repository host at {commit}, not at the audited commit {audited}: these reflect current host settings, not historical enforcement.",
-  liveFactsIntroFallback:
-    "Observed from the live repository host, not at the audited commit {audited}: these reflect current host settings, not historical enforcement.",
-  liveFactsIntroUnverified:
-    "Observed from the live repository host on {date}, but the live branch tip could not be verified against audited commit {audited}: treat these as live host settings, not confirmed historical enforcement.",
-  liveFactsIntroUnverifiedNoDate:
-    "Observed from the live repository host, but the live branch tip could not be verified against audited commit {audited}: treat these as live host settings, not confirmed historical enforcement.",
   declinedFindings: "Declined",
   revisitWhen: "Revisit when:",
   nothingToFix: "Nothing to fix.",

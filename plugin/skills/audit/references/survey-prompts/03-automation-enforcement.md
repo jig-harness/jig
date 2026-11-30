@@ -5,20 +5,11 @@ Your modules (the answers you return): M1, M2, M3, M10, M12, M13, M14, M15 and M
 Map every mechanical enforcement surface.
 
 1. CI workflows: inventory with one-line purposes; identify the pipeline architecture (PR gates / post-merge verification / deploy / promotion / scheduled).
-   Decide whether live repository-host settings apply from the audited revision
-   and observation time (audit time when the audited revision is the current
-   integration tip, even via `--at HEAD`; commit date for an older revision).
-   When auditing the current integration tip, take the default branch,
-   protection or rulesets, required checks and reviews, conversation resolution
-   and bypass actors from `fit.json`, query the host only for what it does not
-   hold, and mark unchecked what neither settles. When auditing an older
-   revision whose observation time is that commit's date, `fit.json` reflects
-   current live host settings rather than historical enforcement: never credit
-   live protection, ruleset, required-check, review, conversation-resolution or
-   bypass facts from `fit.json` or live host queries to the older revision, and
-   mark historical enforcement unchecked or unavailable unless historical host
-   evidence confirms it. Keep checked-in workflow presence separate from
-   required merge enforcement.
+   Take the default branch, protection or rulesets, required checks and
+   reviews, conversation resolution and bypass actors from `fit.json`; query
+   the host only for what it does not hold, and mark unchecked what neither
+   settles. Keep checked-in workflow presence separate from required merge
+   enforcement.
 2. Git hooks (lefthook/husky/pre-commit/none): every hook, its trigger, whether it auto-fixes or blocks, its escape hatch, and what installs the hook manager in a fresh checkout (a check that runs only in a hook is advisory: anyone can skip it).
 3. Quality gates: the canonical gate set (format/lint/types/tests/build) and where it is stated vs enforced.
 4. Grep/pattern gates and custom check scripts; do they have self-tests? Do they run in both hooks and CI?

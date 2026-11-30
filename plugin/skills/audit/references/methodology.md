@@ -47,9 +47,7 @@ merge gate unless the repository host requires it. If host settings cannot be
 queried, mark them **unchecked** rather than inferring them from prose or
 workflow files. The skill's `config-fit.ts` reads the integration branch, its
 protection and rulesets, and the checks recent merged pull requests ran, and
-reports them as facts; those live host facts apply when the audited revision is
-the current integration tip (observation time is the audit time), never as
-historical enforcement for an older revision.
+reports them as facts.
 
 Never print credentials while inspecting repository configuration. If a
 remote URL or checked-in config contains one, record only the credential's

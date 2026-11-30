@@ -503,18 +503,6 @@ Any provider works — the gates use Bun and TypeScript. The only provider-speci
 piece is the thread-state export step (a forge API call), shown above for
 GitHub Actions and GitLab CI.
 
-### Auditing historical check runs and commit statuses
-
-When checking whether an automated reviewer ran during a historical observation
-window, read complete paginated history for both check runs and commit statuses
-rather than latest-only summaries (a rerun or status update after the cutoff
-can supersede an earlier record inside the window):
-
-| Forge | Complete check-run history | Complete commit-status history |
-|-------|----------------------------|--------------------------------|
-| GitHub | `GET /repos/{owner}/{repo}/commits/{ref}/check-runs?filter=all` (paginated; the endpoint defaults to `filter=latest` independently of pagination and returns runs from only the latest 1,000 check suites on a ref). When a ref may exceed 1,000 suites or the capped view cannot cover the observation window, enumerate suites with paginated `GET /repos/{owner}/{repo}/commits/{ref}/check-suites` and fetch paginated `GET /repos/{owner}/{repo}/check-suites/{check_suite_id}/check-runs?filter=all` per suite, or classify the channel as unchecked | `GET /repos/{owner}/{repo}/commits/{ref}/statuses` (paginated per-record history, not the latest-only `/status` summary; corroborate the status creator/app or governing workflow rather than relying on `context` alone) |
-| GitLab | Paginated project and merge-request pipelines (`GET /projects/{id}/pipelines?sha={sha}` and `GET /projects/{id}/merge_requests/{merge_request_iid}/pipelines`), fetching all paginated jobs including retried attempts via `GET /projects/{id}/pipelines/{pipeline_id}/jobs?include_retried=true` (retried jobs are excluded by default independently of pagination). Because the project pipelines endpoint excludes child pipelines and parent job listings omit child jobs, also enumerate trigger jobs (`GET /projects/{id}/pipelines/{pipeline_id}/trigger_jobs`, or `/bridges` on older GitLab releases) and recursively query each `downstream_pipeline`'s jobs with `include_retried=true` in its owning `project_id`, or classify the channel as unchecked when downstream pipelines cannot be enumerated or read | Paginated commit statuses (`GET /projects/{id}/repository/commits/{sha}/statuses?all=true`) |
-
 ## Issue trackers
 
 | Tracker | Wiring |

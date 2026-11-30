@@ -14,60 +14,9 @@ import {
   validateTitlePattern,
 } from "../../../../shared/title-pattern.ts";
 import { at, type Finding } from "./schema.ts";
-import { today } from "./repo.ts";
 
 /** How many recent subjects the title pattern is judged from. */
 const TITLE_HISTORY = 30;
-
-const COMMIT_HASH = /^[0-9a-f]{40}$/i;
-
-/**
- * Extract the live branch tip SHA from a forge branch response (`commit.sha`),
- * or undefined when the response cannot verify a 40-character commit hash.
- */
-export function branchTipSha(branch: unknown): string | undefined {
-  if (typeof branch !== "object" || branch === null) return undefined;
-  const commit = (branch as { commit?: unknown }).commit;
-  if (typeof commit !== "object" || commit === null) return undefined;
-  const sha = (commit as { sha?: unknown }).sha;
-  return typeof sha === "string" && COMMIT_HASH.test(sha) ? sha : undefined;
-}
-
-/**
- * Record the calendar date when `config-fit.ts` observed the checkout and
- * forge. `observed_forge_commit` is set only from the forge's own live branch
- * tip when verified — never from clone-local refs that may lag behind the forge.
- */
-export function recordFitObservation(report: { observed_at?: string }): void {
-  report.observed_at = today();
-}
-
-/** Why the integration branch is unknown: unchecked, or an error when it could have been read. */
-export function unknownIntegrationBranch(
-  root: string,
-  report: { forge: string },
-): Finding {
-  if (run("git", ["remote", "get-url", "origin"], { cwd: root }).code !== 0)
-    return {
-      id: "unchecked:integration-branch",
-      severity: "info",
-      message:
-        "the clone has no origin remote, so the integration branch is unchecked",
-    };
-  if (report.forge !== "checked")
-    return {
-      id: "unchecked:integration-branch",
-      severity: "info",
-      message:
-        "the clone has no origin/HEAD and the forge was not read, so the integration branch is unchecked",
-    };
-  return {
-    id: "derivation:integration-branch",
-    severity: "error",
-    message:
-      "the integration branch is unknown: set repository.base_branch, or give this clone an origin/HEAD (git remote set-head origin --auto)",
-  };
-}
 
 /**
  * How many commits of the integration branch HEAD lacks, from the clone's

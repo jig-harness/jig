@@ -21,15 +21,13 @@
 > advisory` lacks what a higher rung needs (usually CI): score what you
 > observe, no higher than the rung it names. When the draft begins with a
 > `# snapshot:` line, the audit scores that commit: read the repository's
-> files in the folder it names, not in the checkout (remember that `fit.json`
-> reads current live host settings, which apply only when the audited revision
-> is the current integration tip and its observation time is the audit time,
-> not when auditing an older historical commit).
+> files in the folder it names, not in the checkout.
 >
 > Return two things. First, your synthesis, as the survey prompt asks.
 > Second, answers for every criterion of **your survey's modules** that the
 > draft leaves unscored, one line each, in the format the audit's
-> `record.ts`’s `fill` operation reads:
+> `record.ts`’s `fill` operation reads (a criterion your survey prompt tells
+> you to leave unresolved gets no line: name it in your synthesis instead):
 >
 > ```text
 > M1/ci-runs-gates-on-pr: mechanical | .github/workflows/ci.yml:12 runs the gate set on pull_request; fit.json: required on main
@@ -67,12 +65,11 @@ Calibration rules (learned from audit runs):
   checked-in wiring, host-side evidence of its reviews).
 - **Configured to do Y needs the line; installed needs the app.** A claim
   that "tool X is configured to do Y" quotes the configuration line that
-  does Y, with its path and line number. "Installed" needs an
-  app installation the host reports, a workflow that runs the tool, or
-  host-side evidence of the app's reviews;
-  "running" is shown by a workflow that runs it or host-side evidence of its
-  reviews (reviews, comments, or review-related check results — check runs and equivalent forge status records — attributed to a named app, or a commit status whose publisher/creator or governing workflow corroborates that the reviewer actually ran; a caller-supplied status context label alone is not enough), as evidence: a configuration file alone shows intent, and one that already
-  does Y is not a gap to recommend.
+  does Y, with its path and line number. "Installed" or "running" needs an
+  app installation the host reports, a workflow that runs the tool, or, for
+  a hosted reviewer, its reviews, comments or check results on recent pull
+  requests, as evidence: a configuration file alone shows intent, and one
+  that already does Y is not a gap to recommend.
 - **Configured is not installed in every checkout.** A hook manager's
   configuration shows the hooks a checkout gets once the manager is
   installed, not that they run; say what installs it (a dependency install
@@ -94,17 +91,8 @@ Calibration rules (learned from audit runs):
   state which questions are unanswerable from a snapshot rather than
   guessing (auditors: prefer a full clone).
 - **Checked in does not mean required.** A CI workflow is a merge gate only
-  when repository-host settings require its result. Decide whether live host
-  settings apply from the audited revision and observation time, not from
-  whether `--at` or `# snapshot:` was used (for example, `--at HEAD` on the
-  current integration tip still has the audit time as its observation time).
-  Take those settings from `fit.json` when the audited revision is the current
-  integration tip (observation time is the audit time); where `fit.json` marks
-  them unchecked, or when auditing an older revision whose observation time is
-  that commit's date and `fit.json` reflects current live host settings rather
-  than that earlier observation time, do not treat live settings as historical
-  enforcement and mark historical enforcement unchecked or unavailable unless
-  historical host evidence confirms it.
+  when repository-host settings require its result. Take those settings from
+  `fit.json`; where it marks them unchecked, mark enforcement unchecked too.
 - **Do not reproduce secrets as evidence.** Report that a credential-bearing
   URL or config exists and name its location, but never print the credential.
 - **Stay in your survey's lane** to avoid double-counting: hooks/CI/lint
