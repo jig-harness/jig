@@ -120,6 +120,18 @@ describe("a circuit park answered to keep the drive stopped", () => {
     );
     expect(placed.class).toBe("stopped-by-person");
   });
+
+  it("keeps the drive stopped beside an override answer to the round ceiling", async () => {
+    const placed = await classify(
+      [ceiling, divergence],
+      [
+        `answer ${ROUND_CEILING_PARK}: choose Allow one more budget`,
+        `answer ${DIVERGENCE_PARK}: choose Finish by hand`,
+      ],
+    );
+    expect(placed.class).toBe("stopped-by-person");
+    expect(placed.why).toContain(DIVERGENCE_PARK);
+  });
 });
 
 describe("a circuit park answered to drive on", () => {
