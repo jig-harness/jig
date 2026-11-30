@@ -104,6 +104,8 @@ export interface EndedRow extends ReportFields {
   stage: LaunchAction;
   target: string;
   record: string;
+  /** What started the tick that launched the run (its launch record's `startedBy`: `sweep`, `probe:forge`, `wake:send`, …), never the tick that saw it end; unrelated to `cause`, the closing report's why it fell short. Absent when the record names none. */
+  startedBy?: string;
   account: string;
   /** The model the tick launched it with; `null` when it named none. */
   model: string | null;
@@ -607,6 +609,7 @@ export function endedRow(
     stage: record.action,
     target: targetOf(record),
     record: record.id,
+    ...(record.startedBy === undefined ? {} : { startedBy: record.startedBy }),
     account: record.account,
     model: record.model,
     durationMs: Number.isFinite(duration) ? Math.max(0, duration) : null,
