@@ -48,8 +48,20 @@ test("a missing required job waits for its workflow, then fails without holding 
       return JSON.stringify([
         {
           workflow_runs: [
-            { id: 42, path, status, conclusion: "failure", html_url: url },
-            { id: 43, path: concurrent, status: "in_progress" },
+            {
+              id: 42,
+              path,
+              event: "push",
+              status,
+              conclusion: "failure",
+              html_url: url,
+            },
+            {
+              id: 43,
+              path: concurrent,
+              event: "push",
+              status: "in_progress",
+            },
           ],
         },
       ]);
@@ -96,6 +108,52 @@ test("a missing required job waits for its workflow, then fails without holding 
   expect(report.text).toContain(url);
 });
 
+test("only a completed push run with the workflow's documented path proves a check missing", () => {
+  const path = ".github/workflows/verify.yml";
+  const root = repository({
+    [path]: "jobs:\n  verify: {}\n",
+  });
+  let event = "workflow_dispatch";
+  const gh: Gh = (args) => {
+    const endpoint = args.at(-1) ?? "";
+    if (endpoint.includes("/actions/runs"))
+      return JSON.stringify([
+        {
+          workflow_runs: [
+            {
+              id: 42,
+              path: `${path}@main`,
+              event,
+              status: "completed",
+              html_url: "https://example.test/runs/42",
+            },
+          ],
+        },
+      ]);
+    if (endpoint.includes("/check-runs")) return '[{"check_runs":[]}]';
+    if (endpoint.includes("/status")) return '[{"statuses":[]}]';
+    throw new Error(`unexpected endpoint ${endpoint}`);
+  };
+  const required = [{ name: "verify", apps: [] }];
+
+  expect(github(root, gh).commitChecks(head(root), required)).toEqual({
+    known: true,
+    value: [],
+  });
+
+  event = "push";
+  expect(github(root, gh).commitChecks(head(root), required)).toMatchObject({
+    known: true,
+    value: [
+      {
+        name: "verify",
+        outcome: "failed",
+        conclusion: expect.stringContaining("never reported"),
+      },
+    ],
+  });
+});
+
 test("a matrix job and a reusable workflow caller do not own their bare names", () => {
   const path = ".github/workflows/test.yml";
   const root = repository({
@@ -118,6 +176,7 @@ test("a matrix job and a reusable workflow caller do not own their bare names", 
             {
               id: 1,
               path,
+              event: "push",
               status: "completed",
               html_url: "https://example.test/runs/1",
             },
@@ -160,6 +219,7 @@ test("a completed run with no jobs needs evidence of the pinned Actions app", ()
             {
               id: 1,
               path,
+              event: "push",
               status: "completed",
               html_url: "https://example.test/runs/1",
               check_suite_id: 7,

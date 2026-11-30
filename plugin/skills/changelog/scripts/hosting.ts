@@ -114,6 +114,8 @@ const RUN_FIELDS = "databaseId,status,conclusion,url,headSha,createdAt,event";
  * `pull_request`; none of those runs releases anything.
  */
 const RELEASE_EVENTS = new Set(["push", "workflow_dispatch"]);
+/** A required check on a release commit must come from the commit's push. */
+const REQUIRED_CHECK_EVENT = "push";
 /** Whether a listed run released, or tried to; a run `gh` gave no event for counts. */
 const releasing = (run: Record<string, unknown>): boolean => {
   const event = text(run, "event");
@@ -606,6 +608,15 @@ function jobWorkflowsAt(
   return workflows;
 }
 
+/**
+ * GitHub's workflow-runs API appends the workflow ref to its path. Git trees
+ * do not, so remove that suffix before comparing the two representations.
+ */
+function workflowPath(path: string): string | null {
+  const found = /^(.*\.ya?ml)(?:@.+)?$/.exec(path);
+  return found?.[1] ?? null;
+}
+
 /** A terminal failure inferred from the workflow that should have reported a job. */
 function missingWorkflowChecks(
   root: string,
@@ -638,12 +649,12 @@ function missingWorkflowChecks(
   }
   const workflows = runs
     .flatMap((run) => {
-      const path = text(run, "path") ?? "";
+      const path = workflowPath(text(run, "path") ?? "");
       const id = whole(run.id);
       if (id === undefined) return [];
       const suite = whole(run.check_suite_id);
       const app = suite === undefined ? undefined : appsBySuite.get(suite);
-      return [{ run, id, path, app }];
+      return [{ run, id, path, app, event: text(run, "event") }];
     })
     .sort((a, b) => b.id - a.id);
   // All Actions workflows on this repository use the same Actions app. A run
@@ -652,7 +663,12 @@ function missingWorkflowChecks(
     workflows.flatMap(({ app }) => (app === undefined ? [] : [app])),
   );
   const [actionsApp] = actionsApps.size === 1 ? actionsApps : [];
-  const active = workflows.filter(
+  // A run from another event can omit a push-only job. It is not evidence
+  // that the required push check will never arrive.
+  const pushWorkflows = workflows.filter(
+    (workflow) => workflow.event === REQUIRED_CHECK_EVENT,
+  );
+  const active = pushWorkflows.filter(
     ({ run }) => text(run, "status") !== "completed",
   );
 
@@ -664,6 +680,7 @@ function missingWorkflowChecks(
       active.some(
         (workflow) =>
           workflow.path === path ||
+          workflow.path === null ||
           (jobWorkflows
             .get(workflow.path)
             ?.possiblePrefixes.some((prefix) => name.startsWith(prefix)) ??
@@ -671,7 +688,7 @@ function missingWorkflowChecks(
       )
     )
       return [];
-    const newest = workflows.find((workflow) => workflow.path === path);
+    const newest = pushWorkflows.find((workflow) => workflow.path === path);
     if (!newest || (app !== null && (newest.app ?? actionsApp) !== app))
       return [];
     const url = text(newest.run, "html_url");
