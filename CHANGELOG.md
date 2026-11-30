@@ -404,6 +404,13 @@ changes are marked **Breaking** and say what a consumer changes.
 - M0's skill-invocation fallback gate recognizes generated-file exemption banners
   within the first 5 lines after a leading frontmatter block of any length.
 
+## [0.336.3] - 2026-11-30
+
+### Fixed
+
+- On GitHub Issues, a review deferral filed into a batch with `--originating 123` (a bare issue number) no longer reports itself as lost after it was written. The batch's `related` link to the originating issue is now compared under the key the tracker reports for it (`#123`), so `123` and `#123` give the same confirmed result and the link is written once.
+- When a pickup cuts work from a child of a planned GitHub epic, Jig files the new issue with related links to both the child and the epic, keeping it outside the epic until a person adds it to the plan and attaches it.
+
 ## [0.336.2] - 2026-11-30
 
 ### Fixed
@@ -12189,7 +12196,8 @@ warns.**
 - First packaged release of the `resolve-review-comments` skill, installed per
   worktree from a pinned release.
 
-[Unreleased]: https://github.com/jig-harness/jig/compare/v0.336.2...HEAD
+[Unreleased]: https://github.com/jig-harness/jig/compare/v0.336.3...HEAD
+[0.336.3]: https://github.com/jig-harness/jig/compare/v0.336.2...v0.336.3
 [0.336.2]: https://github.com/jig-harness/jig/compare/v0.336.1...v0.336.2
 [0.336.1]: https://github.com/jig-harness/jig/compare/v0.336.0...v0.336.1
 [0.336.0]: https://github.com/jig-harness/jig/compare/v0.335.0...v0.336.0
