@@ -281,7 +281,7 @@ describe("the steps on a person's answer", () => {
     expect(after?.released).toBe(false);
   });
 
-  it("leaves out of the continuation a member another launch record holds, pending or live, though no session shows it", async () => {
+  it("waits, releasing nothing, while a member another launch record holds is pending or live, though no session shows it", async () => {
     const root = batchRoot();
     const id = wholeBatchRecord(root, ["#513"]);
     await planRelease(root);
@@ -301,7 +301,8 @@ describe("the steps on a person's answer", () => {
     const continued = await stationPorts(
       inputs({ root, tracker: t.tracker, links: CARRIED }),
     ).continueBatch?.("#513", id);
-    expect(continued).toMatchObject({ ok: true, value: { scope: ["#515"] } });
+    expect(reasonOf(continued ?? { ok: true })).toContain("#514");
+    expect(readEnded(id, root)?.record.releasedItems).toBeUndefined();
   });
 
   it("refuses a continuation whose sessions listing does not come back before the tick's deadline", async () => {

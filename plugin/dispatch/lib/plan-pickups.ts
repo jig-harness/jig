@@ -49,6 +49,7 @@
  * Each report is a notification's cause, with its message and the key
  * that suppresses a repeat (`notices.ts`); `actions/notify.ts` sends it.
  */
+import { continuationScopeKeys } from "./station-answer-store.ts";
 import {
   batchQuestionForSibling,
   endedNeed,
@@ -249,6 +250,7 @@ export function planPickups(input: PickupInput): PickupPlan {
       input.pickups,
       input.values,
       input.root,
+      continuationScopeKeys(input.slug),
     );
   return plan;
 }

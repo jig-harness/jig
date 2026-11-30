@@ -529,13 +529,13 @@ async function stillOpen(
   sessions: SessionsReport,
   key: string,
   launched: { launches: readonly ReadRecord[]; except: string },
-): Promise<Outcome<boolean, "refused">> {
+): Promise<Outcome<"open" | "busy" | "gone", "refused">> {
   const held = holding(sessions, (w) => w.items.includes(key));
   if (held.kind === "unknown")
     return refused(
       `whether a session holds ${key} cannot be told: ${held.reason}`,
     );
-  if (held.kind !== "free") return ok(false);
+  if (held.kind !== "free") return ok("busy");
   // A pickup another record holds, pending or live, has the member although no session shows it yet.
   const taken = launched.launches.some(
     ({ record, state }) =>
@@ -546,11 +546,13 @@ async function stillOpen(
       holdsItem(record, key) &&
       holds(state),
   );
-  if (taken) return ok(false);
+  if (taken) return ok("busy");
   const read = await issueOf(inputs, tracker, key);
   if (!read.ok) return read;
   return ok(
-    read.value !== null && UNCLAIMED_TYPES.includes(read.value.state.type),
+    read.value !== null && UNCLAIMED_TYPES.includes(read.value.state.type)
+      ? "open"
+      : "gone",
   );
 }
 
@@ -563,28 +565,30 @@ async function membersLeft(
   inputs: StationInputs,
   tracker: Tracker,
   record: LaunchRecord,
-): Promise<Outcome<string[], "refused">> {
+): Promise<Outcome<{ left: string[]; busy: string[] }, "refused">> {
   const never = (record.batchItems ?? [])
     .map((m) => m.key)
     .filter(
       (m) =>
         m !== record.item && !pickupClaimed(record, m) && holdsItem(record, m),
     );
-  if (never.length === 0) return ok([]);
+  if (never.length === 0) return ok({ left: [], busy: [] });
   const listed = await boundedSessions(inputs);
   if (!listed.ok) return listed;
   const sessions = listed.value;
   const launches = await readLaunches(inputs.root ?? stateRoot());
   const left: string[] = [];
+  const busy: string[] = [];
   for (const m of never) {
     const open = await stillOpen(inputs, tracker, sessions, m, {
       launches: launches.records,
       except: record.id,
     });
     if (!open.ok) return open;
-    if (open.value) left.push(m);
+    if (open.value === "open") left.push(m);
+    else if (open.value === "busy") busy.push(m);
   }
-  return ok(left);
+  return ok({ left, busy });
 }
 
 /**
@@ -608,7 +612,12 @@ async function continueBatch(
   const { tracker, batch, by } = anchor.value;
   const left = await membersLeft(inputs, tracker, batch.record);
   if (!left.ok) return left;
-  const scope = left.value;
+  const scope = left.value.left;
+  // A member a session or a pending pickup holds now is not released yet, and a partial release would leave it held by this record once it frees, with the answer taken: wait for it.
+  if (left.value.busy.length > 0)
+    return refused(
+      `${left.value.busy.join(", ")} of launch record ${id} is held by a session or a pending pickup; the answer waits until it is free so every member it holds is released together`,
+    );
   if (scope.length === 0)
     return refused(
       `no member is left for the answer to act on: beside ${item}, launch record ${id}'s pass claimed each member, the record released it already, or a session or a later pickup holds it`,

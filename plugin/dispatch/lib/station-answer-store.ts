@@ -249,6 +249,25 @@ function continuesFor(
 /** What narrows the read to a target's own carries and the continuations, which `continuesFor` then checks exactly. */
 const CONTINUATION_LIKE = `%"step":"${CONTINUATION_STEP}"%`;
 
+/** The items named by an untaken continuation's scope: a pickup of one of them must launch apart from items outside the scope, or its session could not be handed the answer. */
+export function continuationScopeKeys(
+  repo: string,
+  root = stateRoot(),
+): Set<string> {
+  const rows = stateDb(root)
+    .query(
+      `SELECT carry FROM station_answers
+       WHERE repo = ? AND carry IS NOT NULL AND consumed_by IS NULL AND carry LIKE ?`,
+    )
+    .all(repo, CONTINUATION_LIKE) as { carry: string }[];
+  return new Set(
+    rows.flatMap((r) => {
+      const c = carriedOf(r.carry);
+      return c?.step === CONTINUATION_STEP ? (c.scope ?? []) : [];
+    }),
+  );
+}
+
 /** The line a continuation's answer gains when launch record `record` takes it. */
 const receiptOf = (record: string) => `; handed to pickup ${record}`;
 

@@ -60,6 +60,7 @@ export function batchPickups(
   wanted: WantedItem[],
   values: Record<string, unknown>,
   root: string,
+  scoped: ReadonlySet<string> = new Set(),
 ): Action[] {
   const routing = parseAgentRouting(values);
   const sizeOf = facetValueOf(facetsOf(parseTrackerConfig(values), root).size);
@@ -73,6 +74,8 @@ export function batchPickups(
   const groups = new Map<string, Action[]>();
   for (const action of actions) {
     if (action.stage !== "pickup") continue;
+    // A member of a continuation's scope launches apart, so its session is handed the answer.
+    if (scoped.has(action.target)) continue;
     const item = wanted.find((i) => i.key === action.target);
     const issue = item?.queueIssue;
     const size = issue?.size?.toLowerCase() ?? "";
