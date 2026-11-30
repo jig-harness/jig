@@ -618,12 +618,13 @@ function workflowPath(
 ): string | null {
   // A workflow filename and its ref may both contain ".yml" or "@". Match
   // the known workflow paths instead of trying to split that ambiguous string.
+  // An exact path is the workflow itself, rather than a shorter workflow plus
+  // a ref which happens to look like another workflow filename.
+  if (workflows.has(path)) return path;
   return (
     [...workflows.keys()]
       .sort((a, b) => b.length - a.length)
-      .find(
-        (workflow) => path === workflow || path.startsWith(`${workflow}@`),
-      ) ?? null
+      .find((workflow) => path.startsWith(`${workflow}@`)) ?? null
   );
 }
 
