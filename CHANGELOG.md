@@ -404,6 +404,12 @@ changes are marked **Breaking** and say what a consumer changes.
 - M0's skill-invocation fallback gate recognizes generated-file exemption banners
   within the first 5 lines after a leading frontmatter block of any length.
 
+## [0.338.1] - 2026-11-30
+
+### Fixed
+
+- `drive-pr`: after a CI hold release, a drive on a repository whose CI mirrors results on label events no longer stops with exit `4` ("no fresh exact-head required-check witness") on every run and re-arm. Each label change, including the drive's own state-label writes, adds a newer skipped run of every required check on the unchanged head, a pipeline shape that is nonconforming where a mirror should repeat the newest real result. A required check whose run succeeded after the release now stands as witnessed when newer completed skips follow it, in the final-CI proof, the verified-state check and the precondition for re-adding the hold. A held run from before the release, a run at or below the check-run watermark, a failed, cancelled or unconcluded run, and a newer queued or running run still witness nothing. **Consumer action:** none.
+
 ## [0.338.0] - 2026-11-30
 
 ### Added
@@ -12228,7 +12234,8 @@ warns.**
 - First packaged release of the `resolve-review-comments` skill, installed per
   worktree from a pinned release.
 
-[Unreleased]: https://github.com/jig-harness/jig/compare/v0.338.0...HEAD
+[Unreleased]: https://github.com/jig-harness/jig/compare/v0.338.1...HEAD
+[0.338.1]: https://github.com/jig-harness/jig/compare/v0.338.0...v0.338.1
 [0.338.0]: https://github.com/jig-harness/jig/compare/v0.337.1...v0.338.0
 [0.337.1]: https://github.com/jig-harness/jig/compare/v0.337.0...v0.337.1
 [0.337.0]: https://github.com/jig-harness/jig/compare/v0.336.3...v0.337.0
