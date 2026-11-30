@@ -268,6 +268,7 @@ export async function actObserved(
     },
   };
   context.pending.push({
+    repo: report.path,
     applyRearmRequests: () =>
       applyStages(
         apply,

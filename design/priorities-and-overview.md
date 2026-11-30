@@ -697,7 +697,11 @@ visual design round (#1182) precedes its user interface.
    the setting off selection is unchanged, that with it on the starts
    follow the sample week's order, that a changed weights file changes the
    next tick, and that capacity stays the host's (load and account quota):
-   no lane holds a slot open.
+   no lane holds a slot open. On a host that dispatches several
+   repositories the starts follow one host-wide order: every repository's
+   Urgent work, then High bugs, then one weighted walk over every
+   repository's lane queues, so a tentative start is counted once across
+   them.
 3. **Progress review trial.** After the steward's fixes land (#953, #924
    and #925, then #954, #955 and #956), add the mechanical digest,
    registered records, bounded scheduled stage, the `priorities` skill's
