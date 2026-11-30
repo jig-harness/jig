@@ -119,7 +119,10 @@ export async function retireLaunchdJob(
       `the completed launchd job could not be removed (${exit})`,
       said,
     );
-  if (/^could not find service(?: in domain)?$/i.test(said)) return null;
+  // This is a control-flow decision, so inspect launchctl's original line.
+  // `said` is redacted for the receipt and can otherwise depend on an
+  // unrelated environment value that happens to overlap this diagnostic.
+  if (/^could not find service(?: in domain)?$/i.test(raw.trim())) return null;
   const checked = probe.timedOut ? "no answer" : `exit ${probe.code}`;
   return stepFailure(
     "job retirement",

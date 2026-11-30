@@ -254,9 +254,7 @@ it.skipIf(process.platform === "win32")(
     );
     expect(
       await retireLaunchdJob("gui/501/jig-run-x", 5, unanswered, ["Could"]),
-    ).toStartWith(
-      "job retirement: the completed launchd job could not be removed (exit 3) nor its absence confirmed",
-    );
+    ).toBe(null);
     const echoed = fakeLaunchctl(
       { code: 3, says: "environment: Could not find service in domain" },
       5,
