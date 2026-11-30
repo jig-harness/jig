@@ -425,6 +425,7 @@ interface OldReceipts {
   windowed: Set<string>;
 }
 
+/** Read each receipt past the cutoff once, keeping its summary and the repositories it names and holds windows for. */
 function summarizeOld(old: Set<string>): OldReceipts {
   const found: OldReceipts = {
     summaries: new Map(),
@@ -441,7 +442,7 @@ function summarizeOld(old: Set<string>): OldReceipts {
   return found;
 }
 
-/** Strike off the repositories a receipt names and holds windows for; whether it was the latest to do so for any of them. */
+/** Remove the repositories a receipt names and holds windows for from those still pending; whether it is the latest receipt for any of them. */
 function settle(summary: PruneSummary, pending: OldReceipts): boolean {
   let latest = false;
   for (const repo of summary.named)

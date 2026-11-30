@@ -30,7 +30,7 @@ import {
   type TickReceipt,
   writeReceipt,
 } from "../receipts.ts";
-import { isoFromMs, isoOf } from "../../shared/time.ts";
+import { isoFromMs, isoOf, parseMs } from "../../shared/time.ts";
 
 const roots: string[] = [];
 function root(): string {
@@ -292,14 +292,15 @@ describe("pruneReceipts", () => {
     const earlier = at("2026-01-01", true);
     const latest = at("2026-02-01", true);
     const failed = at("2026-03-01", false);
-    const removed = pruneReceipts(Date.parse("2026-06-01T00:00:00Z"), dir);
+    const removed = pruneReceipts(parseMs("2026-06-01T00:00:00Z"), dir);
     expect(removed).toEqual([earlier, failed]);
     expect(receiptPaths(dir)).toEqual([latest]);
   });
 
-  it("removes what holding every receipt at once removed, and nothing else", () => {
-    // A seeded walk over repositories, windows, failed ticks and days on both
-    // sides of the retention, against the rule read over every receipt at once.
+  it("removes exactly what the retention rule removes when read over every receipt at once", () => {
+    // A seeded walk over repositories, windows, failed and unreadable ticks
+    // and days on both sides of the retention, against the rule read over
+    // every receipt at once.
     let seed = 7;
     const next = (n: number) => {
       seed = (seed * 1_103_515_245 + 12_345) % 2_147_483_648;
@@ -326,7 +327,7 @@ describe("pruneReceipts", () => {
         writeReceipt(r, dir);
       }
       // Some rounds put every receipt past the retention.
-      const now = Date.parse(
+      const now = parseMs(
         `2026-${String(4 + (round % 6)).padStart(2, "0")}-01T00:00:00Z`,
       );
       const paths = receiptPaths(dir);
@@ -358,7 +359,7 @@ function removedAtOnce(paths: string[], nowMs: number, days: number): string[] {
     }
   const cutoff = nowMs - days * 86_400_000;
   return paths.filter((path) => {
-    const day = Date.parse(`${basename(dirname(path))}T00:00:00Z`);
+    const day = parseMs(`${basename(dirname(path))}T00:00:00Z`);
     return !keep.has(path) && day + 86_400_000 <= cutoff;
   });
 }

@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts";
 import { newRunId, type TickReceipt, writeReceipt } from "../receipts.ts";
-import { isoOf } from "../../shared/time.ts";
+import { isoOf, parseMs } from "../../shared/time.ts";
 
 const roots: string[] = [];
 afterEach(() => {
@@ -13,8 +13,8 @@ afterEach(() => {
     rmSync(dir, { recursive: true, force: true });
 });
 
-/** A completed receipt of `day` naming `/a`, carrying about a megabyte of small records, as a busy host's receipts do. */
-function large(day: string): TickReceipt {
+/** A completed receipt of `day` naming `repo`, carrying about a megabyte of small records, as a busy host's receipts do. */
+function large(day: string, repo = "/a"): TickReceipt {
   const at = Temporal.Instant.from(`${day}T10:00:00Z`);
   const records = Array.from({ length: 6000 }, (_, n) => ({
     key: `#${n}`,
@@ -32,7 +32,7 @@ function large(day: string): TickReceipt {
     exitStatus: 0,
     repos: [
       {
-        path: "/a",
+        path: repo,
         slug: null,
         refused: null,
         section: null,
@@ -49,42 +49,60 @@ function large(day: string): TickReceipt {
   };
 }
 
-/** The peak resident memory of a process that prunes a directory of `count` large receipts, all past the retention. */
-function prunePeak(count: number): number {
+/**
+ * The peak resident memory of a process that prunes a directory of `count`
+ * large receipts, and how many it removed. `past` puts them all past the
+ * retention, each naming `/a`; `inside` puts them inside it, beside one old
+ * receipt naming a repository no newer one names, so the prune reads every
+ * receipt the retention holds.
+ */
+function prunePeak(count: number, where: "past" | "inside"): number {
   const dir = mkdtempSync(join(tmpdir(), "jig-receipt-prune-"));
   roots.push(dir);
+  const month = where === "past" ? "01" : "05";
   for (let n = 0; n < count; n++)
     writeReceipt(
-      large(`2026-01-${String(1 + (n % 28)).padStart(2, "0")}`),
+      large(`2026-${month}-${String(1 + (n % 28)).padStart(2, "0")}`),
       dir,
     );
+  if (where === "inside") writeReceipt(large("2026-01-01", "/retired"), dir);
   const receipts = join(import.meta.dir, "..", "receipts.ts");
   const result = Bun.spawnSync(
     [
       process.execPath,
       "-e",
       `const { pruneReceipts } = await import(${JSON.stringify(receipts)});
-       const removed = pruneReceipts(Date.parse("2026-06-01T00:00:00Z"), ${JSON.stringify(dir)});
+       const removed = pruneReceipts(${parseMs("2026-06-01T00:00:00Z")}, ${JSON.stringify(dir)}, 40);
        console.log(JSON.stringify({ removed: removed.length, peak: process.resourceUsage().maxRSS }));`,
     ],
     { stdout: "pipe", stderr: "pipe" },
   );
-  expectSpawnExit(result, 0, `prune of ${count} receipts`);
+  expectSpawnExit(
+    result,
+    0,
+    `prune of ${count} receipts ${where} the retention`,
+  );
   const { removed, peak } = JSON.parse(result.stdout.toString()) as {
     removed: number;
     peak: number;
   };
-  // Every receipt names the same repository: the newest is kept, the rest removed.
-  expect(removed).toBe(count - 1);
+  // Past the retention the newest naming `/a` is kept and the rest removed;
+  // inside it nothing may go, and the old receipt is the latest naming `/retired`.
+  expect(removed).toBe(where === "past" ? count - 1 : 0);
   return peak;
 }
 
-it("prunes ten times the receipts in about the same memory", () => {
-  const small = prunePeak(20);
-  const large = prunePeak(200);
-  // Compared with the smaller directory, so the unit and the runtime's own
-  // size cancel out. The collector lets some garbage gather before its
-  // first pass, so the larger run may peak somewhat higher, never with the
-  // receipts' count: holding every parsed receipt took about five times as much.
-  expect(large).toBeLessThan(2 * small);
-}, 120_000);
+// Compared with the smaller directory, so the unit and the runtime's own
+// size cancel out. The collector lets some garbage gather before its first
+// pass, so the larger run may peak somewhat higher, but not in proportion to
+// the receipts: holding every parsed receipt at once takes about five times
+// as much at the larger size.
+it.each(["past", "inside"] as const)(
+  "prunes ten times the receipts %s the retention in about the same memory",
+  (where) => {
+    const small = prunePeak(20, where);
+    const large = prunePeak(200, where);
+    expect(large).toBeLessThan(2 * small);
+  },
+  120_000,
+);
