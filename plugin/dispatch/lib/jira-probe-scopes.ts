@@ -8,7 +8,10 @@ import {
   resolveJiraCredential,
 } from "../../skills/do-item/scripts/lib/tracker/jira/credential.ts";
 import { KEY } from "../../skills/do-item/scripts/lib/tracker/jira/jql.ts";
-import { jiraBudgetKey } from "../../skills/do-item/scripts/lib/tracker/jira/quota.ts";
+import {
+  jiraBudgetKey,
+  jiraQuotaOwner,
+} from "../../skills/do-item/scripts/lib/tracker/jira/quota.ts";
 import {
   parseJiraSettings,
   requestBase,
@@ -135,16 +138,17 @@ function readCache<T>(
 }
 
 /** Whether the tick has discovered a Jira repository, or the host explicitly uses or enables Jira. */
-export function hasJiraProbeScope(machine: MachineConfig): boolean {
+export function hasJiraProbeScope(
+  machine: MachineConfig,
+): Outcome<boolean, "unreadable"> {
   if (
     machine.probeExplicit?.includes("jira") === true ||
     machine.serve?.some(({ tracker }) => tracker.jira !== undefined) === true
   )
-    return true;
-  const found = readCache(
-    (cache) => fetchRepositories(machine, cache).length > 0,
-  );
-  return found.ok && found.value;
+    return ok(true);
+  if (!machine.repositories.some(({ stages }) => stages.length > 0))
+    return ok(false);
+  return readCache((cache) => fetchRepositories(machine, cache).length > 0);
 }
 
 /** Resolve one credential for the host's Jira transport, then gather every repository and watched key of each scope. */
@@ -198,12 +202,13 @@ function combineScopes(
     });
     const site = requireSite(settings);
     const base = requestBase(settings);
-    const owner = jiraBudgetKey(base, header);
-    const id = JSON.stringify([site, project, owner]);
-    const combined = scopes.get(id) ?? {
+    const id = JSON.stringify([site, project, jiraBudgetKey(base, header)]);
+    const combined: JiraProbeScope = scopes.get(id) ?? {
       id,
       project,
-      owner,
+      get owner() {
+        return jiraQuotaOwner(base, header);
+      },
       paths: [],
       identities: [],
       keys: [],

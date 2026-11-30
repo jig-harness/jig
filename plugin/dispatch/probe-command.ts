@@ -139,8 +139,25 @@ function formatJira(report: JiraProbeReport): string {
         )
       : []),
   ]);
+  if (report.reason !== undefined) lines.unshift(`  ${report.reason}`);
   if (report.unkept !== undefined) lines.push(`  ${report.unkept}`);
   return [`Jira probe: ${report.scopes.length} scope(s)`, ...lines].join("\n");
+}
+
+async function jiraDryRun(
+  machine: MachineConfig,
+  run: () => Promise<JiraProbeReport>,
+): Promise<JiraProbeReport | null> {
+  if (jiraProbeMs(machine) === null) return null;
+  const found = hasJiraProbeScope(machine);
+  if (!found.ok)
+    return {
+      service: "jira",
+      status: "unreadable",
+      scopes: [],
+      reason: found.failure.reason,
+    };
+  return found.value ? run() : null;
 }
 
 function jiraProbeExit(report: JiraProbeReport): number {
@@ -195,12 +212,7 @@ export async function probeMain(
     );
     return jiraProbeExit(report);
   }
-  const tracker =
-    !options.apply &&
-    jiraProbeMs(machine) !== null &&
-    hasJiraProbeScope(machine)
-      ? await jira()
-      : null;
+  const tracker = options.apply ? null : await jiraDryRun(machine, jira);
   const result = await probe(machine, options.apply, {
     forge: githubProbeForge,
     wake: wakeHere,

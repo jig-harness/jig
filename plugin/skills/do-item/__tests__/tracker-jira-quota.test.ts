@@ -11,6 +11,7 @@ import {
 import { jiraAuthorization } from "../scripts/lib/tracker/jira/credential.ts";
 import {
   jiraBudgetKey,
+  jiraBudgetKeys,
   jiraQuotaWindow,
 } from "../scripts/lib/tracker/jira/quota.ts";
 import { httpTransport } from "../scripts/lib/tracker/jira/transport.ts";
@@ -25,9 +26,8 @@ describe("Jira's hourly point quota", () => {
       RateLimit: '"jira-burst-based";r=2;t=1, "tenant-app-quota";t=600;r=180',
     });
     expect(jiraQuotaWindow(headers, now)).toEqual({
-      limit: 1200,
-      remaining: 180,
-      resetAt: now + 600_000,
+      policy: "tenant-app-quota",
+      window: { limit: 1200, remaining: 180, resetAt: now + 600_000 },
     });
   });
 
@@ -37,9 +37,8 @@ describe("Jira's hourly point quota", () => {
       "Beta-RateLimit": '"global-app-quota";t=3200',
     });
     expect(jiraQuotaWindow(headers, now)).toEqual({
-      limit: 65_000,
-      remaining: null,
-      resetAt: now + 3_200_000,
+      policy: "global-app-quota",
+      window: { limit: 65_000, remaining: null, resetAt: now + 3_200_000 },
     });
   });
 
@@ -48,7 +47,7 @@ describe("Jira's hourly point quota", () => {
       "RateLimit-Policy": '"global-app-quota";q=65000;w=3600',
       RateLimit: '"global-app-quota";r=0;t=50',
     });
-    expect(jiraQuotaWindow(headers, now)?.remaining).toBe(0);
+    expect(jiraQuotaWindow(headers, now)?.window.remaining).toBe(0);
   });
 
   it("does not turn a request burst ceiling into hourly points", () => {
@@ -75,6 +74,7 @@ describe("the Jira transport's budget record", () => {
             "RateLimit-Policy": '"global-app-quota";q=65000;w=3600',
             RateLimit: '"global-app-quota";r=0;t=120',
             "Retry-After": "120",
+            "RateLimit-Reason": "jira-quota-global-based",
           },
         });
       },
@@ -86,17 +86,28 @@ describe("the Jira transport's budget record", () => {
     const first = await transport(search).catch((error: unknown) => error);
     expect(first).toBeInstanceOf(TrackerRateLimited);
     const heldUntil = (first as TrackerRateLimited).resetAt;
-    expect(store.read(key)?.complexity.limit).toBe(65_000);
+    const owner = jiraBudgetKeys(base, `Bearer ${token}`).app;
+    expect(store.read(owner)?.complexity.limit).toBe(65_000);
     expect(store.read(key)?.limitedUntil).toBe(heldUntil);
 
-    const second = await transport(search).catch((error: unknown) => error);
+    const otherSite = httpTransport(
+      "https://other.atlassian.net",
+      auth,
+      fetchImpl,
+      governor,
+    );
+    const second = await otherSite(search).catch((error: unknown) => error);
     expect(second).toBeInstanceOf(TrackerRateLimited);
     expect((second as TrackerRateLimited).resetAt).toBe(heldUntil);
     expect(calls).toBe(1);
   });
 });
 
-it("charges search points to the probe caller and refuses a request over its share", () => {
+function runPool(policy: "global" | "tenant"): {
+  calls: number;
+  refusal: string | null;
+  rows: { caller: string; requests: number; cost: number; unit: string }[];
+} {
   const home = mkdtempSync(join(tmpdir(), "jira-probe-budget-"));
   const config = join(home, "bunfig.toml");
   writeFileSync(config, "");
@@ -107,17 +118,31 @@ it("charges search points to the probe caller and refuses a request over its sha
         "--no-env-file",
         `--config=${config}`,
         join(import.meta.dir, "fixtures/jira-probe-budget.ts"),
+        policy,
       ],
       { env: { ...process.env, HOME: home, USERPROFILE: home }, timeout: 5000 },
     );
     expectSpawnExit(run, 0);
-    const { calls, refusal, rows } = JSON.parse(run.stdout.toString());
-    expect(calls).toBe(1);
-    expect(refusal).toContain("change probes' share of Jira's hourly points");
-    expect(rows).toEqual([
-      { caller: "probe", requests: 1, cost: 2, unit: "points" },
-    ]);
+    return JSON.parse(run.stdout.toString());
   } finally {
     rmSync(home, { recursive: true, force: true });
   }
+}
+
+const probeCharge = { caller: "probe", requests: 1, cost: 2, unit: "points" };
+
+it("charges global app quota to one probe share across Jira sites", () => {
+  const { calls, refusal, rows } = runPool("global");
+  expect(calls).toBe(1);
+  expect(refusal).toContain("change probes' share of Jira's hourly points");
+  expect(rows).toHaveLength(2);
+  expect(rows).toContainEqual(probeCharge);
+  expect(rows).toContainEqual({ ...probeCharge, requests: 0, cost: 0 });
+});
+
+it("keeps the tenant quotas of separate Jira sites independent", () => {
+  const { calls, refusal, rows } = runPool("tenant");
+  expect(calls).toBe(2);
+  expect(refusal).toContain("change probes' share of Jira's hourly points");
+  expect(rows).toEqual([probeCharge, probeCharge]);
 });

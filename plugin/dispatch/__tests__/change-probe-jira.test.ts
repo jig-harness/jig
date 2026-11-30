@@ -7,7 +7,7 @@ import {
   credentialKey,
   TrackerRateLimited,
 } from "../../shared/outbound/budget.ts";
-import { ok } from "../../shared/outcome.ts";
+import { failed, ok } from "../../shared/outcome.ts";
 import { isoFromMs } from "../../shared/time.ts";
 import type { JiraRequest } from "../../skills/do-item/scripts/lib/tracker/jira/transport.ts";
 import {
@@ -173,7 +173,8 @@ describe("the Jira change probe", () => {
 
   it("holds the scope through Retry-After without waking or advancing the saved boundary", async () => {
     await fixture(async (dir) => {
-      const { deps, clock, calls, wakes, scope } = fake(dir);
+      const { deps, clock, calls, wakes, scope, issues } = fake(dir);
+      issues.push({ key: "APP-7", assignee: null, updated: BEGIN - MINUTE });
       const original = scope.transport;
       const reset = BEGIN + 12 * MINUTE;
       scope.transport = async (request, signal) => {
@@ -200,8 +201,66 @@ describe("the Jira change probe", () => {
       expect(calls).toHaveLength(1);
       clock.now = reset;
       const cleared = await probeJira(machine, true, deps);
-      expect(cleared.scopes[0]?.status).toBe("unchanged");
+      expect(cleared.scopes[0]?.status).toBe("changed");
+      expect(cleared.scopes[0]?.since).toBe(refused.scopes[0]?.since);
+      expect(wakes).toEqual(scope.paths);
       expect(calls).toHaveLength(2);
+    });
+  });
+
+  it("preserves the first search boundary when a wake fails", async () => {
+    await fixture(async (dir) => {
+      const { deps, clock, wakes, scope, issues } = fake(dir);
+      const wake = deps.wake;
+      deps.wake = async (path, reason) =>
+        clock.now === BEGIN
+          ? failed("failed", "wake refused")
+          : wake(path, reason);
+      issues.push({ key: "APP-7", assignee: null, updated: BEGIN - MINUTE });
+      const first = await probeJira(machine, true, deps);
+      expect(first.unkept).toBe("a wake did not record");
+      clock.now += 5 * MINUTE;
+      const recovered = await probeJira(machine, true, deps);
+      expect(recovered.scopes[0]).toMatchObject({
+        status: "changed",
+        since: first.scopes[0]?.since,
+      });
+      expect(wakes).toEqual(scope.paths);
+    });
+  });
+
+  it("retries the first search boundary after Jira gives no answer", async () => {
+    await fixture(async (dir) => {
+      const { deps, clock, wakes, scope, issues } = fake(dir);
+      const original = scope.transport;
+      scope.transport = async (request, signal) => {
+        if (clock.now === BEGIN) throw new Error("no Jira answer");
+        return original(request, signal);
+      };
+      issues.push({ key: "APP-7", assignee: null, updated: BEGIN - MINUTE });
+      const first = await probeJira(machine, true, deps);
+      expect(first.scopes[0]?.status).toBe("unreadable");
+      expect(wakes).toEqual([]);
+      clock.now += 5 * MINUTE;
+      const recovered = await probeJira(machine, true, deps);
+      expect(recovered.scopes[0]).toMatchObject({
+        status: "changed",
+        since: first.scopes[0]?.since,
+      });
+      expect(wakes).toEqual(scope.paths);
+    });
+  });
+
+  it("covers the whole interval when the previous Jira probe ran more than an hour ago", async () => {
+    await fixture(async (dir) => {
+      const { deps, clock, wakes, scope, issues } = fake(dir);
+      const first = await probeJira(machine, true, deps);
+      expect(first.scopes[0]?.status).toBe("unchanged");
+      issues.push({ key: "APP-7", assignee: null, updated: BEGIN + MINUTE });
+      clock.now += 120 * MINUTE;
+      const later = await probeJira(machine, true, deps);
+      expect(later.scopes[0]?.status).toBe("changed");
+      expect(wakes).toEqual(scope.paths);
     });
   });
 

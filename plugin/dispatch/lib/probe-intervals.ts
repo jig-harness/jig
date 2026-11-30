@@ -39,9 +39,11 @@ export function hostProbeIntervals(
   let unread = observed.ok ? null : observed.failure.reason;
   const jira = jiraProbeMs(machine);
   try {
+    const discovered = jira === null ? null : hasJiraProbeScope(machine);
+    if (discovered?.ok === false) unread ??= discovered.failure.reason;
     if (
       jira !== null &&
-      (includeUndiscoveredJira || hasJiraProbeScope(machine))
+      (includeUndiscoveredJira || (discovered?.ok === true && discovered.value))
     ) {
       const {
         observed: floor,

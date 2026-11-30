@@ -65,7 +65,8 @@ import {
 import { currentMs } from "../../../../../../shared/time.ts";
 import {
   admitJira,
-  jiraBudgetKey,
+  holdJiraQuota,
+  jiraBudgetKeys,
   jiraProbePoints,
   observeJiraQuota,
 } from "./quota.ts";
@@ -442,14 +443,14 @@ async function send(
 /** A 429 limits the credential in the budget until its reset, and ends the call: nothing is sent before then. */
 function observeLimit(
   response: Response,
-  key: string,
+  keys: ReturnType<typeof jiraBudgetKeys>,
   what: string,
   governor: BudgetGovernor | undefined,
 ): TrackerRateLimited | null {
   if (response.status !== 429 || governor === undefined) return null;
   const until = limitedUntil(currentMs(), response.headers);
   const why = `Jira refused ${what} (HTTP 429)`;
-  governor.observe(key, { limitedUntil: until, why });
+  holdJiraQuota(governor, keys, response.headers, until, why);
   return new TrackerRateLimited("jira", until, why);
 }
 
@@ -488,10 +489,10 @@ function leasedSender(
   const url = requestUrl(base, request);
   let header = headerOf(lease.header, bound);
   const once = (): Promise<Read> => {
-    const key = jiraBudgetKey(base, header);
+    const keys = jiraBudgetKeys(base, header);
     const observation: Attempt = {
       system: "jira",
-      credential: key,
+      credential: keys.credential,
       operation: restOperation(request.method, request.path),
       requests: 0,
       cost: null,
@@ -502,7 +503,8 @@ function leasedSender(
     return recordAttempt(
       observation,
       async () => {
-        const admitted = admitJira(governor, key, request.probe === true);
+        const admitted = admitJira(governor, keys, request.probe === true);
+        if (request.probe) observation.owner = admitted.owner;
         observation.requests = 1;
         observation.cost = 1;
         const res = await send(
@@ -512,8 +514,9 @@ function leasedSender(
           bound,
           what,
         );
-        observeJiraQuota(governor, key, res.headers, admitted);
-        const refused = observeLimit(res, key, what, governor);
+        const owner = observeJiraQuota(governor, res.headers, admitted);
+        if (request.probe) observation.owner = owner;
+        const refused = observeLimit(res, keys, what, governor);
         if (refused !== null) {
           void discardBody(res, bound);
           throw refused;

@@ -5,6 +5,8 @@ import { jiraAuthorization } from "../../scripts/lib/tracker/jira/credential.ts"
 import { httpTransport } from "../../scripts/lib/tracker/jira/transport.ts";
 
 const base = "https://example.atlassian.net";
+const otherBase = "https://other.atlassian.net";
+const policy = process.argv[2] === "tenant" ? "tenant-app-quota" : "global-app-quota";
 const auth = jiraAuthorization({ kind: "bearer", token: "fixture" });
 let calls = 0;
 const fetchImpl = Object.assign(
@@ -14,19 +16,22 @@ const fetchImpl = Object.assign(
       { issues: [{ id: "1" }] },
       {
         headers: {
-          "RateLimit-Policy": '"global-app-quota";q=30;w=3600',
-          RateLimit: '"global-app-quota";r=28;t=3500',
+          "RateLimit-Policy": `"${policy}";q=30;w=3600`,
+          RateLimit: `"${policy}";r=28;t=3500`,
         },
       },
     );
   },
   { preconnect: () => undefined },
 );
-const transport = httpTransport(base, auth, fetchImpl, defaultGovernor());
-const search = () =>
-  inProbe(() => transport({ method: "POST", path: "search/jql", probe: true }));
-await search();
-const refusal = await search().then(
+const search = (site: string) => {
+  const transport = httpTransport(site, auth, fetchImpl, defaultGovernor());
+  return inProbe(() => transport({ method: "POST", path: "search/jql", probe: true }));
+};
+await search(base);
+const target = policy === "tenant-app-quota" ? base : otherBase;
+if (policy === "tenant-app-quota") await search(otherBase);
+const refusal = await search(target).then(
   () => null,
   (error: unknown) => String(error),
 );

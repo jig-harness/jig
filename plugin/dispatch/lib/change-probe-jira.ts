@@ -30,14 +30,13 @@ import { jiraProbeMs, JIRA_DEFAULT_PROBE_MS } from "./probe-config.ts";
 import { floorSeconds, type ProbeSpend } from "./probe-floor.ts";
 import { answerText } from "./tracker-probe.ts";
 
-const MAX_LOOKBACK_MS = 60 * 60_000;
 /** Jira's enhanced search is eventually consistent. Leave the freshest updates for the next search. */
 const INDEX_LAG_MS = 30_000;
 const ESTIMATED_POINTS = 2;
 
 interface ScopeState {
   owner: string;
-  checkedAt: number | null;
+  checkedAt: number;
   retryAt: number | null;
   cost: number;
 }
@@ -85,7 +84,7 @@ function validScope(value: unknown): boolean {
     isRecord(value) &&
     typeof value.owner === "string" &&
     Number.isFinite(value.cost) &&
-    (value.checkedAt === null || Number.isFinite(value.checkedAt)) &&
+    Number.isFinite(value.checkedAt) &&
     (value.retryAt === null || Number.isFinite(value.retryAt))
   );
 }
@@ -223,14 +222,14 @@ async function probeScope(
   now: number,
   deps: JiraProbeDeps,
 ): Promise<{ report: ScopeReport; state: ScopeState }> {
-  const { project, paths, owner, identities, keys } = scope;
+  const { project, paths, identities, keys } = scope;
   const report: ScopeReport = {
     project,
     paths,
     status: "unchanged",
     calls: 0,
     estimatedPoints: 0,
-    hourlyAllowance: deps.allowance(owner),
+    hourlyAllowance: deps.allowance(scope.owner),
   };
   if (old.retryAt !== null && old.retryAt > now)
     return {
@@ -238,10 +237,7 @@ async function probeScope(
       state: old,
     };
   const through = now - INDEX_LAG_MS;
-  const since = Math.max(
-    old.checkedAt ?? through - JIRA_DEFAULT_PROBE_MS,
-    through - MAX_LOOKBACK_MS,
-  );
+  const since = old.checkedAt;
   report.since = isoFromMs(since);
   let changed: boolean;
   try {
@@ -249,16 +245,16 @@ async function probeScope(
       deps.search(scope, { identities, keys, since, before: through }),
     );
   } catch (error) {
-    return scopeFailure(report, old, error);
+    return scopeFailure(report, { ...old, owner: scope.owner }, error);
   }
   report.calls = 1;
   report.estimatedPoints = changed ? 2 : 1;
-  reportQuota(report, owner, deps);
+  reportQuota(report, scope.owner, deps);
   report.status = changed ? "changed" : "unchanged";
   return {
     report,
     state: {
-      owner,
+      owner: scope.owner,
       checkedAt: through,
       retryAt: null,
       cost: report.estimatedPoints,
@@ -301,14 +297,16 @@ interface PreparedScope {
 function prepareScopes(
   scopes: JiraProbeScope[],
   kept: Kept | null,
+  now: number,
 ): PreparedScope[] {
   return scopes.map((scope) => ({
     scope,
-    previous: kept?.scopes[scope.id] ?? {
-      owner: scope.owner,
-      checkedAt: null,
+    previous: {
+      checkedAt: now - INDEX_LAG_MS - JIRA_DEFAULT_PROBE_MS,
       retryAt: null,
       cost: ESTIMATED_POINTS,
+      ...kept?.scopes[scope.id],
+      owner: scope.owner,
     },
   }));
 }
@@ -388,7 +386,7 @@ async function runJiraProbe(
   if (!loaded.ok)
     return { ...report, status: "unreadable", reason: loaded.failure.reason };
   if (loaded.value.length === 0) return { ...report, status: "probed" };
-  const scopes = prepareScopes(loaded.value, kept);
+  const scopes = prepareScopes(loaded.value, kept, now);
   if (apply && kept !== null) {
     const waiting = floorWait(
       scopes,

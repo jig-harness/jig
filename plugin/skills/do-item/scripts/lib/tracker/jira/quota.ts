@@ -12,11 +12,48 @@ import { isRecord } from "../../../../../../shared/guards.ts";
 
 const HOUR_SECONDS = 3600;
 const HOUR_MS = HOUR_SECONDS * 1000;
-const POINT_POLICIES = ["global-app-quota", "tenant-app-quota"];
+const GLOBAL = "global-app-quota";
+const TENANT = "tenant-app-quota";
+const POINT_POLICIES = [GLOBAL, TENANT] as const;
 const budget = sqliteBudgetStore();
 
 export function jiraBudgetKey(base: string, header: string): string {
   return credentialKey("jira", `${base} ${header}`);
+}
+
+interface JiraBudgetKeys {
+  credential: string;
+  app: string;
+}
+
+export function jiraBudgetKeys(base: string, header: string): JiraBudgetKeys {
+  return {
+    credential: jiraBudgetKey(base, header),
+    app: credentialKey("jira", `app quota ${header}`),
+  };
+}
+
+function activeQuotaOwner(
+  keys: JiraBudgetKeys,
+  governor?: BudgetGovernor,
+): string {
+  const local = budget.read(keys.credential);
+  const tenantAt = local?.complexity.answeredAt;
+  const globalAt = local?.windows?.[GLOBAL]?.answeredAt;
+  if (tenantAt != null && (globalAt == null || tenantAt > globalAt))
+    return keys.credential;
+  if (
+    globalAt != null ||
+    observedJiraQuota(keys.app) !== null ||
+    governor?.heldUntil?.(keys.app) != null
+  )
+    return keys.app;
+  return keys.credential;
+}
+
+/** A tenant pool belongs to its site. An app pool belongs to the credential across sites. */
+export function jiraQuotaOwner(base: string, header: string): string {
+  return activeQuotaOwner(jiraBudgetKeys(base, header));
 }
 
 /** Read the last advertised hourly quota, including after its latest reset. */
@@ -50,7 +87,9 @@ function integer(parts: readonly string[], name: string): number | null {
 export function jiraQuotaWindow(
   headers: Headers,
   now: number,
-): BudgetWindow | undefined {
+):
+  | { policy: (typeof POINT_POLICIES)[number]; window: BudgetWindow }
+  | undefined {
   for (const prefix of ["", "Beta-"]) {
     for (const policy of POINT_POLICIES) {
       const limits = parameters(
@@ -64,10 +103,14 @@ export function jiraQuotaWindow(
       const reset = integer(balance, "t");
       const remaining = integer(balance, "r");
       return {
-        limit,
-        remaining: remaining !== null && remaining <= limit ? remaining : null,
-        resetAt:
-          reset !== null && reset <= HOUR_SECONDS ? now + reset * 1000 : null,
+        policy,
+        window: {
+          limit,
+          remaining:
+            remaining !== null && remaining <= limit ? remaining : null,
+          resetAt:
+            reset !== null && reset <= HOUR_SECONDS ? now + reset * 1000 : null,
+        },
       };
     }
   }
@@ -75,55 +118,118 @@ export function jiraQuotaWindow(
 }
 
 interface JiraAdmission {
+  keys: JiraBudgetKeys;
+  owner: string;
   sentAt: number | undefined;
   reserved: string | null;
 }
 
+function releaseAdmission(
+  governor: BudgetGovernor | undefined,
+  { owner, sentAt, reserved }: JiraAdmission,
+): void {
+  if (sentAt !== undefined && reserved !== null)
+    governor?.release?.(owner, reserved, sentAt);
+}
+
+function admitJiraProbe(
+  governor: BudgetGovernor | undefined,
+  admitted: JiraAdmission,
+): void {
+  const refusal = admitProbeRequest({
+    system: "Jira",
+    owner: admitted.owner,
+    window: "complexity",
+    label: "hourly points",
+    allowance: jiraQuotaAllowance(admitted.owner),
+  });
+  if (refusal === null) return;
+  releaseAdmission(governor, admitted);
+  throw new TrackerRateLimited(
+    "jira",
+    refusal.until ?? currentMs(),
+    refusal.reason,
+    true,
+  );
+}
+
+function checkSiteHold(governor: BudgetGovernor, key: string): void {
+  if (governor.heldUntil === undefined) {
+    governor.admit("jira", key, { windows: [], reserve: null });
+    return;
+  }
+  const until = governor.heldUntil(key);
+  if (until !== null)
+    throw new TrackerRateLimited(
+      "jira",
+      until,
+      budget.read(key)?.why ?? "Jira previously refused this site",
+    );
+}
+
 export function admitJira(
   governor: BudgetGovernor | undefined,
-  key: string,
+  keys: JiraBudgetKeys,
   probe: boolean,
 ): JiraAdmission {
+  const owner = activeQuotaOwner(keys, governor);
+  if (governor !== undefined && owner !== keys.credential)
+    checkSiteHold(governor, keys.credential);
   let reserved: string | null = null;
-  const sentAt = governor?.admit("jira", key, {
+  const sentAt = governor?.admit("jira", owner, {
+    windows: ["complexity"],
     reserve: "complexity",
     rollMs: HOUR_MS,
     onReserved: (window) => {
       reserved = window;
     },
   });
-  if (probe) {
-    const refusal = admitProbeRequest({
-      system: "Jira",
-      owner: key,
-      window: "complexity",
-      label: "hourly points",
-      allowance: jiraQuotaAllowance(key),
-    });
-    if (refusal !== null) {
-      if (sentAt !== undefined && reserved !== null)
-        governor?.release?.(key, reserved, sentAt);
-      throw new TrackerRateLimited(
-        "jira",
-        refusal.until ?? currentMs(),
-        refusal.reason,
-        true,
-      );
-    }
-  }
-  return { sentAt, reserved };
+  const admitted = { keys, owner, sentAt, reserved };
+  if (probe) admitJiraProbe(governor, admitted);
+  return admitted;
 }
 
+/** Record the real quota owner, including when a site's first answer names its pool. */
 export function observeJiraQuota(
   governor: BudgetGovernor | undefined,
-  key: string,
   headers: Headers,
-  { sentAt, reserved }: JiraAdmission,
+  admitted: JiraAdmission,
+): string {
+  if (governor === undefined) return admitted.owner;
+  const quota = jiraQuotaWindow(headers, currentMs());
+  if (quota === undefined) return admitted.owner;
+
+  const { keys, sentAt } = admitted;
+  const { policy, window } = quota;
+  const owner = policy === GLOBAL ? keys.app : keys.credential;
+  if (owner !== admitted.owner) releaseAdmission(governor, admitted);
+  governor.observe(
+    owner,
+    { complexity: window },
+    sentAt,
+    owner === admitted.owner ? admitted.reserved : null,
+  );
+  if (policy === GLOBAL)
+    governor.observe(
+      keys.credential,
+      { windows: { [GLOBAL]: window } },
+      sentAt,
+      null,
+    );
+  return owner;
+}
+
+export function holdJiraQuota(
+  governor: BudgetGovernor,
+  keys: JiraBudgetKeys,
+  headers: Headers,
+  until: number,
+  why: string,
 ): void {
-  if (governor === undefined) return;
-  const window = jiraQuotaWindow(headers, currentMs());
-  if (window !== undefined)
-    governor.observe(key, { complexity: window }, sentAt, reserved);
+  const hold = { limitedUntil: until, why };
+  governor.observe(keys.credential, hold);
+  if (headers.get("RateLimit-Reason") === "jira-quota-global-based")
+    governor.observe(keys.app, hold);
 }
 
 /** Published estimate for the bounded search, including any returned issue. */
