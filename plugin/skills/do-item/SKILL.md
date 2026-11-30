@@ -1388,7 +1388,7 @@ implementation. Skip this check for issues about the repository's own code.
    - a follow-up issue to file for a deliberate scope cut.
 
    **Scope carve-out from a planned GitHub epic (exact):** Do this before
-   the `pr-plan.ts open` step above, so the PR opens with the placement in
+   the pull-request opening step above, so the PR opens with the placement in
    its body; for a carve-out found after the PR is open, file it the same
    way and edit the body. Before filing work cut from a GitHub epic child's
    scope, read the epic's current description. The epic is planned when the
