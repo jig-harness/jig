@@ -404,6 +404,12 @@ changes are marked **Breaking** and say what a consumer changes.
 - M0's skill-invocation fallback gate recognizes generated-file exemption banners
   within the first 5 lines after a leading frontmatter block of any length.
 
+## [0.336.0] - 2026-11-30
+
+### Changed
+
+- The `pickup`, `rearm` and `followup` rows of `routing.stages` now take effect; until now only the steward read its row. do-item's route selects the model for the item's tier from the `pickup` row before `routing.models`, and its reasons name the field that chose the model. A drive the dispatcher starts runs as the `rearm` stage: its passes resolve their tiers through that row first, and with no `drive.pass_model` a Claude Code pass runs on the row's `claude-code.standard` model where it names one. A follow-up's pass runs on the `followup` row's `standard` model for the account's runtime where the row names one, and on the agent's own model otherwise. [Where each stage reads its row](plugin/CONFIGURATION.md#the-open-model-vocabulary) has the details. **Consumer action:** advised at configuration. A host or repository that already sets one of these rows should check that the model it names is the one it wants for that stage, since the row now applies. **Detect:** `config:routing.stages.pickup`, `config:routing.stages.rearm`, `config:routing.stages.followup`.
+
 ## [0.335.0] - 2026-11-30
 
 ### Changed
@@ -12116,7 +12122,8 @@ warns.**
 - First packaged release of the `resolve-review-comments` skill, installed per
   worktree from a pinned release.
 
-[Unreleased]: https://github.com/jig-harness/jig/compare/v0.335.0...HEAD
+[Unreleased]: https://github.com/jig-harness/jig/compare/v0.336.0...HEAD
+[0.336.0]: https://github.com/jig-harness/jig/compare/v0.335.0...v0.336.0
 [0.335.0]: https://github.com/jig-harness/jig/compare/v0.334.0...v0.335.0
 [0.334.0]: https://github.com/jig-harness/jig/compare/v0.333.3...v0.334.0
 [0.333.3]: https://github.com/jig-harness/jig/compare/v0.333.2...v0.333.3

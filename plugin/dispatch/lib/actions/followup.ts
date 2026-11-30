@@ -23,7 +23,9 @@
  *    earlier trusted marker wins, and this one is deleted and the record
  *    removed without starting anything; a read-back that fails, or that
  *    never lists the marker, starts nothing either;
- * 6. `launch` the pass under the record's token.
+ * 6. `launch` the pass under the record's token, on the model the
+ *    `followup` row of `routing.stages` names for the account's runtime at
+ *    the standard tier (`stage-model.ts`), else the agent's own.
  *
  * Once the launch record ends, this host's next tick writes the follow-up's
  * answer onto the marker (`shared-launches.ts`), where another host reads
@@ -47,6 +49,7 @@ import { admittedVendor, codexLaunchFields, type Slots } from "../accounts.ts";
 import { holding } from "../holding.ts";
 import { failureSettings } from "../machine-config.ts";
 import { sessionIdFor } from "../session.ts";
+import { stageOwnModel } from "../stage-model.ts";
 import { readMarkers } from "../followup-marker.ts";
 import type { SharedContext } from "../shared-launches.ts";
 import {
@@ -115,7 +118,12 @@ export interface FollowupContext {
   holdReason?: (pr: number) => Promise<Outcome<string | null>>;
   /** The shared records the marker is posted and read through. */
   shared: SharedContext;
+  /** The repository's configuration as the tick read it, for the `followup` row of `routing.stages`; none keeps the agent's own model. */
+  values?: Record<string, unknown>;
 }
+
+/** The tier a follow-up's pass runs on, through its stage's row. */
+const FOLLOWUP_TIER = "standard";
 
 const targetOf = (repo: RepoTarget, pr: number): SharedTarget => ({
   repo: repo.slug,
@@ -397,8 +405,24 @@ async function launchOne(
     { id, mark: named.mark },
     action,
   );
+  const model = stageOwnModel(
+    ctx.values,
+    record.vendor,
+    "followup",
+    FOLLOWUP_TIER,
+  );
+  if (model.ok) record.model = model.value;
+  const outcome = await claimAndLaunch(state, repo, action, ctx, record, slots);
   return leftBehind(
-    await claimAndLaunch(state, repo, action, ctx, record, slots),
+    model.ok
+      ? outcome
+      : {
+          ...outcome,
+          detail:
+            outcome.outcome === "launched" || outcome.outcome === "retried"
+              ? `${outcome.detail}; ${model.failure.reason}, so the pass runs on the agent's own model`
+              : `${outcome.detail}; ${model.failure.reason}`,
+        },
     opened.detached,
   );
 }
