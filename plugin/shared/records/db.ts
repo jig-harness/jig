@@ -494,6 +494,33 @@ function reusableReader(
 }
 
 /**
+ * The cached connection for `spec.path` when it can serve a reader as it is;
+ * `null` otherwise. A cached read-only connection that cannot, or one whose
+ * inspection throws, is closed and forgotten so the caller opens afresh.
+ */
+function reuseCachedReader(
+  spec: DatabaseSpec,
+): Outcome<Database, OpenCode> | null {
+  const held = connections.get(spec.path);
+  const reused = held === undefined ? null : cached(spec.path);
+  if (held === undefined || reused === null) return null;
+  let kept: Outcome<Database, OpenCode> | null = null;
+  let inspectable = true;
+  try {
+    kept = reusableReader(reused, spec, held.readOnly === true);
+  } catch (error) {
+    swallow(error, "the cached connection could not be inspected");
+    inspectable = false;
+  }
+  if (kept !== null) return kept;
+  if (!inspectable || held.readOnly === true) {
+    reused.close();
+    connections.delete(spec.path);
+  }
+  return null;
+}
+
+/**
  * The database at `spec.path` for a process that only reads it, held as
  * `openDatabase` holds its connection. It is migrated as `openDatabase`
  * migrates it while every step it is behind is additive, since an older copy
@@ -507,25 +534,8 @@ function reusableReader(
 export function openReader(spec: DatabaseSpec): Outcome<Database, OpenCode> {
   const sourceRefusal = sourceDatabaseRefusal(spec.path);
   if (sourceRefusal !== null) return sourceRefusal;
-  const held = connections.get(spec.path);
-  if (held !== undefined) {
-    const reused = cached(spec.path);
-    if (reused !== null) {
-      let kept: Outcome<Database, OpenCode> | null = null;
-      let inspectable = true;
-      try {
-        kept = reusableReader(reused, spec, held.readOnly === true);
-      } catch (error) {
-        swallow(error, "the cached connection could not be inspected");
-        inspectable = false;
-      }
-      if (kept !== null) return kept;
-      if (!inspectable || held.readOnly === true) {
-        reused.close();
-        connections.delete(spec.path);
-      }
-    }
-  }
+  const kept = reuseCachedReader(spec);
+  if (kept !== null) return kept;
   if (!connections.has(spec.path)) {
     const probed = openReadOnly(spec);
     if (!probed.ok) return probed;
