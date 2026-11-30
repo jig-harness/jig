@@ -422,6 +422,26 @@ describe("each credential's window and costs", () => {
     ]);
   });
 
+  it("reads a credential the kept state holds no time for from the last probe, not the last minute", async () => {
+    const owners: Record<string, ProbeCredential | null> = {
+      "acme/a": alice,
+      "acme/b": alice,
+    };
+    const w = world(["acme/a", "acme/b"], owners, {});
+    await w.run();
+    // acme/b's account changes: its new owner has no read time of its own.
+    owners["acme/b"] = bob;
+    w.clock.at = T0 + 5 * 60_000;
+    w.state.searches = [];
+    await w.run();
+    expect(
+      w.state.searches.map(({ scope, since }) => ({ scope, since })),
+    ).toEqual([
+      { scope: "acme/a", since: "2026-11-07T09:50:00Z" },
+      { scope: "acme/b", since: "2026-11-07T09:50:00Z" },
+    ]);
+  });
+
   it("counts the estimate for a refused credential with no earlier cost, so the floor counts its allowance", async () => {
     const w = world(
       ["acme/a", "acme/b"],

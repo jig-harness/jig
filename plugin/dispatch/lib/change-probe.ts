@@ -25,8 +25,9 @@
  * - **Checks.** Each open pull request's head commit and the state of its
  *   checks. One whose head or state differs from the last probe's changed.
  *
- * A first probe, with nothing seen before, reads the last minute, and so
- * does the first run of a quota owner the kept state has not seen read.
+ * A first probe, with nothing seen before, reads the last minute; the first
+ * run of a quota owner the kept state holds no time for reads from the last
+ * probe's time.
  *
  * What it keeps is one file, `probe/state.json` under the dispatcher's
  * state directory, written only by a probe that woke what it found (a run

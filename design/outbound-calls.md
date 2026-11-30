@@ -423,9 +423,11 @@ pagination, on its own allowance.
 
 Each owner's run reads from its own last read: the probe keeps, per quota
 owner, when its run last read, and starts that owner's window the overlap
-(10 minutes) before it, never more than an hour back; an owner never read
-before reads the last minute, and a kept state that holds no time per owner
-reads every owner from the last probe's time. A run refused for a rate limit leaves that owner's
+(10 minutes) before it, never more than an hour back. An owner the kept
+state holds no time for (one never read, or whose key changed, or a state
+that keeps no time per owner) reads from the last probe's time, and a first
+probe, with no state, reads the last minute. A run refused for a rate limit
+leaves that owner's
 repositories exactly as the last probe kept them (every update time and
 every open pull request's head and checks), its last read time and its last
 cost (the estimate's, for an owner with none, so the floor counts its

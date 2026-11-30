@@ -300,16 +300,17 @@ export function keepRefused(
 
 /**
  * When `owner`'s run last read, in epoch milliseconds: its own time, or,
- * in a state that keeps no time per owner, the last probe's; `null` for an
- * owner the kept state has not seen read, or with no state.
+ * for an owner the kept state holds no time for (one never read, a key that
+ * changed, or a state that keeps no time per owner), the last probe's, so
+ * its first run covers what a run of the last probe would have; `null` with
+ * no state.
  */
 export function lastRead(
   previous: ProbeState | null,
   owner: string,
 ): number | null {
   if (previous === null) return null;
-  if (previous.probedBy === undefined) return previous.probedAt;
-  return previous.probedBy[owner] ?? null;
+  return previous.probedBy?.[owner] ?? previous.probedAt;
 }
 
 /**
