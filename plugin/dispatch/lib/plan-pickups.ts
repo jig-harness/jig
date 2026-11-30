@@ -49,7 +49,6 @@
  * Each report is a notification's cause, with its message and the key
  * that suppresses a repeat (`notices.ts`); `actions/notify.ts` sends it.
  */
-import { continuationScopeKeys } from "./station-answer-store.ts";
 import {
   batchQuestionForSibling,
   endedNeed,
@@ -128,6 +127,8 @@ export interface PickupInput extends ConditionalPickups {
   /** Since when each claimed item has been idle, as the idle clock last recorded it. */
   idleSince: ReadonlyMap<string, number>;
   nowMs: number;
+  /** The items an untaken continuation's scope names: a pickup of one launches apart from other items. */
+  scopedItems?: ReadonlySet<string>;
   values?: Record<string, unknown>;
   /** The repository's checkout: the label taxonomy the size facet's values come from is read here. */
   root?: string;
@@ -250,7 +251,7 @@ export function planPickups(input: PickupInput): PickupPlan {
       input.pickups,
       input.values,
       input.root,
-      continuationScopeKeys(input.slug),
+      input.scopedItems,
     );
   return plan;
 }

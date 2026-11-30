@@ -54,13 +54,20 @@ export function batchRecordFields(
   };
 }
 
+/** The actions that may join a batch: a member of a continuation's scope launches apart, so its session is handed the answer. */
+function apart(actions: Action[], scoped?: ReadonlySet<string>): Action[] {
+  return scoped === undefined
+    ? actions
+    : actions.filter((a) => !scoped.has(a.target));
+}
+
 /** Only launchable actions join: held, running and unreadable items never enter a batch. */
 export function batchPickups(
   actions: Action[],
   wanted: WantedItem[],
   values: Record<string, unknown>,
   root: string,
-  scoped: ReadonlySet<string> = new Set(),
+  scoped?: ReadonlySet<string>,
 ): Action[] {
   const routing = parseAgentRouting(values);
   const sizeOf = facetValueOf(facetsOf(parseTrackerConfig(values), root).size);
@@ -72,10 +79,8 @@ export function batchPickups(
   );
   const ownPickup = verdictSizes(policy);
   const groups = new Map<string, Action[]>();
-  for (const action of actions) {
+  for (const action of apart(actions, scoped)) {
     if (action.stage !== "pickup") continue;
-    // A member of a continuation's scope launches apart, so its session is handed the answer.
-    if (scoped.has(action.target)) continue;
     const item = wanted.find((i) => i.key === action.target);
     const issue = item?.queueIssue;
     const size = issue?.size?.toLowerCase() ?? "";
