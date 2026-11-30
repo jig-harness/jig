@@ -301,7 +301,7 @@ export async function probeForgeOwner(
   deadlineMs?: number,
   cwd?: string,
 ): Promise<ForgeOwner | undefined> {
-  if (limitsOf(args) === null || !forgeBudgetOn(env)) return undefined;
+  if (limitsOf(args) === null) return undefined;
   return resolveForgeOwner(args, env, deadlineMs, cwd);
 }
 

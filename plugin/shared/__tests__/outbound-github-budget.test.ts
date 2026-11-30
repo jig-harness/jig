@@ -875,13 +875,12 @@ describe("what a refusal holds and what its caller is told", () => {
     ).not.toBeNull();
   });
 
-  it("does not discover a probe credential when forge budgeting is off", async () => {
-    expect(
-      await probeForgeOwner(["api", "graphql"], {
-        ...ENV,
-        JIG_FORGE_BUDGET: "off",
-      }),
-    ).toBeUndefined();
+  it("discovers a probe credential when forge budgeting is off", async () => {
+    const found = await probeForgeOwner(["api", "graphql"], {
+      ...ENV,
+      JIG_FORGE_BUDGET: "off",
+    });
+    expect(found).toBeDefined();
   });
 });
 
