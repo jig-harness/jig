@@ -14,7 +14,7 @@ import {
   readSync,
   realpathSync,
 } from "node:fs";
-import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { dirname, isAbsolute, join, parse, relative, sep } from "node:path";
 import { detectPackageManager } from "../../shared/detect/package-manager.ts";
 import {
   CACHEDIR_TAG,
@@ -205,12 +205,62 @@ interface Scan {
   /** The worktree's real path, read on the first link. */
   realRoot?: string;
 }
+interface LinkWalk {
+  root: string;
+  current: string;
+  hops: number;
+  enteredRoot: boolean;
+  allowAbsolutePrefix: boolean;
+  pending: string[];
+}
 /** The path of `target` inside `root`, `/`-separated, or null when it lies outside. */
 function inside(root: string, target: string): string | null {
   const path = relative(root, target);
   if (path === "" || path === ".." || path.startsWith(`..${sep}`)) return null;
   if (isAbsolute(path)) return null;
   return path.split(sep).join("/");
+}
+/** Queue a link target without normalizing its components ahead of the walk. */
+function followLink(walk: LinkWalk, at: string): boolean {
+  if (walk.hops++ >= MAX_LINK_HOPS) return false;
+  const target = readlinkSync(at);
+  if (walk.hops === 1) {
+    walk.allowAbsolutePrefix = isAbsolute(target);
+    if (walk.allowAbsolutePrefix) walk.enteredRoot = false;
+  }
+  if (isAbsolute(target)) {
+    const root = parse(target).root;
+    walk.current = root;
+    walk.pending.unshift(...target.slice(root.length).split(sep));
+  } else {
+    walk.current = dirname(at);
+    walk.pending.unshift(...target.split(sep));
+  }
+  return true;
+}
+/** Whether the component the filesystem next visits keeps this link in its worktree. */
+function visitLinkComponent(walk: LinkWalk, part: string): boolean {
+  if (part === "" || part === ".") return true;
+  walk.current =
+    part === ".." ? dirname(walk.current) : join(walk.current, part);
+  const within =
+    walk.current === walk.root || inside(walk.root, walk.current) !== null;
+  if (within) walk.enteredRoot = true;
+  if (!within && (!walk.allowAbsolutePrefix || walk.enteredRoot)) return false;
+  if (part === "..") return true;
+  const stat = lstatSync(walk.current);
+  if (!stat.isSymbolicLink()) return true;
+  if (!walk.enteredRoot && realpathSync(walk.current) !== walk.root)
+    return false;
+  return followLink(walk, walk.current);
+}
+/** Follow a link target in filesystem order, including intermediate links. */
+function targetStaysInside(walk: LinkWalk, link: string): boolean {
+  if (!followLink(walk, link)) return false;
+  while (walk.pending.length > 0) {
+    if (!visitLinkComponent(walk, walk.pending.shift() as string)) return false;
+  }
+  return true;
 }
 /**
  * Whether an entry is a symbolic link to a path Git tracks in the same
@@ -220,24 +270,21 @@ function inside(root: string, target: string): string | null {
  */
 function trackedLink(scan: Scan, entry: string): boolean {
   if (scan.tracked.size === 0) return false;
-  let current = join(scan.root, entry);
-  if (!lstatSync(current).isSymbolicLink()) return false;
+  const link = join(scan.root, entry);
+  if (!lstatSync(link).isSymbolicLink()) return false;
   scan.realRoot ??= realpathSync(scan.root);
-  // Every hop of the chain must stay inside the worktree: a link that leaves
-  // it and comes back through another link is not a link within it.
-  for (let hops = 0; lstatSync(current).isSymbolicLink(); hops += 1) {
-    if (hops >= MAX_LINK_HOPS) return false;
-    const directory = realpathSync(dirname(current));
-    if (
-      directory !== scan.realRoot &&
-      inside(scan.realRoot, directory) === null
-    )
-      return false;
-    current = resolve(directory, readlinkSync(current));
-    if (inside(scan.realRoot, current) === null) return false;
-  }
-  // A dangling or looping link throws here, and the entry is named.
-  const path = inside(scan.realRoot, realpathSync(current));
+  const walk: LinkWalk = {
+    root: scan.realRoot,
+    current: realpathSync(dirname(link)),
+    hops: 0,
+    enteredRoot: false,
+    allowAbsolutePrefix: false,
+    pending: [],
+  };
+  if (!targetStaysInside(walk, link)) return false;
+  // A dangling or looping link throws here, and the entry is named. `current`
+  // has no remaining link components, so this is the tracked file's path.
+  const path = inside(scan.realRoot, realpathSync(walk.current));
   return path !== null && scan.tracked.has(path);
 }
 function empty(): IgnoredContent {

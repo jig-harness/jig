@@ -321,6 +321,19 @@ describe("ignored links to tracked content", () => {
     });
   });
 
+  test("does not collapse dot-dot before following an intermediate link", () => {
+    const root = linked();
+    const outside = tree({ "README.md": "outside\n" });
+    symlinkSync(outside, join(root, "out"));
+    symlinkSync("out/../README.md", join(root, "through-out"));
+    expect(
+      classifyIgnored(root, ["through-out"], undefined, undefined, TRACKED),
+    ).toEqual({
+      ok: true,
+      value: { rebuildable: [], setAside: [], other: ["through-out"] },
+    });
+  });
+
   test("without the tracked paths no link is set aside", () => {
     const root = linked();
     symlinkSync("README.md", join(root, "readme-link"));
