@@ -53,7 +53,6 @@ import { stageOwnModel } from "../stage-model.ts";
 import { readMarkers } from "../followup-marker.ts";
 import type { SharedContext } from "../shared-launches.ts";
 import {
-  changedAtField,
   type LaunchRecord,
   newRecordId,
   newToken,
@@ -61,6 +60,7 @@ import {
   recordExit,
   writeRecord,
 } from "../launches.ts";
+import { changedAtField } from "../launch-record-options.ts";
 import { retryable, stuckAction } from "../stuck-launches.ts";
 import { followupUnreportedNeed } from "../followup-unreported.ts";
 import { pullUrl } from "../forge.ts";

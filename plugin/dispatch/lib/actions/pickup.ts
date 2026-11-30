@@ -47,12 +47,8 @@ import {
 import { admittedVendor, codexLaunchFields } from "../accounts.ts";
 import { holding } from "../holding.ts";
 import { sessionIdFor } from "../session.ts";
-import {
-  changedAtField,
-  type LaunchRecord,
-  newRecordId,
-  newToken,
-} from "../launches.ts";
+import { type LaunchRecord, newRecordId, newToken } from "../launches.ts";
+import { changedAtField } from "../launch-record-options.ts";
 import { personPickupHolds, pickupHoldReason } from "../person-pickup-holds.ts";
 import { conditionalRecords } from "../plan-pickup-conditions.ts";
 import { pickupRoute } from "../route.ts";
