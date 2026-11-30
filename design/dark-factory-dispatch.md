@@ -3298,8 +3298,13 @@ has reviewed the plan.
     scope on one key's allowance. Its requests are admitted by the Linear
     transport against the probe share of both of Linear's units (requests,
     and complexity points) and recorded under `probe` as
-    `TrackerChangeProbe`. Checks `X-Complexity` against the derived cost on
-    the first live answer. Tests: a comment, an assignment and a state
+    `TrackerChangeProbe`. A change the line itself makes on a served item
+    (a claim, a state move, a comment a pass posts) is a change like any
+    other and wakes the scope's ticks too: while agents work a scope, its
+    ticks run about once an interval, which the probe share and the floor
+    bound. Telling the line's own changes apart (by the comment's author) is
+    left to a change of its own. Checks `X-Complexity` against the derived
+    cost on the first live answer. Tests: a comment, an assignment and a state
     change on a served item each wake the scope's repositories; several
     changes between two probes, in different repositories, are all found by
     the tick that follows and none is skipped by the mark; an unrelated

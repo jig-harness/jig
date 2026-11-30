@@ -12,10 +12,10 @@
  * ledger, and the probe share refuses one past it with nothing sent.
  */
 import { afterEach, describe, expect, it, setSystemTime } from "bun:test";
-import { existsSync, mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { ok } from "../../shared/outcome.ts";
+import { failed, ok } from "../../shared/outcome.ts";
 import {
   budgetGovernor,
   memoryBudgetStore,
@@ -495,6 +495,24 @@ describe("the Linear change probe", () => {
     expect(wokenPaths(h.woken)).toEqual([API, WEB].sort());
   });
 
+  it("finds again, at the next probe, a change whose wake did not record, a scope's first probe included", async () => {
+    const h = host();
+    h.world.items.push(
+      item({ key: "ENG-3", assignee: PERSON, updatedAt: T0 - 30_000 }),
+    );
+    const wake = h.deps.wake;
+    const failing: LinearProbeDeps = {
+      ...h.deps,
+      wake: async () => failed("failed", "the woken tick did not start"),
+    };
+    const first = await linearProbe(machine(), true, failing);
+    expect(first.unkept).toBe("a wake did not record");
+    h.clock.at += 60_000;
+    const again = await linearProbe(machine(), true, { ...h.deps, wake });
+    expect(again.scopes.find((s) => s.team === "ENG")?.status).toBe("changed");
+    expect(wokenPaths(h.woken)).toEqual([API, WEB].sort());
+  });
+
   it("does not ask a scope whose credential here is not the one the tick read it with", async () => {
     const h = host();
     h.credential.value = "another-credential";
@@ -684,6 +702,29 @@ describe("the Linear scope register", () => {
     expect(written?.scope).toBe(
       scopeId({ instance: "", team: "ENG", credential: CREDENTIAL }),
     );
+    // A later tick whose reading of the repository failed keeps its entry.
+    recordLinearScopes(
+      [opened(WEB)],
+      {
+        needs: [{ tracker: web }],
+        readings: [{ status: "rejected", reason: new Error("no answer") }],
+        origins: new Map([[web, opened(WEB)]]),
+        credentials: new Map([[web, CREDENTIAL]]),
+        identities: new Map([[web, [PERSON]]]),
+        nowMs: T0 + 60_000,
+      },
+      dir,
+    );
+    const kept = readLinearScopes(dir);
+    expect(kept.ok ? kept.value.repositories[WEB]?.at : null).toBe(T0);
+  });
+
+  it("names a recorded scope that does not read, and probes the others", async () => {
+    const h = host();
+    writeFileSync(join(h.dir, "scopes", "0000000000000000.json"), "{not json");
+    const report = await linearProbe(machine(), false, h.deps);
+    expect(report.dropped).toEqual(["0000000000000000.json"]);
+    expect(report.scopes).toHaveLength(2);
   });
 });
 

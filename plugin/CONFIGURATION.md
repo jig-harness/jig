@@ -2442,8 +2442,9 @@ acts under at a time, and `observe/`, one per repository a tick is
 reading), the rotation cursor (`tick-index`),
 `wake/` (each repository's pending wakes and their log), `probe/` (the
 forge's change probe's state, `state.json`, and its timer's launcher copy,
-and `linear/`, the Linear probe's: the scopes the tick recorded,
-`scopes.json`, its own `state.json` and its timer's launcher copy),
+and `linear/`, the Linear probe's: the scope each repository's tick
+recorded, one file a repository in `scopes/`, its own `state.json` and its
+timer's launcher copy),
 `local/` (the local loop's lock and its timer's launcher copy),
 the outcome log's text copy, `log-<year>-<month>.jsonl`, which nothing
 removes, and `dashboard/` (the installed reader's `enabled` record, its

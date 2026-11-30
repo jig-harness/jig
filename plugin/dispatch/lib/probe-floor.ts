@@ -29,6 +29,10 @@ import {
   type ProbeService,
 } from "./probe-config.ts";
 import { DEFAULT_PROBE_SHARE } from "../../shared/outbound/probe-share.ts";
+import {
+  LINEAR_HOURLY_POINTS,
+  LINEAR_HOURLY_REQUESTS,
+} from "../../skills/do-item/scripts/lib/tracker/linear-transport.ts";
 
 /** The scheduler a probe's job is written for. */
 export type SchedulerKind = "systemd" | "launchd" | "cron";
@@ -195,9 +199,6 @@ export function forgeSpends(
 /** Linear's requests and complexity points for one scope's request (design/outbound-calls.md, What one run costs: derived, not yet measured). */
 const LINEAR_SCOPE_REQUESTS = 1;
 const LINEAR_SCOPE_POINTS = 5;
-/** Linear's hourly allowances for a key. */
-const LINEAR_HOURLY_REQUESTS = 2_500;
-const LINEAR_HOURLY_POINTS = 3_000_000;
 
 /**
  * What the Linear probe spends each run: one request a scope, at least one

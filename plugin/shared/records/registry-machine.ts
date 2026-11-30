@@ -372,7 +372,7 @@ export const DISPATCHER: RecordKind[] = [
     "machine",
     "dispatch-probe-linear-scopes",
     "dispatch/lib/linear-scopes.ts",
-    `${DISPATCH_DIR}probe/linear/scopes.json`,
+    `${DISPATCH_DIR}probe/linear/scopes/<16 hex>.json`,
     1,
     "The Linear scope each repository an applying tick opened reads: its team, its credential's one-way identity, the people it serves, the issues its reading names and the repository's issue_tracker section, so the Linear change probe asks each scope once between ticks.",
   ),

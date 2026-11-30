@@ -29,12 +29,13 @@
  * reset the refusal names: the probe asks nothing of it before then. A
  * scope that gets no answer, or whose tracker does not open here with the
  * credential the tick read it with, says so and wakes nothing; the sweep
- * still runs. A wake that did not record leaves the scope's marks as they
- * were, so the next probe wakes it again.
+ * still runs. A wake that did not record keeps the marks the scope was
+ * asked from, so the next probe finds the change again.
  *
  * **In the budget.** Every request is the probe's (`inProbe`): recorded in
  * the ledger under the caller `probe` and admitted by the Linear transport
- * against the probe share after the budget's own admission. An applying
+ * against the probe share after the budget's own admission (its hold and
+ * the dispatcher's share). An applying
  * probe keeps to the floor under its interval (`probe-floor.ts`): where
  * the floor for the scopes it asks is above the configured interval, one
  * that starts less than `FLOOR_SLACK` of it after the last run asks nothing.
@@ -132,6 +133,8 @@ export interface LinearProbeReport {
   calls: number;
   /** Why the register did not read: no scope is probed. */
   unregistered?: string;
+  /** The register's files that did not read: their repositories are not probed. */
+  dropped?: string[];
   /** Why the kept state was started over. */
   restarted?: string;
   /** Why what this probe saw was not kept. */
@@ -422,7 +425,8 @@ export async function linearProbe(
 
 /**
  * Wake the changed scopes and keep each scope's next state: a scope whose
- * wake did not record keeps its marks, so the next probe wakes it again.
+ * wake did not record keeps the marks it asked from, its first probe's
+ * included, so the next probe finds the change and wakes it again.
  * The report says what was not kept.
  */
 async function applyRuns(
@@ -436,7 +440,11 @@ async function applyRuns(
   const next: Record<string, ScopeState> = {};
   for (const run of runs) {
     const id = run.report.scope;
-    const keep = recorded.get(id) === false ? previous?.scopes[id] : run.next;
+    // A scope whose wake did not record keeps the marks it asked from.
+    const keep =
+      recorded.get(id) === false
+        ? (run.report.since ?? previous?.scopes[id])
+        : run.next;
     if (keep !== undefined) next[id] = keep;
   }
   const written = writeProbeFile(statePath(where.dir), {
@@ -483,6 +491,9 @@ async function probeOnce(
     scopes: runs.map((r) => r.report),
     calls: runs.filter((r) => r.asked).length,
     ...(kept.ok ? {} : { restarted: kept.failure.reason }),
+    ...(register.value.dropped.length === 0
+      ? {}
+      : { dropped: register.value.dropped }),
   };
   return apply ? applyRuns(runs, report, previous, deps, { dir, now }) : report;
 }

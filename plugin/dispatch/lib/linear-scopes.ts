@@ -15,12 +15,16 @@
  * processes (the `linear` command-line client's) is never written: its
  * scope stays in the tick's memory, and its changes wait for the sweep.
  *
- * The file is `linear/scopes.json` under the probe's directory, written
- * whole beside itself and renamed over it; an entry older than
+ * Each repository's entry is a file of its own under `linear/scopes/` in
+ * the probe's directory, named by a digest of its path, written whole
+ * beside itself and renamed over it, so ticks that open different
+ * repositories never overwrite each other's; an entry older than
  * `ENTRY_TTL_MS` is not probed, since the tick that wrote it has stopped.
  */
 import { createHash } from "node:crypto";
+import { readdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
+import { errnoCode } from "../../shared/errors.ts";
 import { isRecord } from "../../shared/guards.ts";
 import { failed, ok, type Outcome } from "../../shared/outcome.ts";
 import { probeRoot } from "./change-probe.ts";
@@ -60,7 +64,7 @@ export function linearProbeRoot(root?: string): string {
   return join(root ?? probeRoot(), "linear");
 }
 
-const registerPath = (dir: string) => join(dir, "scopes.json");
+const registerDir = (dir: string) => join(dir, "scopes");
 
 /** A scope's identity from its parts; the credential is already one-way. */
 export function scopeId(parts: {
@@ -115,40 +119,85 @@ function entryOf(value: unknown): ScopeEntry | null {
   };
 }
 
-/** The register under `dir`; empty when there is none. One that does not read is a failure. */
-export function readLinearScopes(
-  dir: string = linearProbeRoot(),
-): Outcome<LinearScopes, "unreadable"> {
-  const read = readProbeFile(registerPath(dir));
-  if (!read.ok) return read;
-  const value = read.value;
-  if (value === null) return ok({ v: 1, repositories: {} });
-  if (!isRecord(value) || value.v !== 1 || !isRecord(value.repositories))
-    return failed("unreadable", `${registerPath(dir)} is not a scope register`);
-  const repositories: Record<string, ScopeEntry> = {};
-  for (const [path, raw] of Object.entries(value.repositories)) {
-    const entry = entryOf(raw);
-    if (entry !== null) repositories[path] = entry;
-  }
-  return ok({ v: 1, repositories });
+/** One repository's entry file: the repository's path, and its entry. */
+interface EntryFile {
+  v: 1;
+  path: string;
+  entry: ScopeEntry;
+}
+
+/** The entry file of the repository at `path`, by a digest of the path. */
+function entryPath(dir: string, path: string): string {
+  const name = createHash("sha256").update(path).digest("hex").slice(0, 16);
+  return join(registerDir(dir), `${name}.json`);
 }
 
 /**
- * Replace the entries of the repositories at `opened` with `entries` (a
- * repository opened with no Linear scope loses its entry) and keep the
- * others'. A register that does not read is started over.
+ * The register under `dir`, each repository's entry from its own file;
+ * empty when there is none. A directory that does not read is a failure;
+ * a file that does not read is left out and named in `dropped`.
+ */
+export function readLinearScopes(
+  dir: string = linearProbeRoot(),
+): Outcome<LinearScopes & { dropped: string[] }, "unreadable"> {
+  let names: string[];
+  try {
+    names = readdirSync(registerDir(dir)).filter((n) => n.endsWith(".json"));
+  } catch (error) {
+    if (errnoCode(error) === "ENOENT")
+      return ok({ v: 1, repositories: {}, dropped: [] });
+    return failed("unreadable", `${registerDir(dir)} does not read`, error);
+  }
+  const repositories: Record<string, ScopeEntry> = {};
+  const dropped: string[] = [];
+  for (const name of names.sort()) {
+    const read = readProbeFile(join(registerDir(dir), name));
+    const value = read.ok ? read.value : null;
+    const entry =
+      isRecord(value) && value.v === 1 && typeof value.path === "string"
+        ? entryOf(value.entry)
+        : null;
+    if (entry === null || !isRecord(value)) dropped.push(name);
+    else repositories[value.path as string] = entry;
+  }
+  return ok({ v: 1, repositories, dropped });
+}
+
+/**
+ * Replace the entries of the repositories at `opened` with `entries`: a
+ * repository opened with no Linear scope loses its entry, and the others'
+ * stay as they are. Each repository's entry is a file of its own, so two
+ * ticks that open different repositories never overwrite each other's.
  */
 export function writeLinearScopes(
   opened: readonly string[],
   entries: Readonly<Record<string, ScopeEntry>>,
   dir: string = linearProbeRoot(),
 ): Outcome<void, "unwritten"> {
-  const kept = readLinearScopes(dir);
-  const repositories = kept.ok ? { ...kept.value.repositories } : {};
-  for (const path of opened) delete repositories[path];
-  Object.assign(repositories, entries);
-  const register: LinearScopes = { v: 1, repositories };
-  return writeProbeFile(registerPath(dir), register);
+  const unwritten: string[] = [];
+  for (const path of new Set([...opened, ...Object.keys(entries)])) {
+    const file = entryPath(dir, path);
+    const entry = entries[path];
+    if (entry !== undefined) {
+      const written = writeProbeFile(file, {
+        v: 1,
+        path,
+        entry,
+      } satisfies EntryFile);
+      if (!written.ok) unwritten.push(written.failure.reason);
+      continue;
+    }
+    try {
+      rmSync(file, { force: true });
+    } catch (error) {
+      unwritten.push(
+        `${file} was not removed: ${error instanceof Error ? error.message : String(error)}`,
+      );
+    }
+  }
+  return unwritten.length === 0
+    ? ok(undefined)
+    : failed("unwritten", unwritten.join("; "));
 }
 
 /** One scope as the probe asks about it: every live entry's people, issues and repositories together. */

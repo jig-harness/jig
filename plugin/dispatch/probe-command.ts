@@ -240,6 +240,10 @@ function formatLinear(report: LinearProbeReport): string {
       "  no Linear scope recorded: an applying tick records the scopes its repositories read",
     );
   for (const scope of report.scopes) lines.push(...scopeLines(scope));
+  for (const file of report.dropped ?? [])
+    lines.push(
+      `  the recorded scope ${file} did not read, so its repository waits for the sweep until a tick records it again`,
+    );
   return [...lines, ...keptLines(report)].join("\n");
 }
 

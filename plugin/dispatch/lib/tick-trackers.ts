@@ -7,6 +7,7 @@ import {
 } from "../../skills/do-item/scripts/lib/tracker/port.ts";
 import { nativeQueueRequirements } from "../../skills/do-item/scripts/lib/tracker/dispatch-source.ts";
 import { swallow } from "../../shared/errors.ts";
+import { log } from "../../shared/log.ts";
 import { type Slots, slotTable } from "./accounts.ts";
 import { serves } from "./account-stages.ts";
 import { driversOf } from "./host-drivers.ts";
@@ -247,6 +248,8 @@ export function recordLinearScopes(
   dir?: string,
 ): void {
   const entries: Record<string, ScopeEntry> = {};
+  // A repository whose reading failed keeps the entry an earlier tick wrote.
+  const unread = new Set<string>();
   read.needs.forEach(({ tracker }, i) => {
     const repo = read.origins.get(tracker);
     const credential = read.credentials.get(tracker);
@@ -257,11 +260,12 @@ export function recordLinearScopes(
       credential === undefined
     )
       return;
-    const reading = read.readings[i];
-    const keys =
-      reading?.status === "fulfilled" ? namedKeys(reading.value) : [];
     const path = repo.repo.path;
-    const held = entries[path];
+    const reading = read.readings[i];
+    if (reading?.status !== "fulfilled") {
+      unread.add(path);
+      return;
+    }
     const instance = tracker.instance ?? "";
     entries[path] = {
       scope: scopeId({ instance, team: tracker.team, credential }),
@@ -269,20 +273,28 @@ export function recordLinearScopes(
       instance,
       credential,
       identities: read.identities.get(tracker) ?? [],
-      keys: [...new Set([...(held?.keys ?? []), ...keys])],
+      keys: [
+        ...new Set([
+          ...(entries[path]?.keys ?? []),
+          ...namedKeys(reading.value),
+        ]),
+      ],
       slug: repo.repo.slug,
       issueTracker: repo.values.issue_tracker ?? null,
       at: read.nowMs,
     };
   });
+  for (const path of unread) delete entries[path];
   const written = writeLinearScopes(
-    opened.map((repo) => repo.repo.path),
+    opened.map((repo) => repo.repo.path).filter((path) => !unread.has(path)),
     entries,
     dir,
   );
+  // The probe asks only the scopes recorded here: a register that is not
+  // written is said where the host's operator reads, and the tick goes on.
   if (!written.ok)
-    swallow(
-      written.failure,
-      "record the Linear scopes for the change probe; it keeps the last register",
+    log.warn(
+      "the Linear scopes for the change probe were not recorded; it asks the last ones recorded, until they are a day old",
+      { reason: written.failure.reason },
     );
 }

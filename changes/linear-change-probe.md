@@ -30,4 +30,8 @@ release: minor
   has (`LINEAR_API_KEY`), in a drop-in as for the tick; a host whose Linear
   credential is the `linear` client's has no probe, since no other process
   can identify that credential, and its changes wait for the sweep
-  ([CONFIGURATION.md](../plugin/CONFIGURATION.md)).
+  ([CONFIGURATION.md](../plugin/CONFIGURATION.md)). `jig upgrade` refreshes
+  the Linear probe's job only where it is installed: a host gets it at its
+  next `jig install dispatch --yes`, run after an applying tick has recorded
+  its Linear scopes where the machine file names no Linear identity under
+  `serve`.

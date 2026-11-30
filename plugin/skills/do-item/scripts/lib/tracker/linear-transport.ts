@@ -274,41 +274,52 @@ export function linearAnswer(
   return answer;
 }
 
+/** Linear's hourly allowances for a key: requests, and complexity points. */
+export const LINEAR_HOURLY_REQUESTS = 2_500;
+export const LINEAR_HOURLY_POINTS = 3_000_000;
+
 /**
- * Linear's hourly allowances for a key, which a change probe's request
- * spends against the probe share: requests, and complexity points
+ * The allowances a change probe's request spends against the probe share
  * ([design/outbound-calls.md](../../../../../../design/outbound-calls.md#probes-in-the-budget)).
  */
 const PROBE_ALLOWANCES = [
   {
     window: "requests",
     label: "requests",
-    allowance: 2_500,
+    allowance: LINEAR_HOURLY_REQUESTS,
     measure: "requests",
   },
   {
     window: "complexity",
     label: "complexity points",
-    allowance: 3_000_000,
+    allowance: LINEAR_HOURLY_POINTS,
     measure: "cost",
   },
 ] as const;
 
 /**
- * Refuse a change probe's request whose share of `owner`'s allowances is
- * spent, before it is sent: `TrackerRateLimited` until the share clears.
- * A request that is not a probe's passes.
+ * Admit a change probe's request against the probe share of `owner`'s
+ * allowances, after the budget admitted it (`sentAt`): one whose share is
+ * spent gives the budget's reservation back and is refused,
+ * `TrackerRateLimited` until the share clears. A request that is not a
+ * probe's passes.
  */
-function admitProbe(owner: string): void {
+function admitProbe(
+  owner: string,
+  governed: Governed | null,
+  sentAt: number | undefined,
+): void {
   for (const limit of PROBE_ALLOWANCES) {
     const refusal = admitProbeRequest({ system: "Linear", owner, ...limit });
-    if (refusal !== null)
-      throw new TrackerRateLimited(
-        "linear",
-        refusal.until ?? currentMs() + LINEAR_REFILL_MS,
-        refusal.reason,
-        true,
-      );
+    if (refusal === null) continue;
+    if (governed !== null && sentAt !== undefined)
+      governed.governor.release?.(governed.key, "requests", sentAt);
+    throw new TrackerRateLimited(
+      "linear",
+      refusal.until ?? currentMs() + LINEAR_REFILL_MS,
+      refusal.reason,
+      true,
+    );
   }
 }
 
@@ -366,8 +377,8 @@ async function postOnce(
   signal: AbortSignal,
   observation: Attempt,
 ): Promise<Answer> {
-  admitProbe(observation.credential);
   const sentAt = governed?.governor.admit("linear", governed.key);
+  admitProbe(observation.credential, governed, sentAt);
   observation.requests = 1;
   const began = currentMs();
   let res: Response;
@@ -675,8 +686,8 @@ async function cliOnce(
   signal: AbortSignal,
   observation: Attempt,
 ): Promise<Answer> {
-  admitProbe(observation.credential);
-  governed?.governor.admit("linear", governed.key);
+  const sentAt = governed?.governor.admit("linear", governed.key);
+  admitProbe(observation.credential, governed, sentAt);
   observation.requests = 1;
   const r = await runCli(
     [bin, "api", query, "--variables-json", JSON.stringify(variables)],
