@@ -65,13 +65,18 @@ export const findingIdentityLines = (text: string) =>
 const higher = (a: number, b: number) =>
   a === 0 ? b : b === 0 ? a : Math.min(a, b);
 
-/** Read the epic through live ancestry; a native Epic type is as authoritative as its label. */
+/**
+ * Read the epic through live ancestry; a native Epic type is as authoritative
+ * as its label. Every target is the key the tracker reports, never the
+ * caller's spelling (`123` and `#123` are one GitHub issue), because the
+ * relation checks compare it with the keys `listRelations` returns.
+ */
 async function relatedTargets(
   tracker: Tracker,
   key: string | undefined,
 ): Promise<string[]> {
   if (!key) return [];
-  const targets = [key];
+  const targets: string[] = [];
   const seen = new Set<string>();
   let next: string | undefined = key;
   while (next !== undefined) {
@@ -87,6 +92,8 @@ async function relatedTargets(
         "deferral",
         `Origin ancestry issue ${next} could not be read`,
       );
+    if (targets.length === 0) targets.push(issue.identifier);
+    seen.add(issue.identifier);
     if (issue.isEpic) return [...new Set([...targets, issue.identifier])];
     next = issue.parent?.identifier;
   }

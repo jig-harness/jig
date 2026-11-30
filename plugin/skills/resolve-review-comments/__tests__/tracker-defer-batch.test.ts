@@ -289,6 +289,40 @@ describe("tracker-independent deferral batches", () => {
     });
   }
 
+  for (const originating of ["7", "#7"])
+    test(`a GitHub-style origin given as ${originating} is related once under its canonical key`, async () => {
+      const f = fixture("github");
+      f.issues.set("#7", {
+        ...must(f.issues.get("SRC-1")),
+        id: "#7",
+        identifier: "#7",
+        parent: null,
+      });
+      // The GitHub reader accepts a bare number and reports the issue, and
+      // its relations, under the canonical `#N` key.
+      const canonical = (key: string) => (/^\d+$/.test(key) ? `#${key}` : key);
+      const getIssue = f.tracker.getIssue;
+      f.tracker.getIssue = async (key) => getIssue(canonical(key));
+      const relate = f.tracker.relate;
+      f.tracker.relate = async (key, type, target) =>
+        relate(key, type, canonical(target));
+      const input = {
+        repo: "example/project",
+        pr: "42",
+        type: "bug",
+        identity: "one",
+        text: "finding",
+        category: "correctness",
+        priority: 3,
+        labels: ["pr-followup"],
+        originating,
+      };
+      const batch = await deferToTracker(f.tracker, input);
+      expect(batch.created).toBe(true);
+      await deferToTracker(f.tracker, input);
+      expect(f.links).toEqual([[batch.identifier, "related", "#7"]]);
+    });
+
   test("retry is idempotent, and a closed batch is never appended to", async () => {
     const f = fixture("github");
     const input = {
