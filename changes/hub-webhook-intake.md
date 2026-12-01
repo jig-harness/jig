@@ -12,15 +12,22 @@ release: minor
   it), and a Linear delivery more than a minute old is refused. A delivery
   is admitted once by its id and acknowledged at once; one whose body the
   hub already holds changes nothing. A Linear delivery for an issue outside
-  every served team is dropped, unless the hub holds the issue, which is
-  then kept as the issue's departure with its content cleared.
+  every served team, or naming no team, is dropped, unless the hub holds
+  the issue (keeps a body for it): a move out is then kept as the issue's
+  departure with its content cleared. Each repository, and the directory,
+  holds at most 100 MiB of delivery bodies; a delivery past that is
+  admitted by its id alone and marked to be read from its source instead.
 - With a GitHub App configured (`webhooks.github.app`), the hub reads the
-  App's delivery log every 10 minutes and asks GitHub to resend each
-  delivery that failed or timed out and that it has not admitted, within
-  GitHub's 3 days. The hub writes nothing else on GitHub or Linear.
+  App's delivery log every 10 minutes, back to where its last run reached
+  less 15 minutes and never past GitHub's 3 days, and asks GitHub to
+  resend each delivery that failed or timed out and that it has not
+  admitted, at most 3 times a delivery. The hub writes nothing else on
+  GitHub or Linear.
 - `jig hub rotate webhook <source>` adds a fresh secret beside the live one
-  and prints it once; the hub takes either while both are live, so a
-  rotation drops no delivery, and `--finish` drops the older. The secrets
+  and prints it once; `--secret-stdin` adds the secret the sender made
+  (Linear makes a webhook's own) from standard input instead. The hub
+  takes either while both are live, so a rotation drops no delivery, and
+  `--finish` drops the older. The secrets
   live in `~/.jig/hub/secrets/`, mode 0700 and 0600, and the running hub
   reads a rotation without a restart.
 - `jig doctor hub` checks each served source's secrets file, the App's

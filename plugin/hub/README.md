@@ -183,14 +183,24 @@ fails:
 4. a Linear delivery's own timestamp is within a minute of the hub's
    clock (401 when it is not);
 5. a Linear delivery is about an issue in a served team. One that is not
-   is acknowledged and dropped, unless the hub already holds that issue:
-   then the issue has moved out, and the delivery is kept as its departure
-   while everything the hub held of the issue's content is cleared.
+   is acknowledged and dropped, unless the hub already holds that issue
+   (keeps a delivery's body for it): then the issue has moved out, and the
+   delivery is kept as its departure while everything the hub held of the
+   issue's content is cleared. A delivery that names no team, such as a
+   comment on an issue the hub does not hold yet, is dropped too, since
+   the hub keeps nothing it cannot place in a served team; the
+   reconciliation sweep brings such an issue in.
 
 A delivery that passes is admitted once by its delivery id and
 acknowledged at once; a delivery whose id, or whose exact body, the hub
 already holds is acknowledged and changes nothing. GitHub's `ping` is
 acknowledged and not kept.
+
+The hub keeps a delivery's id 7 days and its body until it is applied
+and 24 hours after. Each repository, and the directory that takes Linear's
+deliveries, holds at most 100 MiB of bodies: a delivery whose body would
+pass that is admitted by its id alone, and the hub reads what it is about
+from the forge or the tracker instead.
 
 The hub writes nothing on GitHub or Linear. The one request it sends that
 is not a read is asking GitHub to deliver one of the App's own webhooks
@@ -207,8 +217,10 @@ first one as the hub's user:
 jig hub rotate webhook github
 ```
 
-It prints the secret once: paste it into the webhook settings below. The
-hub refuses a secrets file another user can read.
+It prints the secret once: paste it into the GitHub App's settings below.
+Linear's secret comes the other way, from Linear to the hub
+(`--secret-stdin`, under [The Linear application](#the-linear-application)).
+The hub refuses a secrets file another user can read.
 
 ### The GitHub App
 
@@ -224,14 +236,18 @@ hub serves:
   access: `jig doctor hub` fails an App that asks for either.
 - **Events**: pull request, pull request review, pull request review
   comment, pull request review thread, issues, issue comment, label, check
-  run, check suite, status, workflow run and push.
+  run, check suite, status and workflow run. Not push: it needs the
+  Contents permission, and a pull request's new head arrives through the
+  pull request's `synchronize` event and the check events.
 - Generate a **private key**, save it as the file `webhooks.github.app.private_key`
   names, mode 0600, and set `webhooks.github.app.id` to the App's id.
 
 GitHub does not resend a delivery that failed. With the App configured,
 the hub reads the App's delivery log every 10 minutes, signed in as the App
-itself, and asks GitHub to deliver again each one that failed or timed out
-and that the hub has not admitted, within the 3 days GitHub keeps them.
+itself, back to where its last run reached less 15 minutes (never more than
+the 3 days GitHub keeps them), and asks GitHub to deliver again each one
+that failed or timed out and that the hub has not admitted, at most 3
+times a delivery.
 Without an App, deliveries are still taken; a failed one waits for the
 reconciliation sweep.
 
@@ -240,9 +256,16 @@ reconciliation sweep.
 Create an OAuth application in Linear's settings (API, OAuth applications)
 that acts as itself, not as a person, with read scope only. For each served
 team, add a webhook pointing at `https://<public host>/webhooks/linear`,
-with the secret `jig hub rotate webhook linear` printed, for issues,
-comments and the other issue events the team needs. List each served team's
-key in `webhooks.linear.queues`.
+for issues, comments and the other issue events the team needs. Linear
+makes each webhook's signing secret itself: copy it from the webhook's
+page and give it to the hub, as the hub's user, on standard input:
+
+```sh
+jig hub rotate webhook linear --secret-stdin
+```
+
+It reads the secret, trims it and refuses one that is empty or shorter than
+32 characters. List each served team's key in `webhooks.linear.queues`.
 
 ### The tunnel
 
@@ -264,7 +287,8 @@ ingress:
 ```
 
 **Tailscale Funnel** is the alternative: publish only the webhook path,
-`tailscale funnel --set-path /webhooks/ http://127.0.0.1:7462/webhooks/`,
+`tailscale funnel --bg --set-path /webhooks/ http://127.0.0.1:7462/webhooks/`
+(`--bg` keeps it published after the command ends and across restarts),
 and nothing at `/`.
 
 ## Upgrading
@@ -297,12 +321,16 @@ at once on suspicion. The hub takes two webhook secrets per source while one
 replaces the other, and GitHub holds two App keys at once, so neither
 rotation drops a delivery. As the hub's user:
 
-1. `jig hub rotate webhook <source>` (`github` or `linear`) adds a fresh
-   secret beside the live one and prints it once. The running hub takes
-   deliveries signed with either from its next delivery on; no restart.
-2. Paste the new secret into the GitHub App's, or each Linear webhook's,
-   settings.
-3. `jig hub rotate webhook <source> --finish` drops the older secret.
+1. For GitHub, `jig hub rotate webhook github` adds a fresh secret beside
+   the live one and prints it once; paste it into the GitHub App's
+   settings. For Linear, which makes a webhook's secret itself, create the
+   replacement webhook in Linear, copy its signing secret and pipe it to
+   `jig hub rotate webhook linear --secret-stdin`, which adds it beside
+   the live one. The running hub takes deliveries signed with either from
+   its next delivery on; no restart.
+2. Once GitHub signs with the new secret, or the old Linear webhook is
+   deleted, `jig hub rotate webhook <source> --finish` drops the older
+   secret.
 
 The command refuses a third secret while two are live, and `--finish`
 while only one is. For the App's key, generate a new private key in the
@@ -317,7 +345,8 @@ The shipped hub has no enrollment, identity-key or host-approval commands
 yet. Stop a suspected hub with
 `jig uninstall hub --machine --yes`; it removes the job and stops the running
 process while keeping the database for investigation. Rotate the webhook
-secrets (`jig hub rotate webhook`, then `--finish` at once) and the App's
+secrets (`jig hub rotate webhook`, with `--secret-stdin` for Linear, then
+`--finish` at once) and the App's
 private key, rotate other credentials in the services that issued them,
 preserve the database and settings file as evidence, then reinstall the hub after the affected settings have been
 replaced. Host enrollment and recovery audit records arrive with those
