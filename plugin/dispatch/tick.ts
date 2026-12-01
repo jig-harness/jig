@@ -683,7 +683,10 @@ async function closeTick(
   );
   if (costs.unavailable === true) receipt.outboundUnavailable = true;
   else Object.assign(receipt, ledgerFindings(costs, context.startedMs));
-  // The dashboard's copy is written here, so it carries the phases timed so far; the receipt file adds `close`.
+  await context.hub?.report();
+  const hubStatus = context.hub?.status();
+  if (hubStatus !== undefined) receipt.hub = hubStatus;
+  // The dashboard's copy is written here, so it carries the final hub status; the receipt file adds `close`.
   receipt.phasesMs = { ...timer.ms };
   writeTickLine(receipt, {
     machine,
@@ -694,9 +697,6 @@ async function closeTick(
     codexOptIn: context.apply?.codexOptIn ?? hostCodexOptIn(),
     ...hostInputs(context),
   });
-  await context.hub?.report();
-  const hubStatus = context.hub?.status();
-  if (hubStatus !== undefined) receipt.hub = hubStatus;
   // Writing the line can set the exit to 1: the tick's failure row follows it.
   finalizeTickFailure(receipt, context);
 }

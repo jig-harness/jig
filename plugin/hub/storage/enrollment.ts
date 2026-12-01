@@ -251,7 +251,8 @@ export function enrollmentOperations() {
                 address: row.address,
                 expiresAt: row.expiresAt,
                 failures: row.failures,
-                grant: row.grant,
+                grant: row.grant === "" ? null : row.grant,
+                refused: row.grant === "",
                 request: parseStored(row.request, readJoin),
               }
             : null;
@@ -260,13 +261,19 @@ export function enrollmentOperations() {
     }),
     implement(
       approveJoin,
-      (db, partition, { code, now, actor, grant, scope, fingerprint }) => {
+      (
+        db,
+        partition,
+        { code, now, actor, grant, refused, scope, fingerprint },
+      ) => {
         const update = db
           .update(hubJoins)
           .set(
-            grant === null
-              ? { failures: sql`${hubJoins.failures} + 1` }
-              : { grant },
+            refused
+              ? { grant: "" }
+              : grant === null
+                ? { failures: sql`${hubJoins.failures} + 1` }
+                : { grant },
           )
           .where(
             and(

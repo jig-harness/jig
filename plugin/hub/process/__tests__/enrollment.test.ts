@@ -398,6 +398,15 @@ test("join codes expire, five refused approvals void a code, and address limits 
       (await call(host, "join-status", { pollToken: pending.pollToken }))
         .status,
     ).toBe(404);
+    const denied = await begin(host, request);
+    expectSpawnExit(hub.operator("approve", denied.code, "--deny"), 0);
+    expect(
+      (await call(host, "join-status", { pollToken: denied.pollToken })).status,
+    ).toBe(404);
+    expectSpawnExit(
+      hub.operator("approve", denied.code, "--fingerprint", denied.fingerprint),
+      1,
+    );
     const expired = await begin(host, request);
     const db = openHubSqlite(join(hub.database, DATABASE_FILE));
     if (!db.ok) throw new Error(db.failure.reason);
@@ -421,7 +430,7 @@ test("join codes expire, five refused approvals void a code, and address limits 
       (await call(host, "join-status", { pollToken: expired.pollToken }))
         .status,
     ).toBe(404);
-    for (let attempt = 0; attempt < 8; attempt++)
+    for (let attempt = 0; attempt < 7; attempt++)
       expect((await call(host, "join", {})).status).toBe(400);
     expect((await call(host, "join", request)).status).toBe(429);
   } finally {

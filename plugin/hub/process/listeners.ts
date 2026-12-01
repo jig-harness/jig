@@ -166,6 +166,9 @@ function fetchHandler(
       (context) => spec.handler(context, received),
     );
     if (answered.ok) return answer(answered.value);
+    console.error(
+      `jig hub ${spec.name}: ${answered.failure.code}: ${answered.failure.reason}`,
+    );
     const late = answered.failure.code === "deadline-passed";
     return answer(
       codedResponse(

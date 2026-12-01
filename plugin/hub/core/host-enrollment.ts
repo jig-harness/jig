@@ -165,7 +165,15 @@ export async function pollJoin({
   });
   if (!found.ok) return found;
   return found.value
-    ? ok(hostJson({ grant: found.value.grant }))
+    ? found.value.refused
+      ? ok(
+          codedResponse(
+            404,
+            "join-unavailable",
+            "the join is expired, used or refused",
+          ),
+        )
+      : ok(hostJson({ grant: found.value.grant }))
     : ok(
         codedResponse(
           404,

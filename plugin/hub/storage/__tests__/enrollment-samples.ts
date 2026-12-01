@@ -75,6 +75,7 @@ export function enrollmentSamples(
           now,
           actor: "admin",
           grant: "grant",
+          refused: false,
           scope: SCOPE,
           fingerprint: "key",
         },

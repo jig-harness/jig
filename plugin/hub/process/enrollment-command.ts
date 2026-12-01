@@ -69,7 +69,7 @@ async function approve(
   const run = directory(storage, context);
   const row = await run(findJoin, { code, now: currentMs() });
   if (!row.ok) return row;
-  if (!row.value || row.value.grant)
+  if (!row.value || row.value.grant || row.value.refused)
     return failed(
       "join-unavailable",
       "the join is expired, used, approved or refused",
@@ -110,6 +110,7 @@ async function approve(
     now: currentMs(),
     actor,
     grant,
+    refused: input.deny,
     scope,
     fingerprint: expected,
   });

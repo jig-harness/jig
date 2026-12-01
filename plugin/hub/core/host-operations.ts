@@ -13,6 +13,7 @@ export interface JoinRow {
   readonly expiresAt: number;
   readonly failures: number;
   readonly grant: string | null;
+  readonly refused: boolean;
 }
 
 export interface Enrollment {
@@ -61,6 +62,7 @@ export const approveJoin = operation<
     now: number;
     actor: string;
     grant: string | null;
+    refused: boolean;
     scope: HostScope;
     fingerprint: string;
   },

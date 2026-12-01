@@ -156,37 +156,38 @@ export async function importRecipient(
 }
 
 export async function sealCredentials(recipient: CryptoKey, payload: unknown) {
+  const ephemeral = await crypto.subtle.generateKey(X25519, true, [
+    "deriveBits",
+  ]);
+  if (!("privateKey" in ephemeral)) return null;
+  let bits: ArrayBuffer;
   try {
-    const ephemeral = await crypto.subtle.generateKey(X25519, true, [
-      "deriveBits",
-    ]);
-    if (!("privateKey" in ephemeral)) return null;
-    const bits = await crypto.subtle.deriveBits(
+    bits = await crypto.subtle.deriveBits(
       { name: X25519, public: recipient },
       ephemeral.privateKey,
       256,
     );
-    const digest = await crypto.subtle.digest("SHA-256", bits);
-    const key = await crypto.subtle.importKey("raw", digest, "AES-GCM", false, [
-      "encrypt",
-    ]);
-    const iv = crypto.getRandomValues(new Uint8Array(12));
-    const [encrypted, publicKey] = await Promise.all([
-      crypto.subtle.encrypt(
-        { name: "AES-GCM", iv },
-        key,
-        encoder.encode(JSON.stringify(payload)),
-      ),
-      crypto.subtle.exportKey("spki", ephemeral.publicKey),
-    ]);
-    return {
-      encrypted: base64(encrypted),
-      iv: base64(iv),
-      ephemeralKey: base64(publicKey),
-    };
   } catch (error) {
     if (error instanceof DOMException && error.name === "OperationError")
       return null;
     throw error;
   }
+  const digest = await crypto.subtle.digest("SHA-256", bits);
+  const key = await crypto.subtle.importKey("raw", digest, "AES-GCM", false, [
+    "encrypt",
+  ]);
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const [encrypted, publicKey] = await Promise.all([
+    crypto.subtle.encrypt(
+      { name: "AES-GCM", iv },
+      key,
+      encoder.encode(JSON.stringify(payload)),
+    ),
+    crypto.subtle.exportKey("spki", ephemeral.publicKey),
+  ]);
+  return {
+    encrypted: base64(encrypted),
+    iv: base64(iv),
+    ephemeralKey: base64(publicKey),
+  };
 }

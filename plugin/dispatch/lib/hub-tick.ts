@@ -154,7 +154,12 @@ export async function beginHubTick(
       return await observations.run(work);
     } finally {
       const staged = stageHostReportObservations(root, observations.records);
-      if (!staged.ok && failure === undefined) stop(staged.failure.code);
+      if (!staged.ok) {
+        console.error(
+          `jig dispatch: could not stage hub observations: ${staged.failure.reason}`,
+        );
+        if (failure === undefined) stop(staged.failure.code);
+      }
     }
   };
   const local: HubTick = {
@@ -255,7 +260,12 @@ export async function beginHubTick(
         if (failure === undefined) stop("invalid-acknowledgement");
         return null;
       });
-      if (!reported.ok && failure === undefined) stop(reported.failure.code);
+      if (!reported.ok) {
+        console.error(
+          `jig dispatch: hub report failed: ${reported.failure.reason}`,
+        );
+        if (failure === undefined) stop(reported.failure.code);
+      }
     },
   };
 }
