@@ -404,6 +404,13 @@ changes are marked **Breaking** and say what a consumer changes.
 - M0's skill-invocation fallback gate recognizes generated-file exemption banners
   within the first 5 lines after a leading frontmatter block of any length.
 
+## [0.342.1] - 2026-12-01
+
+### Fixed
+
+- Preserve stalled pickup notices during brief failures to read open pull requests and wait for the grace period before raising new ones.
+- Show when keeping room for a drive limits pickup starts, using the same validation forecast as the hold.
+
 ## [0.342.0] - 2026-12-01
 
 ### Added
@@ -12296,7 +12303,8 @@ warns.**
 - First packaged release of the `resolve-review-comments` skill, installed per
   worktree from a pinned release.
 
-[Unreleased]: https://github.com/jig-harness/jig/compare/v0.342.0...HEAD
+[Unreleased]: https://github.com/jig-harness/jig/compare/v0.342.1...HEAD
+[0.342.1]: https://github.com/jig-harness/jig/compare/v0.342.0...v0.342.1
 [0.342.0]: https://github.com/jig-harness/jig/compare/v0.341.0...v0.342.0
 [0.341.0]: https://github.com/jig-harness/jig/compare/v0.340.0...v0.341.0
 [0.340.0]: https://github.com/jig-harness/jig/compare/v0.339.0...v0.340.0
