@@ -7,7 +7,7 @@
  * offline in tests.
  */
 import type { DoctorCheck } from "../../runtime/component.ts";
-import { ok, type Outcome } from "../../shared/outcome.ts";
+import { failed, ok, type Outcome } from "../../shared/outcome.ts";
 import { currentMs, parseMs } from "../../shared/time.ts";
 import { LIST_DELIVERIES_OPERATION } from "../core/redrive.ts";
 import type { UnitContext } from "../core/unit.ts";
@@ -154,8 +154,14 @@ async function subscriptionCheck(
       "fail",
       `cannot read the App's delivery log: ${log.failure.reason}`,
     );
+  if (!Array.isArray(log.value))
+    return check(
+      id,
+      "warn",
+      "cannot read the App's delivery log: its answer is not a list of deliveries",
+    );
   const since = probes.now() - HOUR_MS;
-  const recent = (Array.isArray(log.value) ? log.value : []).filter(
+  const recent = log.value.filter(
     (entry: { delivered_at?: unknown }) =>
       typeof entry?.delivered_at === "string" &&
       parseMs(entry.delivered_at) >= since,
@@ -300,13 +306,11 @@ function systemWebhookProbes(
       });
       return answered.ok
         ? ok(answered.value.body)
-        : {
-            ok: false,
-            failure: {
-              code: answered.failure.code,
-              reason: answered.failure.reason,
-            },
-          };
+        : failed(
+            answered.failure.code,
+            answered.failure.reason,
+            answered.failure.cause,
+          );
     },
     deliver: async (url, headers, body) => {
       try {
@@ -318,13 +322,11 @@ function systemWebhookProbes(
         });
         return ok({ status: response.status, body: await response.text() });
       } catch (error) {
-        return {
-          ok: false,
-          failure: {
-            code: "unreachable",
-            reason: error instanceof Error ? error.message : String(error),
-          },
-        };
+        return failed(
+          "unreachable",
+          error instanceof Error ? error.message : String(error),
+          error,
+        );
       }
     },
     now: currentMs,

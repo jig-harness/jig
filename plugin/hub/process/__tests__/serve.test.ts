@@ -343,7 +343,7 @@ feed:
   const rotated = rotateWebhookSecret(
     parsed.value.secrets,
     "github",
-    false,
+    { kind: "fresh" },
     identity,
   );
   if (!rotated.ok || rotated.value.secret === null)

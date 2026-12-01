@@ -8,6 +8,7 @@ import { afterAll, afterEach, describe, expect, test } from "bun:test";
 import { generateKeyPairSync, verify } from "node:crypto";
 import {
   chmodSync,
+  existsSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -48,6 +49,8 @@ afterAll(() => rmSync(scratch, { recursive: true, force: true }));
 let made = 0;
 const identity = { uid: userInfo().uid };
 const fresh = () => join(scratch, `case-${++made}`, "secrets");
+const FRESH = { kind: "fresh" } as const;
+const FINISH = { kind: "finish" } as const;
 
 const parse = (text: string) =>
   parseHubSettings(text, "/srv/hub/settings.yaml", {
@@ -96,7 +99,7 @@ describe("the secrets and their rotation", () => {
 
   test("a rotation with both secrets live drops no delivery; after --finish the older is refused", async () => {
     const directory = fresh();
-    const first = rotateWebhookSecret(directory, "github", false, identity);
+    const first = rotateWebhookSecret(directory, "github", FRESH, identity);
     if (!first.ok || first.value.secret === null)
       throw new Error("no first secret");
     const old = first.value.secret;
@@ -111,7 +114,7 @@ describe("the secrets and their rotation", () => {
     expect((await harness.github(push(1), "d-1", { secret: old })).status).toBe(
       202,
     );
-    const second = rotateWebhookSecret(directory, "github", false, identity);
+    const second = rotateWebhookSecret(directory, "github", FRESH, identity);
     if (!second.ok || second.value.secret === null)
       throw new Error("no second secret");
     const renewed = second.value.secret;
@@ -122,9 +125,9 @@ describe("the secrets and their rotation", () => {
     expect(
       (await harness.github(push(3), "d-3", { secret: renewed })).status,
     ).toBe(202);
-    const third = rotateWebhookSecret(directory, "github", false, identity);
+    const third = rotateWebhookSecret(directory, "github", FRESH, identity);
     expect(third.ok ? null : third.failure.code).toBe("refused");
-    expect(rotateWebhookSecret(directory, "github", true, identity).ok).toBe(
+    expect(rotateWebhookSecret(directory, "github", FINISH, identity).ok).toBe(
       true,
     );
     expect(readFileSync(secretsPath(directory, "github"), "utf8")).toBe(
@@ -136,13 +139,13 @@ describe("the secrets and their rotation", () => {
     expect(
       (await harness.github(push(5), "d-5", { secret: renewed })).status,
     ).toBe(202);
-    const again = rotateWebhookSecret(directory, "github", true, identity);
+    const again = rotateWebhookSecret(directory, "github", FINISH, identity);
     expect(again.ok ? null : again.failure.code).toBe("refused");
   });
 
   test("a secrets file or directory another user can read is refused", () => {
     const directory = fresh();
-    rotateWebhookSecret(directory, "linear", false, identity);
+    rotateWebhookSecret(directory, "linear", FRESH, identity);
     const provide = secretsProvider(directory, identity);
     expect(provide("linear").ok).toBe(true);
     chmodSync(secretsPath(directory, "linear"), 0o644);
@@ -184,6 +187,40 @@ describe("the secrets and their rotation", () => {
         .split("\n"),
     ).toHaveLength(1);
     expectSpawnExit(run("jira"), 2);
+  });
+
+  test("jig hub rotate webhook --secret-stdin takes the sender's secret, trimmed, and refuses an empty or short one", () => {
+    const home = join(scratch, `case-${++made}`, ".jig");
+    const jig = resolve(import.meta.dir, "../../../jig.ts");
+    const run = (stdin: string, ...args: string[]) =>
+      Bun.spawnSync(
+        [process.execPath, jig, "hub", "rotate", "webhook", "linear", ...args],
+        {
+          stdin: new TextEncoder().encode(stdin),
+          stdout: "pipe",
+          stderr: "pipe",
+          env: { ...process.env, JIG_HOME: home },
+        },
+      );
+    const file = join(home, "hub", "secrets", "webhook-linear");
+    const given = `lin_wh_${"a".repeat(40)}`;
+    const empty = run("  \n", "--secret-stdin");
+    expectSpawnExit(empty, 1);
+    expect(empty.stderr.toString()).toContain("empty");
+    expectSpawnExit(run("short-secret\n", "--secret-stdin"), 1);
+    expect(existsSync(file)).toBe(false);
+    const first = run(`  ${given}\n`, "--secret-stdin");
+    expectSpawnExit(first, 0);
+    // The secret the sender made is never printed back.
+    expect(first.stdout.toString()).toBe("");
+    expect(readFileSync(file, "utf8")).toBe(`${given}\n`);
+    const next = `lin_wh_${"b".repeat(40)}`;
+    expectSpawnExit(run(next, "--secret-stdin"), 0);
+    // Two live: a third is refused, as for a fresh secret.
+    expectSpawnExit(run(`lin_wh_${"c".repeat(40)}`, "--secret-stdin"), 1);
+    expectSpawnExit(run("", "--finish", "--secret-stdin"), 2);
+    expectSpawnExit(run("", "--finish"), 0);
+    expect(readFileSync(file, "utf8")).toBe(`${next}\n`);
   });
 });
 
@@ -391,8 +428,8 @@ describe("jig doctor hub's webhook checks", () => {
     const directory = fresh();
     const database = join(directory, "..", "data");
     mkdirSync(database, { recursive: true });
-    rotateWebhookSecret(directory, "github", false, identity);
-    rotateWebhookSecret(directory, "linear", false, identity);
+    rotateWebhookSecret(directory, "github", FRESH, identity);
+    rotateWebhookSecret(directory, "linear", FRESH, identity);
     writeFileSync(
       join(database, "serve.json"),
       JSON.stringify({
@@ -424,6 +461,29 @@ describe("jig doctor hub's webhook checks", () => {
       ["hub:linear-subscription", "warn"],
     ]);
     expect(delivered).toEqual(["http://127.0.0.1:7462/webhooks/github ping"]);
+  });
+
+  test("a delivery log that is not a list warns that it could not be read", async () => {
+    const directory = fresh();
+    const database = join(directory, "..", "data");
+    mkdirSync(database, { recursive: true });
+    rotateWebhookSecret(directory, "github", FRESH, identity);
+    const checks = await webhookDoctorChecks(
+      settingsFor(directory, database),
+      identity,
+      probes({
+        github: async (_app, path) =>
+          path === "/app"
+            ? ok({ permissions: {} })
+            : ok({ message: "not a list" }),
+      }),
+    );
+    expect(
+      checks.find((check) => check.id === "hub:github-subscription"),
+    ).toMatchObject({
+      status: "warn",
+      detail: expect.stringContaining("cannot read the App's delivery log"),
+    });
   });
 
   test("a missing secret, Contents and a failing subscription each fail; with no secret the probe is skipped", async () => {
@@ -471,7 +531,7 @@ describe("jig doctor hub's webhook checks", () => {
     const directory = fresh();
     const database = join(directory, "..", "data");
     mkdirSync(database, { recursive: true });
-    rotateWebhookSecret(directory, "github", false, identity);
+    rotateWebhookSecret(directory, "github", FRESH, identity);
     writeFileSync(
       join(database, "serve.json"),
       JSON.stringify({

@@ -37,6 +37,8 @@ export const WEBHOOK_SOURCES: readonly WebhookSource[] = ["github", "linear"];
 const MOST_SECRETS = 2;
 /** Random bytes in a fresh secret, written as hex. */
 const SECRET_BYTES = 32;
+/** The fewest characters a secret the sender made may have. */
+export const SHORTEST_GIVEN_SECRET = 32;
 
 export type SecretsFailureCode =
   | "absent"
@@ -178,28 +180,48 @@ export interface Rotated {
   readonly live: number;
 }
 
+/** Why `given`, a secret the sender made, cannot be taken; null when it can. */
+function givenSecretFault(given: string): string | null {
+  if (given === "") return "the secret read from standard input is empty";
+  if (/\s/.test(given))
+    return "the secret read from standard input holds whitespace";
+  return given.length < SHORTEST_GIVEN_SECRET
+    ? `the secret read from standard input is ${given.length} characters; a webhook secret is at least ${SHORTEST_GIVEN_SECRET}`
+    : null;
+}
+
+/** What a rotation does: add a fresh secret, add one the sender made, or drop the older. */
+export type Rotation =
+  | { readonly kind: "fresh" }
+  | { readonly kind: "given"; readonly secret: string }
+  | { readonly kind: "finish" };
+
 /**
- * Adds a fresh secret beside the live one, or with `finish` drops the
- * older; refuses a third secret, and a finish with only one live.
+ * Adds a secret beside the live one (a fresh one, or one the sender made,
+ * trimmed), or with `finish` drops the older; refuses a third secret, a
+ * finish with only one live, and a given secret that is empty, holds
+ * whitespace or is shorter than `SHORTEST_GIVEN_SECRET`.
  */
 export function rotateWebhookSecret(
   directory: string,
   source: WebhookSource,
-  finish: boolean,
+  rotation: Rotation,
   identity: Pick<Identity, "uid">,
 ): Outcome<Rotated, RotateFailureCode> {
+  const given = rotation.kind === "given" ? rotation.secret.trim() : null;
+  const fault = given === null ? null : givenSecretFault(given);
+  if (fault !== null) return failed("refused", fault);
   const made = attempt("unreadable", `cannot make ${directory}`, () =>
     mkdirSync(directory, { recursive: true, mode: 0o700 }),
   );
   if (!made.ok) return made;
   const current = readSecrets(directory, source, identity);
-  if (!current.ok && current.failure.code !== "absent")
-    return failed(
-      current.failure.code as RotateFailureCode,
-      current.failure.reason,
-    );
+  if (!current.ok) {
+    const { code, reason, cause } = current.failure;
+    if (code !== "absent") return failed(code, reason, cause);
+  }
   const live = current.ok ? current.value : [];
-  if (finish) {
+  if (rotation.kind === "finish") {
     if (live.length < MOST_SECRETS)
       return failed(
         "refused",
@@ -213,7 +235,12 @@ export function rotateWebhookSecret(
       "refused",
       `${source} has two webhook secrets live already; once the sender signs with the newer, run jig hub rotate webhook ${source} --finish`,
     );
-  const secret = randomBytes(SECRET_BYTES).toString("hex");
+  if (given !== null && live.includes(given))
+    return failed(
+      "refused",
+      `${source} already holds that webhook secret live`,
+    );
+  const secret = given ?? randomBytes(SECRET_BYTES).toString("hex");
   const written = writeSecrets(directory, source, [...live, secret]);
   return written.ok ? ok({ secret, live: live.length + 1 }) : written;
 }
