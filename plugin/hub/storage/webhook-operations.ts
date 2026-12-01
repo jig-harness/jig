@@ -6,21 +6,30 @@
  * was prepared for, and each decision in a statement's condition.
  */
 import { failed, ok } from "../../shared/outcome.ts";
-import { and, eq, inArray, lt, sql } from "../../shared/vendor/drizzle.mjs";
 import {
+  and,
+  eq,
+  inArray,
+  isNotNull,
+  lt,
+  sql,
+} from "../../shared/vendor/drizzle.mjs";
+import {
+  type Admission,
   admitDelivery,
-  holdIssue,
+  admitIssueDelivery,
+  type DeliveryInput,
   indexAdmittedDelivery,
-  purgeIssue,
   readAdmittedDeliveries,
-  readHeldIssue,
+  readRedriveMark,
+  saveRedriveMark,
   takeWebhookSlot,
 } from "../core/webhook-operations.ts";
 import type { StorageOperation } from "../core/storage.ts";
-import type { Implementation } from "./operations.ts";
+import type { HubDatabase, Implementation } from "./operations.ts";
 import {
   admittedDeliveries,
-  heldIssues,
+  redriveMarks,
   webhookBodies,
   webhookDeliveries,
   webhookRates,
@@ -70,66 +79,168 @@ const takeWebhookSlotImpl = implement(
   },
 );
 
-const admitDeliveryImpl = implement(admitDelivery, (db, partition, input) => {
-  if (!isTime(input.receivedAt))
-    return refuse(admitDelivery.name, "receivedAt is no time");
-  const key = {
-    partition,
-    source: input.source,
-    deliveryId: input.deliveryId,
+/** Why a delivery's input cannot be admitted; null when it can. */
+function admissionInputFault(input: DeliveryInput): string | null {
+  if (!isTime(input.receivedAt)) return "receivedAt is no time";
+  if (!Number.isSafeInteger(input.bodyBudget) || input.bodyBudget < 0)
+    return "bodyBudget must be a whole number of bytes, 0 or more";
+  return null;
+}
+
+/**
+ * The statements that admit one delivery to `partition`: its row (one
+ * insert that ignores a held delivery id and a held body hash alike), its
+ * body row in each of three forms (kept; left for a re-read; none, for a
+ * departure), the read that tells a held id from a held body, and the sum
+ * of the bytes the partition's bodies hold.
+ */
+function admissionStatements(
+  db: HubDatabase,
+  partition: string,
+  input: DeliveryInput,
+  issue: string | null,
+  departure: boolean,
+) {
+  const key = { partition, source: input.source, deliveryId: input.deliveryId };
+  const bodyRow = { ...key, issue, receivedAt: input.receivedAt };
+  const keepAs = (body: string | null, size: number, reread: number) =>
+    db
+      .insert(webhookBodies)
+      .values({ ...bodyRow, body, size, reread })
+      .onConflictDoNothing()
+      .prepare();
+  const size = new TextEncoder().encode(input.body).byteLength;
+  return {
+    size,
+    admit: db
+      .insert(webhookDeliveries)
+      .values({
+        ...key,
+        event: input.event,
+        receivedAt: input.receivedAt,
+        bodyHash: input.bodyHash,
+        issue,
+        departure: departure ? 1 : 0,
+      })
+      .onConflictDoNothing()
+      .returning({ id: webhookDeliveries.deliveryId })
+      .prepare(),
+    keep: keepAs(input.body, size, 0),
+    reread: keepAs(null, 0, 1),
+    none: keepAs(null, 0, 0),
+    held: db
+      .select({ id: webhookDeliveries.deliveryId })
+      .from(webhookDeliveries)
+      .where(
+        and(
+          eq(webhookDeliveries.partition, partition),
+          eq(webhookDeliveries.source, input.source),
+          eq(webhookDeliveries.deliveryId, input.deliveryId),
+        ),
+      )
+      .prepare(),
+    total: db
+      .select({
+        bytes: sql<number>`coalesce(sum(${webhookBodies.size}), 0)`,
+      })
+      .from(webhookBodies)
+      .where(eq(webhookBodies.partition, partition))
+      .prepare(),
   };
-  // One statement ignores a held delivery id and a held body hash alike.
-  const admit = db
-    .insert(webhookDeliveries)
-    .values({
-      ...key,
-      event: input.event,
-      receivedAt: input.receivedAt,
-      bodyHash: input.bodyHash,
-      issue: input.issue,
-      departure: input.departure ? 1 : 0,
-    })
-    .onConflictDoNothing()
-    .returning({ id: webhookDeliveries.deliveryId })
-    .prepare();
-  const keep = db
-    .insert(webhookBodies)
-    .values({
-      ...key,
-      body: input.body,
-      issue: input.issue,
-      receivedAt: input.receivedAt,
-    })
-    .onConflictDoNothing()
-    .prepare();
-  const held = db
-    .select({ id: webhookDeliveries.deliveryId })
-    .from(webhookDeliveries)
-    .where(
-      and(
-        eq(webhookDeliveries.partition, partition),
-        eq(webhookDeliveries.source, input.source),
-        eq(webhookDeliveries.deliveryId, input.deliveryId),
-      ),
-    )
-    .prepare();
+}
+
+type AdmissionStatements = ReturnType<typeof admissionStatements>;
+
+/** The statements of `admissionStatements`, as the storage port lists them. */
+function listed(statements: AdmissionStatements) {
+  const { admit, keep, reread, none, held, total } = statements;
+  return [admit, keep, reread, none, held, total];
+}
+
+/**
+ * Runs one admission inside the operation's transaction: the row, then
+ * its body kept when it fits the budget, else none and marked for a
+ * re-read; a departure keeps none. Not admitted, it says which held thing
+ * it met.
+ */
+function runAdmission(
+  statements: AdmissionStatements,
+  budget: number,
+  departure: boolean,
+): { admission: Admission; reread: boolean } {
+  if (statements.admit.all().length === 0)
+    return {
+      admission:
+        statements.held.all().length > 0 ? "duplicate-id" : "replayed-body",
+      reread: false,
+    };
+  if (departure) {
+    statements.none.run();
+    return { admission: "admitted", reread: false };
+  }
+  const bytes = Number(statements.total.all()[0]?.bytes ?? 0);
+  if (bytes + statements.size <= budget) {
+    statements.keep.run();
+    return { admission: "admitted", reread: false };
+  }
+  statements.reread.run();
+  return { admission: "admitted", reread: true };
+}
+
+const admitDeliveryImpl = implement(admitDelivery, (db, partition, input) => {
+  const fault = admissionInputFault(input);
+  if (fault !== null) return refuse(admitDelivery.name, fault);
+  const statements = admissionStatements(db, partition, input, null, false);
   return ok({
-    statements: [admit, keep, held],
-    run: () => {
-      if (admit.all().length > 0) {
-        keep.run();
-        return { admission: "admitted" } as const;
-      }
-      // Not admitted: the id is held, or else the conflict was the body's.
-      return {
-        admission:
-          held.all().length > 0
-            ? ("duplicate-id" as const)
-            : ("replayed-body" as const),
-      };
-    },
+    statements: listed(statements),
+    run: () => runAdmission(statements, input.bodyBudget, false),
   });
 });
+
+const admitIssueDeliveryImpl = implement(
+  admitIssueDelivery,
+  (db, partition, input) => {
+    const fault = admissionInputFault(input);
+    if (fault !== null) return refuse(admitIssueDelivery.name, fault);
+    const { source, issue, place } = input;
+    const ofIssue = and(
+      eq(webhookBodies.partition, partition),
+      eq(webhookBodies.source, source),
+      eq(webhookBodies.issue, issue),
+    );
+    // The hub holds an issue while it keeps a body for it.
+    const holds = db
+      .select({ id: webhookBodies.deliveryId })
+      .from(webhookBodies)
+      .where(and(ofIssue, isNotNull(webhookBodies.body)))
+      .limit(1)
+      .prepare();
+    const purge = db
+      .update(webhookBodies)
+      .set({ body: null, size: 0 })
+      .where(ofIssue)
+      .prepare();
+    const staying = admissionStatements(db, partition, input, issue, false);
+    const leaving = admissionStatements(db, partition, input, issue, true);
+    return ok({
+      statements: [holds, purge, ...listed(staying), ...listed(leaving)],
+      run: () => {
+        if (place !== "served" && holds.all().length === 0)
+          return { admission: "filtered" } as const;
+        const departure = place === "elsewhere";
+        const admitted = runAdmission(
+          departure ? leaving : staying,
+          input.bodyBudget,
+          departure,
+        );
+        // A repeated departure clears again: clearing is right whenever the
+        // issue is outside every served queue.
+        if (departure) purge.run();
+        return { ...admitted, departure };
+      },
+    });
+  },
+);
 
 const indexAdmittedDeliveryImpl = implement(
   indexAdmittedDelivery,
@@ -176,78 +287,44 @@ const readAdmittedDeliveriesImpl = implement(
   },
 );
 
-/** The condition that picks `issue`'s held row in `partition`. */
-function heldKey(partition: string, source: string, issue: string) {
-  return and(
-    eq(heldIssues.partition, partition),
-    eq(heldIssues.source, source),
-    eq(heldIssues.issue, issue),
-  );
-}
-
-const holdIssueImpl = implement(
-  holdIssue,
-  (db, partition, { source, issue, at }) => {
-    if (!isTime(at)) return refuse(holdIssue.name, "at is no time");
-    const hold = db
-      .insert(heldIssues)
-      .values({ partition, source, issue, lastAt: at })
-      .onConflictDoUpdate({
-        target: [heldIssues.partition, heldIssues.source, heldIssues.issue],
-        set: { lastAt: at },
-      })
-      .prepare();
-    return ok({
-      statements: [hold],
-      run: () => {
-        hold.run();
-        return { held: true } as const;
-      },
-    });
-  },
-);
-
-const readHeldIssueImpl = implement(
-  readHeldIssue,
-  (db, partition, { source, issue }) => {
+const readRedriveMarkImpl = implement(
+  readRedriveMark,
+  (db, partition, { source }) => {
     const read = db
-      .select({ issue: heldIssues.issue })
-      .from(heldIssues)
-      .where(heldKey(partition, source, issue))
+      .select({ reachedAt: redriveMarks.reachedAt })
+      .from(redriveMarks)
+      .where(
+        and(
+          eq(redriveMarks.partition, partition),
+          eq(redriveMarks.source, source),
+        ),
+      )
       .prepare();
     return ok({
       statements: [read],
-      run: () => ({ held: read.all().length > 0 }),
+      run: () => ({ reachedAt: read.all()[0]?.reachedAt ?? null }),
     });
   },
 );
 
-const purgeIssueImpl = implement(
-  purgeIssue,
-  (db, partition, { source, issue }) => {
-    const clear = db
-      .update(webhookBodies)
-      .set({ body: null })
-      .where(
-        and(
-          eq(webhookBodies.partition, partition),
-          eq(webhookBodies.source, source),
-          eq(webhookBodies.issue, issue),
-        ),
-      )
-      .returning({ id: webhookBodies.deliveryId })
-      .prepare();
-    const release = db
-      .delete(heldIssues)
-      .where(heldKey(partition, source, issue))
-      .returning({ issue: heldIssues.issue })
+const saveRedriveMarkImpl = implement(
+  saveRedriveMark,
+  (db, partition, { source, reachedAt }) => {
+    if (!isTime(reachedAt))
+      return refuse(saveRedriveMark.name, "reachedAt is no time");
+    const save = db
+      .insert(redriveMarks)
+      .values({ partition, source, reachedAt })
+      .onConflictDoUpdate({
+        target: [redriveMarks.partition, redriveMarks.source],
+        set: { reachedAt },
+        setWhere: lt(redriveMarks.reachedAt, reachedAt),
+      })
+      .returning({ reachedAt: redriveMarks.reachedAt })
       .prepare();
     return ok({
-      statements: [clear, release],
-      run: () => ({
-        cleared: clear.all().length,
-        released: release.all().length > 0,
-      }),
+      statements: [save],
+      run: () => ({ moved: save.all().length > 0 }),
     });
   },
 );
@@ -256,11 +333,11 @@ const purgeIssueImpl = implement(
 export const WEBHOOK_IMPLEMENTATIONS = [
   takeWebhookSlotImpl,
   admitDeliveryImpl,
+  admitIssueDeliveryImpl,
   indexAdmittedDeliveryImpl,
   readAdmittedDeliveriesImpl,
-  holdIssueImpl,
-  readHeldIssueImpl,
-  purgeIssueImpl,
+  readRedriveMarkImpl,
+  saveRedriveMarkImpl,
 ] as unknown as Implementation<unknown, unknown>[];
 
 /** The webhook tables a retention rule may trim, and the time column of each. */
@@ -279,11 +356,6 @@ export const WEBHOOK_TRIMMABLE = {
     table: admittedDeliveries,
     partition: admittedDeliveries.partition,
     columns: { admitted_at: admittedDeliveries.admittedAt },
-  },
-  held_issues: {
-    table: heldIssues,
-    partition: heldIssues.partition,
-    columns: { last_at: heldIssues.lastAt },
   },
   webhook_rates: {
     table: webhookRates,

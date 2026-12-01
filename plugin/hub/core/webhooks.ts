@@ -23,12 +23,19 @@
  *    refused.
  * 5. **Linear queue filter**: a delivery for an issue outside every
  *    served queue is acknowledged and dropped, counted as filtered,
- *    unless the hub holds that issue already: then it is admitted as the
- *    issue's departure, and the bodies held for the issue are cleared in
- *    the same atomic batch.
+ *    unless the hub holds that issue (keeps a body for it): then it is
+ *    admitted as the issue's departure, and the bodies kept for the issue
+ *    are cleared. A delivery that names no team, such as a comment, is
+ *    filtered too unless the hub holds its issue: the hub admits nothing
+ *    it cannot place in a served queue, and the reconciliation sweep
+ *    brings such an issue in. The decision is made in storage, in the
+ *    transaction that writes it (`admitIssueDelivery`).
  * 6. **Admit and acknowledge**: one statement admits the delivery,
  *    ignoring a delivery id or a body the partition already holds, and
- *    the answer goes back at once; the apply job is asked to run soon.
+ *    the answer goes back at once; the apply job is asked to run soon. A
+ *    body that would take its partition past `BODY_BUDGET` is not kept:
+ *    the delivery is admitted by id and marked for an authoritative
+ *    re-read.
  *
  * Nothing is kept in memory between deliveries.
  */
@@ -39,15 +46,14 @@ import type { HubPorts } from "./ports.ts";
 import { codedResponse } from "./routes.ts";
 import type { JobHandler } from "./scheduling.ts";
 import type { HubRequest, HubResponse, RequestHandler } from "./serving.ts";
-import { step } from "./storage.ts";
 import type { UnitContext } from "./unit.ts";
 import {
   type Admission,
   admitDelivery,
-  holdIssue,
+  admitIssueDelivery,
+  type DeliveryInput,
   indexAdmittedDelivery,
-  purgeIssue,
-  readHeldIssue,
+  type IssuePlace,
   takeWebhookSlot,
   type WebhookSource,
 } from "./webhook-operations.ts";
@@ -65,6 +71,8 @@ import { bodyHash, signedBy } from "./webhook-signature.ts";
 export const WEBHOOK_BODY_LIMIT = 25 * 1024 * 1024;
 /** The most deliveries a second one source may send. */
 export const DELIVERIES_PER_SECOND = 100;
+/** The bytes of delivery bodies one partition holds at most: 100 MiB. */
+export const BODY_BUDGET = 100 * 1024 * 1024;
 /** How far a Linear delivery's own timestamp may be from the clock. */
 const LINEAR_TIMESTAMP_SKEW_MS = 60_000;
 
@@ -103,6 +111,8 @@ export interface WebhookIntake {
   ): Promise<Outcome<readonly string[], string>>;
   /** The Linear teams whose issues the hub serves, by key in upper case (`ENG`). */
   readonly linearQueues: readonly string[];
+  /** The bytes of bodies one partition holds at most; `BODY_BUDGET` when absent. */
+  readonly bodyBudget?: number;
 }
 
 /** What became of a delivery, as the answer and the telemetry name it. */
@@ -169,9 +179,27 @@ function refused(
   return ok(codedResponse(status, code, reason));
 }
 
-/** A storage failure as the answer the sender retries or the redrive finds. */
-function unavailable(reason: string): Outcome<HubResponse> {
-  return ok(codedResponse(503, "unavailable", reason));
+/** A storage failure as the answer the sender retries or the redrive finds, counted with its code and reason. */
+function unavailable(
+  ports: Pick<HubPorts, "observability" | "clock">,
+  context: UnitContext,
+  source: WebhookSource,
+  failure: { readonly code: string; readonly reason: string },
+): Outcome<HubResponse> {
+  const at = ports.clock.now();
+  ports.observability.event(context, {
+    name: "hub.webhook.unavailable",
+    at,
+    code: failure.code,
+    fields: { source, outcome: "unavailable", reason: failure.reason },
+  });
+  ports.observability.metric(context, {
+    name: "hub_webhook_deliveries",
+    value: 1,
+    at,
+    labels: { source, outcome: "unavailable" },
+  });
+  return ok(codedResponse(503, "unavailable", failure.reason));
 }
 
 /** The delivery's signature as hex, without its source's prefix; null when it sent none. */
@@ -195,8 +223,38 @@ interface Verified {
 /** A refusal as `verify` answers it. */
 type Refusal = { answer: Outcome<HubResponse> };
 
+/**
+ * A secrets provider that failed (a file another user can read, one that
+ * does not parse or cannot be read): refused 503, and the failure's code
+ * and reason recorded, since no delivery verifies until a person fixes it.
+ */
+function secretsUnavailable(
+  ports: Pick<HubPorts, "observability" | "clock">,
+  context: UnitContext,
+  source: WebhookSource,
+  failure: { readonly code: string; readonly reason: string },
+): Refusal {
+  ports.observability.event(context, {
+    name: "hub.webhook.secrets-unavailable",
+    at: ports.clock.now(),
+    code: failure.code,
+    fields: { source, reason: failure.reason },
+  });
+  return {
+    answer: refused(
+      ports,
+      context,
+      source,
+      503,
+      "secrets-unavailable",
+      `the ${source} webhook secrets cannot be read`,
+    ),
+  };
+}
+
 /** Steps 1 and 2 of the module comment: null when the delivery is bounded and signed, else its refusal. */
 async function authenticate(
+  ports: Pick<HubPorts, "observability" | "clock">,
   intake: WebhookIntake,
   source: WebhookSource,
   context: UnitContext,
@@ -208,7 +266,9 @@ async function authenticate(
   if (request.method !== "POST")
     return refuse(405, "method-not-allowed", "a delivery is a POST");
   const secrets = await intake.secrets(context, source);
-  if (!secrets.ok || secrets.value.length === 0)
+  if (!secrets.ok)
+    return secretsUnavailable(ports, context, source, secrets.failure);
+  if (secrets.value.length === 0)
     return refuse(503, "not-configured", `no ${source} webhook secret is set`);
   const signature = signatureOf(source, request);
   if (signature === null)
@@ -229,7 +289,14 @@ async function verify(
   const refuse = (status: number, code: string, reason: string) => ({
     answer: refused(ports, context, source, status, code, reason),
   });
-  const unsigned = await authenticate(intake, source, context, request, refuse);
+  const unsigned = await authenticate(
+    ports,
+    intake,
+    source,
+    context,
+    request,
+    refuse,
+  );
   if (unsigned !== null) return unsigned;
   const slot = await ports.storage.run(
     context,
@@ -241,7 +308,8 @@ async function verify(
       cap: DELIVERIES_PER_SECOND,
     },
   );
-  if (!slot.ok) return { answer: unavailable(slot.failure.reason) };
+  if (!slot.ok)
+    return { answer: unavailable(ports, context, source, slot.failure) };
   if (!slot.value.taken)
     return refuse(
       429,
@@ -266,13 +334,33 @@ async function applySoon(ports: HubPorts, context: UnitContext): Promise<void> {
       name: "hub.webhook.apply-not-scheduled",
       at: ports.clock.now(),
       code: asked.failure.code,
-      fields: { job: APPLY_JOB },
+      fields: { job: APPLY_JOB, reason: asked.failure.reason },
     });
+}
+
+/** What admitting `verified` stores: its row, its body, its hash and the partition's budget. */
+async function deliveryInput(
+  intake: WebhookIntake,
+  request: HubRequest,
+  { text, deliveryId }: Pick<Verified, "text" | "deliveryId">,
+  source: WebhookSource,
+  event: string,
+): Promise<DeliveryInput> {
+  return {
+    source,
+    deliveryId,
+    event,
+    receivedAt: request.receivedAt,
+    bodyHash: await bodyHash(request.body),
+    body: text,
+    bodyBudget: intake.bodyBudget ?? BODY_BUDGET,
+  };
 }
 
 /** Admits a verified GitHub delivery to its repository's partition, then indexes its id in the directory. */
 async function admitGithub(
   ports: HubPorts,
+  intake: WebhookIntake,
   context: UnitContext,
   request: HubRequest,
   { payload, text, deliveryId }: Verified,
@@ -284,17 +372,14 @@ async function admitGithub(
     return ok(acknowledged(200, "ping", deliveryId));
   }
   const partition = githubPartition(payload);
-  const admitted = await ports.storage.run(context, partition, admitDelivery, {
-    source: "github",
-    deliveryId,
-    event,
-    receivedAt: request.receivedAt,
-    bodyHash: await bodyHash(request.body),
-    body: text,
-    issue: null,
-    departure: false,
-  });
-  if (!admitted.ok) return unavailable(admitted.failure.reason);
+  const admitted = await ports.storage.run(
+    context,
+    partition,
+    admitDelivery,
+    await deliveryInput(intake, request, { text, deliveryId }, "github", event),
+  );
+  if (!admitted.ok)
+    return unavailable(ports, context, "github", admitted.failure);
   const { admission } = admitted.value;
   // The repository's row first, then the directory's index: a stop
   // between them leaves a delivery admitted but not indexed, which fails
@@ -308,7 +393,8 @@ async function admitGithub(
       indexAdmittedDelivery,
       { source: "github", deliveryId, admittedAt: request.receivedAt },
     );
-    if (!indexed.ok) return unavailable(indexed.failure.reason);
+    if (!indexed.ok)
+      return unavailable(ports, context, "github", indexed.failure);
   }
   return finish(ports, context, "github", admission, deliveryId);
 }
@@ -328,70 +414,10 @@ async function finish(
   return ok(acknowledged(202, admission, deliveryId));
 }
 
-/** What the queue filter makes of a Linear delivery: dropped, or kept with its issue and whether it departs. */
-type LinearRoute =
-  | { readonly filtered: true }
-  | {
-      readonly filtered: false;
-      readonly issue: string | null;
-      readonly departure: boolean;
-    };
-
-/**
- * The queue filter (step 5 of the module comment). Whether the hub holds
- * the issue is read before the change; either answer a concurrent
- * delivery races with leaves the store whole, since a departure whose
- * held row is gone clears nothing.
- */
-async function linearRoute(
-  ports: HubPorts,
-  intake: WebhookIntake,
-  context: UnitContext,
-  payload: Payload,
-): Promise<Outcome<LinearRoute, string>> {
-  const { issue, team } = linearSubject(payload);
-  const served = team !== null && intake.linearQueues.includes(team);
-  if (issue === null || served)
-    return ok({ filtered: false, issue, departure: false });
-  const held = await ports.storage.run(
-    context,
-    DIRECTORY_PARTITION,
-    readHeldIssue,
-    { source: "linear", issue },
-  );
-  if (!held.ok) return held;
-  // A team outside every queue moves a held issue out; no team named
-  // says nothing of a move, and the delivery is admitted as it comes.
-  return ok(
-    held.value.held
-      ? { filtered: false, issue, departure: team !== null }
-      : { filtered: true },
-  );
-}
-
-/** The changes that admit a kept Linear delivery: with its issue held, or its content cleared when it departs. */
-async function linearSteps(
-  request: HubRequest,
-  { payload, text, deliveryId }: Verified,
-  { issue, departure }: { issue: string | null; departure: boolean },
-) {
-  const admit = step(admitDelivery, {
-    source: "linear",
-    deliveryId,
-    event: linearEvent(payload),
-    receivedAt: request.receivedAt,
-    bodyHash: await bodyHash(request.body),
-    body: departure ? null : text,
-    issue,
-    departure,
-  });
-  if (issue === null) return [admit] as const;
-  return departure
-    ? ([admit, step(purgeIssue, { source: "linear", issue })] as const)
-    : ([
-        admit,
-        step(holdIssue, { source: "linear", issue, at: request.receivedAt }),
-      ] as const);
+/** Where a Linear delivery's team puts its issue, by the served queues. */
+function placeOf(intake: WebhookIntake, team: string | null): IssuePlace {
+  if (team === null) return "unnamed";
+  return intake.linearQueues.includes(team) ? "served" : "elsewhere";
 }
 
 /** Whether a Linear delivery's own timestamp is within the skew of the clock. */
@@ -419,25 +445,56 @@ async function admitLinear(
       "stale-delivery",
       "the delivery's timestamp is more than a minute from the hub's clock",
     );
-  const route = await linearRoute(ports, intake, context, verified.payload);
-  if (!route.ok) return unavailable(route.failure.reason);
-  if (route.value.filtered) {
+  const { issue, team } = linearSubject(verified.payload);
+  const input = await deliveryInput(
+    intake,
+    request,
+    verified,
+    "linear",
+    linearEvent(verified.payload),
+  );
+  if (issue === null) {
+    const admitted = await ports.storage.run(
+      context,
+      DIRECTORY_PARTITION,
+      admitDelivery,
+      input,
+    );
+    if (!admitted.ok)
+      return unavailable(ports, context, "linear", admitted.failure);
+    return finish(
+      ports,
+      context,
+      "linear",
+      admitted.value.admission,
+      verified.deliveryId,
+    );
+  }
+  // The queue filter (step 5) is decided in the transaction that writes
+  // it, so two deliveries for one issue never both act on a stale reading
+  // of whether the hub holds it. Deliveries arriving out of order (one
+  // sent before a move out arriving after it) are not told apart here:
+  // the reconciliation sweep corrects what that leaves.
+  const decided = await ports.storage.run(
+    context,
+    DIRECTORY_PARTITION,
+    admitIssueDelivery,
+    { ...input, issue, place: placeOf(intake, team) },
+  );
+  if (!decided.ok)
+    return unavailable(ports, context, "linear", decided.failure);
+  const outcome = decided.value;
+  if (outcome.admission === "filtered") {
     count(ports, context, "linear", "filtered");
     return ok(acknowledged(200, "filtered", verified.deliveryId));
   }
-  const { departure } = route.value;
-  const batch = await ports.storage.batch(
-    context,
-    DIRECTORY_PARTITION,
-    await linearSteps(request, verified, route.value),
-  );
-  if (!batch.ok) return unavailable(batch.failure.reason);
-  const { admission } = batch.value[0];
   return finish(
     ports,
     context,
     "linear",
-    departure && admission === "admitted" ? "departure" : admission,
+    outcome.departure && outcome.admission === "admitted"
+      ? "departure"
+      : outcome.admission,
     verified.deliveryId,
   );
 }
@@ -452,7 +509,7 @@ function intakeHandler(
     const checked = await verify(ports, intake, source, context, request);
     if ("answer" in checked) return checked.answer;
     return source === "github"
-      ? admitGithub(ports, context, request, checked.verified)
+      ? admitGithub(ports, intake, context, request, checked.verified)
       : admitLinear(ports, intake, context, request, checked.verified);
   };
 }

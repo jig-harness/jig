@@ -7,11 +7,11 @@
 import { describe, expect, test } from "bun:test";
 import {
   admitDelivery,
-  holdIssue,
+  admitIssueDelivery,
   indexAdmittedDelivery,
-  purgeIssue,
   readAdmittedDeliveries,
-  readHeldIssue,
+  readRedriveMark,
+  saveRedriveMark,
   takeWebhookSlot,
   trimExpired,
 } from "../../core/operations.ts";
@@ -20,7 +20,6 @@ import {
   repositoryPartition,
 } from "../../core/partitions.ts";
 import type { StoragePort } from "../../core/storage.ts";
-import { step } from "../../core/storage.ts";
 import type { UnitContext } from "../../core/unit.ts";
 
 const P = repositoryPartition("acme/widgets");
@@ -35,8 +34,12 @@ export interface WebhookSample {
 
 const ADMITTED_KEY =
   "admitted_deliveries USING INDEX sqlite_autoindex_admitted_deliveries_1 (partition=? AND source=? AND delivery_id=?)";
-const HELD_KEY =
-  "held_issues USING INDEX sqlite_autoindex_held_issues_1 (partition=? AND source=? AND issue=?)";
+const ISSUE_BODIES =
+  "webhook_bodies USING INDEX webhook_bodies_issue (partition=? AND source=? AND issue=?)";
+const DELIVERY_KEY =
+  "webhook_deliveries USING INDEX sqlite_autoindex_webhook_deliveries_1 (partition=? AND source=? AND delivery_id=?)";
+const BODY_SIZES =
+  "webhook_bodies USING INDEX webhook_bodies_size (partition=?)";
 
 const DELIVERY = {
   source: "github",
@@ -45,9 +48,22 @@ const DELIVERY = {
   receivedAt: T0,
   bodyHash: "hash-1",
   body: '{"a":1}',
-  issue: null,
-  departure: false,
+  bodyBudget: 1024,
 };
+
+/** A Linear delivery about `issue`, from where `place` says. */
+const ISSUE_DELIVERY = (
+  deliveryId: string,
+  issue: string,
+  place: "served" | "elsewhere" | "unnamed",
+) => ({
+  ...DELIVERY,
+  source: "linear",
+  deliveryId,
+  bodyHash: deliveryId,
+  issue,
+  place,
+});
 
 /** One sample per webhook operation; an upsert or insert by its key shows no plan. */
 export const WEBHOOK_SAMPLES: Record<string, readonly WebhookSample[]> = {
@@ -62,9 +78,22 @@ export const WEBHOOK_SAMPLES: Record<string, readonly WebhookSample[]> = {
     {
       partition: P,
       input: DELIVERY,
-      // The inserts show no plan; telling a held id from a held body does.
+      // The inserts show no plan; telling a held id from a held body,
+      // and summing the partition's bodies, do.
+      searches: [DELIVERY_KEY, BODY_SIZES],
+    },
+  ],
+  admitIssueDelivery: [
+    {
+      partition: DIRECTORY_PARTITION,
+      input: ISSUE_DELIVERY("l-1", "issue-1", "elsewhere"),
       searches: [
-        "webhook_deliveries USING INDEX sqlite_autoindex_webhook_deliveries_1 (partition=? AND source=? AND delivery_id=?)",
+        ISSUE_BODIES,
+        ISSUE_BODIES,
+        DELIVERY_KEY,
+        BODY_SIZES,
+        DELIVERY_KEY,
+        BODY_SIZES,
       ],
     },
   ],
@@ -82,28 +111,20 @@ export const WEBHOOK_SAMPLES: Record<string, readonly WebhookSample[]> = {
       searches: [ADMITTED_KEY],
     },
   ],
-  holdIssue: [
+  readRedriveMark: [
     {
       partition: DIRECTORY_PARTITION,
-      input: { source: "linear", issue: "issue-1", at: T0 },
-      searches: [],
-    },
-  ],
-  readHeldIssue: [
-    {
-      partition: DIRECTORY_PARTITION,
-      input: { source: "linear", issue: "issue-1" },
-      searches: [HELD_KEY],
-    },
-  ],
-  purgeIssue: [
-    {
-      partition: DIRECTORY_PARTITION,
-      input: { source: "linear", issue: "issue-1" },
+      input: { source: "github" },
       searches: [
-        "webhook_bodies USING INDEX webhook_bodies_issue (partition=? AND source=? AND issue=?)",
-        HELD_KEY,
+        "redrive_marks USING INDEX sqlite_autoindex_redrive_marks_1 (partition=? AND source=?)",
       ],
+    },
+  ],
+  saveRedriveMark: [
+    {
+      partition: DIRECTORY_PARTITION,
+      input: { source: "github", reachedAt: T0 },
+      searches: [],
     },
   ],
 };
@@ -113,7 +134,6 @@ export const WEBHOOK_TRIM_SAMPLES: readonly WebhookSample[] = [
   ["webhook_deliveries", "received_at", "webhook_deliveries_received"],
   ["webhook_bodies", "applied_at", "webhook_bodies_applied"],
   ["admitted_deliveries", "admitted_at", "admitted_deliveries_admitted"],
-  ["held_issues", "last_at", "held_issues_last"],
   ["webhook_rates", "second_at", "webhook_rates_second"],
 ].map(([table, column, index]) => ({
   partition: P,
@@ -168,12 +188,15 @@ export function webhookContract(store: () => { storage: StoragePort }): void {
       const { storage } = store();
       const admit = (input: typeof DELIVERY) =>
         storage.run(context(), P, admitDelivery, input);
-      expect(value(await admit(DELIVERY))).toEqual({ admission: "admitted" });
+      const admitted = { admission: "admitted", reread: false } as const;
+      expect(value(await admit(DELIVERY))).toEqual(admitted);
       expect(value(await admit({ ...DELIVERY, bodyHash: "other" }))).toEqual({
         admission: "duplicate-id",
+        reread: false,
       });
       expect(value(await admit({ ...DELIVERY, deliveryId: "d-2" }))).toEqual({
         admission: "replayed-body",
+        reread: false,
       });
       // Another partition holds its own deliveries.
       const elsewhere = await storage.run(
@@ -182,7 +205,32 @@ export function webhookContract(store: () => { storage: StoragePort }): void {
         admitDelivery,
         DELIVERY,
       );
-      expect(value(elsewhere)).toEqual({ admission: "admitted" });
+      expect(value(elsewhere)).toEqual(admitted);
+    });
+
+    test("a body that would take its partition past the budget is not kept, and is marked for a re-read", async () => {
+      const { storage } = store();
+      const admit = (deliveryId: string, body: string) =>
+        storage.run(context(), P, admitDelivery, {
+          ...DELIVERY,
+          deliveryId,
+          bodyHash: deliveryId,
+          body,
+          bodyBudget: 10,
+        });
+      expect(value(await admit("d-1", "123456"))).toEqual({
+        admission: "admitted",
+        reread: false,
+      });
+      // 6 bytes held, 5 more would make 11.
+      expect(value(await admit("d-2", "12345"))).toEqual({
+        admission: "admitted",
+        reread: true,
+      });
+      expect(value(await admit("d-3", "1234"))).toEqual({
+        admission: "admitted",
+        reread: false,
+      });
     });
 
     test("the directory's index ignores a held id and reads back only the ids it holds", async () => {
@@ -212,36 +260,75 @@ export function webhookContract(store: () => { storage: StoragePort }): void {
       expect(value(none)).toEqual([]);
     });
 
-    test("a held issue's purge clears its bodies, keeps others', and forgets the issue", async () => {
+    test("an issue delivery is filtered unless served or held, and a held issue's move out clears its bodies", async () => {
       const { storage } = store();
-      const linear = (deliveryId: string, issue: string) => ({
-        ...DELIVERY,
-        source: "linear",
-        deliveryId,
-        bodyHash: deliveryId,
-        issue,
+      const admit = (
+        deliveryId: string,
+        issue: string,
+        place: "served" | "elsewhere" | "unnamed",
+      ) =>
+        storage
+          .run(
+            context(),
+            DIRECTORY_PARTITION,
+            admitIssueDelivery,
+            ISSUE_DELIVERY(deliveryId, issue, place),
+          )
+          .then(value);
+      expect(await admit("l-0", "issue-1", "unnamed")).toEqual({
+        admission: "filtered",
       });
-      const admitted = await storage.batch(context(), DIRECTORY_PARTITION, [
-        step(admitDelivery, linear("l-1", "issue-1")),
-        step(admitDelivery, linear("l-2", "issue-2")),
-        step(holdIssue, { source: "linear", issue: "issue-1", at: T0 }),
-      ]);
-      expect(admitted.ok).toBe(true);
-      const held = (issue: string) =>
-        storage.run(context(), DIRECTORY_PARTITION, readHeldIssue, {
-          source: "linear",
-          issue,
-        });
-      expect(value(await held("issue-1")).held).toBe(true);
-      expect(value(await held("issue-2")).held).toBe(false);
-      const purged = await storage.run(
-        context(),
-        DIRECTORY_PARTITION,
-        purgeIssue,
-        { source: "linear", issue: "issue-1" },
-      );
-      expect(value(purged)).toEqual({ cleared: 1, released: true });
-      expect(value(await held("issue-1")).held).toBe(false);
+      expect(await admit("l-1", "issue-1", "served")).toEqual({
+        admission: "admitted",
+        reread: false,
+        departure: false,
+      });
+      expect(await admit("l-2", "issue-2", "served")).toMatchObject({
+        admission: "admitted",
+      });
+      expect(await admit("l-3", "issue-1", "unnamed")).toEqual({
+        admission: "admitted",
+        reread: false,
+        departure: false,
+      });
+      expect(await admit("l-4", "issue-1", "elsewhere")).toEqual({
+        admission: "admitted",
+        reread: false,
+        departure: true,
+      });
+      // Its bodies are cleared, issue-2's kept; and it is no longer held.
+      expect(await admit("l-5", "issue-1", "elsewhere")).toEqual({
+        admission: "filtered",
+      });
+      expect(await admit("l-6", "issue-2", "elsewhere")).toMatchObject({
+        departure: true,
+      });
+      expect(await admit("l-7", "issue-2", "unnamed")).toEqual({
+        admission: "filtered",
+      });
+    });
+
+    test("the redrive mark moves only forward", async () => {
+      const { storage } = store();
+      const read = () =>
+        storage
+          .run(context(), DIRECTORY_PARTITION, readRedriveMark, {
+            source: "github",
+          })
+          .then(value);
+      const save = (reachedAt: number) =>
+        storage
+          .run(context(), DIRECTORY_PARTITION, saveRedriveMark, {
+            source: "github",
+            reachedAt,
+          })
+          .then(value);
+      expect(await read()).toEqual({ reachedAt: null });
+      expect(await save(T0)).toEqual({ moved: true });
+      expect(await save(T0 - 1)).toEqual({ moved: false });
+      expect(await read()).toEqual({ reachedAt: T0 });
+      expect(await save(T0 + 1)).toEqual({ moved: true });
+      expect(await read()).toEqual({ reachedAt: T0 + 1 });
     });
 
     test("a body is trimmed only once it was applied, and a delivery id by its arrival", async () => {
@@ -261,7 +348,7 @@ export function webhookContract(store: () => { storage: StoragePort }): void {
       ).toBe(1);
       expect(
         value(await storage.run(context(), P, admitDelivery, DELIVERY)),
-      ).toEqual({ admission: "admitted" });
+      ).toEqual({ admission: "admitted", reread: false });
     });
   });
 }

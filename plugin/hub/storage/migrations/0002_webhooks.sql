@@ -7,20 +7,20 @@ CREATE TABLE `admitted_deliveries` (
 );
 --> statement-breakpoint
 CREATE INDEX `admitted_deliveries_admitted` ON `admitted_deliveries` (`partition`,`admitted_at`);--> statement-breakpoint
-CREATE TABLE `held_issues` (
+CREATE TABLE `redrive_marks` (
 	`partition` text NOT NULL,
 	`source` text NOT NULL,
-	`issue` text NOT NULL,
-	`last_at` integer NOT NULL,
-	PRIMARY KEY(`partition`, `source`, `issue`)
+	`reached_at` integer NOT NULL,
+	PRIMARY KEY(`partition`, `source`)
 );
 --> statement-breakpoint
-CREATE INDEX `held_issues_last` ON `held_issues` (`partition`,`last_at`);--> statement-breakpoint
 CREATE TABLE `webhook_bodies` (
 	`partition` text NOT NULL,
 	`source` text NOT NULL,
 	`delivery_id` text NOT NULL,
 	`body` text,
+	`size` integer NOT NULL,
+	`reread` integer NOT NULL,
 	`issue` text,
 	`received_at` integer NOT NULL,
 	`applied_at` integer,
@@ -28,6 +28,7 @@ CREATE TABLE `webhook_bodies` (
 );
 --> statement-breakpoint
 CREATE INDEX `webhook_bodies_applied` ON `webhook_bodies` (`partition`,`applied_at`);--> statement-breakpoint
+CREATE INDEX `webhook_bodies_size` ON `webhook_bodies` (`partition`,`size`);--> statement-breakpoint
 CREATE INDEX `webhook_bodies_issue` ON `webhook_bodies` (`partition`,`source`,`issue`);--> statement-breakpoint
 CREATE TABLE `webhook_deliveries` (
 	`partition` text NOT NULL,

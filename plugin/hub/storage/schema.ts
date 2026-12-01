@@ -110,8 +110,12 @@ export const webhookDeliveries = sqliteTable(
 
 /**
  * An admitted delivery's body, until it is applied and 24 hours after;
- * a body never applied stays. A Linear issue that leaves every served
- * queue has its bodies cleared (`body` null).
+ * a body never applied stays. `size` is the body's length in bytes, 0
+ * when none is kept, so a partition's held bodies are summed from an
+ * index. A delivery whose body would take its partition past its budget
+ * keeps none and is marked for an authoritative re-read (`reread` 1). A
+ * tracker issue holding a kept body is an issue the hub holds; when it
+ * leaves every served queue its bodies are cleared (`body` null).
  */
 export const webhookBodies = sqliteTable(
   "webhook_bodies",
@@ -120,6 +124,8 @@ export const webhookBodies = sqliteTable(
     source: text("source").notNull(),
     deliveryId: text("delivery_id").notNull(),
     body: text("body"),
+    size: integer("size").notNull(),
+    reread: integer("reread").notNull(),
     issue: text("issue"),
     receivedAt: integer("received_at").notNull(),
     appliedAt: integer("applied_at"),
@@ -127,6 +133,7 @@ export const webhookBodies = sqliteTable(
   (table) => [
     primaryKey({ columns: [table.partition, table.source, table.deliveryId] }),
     index("webhook_bodies_applied").on(table.partition, table.appliedAt),
+    index("webhook_bodies_size").on(table.partition, table.size),
     index("webhook_bodies_issue").on(
       table.partition,
       table.source,
@@ -155,26 +162,6 @@ export const admittedDeliveries = sqliteTable(
 );
 
 /**
- * A tracker issue the hub holds deliveries for, by the issue's own id
- * (which survives its move to another team): a delivery for it from
- * outside every served queue is admitted as its departure rather than
- * dropped. Kept 7 days since its last delivery.
- */
-export const heldIssues = sqliteTable(
-  "held_issues",
-  {
-    partition: text("partition").notNull(),
-    source: text("source").notNull(),
-    issue: text("issue").notNull(),
-    lastAt: integer("last_at").notNull(),
-  },
-  (table) => [
-    primaryKey({ columns: [table.partition, table.source, table.issue] }),
-    index("held_issues_last").on(table.partition, table.lastAt),
-  ],
-);
-
-/**
  * How many deliveries a source sent in one second, so the webhook
  * listener admits at most its cap a second without memory shared between
  * requests. Kept a minute.
@@ -191,4 +178,20 @@ export const webhookRates = sqliteTable(
     primaryKey({ columns: [table.partition, table.source, table.secondAt] }),
     index("webhook_rates_second").on(table.partition, table.secondAt),
   ],
+);
+
+/**
+ * How far back the redrive job has read a source's delivery log: the
+ * newest delivery time a finished run reached, so the next run looks back
+ * only to it, less a margin. One row per source in the directory, moved
+ * only forward.
+ */
+export const redriveMarks = sqliteTable(
+  "redrive_marks",
+  {
+    partition: text("partition").notNull(),
+    source: text("source").notNull(),
+    reachedAt: integer("reached_at").notNull(),
+  },
+  (table) => [primaryKey({ columns: [table.partition, table.source] })],
 );

@@ -76,10 +76,11 @@ export async function githubHeaders(
   };
 }
 
-/** Intake over a fresh database, serving both sources with `queues` as Linear's. */
+/** Intake over a fresh database, serving both sources with `queues` as Linear's, and `bodyBudget` bytes of bodies a partition when given. */
 export function intakeHarness(
   queues: readonly string[] = ["ENG"],
   provider?: (source: WebhookSource) => Outcome<readonly string[], string>,
+  bodyBudget?: number,
 ): IntakeHarness {
   const scratch = mkdtempSync(join(tmpdir(), "hub-intake-"));
   const opened = openHubSqlite(join(scratch, "hub.sqlite"));
@@ -113,6 +114,7 @@ export function intakeHarness(
     ): Promise<Outcome<readonly string[], string>> =>
       provider === undefined ? ok(secrets[source]) : provider(source),
     linearQueues: queues,
+    ...(bodyBudget === undefined ? {} : { bodyBudget }),
   });
   const handler = listenerHandlers({
     ...emptyRoutes(),

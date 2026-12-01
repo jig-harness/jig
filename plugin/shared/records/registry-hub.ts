@@ -49,7 +49,7 @@ export const HUB: RecordKind[] = [
   hubTable(
     "hub-webhook-body",
     "webhook_bodies",
-    "An admitted delivery's body, read by the unit that applies it to the world view. Kept until it is applied and 24 hours after; a body never applied stays. Cleared when its tracker issue leaves every served queue.",
+    "An admitted delivery's body and its size in bytes, read by the unit that applies it to the world view. A partition holds at most 100 MiB of bodies; a delivery whose body would pass that keeps none and is marked for an authoritative re-read. A tracker issue with a kept body is one the hub holds. Kept until it is applied and 24 hours after; a body never applied stays. Cleared when its tracker issue leaves every served queue.",
   ),
   hubTable(
     "hub-admitted-delivery",
@@ -57,13 +57,13 @@ export const HUB: RecordKind[] = [
     "The directory's index of admitted forge delivery ids, whichever repository admitted them. The redrive job asks the forge to send again only a failed delivery this index does not hold. Kept 7 days.",
   ),
   hubTable(
-    "hub-held-issue",
-    "held_issues",
-    "A tracker issue the hub admitted a delivery for, by the issue's own id: a later delivery for it from outside every served queue is admitted as the issue's departure, and its bodies are cleared, rather than dropped. Kept 7 days since its last delivery.",
-  ),
-  hubTable(
     "hub-webhook-rate",
     "webhook_rates",
     "How many deliveries one source sent in one second, counted by one conditional statement, so the webhook listener admits at most its cap a second and answers 429 above it. Kept a minute.",
+  ),
+  hubTable(
+    "hub-redrive-mark",
+    "redrive_marks",
+    "How far back the redrive job read the forge's delivery log: the newest delivery time a finished run reached, so the next run looks back only to it, less a margin. One row per source in the directory, moved only forward and never trimmed.",
   ),
 ];

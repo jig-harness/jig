@@ -4,6 +4,9 @@
  * Linear queue filter with its departures.
  */
 import { afterEach, describe, expect, test } from "bun:test";
+import { failed, ok } from "../../../shared/outcome.ts";
+import { DIRECTORY_PARTITION } from "../partitions.ts";
+import { TRIM_JOB, trimmingHandler } from "../trimming.ts";
 import { DELIVERIES_PER_SECOND, WEBHOOK_BODY_LIMIT } from "../webhooks.ts";
 import {
   githubHeaders,
@@ -66,6 +69,45 @@ describe("verify first", () => {
     expect(answered.status).toBe(503);
     expect(answered.body.error?.code).toBe("not-configured");
   });
+
+  test("a secrets provider that fails refuses with its own code, and records the failure", async () => {
+    harness = intakeHarness(["ENG"], () =>
+      failed("exposed", "the secrets file is readable by others"),
+    );
+    const answered = await harness.github(push(1), "d-1");
+    expect(answered.status).toBe(503);
+    expect(answered.body.error?.code).toBe("secrets-unavailable");
+    expect(
+      harness.events.find(
+        (event) => event.name === "hub.webhook.secrets-unavailable",
+      ),
+    ).toMatchObject({
+      code: "exposed",
+      fields: {
+        source: "github",
+        reason: "the secrets file is readable by others",
+      },
+    });
+  });
+
+  test("a store that fails answers 503 and records the failure", async () => {
+    harness = intakeHarness();
+    Object.assign(harness.ports, {
+      storage: {
+        ...harness.ports.storage,
+        run: async () => failed("unavailable", "the store is locked"),
+      },
+    });
+    const answered = await harness.github(push(1), "d-1");
+    expect(answered.status).toBe(503);
+    expect(answered.body.error?.code).toBe("unavailable");
+    expect(
+      harness.events.find((event) => event.name === "hub.webhook.unavailable"),
+    ).toMatchObject({
+      code: "unavailable",
+      fields: { source: "github", reason: "the store is locked" },
+    });
+  });
 });
 
 describe("admit once", () => {
@@ -104,6 +146,25 @@ describe("admit once", () => {
     expect(
       harness.ports.calls.filter((call) => call.call === "scheduling.runSoon"),
     ).toHaveLength(1);
+  });
+
+  test("a body that would take its partition past the budget is admitted by id, kept for a re-read", async () => {
+    const size = JSON.stringify(push(1)).length;
+    harness = intakeHarness(["ENG"], undefined, size + 10);
+    expect((await harness.github(push(1), "d-1")).status).toBe(202);
+    const over = await harness.github(push(2), "d-2");
+    expect(over.body.outcome).toBe("admitted");
+    expect(
+      harness
+        .rows("webhook_bodies")
+        .map((row) => [row.delivery_id, row.body === null, row.reread]),
+    ).toEqual([
+      ["d-1", false, 0],
+      ["d-2", true, 1],
+    ]);
+    expect(
+      harness.rows("webhook_deliveries").map((row) => row.delivery_id),
+    ).toEqual(["d-1", "d-2"]);
   });
 
   test("a delivery with no repository is kept in the directory; a ping is acknowledged and not admitted", async () => {
@@ -231,9 +292,6 @@ describe("Linear", () => {
       data: { id: "comment-1", body: "Looks good", issueId: "issue-uuid-1" },
     };
     expect((await harness.linear(comment, "l-2")).status).toBe(202);
-    expect(harness.rows("held_issues")).toEqual([
-      expect.objectContaining({ issue: "issue-uuid-1" }),
-    ]);
     const moved = await harness.linear(issue("OPS", 3), "l-3");
     expect(moved).toEqual({
       status: 202,
@@ -252,11 +310,39 @@ describe("Linear", () => {
         .filter((row) => row.departure === 1)
         .map((row) => row.delivery_id),
     ).toEqual(["l-3"]);
-    expect(harness.rows("held_issues")).toEqual([]);
     // Once it has left, a further delivery from outside is filtered.
     expect((await harness.linear(issue("OPS", 4), "l-4")).body.outcome).toBe(
       "filtered",
     );
+  });
+
+  test("an issue stays held while its content is kept: past 7 days and a trim, its move out still purges", async () => {
+    harness = intakeHarness(["ENG"]);
+    expect((await harness.linear(issue("ENG"), "l-1")).status).toBe(202);
+    harness.ports.advance(8 * 24 * 60 * 60 * 1000);
+    const trim = trimmingHandler(harness.ports, {
+      partitions: async () => ok([DIRECTORY_PARTITION]),
+    });
+    expect(
+      await trim(
+        {
+          unit: "job:trim",
+          signal: new AbortController().signal,
+          deadlineAt: Number.MAX_SAFE_INTEGER,
+        },
+        { job: TRIM_JOB, dueAt: 0 },
+      ),
+    ).toEqual(ok(undefined));
+    // The delivery's row is trimmed; its body, never applied, stays.
+    expect(harness.rows("webhook_deliveries")).toEqual([]);
+    const moved = await harness.linear(issue("OPS", 3), "l-2");
+    expect(moved.body.outcome).toBe("departure");
+    expect(
+      harness.rows("webhook_bodies").map((row) => [row.delivery_id, row.body]),
+    ).toEqual([
+      ["l-1", null],
+      ["l-2", null],
+    ]);
   });
 
   test("a delivery about no issue is admitted", async () => {

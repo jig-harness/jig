@@ -3,7 +3,7 @@
  * ([design/control-plane.md § The world view: events first, reconciled](../../../design/control-plane.md#the-world-view-events-first-reconciled)):
  * the per-second rate slot, the admission of one delivery, the
  * directory's index of admitted forge delivery ids the redrive reads, and
- * the tracker issues the hub holds deliveries for. Each is declared here
+ * the mark of how far back the redrive last read. Each is declared here
  * by its name, its kind, its input and its result; the storage
  * implementation (`plugin/hub/storage/webhook-operations.ts`) holds the
  * one query behind each.
@@ -26,25 +26,60 @@ export const takeWebhookSlot = operation<
 /** What admitting a delivery did. */
 export type Admission = "admitted" | "duplicate-id" | "replayed-body";
 
+/** A delivery to admit, with the most bytes of bodies its partition may hold. */
+export interface DeliveryInput {
+  readonly source: string;
+  readonly deliveryId: string;
+  readonly event: string;
+  readonly receivedAt: number;
+  readonly bodyHash: string;
+  readonly body: string;
+  /**
+   * The bytes of bodies the partition may hold: a delivery whose body
+   * would take the partition past it is admitted by id with no body kept,
+   * and marked for an authoritative re-read.
+   */
+  readonly bodyBudget: number;
+}
+
+/** What admitting a delivery did, and whether its body was left for a re-read. */
+export interface Admitted {
+  readonly admission: Admission;
+  readonly reread: boolean;
+}
+
 /**
- * Admits one delivery: its row and its body, in one statement each that
- * ignores a delivery id or a body hash the partition already holds. A
- * delivery not admitted says which it met. `body` is null for a delivery
- * whose content is not kept (an issue's departure).
+ * Admits one delivery about no tracker issue: its row and its body in one
+ * transaction, the row by one statement that ignores a delivery id or a
+ * body hash the partition already holds. A delivery not admitted says
+ * which it met.
  */
-export const admitDelivery = operation<
-  {
-    source: string;
-    deliveryId: string;
-    event: string;
-    receivedAt: number;
-    bodyHash: string;
-    body: string | null;
-    issue: string | null;
-    departure: boolean;
-  },
-  { admission: Admission }
->("admitDelivery", "change");
+export const admitDelivery = operation<DeliveryInput, Admitted>(
+  "admitDelivery",
+  "change",
+);
+
+/** Where a tracker delivery's issue is: in a served queue, in another named queue, or in none it names. */
+export type IssuePlace = "served" | "elsewhere" | "unnamed";
+
+/**
+ * Admits, departs or filters one delivery about tracker issue `issue`, in
+ * one transaction that decides against what the partition holds:
+ *
+ * - `served`: admitted with its body.
+ * - otherwise, when the partition keeps no body for the issue (the hub
+ *   does not hold it): filtered, and nothing is written.
+ * - `elsewhere` and held: the issue left every served queue, so the
+ *   delivery is admitted as its departure with no body, and every body
+ *   kept for the issue is cleared.
+ * - `unnamed` and held: admitted with its body, since naming no queue says
+ *   nothing of a move.
+ */
+export const admitIssueDelivery = operation<
+  DeliveryInput & { readonly issue: string; readonly place: IssuePlace },
+  | { readonly admission: "filtered" }
+  | (Admitted & { readonly departure: boolean })
+>("admitIssueDelivery", "change");
 
 /** Records in the directory that `deliveryId` was admitted; a held id is ignored. */
 export const indexAdmittedDelivery = operation<
@@ -58,23 +93,14 @@ export const readAdmittedDeliveries = operation<
   string[]
 >("readAdmittedDeliveries", "read");
 
-/** Notes that the hub holds deliveries for `issue`, as of `at`. */
-export const holdIssue = operation<
-  { source: string; issue: string; at: number },
-  { held: true }
->("holdIssue", "change");
+/** The newest delivery time a finished redrive run reached in `source`'s log; null before the first. */
+export const readRedriveMark = operation<
+  { source: string },
+  { reachedAt: number | null }
+>("readRedriveMark", "read");
 
-/** Whether the hub holds deliveries for `issue`. */
-export const readHeldIssue = operation<
-  { source: string; issue: string },
-  { held: boolean }
->("readHeldIssue", "read");
-
-/**
- * Clears every body the partition holds for `issue` and forgets that the
- * hub holds it: the issue left every served queue, so its content goes.
- */
-export const purgeIssue = operation<
-  { source: string; issue: string },
-  { cleared: number; released: boolean }
->("purgeIssue", "change");
+/** Moves `source`'s redrive mark forward to `reachedAt`; an earlier time leaves it. */
+export const saveRedriveMark = operation<
+  { source: string; reachedAt: number },
+  { moved: boolean }
+>("saveRedriveMark", "change");

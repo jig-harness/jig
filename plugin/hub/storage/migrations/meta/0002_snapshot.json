@@ -1,7 +1,7 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "cb837942-ac5c-40f8-8df1-cb681ee9ceb7",
+  "id": "2ee480dc-dca6-42fd-9a43-90c4a7304edd",
   "prevId": "c1019fe3-fb4a-4969-9605-c7a48da0a8be",
   "tables": {
     "admitted_deliveries": {
@@ -48,55 +48,6 @@
         "admitted_deliveries_partition_source_delivery_id_pk": {
           "columns": ["partition", "source", "delivery_id"],
           "name": "admitted_deliveries_partition_source_delivery_id_pk"
-        }
-      },
-      "uniqueConstraints": {},
-      "checkConstraints": {}
-    },
-    "held_issues": {
-      "name": "held_issues",
-      "columns": {
-        "partition": {
-          "name": "partition",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "source": {
-          "name": "source",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "issue": {
-          "name": "issue",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "last_at": {
-          "name": "last_at",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        }
-      },
-      "indexes": {
-        "held_issues_last": {
-          "name": "held_issues_last",
-          "columns": ["partition", "last_at"],
-          "isUnique": false
-        }
-      },
-      "foreignKeys": {},
-      "compositePrimaryKeys": {
-        "held_issues_partition_source_issue_pk": {
-          "columns": ["partition", "source", "issue"],
-          "name": "held_issues_partition_source_issue_pk"
         }
       },
       "uniqueConstraints": {},
@@ -279,6 +230,42 @@
       "uniqueConstraints": {},
       "checkConstraints": {}
     },
+    "redrive_marks": {
+      "name": "redrive_marks",
+      "columns": {
+        "partition": {
+          "name": "partition",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "source": {
+          "name": "source",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "reached_at": {
+          "name": "reached_at",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {},
+      "compositePrimaryKeys": {
+        "redrive_marks_partition_source_pk": {
+          "columns": ["partition", "source"],
+          "name": "redrive_marks_partition_source_pk"
+        }
+      },
+      "uniqueConstraints": {},
+      "checkConstraints": {}
+    },
     "webhook_bodies": {
       "name": "webhook_bodies",
       "columns": {
@@ -310,6 +297,20 @@
           "notNull": false,
           "autoincrement": false
         },
+        "size": {
+          "name": "size",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "reread": {
+          "name": "reread",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
         "issue": {
           "name": "issue",
           "type": "text",
@@ -336,6 +337,11 @@
         "webhook_bodies_applied": {
           "name": "webhook_bodies_applied",
           "columns": ["partition", "applied_at"],
+          "isUnique": false
+        },
+        "webhook_bodies_size": {
+          "name": "webhook_bodies_size",
+          "columns": ["partition", "size"],
           "isUnique": false
         },
         "webhook_bodies_issue": {
