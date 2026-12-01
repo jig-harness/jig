@@ -471,6 +471,20 @@
         }
       ],
       "retracts": []
+    },
+    {
+      "version": "0.342.0",
+      "actions": [
+        {
+          "id": "0.342.0#0d4e4e51",
+          "strength": "advised",
+          "levels": ["machine"],
+          "description": "Jig's dispatcher checks served Jira projects for updates on a separate timer and wakes each repository in a project scope when an issue changes. The probe defaults to five minutes and uses Jira's hourly quota headers when available to calculate its minimum interval.",
+          "instruction": "Run `jig dispatch install --yes` on hosts that serve Jira to install the probe's timer.",
+          "hints": []
+        }
+      ],
+      "retracts": []
     }
   ]
 }

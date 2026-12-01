@@ -18,7 +18,7 @@ const STATE_DIR = "~/.local/state/jig/drive-pr/<clone>/";
 const DRIVE_DB_FILE = "~/.local/state/jig/drive-pr/state.sqlite";
 const DISPATCH_DIR = "~/.local/state/jig/dispatch/";
 /** The dispatcher's database schema version (`dispatch/lib/state.ts`'s `SCHEMA_VERSION`). */
-const DISPATCH_DB = 58;
+const DISPATCH_DB = 59;
 /** The drive's database schema version (`skills/drive-pr/scripts/lib/state/db.ts`'s `DRIVE_DB_VERSION`). */
 const DRIVE_DB = 10;
 const REFLECT = "skills/reflect/scripts/";
@@ -367,6 +367,30 @@ export const DISPATCHER: RecordKind[] = [
     `${DISPATCH_DIR}probe/state.json`,
     1,
     "What the change probe last saw on the forge for each repository it watches, so it wakes only the ticks of repositories where something changed.",
+  ),
+  plain(
+    "machine",
+    "dispatch-jira-probe",
+    "dispatch/lib/change-probe-jira.ts",
+    `${DISPATCH_DIR}probe-jira/state.json`,
+    1,
+    "When the Jira change probe last checked each tracker scope, and the cost and retry time used to pace its separate timer.",
+  ),
+  plain(
+    "machine",
+    "dispatch-probe-linear-scopes",
+    "dispatch/lib/linear-scopes.ts",
+    `${DISPATCH_DIR}probe/linear/scopes/<16 hex>.json`,
+    1,
+    "The Linear scope each repository an applying tick opened reads: its team, its credential's one-way identity, the people it serves, the issues its reading names and the repository's issue_tracker section, so the Linear change probe asks each scope once between ticks.",
+  ),
+  plain(
+    "machine",
+    "dispatch-probe-linear",
+    "dispatch/lib/change-probe-linear.ts",
+    `${DISPATCH_DIR}probe/linear/state.json`,
+    1,
+    "The Linear change probe's own marks for each scope (the update time of the latest issue and comment it saw) and the reset a rate limit holds a scope until, so one change wakes the scope's ticks once; the tick's changed-since mark is never this.",
   ),
   plain(
     "machine",

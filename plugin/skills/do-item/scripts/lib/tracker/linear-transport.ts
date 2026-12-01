@@ -72,6 +72,7 @@ import {
   TrackerRateLimited,
 } from "../../../../../shared/outbound/budget.ts";
 import { currentMs } from "../../../../../shared/time.ts";
+import { admitProbeRequest } from "../../../../../shared/outbound/probe-share.ts";
 
 export const LINEAR_API = "https://api.linear.app/graphql";
 export const LINEAR_TIMEOUT_MS = 30_000;
@@ -273,6 +274,55 @@ export function linearAnswer(
   return answer;
 }
 
+/** Linear's hourly allowances for a key: requests, and complexity points. */
+export const LINEAR_HOURLY_REQUESTS = 2_500;
+export const LINEAR_HOURLY_POINTS = 3_000_000;
+
+/**
+ * The allowances a change probe's request spends against the probe share
+ * ([design/outbound-calls.md](../../../../../../design/outbound-calls.md#probes-in-the-budget)).
+ */
+const PROBE_ALLOWANCES = [
+  {
+    window: "requests",
+    label: "requests",
+    allowance: LINEAR_HOURLY_REQUESTS,
+    measure: "requests",
+  },
+  {
+    window: "complexity",
+    label: "complexity points",
+    allowance: LINEAR_HOURLY_POINTS,
+    measure: "cost",
+  },
+] as const;
+
+/**
+ * Admit a change probe's request against the probe share of `owner`'s
+ * allowances, after the budget admitted it (`sentAt`): one whose share is
+ * spent gives the budget's reservation back and is refused,
+ * `TrackerRateLimited` until the share clears. A request that is not a
+ * probe's passes.
+ */
+function admitProbe(
+  owner: string,
+  governed: Governed | null,
+  sentAt: number | undefined,
+): void {
+  for (const limit of PROBE_ALLOWANCES) {
+    const refusal = admitProbeRequest({ system: "Linear", owner, ...limit });
+    if (refusal === null) continue;
+    if (governed !== null && sentAt !== undefined)
+      governed.governor.release?.(governed.key, "requests", sentAt);
+    throw new TrackerRateLimited(
+      "linear",
+      refusal.until ?? currentMs() + LINEAR_REFILL_MS,
+      refusal.reason,
+      true,
+    );
+  }
+}
+
 /** The budget a transport checks and updates, and the credential's key in it. */
 interface Governed {
   governor: BudgetGovernor;
@@ -328,6 +378,7 @@ async function postOnce(
   observation: Attempt,
 ): Promise<Answer> {
   const sentAt = governed?.governor.admit("linear", governed.key);
+  admitProbe(observation.credential, governed, sentAt);
   observation.requests = 1;
   const began = currentMs();
   let res: Response;
@@ -635,7 +686,8 @@ async function cliOnce(
   signal: AbortSignal,
   observation: Attempt,
 ): Promise<Answer> {
-  governed?.governor.admit("linear", governed.key);
+  const sentAt = governed?.governor.admit("linear", governed.key);
+  admitProbe(observation.credential, governed, sentAt);
   observation.requests = 1;
   const r = await runCli(
     [bin, "api", query, "--variables-json", JSON.stringify(variables)],

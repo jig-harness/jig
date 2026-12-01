@@ -9,7 +9,13 @@
  * (`line-keyless.ts`), and both name that reading too. Pure, with
  * no imports but types, so the dashboard's page uses it as the plugin does.
  */
-import type { LineRepo, LineSnapshot, LineTick } from "./dashboard-contract.ts";
+import type {
+  LineNeed,
+  LineRepo,
+  LineSnapshot,
+  LineTick,
+} from "./dashboard-contract.ts";
+import type { RepoReport } from "./types.ts";
 
 /** Whether the tick that wrote the entry read nothing of its repository: it found no slug, or got no further than opening it. */
 export function unread(r: Pick<LineRepo, "slug" | "unobserved">): boolean {
@@ -84,4 +90,22 @@ export function readNothing(
 ): boolean {
   const refused = tick.refused ?? [];
   return refused.length > 0 && refused.length >= tick.repos.length;
+}
+
+/** Keep an existing stall visible while a brief outage leaves its carrier unknown. */
+export function unreadStallNeeds(
+  report: Pick<RepoReport, "slug" | "quiet">,
+  previous: readonly LineNeed[],
+): LineNeed[] {
+  const targets = new Set(
+    report.quiet
+      .filter((q) => q.class === "claimed-unread")
+      .map((q) => q.target),
+  );
+  return previous.filter(
+    (need) =>
+      need.repo === report.slug &&
+      need.cause === "stalled" &&
+      targets.has(need.target),
+  );
 }

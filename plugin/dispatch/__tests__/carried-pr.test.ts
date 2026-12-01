@@ -534,14 +534,26 @@ describe("a claimed item an open pull request carries", () => {
     }
   });
 
-  it("is a stalled pickup when the open pull requests did not read, and the need says what could not be told", () => {
-    const reason = expectStalled(planPickups(input(stalled(null, []))));
-    expect(reason).toContain(
-      "the open pull requests' descriptions did not read this tick",
+  it("leaves an idle claim quiet when open pull requests first go unread", () => {
+    const plan = planPickups(input(stalled(null, [])));
+    expect(plan.actions).toEqual([]);
+    expect(plan.quiet).toContainEqual(
+      expect.objectContaining({
+        target: "#12",
+        class: "claimed-unread",
+        why: expect.stringContaining("open pull requests did not read"),
+      }),
     );
-    expect(reason).toContain(
-      "whether an open pull request carries it cannot be told",
+  });
+
+  it("raises a stall when open pull requests stay unread past the grace period", () => {
+    const reason = expectStalled(
+      planPickups({
+        ...input(stalled(null, [])),
+        prUnreadSince: NOW - HOUR,
+      }),
     );
+    expect(reason).toContain("open pull requests have been unread for 60m");
   });
 
   it("is a stalled pickup when the linked pull request's drive did not read, and the need says so", () => {

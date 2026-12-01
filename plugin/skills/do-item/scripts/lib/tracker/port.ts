@@ -28,6 +28,7 @@ export {
   type RelationType,
 };
 import type { StoreHealth } from "./unavailable.ts";
+import type { TrackerScopeProbe } from "./scope-probe.ts";
 import type { TrackerAssignmentWindow } from "./assignment-window.ts";
 import type { TrackerAttachments } from "./attachment.ts";
 import type { TrackerBlockedFields } from "./blocked-port.ts";
@@ -671,6 +672,7 @@ export interface Tracker
     TrackerAssignmentWindow,
     TrackerBlockedFields,
     TrackerFootprints,
+    TrackerScopeProbe,
     TrackerVisibility {
   /** Native queue reads and this repository’s interpretation, for shared dispatch scopes. */
   readonly dispatchSource?: DispatchSource;

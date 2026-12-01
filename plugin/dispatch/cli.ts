@@ -880,7 +880,14 @@ function loopMain(args: LoopAction): number | Promise<number> {
     });
   const options = { apply: args.apply, json: args.json };
   return args.action === "probe"
-    ? probeMain(options, machineFile())
+    ? probeMain(
+        {
+          ...options,
+          jira: args.jira,
+          ...(args.service === undefined ? {} : { service: args.service }),
+        },
+        machineFile(),
+      )
     : localMain(options, machineFile());
 }
 

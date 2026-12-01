@@ -404,6 +404,81 @@ changes are marked **Breaking** and say what a consumer changes.
 - M0's skill-invocation fallback gate recognizes generated-file exemption banners
   within the first 5 lines after a leading frontmatter block of any length.
 
+## [0.342.1] - 2026-12-01
+
+### Fixed
+
+- Preserve stalled pickup notices during brief failures to read open pull requests and wait for the grace period before raising new ones.
+- Show when keeping room for a drive limits pickup starts, using the same validation forecast as the hold.
+
+## [0.342.0] - 2026-12-01
+
+### Added
+
+- Jig's dispatcher checks served Jira projects for updates on a separate timer and wakes each repository in a project scope when an issue changes. The probe defaults to five minutes and uses Jira's hourly quota headers when available to calculate its minimum interval.
+  **Consumer action:** advised at machine. Run `jig dispatch install --yes` on hosts that serve Jira to install the probe's timer.
+
+## [0.341.0] - 2026-11-30
+
+### Added
+
+- The dispatch dashboard's *What needs you* now shows a parked or stopped
+  drive's closing report, as it already did for a pickup and a follow-up:
+  the need carries what the drive concluded, and the question it parked on
+  while that park is still unanswered, from the re-arm or takeover launch
+  whose driver wrote the stop. A drive that left no report, or whose stop
+  another driver wrote, shows none.
+
+## [0.340.0] - 2026-11-30
+
+### Added
+
+- Install and update Jig for interactive Antigravity CLI sessions through
+  Antigravity's local plugin installer. See the [installation and skill
+  instructions](plugin/README.md#antigravity-cli).
+
+## [0.339.0] - 2026-11-30
+
+### Added
+
+- A Linear change probe: a comment, an assignment, a state change or a
+  label on a Linear item the dispatcher serves wakes the ticks of the
+  repositories that read it within its interval (a minute by default,
+  `change_probe.linear`), not at the next sweep. It is its own job on its
+  own timer, `jig dispatch probe --service linear --apply`
+  (`jig-dispatch-probe-linear`, `dev.jig.dispatch-probe-linear`), which
+  `jig dispatch install` writes beside the forge's where the machine file
+  serves a person with a Linear identity or a tick recorded a Linear scope,
+  and which waits for the ticks it wakes. Each applying tick records the
+  Linear scope (adapter, instance, credential and team) each repository it
+  opened reads; the probe asks each scope once, in one request for the
+  latest issue and the latest comment updated since its last answer among
+  the issues assigned to the scope's served people, the issues its reading
+  names and their children, and a positive answer wakes every repository
+  of the scope. The tick's own changed-since mark never moves with it.
+  A rate-limited answer wakes nothing and holds the scope until the reset
+  the answer names; a scope that gets no answer, or whose credential in the
+  probe's environment is not the one the tick read it with, wakes nothing,
+  says so and exits `1`. Its requests are recorded in the cost ledger under
+  `probe` (`TrackerChangeProbe`) and admitted against the probe share of
+  Linear's requests and complexity points, and its interval's floor counts
+  one request a scope. Its job reads no shell profile: on a systemd host,
+  give `jig-dispatch-probe-linear.service` the Linear credential the tick
+  has (`LINEAR_API_KEY`), in a drop-in as for the tick; a host whose Linear
+  credential is the `linear` client's has no probe, since no other process
+  can identify that credential, and its changes wait for the sweep
+  ([CONFIGURATION.md](plugin/CONFIGURATION.md)). `jig upgrade` refreshes
+  the Linear probe's job only where it is installed: a host gets it at its
+  next `jig install dispatch --yes`, run after an applying tick has recorded
+  its Linear scopes where the machine file names no Linear identity under
+  `serve`.
+
+## [0.338.1] - 2026-11-30
+
+### Fixed
+
+- `drive-pr`: after a CI hold release, a drive on a repository whose CI mirrors results on label events no longer stops with exit `4` ("no fresh exact-head required-check witness") on every run and re-arm. Each label change, including the drive's own state-label writes, adds a newer skipped run of every required check on the unchanged head, a pipeline shape that is nonconforming where a mirror should repeat the newest real result. A required check whose run succeeded after the release now stands as witnessed when newer completed skips follow it, in the final-CI proof, the verified-state check and the precondition for re-adding the hold. A held run from before the release, a run at or below the check-run watermark, a failed, cancelled or unconcluded run, and a newer queued or running run still witness nothing. **Consumer action:** none.
+
 ## [0.338.0] - 2026-11-30
 
 ### Added
@@ -12228,7 +12303,13 @@ warns.**
 - First packaged release of the `resolve-review-comments` skill, installed per
   worktree from a pinned release.
 
-[Unreleased]: https://github.com/jig-harness/jig/compare/v0.338.0...HEAD
+[Unreleased]: https://github.com/jig-harness/jig/compare/v0.342.1...HEAD
+[0.342.1]: https://github.com/jig-harness/jig/compare/v0.342.0...v0.342.1
+[0.342.0]: https://github.com/jig-harness/jig/compare/v0.341.0...v0.342.0
+[0.341.0]: https://github.com/jig-harness/jig/compare/v0.340.0...v0.341.0
+[0.340.0]: https://github.com/jig-harness/jig/compare/v0.339.0...v0.340.0
+[0.339.0]: https://github.com/jig-harness/jig/compare/v0.338.1...v0.339.0
+[0.338.1]: https://github.com/jig-harness/jig/compare/v0.338.0...v0.338.1
 [0.338.0]: https://github.com/jig-harness/jig/compare/v0.337.1...v0.338.0
 [0.337.1]: https://github.com/jig-harness/jig/compare/v0.337.0...v0.337.1
 [0.337.0]: https://github.com/jig-harness/jig/compare/v0.336.3...v0.337.0

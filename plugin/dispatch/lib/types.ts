@@ -185,6 +185,7 @@ export type PickupClass =
   | "pickup-ended"
   | "pickup-refused"
   | "claimed-idle"
+  | "claimed-unread"
   | "claimed"
   | "claimed-by-person"
   | "claimed-pr-open"
@@ -209,6 +210,8 @@ export interface WaitingPark {
   /** Every person's latest answer to it, stale ones included; absent when it has none. */
   answers?: import("../../skills/drive-pr/scripts/lib/state/pass-handoff.ts").PendingAnswer[];
   decision?: import("../../shared/decisions/park.ts").ParkedDecision;
+  /** The park's reason, which the driver turns into the report's question when it framed no decision. */
+  reason?: string;
   person?: string;
   key: string;
   kind: "thread" | "finding";
@@ -878,6 +881,8 @@ export interface RepoReport {
     /** `answered-hold`: a need a person answered with the hold option, kept off Needs you for its facts (`station-answers.ts`). */
     class: LedgerClass | PickupClass | FollowupClass | "answered-hold";
     why: string;
+    /** A notice whose cause this tick could not settle. Keep its delivery records. */
+    standingNoticeKey?: string;
     /** For `claimed-carried`: the pull request that carries the item, and its drive's state. */
     carried?: {
       pr: number;

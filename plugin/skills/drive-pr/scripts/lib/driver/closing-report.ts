@@ -96,7 +96,7 @@ export function composeConcluded(stop: string, round: string | null): string {
 }
 
 /** A parked item's reason as one question, when it is not one already. */
-function asQuestion(item: ParkedItem): string {
+export function asQuestion(item: ParkedItem): string {
   const reason = oneLine(redactReportText(item.reason));
   if (reason.endsWith("?") && chars(reason) <= QUESTION_MAX) return reason;
   const body = `What is the decision on ${item.kind} ${item.key}: ${reason.replace(/[\s.!?:;,]+$/, "")}`;

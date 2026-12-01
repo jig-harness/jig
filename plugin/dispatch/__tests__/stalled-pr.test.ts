@@ -203,11 +203,9 @@ describe("a stalled pickup whose launch opened a pull request", () => {
   it("leaves the item as it is when the open pull requests did not read, and says so", () => {
     const plan = planPickups(input(prOpen(null)));
     expect(plan.moves).toEqual([]);
-    expect(plan.actions).toEqual([
-      expect.objectContaining({ target: "#12", cause: "stalled" }),
-    ]);
-    expect(plan.actions[0]?.reason).toContain(
-      "the open pull requests' descriptions did not read this tick",
+    expect(plan.actions).toEqual([]);
+    expect(plan.quiet).toContainEqual(
+      expect.objectContaining({ target: "#12", class: "claimed-unread" }),
     );
   });
 

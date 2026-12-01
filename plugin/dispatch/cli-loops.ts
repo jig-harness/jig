@@ -4,14 +4,17 @@
  * the value `install --local-interval` takes; `cli.ts` places them.
  */
 import {
+  choice,
   command,
   constant,
   message,
   object,
   option,
+  optional,
   text,
   type ValueParser,
 } from "../shared/vendor/optique.mjs";
+import { PROBE_COMMAND_SERVICES } from "./probe-command.ts";
 import {
   LOCAL_LOOP_DEFAULT_MS,
   localInterval,
@@ -35,6 +38,14 @@ export const probe = command(
   "probe",
   object({
     action: constant("probe"),
+    jira: option("--jira", {
+      description: message`Run only Jira's probe.`,
+    }),
+    service: optional(
+      option("--service", choice(PROBE_COMMAND_SERVICES), {
+        description: message`The service whose probe runs: the forge's (the default) or Linear's, each on its own timer.`,
+      }),
+    ),
     apply: option("--apply", {
       description: message`Wake the tick of each repository that changed, and keep what the probe saw for the next one. Without it, the probe only says what it would wake, and writes nothing.`,
     }),
@@ -43,8 +54,8 @@ export const probe = command(
     }),
   }),
   {
-    brief: message`Read the forge once for what changed since the last probe, and wake those repositories' ticks.`,
-    description: message`One search over every repository the machine file dispatches: the pull requests updated since the last probe and every open one's checks. With --apply, each repository where something changed has its tick woken, under the rule jig send's wakes follow; its own timer runs it every minute. A forge that does not read wakes nothing and exits 1.`,
+    brief: message`Read the forge, each Linear scope or Jira's scopes, once for what changed since the last probe, and wake those repositories' ticks.`,
+    description: message`The forge's probe: one search over every repository the machine file dispatches, the pull requests updated since the last probe and every open one's checks. With --service linear, one request for each Linear scope the tick recorded: the latest issue and the latest comment updated since the last probe among the items it serves, and a change wakes every repository of the scope. With --apply, each repository where something changed has its tick woken, under the rule jig send's wakes follow; each probe's own timer runs it every minute by default. A dry run also shows Jira's changes on hosts with Jira scopes; pass --jira to run only Jira's probe, the command its own timer applies. A forge or a scope that does not read wakes nothing and exits 1.`,
   },
 );
 

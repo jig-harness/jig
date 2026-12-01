@@ -300,7 +300,7 @@ here.
 | --- | --- | --- | --- | --- | --- |
 | Forge: pull requests updated, open checks, and issues updated in served pickup repositories (one GraphQL request) | GraphQL points | 2 before pagination | 120 | 2.4% of 5,000 | Measured in the [issue search comparison](#issue-search-comparison). The open-check search's nested connections account for most of the cost. |
 | Linear: items and comments updated since a time, for the scope's served people and the items its reading names (one request, `first: 1` for each) | Requests; complexity points | 1; about 5 | 60; about 300 | 2.4% of 2,500; 0.01% of 3,000,000 | Derived from Linear's formula (0.1 a property, 1 an object, a connection multiplies by its page size): about 60 at the `first: 50` the in-tick read asks for today |
-| Jira: issues updated since a time, for the scope's served people and named items (one search, one result) | Requests; points | 1; about 2 | 12 at 5 minutes; about 24 | About 0.04% of the 65,000 points an hour Atlassian publishes for apps on the global pool | Derived from Atlassian's formula (1 point a request, one more for each object returned); the search's own cost is not in Atlassian's table, and the quota of a person's token is not stated as an hourly figure, so the first live answer's headers decide |
+| Jira: issues updated since a time, for the scope's served people and named items (one search, one result) | Requests; points | 1; about 2 | 12 at 5 minutes; about 24 | About 0.04% of the 65,000 points an hour Atlassian publishes for apps on the global pool | Derived from Atlassian's formula (1 point a request, one more for each object returned); the search's own cost is not in Atlassian's table, and the quota of a person's token is not stated as an hourly figure, so compare with a live measurement after release |
 
 Both a service's units can bind; the floor below is taken from the one that
 does.
@@ -366,8 +366,18 @@ whatever timer runs it, and a timer's own slack never skips a run the
 installed interval allows. With the figures above: the
 forge's combined search floors at 14.4 seconds (one minute after rounding),
 Linear's at 15 seconds for one scope (a multiple of that for several scopes on one allowance), and
-Jira's 5 minutes, a fixed floor until its transport reads Jira's limit
-headers into a window. Each service's probe runs as its own job on its own timer, so an interval
+Jira's five minutes until the transport reads an hourly point quota.
+Jira reports that quota in `RateLimit-Policy` and reports the reset and,
+when available, the remaining points in `RateLimit`. The transport also
+reads the beta-prefixed forms. Jira's per-second request limits describe
+a separate allowance. The app quota shares one probe budget across sites
+using the same credential. A tenant quota is recorded for its site. After
+release, compare the ledger's estimate with Jira's quota telemetry where
+available. If Jira reports the remaining balance, measure the difference
+between two probes in one hourly window while other requests to those quota
+owners are paused. See [Jira Cloud rate limiting](https://developer.atlassian.com/cloud/jira/platform/rate-limiting/).
+
+Each service's probe runs as its own job on its own timer, so an interval
 is whole minutes and the floor rounds up to one; where the scheduler is cron,
 the floor rounds further up to an interval a crontab line expresses (one that
 divides an hour, or a whole number of hours that divides a day). A configured interval under its

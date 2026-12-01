@@ -20,7 +20,7 @@ import { join, resolve } from "node:path";
 import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts";
 import { WAKE_ATTEMPTS, WAKE_SPACING_MS } from "../../shared/wake.ts";
 import { jobFiles, launcherDirectory } from "../../runtime/scheduler.ts";
-import { dispatchJobSpec, probeJobSpec } from "../install.ts";
+import { dispatchJobSpec, jiraProbeJobSpec, probeJobSpec } from "../install.ts";
 
 describe("the change probe's job", () => {
   it("runs dispatch probe --apply every minute, from its own launcher copy", () => {
@@ -65,6 +65,21 @@ describe("the change probe's job", () => {
     });
     expect(probe.env).toEqual(dispatchJobSpec(5, null, env).env ?? {});
     expect(probeJobSpec(null, {}).env).toEqual({});
+  });
+
+  it("runs Jira on its own five-minute timer and launcher", () => {
+    const jira = jiraProbeJobSpec();
+    expect(jira.args).toEqual(["dispatch", "probe", "--jira", "--apply"]);
+    expect(jira.schedule).toEqual({ everyMinutes: 5 });
+    expect(launcherDirectory(jira)).toBe(
+      join(
+        launcherDirectory(probeJobSpec()),
+        "..",
+        "..",
+        "probe-jira",
+        "launcher",
+      ),
+    );
   });
 });
 
@@ -151,6 +166,17 @@ describe("the probe's interval at install", () => {
     expect(out).not.toContain("raised");
   });
 
+  it("previews Jira's floor and rounds its separate cron timer before any scope is known", () => {
+    const out = preview(
+      2,
+      "change_probe: { forge: false, jira: 7m }\nrepositories: []\n",
+    );
+    expect(out).toContain(
+      "change probe jira: configured 7m, floor 300s, installed every 10m",
+    );
+    expect(out).toMatch(/\*\/10 \* \* \* \* .*# jig-dispatch-probe-jira/);
+  });
+
   it("says when the last run's cost does not read, and floors at the estimate", () => {
     const out = preview("not json", "repositories: []\n");
     expect(out).toContain(
@@ -217,15 +243,18 @@ describe("jig upgrade's refresh", () => {
     }
   }
 
-  it("refreshes the probe's job beside the tick's, keeping its schedule", () => {
+  it("refreshes both probe jobs beside the tick's, keeping each schedule", () => {
     const { results, rewritten, home } = refresh([
       "jig-dispatch",
       "jig-dispatch-probe",
+      "jig-dispatch-probe-jira",
     ]);
     try {
       expect(results.map((r) => [r.target, r.outcome])).toEqual([
         ["jig-dispatch", "refreshed"],
         ["jig-dispatch-probe", "refreshed"],
+        ["jig-dispatch-probe-jira", "refreshed"],
+        ["jig-dispatch-probe-linear", "skipped"],
         ["jig-dispatch-local", "skipped"],
         ["jig-dispatch-dashboard", "skipped"],
         ["jig command", "skipped"],
@@ -233,8 +262,10 @@ describe("jig upgrade's refresh", () => {
       expect(rewritten.map(([name]) => name)).toEqual([
         "jig-dispatch",
         "jig-dispatch-probe",
+        "jig-dispatch-probe-jira",
       ]);
       expect(rewritten[1]?.[1]).toContain("OnUnitActiveSec=7min");
+      expect(rewritten[2]?.[1]).toContain("OnUnitActiveSec=7min");
       expect(
         existsSync(
           join(
@@ -285,6 +316,9 @@ describe("jig upgrade's refresh", () => {
       expect(
         results.map((r) => [r.target, r.outcome, r.detail]),
       ).toContainEqual(["jig-dispatch-probe", "skipped", "not installed"]);
+      expect(
+        results.map((r) => [r.target, r.outcome, r.detail]),
+      ).toContainEqual(["jig-dispatch-probe-jira", "skipped", "not installed"]);
     } finally {
       rmSync(home, { recursive: true, force: true });
     }

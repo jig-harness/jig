@@ -79,6 +79,12 @@
       "Since when a claimed item has had no running session, from which the tick reports a stalled pickup; it never relaunches one from it."
     ],
     [
+      "dispatch-pr-unread",
+      "dispatch/lib/idle.ts",
+      "pr_unread",
+      "The first tick in the current outage of open pull request reads, per repository. A successful read clears it. The stall watch uses it to bound the grace period for claimed pickups."
+    ],
+    [
       "dispatch-hold",
       "dispatch/lib/serial-holds.ts",
       "holds",
