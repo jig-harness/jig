@@ -1,10 +1,10 @@
 import { factsOf } from "./actions/drive-hold.ts";
 import {
   rearmableBySteward,
-  REARM_OUTSIDE_DIGEST,
   stewardRecords,
   type RefusedRearm,
 } from "./steward.ts";
+import { sameFacts } from "./recovery-facts.ts";
 import type { RepoObservation } from "./tick-observe.ts";
 import type { DrivenPr } from "./types.ts";
 
@@ -26,11 +26,14 @@ export function refusedRearms(
     if (kept.value.kind !== "rearm" || kept.refusal === null) continue;
     const { target, facts } = kept.value;
     const pr = drives.find((drive) => `PR #${drive.number}` === target);
-    if (pr && kept.refusal.reason === REARM_OUTSIDE_DIGEST) continue;
     if (kept.refusal.facts !== rearmFacts(pr, pr ? held.has(pr.number) : false))
       continue;
     const key = JSON.stringify([target, facts]);
-    if (kept.refusal.reason === REARM_DUPLICATE && byTarget.has(key)) continue;
+    const equivalent = [...byTarget.entries()].find(
+      ([, prior]) => prior.target === target && sameFacts(prior.facts, facts),
+    );
+    if (kept.refusal.reason === REARM_DUPLICATE && equivalent) continue;
+    if (equivalent) byTarget.delete(equivalent[0]);
     byTarget.set(key, {
       record: kept.id,
       kind: "rearm",

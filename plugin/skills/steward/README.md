@@ -77,9 +77,10 @@ A pass starts when the repository's judgment backlog holds work no earlier
 pass judged: a stalled pickup or failed follow-up with no running session, a
 stopped drive a re-arm could resolve, an ended pass recommending a resume, a
 queued item missing a facet, a need nothing has framed yet, or a run that
-ended without a report. An empty or
-already judged backlog starts no pass, and the receipt and the dashboard say
-which. A person can ask for a pass whatever the backlog holds with
+ended without a report. An unshown re-arm refusal also starts a pass, so the
+steward can see why the tick did not apply it even when the backlog is empty
+or already judged. Otherwise, an empty or already judged backlog starts no
+pass, and the receipt and the dashboard say which. A person can ask for a pass whatever the backlog holds with
 `jig send steward@owner/name start` on the owner host
 ([the plugin README](../../README.md#telling-a-station-what-to-do)); the
 next tick starts it under the same budget and hold, or says which refused

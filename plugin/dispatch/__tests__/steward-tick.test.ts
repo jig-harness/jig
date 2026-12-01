@@ -224,6 +224,7 @@ describe("steward tick integration", () => {
         class: "transient",
         reason: "timed out",
       };
+      if (condition === "outside") stopped(w, [7, 8]);
       if (condition === "absent") w.setPrs("open", []);
       if (condition === "ineligible")
         w.setComments(7, [ledgerComment(701, stoppedLedger(7, 18))]);
@@ -257,7 +258,9 @@ describe("steward tick integration", () => {
       expect(submitStewardRecords(next.id, [proposal], root)).toMatchObject({
         ok: true,
       });
-      expect(stewardRecords(digest.value.repo, root)).toHaveLength(1);
+      expect(stewardRecords(digest.value.repo, root)).toHaveLength(
+        condition === "outside" ? 2 : 1,
+      );
 
       if (condition === "outside") return;
 
