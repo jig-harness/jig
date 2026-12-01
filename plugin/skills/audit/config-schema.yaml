@@ -834,7 +834,7 @@ fields:
   autonomy.off_hours.level:
     type: enum
     values: [attended, unattended, wide]
-    read_by: [drive-pr, resolve-review-comments, file-issue, decide]
+    read_by: [drive-pr, resolve-review-comments, file-issue, decide, dispatch]
     since: 0.113.0
   autonomy.off_hours.schedule:
     type: list
