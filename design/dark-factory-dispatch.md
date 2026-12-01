@@ -701,9 +701,8 @@ and comments on it from a fixed text naming the pull request; an item
 already in `pr_open` is not watched as stalled while that pull request is
 open. The open pull requests are those the tick's query of the repository
 already read, so the rule makes no forge request of its own. Where the
-repository names no `pr_open` state, or the open pull requests did not read
-this tick, nothing moves and the stall need says why, naming the pull
-request where there is one. A pull request no launch of this host opened is
+repository names no `pr_open` state, nothing moves and the stall need
+names the pull request where there is one. A pull request no launch of this host opened is
 not this rule's case: the steward's `settle` record links it. An item
 already in `pr_open`, or with a move to `pr_open` still to make, keeps the
 rule above and is not listed as carried. Any other claimed item is not a
@@ -728,8 +727,12 @@ follow-up moves it, and no stall need is raised; one its follow-up has not
 moved a day after the merge is a stalled pickup again. A drive unplaced for
 the tick carries the item only when its ledger stopped and the forge leaves
 the rest undecided. With no
-pull request linking it, no drive on the one that does, or a drive or open
-pull requests that did not read, the stall need stands and says which. One with more than one running session is
+pull request linking it, no drive on the one that does, or an unread drive,
+the stall need says what the tick found. When open pull requests do not read,
+the tick reports the idle claim as quiet and preserves any existing stall
+need. After open pull requests have stayed unread for `dispatch.stalled_after`,
+the stall watch resumes and names how long they have been unread. One with
+more than one running session is
 a double claim (see Guards against a second launch). A repository with no factory identity
 configured has no pickups of its own; its other stages still run.
 
@@ -3312,13 +3315,17 @@ has reviewed the plan.
     nothing and holds the probe until the reset. Waits on step 15. Usable
     alone: a Linear item's comment reaches the tick in a minute, not a
     sweep.
-17. **A Jira change probe.** The same for Jira: the JQL search, and the
-    transport's profile reading Jira's limit headers into a window of the
-    budget record, which is what lets the floor under Jira's interval be
-    computed rather than fixed. Tests: a comment, an assignment and a
-    transition each wake; a 429 holds the probe until its `Retry-After`;
-    with no window read, the interval's floor is 5 minutes. Waits on step 15.
-    Usable alone: as step 16, for Jira.
+17. **A Jira change probe.** The Jira job runs one Jira Query Language
+    (JQL) search per served instance, credential and project. It asks for
+    one issue updated since its last read and wakes every repository in
+    that scope on a match. Each tick keeps its own changed-since mark.
+    The transport records Jira's hourly point quota and any reported
+    balance from its rate-limit headers. Before Jira advertises an hourly
+    quota, the floor is five minutes. An HTTP 429 holds requests until
+    the transport's bounded `Retry-After` expires. Tests cover issue
+    updates, scope wakes, the tick's independent mark, and probe admission
+    and timing. After release, check the search's estimated cost against
+    a live answer on a host that serves Jira.
 18. **The forge's issue changes in the search.** The GraphQL request reads
     issue updates alongside pull-request updates and open checks. The
     issue search covers only served pickup repositories. Each search

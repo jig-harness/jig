@@ -18,7 +18,7 @@ const STATE_DIR = "~/.local/state/jig/drive-pr/<clone>/";
 const DRIVE_DB_FILE = "~/.local/state/jig/drive-pr/state.sqlite";
 const DISPATCH_DIR = "~/.local/state/jig/dispatch/";
 /** The dispatcher's database schema version (`dispatch/lib/state.ts`'s `SCHEMA_VERSION`). */
-const DISPATCH_DB = 58;
+const DISPATCH_DB = 59;
 /** The drive's database schema version (`skills/drive-pr/scripts/lib/state/db.ts`'s `DRIVE_DB_VERSION`). */
 const DRIVE_DB = 10;
 const REFLECT = "skills/reflect/scripts/";
@@ -367,6 +367,14 @@ export const DISPATCHER: RecordKind[] = [
     `${DISPATCH_DIR}probe/state.json`,
     1,
     "What the change probe last saw on the forge for each repository it watches, so it wakes only the ticks of repositories where something changed.",
+  ),
+  plain(
+    "machine",
+    "dispatch-jira-probe",
+    "dispatch/lib/change-probe-jira.ts",
+    `${DISPATCH_DIR}probe-jira/state.json`,
+    1,
+    "When the Jira change probe last checked each tracker scope, and the cost and retry time used to pace its separate timer.",
   ),
   plain(
     "machine",

@@ -28,7 +28,7 @@ import {
 import { planFailureNotices } from "./failure-notices.ts";
 import { readOutcomes, settleFollowups } from "./followup-outcomes.ts";
 import { readReleases, reconcileReleases } from "./followup-releases.ts";
-import { readIdle, updateIdle } from "./idle.ts";
+import { observePrRead, readIdle, updateIdle } from "./idle.ts";
 import { continuationScopeKeys } from "./station-answer-store.ts";
 import { type ReadRecord, settledEnds } from "./launches.ts";
 import { holdBack, type PlanInput, planTick } from "./plan.ts";
@@ -103,6 +103,8 @@ function observedInput(
 ): ObservedInput {
   const { opened, tracked, forge, ctx, claims, sessions } = observation;
   const { repo, section } = opened;
+  const prs = forge.ok ? (forge.linkTexts ?? null) : null;
+  const prUnreadSince = observePrRead(repo.slug, prs === null, context.nowMs);
   return {
     slug: repo.slug,
     values: opened.values,
@@ -118,7 +120,8 @@ function observedInput(
     serialized: afterWait(context, observation.serialized),
     shared: { host: ctx.host, drives: claims, owner: ctx.owner },
     ...optionalInputs(context, observation, onlyLabeled),
-    ...withStalledPr(observation, context.nowMs),
+    ...withStalledPr(observation, prs, context.nowMs),
+    ...(prUnreadSince === undefined ? {} : { prUnreadSince }),
     ...withTrees(context, opened.stages.has("pickup")),
   };
 }
@@ -225,17 +228,16 @@ export function planObserved(
  */
 function withStalledPr(
   observation: RepoObservation,
+  prs: StalledPrInput["prs"],
   nowMs: number,
 ): {
   prOpen?: StalledPrInput;
 } {
-  const { tracked, forge, opened, ctx } = observation;
+  const { tracked, opened, ctx } = observation;
   const { keys } = tracked;
   if (keys == null) return {};
   const repository = opened.repo.slug;
   const trackerRepository = tracked.issueRepository ?? undefined;
-  const prs =
-    forge.ok && forge.linkTexts !== undefined ? forge.linkTexts : null;
   return {
     prOpen: {
       prs,

@@ -1,0 +1,148 @@
+import { describe, expect, it } from "bun:test";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { expectSpawnExit } from "../../../../lib/test-helpers/expect-spawn-exit.ts";
+import {
+  budgetGovernor,
+  memoryBudgetStore,
+  TrackerRateLimited,
+} from "../../../shared/outbound/budget.ts";
+import { jiraAuthorization } from "../scripts/lib/tracker/jira/credential.ts";
+import {
+  jiraBudgetKey,
+  jiraBudgetKeys,
+  jiraQuotaWindow,
+} from "../scripts/lib/tracker/jira/quota.ts";
+import { httpTransport } from "../scripts/lib/tracker/jira/transport.ts";
+
+describe("Jira's hourly point quota", () => {
+  const now = 1_000_000;
+
+  it("pairs the hourly policy with its balance and ignores the burst window", () => {
+    const headers = new Headers({
+      "RateLimit-Policy":
+        '"jira-burst-based";q=99;w=1, "tenant-app-quota";q=1200;w=3600',
+      RateLimit: '"jira-burst-based";r=2;t=1, "tenant-app-quota";t=600;r=180',
+    });
+    expect(jiraQuotaWindow(headers, now)).toEqual({
+      policy: "tenant-app-quota",
+      window: { limit: 1200, remaining: 180, resetAt: now + 600_000 },
+    });
+  });
+
+  it("records the allowance when a beta answer omits the remaining points", () => {
+    const headers = new Headers({
+      "Beta-RateLimit-Policy": '"global-app-quota";q=65000;w=3600',
+      "Beta-RateLimit": '"global-app-quota";t=3200',
+    });
+    expect(jiraQuotaWindow(headers, now)).toEqual({
+      policy: "global-app-quota",
+      window: { limit: 65_000, remaining: null, resetAt: now + 3_200_000 },
+    });
+  });
+
+  it("reads a quota refusal that reports a zero balance", () => {
+    const headers = new Headers({
+      "RateLimit-Policy": '"global-app-quota";q=65000;w=3600',
+      RateLimit: '"global-app-quota";r=0;t=50',
+    });
+    expect(jiraQuotaWindow(headers, now)?.window.remaining).toBe(0);
+  });
+
+  it("does not turn a request burst ceiling into hourly points", () => {
+    const headers = new Headers({ "X-RateLimit-Limit": "200" });
+    expect(jiraQuotaWindow(headers, now)).toBeUndefined();
+  });
+});
+
+describe("the Jira transport's budget record", () => {
+  it("observes the hourly limit and holds a refused credential before its next search", async () => {
+    const base = "https://example.atlassian.net";
+    const token = "fixture-jira-hourly-key";
+    const store = memoryBudgetStore();
+    const governor = budgetGovernor(store);
+    const auth = jiraAuthorization({ kind: "bearer", token });
+    const key = jiraBudgetKey(base, `Bearer ${token}`);
+    let calls = 0;
+    const fetchImpl = Object.assign(
+      async () => {
+        calls++;
+        return new Response("{}", {
+          status: 429,
+          headers: {
+            "RateLimit-Policy": '"global-app-quota";q=65000;w=3600',
+            RateLimit: '"global-app-quota";r=0;t=120',
+            "Retry-After": "120",
+            "RateLimit-Reason": "jira-quota-global-based",
+          },
+        });
+      },
+      { preconnect: () => undefined },
+    );
+    const transport = httpTransport(base, auth, fetchImpl, governor);
+    const search = { method: "POST", path: "search/jql", probe: true } as const;
+
+    const first = await transport(search).catch((error: unknown) => error);
+    expect(first).toBeInstanceOf(TrackerRateLimited);
+    const heldUntil = (first as TrackerRateLimited).resetAt;
+    const owner = jiraBudgetKeys(base, `Bearer ${token}`).app;
+    expect(store.read(owner)?.complexity.limit).toBe(65_000);
+    expect(store.read(key)?.limitedUntil).toBe(heldUntil);
+
+    const otherSite = httpTransport(
+      "https://other.atlassian.net",
+      auth,
+      fetchImpl,
+      governor,
+    );
+    const second = await otherSite(search).catch((error: unknown) => error);
+    expect(second).toBeInstanceOf(TrackerRateLimited);
+    expect((second as TrackerRateLimited).resetAt).toBe(heldUntil);
+    expect(calls).toBe(1);
+  });
+});
+
+function runPool(policy: "global" | "tenant"): {
+  calls: number;
+  refusal: string | null;
+  rows: { caller: string; requests: number; cost: number; unit: string }[];
+} {
+  const home = mkdtempSync(join(tmpdir(), "jira-probe-budget-"));
+  const config = join(home, "bunfig.toml");
+  writeFileSync(config, "");
+  try {
+    const run = Bun.spawnSync(
+      [
+        process.execPath,
+        "--no-env-file",
+        `--config=${config}`,
+        join(import.meta.dir, "fixtures/jira-probe-budget.ts"),
+        policy,
+      ],
+      { env: { ...process.env, HOME: home, USERPROFILE: home }, timeout: 5000 },
+    );
+    expectSpawnExit(run, 0);
+    return JSON.parse(run.stdout.toString());
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
+}
+
+const probeCharge = { caller: "probe", requests: 1, cost: 2, unit: "points" };
+
+it("charges global app quota to one probe share across Jira sites", () => {
+  const { calls, refusal, rows } = runPool("global");
+  expect(calls).toBe(1);
+  expect(refusal).toContain("change probes' share of Jira's hourly points");
+  expect(rows).toHaveLength(2);
+  expect(rows).toContainEqual(probeCharge);
+  expect(rows).toContainEqual({ ...probeCharge, requests: 0, cost: 0 });
+});
+
+it("keeps the tenant quotas of separate Jira sites independent", () => {
+  const { calls, refusal, rows } = runPool("tenant");
+  expect(calls).toBe(2);
+  expect(refusal).toContain("change probes' share of Jira's hourly points");
+  expect(rows).toEqual([probeCharge, probeCharge]);
+});

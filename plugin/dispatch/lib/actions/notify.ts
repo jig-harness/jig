@@ -84,6 +84,7 @@ import {
   dropSuppressions,
   ledgerKey,
   markChannelStarted,
+  noticeDueAgain,
   SILENT_START,
   ORCA_CARD,
   readHostSuppressions,
@@ -106,12 +107,7 @@ import {
 } from "../runtime/orca-card.ts";
 import type { SessionsReport } from "../runtime/port.ts";
 import { failureText } from "../text.ts";
-import {
-  currentIso,
-  currentMs,
-  isoFromMs,
-  parseMs,
-} from "../../../shared/time.ts";
+import { currentIso, currentMs, isoFromMs } from "../../../shared/time.ts";
 import type {
   Action,
   NoticeCause,
@@ -418,6 +414,7 @@ function wantedDeliveries(
   book: ActionBook | null | undefined,
   report: RepoReport,
   causes: readonly Cause[],
+  preserved: readonly string[],
 ): void {
   if (book == null || !report.records.every((r) => r.ok)) return;
   const of = channels.flatMap((channel) =>
@@ -426,7 +423,12 @@ function wantedDeliveries(
   const unobserved = (target: string) => unobservedTarget(report, target);
   book.wanted(
     "notice",
-    of.filter((d) => d.kind === "notice").map((d) => d.key),
+    [
+      ...of.filter((d) => d.kind === "notice").map((d) => d.key),
+      ...channels.flatMap((channel) =>
+        preserved.map((key) => ledgerKey(channel, key)),
+      ),
+    ],
     unobserved,
   );
   book.wanted(
@@ -434,17 +436,6 @@ function wantedDeliveries(
     of.filter((d) => d.kind === "failure-notice").map((d) => d.key),
     unobserved,
   );
-}
-
-/** Whether a cause already sent is due again: it still stands `renotify_after` after its last send, and is not an observation notified once. */
-function dueAgain(
-  record: Suppression,
-  everyMs: number,
-  nowMs: number,
-): boolean {
-  if (everyMs <= 0 || record.lasting) return false;
-  const last = parseMs(record.sentAt);
-  return Number.isFinite(last) && nowMs - last >= everyMs;
 }
 
 /** The keys that stand: the causes named, and the host notices still standing, whose records stay at the repository that told them wherever they are told now. */
@@ -513,15 +504,20 @@ export async function applyNotices(
     report,
   );
   const planned = report.actions.filter(isCause);
+  const preserved = report.quiet.flatMap((q) =>
+    q.standingNoticeKey === undefined ? [] : [q.standingNoticeKey],
+  );
   wantedDeliveries(
     channels.map((c) => c.name),
     settings.book,
     report,
     planned,
+    preserved,
   );
   // The plan named a failing action's notice before the act phase found the action no longer wanted.
   const causes = planned.filter((c) => failureStands(settings.book, c));
   const standing = standingKeys(causes, root, settings.hostStanding);
+  for (const key of preserved) standing.add(key);
   const scope = {
     repo,
     report,
@@ -554,7 +550,7 @@ export async function applyNotices(
   if (card !== null)
     await retireCard(card, state, report, sessions, {
       repo: repo.slug,
-      causes: planned.map((c) => c.notice.key),
+      causes: [...planned.map((c) => c.notice.key), ...preserved],
       lingerMs: settings.lingerMs,
     });
 }
@@ -739,7 +735,7 @@ function dueThere(
   for (const c of causes) {
     const earlier = earlierSend(c, sent, hostSent);
     if (earlier === undefined) all.push(c);
-    else if (dueAgain(earlier, settings.renotifyAfterMs, nowMs))
+    else if (noticeDueAgain(earlier, settings.renotifyAfterMs, nowMs))
       all.push(asRepeat(c, earlier, settings.renotifyAfterMs, nowMs));
     else
       report.notifications.push(
