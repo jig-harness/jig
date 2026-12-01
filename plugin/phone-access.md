@@ -13,9 +13,10 @@ This guide sets up the better path: a **private HTTPS address** that opens in
 the phone's ordinary browser with no token in it, put in front of the
 dashboard by a [private-network front](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md). It also describes the
 plain private-HTTP fallback and what it costs. Neither path writes
-through the host: nothing here sends a command or changes a pull request
-through Jig. The page's one write is Send, which posts from the phone's
-browser straight to GitHub (below).
+through the host unless you turn on [acts](#acts), which hand a confirmed
+command from the front to `jig send` on the host. Without them, the page's
+one write is Send, which posts from the phone's browser straight to GitHub
+(below).
 
 Who it is for: the person who owns the host that runs the dashboard. Every
 step runs on that host, except the checks on the phone.
@@ -28,7 +29,8 @@ copying a command or an answer line; Send, which posts a parked decision's
 answer from the phone's own browser to GitHub with a token kept in that
 browser ([the plugin README](README.md#the-dispatcher) says how); and links
 to the forge and the tracker. It excludes chat, steering and every other
-write, and nothing it does writes through the host.
+write, and nothing it does writes through the host, except through
+[acts](#acts) where the host's owner turns them on.
 
 **Stage 1 has no per-repository viewer grants.** A front here authenticates
 one owner, and that owner sees the dashboard's complete state root: every
@@ -169,8 +171,8 @@ Pointing the front at the loopback port has a cost: every process of every
 user on the host can open that port too, so the dashboard cannot tell the
 front's requests from anyone else's. A **Unix socket** that only the reader's
 own user and root can open removes that, and is where a front that adds the
-viewer's login can be trusted later. The dashboard does not read an identity
-header today; the socket is the listener it would read one on.
+viewer's login can be trusted. The dashboard reads the front's identity
+headers only there, and only for [acts](#acts).
 
 1. **Name the socket.** In the machine file, beside `listen`:
 
@@ -251,6 +253,72 @@ Undo it by restoring `require_token: false` and `allowed_hosts` if the front
 is returning to the loopback port, pointing the front back at the loopback
 port, and removing `socket` from the machine file; the reader removes the
 socket file itself.
+
+## Acts
+
+With acts on, the host takes a command from the page through the front and
+runs it as `jig send`, which stays the only writer. They are off until you
+turn them on, work only through the private socket above, and only for a
+tailnet login you list on a device your tailnet's policy grants. Every send
+and every refused act request is a line in `~/.local/state/jig/dispatch/dashboard/acts.jsonl`
+(a send writes a `started` line first, so one with no later line did not
+finish). The file moves to `acts.jsonl.1` past 4 MiB, replacing the one
+before; delete both to erase the record. The route is an API: the dashboard
+page does not offer a control for it yet, so use it with `curl` from a
+granted device. Stopping the dashboard reader stops a send in flight; a
+reader killed outright cannot, so check the target before acting again.
+Merging is never an act: it stays a person's act at the terminal.
+
+1. **Grant the devices.** In the tailnet policy file, give the devices you
+   act from the capability `jig-harness.dev/cap/dashboard` with the value
+   `{"acts": true}`, for instance:
+
+   ```json
+   "grants": [
+     {
+       "src": ["you@example.com"],
+       "dst": ["tag:jig-host"],
+       "app": { "jig-harness.dev/cap/dashboard": [{ "acts": true }] }
+     }
+   ]
+   ```
+
+2. **Serve the route with the capability.** Replace the route to the
+   socket with one that passes the capability on:
+
+   ```sh
+   sudo tailscale serve --bg --https=8443 --accept-app-caps=jig-harness.dev/cap/dashboard unix:/run/user/1000/jig-dashboard.sock
+   ```
+
+3. **List your login.** In the machine file, beside `socket` and `front`,
+   which acts need:
+
+   ```yaml
+   dashboard:
+     listen: 127.0.0.1:8765
+     socket: /run/user/1000/jig-dashboard.sock
+     front: https://<host>.<tailnet>.ts.net:8443/
+     acts:
+       logins: [you@example.com]
+   ```
+
+4. **Restart the dashboard service.** The installed reader restarts on its
+   own when the machine file changes (allow up to two minutes); restart a
+   foreground `jig dispatch dashboard` yourself.
+
+5. **Check it.** Open `https://<host>.<tailnet>.ts.net:8443/acts` on the
+   phone: it answers `200` with the act log (`{"ok":true,"value":{"acts":[],…}}`
+   before the first act). From a device or a login the grant does not name it
+   answers `403`. The loopback port has no act route: with its token,
+   `/acts` there answers `404`.
+
+The socket trusts whoever can open it. Any process running as your user on
+the host, a session the line launched included, can open it and name a
+listed login itself, so turning acts on trusts every such process as you
+([ADR-0019](https://github.com/jig-harness/jig/blob/main/docs/adr/ADR-0019-the-dashboard-page-answers-as-the-person.md)).
+
+Turn acts off by removing `acts` from the machine file; the act log stays
+where it is.
 
 ## Without Orca or Tailscale: an authenticated reverse proxy
 

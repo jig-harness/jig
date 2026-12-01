@@ -61,7 +61,8 @@
       "properties": {
         "pr": true,
         "decision": true,
-        "choice": true
+        "choice": true,
+        "via": true
       },
       "required": [],
       "additionalProperties": true

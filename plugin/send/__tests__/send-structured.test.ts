@@ -10,6 +10,7 @@ import {
   expectSpawnExit,
   expectSpawnExitNot,
 } from "../../../lib/test-helpers/expect-spawn-exit.ts";
+import { readSentAnswer } from "../../shared/decisions/answer-record.ts";
 import { decodeMarker } from "../../shared/records/envelope.ts";
 import {
   comment,
@@ -157,7 +158,34 @@ describe("--approve and --choose", () => {
       decision: SCOPE,
       choice: { option: "Remove", form: "choose" },
     });
+    expect(readSentAnswer(body ?? "")?.via).toBeUndefined();
   });
+
+  for (const [given, marked] of [
+    ["hub", true],
+    ["browser", false],
+  ] as const)
+    it(`${marked ? "marks" : "does not mark"} the record via the hub when JIG_SEND_VIA is ${given}`, async () => {
+      const w = world();
+      scopePark(w);
+      w.env.JIG_SEND_VIA = given;
+      const r = await w.send([
+        ADDRESS,
+        "answer",
+        KEY,
+        "--approve",
+        "--decision",
+        SCOPE,
+      ]);
+      expectSpawnExit(r, 0);
+      const [body] = posted(w);
+      const read = decodeMarker(body ?? "", "jig-send-answer", "drive-answer");
+      expect(read.ok).toBe(true);
+      if (!read.ok) return;
+      expect(read.value.envelope.v).toBe(1);
+      expect("via" in read.value.payload).toBe(marked);
+      expect(readSentAnswer(body ?? "")?.via).toBe(marked ? "hub" : undefined);
+    });
 
   it("refuses an option the park does not offer, and a structured form on a park with no options, naming what it offers", async () => {
     const w = world();

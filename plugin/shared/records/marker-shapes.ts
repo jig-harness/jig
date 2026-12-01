@@ -49,6 +49,7 @@ export const ANSWER_PAYLOAD_SHAPE = s.object({
   pr: s.optional(s.unknown()),
   decision: s.optional(s.unknown()),
   choice: s.optional(s.unknown()),
+  via: s.optional(s.unknown()),
 });
 
 /** The rearm request binds a label to the stop comment it asked to restart; a withdrawal carries no stop. */
