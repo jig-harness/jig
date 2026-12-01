@@ -883,6 +883,7 @@ function loopMain(args: LoopAction): number | Promise<number> {
     ? probeMain(
         {
           ...options,
+          jira: args.jira,
           ...(args.service === undefined ? {} : { service: args.service }),
         },
         machineFile(),
