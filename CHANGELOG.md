@@ -404,6 +404,12 @@ changes are marked **Breaking** and say what a consumer changes.
 - M0's skill-invocation fallback gate recognizes generated-file exemption banners
   within the first 5 lines after a leading frontmatter block of any length.
 
+## [0.342.2] - 2026-12-01
+
+### Fixed
+
+- `jig dispatch` no longer launches a re-arm for a drive whose `divergence-stop` or `round-ceiling` park a person answered with an option that keeps it stopped (**Finish by hand**, **Re-scope or close**, a note or a free answer). The tick reads the answer with the same rule the drive does and reports the pull request as stopped by that person, naming the decision and the option chosen, with its labels left parked; before, it spent an account slot, flipped the labels to driving and back, and recorded a failed drive that told the person to re-arm. **Continue driving** and **Allow one more budget** still re-arm, and `--past-ceiling` stays the way to drive on.
+
 ## [0.342.1] - 2026-12-01
 
 ### Fixed
@@ -12303,7 +12309,8 @@ warns.**
 - First packaged release of the `resolve-review-comments` skill, installed per
   worktree from a pinned release.
 
-[Unreleased]: https://github.com/jig-harness/jig/compare/v0.342.1...HEAD
+[Unreleased]: https://github.com/jig-harness/jig/compare/v0.342.2...HEAD
+[0.342.2]: https://github.com/jig-harness/jig/compare/v0.342.1...v0.342.2
 [0.342.1]: https://github.com/jig-harness/jig/compare/v0.342.0...v0.342.1
 [0.342.0]: https://github.com/jig-harness/jig/compare/v0.341.0...v0.342.0
 [0.341.0]: https://github.com/jig-harness/jig/compare/v0.340.0...v0.341.0
