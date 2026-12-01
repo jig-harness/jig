@@ -27,6 +27,7 @@
  * links posted, and the items not sent and why, so the command prints what
  * it sent, wakes its reader and points to the dry run for the rest.
  */
+import { sendVia } from "./via.ts";
 import { createHash } from "node:crypto";
 import { failed, ok, type Outcome } from "../../shared/outcome.ts";
 import { listedActOfClass } from "../../shared/acts.ts";
@@ -177,6 +178,7 @@ async function postAll(
       localWriter("forge", login),
       currentIso(),
       e.resolved.parts,
+      sendVia(),
     );
     const posted = await postAnswerComment(repo, pr, body);
     if (!posted.ok) {

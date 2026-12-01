@@ -18,7 +18,7 @@ const STATE_DIR = "~/.local/state/jig/drive-pr/<clone>/";
 const DRIVE_DB_FILE = "~/.local/state/jig/drive-pr/state.sqlite";
 const DISPATCH_DIR = "~/.local/state/jig/dispatch/";
 /** The dispatcher's database schema version (`dispatch/lib/state.ts`'s `SCHEMA_VERSION`). */
-const DISPATCH_DB = 58;
+const DISPATCH_DB = 59;
 /** The drive's database schema version (`skills/drive-pr/scripts/lib/state/db.ts`'s `DRIVE_DB_VERSION`). */
 const DRIVE_DB = 10;
 const REFLECT = "skills/reflect/scripts/";
@@ -370,6 +370,14 @@ export const DISPATCHER: RecordKind[] = [
   ),
   plain(
     "machine",
+    "dispatch-jira-probe",
+    "dispatch/lib/change-probe-jira.ts",
+    `${DISPATCH_DIR}probe-jira/state.json`,
+    1,
+    "When the Jira change probe last checked each tracker scope, and the cost and retry time used to pace its separate timer.",
+  ),
+  plain(
+    "machine",
     "dispatch-probe-linear-scopes",
     "dispatch/lib/linear-scopes.ts",
     `${DISPATCH_DIR}probe/linear/scopes/<16 hex>.json`,
@@ -407,6 +415,14 @@ export const DISPATCHER: RecordKind[] = [
     `${DISPATCH_DIR}dashboard/reader.<digest>.lock`,
     0,
     "The lock that keeps one dashboard reader per dashboard state directory.",
+  ),
+  plain(
+    "machine",
+    "dispatch-dashboard-act-log",
+    "dispatch/lib/dashboard-act-log.ts",
+    `${DISPATCH_DIR}dashboard/acts.jsonl`,
+    0,
+    "Every act the dashboard's act route ran through `jig send` and every act request it refused: who asked, from where, the command, the plan's digest, the exit and how to take it back. Only the dashboard reads it, for `GET /acts`; no component of the line does.",
   ),
   plain(
     "machine",

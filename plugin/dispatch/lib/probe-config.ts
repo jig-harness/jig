@@ -29,10 +29,12 @@ const PROBE_SERVICES = ["forge", "linear", "jira"] as const;
 export type ProbeService = (typeof PROBE_SERVICES)[number];
 
 /** Each service's interval when the machine file does not set one. */
+export const JIRA_DEFAULT_PROBE_MS = 5 * 60_000;
+
 const PROBE_DEFAULT_MS: Readonly<Record<ProbeService, number>> = {
   forge: 60_000,
   linear: 60_000,
-  jira: 5 * 60_000,
+  jira: JIRA_DEFAULT_PROBE_MS,
 };
 
 /** Each service's configured interval in milliseconds, or `null` where its probe is off. */
@@ -118,6 +120,15 @@ export function forgeProbeMs(machine: {
 }): number | null {
   if (!machine.changeProbe) return null;
   return machine.probeIntervals?.forge ?? PROBE_DEFAULT_MS.forge;
+}
+
+/** The Jira interval, including the configured off switch. */
+export function jiraProbeMs(machine: {
+  changeProbe: boolean;
+  probeIntervals?: ProbeIntervals;
+}): number | null {
+  if (machine.probeIntervals !== undefined) return machine.probeIntervals.jira;
+  return machine.changeProbe ? JIRA_DEFAULT_PROBE_MS : null;
 }
 
 /** The Linear probe's configured interval, from a machine configuration that may predate the map: `null` when it is off. */

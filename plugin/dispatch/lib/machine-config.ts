@@ -56,6 +56,7 @@
  *   allowed_hosts: []       # host names that front forwards under (tokenless only)
  *   # front: https://host.example.ts.net:8443/ # that front's token-free address (tokenless only)
  *   # socket: /run/user/1000/jig-dashboard.sock # a second listener, mode 0600, for a front to target
+ *   # acts: {logins: [me@example.com]} # the act route on that socket: dashboard-acts.ts
  * records:
  *   shared: forge
  * send: true
@@ -82,13 +83,7 @@ import { OPEN_LIMIT_MS } from "../../shared/orca-workspace/limits.ts";
 import { failed, ok, type Outcome } from "../../shared/outcome.ts";
 import { DEFAULT_DISPATCHER_SHARE } from "../../shared/outbound/budget.ts";
 import { load } from "../../shared/yaml.ts";
-import {
-  dashboard,
-  dashboardAllowedHosts,
-  dashboardFront,
-  dashboardRequireToken,
-  dashboardSocket,
-} from "./dashboard-config.ts";
+import { type DashboardActs, dashboardSettings } from "./dashboard-config.ts";
 import {
   DEFAULT_STARTUP_THRESHOLD,
   FAILURE_DEFAULTS,
@@ -239,6 +234,8 @@ export interface MachineConfig {
   dashboardFront: string | null;
   /** The absolute path of the private Unix socket the dashboard also listens on (`dashboard.socket`); `null` unless the file names one. */
   dashboardSocket: string | null;
+  /** The tailnet logins the act route on the private socket answers (`dashboard.acts`); `null`, and no act route, unless the file names them, which needs `socket` and `front`. */
+  dashboardActs: DashboardActs | null;
   /** Where the records another host reads are shared (`records.shared`). */
   sharedRecords: SharedMedium;
   /** Whether `jig send` may write a request from this machine (`send`); `true` unless the file says `false`. */
@@ -790,42 +787,6 @@ function limits(
   });
 }
 
-/** The dashboard's address, token rule, front host names, front address and private socket. */
-function dashboardSettings(
-  value: unknown,
-): Checked<
-  Pick<
-    MachineConfig,
-    | "dashboardListen"
-    | "dashboardRequireToken"
-    | "dashboardAllowedHosts"
-    | "dashboardFront"
-    | "dashboardSocket"
-  >
-> {
-  const listen = dashboard(value);
-  if (!listen.ok) return listen;
-  const requireToken = dashboardRequireToken(value);
-  if (!requireToken.ok) return requireToken;
-  const allowedHosts = dashboardAllowedHosts(value);
-  if (!allowedHosts.ok) return allowedHosts;
-  const socket = dashboardSocket(value, listen.value);
-  if (!socket.ok) return socket;
-  const front = dashboardFront(
-    value,
-    requireToken.value,
-    socket.value !== null,
-  );
-  if (!front.ok) return front;
-  return ok({
-    dashboardListen: listen.value,
-    dashboardRequireToken: requireToken.value,
-    dashboardAllowedHosts: allowedHosts.value,
-    dashboardFront: front.value,
-    dashboardSocket: socket.value,
-  });
-}
-
 /** The dashboard, the shared records, and whether `jig send`, the change probe and the local loop run here. */
 function surfaces(
   top: Record<string, unknown>,
@@ -838,6 +799,7 @@ function surfaces(
     | "dashboardAllowedHosts"
     | "dashboardFront"
     | "dashboardSocket"
+    | "dashboardActs"
     | "sharedRecords"
     | "send"
     | "changeProbe"
