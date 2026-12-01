@@ -380,7 +380,7 @@ function stalled(
     free
       ? "No session holds the item and no pull request carries its work, so starting it afresh is the way it moves again."
       : "A pull request may already carry the item's work, so a person checks it before the item starts again.",
-    `The item is in ${f.state}${f.idleSince == null ? "" : ` since ${f.idleSince}`} with no running session. ${f.settleNeed ?? carried}`,
+    `The item is in ${f.state}${f.idleSince == null ? "" : ` since ${f.idleSince}`} with no running session. ${[f.settleNeed, carried].filter(Boolean).join(" ")}`,
   );
 }
 

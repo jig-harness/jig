@@ -295,15 +295,15 @@ describe("the tick checks a steward settlement", () => {
     expect(f.readRecord().kept.effect).toBe("settled:link");
   });
 
-  it("recovers an uncertain state move without repeating it and posts its audit", async () => {
+  it("keeps an uncertain state move pending without claiming its audit", async () => {
     const f = fixture(RECORDS[0], { transitionResponseLost: true });
     await f.apply();
     expect(f.readRecord().kept.effect).toStartWith("settle-moving:");
     expect(f.comments).toEqual([]);
     await f.apply();
     expect(f.writes).toEqual(["pr_open"]);
-    expect(f.comments).toHaveLength(1);
-    expect(f.readRecord().kept.effect).toBe("settled:link");
+    expect(f.comments).toEqual([]);
+    expect(f.readRecord().kept.effect).toStartWith("settle-moving:");
   });
 
   it("keeps a partially applied tracker label change pending instead of publishing a settled audit", async () => {

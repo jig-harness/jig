@@ -298,7 +298,9 @@ function cleanTrees(
 ): string | null {
   if (paths.size === 0) return "the claim's working tree could not be found";
   for (const path of paths) {
-    const tree = read.tree(path, bound.deadline);
+    // A settlement releases a claim, so unlike ordinary relaunch recovery it
+    // must account for untracked work too.
+    const tree = read.tree(path, bound.deadline, true);
     if (tree.kind === "unread")
       return `the claim's tree did not read: ${tree.why}`;
     if (tree.unpushed > 0) return "the claim's tree has unpushed commits";
@@ -666,8 +668,24 @@ async function checkedMove(
   // before the write, including the assignee and update that identify its claim.
   const fresh = await heldTo(() => tracker.getIssue(record.target), bound);
   if (fresh?.conflictingWorkflowLabels) return refuse(WORKFLOW_CONFLICT);
-  if (!sameIssue(issue, fresh))
+  if (fresh === null || !sameIssue(issue, fresh))
     return refuse("the item changed while the tick checked the settlement");
+  const freshHold = itemHold(state, o, fresh, record.target);
+  if (!freshHold.ok) return freshHold;
+  const freshSessions = await read.sessions(
+    state.runtime,
+    o.opened.repo,
+    o.join,
+    undefined,
+    bound,
+  );
+  if (!freshSessions.ok)
+    return failed("unreadable", freshSessions.reason, freshSessions.failure);
+  if (
+    holding(freshSessions, (w) => w.items.includes(record.target)).kind !==
+    "free"
+  )
+    return refuse("a session started while the tick checked the settlement");
   return ok({ move: checked.value, issue, to });
 }
 
@@ -890,17 +908,11 @@ async function reconcileMove(
     )
       return replaceStewardEffect(kept.id, effect, null, state.root);
     if (issue.state.name === move.to && issue.assignee === move.assignee) {
-      if (replaceStewardEffect(kept.id, effect, move.pending, state.root))
-        await finishPending(
-          state,
-          o,
-          tracker,
-          kept,
-          record,
-          move.pending,
-          bound,
-          true,
-        );
+      report(
+        o,
+        record,
+        "the item reached the destination but the tick cannot prove its pending move caused it",
+      );
       return false;
     }
     replaceStewardEffect(kept.id, effect, "refused", state.root);
@@ -967,7 +979,10 @@ async function finishPending(
         id,
         false,
       );
-      if (fault !== null) report(o, record, fault);
+      if (fault !== null) {
+        report(o, record, fault);
+        return;
+      }
     }
     replaceStewardEffect(
       kept.id,
