@@ -115,6 +115,7 @@ async function tick(
     records: [],
     unplaced: [],
     notifications: [],
+    quiet: [],
     actions: home && cause !== null ? [cause] : [],
   } as unknown as RepoReport;
   // The tick retires stale records once, before any repository's notices.

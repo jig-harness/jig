@@ -15,6 +15,9 @@ import {
   type LoadState,
 } from "../lib/load.ts";
 
+import { measureValidation } from "../lib/validation-capacity.ts";
+import { passLockWait, validationHold } from "../lib/validation-load.ts";
+
 const GIB = 1024 ** 3;
 /** 16 GiB of memory: 15% of it, 2.4 GiB, is kept free. */
 const TOTAL = 16 * GIB;
@@ -53,6 +56,40 @@ const headroom = (left: number) => ({
 });
 
 describe("the load factor", () => {
+  it("reports the drive window that holds a pickup whose own forecast fits", () => {
+    const minute = 60_000;
+    const load = state({}, { validation: 1, enforce: true });
+    const validation = {
+      measured: measureValidation([], []),
+      demand: { atLock: 0, toArrive: 3 },
+      ...passLockWait({ LOCK_TIMEOUT: "10800" }),
+      driveDeadlineMs: 90 * minute,
+      admittedRuns: 0,
+    };
+    const held = validationHold(validation, 1, "pickup", 4 * 60 * minute);
+    const report = loadReport({ ...load, validation });
+    const gauge = report.gauges.find((g) => g.gauge === "validation");
+    expect(report.binds).toBe("validation");
+    expect(gauge?.fill).toBeGreaterThan(1);
+    expect(held).toStartWith(
+      "waits on validation capacity to keep room for a drive:",
+    );
+    expect(gauge?.reads).toBe(
+      `${held?.replace("waits on validation capacity to keep room for a drive: ", "")}; keeps room for a drive`,
+    );
+    expect(gauge?.reads).toContain("capacity 2 in a 30 min wait window");
+
+    const tick = { ...load, validation };
+    expect(judge(tick, "pickup", "o/r", "#12", 4 * 60 * minute)).toContain(
+      held ?? "expected a validation hold",
+    );
+    // Capacity spent after this hold would change the representative forecast.
+    validation.admittedRuns += 2;
+    expect(
+      loadReport(tick).gauges.find((g) => g.gauge === "validation"),
+    ).toEqual(gauge);
+  });
+
   it("is the fullest gauge's fill against its line, naming the gauge that binds", () => {
     // 3 GiB used of 13.6 usable is 22%; a load of 5.9 on 8 cores against 0.9 per core is 82%.
     const report = loadReport(

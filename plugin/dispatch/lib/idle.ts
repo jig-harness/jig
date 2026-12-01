@@ -49,3 +49,22 @@ export function updateIdle(
     for (const item of idle) start.run(repo, item, nowMs);
   });
 }
+
+/** Record consecutive unread open pull request observations for the stall watch. */
+export function observePrRead(
+  repo: string,
+  unread: boolean,
+  nowMs: number,
+  root = stateRoot(),
+): number | undefined {
+  const db = stateDb(root);
+  if (!unread) {
+    db.query("DELETE FROM pr_unread WHERE repo = ?").run(repo);
+    return undefined;
+  }
+  return db
+    .query<{ since: number }, [string, number]>(
+      "INSERT INTO pr_unread (repo, since) VALUES (?, ?) ON CONFLICT (repo) DO UPDATE SET since = min(pr_unread.since, excluded.since) RETURNING since",
+    )
+    .get(repo, nowMs)?.since;
+}
