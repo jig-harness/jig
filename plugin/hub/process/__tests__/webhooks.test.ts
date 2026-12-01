@@ -279,6 +279,44 @@ describe("the GitHub App", () => {
     ]);
   });
 
+  test("a next-page link it cannot follow fails the call rather than reading as the last page", async () => {
+    const answer = (link: string | null) =>
+      githubAppOutbound({
+        app: { id: 42, privateKey: "/unused.pem" },
+        identity,
+        database: scratch,
+        key: privateKey,
+        now: () => now,
+        governor: budgetGovernorWith(memoryBudgetStore()),
+        record: () => undefined,
+        fetch: async () =>
+          new Response("[]", {
+            status: 200,
+            headers: link === null ? {} : { link },
+          }),
+      }).call(
+        {
+          unit: "test",
+          signal: new AbortController().signal,
+          deadlineAt: now + 10_000,
+        },
+        {
+          system: "github",
+          operation: "GET /app/hook/deliveries",
+          repository: null,
+          read: true,
+          method: "GET",
+          path: "/app/hook/deliveries?per_page=100",
+        },
+      );
+    const last = await answer(null);
+    expect(last.ok ? last.value.next : "failed").toBeNull();
+    const elsewhere = await answer(
+      '<https://evil.example/app/hook/deliveries?cursor=abc>; rel="next"',
+    );
+    expect(elsewhere.ok ? null : elsewhere.failure.code).toBe("invalid");
+  });
+
   test("its permissions are read-only and never Contents", () => {
     const read = {
       metadata: "read",

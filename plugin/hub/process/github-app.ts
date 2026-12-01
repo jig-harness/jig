@@ -91,12 +91,24 @@ export interface AppOutboundOptions {
   readonly now?: () => number;
 }
 
-/** A path under the API's root for the next page `Link` names; null on the last page. */
-function nextPath(headers: Headers): string | null {
+/**
+ * A path under the API's root for the next page `Link` names; null on the
+ * last page, which names none. A next page it names that is no URL, or
+ * one outside the API, cannot be followed, which fails the call rather
+ * than reading as the last page.
+ */
+function nextPath(headers: Headers): Outcome<string | null, "invalid"> {
   const url = linkNext(headers);
-  if (url === null || !URL.canParse(url)) return null;
+  if (url === null) return ok(null);
+  if (!URL.canParse(url))
+    return failed("invalid", "GitHub's next-page link is not a URL");
   const at = new URL(url);
-  return at.origin === API ? `${at.pathname}${at.search}` : null;
+  return at.origin === API
+    ? ok(`${at.pathname}${at.search}`)
+    : failed(
+        "invalid",
+        `GitHub's next-page link points outside its API, at ${at.origin}`,
+      );
 }
 
 /** The answer's body as JSON; an empty body is null. */
@@ -159,11 +171,17 @@ export function githubAppOutbound(options: AppOutboundOptions): OutboundPort {
           ok: false,
           failure: outboundFailure("invalid", body.failure.reason),
         };
+      const next = nextPath(answered.value.headers);
+      if (!next.ok)
+        return {
+          ok: false,
+          failure: outboundFailure("invalid", next.failure.reason),
+        };
       return ok({
         status: answered.value.status,
         body: body.value,
         notModified: answered.value.notModified,
-        next: nextPath(answered.value.headers),
+        next: next.value,
       });
     },
   };

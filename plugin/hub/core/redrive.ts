@@ -8,25 +8,44 @@
  *
  * A run reads the App's delivery log a page at a time, newest first
  * (`GET /app/hook/deliveries`, the `Link` header's cursor to the next
- * page), back to 3 days before it started. Every attempt of one delivery
- * shares its GUID; a GUID whose newest attempt in the log succeeded, or
- * that the directory's index of admitted ids holds (an attempt the hub
- * admitted and GitHub saw fail, a 429 among them, or one admitted by an
- * earlier redelivery), is left alone, and each other is asked for once a
- * run (`POST /app/hook/deliveries/{id}/attempts`). The page it reads next
- * and the GUIDs it has handled are its stored progress, so a stopped run
- * resumes from the page it was on. Every call goes through the outbound
- * port, the App's governed transport; these redelivery requests to the
- * App's own webhook are the only writes the hub sends to the forge.
+ * page), back to its window's start: the redrive mark (`redrive_marks`)
+ * less `MARK_MARGIN_MS`, and never more than 3 days back, the bound
+ * applied again at every step. The mark is where the last finished run
+ * reached: the newest delivery it saw, or the oldest attempt of a delivery
+ * it asked for, so a delivery still being redriven keeps every attempt of
+ * it in the next run's window.
+ *
+ * Every attempt of one delivery shares its GUID. Reading the window
+ * gathers, per GUID in it, whether its newest attempt failed and how many
+ * of its attempts were redeliveries; once read, each GUID whose newest
+ * attempt failed, that has fewer than `MOST_REDELIVERIES` redeliveries, and
+ * that the directory's index of admitted ids does not hold (an attempt the
+ * hub admitted and GitHub saw fail, a 429 among them, is held) is asked for
+ * once (`POST /app/hook/deliveries/{id}/attempts`), one a step.
+ *
+ * A request GitHub refuses for that delivery alone (`unauthorized`,
+ * `not-found`, `invalid`) is recorded as an event and the job goes on; a
+ * failure that clears by waiting (`rate-limited`, `unreachable`,
+ * `server-fault`, `too-costly`) fails the step. What a run has read and
+ * which deliveries it still has to ask for are its stored progress, so a
+ * stopped run resumes without asking again for what it asked. Every call
+ * goes through the outbound port, the App's governed transport; these
+ * redelivery requests to the App's own webhook are the only writes the hub
+ * sends to the forge.
  */
-import { ok, type Outcome } from "../../shared/outcome.ts";
+import { failed, ok, type Outcome } from "../../shared/outcome.ts";
+import type { FailureClass } from "../../shared/outbound/failure.ts";
 import { parseMs } from "../../shared/time.ts";
 import { runJob } from "./jobs.ts";
 import { DIRECTORY_PARTITION } from "./partitions.ts";
 import type { HubPorts } from "./ports.ts";
 import type { JobHandler, SchedulingFailureCode } from "./scheduling.ts";
 import type { UnitContext } from "./unit.ts";
-import { readAdmittedDeliveries } from "./webhook-operations.ts";
+import {
+  readAdmittedDeliveries,
+  readRedriveMark,
+  saveRedriveMark,
+} from "./webhook-operations.ts";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -36,6 +55,10 @@ export const REDRIVE_JOB = "webhooks:redrive";
 const REDRIVE_EVERY_MS = 10 * 60 * 1000;
 /** How long GitHub keeps a delivery to send again. */
 export const GITHUB_KEEPS_DELIVERIES_MS = 3 * DAY_MS;
+/** How far before the redrive mark a run starts reading, for deliveries logged late. */
+export const MARK_MARGIN_MS = 15 * 60 * 1000;
+/** The most redeliveries one delivery is asked for. */
+export const MOST_REDELIVERIES = 3;
 /** How long one run may take, and its lease: shorter than the cadence, so runs never queue. */
 const REDRIVE_TIMEOUT_MS = 5 * 60 * 1000;
 /** The first page of the App's delivery log. */
@@ -44,6 +67,15 @@ export const FIRST_PAGE = "/app/hook/deliveries?per_page=100";
 export const LIST_DELIVERIES_OPERATION = "GET /app/hook/deliveries";
 /** What the cost ledger counts a redelivery under. */
 const REDELIVER_OPERATION = "POST /app/hook/deliveries/{}/attempts";
+/** The most delivery ids one read of the admitted index takes. */
+const ADMITTED_READ = 1_000;
+/** The failures that clear by waiting: they fail the step, and a later run asks again. */
+const RETRYABLE: ReadonlySet<FailureClass> = new Set([
+  "rate-limited",
+  "unreachable",
+  "server-fault",
+  "too-costly",
+]);
 
 /** Schedules the redrive job every 10 minutes. */
 export function scheduleRedrive(
@@ -55,11 +87,30 @@ export function scheduleRedrive(
   });
 }
 
-/** Where a run is: the page it reads next, how far back it looks, and the GUIDs it has handled. */
+/** What the window holds of one GUID: its newest attempt's id, whether that failed, its redeliveries and its oldest attempt's time. */
+type Seen = readonly [
+  id: number,
+  failed: boolean,
+  redeliveries: number,
+  oldestAt: number,
+];
+
+/** A delivery to ask for: its newest attempt's id, its GUID and its oldest attempt's time. */
+type Ask = readonly [id: number, guid: string, oldestAt: number];
+
+/**
+ * Where a run is: the page it reads next (null once the window is read),
+ * how far back it reads, the newest delivery time it saw, the GUIDs it saw
+ * (while reading), the deliveries it still has to ask for (once read), and
+ * the oldest attempt of a delivery it asked for.
+ */
 type RedriveProgress = {
-  readonly next: string;
+  readonly next: string | null;
   readonly since: number;
-  readonly handled: readonly string[];
+  readonly reached: number | null;
+  readonly seen: Readonly<Record<string, Seen>>;
+  readonly pending: readonly Ask[];
+  readonly holdFrom: number | null;
 };
 
 /** One entry of the delivery log, as far as the job reads it. */
@@ -67,6 +118,7 @@ interface Attempt {
   readonly id: number;
   readonly guid: string;
   readonly ok: boolean;
+  readonly redelivery: boolean;
   readonly at: number;
 }
 
@@ -87,6 +139,7 @@ function attemptOf(value: unknown): Attempt | null {
     id: entry.id as number,
     guid: entry.guid,
     ok: entry.status === "OK",
+    redelivery: entry.redelivery === true,
     at,
   };
 }
@@ -97,6 +150,13 @@ export interface RedriveOptions {
   /** This run's holder id, for a test; a fresh random one when absent. */
   readonly holder?: string;
 }
+
+type RedrivePorts = Pick<
+  HubPorts,
+  "clock" | "observability" | "storage" | "outbound"
+>;
+
+type Step = Outcome<{ progress: RedriveProgress; done: boolean }, string>;
 
 /** The redrive job's handler. */
 export function redriveHandler(
@@ -123,113 +183,219 @@ export function redriveHandler(
         stop: context.signal,
         ...(options.holder === undefined ? {} : { holder: options.holder }),
       },
-      (unit, progress) =>
-        redrivePage(
-          ports,
-          unit,
-          progress ?? {
-            next: FIRST_PAGE,
-            since: ports.clock.now() - GITHUB_KEEPS_DELIVERIES_MS,
-            handled: [],
-          },
-        ),
+      async (unit, stored) => {
+        const progress =
+          stored === null ? await fresh(ports, unit) : ok(stored);
+        if (!progress.ok) return progress;
+        return redriveStep(ports, unit, progress.value);
+      },
     );
     return ran.ok ? ok(undefined) : ran;
   };
 }
 
-type RedrivePorts = Pick<
-  HubPorts,
-  "clock" | "observability" | "storage" | "outbound"
->;
-
-/** A page's attempts within the run's window, and whether the page reached past it. */
-function attemptsOf(
-  body: unknown,
-  since: number,
-): { recent: Attempt[]; pastWindow: boolean } {
-  const attempts = (Array.isArray(body) ? body : [])
-    .map(attemptOf)
-    .filter((attempt): attempt is Attempt => attempt !== null);
-  const recent = attempts.filter((attempt) => attempt.at >= since);
-  return { recent, pastWindow: recent.length < attempts.length };
-}
-
-/**
- * The failed attempts to consider, one per GUID not yet handled: newest
- * first, so a GUID's newest attempt decides it. Adds each GUID seen to
- * `handled`.
- */
-function newlyFailed(recent: readonly Attempt[], handled: Set<string>) {
-  const failed: Attempt[] = [];
-  for (const attempt of recent) {
-    if (handled.has(attempt.guid)) continue;
-    handled.add(attempt.guid);
-    if (!attempt.ok) failed.push(attempt);
-  }
-  return failed;
-}
-
-/** Asks GitHub to send again each of `failed` the directory's index does not hold; how many it asked for. */
-async function redeliver(
+/** A fresh run's progress: the window from the redrive mark, less the margin, bounded by 3 days. */
+async function fresh(
   ports: RedrivePorts,
   context: UnitContext,
-  failed: readonly Attempt[],
-): Promise<Outcome<number, string>> {
-  const admitted = await ports.storage.run(
+): Promise<Outcome<RedriveProgress, string>> {
+  const mark = await ports.storage.run(
     context,
     DIRECTORY_PARTITION,
-    readAdmittedDeliveries,
-    { source: "github", deliveryIds: failed.map((attempt) => attempt.guid) },
+    readRedriveMark,
+    { source: "github" },
   );
-  if (!admitted.ok) return admitted;
-  const held = new Set(admitted.value);
-  let asked = 0;
-  for (const attempt of failed.filter((one) => !held.has(one.guid))) {
-    const sent = await ports.outbound.call(context, {
-      system: "github",
-      operation: REDELIVER_OPERATION,
-      repository: null,
-      read: false,
-      method: "POST",
-      path: `/app/hook/deliveries/${attempt.id}/attempts`,
-    });
-    if (!sent.ok) return sent;
-    asked++;
-  }
-  return ok(asked);
+  if (!mark.ok) return mark;
+  const { reachedAt } = mark.value;
+  return ok({
+    next: FIRST_PAGE,
+    since: reachedAt === null ? 0 : reachedAt - MARK_MARGIN_MS,
+    reached: null,
+    seen: {},
+    pending: [],
+    holdFrom: null,
+  });
 }
 
-/** One step: one page of the log read, and each delivery on it that needs one redelivered. */
-async function redrivePage(
+/** One step: ask for the next pending delivery, read the next page, or save the mark and finish. */
+function redriveStep(
+  ports: RedrivePorts,
+  context: UnitContext,
+  progress: RedriveProgress,
+): Promise<Step> {
+  const at = {
+    ...progress,
+    since: Math.max(
+      progress.since,
+      ports.clock.now() - GITHUB_KEEPS_DELIVERIES_MS,
+    ),
+  };
+  if (at.pending.length > 0) return askNext(ports, context, at);
+  if (at.next !== null) return readPage(ports, context, at, at.next);
+  return finishRun(ports, context, at);
+}
+
+/** Saves the mark the next run reads from, and ends the run. */
+async function finishRun(
   ports: RedrivePorts,
   context: UnitContext,
   at: RedriveProgress,
-): Promise<Outcome<{ progress: RedriveProgress; done: boolean }, string>> {
+): Promise<Step> {
+  const reachedAt =
+    at.holdFrom === null
+      ? at.reached
+      : Math.min(at.holdFrom, at.reached ?? at.holdFrom);
+  if (reachedAt !== null) {
+    const saved = await ports.storage.run(
+      context,
+      DIRECTORY_PARTITION,
+      saveRedriveMark,
+      { source: "github", reachedAt },
+    );
+    if (!saved.ok) return saved;
+  }
+  return ok({ progress: at, done: true });
+}
+
+/** Asks GitHub to send the first pending delivery again; a refusal of that delivery alone is recorded and passed. */
+async function askNext(
+  ports: RedrivePorts,
+  context: UnitContext,
+  at: RedriveProgress,
+): Promise<Step> {
+  const [ask, ...rest] = at.pending as [Ask, ...Ask[]];
+  const [id, guid, oldestAt] = ask;
+  const sent = await ports.outbound.call(context, {
+    system: "github",
+    operation: REDELIVER_OPERATION,
+    repository: null,
+    read: false,
+    method: "POST",
+    path: `/app/hook/deliveries/${id}/attempts`,
+  });
+  if (!sent.ok && RETRYABLE.has(sent.failure.code)) return sent;
+  const now = ports.clock.now();
+  if (sent.ok)
+    ports.observability.event(context, {
+      name: "hub.webhook.redelivered",
+      at: now,
+      fields: { delivery: guid },
+    });
+  else
+    ports.observability.event(context, {
+      name: "hub.webhook.redelivery-refused",
+      at: now,
+      code: sent.failure.code,
+      fields: { delivery: guid, reason: sent.failure.reason },
+    });
+  const holdFrom = sent.ok
+    ? Math.min(at.holdFrom ?? oldestAt, oldestAt)
+    : at.holdFrom;
+  return ok({ progress: { ...at, pending: rest, holdFrom }, done: false });
+}
+
+/** Reads one page of the log into `seen`; once the window is read, sets what to ask for. */
+async function readPage(
+  ports: RedrivePorts,
+  context: UnitContext,
+  at: RedriveProgress,
+  path: string,
+): Promise<Step> {
   const page = await ports.outbound.call(context, {
     system: "github",
     operation: LIST_DELIVERIES_OPERATION,
     repository: null,
     read: true,
     method: "GET",
-    path: at.next,
+    path,
   });
   if (!page.ok) return page;
-  const { recent, pastWindow } = attemptsOf(page.value.body, at.since);
-  const handled = new Set(at.handled);
-  const asked = await redeliver(ports, context, newlyFailed(recent, handled));
-  if (!asked.ok) return asked;
-  if (asked.value > 0)
+  const body = page.value.body;
+  if (!Array.isArray(body))
+    return failed(
+      "invalid",
+      `the delivery log's page ${path} is not a list of deliveries`,
+    );
+  const attempts = body.map(attemptOf);
+  const unread = attempts.filter((attempt) => attempt === null).length;
+  if (unread > 0)
     ports.observability.event(context, {
-      name: "hub.webhook.redelivered",
+      name: "hub.webhook.redrive-unreadable",
       at: ports.clock.now(),
-      fields: { count: asked.value },
+      code: "invalid",
+      fields: { count: unread },
     });
+  const read = attempts.filter(
+    (attempt): attempt is Attempt => attempt !== null,
+  );
+  const recent = read.filter((attempt) => attempt.at >= at.since);
+  const seen = gather(at.seen, recent);
+  const reached = recent.reduce<number | null>(
+    (newest, attempt) => Math.max(newest ?? attempt.at, attempt.at),
+    at.reached,
+  );
   const next = page.value.next ?? null;
-  const progress = {
-    next: next ?? at.next,
-    since: at.since,
-    handled: [...handled],
-  };
-  return ok({ progress, done: next === null || pastWindow });
+  if (next !== null && recent.length === read.length)
+    return ok({ progress: { ...at, next, seen, reached }, done: false });
+  const pending = await toAsk(ports, context, seen);
+  if (!pending.ok) return pending;
+  return ok({
+    progress: { ...at, next: null, seen: {}, reached, pending: pending.value },
+    done: false,
+  });
+}
+
+/** `seen` with `recent` added, newest first, so a GUID's first attempt seen is its newest. */
+function gather(
+  seen: Readonly<Record<string, Seen>>,
+  recent: readonly Attempt[],
+): Record<string, Seen> {
+  const gathered: Record<string, Seen> = { ...seen };
+  for (const attempt of recent) {
+    const known = gathered[attempt.guid];
+    const redelivered = attempt.redelivery ? 1 : 0;
+    gathered[attempt.guid] =
+      known === undefined
+        ? [attempt.id, !attempt.ok, redelivered, attempt.at]
+        : [
+            known[0],
+            known[1],
+            known[2] + redelivered,
+            Math.min(known[3], attempt.at),
+          ];
+  }
+  return gathered;
+}
+
+/** The GUIDs whose newest attempt failed, under the redelivery cap, that the directory's index does not hold. */
+async function toAsk(
+  ports: RedrivePorts,
+  context: UnitContext,
+  seen: Readonly<Record<string, Seen>>,
+): Promise<Outcome<Ask[], string>> {
+  const candidates = Object.entries(seen).filter(
+    ([, [, failedLast, redeliveries]]) =>
+      failedLast && redeliveries < MOST_REDELIVERIES,
+  );
+  const held = new Set<string>();
+  for (let from = 0; from < candidates.length; from += ADMITTED_READ) {
+    const admitted = await ports.storage.run(
+      context,
+      DIRECTORY_PARTITION,
+      readAdmittedDeliveries,
+      {
+        source: "github",
+        deliveryIds: candidates
+          .slice(from, from + ADMITTED_READ)
+          .map(([guid]) => guid),
+      },
+    );
+    if (!admitted.ok) return admitted;
+    for (const guid of admitted.value) held.add(guid);
+  }
+  return ok(
+    candidates
+      .filter(([guid]) => !held.has(guid))
+      .map(([guid, [id, , , oldestAt]]): Ask => [id, guid, oldestAt]),
+  );
 }
