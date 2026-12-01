@@ -21,11 +21,13 @@
  *    go to the directory, since no repository maps to a Linear issue yet;
  *    one whose own timestamp is more than a minute from the clock is
  *    refused.
- * 5. **Linear queue filter**: a delivery for an issue outside every
- *    served queue is acknowledged and dropped, counted as filtered,
- *    unless the hub holds that issue (keeps a body for it): then it is
- *    admitted as the issue's departure, and the bodies kept for the issue
- *    are cleared. A delivery that names no team, such as a comment, is
+ * 5. **Linear queue filter**: a delivery that concerns no issue (a
+ *    project's, a cycle's, a document's) is acknowledged and dropped,
+ *    counted as filtered, since the world view holds issues only. A
+ *    delivery for an issue outside every served queue is dropped the same
+ *    way, unless the hub holds that issue (keeps a body for it): then it
+ *    is admitted as the issue's departure, and the bodies kept for the
+ *    issue are cleared. A delivery that names no team, such as a comment, is
  *    filtered too unless the hub holds its issue: the hub admits nothing
  *    it cannot place in a served queue, and the reconciliation sweep
  *    brings such an issue in. The decision is made in storage, in the
@@ -34,8 +36,9 @@
  *    ignoring a delivery id or a body the partition already holds, and
  *    the answer goes back at once; the apply job is asked to run soon. A
  *    body that would take its partition past `BODY_BUDGET` is not kept:
- *    the delivery is admitted by id and marked for an authoritative
- *    re-read.
+ *    the delivery is admitted by id, marked for an authoritative re-read
+ *    and counted as `admitted-reread`; the re-read is the apply job's
+ *    (`APPLY_JOB`).
  *
  * Nothing is kept in memory between deliveries.
  */
@@ -118,6 +121,7 @@ export interface WebhookIntake {
 /** What became of a delivery, as the answer and the telemetry name it. */
 type Outcomes =
   | Admission
+  | "admitted-reread"
   | "ping"
   | "filtered"
   | "departure"
@@ -380,7 +384,7 @@ async function admitGithub(
   );
   if (!admitted.ok)
     return unavailable(ports, context, "github", admitted.failure);
-  const { admission } = admitted.value;
+  const { admission, reread } = admitted.value;
   // The repository's row first, then the directory's index: a stop
   // between them leaves a delivery admitted but not indexed, which fails
   // its acknowledgement, so the redrive asks for it again and its second
@@ -396,7 +400,13 @@ async function admitGithub(
     if (!indexed.ok)
       return unavailable(ports, context, "github", indexed.failure);
   }
-  return finish(ports, context, "github", admission, deliveryId);
+  return finish(
+    ports,
+    context,
+    "github",
+    reread ? "admitted-reread" : admission,
+    deliveryId,
+  );
 }
 
 /** The answer to a delivery that met `admission`, the apply job asked to run when it was admitted. */
@@ -404,7 +414,7 @@ async function finish(
   ports: HubPorts,
   context: UnitContext,
   source: WebhookSource,
-  admission: Admission | "departure",
+  admission: Admission | "departure" | "admitted-reread",
   deliveryId: string,
 ): Promise<Outcome<HubResponse>> {
   count(ports, context, source, admission);
@@ -446,6 +456,7 @@ async function admitLinear(
       "the delivery's timestamp is more than a minute from the hub's clock",
     );
   const { issue, team } = linearSubject(verified.payload);
+  if (issue === null) return filtered(ports, context, verified.deliveryId);
   const input = await deliveryInput(
     intake,
     request,
@@ -453,23 +464,6 @@ async function admitLinear(
     "linear",
     linearEvent(verified.payload),
   );
-  if (issue === null) {
-    const admitted = await ports.storage.run(
-      context,
-      DIRECTORY_PARTITION,
-      admitDelivery,
-      input,
-    );
-    if (!admitted.ok)
-      return unavailable(ports, context, "linear", admitted.failure);
-    return finish(
-      ports,
-      context,
-      "linear",
-      admitted.value.admission,
-      verified.deliveryId,
-    );
-  }
   // The queue filter (step 5) is decided in the transaction that writes
   // it, so two deliveries for one issue never both act on a stale reading
   // of whether the hub holds it. Deliveries arriving out of order (one
@@ -484,19 +478,36 @@ async function admitLinear(
   if (!decided.ok)
     return unavailable(ports, context, "linear", decided.failure);
   const outcome = decided.value;
-  if (outcome.admission === "filtered") {
-    count(ports, context, "linear", "filtered");
-    return ok(acknowledged(200, "filtered", verified.deliveryId));
-  }
+  if (outcome.admission === "filtered")
+    return filtered(ports, context, verified.deliveryId);
   return finish(
     ports,
     context,
     "linear",
-    outcome.departure && outcome.admission === "admitted"
-      ? "departure"
-      : outcome.admission,
+    linearOutcome(outcome),
     verified.deliveryId,
   );
+}
+
+/** A Linear delivery the queue filter dropped: acknowledged and counted. */
+function filtered(
+  ports: HubPorts,
+  context: UnitContext,
+  deliveryId: string,
+): Outcome<HubResponse> {
+  count(ports, context, "linear", "filtered");
+  return ok(acknowledged(200, "filtered", deliveryId));
+}
+
+/** What an admitted Linear issue delivery is counted as. */
+function linearOutcome(outcome: {
+  readonly admission: Admission;
+  readonly reread: boolean;
+  readonly departure: boolean;
+}): Admission | "departure" | "admitted-reread" {
+  if (outcome.admission !== "admitted") return outcome.admission;
+  if (outcome.departure) return "departure";
+  return outcome.reread ? "admitted-reread" : "admitted";
 }
 
 /** One source's handler: verify, then admit by the source's rules. */

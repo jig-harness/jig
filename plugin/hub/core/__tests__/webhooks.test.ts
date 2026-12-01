@@ -148,12 +148,18 @@ describe("admit once", () => {
     ).toHaveLength(1);
   });
 
-  test("a body that would take its partition past the budget is admitted by id, kept for a re-read", async () => {
+  test("a body that would take its partition past the budget is admitted by id, kept for a re-read and counted so", async () => {
     const size = JSON.stringify(push(1)).length;
     harness = intakeHarness(["ENG"], undefined, size + 10);
     expect((await harness.github(push(1), "d-1")).status).toBe(202);
     const over = await harness.github(push(2), "d-2");
-    expect(over.body.outcome).toBe("admitted");
+    expect(over).toEqual({
+      status: 202,
+      body: { acknowledged: true, outcome: "admitted-reread", delivery: "d-2" },
+    });
+    expect(harness.events.map((event) => event.name)).toContain(
+      "hub.webhook.admitted-reread",
+    );
     expect(
       harness
         .rows("webhook_bodies")
@@ -345,12 +351,20 @@ describe("Linear", () => {
     ]);
   });
 
-  test("a delivery about no issue is admitted", async () => {
+  test("a delivery about no issue is dropped and counted as filtered", async () => {
     harness = intakeHarness(["ENG"]);
     const project = await harness.linear(
       { type: "Project", action: "update", data: { id: "project-1" } },
       "l-p",
     );
-    expect(project.status).toBe(202);
+    expect(project).toEqual({
+      status: 200,
+      body: { acknowledged: true, outcome: "filtered", delivery: "l-p" },
+    });
+    expect(harness.rows("webhook_deliveries")).toEqual([]);
+    expect(harness.rows("webhook_bodies")).toEqual([]);
+    expect(harness.events.map((event) => event.name)).toContain(
+      "hub.webhook.filtered",
+    );
   });
 });
