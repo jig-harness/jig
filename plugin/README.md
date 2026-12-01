@@ -771,8 +771,8 @@ the agent that did the work: `concluded` (at most 600 characters), the
 `suggested_next` step and who takes it (`line`, `person` with the act they
 take, or `none`), a `question` with its framed `decision` when a person
 must decide, the `cause` when the run fell short (`needs-person`,
-`refused`, `tool-failed`, `environment`, `scope`, `deadline`, `startup`,
-`usage-limit`, `crashed` or `unknown`) and up to 10 `evidence` references
+`refused`, `gates-failed`, `tool-failed`, `environment`, `scope`, `deadline`,
+`startup`, `usage-limit`, `crashed` or `unknown`) and up to 10 `evidence` references
 (`pr:#12`, `commit:<sha>`, `item:<key>`, `path:<path>`, `run:<CI run
 address>`), never contents. The prompt names the command,
 `jig dispatch report <record> <token> <file>`, and asks for the report as
@@ -787,7 +787,8 @@ report that passes stands, and none touches the result. The launch record
 keeps the report whole; the outcome log's `ended` row keeps its fields and
 who wrote it (`by`: `agent` for a pass's own report, `wrapper`, `steward`,
 or `none` for a run that left none), with `cause` and `by` as columns. A
-run that ends without a report still leaves its `Question:` line.
+failed pickup or follow-up takes its outcome class from the cause it
+reported. A run that stops on a question can also leave its `Question:` line.
 
 When a pass leaves no report, its wrapper records what it saw, `by:
 wrapper`: a pass that could not start (`startup`, or `usage-limit` on the
@@ -1361,7 +1362,7 @@ stages' results into these outcome classes:
 | stalled | a drive stalled, reached its round limit or was replaced by a takeover |
 | died | a process gone without an exit; a session that ended with no result |
 | refused | a stage's own refusal or a stop it was given |
-| gates failed | a stage that ran to its end without achieving it, or recorded failure |
+| gates failed | a drive exit in this class, or a failed session whose closing report names failed gates |
 | read failed | a stage could not read the state it needs to continue safely |
 | double claim | an item more than one session joins to (an event row) |
 | unknown | anything else, with its last state |

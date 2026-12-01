@@ -254,10 +254,38 @@ describe("a stalled pickup's relaunch", () => {
     ]);
   });
 
-  it("leaves a clean tree whose pass recorded a result to the stall need", () => {
-    const plan = planPickups(input([ended()], { tree: clean }));
+  it("retries its own failed claim with a clean tree on the next tick, once", () => {
+    const source = ended();
+    const fresh = (launches: ReadRecord[]) => ({
+      ...input(launches, { tree: clean }),
+      idleSince: new Map([[ITEM.key, NOW]]),
+    });
+    const first = planPickups(fresh([source]));
+    expect(relaunches(first)).toEqual([
+      expect.objectContaining({
+        target: ITEM.key,
+        relaunch: expect.objectContaining({ failedPickup: true }),
+      }),
+    ]);
+    const retry = ended({
+      id: "20261118T070000Z-bbbbbbbb",
+      createdAt: "2026-11-18T07:00:00.000Z",
+      relaunchOf: source.record.id,
+      relaunchHead: HEAD,
+      relaunchFailedPickup: true,
+    });
+    const second = planPickups(fresh([source, retry]));
+    expect(relaunches(second)).toEqual([]);
+    expect(stalls(second).map((a) => a.target)).toEqual([ITEM.key]);
+  });
+
+  it("leaves a reassigned served item alone after its earlier pickup failed", () => {
+    const plan = planPickups({
+      ...input([ended({ servedPerson: "earlier" })], { tree: clean }),
+      claimed: [{ ...ITEM, served: true, servedAssignee: "current" }],
+      idleSince: new Map([[ITEM.key, NOW]]),
+    });
     expect(relaunches(plan)).toEqual([]);
-    expect(stalls(plan).map((a) => a.target)).toEqual(["#12"]);
   });
 
   it("relaunches a pass that recorded no result whatever its tree holds", () => {
@@ -461,6 +489,18 @@ describe("the pickup pass's prompt", () => {
     expect(prompt(record)).toContain(
       "and record how the pickup ended with one of the result commands below",
     );
+  });
+
+  it("lets a retry finish the item's work under its existing claim", () => {
+    const text = prompt({
+      ...record,
+      relaunchOf: "20261118T050000Z-cccccccc",
+      relaunchHead: HEAD,
+      relaunchFailedPickup: true,
+    });
+    expect(text).toContain("make no second claim");
+    expect(text).toContain("finish its work under the existing claim");
+    expect(text).not.toContain("Claim this served assignment");
   });
 
   it("gives a relaunch the fixed push-and-record prompt, with no second claim", () => {

@@ -40,6 +40,30 @@ export type ClaimNote =
   | { noted: true; record: string; chargeFailed?: string }
   | { noted: false; why: string };
 
+/** The active pickup that explicitly noted this item's claim in this launch. */
+export function notedPickupClaim(
+  key: string,
+  env: Record<string, string | undefined> = process.env,
+  root = stateRoot(),
+): LaunchRecord | null {
+  const id = launchOf(env);
+  if (id === null || !isRecordId(id)) return null;
+  const row = stateDb(root)
+    .query(
+      `SELECT launches.record FROM pickup_claims
+       JOIN launches ON launches.id = pickup_claims.launch
+       WHERE pickup_claims.launch = ? AND pickup_claims.item = ?`,
+    )
+    .get(id, key) as { record: string } | null;
+  if (row === null) return null;
+  const record: unknown = JSON.parse(row.record);
+  return isLaunchRecord(record) &&
+    record.id === id &&
+    refusal(record, key) === null
+    ? record
+    : null;
+}
+
 /** Note `key`'s claim on the pickup record this process runs under. */
 export function notePickupClaim(
   key: string,

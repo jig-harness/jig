@@ -28,7 +28,8 @@ import {
   type LaunchRecord,
   type ReadRecord,
 } from "../launches.ts";
-import { readPickupTree, type TreeReader } from "../pickup-tree.ts";
+import { readPickupTree, type TreeReader, unshipped } from "../pickup-tree.ts";
+import { holdsItem } from "../launch-pickups.ts";
 import { dispatched, type SessionsReport } from "../runtime/port.ts";
 import { sessionIdFor } from "../session.ts";
 import type {
@@ -69,6 +70,11 @@ export interface RelaunchContext {
   /** Why serialization could not be decided this tick: no pending relaunch is replayed then. */
   serialUndecided?: string | null;
   serves: readonly string[];
+  /** A governed tracker read before a failed pickup may resume its claim. */
+  claimChanged: (
+    item: string,
+    served: string | undefined,
+  ) => Promise<string | null>;
 }
 
 /** Why the relaunch must not start now; `null` when what the plan read still holds. */
@@ -83,7 +89,14 @@ async function changed(
   return (
     recordsChanged(state, repo, ctx, { item, relaunch, own }) ??
     (await runtimeChanged(ctx, item, relaunch.workspace)) ??
-    treeChanged(state, ctx, relaunch)
+    treeChanged(state, ctx, relaunch) ??
+    (relaunch.failedPickup
+      ? await ctx.claimChanged(
+          item,
+          state.records.find((row) => row.record.id === relaunch.record)?.record
+            .servedPerson,
+        )
+      : null)
   );
 }
 
@@ -139,6 +152,11 @@ function recordsChanged(
   const source = records.find((r) => r.record.id === relaunch.record);
   if (source === undefined)
     return `the launch record it finishes, ${relaunch.record}, is no longer this host's`;
+  if (
+    relaunch.failedPickup === true &&
+    (source.result !== "failed" || !holdsItem(source.record, item))
+  )
+    return `launch record ${relaunch.record} no longer records a failed pickup holding the item`;
   const served = source.record.servedPerson;
   if (served !== undefined && !ctx.serves.includes(served))
     return `${served} is no longer served by this host`;
@@ -193,6 +211,8 @@ function treeChanged(
     left === null ? undefined : currentMs() + Math.max(0, left),
   );
   if (tree.kind === "unread") return tree.why;
+  if (relaunch.failedPickup === true && unshipped(tree))
+    return "its tree gained unshipped work since the plan read it";
   return tree.head === relaunch.head
     ? null
     : `its tree moved from ${relaunch.head} to ${tree.head} since the plan read it`;
@@ -240,6 +260,7 @@ export function relaunchRecord(
     "relaunchFault",
     "relaunchDependency",
     "relaunchLockWait",
+    "relaunchFailedPickup",
     "testLockWait",
     "releasedItems",
     "continuedItems",
@@ -251,6 +272,7 @@ export function relaunchRecord(
   if (relaunch.dependency !== undefined)
     record.relaunchDependency = relaunch.dependency;
   if (relaunch.lockWait === true) record.relaunchLockWait = true;
+  if (relaunch.failedPickup === true) record.relaunchFailedPickup = true;
   // Admission judged the account by this tick's Codex opt-in, not the source's.
   return { ...record, ...codexLaunchFields(state.codexOptIn) };
 }
@@ -300,6 +322,7 @@ function relaunchedDetail(
     stalled: "push and record",
     "host-fault": "resume",
     "lock-wait": "push and go on with",
+    "failed-pickup": "retry",
   }[kind];
   return `the ${kind} pickup ${id} relaunched in its tree ${relaunch.workspace.path} at ${relaunch.head}, to ${to} its work: ${started.detail}`;
 }
@@ -307,7 +330,8 @@ function relaunchedDetail(
 /** Which relaunch it is: of a stall, a host fault, or a push the host's test lock held. */
 function relaunchKind(
   relaunch: PickupRelaunch,
-): "stalled" | "host-fault" | "lock-wait" {
+): "stalled" | "host-fault" | "lock-wait" | "failed-pickup" {
+  if (relaunch.failedPickup === true) return "failed-pickup";
   if (relaunch.lockWait === true) return "lock-wait";
   return relaunch.fault === undefined ? "stalled" : "host-fault";
 }
@@ -348,6 +372,9 @@ export function pendingRelaunch(
       ? {}
       : { fault: record.relaunchFault }),
     ...(record.relaunchLockWait === true ? { lockWait: true as const } : {}),
+    ...(record.relaunchFailedPickup === true
+      ? { failedPickup: true as const }
+      : {}),
   };
 }
 

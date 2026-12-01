@@ -728,7 +728,43 @@ function planIdleClaimed(
     plan.actions.push(endedNeed(input.slug, item, pickup.record, pickup.why));
     return;
   }
+  if (retryFailedPickup(item, input, plan, { held, pr, latest })) return;
   planIdle(item, input, plan, { held, pr, latest });
+}
+
+/** Retry a failed pickup under its own claim before starting the stall timer. */
+function retryFailedPickup(
+  item: ClaimedItem,
+  input: PickupInput,
+  plan: PickupPlan,
+  seen: { held: Holding; pr: LaunchPrReading; latest: ReadRecord | undefined },
+): boolean {
+  const { held, pr, latest } = seen;
+  if (
+    latest?.result !== "failed" ||
+    latest.record.claimedItems?.includes(item.key) !== true ||
+    latest.record.servedPerson?.toLowerCase() !==
+      item.servedAssignee?.toLowerCase() ||
+    (item.served === true && item.servedAssignee === undefined) ||
+    pr.read.kind !== "none" ||
+    input.prOpen?.prs === null ||
+    carriageOf(item, input, pr).kind !== "none"
+  )
+    return false;
+  const step = relaunchStep(item, latest, { ...input, failedPickup: true });
+  if (step.kind !== "stall") return relaunched(step, item.key, plan);
+  plan.actions.push(
+    stalledPickup(
+      item,
+      input,
+      held,
+      input.idleSince.get(item.key) ?? input.nowMs,
+      pr,
+      step.note,
+      null,
+    ),
+  );
+  return true;
 }
 
 /**

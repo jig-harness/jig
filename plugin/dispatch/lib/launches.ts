@@ -145,15 +145,15 @@ export interface LaunchRecord extends RoutineFields {
   stewardDecision?: number;
   stewardContext?: string;
   stewardRequest?: string;
-  /** For a stalled pickup's relaunch: the launch record of the pickup it finishes, in that pickup's own tree (`pickup-relaunch.ts`). */
+  /** The source pickup and the head of its original tree (`pickup-relaunch.ts`). */
   relaunchOf?: string;
-  /** For a stalled pickup's relaunch: the tree's head when it was relaunched; one relaunch per item and head. */
   relaunchHead?: string;
   /** For the relaunch of a pickup stopped on a fault of its host: that fault, which the relaunch's prompt names (`pickup-host-fault.ts`). */
   relaunchFault?: string;
   relaunchDependency?: string;
   /** For the relaunch of a claimed pickup whose push the host's test lock held past its wait (`pickup-lock-wait.ts`): its prompt is to push and go on. */
   relaunchLockWait?: true;
+  relaunchFailedPickup?: true;
   version: 1;
   id: string;
   /** The plugin release that launched it (`release.ts`), stamped when the record is first written; absent on a record written before releases were named. */

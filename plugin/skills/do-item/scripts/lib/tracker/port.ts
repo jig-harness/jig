@@ -161,7 +161,7 @@ export function workingStates(
 /** Whether this issue is actively worked in its own workflow. */
 export function isWorkingIssue(
   tracker: Pick<Tracker, "stateName" | "stateMaps">,
-  issue: Pick<PoolIssue, "nativeType" | "state">,
+  issue: Pick<IssueSummary, "nativeType" | "state">,
 ): boolean {
   const context = issue.nativeType ?? null;
   return workingStates(tracker, context).some(

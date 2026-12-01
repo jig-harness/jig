@@ -237,7 +237,7 @@ describe("a pass that ends waiting or parked, not failed", () => {
       result_decision: null,
     });
     expect(readRows(undefined, undefined, root)).toMatchObject([
-      { class: "gates failed", reason: "result failed" },
+      { class: "unknown", reason: "result failed" },
     ]);
     const read = readEnded(ID, root);
     if (read === null) throw new TypeError("missing launch");

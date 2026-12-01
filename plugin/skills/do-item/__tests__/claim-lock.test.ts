@@ -1,9 +1,16 @@
 import { expect, test } from "bun:test";
-import { mkdtempSync, mkdirSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { join } from "node:path";
 import { expectSpawnExit } from "../../../../lib/test-helpers/expect-spawn-exit.ts";
-import { claimLockKey } from "../scripts/tracker.ts";
+import {
+  writeRecord,
+  type LaunchRecord,
+} from "../../../dispatch/lib/launches.ts";
+import { notePickupClaim } from "../../../dispatch/lib/pickup-claim.ts";
+import { closeStateDb } from "../../../dispatch/lib/state.ts";
+import { claimLockKey } from "../scripts/lib/claim-lock.ts";
+import { cli } from "./claim-cli.ts";
 
 test("uses the resolved tracker namespace in a claim lock key", () => {
   expect(
@@ -17,69 +24,132 @@ test("uses the resolved tracker namespace in a claim lock key", () => {
   ).toBe("github:jig-harness/jig:#12");
 });
 
-test("claims in different worktrees share the host lock", async () => {
-  const root = mkdtempSync(join(tmpdir(), "jig-claim-lock-"));
-  const first = join(root, "first");
-  const second = join(root, "second");
-  mkdirSync(first);
-  mkdirSync(second);
-  const entered = join(root, "entered");
-  const released = join(root, "released");
-  const source = resolve(import.meta.dir, "../scripts/lib/claim-lock.ts");
-  const script = join(root, "run.ts");
-  await Bun.write(
-    script,
-    `
-    import { withClaimLock } from ${JSON.stringify(source)};
-    const [mode,entered,released] = process.argv.slice(2);
-    const result = await withClaimLock("#1", async () => {
-      if (mode === "holder") {
-        await Bun.write(entered,"ready");
-        const deadline = Date.now() + 15000;
-        while (!(await Bun.file(released).exists())) {
-          if (Date.now() >= deadline) throw new Error("release deadline exceeded");
-          await new Promise(done => setTimeout(done,25));
-        }
-      }
-      return {outcome:"claimed",issue:"#1",claimant:{id:"person",name:"person"},state:"In Progress"};
-    });
-    console.log(JSON.stringify(result));
-    process.exitCode = result.outcome === "refused" ? 3 : 0;
-  `,
-  );
-  const run = (mode: string, cwd: string) =>
-    Bun.spawn([process.execPath, script, mode, entered, released], {
-      cwd,
-      env: { ...process.env, HOME: root, USERPROFILE: root },
-      stdout: "pipe",
-      stderr: "pipe",
-    });
-  const holder = run("holder", first);
+test("the tracker CLI distinguishes a held claim lock from a refusal", async () => {
+  const home = mkdtempSync(join(tmpdir(), "jig-claim-lock-cli-"));
+  const env = { HOME: home, USERPROFILE: home, JIG_LAUNCH: "" };
+  const entered = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  const first = cli([], [], undefined, {
+    env,
+    async beforeReply(op) {
+      if (op !== "TrackerAssign") return;
+      entered.resolve();
+      await release.promise;
+    },
+  });
   try {
-    const deadline = Date.now() + 5000;
-    while (!(await Bun.file(entered).exists())) {
-      if (Date.now() >= deadline)
-        throw new Error("holder did not enter before deadline");
-      await new Promise((done) => setTimeout(done, 25));
-    }
-    const waiter = run("waiter", second);
-    const [stdout, stderr, exitCode] = await Promise.all([
-      new Response(waiter.stdout).text(),
-      new Response(waiter.stderr).text(),
-      waiter.exited,
+    await Promise.race([
+      entered.promise,
+      first.then((out) => {
+        throw new Error(
+          `first claim left before acquiring the lock: ${out.stderr}`,
+        );
+      }),
     ]);
-    expectSpawnExit({ stdout, stderr, exitCode }, 3);
-    expect(JSON.parse(stdout).outcome).toBe("refused");
-    await Bun.write(released, "release");
-    const [out, err, code] = await Promise.all([
-      new Response(holder.stdout).text(),
-      new Response(holder.stderr).text(),
-      holder.exited,
-    ]);
-    expectSpawnExit({ stdout: out, stderr: err, exitCode: code }, 0);
+    const second = await cli([], [], undefined, { env });
+    expectSpawnExit(second, 12);
+    expect(JSON.parse(second.stdout)).toMatchObject({
+      outcome: "retry",
+      issue: "#5",
+      why: "lock",
+    });
+    expect(second.writes).toEqual([]);
   } finally {
-    holder.kill();
-    await holder.exited;
-    rmSync(root, { recursive: true, force: true });
+    release.resolve();
+    const out = await first;
+    rmSync(home, { recursive: true, force: true });
+    expectSpawnExit(out, 0);
   }
 }, 20000);
+
+test("only the pickup that recorded the live served claim can replay it", async () => {
+  const home = mkdtempSync(join(tmpdir(), "jig-claim-replay-"));
+  const state = join(home, ".local", "state", "jig", "dispatch");
+  const id = "20261111T060000Z-aaaaaaaa";
+  const workspace = join(home, "workspace");
+  const sibling = join(home, "sibling");
+  mkdirSync(workspace);
+  mkdirSync(sibling);
+  const committed = "do_item:\n  claim_marker: true\n  claim_from: [todo]\n";
+  const record: LaunchRecord = {
+    version: 1,
+    id,
+    token: "t",
+    action: "pickup",
+    repo: "acme/app",
+    repoPath: "/r",
+    pr: null,
+    account: "a",
+    vendor: "claude",
+    configDir: "/c",
+    wallBackoffMs: 1,
+    replaces: null,
+    facts: "",
+    createdAt: "2026-11-11T06:00:00.000Z",
+    workspace: { id: "w", path: workspace },
+    attempts: [],
+    item: "#5",
+    agentId: null,
+    model: null,
+    effort: null,
+    released: false,
+    command: null,
+    marker: null,
+    servedPerson: "person",
+  };
+  const env = {
+    HOME: home,
+    USERPROFILE: home,
+    JIG_LAUNCH: id,
+    JIG_CONSUMER_ROOT: "",
+  };
+  const args = ["--for", "person"];
+  try {
+    writeRecord(record, state);
+    expect(notePickupClaim("#5", env, state)).toMatchObject({
+      ok: true,
+      value: { noted: true },
+    });
+
+    const replay = await cli(["In Progress"], ["person"], undefined, {
+      env,
+      args,
+      committed,
+      cwd: workspace,
+    });
+    expectSpawnExit(replay, 0);
+    expect(JSON.parse(replay.stdout)).toMatchObject({
+      outcome: "claimed",
+      issue: "#5",
+      claimant: { name: "person" },
+      state: "In Progress",
+    });
+    expect(replay.writes).toEqual([]);
+
+    const wrongWorkspace = await cli(["In Progress"], ["person"], undefined, {
+      env,
+      args,
+      committed: "do_item:\n  claim_from: [todo]\n",
+      cwd: sibling,
+    });
+    expectSpawnExit(wrongWorkspace, 3);
+    expect(JSON.parse(wrongWorkspace.stdout)).toMatchObject({
+      outcome: "refused",
+      why: "state",
+    });
+    expect(wrongWorkspace.writes).toEqual([]);
+
+    const otherLaunch = await cli(["In Progress"], ["factory"], undefined, {
+      env: { ...env, JIG_LAUNCH: "20261111T060000Z-bbbbbbbb" },
+    });
+    expectSpawnExit(otherLaunch, 3);
+    expect(JSON.parse(otherLaunch.stdout)).toMatchObject({
+      outcome: "refused",
+      why: "in_progress",
+    });
+    expect(otherLaunch.writes).toEqual([]);
+  } finally {
+    closeStateDb(state);
+    rmSync(home, { recursive: true, force: true });
+  }
+});

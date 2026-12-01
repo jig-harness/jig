@@ -600,6 +600,36 @@ export function pickupSequence(
     : rotated(state, wanted, "targets");
 }
 
+/** Why the tracker no longer confirms the failed pickup's current claim. */
+async function retryClaimChanged(
+  ctx: PickupContext,
+  key: string,
+  served: string | undefined,
+): Promise<string | null> {
+  const claimant = served ?? ctx.section.identity;
+  if (claimant === null) return "the factory identity is no longer set";
+  try {
+    const [item, holders] = await Promise.all([
+      ctx.tracker.poolIssue(key),
+      ctx.tracker.assignees(key),
+    ]);
+    const active = ctx.tracker.stateName(
+      "in_progress",
+      item?.nativeType ?? null,
+    );
+    if (
+      item !== null &&
+      item.state.name.trim().toLowerCase() === active?.trim().toLowerCase() &&
+      holders.length === 1 &&
+      holders[0]?.name.toLowerCase() === claimant.toLowerCase()
+    )
+      return null;
+    return "the tracker no longer shows the pickup's claimant actively working the item";
+  } catch (error) {
+    return `the current claim could not be checked: ${failureText(error)}`;
+  }
+}
+
 /** `--apply` for one repository's pickups. */
 export async function applyPickups(
   state: ApplyState,
@@ -617,6 +647,7 @@ export async function applyPickups(
     section: ctx.section,
     rerunsHeld: ctx.rerunsHeld ?? null,
     serialUndecided: ctx.serialUndecided ?? null,
+    claimChanged: (key, served) => retryClaimChanged(ctx, key, served),
     serves:
       state.machine.serve
         ?.map(

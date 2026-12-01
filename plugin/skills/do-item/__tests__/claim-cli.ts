@@ -100,9 +100,13 @@ export async function cli(
   race?: string,
   extra: {
     overlay?: string;
+    /** A caller-owned checkout, kept after the command exits. */
+    cwd?: string;
     env?: Record<string, string>;
     /** The default branch's `.config/jig.yaml` additions; absent, the clone names no default branch. */
     committed?: string;
+    /** Pause an operation before the fake tracker replies to it. */
+    beforeReply?: (operation: string | undefined) => Promise<void>;
     /** Requests the fake tracker records, by operation. */
     seen?: string[];
     /** The item's comments before the claim, as GitHub's comment nodes. */
@@ -140,8 +144,10 @@ export async function cli(
         variables: Record<string, unknown>;
       };
       const op = /(?:query|mutation)\s+(\w+)/.exec(query)?.[1];
+      await extra.beforeReply?.(op);
       let data: unknown;
       if (op === "TrackerViewer") data = { viewer: user("factory") };
+      if (op === "TrackerUser") data = { user: user(String(variables.login)) };
       if (op === "TrackerAssignees")
         data = {
           repository: {
@@ -258,7 +264,7 @@ export async function cli(
       );
     },
   });
-  const dir = mkdtempSync(join(tmpdir(), "jig-claim-"));
+  const dir = extra.cwd ?? mkdtempSync(join(tmpdir(), "jig-claim-"));
   const overlay = join(dir, "overlay.yaml");
   // Both facets named, so no detection read precedes the claim's.
   const base =
@@ -302,6 +308,6 @@ export async function cli(
     return { exitCode, stdout, stderr, writes: writeOps, seen };
   } finally {
     server.stop(true);
-    rmSync(dir, { recursive: true, force: true });
+    if (extra.cwd === undefined) rmSync(dir, { recursive: true, force: true });
   }
 }

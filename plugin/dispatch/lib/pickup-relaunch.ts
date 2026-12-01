@@ -57,6 +57,8 @@ export interface RelaunchInput {
   dependency?: string;
   /** The pickup's push was refused only because its wait for the host's test lock ran out: relaunched to push and go on, whatever its tree holds and whatever relaunch its head already had. */
   lockWait?: boolean;
+  /** The pickup failed after recording its own claim and may resume from a clean tree. */
+  failedPickup?: boolean;
 }
 
 /** What the rule makes of a stalled pickup. */
@@ -134,6 +136,7 @@ function nothingDue(
     !noResult &&
     fault === null &&
     !lockWait &&
+    !input.failedPickup &&
     input.dependency === undefined
   );
 }
@@ -175,9 +178,10 @@ function relaunchAction(
     tree: ReadTree;
   },
   why: { holds: string; fault: HostFault | null; lockWait: boolean },
-  dependency: string | undefined,
+  input: Pick<RelaunchInput, "dependency" | "failedPickup">,
 ): Action {
   const { open, path, tree } = at;
+  const { dependency, failedPickup } = input;
   return {
     stage: "pickup",
     target: item.key,
@@ -185,7 +189,9 @@ function relaunchAction(
     reason:
       dependency !== undefined
         ? `pickup resumed in its original tree after waiting for ${dependency}`
-        : relaunchReason(why.holds, why.fault, why.lockWait),
+        : failedPickup
+          ? `pickup failed after claiming its item: ${why.holds}; retrying once under the same claim`
+          : relaunchReason(why.holds, why.fault, why.lockWait),
     evidence: {
       title: item.title,
       state: item.state,
@@ -200,6 +206,7 @@ function relaunchAction(
       workspace: { id: open.id, path: open.path, branch: open.branch },
       head: tree.head,
       ...relaunchExtras(why.fault, why.lockWait, dependency),
+      ...(failedPickup ? { failedPickup: true as const } : {}),
     },
   };
 }
@@ -223,6 +230,7 @@ export function relaunchStep(
       kind: "stall",
       note: `whether its launch's tree ${path} holds unshipped work could not be told: ${tree.why}`,
     };
+  if (input.failedPickup && unshipped(tree)) return NONE;
   const noResult = latest.result === null;
   const fault = input.fault ?? null;
   const lockWait = input.lockWait === true;
@@ -233,6 +241,8 @@ export function relaunchStep(
       kind: "stall",
       note: `${holds}, but no open workspace on this host holds that tree: a fresh tree would not carry the work, so a person recovers it`,
     };
+  if (input.failedPickup && record.relaunchFailedPickup === true)
+    return { kind: "stall", note: `${holds}; its retry also failed` };
   const earlier = earlierRelaunch(item.key, record, tree, lockWait, input);
   if (earlier !== undefined)
     return {
@@ -252,7 +262,7 @@ export function relaunchStep(
       record,
       { open, path, tree },
       { holds, fault, lockWait },
-      input.dependency,
+      input,
     ),
   };
 }
