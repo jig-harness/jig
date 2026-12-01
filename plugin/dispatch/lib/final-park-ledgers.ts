@@ -3,6 +3,7 @@ import { snapshotFromListing } from "../../skills/drive-pr/scripts/lib/state/led
 import { readLine } from "./line-store.ts";
 import { ledgerParks, type FinalParks } from "./park-events.ts";
 import { readFailureOf } from "./read-failures.ts";
+import { readPark } from "./sources/park-reading.ts";
 import {
   CUT_AT_BOUND,
   ended,
@@ -68,8 +69,37 @@ export async function finalParkLedgers(
         ? snapshotFromListing(listing.value, login)
         : null;
       const parsed = snapshot?.canonical?.parsed;
-      if (parsed?.kind === "ledger")
-        return { number, parks: ledgerParks(parsed.ledger) };
+      if (parsed?.kind === "ledger") {
+        const park = await readPark(
+          number,
+          parsed.ledger,
+          slug,
+          listing.ok ? listing.value : undefined,
+          {},
+          bound,
+        );
+        if (park !== undefined && "unreadable" in park) {
+          report.records.push({
+            record: "forge",
+            source: `gh ${slug}#${number}`,
+            ok: false,
+            detail: `the final drive ledger's parked answers did not read (${park.unreadable}); its parks stay held for the next tick`,
+            ...(park.failure === undefined ? {} : { failure: park.failure }),
+          });
+          // The answer read failed, not the ledger read. Keep receipts the
+          // ledger already published; only the newly observed circuit answer
+          // must wait for a later tick.
+          return {
+            number,
+            parks: ledgerParks(parsed.ledger),
+            complete: false,
+          };
+        }
+        return {
+          number,
+          parks: ledgerParks(parsed.ledger, park?.observedReceipts ?? []),
+        };
+      }
       if (
         snapshot !== null &&
         snapshot.canonical === null &&

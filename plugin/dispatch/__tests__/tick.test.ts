@@ -10,6 +10,10 @@ import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts"
 import { lastTick, type TickReceipt } from "../receipts.ts";
 import type { ParkedItem } from "../../skills/drive-pr/scripts/lib/state/schema.ts";
 import {
+  divergenceDecision,
+  DIVERGENCE_PARK,
+} from "../../skills/drive-pr/scripts/lib/driver/circuit-park.ts";
+import {
   assignedIssue,
   ledgerComment,
   mergedPr,
@@ -127,6 +131,53 @@ describe("jig dispatch reports what it would start", () => {
       },
     ]);
   });
+
+  it.each([
+    ["Finish by hand", "stopped-by-person"],
+    ["Continue driving", "re-armable"],
+  ])(
+    "launches nothing for a divergence-stop park a person answered %s unless the answer drives on",
+    async (option, placed) => {
+      const w = fixture();
+      const divergence: ParkedItem = {
+        key: DIVERGENCE_PARK,
+        kind: "finding",
+        reason: "diverging",
+        round: 6,
+        at: "2026-10-30T21:00:00.000Z",
+        decision: divergenceDecision("7", [], 2),
+      };
+      w.setComments(7, [
+        ledgerComment(701, stoppedLedger(7, 8, { parked: [divergence] })),
+        {
+          id: 702,
+          user: { login: "maintainer" },
+          author_association: "MEMBER",
+          created_at: "2026-10-30T22:00:00Z",
+          updated_at: "2026-10-30T22:00:00Z",
+          html_url: `https://github.com/${SLUG}/pull/7#issuecomment-702`,
+          body: `answer ${DIVERGENCE_PARK}: choose ${option}`,
+        },
+      ]);
+      const receipt = await tick(w);
+      const repo = receipt.repos[0];
+      const on7 = repo?.actions.filter((a) => a.target === "PR #7") ?? [];
+      if (placed === "stopped-by-person") {
+        expect(on7).toEqual([]);
+        expect(repo?.quiet).toContainEqual({
+          target: "PR #7",
+          class: "stopped-by-person",
+          why: expect.stringContaining(
+            `answered the ${DIVERGENCE_PARK} park with ${option}`,
+          ),
+        });
+      } else {
+        expect(on7.map((a) => a.reason).join("\n")).toContain(
+          "every parked item answered (1): re-arm on any account",
+        );
+      }
+    },
+  );
 
   it("reports, and never plans, an item assigned by someone who cannot write", async () => {
     const w = fixture();
