@@ -1,7 +1,7 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "b1bd07f6-e1d0-45bf-956f-ec9d779ce863",
+  "id": "0ca87e4b-e2aa-43dc-b0a3-ab43e59647ea",
   "prevId": "c1019fe3-fb4a-4969-9605-c7a48da0a8be",
   "tables": {
     "hub_enrollment_audit": {
@@ -379,9 +379,22 @@
           "primaryKey": false,
           "notNull": true,
           "autoincrement": false
+        },
+        "retired_at": {
+          "name": "retired_at",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
         }
       },
-      "indexes": {},
+      "indexes": {
+        "hub_report_checkpoints_retired": {
+          "name": "hub_report_checkpoints_retired",
+          "columns": ["partition", "retired_at"],
+          "isUnique": false
+        }
+      },
       "foreignKeys": {},
       "compositePrimaryKeys": {
         "hub_report_checkpoints_partition_incarnation_pk": {
@@ -448,7 +461,7 @@
           "name": "body",
           "type": "text",
           "primaryKey": false,
-          "notNull": true,
+          "notNull": false,
           "autoincrement": false
         },
         "reported_at": {
@@ -463,7 +476,8 @@
         "hub_reports_time": {
           "name": "hub_reports_time",
           "columns": ["partition", "reported_at"],
-          "isUnique": false
+          "isUnique": false,
+          "where": "\"hub_reports\".\"body\" is not null"
         }
       },
       "foreignKeys": {},

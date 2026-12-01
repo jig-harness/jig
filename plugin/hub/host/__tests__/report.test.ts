@@ -345,3 +345,30 @@ test("receipts keep per-repository detail and omit host-wide channel starts", as
   expect(JSON.stringify(pages)).not.toContain("private");
   expect(JSON.stringify(pages)).not.toContain("channelStarts");
 });
+
+test("an enrolled tick trims expired observations even when it sees nothing new", () => {
+  const path = root();
+  expect(
+    stageHostReportObservations(path, [
+      {
+        repository: REPO,
+        kind: "correspondence",
+        key: "expired",
+        generation: 0,
+        body: { body: "old copied comment" },
+        observedAt: currentMs() - 31 * 86_400_000,
+      },
+    ]).ok,
+  ).toBe(true);
+  expect(stageHostReportObservations(path, []).ok).toBe(true);
+  const local = new Database(join(path, "hub-report-observations.sqlite"), {
+    readonly: true,
+  });
+  try {
+    expect(local.query("SELECT key FROM report_observations").all()).toEqual(
+      [],
+    );
+  } finally {
+    local.close();
+  }
+});

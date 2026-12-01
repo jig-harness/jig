@@ -138,13 +138,8 @@ export function reportOperations() {
           ) {
             return { stale: true } as const;
           }
-          if (prior && acknowledgement <= prior.acknowledgement)
-            return { stale: false, acknowledgement } as const;
-          if (
-            prior &&
-            records.some(({ revision }) => revision <= prior.acknowledgement)
-          )
-            return { stale: true } as const;
+          // A page may mix an already accepted revision with fresh rows.
+          // The upsert leaves each equal row untouched, including an expired body.
           if (!prior) retire.run();
           write.run();
           checkpoint.run();

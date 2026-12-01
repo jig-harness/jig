@@ -17,6 +17,7 @@
 import {
   index,
   integer,
+  isNotNull,
   primaryKey,
   sqliteTable,
   text,
@@ -164,7 +165,7 @@ export const hubEnrollmentAudit = sqliteTable(
   ],
 );
 
-/** One report's current copy, kept in its reporting host's partition. */
+/** A report tuple and its latest revision; the body ages out first. */
 export const hubReports = sqliteTable(
   "hub_reports",
   {
@@ -175,14 +176,16 @@ export const hubReports = sqliteTable(
     key: text("key").notNull(),
     generation: integer("generation").notNull(),
     revision: integer("revision").notNull(),
-    body: text("body").notNull(),
+    body: text("body"),
     reportedAt: integer("reported_at").notNull(),
   },
   (t) => [
     primaryKey({
       columns: [t.partition, t.incarnation, t.repository, t.kind, t.key],
     }),
-    index("hub_reports_time").on(t.partition, t.reportedAt),
+    index("hub_reports_time")
+      .on(t.partition, t.reportedAt)
+      .where(isNotNull(t.body)),
   ],
 );
 

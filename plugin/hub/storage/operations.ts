@@ -22,6 +22,7 @@ import {
   and,
   eq,
   inArray,
+  isNotNull,
   lt,
   lte,
   type SQLiteColumn,
@@ -475,11 +476,6 @@ const TRIMMABLE: Readonly<
     }
   >
 > = {
-  hub_reports: {
-    table: hubReports,
-    partition: hubReports.partition,
-    columns: { reported_at: hubReports.reportedAt },
-  },
   hub_joins: {
     table: hubJoins,
     partition: hubJoins.partition,
@@ -501,6 +497,37 @@ const TRIMMABLE: Readonly<
     columns: { deadline_at: inFlightReads.deadlineAt },
   },
 };
+
+/** Expire payloads while retaining revision comparisons in the active incarnation. */
+function trimReportBodies(
+  db: HubDatabase,
+  partition: string,
+  before: number,
+  limit: number,
+) {
+  const oldest = db
+    .select({ id: sql<number>`rowid` })
+    .from(hubReports)
+    .where(
+      and(
+        eq(hubReports.partition, partition),
+        lt(hubReports.reportedAt, before),
+        isNotNull(hubReports.body),
+      ),
+    )
+    .orderBy(hubReports.reportedAt)
+    .limit(limit);
+  const clear = db
+    .update(hubReports)
+    .set({ body: null })
+    .where(inArray(sql`rowid`, oldest))
+    .returning({ id: sql<number>`rowid` })
+    .prepare();
+  return ok({
+    statements: [clear],
+    run: () => ({ deleted: clear.all().length }),
+  });
+}
 
 function trimRetiredReports(
   db: HubDatabase,
@@ -546,6 +573,8 @@ const trimExpiredImpl = implement(
         trimExpired.name,
         "before must be whole milliseconds and limit a whole number above 0",
       );
+    if (table === "hub_reports" && column === "reported_at")
+      return trimReportBodies(db, partition, before, limit);
     if (table === "hub_reports" && column === "retired_at")
       return trimRetiredReports(db, partition, before, limit);
     const trimmable = Object.hasOwn(TRIMMABLE, table)

@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { fakePorts } from "../../core/__tests__/fake-ports.ts";
 import { readCheckpoint, writeReport } from "../../core/host-operations.ts";
-import { DAY_MS } from "../../core/host-wire.ts";
+import { DAY_MS, type ReportRecord } from "../../core/host-wire.ts";
 import { hostPartition } from "../../core/partitions.ts";
 import { TRIM_JOB } from "../../core/trimming.ts";
 import { jobHandlers } from "../../process/jobs.ts";
@@ -33,12 +33,14 @@ test("the sweep expires superseded incarnations and aging report bodies without 
     const handler = jobHandlers(ports, sqlite).get(TRIM_JOB);
     if (!handler) throw new Error("the trim job is absent");
     const copies = sqlite.client.query<{ incarnation: string }, []>(
-      "SELECT incarnation FROM hub_reports ORDER BY incarnation",
+      "SELECT incarnation FROM hub_reports WHERE body IS NOT NULL ORDER BY incarnation, key",
     );
     const write = (incarnation: string, revision = 1) =>
+      page(incarnation, [{ ...record, revision }]);
+    const page = (incarnation: string, records: ReportRecord[]) =>
       storage.run(context, partition, writeReport, {
         incarnation,
-        records: [{ ...record, revision }],
+        records,
         now: ports.clock.now(),
       });
     const sweep = () =>
@@ -69,19 +71,31 @@ test("the sweep expires superseded incarnations and aging report bodies without 
     ).toEqual({ ok: true, value: 1 });
     expect(await write("old", 2)).toEqual({ ok: true, value: { stale: true } });
 
-    ports.advance(23 * DAY_MS);
-    expect(await sweep()).toEqual({ ok: true, value: undefined });
-    expect(copies.all()).toEqual([]);
-    expect(await write("new")).toEqual({
-      ok: true,
-      value: { stale: false, acknowledgement: 1 },
-    });
-    expect(copies.all()).toEqual([]);
     expect(await write("new", 2)).toEqual({
       ok: true,
       value: { stale: false, acknowledgement: 2 },
     });
+    ports.advance(30 * DAY_MS + 1);
+    expect(await sweep()).toEqual({ ok: true, value: undefined });
+    expect(copies.all()).toEqual([]);
+    expect(await write("new", 1)).toEqual({ ok: true, value: { stale: true } });
+    expect(await write("new", 2)).toEqual({
+      ok: true,
+      value: { stale: false, acknowledgement: 2 },
+    });
+    expect(copies.all()).toEqual([]);
+    const equal = { ...record, revision: 2 };
+    const fresh = { ...record, key: "another-comment", revision: 3 };
+    expect(await page("new", [equal, fresh])).toEqual({
+      ok: true,
+      value: { stale: false, acknowledgement: 3 },
+    });
     expect(copies.all()).toEqual([{ incarnation: "new" }]);
+    expect(
+      await storage.run(context, partition, readCheckpoint, {
+        incarnation: "new",
+      }),
+    ).toEqual({ ok: true, value: 3 });
   } finally {
     sqlite.close();
   }

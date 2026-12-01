@@ -189,9 +189,12 @@ database directory. Keep a copy off the hub in storage accessible only to
 its operator. The backup holds the private identity key and credential
 hashes. The settings file is backed up separately, encrypted.
 
-Copied report bodies expire 30 days after their last accepted revision.
-A host's previous incarnation expires after 7 days when its replacement
-begins reporting. A restored hub requests a replay of retained records.
+Copied report bodies expire 30 days after their last accepted revision,
+including active copies whose bodies have stayed the same. A host's
+previous incarnation expires after 7 days when its replacement begins
+reporting. The hub keeps each active incarnation's last revision numbers
+so late requests still get the right replay decision. A restored hub
+requests a replay of retained records.
 
 ## Rotation
 

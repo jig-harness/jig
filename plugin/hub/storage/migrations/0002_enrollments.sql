@@ -63,9 +63,11 @@ CREATE TABLE `hub_report_checkpoints` (
 	`partition` text NOT NULL,
 	`incarnation` text NOT NULL,
 	`acknowledgement` integer NOT NULL,
+	`retired_at` integer,
 	PRIMARY KEY(`partition`, `incarnation`)
 );
 --> statement-breakpoint
+CREATE INDEX `hub_report_checkpoints_retired` ON `hub_report_checkpoints` (`partition`,`retired_at`);--> statement-breakpoint
 CREATE TABLE `hub_reports` (
 	`partition` text NOT NULL,
 	`incarnation` text NOT NULL,
@@ -74,9 +76,9 @@ CREATE TABLE `hub_reports` (
 	`key` text NOT NULL,
 	`generation` integer NOT NULL,
 	`revision` integer NOT NULL,
-	`body` text NOT NULL,
+	`body` text,
 	`reported_at` integer NOT NULL,
 	PRIMARY KEY(`partition`, `incarnation`, `repository`, `kind`, `key`)
 );
 --> statement-breakpoint
-CREATE INDEX `hub_reports_time` ON `hub_reports` (`partition`,`reported_at`);
+CREATE INDEX `hub_reports_time` ON `hub_reports` (`partition`,`reported_at`) WHERE "hub_reports"."body" is not null;

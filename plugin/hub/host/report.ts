@@ -6,6 +6,7 @@
  */
 import type { Database } from "bun:sqlite";
 import { AsyncLocalStorage } from "node:async_hooks";
+import { existsSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import type { LineSnapshot } from "../../dispatch/lib/dashboard-contract.ts";
 import { readLine } from "../../dispatch/lib/line-store.ts";
@@ -40,6 +41,7 @@ import {
 } from "../core/host-wire.ts";
 const MAX_PAGES = 10;
 const RETENTION_MS = 30 * DAY_MS;
+const OBSERVATION_DATABASE = "hub-report-observations.sqlite";
 
 interface SourceRecord extends Omit<ReportRecord, "revision"> {
   observedAt?: number;
@@ -365,7 +367,7 @@ export function observeHubPull(
 
 function observationDb(root: string): Outcome<Database, OpenCode> {
   return openDatabase({
-    path: join(root, "hub-report-observations.sqlite"),
+    path: join(root, OBSERVATION_DATABASE),
     migrations: [
       {
         additive: true,
@@ -389,7 +391,8 @@ export function stageHostReportObservations(
   root: string,
   records: readonly SourceRecord[],
 ): Outcome<void, OpenCode | "report-unavailable"> {
-  if (records.length === 0) return ok(undefined);
+  if (records.length === 0 && !existsSync(join(root, OBSERVATION_DATABASE)))
+    return ok(undefined);
   const opened = observationDb(root);
   if (!opened.ok) return opened;
   return attempt(
