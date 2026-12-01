@@ -370,6 +370,14 @@ export const DISPATCHER: RecordKind[] = [
   ),
   plain(
     "machine",
+    "dispatch-jira-probe",
+    "dispatch/lib/change-probe-jira.ts",
+    `${DISPATCH_DIR}probe-jira/state.json`,
+    1,
+    "When the Jira change probe last checked each tracker scope, and the cost and retry time used to pace its separate timer.",
+  ),
+  plain(
+    "machine",
     "dispatch-probe-linear-scopes",
     "dispatch/lib/linear-scopes.ts",
     `${DISPATCH_DIR}probe/linear/scopes/<16 hex>.json`,
