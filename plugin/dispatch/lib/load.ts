@@ -42,7 +42,7 @@ import { runsPerPassFor } from "./validation-capacity.ts";
 import {
   type ValidationLoad,
   validationGauge,
-  validationHold,
+  validationRefusal,
 } from "./validation-load.ts";
 
 const GIB = 1024 ** 3;
@@ -67,6 +67,7 @@ export interface LoadState {
   spentSlots: number;
   holds: LineLoadHold[];
   validation?: ValidationLoad;
+  driveRoomGauge?: LineLoadGauge;
 }
 
 /** Each kind's reservation from its samples, newest first: the 90th percentile once it has `MEASURED_AFTER`, else its default. */
@@ -270,14 +271,17 @@ function accountsGauge(state: LoadState): LineLoadGauge {
 }
 
 /** Each gauge as the tick read it, with the launches it admitted counted. */
-function gauges(state: LoadState): LineLoadGauge[] {
+function gauges(state: LoadState, reporting = false): LineLoadGauge[] {
   return [
     memoryGauge(state),
     processorsGauge(state),
     lockGauge(state),
-    ...(state.validation === undefined
+    ...(!reporting || state.validation === undefined
       ? []
-      : [validationGauge(state.validation, state.settings.validation)]),
+      : [
+          state.driveRoomGauge ??
+            validationGauge(state.validation, state.settings.validation),
+        ]),
     diskGauge(state),
     forgeGauge(state),
     accountsGauge(state),
@@ -302,7 +306,49 @@ export function factorText(load: Pick<LineLoad, "factor" | "binds">): string {
     : `${Math.round(load.factor * 100)}% · ${load.binds} binds`;
 }
 
-type Refusal = { gauge: LoadGauge; detail: string };
+type Refusal = {
+  gauge: LoadGauge;
+  detail: string;
+  driveRoomGauge?: LineLoadGauge;
+};
+
+function validationRefusalOf(
+  state: LoadState,
+  kind: LoadKind,
+  repo: string,
+  pickupDeadlineMs: number,
+  immediate: boolean,
+): Refusal | null {
+  if (state.validation === undefined || (kind !== "pickup" && kind !== "drive"))
+    return null;
+  const refused = validationRefusal(
+    state.validation,
+    state.settings.validation,
+    kind,
+    pickupDeadlineMs,
+    repo,
+    immediate,
+  );
+  return refused === null ? null : { gauge: "validation", ...refused };
+}
+
+function recordHold(
+  state: LoadState,
+  repo: string,
+  target: string,
+  kind: LoadKind,
+  refusal: Refusal,
+  held: boolean,
+): void {
+  const { gauge, detail, driveRoomGauge } = refusal;
+  state.holds.push({ repo, target, kind, gauge, detail, held });
+  if (
+    held &&
+    driveRoomGauge !== undefined &&
+    (driveRoomGauge.fill ?? 0) > (state.driveRoomGauge?.fill ?? 0)
+  )
+    state.driveRoomGauge = driveRoomGauge;
+}
 
 /** The gauges that hold a lock-wait relaunch whatever `load.enforce` says: the host's validation capacity and its test lock's waiters. */
 export const VALIDATION_GAUGES: readonly LoadGauge[] = [
@@ -384,20 +430,14 @@ function refusal(
 ): Refusal | null {
   const mem = memoryRefusal(state, kind);
   if (mem !== null) return mem;
-  if (
-    state.validation !== undefined &&
-    (kind === "pickup" || kind === "drive")
-  ) {
-    const detail = validationHold(
-      state.validation,
-      state.settings.validation,
-      kind,
-      pickupDeadlineMs,
-      repo,
-      immediate,
-    );
-    if (detail !== null) return { gauge: "validation", detail };
-  }
+  const validation = validationRefusalOf(
+    state,
+    kind,
+    repo,
+    pickupDeadlineMs,
+    immediate,
+  );
+  if (validation !== null) return validation;
   for (const g of gauges(state)) {
     const refused = gaugeRefusal(state, kind, g);
     if (refused !== null) return refused;
@@ -414,20 +454,15 @@ function pinnedRefusal(
   pinned: readonly LoadGauge[],
   immediate = false,
 ): Refusal | null {
-  if (
-    pinned.includes("validation") &&
-    state.validation !== undefined &&
-    (kind === "pickup" || kind === "drive")
-  ) {
-    const detail = validationHold(
-      state.validation,
-      state.settings.validation,
+  if (pinned.includes("validation")) {
+    const validation = validationRefusalOf(
+      state,
       kind,
-      pickupDeadlineMs,
       repo,
+      pickupDeadlineMs,
       immediate,
     );
-    if (detail !== null) return { gauge: "validation", detail };
+    if (validation !== null) return validation;
   }
   for (const g of gauges(state))
     if (g.gauge !== "validation" && pinned.includes(g.gauge)) {
@@ -459,7 +494,7 @@ export function judge(
     ? null
     : pinnedRefusal(state, kind, repo, pickupDeadlineMs, pinned, immediate);
   if (pinnedHold !== null) {
-    state.holds.push({ repo, target, kind, ...pinnedHold, held: true });
+    recordHold(state, repo, target, kind, pinnedHold, true);
     return `the host's validation capacity holds it: ${pinnedHold.detail}`;
   }
   const refused = refusal(state, kind, repo, pickupDeadlineMs, immediate);
@@ -478,14 +513,7 @@ export function judge(
     return null;
   }
   const held = state.settings.enforce;
-  state.holds.push({
-    repo,
-    target,
-    kind,
-    gauge: refused.gauge,
-    detail: refused.detail,
-    held,
-  });
+  recordHold(state, repo, target, kind, refused, held);
   // A launch an advisory gauge lets start still runs validation, so it counts against the forecast.
   if (
     !held &&
@@ -547,7 +575,7 @@ export function holdsReplay(
     immediate,
   );
   if (held === null) return null;
-  state.holds.push({ repo, target, kind, ...held, held: true });
+  recordHold(state, repo, target, kind, held, true);
   return `the host's validation capacity holds it: ${held.detail}`;
 }
 
@@ -568,20 +596,13 @@ export function holdsBefore(
   if (!state.settings.enforce) return null;
   const refused = refusal(state, kind, repo, pickupDeadlineMs);
   if (refused === null) return null;
-  state.holds.push({
-    repo,
-    target,
-    kind,
-    gauge: refused.gauge,
-    detail: refused.detail,
-    held: true,
-  });
+  recordHold(state, repo, target, kind, refused, true);
   return `the host's load holds it: ${refused.detail}`;
 }
 
 /** What the tick reports: the gauges as they were read, the load factor, the reservations and the holds. */
 export function loadReport(state: LoadState): LineLoad {
-  const read = gauges({ ...state, spentBytes: 0, spentSlots: 0 });
+  const read = gauges({ ...state, spentBytes: 0, spentSlots: 0 }, true);
   const top = factorOf(read);
   return {
     enforce: state.settings.enforce,
@@ -591,4 +612,12 @@ export function loadReport(state: LoadState): LineLoad {
     reservations: state.reservations,
     holds: state.holds,
   };
+}
+
+/** Projects the most recent apply-time sample when the tick has one. */
+export function copyAppliedLoad(
+  receipt: { load?: LineLoad },
+  state: { load?: LoadState } | null | undefined,
+): void {
+  if (state?.load !== undefined) receipt.load = loadReport(state.load);
 }
