@@ -30,6 +30,30 @@ import {
 
 const SEARCHES = ["changed", "open"] as const;
 
+const importLine = (names: string, rel: string) =>
+  `const { ${names} } = await import(${JSON.stringify(resolve(import.meta.dir, rel))});`;
+
+// Runs a `bun -e` program with a fake `gh` first on PATH and no inherited
+// tokens or budget switch, in a home of its own.
+function runWithoutTokens(source: string, bin: string, root: string) {
+  const {
+    JIG_FORGE_BUDGET: _off,
+    GH_TOKEN: _token,
+    GITHUB_TOKEN: _githubToken,
+    ...outer
+  } = process.env;
+  return Bun.spawnSync([process.execPath, "-e", source], {
+    env: {
+      ...(outer as Record<string, string>),
+      PATH: `${bin}${delimiter}${process.env.PATH ?? ""}`,
+      HOME: root,
+      USERPROFILE: root,
+      XDG_CONFIG_HOME: join(root, ".config"),
+    },
+    timeout: 30_000,
+  });
+}
+
 const answer = (data: Record<string, unknown>, errors?: unknown[]) =>
   JSON.stringify({ data, ...(errors === undefined ? {} : { errors }) });
 
@@ -212,7 +236,7 @@ process.stdout.write(JSON.stringify({ data }));
 `,
       );
       const source = [
-        `const { githubProbeForge } = await import(${JSON.stringify(resolve(import.meta.dir, "../lib/change-probe-github.ts"))});`,
+        importLine("githubProbeForge", "../lib/change-probe-github.ts"),
         `const repos = Array.from({length: Number(process.argv[1])}, (_, i) => i === 0 ? "acme/web" : "acme/repo-" + i);`,
         `console.log(JSON.stringify(await githubProbeForge.search(repos, "2026-11-07T09:50:00Z", repos)));`,
       ].join("\n");
@@ -286,9 +310,9 @@ process.stdout.write(head + JSON.stringify({ data }));
 `,
       );
       const source = [
-        `const { githubProbeForge } = await import(${JSON.stringify(resolve(import.meta.dir, "../lib/change-probe-github.ts"))});`,
-        `const { inProbe } = await import(${JSON.stringify(resolve(import.meta.dir, "../../shared/outbound/probe-share.ts"))});`,
-        `const { ledgerReport } = await import(${JSON.stringify(resolve(import.meta.dir, "../../shared/outbound/ledger.ts"))});`,
+        importLine("githubProbeForge", "../lib/change-probe-github.ts"),
+        importLine("inProbe", "../../shared/outbound/probe-share.ts"),
+        importLine("ledgerReport", "../../shared/outbound/ledger.ts"),
         'const search = () => inProbe(() => githubProbeForge.search(["acme/web"], "2026-11-07T09:50:00Z"));',
         "const first = await search();",
         "const second = await search();",
@@ -353,7 +377,7 @@ process.stdout.write(JSON.stringify({ data: { rateLimit: { cost: 1, remaining: 4
 `,
       );
       const source = [
-        `const { githubProbeForge } = await import(${JSON.stringify(resolve(import.meta.dir, "../lib/change-probe-github.ts"))});`,
+        importLine("githubProbeForge", "../lib/change-probe-github.ts"),
         'const scoped = await githubProbeForge.search(["acme/web"], "2026-11-07T09:50:00Z", [], "acme/web");',
         'const signedIn = await githubProbeForge.search(["acme/web"], "2026-11-07T09:50:00Z", []);',
         "console.log(JSON.stringify([scoped.ok, signedIn.ok]));",
@@ -405,30 +429,18 @@ process.stdout.write(head + JSON.stringify({ data: { rateLimit: { cost, remainin
 `,
       );
       const source = [
-        `const { githubProbeForge } = await import(${JSON.stringify(resolve(import.meta.dir, "../lib/change-probe-github.ts"))});`,
-        `const { probeGroups, readGroups } = await import(${JSON.stringify(resolve(import.meta.dir, "../lib/change-probe-credentials.ts"))});`,
-        `const { inProbe } = await import(${JSON.stringify(resolve(import.meta.dir, "../../shared/outbound/probe-share.ts"))});`,
-        `const { ledgerReport } = await import(${JSON.stringify(resolve(import.meta.dir, "../../shared/outbound/ledger.ts"))});`,
+        importLine("githubProbeForge", "../lib/change-probe-github.ts"),
+        importLine(
+          "probeGroups, readGroups",
+          "../lib/change-probe-credentials.ts",
+        ),
+        importLine("inProbe", "../../shared/outbound/probe-share.ts"),
+        importLine("ledgerReport", "../../shared/outbound/ledger.ts"),
         'const groups = await inProbe(() => probeGroups(["acme/a", "acme/b"], githubProbeForge));',
         'const runs = await readGroups(groups, () => "2026-11-07T09:50:00Z", [], githubProbeForge);',
         "console.log(JSON.stringify({ groups, runs, rows: ledgerReport().rows }));",
       ].join("\n");
-      const {
-        JIG_FORGE_BUDGET: _off,
-        GH_TOKEN,
-        GITHUB_TOKEN,
-        ...outer
-      } = process.env;
-      const r = Bun.spawnSync([process.execPath, "-e", source], {
-        env: {
-          ...(outer as Record<string, string>),
-          PATH: `${bin}${delimiter}${process.env.PATH ?? ""}`,
-          HOME: root,
-          USERPROFILE: root,
-          XDG_CONFIG_HOME: join(root, ".config"),
-        },
-        timeout: 30_000,
-      });
+      const r = runWithoutTokens(source, bin, root);
       expectSpawnExit(r, 0);
       const out = JSON.parse(r.stdout.toString());
       expect(
@@ -485,27 +497,12 @@ process.exit(1);
 `,
       );
       const source = [
-        `const { githubProbeForge } = await import(${JSON.stringify(resolve(import.meta.dir, "../lib/change-probe-github.ts"))});`,
-        `const { probeGroups } = await import(${JSON.stringify(resolve(import.meta.dir, "../lib/change-probe-credentials.ts"))});`,
-        `const { inProbe } = await import(${JSON.stringify(resolve(import.meta.dir, "../../shared/outbound/probe-share.ts"))});`,
+        importLine("githubProbeForge", "../lib/change-probe-github.ts"),
+        importLine("probeGroups", "../lib/change-probe-credentials.ts"),
+        importLine("inProbe", "../../shared/outbound/probe-share.ts"),
         'console.log(JSON.stringify(await inProbe(() => probeGroups(["acme/c"], githubProbeForge))));',
       ].join("\n");
-      const {
-        JIG_FORGE_BUDGET: _off,
-        GH_TOKEN,
-        GITHUB_TOKEN,
-        ...outer
-      } = process.env;
-      const r = Bun.spawnSync([process.execPath, "-e", source], {
-        env: {
-          ...(outer as Record<string, string>),
-          PATH: `${bin}${delimiter}${process.env.PATH ?? ""}`,
-          HOME: root,
-          USERPROFILE: root,
-          XDG_CONFIG_HOME: join(root, ".config"),
-        },
-        timeout: 30_000,
-      });
+      const r = runWithoutTokens(source, bin, root);
       expectSpawnExit(r, 0);
       const [group] = JSON.parse(r.stdout.toString());
       expect([group.account, group.scope, group.slugs]).toEqual([

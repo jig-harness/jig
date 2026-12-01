@@ -176,6 +176,19 @@ const refusal = (until: number): OutboundFailure => ({
   quota: { system: "GitHub", share: true },
 });
 
+function aliceAndBob(bobChecks: "SUCCESS" | "PENDING") {
+  const w = world(
+    ["acme/a", "acme/b"],
+    { "acme/a": alice, "acme/b": bob },
+    { "owner-alice": 3, "owner-bob": 5 },
+  );
+  w.state.prs = [
+    { slug: "acme/a", number: 1, updatedAt: T0 - 3_600_000, checks: "SUCCESS" },
+    { slug: "acme/b", number: 2, updatedAt: T0 - 3_600_000, checks: bobChecks },
+  ];
+  return w;
+}
+
 describe("the change probe with several forge credentials", () => {
   it("reads each credential's repositories in its own run, reports each, and keeps each owner's cost", async () => {
     // acme/hidden is bob's, but bob's account cannot see it.
@@ -264,25 +277,7 @@ describe("the change probe with several forge credentials", () => {
   });
 
   it("skips only the credential whose run is refused for a rate limit, keeping what it saw of its repositories", async () => {
-    const w = world(
-      ["acme/a", "acme/b"],
-      { "acme/a": alice, "acme/b": bob },
-      { "owner-alice": 3, "owner-bob": 5 },
-    );
-    w.state.prs = [
-      {
-        slug: "acme/a",
-        number: 1,
-        updatedAt: T0 - 3_600_000,
-        checks: "SUCCESS",
-      },
-      {
-        slug: "acme/b",
-        number: 2,
-        updatedAt: T0 - 3_600_000,
-        checks: "PENDING",
-      },
-    ];
+    const w = aliceAndBob("PENDING");
     await w.run();
     const before = readProbeState(w.deps.dir);
     expect(before.ok && before.value?.checks["acme/b#2"]).toBe(
@@ -361,25 +356,7 @@ describe("the change probe with several forge credentials", () => {
 
 describe("each credential's window and costs", () => {
   it("reads a credential skipped for longer than the overlap from its own last read, so an update in the gap wakes", async () => {
-    const w = world(
-      ["acme/a", "acme/b"],
-      { "acme/a": alice, "acme/b": bob },
-      { "owner-alice": 3, "owner-bob": 5 },
-    );
-    w.state.prs = [
-      {
-        slug: "acme/a",
-        number: 1,
-        updatedAt: T0 - 3_600_000,
-        checks: "SUCCESS",
-      },
-      {
-        slug: "acme/b",
-        number: 2,
-        updatedAt: T0 - 3_600_000,
-        checks: "SUCCESS",
-      },
-    ];
+    const w = aliceAndBob("SUCCESS");
     await w.run();
     // Bob's share is spent for fifteen minutes; his pull request is updated two minutes in.
     w.state.limited["owner-bob"] = refusal(T0 + 3_600_000);
