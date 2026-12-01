@@ -339,7 +339,7 @@ test("a later run reads back only to the mark less the margin, and a delivery re
   expect(quiet.asked.map((request) => request.path)).toEqual([FIRST_PAGE]);
 });
 
-test("a page that is not a list is recorded and ends the run; unreadable entries are counted", async () => {
+test("a page that is not a list or has unreadable entries is recorded and ends the run", async () => {
   harness = intakeHarness();
   const now = harness.ports.clock.now();
   const broken = fakeGithub({
@@ -360,10 +360,13 @@ test("a page that is not a list is recorded and ends the run; unreadable entries
   });
   expect(await runRedrive(partly)).toEqual(ok(undefined));
   expect(
-    harness.events.find(
-      (event) => event.name === "hub.webhook.redrive-unreadable",
-    ),
-  ).toMatchObject({ fields: { count: 1 } });
+    harness.events
+      .filter((event) => event.name === "hub.webhook.redrive-page-unreadable")
+      .at(-1),
+  ).toMatchObject({
+    code: "invalid",
+    fields: { reason: expect.stringContaining("unreadable") },
+  });
 });
 
 test("a page that fails other than by waiting is recorded; the run asks for what it read and the next starts from the mark", async () => {

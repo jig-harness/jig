@@ -89,11 +89,12 @@ const PARTITIONED = ["in_flight_reads", "webhook_deliveries", "webhook_bodies"];
 export function jobHandlers(
   ports: HubPorts,
   sqlite: HubSqlite,
-  setup: JobSetup = { githubApp: false },
+  setup?: JobSetup,
 ): ReadonlyMap<string, JobHandler> {
+  const jobSetup = setup ?? { githubApp: false };
   return new Map([
     [APPLY_JOB, applyHandler()],
-    [REDRIVE_JOB, redriveHandler(ports, { configured: setup.githubApp })],
+    [REDRIVE_JOB, redriveHandler(ports, { configured: jobSetup.githubApp })],
     [
       TRIM_JOB,
       trimmingHandler(ports, {

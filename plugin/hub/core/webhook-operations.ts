@@ -96,11 +96,11 @@ export const readAdmittedDeliveries = operation<
 /** The newest delivery time a finished redrive run reached in `source`'s log; null before the first. */
 export const readRedriveMark = operation<
   { source: string },
-  { reachedAt: number | null }
+  { reachedAt: number | null; holdFrom: number | null }
 >("readRedriveMark", "read");
 
 /** Moves `source`'s redrive mark forward to `reachedAt`; an earlier time leaves it. */
 export const saveRedriveMark = operation<
-  { source: string; reachedAt: number },
+  { source: string; reachedAt: number; holdFrom: number | null },
   { moved: boolean }
 >("saveRedriveMark", "change");

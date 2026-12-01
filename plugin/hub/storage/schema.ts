@@ -198,6 +198,7 @@ export const redriveMarks = sqliteTable(
     partition: text("partition").notNull(),
     source: text("source").notNull(),
     reachedAt: integer("reached_at").notNull(),
+    holdFrom: integer("hold_from"),
   },
   (table) => [primaryKey({ columns: [table.partition, table.source] })],
 );

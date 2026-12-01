@@ -234,9 +234,9 @@ const admitIssueDeliveryImpl = implement(
           input.bodyBudget,
           departure,
         );
-        // A repeated departure clears again: clearing is right whenever the
-        // issue is outside every served queue.
-        if (departure) purge.run();
+        // Only a newly admitted departure can clear the current body. A
+        // duplicate or replayed old departure must not erase a later body.
+        if (departure && admitted.admission === "admitted") purge.run();
         return { ...admitted, departure };
       },
     });
@@ -292,7 +292,10 @@ const readRedriveMarkImpl = implement(
   readRedriveMark,
   (db, partition, { source }) => {
     const read = db
-      .select({ reachedAt: redriveMarks.reachedAt })
+      .select({
+        reachedAt: redriveMarks.reachedAt,
+        holdFrom: redriveMarks.holdFrom,
+      })
       .from(redriveMarks)
       .where(
         and(
@@ -303,23 +306,28 @@ const readRedriveMarkImpl = implement(
       .prepare();
     return ok({
       statements: [read],
-      run: () => ({ reachedAt: read.all()[0]?.reachedAt ?? null }),
+      run: () => ({
+        reachedAt: read.all()[0]?.reachedAt ?? null,
+        holdFrom: read.all()[0]?.holdFrom ?? null,
+      }),
     });
   },
 );
 
 const saveRedriveMarkImpl = implement(
   saveRedriveMark,
-  (db, partition, { source, reachedAt }) => {
+  (db, partition, { source, reachedAt, holdFrom }) => {
     if (!isTime(reachedAt))
       return refuse(saveRedriveMark.name, "reachedAt is no time");
     const save = db
       .insert(redriveMarks)
-      .values({ partition, source, reachedAt })
+      .values({ partition, source, reachedAt, holdFrom })
       .onConflictDoUpdate({
         target: [redriveMarks.partition, redriveMarks.source],
-        set: { reachedAt },
-        setWhere: lt(redriveMarks.reachedAt, reachedAt),
+        set: {
+          reachedAt: sql`max(${redriveMarks.reachedAt}, ${reachedAt})`,
+          holdFrom: sql`case when ${holdFrom} is null then null when ${redriveMarks.holdFrom} is null then ${holdFrom} else min(${redriveMarks.holdFrom}, ${holdFrom}) end`,
+        },
       })
       .returning({ reachedAt: redriveMarks.reachedAt })
       .prepare();

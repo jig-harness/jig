@@ -221,10 +221,13 @@ async function fresh(
     { source: "github" },
   );
   if (!mark.ok) return mark;
-  const { reachedAt } = mark.value;
+  const { reachedAt, holdFrom } = mark.value;
   return ok({
     next: FIRST_PAGE,
-    since: reachedAt === null ? 0 : reachedAt - MARK_MARGIN_MS,
+    since:
+      reachedAt === null
+        ? 0
+        : Math.min(reachedAt, holdFrom ?? reachedAt) - MARK_MARGIN_MS,
     reached: null,
     seen: {},
     pending: [],
@@ -257,16 +260,12 @@ async function finishRun(
   at: RedriveProgress,
 ): Promise<Step> {
   if (at.unread === true) return ok({ progress: at, done: true });
-  const reachedAt =
-    at.holdFrom === null
-      ? at.reached
-      : Math.min(at.holdFrom, at.reached ?? at.holdFrom);
-  if (reachedAt !== null) {
+  if (at.reached !== null) {
     const saved = await ports.storage.run(
       context,
       DIRECTORY_PARTITION,
       saveRedriveMark,
-      { source: "github", reachedAt },
+      { source: "github", reachedAt: at.reached, holdFrom: at.holdFrom },
     );
     if (!saved.ok) return saved;
   }
@@ -326,7 +325,8 @@ async function readPage(
     path,
   });
   if (!page.ok)
-    return RETRYABLE.has(page.failure.code)
+    return RETRYABLE.has(page.failure.code) ||
+      page.failure.code === "unauthorized"
       ? page
       : pageUnread(ports, context, at, page.failure);
   const body = page.value.body;
@@ -338,11 +338,9 @@ async function readPage(
   const attempts = body.map(attemptOf);
   const unread = attempts.filter((attempt) => attempt === null).length;
   if (unread > 0)
-    ports.observability.event(context, {
-      name: "hub.webhook.redrive-unreadable",
-      at: ports.clock.now(),
+    return pageUnread(ports, context, at, {
       code: "invalid",
-      fields: { count: unread },
+      reason: `the delivery log's page ${path} has ${unread} unreadable delivery entries`,
     });
   const read = attempts.filter(
     (attempt): attempt is Attempt => attempt !== null,
