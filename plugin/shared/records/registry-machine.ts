@@ -418,6 +418,14 @@ export const DISPATCHER: RecordKind[] = [
   ),
   plain(
     "machine",
+    "dispatch-dashboard-act-log",
+    "dispatch/lib/dashboard-act-log.ts",
+    `${DISPATCH_DIR}dashboard/acts.jsonl`,
+    0,
+    "Every act the dashboard's act route ran through `jig send` and every act request it refused: who asked, from where, the command, the plan's digest, the exit and how to take it back. Only the dashboard reads it, for `GET /acts`; no component of the line does.",
+  ),
+  plain(
+    "machine",
     "dispatch-outcome-log",
     "dispatch/lib/log-export.ts",
     `${DISPATCH_DIR}log-<year>-<month>.jsonl`,

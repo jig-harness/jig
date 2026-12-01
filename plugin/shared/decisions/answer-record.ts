@@ -32,6 +32,12 @@
  * answers. On a tracker other than the forge the same record sits on the
  * item's comment, with no pull request in it.
  *
+ * An answer the dashboard's act route sent (`jig send` run with
+ * `JIG_SEND_VIA=hub`) carries the payload field `via: "hub"`. It says how
+ * the answer reached `jig send`, and it is never proof that a person gave
+ * it: no reader in Jig takes such an answer as an attested class's answer
+ * (GLOSSARY.md, "Attested class").
+ *
  * One comment answers one key, so a card of several decisions is sent as
  * one comment per decision (`cardAnswerComments`).
  *
@@ -70,7 +76,8 @@ export interface StructuredParts {
 /**
  * The comment that answers parked `key` of pull request `pr` (`null` on a
  * tracker's item, which has none) with `text`, as `writer` at `at`; a
- * structured answer's note line and payload fields from `structured`.
+ * structured answer's note line and payload fields from `structured`;
+ * `via` marks an answer the dashboard's act route sent.
  */
 export function answerComment(
   key: string,
@@ -79,6 +86,7 @@ export function answerComment(
   writer: Writer,
   at: string,
   structured?: StructuredParts,
+  via?: "hub",
 ): string {
   const envelope: Envelope = {
     kind: ANSWER_KIND,
@@ -89,7 +97,10 @@ export function answerComment(
   };
   const note =
     structured?.note === undefined ? "" : `\n${noteLine(key, structured.note)}`;
-  const where = pr === null ? {} : { pr };
+  const where = {
+    ...(pr === null ? {} : { pr }),
+    ...(via === undefined ? {} : { via }),
+  };
   const payload =
     structured === undefined
       ? where
@@ -132,6 +143,8 @@ export interface SentAnswer {
   /** The digest of the framing the person read; absent when the record names none. */
   decision?: string;
   choice?: WrittenChoice;
+  /** `hub` when the dashboard's act route sent it; never proof that a person gave it. */
+  via?: "hub";
 }
 
 function writtenChoice(value: unknown): WrittenChoice | undefined {
@@ -163,6 +176,7 @@ export function readSentAnswer(body: string): SentAnswer | null {
       ? { decision: payload.decision }
       : {}),
     ...(choice === undefined ? {} : { choice }),
+    ...(payload.via === "hub" ? { via: "hub" as const } : {}),
   };
 }
 

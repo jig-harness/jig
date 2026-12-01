@@ -1129,7 +1129,11 @@ stops admit it on a mechanical state:
   `--rearm-budget`. Any other answer to `round-ceiling`, and any answer to
   `divergence-stop` but **Continue driving**, keeps the drive stopped: the
   re-arm records it as `circuitStop` and stops with `INDETERMINATE`, asking
-  nothing again, until a person's `--past-ceiling`. An agent never passes
+  nothing again, until a person's `--past-ceiling`. The dispatcher reads the
+  same answer and launches no re-arm for it: of the answered parks, only an
+  ordinary one, **Continue driving** and **Allow one more budget** re-arm,
+  and a stop-keeping circuit answer beside any other answers keeps the
+  drive stopped-by-person. An agent never passes
   `--past-ceiling`, and never answers these parks for a person.
 - **[`HITL_PARKED`](../../protocol/drive-exits.md).** Once **every** parked item has an answer — a
   comment by an author GitHub reports as the repository's owner, member or

@@ -404,6 +404,23 @@ changes are marked **Breaking** and say what a consumer changes.
 - M0's skill-invocation fallback gate recognizes generated-file exemption banners
   within the first 5 lines after a leading frontmatter block of any length.
 
+## [0.343.0] - 2026-12-01
+
+### Added
+
+- The dispatch dashboard has a guarded act route, off unless the machine file sets `dashboard.acts` with the tailnet logins that may act. On the private socket alone, `POST /act/plan` runs `jig send … --dry-run` and answers its plan, the plan's digest and a single-use nonce; `POST /act/send` with that nonce and digest runs the same command once; `GET /acts` answers the act log. A request needs a listed login and the tailnet grant's capability `jig-harness.dev/cap/dashboard` with `acts: true`, and a plan or a send the dashboard's own origin and `Sec-Fetch-Site: same-origin`. `merge` is refused, at most ten sends start a minute, one act runs per target at a time, and every send (after a `started` line, and only when its plan, run again, still has the confirmed digest) and every refused act request is a line in `dashboard/acts.jsonl`, which moves to `acts.jsonl.1` past 4 MiB under the state root. See [CONFIGURATION.md](plugin/CONFIGURATION.md) and [the phone guide](plugin/phone-access.md#acts).
+- `jig send` run with `JIG_SEND_VIA=hub`, as the act route runs it, marks the answer record it writes with `via: "hub"`. Readers ignore the field, and such an answer is never an attested class's answer.
+
+### Fixed
+
+- A release tag now reports failure and links to the completed GitHub Actions run when that run never reported its required job. Later releases can be tagged once their own checks pass.
+
+## [0.342.2] - 2026-12-01
+
+### Fixed
+
+- `jig dispatch` no longer launches a re-arm for a drive whose `divergence-stop` or `round-ceiling` park a person answered with an option that keeps it stopped (**Finish by hand**, **Re-scope or close**, a note or a free answer). The tick reads the answer with the same rule the drive does and reports the pull request as stopped by that person, naming the decision and the option chosen, with its labels left parked; before, it spent an account slot, flipped the labels to driving and back, and recorded a failed drive that told the person to re-arm. **Continue driving** and **Allow one more budget** still re-arm, and `--past-ceiling` stays the way to drive on.
+
 ## [0.342.1] - 2026-12-01
 
 ### Fixed
@@ -12303,7 +12320,9 @@ warns.**
 - First packaged release of the `resolve-review-comments` skill, installed per
   worktree from a pinned release.
 
-[Unreleased]: https://github.com/jig-harness/jig/compare/v0.342.1...HEAD
+[Unreleased]: https://github.com/jig-harness/jig/compare/v0.343.0...HEAD
+[0.343.0]: https://github.com/jig-harness/jig/compare/v0.342.2...v0.343.0
+[0.342.2]: https://github.com/jig-harness/jig/compare/v0.342.1...v0.342.2
 [0.342.1]: https://github.com/jig-harness/jig/compare/v0.342.0...v0.342.1
 [0.342.0]: https://github.com/jig-harness/jig/compare/v0.341.0...v0.342.0
 [0.341.0]: https://github.com/jig-harness/jig/compare/v0.340.0...v0.341.0

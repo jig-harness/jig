@@ -24,6 +24,7 @@
  * back as the answer the tick would count; and `--as`, when given, names that
  * user.
  */
+import { sendVia } from "./via.ts";
 import { OVERLAY_RELPATH } from "../../shared/config-layers.ts";
 import type { TrackerKeyForm } from "../../shared/address.ts";
 import { attempt, failed, ok, type Outcome } from "../../shared/outcome.ts";
@@ -259,6 +260,7 @@ function commentBody(
       localWriter("tracker", sender.login),
       currentIso(),
       parts,
+      sendVia(),
     ),
   );
   if (!body.ok) return body;
