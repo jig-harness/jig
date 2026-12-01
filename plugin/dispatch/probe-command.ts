@@ -1,7 +1,10 @@
 /**
- * `jig dispatch probe [--apply] [--json]`: one change probe
- * (`lib/change-probe.ts`) over the repositories the machine file
- * dispatches. Without `--apply` it reads the forge and says which
+ * `jig dispatch probe [--service forge|linear] [--apply] [--json]`: one
+ * change probe over the repositories the machine file dispatches, the
+ * forge's (`lib/change-probe.ts`) by default, or Linear's
+ * (`lib/change-probe-linear.ts`), which asks each Linear scope the tick
+ * recorded once and wakes every repository of a scope that changed, each
+ * on its own timer. Without `--apply` it reads the forge and says which
  * repositories it would wake, and writes nothing. With it, it wakes each
  * changed repository's tick and keeps what it saw for the next probe: the
  * probe's own timer runs it once a minute (`install.ts`).
@@ -32,14 +35,36 @@ import { setProbeShare } from "../shared/outbound/probe-share.ts";
 import { probe, type ProbeDeps, type ProbeReport } from "./lib/change-probe.ts";
 import { githubProbeForge } from "./lib/change-probe-github.ts";
 import {
+  type JiraProbeReport,
+  liveJiraProbe,
+  probeJira,
+} from "./lib/change-probe-jira.ts";
+import {
+  type LinearProbeDeps,
+  type LinearProbeReport,
+  linearProbe,
+  type OpenedScope,
+} from "./lib/change-probe-linear.ts";
+import { hasJiraProbeScope } from "./lib/jira-probe-scopes.ts";
+import type { ScopeEntry } from "./lib/linear-scopes.ts";
+import {
   type CredentialReport,
   SIGNED_IN_ACCOUNT,
 } from "./lib/change-probe-credentials.ts";
 import { type MachineConfig, machineConfigPath } from "./lib/machine-config.ts";
+import { jiraProbeMs } from "./lib/probe-config.ts";
+import { failureText } from "./lib/text.ts";
 import { wakeTickHere } from "./lib/wake-tick.ts";
+import { trackerConfigOf } from "./lib/section.ts";
+import { openTracker } from "../skills/do-item/scripts/lib/tracker/index.ts";
 
 /** The name the forge probe's wakes carry, which each tick it wakes records as what started it. */
 const PROBE_REQUESTER = "probe:forge";
+/** The name the Linear probe's wakes carry. */
+const LINEAR_REQUESTER = "probe:linear";
+
+/** The services `--service` names, the forge's first: the default. */
+export const PROBE_COMMAND_SERVICES = ["forge", "linear"] as const;
 
 /** Exit when the forge did not read and nothing was woken. */
 const PROBE_UNREAD_EXIT = 1;
@@ -49,6 +74,9 @@ const PROBE_UNKEPT_EXIT = 3;
 export interface ProbeOptions {
   apply: boolean;
   json: boolean;
+  jira?: boolean;
+  /** The service whose probe runs; the forge's when absent. */
+  service?: (typeof PROBE_COMMAND_SERVICES)[number];
 }
 
 /**
@@ -159,6 +187,18 @@ function changeLines(report: ProbeReport): string[] {
   ]);
 }
 
+/** What a report says of its kept state: started over, or not kept. */
+function keptLines(report: { restarted?: string; unkept?: string }): string[] {
+  return [
+    ...(report.restarted === undefined
+      ? []
+      : [`  the kept state was started over: ${report.restarted}`]),
+    ...(report.unkept === undefined
+      ? []
+      : [`  what this probe saw was not kept: ${report.unkept}`]),
+  ];
+}
+
 /** The report in lines, for a person and the scheduler's log. */
 function formatProbe(report: ProbeReport): string {
   const said = unprobed(report);
@@ -183,11 +223,189 @@ function formatProbe(report: ProbeReport): string {
     lines.push(
       `  ${path}: its forge repository did not read (${reason}), so its changes wait for the sweep`,
     );
-  if (report.restarted !== undefined)
-    lines.push(`  the kept state was started over: ${report.restarted}`);
-  if (report.unkept !== undefined)
-    lines.push(`  what this probe saw was not kept: ${report.unkept}`);
-  return lines.join("\n");
+  return [...lines, ...keptLines(report)].join("\n");
+}
+
+/**
+ * Open a Linear scope's tracker from the entry the tick wrote, with this
+ * process's credential, and say which credential identity it opened with.
+ */
+async function openLinearScope(
+  entry: ScopeEntry & { path: string },
+): Promise<Outcome<OpenedScope, "unreadable">> {
+  try {
+    const tracker = openTracker(
+      trackerConfigOf({ issue_tracker: entry.issueTracker }, entry.slug),
+      entry.path,
+    );
+    const source = tracker.dispatchSource;
+    if (tracker.adapter !== "linear" || source === undefined)
+      return failed(
+        "unreadable",
+        `${entry.path} no longer reads a Linear tracker the probe can ask`,
+      );
+    if (source.persistent === false)
+      return failed(
+        "unreadable",
+        "this process's Linear credential is the linear client's, which no other process can identify: set LINEAR_API_KEY in the probe's environment",
+      );
+    return ok({ credential: await source.credential(), tracker });
+  } catch (error) {
+    return failed(
+      "unreadable",
+      `its tracker did not open: ${failureText(error)}`,
+      error,
+    );
+  }
+}
+
+/** The Linear probe's line of a run that asked nothing; `null` for one that probed. */
+function linearUnprobed(report: LinearProbeReport): string | null {
+  switch (report.status) {
+    case "busy":
+      return "another Linear probe is running, so this one did nothing";
+    case "off":
+      return `the Linear change probe is off: change_probe.linear turns it off in ${machineConfigPath()}`;
+    case "waiting":
+      return `the floor under the Linear probe's interval is ${report.waiting?.floorSeconds}s, so this one asked nothing; the next may start at ${report.waiting?.next}`;
+    case "probed":
+      return null;
+  }
+}
+
+/** One scope's lines. */
+function scopeLines(scope: LinearProbeReport["scopes"][number]): string[] {
+  const head = `  linear ${scope.team} (${scope.paths.length} repositor${scope.paths.length === 1 ? "y" : "ies"})`;
+  switch (scope.status) {
+    case "unchanged":
+      return [`${head}: no change since ${scope.since?.issues}: nothing woken`];
+    case "changed":
+      return [
+        `${head}: ${(scope.what ?? []).join(", ")}`,
+        ...scope.paths.map(
+          (path) =>
+            `    ${path}: ${scope.woke?.[path] ?? "would be woken (no --apply)"}`,
+        ),
+      ];
+    case "refused":
+    case "held":
+      return [
+        `${head}: ${scope.status === "held" ? "held, so nothing was asked" : "a request was refused, so nothing is woken"}: ${scope.reason}; it clears at ${scope.until}`,
+      ];
+    case "unread":
+      return [
+        `${head}: no answer, so nothing is woken and the sweep finds what changed: ${scope.reason}`,
+      ];
+    case "unresolved":
+      return [
+        `${head}: not asked, so its changes wait for the sweep: ${scope.reason}`,
+      ];
+  }
+}
+
+/** The Linear report in lines. */
+function formatLinear(report: LinearProbeReport): string {
+  const said = linearUnprobed(report);
+  if (said !== null) return said;
+  const lines = [
+    `probe linear: ${report.scopes.length} scope(s), ${report.calls} request(s)`,
+  ];
+  if (report.unregistered !== undefined)
+    lines.push(
+      `  the tick's record of the Linear scopes did not read, so none is asked: ${report.unregistered}`,
+    );
+  else if (report.scopes.length === 0)
+    lines.push(
+      "  no Linear scope recorded: an applying tick records the scopes its repositories read",
+    );
+  for (const scope of report.scopes) lines.push(...scopeLines(scope));
+  for (const file of report.dropped ?? [])
+    lines.push(
+      `  the recorded scope ${file} did not read, so its repository waits for the sweep until a tick records it again`,
+    );
+  return [...lines, ...keptLines(report)].join("\n");
+}
+
+/** One Linear probe, printed: exit 1 when a scope got no answer or did not open, 3 when an applied probe's wake or state did not record. */
+async function linearProbeMain(
+  options: ProbeOptions,
+  machine: MachineConfig,
+  deps: Partial<LinearProbeDeps>,
+): Promise<number> {
+  const report = await linearProbe(machine, options.apply, {
+    open: openLinearScope,
+    wake: (path, reason) => wakeHere(path, reason, LINEAR_REQUESTER),
+    ...deps,
+  });
+  console.log(
+    options.json ? JSON.stringify(report, null, 2) : formatLinear(report),
+  );
+  if (report.unkept !== undefined) return PROBE_UNKEPT_EXIT;
+  const unanswered = report.scopes.some(
+    (s) => s.status === "unread" || s.status === "unresolved",
+  );
+  return unanswered || report.unregistered !== undefined
+    ? PROBE_UNREAD_EXIT
+    : 0;
+}
+
+function formatJira(report: JiraProbeReport): string {
+  if (report.status !== "probed")
+    return `Jira probe: ${report.status}${report.reason === undefined ? "" : ` (${report.reason})`}${report.next === undefined ? "" : `, floor ${report.floorSeconds}s, next at ${report.next}`}`;
+  const lines = report.scopes.flatMap((scope) => [
+    `  ${scope.project}: ${scope.status}, ${scope.calls} answered search(es), estimated ${scope.estimatedPoints} Jira points, hourly quota ${scope.hourlyAllowance ?? "unobserved"}${scope.remaining == null ? "" : `, ${scope.remaining} remaining`}${scope.quotaResetsAt == null ? "" : `, resets at ${scope.quotaResetsAt}`}${scope.until === undefined ? "" : `, retry after ${scope.until}`}${scope.reason === undefined ? "" : ` (${scope.reason})`}`,
+    ...(scope.status === "changed"
+      ? scope.paths.map(
+          (path) =>
+            `    ${path}: ${scope.wakes?.[path] ?? "would be woken (no --apply)"}`,
+        )
+      : []),
+  ]);
+  if (report.reason !== undefined) lines.unshift(`  ${report.reason}`);
+  if (report.unkept !== undefined) lines.push(`  ${report.unkept}`);
+  return [`Jira probe: ${report.scopes.length} scope(s)`, ...lines].join("\n");
+}
+
+async function jiraDryRun(
+  machine: MachineConfig,
+  run: () => Promise<JiraProbeReport>,
+): Promise<JiraProbeReport | null> {
+  if (jiraProbeMs(machine) === null) return null;
+  const found = hasJiraProbeScope(machine);
+  if (!found.ok)
+    return {
+      service: "jira",
+      status: "unreadable",
+      scopes: [],
+      reason: found.failure.reason,
+    };
+  return found.value ? run() : null;
+}
+
+function jiraProbeExit(report: JiraProbeReport): number {
+  if (report.unkept !== undefined) return PROBE_UNKEPT_EXIT;
+  if (
+    report.status === "unreadable" ||
+    report.scopes.some((scope) => scope.status === "unreadable")
+  )
+    return PROBE_UNREAD_EXIT;
+  return 0;
+}
+
+function printProbe(
+  forge: ProbeReport | null,
+  jira: JiraProbeReport | null,
+  json: boolean,
+): void {
+  if (forge === null && jira === null) return;
+  if (json) {
+    console.log(
+      JSON.stringify(jira === null ? forge : { ...forge, jira }, null, 2),
+    );
+    return;
+  }
+  if (forge !== null) console.log(formatProbe(forge));
+  if (jira !== null) console.log(formatJira(jira));
 }
 
 /** One probe over `machine`'s repositories, printed; `deps` replaces the forge, the wake or the state directory. */
@@ -195,6 +413,7 @@ export async function probeMain(
   options: ProbeOptions,
   machine: MachineConfig | null,
   deps: Partial<ProbeDeps> = {},
+  linearDeps: Partial<LinearProbeDeps> = {},
 ): Promise<number> {
   if (machine === null)
     throw new ExitError(
@@ -204,21 +423,34 @@ export async function probeMain(
   // The probe's requests are the dispatcher's, as the tick's are, and the probes'.
   setDispatcherShare(machine.outboundShare ?? DEFAULT_DISPATCHER_SHARE);
   setProbeShare(machine.probeShare ?? null);
+  const jira = () =>
+    probeJira(machine, options.apply, {
+      ...liveJiraProbe,
+      wake: (path, reason) => wakeHere(path, reason, "probe:jira"),
+    });
+  if (options.jira === true) {
+    const report = await jira();
+    console.log(
+      options.json ? JSON.stringify(report, null, 2) : formatJira(report),
+    );
+    return jiraProbeExit(report);
+  }
+  if (options.service === "linear")
+    return linearProbeMain(options, machine, linearDeps);
+  const tracker = options.apply ? null : await jiraDryRun(machine, jira);
   const result = await probe(machine, options.apply, {
     forge: githubProbeForge,
     wake: wakeHere,
     ...deps,
   });
   if (!result.ok) {
+    printProbe(null, tracker, options.json);
     console.error(
       `jig dispatch probe: the forge did not read, so nothing is woken: ${result.failure.reason}`,
     );
     return PROBE_UNREAD_EXIT;
   }
-  console.log(
-    options.json
-      ? JSON.stringify(result.value, null, 2)
-      : formatProbe(result.value),
-  );
-  return result.value.unkept === undefined ? 0 : PROBE_UNKEPT_EXIT;
+  printProbe(result.value, tracker, options.json);
+  if (result.value.unkept !== undefined) return PROBE_UNKEPT_EXIT;
+  return tracker === null ? 0 : jiraProbeExit(tracker);
 }

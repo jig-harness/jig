@@ -51,16 +51,15 @@
  * after the last run asks nothing and says when it may (`waiting`), so a
  * run that grew past its estimate slows the next whatever timer runs it.
  */
-import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { type Clock, systemClock } from "../../shared/clock.ts";
-import { errnoCode } from "../../shared/errors.ts";
 import { isRecord } from "../../shared/guards.ts";
 import { failed, ok, type Outcome } from "../../shared/outcome.ts";
 import { releaseHolder, takeHolder } from "../../shared/wake.ts";
 import { stateRoot } from "../receipts.ts";
 import type { MachineConfig } from "./machine-config.ts";
 import { forgeProbeMs } from "./probe-config.ts";
+import { readProbeFile, writeProbeFile } from "./probe-file.ts";
 import { isoFromMs, parseMs } from "../../shared/time.ts";
 import {
   DEFAULT_PROBE_SHARE,
@@ -217,19 +216,10 @@ function isTime(value: unknown): value is number {
 export function readProbeState(
   dir: string,
 ): Outcome<ProbeState | null, "unreadable"> {
-  let text: string;
-  try {
-    text = readFileSync(statePath(dir), "utf8");
-  } catch (error) {
-    if (errnoCode(error) === "ENOENT") return ok(null);
-    return failed("unreadable", `${statePath(dir)} does not read`, error);
-  }
-  let value: unknown;
-  try {
-    value = JSON.parse(text);
-  } catch {
-    return failed("unreadable", `${statePath(dir)} is not JSON`);
-  }
+  const read = readProbeFile(statePath(dir));
+  if (!read.ok) return read;
+  if (read.value === null) return ok(null);
+  const value = read.value;
   const updated = isRecord(value) ? stringMap(value.updated) : null;
   const checks = isRecord(value) ? stringMap(value.checks) : null;
   const slugs = isRecord(value) && isRecord(value.slugs) ? value.slugs : null;
@@ -334,15 +324,7 @@ function writeProbeState(
   dir: string,
   state: ProbeState,
 ): Outcome<void, "unwritten"> {
-  try {
-    mkdirSync(dir, { recursive: true, mode: 0o700 });
-    const temporary = `${statePath(dir)}.${process.pid}.tmp`;
-    writeFileSync(temporary, `${JSON.stringify(state)}\n`, { mode: 0o600 });
-    renameSync(temporary, statePath(dir));
-    return ok(undefined);
-  } catch (error) {
-    return failed("unwritten", `${statePath(dir)} was not written`, error);
-  }
+  return writeProbeFile(statePath(dir), state);
 }
 
 /** Where a run at `now` starts reading, from when its quota owner's run last read (`null` for never), in epoch milliseconds. */

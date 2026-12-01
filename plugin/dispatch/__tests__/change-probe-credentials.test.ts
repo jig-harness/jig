@@ -56,6 +56,8 @@ function machine(dir: string, slugs: readonly string[]): MachineConfig {
   writeFileSync(
     file,
     JSON.stringify({
+      // Jira's probe reads the operator's tracker state, which a test must not.
+      change_probe: { jira: false },
       repositories: slugs.map((slug) => ({
         path: `/repo/${slug.split("/")[1]}`,
         stages: ["rearm"],

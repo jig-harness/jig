@@ -47,7 +47,6 @@ import {
 } from "../../../../../../shared/outbound/retry.ts";
 import {
   type BudgetGovernor,
-  credentialKey,
   defaultGovernor,
   FALLBACK_LIMIT_MS,
   TrackerRateLimited,
@@ -64,6 +63,13 @@ import {
   resolveJiraCredential,
 } from "./credential.ts";
 import { currentMs } from "../../../../../../shared/time.ts";
+import {
+  admitJira,
+  holdJiraQuota,
+  jiraBudgetKeys,
+  jiraProbePoints,
+  observeJiraQuota,
+} from "./quota.ts";
 
 /** How to repair an absent or refused Jira credential. */
 export const JIRA_CREDENTIAL_HELP =
@@ -89,6 +95,8 @@ export interface JiraRequest {
   body?: unknown;
   /** A read-only POST, such as search/jql; GETs are reads by definition. */
   idempotent?: boolean;
+  /** A probe's single search, charged in estimated Jira points. */
+  probe?: true;
   /** A multipart form sent instead of `body`: a file upload, which Jira takes only with its no-check header. */
   form?: FormData;
   /** Resolve to the answer's body as bytes rather than JSON: a file's content. */
@@ -435,14 +443,14 @@ async function send(
 /** A 429 limits the credential in the budget until its reset, and ends the call: nothing is sent before then. */
 function observeLimit(
   response: Response,
-  key: string,
+  keys: ReturnType<typeof jiraBudgetKeys>,
   what: string,
   governor: BudgetGovernor | undefined,
 ): TrackerRateLimited | null {
   if (response.status !== 429 || governor === undefined) return null;
   const until = limitedUntil(currentMs(), response.headers);
   const why = `Jira refused ${what} (HTTP 429)`;
-  governor.observe(key, { limitedUntil: until, why });
+  holdJiraQuota(governor, keys, response.headers, until, why);
   return new TrackerRateLimited("jira", until, why);
 }
 
@@ -479,24 +487,24 @@ function leasedSender(
 ): () => Promise<Read> {
   const what = `${request.method} ${request.path}`;
   const url = requestUrl(base, request);
-  const keyOf = (header: string) => credentialKey("jira", `${base} ${header}`);
   let header = headerOf(lease.header, bound);
   const once = (): Promise<Read> => {
-    const key = keyOf(header);
+    const keys = jiraBudgetKeys(base, header);
     const observation: Attempt = {
       system: "jira",
-      credential: key,
+      credential: keys.credential,
       operation: restOperation(request.method, request.path),
       requests: 0,
       cost: null,
-      unit: "requests",
-      estimated: false,
+      unit: request.probe ? "points" : "requests",
+      estimated: request.probe === true,
     };
     const began = currentMs();
     return recordAttempt(
       observation,
       async () => {
-        governor?.admit("jira", key);
+        const admitted = admitJira(governor, keys, request.probe === true);
+        if (request.probe) observation.owner = admitted.owner;
         observation.requests = 1;
         observation.cost = 1;
         const res = await send(
@@ -506,7 +514,9 @@ function leasedSender(
           bound,
           what,
         );
-        const refused = observeLimit(res, key, what, governor);
+        const owner = observeJiraQuota(governor, res.headers, admitted);
+        if (request.probe) observation.owner = owner;
+        const refused = observeLimit(res, keys, what, governor);
         if (refused !== null) {
           void discardBody(res, bound);
           throw refused;
@@ -514,9 +524,10 @@ function leasedSender(
         if (request.bytes === true && res.ok)
           return { res, bytes: await fileBytes(res, bound, what) };
         const text = await bodyText(res, bound, what);
-        return res.ok
-          ? { res, text, data: answerBody(text, res.status, what) }
-          : { res, text };
+        if (!res.ok) return { res, text };
+        const data = answerBody(text, res.status, what);
+        if (request.probe) observation.cost = jiraProbePoints(data);
+        return { res, text, data };
       },
       (answer) =>
         responseFailure(answer.res, currentMs() - began)?.code ?? null,
@@ -524,7 +535,7 @@ function leasedSender(
   };
   return async () => {
     let answer = await once();
-    if (answer.res.status === 401) {
+    if (answer.res.status === 401 && !request.probe) {
       const renewed = await lease.renew(bound);
       if (renewed !== null) {
         try {
@@ -602,7 +613,9 @@ export function httpTransport(
       system,
       () =>
         retryRead(timed, {
-          read: request.method === "GET" || request.idempotent === true,
+          read:
+            !request.probe &&
+            (request.method === "GET" || request.idempotent === true),
           signal: bound,
           deadlineAt,
           failureOf,
@@ -662,15 +675,30 @@ export function defaultTransport(
       });
     };
   }
-  const refusal = bearerOnSite(credential.value, base);
+  return jiraTransportWithCredential(
+    base,
+    credential.value,
+    jiraAuthorization(credential.value),
+    fetchImpl,
+  );
+}
+
+/** Use the same credential lease for scope discovery and the governed search. */
+export function jiraTransportWithCredential(
+  base: string,
+  credential: JiraCredential,
+  authorization: JiraAuthorization,
+  fetchImpl: typeof fetch = fetch,
+): JiraTransport {
+  const refusal = bearerOnSite(credential, base);
   if (refusal !== null)
     return async () => {
       throw new JiraApiError(refusal, { code: "unauthorized" });
     };
-  const variable = bearerVariable(credential.value);
+  const variable = bearerVariable(credential);
   return httpTransport(
     base,
-    jiraAuthorization(credential.value),
+    authorization,
     fetchImpl,
     defaultGovernor(),
     variable === null || new URL(base).hostname === "api.atlassian.com"

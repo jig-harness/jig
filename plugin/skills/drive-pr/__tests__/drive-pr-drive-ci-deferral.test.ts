@@ -37,6 +37,7 @@ describe("drive.ts loop control", () => {
       head: scratchClean.head,
       reviewedSha: scratchClean.head,
       ciHeld: true,
+      withoutRequiredSuccess: true,
       checkRuns: [
         REVIEWER_RUN,
         DORMANT_ARM,

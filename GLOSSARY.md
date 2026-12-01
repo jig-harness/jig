@@ -2180,20 +2180,23 @@ make, use the entry's term instead.
   pending or its attempt bound is reached. Jig's dispatch wake asks for a
   repository's dispatcher tick; the dispatch request and the wake's pending
   files serve these different purposes.
-- **Change probe** — a small, frequent check of the forge (the service that
-  hosts the repositories and their pull requests) for what changed since it
-  last looked, so a scheduled reader runs soon after a change rather than at
-  its next full run, without the forge having to call in. Jig's dispatcher
-  probe makes one search a minute by default over every repository it
-  dispatches (one for each forge account it reads them with, on a host
-  serving several), inside its *probe share*, and wakes only the ticks of the
-  repositories where a pull request was updated or its checks changed; a
-  run with no change starts nothing.
+- **Change probe** — a small, frequent check of a service (the forge, which
+  hosts the repositories and their pull requests, or an issue tracker) for
+  what changed since it last looked, so a scheduled reader runs soon after a
+  change rather than at its next full run, without the service having to
+  call in. Jig's dispatcher has one probe for each service, each on its own
+  timer and inside its *probe share*. The forge's makes one search a minute
+  by default over every repository it dispatches (one search for each forge account it reads them with, on a host serving several), and wakes only the ticks
+  of the repositories where a pull request was updated or its checks
+  changed. Linear's asks each tracker scope the tick reads (one team, read
+  with one credential) once a minute by default whether an item it serves,
+  or a comment on one, changed, and wakes every repository of a scope that
+  did. A run with no change starts nothing.
 - **Sweep and what started a tick** — the sweep is the dispatcher's
   scheduled tick, run by its timer over every repository, which catches what
   a wake or a change probe missed. Each tick records what started it
   (`startedBy`): `sweep`, `command` (a person or a script ran it), a change
-  probe by its service (`probe:forge`), the local loop (`local`), or a wake by
+  probe by its service (`probe:forge`, `probe:linear`), the local loop (`local`), or a wake by
   who asked for it (`wake:send`), several of them when several asked within
   the wake's minute. Each launch keeps the value of the tick that started it,
   never that of the tick that later saw it end.

@@ -12,9 +12,9 @@
  * ```
  *
  * The services are `PROBE_SERVICES`; a name outside them is refused, naming
- * it. The forge's probe is the one this version runs
- * (`change-probe.ts`); `linear` and `jira` are read and kept for their
- * probes, which run nothing yet. A configured interval is what a person
+ * it. The forge's probe (`change-probe.ts`) and Linear's
+ * (`change-probe-linear.ts`) run; `jira` is read and kept for its probe,
+ * which runs nothing yet. A configured interval is what a person
  * asks for: install raises one under its floor (`probe-floor.ts`), never
  * refuses it.
  */
@@ -29,10 +29,12 @@ const PROBE_SERVICES = ["forge", "linear", "jira"] as const;
 export type ProbeService = (typeof PROBE_SERVICES)[number];
 
 /** Each service's interval when the machine file does not set one. */
+export const JIRA_DEFAULT_PROBE_MS = 5 * 60_000;
+
 const PROBE_DEFAULT_MS: Readonly<Record<ProbeService, number>> = {
   forge: 60_000,
   linear: 60_000,
-  jira: 5 * 60_000,
+  jira: JIRA_DEFAULT_PROBE_MS,
 };
 
 /** Each service's configured interval in milliseconds, or `null` where its probe is off. */
@@ -118,4 +120,23 @@ export function forgeProbeMs(machine: {
 }): number | null {
   if (!machine.changeProbe) return null;
   return machine.probeIntervals?.forge ?? PROBE_DEFAULT_MS.forge;
+}
+
+/** The Jira interval, including the configured off switch. */
+export function jiraProbeMs(machine: {
+  changeProbe: boolean;
+  probeIntervals?: ProbeIntervals;
+}): number | null {
+  if (machine.probeIntervals !== undefined) return machine.probeIntervals.jira;
+  return machine.changeProbe ? JIRA_DEFAULT_PROBE_MS : null;
+}
+
+/** The Linear probe's configured interval, from a machine configuration that may predate the map: `null` when it is off. */
+export function linearProbeMs(machine: {
+  changeProbe: boolean;
+  probeIntervals?: ProbeIntervals;
+}): number | null {
+  if (machine.probeIntervals === undefined)
+    return machine.changeProbe ? PROBE_DEFAULT_MS.linear : null;
+  return machine.probeIntervals.linear;
 }

@@ -28,8 +28,16 @@
  * each owner's floor is its own, and the probe's is the largest of them.
  */
 import type { MachineConfig } from "./machine-config.ts";
-import { forgeProbeMs, type ProbeService } from "./probe-config.ts";
+import {
+  forgeProbeMs,
+  linearProbeMs,
+  type ProbeService,
+} from "./probe-config.ts";
 import { DEFAULT_PROBE_SHARE } from "../../shared/outbound/probe-share.ts";
+import {
+  LINEAR_HOURLY_POINTS,
+  LINEAR_HOURLY_REQUESTS,
+} from "../../skills/do-item/scripts/lib/tracker/linear-transport.ts";
 
 /** The scheduler a probe's job is written for. */
 export type SchedulerKind = "systemd" | "launchd" | "cron";
@@ -255,26 +263,68 @@ function ownerFloors(
   });
 }
 
-/** Each running probe's interval on this host: the forge's, while it is on. */
+/** Linear's requests and complexity points for one scope's request (design/outbound-calls.md, What one run costs: derived, not yet measured). */
+const LINEAR_SCOPE_REQUESTS = 1;
+const LINEAR_SCOPE_POINTS = 5;
+
+/**
+ * What the Linear probe spends each run: one request a scope, at least one
+ * scope. Every scope is counted on one allowance, as Linear keeps one for a
+ * user's keys, which bounds a host whose scopes share a user.
+ */
+export function linearSpends(scopes: number): ProbeSpend[] {
+  const n = Math.max(1, scopes);
+  return [
+    {
+      service: "linear",
+      owner: "linear",
+      unit: "requests",
+      perRun: n * LINEAR_SCOPE_REQUESTS,
+      allowance: LINEAR_HOURLY_REQUESTS,
+    },
+    {
+      service: "linear",
+      owner: "linear",
+      unit: "complexity points",
+      perRun: n * LINEAR_SCOPE_POINTS,
+      allowance: LINEAR_HOURLY_POINTS,
+    },
+  ];
+}
+
+/**
+ * Each running probe's interval on this host: the forge's while it is on,
+ * and Linear's while it is on and `linearScopes` is not `null`, the scopes
+ * it asks (`probe-intervals.ts` says when it runs).
+ */
 export function probeIntervals(
   machine: MachineConfig,
   scheduler: SchedulerKind,
   observed?: ObservedForgeSpends | null,
+  linearScopes: number | null = null,
 ): ProbeInterval[] {
-  const forge = forgeProbeMs(machine);
-  if (forge === null) return [];
   const share = machine.probeShare ?? DEFAULT_PROBE_SHARE;
-  const spends = forgeSpends(observed);
-  const floor = floorSeconds(spends, "forge", share);
-  const estimate = floorSeconds(forgeSpends(), "forge", share);
-  const owners = ownerFloors(spends, share);
-  return [
-    {
+  const explicit = machine.probeExplicit ?? [];
+  const intervals: ProbeInterval[] = [];
+  const forge = forgeProbeMs(machine);
+  if (forge !== null) {
+    const spends = forgeSpends(observed);
+    const floor = floorSeconds(spends, "forge", share);
+    const estimate = floorSeconds(forgeSpends(), "forge", share);
+    const owners = ownerFloors(spends, share);
+    intervals.push({
       ...probeInterval("forge", forge, floor, scheduler),
-      needed:
-        (machine.probeExplicit ?? []).includes("forge") &&
-        estimate.seconds * 1000 > forge,
+      needed: explicit.includes("forge") && estimate.seconds * 1000 > forge,
       ...(owners === undefined ? {} : { owners }),
-    },
-  ];
+    });
+  }
+  const linear = linearProbeMs(machine);
+  if (linear !== null && linearScopes !== null) {
+    const floor = floorSeconds(linearSpends(linearScopes), "linear", share);
+    intervals.push({
+      ...probeInterval("linear", linear, floor, scheduler),
+      needed: explicit.includes("linear") && floor.seconds * 1000 > linear,
+    });
+  }
+  return intervals;
 }
