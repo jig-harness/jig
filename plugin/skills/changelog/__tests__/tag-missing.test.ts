@@ -4,6 +4,29 @@ import { runStatus } from "../scripts/status.ts";
 import { commit, repository } from "./scratch.ts";
 import { captured, changelog, config, env, head, plan } from "./tag-fixture.ts";
 
+function missingCheckGh(path: string): Gh {
+  return (args) => {
+    const endpoint = args.at(-1) ?? "";
+    if (endpoint.includes("/actions/runs"))
+      return JSON.stringify([
+        {
+          workflow_runs: [
+            {
+              id: 42,
+              path,
+              event: "push",
+              status: "completed",
+              html_url: "https://example.test/runs/42",
+            },
+          ],
+        },
+      ]);
+    if (endpoint.includes("/check-runs")) return '[{"check_runs":[]}]';
+    if (endpoint.includes("/status")) return '[{"statuses":[]}]';
+    throw new Error(`unexpected endpoint ${endpoint}`);
+  };
+}
+
 test("a missing required job waits for its workflow, then fails without holding later tags", () => {
   const workflow = ".github/workflows/verify.yml";
   const root = repository({
@@ -167,26 +190,7 @@ test("a workflow filename containing @ is not split as part of its ref", () => {
   const root = repository({
     [path]: "jobs:\n  verify: {}\n",
   });
-  const gh: Gh = (args) => {
-    const endpoint = args.at(-1) ?? "";
-    if (endpoint.includes("/actions/runs"))
-      return JSON.stringify([
-        {
-          workflow_runs: [
-            {
-              id: 42,
-              path: `${path}@main`,
-              event: "push",
-              status: "completed",
-              html_url: "https://example.test/runs/42",
-            },
-          ],
-        },
-      ]);
-    if (endpoint.includes("/check-runs")) return '[{"check_runs":[]}]';
-    if (endpoint.includes("/status")) return '[{"statuses":[]}]';
-    throw new Error(`unexpected endpoint ${endpoint}`);
-  };
+  const gh = missingCheckGh(`${path}@main`);
 
   expect(
     github(root, gh).commitChecks(head(root), [{ name: "verify", apps: [] }]),
@@ -203,26 +207,7 @@ test("an exact workflow path wins over a shorter path with a matching ref", () =
     [short]: "jobs:\n  other: {}\n",
     [path]: "jobs:\n  verify: {}\n",
   });
-  const gh: Gh = (args) => {
-    const endpoint = args.at(-1) ?? "";
-    if (endpoint.includes("/actions/runs"))
-      return JSON.stringify([
-        {
-          workflow_runs: [
-            {
-              id: 42,
-              path,
-              event: "push",
-              status: "completed",
-              html_url: "https://example.test/runs/42",
-            },
-          ],
-        },
-      ]);
-    if (endpoint.includes("/check-runs")) return '[{"check_runs":[]}]';
-    if (endpoint.includes("/status")) return '[{"statuses":[]}]';
-    throw new Error(`unexpected endpoint ${endpoint}`);
-  };
+  const gh = missingCheckGh(path);
 
   expect(
     github(root, gh).commitChecks(head(root), [{ name: "verify", apps: [] }]),
