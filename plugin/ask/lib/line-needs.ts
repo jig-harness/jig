@@ -3,6 +3,7 @@ import { readLine } from "../../dispatch/lib/line-store.ts";
 import type {
   LineNeed,
   LineQueued,
+  LineReady,
   LineSnapshot,
 } from "../../dispatch/lib/dashboard-contract.ts";
 import type { AskContext } from "./station.ts";
@@ -31,6 +32,26 @@ function lineOf(ctx: AskContext): LineSnapshot | null {
 
 export function lineNeeds(ctx: AskContext): LineNeed[] {
   return (lineOf(ctx)?.needs ?? []).filter((n) => n.repo === ctx.address.repo);
+}
+
+/**
+ * The newest tick's card for this pull request where the board read placed
+ * it in Ready to merge by the facts route at `head`: the readiness label's
+ * verdict, from the same predicate; `undefined` otherwise.
+ */
+export function lineFactsReady(
+  ctx: AskContext,
+  pr: number,
+  head: string,
+): LineReady | undefined {
+  return (lineOf(ctx)?.ready ?? []).find(
+    (r) =>
+      r.repo === ctx.address.repo &&
+      r.pr === pr &&
+      r.route === "facts" &&
+      r.place === "ready" &&
+      r.head === head,
+  );
 }
 
 /** The newest tick's queue entries for this repository. */

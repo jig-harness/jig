@@ -22,7 +22,13 @@ import {
 } from "../lib/board.ts";
 import type { LabelConfig } from "../lib/labels.ts";
 import { type ListingFacts, readinessOf } from "../lib/readiness.ts";
-import type { Action, DrivenPr, LedgerClass } from "../lib/types.ts";
+import { readyOf } from "../lib/line-ready.ts";
+import type {
+  Action,
+  DrivenPr,
+  LedgerClass,
+  RepoReport,
+} from "../lib/types.ts";
 import { failed, ok } from "../../shared/outcome.ts";
 
 const SLUG = "example-org/example-repo";
@@ -301,6 +307,28 @@ describe("the readiness label, granted", () => {
     expect(t.readiness.get(7)?.why).toBe(
       "the dispatcher launches a drive on it",
     );
+  });
+});
+
+describe("one predicate", () => {
+  it("gives the label, the board's card and the line jig ask reads the same placement", async () => {
+    const t = await tick(world(), {
+      prs: [listed(7, { labels: ["jig:hold", "jig:parked"] })],
+      drives: [drive(7, "parked")],
+      forge: new Map([[7, forge(7)]]),
+    });
+    const [line] = readyOf([
+      { slug: SLUG, board: t.board } as unknown as RepoReport,
+    ]);
+    expect(t.readiness.get(7)?.verdict).toBe("ready");
+    expect([
+      line?.place,
+      line?.lane,
+      line?.route,
+      line?.held,
+      line?.head,
+    ]).toEqual(["ready", "merge-now", "facts", true, HEAD]);
+    expect(t.readiness.get(7)?.why).toBe(`${line?.lane}: ${line?.says}`);
   });
 });
 

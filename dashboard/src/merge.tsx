@@ -70,6 +70,18 @@ function MergeItem({ card }: { card: MergeCardView }) {
           />
           <q className="sm mTitle">{card.title}</q>
           <p className="sm mut">{card.says}</p>
+          {card.route === null && !card.held ? null : (
+            <p className="sm mut">
+              {[
+                card.route,
+                card.held
+                  ? "Held by a person: the dispatcher stands down, and the merge is still yours"
+                  : null,
+              ]
+                .filter((t) => t !== null)
+                .join(" · ")}
+            </p>
+          )}
           <BoardStatus failing={card.failing} unblocks={card.unblocks} />
           <div className="goto">
             <span className="m sm mCommand">{card.command}</span>

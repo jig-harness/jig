@@ -25,7 +25,10 @@ drive's ledger (the record a drive keeps of its rounds) is the truth: the
 dispatcher's tick projects every managed pull request's ledger again and
 corrects a state label that disagrees, one a person edited or one a killed
 drive left behind included, so a reader treats a state label as a view of
-the ledger, never as a command. A drive and a follow-up each write only the
+the ledger, never as a command. The one exception is the
+[readiness label](#readiness-label): granting it removes `parked`, `stale` and
+`driving`, which then say less than the facts read on the pull request. A
+drive and a follow-up each write only the
 states they own, as soon as they change; `held` is the one open state no
 ledger gives, carried by a pull request waiting its turn in a
 [serialized area](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md), an area of the repository the dispatcher drives one
@@ -60,10 +63,61 @@ whatever its exit, so it takes precedence over the mapping below; for the rest
   `19`, and a recorded stop through `drives.ts`, which names no exit); and a
   stop the dispatcher re-drives (`9`, `12`, `14`, `15`, `21`, `23`, `24`), which a
   dispatcher's tick turns into stale where one runs;
-- driving: `4` and `16`, which the dispatcher re-arms, and `11` and `13`, a
-  second driver refused while another drives;
+- driving: `4` and `16`, which the dispatcher re-arms (a dispatcher's tick
+  turns them into stale where one runs), and `11` and `13`, a second driver
+  refused while another drives;
 - nothing: `5`, a pull request no longer open; `20`, whose ledger is the
   successor's; and a stop with no exit and no person's stop recorded.
+
+On a pull request a person holds (`hold`), the tick adds no state that
+promises the dispatcher will act: no `stale`, and no `driving` that no live
+drive backs. It still removes them, and still writes the readiness label.
+
+## Readiness label
+
+The readiness label is the merge signal: a person merges a pull request that
+carries it. Only the dispatcher's tick writes it, from facts read on the pull
+request's head, whatever route finished the pull request: a drive that
+converged, or work finished by hand. It sits beside a state label, so a pull
+request a drive finished can carry `converged` and `ready`, and one finished
+by hand carries `ready` alone. `converged` keeps saying only that the drive
+converged.
+
+<!-- protocol:generated source=plugin/shared/pr-labels/projection.ts#READINESS_LABELS -->
+
+| Label | Written by | Meaning |
+| --- | --- | --- |
+| `jig:ready` | tick | No conflict, required checks green, no open thread, nothing waits on a person: a person merges |
+
+<!-- /protocol:generated -->
+
+The tick grants it where every one of these holds on the head:
+
+- the forge reports no conflict with the base;
+- every required check completed green (required as the base branch's
+  protection and rulesets say, or as `ci.required_checks` lists where it is
+  set); a failing check that is not required does not withhold it;
+- no review thread is unresolved;
+- no park, line need or steward need on it waits on a person (a park on a
+  review thread counts as settled once its thread is resolved);
+- it is not a draft;
+- where the repository names a reviewer app, the app's check on the head is
+  neither missing nor failed; where it names none, no person's approval is
+  required;
+- no drive runs on it, on this clone or another.
+
+A pull request that only falls behind its base keeps the label. `hold` does
+not withhold it; the CI hold label does. The tick withdraws it at the first
+tick at which a fact stops holding: a push to the head, a conflict, a failed
+required check, a new unresolved thread, a new park, a return to draft, or a
+drive that starts. When the tick cannot read the facts (the forge's budget is
+kept for the drives, or the read fails), it grants nothing, withdraws the
+label only on what its listing of pull requests shows (a moved head, a
+conflict, a draft, an unresolved thread), and otherwise leaves it and reports
+it as not read with the age of the last reading. Granting it removes
+`parked`, `stale` and `driving`; `held` stays. A merged pull request loses
+it. The label changes nothing the dispatcher starts, and a delegated merge
+never arms on it.
 
 ## Command labels
 
@@ -73,7 +127,9 @@ drive ledger, and is then replaced by its state label. `hold` stays until a
 person removes it. While it is there, the dispatcher starts nothing on the
 pull request and notifies nobody of it, and the drive's own label writes
 stand down; the dispatcher's tick still keeps the pull request's state
-label current.
+label current, short of a state that promises the dispatcher will act, and
+still writes the readiness label. `hold` means only "don't drive": it never
+keeps a pull request from being ready to merge.
 
 <!-- protocol:generated source=plugin/shared/pr-labels/projection.ts#COMMAND_LABELS -->
 
@@ -81,7 +137,7 @@ label current.
 | --- | --- |
 | `jig:drive` | A person asks the dispatcher to drive this pull request |
 | `jig:rearm` | A person asks the dispatcher to re-arm a stopped drive in its existing tree |
-| `jig:hold` | A person stands the dispatcher down from this pull request |
+| `jig:hold` | A person stands the dispatcher down from this pull request; its readiness still shows |
 
 <!-- /protocol:generated -->
 

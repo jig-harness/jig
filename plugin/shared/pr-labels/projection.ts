@@ -169,7 +169,8 @@ export const COMMAND_LABELS = {
       "A person asks the dispatcher to re-arm a stopped drive in its existing tree",
   },
   hold: {
-    meaning: "A person stands the dispatcher down from this pull request",
+    meaning:
+      "A person stands the dispatcher down from this pull request; its readiness still shows",
   },
 } as const satisfies Readonly<Record<string, LabelValue>>;
 export type CommandName = keyof typeof COMMAND_LABELS;

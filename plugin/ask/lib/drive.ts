@@ -69,7 +69,7 @@ import {
 } from "./answer.ts";
 import { type HoldFacts, heldStopWait } from "./hold-wait.ts";
 import { actOfLineNeed } from "../../shared/acts.ts";
-import { busyHolderNeed } from "./line-needs.ts";
+import { busyHolderNeed, lineFactsReady } from "./line-needs.ts";
 import { personAct } from "./waiting.ts";
 import { lineParkOf, parkedWait } from "./park-wait.ts";
 import {
@@ -355,6 +355,9 @@ function waitsOnOf(
   const placed = placeLedger(ledger, r, base);
   const settled = conflictSettled(placed, ledger, r, ctx.host);
   if (settled !== null) return personWait("re-arm", settled);
+  const ready = lineFactsReady(ctx, r.pull.number, r.pull.head);
+  if (ready !== undefined)
+    return personWait("merge", `${ready.lane}: ${ready.says}`);
   // A dispatcher re-arms what settles by itself: this machine's, or one whose launch claims are on the pull request.
   const dispatched = ctx.dispatches || current(r.claims) !== null;
   const rearm = (why: string): WaitsOn => rearmWait(dispatched, why);
