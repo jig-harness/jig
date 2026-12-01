@@ -22,6 +22,7 @@ import {
 } from "../shared/liveness.ts";
 import { failed, ok, type Outcome } from "../shared/outcome.ts";
 import { serveDashboard } from "./dashboard.ts";
+import type { ActSettings } from "./lib/dashboard-acts.ts";
 import { parseListen, type Listen } from "./lib/listen.ts";
 import { existingStateDb } from "./lib/state.ts";
 import { stateRoot } from "./receipts.ts";
@@ -78,9 +79,10 @@ export function readerSettings(
   requireToken: boolean,
   allowedHosts: readonly string[],
   socket: string | null = null,
+  acts: ActSettings | null = null,
 ): string {
-  // The socket joins the fingerprint only when set, so a host without one
-  // keeps the fingerprint its running reader recorded.
+  // The socket and the acts join the fingerprint only when set, so a host
+  // without them keeps the fingerprint its running reader recorded.
   return createHash("sha256")
     .update(
       JSON.stringify({
@@ -88,6 +90,7 @@ export function readerSettings(
         requireToken,
         allowedHosts,
         ...(socket === null ? {} : { socket }),
+        ...(acts === null ? {} : { acts }),
       }),
     )
     .digest("hex");
@@ -172,6 +175,21 @@ export function readAccess(
   }
 }
 
+/** What the installed reader serves: its address, socket, acts, data and token rule. */
+function servedAs(
+  options: Parameters<typeof keepDashboard>[0],
+): Parameters<typeof serveDashboard>[0] {
+  return {
+    listen: options.listen,
+    ...(options.socket == null ? {} : { socket: options.socket }),
+    ...(options.acts == null ? {} : { acts: options.acts }),
+    ...(options.dataRoot === undefined ? {} : { root: options.dataRoot }),
+    ...(options.requireToken
+      ? {}
+      : { token: null, allowedHosts: options.allowedHosts }),
+  };
+}
+
 /** Holds one machine-local lease through the whole server lifetime; cron overlaps skip. */
 export async function keepDashboard(options: {
   listen: Listen;
@@ -179,6 +197,8 @@ export async function keepDashboard(options: {
   allowedHosts: readonly string[];
   /** The private Unix socket to listen on as well; `null` for none. */
   socket?: string | null;
+  /** Who may act through that socket; `null` or absent for no act route. */
+  acts?: ActSettings | null;
   /** The `jig.ts` this reader runs, recorded so a status can compare it with the installed copy. */
   entry?: string;
   root?: string;
@@ -188,6 +208,13 @@ export async function keepDashboard(options: {
   pollMs?: number;
 }): Promise<number> {
   const root = options.root ?? readerRoot();
+  const configuration = readerSettings(
+    options.listen,
+    options.requireToken,
+    options.allowedHosts,
+    options.socket ?? null,
+    options.acts ?? null,
+  );
   mkdirSync(root, { recursive: true, mode: 0o700 });
   const marker = reportGeneration(root);
   if (!marker.ok) return 1;
@@ -203,18 +230,7 @@ export async function keepDashboard(options: {
       existingStateDb(options.dataRoot);
       const started = (() => {
         try {
-          return ok(
-            serveDashboard({
-              listen: options.listen,
-              ...(options.socket == null ? {} : { socket: options.socket }),
-              ...(options.dataRoot === undefined
-                ? {}
-                : { root: options.dataRoot }),
-              ...(options.requireToken
-                ? {}
-                : { token: null, allowedHosts: options.allowedHosts }),
-            }),
-          );
+          return ok(serveDashboard(servedAs(options)));
         } catch (cause) {
           return failed(
             "not-listening",
@@ -250,12 +266,7 @@ export async function keepDashboard(options: {
               url: dashboard.url,
               identity: ownIdentity(),
               ...(options.entry === undefined ? {} : { entry: options.entry }),
-              configuration: readerSettings(
-                options.listen,
-                options.requireToken,
-                options.allowedHosts,
-                options.socket ?? null,
-              ),
+              configuration,
             }),
             { mode: 0o600, flag: "wx" },
           );

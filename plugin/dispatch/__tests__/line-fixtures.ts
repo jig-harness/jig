@@ -52,6 +52,7 @@ const MACHINE: MachineConfig = {
   dashboardAllowedHosts: [],
   dashboardFront: null,
   dashboardSocket: null,
+  dashboardActs: null,
   sharedRecords: "forge",
   changeProbe: true,
   send: true,

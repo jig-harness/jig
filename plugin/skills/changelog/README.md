@@ -320,9 +320,18 @@ every required check: a publishing job started by the tag therefore ships
 only a commit that passed. A check that was cancelled is run again once. Failed required checks are
 re-run up to `changelog.release.rerun_failed_gates` times (default `1`, `0`
 disables it), once the workflow has finished. Exhausted or refused retries
-leave the releasing commit untagged for a person. Every released version
-without its tag on `origin` remains in the tag plan and `status.ts`, including
-versions older than the newest tag. Automatic tagging applies only to versions
+leave the releasing commit untagged for a person.
+
+If a completed GitHub Actions run never reported a required check, the tag
+plan and `status.ts` report the failure and link to the run when the
+workflow on the releasing commit declares a job with the exact check name.
+The failed release stays untagged, and later releases can be tagged as soon
+as their own checks pass. The plan keeps waiting while a run could still
+report the check or if it cannot identify the workflow or confirm the app
+required by the branch rules.
+
+Every released version without its tag on `origin` remains in the tag plan
+and `status.ts`, including versions older than the newest tag. Automatic tagging applies only to versions
 newer than the newest tag, or to the newest release when no release tag exists.
 Older releases have state `manual` and stay listed for a person to tag by hand;
 they trigger no retries and hold no newer version back. Imported release

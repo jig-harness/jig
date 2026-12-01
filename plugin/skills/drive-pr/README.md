@@ -946,7 +946,11 @@ diverging rounds starts again. Any other answer to either decision (**Finish
 by hand**, **Re-scope or close**, a note or a free answer) keeps the drive
 stopped: the re-arm that reads it records it, stops with
 [`INDETERMINATE`](../../protocol/drive-exits.md) for you to act on, and asks
-nothing again, until you arm it with `--past-ceiling`.
+nothing again, until you arm it with `--past-ceiling`. `jig dispatch` reads
+the answer too and launches no re-arm for it: it reports the drive as stopped
+by you, naming the decision and the option you chose, and leaves the pull
+request's labels as parked. Only **Continue driving** and **Allow one more
+budget** have it re-arm the drive.
 
 ### The morning report
 

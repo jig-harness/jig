@@ -19,6 +19,7 @@
  * send names the digest the person read (`--decision`, which `--dry-run`
  * prints), which must still be the decision's.
  */
+import { sendVia } from "./via.ts";
 import { ok, type Outcome } from "../../shared/outcome.ts";
 import { stationSendCommand } from "../../shared/decisions/station.ts";
 import { localWriter } from "../../shared/records/writer.ts";
@@ -256,6 +257,7 @@ function planFound(
         localWriter("forge", sender.login),
         currentIso(),
         parts,
+        sendVia(),
       );
       const written = await postAnswerComment(posted.repo, posted.number, body);
       return written.ok ? ok(written.value ?? need.url ?? "") : written;

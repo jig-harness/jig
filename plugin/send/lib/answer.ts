@@ -32,6 +32,7 @@
  * person's stale answer keeps the item waiting until they answer again. The
  * command a dry run prints repeats the `--as` it was given.
  */
+import { sendVia } from "./via.ts";
 import { ok } from "../../shared/outcome.ts";
 import { localWriter } from "../../shared/records/writer.ts";
 import {
@@ -245,6 +246,7 @@ async function planAnswer(
         localWriter("forge", login),
         currentIso(),
         written.parts,
+        sendVia(),
       );
       const posted = await postAnswerComment(ctx.address.repo, pr, body);
       return posted.ok ? ok(posted.value ?? doc.url) : posted;

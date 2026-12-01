@@ -294,6 +294,21 @@ describe("park outcomes", () => {
     );
     expect(repeated.rows).toEqual([]);
   });
+
+  it("keeps held parks when a final ledger preserved receipts but its answers did not read", () => {
+    const final = {
+      number: 7,
+      parks: { parked: [], resolved: [receipt("A")] },
+      complete: false,
+    };
+    const got = parkOutcomes(
+      [repo([], { open: [], finalParks: [final] })],
+      { parks: [linePark("A"), linePark("B")] },
+      NOW,
+    );
+    expect(events(got.rows)).toEqual([["park-answered", "A"]]);
+    expect(got.parks.map((p) => p.key)).toEqual(["B"]);
+  });
 });
 
 describe("the outcome log over real ticks", () => {
