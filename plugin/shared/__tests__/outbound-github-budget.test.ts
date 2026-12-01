@@ -876,11 +876,16 @@ describe("what a refusal holds and what its caller is told", () => {
   });
 
   it("discovers a probe credential when forge budgeting is off", async () => {
+    setForgeGovernor(
+      budgetGovernor(memoryBudgetStore(), { share: () => null }),
+    );
     const found = await probeForgeOwner(["api", "graphql"], {
       ...ENV,
       JIG_FORGE_BUDGET: "off",
     });
-    expect(found).toBeDefined();
+    expect(found).toEqual({ owner: KEY });
+    expect(found?.verified).not.toBe(false);
+    expect(found?.discoveryFailure).toBeUndefined();
   });
 });
 
