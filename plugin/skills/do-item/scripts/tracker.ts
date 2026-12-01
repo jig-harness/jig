@@ -473,11 +473,7 @@ async function claim(
     overrideBlockers,
     claimFrom: settings.claimFrom,
   });
-  if ("refusal" in rules)
-    return (
-      (await replayPickupClaim(tracker, root, normalized, person)) ??
-      rules.refusal
-    );
+  if ("refusal" in rules) return rules.refusal;
   const override = rules.override;
   const factory = await factoryClaimOptions(
     tracker,

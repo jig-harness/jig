@@ -75,6 +75,8 @@ export interface RelaunchContext {
     item: string,
     served: string | undefined,
   ) => Promise<string | null>;
+  /** A fresh forge read before a failed pickup resumes its existing claim. */
+  linkedPrChanged: (item: string) => Promise<string | null>;
 }
 
 /** Why the relaunch must not start now; `null` when what the plan read still holds. */
@@ -96,7 +98,8 @@ async function changed(
           state.records.find((row) => row.record.id === relaunch.record)?.record
             .servedPerson,
         )
-      : null)
+      : null) ??
+    (relaunch.failedPickup ? await ctx.linkedPrChanged(item) : null)
   );
 }
 

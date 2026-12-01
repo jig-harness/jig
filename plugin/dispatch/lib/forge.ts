@@ -497,8 +497,9 @@ function listedAll(
 export async function openPullRequests(
   slug: string,
   read = NO_LABELS,
+  timeoutSec?: number,
 ): Promise<Outcome<ListedPr[], "unreadable">> {
-  return listPrs(slug, ["open"], read);
+  return listPrs(slug, ["open"], read, timeoutSec);
 }
 
 /**

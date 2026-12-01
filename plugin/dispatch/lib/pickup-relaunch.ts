@@ -230,7 +230,6 @@ export function relaunchStep(
       kind: "stall",
       note: `whether its launch's tree ${path} holds unshipped work could not be told: ${tree.why}`,
     };
-  if (input.failedPickup && unshipped(tree)) return NONE;
   const noResult = latest.result === null;
   const fault = input.fault ?? null;
   const lockWait = input.lockWait === true;
@@ -243,6 +242,7 @@ export function relaunchStep(
     };
   if (input.failedPickup && record.relaunchFailedPickup === true)
     return { kind: "stall", note: `${holds}; its retry also failed` };
+  if (input.failedPickup && unshipped(tree)) return NONE;
   const earlier = earlierRelaunch(item.key, record, tree, lockWait, input);
   if (earlier !== undefined)
     return {

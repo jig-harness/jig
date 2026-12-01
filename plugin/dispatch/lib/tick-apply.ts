@@ -42,10 +42,12 @@ import { holderActions } from "./holder-notices.ts";
 import { isAutomation } from "./automation.ts";
 import {
   type ListedPr,
+  openPullRequests,
   openPullRequest,
   pullRequestLabels,
   unresolvedThreadCount,
 } from "./forge.ts";
+import { workLinks } from "./work-links.ts";
 import { failed, ok, type Outcome } from "../../shared/outcome.ts";
 import {
   carriesSet,
@@ -476,6 +478,38 @@ async function applyStages(
             sessions: fresh,
             rerunsHeld: inputs.rerunsHeld,
             serialUndecided: inputs.serialUndecided,
+            linkedPrChanged: async (item) => {
+              const left = timeLeftMs(apply);
+              if (left !== null && left <= 0)
+                return "the tick deadline expired before linked pull requests could be checked";
+              const open = await openPullRequests(
+                repo.slug,
+                { labels: true },
+                left === null ? undefined : Math.max(0.001, left / 1000),
+              );
+              if (!open.ok)
+                return `the open pull requests could not be checked: ${open.failure.reason}`;
+              const links = workLinks(
+                open.value.map((pr) => ({
+                  number: pr.number,
+                  url: pr.url,
+                  headRefName: pr.headRefName,
+                  body: pr.body ?? "",
+                  closing: null,
+                })),
+                {
+                  keys,
+                  branchPattern: join.branchPattern,
+                  repository: repo.slug,
+                  issueRepository: tracked.issueRepository,
+                },
+              ).prsOf(item);
+              if (links === null)
+                return "whether an open pull request carries the item could not be read completely";
+              return links.length === 0
+                ? null
+                : `an open pull request now carries the item: ${links.map((pr) => `#${pr.number}`).join(", ")}`;
+            },
           });
       },
     ],

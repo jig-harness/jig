@@ -83,6 +83,7 @@ import {
   rotated,
   replayable,
   startRecord,
+  timeLeftMs,
   waits,
 } from "./launch.ts";
 import { localHold } from "./local-hold.ts";
@@ -113,6 +114,8 @@ export interface PickupContext {
   rerunsHeld?: string | null;
   /** Why serialization could not be decided this tick: no pending launch is replayed then, as no pickup is placed. */
   serialUndecided?: string | null;
+  /** Fresh forge check that no linked pull request opened before a failed pickup retries. */
+  linkedPrChanged: (item: string) => Promise<string | null>;
 }
 
 /** Whether a workspace is `key`'s: joined to it, and not one a batch pickup left it out of. */
@@ -602,16 +605,22 @@ export function pickupSequence(
 
 /** Why the tracker no longer confirms the failed pickup's current claim. */
 async function retryClaimChanged(
+  state: ApplyState,
   ctx: PickupContext,
   key: string,
   served: string | undefined,
 ): Promise<string | null> {
   const claimant = served ?? ctx.section.identity;
   if (claimant === null) return "the factory identity is no longer set";
+  const left = timeLeftMs(state);
+  if (left !== null && left <= 0)
+    return "the tick deadline expired before the current claim could be checked";
+  const signal =
+    left === null ? undefined : AbortSignal.timeout(Math.max(1, left));
   try {
     const [item, holders] = await Promise.all([
-      ctx.tracker.poolIssue(key),
-      ctx.tracker.assignees(key),
+      ctx.tracker.poolIssue(key, signal),
+      ctx.tracker.assignees(key, signal),
     ]);
     const active = ctx.tracker.stateName(
       "in_progress",
@@ -647,7 +656,8 @@ export async function applyPickups(
     section: ctx.section,
     rerunsHeld: ctx.rerunsHeld ?? null,
     serialUndecided: ctx.serialUndecided ?? null,
-    claimChanged: (key, served) => retryClaimChanged(ctx, key, served),
+    claimChanged: (key, served) => retryClaimChanged(state, ctx, key, served),
+    linkedPrChanged: ctx.linkedPrChanged,
     serves:
       state.machine.serve
         ?.map(

@@ -907,7 +907,7 @@ export interface Tracker
   /** The user this tracker's credential acts as: who "yourself" is. An aborted `signal` ends the request in flight. */
   viewer(signal?: AbortSignal): Promise<TrackerUser>;
   /** Every user the issue is assigned to; empty when nobody. */
-  assignees(key: string): Promise<TrackerUser[]>;
+  assignees(key: string, signal?: AbortSignal): Promise<TrackerUser[]>;
   /** Assign the issue to `user` alone, replacing any other assignee. */
   assign(key: string, user: TrackerUser): Promise<void>;
   /**
