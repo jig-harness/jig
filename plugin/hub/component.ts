@@ -19,6 +19,8 @@ import type { Component } from "../runtime/component.ts";
 import { scheduledStatus } from "../runtime/job-status.ts";
 import { pathValue } from "../shared/command-line.ts";
 import {
+  argument,
+  choice,
   command,
   constant,
   type InferValue,
@@ -32,7 +34,9 @@ import {
 } from "../shared/vendor/optique.mjs";
 import { serveForeground, serveScheduled } from "./process/command.ts";
 import { hubDoctorChecks, systemDoctorProbes } from "./process/doctor.ts";
+import { hubWebhookChecks } from "./process/doctor-webhooks.ts";
 import { dispatcherReason, hubJobSpec, installHub } from "./process/install.ts";
+import { rotateWebhook } from "./process/rotate.ts";
 
 const serve = command(
   "serve",
@@ -53,9 +57,35 @@ const serve = command(
   },
 );
 
+const rotate = command(
+  "rotate",
+  command(
+    "webhook",
+    object({
+      action: constant("rotate-webhook"),
+      source: argument(
+        choice(["github", "linear"] as const, { metavar: "SOURCE" }),
+        {
+          description: message`The webhook source: github or linear.`,
+        },
+      ),
+      finish: option("--finish", {
+        description: message`Drop the older of the two live secrets, once the sender signs with the newer.`,
+      }),
+    }),
+    {
+      brief: message`Rotate a webhook source's secret without dropping a delivery.`,
+      description: message`Adds a fresh secret beside the live one in ~/.jig/hub/secrets/webhook-<source> and prints it once, to paste into the GitHub App's or the Linear application's webhook settings; the hub takes either while both are live. With --finish, drops the older. Refuses a third secret, and a finish with one live.`,
+    },
+  ),
+  {
+    brief: message`Rotate one of the hub's secrets.`,
+  },
+);
+
 const hubCommand = command(
   "hub",
-  withDefault(or(serve), { action: "help" as const }),
+  withDefault(or(serve, rotate), { action: "help" as const }),
   {
     brief: message`The hub, an optional shared control plane for many hosts' dispatchers.`,
     description: message`The hub keeps one view of the forge and the tracker for every host enrolled in it. jig install hub installs jig hub serve as a resident job of the hub's own OS user; jig doctor hub checks its user, file modes and interfaces. See plugin/hub/README.md.`,
@@ -77,6 +107,8 @@ export const hubComponent: Component<HubArguments> = {
   command: hubCommand,
   main: async (args, script) => {
     if (args.action === "help") return printHelp();
+    if (args.action === "rotate-webhook")
+      return rotateWebhook(args.source, args.finish);
     return args.scheduled
       ? serveScheduled(script)
       : serveForeground(args.settings);
@@ -98,14 +130,16 @@ export const hubComponent: Component<HubArguments> = {
       script: request.script,
     }),
   status: () => scheduledStatus("hub", hubJobSpec(), null),
-  doctor: () => {
+  doctor: async () => {
     const info = userInfo();
-    return hubDoctorChecks(
-      systemDoctorProbes(
-        { uid: info.uid, user: info.username },
-        dispatcherReason,
-      ),
+    const probes = systemDoctorProbes(
+      { uid: info.uid, user: info.username },
+      dispatcherReason,
     );
+    return [
+      ...(await hubDoctorChecks(probes)),
+      ...(await hubWebhookChecks(probes.settingsPath, probes.identity)),
+    ];
   },
   receipts: () => {
     console.log(

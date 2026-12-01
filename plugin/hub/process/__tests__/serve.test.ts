@@ -24,10 +24,13 @@ import type { HubRoutes } from "../../core/routes.ts";
 import { emptyRoutes } from "../../core/routes.ts";
 import type { RequestHandler } from "../../core/serving.ts";
 import { FRONT_SECRET_HEADER } from "../listeners.ts";
+import { HUB_JOBS } from "../runner.ts";
 import { readServeRecord, type RunningHub, startHub } from "../serve.ts";
 import { type HubSettings, parseHubSettings } from "../settings.ts";
 import { fakePorts } from "../../core/__tests__/fake-ports.ts";
 import * as hubJobs from "../jobs.ts";
+import { signBody } from "../../core/webhook-signature.ts";
+import { rotateWebhookSecret } from "../webhook-secrets.ts";
 import {
   endedMarker,
   JOB_NAMES,
@@ -318,4 +321,65 @@ test("hubs that stop out of installation order leave the reporter that preceded 
   await b.stopped;
   dropped(new Error("later"), "after both hubs");
   expect(seen).toEqual(["after both hubs"]);
+});
+
+test("the hub takes a signed GitHub delivery on its webhook listener, and refuses an unsigned one", async () => {
+  const root = join(scratch, `hub-${++made}`);
+  mkdirSync(root, { mode: 0o700 });
+  const file = join(root, "settings.yaml");
+  const text = `user: ${userInfo().username}
+database: ${join(root, "data")}
+host:
+  listen: [127.0.0.1:0]
+webhooks:
+  listen: 127.0.0.1:0
+  github: {}
+feed:
+  socket: ${join(root, "feed", "feed.sock")}
+`;
+  writeFileSync(file, text, { mode: 0o600 });
+  const parsed = parseHubSettings(text, file, { JIG_HOME: join(root, "jig") });
+  if (!parsed.ok) throw new Error(parsed.failure.reason);
+  const rotated = rotateWebhookSecret(
+    parsed.value.secrets,
+    "github",
+    false,
+    identity,
+  );
+  if (!rotated.ok || rotated.value.secret === null)
+    throw new Error("no secret");
+  const stop = new AbortController();
+  stops.push(stop);
+  const started = await startHub({
+    settings: parsed.value,
+    identity,
+    stop: stop.signal,
+    jobs: { module: HUB_JOBS, names: hubJobs.JOB_NAMES },
+  });
+  if (!started.ok) throw new Error(started.failure.reason);
+  const endpoint = `${url(started.value, "webhook")}/webhooks/github`;
+  const body = new TextEncoder().encode(
+    JSON.stringify({ after: "abc", repository: { full_name: "acme/widgets" } }),
+  );
+  const headers = {
+    "x-github-event": "push",
+    "x-github-delivery": "d-1",
+    "x-hub-signature-256": `sha256=${await signBody(rotated.value.secret, body)}`,
+  };
+  const admitted = await fetch(endpoint, { method: "POST", headers, body });
+  expect(admitted.status).toBe(202);
+  const { "x-hub-signature-256": _, ...unsigned } = headers;
+  const refused = await fetch(endpoint, {
+    method: "POST",
+    headers: unsigned,
+    body,
+  });
+  expect(refused.status).toBe(401);
+  expect(
+    (
+      await fetch(`${url(started.value, "webhook")}/webhooks/linear`, {
+        method: "POST",
+      })
+    ).status,
+  ).toBe(404);
 });
