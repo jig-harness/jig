@@ -72,7 +72,7 @@ export const WEBHOOK_BODY_LIMIT = 25 * 1024 * 1024;
 /** The most deliveries a second one source may send. */
 export const DELIVERIES_PER_SECOND = 100;
 /** The bytes of delivery bodies one partition holds at most: 100 MiB. */
-export const BODY_BUDGET = 100 * 1024 * 1024;
+const BODY_BUDGET = 100 * 1024 * 1024;
 /** How far a Linear delivery's own timestamp may be from the clock. */
 const LINEAR_TIMESTAMP_SKEW_MS = 60_000;
 

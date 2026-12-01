@@ -58,7 +58,7 @@ export const GITHUB_KEEPS_DELIVERIES_MS = 3 * DAY_MS;
 /** How far before the redrive mark a run starts reading, for deliveries logged late. */
 export const MARK_MARGIN_MS = 15 * 60 * 1000;
 /** The most redeliveries one delivery is asked for. */
-export const MOST_REDELIVERIES = 3;
+const MOST_REDELIVERIES = 3;
 /** How long one run may take, and its lease: shorter than the cadence, so runs never queue. */
 const REDRIVE_TIMEOUT_MS = 5 * 60 * 1000;
 /** The first page of the App's delivery log. */

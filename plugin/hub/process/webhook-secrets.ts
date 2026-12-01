@@ -38,7 +38,7 @@ const MOST_SECRETS = 2;
 /** Random bytes in a fresh secret, written as hex. */
 const SECRET_BYTES = 32;
 /** The fewest characters a secret the sender made may have. */
-export const SHORTEST_GIVEN_SECRET = 32;
+const SHORTEST_GIVEN_SECRET = 32;
 
 export type SecretsFailureCode =
   | "absent"
@@ -196,6 +196,59 @@ export type Rotation =
   | { readonly kind: "given"; readonly secret: string }
   | { readonly kind: "finish" };
 
+/** The secrets live in `source`'s file, none when it is absent; the directory made first. */
+function liveSecrets(
+  directory: string,
+  source: WebhookSource,
+  identity: Pick<Identity, "uid">,
+): Outcome<string[], RotateFailureCode> {
+  const made = attempt("unreadable", `cannot make ${directory}`, () =>
+    mkdirSync(directory, { recursive: true, mode: 0o700 }),
+  );
+  if (!made.ok) return made;
+  const current = readSecrets(directory, source, identity);
+  if (current.ok) return current;
+  const { code, reason, cause } = current.failure;
+  return code === "absent" ? ok([]) : failed(code, reason, cause);
+}
+
+/** Drops the older of two live secrets. */
+function finishRotation(
+  directory: string,
+  source: WebhookSource,
+  live: readonly string[],
+): Outcome<Rotated, RotateFailureCode> {
+  if (live.length < MOST_SECRETS)
+    return failed(
+      "refused",
+      `${source} has ${live.length} webhook secret live; --finish drops the older of two`,
+    );
+  const written = writeSecrets(directory, source, live.slice(-1));
+  return written.ok ? ok({ secret: null, live: 1 }) : written;
+}
+
+/** Adds `given`, or a fresh secret, beside the live ones; refuses a third, and one already live. */
+function addSecret(
+  directory: string,
+  source: WebhookSource,
+  live: readonly string[],
+  given: string | null,
+): Outcome<Rotated, RotateFailureCode> {
+  if (live.length >= MOST_SECRETS)
+    return failed(
+      "refused",
+      `${source} has two webhook secrets live already; once the sender signs with the newer, run jig hub rotate webhook ${source} --finish`,
+    );
+  if (given !== null && live.includes(given))
+    return failed(
+      "refused",
+      `${source} already holds that webhook secret live`,
+    );
+  const secret = given ?? randomBytes(SECRET_BYTES).toString("hex");
+  const written = writeSecrets(directory, source, [...live, secret]);
+  return written.ok ? ok({ secret, live: live.length + 1 }) : written;
+}
+
 /**
  * Adds a secret beside the live one (a fresh one, or one the sender made,
  * trimmed), or with `finish` drops the older; refuses a third secret, a
@@ -211,36 +264,9 @@ export function rotateWebhookSecret(
   const given = rotation.kind === "given" ? rotation.secret.trim() : null;
   const fault = given === null ? null : givenSecretFault(given);
   if (fault !== null) return failed("refused", fault);
-  const made = attempt("unreadable", `cannot make ${directory}`, () =>
-    mkdirSync(directory, { recursive: true, mode: 0o700 }),
-  );
-  if (!made.ok) return made;
-  const current = readSecrets(directory, source, identity);
-  if (!current.ok) {
-    const { code, reason, cause } = current.failure;
-    if (code !== "absent") return failed(code, reason, cause);
-  }
-  const live = current.ok ? current.value : [];
-  if (rotation.kind === "finish") {
-    if (live.length < MOST_SECRETS)
-      return failed(
-        "refused",
-        `${source} has ${live.length} webhook secret live; --finish drops the older of two`,
-      );
-    const written = writeSecrets(directory, source, live.slice(-1));
-    return written.ok ? ok({ secret: null, live: 1 }) : written;
-  }
-  if (live.length >= MOST_SECRETS)
-    return failed(
-      "refused",
-      `${source} has two webhook secrets live already; once the sender signs with the newer, run jig hub rotate webhook ${source} --finish`,
-    );
-  if (given !== null && live.includes(given))
-    return failed(
-      "refused",
-      `${source} already holds that webhook secret live`,
-    );
-  const secret = given ?? randomBytes(SECRET_BYTES).toString("hex");
-  const written = writeSecrets(directory, source, [...live, secret]);
-  return written.ok ? ok({ secret, live: live.length + 1 }) : written;
+  const live = liveSecrets(directory, source, identity);
+  if (!live.ok) return live;
+  return rotation.kind === "finish"
+    ? finishRotation(directory, source, live.value)
+    : addSecret(directory, source, live.value, given);
 }
