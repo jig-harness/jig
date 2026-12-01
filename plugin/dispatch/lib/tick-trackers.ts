@@ -7,6 +7,7 @@ import {
 } from "../../skills/do-item/scripts/lib/tracker/port.ts";
 import { nativeQueueRequirements } from "../../skills/do-item/scripts/lib/tracker/dispatch-source.ts";
 import { swallow } from "../../shared/errors.ts";
+import { log } from "../../shared/log.ts";
 import { type Slots, slotTable } from "./accounts.ts";
 import { serves } from "./account-stages.ts";
 import { driversOf } from "./host-drivers.ts";
@@ -16,6 +17,12 @@ import { sharedView } from "./sources/served-reads.ts";
 import { allRecords, tickBound, type TickContext } from "./tick-context.ts";
 import { facetBound } from "./sources/tracker-facets.ts";
 import type { OpenedRepo } from "./tick-observe.ts";
+import type { ServedView } from "./sources/served-reads.ts";
+import {
+  type ScopeEntry,
+  scopeId,
+  writeLinearScopes,
+} from "./linear-scopes.ts";
 
 /** The same adapter serves preloading and the repository's later interpretation. */
 function trackerFor(opened: OpenedRepo): Tracker {
@@ -88,6 +95,7 @@ export async function prepareTrackers(
   context: TickContext,
 ): Promise<void> {
   const bound = facetBound(tickBound(context)?.deadline);
+  const origins = new Map<Tracker, OpenedRepo>();
   const needs = opened.flatMap((repo) => {
     try {
       const people = repo.stages.has("pickup")
@@ -96,6 +104,7 @@ export async function prepareTrackers(
       if (people.length === 0 && repo.section.identity === null) return [];
       const tracker = trackerFor(repo);
       if (tracker.dispatchSource === undefined) return [];
+      origins.set(tracker, repo);
       const identities = new Set(
         people.flatMap((person) =>
           Object.entries(person.tracker)
@@ -120,11 +129,13 @@ export async function prepareTrackers(
     }
   });
   const scopes = new Map<string, Tracker[]>();
+  const credentials = new Map<Tracker, string>();
   const grouped = await Promise.allSettled(
     needs.map(async ({ tracker }) => {
       const source = tracker.dispatchSource;
       if (source === undefined) return;
       const credential = await source.credential(bound);
+      credentials.set(tracker, credential);
       const key = JSON.stringify([
         tracker.adapter,
         tracker.instance ?? "",
@@ -195,4 +206,99 @@ export async function prepareTrackers(
         "preload tracker scope; the shared view retains the failed read",
       );
   }
+  if (context.options.apply === true)
+    recordLinearScopes(opened, {
+      needs,
+      readings,
+      origins,
+      credentials,
+      identities: scopeIdentities,
+      nowMs: context.nowMs,
+    });
+}
+
+/** The issues a view's reading names: its queue, their relations and parents, and the work in progress. */
+function namedKeys(view: ServedView): string[] {
+  const keys = new Set<string>();
+  for (const held of view.open()) {
+    keys.add(held.issue.identifier);
+    for (const relation of held.relations ?? []) keys.add(relation.issue);
+    if (held.parent) keys.add(held.parent.issue.identifier);
+  }
+  for (const issue of view.progress()) keys.add(issue.identifier);
+  return [...keys];
+}
+
+/**
+ * Keep, for the Linear change probe, the scope each opened repository
+ * reads (`linear-scopes.ts`): only an applying tick's, and only a
+ * credential the tracker identifies across processes. A register that is
+ * not written leaves the probe the last one; the tick goes on.
+ */
+export function recordLinearScopes(
+  opened: readonly Pick<OpenedRepo, "repo" | "values">[],
+  read: {
+    needs: readonly { tracker: Tracker }[];
+    readings: readonly PromiseSettledResult<ServedView>[];
+    origins: ReadonlyMap<Tracker, Pick<OpenedRepo, "repo" | "values">>;
+    credentials: ReadonlyMap<Tracker, string>;
+    identities: ReadonlyMap<Tracker, string[]>;
+    nowMs: number;
+  },
+  dir?: string,
+): void {
+  const entries: Record<string, ScopeEntry> = {};
+  // A repository whose reading failed keeps the entry an earlier tick wrote.
+  const unread = new Set<string>();
+  read.needs.forEach(({ tracker }, i) => {
+    const repo = read.origins.get(tracker);
+    const credential = read.credentials.get(tracker);
+    if (
+      tracker.adapter !== "linear" ||
+      tracker.dispatchSource?.persistent === false ||
+      repo === undefined
+    )
+      return;
+    const path = repo.repo.path;
+    const reading = read.readings[i];
+    if (
+      credential === undefined ||
+      reading?.status !== "fulfilled" ||
+      reading.value.limited != null ||
+      reading.value.unavailable !== undefined
+    ) {
+      unread.add(path);
+      return;
+    }
+    const instance = tracker.instance ?? "";
+    entries[path] = {
+      scope: scopeId({ instance, team: tracker.team, credential }),
+      team: tracker.team,
+      instance,
+      credential,
+      identities: read.identities.get(tracker) ?? [],
+      keys: [
+        ...new Set([
+          ...(entries[path]?.keys ?? []),
+          ...namedKeys(reading.value),
+        ]),
+      ],
+      slug: repo.repo.slug,
+      issueTracker: repo.values.issue_tracker ?? null,
+      at: read.nowMs,
+    };
+  });
+  for (const path of unread) delete entries[path];
+  const written = writeLinearScopes(
+    opened.map((repo) => repo.repo.path).filter((path) => !unread.has(path)),
+    entries,
+    dir,
+  );
+  // The probe asks only the scopes recorded here: a register that is not
+  // written is said where the host's operator reads, and the tick goes on.
+  if (!written.ok)
+    log.warn(
+      "the Linear scopes for the change probe were not recorded; it asks the last ones recorded, until they are a day old",
+      { reason: written.failure.reason },
+    );
 }

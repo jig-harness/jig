@@ -39,6 +39,7 @@ import {
   dispatchJobSpec,
   installDispatch,
   localJobSpec,
+  linearProbeJobSpec,
   probeJobSpec,
 } from "./install.ts";
 import { dashboardJobSpec } from "./dashboard-install.ts";
@@ -197,9 +198,10 @@ export const dispatchComponent: Component<DispatchArguments> = {
       ? winningIntervalArguments(argv)
       : null,
   job,
-  // The change probe's and the local loop's jobs, which its install writes beside the tick's and upgrade keeps.
+  // The change probes' and the local loop's jobs, which its install writes beside the tick's and upgrade keeps.
   companionJobs: () => [
     probeJobSpec(readableMachine()),
+    linearProbeJobSpec(readableMachine()),
     localJobSpec(undefined, readableMachine()),
     dashboardJobSpec(),
   ],

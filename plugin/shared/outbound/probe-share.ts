@@ -119,6 +119,7 @@ function probeSpent(
   window: string,
   now: number,
   path: string = currentLedgerPath(),
+  measure: "cost" | "requests" = "cost",
 ): Outcome<{ spent: number; perRequest: number | null }, "unreadable"> {
   const opened = openReadOnly({ path, migrations: BUDGET_MIGRATIONS });
   if (!opened.ok)
@@ -152,7 +153,14 @@ function probeSpent(
     let spent = 0;
     let perRequest: number | null = null;
     for (const row of rows.value) {
-      if (row.owner !== owner || row.window !== window) continue;
+      if (row.owner !== owner) continue;
+      // A system that records its requests beside its points counts them in
+      // whatever window the row names.
+      if (measure === "requests") {
+        spent += row.requests;
+        continue;
+      }
+      if (row.window !== window) continue;
       spent += row.spent;
       if (row.requests > 0)
         perRequest = Math.max(perRequest ?? 0, row.spent / row.requests);
@@ -166,6 +174,9 @@ function probeSpent(
 /**
  * Admit one probe request against the probe share; `null` admits it, and
  * so does a request that is not a probe's or whose allowance is unknown.
+ * `measure: "requests"` counts the owner's probe requests this hour against
+ * an allowance of requests, for a system whose rows record its requests
+ * beside its points (Linear); each request then costs one.
  */
 export function admitProbeRequest(request: {
   system: string;
@@ -174,11 +185,20 @@ export function admitProbeRequest(request: {
   label: string;
   allowance: number | null;
   now?: number;
+  measure?: "cost" | "requests";
+  path?: string;
 }): OutboundFailure | null {
   if (!probing() || request.allowance === null || request.allowance <= 0)
     return null;
   const now = request.now ?? currentMs();
-  const read = probeSpent(request.owner, request.window, now);
+  const measure = request.measure ?? "cost";
+  const read = probeSpent(
+    request.owner,
+    request.window,
+    now,
+    request.path,
+    measure,
+  );
   if (!read.ok)
     return outboundFailure(
       "rate-limited",
@@ -197,10 +217,13 @@ export function admitProbeRequest(request: {
     label: request.label,
     allowance: request.allowance,
     spent,
-    cost: Math.max(
-      request.window === "complexity" ? 2 : 1,
-      Math.ceil(perRequest ?? 0),
-    ),
+    cost:
+      measure === "requests"
+        ? 1
+        : Math.max(
+            request.window === "complexity" ? 2 : 1,
+            Math.ceil(perRequest ?? 0),
+          ),
     share: currentProbeShare(),
     now,
   });

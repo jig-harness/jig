@@ -1130,16 +1130,13 @@ esac
     expect(new TextDecoder().decode(read.stdout).trim()).toBe("");
   });
 
-  it("refuses when a required check is superseded by a newer SKIPPED run, even though the aggregate verdict alone would pass", () => {
-    // An earlier re-check verified only the aggregate `ciVerdictOf(...) ===
-    // 'green'`, which treats `skipped` as non-failing — so a newer SKIPPED run
-    // for a required check could supersede the successful post-unlabel run
-    // without the aggregate re-check ever noticing, even though
-    // `completedRequiredCi`'s own freshness predicate (which explicitly
-    // excludes `skipped` from what counts as "completed") would reject it.
-    // `stillFullyCurrent()` now delegates to the SAME `proveCiGreen()` the
-    // initial proof uses, so the stricter witness/freshness check runs on every
-    // re-check too, not just the aggregate one.
+  it("refuses when a required check's newer SKIPPED run follows a run that witnesses nothing, even though the aggregate verdict alone would pass", () => {
+    // An aggregate-only re-check (`ciVerdictOf(...) === 'green'`) treats
+    // `skipped` as non-failing, so it would accept a newer SKIPPED run of a
+    // required check whatever came before it. `stillFullyCurrent()` delegates
+    // to the SAME `proveCiGreen()` the initial proof uses, so the stricter
+    // witness check runs on every re-check: a skip is looked past only to a
+    // successful run after the release, never to a cancelled one.
     const root = mkdtempSync(join(tmpdir(), "drive-pr-ci-hold-race-skip-"));
     const bin = join(root, "bin");
     const stateDir = scopedStateDir(join(root, "state"));
@@ -1153,14 +1150,14 @@ esac
         {"id":2,"name":"tests","head_sha":"${HEAD}","status":"completed","conclusion":"success","created_at":"2026-09-10T10:01:00Z","started_at":"2026-09-10T10:01:00Z"},
         {"id":3,"name":"Schema gate","head_sha":"${HEAD}","status":"completed","conclusion":"success","created_at":"2026-09-10T10:01:00Z","started_at":"2026-09-10T10:01:00Z"}
       ]}]`;
-    // A newer run (id 4 > id 2) for "tests" that is SKIPPED, not failed —
-    // ciVerdictOf's aggregate verdict does not treat this as red, but
-    // completedRequiredCi's newest-run selection excludes skipped runs from
-    // counting as "completed" at all, so it must still refuse.
+    // At the re-check, "tests" shows a cancelled run (id 5) and a newer
+    // SKIPPED one (id 6). ciVerdictOf's aggregate verdict does not read the
+    // skip as red, but nothing before it witnesses, so the proof refuses.
     const skippedRuns = `[{"check_runs":[
         {"id":1,"name":"code-quality-and-build","head_sha":"${HEAD}","status":"completed","conclusion":"success","created_at":"2026-09-10T10:01:00Z","started_at":"2026-09-10T10:01:00Z"},
         {"id":2,"name":"tests","head_sha":"${HEAD}","status":"completed","conclusion":"success","created_at":"2026-09-10T10:01:00Z","started_at":"2026-09-10T10:01:00Z"},
-        {"id":4,"name":"tests","head_sha":"${HEAD}","status":"completed","conclusion":"skipped","created_at":"2026-09-10T10:02:00Z","started_at":"2026-09-10T10:02:00Z"},
+        {"id":5,"name":"tests","head_sha":"${HEAD}","status":"completed","conclusion":"cancelled","created_at":"2026-09-10T10:02:00Z","started_at":"2026-09-10T10:02:00Z"},
+        {"id":6,"name":"tests","head_sha":"${HEAD}","status":"completed","conclusion":"skipped","created_at":"2026-09-10T10:03:00Z","started_at":"2026-09-10T10:03:00Z"},
         {"id":3,"name":"Schema gate","head_sha":"${HEAD}","status":"completed","conclusion":"success","created_at":"2026-09-10T10:01:00Z","started_at":"2026-09-10T10:01:00Z"}
       ]}]`;
     writeGhStub(

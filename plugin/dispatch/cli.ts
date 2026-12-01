@@ -882,7 +882,13 @@ function loopMain(args: LoopAction): number | Promise<number> {
     });
   const options = { apply: args.apply, json: args.json };
   return args.action === "probe"
-    ? probeMain(options, machineFile())
+    ? probeMain(
+        {
+          ...options,
+          ...(args.service === undefined ? {} : { service: args.service }),
+        },
+        machineFile(),
+      )
     : localMain(options, machineFile());
 }
 
