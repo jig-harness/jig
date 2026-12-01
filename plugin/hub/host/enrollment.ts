@@ -243,8 +243,12 @@ export function hubScope(machine: MachineConfig): {
     if (repo !== null) repositories.add(repo.toLowerCase());
   }
   return {
-    repositories: [...repositories].sort(),
-    queues: Object.keys(machine.serveDefaults ?? {}).sort(),
+    repositories: [...repositories].sort((left, right) =>
+      left.localeCompare(right),
+    ),
+    queues: Object.keys(machine.serveDefaults ?? {}).sort((left, right) =>
+      left.localeCompare(right),
+    ),
   };
 }
 

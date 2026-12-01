@@ -51,7 +51,7 @@ function listBatch(
           ),
         ),
       ]
-        .sort()
+        .sort((left, right) => left.localeCompare(right))
         .slice(0, LISTING_BATCH),
     );
   } catch (thrown) {

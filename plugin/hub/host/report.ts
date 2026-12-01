@@ -459,7 +459,7 @@ function stageReports(
 ): { acknowledgement: number; oversized: boolean } {
   const repositories = [
     ...new Set(hello.repositories.map((repo) => repo.toLowerCase())),
-  ].sort();
+  ].sort((left, right) => left.localeCompare(right));
   const scope = JSON.stringify(repositories);
   const approved = new Set(repositories);
   return inTransaction(outbox, () => {
