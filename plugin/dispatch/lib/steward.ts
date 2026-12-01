@@ -126,9 +126,19 @@ export function recordBelongsToDigest(
 ): boolean {
   switch (record.kind) {
     case "rearm":
-    case "redrive":
       return digest.drives.some(
         (drive) => `PR #${drive.number}` === record.target,
+      );
+    case "redrive":
+      return digest.drives.some(
+        (drive) =>
+          `PR #${drive.number}` === record.target &&
+          drive.stewardRedrive !== undefined &&
+          (digest.backlog === undefined ||
+            digest.backlog.some(
+              (member) =>
+                member.kind === "redrive" && member.target === record.target,
+            )),
       );
     case "need":
       return digest.needs.some((need) => need.target === record.target);

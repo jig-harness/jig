@@ -59,7 +59,10 @@ same head. The tick checks the history itself. The owner host opts in
 through [`steward.remit`](../../CONFIGURATION.md#the-machines-dispatch-file), and the
 repository sets an unattended or wide autonomy ceiling. The usual
 recovery budget applies, with at most one extra drive per head and three
-per repository in a rolling week.
+per repository in a rolling week. The pull request's stop must be a CI stop
+that used its ordinary allowance and has no diagnosis recorded on the current
+head (that remains a person's stop), and the repository must have the `rearm`
+stage enabled.
 
 ## Enable it
 

@@ -823,7 +823,7 @@ fields:
     type: enum
     values: [attended, unattended, wide]
     default: attended
-    read_by: [drive-pr, resolve-review-comments, file-issue, decide]
+    read_by: [drive-pr, resolve-review-comments, file-issue, decide, dispatch]
     since: 0.103.0
   autonomy.max_level:
     type: enum

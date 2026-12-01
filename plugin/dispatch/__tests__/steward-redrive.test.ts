@@ -62,6 +62,34 @@ describe("the steward's flake redrive guard", () => {
     ).toBe(true);
   });
 
+  test("needs positive evidence for every check that contributed to the stop", () => {
+    const recovered = {
+      name: "a",
+      head: [
+        { conclusion: "failure", at: "2026-01-01T00:00:00.000Z" },
+        { conclusion: "success", at: "2026-01-01T02:00:00.000Z" },
+      ],
+      base: [],
+    };
+    const unanswered = {
+      name: "b",
+      head: [{ conclusion: "failure", at: "2026-01-01T00:00:00.000Z" }],
+      base: [],
+    };
+    expect(
+      passedFailingCheck(
+        { truncated: false, failing: [], failures: [recovered, unanswered] },
+        "2026-01-01T01:00:00.000Z",
+      ),
+    ).toBe(false);
+    expect(
+      passedFailingCheck(
+        { truncated: false, failing: [], failures: [recovered] },
+        "2026-01-01T01:00:00.000Z",
+      ),
+    ).toBe(true);
+  });
+
   test("refuses a truncated history", () => {
     expect(
       passedFailingCheck({

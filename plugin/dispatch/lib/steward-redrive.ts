@@ -56,20 +56,24 @@ export function passedFailingCheck(
   heartbeat?: string,
 ): boolean {
   if (checks.truncated) return false;
-  if (checks.failing.length > 0)
-    return checks.failing.every(
-      (history) =>
-        history.source !== "check:unknown" &&
-        (passedOnBase(history) || passedOnHead(history)),
-    );
-  return (
-    heartbeat !== undefined &&
-    (checks.failures ?? []).some(
-      (history) =>
-        history.source !== "check:unknown" &&
-        recoveredAfterStop(history, heartbeat),
-    )
+  const sound = (history: CheckHistory) => history.source !== "check:unknown";
+  const failures = checks.failures ?? [];
+  // Every check that contributed to the stop needs its own positive evidence:
+  // a current failure that passed elsewhere, or a failure a later run answered.
+  const stillFailing = checks.failing.every(
+    (history) =>
+      sound(history) && (passedOnBase(history) || passedOnHead(history)),
   );
+  if (!stillFailing) return false;
+  if (checks.failing.length > 0 && heartbeat === undefined) return true;
+  const answered = failures.every(
+    (history) =>
+      sound(history) &&
+      (passedOnBase(history) ||
+        (heartbeat !== undefined && recoveredAfterStop(history, heartbeat))),
+  );
+  if (checks.failing.length > 0) return answered || failures.length === 0;
+  return heartbeat !== undefined && failures.length > 0 && answered;
 }
 
 // Accepted records and reservations consume the guard even if the launch's
