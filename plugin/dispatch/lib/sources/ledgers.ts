@@ -25,6 +25,7 @@
  * | stopped `CONVERGED` at the verified head and mergeable, `PR_NOT_OPEN` (`5`), `TAKEN_OVER` (`20`) | done |
  * | stopped with an explicit person's-stop record, `MAILBOX_STOPPED` (`18`), `MAILBOX_PAUSE_TIMEOUT` (`19`) | stopped-by-person |
  * | stopped with no exit and no person's-stop record | re-armable (stopped-unknown once its recovery budget is spent) |
+ * | stopped `HITL_PARKED` (`8`), every parked item answered, a circuit park (`divergence-stop`, `round-ceiling`) answered with anything but the option that drives on | stopped-by-person, as the driver's re-arm would record it (`answerKeepsStopped`) |
  * | stopped `HITL_PARKED` (`8`), every parked item answered | re-armable |
  * | stopped `QUOTA_PARKED` (`16`), `NOT_SETTLED` (`4`), including a spent poll budget | re-armable (`NOT_SETTLED` re-arms that stop the same way on one head back off, then are a person's: `repeated-ends.ts`) |
  * | stopped `WORKTREE_UNCLEAN` (`12`), head known and not yet recovered | stale: settle original tree once per head |
@@ -141,17 +142,21 @@ import { type Admit, type BaseHead, baseHeads, classed } from "./base-heads.ts";
 export type { Admit } from "./base-heads.ts";
 import { ended, passedBefore, type TickBound } from "./bounded.ts";
 import { commandLabel, hasCommand, type LabelConfig } from "../labels.ts";
-import {
-  rearmableStop,
-  classifyRearm,
-  rearmBinding,
-  type RearmStop,
-} from "../rearm-binding.ts";
+import { classifyRearm, rearmBinding } from "../rearm-binding.ts";
 import type { Listing } from "../tick-comments.ts";
 import { minutesBetween } from "../text.ts";
-import { readPark, type ParkReading } from "./park-reading.ts";
+import {
+  answeredParkClass,
+  readPark,
+  type ParkReading,
+} from "./park-reading.ts";
 import { failedRead } from "./ledger-read-failure.ts";
 import { ledgerParks } from "../park-events.ts";
+import {
+  observedParkReceipts,
+  rearmStopOf,
+  type RearmStop,
+} from "./ledger-helpers.ts";
 import { readFailureOf } from "../read-failures.ts";
 import {
   listComments,
@@ -504,11 +509,7 @@ function parkClass(park: ParkReading | undefined, forge: PrFacts): Classified {
       class: "unplaced",
       why: `stopped ${DRIVE_EXIT.HITL_PARKED} (parked), and the answers to ${park === undefined ? "its parks" : park.unreadable} could not be read`,
     };
-  if (park.waiting.length === 0)
-    return {
-      class: "re-armable",
-      why: `stopped ${DRIVE_EXIT.HITL_PARKED} (parked), every parked item answered (${park.answered}): re-arm on any account`,
-    };
+  if (park.waiting.length === 0) return answeredParkClass(park);
   const disputes = park.disputed ?? [];
   const waiting = `waiting on ${park.waiting.join(", ")}${disputes.length === 0 ? "" : `; disputed answers to ${disputes.join(", ")}`}`;
   return (
@@ -856,9 +857,7 @@ async function driveOf(pr: OpenPr, r: Reading): Promise<DrivenPr | null> {
       readFailed: true,
     };
   const ledger = snapshot.canonical.parsed.ledger;
-  const stop = rearmableStop(ledger)
-    ? { comment: snapshot.canonical.comment.id, generation: ledger.generation }
-    : null;
+  const stop = rearmStopOf(ledger, snapshot.canonical.comment.id);
   const request = rearmRequest(pr, r, listing.value, stop);
   const park = await readPark(
     pr.number,
@@ -908,7 +907,7 @@ async function driveOf(pr: OpenPr, r: Reading): Promise<DrivenPr | null> {
       ...idleForAdoption(pr, r.adoption, r.login),
     },
     ...waitingOf(classified, park, pr.author?.login),
-    parks: ledgerParks(ledger),
+    parks: ledgerParks(ledger, observedParkReceipts(park)),
   };
 }
 

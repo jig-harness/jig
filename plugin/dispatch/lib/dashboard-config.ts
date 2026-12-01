@@ -1,12 +1,13 @@
 /**
  * The machine file's `dashboard` section (`machine-config.ts`): the address
  * the dashboard listens on, whether it demands its token, the host names a
- * tokenless front forwards under, the front's own address, and the private
- * Unix socket the dashboard also listens on.
+ * tokenless front forwards under, the front's own address, the private
+ * Unix socket the dashboard also listens on, and who may act through it.
  */
 import { isMapping } from "../../shared/config-layers.ts";
 import { ok } from "../../shared/outcome.ts";
 import { FRONT_RULES, shownFront } from "./dashboard-front.ts";
+import type { MachineConfig } from "./machine-config.ts";
 import {
   isLoopback,
   type Listen,
@@ -28,10 +29,17 @@ const DASHBOARD_KEYS = [
   "allowed_hosts",
   "front",
   "socket",
+  "acts",
 ];
 
+/** The tailnet logins the act route on the private socket answers (`dashboard.acts`). */
+export interface DashboardActs {
+  /** Lower-cased, each once. */
+  logins: string[];
+}
+
 /** The dashboard's address; `null` when the file names none. */
-export function dashboard(value: unknown): Checked<Listen | null> {
+function dashboard(value: unknown): Checked<Listen | null> {
   if (value === undefined || value === null) return ok(null);
   if (!isMapping(value)) return invalid("dashboard must be a mapping");
   const known = only(value, DASHBOARD_KEYS, "dashboard");
@@ -46,7 +54,7 @@ export function dashboard(value: unknown): Checked<Listen | null> {
 }
 
 /** Whether the dashboard demands its token. Turning it off is accepted only where nothing but a front on this host can reach the port. */
-export function dashboardRequireToken(value: unknown): Checked<boolean> {
+function dashboardRequireToken(value: unknown): Checked<boolean> {
   const listen = dashboard(value);
   if (!listen.ok) return listen;
   const required = flag(
@@ -63,7 +71,7 @@ export function dashboardRequireToken(value: unknown): Checked<boolean> {
 }
 
 /** The front host names a tokenless dashboard also answers to. */
-export function dashboardAllowedHosts(value: unknown): Checked<string[]> {
+function dashboardAllowedHosts(value: unknown): Checked<string[]> {
   const listed = isMapping(value) ? value.allowed_hosts : undefined;
   if (listed === undefined || listed === null) return ok([]);
   if (!Array.isArray(listed))
@@ -84,7 +92,7 @@ export function dashboardAllowedHosts(value: unknown): Checked<string[]> {
  * nor infers how far it reaches. Only a tokenless dashboard or one with a
  * private socket has a front to name.
  */
-export function dashboardFront(
+function dashboardFront(
   value: unknown,
   requireToken: boolean,
   hasSocket = false,
@@ -116,7 +124,7 @@ export function dashboardFront(
  * target: an absolute path short enough for a socket address, beside a
  * `dashboard.listen`, which the reader is configured and installed by.
  */
-export function dashboardSocket(
+function dashboardSocket(
   value: unknown,
   listen: Listen | null,
 ): Checked<string | null> {
@@ -131,4 +139,82 @@ export function dashboardSocket(
       "dashboard.socket needs dashboard.listen: the socket is a second listener beside the address",
     );
   return path;
+}
+
+/**
+ * Who may act through the private socket (`dashboard.acts`): a mapping with
+ * a nonempty `logins` list of tailnet logins, beside `dashboard.socket`,
+ * the only listener the act route is on, and `dashboard.front`, the origin
+ * an act must come from; `null`, and no act route, when the file names none.
+ */
+function dashboardActs(
+  value: unknown,
+  socket: string | null,
+  front: string | null,
+): Checked<DashboardActs | null> {
+  const given = isMapping(value) ? value.acts : undefined;
+  if (given === undefined || given === null) return ok(null);
+  if (!isMapping(given))
+    return invalid("dashboard.acts must be a mapping with a logins list");
+  const known = only(given, ["logins"], "dashboard.acts");
+  if (!known.ok) return known;
+  if (!Array.isArray(given.logins) || given.logins.length === 0)
+    return invalid(
+      "dashboard.acts.logins must be a nonempty list of the tailnet logins that may act",
+    );
+  const logins = each(given.logins, (login, i) =>
+    text(login, `dashboard.acts.logins[${i}]`),
+  );
+  if (!logins.ok) return logins;
+  if (socket === null)
+    return invalid(
+      "dashboard.acts needs dashboard.socket: the act route is on the private socket alone",
+    );
+  if (front === null)
+    return invalid(
+      "dashboard.acts needs dashboard.front: an act is taken only from the front's own origin",
+    );
+  return ok({
+    logins: [...new Set(logins.value.map((login) => login.toLowerCase()))],
+  });
+}
+
+/** The dashboard's address, token rule, front host names, front address, private socket and act logins. */
+export function dashboardSettings(
+  value: unknown,
+): Checked<
+  Pick<
+    MachineConfig,
+    | "dashboardListen"
+    | "dashboardRequireToken"
+    | "dashboardAllowedHosts"
+    | "dashboardFront"
+    | "dashboardSocket"
+    | "dashboardActs"
+  >
+> {
+  const listen = dashboard(value);
+  if (!listen.ok) return listen;
+  const requireToken = dashboardRequireToken(value);
+  if (!requireToken.ok) return requireToken;
+  const allowedHosts = dashboardAllowedHosts(value);
+  if (!allowedHosts.ok) return allowedHosts;
+  const socket = dashboardSocket(value, listen.value);
+  if (!socket.ok) return socket;
+  const front = dashboardFront(
+    value,
+    requireToken.value,
+    socket.value !== null,
+  );
+  if (!front.ok) return front;
+  const acts = dashboardActs(value, socket.value, front.value);
+  if (!acts.ok) return acts;
+  return ok({
+    dashboardListen: listen.value,
+    dashboardRequireToken: requireToken.value,
+    dashboardAllowedHosts: allowedHosts.value,
+    dashboardFront: front.value,
+    dashboardSocket: socket.value,
+    dashboardActs: acts.value,
+  });
 }

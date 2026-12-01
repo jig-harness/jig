@@ -1,4 +1,5 @@
 /** Availability through an independent retry timer, using the installed-copy launcher. */
+import { actSettings } from "./lib/dashboard-acts.ts";
 import { randomUUID } from "node:crypto";
 import {
   existsSync,
@@ -293,6 +294,7 @@ function settingsMatch(
         machine.value.dashboardRequireToken,
         machine.value.dashboardAllowedHosts,
         machine.value.dashboardSocket,
+        actSettings(machine.value),
       )
   );
 }
@@ -379,6 +381,7 @@ export async function scheduledDashboard(script: string): Promise<number> {
     requireToken: machine.value.dashboardRequireToken,
     allowedHosts: machine.value.dashboardAllowedHosts,
     socket: machine.value.dashboardSocket,
+    acts: actSettings(machine.value),
     entry: ownEntry,
     current: async () => {
       const currentConfig = attempt(

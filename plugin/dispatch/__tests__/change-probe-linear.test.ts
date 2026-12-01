@@ -254,6 +254,7 @@ function machine(linear: number | null = 60_000): MachineConfig {
     dashboardAllowedHosts: [],
     dashboardFront: null,
     dashboardSocket: null,
+    dashboardActs: null,
     sharedRecords: "forge",
     send: true,
     changeProbe: true,

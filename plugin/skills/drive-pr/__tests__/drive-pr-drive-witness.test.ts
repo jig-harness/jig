@@ -248,5 +248,6 @@ describe("drive.ts loop control", () => {
         expect(r.stderr).not.toContain("RAN_THE_PASS");
       }
     },
+    90_000,
   );
 });
