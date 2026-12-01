@@ -78,32 +78,60 @@ export async function readPark(
     ...loaders,
   });
   kept?.save();
-  if (!("unreadable" in found) && found.unread.length > 0) {
-    // A park with no time is also an unclassified defect beside its thread's failed call, so a class that waiting does not clear still wins over it.
-    const reads = found.unread.flatMap((p) =>
-      p.at === undefined
-        ? [failures.get(p.key), undefined]
-        : [failures.get(p.key)],
-    );
-    // An absence beside a read of another class does not compete with it: that read decides the class and its waiting policy.
-    const allAbsent = reads.every((f) => f?.class === "not-found");
-    const combined = combinedFailure(
-      allAbsent ? reads : reads.filter((f) => f?.class !== "not-found"),
-    );
-    // An absence is an answer only when every unread read was one: a read with no class, or of another class, still fails the turn.
-    const failure =
-      combined !== undefined && allAbsent
-        ? { ...combined, absence: true as const }
-        : combined;
-    return {
-      unreadable: found.unread.map((p) => `${p.kind} ${p.key}`).join(", "),
-      ...(failure === undefined ? {} : { failure }),
-    };
-  }
+  if (!("unreadable" in found) && found.unread.length > 0)
+    return unreadReading(found.unread, failures);
   if ("unreadable" in found) return found;
   const stops = found.answered.filter(answerKeepsStopped);
   const stop = stops[0];
-  const observedReceipts = stops.flatMap((stopped) => {
+  const observedReceipts = observedReceiptsOf(ledger, stops);
+  return {
+    ...(stop === undefined
+      ? {}
+      : { circuitStop: { key: stop.key, choice: answeredChoice(stop) } }),
+    ...(observedReceipts.length === 0 ? {} : { observedReceipts }),
+    answered: found.answered.length,
+    disputed: found.disputed.map((d) => `${d.item.kind} ${d.item.key}`),
+    waiting: found.waiting.map((p) => `${p.kind} ${p.key}`),
+    parks: found.waiting.map((p) => waitingPark(found, p)),
+  };
+}
+
+type Found = Exclude<
+  Awaited<ReturnType<typeof parkAnswers>>,
+  { unreadable: string }
+>;
+
+function unreadReading(
+  unread: Found["unread"],
+  failures: Map<string, ReadFailure | undefined>,
+): ParkReading {
+  // A park with no time is also an unclassified defect beside its thread's failed call, so a class that waiting does not clear still wins over it.
+  const reads = unread.flatMap((p) =>
+    p.at === undefined
+      ? [failures.get(p.key), undefined]
+      : [failures.get(p.key)],
+  );
+  // An absence beside a read of another class does not compete with it: that read decides the class and its waiting policy.
+  const allAbsent = reads.every((f) => f?.class === "not-found");
+  const combined = combinedFailure(
+    allAbsent ? reads : reads.filter((f) => f?.class !== "not-found"),
+  );
+  // An absence is an answer only when every unread read was one: a read with no class, or of another class, still fails the turn.
+  const failure =
+    combined !== undefined && allAbsent
+      ? { ...combined, absence: true as const }
+      : combined;
+  return {
+    unreadable: unread.map((p) => `${p.kind} ${p.key}`).join(", "),
+    ...(failure === undefined ? {} : { failure }),
+  };
+}
+
+function observedReceiptsOf(
+  ledger: Ledger,
+  stops: Found["answered"],
+): ResolutionReceipt[] {
+  return stops.flatMap((stopped) => {
     const resolvedAt = stopped.answers.reduce(
       (latest, answer) =>
         latest === undefined || answer.at.localeCompare(latest) > 0
@@ -113,32 +141,24 @@ export async function readPark(
     );
     return receiptsFor(ledger.parked, [stopped], resolvedAt ?? "");
   });
+}
+
+function waitingPark(found: Found, p: Found["waiting"][number]): WaitingPark {
+  const disputed = found.disputed.find((d) => d.item.key === p.key);
+  const stale = found.stale.find((d) => d.item.key === p.key);
+  const answers = found.responses.find((d) => d.item.key === p.key);
   return {
-    ...(stop === undefined
-      ? {}
-      : { circuitStop: { key: stop.key, choice: answeredChoice(stop) } }),
-    ...(observedReceipts.length === 0 ? {} : { observedReceipts }),
-    answered: found.answered.length,
-    disputed: found.disputed.map((d) => `${d.item.kind} ${d.item.key}`),
-    waiting: found.waiting.map((p) => `${p.kind} ${p.key}`),
-    parks: found.waiting.map((p) => {
-      const disputed = found.disputed.find((d) => d.item.key === p.key);
-      const stale = found.stale.find((d) => d.item.key === p.key);
-      const answers = found.responses.find((d) => d.item.key === p.key);
-      return {
-        ...(p.person === undefined ? {} : { person: p.person }),
-        key: p.key,
-        kind: p.kind,
-        ...(p.digest === undefined ? {} : { digest: p.digest }),
-        ...(p.at === undefined ? {} : { parkedAt: p.at }),
-        ...(stale === undefined ? {} : { stale: stale.answers }),
-        lines: framedDecisionLines(p),
-        reason: p.reason,
-        ...(p.decision === undefined ? {} : { decision: p.decision }),
-        ...(disputed === undefined ? {} : { disputed: disputed.answers }),
-        ...(answers === undefined ? {} : { answers: answers.answers }),
-      };
-    }),
+    ...(p.person === undefined ? {} : { person: p.person }),
+    key: p.key,
+    kind: p.kind,
+    ...(p.digest === undefined ? {} : { digest: p.digest }),
+    ...(p.at === undefined ? {} : { parkedAt: p.at }),
+    ...(stale === undefined ? {} : { stale: stale.answers }),
+    lines: framedDecisionLines(p),
+    reason: p.reason,
+    ...(p.decision === undefined ? {} : { decision: p.decision }),
+    ...(disputed === undefined ? {} : { disputed: disputed.answers }),
+    ...(answers === undefined ? {} : { answers: answers.answers }),
   };
 }
 
