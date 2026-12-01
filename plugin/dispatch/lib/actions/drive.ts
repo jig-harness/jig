@@ -77,6 +77,7 @@ export interface FreshDrive {
   /** The drive read again; a failure when the pull request or its ledger does not read. */
   read: (pr: number, steward?: boolean) => Promise<Outcome<DrivenPr | null>>;
   held: (pr: DrivenPr) => boolean;
+  stewardRedrive?: boolean;
   /** Whether `dispatch.labels` allows the tick to write a label; `false` leaves every rearm acknowledgment pending. */
   labelWrites?: boolean;
   claimer?: LaunchClaimer;
@@ -356,6 +357,7 @@ async function retryBlocked(
     again.value,
     fresh.held,
     state.root,
+    fresh.stewardRedrive === true,
   );
   if (!verified.ok) return verified.failure.reason;
   const read = verified.value;
@@ -389,7 +391,8 @@ async function replayOriginalTree(
   if (
     record.redrive?.uncleanTree === true ||
     record.rearmLabel != null ||
-    record.stewardDecision !== undefined
+    (record.stewardDecision !== undefined &&
+      record.redrive?.mechanicalStop !== "ci-repair")
   ) {
     if (record.workspace === null)
       return {
@@ -528,6 +531,11 @@ function stillWanted(
   if (fresh === null) return "its ledger cannot be read again";
   const stopped = heldOrMoved(fresh, held);
   if (stopped !== null) return stopped;
+  if (
+    action.steward?.kind === "redrive" &&
+    Number(fresh.evidence.parked ?? 0) > 0
+  )
+    return "a registry park holds this extra drive";
   if (!sameFacts(factsOf(fresh), action.facts))
     return `its ledger changed since the plan read it (now ${factsOf(fresh)})`;
   const want = wantedClass(isTakeover(action), action.redrive, action.facts);
@@ -865,8 +873,10 @@ async function requestMovedSince(
   pr: DrivenPr,
   drive: FreshDrive,
 ): Promise<string | null> {
-  if (action.steward !== undefined || pr.evidence.rearm !== true) return null;
-  const again = await drive.read(pr.number);
+  const stewardRedrive = action.steward?.kind === "redrive";
+  if (!stewardRedrive && (action.steward || pr.evidence.rearm !== true))
+    return null;
+  const again = await drive.read(pr.number, stewardRedrive);
   if (!again.ok) return again.failure.reason;
   return stillWanted(action, again.value, drive.held);
 }

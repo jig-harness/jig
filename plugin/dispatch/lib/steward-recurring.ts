@@ -16,11 +16,28 @@ export function stewardRecurrences(
     class: string;
     n: number;
   }>;
-  return rows.map((r) => ({
+  const recoveries = rows.map((r) => ({
     repo,
     stage: "steward",
     class: r.class,
     rows: r.n,
     nights: [],
   }));
+  const cap = db
+    .query(`SELECT COUNT(*) AS n FROM steward_records
+      WHERE repo = ? AND json_extract(value, '$.kind') = 'redrive'
+        AND effect = 'redrive-cap' AND effect_at_ms > ? AND effect_at_ms <= ?`)
+    .get(repo, nowMs - 7 * 86_400_000, nowMs) as { n: number };
+  return cap.n === 0
+    ? recoveries
+    : [
+        ...recoveries,
+        {
+          repo,
+          stage: "steward",
+          class: "redrive-weekly-cap",
+          rows: cap.n,
+          nights: [],
+        },
+      ];
 }

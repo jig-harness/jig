@@ -53,6 +53,14 @@ session. The tick rechecks current facts and counts retries against the
 existing recovery budget. A cause re-armed three times in a week reaches the
 reflection store as a proposal for a deterministic rule.
 
+When the ordinary CI re-drive is spent, the steward can propose a
+`redrive` for a check that passed on the base or on another run of the
+same head. The tick checks the history itself. The owner host opts in
+through [`steward.remit`](../../CONFIGURATION.md#the-machines-dispatch-file), and the
+repository sets an unattended or wide autonomy ceiling. The usual
+recovery budget applies, with at most one extra drive per head and three
+per repository in a rolling week.
+
 ## Enable it
 
 In the owner host's `~/.jig/dispatch.yaml`, enable `steward.enabled` and add

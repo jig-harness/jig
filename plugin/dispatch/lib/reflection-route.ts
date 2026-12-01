@@ -202,6 +202,13 @@ function findingText(
   timeZone: string,
   week: string,
 ): Pick<FindingEvent, "title" | "description" | "suggested_fix"> {
+  if (r.stage === "steward" && r.class === "redrive-weekly-cap")
+    return {
+      title: `The steward reached the weekly flake re-drive cap on ${r.repo}`,
+      description: `The owner host refused ${r.rows} additional steward flake re-drive proposal${r.rows === 1 ? "" : "s"} in the rolling week ending ${isoFromMs(nowMs)} after the repository's bounded allowance was spent.`,
+      suggested_fix:
+        "Identify the recurring failure in the failed and passing CI histories. Propose a deterministic rule for that pattern within the per-head, recovery-budget and human-stop guards.",
+    };
   if (r.stage === "steward")
     return {
       title: `The steward re-armed ${r.class} ${r.rows} times in a week on ${r.repo}`,

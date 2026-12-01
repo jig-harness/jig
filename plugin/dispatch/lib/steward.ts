@@ -35,6 +35,7 @@ export type BacklogKind =
   | "stalled"
   | "followup-failed"
   | "rearm"
+  | "redrive"
   | "resume"
   | "facet"
   | "need"
@@ -125,6 +126,7 @@ export function recordBelongsToDigest(
 ): boolean {
   switch (record.kind) {
     case "rearm":
+    case "redrive":
       return digest.drives.some(
         (drive) => `PR #${drive.number}` === record.target,
       );
@@ -579,9 +581,9 @@ export function claimStewardRecord(id: number, root = stateRoot()): boolean {
   return (
     stateDb(root)
       .query(
-        "UPDATE steward_records SET applied = 1 WHERE id = ? AND applied = 0",
+        "UPDATE steward_records SET applied = 1, effect_at_ms = ? WHERE id = ? AND applied = 0",
       )
-      .run(id).changes === 1
+      .run(currentMs(), id).changes === 1
   );
 }
 
@@ -631,7 +633,7 @@ export function refuseStewardRecord(
 export function releaseStewardRecord(id: number, root = stateRoot()): void {
   stateDb(root)
     .query(
-      "UPDATE steward_records SET applied = 0 WHERE id = ? AND effect IS NULL",
+      "UPDATE steward_records SET applied = 0, effect_at_ms = NULL WHERE id = ? AND effect IS NULL",
     )
     .run(id);
 }

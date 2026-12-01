@@ -85,6 +85,18 @@ export function lowBudget(budget: TickBudget): budget is SharedBudget {
   );
 }
 
+/** Optional reads that fit above the shared forge reserve. */
+export function optionalForgeReadsLeft(
+  budget: TickBudget | undefined,
+): number | null {
+  return budget === undefined || !("remaining" in budget)
+    ? null
+    : Math.max(
+        0,
+        budget.remaining - Math.ceil(budget.limit * LOW_BUDGET_SHARE),
+      );
+}
+
 /** A repository's query as the tick read it, or why it did not read in full. */
 export type RepositoryOutcome = Outcome<RepositoryRead, "unreadable">;
 

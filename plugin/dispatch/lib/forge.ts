@@ -34,6 +34,7 @@
  * (`shared/outbound/failure.ts`, `outboundOf`), so the tick tells a forge
  * that will answer after a wait from one that refused the read.
  */
+import { createHash } from "node:crypto";
 import { isRecord } from "../../shared/guards.ts";
 import { ghRepoEnvFor } from "../../shared/gh-repo-env.ts";
 import { ghCall, ghRepoEnv } from "../../skills/drive-pr/scripts/lib/proc.ts";
@@ -317,6 +318,8 @@ export interface ListedPr {
   body?: string;
   /** Whether a check on an open pull request's head fails; absent when its checks do not read. */
   failingChecks?: boolean;
+  /** Stable identity of the observed head check states, including pending attempts. */
+  checkRollup?: string;
   /** An open pull request's unresolved review threads, where the repository's query read them. */
   unresolvedThreads?: number;
 }
@@ -356,14 +359,26 @@ function authorOf(value: unknown): {
   return { author: { login: value.login, bot: value.is_bot === true } };
 }
 
+function checkRollupOf(value: unknown): string | undefined {
+  if (!Array.isArray(value)) return undefined;
+  const states = value.map((check) =>
+    isRecord(check) ? String(check.conclusion ?? check.state ?? "pending") : "",
+  );
+  return createHash("sha256")
+    .update(JSON.stringify(states.sort()))
+    .digest("hex");
+}
+
 /** What says an open pull request needs work, where the read gave it: whether a check fails, and its unresolved review threads. */
 function troubleFacts(
   p: Record<string, unknown>,
-): Pick<ListedPr, "failingChecks" | "unresolvedThreads"> {
+): Pick<ListedPr, "failingChecks" | "checkRollup" | "unresolvedThreads"> {
   const failing = checksFail(p.statusCheckRollup);
+  const checkRollup = checkRollupOf(p.statusCheckRollup);
   const threads = p.unresolvedThreads;
   return {
     ...(failing === undefined ? {} : { failingChecks: failing }),
+    ...(checkRollup === undefined ? {} : { checkRollup }),
     ...(typeof threads === "number" ? { unresolvedThreads: threads } : {}),
   };
 }

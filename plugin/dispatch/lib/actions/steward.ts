@@ -584,6 +584,9 @@ function backlogInput(
     actions: opened.report.actions,
     running: opened.report.running,
     drives: observation.drives,
+    ciStates: new Map(
+      observation.forge.open.map((pr) => [pr.number, pr.checkRollup]),
+    ),
     held: observation.held,
     queue,
     records: state.records,

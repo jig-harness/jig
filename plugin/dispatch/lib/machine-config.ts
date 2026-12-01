@@ -112,6 +112,7 @@ import { type PreflightProbe, preflightSetting } from "./preflight-config.ts";
 import { redriveMax } from "./redrive-config.ts";
 import type { HolderPolicy } from "../../shared/orca-workspace/holder.ts";
 import { HOLDER_KEYS, holderSettings } from "./holder-config.ts";
+import { type StewardSettings, stewardSettings } from "./steward-config.ts";
 import { type ServedPerson, servedPeople } from "./serve-config.ts";
 import { isoFromMs, parseMs } from "../../shared/time.ts";
 import { duration } from "./duration.ts";
@@ -200,7 +201,7 @@ export type SharedMedium = (typeof SHARED_MEDIA)[number];
 export interface MachineConfig {
   runtime?: "orca" | "process";
   process?: ProcessSettings;
-  steward?: { enabled: boolean };
+  steward?: StewardSettings;
   path: string;
   /** People authorized by this host, never by a repository overlay. */
   serve?: ServedPerson[];
@@ -687,23 +688,6 @@ function trackerSettings(
   const preflight = preflightSetting(top.preflight);
   if (!preflight.ok) return preflight;
   return ok({ outboundShare: outboundShare.value, preflight: preflight.value });
-}
-
-/**
- * The steward's settings. `every` is still accepted, as a duration, so a
- * file that sets it keeps reading; the judgment backlog starts a pass, and
- * no cadence is waited on.
- */
-function stewardSettings(value: unknown): Checked<{ enabled: boolean }> {
-  if (value === undefined || value === null) return ok({ enabled: false });
-  if (!isMapping(value)) return invalid("steward must be a mapping");
-  const known = only(value, ["enabled", "every"], "steward");
-  if (!known.ok) return known;
-  const enabled = flag(value.enabled, "steward.enabled", false);
-  if (!enabled.ok) return enabled;
-  const every = optionalDuration(value.every, "steward.every", 0);
-  if (!every.ok) return every;
-  return ok({ enabled: enabled.value });
 }
 
 /** The tick's interval, backoff, timeouts, opens and retention, with defaults. */

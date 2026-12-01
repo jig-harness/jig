@@ -1,10 +1,12 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { writeFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts";
 import {
   world,
   type World,
+  BASE_SHA,
+  HEAD_SHA,
   openPr,
   stoppedLedger,
   ledgerComment,
@@ -14,7 +16,12 @@ import { cloneId } from "../../skills/drive-pr/scripts/lib/state/ledger-mirror.t
 import { cloneKey } from "../../skills/drive-pr/scripts/lib/state/clone-key.ts";
 import { worktreePathKey } from "../../skills/drive-pr/scripts/lib/state/actor.ts";
 import { factsOf } from "../lib/actions/drive-hold.ts";
-import { account, machineFile, dispatchState } from "./launch-fixtures.ts";
+import {
+  account,
+  earlierRecord,
+  machineFile,
+  dispatchState,
+} from "./launch-fixtures.ts";
 import { withOrigin } from "./pickup-fixtures.ts";
 import { stateDb } from "../lib/state.ts";
 import type { TickReceipt } from "../receipts.ts";
@@ -295,4 +302,163 @@ describe("steward tick integration", () => {
       (await tick(w)).repos[0]?.launches.some((l) => l.action === "rearm"),
     ).toBe(false);
   }, 60_000);
+
+  test.each([
+    ["no passing run", false, false],
+    ["a passing base run", true, false],
+    ["insufficient forge budget", true, true],
+  ] as const)(
+    "applies a classified CI flake proposal with %s",
+    async (_, passes, lowBudget) => {
+      const w = world();
+      current = w;
+      w.setConfig(
+        "issue_tracker:\n  adapter: github\nautonomy:\n  max_level: unattended\ndispatch:\n  identity: factory-bot\n",
+      );
+      withOrigin(w);
+      machineFile(
+        w,
+        [account(w, "a", "a@example.com")],
+        { steward: { enabled: true, remit: ["redrive"] } },
+        ["steward", "rearm"],
+      );
+      const stale = {
+        cause: "stopped 21, CI still failing with its repair passes spent",
+        change: `head ${HEAD_SHA}, stopped 21`,
+        mechanicalStop: "ci-repair" as const,
+      };
+      const branch = "feature/7";
+      const ws = join(w.root, "ci-redrive-worktree");
+      checkoutOn(w.repo, ws, branch, w.env);
+      w.setWorkspaces([{ branch, linkedPR: 7, path: ws }]);
+      const ledger = stoppedLedger(7, 21);
+      ledger.driver.actor = `wt-${worktreePathKey(w.repo)}`;
+      ledger.driver.clone = cloneId(cloneKey(join(w.repo, ".git")));
+      w.setPrs("open", [{ ...openPr(7, branch), baseRefOid: BASE_SHA }]);
+      w.setComments(7, [ledgerComment(701, ledger)]);
+      const root = dispatchState(w);
+      const ordinary = earlierRecord(w, {
+        id: "ordinary-ci-redrive",
+        account: "a",
+        facts:
+          "recovery: generation 3, exit 21, heartbeat 2026-10-30T22:00:00.000Z",
+        workspace: null,
+        redrive: stale,
+      });
+      stateDb(root)
+        .query("UPDATE launches SET exit = ? WHERE id = ?")
+        .run(
+          JSON.stringify({
+            at: "2026-10-30T23:00:00.000Z",
+            code: 21,
+            signal: null,
+          }),
+          ordinary.id,
+        );
+      await tick(w);
+      const run = stateDb(root)
+        .query("SELECT id FROM steward_runs LIMIT 1")
+        .get() as { id: string };
+      const digest = readStewardDigest(run.id, root);
+      expect(digest.ok).toBe(true);
+      if (!digest.ok) return;
+      expect(digest.value.drives[0]?.stewardRedrive).toMatchObject(stale);
+      expect(
+        submitStewardRecords(
+          run.id,
+          [
+            {
+              kind: "redrive",
+              target: "PR #7",
+              class: "flake",
+              reason: "the check looks flaky",
+            },
+          ],
+          root,
+        ),
+      ).toEqual({ ok: true, value: "submitted" });
+      const failedCheck = {
+        id: 1,
+        name: "test",
+        status: "completed",
+        conclusion: "failure",
+        started_at: "2026-10-30T21:00:00.000Z",
+        completed_at: "2026-10-30T21:10:00.000Z",
+        app: { slug: "ci" },
+      };
+      writeFileSync(
+        join(w.dir, `ci-${HEAD_SHA}.json`),
+        JSON.stringify([failedCheck]),
+      );
+      writeFileSync(
+        join(w.dir, `ci-${BASE_SHA}.json`),
+        JSON.stringify(
+          passes ? [{ ...failedCheck, conclusion: "success" }] : [],
+        ),
+      );
+      stateDb(root)
+        .query("UPDATE launches SET exit = ? WHERE id = ?")
+        .run(
+          JSON.stringify({
+            at: "2026-10-30T23:00:00.000Z",
+            code: 0,
+            signal: null,
+          }),
+          run.id,
+        );
+      writeFileSync(join(w.dir, "orca-terminal-noop"), "");
+      const callsFile = join(w.dir, "gh-calls.log");
+      const used = readFileSync(callsFile, "utf8").length;
+      if (lowBudget) writeFileSync(join(w.dir, "rate-remaining"), "504");
+      const applied = await tick(w);
+      const rearm = applied.repos[0]?.launches.find(
+        (launch) => launch.action === "rearm",
+      );
+      const kept = stewardRecords("example-org/example-repo", root)[0];
+      if (lowBudget) {
+        expect(rearm).toBeUndefined();
+        expect(kept).toMatchObject({ applied: false, effect: null });
+        expect(readFileSync(callsFile, "utf8").slice(used)).not.toContain(
+          "/commits/",
+        );
+        return;
+      }
+      if (passes) {
+        expect(rearm).toMatchObject({ outcome: "launched" });
+        expect(kept).toMatchObject({ applied: true, effect: rearm?.record });
+        expect(readFileSync(join(w.dir, "comments-7.json"), "utf8")).toContain(
+          "Jig authorized a steward redrive",
+        );
+        // A lost initial response reuses the admitted checkout even though
+        // the stopped ledger came from a different one.
+        const db = stateDb(root);
+        const row = db
+          .query("SELECT record FROM launches WHERE id = ?")
+          .get(rearm?.record ?? "") as { record: string };
+        const pending = JSON.parse(row.record);
+        pending.attempts = [
+          {
+            at: new Date().toISOString(),
+            outcome: "lost",
+            detail: "response lost",
+          },
+        ];
+        db.query(
+          "UPDATE launches SET record = ?, claim = NULL, exit = NULL WHERE id = ?",
+        ).run(JSON.stringify(pending), rearm?.record ?? "");
+        const replayed = await tick(w);
+        expect(replayed.repos[0]?.launches).toContainEqual(
+          expect.objectContaining({
+            action: "rearm",
+            outcome: "retried",
+            record: rearm?.record,
+          }),
+        );
+      } else {
+        expect(kept).toMatchObject({ applied: true, effect: "refused" });
+        expect(rearm).toBeUndefined();
+      }
+    },
+    60_000,
+  );
 });
