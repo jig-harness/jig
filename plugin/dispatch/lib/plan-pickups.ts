@@ -702,7 +702,16 @@ function planIdleClaimed(
   const pr = readLaunchPr(item, input.launches, input.sessions, input.prOpen);
   const latest = latestPickupFor(item.key, input.launches);
   if (hostFaultStop(item, input, plan, latest, pr)) return;
+  const asked =
+    pickup.kind === "ended" ? questionAsked(input, item, pickup.record) : null;
   if (quietByPr(item, input, pr, plan, asksPerson(latest))) {
+    if (
+      asked !== null &&
+      plan.quiet.some((q) => q.target === item.key && keepsClaim(q.class))
+    ) {
+      plan.actions.push(asked);
+      return;
+    }
     if (pickup.kind === "ended" && awaitsOnAnchor(item, pickup.record, plan))
       waitForBatchAnchor(plan, {
         item,
@@ -716,8 +725,6 @@ function planIdleClaimed(
     return;
   }
   if (lockWaitStop(item, input, plan, latest, pr)) return;
-  const asked =
-    pickup.kind === "ended" ? questionAsked(input, item, pickup.record) : null;
   if (asked !== null) {
     plan.actions.push(asked);
     return;

@@ -374,6 +374,15 @@ describe("a batch pickup that ended after claiming one member", () => {
     expect(read.record.releasedItems).toEqual(["#924", "#925"]);
   });
 
+  it("keeps every member held when the batch stopped on a host fault", () => {
+    const dir = root();
+    const read = questionedBatch("No space left on device for #924");
+    read.record.claimedItems = ["#923", "#924", "#925"];
+    release([read], ["#924"], ["#923", "#925"], dir);
+    expect(read.record.releasedItems ?? []).toEqual(["#924"]);
+    expect(read.record.released).toBe(false);
+  });
+
   it("keeps every member of a legacy record that only knows a claim was seen, whatever the question names", () => {
     const read = questionedBatch("Should #924 change its scope?");
     delete (read.record as { claimedItems?: string[] }).claimedItems;

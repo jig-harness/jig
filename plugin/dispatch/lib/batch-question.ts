@@ -7,7 +7,7 @@
  * question, read this one policy.
  */
 import { ANY_KEY_SOURCE } from "../../skills/do-item/scripts/lib/tracker/keys.ts";
-import { endedQuestion } from "./pickup-host-fault.ts";
+import { endedQuestion, hostFault } from "./pickup-host-fault.ts";
 import { holdsItem } from "./launch-pickups.ts";
 import type { ReadRecord } from "./launches.ts";
 import { reportQuestion } from "./report-needs.ts";
@@ -20,6 +20,7 @@ import { reportQuestion } from "./report-needs.ts";
 export function namedMembers(r: ReadRecord): string[] | null {
   const members = r.record.batchItems;
   if (members === undefined || members.length < 2) return null;
+  if (hostFault(r) !== null) return null;
   const asked = endedQuestion(r);
   if (asked === null) return null;
   const question = reportQuestion(r.report, asked);

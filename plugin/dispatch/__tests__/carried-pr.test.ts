@@ -674,6 +674,38 @@ describe("a claimed sibling of a whole-batch question whose anchor an open pull 
     ).toMatchObject([{ target: "#12" }]);
   });
 
+  it("surfaces a named question when its named member is carried", () => {
+    const batch = endedPickup(
+      "20261114T145000Z-abcdef12",
+      "2026-11-14T14:54:00Z",
+    );
+    Object.assign(batch.record, {
+      batchItems: [{ key: "#12" }, { key: "#13" }],
+      claimedItems: ["#12", "#13"],
+    });
+    if (batch.state.kind === "ended")
+      batch.state.exit.said = "Question: Should #12 change its scope?\\n";
+    const base = input(stalled([pr()], [LIVE]));
+    const plan = planPickups({
+      ...base,
+      claimed: [
+        { key: "#12", title: "issue 12", state: "In Progress" },
+        { key: "#13", title: "issue 13", state: "In Progress" },
+      ],
+      launches: [batch],
+      idleSince: new Map([
+        ["#12", NOW - 2 * HOUR],
+        ["#13", NOW - 2 * HOUR],
+      ]),
+    });
+    expect(plan.quiet).toContainEqual(
+      expect.objectContaining({ target: "#12", class: "claimed-carried" }),
+    );
+    expect(
+      plan.actions.filter((action) => action.cause === "pickup-question"),
+    ).toMatchObject([{ target: "#12" }]);
+  });
+
   it("surfaces the batch question on an anchor resting in pr_open under its launch's pull request, its members waiting on it", () => {
     const batch = endedPickup(
       "20261114T145000Z-abcdef12",
