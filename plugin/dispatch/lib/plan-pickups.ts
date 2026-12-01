@@ -91,11 +91,12 @@ import {
   latestPickupFor,
 } from "./pickup-host-fault.ts";
 import { hostFaultNeed, restartedNote } from "./host-fault-need.ts";
-import { wholeBatchQuestion } from "./batch-question.ts";
+import { waitingOnNamedMembers, wholeBatchQuestion } from "./batch-question.ts";
 import {
   continued,
   keepsClaim,
   settleBatchSiblings,
+  type WaitingSibling,
   waitForBatchAnchor,
 } from "./batch-siblings.ts";
 import { relaunched, relaunchStep } from "./pickup-relaunch.ts";
@@ -438,6 +439,7 @@ function planStopped(
     plan.actions.push(asked);
     return;
   }
+  if (waitsOnNamedQuestion(plan, hold.record, item.key)) return;
   // A question about the whole batch is one need, on its anchor: the siblings wait on it.
   if (
     wholeBatchQuestion(hold.record) &&
@@ -451,6 +453,22 @@ function planStopped(
     return;
   }
   plan.actions.push(endedNeed(input.slug, item, hold.record, why));
+}
+
+/** Show a sibling's hold on the named members' question without asking again. */
+function waitsOnNamedQuestion(
+  plan: PickupPlan,
+  read: ReadRecord,
+  key: string,
+): boolean {
+  const named = waitingOnNamedMembers(read, key);
+  if (named.length === 0) return false;
+  plan.quiet.push({
+    target: key,
+    class: "pickup-ended",
+    why: `waits on the question its batch's pass asked on ${named.join(", ")} (launch record ${read.record.id})`,
+  });
+  return true;
 }
 
 /** An unclaimed item whose ended pickup, stopped on a host fault, still holds it once the health check passes: the need that says why it is not picked up afresh. */
@@ -707,28 +725,34 @@ function planIdleClaimed(
   if (settledByPr(item.key, pr.step, plan)) return;
   if (
     pickup.kind === "ended" &&
-    batchQuestionForSibling(pickup.record, item.key)
-  ) {
-    // A question about the whole batch is one need, on its anchor. Whether the
-    // anchor shows it depends on how the anchor itself is planned, so the
-    // sibling is settled once every item is (`settleBatchSiblings`).
-    const anchor = pickup.record.record.item;
-    if (wholeBatchQuestion(pickup.record) && anchor !== null) {
-      waitForBatchAnchor(plan, {
-        item,
-        input,
-        held,
-        pr,
-        latest,
-        record: pickup.record,
-        anchor,
-      });
-      return;
-    }
-    plan.actions.push(endedNeed(input.slug, item, pickup.record, pickup.why));
+    waitsOnBatchQuestion(plan, {
+      item,
+      input,
+      held,
+      pr,
+      latest,
+      record: pickup.record,
+    })
+  )
     return;
-  }
   planIdle(item, input, plan, { held, pr, latest });
+}
+
+/** Place a claimed sibling behind the batch's question. */
+function waitsOnBatchQuestion(
+  plan: PickupPlan,
+  sibling: Omit<WaitingSibling, "anchor">,
+): boolean {
+  const { item, record } = sibling;
+  if (!batchQuestionForSibling(record, item.key)) return false;
+  // The anchor owns the whole-batch question. Resolve the sibling once the
+  // planner knows whether the anchor can show its question.
+  const anchor = record.record.item;
+  if (wholeBatchQuestion(record) && anchor !== null) {
+    waitForBatchAnchor(plan, { ...sibling, anchor });
+    return true;
+  }
+  return waitsOnNamedQuestion(plan, record, item.key);
 }
 
 /**

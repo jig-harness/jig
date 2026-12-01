@@ -8,6 +8,7 @@
  */
 import { ANY_KEY_SOURCE } from "../../skills/do-item/scripts/lib/tracker/keys.ts";
 import { endedQuestion } from "./pickup-host-fault.ts";
+import { holdsItem } from "./launch-pickups.ts";
 import type { ReadRecord } from "./launches.ts";
 import { reportQuestion } from "./report-needs.ts";
 
@@ -31,4 +32,28 @@ export function namedMembers(r: ReadRecord): string[] | null {
 /** Whether `r` ended on a question about the whole batch, which names no member. */
 export function wholeBatchQuestion(r: ReadRecord): boolean {
   return namedMembers(r)?.length === 0;
+}
+
+/** The named members whose question still holds an unnamed sibling. */
+export function waitingOnNamedMembers(r: ReadRecord, item: string): string[] {
+  const named = namedMembers(r);
+  if (named === null || named.includes(item)) return [];
+  return named.filter((key) => holdsItem(r.record, key));
+}
+
+/** Once every named member is released, the batch question holds no siblings. */
+export function releaseNamedSiblings(
+  r: ReadRecord,
+  released: string[],
+): string[] {
+  const named = namedMembers(r);
+  if (
+    !named?.length ||
+    named.some((key) => holdsItem(r.record, key) && !released.includes(key))
+  )
+    return released;
+  const siblings = (r.record.batchItems ?? [])
+    .map(({ key }) => key)
+    .filter((key) => holdsItem(r.record, key) && !released.includes(key));
+  return [...released, ...siblings];
 }
