@@ -1,0 +1,170 @@
+/**
+ * The process adapter's outbound port for the hub's GitHub App: GitHub's
+ * API over `fetch` (`shared/outbound/github-fetch.ts`), signed in as the
+ * App itself with a JSON Web Token (JWT) made here from its private key
+ * ([ADR-0021](../../../docs/adr/ADR-0021-outbound-calls-are-governed.md)).
+ *
+ * The token is RS256 over the App's id, issued 60 seconds in the past
+ * against clock drift and expiring 9 minutes from now, inside GitHub's
+ * 10-minute cap; a fresh one is made for each call. The key is a PEM file
+ * the settings name, mode 0600 and the hub user's, read once when the
+ * port is built. Calls are admitted against a budget store and recorded
+ * in a cost ledger, both in the hub's database directory, which the
+ * hub's container mounts read-write.
+ */
+import { createPrivateKey, type KeyObject, sign } from "node:crypto";
+import { lstatSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import { attempt, failed, ok, type Outcome } from "../../shared/outcome.ts";
+import {
+  type BudgetGovernor,
+  budgetGovernorWith,
+} from "../../shared/outbound/budget-governor.ts";
+import { sqliteBudgetStore } from "../../shared/outbound/budget.ts";
+import { outboundFailure } from "../../shared/outbound/failure.ts";
+import { githubFetchTransport } from "../../shared/outbound/github-fetch.ts";
+import { type CallRecord, recordCall } from "../../shared/outbound/ledger.ts";
+import { linkNext } from "../../shared/outbound/paging.ts";
+import { currentMs } from "../../shared/time.ts";
+import type { OutboundPort } from "../core/outbound.ts";
+import { exposure, type GithubAppSettings, type Identity } from "./settings.ts";
+
+/** GitHub's REST API. */
+const API = "https://api.github.com";
+/** The budget store and cost ledger file, in the database directory. */
+const BUDGET_FILE = "outbound.sqlite";
+
+const base64url = (text: string | Buffer) =>
+  Buffer.from(text).toString("base64url");
+
+/** The App's JWT at `nowMs`: issued a minute back, expiring 9 minutes on. */
+export function appJwt(appId: number, key: KeyObject, nowMs: number): string {
+  const nowSec = Math.floor(nowMs / 1000);
+  const header = base64url(JSON.stringify({ alg: "RS256", typ: "JWT" }));
+  const claims = base64url(
+    JSON.stringify({
+      iat: nowSec - 60,
+      exp: nowSec + 9 * 60,
+      iss: String(appId),
+    }),
+  );
+  const signature = sign(
+    "RSA-SHA256",
+    Buffer.from(`${header}.${claims}`),
+    key,
+  ).toString("base64url");
+  return `${header}.${claims}.${signature}`;
+}
+
+/** Reads the App's private key, refusing a file another user can read. */
+function readAppKey(
+  path: string,
+  identity: Pick<Identity, "uid">,
+  stat: (path: string) => { mode: number; uid: number } = lstatSync,
+): Outcome<KeyObject, "unreadable" | "exposed" | "invalid"> {
+  const found = attempt("unreadable", `cannot read the App's key ${path}`, () =>
+    stat(path),
+  );
+  if (!found.ok) return found;
+  const exposed = exposure(found.value, identity, 0o600);
+  if (exposed !== null)
+    return failed("exposed", `the App's key ${path}: ${exposed}`);
+  const text = attempt("unreadable", `cannot read the App's key ${path}`, () =>
+    readFileSync(path, "utf8"),
+  );
+  if (!text.ok) return text;
+  return attempt("invalid", `${path} holds no private key in PEM`, () =>
+    createPrivateKey(text.value),
+  );
+}
+
+export interface AppOutboundOptions {
+  readonly app: GithubAppSettings;
+  readonly identity: Pick<Identity, "uid">;
+  /** The database directory, where the budget store and ledger are kept. */
+  readonly database: string;
+  /** For a test: the key, the fetch, the budget and the ledger. */
+  readonly key?: KeyObject;
+  readonly fetch?: (url: string, init: RequestInit) => Promise<Response>;
+  readonly governor?: BudgetGovernor;
+  readonly record?: (call: CallRecord) => void;
+  readonly now?: () => number;
+}
+
+/** A path under the API's root for the next page `Link` names; null on the last page. */
+function nextPath(headers: Headers): string | null {
+  const url = linkNext(headers);
+  if (url === null || !URL.canParse(url)) return null;
+  const at = new URL(url);
+  return at.origin === API ? `${at.pathname}${at.search}` : null;
+}
+
+/** The answer's body as JSON; an empty body is null. */
+function parsed(text: string): Outcome<unknown, "invalid"> {
+  if (text.trim() === "") return ok(null);
+  return attempt("invalid", "GitHub's answer is not JSON", (): unknown =>
+    JSON.parse(text),
+  );
+}
+
+/**
+ * The outbound port for the App; a key that cannot be read fails every
+ * call `unauthorized` with the reason, rather than failing the hub's start.
+ */
+export function githubAppOutbound(options: AppOutboundOptions): OutboundPort {
+  const now = options.now ?? currentMs;
+  const key =
+    options.key === undefined
+      ? readAppKey(options.app.privateKey, options.identity)
+      : ok(options.key);
+  const ledger = join(options.database, BUDGET_FILE);
+  const transport = githubFetchTransport({
+    fetch: options.fetch ?? ((url, init) => fetch(url, init)),
+    baseUrl: API,
+    token: () => (key.ok ? appJwt(options.app.id, key.value, now()) : null),
+    credential: `github-app:${options.app.id}`,
+    record: options.record ?? ((call) => recordCall({ ...call, path: ledger })),
+    governor: options.governor ?? budgetGovernorWith(sqliteBudgetStore(ledger)),
+    caller: "hub",
+    now,
+  });
+  return {
+    call: async (context, request) => {
+      if (!key.ok)
+        return {
+          ok: false,
+          failure: outboundFailure("unauthorized", key.failure.reason),
+        };
+      if (request.system !== "github")
+        return {
+          ok: false,
+          failure: outboundFailure(
+            "invalid",
+            `the App's transport reaches GitHub only, not ${request.system}`,
+          ),
+        };
+      const answered = await transport.rest({
+        signal: context.signal,
+        deadlineAt: context.deadlineAt,
+        operation: request.operation,
+        repository: request.repository,
+        method: request.method,
+        path: request.path,
+        ...(request.body === undefined ? {} : { body: request.body }),
+      });
+      if (!answered.ok) return answered;
+      const body = parsed(answered.value.body);
+      if (!body.ok)
+        return {
+          ok: false,
+          failure: outboundFailure("invalid", body.failure.reason),
+        };
+      return ok({
+        status: answered.value.status,
+        body: body.value,
+        notModified: answered.value.notModified,
+        next: nextPath(answered.value.headers),
+      });
+    },
+  };
+}

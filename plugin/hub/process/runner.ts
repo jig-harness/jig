@@ -5,7 +5,11 @@
  */
 import { Worker } from "node:worker_threads";
 import { failed, ok, type Outcome } from "../../shared/outcome.ts";
-import type { RunMessage, WorkerMessage } from "./worker-protocol.ts";
+import type {
+  RunMessage,
+  WorkerData,
+  WorkerMessage,
+} from "./worker-protocol.ts";
 
 /** Runs jobs away from the listeners' thread. */
 export interface JobRunner {
@@ -20,8 +24,12 @@ const WORKER = new URL("./worker.ts", import.meta.url);
 
 type Settle = (outcome: Outcome<void>) => void;
 
-/** A runner over a worker thread with its own connection to `database`. */
-export function workerRunner(database: string, jobs = HUB_JOBS): JobRunner {
+/** A runner over a worker thread with its own connection to `database`, signing in as `setup.app` when one is set. */
+export function workerRunner(
+  database: string,
+  jobs = HUB_JOBS,
+  setup: Pick<WorkerData, "app" | "uid"> = {},
+): JobRunner {
   let worker: Worker | null = null;
   let ready: Promise<Outcome<Worker, "unavailable">> | null = null;
   let next = 0;
@@ -35,7 +43,9 @@ export function workerRunner(database: string, jobs = HUB_JOBS): JobRunner {
   };
   const start = (): Promise<Outcome<Worker, "unavailable">> =>
     new Promise((resolve) => {
-      const started = new Worker(WORKER, { workerData: { database, jobs } });
+      const started = new Worker(WORKER, {
+        workerData: { database, jobs, ...setup } satisfies WorkerData,
+      });
       started.on("message", (message: WorkerMessage) => {
         if (message.kind === "ready") resolve(ok(started));
         else if (message.kind === "unavailable") {
