@@ -133,6 +133,7 @@ export async function readPark(
         ...(p.at === undefined ? {} : { parkedAt: p.at }),
         ...(stale === undefined ? {} : { stale: stale.answers }),
         lines: framedDecisionLines(p),
+        reason: p.reason,
         ...(p.decision === undefined ? {} : { decision: p.decision }),
         ...(disputed === undefined ? {} : { disputed: disputed.answers }),
         ...(answers === undefined ? {} : { answers: answers.answers }),
