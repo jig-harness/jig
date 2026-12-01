@@ -7,7 +7,7 @@
  * and double claims are reported, never launched.
  */
 import { afterEach, describe, expect, it } from "bun:test";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts";
 import { readEnded, readRecord, readResult } from "../lib/launches.ts";
@@ -570,6 +570,38 @@ describe("jig dispatch --apply picks up assigned items", () => {
     expect(stalled?.reason).toContain("stalled pickup");
     expect(launches(receipt)).toEqual([]);
     expect(orcaCalls(w, "terminal", "create")).toEqual([]);
+  });
+
+  it("keeps a stall notification through a fallback listing without link details", async () => {
+    const w = fixture();
+    w.setConfig(`${CONFIG}  stalled_scope: assigned\n`);
+    w.setIssues([assignedIssue(12, "factory-bot", ["In Progress"])]);
+    machineFile(w, [account(w, "a", "a@example.com")], {}, [
+      "pickup",
+      "notify",
+    ]);
+    updateIdle(SLUG, ["#12"], Date.now() - 3_600_000, dispatchState(w));
+
+    const first = (await applyTick(w, false)).repos[0];
+    const sent = first?.notifications.find((n) => n.cause === "stalled");
+    expect(sent).toMatchObject({ target: "#12", outcome: "sent" });
+
+    w.failCall("query DispatchRepository", "gh: HTTP 422");
+    const fallback = (await applyTick(w, false)).repos[0];
+    expect(fallback?.records.every((r) => r.ok)).toBe(true);
+    expect(fallback?.quiet).toContainEqual(
+      expect.objectContaining({ target: "#12", class: "claimed-unread" }),
+    );
+    expect(fallback?.noticesWorkspace).toMatchObject({
+      workspace: sent?.workspace,
+      outcome: "kept",
+    });
+
+    rmSync(join(w.dir, "forge-fails.json"));
+    const recovered = (await applyTick(w, false)).repos[0];
+    expect(recovered?.notifications).toContainEqual(
+      expect.objectContaining({ key: sent?.key, outcome: "suppressed" }),
+    );
   });
 
   it("starts the stall clock the first time a claimed item is idle", async () => {

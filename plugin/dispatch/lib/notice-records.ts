@@ -32,6 +32,7 @@
  * channel's records and those rows go together.
  */
 import type { Database } from "bun:sqlite";
+import { parseMs } from "../../shared/time.ts";
 import { insertRow, type LogRow } from "./log.ts";
 import { unobservedTarget } from "./notices.ts";
 import { entryKeys } from "./runtime/notice-comment.ts";
@@ -111,6 +112,17 @@ export interface Suppression {
   workspace: string;
   /** Set for a cause notified once for the life of its key: the cause going away does not release it. */
   lasting: boolean;
+}
+
+/** Whether a cause already sent is due again: it still stands `renotify_after` after its last send, and is not an observation notified once. */
+export function noticeDueAgain(
+  record: Suppression,
+  everyMs: number,
+  nowMs: number,
+): boolean {
+  if (everyMs <= 0 || record.lasting) return false;
+  const last = parseMs(record.sentAt);
+  return Number.isFinite(last) && nowMs - last >= everyMs;
 }
 
 /** The suppression records of `repo` on `channel`, by notice key. */

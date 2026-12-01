@@ -42,6 +42,7 @@ import { type LedgerFindings, outboundNeeds } from "./outbound-report.ts";
 import { preflightNeeds } from "./preflight.ts";
 import { groupItems } from "./release-groups.ts";
 import { boardUnread, readyOf, storedDrive } from "./line-ready.ts";
+import { unreadStallNeeds } from "./line-unread.ts";
 import { needWorkspace } from "./line-workspace.ts";
 import type { MachineConfig } from "./machine-config.ts";
 import type { SessionsReport } from "./runtime/port.ts";
@@ -544,7 +545,7 @@ function needsOf(
       },
     ];
   });
-  return [...planned, ...refused];
+  return [...planned, ...refused, ...unreadStallNeeds(view.report, previous)];
 }
 
 function queued(

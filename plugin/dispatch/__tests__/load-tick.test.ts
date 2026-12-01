@@ -289,4 +289,19 @@ describe("jig dispatch reads the host's load each tick", () => {
       { target: "#12", kind: "pickup", gauge: "memory", held: true },
     ]);
   });
+
+  it("reports the drive-room forecast that holds a pickup", async () => {
+    const w = fixture(["rearm", "pickup"], {
+      enforce: true,
+      validation: 0.4,
+    });
+    const receipt = await tick(w, {
+      ...host(w, 12 * GIB),
+      LOCK_TIMEOUT: "10800",
+    });
+    expect(receipt.load?.binds).toBe("validation");
+    expect(
+      receipt.load?.gauges.find((g) => g.gauge === "validation")?.reads,
+    ).toContain("keeps room for a drive");
+  });
 });

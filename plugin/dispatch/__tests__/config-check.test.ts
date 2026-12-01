@@ -448,7 +448,7 @@ describe("checkConfiguration reads only what the tick can read", () => {
     commitAll(root);
     rmSync(join(root, ".config"), { recursive: true });
     const objects = join(root, ".git", "objects");
-    rmSync(objects, { recursive: true });
+    rmSync(objects, { recursive: true, force: true });
     mkdirSync(join(objects, "pack"), { recursive: true });
     mkdirSync(join(objects, "info"));
     expect(checkConfiguration(root).map((f) => f.part)).toEqual(["dispatch"]);

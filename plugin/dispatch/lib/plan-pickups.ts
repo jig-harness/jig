@@ -132,6 +132,8 @@ export interface PickupInput extends ConditionalPickups {
   launches: ReadRecord[];
   /** Since when each claimed item has been idle, as the idle clock last recorded it. */
   idleSince: ReadonlyMap<string, number>;
+  /** First tick in the current run of unread open pull requests. */
+  prUnreadSince?: number;
   nowMs: number;
   /** The items an untaken continuation's scope names: a pickup of one launches apart from other items. */
   scopedItems?: ReadonlySet<string>;
@@ -793,6 +795,19 @@ function planIdle(
     });
     return;
   }
+  const unreadFor =
+    input.prOpen?.prs === null
+      ? input.nowMs - (input.prUnreadSince ?? input.nowMs)
+      : null;
+  if (unreadFor !== null && unreadFor < input.section.stalledAfterMs) {
+    plan.quiet.push({
+      target: item.key,
+      class: "claimed-unread",
+      standingNoticeKey: `${input.slug} ${stalledPickupKey(item.key, since)}`,
+      why: "open pull requests did not read this tick; whether one carries the claim cannot be told",
+    });
+    return;
+  }
   const step = relaunchStep(item, seen.latest, input);
   if (relaunched(step, item.key, plan)) return;
   plan.actions.push(
@@ -803,8 +818,13 @@ function planIdle(
       since,
       seen.pr,
       step.kind === "stall" ? step.note : null,
+      unreadFor,
     ),
   );
+}
+
+function stalledPickupKey(key: string, since: number): string {
+  return `${key} stalled, idle since ${isoFromMs(since)}`;
 }
 
 /** The stall need of a claimed item idle past `dispatch.stalled_after`, naming its launch's pull request where one is open. */
@@ -815,12 +835,15 @@ function stalledPickup(
   since: number,
   pr: LaunchPrReading,
   treeNote: string | null,
+  unreadFor: number | null,
 ): Action {
   const idle = input.nowMs - since;
   const carriage = carriageOf(item, input, pr);
   const notes = [
-    stallNote(pr),
-    carriage.kind === "stall" ? carriage.note : null,
+    unreadFor === null
+      ? stallNote(pr)
+      : `open pull requests have been unread for ${minutes(unreadFor)}`,
+    unreadFor === null && carriage.kind === "stall" ? carriage.note : null,
     treeNote,
   ].filter((n): n is string => n !== null);
   const note = notes.length === 0 ? null : notes.join("; ");
@@ -852,7 +875,7 @@ function stalledPickup(
     cause: "stalled",
     notice: pickupNotice(
       input.slug,
-      `${item.key} stalled, idle since ${isoFromMs(since)}`,
+      stalledPickupKey(item.key, since),
       `${item.key} (${item.title}): ${reason}`,
     ),
   };
