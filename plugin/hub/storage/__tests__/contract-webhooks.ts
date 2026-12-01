@@ -123,7 +123,7 @@ export const WEBHOOK_SAMPLES: Record<string, readonly WebhookSample[]> = {
   saveRedriveMark: [
     {
       partition: DIRECTORY_PARTITION,
-      input: { source: "github", reachedAt: T0 },
+      input: { source: "github", reachedAt: T0, holdFrom: null },
       searches: [],
     },
   ],
@@ -322,14 +322,15 @@ export function webhookContract(store: () => { storage: StoragePort }): void {
           .run(context(), DIRECTORY_PARTITION, saveRedriveMark, {
             source: "github",
             reachedAt,
+            holdFrom: null,
           })
           .then(value);
-      expect(await read()).toEqual({ reachedAt: null });
+      expect(await read()).toEqual({ reachedAt: null, holdFrom: null });
       expect(await save(T0)).toEqual({ moved: true });
       expect(await save(T0 - 1)).toEqual({ moved: false });
-      expect(await read()).toEqual({ reachedAt: T0 });
+      expect(await read()).toEqual({ reachedAt: T0, holdFrom: null });
       expect(await save(T0 + 1)).toEqual({ moved: true });
-      expect(await read()).toEqual({ reachedAt: T0 + 1 });
+      expect(await read()).toEqual({ reachedAt: T0 + 1, holdFrom: null });
     });
 
     test("a body is trimmed only once it was applied, and a delivery id by its arrival", async () => {

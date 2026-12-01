@@ -319,6 +319,14 @@ const saveRedriveMarkImpl = implement(
   (db, partition, { source, reachedAt, holdFrom }) => {
     if (!isTime(reachedAt))
       return refuse(saveRedriveMark.name, "reachedAt is no time");
+    const holdUpdate =
+      holdFrom === null
+        ? sql`null`
+        : sql`case when ${redriveMarks.holdFrom} is null then ${holdFrom} else min(${redriveMarks.holdFrom}, ${holdFrom}) end`;
+    const movesMark =
+      holdFrom === null
+        ? lt(redriveMarks.reachedAt, reachedAt)
+        : sql`${lt(redriveMarks.reachedAt, reachedAt)} or ${isNull(redriveMarks.holdFrom)} or ${lt(redriveMarks.holdFrom, holdFrom)}`;
     const save = db
       .insert(redriveMarks)
       .values({ partition, source, reachedAt, holdFrom })
@@ -326,8 +334,9 @@ const saveRedriveMarkImpl = implement(
         target: [redriveMarks.partition, redriveMarks.source],
         set: {
           reachedAt: sql`max(${redriveMarks.reachedAt}, ${reachedAt})`,
-          holdFrom: sql`case when ${holdFrom} is null then null when ${redriveMarks.holdFrom} is null then ${holdFrom} else min(${redriveMarks.holdFrom}, ${holdFrom}) end`,
+          holdFrom: holdUpdate,
         },
+        setWhere: movesMark,
       })
       .returning({ reachedAt: redriveMarks.reachedAt })
       .prepare();
