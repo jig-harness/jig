@@ -25,7 +25,7 @@ export interface Enrollment {
 }
 
 export interface Authorized extends Enrollment {
-  readonly kind: "host" | "watch";
+  readonly kind: "host" | "watch" | "pending";
   readonly nextExpiresAt: number | null;
 }
 
@@ -80,10 +80,15 @@ export const redeemJoin = operation<
   },
   boolean
 >("redeemJoin", "change");
-export const authenticateHost = operation<
-  { hash: string; now: number },
+type CredentialUse = { hash: string; now: number };
+export const authenticateHost = operation<CredentialUse, Authorized | null>(
+  "authenticateHost",
+  "read",
+);
+export const promoteHostCredential = operation<
+  CredentialUse,
   Authorized | null
->("authenticateHost", "change");
+>("promoteHostCredential", "change");
 export const offerRotation = operation<
   {
     host: string;

@@ -100,10 +100,17 @@ export function enrollmentSamples(
     authenticateHost: [
       inDirectory(
         { hash: "host-token", now },
+        CREDENTIAL_KEY,
+        "hub_enrollments USING INDEX hub_enrollments_watch (partition=? AND watch_hash=?)",
+        "hub_enrollments USING INDEX hub_enrollments_next (partition=? AND next_hash=?)",
+      ),
+    ],
+    promoteHostCredential: [
+      inDirectory(
+        { hash: "host-token", now },
         "hub_enrollments USING INDEX hub_enrollments_next (partition=? AND next_hash=?)",
         CREDENTIAL_KEY,
         CREDENTIAL_KEY,
-        "hub_enrollments USING INDEX hub_enrollments_watch (partition=? AND watch_hash=?)",
       ),
     ],
     offerRotation: [
@@ -161,9 +168,13 @@ export function enrollmentSamples(
             },
           ],
         },
-        searches: Array<string>(2).fill(
-          "hub_reports USING INDEX sqlite_autoindex_hub_reports_1 (partition=? AND incarnation=? AND repository=? AND kind=? AND key=?)",
-        ),
+        searches: [
+          "hub_report_checkpoints USING INDEX sqlite_autoindex_hub_report_checkpoints_1 (partition=? AND incarnation=?)",
+          "hub_report_checkpoints USING INDEX hub_report_checkpoints_retired (partition=? AND retired_at=?)",
+          ...Array<string>(2).fill(
+            "hub_reports USING INDEX sqlite_autoindex_hub_reports_1 (partition=? AND incarnation=? AND repository=? AND kind=? AND key=?)",
+          ),
+        ],
       },
     ],
   };

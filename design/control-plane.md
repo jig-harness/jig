@@ -480,6 +480,11 @@ the file modes are not.
 | Structured logs | 14 days | Long enough to read back a week's incident |
 | The audit trail (enrollment, approval, scope changes, revocation, rotations) | 1 year | Who allowed what, after the fact |
 
+The enrollment and reporting slice uses a copy's last accepted revision as
+the retention clock. A copy expires after 30 days, or 7 days after its
+incarnation was superseded when that comes sooner. The world view supplies
+the verified closing time for close-based retention.
+
 At the target load the per-repository body budget, together with the other
 retention rows, bounds each repository partition under about 200 megabytes and
 each host partition under about 100, and the directory under

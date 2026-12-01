@@ -221,8 +221,15 @@ function saveEnrollment(
   const saved = writeHubCredentials(credentials);
   if (!saved.ok) return saved;
   const configured = setHub(file, updatedText);
-  if (!configured.ok) removeHubCredentials();
-  return configured;
+  if (configured.ok) return configured;
+  const rolledBack = removeHubCredentials();
+  return rolledBack.ok
+    ? configured
+    : failed(
+        configured.failure.code,
+        `${configured.failure.reason}. ${rolledBack.failure.reason}. Run jig hub leave to retry cleanup`,
+        configured.failure,
+      );
 }
 
 /** What this host is asking to use, as named by its configured checkouts and queues. */

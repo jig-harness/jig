@@ -44,12 +44,18 @@ import {
   trimExpired,
 } from "../core/operations.ts";
 import { enrollmentOperations } from "./enrollment.ts";
-import { implement, type Implementation } from "./prepared.ts";
+import {
+  type HubDatabase,
+  implement,
+  type Implementation,
+} from "./prepared.ts";
 import { reportOperations } from "./reports.ts";
 import {
   hubEnrollmentAudit,
   hubJoinAttempts,
   hubJoins,
+  hubReportCheckpoints,
+  hubReports,
   inFlightReads,
   jobLeases,
   jobSchedules,
@@ -469,6 +475,11 @@ const TRIMMABLE: Readonly<
     }
   >
 > = {
+  hub_reports: {
+    table: hubReports,
+    partition: hubReports.partition,
+    columns: { reported_at: hubReports.reportedAt },
+  },
   hub_joins: {
     table: hubJoins,
     partition: hubJoins.partition,
@@ -491,9 +502,52 @@ const TRIMMABLE: Readonly<
   },
 };
 
+function trimRetiredReports(
+  db: HubDatabase,
+  partition: string,
+  before: number,
+  limit: number,
+) {
+  const retired = db
+    .select({ incarnation: hubReportCheckpoints.incarnation })
+    .from(hubReportCheckpoints)
+    .where(
+      and(
+        eq(hubReportCheckpoints.partition, partition),
+        lt(hubReportCheckpoints.retiredAt, before),
+      ),
+    );
+  const oldest = db
+    .select({ id: sql<number>`rowid` })
+    .from(hubReports)
+    .where(
+      and(
+        eq(hubReports.partition, partition),
+        inArray(hubReports.incarnation, retired),
+      ),
+    )
+    .limit(limit);
+  const trim = db
+    .delete(hubReports)
+    .where(inArray(sql`rowid`, oldest))
+    .returning({ id: sql<number>`rowid` })
+    .prepare();
+  return ok({
+    statements: [trim],
+    run: () => ({ deleted: trim.all().length }),
+  });
+}
+
 const trimExpiredImpl = implement(
   trimExpired,
   (db, partition, { table, column, before, limit }) => {
+    if (!isTime(before) || !Number.isSafeInteger(limit) || limit <= 0)
+      return refuse(
+        trimExpired.name,
+        "before must be whole milliseconds and limit a whole number above 0",
+      );
+    if (table === "hub_reports" && column === "retired_at")
+      return trimRetiredReports(db, partition, before, limit);
     const trimmable = Object.hasOwn(TRIMMABLE, table)
       ? TRIMMABLE[table]
       : undefined;
@@ -505,11 +559,6 @@ const trimExpiredImpl = implement(
       return refuse(
         trimExpired.name,
         `no retention rule trims ${table}.${column}`,
-      );
-    if (!isTime(before) || !Number.isSafeInteger(limit) || limit <= 0)
-      return refuse(
-        trimExpired.name,
-        "before must be whole milliseconds and limit a whole number above 0",
       );
     // The oldest expired rows of the partition, through its (partition,
     // time) index; the delete looks each up by its row id, so the subquery

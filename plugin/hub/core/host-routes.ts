@@ -11,6 +11,7 @@ import {
   authenticateHost,
   type Authorized,
   offerRotation,
+  promoteHostCredential,
   readCheckpoint,
   writeReport,
 } from "./host-operations.ts";
@@ -168,6 +169,20 @@ async function report({
     : ok(hostJson({ acknowledgement: saved.value.acknowledgement }));
 }
 
+async function authenticate(
+  ports: HostPorts,
+  context: UnitContext,
+  bearer: string,
+  now: number,
+) {
+  const run = directory(ports.storage, context);
+  const input = { hash: await hashText(bearer), now };
+  const presented = await run(authenticateHost, input);
+  return presented.ok && presented.value?.kind === "pending"
+    ? run(promoteHostCredential, input)
+    : presented;
+}
+
 function wrapHost(
   options: HostOptions,
   handler: (input: AuthContext) => Answer,
@@ -184,12 +199,11 @@ function wrapHost(
     const bearer = request.credential;
     if (!bearer || !/^[A-Za-z0-9_-]{43}$/u.test(bearer))
       return ok(codedResponse(401, "invalid-credential", AUTH_FAILURE));
-    const auth = await directory(options.ports.storage, context)(
-      authenticateHost,
-      {
-        hash: await hashText(bearer),
-        now: request.receivedAt,
-      },
+    const auth = await authenticate(
+      options.ports,
+      context,
+      bearer,
+      request.receivedAt,
     );
     if (!auth.ok) return auth;
     if (auth.value?.kind !== "host")

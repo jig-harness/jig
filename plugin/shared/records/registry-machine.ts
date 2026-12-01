@@ -456,6 +456,16 @@ export const MACHINE: RecordKind[] = [
       "The latest scoped body and replication revision for each local record the host reports to the hub. An unacknowledged revision stays available to resend, and the retained records support backfill.",
   },
   {
+    name: "hub-host-report-observation",
+    medium: "machine",
+    owner: "hub/host/report.ts",
+    at: `${DISPATCH_DIR}hub-report-observations.sqlite`,
+    table: "report_observations",
+    version: 1,
+    meaning:
+      "The latest bounded observation of each forge record this dispatcher saw while enrolled. Ticks write these while offline or while another tick sends, and a sender reads only repositories a verified hello approved.",
+  },
+  {
     name: "test-fixture-registry-names",
     medium: "machine",
     owner: "shared/fixture-registry-index.ts",

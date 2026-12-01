@@ -12,9 +12,11 @@ import {
   hostIncarnation,
   hostReportObservations,
   reportHostTick,
+  stageHostReportObservations,
 } from "../../hub/host/report.ts";
 import { hubVersion } from "../../hub/host/version.ts";
 import { isMapping } from "../../shared/config-layers.ts";
+import { errnoCode, swallow } from "../../shared/errors.ts";
 import { currentMs, isoFromMs } from "../../shared/time.ts";
 import { stateRoot, type TickReceipt } from "../receipts.ts";
 import type { MachineConfig } from "./machine-config.ts";
@@ -93,8 +95,9 @@ function readFailure(path: string): Failure | undefined {
       typeof value.code === "string"
     )
       return { since: value.since, retryAt: value.retryAt, code: value.code };
-  } catch {
-    // A missing retry record allows a probe.
+  } catch (error) {
+    if (errnoCode(error) !== "ENOENT")
+      swallow(error, "an unreadable hub retry record allows a fresh probe");
   }
   return undefined;
 }
@@ -107,12 +110,15 @@ function keepFailure(path: string, failure: Failure): void {
       flag: "wx",
     });
     renameSync(temporary, path);
-  } catch {
-    // An unwritable retry record does not hold a local tick.
+  } catch (error) {
+    swallow(error, "an unwritable hub retry record does not hold a local tick");
     try {
       rmSync(temporary, { force: true });
-    } catch {
-      // The next probe does not use this private temporary file.
+    } catch (cleanup) {
+      swallow(
+        cleanup,
+        "the next hub probe ignores this private temporary file",
+      );
     }
   }
 }
@@ -141,9 +147,19 @@ export async function beginHubTick(
     keepFailure(path, failure);
   }
 
+  const scope = hubScope(machine);
+  const observations = hostReportObservations(scope.repositories);
+  const observe: HubTick["observe"] = async (work) => {
+    try {
+      return await observations.run(work);
+    } finally {
+      const staged = stageHostReportObservations(root, observations.records);
+      if (!staged.ok && failure === undefined) stop(staged.failure.code);
+    }
+  };
   const local: HubTick = {
     status,
-    observe: (work) => work(),
+    observe,
     report: () => Promise.resolve(),
   };
   if (failure !== undefined && currentMs() < failure.retryAt) return local;
@@ -180,7 +196,6 @@ export async function beginHubTick(
   // Allow the one probe after the retry time while keeping the original failure time.
   failure = undefined;
   try {
-    const scope = hubScope(machine);
     const answer = await send("hello", {
       incarnation: hostIncarnation(root),
       ...hubVersion(),
@@ -212,33 +227,34 @@ export async function beginHubTick(
     }
     try {
       rmSync(path, { force: true });
-    } catch {
-      // A stale retry record allows a probe once its time has passed.
+    } catch (error) {
+      swallow(
+        error,
+        "the stale hub retry record permits a probe after its cooldown",
+      );
     }
     firstFailure = undefined;
-  } catch {
+  } catch (error) {
+    swallow(
+      error,
+      "the hub could not start a session, so dispatch stays local",
+    );
     stop("hello-unavailable");
     return local;
   }
 
-  const observations = hostReportObservations(hello.repositories);
   return {
     status,
-    observe: (work) => observations.run(work),
+    observe,
     async report() {
-      const reported = await reportHostTick(
-        root,
-        hello,
-        async (page) => {
-          if (spent >= TICK_MS) return null;
-          const body = await send("report", page);
-          if (isMapping(body) && validRevision(body.acknowledgement))
-            return { acknowledgement: body.acknowledgement };
-          if (failure === undefined) stop("invalid-acknowledgement");
-          return null;
-        },
-        observations.records,
-      );
+      const reported = await reportHostTick(root, hello, async (page) => {
+        if (spent >= TICK_MS) return null;
+        const body = await send("report", page);
+        if (isMapping(body) && validRevision(body.acknowledgement))
+          return { acknowledgement: body.acknowledgement };
+        if (failure === undefined) stop("invalid-acknowledgement");
+        return null;
+      });
       if (!reported.ok && failure === undefined) stop(reported.failure.code);
     },
   };

@@ -16,8 +16,15 @@ import {
   receiptPaths,
 } from "../../dispatch/receipts.ts";
 import { isMapping } from "../../shared/config-layers.ts";
+import { swallow } from "../../shared/errors.ts";
 import { withFileLock } from "../../shared/file-lock.ts";
-import { Defect, failed, ok, type Outcome } from "../../shared/outcome.ts";
+import {
+  attempt,
+  Defect,
+  failed,
+  ok,
+  type Outcome,
+} from "../../shared/outcome.ts";
 import {
   databaseInstance,
   inTransaction,
@@ -150,8 +157,8 @@ function* receiptRecords(receipt: TickReceipt): Iterable<SourceRecord> {
     exitStatus,
     release,
   } = receipt;
-  for (const repo of receipt.repos) {
-    if (repo.slug === null) continue;
+  for (const { channelStarts: _hostChannels, ...repo } of receipt.repos) {
+    if (typeof repo.slug !== "string") continue;
     yield {
       repository: repo.slug,
       kind: "receipt",
@@ -252,7 +259,8 @@ function* observedRecords(
   knownReceipts: ReadonlySet<string>,
 ): Iterable<SourceRecord> {
   const line = readLine(root);
-  if (line.ok && line.value !== null) yield* lineRecords(line.value);
+  if (!line.ok) swallow(line.failure.cause, line.failure.reason);
+  else if (line.value !== null) yield* lineRecords(line.value);
   // The current tick's receipt is only final after this report call; read
   // completed receipt files, so the next tick sends it with its final result.
   const oldestDay = isoFromMs(cutoff).slice(0, 10);
@@ -355,6 +363,88 @@ export function observeHubPull(
   }
 }
 
+function observationDb(root: string): Outcome<Database, OpenCode> {
+  return openDatabase({
+    path: join(root, "hub-report-observations.sqlite"),
+    migrations: [
+      {
+        additive: true,
+        sql: `CREATE TABLE report_observations (
+        incarnation TEXT NOT NULL,
+        repository TEXT NOT NULL,
+        kind TEXT NOT NULL,
+        key TEXT NOT NULL,
+        generation INTEGER NOT NULL,
+        body TEXT NOT NULL,
+        observed_at INTEGER NOT NULL,
+        PRIMARY KEY (incarnation, repository, kind, key)
+      );`,
+      },
+    ],
+  });
+}
+
+/** Store locally observed changes without touching the send lock or checkpoint. */
+export function stageHostReportObservations(
+  root: string,
+  records: readonly SourceRecord[],
+): Outcome<void, OpenCode | "report-unavailable"> {
+  if (records.length === 0) return ok(undefined);
+  const opened = observationDb(root);
+  if (!opened.ok) return opened;
+  return attempt(
+    "report-unavailable",
+    "could not stage the host's observations",
+    () => {
+      const incarnation = hostIncarnation(root);
+      const db = opened.value;
+      const now = currentMs();
+      inTransaction(db, () => {
+        db.query(`DELETE FROM report_observations
+        WHERE incarnation <> ? OR observed_at < ?`).run(
+          incarnation,
+          now - RETENTION_MS,
+        );
+        const put = db.query(`INSERT INTO report_observations
+        (incarnation, repository, kind, key, generation, body, observed_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT (incarnation, repository, kind, key) DO UPDATE SET
+          generation = excluded.generation, body = excluded.body,
+          observed_at = excluded.observed_at
+        WHERE excluded.observed_at >= report_observations.observed_at`);
+        for (const record of records)
+          put.run(
+            incarnation,
+            record.repository.toLowerCase(),
+            record.kind,
+            record.key,
+            record.generation,
+            JSON.stringify(record.body),
+            record.observedAt ?? now,
+          );
+      });
+    },
+  );
+}
+
+function* storedObservations(
+  db: Database,
+  incarnation: string,
+  scope: string,
+  cutoff: number,
+): Iterable<SourceRecord> {
+  const rows = db.query<
+    Omit<StoredRecord, "revision"> & { observedAt: number },
+    [string, string, number]
+  >(`SELECT repository, kind, key, generation, body, observed_at AS observedAt
+    FROM report_observations WHERE incarnation = ?
+      AND repository IN (SELECT value FROM json_each(?))
+      AND observed_at >= ?
+    ORDER BY observed_at, repository, kind, key`);
+  for (const row of rows.iterate(incarnation, scope, cutoff))
+    yield { ...row, body: JSON.parse(row.body) };
+}
+
 /** Stage all new observations before the first network call can see them. */
 function stageReports(
   outbox: Database,
@@ -362,7 +452,7 @@ function stageReports(
   root: string,
   incarnation: string,
   hello: ReportHello,
-  observed: readonly SourceRecord[],
+  captured: Database,
 ): { acknowledgement: number; oversized: boolean } {
   const repositories = [
     ...new Set(hello.repositories.map((repo) => repo.toLowerCase())),
@@ -456,7 +546,13 @@ function stageReports(
       knownReceipts,
     ))
       remember(record);
-    for (const record of observed) remember(record);
+    for (const record of storedObservations(
+      captured,
+      incarnation,
+      scope,
+      cutoff,
+    ))
+      remember(record);
     outbox
       .query(`INSERT INTO report_state (id, incarnation, revision, acknowledgement, scope)
       VALUES (1, ?, ?, ?, ?) ON CONFLICT (id) DO UPDATE SET
@@ -498,7 +594,6 @@ export async function reportHostTick(
   root: string,
   hello: ReportHello,
   call: (page: ReportPage) => Promise<{ acknowledgement: number } | null>,
-  observed: readonly SourceRecord[] = [],
 ): Promise<Outcome<void, ReportFailure>> {
   if (!Number.isSafeInteger(hello.acknowledgement) || hello.acknowledgement < 0)
     return failed(
@@ -514,13 +609,15 @@ export async function reportHostTick(
         const opened = reportDb(root);
         if (!opened.ok) return opened;
         const outbox = opened.value;
+        const captured = observationDb(root);
+        if (!captured.ok) return captured;
         const staged = stageReports(
           outbox,
           source,
           root,
           incarnation,
           hello,
-          observed,
+          captured.value,
         );
         let checkpoint = staged.acknowledgement;
         for (let count = 0; count < MAX_PAGES; count++) {

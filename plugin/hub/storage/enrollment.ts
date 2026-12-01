@@ -9,6 +9,7 @@ import {
   getIdentity,
   listHosts,
   offerRotation,
+  promoteHostCredential,
   openJoin,
   redeemJoin,
   revokeHost,
@@ -116,6 +117,44 @@ function auditedChange(
       return true;
     },
   });
+}
+
+const CREDENTIAL_COLUMN = {
+  host: hubEnrollments.credentialHash,
+  watch: hubEnrollments.watchHash,
+  pending: hubEnrollments.nextHash,
+};
+
+function credentialRead(
+  db: HubDatabase,
+  partition: string,
+  hash: string,
+  now: number,
+  kind: keyof typeof CREDENTIAL_COLUMN,
+) {
+  const expiry =
+    kind === "pending"
+      ? hubEnrollments.nextExpiresAt
+      : hubEnrollments.expiresAt;
+  return db
+    .select()
+    .from(hubEnrollments)
+    .where(
+      and(
+        eq(hubEnrollments.partition, partition),
+        eq(CREDENTIAL_COLUMN[kind], hash),
+        gt(expiry, now),
+        isNull(hubEnrollments.revokedAt),
+      ),
+    )
+    .prepare();
+}
+
+function authorized(
+  row: typeof hubEnrollments.$inferSelect,
+  kind: keyof typeof CREDENTIAL_COLUMN,
+) {
+  return { ...enrollment(row), kind, nextExpiresAt: row.nextExpiresAt };
 }
 
 export function enrollmentOperations() {
@@ -310,6 +349,25 @@ export function enrollmentOperations() {
       });
     }),
     implement(authenticateHost, (db, partition, { hash, now }) => {
+      const current = credentialRead(db, partition, hash, now, "host");
+      const watch = credentialRead(db, partition, hash, now, "watch");
+      const pending = credentialRead(db, partition, hash, now, "pending");
+      return ok({
+        statements: [current, watch, pending],
+        run: () => {
+          const row = current.get() ?? watch.get() ?? pending.get();
+          if (!row) return null;
+          const kind =
+            row.nextHash === hash
+              ? ("pending" as const)
+              : row.watchHash === hash
+                ? ("watch" as const)
+                : ("host" as const);
+          return authorized(row, kind);
+        },
+      });
+    }),
+    implement(promoteHostCredential, (db, partition, { hash, now }) => {
       const promoted = db
         .update(hubEnrollments)
         .set({
@@ -349,44 +407,15 @@ export function enrollmentOperations() {
             .where(credential),
         )
         .prepare();
-      const live = and(
-        eq(hubEnrollments.partition, partition),
-        gt(hubEnrollments.expiresAt, now),
-        isNull(hubEnrollments.revokedAt),
-      );
-      const readHost = db
-        .select()
-        .from(hubEnrollments)
-        .where(and(live, eq(hubEnrollments.credentialHash, hash)))
-        .prepare();
-      const readWatch = db
-        .select()
-        .from(hubEnrollments)
-        .where(and(live, eq(hubEnrollments.watchHash, hash)))
-        .prepare();
+      const current = credentialRead(db, partition, hash, now, "host");
       return ok({
-        statements: [promoted, log, readHost, readWatch],
+        statements: [promoted, log, current],
         run: () => {
           const rotated = promoted.get();
-          if (rotated) {
-            log.run();
-            return {
-              ...enrollment(rotated),
-              kind: "host" as const,
-              nextExpiresAt: null,
-            };
-          }
-          const row = readHost.get() ?? readWatch.get();
-          return row
-            ? {
-                ...enrollment(row),
-                kind:
-                  row.watchHash === hash
-                    ? ("watch" as const)
-                    : ("host" as const),
-                nextExpiresAt: row.nextExpiresAt,
-              }
-            : null;
+          if (rotated) log.run();
+          // Another request may have promoted the same credential first.
+          const row = rotated ?? current.get();
+          return row ? authorized(row, "host") : null;
         },
       });
     }),

@@ -98,6 +98,22 @@ export function readHubCredentials(
       ? ok(null)
       : failed("unreadable", "cannot open the host's hub credentials");
   }
+  const credentials = readCredentialFile(fd);
+  try {
+    closeSync(fd);
+  } catch {
+    if (credentials.ok)
+      return failed(
+        "unreadable",
+        "cannot close the host's hub credentials file",
+      );
+  }
+  return credentials;
+}
+
+function readCredentialFile(
+  fd: number,
+): Outcome<HubCredentials, "unreadable" | "invalid"> {
   try {
     const stat = fstatSync(fd);
     if (
@@ -114,8 +130,6 @@ export function readHubCredentials(
     return decodeCredentials(value);
   } catch {
     return failed("unreadable", "cannot read the host's hub credentials");
-  } finally {
-    closeSync(fd);
   }
 }
 

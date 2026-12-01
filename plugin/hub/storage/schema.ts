@@ -193,6 +193,10 @@ export const hubReportCheckpoints = sqliteTable(
     partition: text("partition").notNull(),
     incarnation: text("incarnation").notNull(),
     acknowledgement: integer("acknowledgement").notNull(),
+    retiredAt: integer("retired_at"),
   },
-  (t) => [primaryKey({ columns: [t.partition, t.incarnation] })],
+  (t) => [
+    primaryKey({ columns: [t.partition, t.incarnation] }),
+    index("hub_report_checkpoints_retired").on(t.partition, t.retiredAt),
+  ],
 );

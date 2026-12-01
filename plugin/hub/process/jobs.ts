@@ -14,7 +14,7 @@ import type { HubPorts } from "../core/ports.ts";
 import type { JobHandler } from "../core/scheduling.ts";
 import { TRIM_JOB, trimmingHandler } from "../core/trimming.ts";
 import { gt } from "../../shared/vendor/drizzle.mjs";
-import { inFlightReads } from "../storage/schema.ts";
+import { hubReportCheckpoints, inFlightReads } from "../storage/schema.ts";
 import { BACKUP_JOB, backupEnrollment } from "./backup.ts";
 import type { HubSqlite } from "./sqlite.ts";
 
@@ -37,14 +37,22 @@ function listBatch(
 ): Outcome<string[], "unavailable"> {
   try {
     return ok(
-      sqlite.db
-        .selectDistinct({ partition: inFlightReads.partition })
-        .from(inFlightReads)
-        .where(gt(inFlightReads.partition, after))
-        .orderBy(inFlightReads.partition)
-        .limit(LISTING_BATCH)
-        .all()
-        .map((row) => row.partition),
+      [
+        ...new Set(
+          [inFlightReads, hubReportCheckpoints].flatMap((table) =>
+            sqlite.db
+              .selectDistinct({ partition: table.partition })
+              .from(table)
+              .where(gt(table.partition, after))
+              .orderBy(table.partition)
+              .limit(LISTING_BATCH)
+              .all()
+              .map(({ partition }) => partition),
+          ),
+        ),
+      ]
+        .sort()
+        .slice(0, LISTING_BATCH),
     );
   } catch (thrown) {
     const message = thrown instanceof Error ? thrown.message : String(thrown);
@@ -62,8 +70,7 @@ function listBatch(
 
 export const JOB_NAMES: readonly string[] = [TRIM_JOB, BACKUP_JOB];
 
-/** The process store discovers partitions from in-flight reads, the only table
- * with a retention rule. Add each new retained table to this listing.
+/** The process store discovers partitions from in-flight reads and report checkpoints.
  * A partition created after the listing is picked up on the next sweep.
  */
 export function jobHandlers(

@@ -1,5 +1,6 @@
 import { chmodSync, renameSync, rmSync } from "node:fs";
 import { dirname, join } from "node:path";
+import { dropped } from "../../shared/dropped.ts";
 import { attempt, type Outcome } from "../../shared/outcome.ts";
 import { DAY_MS } from "../core/host-wire.ts";
 import { type HubSqlite, openHubSqlite } from "./sqlite.ts";
@@ -18,7 +19,10 @@ export function backupEnrollment(sqlite: HubSqlite): Outcome<string> {
   const target = join(directory, BACKUP_FILE);
   const scratch = join(directory, `.${BACKUP_FILE}.${crypto.randomUUID()}`);
   const opened = openHubSqlite(scratch);
-  if (!opened.ok) return opened;
+  if (!opened.ok) {
+    removeScratch(scratch);
+    return opened;
+  }
   const copy = opened.value;
   const made = attempt(
     "unavailable",
@@ -42,7 +46,27 @@ export function backupEnrollment(sqlite: HubSqlite): Outcome<string> {
       return target;
     },
   );
-  copy.close();
-  rmSync(scratch, { force: true });
+  if (!made.ok) {
+    const closed = attempt(
+      "unavailable",
+      "could not close the enrollment backup",
+      () => copy.close(),
+    );
+    if (!closed.ok)
+      dropped(closed.failure, "the backup's original failure is preserved");
+    removeScratch(scratch);
+  }
   return made;
+}
+
+function removeScratch(scratch: string): void {
+  for (const suffix of ["", "-wal", "-shm"]) {
+    const removed = attempt(
+      "unavailable",
+      "could not remove the incomplete enrollment backup",
+      () => rmSync(scratch + suffix, { force: true }),
+    );
+    if (!removed.ok)
+      dropped(removed.failure, "the backup's original failure is preserved");
+  }
 }

@@ -187,8 +187,11 @@ daily. Run `jig hub backup` as the hub's user to write a backup immediately.
 The command prints the path to `enrollment-backup.sqlite` in the configured
 database directory. Keep a copy off the hub in storage accessible only to
 its operator. The backup holds the private identity key and credential
-hashes. The settings file is backed up separately, encrypted. Hosts replay
-their reports when the hub has lost their report checkpoints.
+hashes. The settings file is backed up separately, encrypted.
+
+Copied report bodies expire 30 days after their last accepted revision.
+A host's previous incarnation expires after 7 days when its replacement
+begins reporting. A restored hub requests a replay of retained records.
 
 ## Rotation
 

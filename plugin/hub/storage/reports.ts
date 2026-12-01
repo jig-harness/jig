@@ -1,22 +1,33 @@
 import { ok } from "../../shared/outcome.ts";
-import { and, eq, or, sql } from "../../shared/vendor/drizzle.mjs";
+import { and, eq, isNull, or, sql } from "../../shared/vendor/drizzle.mjs";
 import { readCheckpoint, writeReport } from "../core/host-operations.ts";
-import { implement } from "./prepared.ts";
+import { type HubDatabase, implement } from "./prepared.ts";
 import { hubReportCheckpoints, hubReports } from "./schema.ts";
+
+function checkpointQuery(
+  db: HubDatabase,
+  partition: string,
+  incarnation: string,
+) {
+  return db
+    .select({
+      acknowledgement: hubReportCheckpoints.acknowledgement,
+      retiredAt: hubReportCheckpoints.retiredAt,
+    })
+    .from(hubReportCheckpoints)
+    .where(
+      and(
+        eq(hubReportCheckpoints.partition, partition),
+        eq(hubReportCheckpoints.incarnation, incarnation),
+      ),
+    )
+    .prepare();
+}
 
 export function reportOperations() {
   return [
     implement(readCheckpoint, (db, partition, { incarnation }) => {
-      const read = db
-        .select({ acknowledgement: hubReportCheckpoints.acknowledgement })
-        .from(hubReportCheckpoints)
-        .where(
-          and(
-            eq(hubReportCheckpoints.partition, partition),
-            eq(hubReportCheckpoints.incarnation, incarnation),
-          ),
-        )
-        .prepare();
+      const read = checkpointQuery(db, partition, incarnation);
       return ok({
         statements: [read],
         run: () => read.get()?.acknowledgement ?? null,
@@ -43,6 +54,18 @@ export function reportOperations() {
         ]),
       );
       const acknowledgement = records.at(-1)?.revision ?? 0;
+      const seen = checkpointQuery(db, partition, incarnation);
+      const retire = db
+        .update(hubReportCheckpoints)
+        .set({ retiredAt: now })
+        .where(
+          and(
+            eq(hubReportCheckpoints.partition, partition),
+            isNull(hubReportCheckpoints.retiredAt),
+            sql`${hubReportCheckpoints.incarnation} <> ${incarnation}`,
+          ),
+        )
+        .prepare();
       const old = db
         .select({
           repository: hubReports.repository,
@@ -100,8 +123,10 @@ export function reportOperations() {
         })
         .prepare();
       return ok({
-        statements: [old, write, checkpoint],
+        statements: [seen, old, retire, write, checkpoint],
         run: () => {
+          const prior = seen.get();
+          if (prior?.retiredAt != null) return { stale: true } as const;
           if (
             old
               .all()
@@ -113,6 +138,14 @@ export function reportOperations() {
           ) {
             return { stale: true } as const;
           }
+          if (prior && acknowledgement <= prior.acknowledgement)
+            return { stale: false, acknowledgement } as const;
+          if (
+            prior &&
+            records.some(({ revision }) => revision <= prior.acknowledgement)
+          )
+            return { stale: true } as const;
+          if (!prior) retire.run();
           write.run();
           checkpoint.run();
           return { stale: false, acknowledgement } as const;
