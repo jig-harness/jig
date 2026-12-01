@@ -2,6 +2,7 @@
 import { isRecord } from "../../shared/guards.ts";
 import { failed, ok } from "../../shared/outcome.ts";
 import { ghRepoEnv } from "../../skills/drive-pr/scripts/lib/proc.ts";
+import { bodyLinker } from "../../skills/do-item/scripts/lib/linked-pr.ts";
 import type { ReadRecord } from "./launches.ts";
 import type { RepoObservation } from "./tick-observe.ts";
 import { mentionedKeys, workLinks } from "./work-links.ts";
@@ -114,12 +115,7 @@ export async function linkedPullRequests(
       "unreadable",
       "the item's pull requests did not read in full (limit 50)",
     );
-  const prs: Array<
-    LinkedPullRequest & {
-      body: string;
-      closing: ReadonlyArray<{ number: number; repository: string }> | null;
-    }
-  > = [];
+  const prs: PullCandidate[] = [];
   const append = (p: unknown): EvidenceRead<null> => {
     if (
       !isRecord(p) ||
@@ -222,25 +218,61 @@ export async function linkedPullRequests(
     const appended = append(candidate.value);
     if (!appended.ok) return appended;
   }
+  return ok(matchingPulls(prs, handoffNumbers, keys, target, observation));
+}
+
+type PullCandidate = LinkedPullRequest & {
+  body: string;
+  closing: ReadonlyArray<{ number: number; repository: string }> | null;
+};
+
+function matchingPulls(
+  prs: readonly PullCandidate[],
+  handoffNumbers: ReadonlySet<number>,
+  keys: NonNullable<RepoObservation["join"]["keys"]>,
+  target: string,
+  observation: RepoObservation,
+): LinkedPullRequest[] {
+  const { repo } = observation.opened;
   const links = workLinks(prs, {
     keys,
     branchPattern: observation.join.branchPattern,
     repository: repo.slug,
     issueRepository: observation.tracked.issueRepository,
   });
-  return ok(
-    prs
-      .filter(
-        (p) =>
-          links.itemsOf(p.number)?.includes(target) ||
-          handoffNumbers.has(p.number) ||
-          ((!keys.sharesPullRequestNumbers ||
-            observation.tracked.issueRepository?.toLowerCase() ===
-              repo.slug.toLowerCase()) &&
-            mentionedKeys(p.body, keys).includes(target)),
-      )
-      .map(({ body: _body, ...p }) => p),
+  const direct = bodyLinker(target, {
+    repository: repo.slug,
+    keySource: keys.source,
+    trackerRepository: observation.tracked.issueRepository ?? undefined,
+  });
+  const matchesMention = mentionMatcher(
+    keys,
+    target,
+    repo.slug,
+    observation.tracked.issueRepository,
   );
+  return prs
+    .filter(
+      (p) =>
+        links.itemsOf(p.number)?.includes(target) ||
+        direct(p.body) ||
+        handoffNumbers.has(p.number) ||
+        matchesMention(p.body),
+    )
+    .map(({ body: _body, ...p }) => p);
+}
+
+/** Bare numbers refer to the pull request's own repository. */
+function mentionMatcher(
+  keys: NonNullable<RepoObservation["join"]["keys"]>,
+  target: string,
+  repo: string,
+  issues: string | null,
+): (body: string) => boolean {
+  const match =
+    !keys.sharesPullRequestNumbers ||
+    issues?.toLowerCase() === repo.toLowerCase();
+  return (body) => match && mentionedKeys(body, keys).includes(target);
 }
 
 function escapeRegExp(value: string): string {

@@ -222,6 +222,26 @@ describe("steward evidence readers", () => {
         },
       ],
     });
+    const external = await linkedPullRequests(
+      "#7",
+      {
+        ...observation,
+        tracked: {
+          ...observation.tracked,
+          issueRepository: "tracker-org/issues",
+        },
+      },
+      [],
+      () => null,
+      async () =>
+        ok([
+          pr(15, "OPEN", "Refs tracker-org/issues#7"),
+          pr(16, "OPEN", "Refs #7"),
+          pr(17, "OPEN", "Refs other-org/issues#7"),
+        ]),
+    );
+    expect(external).toMatchObject({ ok: true, value: [{ number: 15 }] });
+
     expect(
       await linkedPullRequests(
         "#7",

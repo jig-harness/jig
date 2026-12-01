@@ -98,6 +98,18 @@ export const STEWARD_RECORD_SHAPES = {
       uniqueItems: true,
     }),
   }),
+  settle: s.union([
+    record("settle", {
+      action: s.literal("link"),
+      target: STEWARD_TEXT_SHAPE,
+      pr: PR_TARGET_SHAPE,
+    }),
+    record("settle", {
+      action: s.literal("release"),
+      target: STEWARD_TEXT_SHAPE,
+      pr: s.literal(null),
+    }),
+  ]),
   cause: record("cause", {
     record: STEWARD_TEXT_SHAPE,
     cause: s.enum(Object.keys(STEWARD_CAUSE_VALUES) as Cause[]),

@@ -182,7 +182,7 @@ const FIELDS: Readonly<Record<string, FieldSpec>> = {
     required: true,
     identifies: false,
     description:
-      "The record kind a field or a cause belongs to (rearm, resume, need, facet, order or cause), and a record kind's own name; null for the registry's kind, a field every kind carries and a bound.",
+      "The record kind a field or a cause belongs to, and a record kind's own name; null for the registry's kind, a field every kind carries and a bound.",
   },
   name: {
     type: "string",

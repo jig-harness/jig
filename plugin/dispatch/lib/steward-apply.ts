@@ -8,6 +8,7 @@ import { applyStewardCause } from "./steward-causes.ts";
 import { applyStewardFacet } from "./steward-facets.ts";
 import { projectStewardNeed } from "./steward-needs.ts";
 import { resumeSteward } from "./steward-resume.ts";
+import { applyStewardSettle, replaySettle } from "./steward-settle.ts";
 import {
   claimStewardRecord,
   markStewardEffect,
@@ -188,7 +189,12 @@ async function applyOne(
 ): Promise<void> {
   if (kept.value.kind === "order") return;
   if (kept.effect === "refused") return;
-  if (kept.value.kind !== "need" && !availableRecord(state, kept)) return;
+  if (
+    kept.value.kind !== "need" &&
+    !replaySettle(kept) &&
+    !availableRecord(state, kept)
+  )
+    return;
   const digest = readStewardDigest(kept.run, state.root);
   if (!digest.ok) {
     observation.opened.report.unplaced.push({
@@ -226,6 +232,14 @@ async function applyOne(
       );
     case "facet":
       return applyFacet(state, observation, kept, kept.value, digest.value);
+    case "settle":
+      return applyStewardSettle(
+        state,
+        observation,
+        kept,
+        kept.value,
+        digest.value,
+      );
     case "cause":
       return applyStewardCause(state, observation, kept, kept.value);
     case "rearm":

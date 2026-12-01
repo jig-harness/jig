@@ -62,6 +62,8 @@ export interface StewardDigest {
   repo: string;
   /** The judgment backlog the pass was started on; absent from a digest kept before the trigger read it. */
   backlog?: BacklogMember[];
+  /** Widened kinds this host permitted when this pass started. */
+  remit?: string[];
   drives: DrivenPr[];
   /** The needs with no framing: the only targets a `need` record may name. */
   needs: Action[];
@@ -137,6 +139,22 @@ export function recordBelongsToDigest(
     case "order":
       return record.targets.every((target) =>
         digest.queue.some((issue) => issue.identifier === target),
+      );
+    case "settle":
+      return (
+        (digest.backlog ?? []).some(
+          (member) =>
+            member.kind === "stalled" && member.target === record.target,
+        ) &&
+        (record.action === "release" ||
+          (digest.targets ?? []).some(
+            (target) =>
+              target.target === record.target &&
+              target.pullRequests.ok &&
+              target.pullRequests.value.some(
+                (pr) => `PR #${pr.number}` === record.pr,
+              ),
+          ))
       );
     case "cause":
       return (digest.unreported ?? []).some(
@@ -424,29 +442,49 @@ export function submitStewardRecords(
 ): Outcome<SubmitStewardResult, "invalid" | "unreadable"> {
   const checked = checkedRecords(value);
   if (!checked.ok) return checked;
-  return attempt("unreadable", "the steward records could not be kept", () => {
-    const db = stateDb(root);
-    return inTransaction(db, () => {
-      const row = db
-        .query("SELECT submitted, digest FROM steward_runs WHERE id = ?")
-        .get(run) as { submitted: number; digest: string } | null;
-      if (row === null) return "missing-run" as const;
-      if (row.submitted) return "already-submitted" as const;
-      const kept = keptDigest(row.digest);
-      const refused = kept?.refused ?? [];
-      for (const record of checked.value.filter(
-        (r) => !refusedAgain(r, refused, kept),
-      ))
+  const submitted = attempt(
+    "unreadable",
+    "the steward records could not be kept",
+    () => {
+      const db = stateDb(root);
+      return inTransaction(db, () => {
+        const row = db
+          .query("SELECT submitted, digest FROM steward_runs WHERE id = ?")
+          .get(run) as { submitted: number; digest: string } | null;
+        if (row === null) return "missing-run" as const;
+        if (row.submitted) return "already-submitted" as const;
+        const kept = keptDigest(row.digest);
+        for (const record of checked.value) {
+          if (record.kind !== "settle") continue;
+          if (!kept?.remit?.includes("settle"))
+            return {
+              refusal: "the host did not enable settle for this steward run",
+            };
+          if (!recordBelongsToDigest(record, kept))
+            return {
+              refusal:
+                "the settle record names a target outside its own digest",
+            };
+        }
+        const refused = kept?.refused ?? [];
+        for (const record of checked.value.filter(
+          (r) => !refusedAgain(r, refused, kept),
+        ))
+          db.query(
+            "INSERT INTO steward_records (run, repo, value) SELECT id, repo, ? FROM steward_runs WHERE id = ?",
+          ).run(JSON.stringify(record), run);
+        db.query("UPDATE steward_runs SET submitted = 1 WHERE id = ?").run(run);
         db.query(
-          "INSERT INTO steward_records (run, repo, value) SELECT id, repo, ? FROM steward_runs WHERE id = ?",
-        ).run(JSON.stringify(record), run);
-      db.query("UPDATE steward_runs SET submitted = 1 WHERE id = ?").run(run);
-      db.query(
-        "UPDATE launches SET result = 'done', result_at = ? WHERE id = ? AND result IS NULL",
-      ).run(currentIso(), run);
-      return "submitted" as const;
-    });
-  });
+          "UPDATE launches SET result = 'done', result_at = ? WHERE id = ? AND result IS NULL",
+        ).run(currentIso(), run);
+        return "submitted" as const;
+      });
+    },
+  );
+  if (!submitted.ok) return submitted;
+  return typeof submitted.value === "string"
+    ? ok(submitted.value)
+    : failed("invalid", submitted.value.refusal);
 }
 /** The digest a run kept; none when it does not read. */
 function keptDigest(digest: string): StewardDigest | null {
@@ -634,4 +672,26 @@ export function releaseStewardRecord(id: number, root = stateRoot()): void {
       "UPDATE steward_records SET applied = 0 WHERE id = ? AND effect IS NULL",
     )
     .run(id);
+}
+
+/** Finish a persisted effect, or return it to the queue, while the same pending effect is kept. */
+export function replaceStewardEffect(
+  id: number,
+  previous: string,
+  effect: string | null,
+  root = stateRoot(),
+): boolean {
+  return (
+    stateDb(root)
+      .query(
+        "UPDATE steward_records SET applied = ?, effect = ?, effect_at_ms = ? WHERE id = ? AND effect = ?",
+      )
+      .run(
+        effect === null ? 0 : 1,
+        effect,
+        effect === null ? null : currentMs(),
+        id,
+        previous,
+      ).changes === 1
+  );
 }

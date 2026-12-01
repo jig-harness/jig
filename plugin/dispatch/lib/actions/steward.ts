@@ -624,6 +624,7 @@ async function digestOf(
     version: 1,
     repo: repo.slug,
     backlog: backlog.members,
+    remit: state.machine.steward?.remit ?? [],
     drives: observation.drives.map((pr) => ({
       ...pr,
       evidence: { ...pr.evidence, stewardFacts: factsOf(pr) },

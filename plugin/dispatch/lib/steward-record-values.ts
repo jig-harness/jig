@@ -27,7 +27,7 @@ export interface StewardValue {
 /** One field of a steward record. */
 export interface StewardField extends StewardValue {
   /** The JSON type of the field's value. */
-  readonly type: "string" | "integer or string" | "string[]";
+  readonly type: "string" | "integer or string" | "string[]" | "string or null";
 }
 
 /** A record kind: what the tick does with it, and its own fields beside `kind` and `reason`. */
@@ -45,7 +45,7 @@ export const STEWARD_COMMON_FIELDS = {
   reason: {
     type: "string",
     meaning:
-      "Why the steward proposes the record, in its own words. The tick carries it as the reason of what it does: beside a framed need's ask, on a facet's proposal comment, on a re-arm's receipt. It is text a pass wrote after reading untrusted evidence, so a program never acts on it.",
+      "Why the steward proposes the record, in its own words. A settle reason stays in the host's state database. Other records may carry it beside a framed need's ask, on a facet's proposal comment, or on a re-arm's receipt. The steward writes it after reading untrusted evidence, so a program never acts on it.",
   },
 } as const satisfies Readonly<Record<string, StewardField>>;
 
@@ -131,6 +131,26 @@ export const STEWARD_RECORD_KINDS = {
         type: "string[]",
         meaning:
           "The tied issues' keys in the order proposed, each in the digest's queue and none twice.",
+      },
+    },
+  },
+  settle: {
+    meaning:
+      "Propose linking a stalled pickup to an open pull request or releasing a stale claim. The tick checks the host remit, repository autonomy and current evidence before changing tracker state. The reason is kept on the host.",
+    fields: {
+      action: {
+        type: "string",
+        meaning: "Which change to propose, either `link` or `release`.",
+      },
+      target: {
+        type: "string",
+        meaning:
+          "The item key of a stalled pickup in the digest's judgment backlog.",
+      },
+      pr: {
+        type: "string or null",
+        meaning:
+          "For a link, a pull request in the target's digest evidence, as `PR #<number>`. For a release, null.",
       },
     },
   },

@@ -523,8 +523,7 @@ finishes and can see what it judges:
    without submitting, over a week on the owner host (#953). The
    trigger runs on a backlog of unjudged items (#924), and an unapplied
    proposal is accounted for (#925).
-2. Then `settle` (#954), `redrive` (#955) and
-   `rerun-checks` (#956), in any order.
+2. Then `redrive` (#955) and `rerun-checks` (#956), in either order.
 
 **Its boundaries stay.** It never launches work, merges, answers a registry
 park, re-arms a drive a person stopped or held, writes a tracker item's
@@ -590,8 +589,7 @@ One pull request per issue; each is usable alone. The epic,
 3. **Settle pickups mechanically.** #948, #949,
    #950, #951, #952.
 4. **The steward's digest and its no-result rate**, first:
-   #953, with #924 and #925. Then #954, #955 and
-   #956, each blocked by #953.
+   #953, with #924 and #925. Then #955 and #956, each blocked by #953.
 5. **One need per release.** #957, #958, #722.
 6. **Re-drives: configuration and diagnosis.** #959,
    #960, #607, #961, #962, #560, #524,
@@ -600,7 +598,7 @@ One pull request per issue; each is usable alone. The epic,
 8. **The follow-up's routine classes as configuration.** #965.
 
 Steps 1 to 3 are independent and may run side by side; step 4's first
-issue may start at once, and its other three wait on it. #944 waits
+issue may start at once, and its later issues wait on it. #944 waits
 on #884, whose health check it reads.
 
 ## Left out

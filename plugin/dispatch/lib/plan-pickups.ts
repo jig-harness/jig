@@ -867,6 +867,9 @@ function stalledPickup(
       title: item.title,
       state: item.state,
       idleSince: isoFromMs(since),
+      ...(item.updatedAt === undefined
+        ? {}
+        : { claimUpdatedAt: item.updatedAt }),
       ...(held.kind === "free" && held.evidence !== null
         ? { finishedSessions: held.evidence }
         : {}),

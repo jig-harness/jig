@@ -235,7 +235,7 @@ async function doneFollowup(
 }
 
 /** The state a pickup starts from, as the tracker names it; `null` when the section names none the tracker knows. */
-function startState(section: DispatchSection): CanonicalState | null {
+export function startState(section: DispatchSection): CanonicalState | null {
   const first = section.states[0];
   return (CANONICAL_STATES as readonly string[]).includes(first ?? "")
     ? (first as CanonicalState)
@@ -244,9 +244,10 @@ function startState(section: DispatchSection): CanonicalState | null {
 
 /** Mark the ended pickup record `id` released, so the item is launched again; why it could not be, or `null`. */
 export function releaseRecord(
-  inputs: StationInputs,
+  inputs: Pick<StationInputs, "repo" | "root">,
   item: string,
   id: string,
+  whole = true,
 ): string | null {
   const root = inputs.root ?? stateRoot();
   const ended = readEnded(id, root);
@@ -264,7 +265,7 @@ export function releaseRecord(
   // whole-batch question, the members that question held and the pass never claimed; otherwise its siblings keep
   // the question they wait on.
   const settled =
-    wholeBatchQuestion(ended) && item === record.item
+    whole && wholeBatchQuestion(ended) && item === record.item
       ? members.filter((m) => m === item || !pickupClaimed(record, m))
       : [item];
   const released = [...new Set([...(record.releasedItems ?? []), ...settled])];

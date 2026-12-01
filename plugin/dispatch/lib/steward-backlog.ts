@@ -62,7 +62,7 @@ function text(action: Action, field: string): string | null {
 }
 
 /** The facts that make a need this occurrence: a new stop, question or stall is a new member. */
-function needFacts(action: Action): string {
+export function needFacts(action: Action): string {
   const e = action.evidence;
   return JSON.stringify([
     action.cause ?? null,
@@ -75,6 +75,7 @@ function needFacts(action: Action): string {
     e.generation ?? null,
     e.idleSince ?? null,
     e.marker ?? null,
+    ...(action.cause === "stalled" ? [e.claimUpdatedAt ?? null] : []),
   ]);
 }
 
