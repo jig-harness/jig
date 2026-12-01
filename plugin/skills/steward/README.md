@@ -41,6 +41,11 @@ refusal that depends on something that can change leaves the pass offered:
 the autonomy policy's human-decision classes, or a pass the steward named
 that is not in its digest or has not ended.
 
+When the tick refuses a rearm, it records the reason on the proposal and
+in the tick receipt. Later digests show the refusal while the checked drive
+facts still hold, and the steward skips another proposal with the same
+target and facts.
+
 Before filling a field, the tick re-reads the assignment and the field after
 recording its proposal. A value found nonempty is preserved. Tracker APIs
 do not combine that check and the write into one operation: a human edit
