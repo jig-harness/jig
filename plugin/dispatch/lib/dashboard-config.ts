@@ -39,7 +39,7 @@ export interface DashboardActs {
 }
 
 /** The dashboard's address; `null` when the file names none. */
-export function dashboard(value: unknown): Checked<Listen | null> {
+function dashboard(value: unknown): Checked<Listen | null> {
   if (value === undefined || value === null) return ok(null);
   if (!isMapping(value)) return invalid("dashboard must be a mapping");
   const known = only(value, DASHBOARD_KEYS, "dashboard");
@@ -54,7 +54,7 @@ export function dashboard(value: unknown): Checked<Listen | null> {
 }
 
 /** Whether the dashboard demands its token. Turning it off is accepted only where nothing but a front on this host can reach the port. */
-export function dashboardRequireToken(value: unknown): Checked<boolean> {
+function dashboardRequireToken(value: unknown): Checked<boolean> {
   const listen = dashboard(value);
   if (!listen.ok) return listen;
   const required = flag(
@@ -71,7 +71,7 @@ export function dashboardRequireToken(value: unknown): Checked<boolean> {
 }
 
 /** The front host names a tokenless dashboard also answers to. */
-export function dashboardAllowedHosts(value: unknown): Checked<string[]> {
+function dashboardAllowedHosts(value: unknown): Checked<string[]> {
   const listed = isMapping(value) ? value.allowed_hosts : undefined;
   if (listed === undefined || listed === null) return ok([]);
   if (!Array.isArray(listed))
@@ -92,7 +92,7 @@ export function dashboardAllowedHosts(value: unknown): Checked<string[]> {
  * nor infers how far it reaches. Only a tokenless dashboard or one with a
  * private socket has a front to name.
  */
-export function dashboardFront(
+function dashboardFront(
   value: unknown,
   requireToken: boolean,
   hasSocket = false,
@@ -124,7 +124,7 @@ export function dashboardFront(
  * target: an absolute path short enough for a socket address, beside a
  * `dashboard.listen`, which the reader is configured and installed by.
  */
-export function dashboardSocket(
+function dashboardSocket(
   value: unknown,
   listen: Listen | null,
 ): Checked<string | null> {
@@ -147,7 +147,7 @@ export function dashboardSocket(
  * the only listener the act route is on, and `dashboard.front`, the origin
  * an act must come from; `null`, and no act route, when the file names none.
  */
-export function dashboardActs(
+function dashboardActs(
   value: unknown,
   socket: string | null,
   front: string | null,
