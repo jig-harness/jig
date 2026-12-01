@@ -38,6 +38,7 @@ test.skipIf(
     mkdirSync(join(repo, ".config/worktree-hooks"), { recursive: true });
     const hook = join(repo, ".config/worktree-hooks/remove");
     writeFileSync(hook, '#!/bin/sh\\nif [ -f ' + JSON.stringify(flag) + ' ]; then printf malformed > "$(git rev-parse --git-dir)/jig-process-owner.json"; fi\\n'); chmodSync(hook, 0o755);
+    writeFileSync(join(repo, ".gitignore"), ".context/\\n");
     command(["git", "add", "."]); command(["git", "commit", "-m", "initial"]);
     command(["git", "remote", "add", "origin", "fakeforge:acme/app.git"]); command(["git", "push", "origin", "main"]);
     command(["git", "fetch", "origin"]);
@@ -89,6 +90,18 @@ test.skipIf(
     if (resource.details.runtime !== "process") throw Error("not process runtime");
     const prove = async (state) => { const proof = await kind.prove(resource); if (proof.state !== state) throw Error(JSON.stringify(proof)); return proof; };
     await prove("dead");
+    mkdirSync(join(tree, ".context", "batch"), { recursive: true });
+    writeFileSync(join(tree, ".context", "threads.json"), "[]");
+    writeFileSync(join(tree, ".context", "batch", "notes"), "working notes");
+    await prove("dead");
+    for (const name of ["unfiled", "facet-move", "scout-findings.md"]) {
+      const kept = join(tree, ".context", name);
+      mkdirSync(kept);
+      writeFileSync(join(kept, "record"), "retained work");
+      const proof = await prove("finding");
+      if (!proof.reason.includes(".context/" + name)) throw Error(JSON.stringify(proof));
+      rmSync(kept, { recursive: true });
+    }
     db.query("UPDATE launches SET exit = NULL WHERE id = ?").run(id); await prove("unverified"); await refusedOverlap("launch");
     db.query("UPDATE launches SET exit = ?, claim = ? WHERE id = ?").run(JSON.stringify(exit), JSON.stringify({ ...identity, claimedAt: record.createdAt }), id); await prove("unverified"); await refusedOverlap("a recorded process is alive");
     const handoff = { ...claim, supervision: { supervisor: null, child: null } };

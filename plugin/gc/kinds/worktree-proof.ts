@@ -26,7 +26,11 @@ import {
   type WorktreeEvidence,
   type WorktreeRequest,
 } from "./worktree-evidence.ts";
-import { classifyIgnored, type IgnoredContent } from "./worktree-ignored.ts";
+import {
+  classifyIgnored,
+  retainedContextPath,
+  type IgnoredContent,
+} from "./worktree-ignored.ts";
 import {
   archiveIgnored,
   measure,
@@ -410,7 +414,8 @@ async function attachedDrive(
 /** The worktree's ignored content, as git lists it and the rules account for it. */
 async function ignoredContentOf(
   path: string,
-  regenerablePaths?: readonly string[],
+  regenerablePaths: readonly string[] | undefined,
+  processOwned: boolean,
 ): Promise<Outcome<IgnoredContent>> {
   const ignored = await git(path, [
     "ls-files",
@@ -426,7 +431,14 @@ async function ignoredContentOf(
   ]);
   if (!ignored.ok) return ignored;
   const entries = ignored.value.split("\0").filter((entry) => entry !== "");
-  const unlinked = classifyIgnored(path, entries, undefined, regenerablePaths);
+  const unlinked = classifyIgnored(
+    path,
+    entries,
+    undefined,
+    regenerablePaths,
+    undefined,
+    processOwned,
+  );
   // Only content the other rules leave can hold a link to tracked content,
   // so the listing of what HEAD tracks is read only then. Without it every
   // link stays content no rule accounts for, which keeps the worktree.
@@ -439,6 +451,7 @@ async function ignoredContentOf(
     undefined,
     regenerablePaths,
     tracked.value,
+    processOwned,
   );
 }
 /**
@@ -491,11 +504,16 @@ async function localEvidence(
   path: string,
   admin: string,
   coordinated: boolean,
-  regenerablePaths?: readonly string[],
+  regenerablePaths: readonly string[] | undefined,
+  processOwned: boolean,
 ): Promise<Outcome<WorktreeEvidence>> {
   const tracked = await trackedState(path, admin);
   if (!tracked.ok) return tracked;
-  const ignoredContent = await ignoredContentOf(path, regenerablePaths);
+  const ignoredContent = await ignoredContentOf(
+    path,
+    regenerablePaths,
+    processOwned,
+  );
   if (!ignoredContent.ok) return ignoredContent;
   return ok({
     ...tracked.value,
@@ -633,7 +651,12 @@ function legacyArchivePlan(
   legacy: LegacyPolicy | undefined,
 ): Outcome<Proof | null> {
   const other = facts.ignoredContent.other;
-  if (other.length === 0 || legacy === undefined || legacy.maxBytes === 0)
+  if (
+    other.length === 0 ||
+    legacy === undefined ||
+    legacy.maxBytes === 0 ||
+    (facts.processOwned && other.some(retainedContextPath))
+  )
     return ok(null);
   const created = worktreeCreatedAt(admin);
   if (!created.ok || created.value >= legacy.since) return ok(null);
@@ -659,8 +682,9 @@ export async function preserveLegacyContent(
   legacy: LegacyPolicy | undefined,
   deadline: number,
   regenerablePaths?: readonly string[],
+  processOwned = false,
 ): Promise<Outcome<Archived | null>> {
-  const content = await ignoredContentOf(path, regenerablePaths);
+  const content = await ignoredContentOf(path, regenerablePaths, processOwned);
   if (!content.ok) return content;
   const other = content.value.other;
   if (other.length === 0) return ok(null);
@@ -668,7 +692,12 @@ export async function preserveLegacyContent(
     "unpreserved",
     `kept: ignored local content (${namedPaths(other)}) has no independent preservation proof`,
   );
-  if (legacy === undefined || legacy.maxBytes === 0) return unpreserved;
+  if (
+    legacy === undefined ||
+    legacy.maxBytes === 0 ||
+    (processOwned && other.some(retainedContextPath))
+  )
+    return unpreserved;
   const dir = await git(path, ["rev-parse", "--git-dir"]);
   if (!dir.ok) return dir;
   const admin = isAbsolute(dir.value) ? dir.value : resolve(path, dir.value);
@@ -704,6 +733,7 @@ export async function worktreeProof(
     identity.value.admin,
     coordinated,
     policy.regenerablePaths,
+    processOwned,
   );
   if (!local.ok) return local;
   const facts = { ...local.value, agentTool, processOwned };

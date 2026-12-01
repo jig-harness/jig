@@ -34,6 +34,7 @@ import { currentMs } from "../../shared/time.ts";
  *   carry;
  * - `jig-scratch`: under `.context/scratch/`, where Jig's procedures write
  *   the files they never need again;
+ * - `process-context`: ignored working files in a dispatched process checkout;
  * - `drive-handoff`: a drive handoff (`.context/pr-drive-<PR>.md`) whose
  *   machine block the drive wrote;
  * - `tracked-link`: a symbolic link whose target, resolved without leaving
@@ -45,6 +46,7 @@ export type SetAsideRule =
   | "regenerable-path"
   | "cache-tag"
   | "jig-scratch"
+  | "process-context"
   | "drive-handoff"
   | "tracked-link"
   | "empty";
@@ -202,6 +204,7 @@ interface Scan {
   marks: Map<string, SetAsideRule | null>;
   regenerable: readonly string[];
   tracked: ReadonlySet<string>;
+  processOwned: boolean;
   /** The worktree's real path, read on the first link. */
   realRoot?: string;
 }
@@ -349,7 +352,11 @@ function unmarkedDirectory(
     if (!nested.ok) return nested;
     merge(found, nested.value);
   }
-  if (found.rebuildable.length === 0 && found.setAside.length === 0)
+  if (
+    !(scan.processOwned && directory === ".context") &&
+    found.rebuildable.length === 0 &&
+    found.setAside.length === 0
+  )
     return ok({ ...empty(), other: [entry] });
   return ok(found);
 }
@@ -393,12 +400,40 @@ function fileRule(scan: Scan, entry: string): SetAsideRule | null {
   if (trackedLink(scan, entry)) return "tracked-link";
   return null;
 }
+/** Records left for a later tracker write or to restore moved tracker fields. */
+export function retainedContextPath(entry: string): boolean {
+  const [directory, name] = entry.split("/");
+  return (
+    directory === ".context" &&
+    (name === "unfiled" ||
+      name === "facet-move" ||
+      name === "scout-findings.md")
+  );
+}
+
+/** Classify dispatched working files while naming any records still owed. */
+function processContext(
+  scan: Scan,
+  entry: string,
+): Outcome<IgnoredContent, "timed-out"> | null {
+  if (!scan.processOwned || !entry.startsWith(".context/")) return null;
+  if (retainedContextPath(entry)) return ok({ ...empty(), other: [entry] });
+  if (!isDirectory(join(scan.root, ".context"))) return null;
+  if (entry === ".context/") return unmarkedDirectory(scan, entry);
+  return ok({
+    ...empty(),
+    setAside: [{ path: entry, rule: "process-context" }],
+  });
+}
+
 /** One ignored entry, `/`-terminated when it is a directory. */
 function classifyEntry(
   scan: Scan,
   entry: string,
   checkAncestors: boolean,
 ): Outcome<IgnoredContent, "timed-out"> {
+  const dispatched = processContext(scan, entry);
+  if (dispatched) return dispatched;
   if (declaredEntry(scan, entry))
     return ok({
       ...empty(),
@@ -433,7 +468,8 @@ function classifyEntry(
  * only its literal path and descendants, without following links. A mark counts only as
  * the writer leaves it: a tool's cache by the tag it writes inside its
  * directory, never by its own `.gitignore`, and Jig's own working files
- * by `.context/scratch/`, a tag, or a handoff's machine block. A link is
+ * by `.context/scratch/`, a tag, or a handoff's machine block. Process-owned
+ * trees also set aside ignored `.context/` entries outside retained paths. A link is
  * never followed for a mark; it is resolved only to tell whether it points
  * at a path in `tracked`, the paths (files and directories, relative to
  * `root`) Git tracks at the worktree's HEAD. The walk fails `timed-out`
@@ -445,6 +481,7 @@ export function classifyIgnored(
   deadline = currentMs() + 30_000,
   regenerable: readonly string[] = DEFAULT_REGENERABLE_PATHS,
   tracked: ReadonlySet<string> = new Set(),
+  processOwned = false,
 ): Outcome<IgnoredContent, "timed-out"> {
   const scan: Scan = {
     root,
@@ -453,6 +490,7 @@ export function classifyIgnored(
     marks: new Map(),
     regenerable,
     tracked,
+    processOwned,
   };
   const content = empty();
   for (const path of paths) {

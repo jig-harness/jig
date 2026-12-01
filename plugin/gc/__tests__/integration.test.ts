@@ -147,7 +147,10 @@ test.each([
   // The run reads the weekday in its own time zone, so it is given one.
   f.env.TZ = "UTC";
   const collect_day = (new Date().getUTCDay() + days) % 7;
-  writeFileSync(f.homeFile, dump({ gc: { ...f.machine, collect_day } }));
+  writeFileSync(
+    f.homeFile,
+    dump({ gc: { ...f.machine, collect_day, min_free_bytes: 0 } }),
+  );
   const result = run(f, ["--scheduled", "--repo", f.repo, "--json"]);
   expectSpawnExit(result, 0);
   const receipt = JSON.parse(result.stdout.toString()) as Receipt;
