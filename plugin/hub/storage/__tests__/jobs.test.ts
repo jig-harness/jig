@@ -600,6 +600,10 @@ test("a process sweep resumes after an emptied partition disappears from discove
     ok(undefined),
   );
   expect(visited).toEqual([
+    // The directory also owns join requests, join rate limits and approval audit rows.
+    DIRECTORY_PARTITION,
+    DIRECTORY_PARTITION,
+    DIRECTORY_PARTITION,
     DIRECTORY_PARTITION,
     "repo:acme/one",
     "repo:acme/two",

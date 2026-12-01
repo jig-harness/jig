@@ -10,6 +10,7 @@
  * an operation that has no sample.
  */
 import { afterEach, describe, expect, test } from "bun:test";
+import * as hostOperations from "../../core/host-operations.ts";
 import * as operations from "../../core/operations.ts";
 import {
   finishJob,
@@ -40,6 +41,7 @@ import { Defect } from "../../../shared/outcome.ts";
 import { fakePorts } from "../../core/__tests__/fake-ports.ts";
 import { Worker } from "node:worker_threads";
 import type { StorageInspection } from "../storage.ts";
+import { enrollmentSamples, type Sample } from "./enrollment-samples.ts";
 import type { RaceAnswer } from "./racer.ts";
 
 /** One opened store: its storage, and how a worker thread opens it again. */
@@ -126,18 +128,6 @@ function context(): UnitContext {
   };
 }
 
-/**
- * A sample input for an operation, in a partition, and the searches its
- * statements' query plan must make, each as SQLite names it after
- * `SEARCH` (a covering index named as an index): the table, the index or
- * key, and the columns the search is constrained on.
- */
-interface Sample {
-  readonly partition: string;
-  readonly input: unknown;
-  readonly searches: readonly string[];
-}
-
 /** A search through the in-flight reads' primary key. */
 const READ_KEY =
   "in_flight_reads USING INDEX sqlite_autoindex_in_flight_reads_1 (partition=? AND target=?)";
@@ -151,6 +141,7 @@ const SCHEDULE_KEY =
 
 /** At least one sample per operation the storage holds. */
 const SAMPLES: Record<string, readonly Sample[]> = {
+  ...enrollmentSamples(T0),
   takeInFlightRead: [
     {
       partition: P,
@@ -248,7 +239,9 @@ const SAMPLES: Record<string, readonly Sample[]> = {
 
 /** Every storage operation `core/operations.ts` declares. */
 function declaredOperations(): StorageOperation<unknown, unknown>[] {
-  return (Object.values(operations) as unknown[]).filter(
+  return (
+    Object.values({ ...operations, ...hostOperations }) as unknown[]
+  ).filter(
     (value): value is StorageOperation<unknown, unknown> =>
       typeof value === "object" &&
       value !== null &&
@@ -314,7 +307,12 @@ export function storageContract(
               );
             expect({
               name,
-              scans: rows.filter((row) => /^SCAN /.test(row)),
+              // A multi-row INSERT scans its own bounded VALUES list, not a stored table.
+              scans: rows.filter(
+                (row) =>
+                  /^SCAN /.test(row) &&
+                  !/^SCAN \d+-ROW VALUES CLAUSE$/.test(row),
+              ),
               searches: searches.sort(),
             }).toEqual({
               name,

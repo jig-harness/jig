@@ -19,6 +19,7 @@ import type { Component } from "../runtime/component.ts";
 import { scheduledStatus } from "../runtime/job-status.ts";
 import { pathValue } from "../shared/command-line.ts";
 import {
+  argument,
   command,
   constant,
   type InferValue,
@@ -28,8 +29,11 @@ import {
   optional,
   or,
   runParser,
+  string,
   withDefault,
 } from "../shared/vendor/optique.mjs";
+import { joinHub, leaveHub } from "./host/enrollment.ts";
+import { enrollmentCommand } from "./process/enrollment-command.ts";
 import { serveForeground, serveScheduled } from "./process/command.ts";
 import { hubDoctorChecks, systemDoctorProbes } from "./process/doctor.ts";
 import { dispatcherReason, hubJobSpec, installHub } from "./process/install.ts";
@@ -53,9 +57,85 @@ const serve = command(
   },
 );
 
+const settingsOption = () =>
+  optional(
+    option("--settings", pathValue, {
+      description: message`The hub's settings file. Without it, ~/.jig/hub/settings.yaml.`,
+    }),
+  );
+const fingerprintOption = () =>
+  optional(
+    option("--fingerprint", string({ metavar: "SHA256" }), {
+      description: message`The hub fingerprint confirmed by the operator.`,
+    }),
+  );
+
+const join = command(
+  "join",
+  object({
+    action: constant("join"),
+    address: argument(string({ metavar: "ADDRESS" })),
+    fingerprint: fingerprintOption(),
+  }),
+  { brief: message`Enroll this host at the hub address.` },
+);
+
+const leave = command(
+  "leave",
+  object({
+    action: constant("leave"),
+  }),
+  { brief: message`Remove this host's local hub credentials and pin.` },
+);
+
+const approve = command(
+  "approve",
+  object({
+    action: constant("approve"),
+    code: argument(string({ metavar: "CODE" })),
+    settings: settingsOption(),
+    fingerprint: fingerprintOption(),
+    deny: option("--deny", {
+      description: message`Record a refused approval.`,
+    }),
+  }),
+  { brief: message`Inspect and approve a joining host as the hub's user.` },
+);
+
+const revoke = command(
+  "revoke",
+  object({
+    action: constant("revoke"),
+    host: argument(string({ metavar: "HOST" })),
+    settings: settingsOption(),
+  }),
+  { brief: message`Revoke an enrolled host's credentials.` },
+);
+
+const status = command(
+  "status",
+  object({
+    action: constant("status"),
+    settings: settingsOption(),
+    json: option("--json"),
+  }),
+  { brief: message`Show the hub's fingerprint and enrolled hosts.` },
+);
+
+const backup = command(
+  "backup",
+  object({
+    action: constant("backup"),
+    settings: settingsOption(),
+  }),
+  { brief: message`Back up the identity, enrollments and their audit trail.` },
+);
+
 const hubCommand = command(
   "hub",
-  withDefault(or(serve), { action: "help" as const }),
+  withDefault(or(serve, join, leave, approve, revoke, status, backup), {
+    action: "help" as const,
+  }),
   {
     brief: message`The hub, an optional shared control plane for many hosts' dispatchers.`,
     description: message`The hub keeps one view of the forge and the tracker for every host enrolled in it. jig install hub installs jig hub serve as a resident job of the hub's own OS user; jig doctor hub checks its user, file modes and interfaces. See plugin/hub/README.md.`,
@@ -77,9 +157,13 @@ export const hubComponent: Component<HubArguments> = {
   command: hubCommand,
   main: async (args, script) => {
     if (args.action === "help") return printHelp();
-    return args.scheduled
-      ? serveScheduled(script)
-      : serveForeground(args.settings);
+    if (args.action === "serve")
+      return args.scheduled
+        ? serveScheduled(script)
+        : serveForeground(args.settings);
+    if (args.action === "join") return joinHub(args.address, args.fingerprint);
+    if (args.action === "leave") return leaveHub();
+    return enrollmentCommand(args);
   },
   job: hubJobSpec,
   missingOptIn: () =>

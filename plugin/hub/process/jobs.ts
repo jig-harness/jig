@@ -15,6 +15,7 @@ import type { JobHandler } from "../core/scheduling.ts";
 import { TRIM_JOB, trimmingHandler } from "../core/trimming.ts";
 import { gt } from "../../shared/vendor/drizzle.mjs";
 import { inFlightReads } from "../storage/schema.ts";
+import { BACKUP_JOB, backupEnrollment } from "./backup.ts";
 import type { HubSqlite } from "./sqlite.ts";
 
 /** What a module of jobs gives the worker and the scheduler. */
@@ -59,7 +60,7 @@ function listBatch(
   }
 }
 
-export const JOB_NAMES: readonly string[] = [TRIM_JOB];
+export const JOB_NAMES: readonly string[] = [TRIM_JOB, BACKUP_JOB];
 
 /** The process store discovers partitions from in-flight reads, the only table
  * with a retention rule. Add each new retained table to this listing.
@@ -69,7 +70,15 @@ export function jobHandlers(
   ports: HubPorts,
   sqlite: HubSqlite,
 ): ReadonlyMap<string, JobHandler> {
-  return new Map([
+  return new Map<string, JobHandler>([
+    [
+      BACKUP_JOB,
+      async (context) => {
+        if (context.signal.aborted) return failed("aborted", "backup stopped");
+        const backedUp = backupEnrollment(sqlite);
+        return backedUp.ok ? ok(undefined) : backedUp;
+      },
+    ],
     [
       TRIM_JOB,
       trimmingHandler(ports, {

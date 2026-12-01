@@ -20,6 +20,7 @@ import {
   primaryKey,
   sqliteTable,
   text,
+  uniqueIndex,
 } from "../../shared/vendor/drizzle.mjs";
 
 /**
@@ -75,4 +76,123 @@ export const jobSchedules = sqliteTable(
     updatedAt: integer("updated_at").notNull(),
   },
   (table) => [primaryKey({ columns: [table.partition, table.job] })],
+);
+
+/** One hub identity, in the directory. */
+export const hubIdentity = sqliteTable("hub_identity", {
+  partition: text("partition").primaryKey().notNull(),
+  publicKey: text("public_key").notNull(),
+  privateKey: text("private_key").notNull(),
+});
+
+/** The 10-minute join request and the public key its approval is bound to. */
+export const hubJoins = sqliteTable(
+  "hub_joins",
+  {
+    partition: text("partition").notNull(),
+    code: text("code").notNull(),
+    pollHash: text("poll_hash").notNull(),
+    address: text("address").notNull(),
+    request: text("request").notNull(),
+    expiresAt: integer("expires_at").notNull(),
+    failures: integer("failures").notNull(),
+    grant: text("grant"),
+    consumedAt: integer("consumed_at"),
+  },
+  (t) => [
+    primaryKey({ columns: [t.partition, t.code] }),
+    uniqueIndex("hub_joins_poll").on(t.partition, t.pollHash),
+    index("hub_joins_expiry").on(t.partition, t.expiresAt),
+  ],
+);
+
+/** A rolling address window accounts for every admitted request to /v1/join. */
+export const hubJoinAttempts = sqliteTable(
+  "hub_join_attempts",
+  {
+    partition: text("partition").notNull(),
+    id: text("id").notNull(),
+    address: text("address").notNull(),
+    receivedAt: integer("received_at").notNull(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.partition, t.id] }),
+    index("hub_join_attempts_address").on(t.partition, t.address, t.receivedAt),
+    index("hub_join_attempts_expiry").on(t.partition, t.receivedAt),
+  ],
+);
+
+/** The approved scope and hashes of this host's credentials. */
+export const hubEnrollments = sqliteTable(
+  "hub_enrollments",
+  {
+    partition: text("partition").notNull(),
+    host: text("host").notNull(),
+    request: text("request").notNull(),
+    scope: text("scope").notNull(),
+    credentialHash: text("credential_hash").notNull(),
+    watchHash: text("watch_hash").notNull(),
+    nextHash: text("next_hash"),
+    nextExpiresAt: integer("next_expires_at"),
+    expiresAt: integer("expires_at").notNull(),
+    enrolledAt: integer("enrolled_at").notNull(),
+    revokedAt: integer("revoked_at"),
+  },
+  (t) => [
+    primaryKey({ columns: [t.partition, t.host] }),
+    uniqueIndex("hub_enrollments_credential").on(t.partition, t.credentialHash),
+    uniqueIndex("hub_enrollments_watch").on(t.partition, t.watchHash),
+    uniqueIndex("hub_enrollments_next").on(t.partition, t.nextHash),
+  ],
+);
+
+/** Approval, enrollment, rotation and revocation as they occurred. */
+export const hubEnrollmentAudit = sqliteTable(
+  "hub_enrollment_audit",
+  {
+    partition: text("partition").notNull(),
+    id: text("id").notNull(),
+    subject: text("subject").notNull(),
+    event: text("event").notNull(),
+    actor: text("actor").notNull(),
+    details: text("details").notNull(),
+    occurredAt: integer("occurred_at").notNull(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.partition, t.id] }),
+    index("hub_enrollment_audit_time").on(t.partition, t.occurredAt),
+  ],
+);
+
+/** One report's current copy, kept in its reporting host's partition. */
+export const hubReports = sqliteTable(
+  "hub_reports",
+  {
+    partition: text("partition").notNull(),
+    incarnation: text("incarnation").notNull(),
+    repository: text("repository").notNull(),
+    kind: text("kind").notNull(),
+    key: text("key").notNull(),
+    generation: integer("generation").notNull(),
+    revision: integer("revision").notNull(),
+    body: text("body").notNull(),
+    reportedAt: integer("reported_at").notNull(),
+  },
+  (t) => [
+    primaryKey({
+      columns: [t.partition, t.incarnation, t.repository, t.kind, t.key],
+    }),
+    index("hub_reports_time").on(t.partition, t.reportedAt),
+  ],
+);
+
+/** The largest revision acknowledged for each of the host's incarnations. */
+export const hubReportCheckpoints = sqliteTable(
+  "hub_report_checkpoints",
+  {
+    partition: text("partition").notNull(),
+    incarnation: text("incarnation").notNull(),
+    acknowledgement: integer("acknowledgement").notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.partition, t.incarnation] })],
 );

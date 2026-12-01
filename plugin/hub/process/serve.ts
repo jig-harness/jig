@@ -18,6 +18,10 @@ import { systemClock } from "../../shared/clock.ts";
 import { type DropReporter, reportDroppedWith } from "../../shared/dropped.ts";
 import { attempt, failed, ok, type Outcome } from "../../shared/outcome.ts";
 import { currentIso } from "../../shared/time.ts";
+import { loadIdentity } from "../core/host-enrollment.ts";
+import { hostRoutes } from "../core/host-routes.ts";
+import { hubVersion } from "../host/version.ts";
+import { BACKUP_EVERY_MS, BACKUP_JOB, DATABASE_FILE } from "./backup.ts";
 import type { ObservabilityPort } from "../core/observability.ts";
 import type { HubPorts } from "../core/ports.ts";
 import type { SchedulingPort } from "../core/scheduling.ts";
@@ -33,7 +37,7 @@ import { JOB_NAMES } from "./jobs.ts";
 import type { BoundListener } from "./listeners.ts";
 import { dropReporter, processObservability } from "./observability.ts";
 import { HUB_JOBS, workerRunner } from "./runner.ts";
-import { processScheduling } from "./scheduling.ts";
+import { type ProcessScheduling, processScheduling } from "./scheduling.ts";
 import { processServing } from "./serving.ts";
 import {
   checkPrivate,
@@ -43,8 +47,6 @@ import {
 } from "./settings.ts";
 import { openHubSqlite } from "./sqlite.ts";
 
-/** The database file in the database directory. */
-const DATABASE_FILE = "hub.sqlite";
 /** What a running hub bound, in the database directory. */
 const SERVE_RECORD = "serve.json";
 
@@ -60,7 +62,7 @@ export interface HubOptions {
   readonly identity: Pick<Identity, "uid">;
   /** Aborts to stop the hub. */
   readonly stop: AbortSignal;
-  /** The listeners' route tables; empty when absent. */
+  /** Overrides the listeners' route tables for an in-process caller. */
   readonly routes?: HubRoutes;
   /** The module of jobs the worker runs, and their names; the hub's own when absent. */
   readonly jobs?: {
@@ -121,18 +123,85 @@ function unavailablePorts(): Pick<HubPorts, "outbound"> {
   };
 }
 
-/** Starts the hub; it runs until `options.stop` aborts. */
-export async function startHub(
-  options: HubOptions,
-): Promise<Outcome<RunningHub, HubStartFailure>> {
-  const { settings } = options;
+function installDropReporter(observability: ObservabilityPort): () => void {
+  const own = dropReporter(observability);
+  let replaced: DropReporter | null = null;
+  let live = true;
+  // Once this hub stops, a hub that replaced this reporter and later puts it back still reaches what preceded it.
+  const reporter: DropReporter = (err, reason) => {
+    if (live) own(err, reason);
+    else replaced?.(err, reason);
+  };
+  replaced = reportDroppedWith(reporter);
+  return () => {
+    // Put back what it replaced only while its own reporter is the one installed.
+    live = false;
+    const current = reportDroppedWith(replaced);
+    if (current !== reporter) reportDroppedWith(current);
+  };
+}
+
+function prepareDatabaseDirectory({ settings, identity, stat }: HubOptions) {
   const made = attempt(
     "unavailable",
     `cannot make the database directory ${settings.database}`,
     () => mkdirSync(settings.database, { recursive: true, mode: 0o700 }),
   );
   if (!made.ok) return made;
-  const kept = checkPrivate(settings, options.identity, options.stat);
+  return checkPrivate(settings, identity, stat);
+}
+
+function recordListeners(
+  database: string,
+  listeners: readonly BoundListener[],
+) {
+  const record: ServeRecord = {
+    pid: process.pid,
+    startedAt: currentIso(),
+    listeners: listeners.map(({ name, address }) => ({ name, address })),
+  };
+  const recordPath = join(database, SERVE_RECORD);
+  return attempt(
+    "unavailable",
+    `cannot record what the hub bound in ${recordPath}`,
+    () =>
+      writeFileSync(recordPath, JSON.stringify(record, null, 2), {
+        mode: 0o600,
+      }),
+  );
+}
+
+async function armHubJobs(
+  ports: HubPorts,
+  scheduling: ProcessScheduling,
+  names: readonly string[],
+  context: UnitContext,
+): Promise<Outcome<void>> {
+  const armed = await scheduling.start(context);
+  if (!armed.ok) return armed;
+  if (names.includes(TRIM_JOB)) {
+    const trim = await scheduleTrimming(ports, context);
+    if (!trim.ok) return trim;
+  }
+  return names.includes(BACKUP_JOB)
+    ? ports.scheduling.schedule(context, BACKUP_JOB, {
+        everyMs: BACKUP_EVERY_MS,
+      })
+    : ok(undefined);
+}
+
+/** Starts the hub; it runs until `options.stop` aborts. */
+export async function startHub(
+  options: HubOptions,
+): Promise<Outcome<RunningHub, HubStartFailure>> {
+  const { settings } = options;
+  const version = attempt(
+    "unavailable",
+    "hub release metadata is unavailable",
+    hubVersion,
+  );
+  if (!options.routes && !version.ok) return version;
+  const kept = prepareDatabaseDirectory(options);
   if (!kept.ok) return kept;
   const file = join(settings.database, DATABASE_FILE);
   const opened = openHubSqlite(file);
@@ -146,15 +215,16 @@ export async function startHub(
     clock: systemClock,
     observability,
   };
-  const own = dropReporter(observability);
-  let replaced: DropReporter | null = null;
-  let live = true;
-  // Once this hub stops, a hub that replaced this reporter and later puts it back still reaches what preceded it.
-  const reporter: DropReporter = (err, reason) => {
-    if (live) own(err, reason);
-    else replaced?.(err, reason);
-  };
-  replaced = reportDroppedWith(reporter);
+  const identity = await runUnit(
+    base,
+    { name: "hub:identity", timeoutMs: 2_000 },
+    (context) => loadIdentity(base.storage, context),
+  );
+  if (!identity.ok) {
+    sqlite.close();
+    return failed("unavailable", identity.failure.reason);
+  }
+  const restoreReporter = installDropReporter(observability);
   const scheduling = processScheduling({
     ports: base,
     runner,
@@ -170,8 +240,11 @@ export async function startHub(
     ...base,
     ...unavailablePorts(),
     scheduling,
-    serving: processServing(settings, base, (listeners) =>
-      markBound(listeners),
+    serving: processServing(
+      settings,
+      base,
+      markBound,
+      options.routes ? undefined : identity.value,
     ),
   };
   const shutdown = async () => {
@@ -179,50 +252,65 @@ export async function startHub(
     await runner.stop();
     sqlite.close();
     rmSync(join(settings.database, SERVE_RECORD), { force: true });
-    // Put back what it replaced only while its own reporter is the one installed.
-    live = false;
-    const current = reportDroppedWith(replaced);
-    if (current !== reporter) reportDroppedWith(current);
+    restoreReporter();
   };
   const started = await runUnit(
     ports,
     { name: "hub:start", timeoutMs: 30_000 },
-    async (context) => {
-      const armed = await scheduling.start(context);
-      if (!armed.ok) return armed;
-      return jobs.names.includes(TRIM_JOB)
-        ? scheduleTrimming(ports, context)
-        : ok(undefined);
-    },
+    (context) => armHubJobs(ports, scheduling, jobs.names, context),
   );
   if (!started.ok) {
     await shutdown();
     return failed("unavailable", started.failure.reason);
   }
-  // The listeners stop when the caller's signal aborts, or when the start fails after they are up.
+  const routes = options.routes ?? {
+    ...emptyRoutes(),
+    host: hostRoutes({
+      ports,
+      identity: identity.value,
+      releaseAt: version.ok ? version.value.releaseAt : 0,
+    }),
+  };
+  return listen(ports, {
+    routes,
+    bound,
+    database: settings.database,
+    stop: options.stop,
+    shutdown,
+  });
+}
+
+async function listen(
+  ports: HubPorts,
+  {
+    routes,
+    bound,
+    database,
+    stop,
+    shutdown,
+  }: {
+    routes: HubRoutes;
+    bound: Promise<readonly BoundListener[]>;
+    database: string;
+    stop: AbortSignal;
+    shutdown: () => Promise<void>;
+  },
+): Promise<Outcome<RunningHub, HubStartFailure>> {
   const halt = new AbortController();
-  const forward = () => halt.abort(options.stop.reason);
-  if (options.stop.aborted) forward();
-  else options.stop.addEventListener("abort", forward, { once: true });
+  const forward = () => halt.abort(stop.reason);
+  if (stop.aborted) forward();
+  else stop.addEventListener("abort", forward, { once: true });
   const serving: UnitContext = {
     unit: "hub:serve",
     signal: halt.signal,
     deadlineAt: Number.MAX_SAFE_INTEGER,
   };
-  const served = ports.serving.serve(
-    serving,
-    listenerHandlers(options.routes ?? emptyRoutes()),
-  );
-  const stopped = served.then(
-    async () => {
-      options.stop.removeEventListener("abort", forward);
-      await shutdown();
-    },
-    async () => {
-      options.stop.removeEventListener("abort", forward);
-      await shutdown();
-    },
-  );
+  const served = ports.serving.serve(serving, listenerHandlers(routes));
+  const finish = async () => {
+    stop.removeEventListener("abort", forward);
+    await shutdown();
+  };
+  const stopped = served.then(finish, finish);
   // `serve` settles before every listener is up only when one could not bind.
   const up = await Promise.race([
     served.then((outcome) => outcome),
@@ -237,29 +325,16 @@ export async function startHub(
     );
   }
   const listeners = up.value;
-  const record: ServeRecord = {
-    pid: process.pid,
-    startedAt: currentIso(),
-    listeners: listeners.map(({ name, address }) => ({ name, address })),
-  };
-  const recordPath = join(settings.database, SERVE_RECORD);
-  const recorded = attempt(
-    "unavailable",
-    `cannot record what the hub bound in ${recordPath}`,
-    () =>
-      writeFileSync(recordPath, JSON.stringify(record, null, 2), {
-        mode: 0o600,
-      }),
-  );
+  const recorded = recordListeners(database, listeners);
   if (!recorded.ok) {
-    options.stop.removeEventListener("abort", forward);
+    stop.removeEventListener("abort", forward);
     halt.abort("the hub could not record what it bound");
     await stopped.catch(() => undefined);
     return recorded;
   }
   return ok({
     listeners,
-    scheduling,
+    scheduling: ports.scheduling,
     stopped,
   });
 }

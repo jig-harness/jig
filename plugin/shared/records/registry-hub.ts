@@ -10,7 +10,7 @@ import type { RecordKind } from "./registry-kind.ts";
 const SCHEMA = "hub/storage/schema.ts";
 const AT = "the hub's storage, every partition";
 /** The hub's schema version: the number of its migrations (`hub/storage/migrations/meta/_journal.json`). */
-export const HUB_SCHEMA = 2;
+export const HUB_SCHEMA = 3;
 
 /** A table of the hub's storage. */
 function hubTable(name: string, table: string, meaning: string): RecordKind {
@@ -26,6 +26,41 @@ function hubTable(name: string, table: string, meaning: string): RecordKind {
 }
 
 export const HUB: RecordKind[] = [
+  hubTable(
+    "hub-identity",
+    "hub_identity",
+    "The hub identity's signing key pair.",
+  ),
+  hubTable(
+    "hub-join",
+    "hub_joins",
+    "A short-lived request to enroll with the hub.",
+  ),
+  hubTable(
+    "hub-join-attempt",
+    "hub_join_attempts",
+    "An address's request in the rolling join limit.",
+  ),
+  hubTable(
+    "hub-enrollment",
+    "hub_enrollments",
+    "A host's approved scope and hashed host and watch credentials.",
+  ),
+  hubTable(
+    "hub-enrollment-audit",
+    "hub_enrollment_audit",
+    "A decision or change in a host's enrollment, with its actor and time.",
+  ),
+  hubTable(
+    "hub-report",
+    "hub_reports",
+    "The latest reported revision of an enrolled host's record.",
+  ),
+  hubTable(
+    "hub-report-checkpoint",
+    "hub_report_checkpoints",
+    "The latest report acknowledgement in a host incarnation.",
+  ),
   hubTable(
     "hub-in-flight-read",
     "in_flight_reads",

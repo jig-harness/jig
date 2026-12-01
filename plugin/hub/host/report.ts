@@ -1,0 +1,560 @@
+/**
+ * The enrolled host's report queue. Record bodies and their replication
+ * revisions land together before any page is sent. A lost answer can only
+ * cause an equal-revision resend. The dispatcher database's instance id
+ * separates its records from those of a replacement database.
+ */
+import type { Database } from "bun:sqlite";
+import { AsyncLocalStorage } from "node:async_hooks";
+import { basename, dirname, join } from "node:path";
+import type { LineSnapshot } from "../../dispatch/lib/dashboard-contract.ts";
+import { readLine } from "../../dispatch/lib/line-store.ts";
+import { stateDb } from "../../dispatch/lib/state.ts";
+import {
+  type TickReceipt,
+  readReceipt,
+  receiptPaths,
+} from "../../dispatch/receipts.ts";
+import { isMapping } from "../../shared/config-layers.ts";
+import { withFileLock } from "../../shared/file-lock.ts";
+import { Defect, failed, ok, type Outcome } from "../../shared/outcome.ts";
+import {
+  databaseInstance,
+  inTransaction,
+  type OpenCode,
+  openDatabase,
+} from "../../shared/records/db.ts";
+import { currentMs, isoFromMs, parseMs } from "../../shared/time.ts";
+import {
+  DAY_MS,
+  REPORT_BYTES as MAX_BYTES,
+  REPORT_LIMIT as MAX_RECORDS,
+  type ReportRecord,
+} from "../core/host-wire.ts";
+const MAX_PAGES = 10;
+const RETENTION_MS = 30 * DAY_MS;
+
+interface SourceRecord extends Omit<ReportRecord, "revision"> {
+  observedAt?: number;
+}
+
+interface StoredRecord extends Omit<ReportRecord, "body"> {
+  revision: number;
+  body: string;
+}
+
+export interface ReportPage {
+  incarnation: string;
+  records: ReportRecord[];
+}
+
+interface ReportHello {
+  knownIncarnation: boolean;
+  acknowledgement: number;
+  repositories: readonly string[];
+}
+
+interface ReportState {
+  incarnation: string;
+  revision: number;
+  acknowledgement: number;
+  scope: string;
+}
+
+/** One dispatcher database, including every restart of its owner process. */
+export function hostIncarnation(root: string): string {
+  const instance = databaseInstance(stateDb(root));
+  if (instance === "")
+    throw new Defect("the dispatcher database names no incarnation");
+  return instance;
+}
+
+function reportDb(root: string): Outcome<Database, OpenCode> {
+  return openDatabase({
+    path: join(root, "hub-report.sqlite"),
+    busyMs: 200,
+    migrations: [
+      {
+        additive: true,
+        sql: `CREATE TABLE report_state (
+        id INTEGER PRIMARY KEY CHECK (id = 1),
+        incarnation TEXT NOT NULL,
+        revision INTEGER NOT NULL,
+        acknowledgement INTEGER NOT NULL,
+        scope TEXT NOT NULL
+      );
+      CREATE TABLE report_records (
+        repository TEXT NOT NULL,
+        kind TEXT NOT NULL,
+        key TEXT NOT NULL,
+        generation INTEGER NOT NULL,
+        revision INTEGER NOT NULL UNIQUE,
+        body TEXT NOT NULL,
+        observed_at INTEGER NOT NULL,
+        PRIMARY KEY (repository, kind, key)
+      );`,
+      },
+    ],
+  });
+}
+
+function localState(db: Database): ReportState | null {
+  return db
+    .query<ReportState, []>(
+      "SELECT incarnation, revision, acknowledgement, scope FROM report_state WHERE id = 1",
+    )
+    .get();
+}
+
+function* lineRecords(line: LineSnapshot): Iterable<SourceRecord> {
+  const { runId, startedAt, finishedAt, plugin, exitStatus } = line;
+  for (const repo of line.repos) {
+    const repository = repo.slug ?? repo.lastSlug;
+    if (repository === undefined) continue;
+    const scoped = <T extends { repo: string }>(rows: readonly T[] = []) =>
+      rows.filter((entry) => entry.repo === repository);
+    yield {
+      repository,
+      kind: "line",
+      key: "latest",
+      generation: 0,
+      body: {
+        runId,
+        startedAt,
+        finishedAt,
+        plugin,
+        exitStatus,
+        repo,
+        sessions: scoped(line.sessions),
+        needs: scoped(line.needs),
+        queue: scoped(line.queue),
+        ready: scoped(line.ready),
+        carried: scoped(line.carried),
+        parks: scoped(line.parks),
+        settled: scoped(line.settled),
+        answeredHolds: scoped(line.answeredHolds),
+      },
+    };
+  }
+}
+
+/** A receipt's shared header and one repository's result. The host-wide
+ * sections can contain paths, replies or counts concerning other repositories. */
+function* receiptRecords(receipt: TickReceipt): Iterable<SourceRecord> {
+  const {
+    runId,
+    startedAt,
+    finishedAt,
+    completed,
+    apply,
+    exitStatus,
+    release,
+  } = receipt;
+  for (const repo of receipt.repos) {
+    if (repo.slug === null) continue;
+    yield {
+      repository: repo.slug,
+      kind: "receipt",
+      key: runId,
+      generation: 0,
+      body: {
+        runId,
+        startedAt,
+        finishedAt,
+        completed,
+        apply,
+        exitStatus,
+        release,
+        repo,
+      },
+      observedAt: parseMs(startedAt),
+    };
+  }
+}
+
+interface LaunchProjection {
+  repo: string;
+  id: string;
+  action: string;
+  pr: number | null;
+  item: string | null;
+  createdAt: string;
+  claimedAt: string | null;
+  endedAt: string | null;
+  result: string | null;
+  resultAt: string | null;
+  account: string | null;
+  openedAt: string | null;
+  report: string | null;
+}
+
+/** Select the fields the dashboard uses. The raw launch JSON contains its
+ * wrapper's authorization token and process and credential configuration. */
+function* launchRecords(db: Database, scope: string): Iterable<SourceRecord> {
+  const rows = db
+    .query<LaunchProjection, [string]>(`SELECT
+    repo, id, action, pr, item, created_at AS createdAt, result,
+    result_at AS resultAt, json_extract(claim, '$.claimedAt') AS claimedAt,
+    COALESCE(json_extract(record, '$.endedAt'), json_extract(exit, '$.at')) AS endedAt,
+    json_extract(record, '$.account') AS account,
+    json_extract(record, '$.openedAt') AS openedAt, report
+    FROM launches WHERE lower(repo) IN (SELECT value FROM json_each(?))
+    ORDER BY created_at, id`)
+    .all(scope);
+  for (const { repo: repository, id, report, ...launch } of rows) {
+    yield {
+      repository,
+      kind: "launch",
+      key: id,
+      generation: 0,
+      body: {
+        id,
+        ...launch,
+        report: report === null ? null : JSON.parse(report),
+      },
+    };
+  }
+  const claims = db
+    .query<
+      {
+        repo: string;
+        id: string;
+        item: string;
+        claimedAt: string | null;
+        endedAt: string | null;
+        result: string | null;
+        openedAt: string | null;
+      },
+      [string]
+    >(`SELECT launches.repo, launches.id, pickup_claims.item, launches.result,
+    json_extract(launches.claim, '$.claimedAt') AS claimedAt,
+    json_extract(launches.record, '$.endedAt') AS endedAt,
+    json_extract(launches.record, '$.openedAt') AS openedAt
+    FROM pickup_claims JOIN launches ON launches.id = pickup_claims.launch
+    WHERE lower(launches.repo) IN (SELECT value FROM json_each(?))
+    ORDER BY launches.id, pickup_claims.item`)
+    .all(scope);
+  for (const { repo: repository, ...body } of claims)
+    yield {
+      repository,
+      kind: "pickup-progress",
+      key: JSON.stringify([body.id, body.item]),
+      generation: 0,
+      body,
+    };
+}
+
+function* observedRecords(
+  db: Database,
+  root: string,
+  scope: string,
+  cutoff: number,
+  knownReceipts: ReadonlySet<string>,
+): Iterable<SourceRecord> {
+  const line = readLine(root);
+  if (line.ok && line.value !== null) yield* lineRecords(line.value);
+  // The current tick's receipt is only final after this report call; read
+  // completed receipt files, so the next tick sends it with its final result.
+  const oldestDay = isoFromMs(cutoff).slice(0, 10);
+  for (const path of receiptPaths(root)) {
+    if (
+      basename(dirname(path)) < oldestDay ||
+      knownReceipts.has(basename(path, ".json"))
+    )
+      continue;
+    const receipt = readReceipt(path);
+    if (receipt !== null) yield* receiptRecords(receipt);
+  }
+  yield* launchRecords(db, scope);
+  for (const { repo: repository, key, row, at_ms: observedAt } of db
+    .query<
+      {
+        repo: string;
+        key: string;
+        row: string;
+        at_ms: number;
+      },
+      [number, string]
+    >(`SELECT repo, key, row, at_ms FROM log
+    WHERE at_ms >= ? AND lower(repo) IN (SELECT value FROM json_each(?)) ORDER BY seq`)
+    .iterate(cutoff, scope)) {
+    const { transcript: _localPath, ...body } = JSON.parse(row);
+    yield { repository, kind: "outcome", key, generation: 0, body, observedAt };
+  }
+}
+
+interface Observations {
+  repositories: ReadonlySet<string>;
+  records: SourceRecord[];
+}
+
+const activeObservations = new AsyncLocalStorage<Observations>();
+
+/** Collect the already-bounded forge observations of one enrolled tick. */
+export function hostReportObservations(repositories: readonly string[]) {
+  const observations: Observations = {
+    repositories: new Set(repositories.map((repo) => repo.toLowerCase())),
+    records: [],
+  };
+  return {
+    records: observations.records as readonly SourceRecord[],
+    run: <T>(work: () => T): T => activeObservations.run(observations, work),
+  };
+}
+
+/** A trusted ledger and the pull-request correspondence already read. */
+export function observeHubPull(
+  repository: string,
+  pr: number,
+  comments: readonly unknown[],
+  observed?: { kind: string; ledger?: { generation: number } },
+): void {
+  const active = activeObservations.getStore();
+  if (
+    active === undefined ||
+    !active.repositories.has(repository.toLowerCase())
+  )
+    return;
+  const observedAt = currentMs();
+  const ledger = observed?.kind === "ledger" ? observed.ledger : undefined;
+  if (ledger !== undefined)
+    active.records.push({
+      repository,
+      kind: "drive-ledger",
+      key: String(pr),
+      generation: ledger.generation,
+      body: ledger,
+      observedAt,
+    });
+  for (const comment of comments) {
+    if (
+      !isMapping(comment) ||
+      typeof comment.id !== "number" ||
+      !Number.isSafeInteger(comment.id) ||
+      comment.id < 1 ||
+      typeof comment.body !== "string"
+    )
+      continue;
+    active.records.push({
+      repository,
+      kind: "correspondence",
+      key: JSON.stringify([pr, comment.id]),
+      generation: 0,
+      body: {
+        pr,
+        id: comment.id,
+        body: comment.body,
+        author: isMapping(comment.user) ? comment.user.login : null,
+        association: comment.author_association,
+        createdAt: comment.created_at,
+        updatedAt: comment.updated_at,
+        url: comment.html_url,
+      },
+      observedAt,
+    });
+  }
+}
+
+/** Stage all new observations before the first network call can see them. */
+function stageReports(
+  outbox: Database,
+  source: Database,
+  root: string,
+  incarnation: string,
+  hello: ReportHello,
+  observed: readonly SourceRecord[],
+): { acknowledgement: number; oversized: boolean } {
+  const repositories = [
+    ...new Set(hello.repositories.map((repo) => repo.toLowerCase())),
+  ].sort();
+  const scope = JSON.stringify(repositories);
+  const approved = new Set(repositories);
+  return inTransaction(outbox, () => {
+    const previous = localState(outbox);
+    const sameIncarnation = previous?.incarnation === incarnation;
+    const acknowledgement = hello.knownIncarnation ? hello.acknowledgement : 0;
+    let revision = Math.max(
+      sameIncarnation ? previous.revision : 0,
+      acknowledgement,
+    );
+    if (!sameIncarnation) outbox.run("DELETE FROM report_records");
+
+    const cutoff = currentMs() - RETENTION_MS;
+    outbox
+      .query(`DELETE FROM report_records WHERE observed_at < ? OR
+      repository NOT IN (SELECT value FROM json_each(?))`)
+      .run(cutoff, scope);
+    const knownReceipts =
+      sameIncarnation && previous.scope === scope
+        ? new Set(
+            outbox
+              .query<{ key: string }, []>(
+                "SELECT DISTINCT key FROM report_records WHERE kind = 'receipt'",
+              )
+              .all()
+              .map(({ key }) => key),
+          )
+        : new Set<string>();
+    const put = outbox.query(`INSERT INTO report_records
+      (repository, kind, key, generation, revision, body, observed_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT (repository, kind, key) DO UPDATE SET
+        generation = excluded.generation, revision = excluded.revision,
+        body = excluded.body, observed_at = excluded.observed_at
+      WHERE excluded.observed_at >= report_records.observed_at AND
+        (excluded.body <> report_records.body OR
+         excluded.generation <> report_records.generation)`);
+    const refresh = outbox.query(`UPDATE report_records SET observed_at = ?
+      WHERE repository = ? AND kind = ? AND key = ? AND observed_at < ?`);
+    const seen = new Set<string>();
+    let oversized = false;
+    const remove = outbox.query(
+      "DELETE FROM report_records WHERE repository = ? AND kind = ? AND key = ? AND observed_at <= ?",
+    );
+    const remember = (record: SourceRecord) => {
+      const repository = record.repository.toLowerCase();
+      const { kind, key, generation, body } = record;
+      const identity = JSON.stringify([repository, kind, key]);
+      if (!approved.has(repository) || seen.has(identity)) return;
+      seen.add(identity);
+      const observedAt = Number.isFinite(record.observedAt)
+        ? (record.observedAt ?? currentMs())
+        : currentMs();
+      const candidate = {
+        repository,
+        kind,
+        key,
+        generation,
+        revision: revision + 1,
+        body,
+      };
+      const singleton = JSON.stringify({ incarnation, records: [candidate] });
+      if (observedAt < cutoff) return;
+      if (Buffer.byteLength(singleton) > MAX_BYTES) {
+        oversized = true;
+        remove.run(repository, kind, key, observedAt);
+        return;
+      }
+      const changed = put.run(
+        repository,
+        kind,
+        key,
+        generation,
+        revision + 1,
+        JSON.stringify(body),
+        observedAt,
+      ).changes;
+      revision += changed;
+      if (changed === 0)
+        refresh.run(observedAt, repository, kind, key, observedAt);
+    };
+    for (const record of observedRecords(
+      source,
+      root,
+      scope,
+      cutoff,
+      knownReceipts,
+    ))
+      remember(record);
+    for (const record of observed) remember(record);
+    outbox
+      .query(`INSERT INTO report_state (id, incarnation, revision, acknowledgement, scope)
+      VALUES (1, ?, ?, ?, ?) ON CONFLICT (id) DO UPDATE SET
+        incarnation = excluded.incarnation, revision = excluded.revision,
+        acknowledgement = excluded.acknowledgement, scope = excluded.scope`)
+      .run(incarnation, revision, acknowledgement, scope);
+    return { acknowledgement, oversized };
+  });
+}
+
+/** Read one ordered page without materializing its unsent tail. */
+function pageAfter(
+  outbox: Database,
+  incarnation: string,
+  checkpoint: number,
+): ReportPage {
+  const records: ReportRecord[] = [];
+  let bytes = Buffer.byteLength(JSON.stringify({ incarnation, records }));
+  const rows = outbox.query<StoredRecord, [number, number]>(`SELECT
+    repository, kind, key, generation, revision, body
+    FROM report_records WHERE revision > ? ORDER BY revision LIMIT ?`);
+  for (const row of rows.iterate(checkpoint, MAX_RECORDS)) {
+    const record = { ...row, body: JSON.parse(row.body) };
+    bytes +=
+      Buffer.byteLength(JSON.stringify(record)) + (records.length > 0 ? 1 : 0);
+    if (bytes > MAX_BYTES) break;
+    records.push(record);
+  }
+  return { incarnation, records };
+}
+
+type ReportFailure =
+  | OpenCode
+  | "invalid-report-acknowledgement"
+  | "oversized-report-record"
+  | "report-unavailable";
+
+export async function reportHostTick(
+  root: string,
+  hello: ReportHello,
+  call: (page: ReportPage) => Promise<{ acknowledgement: number } | null>,
+  observed: readonly SourceRecord[] = [],
+): Promise<Outcome<void, ReportFailure>> {
+  if (!Number.isSafeInteger(hello.acknowledgement) || hello.acknowledgement < 0)
+    return failed(
+      "invalid-report-acknowledgement",
+      "the hub returned an invalid report acknowledgement",
+    );
+  try {
+    const reported = await withFileLock<Outcome<void, ReportFailure>>(
+      "report",
+      async () => {
+        const source = stateDb(root);
+        const incarnation = hostIncarnation(root);
+        const opened = reportDb(root);
+        if (!opened.ok) return opened;
+        const outbox = opened.value;
+        const staged = stageReports(
+          outbox,
+          source,
+          root,
+          incarnation,
+          hello,
+          observed,
+        );
+        let checkpoint = staged.acknowledgement;
+        for (let count = 0; count < MAX_PAGES; count++) {
+          const page = pageAfter(outbox, incarnation, checkpoint);
+          const last = page.records.at(-1);
+          if (last === undefined) break;
+          const answer = await call(page);
+          if (answer === null) return ok(undefined);
+          if (answer.acknowledgement !== last.revision)
+            return failed(
+              "invalid-report-acknowledgement",
+              "the hub acknowledged a different report page",
+            );
+          checkpoint = answer.acknowledgement;
+          outbox
+            .query("UPDATE report_state SET acknowledgement = ? WHERE id = 1")
+            .run(checkpoint);
+        }
+        return staged.oversized
+          ? failed(
+              "oversized-report-record",
+              "a local record exceeds the hub's report byte limit",
+            )
+          : ok(undefined);
+      },
+      { root, name: "hub-report", waitMs: 0 },
+    );
+    return reported?.value ?? ok(undefined);
+  } catch (error) {
+    if (error instanceof Defect) throw error;
+    return failed(
+      "report-unavailable",
+      "could not replicate the host's records",
+      error,
+    );
+  }
+}

@@ -436,6 +436,26 @@ export const DISPATCHER: RecordKind[] = [
 
 export const MACHINE: RecordKind[] = [
   {
+    name: "hub-host-report-checkpoint",
+    medium: "machine",
+    owner: "hub/host/report.ts",
+    at: `${DISPATCH_DIR}hub-report.sqlite`,
+    table: "report_state",
+    version: 1,
+    meaning:
+      "The dispatcher's active incarnation, its last replication revision, the hub's last acknowledged revision and the approved scope used to prepare the report queue.",
+  },
+  {
+    name: "hub-host-report-record",
+    medium: "machine",
+    owner: "hub/host/report.ts",
+    at: `${DISPATCH_DIR}hub-report.sqlite`,
+    table: "report_records",
+    version: 1,
+    meaning:
+      "The latest scoped body and replication revision for each local record the host reports to the hub. An unacknowledged revision stays available to resend, and the retained records support backfill.",
+  },
+  {
     name: "test-fixture-registry-names",
     medium: "machine",
     owner: "shared/fixture-registry-index.ts",

@@ -24,7 +24,11 @@
  * (`JIG_SCHEDULED_UPGRADE`) still names the sweep. Nothing said leaves the
  * field out.
  */
-import { SCHEDULED_UPGRADE_ENV } from "../../runtime/upgrade-record.ts";
+import type { TickReceipt } from "../receipts.ts";
+import {
+  SCHEDULED_UPGRADE_ENV,
+  takeScheduledUpgrade,
+} from "../../runtime/upgrade-record.ts";
 
 /** The variable a launcher names what started the tick in. */
 const STARTED_BY_ENV = "JIG_STARTED_BY";
@@ -116,4 +120,21 @@ export function takeTickStarter(
 /** What started the tick this process runs, as its last `takeTickStarter` read it; `undefined` before one, or when nothing said. */
 export function currentTickStarter(): string | undefined {
   return current;
+}
+
+/** Take the launcher's receipt metadata out of the environment before launching passes. */
+export function tickReceiptOrigin(): Pick<
+  TickReceipt,
+  "startedBy" | "upgrade"
+> {
+  const startedBy = takeTickStarter();
+  return {
+    ...(startedBy === undefined ? {} : { startedBy }),
+    ...upgradeField(),
+  };
+}
+
+export function upgradeField(): Pick<TickReceipt, "upgrade"> {
+  const upgrade = takeScheduledUpgrade();
+  return upgrade === undefined ? {} : { upgrade };
 }

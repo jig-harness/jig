@@ -56,6 +56,7 @@ export interface RetentionRule {
   readonly table: string;
   readonly column: string;
   readonly keepMs: number;
+  readonly directoryOnly?: true;
 }
 
 /** Every table's retention rule. */
@@ -64,6 +65,19 @@ const RETENTION_RULES: readonly RetentionRule[] = [
     table: "in_flight_reads",
     column: "deadline_at",
     keepMs: RETENTION.inFlightReadAfterDeadline,
+  },
+  { table: "hub_joins", column: "expires_at", keepMs: 0, directoryOnly: true },
+  {
+    table: "hub_join_attempts",
+    column: "received_at",
+    keepMs: HOUR_MS,
+    directoryOnly: true,
+  },
+  {
+    table: "hub_enrollment_audit",
+    column: "occurred_at",
+    keepMs: RETENTION.auditTrail,
+    directoryOnly: true,
   },
 ];
 
@@ -137,6 +151,23 @@ function after(
     : position(partitions, rules, { partition: at.partition, rule: rules });
 }
 
+function trimRule(
+  ports: Pick<HubPorts, "clock" | "storage">,
+  unit: UnitContext,
+  partition: string,
+  rule: RetentionRule,
+  chunk: number,
+) {
+  if (rule.directoryOnly && partition !== DIRECTORY_PARTITION)
+    return Promise.resolve(ok({ deleted: 0 }));
+  return ports.storage.run(unit, partition, trimExpired, {
+    table: rule.table,
+    column: rule.column,
+    before: ports.clock.now() - rule.keepMs,
+    limit: chunk,
+  });
+}
+
 /**
  * The trimming job's handler: one run walks every partition and rule from
  * its stored position, a chunk of rows a step, under the job's lease (kept
@@ -194,17 +225,7 @@ export function trimmingHandler(
             : ok({ progress: past, done: false });
         }
         const rule = rules[at.rule] as RetentionRule;
-        const trimmed = await ports.storage.run(
-          unit,
-          at.partition,
-          trimExpired,
-          {
-            table: rule.table,
-            column: rule.column,
-            before: ports.clock.now() - rule.keepMs,
-            limit: chunk,
-          },
-        );
+        const trimmed = await trimRule(ports, unit, at.partition, rule, chunk);
         if (!trimmed.ok) return trimmed;
         // A full chunk may leave more: the same position runs again.
         if (trimmed.value.deleted >= chunk)

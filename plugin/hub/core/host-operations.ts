@@ -1,0 +1,109 @@
+import type { HostScope, JoinRequest, ReportRequest } from "./host-wire.ts";
+import { operation } from "./storage.ts";
+
+export interface IdentityKeys {
+  readonly publicKey: string;
+  readonly privateKey: string;
+}
+
+export interface JoinRow {
+  readonly request: JoinRequest;
+  readonly code: string;
+  readonly address: string;
+  readonly expiresAt: number;
+  readonly failures: number;
+  readonly grant: string | null;
+}
+
+export interface Enrollment {
+  readonly host: string;
+  readonly request: JoinRequest;
+  readonly scope: HostScope;
+  readonly enrolledAt: number;
+  readonly expiresAt: number;
+  readonly revokedAt: number | null;
+}
+
+export interface Authorized extends Enrollment {
+  readonly kind: "host" | "watch";
+  readonly nextExpiresAt: number | null;
+}
+
+export const ensureIdentity = operation<IdentityKeys, IdentityKeys>(
+  "ensureIdentity",
+  "change",
+);
+export const getIdentity = operation<null, IdentityKeys | null>(
+  "getIdentity",
+  "read",
+);
+export const admitJoin = operation<
+  { address: string; id: string; now: number },
+  boolean
+>("admitJoin", "change");
+export const openJoin = operation<
+  {
+    code: string;
+    pollHash: string;
+    address: string;
+    request: JoinRequest;
+    expiresAt: number;
+  },
+  boolean
+>("openJoin", "change");
+export const findJoin = operation<
+  { code: string; now: number } | { pollHash: string; now: number },
+  JoinRow | null
+>("findJoin", "read");
+export const approveJoin = operation<
+  {
+    code: string;
+    now: number;
+    actor: string;
+    grant: string | null;
+    scope: HostScope;
+    fingerprint: string;
+  },
+  boolean
+>("approveJoin", "change");
+export const redeemJoin = operation<
+  {
+    code: string;
+    now: number;
+    grant: string;
+    host: string;
+    request: JoinRequest;
+    scope: HostScope;
+    credentialHash: string;
+    watchHash: string;
+    expiresAt: number;
+  },
+  boolean
+>("redeemJoin", "change");
+export const authenticateHost = operation<
+  { hash: string; now: number },
+  Authorized | null
+>("authenticateHost", "change");
+export const offerRotation = operation<
+  {
+    host: string;
+    currentHash: string;
+    nextHash: string;
+    expiresAt: number;
+    now: number;
+  },
+  number | null
+>("offerRotation", "change");
+export const revokeHost = operation<
+  { host: string; now: number; actor: string },
+  boolean
+>("revokeHost", "change");
+export const listHosts = operation<null, Enrollment[]>("listHosts", "read");
+export const readCheckpoint = operation<{ incarnation: string }, number | null>(
+  "readCheckpoint",
+  "read",
+);
+export const writeReport = operation<
+  ReportRequest & { now: number },
+  { stale: true } | { stale: false; acknowledgement: number }
+>("writeReport", "change");
