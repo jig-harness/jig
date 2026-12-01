@@ -78,7 +78,7 @@ describe("dispatch.labels", () => {
 });
 
 describe("the label set", () => {
-  it("puts the prefix before every state and command", () => {
+  it("puts the prefix before every state, readiness and command", () => {
     expect(labelSet({ ...ON, prefix: "bot/" }).map((l) => l.name)).toEqual([
       "bot/driving",
       "bot/converged",
@@ -87,6 +87,7 @@ describe("the label set", () => {
       "bot/held",
       "bot/followed-up",
       "bot/followup-failed",
+      "bot/ready",
       "bot/drive",
       "bot/rearm",
       "bot/hold",
@@ -95,10 +96,11 @@ describe("the label set", () => {
 });
 
 describe("the label set", () => {
-  it("colors converged differently from driving", () => {
+  it("colors ready green, and converged apart from both ready and driving", () => {
     const color = (name: string) =>
       labelSet(ON).find((l) => l.name === name)?.color;
-    expect(color("jig:converged")).toBe("0e8a16");
+    expect(color("jig:ready")).toBe("0e8a16");
+    expect(color("jig:converged")).toBe("1d76db");
     expect(color("jig:converged")).not.toBe(color("jig:driving"));
   });
 
@@ -154,7 +156,7 @@ describe("the state a ledger maps to", () => {
 
   it("follows the ledger's class, and leaves a ledger it cannot read as it is", () => {
     expect(stateOf(drive("driven"))).toEqual({ state: "driving" });
-    expect(stateOf(drive("re-armable"))).toEqual({ state: "driving" });
+    expect(stateOf(drive("re-armable"))).toEqual({ state: "stale" });
     expect(stateOf(drive("stale"))).toEqual({ state: "stale" });
     expect(stateOf(drive("parked"))).toEqual({ state: "parked" });
     expect(stateOf(drive("needs-person"))).toEqual({ state: "parked" });
@@ -199,5 +201,103 @@ describe("what the projection changes", () => {
     expect(
       labelChange(ON, 7, ["jig:queued"], { state: "driving" }, false),
     ).toEqual({ pr: 7, add: ["jig:driving"], remove: [] });
+  });
+});
+
+describe("the readiness label beside the state", () => {
+  const ready = { ready: "ready" } as const;
+
+  it("keeps a converged ledger's converged label exactly, and adds ready beside it", () => {
+    const converged = stateOf(drive("done", 0));
+    expect(converged).toEqual({ state: "converged" });
+    expect(labelChange(ON, 7, [], converged, false)).toEqual({
+      pr: 7,
+      add: ["jig:converged"],
+      remove: [],
+    });
+    expect(labelChange(ON, 7, [], converged, false, ready)).toEqual({
+      pr: 7,
+      add: ["jig:converged", "jig:ready"],
+      remove: [],
+    });
+    expect(
+      labelChange(
+        ON,
+        7,
+        ["jig:converged", "jig:ready"],
+        converged,
+        false,
+        ready,
+      ),
+    ).toBeNull();
+  });
+
+  it("takes parked, stale and driving off a ready pull request whatever its ledger says, and leaves hold and held", () => {
+    expect(
+      labelChange(
+        ON,
+        7,
+        ["jig:hold", "jig:parked", "jig:driving"],
+        stateOf(drive("parked")),
+        false,
+        { ...ready, held: true },
+      ),
+    ).toEqual({
+      pr: 7,
+      add: ["jig:ready"],
+      remove: ["jig:driving", "jig:parked"],
+    });
+    expect(
+      labelChange(ON, 7, ["jig:held", "jig:stale"], "unknown", false, ready),
+    ).toEqual({ pr: 7, add: ["jig:ready"], remove: ["jig:stale"] });
+  });
+
+  it("withdraws ready when the facts stop holding, and leaves it when they did not read", () => {
+    expect(
+      labelChange(ON, 7, ["jig:ready"], { state: null }, false, {
+        ready: "not-ready",
+      }),
+    ).toEqual({ pr: 7, add: [], remove: ["jig:ready"] });
+    expect(
+      labelChange(ON, 7, ["jig:ready"], { state: null }, false, {
+        ready: "unknown",
+      }),
+    ).toBeNull();
+    expect(
+      labelChange(ON, 7, ["jig:ready"], { state: null }, false),
+    ).toBeNull();
+  });
+
+  it("never projects driving from a re-armable ledger, and adds no stale to a held pull request", () => {
+    for (const exit of [null, 4, 16])
+      expect(stateOf(drive("re-armable", exit))).not.toEqual({
+        state: "driving",
+      });
+    expect(
+      labelChange(ON, 7, ["jig:hold"], stateOf(drive("stale")), false, {
+        held: true,
+      }),
+    ).toBeNull();
+    expect(
+      labelChange(ON, 7, ["jig:hold"], stateOf(drive("re-armable")), false, {
+        held: true,
+      }),
+    ).toBeNull();
+  });
+
+  it("keeps driving on a held pull request only while a live drive backs it", () => {
+    const driving = { state: "driving" } as const;
+    expect(
+      labelChange(ON, 7, ["jig:hold", "jig:driving"], driving, false, {
+        held: true,
+        live: true,
+      }),
+    ).toBeNull();
+    expect(
+      labelChange(ON, 7, ["jig:hold", "jig:driving"], driving, false, {
+        held: true,
+        live: false,
+      }),
+    ).toEqual({ pr: 7, add: [], remove: ["jig:driving"] });
   });
 });

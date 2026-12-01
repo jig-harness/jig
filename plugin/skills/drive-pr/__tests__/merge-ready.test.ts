@@ -294,7 +294,6 @@ describe("the placement table, first match", () => {
   const rows: Array<[string, Partial<MergeFacts>, string, string | null]> = [
     ["a draft", { draft: true }, "needs-you", "mark-ready"],
     ["the CI hold label", { labels: ["ci:hold"] }, "needs-you", "remove-label"],
-    ["a person's hold", { held: true }, "needs-you", "remove-label"],
     ["an unresolved thread", { unresolvedThreads: 2 }, "needs-you", "answer"],
     [
       "changes requested",
@@ -857,6 +856,116 @@ describe("the board query's author, fork flag and base commit", () => {
       "renovate[bot]",
       false,
       HEAD,
+    ]);
+  });
+});
+
+describe("the facts route", () => {
+  /** A pull request finished by hand: no drive verified its head, and nothing waits on a person. */
+  const byHand = (over: Partial<MergeFacts> = {}) =>
+    facts({
+      converged: false,
+      verifiedSha: "",
+      settled: { met: true, fact: "every park is on a resolved thread" },
+      ...over,
+    });
+
+  it("places a held pull request that meets the facts in Ready to merge, with the hold as a fact and the command pinned to the head read", () => {
+    const r = readiness(byHand({ held: true }), RULES);
+    expect([r.place, r.lane, r.route, r.held]).toEqual([
+      "ready",
+      "merge-now",
+      "facts",
+      true,
+    ]);
+    expect(r.command).toBe(
+      `gh pr merge 12 --repo example-org/example-repo --match-head-commit ${HEAD} --squash`,
+    );
+    expect(r.conditions.find((c) => c.name === "not held")).toEqual({
+      name: "not held",
+      met: true,
+      fact: expect.stringContaining("a person's hold label"),
+    });
+  });
+
+  it("keeps a converged drive's hold off the blockers too, and names the drive route", () => {
+    const r = at({ held: true });
+    expect([r.place, r.lane, r.route]).toEqual(["ready", "merge-now", "drive"]);
+  });
+
+  it("keeps the CI hold label a blocker", () => {
+    const r = readiness(byHand({ labels: ["ci:hold"] }), RULES);
+    expect(r.place).toBe("needs-you");
+  });
+
+  it("withholds Ready to merge while a required check is pending or failed, or the reviewer app's check is missing", () => {
+    const test = facts().checks[1] as MergeFacts["checks"][number];
+    const review = facts().checks[0] as MergeFacts["checks"][number];
+    for (const state of ["pending", "failure"] as const)
+      expect(
+        readiness(byHand({ checks: [review, { ...test, state }] }), RULES)
+          .place,
+      ).not.toBe("ready");
+    expect(readiness(byHand({ checks: [test] }), RULES).place).toBe(
+      "needs-you",
+    );
+  });
+
+  it("lets a failing check that is not required leave it in Ready to merge", () => {
+    const r = readiness(
+      byHand({
+        mergeState: "UNSTABLE",
+        checks: [
+          ...facts().checks,
+          {
+            name: "lint",
+            app: "github-actions",
+            required: false,
+            state: "failure",
+            startedAt: null,
+          },
+        ],
+      }),
+      RULES,
+    );
+    expect([r.place, r.lane]).toEqual(["ready", "merge-now"]);
+    expect(r.failing).toEqual(["lint"]);
+  });
+
+  it("reads ci.required_checks in place of the forge's flag, and waits for one not posted", () => {
+    const rules = { ...RULES, requiredChecks: ["test", "build"] };
+    expect(readiness(byHand(), rules).place).toBe("stay");
+    const lint = {
+      name: "build",
+      app: "github-actions",
+      required: false,
+      state: "failure" as const,
+      startedAt: null,
+    };
+    expect(
+      readiness(byHand({ checks: [...facts().checks, lint] }), rules).place,
+    ).toBe("needs-you");
+  });
+
+  it("keeps a pull request behind its base in Ready to merge (update next)", () => {
+    const r = readiness(byHand({ mergeState: "BEHIND" }), RULES);
+    expect([r.place, r.lane]).toEqual(["ready", "update-next"]);
+  });
+
+  it("needs no person's approval where no reviewer app is named: approve first is still Ready to merge", () => {
+    const r = readiness(byHand(), { ...RULES, reviewerApp: null });
+    expect(r.place).toBe("ready");
+  });
+
+  it("places nothing by the facts route while a park or a drive waits", () => {
+    const r = readiness(
+      byHand({ settled: { met: false, fact: "a drive runs on it" } }),
+      RULES,
+    );
+    expect([r.place, r.route, r.says]).toEqual([
+      "stay",
+      null,
+      "a drive runs on it",
     ]);
   });
 });

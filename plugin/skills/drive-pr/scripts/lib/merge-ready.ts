@@ -4,12 +4,24 @@
  * own comment and the answer a person gets about one pull request cannot
  * disagree (design/dispatch-board.md § Ready, exactly).
  *
- * It takes the facts of one converged pull request and places it: in Ready
- * to merge, lane **merge now**, **approve first** or **update next**; in Needs
- * you, with the person's act that settles it; in Coming, when a re-drive or
- * the pull request ahead of it settles it; or where it was, while the forge is
+ * It takes the facts of one pull request and places it: in Ready to merge,
+ * lane **merge now**, **approve first** or **update next**; in Needs you,
+ * with the person's act that settles it; in Coming, when a re-drive or the
+ * pull request ahead of it settles it; or where it was, while the forge is
  * still computing. Each condition comes back met or not with the fact behind
- * it.
+ * it. The dispatcher's readiness label (`jig:ready`) is granted exactly when
+ * this predicate places a pull request in Ready to merge, so the label, the
+ * board, the announcement and `jig ask` cannot disagree.
+ *
+ * A pull request reaches Ready to merge by one of two routes. On the drive
+ * route its drive stopped converged at the head it verified. On the facts
+ * route no drive verified the head (a pull request finished by hand, or one
+ * whose drive parked and whose parked work was settled), and the caller
+ * says no drive runs on it and no park or need waits on a person; the
+ * merge command is then pinned to the head the facts were read at. A
+ * person's hold label never keeps a pull request out of Ready to merge: it
+ * stands the dispatcher down, and the card shows it as a fact. The CI hold
+ * label does, since under it the required checks fail on purpose.
  *
  * Merge now never rests on the drive's ledger alone. The ledger is a comment
  * any collaborator can write, so the forge must witness a review of the head:
@@ -154,8 +166,14 @@ export interface MergeFacts extends ForgeFacts {
   reviewCarriedFrom?: string;
   /** The historical review exists, but this reader has no checkout to prove its history. */
   reviewCarriedUnavailable?: true;
-  /** A person's hold label stands the dispatcher down from it. */
+  /** A person's hold label stands the dispatcher down from it; shown as a fact, never a blocker. */
   held: boolean;
+  /**
+   * For the facts route: whether no drive runs on it and no park, line need
+   * or steward need waits on a person, with the fact; absent where the
+   * caller reads none, which leaves only the drive route.
+   */
+  settled?: { met: boolean; fact: string };
   /** A trusted bot's commits and files at the head, or why they did not read; absent when not read. */
   automation?: Outcome<AutomationFacts, "unreadable">;
 }
@@ -170,7 +188,12 @@ export interface ReadyRules {
   ciHoldLabel: string | null;
   /** The bots whose pull requests count as the repository's own (`pull_requests.trusted_automation`), read from the default branch; absent for none. */
   trustedAutomation?: TrustedList;
+  /** The check names `ci.required_checks` lists, which then decide what is required in place of the forge's own flag; absent or `null` where it is not set. */
+  requiredChecks?: readonly string[] | null;
 }
+
+/** How a pull request reached Ready to merge: its drive converged at this head, or the facts read on it hold with no drive behind them. */
+export type Route = "drive" | "facts";
 
 /** One Ready condition, met or not, with the fact behind it. */
 export interface ReadyCondition {
@@ -183,6 +206,10 @@ export interface ReadyCondition {
 /** The predicate's answer for one pull request. */
 export interface Readiness {
   place: Placement;
+  /** Which route it is placed by; `null` while neither applies. */
+  route: Route | null;
+  /** A person's hold label is on it: a fact on the card, which keeps nothing from Ready to merge. */
+  held: boolean;
   /** Its lane, for a pull request in Ready to merge. */
   lane: Lane | null;
   /** What the card says, in the board's own words. */
@@ -193,7 +220,7 @@ export interface Readiness {
   failing: string[];
   /** The reviewers or teams a review is requested from, as requested. */
   requested: string[];
-  /** For merge now: the command pinned to the verified head; `null` when withheld. */
+  /** For merge now: the command pinned to the verified head, or on the facts route to the head the facts were read at; `null` when withheld. */
   command: string | null;
   /** Why the command is withheld; `null` when it is built or not wanted. */
   withheld: string | null;
@@ -218,8 +245,19 @@ export function checkPattern(pattern: string): RegExp {
 /** The associations the forge gives the repository's own authors. */
 const OWN = new Set(["OWNER", "MEMBER", "COLLABORATOR"]);
 
-/** Merge states under which branch protection lets it merge now. */
-const MERGES_NOW = new Set(["CLEAN", "HAS_HOOKS"]);
+/** Merge states under which branch protection lets it merge now; `UNSTABLE` is a failing check that is not required. */
+const MERGES_NOW = new Set(["CLEAN", "HAS_HOOKS", "UNSTABLE"]);
+
+/** The route a pull request is placed by: the drive's where it converged at this head, else the facts' where the caller says nothing waits. */
+export function routeOf(facts: MergeFacts): Route | null {
+  if (facts.converged && facts.head === facts.verifiedSha) return "drive";
+  return facts.settled?.met === true ? "facts" : null;
+}
+
+/** The head a merge command is pinned to: the verified head, or on the facts route the head read. */
+function pinnedHead(facts: MergeFacts): string {
+  return routeOf(facts) === "facts" ? facts.head : facts.verifiedSha;
+}
 
 /** Whether the timestamps prove that one ordinary attempt superseded another. */
 function supersedes(a: HeadCheck, b: HeadCheck): boolean {
@@ -347,6 +385,9 @@ export function authorSatisfied(facts: ForgeFacts): boolean {
 /** What every row and condition reads of one pull request. */
 interface Read {
   facts: MergeFacts;
+  route: Route | null;
+  /** The required checks `ci.required_checks` lists that the head has not posted. */
+  missing: string[];
   seen: ReturnType<typeof witness>;
   ciHeld: boolean;
   failing: HeadCheck[];
@@ -376,25 +417,39 @@ function authorFact(r: Read): string {
     : `outside author (${r.facts.authorAssociation})`;
 }
 
-/** Which hold label stands, if any. */
+/** Which hold label stands, if any: a person's is a fact, never a blocker. */
 function holdFact(r: Read): string {
-  if (r.facts.held) return "a person's hold label";
-  return r.ciHeld ? "the CI hold label" : "no hold label";
+  const person = r.facts.held
+    ? "; a person's hold label stands the dispatcher down, and the merge stays a person's"
+    : "";
+  return `${r.ciHeld ? "the CI hold label" : "no CI hold label"}${person}`;
+}
+
+/** What the first condition says of the route. */
+function routeFact(r: Read): string {
+  if (r.route === "drive") return "its drive stopped converged at this head";
+  if (r.route === "facts")
+    return `finished by hand: ${r.facts.settled?.fact ?? "nothing waits on a person"}`;
+  if (r.facts.settled?.met === false) return r.facts.settled.fact;
+  return r.facts.converged
+    ? "its drive converged at another head"
+    : "its drive has not converged";
 }
 
 /** The Ready conditions, each a function of the read, in the design's order. */
 const CONDITIONS: Array<(r: Read) => ReadyCondition> = [
-  ({ facts }) => ({
+  (r) => ({
     name: "converged",
-    met: facts.converged,
-    fact: facts.converged
-      ? "its drive stopped converged"
-      : "its drive has not converged",
+    met: r.route !== null,
+    fact: routeFact(r),
   }),
-  ({ facts }) => ({
+  ({ facts, route }) => ({
     name: "verified head",
-    met: facts.head === facts.verifiedSha,
-    fact: `head ${facts.head.slice(0, 7)}, verified ${facts.verifiedSha.slice(0, 7) || "none"}`,
+    met: route === "facts" || facts.head === facts.verifiedSha,
+    fact:
+      route === "facts"
+        ? `the facts were read at head ${facts.head.slice(0, 7)}, which no drive verified`
+        : `head ${facts.head.slice(0, 7)}, verified ${facts.verifiedSha.slice(0, 7) || "none"}`,
   }),
   ({ seen }) => ({ name: "review witnessed", met: seen.met, fact: seen.fact }),
   ({ facts }) => ({
@@ -427,7 +482,7 @@ const CONDITIONS: Array<(r: Read) => ReadyCondition> = [
   }),
   (r) => ({
     name: "not held",
-    met: !r.facts.held && !r.ciHeld,
+    met: !r.ciHeld,
     fact: holdFact(r),
   }),
 ];
@@ -448,9 +503,14 @@ export function mergeCommand(facts: MergeFacts): {
     return { command: null, withheld: "the pull request's number" };
   if (!FORMS.slug(facts.slug))
     return { command: null, withheld: "the repository's name" };
-  if (!FORMS.sha(facts.verifiedSha))
-    return { command: null, withheld: "the verified head" };
-  const base = `gh pr merge ${facts.number} --repo ${facts.slug} --match-head-commit ${facts.verifiedSha}`;
+  const head = pinnedHead(facts);
+  if (!FORMS.sha(head))
+    return {
+      command: null,
+      withheld:
+        routeOf(facts) === "facts" ? "the head read" : "the verified head",
+    };
+  const base = `gh pr merge ${facts.number} --repo ${facts.slug} --match-head-commit ${head}`;
   if (facts.mergeQueue) return { command: base, withheld: null };
   const method = (["squash", "merge", "rebase"] as const).find(
     (m) => facts.methods[m],
@@ -487,10 +547,14 @@ const UNREAD_RULES =
 
 /** The rows before any person's act: what the drive and the forge must settle first. */
 const SETTLED_FIRST: Array<(r: Read) => Row | null> = [
-  ({ facts }) =>
-    facts.converged
+  ({ facts, route }) =>
+    facts.converged || route !== null
       ? null
-      : ["stay", waiting("its drive"), "its drive has not converged"],
+      : [
+          "stay",
+          waiting("its drive"),
+          facts.settled?.fact ?? "its drive has not converged",
+        ],
   ({ facts }) =>
     facts.partial === null
       ? null
@@ -499,8 +563,8 @@ const SETTLED_FIRST: Array<(r: Read) => Row | null> = [
           waiting("the next read"),
           `not read in full: ${facts.partial}; open the pull request`,
         ],
-  ({ facts }) =>
-    facts.head === facts.verifiedSha
+  ({ facts, route }) =>
+    route !== null || facts.head === facts.verifiedSha
       ? null
       : [
           "coming",
@@ -515,6 +579,10 @@ const SETTLED_FIRST: Array<(r: Read) => Row | null> = [
           waiting("a re-drive"),
           "it conflicts with its base, so the dispatcher re-drives it",
         ],
+  ({ facts }) =>
+    facts.settled?.met !== false
+      ? null
+      : ["needs-you", person("answer"), facts.settled.fact],
 ];
 
 /** The rows that wait on a person's act other than an approval, then on what is still running. */
@@ -536,14 +604,6 @@ const BLOCKERS: Array<(r: Read) => Row | null> = [
         ]
       : null,
   ({ facts }) =>
-    facts.held
-      ? [
-          "needs-you",
-          person("remove-label"),
-          "a person's hold label stands the dispatcher down from it",
-        ]
-      : null,
-  ({ facts }) =>
     facts.unresolvedThreads > 0
       ? [
           "needs-you",
@@ -551,12 +611,14 @@ const BLOCKERS: Array<(r: Read) => Row | null> = [
           `${facts.unresolvedThreads} review thread(s) opened after the drive converged: answer them, or re-arm the drive`,
         ]
       : null,
-  ({ seen }) =>
+  ({ seen, route }) =>
     seen.byApp && !seen.met
       ? [
           "needs-you",
           person("re-arm"),
-          `the review the ledger reports is not witnessed on this head: ${seen.fact}`,
+          route === "facts"
+            ? `no review of this head is witnessed: ${seen.fact}`
+            : `the review the ledger reports is not witnessed on this head: ${seen.fact}`,
         ]
       : null,
   ({ facts }) => {
@@ -572,21 +634,26 @@ const BLOCKERS: Array<(r: Read) => Row | null> = [
     ];
   },
   ({ failing, state }) =>
-    failing.length > 0 &&
-    (state === null ||
-      state === "BLOCKED" ||
-      state === "UNSTABLE" ||
-      // A stale CLEAN merge state cannot override a current required failure.
-      failing.some((c) => c.required))
+    // A failure that is not required withholds nothing while the forge lets it merge; a stale CLEAN merge state cannot override a current required failure.
+    failing.some((c) => c.required) ||
+    (failing.length > 0 && (state === null || state === "BLOCKED"))
       ? [
           "needs-you",
           person("re-run-check"),
-          `a check failed after the drive converged (${failing.map((c) => c.name).join(", ")}): re-run it, or re-arm the drive`,
+          `a check failed on this head (${failing.map((c) => c.name).join(", ")}): re-run it, or re-arm the drive`,
         ]
       : null,
   ({ requiredPending }) =>
     requiredPending
       ? ["stay", waiting("the checks running"), "the checks are still running"]
+      : null,
+  ({ missing }) =>
+    missing.length > 0
+      ? [
+          "stay",
+          waiting("the required checks"),
+          `the required checks have not posted on this head (${missing.join(", ")})`,
+        ]
       : null,
   ({ facts, state }) =>
     state === "UNKNOWN" || facts.mergeable === "UNKNOWN"
@@ -650,10 +717,14 @@ function mergeNow(
   facts: MergeFacts,
 ): Row & { 4: ReturnType<typeof mergeCommand> } {
   const built = mergeCommand(facts);
+  const what =
+    routeOf(facts) === "facts"
+      ? "finished by hand, witnessed and mergeable at the head read"
+      : "converged, witnessed and mergeable at the verified head";
   const says =
     built.command === null
-      ? `converged, witnessed and mergeable; the merge command is withheld: ${built.withheld} does not pass its form`
-      : "converged, witnessed and mergeable at the verified head";
+      ? `${what}; the merge command is withheld: ${built.withheld} does not pass its form`
+      : what;
   return ["ready", person("merge"), says, "merge-now", built];
 }
 
@@ -680,12 +751,16 @@ function trustOf(facts: MergeFacts, rules: ReadyRules): TrustVerdict | null {
 }
 
 /** What every row and condition reads, worked out once. */
-function readOf(facts: MergeFacts, rules: ReadyRules): Read {
+function readOf(given: MergeFacts, rules: ReadyRules): Read {
+  const facts = requiredBy(given, rules.requiredChecks ?? null);
   const checks = latestChecks(facts, rules);
   const runs = reviewerRuns(facts, rules);
   const trusted = trustOf(facts, rules);
+  const posted = new Set(facts.checks.map((c) => c.name));
   return {
     facts,
+    route: routeOf(facts),
+    missing: (rules.requiredChecks ?? []).filter((n) => !posted.has(n)),
     seen: witness(facts, rules, runs),
     ciHeld:
       rules.ciHoldLabel !== null && facts.labels.includes(rules.ciHoldLabel),
@@ -706,7 +781,22 @@ function readOf(facts: MergeFacts, rules: ReadyRules): Read {
   };
 }
 
-/** Place one converged pull request (design/dispatch-board.md § Ready, exactly). */
+/** The facts with `ci.required_checks` deciding which checks are required, where it is set. */
+function requiredBy(
+  facts: MergeFacts,
+  names: readonly string[] | null,
+): MergeFacts {
+  if (names === null) return facts;
+  return {
+    ...facts,
+    checks: facts.checks.map((c) => ({
+      ...c,
+      required: names.includes(c.name),
+    })),
+  };
+}
+
+/** Place one pull request (design/dispatch-board.md § Ready, exactly). */
 export function readiness(facts: MergeFacts, rules: ReadyRules): Readiness {
   const r = readOf(facts, rules);
   const matched = ROWS.map((row) => row(r)).find((row) => row !== null);
@@ -714,6 +804,8 @@ export function readiness(facts: MergeFacts, rules: ReadyRules): Readiness {
     matched ?? mergeNow(facts);
   return {
     place,
+    route: r.route,
+    held: facts.held,
     lane,
     says,
     waitsOn,

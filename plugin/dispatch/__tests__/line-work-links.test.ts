@@ -112,6 +112,8 @@ const stalled: Action = {
 function card(n: number): BoardCard {
   return {
     number: n,
+    route: "drive",
+    held: false,
     url: PR_URL(n),
     title: "change",
     head: "a".repeat(40),

@@ -52,12 +52,7 @@
 import type { IssueKeys } from "../../skills/do-item/scripts/lib/tracker/keys.ts";
 import type { Tracker } from "../../skills/do-item/scripts/lib/tracker/port.ts";
 import { heldPullRequests } from "./actions/labels.ts";
-import {
-  type BoardRead,
-  convergedDrives,
-  observeBoard,
-  unstartedBoard,
-} from "./board.ts";
+import { type BoardRead, observeBoard, unstartedBoard } from "./board.ts";
 import type { Contention } from "./contention.ts";
 import {
   observeOpened,
@@ -595,6 +590,7 @@ export async function observeRepo(
               values,
               drives,
               open: forge.open,
+              labels,
               held,
               serialized,
               budget: reads.budget,
@@ -603,7 +599,7 @@ export async function observeRepo(
           ),
     ),
   );
-  if (board.ok || convergedDrives(drives).length > 0) report.board = board;
+  if (board.ok || board.pending.length > 0) report.board = board;
   // A silent drive's holder, read only when one fell silent.
   const holders = drives.some((d) => d.class === "silent")
     ? await timer.time("observe", () =>

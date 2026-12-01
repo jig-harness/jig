@@ -39,7 +39,7 @@ label with the prefix that neither table lists ignores it.
 | `jig:driving` | drive, tick | A drive runs on this pull request, or the dispatcher re-arms the one that stopped |
 | `jig:converged` | drive, tick | The drive converged at the pull request's head: a person merges |
 | `jig:parked` | drive, tick | The drive stopped on something only a person settles |
-| `jig:stale` | tick | Its drive converged then went stale, or stopped or parked on a conflict: the dispatcher re-drives it |
+| `jig:stale` | tick | Its drive went stale once converged, or stopped where the dispatcher re-drives or re-arms it |
 | `jig:held` | tick | Waits its turn in a serialized change area: the dispatcher drives it once it leads |
 | `jig:followed-up` | followup, tick | Merged, and its follow-up is done |
 | `jig:followup-failed` | followup, tick | Merged, and its follow-up failed: a person acts |

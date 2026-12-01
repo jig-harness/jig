@@ -60,7 +60,7 @@
       "kind": "state",
       "name": "stale",
       "writers": "tick",
-      "meaning": "Its drive converged then went stale, or stopped or parked on a conflict: the dispatcher re-drives it"
+      "meaning": "Its drive went stale once converged, or stopped where the dispatcher re-drives or re-arms it"
     },
     {
       "kind": "state",

@@ -39,7 +39,7 @@ import { ghRepoEnvFor } from "../../shared/gh-repo-env.ts";
 import { ghCall, ghRepoEnv } from "../../skills/drive-pr/scripts/lib/proc.ts";
 import { OVERLAY_RELPATH } from "../../shared/config-layers.ts";
 import { failed, ok, type Outcome } from "../../shared/outcome.ts";
-import { checksFail } from "./automation.ts";
+import { checksFail, checksState } from "./automation.ts";
 import {
   type CausedFailure,
   failedBy,
@@ -319,6 +319,8 @@ export interface ListedPr {
   failingChecks?: boolean;
   /** An open pull request's unresolved review threads, where the repository's query read them. */
   unresolvedThreads?: number;
+  /** The state of its head's checks (`checksState`), which a kept readiness reading is reused under; absent when they do not read. */
+  checksState?: string;
 }
 
 /** Whether a read carries the pull requests' labels, and their descriptions with them: only where the repository turns dispatch labels on. */
@@ -359,11 +361,13 @@ function authorOf(value: unknown): {
 /** What says an open pull request needs work, where the read gave it: whether a check fails, and its unresolved review threads. */
 function troubleFacts(
   p: Record<string, unknown>,
-): Pick<ListedPr, "failingChecks" | "unresolvedThreads"> {
+): Pick<ListedPr, "failingChecks" | "unresolvedThreads" | "checksState"> {
   const failing = checksFail(p.statusCheckRollup);
+  const state = checksState(p.statusCheckRollup);
   const threads = p.unresolvedThreads;
   return {
     ...(failing === undefined ? {} : { failingChecks: failing }),
+    ...(state === undefined ? {} : { checksState: state }),
     ...(typeof threads === "number" ? { unresolvedThreads: threads } : {}),
   };
 }
