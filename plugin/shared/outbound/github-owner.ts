@@ -310,6 +310,7 @@ export interface GithubOwnerResolver {
     deadlineMs?: number,
     scope?: string | null,
     cwd?: string,
+    options?: { admit?: boolean },
   ): Promise<OwnerResolution>;
   /** The owner the machine already knows, sending nothing; `null` for a credential never asked. */
   known(env: Env, scope?: string | null): OwnerResolution | null;
@@ -515,9 +516,12 @@ export function githubOwnerResolver(deps: {
     slot: string,
     owner: string,
     deadlineMs: number,
+    admit: boolean,
   ): ReturnType<DiscoverUser> => {
-    const admission = admitDiscovery(owner);
-    if (admission !== null) return { failure: admission, unsent: true };
+    if (admit) {
+      const admission = admitDiscovery(owner);
+      if (admission !== null) return { failure: admission, unsent: true };
+    }
     const answer = await discover(asked.env, deadlineMs, asked.cwd);
     // A drive needs one successful identity per slot, but a sent failure is
     // recoverable after the persisted backoff. Keeping it here would turn a
@@ -533,6 +537,7 @@ export function githubOwnerResolver(deps: {
     asked: Question,
     entry: OwnerEntry | null,
     until: number,
+    admit: boolean,
   ): Promise<OwnerResolution> => {
     const now = clock();
     const deadlineMs = Math.min(
@@ -546,7 +551,13 @@ export function githubOwnerResolver(deps: {
     const earlier = queried.get(slot);
     if (earlier !== undefined) return withDiscoveryFailure(current, earlier);
     const began = currentMs();
-    const answer = await discoverOnce(asked, slot, fallback.owner, deadlineMs);
+    const answer = await discoverOnce(
+      asked,
+      slot,
+      fallback.owner,
+      deadlineMs,
+      admit,
+    );
     if ("unsent" in answer)
       return withDiscoveryFailure(current, answer.failure);
     const user = "user" in answer ? answer.user : null;
@@ -620,6 +631,7 @@ export function githubOwnerResolver(deps: {
     deadlineMs: number = DISCOVERY_DEADLINE_MS,
     scope: string | null = null,
     cwd?: string,
+    options: { admit?: boolean } = {},
   ): Promise<OwnerResolution> => {
     const credential = githubCredential(env);
     // One deadline for the whole resolution, however many settlements and
@@ -654,6 +666,7 @@ export function githubOwnerResolver(deps: {
       question(env, key, scope, cwd),
       entry,
       until,
+      options.admit !== false,
     )
       .then(async (found) => {
         // A refused admission stores nothing: the process waits out the

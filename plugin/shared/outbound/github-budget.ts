@@ -302,7 +302,9 @@ export async function probeForgeOwner(
   cwd?: string,
 ): Promise<ForgeOwner | undefined> {
   if (limitsOf(args) === null) return undefined;
-  return resolveForgeOwner(args, env, deadlineMs, cwd);
+  return resolveForgeOwner(args, env, deadlineMs, cwd, {
+    admit: forgeBudgetOn(env),
+  });
 }
 
 async function resolveForgeOwner(
@@ -310,6 +312,7 @@ async function resolveForgeOwner(
   env: Record<string, string | undefined>,
   deadlineMs?: number,
   cwd?: string,
+  options?: { admit?: boolean },
 ): Promise<ForgeOwner | undefined> {
   const owners = override === null ? machine().owners : overrideOwners;
   if (owners === null) return { owner: githubCredential(env) };
@@ -318,7 +321,7 @@ async function resolveForgeOwner(
     owners.misattributed(env, scope, userId);
   const found = asksOwnIdentity(args)
     ? owners.known(env, scope)
-    : await owners.resolve(env, deadlineMs, scope, cwd);
+    : await owners.resolve(env, deadlineMs, scope, cwd, options);
   if (found === null) {
     const host = githubHost(env);
     return {

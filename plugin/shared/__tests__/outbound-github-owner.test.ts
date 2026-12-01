@@ -182,6 +182,28 @@ const held = (until: number): BudgetRecord => ({
 });
 
 describe("personal tokens of one user share one quota record", () => {
+  it("allows an explicitly ungoverned owner lookup while the shared record is held", async () => {
+    const path = databasePath();
+    const env = { GH_TOKEN: "token-a" };
+    const machine = processOn(path, discovery({ "token-a": 42 }).discover);
+    machine.store.update(unverifiedOwner("github.com"), () =>
+      held(currentMs() + 60_000),
+    );
+
+    const found = await machine.owners.resolve(
+      env,
+      undefined,
+      null,
+      undefined,
+      { admit: false },
+    );
+
+    expect(found).toMatchObject({
+      owner: userOwner("github.com", 42),
+      verified: true,
+    });
+  });
+
   it("lets another process's token for the same user see exhaustion and send nothing", async () => {
     const path = databasePath();
     const users = { "token-a": 7, "token-b": 7, "token-c": 8 };
