@@ -182,11 +182,13 @@ fails:
    its own);
 4. a Linear delivery's own timestamp is within a minute of the hub's
    clock (401 when it is not);
-5. a Linear delivery is about an issue in a served team. One that is not
-   is acknowledged and dropped, unless the hub already holds that issue
-   (keeps a delivery's body for it): then the issue has moved out, and the
-   delivery is kept as its departure while everything the hub held of the
-   issue's content is cleared. A delivery that names no team, such as a
+5. a Linear delivery is about an issue in a served team. One about no
+   issue at all (a project, a cycle, a document) is acknowledged and
+   dropped, since the hub keeps issues only. One about an issue outside
+   every served team is dropped too, unless the hub already holds that
+   issue (keeps a delivery's body for it): then the issue has moved out,
+   and the delivery is kept as its departure while everything the hub
+   held of the issue's content is cleared. A delivery that names no team, such as a
    comment on an issue the hub does not hold yet, is dropped too, since
    the hub keeps nothing it cannot place in a served team; the
    reconciliation sweep brings such an issue in.
@@ -199,8 +201,9 @@ acknowledged and not kept.
 The hub keeps a delivery's id 7 days and its body until it is applied
 and 24 hours after. Each repository, and the directory that takes Linear's
 deliveries, holds at most 100 MiB of bodies: a delivery whose body would
-pass that is admitted by its id alone, and the hub reads what it is about
-from the forge or the tracker instead.
+pass that is admitted by its id alone and counted as `admitted-reread`:
+it is marked for the hub to read what it is about from the forge or the
+tracker when deliveries are applied, which a later release brings.
 
 The hub writes nothing on GitHub or Linear. The one request it sends that
 is not a read is asking GitHub to deliver one of the App's own webhooks
@@ -254,18 +257,28 @@ reconciliation sweep.
 ### The Linear application
 
 Create an OAuth application in Linear's settings (API, OAuth applications)
-that acts as itself, not as a person, with read scope only. For each served
-team, add a webhook pointing at `https://<public host>/webhooks/linear`,
-for issues, comments and the other issue events the team needs. Linear
-makes each webhook's signing secret itself: copy it from the webhook's
-page and give it to the hub, as the hub's user, on standard input:
+that acts as itself, not as a person, with read scope only. Add one
+webhook for the application, for all public teams, pointing at
+`https://<public host>/webhooks/linear`, with the resource types that
+concern an issue: issues, comments, attachments and reactions. One
+webhook serves every served team, since Linear gives each webhook its own
+signing secret and the hub holds at most two per source, the second only
+while one replaces the other; the queue filter drops the deliveries of
+the teams the hub does not serve. List each served team's key in
+`webhooks.linear.queues`.
+
+Linear makes the webhook's signing secret itself. Copy it from the
+webhook's page and pipe it to the hub, as the hub's user, so it is never
+typed into the terminal or its history: from the clipboard (`wl-paste`,
+`xclip -o -selection clipboard`, or `pbpaste` on macOS), or from a file
+only the hub's user can read, deleted after:
 
 ```sh
-jig hub rotate webhook linear --secret-stdin
+wl-paste | jig hub rotate webhook linear --secret-stdin
 ```
 
 It reads the secret, trims it and refuses one that is empty or shorter than
-32 characters. List each served team's key in `webhooks.linear.queues`.
+32 characters.
 
 ### The tunnel
 
