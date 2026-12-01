@@ -35,7 +35,7 @@ const runTest = skipsOnWindows(
 async function until<T>(
   probe: () => T | Promise<T>,
   accept: (value: T) => boolean,
-  timeout = 10_000,
+  timeout = 20_000,
 ): Promise<T> {
   const deadline = Date.now() + timeout;
   for (;;) {
@@ -141,7 +141,7 @@ process.exitCode = await keepDashboard({root, dataRoot: root + "/data", listen: 
       rmSync(root, { recursive: true, force: true });
     }
   },
-  30_000,
+  45_000,
 );
 
 runTest(

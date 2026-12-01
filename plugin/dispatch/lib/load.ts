@@ -613,3 +613,11 @@ export function loadReport(state: LoadState): LineLoad {
     holds: state.holds,
   };
 }
+
+/** Projects the most recent apply-time sample when the tick has one. */
+export function copyAppliedLoad(
+  receipt: { load?: LineLoad },
+  state: { load?: LoadState } | null | undefined,
+): void {
+  if (state?.load !== undefined) receipt.load = loadReport(state.load);
+}

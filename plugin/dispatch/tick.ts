@@ -114,7 +114,7 @@ import { signInFallbackReport } from "./lib/actions/account-sign-in.ts";
 import { retireStaleWeightsRecords } from "./lib/actions/notify.ts";
 import { standingWeightsKeys } from "./lib/failure-notices.ts";
 import { applyState } from "./lib/tick-apply.ts";
-import { loadReport } from "./lib/load.ts";
+import { copyAppliedLoad, loadReport } from "./lib/load.ts";
 import { readTickLoad } from "./lib/tick-load.ts";
 import {
   allRecords,
@@ -782,8 +782,7 @@ async function actAndClose(
   const { receipt, context } = started;
   try {
     await timer.time("act", () => actAll(started, observe, locks));
-    if (context.apply?.load !== undefined)
-      receipt.load = loadReport(context.apply.load);
+    copyAppliedLoad(receipt, context.apply);
     await timer.time("close", () => closeTick(started, timer));
   } catch (error) {
     // A defect outside every repository's turn: the receipt is still written, and says the tick did not complete.
