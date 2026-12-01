@@ -539,10 +539,11 @@ function machineRepositories(
 }> {
   const repos = repositories(top.repositories);
   if (!repos.ok) return repos;
-  const runtime = top.runtime ?? "orca";
+  const supportsProcess = ["linux", "darwin"].includes(process.platform);
+  const runtime = top.runtime ?? (supportsProcess ? "process" : "orca");
   if (runtime !== "orca" && runtime !== "process")
     return invalid(`${where}: runtime must be orca or process`);
-  if (runtime === "process" && !["linux", "darwin"].includes(process.platform))
+  if (runtime === "process" && !supportsProcess)
     return invalid(
       `${where}: runtime: process is supported on Linux and macOS only`,
     );

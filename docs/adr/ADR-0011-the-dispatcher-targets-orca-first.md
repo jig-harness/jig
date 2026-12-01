@@ -4,8 +4,8 @@ type: adr
 status: draft
 description: "Herdr stays the first runtime for workspace lifecycle; the dispatcher, which starts the execution line's stages unattended, is built for Orca first, and other runtimes come through the same session runtime interface"
 lifecycle: permanent
-version: "1.2"
-last_updated: 2026-11-25
+version: "1.3"
+last_updated: 2026-12-01
 owner: maintainers
 decision_date: 2026-10-30
 supersedes: ~
@@ -161,3 +161,17 @@ timer-run tick that only calls out. The hub runs under an OS user of its
 own, never the dispatcher's (`jig install hub` refuses that user), so a
 session the dispatcher starts reads neither the hub's settings nor its
 database ([plugin/hub/README.md](../../plugin/hub/README.md)).
+
+### 2026-12-01 — dispatched sessions default to the process runtime (v1.3)
+
+Touches the Decision. On Linux and macOS, a machine dispatch file with
+`runtime` omitted uses the host's service manager and plain Git worktrees.
+Set `runtime: orca` to keep dispatching into Orca workspaces. Other
+platforms retain the Orca default.
+
+The operator [approved the proof week](https://github.com/jig-harness/jig/issues/1063#issuecomment-7326600567)
+on 2026-12-01. The launch log from 2026-11-22 at 18:38 UTC through
+2026-12-01 at 21:38 UTC shows 2,562 process launches across pickups,
+re-arms, takeovers, follow-ups and the steward. The operator approved the
+change with notifications disabled and without separate confirmation of an
+interactive attach and takeover.
