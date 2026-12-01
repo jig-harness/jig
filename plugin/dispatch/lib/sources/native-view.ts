@@ -24,6 +24,10 @@ import type { FacetBound } from "./tracker-facets.ts";
 
 type NativePool = PoolIssue & { nativeRow: DispatchRawIssue };
 
+export function nativeQueueConfigKey(credential: string): string {
+  return `native-v1:${credential}`;
+}
+
 const scopeReads = new WeakMap<
   ServedViews,
   Map<string, Map<string, Promise<unknown>>>
@@ -218,7 +222,7 @@ export async function nativeSharedView(
               );
             },
           }),
-      configKey: `native-v1:${credential}`,
+      configKey: nativeQueueConfigKey(credential),
       stateName: () => null,
       stateMaps: () => [],
       queueIssues: async () =>

@@ -56,6 +56,8 @@ import {
   updateJob,
 } from "../runtime/scheduler.ts";
 import { probeRoot } from "./lib/change-probe.ts";
+import { jiraProbeRoot } from "./lib/change-probe-jira.ts";
+import { JIRA_DEFAULT_PROBE_MS } from "./lib/probe-config.ts";
 import { linearProbeRoot } from "./lib/linear-scopes.ts";
 import { probeLine } from "./lib/probe-floor.ts";
 import { hostProbeIntervals } from "./lib/probe-intervals.ts";
@@ -168,6 +170,24 @@ export function probeJobSpec(
           deadlineSec:
             WAKE_ATTEMPTS * (tick.deadlineSec + WAKE_SPACING_MS / 1000),
         }),
+  };
+}
+
+/** Jira has its own timer, launcher, lock and state alongside the forge's. */
+export function jiraProbeJobSpec(
+  machine: MachineConfig | null = null,
+  env: NodeJS.ProcessEnv = process.env,
+  captured: Record<string, string> = {},
+  minutes = JIRA_DEFAULT_PROBE_MS / 60_000,
+): JobSpec {
+  return {
+    ...probeJobSpec(machine, env, captured, minutes),
+    name: "jig-dispatch-probe-jira",
+    label: "dev.jig.dispatch-probe-jira",
+    description: "Jig dispatcher Jira change probe",
+    timerDescription: `Jig dispatcher Jira change probe every ${minutes} minutes`,
+    stateRoot: jiraProbeRoot(),
+    args: ["dispatch", "probe", "--jira", "--apply"],
   };
 }
 
@@ -348,7 +368,7 @@ function installedProbes(
 ): ReturnType<typeof hostProbeIntervals> {
   return machine === null || uninstall
     ? { intervals: [], unread: null }
-    : hostProbeIntervals(machine);
+    : hostProbeIntervals(machine, undefined, true);
 }
 
 /** The local loop's job: at `--local-interval`, else the machine file's; removed with the rest, or when the file sets `local_loop: false`. */
@@ -416,6 +436,7 @@ export async function installDispatch(
     );
   const probes = installedProbes(machine, options.uninstall);
   const forge = probes.intervals.find((p) => p.service === "forge");
+  const jira = probes.intervals.find((p) => p.service === "jira");
   const linear = probes.intervals.find((p) => p.service === "linear");
   const changes: JobChange[] = [
     {
@@ -430,6 +451,10 @@ export async function installDispatch(
     {
       spec: probeJobSpec(machine, process.env, captured, forge?.minutes),
       remove: options.uninstall || forge === undefined,
+    },
+    {
+      spec: jiraProbeJobSpec(machine, process.env, captured, jira?.minutes),
+      remove: options.uninstall || jira === undefined,
     },
     {
       spec: linearProbeJobSpec(machine, process.env, captured, linear?.minutes),

@@ -142,6 +142,7 @@ import type {
 import { currentIso, isoFromMs } from "../../shared/time.ts";
 import { observeTestLockWaits } from "./test-lock-waits.ts";
 import { redriveAllowanceOf } from "./redrive-config.ts";
+import { rememberJiraRepository } from "./jira-probe-scopes.ts";
 import { stateRoot } from "../receipts.ts";
 
 /** What the observe phase needs: the run's options, the runtime, the tick's clock and this machine's launch records. */
@@ -372,6 +373,7 @@ export async function observeRepo(
   context: ObserveContext,
   timer: PhaseTimer<RepoPhase>,
 ): Promise<RepoObservation> {
+  if (context.options.apply === true) rememberJiraRepository(opened);
   const { repo, values, section, where, report } = opened;
   const { runtime, nowMs, records, reads } = context;
   const { pool } = reads;
