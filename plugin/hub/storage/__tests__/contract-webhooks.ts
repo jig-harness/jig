@@ -133,6 +133,7 @@ export const WEBHOOK_SAMPLES: Record<string, readonly WebhookSample[]> = {
 export const WEBHOOK_TRIM_SAMPLES: readonly WebhookSample[] = [
   ["webhook_deliveries", "received_at", "webhook_deliveries_received"],
   ["webhook_bodies", "applied_at", "webhook_bodies_applied"],
+  ["webhook_bodies", "received_at", "webhook_bodies_bodiless"],
   ["admitted_deliveries", "admitted_at", "admitted_deliveries_admitted"],
   ["webhook_rates", "second_at", "webhook_rates_second"],
 ].map(([table, column, index]) => ({
@@ -349,6 +350,33 @@ export function webhookContract(store: () => { storage: StoragePort }): void {
       expect(
         value(await storage.run(context(), P, admitDelivery, DELIVERY)),
       ).toEqual({ admission: "admitted", reread: false });
+    });
+
+    test("a body row that holds no body is trimmed by its arrival; one that holds a body is not", async () => {
+      const { storage } = store();
+      value(await storage.run(context(), P, admitDelivery, DELIVERY));
+      // Over the budget: admitted by id, its row holding no body.
+      expect(
+        value(
+          await storage.run(context(), P, admitDelivery, {
+            ...DELIVERY,
+            deliveryId: "d-2",
+            bodyHash: "hash-2",
+            bodyBudget: 0,
+          }),
+        ),
+      ).toEqual({ admission: "admitted", reread: true });
+      const trim = () =>
+        storage
+          .run(context(), P, trimExpired, {
+            table: "webhook_bodies",
+            column: "received_at",
+            before: T0 + 1,
+            limit: 10,
+          })
+          .then(value);
+      expect(await trim()).toEqual({ deleted: 1 });
+      expect(await trim()).toEqual({ deleted: 0 });
     });
   });
 }

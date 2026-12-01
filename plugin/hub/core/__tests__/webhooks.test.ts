@@ -349,6 +349,19 @@ describe("Linear", () => {
       ["l-1", null],
       ["l-2", null],
     ]);
+    // Holding no body, the rows go 7 days after their arrival.
+    harness.ports.advance(8 * 24 * 60 * 60 * 1000);
+    expect(
+      await trim(
+        {
+          unit: "job:trim",
+          signal: new AbortController().signal,
+          deadlineAt: Number.MAX_SAFE_INTEGER,
+        },
+        { job: TRIM_JOB, dueAt: 0 },
+      ),
+    ).toEqual(ok(undefined));
+    expect(harness.rows("webhook_bodies")).toEqual([]);
   });
 
   test("a delivery about no issue is dropped and counted as filtered", async () => {

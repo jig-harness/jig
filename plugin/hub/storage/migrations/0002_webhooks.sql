@@ -29,6 +29,7 @@ CREATE TABLE `webhook_bodies` (
 --> statement-breakpoint
 CREATE INDEX `webhook_bodies_applied` ON `webhook_bodies` (`partition`,`applied_at`);--> statement-breakpoint
 CREATE INDEX `webhook_bodies_size` ON `webhook_bodies` (`partition`,`size`);--> statement-breakpoint
+CREATE INDEX `webhook_bodies_bodiless` ON `webhook_bodies` (`partition`,`received_at`) WHERE "webhook_bodies"."body" is null;--> statement-breakpoint
 CREATE INDEX `webhook_bodies_issue` ON `webhook_bodies` (`partition`,`source`,`issue`);--> statement-breakpoint
 CREATE TABLE `webhook_deliveries` (
 	`partition` text NOT NULL,

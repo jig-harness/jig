@@ -11,6 +11,7 @@ import {
   eq,
   inArray,
   isNotNull,
+  isNull,
   lt,
   sql,
 } from "../../shared/vendor/drizzle.mjs";
@@ -340,7 +341,11 @@ export const WEBHOOK_IMPLEMENTATIONS = [
   saveRedriveMarkImpl,
 ] as unknown as Implementation<unknown, unknown>[];
 
-/** The webhook tables a retention rule may trim, and the time column of each. */
+/**
+ * The webhook tables a retention rule may trim, the time columns of each,
+ * and, for a column that trims only some rows, which: `webhook_bodies` by
+ * `received_at` trims only the rows that hold no body.
+ */
 export const WEBHOOK_TRIMMABLE = {
   webhook_deliveries: {
     table: webhookDeliveries,
@@ -350,7 +355,11 @@ export const WEBHOOK_TRIMMABLE = {
   webhook_bodies: {
     table: webhookBodies,
     partition: webhookBodies.partition,
-    columns: { applied_at: webhookBodies.appliedAt },
+    columns: {
+      applied_at: webhookBodies.appliedAt,
+      received_at: webhookBodies.receivedAt,
+    },
+    only: { received_at: isNull(webhookBodies.body) },
   },
   admitted_deliveries: {
     table: admittedDeliveries,

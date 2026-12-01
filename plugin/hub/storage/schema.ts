@@ -17,6 +17,7 @@
 import {
   index,
   integer,
+  isNull,
   primaryKey,
   sqliteTable,
   text,
@@ -110,7 +111,9 @@ export const webhookDeliveries = sqliteTable(
 
 /**
  * An admitted delivery's body, until it is applied and 24 hours after;
- * a body never applied stays. `size` is the body's length in bytes, 0
+ * a body never applied stays. A row that holds no body (a departure, a
+ * re-read marker, a cleared body) goes with its delivery's row, 7 days
+ * after its arrival, read through `webhook_bodies_bodiless`. `size` is the body's length in bytes, 0
  * when none is kept, so a partition's held bodies are summed from an
  * index. A delivery whose body would take its partition past its budget
  * keeps none and is marked for an authoritative re-read (`reread` 1). A
@@ -134,6 +137,9 @@ export const webhookBodies = sqliteTable(
     primaryKey({ columns: [table.partition, table.source, table.deliveryId] }),
     index("webhook_bodies_applied").on(table.partition, table.appliedAt),
     index("webhook_bodies_size").on(table.partition, table.size),
+    index("webhook_bodies_bodiless")
+      .on(table.partition, table.receivedAt)
+      .where(isNull(table.body)),
     index("webhook_bodies_issue").on(
       table.partition,
       table.source,

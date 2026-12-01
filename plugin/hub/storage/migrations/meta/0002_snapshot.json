@@ -1,7 +1,7 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "2ee480dc-dca6-42fd-9a43-90c4a7304edd",
+  "id": "16968903-ed9d-4f21-91f1-37e423559fa4",
   "prevId": "c1019fe3-fb4a-4969-9605-c7a48da0a8be",
   "tables": {
     "admitted_deliveries": {
@@ -343,6 +343,12 @@
           "name": "webhook_bodies_size",
           "columns": ["partition", "size"],
           "isUnique": false
+        },
+        "webhook_bodies_bodiless": {
+          "name": "webhook_bodies_bodiless",
+          "columns": ["partition", "received_at"],
+          "isUnique": false,
+          "where": "\"webhook_bodies\".\"body\" is null"
         },
         "webhook_bodies_issue": {
           "name": "webhook_bodies_issue",
