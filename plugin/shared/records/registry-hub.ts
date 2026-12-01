@@ -10,7 +10,7 @@ import type { RecordKind } from "./registry-kind.ts";
 const SCHEMA = "hub/storage/schema.ts";
 const AT = "the hub's storage, every partition";
 /** The hub's schema version: the number of its migrations (`hub/storage/migrations/meta/_journal.json`). */
-export const HUB_SCHEMA = 2;
+export const HUB_SCHEMA = 3;
 
 /** A table of the hub's storage. */
 function hubTable(name: string, table: string, meaning: string): RecordKind {
@@ -40,5 +40,30 @@ export const HUB: RecordKind[] = [
     "hub-job-schedule",
     "job_schedules",
     "A scheduled job's next run: when it is due and, for a job that repeats, its cadence. The process adapter's timers read it when the hub starts, so a restart runs each job when it was due rather than forgetting it.",
+  ),
+  hubTable(
+    "hub-webhook-delivery",
+    "webhook_deliveries",
+    "One admitted webhook delivery from the forge or the tracker: its source, delivery id, event, arrival time and a SHA-256 of its body, and for a tracker delivery the issue it is about and whether it says the issue left every served queue. A delivery whose id or body is already held is acknowledged and not admitted again. Kept 7 days from its arrival.",
+  ),
+  hubTable(
+    "hub-webhook-body",
+    "webhook_bodies",
+    "An admitted delivery's body, read by the unit that applies it to the world view. Kept until it is applied and 24 hours after; a body never applied stays. Cleared when its tracker issue leaves every served queue.",
+  ),
+  hubTable(
+    "hub-admitted-delivery",
+    "admitted_deliveries",
+    "The directory's index of admitted forge delivery ids, whichever repository admitted them. The redrive job asks the forge to send again only a failed delivery this index does not hold. Kept 7 days.",
+  ),
+  hubTable(
+    "hub-held-issue",
+    "held_issues",
+    "A tracker issue the hub admitted a delivery for, by the issue's own id: a later delivery for it from outside every served queue is admitted as the issue's departure, and its bodies are cleared, rather than dropped. Kept 7 days since its last delivery.",
+  ),
+  hubTable(
+    "hub-webhook-rate",
+    "webhook_rates",
+    "How many deliveries one source sent in one second, counted by one conditional statement, so the webhook listener admits at most its cap a second and answers 429 above it. Kept a minute.",
   ),
 ];

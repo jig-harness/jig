@@ -20,6 +20,7 @@ import {
   primaryKey,
   sqliteTable,
   text,
+  uniqueIndex,
 } from "../../shared/vendor/drizzle.mjs";
 
 /**
@@ -75,4 +76,119 @@ export const jobSchedules = sqliteTable(
     updatedAt: integer("updated_at").notNull(),
   },
   (table) => [primaryKey({ columns: [table.partition, table.job] })],
+);
+
+/**
+ * One admitted webhook delivery, by its source and delivery id: when it
+ * came, what event it named and a SHA-256 of its body, so a delivery id
+ * already held, or a body already held under another id, is admitted once.
+ * A Linear delivery names the issue it is about, and whether it says the
+ * issue left every served queue. Kept 7 days from its arrival.
+ */
+export const webhookDeliveries = sqliteTable(
+  "webhook_deliveries",
+  {
+    partition: text("partition").notNull(),
+    source: text("source").notNull(),
+    deliveryId: text("delivery_id").notNull(),
+    event: text("event").notNull(),
+    receivedAt: integer("received_at").notNull(),
+    bodyHash: text("body_hash").notNull(),
+    issue: text("issue"),
+    departure: integer("departure").notNull(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.partition, table.source, table.deliveryId] }),
+    uniqueIndex("webhook_deliveries_body").on(
+      table.partition,
+      table.source,
+      table.bodyHash,
+    ),
+    index("webhook_deliveries_received").on(table.partition, table.receivedAt),
+  ],
+);
+
+/**
+ * An admitted delivery's body, until it is applied and 24 hours after;
+ * a body never applied stays. A Linear issue that leaves every served
+ * queue has its bodies cleared (`body` null).
+ */
+export const webhookBodies = sqliteTable(
+  "webhook_bodies",
+  {
+    partition: text("partition").notNull(),
+    source: text("source").notNull(),
+    deliveryId: text("delivery_id").notNull(),
+    body: text("body"),
+    issue: text("issue"),
+    receivedAt: integer("received_at").notNull(),
+    appliedAt: integer("applied_at"),
+  },
+  (table) => [
+    primaryKey({ columns: [table.partition, table.source, table.deliveryId] }),
+    index("webhook_bodies_applied").on(table.partition, table.appliedAt),
+    index("webhook_bodies_issue").on(
+      table.partition,
+      table.source,
+      table.issue,
+    ),
+  ],
+);
+
+/**
+ * The directory's index of admitted GitHub delivery ids, whichever
+ * repository's partition admitted them: the redrive job reads it to tell
+ * a failed delivery the hub never admitted. Kept 7 days.
+ */
+export const admittedDeliveries = sqliteTable(
+  "admitted_deliveries",
+  {
+    partition: text("partition").notNull(),
+    source: text("source").notNull(),
+    deliveryId: text("delivery_id").notNull(),
+    admittedAt: integer("admitted_at").notNull(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.partition, table.source, table.deliveryId] }),
+    index("admitted_deliveries_admitted").on(table.partition, table.admittedAt),
+  ],
+);
+
+/**
+ * A tracker issue the hub holds deliveries for, by the issue's own id
+ * (which survives its move to another team): a delivery for it from
+ * outside every served queue is admitted as its departure rather than
+ * dropped. Kept 7 days since its last delivery.
+ */
+export const heldIssues = sqliteTable(
+  "held_issues",
+  {
+    partition: text("partition").notNull(),
+    source: text("source").notNull(),
+    issue: text("issue").notNull(),
+    lastAt: integer("last_at").notNull(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.partition, table.source, table.issue] }),
+    index("held_issues_last").on(table.partition, table.lastAt),
+  ],
+);
+
+/**
+ * How many deliveries a source sent in one second, so the webhook
+ * listener admits at most its cap a second without memory shared between
+ * requests. Kept a minute.
+ */
+export const webhookRates = sqliteTable(
+  "webhook_rates",
+  {
+    partition: text("partition").notNull(),
+    source: text("source").notNull(),
+    secondAt: integer("second_at").notNull(),
+    count: integer("count").notNull(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.partition, table.source, table.secondAt] }),
+    index("webhook_rates_second").on(table.partition, table.secondAt),
+  ],
 );

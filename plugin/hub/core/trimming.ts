@@ -49,6 +49,10 @@ export const RETENTION = {
   auditTrail: 365 * DAY_MS,
   /** An in-flight read's row, after its deadline. */
   inFlightReadAfterDeadline: DAY_MS,
+  /** A tracker issue the hub holds deliveries for, since its last delivery. */
+  heldIssueSinceLast: 7 * DAY_MS,
+  /** A source's per-second delivery count, after its second. */
+  webhookRate: 60 * 1000,
 } as const;
 
 /** One table's retention: its rows are deleted `keepMs` after the time in `column`. */
@@ -64,6 +68,33 @@ const RETENTION_RULES: readonly RetentionRule[] = [
     table: "in_flight_reads",
     column: "deadline_at",
     keepMs: RETENTION.inFlightReadAfterDeadline,
+  },
+  {
+    table: "webhook_deliveries",
+    column: "received_at",
+    keepMs: RETENTION.deliveryIds,
+  },
+  // A body is trimmed by when it was applied; one never applied has no
+  // such time, and stays.
+  {
+    table: "webhook_bodies",
+    column: "applied_at",
+    keepMs: RETENTION.deliveryBodyAfterApplied,
+  },
+  {
+    table: "admitted_deliveries",
+    column: "admitted_at",
+    keepMs: RETENTION.deliveryIds,
+  },
+  {
+    table: "held_issues",
+    column: "last_at",
+    keepMs: RETENTION.heldIssueSinceLast,
+  },
+  {
+    table: "webhook_rates",
+    column: "second_at",
+    keepMs: RETENTION.webhookRate,
   },
 ];
 

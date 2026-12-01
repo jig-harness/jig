@@ -46,6 +46,10 @@ import {
 } from "../core/operations.ts";
 import type { StorageOperation } from "../core/storage.ts";
 import { inFlightReads, jobLeases, jobSchedules } from "./schema.ts";
+import {
+  WEBHOOK_IMPLEMENTATIONS,
+  WEBHOOK_TRIMMABLE,
+} from "./webhook-operations.ts";
 
 /** A synchronous SQLite database through Drizzle, as every adapter opens one. */
 export type HubDatabase = BaseSQLiteDatabase<"sync", unknown>;
@@ -498,6 +502,7 @@ const TRIMMABLE: Readonly<
     partition: inFlightReads.partition,
     columns: { deadline_at: inFlightReads.deadlineAt },
   },
+  ...WEBHOOK_TRIMMABLE,
 };
 
 const trimExpiredImpl = implement(
@@ -559,6 +564,7 @@ export const IMPLEMENTATIONS: ReadonlyMap<
       readJobSchedulesImpl,
       removeJobScheduleImpl,
       trimExpiredImpl,
+      ...WEBHOOK_IMPLEMENTATIONS,
     ] as unknown as Implementation<unknown, unknown>[]
   ).map((implementation) => [implementation.op.name, implementation]),
 );
