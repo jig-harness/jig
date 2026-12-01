@@ -2,10 +2,10 @@
 title: "ADR-0019: The dashboard's page answers a parked decision as the person"
 type: adr
 status: amended
-description: "The dispatch dashboard's page may post a parked decision's answer: from the browser, to the forge's API, with the fine-grained token the person pasted into that browser for the target repository's owner, one per forge account, which the host never receives; the dashboard's server keeps no write route, the dispatcher never relays an answer, and the answer is trusted as one `jig send` writes from a terminal until item 40 tells a pass's comment from a person's"
+description: "The dispatch dashboard's page may post a parked decision's answer: from the browser, to the forge's API, with the fine-grained token the person pasted into that browser for the target repository's owner, one per forge account, which the host never receives; the dashboard's server writes nothing itself, and its one route that leads to a write is a guarded act route on its private socket, off by default, that hands a granted person's confirmed act to `jig send` and marks the answer `via: hub`, never attested; the dispatcher never relays an answer, and the answer is trusted as one `jig send` writes from a terminal until item 40 tells a pass's comment from a person's"
 lifecycle: permanent
-version: "1.1"
-last_updated: 2026-11-23
+version: "1.2"
+last_updated: 2026-11-30
 owner: maintainers
 decision_date: 2026-11-12
 supersedes: ~
@@ -74,9 +74,14 @@ from the browser, as the person:
   (`localhost`, 127.0.0.0/8, `::1`); on any other plain-HTTP address the card says why it
   has none.
 - Send works on a phone as on a desktop.
-- The host stays read-only: the dashboard's server gets no write route and
-  never receives the token or the comment, and the dispatcher never relays
-  an answer.
+- The dashboard's server never receives the token or the comment Send
+  posts, and the dispatcher never relays an answer. Its one route that
+  leads to a write is the guarded act route below, which is off unless the
+  host's owner turns it on and hands the act to `jig send`.
+- Where the machine file sets `dashboard.acts`, the server takes a
+  person's act on its private socket alone
+  ([The act route](#the-act-route)); Send stays, and is the way to answer
+  from a page where acts are off.
 - The page's content security policy lets it connect to its own server and
   `https://api.github.com` alone, and runs only its own script.
 - An answer the page posts is trusted as one `jig send` posts from a
@@ -120,6 +125,38 @@ such as `example-org` covers every `example-org/*` repository.
   that names no owner, so it answers for every owner as it did, until the
   person names owners for it or adds a token for another account.
 
+### The act route
+
+A host's owner may turn on a route that takes a person's act through the
+dashboard's private socket and hands it to `jig send`, the only writer
+(`dashboard.acts`, [CONFIGURATION.md](../../plugin/CONFIGURATION.md)):
+
+- **Off by default.** Without `dashboard.acts`, the act paths do not exist
+  and the server answers as a reader alone.
+- **Socket only.** The paths exist on the private socket, which only the
+  reader's user and root can open and a private-network front targets;
+  never on the address `dashboard.listen` names.
+- **A listed login on a granted device.** Each request needs a tailnet
+  login `dashboard.acts.logins` lists, as the front names it, and the
+  tailnet grant's capability `jig-harness.dev/cap/dashboard` with
+  `acts: true` for the device.
+- **Plan, then send.** A plan runs `jig send … --dry-run` and answers the
+  plan, its digest and a single-use nonce for that login, good for five
+  minutes; a send names the nonce and the digest, and runs the same
+  command once without `--dry-run`, after running the plan again and finding
+  its digest unchanged. Both need the dashboard's own
+  origin, `Sec-Fetch-Site: same-origin` and a JSON object body.
+- **Bounded.** `merge` is never an act: merging stays a person's act at the
+  terminal. At most ten sends a minute, and one act in flight per target.
+- **Recorded.** Every send (a `started` line before it runs) and every refused act request is a line in the act log,
+  `acts.jsonl`, with the tailnet login, the forge login, the command, the
+  digest, the exit and the undo text.
+- **Never attested.** `jig send` marks an answer it writes for the route
+  with `via: "hub"`. Such an answer counts as one `jig send` writes, and is
+  never an [attested class](../../GLOSSARY.md)'s answer: the route proves
+  a listed login on a granted device to the host, not a person to the
+  drive that reads the answer.
+
 ### A send with no answer
 
 A card posts its comments one at a time and stops at the first that fails.
@@ -152,11 +189,11 @@ person's latest answer counts.
 ## Alternatives considered
 
 - **A `POST /answer` route on the dashboard's server, gated by a passkey.**
-  Rejected: it adds a write route on the host, which this record chooses
-  not to add (ADR-0013 permits a write made for a person, as one of the
-  records the line already reads, but does not require one), and needs enrolment and HTTPS before the first answer. Until item 40, the
-  answer it posts is still the person's login's comment, so the passkey
-  proves a person to the dashboard, not to the drive that reads the answer.
+  Rejected: it needs enrolment and HTTPS before the first answer, and the
+  server would write the answer itself rather than hand it to `jig send`.
+  Until item 40, the answer it posts is still the person's login's comment,
+  so the passkey proves a person to the dashboard, not to the drive that
+  reads the answer.
 - **A token per repository rather than per owner.** Rejected: the token
   a person can use is decided by the account that reaches the repository,
   and an owner's repositories are reached by one account, so naming each
@@ -172,7 +209,8 @@ person's latest answer counts.
 ### Benefits
 
 - A person answers a parked decision from any browser, with a pick and a
-  confirming tap, a phone's included, with no terminal and no route into the host.
+  confirming tap, a phone's included, with no terminal and, where acts are
+  off, no route into the host.
 - The comment is the one `jig send` and a paste write, so the re-arm and
   every reader of answers read it unchanged.
 
@@ -190,6 +228,14 @@ person's latest answer counts.
 - Send reaches github.com only; a pull request on another forge keeps Copy.
 - A card of several decisions posts several comments, one per decision,
   since a comment carries one record.
+- Where acts are on, any process running as the reader's user, or as
+  root, can open the socket and set the front's headers itself, and the
+  act log records it under the login it named. That includes a session
+  the line launched, which `jig send` refuses a person's verbs when it
+  runs them itself: through the socket it reaches them, since the route
+  runs `jig send` without the line's variables. Until the
+  [pass trust boundary](../../GLOSSARY.md) tells a pass from the front,
+  turning acts on trusts every process of that user as the person.
 
 ## When to reopen
 
@@ -213,3 +259,16 @@ card sends with the token for its target repository's owner
 ([Which token a card sends with](#which-token-a-card-sends-with)). The
 transport, storage, forgetting and trust rules hold for each token as they
 held for the one.
+
+### 2026-11-30 · A guarded act route on the private socket (v1.2)
+
+Touches the Decision section and adds [The act route](#the-act-route).
+The maintainers approved a route on the dashboard's private socket that
+takes a person's act and hands it to `jig send`: off by default behind
+`dashboard.acts`, on the socket only, for a listed tailnet login on a
+device the tailnet grant's capability names, behind same-origin,
+`Sec-Fetch-Site`, a single-use nonce and the plan's digest, with
+`jig send` the only writer, every act and refusal in `acts.jsonl`, no
+merge, ten sends a minute and one act in flight per target. Browser Send
+stays, and is the way to answer where acts are off. Answers the route
+sends are marked `via: "hub"` and are never attested.

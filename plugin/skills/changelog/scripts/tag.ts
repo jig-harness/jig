@@ -491,7 +491,7 @@ export function planTags(
       source: required.source,
       names: required.checks.map((c) => c.name),
     };
-  const checksOf = commitChecksReader(hosting);
+  const checksOf = commitChecksReader(hosting, required?.checks ?? []);
   plan.versions = owed.map((version) => {
     const tag = `${prefix}${version}`;
     const found = releasing.get(version);
@@ -572,6 +572,7 @@ export function owedVersions(
 /** Reads a commit's checks from `hosting`, each commit once. */
 function commitChecksReader(
   hosting: Hosting | null,
+  required: readonly RequiredCheck[],
 ): (commit: string) => CommitCheck[] {
   const checksOf = new Map<string, CommitCheck[]>();
   return (commit) => {
@@ -581,7 +582,7 @@ function commitChecksReader(
       throw new ChangelogError(
         `cannot read the checks of ${commit}: the repository's host has no adapter`,
       );
-    const answer = hosting.commitChecks(commit);
+    const answer = hosting.commitChecks(commit, required);
     if (!answer.known)
       throw new ChangelogError(
         `cannot read the checks of ${commit.slice(0, 7)} (${answer.detail})`,
