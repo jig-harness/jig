@@ -80,7 +80,7 @@ import {
 import { scopedCredential } from "./github-scope.ts";
 import { inTransaction, openDatabase } from "../records/db.ts";
 import { BUDGET_MIGRATIONS } from "./schema.ts";
-import { currentMs } from "../time.ts";
+import { currentMs, isoFromMs } from "../time.ts";
 
 type Env = Record<string, string | undefined>;
 
@@ -420,7 +420,7 @@ export function githubOwnerResolver(deps: {
       ? {
           discoveryFailure: outboundFailure(
             "unreachable",
-            `the earlier owner lookup is waiting to retry at ${new Date(e.retryAt).toISOString()}`,
+            `the earlier owner lookup is waiting to retry at ${isoFromMs(e.retryAt)}`,
           ),
         }
       : {}),
