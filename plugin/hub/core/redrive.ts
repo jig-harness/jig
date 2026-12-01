@@ -21,19 +21,27 @@
  * attempt failed, that has fewer than `MOST_REDELIVERIES` redeliveries, and
  * that the directory's index of admitted ids does not hold (an attempt the
  * hub admitted and GitHub saw fail, a 429 among them, is held) is asked for
- * once (`POST /app/hook/deliveries/{id}/attempts`), one a step.
+ * once (`POST /app/hook/deliveries/{id}/attempts`), one a step. A failed
+ * GUID the index does not hold that has reached the cap is recorded as
+ * given up (`hub.webhook.redrive-given-up`), once a run.
  *
- * A request GitHub refuses for that delivery alone (`unauthorized`,
- * `not-found`, `invalid`) is recorded as an event and the job goes on; a
- * failure that clears by waiting (`rate-limited`, `unreachable`,
- * `server-fault`, `too-costly`) fails the step. What a run has read and
+ * A request GitHub refuses for that delivery alone (`not-found`,
+ * `invalid`) is recorded as an event and the job goes on. Any other
+ * failure of a request fails the step and keeps the delivery pending: one
+ * that clears by waiting (`rate-limited`, `unreachable`, `server-fault`,
+ * `too-costly`), and `unauthorized`, which says the App's credential is
+ * refused for every delivery alike. A page of the log that fails by
+ * waiting fails the step too; one that fails any other way, or is not a
+ * list, is recorded (`hub.webhook.redrive-page-unreadable`) and ends the
+ * run once it has asked for what it read, the mark left where it was, so
+ * the next run reads from the first page again. What a run has read and
  * which deliveries it still has to ask for are its stored progress, so a
  * stopped run resumes without asking again for what it asked. Every call
  * goes through the outbound port, the App's governed transport; these
  * redelivery requests to the App's own webhook are the only writes the hub
  * sends to the forge.
  */
-import { failed, ok, type Outcome } from "../../shared/outcome.ts";
+import { ok, type Outcome } from "../../shared/outcome.ts";
 import type { FailureClass } from "../../shared/outbound/failure.ts";
 import { parseMs } from "../../shared/time.ts";
 import { runJob } from "./jobs.ts";
@@ -76,6 +84,11 @@ const RETRYABLE: ReadonlySet<FailureClass> = new Set([
   "server-fault",
   "too-costly",
 ]);
+/** The refusals of a redelivery request that concern that delivery alone: recorded, and the run goes on. */
+const REFUSES_DELIVERY: ReadonlySet<FailureClass> = new Set([
+  "not-found",
+  "invalid",
+]);
 
 /** Schedules the redrive job every 10 minutes. */
 export function scheduleRedrive(
@@ -101,8 +114,9 @@ type Ask = readonly [id: number, guid: string, oldestAt: number];
 /**
  * Where a run is: the page it reads next (null once the window is read),
  * how far back it reads, the newest delivery time it saw, the GUIDs it saw
- * (while reading), the deliveries it still has to ask for (once read), and
- * the oldest attempt of a delivery it asked for.
+ * (while reading), the deliveries it still has to ask for (once read), the
+ * oldest attempt of a delivery it asked for, and whether a page went
+ * unread, which leaves the mark where it was.
  */
 type RedriveProgress = {
   readonly next: string | null;
@@ -111,6 +125,7 @@ type RedriveProgress = {
   readonly seen: Readonly<Record<string, Seen>>;
   readonly pending: readonly Ask[];
   readonly holdFrom: number | null;
+  readonly unread?: boolean;
 };
 
 /** One entry of the delivery log, as far as the job reads it. */
@@ -235,12 +250,13 @@ function redriveStep(
   return finishRun(ports, context, at);
 }
 
-/** Saves the mark the next run reads from, and ends the run. */
+/** Saves the mark the next run reads from, unless a page went unread, and ends the run. */
 async function finishRun(
   ports: RedrivePorts,
   context: UnitContext,
   at: RedriveProgress,
 ): Promise<Step> {
+  if (at.unread === true) return ok({ progress: at, done: true });
   const reachedAt =
     at.holdFrom === null
       ? at.reached
@@ -257,7 +273,7 @@ async function finishRun(
   return ok({ progress: at, done: true });
 }
 
-/** Asks GitHub to send the first pending delivery again; a refusal of that delivery alone is recorded and passed. */
+/** Asks GitHub to send the first pending delivery again; a refusal of that delivery alone is recorded and passed, any other failure fails the step. */
 async function askNext(
   ports: RedrivePorts,
   context: UnitContext,
@@ -273,7 +289,7 @@ async function askNext(
     method: "POST",
     path: `/app/hook/deliveries/${id}/attempts`,
   });
-  if (!sent.ok && RETRYABLE.has(sent.failure.code)) return sent;
+  if (!sent.ok && !REFUSES_DELIVERY.has(sent.failure.code)) return sent;
   const now = ports.clock.now();
   if (sent.ok)
     ports.observability.event(context, {
@@ -309,13 +325,16 @@ async function readPage(
     method: "GET",
     path,
   });
-  if (!page.ok) return page;
+  if (!page.ok)
+    return RETRYABLE.has(page.failure.code)
+      ? page
+      : pageUnread(ports, context, at, page.failure);
   const body = page.value.body;
   if (!Array.isArray(body))
-    return failed(
-      "invalid",
-      `the delivery log's page ${path} is not a list of deliveries`,
-    );
+    return pageUnread(ports, context, at, {
+      code: "invalid",
+      reason: `the delivery log's page ${path} is not a list of deliveries`,
+    });
   const attempts = body.map(attemptOf);
   const unread = attempts.filter((attempt) => attempt === null).length;
   if (unread > 0)
@@ -345,6 +364,36 @@ async function readPage(
   });
 }
 
+/**
+ * A page that cannot be read by waiting: recorded, and the run asks for
+ * what it read so far and ends with the mark where it was.
+ */
+async function pageUnread(
+  ports: RedrivePorts,
+  context: UnitContext,
+  at: RedriveProgress,
+  failure: { readonly code: string; readonly reason: string },
+): Promise<Step> {
+  ports.observability.event(context, {
+    name: "hub.webhook.redrive-page-unreadable",
+    at: ports.clock.now(),
+    code: failure.code,
+    fields: { reason: failure.reason },
+  });
+  const pending = await toAsk(ports, context, at.seen);
+  if (!pending.ok) return pending;
+  return ok({
+    progress: {
+      ...at,
+      next: null,
+      seen: {},
+      pending: pending.value,
+      unread: true,
+    },
+    done: false,
+  });
+}
+
 /** `seen` with `recent` added, newest first, so a GUID's first attempt seen is its newest. */
 function gather(
   seen: Readonly<Record<string, Seen>>,
@@ -367,15 +416,18 @@ function gather(
   return gathered;
 }
 
-/** The GUIDs whose newest attempt failed, under the redelivery cap, that the directory's index does not hold. */
+/**
+ * The GUIDs whose newest attempt failed, under the redelivery cap, that
+ * the directory's index does not hold; one at the cap is recorded as
+ * given up.
+ */
 async function toAsk(
   ports: RedrivePorts,
   context: UnitContext,
   seen: Readonly<Record<string, Seen>>,
 ): Promise<Outcome<Ask[], string>> {
   const candidates = Object.entries(seen).filter(
-    ([, [, failedLast, redeliveries]]) =>
-      failedLast && redeliveries < MOST_REDELIVERIES,
+    ([, [, failedLast]]) => failedLast,
   );
   const held = new Set<string>();
   for (let from = 0; from < candidates.length; from += ADMITTED_READ) {
@@ -393,9 +445,16 @@ async function toAsk(
     if (!admitted.ok) return admitted;
     for (const guid of admitted.value) held.add(guid);
   }
-  return ok(
-    candidates
-      .filter(([guid]) => !held.has(guid))
-      .map(([guid, [id, , , oldestAt]]): Ask => [id, guid, oldestAt]),
-  );
+  const asks: Ask[] = [];
+  for (const [guid, [id, , redeliveries, oldestAt]] of candidates) {
+    if (held.has(guid)) continue;
+    if (redeliveries < MOST_REDELIVERIES) asks.push([id, guid, oldestAt]);
+    else
+      ports.observability.event(context, {
+        name: "hub.webhook.redrive-given-up",
+        at: ports.clock.now(),
+        fields: { delivery: guid, redeliveries },
+      });
+  }
+  return ok(asks);
 }
