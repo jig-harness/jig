@@ -25,6 +25,7 @@ import type { BoardCard, BoardRead } from "./board.ts";
 import { isNeed } from "./line.ts";
 import type { Action, DrivenPr } from "./types.ts";
 import { isoFromMs } from "../../shared/time.ts";
+import { ageOf } from "./read-failures.ts";
 
 /** What the listing the tick already holds says of one open pull request. */
 export interface ListingFacts {
@@ -106,7 +107,7 @@ export function settledOf(
 }
 
 /** Why the listing alone withdraws the label; `null` when it does not. */
-export function listingWithdraws(
+function listingWithdraws(
   pr: ListingFacts,
   kept: KeptReadiness | null,
 ): string | null {
@@ -141,14 +142,6 @@ export function readinessCandidate(
     pr.unresolvedThreads === 0 &&
     settledOf(drive, pr).met
   );
-}
-
-/** How long ago `atMs` was, in a few words. */
-function ageOf(atMs: number, nowMs: number): string {
-  const minutes = Math.max(0, Math.round((nowMs - atMs) / 60_000));
-  if (minutes < 120) return `${minutes}m`;
-  const hours = Math.round(minutes / 60);
-  return hours < 48 ? `${hours}h` : `${Math.round(hours / 24)}d`;
 }
 
 /** A label left as it is because its facts did not read, with the last reading's age. */

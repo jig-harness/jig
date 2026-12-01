@@ -133,9 +133,9 @@ function world() {
     kept: {
       get: (_slug, n) => kept.get(n) ?? null,
       set: (_slug, n, value) => kept.set(n, value),
-      prune: () => {},
+      prune: () => undefined,
     },
-    wait: async () => {},
+    wait: async () => undefined,
     now: () => NOW,
   });
   return { kept, ioOf, reads: () => reads };

@@ -1239,6 +1239,11 @@ the same way. The
 [pull-request labels chapter](protocol/pr-labels.md) lists the state
 and command labels, their writers and their meanings. A state label is a
 view of the ledger; a command label lets a person ask the dispatcher to act.
+`jig:ready` is the merge signal: the dispatcher's run grants it from facts
+read on the pull request's head, whatever route finished it, exactly where
+the board places the pull request in Ready to merge, beside an unchanged
+`jig:converged`
+([readiness label](protocol/pr-labels.md#readiness-label)).
 Read the chapter when filtering pull requests or choosing a command label.
 Every writer reads `dispatch.labels` from the default branch, so all use
 one prefix. A run re-reads the ledger just before writing, and leaves one
@@ -1278,8 +1283,8 @@ label, since that label is its only record of the failure, and
 needs is still missing or outdated after the write. An
 optional workflow, drive-pr's
 [`templates/github/state-labels.yml`](skills/drive-pr/templates/github/state-labels.yml),
-replaces `jig:converged` with `jig:stale` on a push to the pull request,
-without waiting for a run.
+replaces `jig:converged` with `jig:stale` and removes `jig:ready` on a push
+to the pull request, without waiting for a run.
 
 **Adoption** (`dispatch.adopt` in the repository's
 [configuration](CONFIGURATION.md#dispatch), off by default) drives the

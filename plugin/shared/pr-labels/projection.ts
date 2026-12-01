@@ -367,7 +367,7 @@ const ACTING: readonly StateName[] = ["parked", "stale", "driving"];
  * a held one no state that promises the dispatcher will act (`stale`, or
  * `driving` with no live drive).
  */
-export function factState(projected: Projected, facts: PrFacts): Projected {
+function factState(projected: Projected, facts: PrFacts): Projected {
   if (projected === "unknown" || projected.state === null) return projected;
   const state = projected.state;
   if (facts.ready === "ready" && ACTING.includes(state)) return { state: null };

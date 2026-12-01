@@ -131,14 +131,31 @@ one pull request cannot disagree. The existing `drive` answer uses this
 predicate; the planned `merge` station will use it when that station is built.
 It takes the facts
 of one pull request and returns its lane and, for each condition not met,
-whether waiting settles it or which person's act does. A pull request is in
-Ready to merge, lane **merge now**, when all of these hold at the tick:
+whether waiting settles it or which person's act does. The dispatcher's
+readiness label, `jig:ready`, is granted exactly when the predicate places a
+pull request in Ready to merge, so the label reads the same predicate
+([ADR-0029](../docs/adr/ADR-0029-merge-readiness-is-read-from-facts.md)).
+
+A pull request reaches Ready to merge by one of two routes, and its card
+names which. On the **drive route** its drive converged at the head it
+verified (conditions 1 and 2 below). On the **facts route** no drive
+verified the head: the pull request was finished by hand, or its drive
+parked and the parked work was settled. The tick then reads, beside the
+forge, that no drive runs on it or is launched on it, and that no park,
+line need or steward need waits on a person (a park on a review thread
+counts as settled once its thread is resolved). Every other condition is
+the same on both routes, and the merge command is pinned to the head the
+facts were read at. A pull request is in Ready to merge, lane **merge now**,
+when all of these hold at the tick:
 
 1. Its ledger stopped `0`, converged. `drive.ts` exits `0` only when the
    review converged on the exact head and every required check completed
    green on it
    ([What `CONVERGED` requires](../plugin/skills/drive-pr/references/terminal-states.md#what-converged-requires)).
-2. Its head is the head the drive verified (`verifiedSha`).
+   On the facts route: nothing the tick knows apart from the forge waits,
+   as above.
+2. Its head is the head the drive verified (`verifiedSha`). On the facts
+   route: the head the facts were read at, which the merge command pins.
 3. The forge itself witnesses a review of that head: where the repository
    names a reviewer (`review.reviewer_app`), the reviewer's posting check
    run on the head, matched as the drive's convergence matches it (the app
@@ -151,8 +168,12 @@ Ready to merge, lane **merge now**, when all of these hold at the tick:
 5. It is not a draft.
 6. It has no unresolved review thread.
 7. The forge's merge state says branch protection lets it merge now
-   (`mergeStateStatus` is `CLEAN` or `HAS_HOOKS`), or its base requires a
-   merge queue (`isMergeQueueEnabled`), whose own rules then decide.
+   (`mergeStateStatus` is `CLEAN`, `HAS_HOOKS` or `UNSTABLE`, the last a
+   failing check that is not required), or its base requires a merge queue
+   (`isMergeQueueEnabled`), whose own rules then decide. Every required
+   check completed green: required as the base branch's protection and
+   rulesets say, or as `ci.required_checks` lists where it is set, a
+   listed check not yet posted keeping the card where it was.
 8. Its author is the repository's own (association `OWNER`, `MEMBER` or
    `COLLABORATOR`), or a person approved it, or its author is
    [trusted automation](../GLOSSARY.md): a bot the default branch's
@@ -172,11 +193,14 @@ Ready to merge, lane **merge now**, when all of these hold at the tick:
    exception applies only where the repository names a reviewer app: with
    none, a person's approval is the review witness and the commits and
    files are not read.
-9. It carries neither the `hold` label nor the
-   [CI hold](../GLOSSARY.md) label (`ci.hold_label`), under which its
-   required checks fail on purpose.
+9. It does not carry the [CI hold](../GLOSSARY.md) label
+   (`ci.hold_label`), under which its required checks fail on purpose. A
+   person's `hold` label is not a condition: it means only that the
+   dispatcher does not drive the pull request, so the card shows it as a
+   fact and the pull request stays in Ready to merge.
 
-Condition 2 is Jig's own, and no repository setting turns it off.
+Condition 2 is Jig's own on the drive route, and no repository setting
+turns it off.
 Convergence is a claim about one head: the reviewer reviewed that head,
 and every thread and summary finding on it was settled. Branch protection
 cannot see that claim. A commit pushed after the drive converged can leave
@@ -193,7 +217,12 @@ ledger that says `0` at an unreviewed head would otherwise put that head
 in merge now. A reviewer app's check run is posted by the app's own
 identity, which no person's token can post as, and a person's approval is
 recorded by the forge against the head it approved. So merge now never
-rests on the ledger alone. Condition 8 keeps a pull request from outside
+rests on the ledger alone. The facts route has no drive verification
+behind it, so condition 3 is its review witness: where the repository
+names a reviewer app, the app's check on the head must be neither missing
+nor failed. Where it names none, the facts route asks for no person's
+approval beyond what the forge requires, and the card sits in approve
+first, still Ready to merge, until a person approves the head. Condition 8 keeps a pull request from outside
 the repository from reaching merge now on an agent's review alone, so text
 written to steer the reviewer never becomes a "merge now" for a person.
 Trusted automation narrows that only for a bot the repository names, and
@@ -231,13 +260,15 @@ this order:
 
 | The facts | Column, lane | What the card says | Waits on |
 | --- | --- | --- | --- |
+| on the facts route, a drive runs or a park, line need or steward need waits on a person | the column it was in | what waits | waiting |
 | a draft | Needs you | converged as a draft: marking it ready summons the reviewers that skip drafts | a person: mark it ready |
 | the CI hold label | Needs you | held, never "failing"; the drive removes the label as it converges, so it was added again after | a person: remove the label (the checks run again on the same head), or re-arm the drive |
 | an unresolved thread | Needs you | a thread was opened after the drive converged | a person: answer it, or re-arm the drive |
 | the reviewer app's check on the head is missing, failed or skipped | Needs you | the review the ledger reports is not witnessed on this head | a person: re-arm the drive |
 | `reviewDecision` `CHANGES_REQUESTED` | Needs you | who requested changes, and when | a person: that reviewer re-reviews, or the drive is re-armed to address it |
-| `BLOCKED` or `UNSTABLE`, a check failing | Needs you | a check failed after the drive converged, by name; a check still running beside it does not change this | a person: re-run it, or re-arm the drive |
+| a required check failing, or `BLOCKED` with any check failing | Needs you | a check failed on this head, by name; a check still running beside it does not change this; a failing check that is not required, under a merge state that lets it merge (`UNSTABLE`), withholds nothing | a person: re-run it, or re-arm the drive |
 | `BLOCKED`, a required check running, none failing | the column it was in | the required checks still running | waiting |
+| a check `ci.required_checks` lists has not posted on the head | the column it was in | the required checks have not posted | waiting |
 | `UNKNOWN`, or mergeability `UNKNOWN` | the column it was in, marked not read | the forge is still computing | waiting |
 | `BEHIND`, the first in Ready order of its repository | Ready to merge, update next | the repository requires an up-to-date branch; updating moves its head, which costs a re-drive (a review round and a CI run); where an approval is also required, the card says it is still owed | a person: update the branch |
 | `BEHIND`, any other | Coming | behind its base, updated after the one in update next | waiting |
@@ -876,11 +907,18 @@ step 4.
   acting on its record: answering, labelling `hold` or `drive`, merging.
 - **The `converged` label following the board.** The label says the drive
   converged, from the ledger, which is what a repository that filters on
-  it relies on. It is not the merge queue: anyone who can triage can add
-  it, and it knows nothing of approvals, checks or the forge's witness.
-  Making it follow the lanes would change a public signal, add a label
-  write (and, where workflows run on label events, a CI run) per pull
-  request per merge, and still not be a verification.
+  it relies on, and it keeps that meaning. The board's Ready to merge has a
+  label of its own, `ready`, which the tick grants from the facts read on
+  the head whatever route finished the pull request
+  ([ADR-0029](../docs/adr/ADR-0029-merge-readiness-is-read-from-facts.md)).
+  A label write can start a CI run where workflows run on label events, so
+  `ready` is withdrawn only when one of its facts stops holding (a push, a
+  conflict, a failed required check, a new thread, a new park, a return to
+  draft, a drive that starts), never because the base moved: a pull request
+  that only falls behind its base stays in Ready to merge (update next) and
+  keeps the label, and so does one that waits on an approval (approve
+  first). Only a block the board cannot explain (`BLOCKED` for none of the
+  reasons it reads) puts the card in Needs you and withholds the label.
 - **Updating every branch that is behind.** One pull request at a time is
   updated, by a person, as update next; a repository that wants the rest
   done for it turns on the forge's merge queue.
