@@ -244,6 +244,18 @@ describe("a batch pickup that ended after claiming one member", () => {
       recordExit(read.record.id, read.state.exit, dir);
   }
 
+  function releasePersistedMember(
+    read: ReadRecord,
+    dir: string,
+    key: string,
+  ): void {
+    const inputs = {
+      repo: { slug: SLUG },
+      root: dir,
+    } as unknown as Parameters<typeof releaseRecord>[0];
+    expect(releaseRecord(inputs, key, read.record.id)).toBeNull();
+  }
+
   function questionTargets(keys: string[], records: ReadRecord[]): string[] {
     return plan(keys, records)
       .actions.filter((a) => a.cause === "pickup-question")
@@ -436,11 +448,7 @@ describe("a batch pickup that ended after claiming one member", () => {
       "Should the batch follow the shared approach?",
     );
     persist(read, dir);
-    const inputs = {
-      repo: { slug: SLUG },
-      root: dir,
-    } as unknown as Parameters<typeof releaseRecord>[0];
-    expect(releaseRecord(inputs, "#923", read.record.id)).toBeNull();
+    releasePersistedMember(read, dir, "#923");
     const after = readEnded(read.record.id, dir);
     expect(after?.record.releasedItems).toEqual(["#923", "#924", "#925"]);
     expect(after?.record.released).toBe(true);
@@ -496,11 +504,7 @@ describe("a batch pickup that ended after claiming one member", () => {
       read.state.exit.said =
         "Question: Should the batch follow the shared approach?\n";
     persist(read, dir);
-    const inputs = {
-      repo: { slug: SLUG },
-      root: dir,
-    } as unknown as Parameters<typeof releaseRecord>[0];
-    expect(releaseRecord(inputs, "#924", read.record.id)).toBeNull();
+    releasePersistedMember(read, dir, "#924");
     expect(readEnded(read.record.id, dir)?.record.releasedItems).toEqual([
       "#924",
     ]);
@@ -522,11 +526,7 @@ describe("a batch pickup that ended after claiming one member", () => {
     expect(pickupHold("#925", [read]).kind).toBe("ended");
 
     persist(read, dir);
-    const inputs = {
-      repo: { slug: SLUG },
-      root: dir,
-    } as unknown as Parameters<typeof releaseRecord>[0];
-    expect(releaseRecord(inputs, "#924", read.record.id)).toBeNull();
+    releasePersistedMember(read, dir, "#924");
     const after = readEnded(read.record.id, dir);
     expect(after?.record.released).toBe(true);
   });
@@ -547,15 +547,11 @@ describe("a batch pickup that ended after claiming one member", () => {
     const dir = root();
     const read = questionedBatch("Should #924 and #925 change their scope?");
     persist(read, dir);
-    const inputs = {
-      repo: { slug: SLUG },
-      root: dir,
-    } as unknown as Parameters<typeof releaseRecord>[0];
-    expect(releaseRecord(inputs, "#924", read.record.id)).toBeNull();
+    releasePersistedMember(read, dir, "#924");
     expect(readEnded(read.record.id, dir)?.record.releasedItems).toEqual([
       "#924",
     ]);
-    expect(releaseRecord(inputs, "#925", read.record.id)).toBeNull();
+    releasePersistedMember(read, dir, "#925");
     expect(readEnded(read.record.id, dir)?.record.released).toBe(true);
   });
 
