@@ -55,3 +55,8 @@ export function sameFacts(
   if (a == null || b == null) return a === b;
   return untagged(a) === untagged(b);
 }
+
+/** The pull request head a launch record's heads name; `null` for none. */
+export function prHeadOf(heads: string | null | undefined): string | null {
+  return /^PR head (\S+), branch head /.exec(heads ?? "")?.[1] ?? null;
+}

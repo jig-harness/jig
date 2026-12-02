@@ -230,7 +230,12 @@ describe("the converged CI watch", () => {
     const f = fake({
       ci: [cancelled, GREEN],
       recovery: [
-        { read: "workflow runs", class: "server-fault", reason: "HTTP 502" },
+        {
+          read: "workflow runs",
+          class: "server-fault",
+          reason: "HTTP 502",
+          attempts: 2,
+        },
       ],
     });
     const verdict = await watchConvergedCi("999", HEAD, WRITTEN, f.deps);
