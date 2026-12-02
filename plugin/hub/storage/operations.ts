@@ -25,6 +25,7 @@ import {
   inArray,
   lt,
   lte,
+  type SQL,
   type SQLiteColumn,
   type SQLiteTable,
   sql,
@@ -46,6 +47,10 @@ import {
 } from "../core/operations.ts";
 import type { StorageOperation } from "../core/storage.ts";
 import { inFlightReads, jobLeases, jobSchedules } from "./schema.ts";
+import {
+  WEBHOOK_IMPLEMENTATIONS,
+  WEBHOOK_TRIMMABLE,
+} from "./webhook-operations.ts";
 
 /** A synchronous SQLite database through Drizzle, as every adapter opens one. */
 export type HubDatabase = BaseSQLiteDatabase<"sync", unknown>;
@@ -481,7 +486,8 @@ const removeJobScheduleImpl = implement(
  * The tables a retention rule may trim, and the time columns it may trim
  * them by: each the second column of an index that starts with the
  * partition, so a trim finds the partition's expired rows through that
- * index alone and deletes them by row id.
+ * index alone and deletes them by row id. A column named in `only` trims
+ * the rows that condition holds for, through a partial index on it.
  */
 const TRIMMABLE: Readonly<
   Record<
@@ -490,6 +496,7 @@ const TRIMMABLE: Readonly<
       readonly table: SQLiteTable;
       readonly partition: SQLiteColumn;
       readonly columns: Readonly<Record<string, SQLiteColumn>>;
+      readonly only?: Readonly<Record<string, SQL>>;
     }
   >
 > = {
@@ -498,19 +505,32 @@ const TRIMMABLE: Readonly<
     partition: inFlightReads.partition,
     columns: { deadline_at: inFlightReads.deadlineAt },
   },
+  ...WEBHOOK_TRIMMABLE,
 };
+
+/** What a trim of `table` by `column` reads: the table, its partition and time columns, and the rows it keeps to; null when no rule may trim it. */
+function trimTarget(table: string, column: string) {
+  const trimmable = Object.hasOwn(TRIMMABLE, table)
+    ? TRIMMABLE[table]
+    : undefined;
+  if (trimmable === undefined || !Object.hasOwn(trimmable.columns, column))
+    return null;
+  const { only } = trimmable;
+  return {
+    ...trimmable,
+    time: trimmable.columns[column] as SQLiteColumn,
+    only:
+      only !== undefined && Object.hasOwn(only, column)
+        ? only[column]
+        : undefined,
+  };
+}
 
 const trimExpiredImpl = implement(
   trimExpired,
   (db, partition, { table, column, before, limit }) => {
-    const trimmable = Object.hasOwn(TRIMMABLE, table)
-      ? TRIMMABLE[table]
-      : undefined;
-    const time =
-      trimmable !== undefined && Object.hasOwn(trimmable.columns, column)
-        ? trimmable.columns[column]
-        : undefined;
-    if (trimmable === undefined || time === undefined)
+    const target = trimTarget(table, column);
+    if (target === null)
       return refuse(
         trimExpired.name,
         `no retention rule trims ${table}.${column}`,
@@ -523,14 +543,15 @@ const trimExpiredImpl = implement(
     // The oldest expired rows of the partition, through its (partition,
     // time) index; the delete looks each up by its row id, so the subquery
     // holds the partition's filter for both.
+    const { time, only } = target;
     const oldest = db
       .select({ id: sql<number>`rowid` })
-      .from(trimmable.table)
-      .where(and(eq(trimmable.partition, partition), lt(time, before)))
+      .from(target.table)
+      .where(and(eq(target.partition, partition), lt(time, before), only))
       .orderBy(time)
       .limit(limit);
     const trim = db
-      .delete(trimmable.table)
+      .delete(target.table)
       .where(inArray(sql`rowid`, oldest))
       .returning({ id: sql<number>`rowid` })
       .prepare();
@@ -559,6 +580,7 @@ export const IMPLEMENTATIONS: ReadonlyMap<
       readJobSchedulesImpl,
       removeJobScheduleImpl,
       trimExpiredImpl,
+      ...WEBHOOK_IMPLEMENTATIONS,
     ] as unknown as Implementation<unknown, unknown>[]
   ).map((implementation) => [implementation.op.name, implementation]),
 );

@@ -9,7 +9,8 @@
  *
  * - mounts the settings file read-only at `/run/jig-hub/settings.yaml`;
  * - mounts the database directory, and a feed socket's directory,
- *   read-write at their own paths, so the paths the settings name hold
+ *   read-write at their own paths, and the webhook secrets' directory and
+ *   the App's key read-only, so the paths the settings name hold
  *   inside the container as outside it; the host side makes both before
  *   the run (`host-paths.ts`);
  * - shares the host's network (`--network=host`), so the listeners bind the
@@ -85,10 +86,21 @@ export interface RunIdentity {
   readonly jigHome?: string;
 }
 
+/** Whether the settings serve any webhook source. */
+export function servesWebhooks(
+  sources: HubSettings["webhookSources"] | undefined,
+): boolean {
+  return (
+    sources !== undefined &&
+    (sources.github !== null || sources.linear !== null)
+  );
+}
+
 /** The command that runs `jig hub serve` in the image, in the foreground. */
 export function runCommand(
   runtime: ContainerRuntime,
-  settings: Pick<HubSettings, "path" | "database" | "feed">,
+  settings: Pick<HubSettings, "path" | "database" | "feed"> &
+    Partial<Pick<HubSettings, "secrets" | "webhookSources">>,
   version: string,
   identity: RunIdentity,
 ): string[] {
@@ -96,6 +108,13 @@ export function runCommand(
     `${settings.path}:${CONTAINER_SETTINGS}:ro`,
     `${settings.database}:${settings.database}:rw`,
   ];
+  // The webhook secrets, read again when a rotation changes them, and the
+  // App's key, read-only at their own paths.
+  const sources = settings.webhookSources;
+  if (settings.secrets !== undefined && servesWebhooks(sources))
+    mounts.push(`${settings.secrets}:${settings.secrets}:ro`);
+  const key = sources?.github?.app?.privateKey;
+  if (key !== undefined) mounts.push(`${key}:${key}:ro`);
   if ("socket" in settings.feed) {
     const directory = dirname(settings.feed.socket);
     mounts.push(`${directory}:${directory}:rw`);
