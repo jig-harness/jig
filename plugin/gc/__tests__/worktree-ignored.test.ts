@@ -166,6 +166,8 @@ describe("marked ignored content", () => {
 
   test("a retained context directory is not hidden as a dependency tree", () => {
     const root = tree({
+      "package.json": '{"packageManager":"bun@1.4.4"}\n',
+      "bun.lock": "\n",
       ".context/unfiled/node_modules/pkg/index.js": "module.exports = {}\n",
     });
     expect(
@@ -183,6 +185,30 @@ describe("marked ignored content", () => {
         rebuildable: [],
         setAside: [],
         other: [".context/unfiled/"],
+      },
+    });
+  });
+
+  test("a tagged process context without retained records is set aside", () => {
+    const root = tree({
+      ".context/CACHEDIR.TAG": TAG,
+      ".context/cache.bin": "cache\n",
+    });
+    expect(
+      classifyIgnored(
+        root,
+        [".context/"],
+        undefined,
+        undefined,
+        undefined,
+        true,
+      ),
+    ).toEqual({
+      ok: true,
+      value: {
+        rebuildable: [],
+        setAside: [{ path: ".context/", rule: "cache-tag" }],
+        other: [],
       },
     });
   });

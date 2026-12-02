@@ -420,6 +420,47 @@ export function retainedContextPath(entry: string): boolean {
   );
 }
 
+/** Whether a dispatched context directory contains a record the collector must keep. */
+function hasRetainedContextPath(scan: Scan): boolean {
+  for (const name of ["unfiled", "facet-move", "scout-findings.md"]) {
+    try {
+      lstatSync(join(scan.root, ".context", name));
+      return true;
+    } catch (error) {
+      if (!missing(error)) throw error;
+    }
+  }
+  return false;
+}
+
+/** Classify process-owned context without letting a disposable mark hide retained records. */
+function processContext(
+  scan: Scan,
+  entry: string,
+): Outcome<IgnoredContent, "timed-out"> | null {
+  if (!scan.processOwned || !entry.startsWith(".context/")) return null;
+  if (retainedContextPath(entry)) return ok({ ...empty(), other: [entry] });
+  if (entry !== ".context/") return null;
+  if (!hasRetainedContextPath(scan)) {
+    const mark = directoryMark(scan.root, ".context");
+    if (mark)
+      return ok({ ...empty(), setAside: [{ path: entry, rule: mark }] });
+  }
+  return unmarkedDirectory(scan, entry);
+}
+
+/** Classify a dependency directory when rebuild inputs prove it can be restored. */
+function dependencyContent(
+  scan: Scan,
+  entry: string,
+): Outcome<IgnoredContent, "timed-out"> | null {
+  const dependency = scan.inputs
+    ? dependencyEntry(scan.root, entry, scan.deadline)
+    : ok(false);
+  if (!dependency.ok) return dependency;
+  return dependency.value ? ok({ ...empty(), rebuildable: [entry] }) : null;
+}
+
 /** One ignored entry, `/`-terminated when it is a directory. */
 function classifyEntry(
   scan: Scan,
@@ -428,23 +469,15 @@ function classifyEntry(
 ): Outcome<IgnoredContent, "timed-out"> {
   // Tracker records in a dispatched checkout stay retained even when a
   // disposable rule would otherwise account for their containing directory.
-  if (scan.processOwned) {
-    // Git can collapse `.context/` to one ignored entry. Expand it before a
-    // cache or dependency mark can classify the parent, so retained records
-    // beneath it still veto collection.
-    if (entry === ".context/") return unmarkedDirectory(scan, entry);
-    if (retainedContextPath(entry)) return ok({ ...empty(), other: [entry] });
-  }
+  const context = processContext(scan, entry);
+  if (context) return context;
   if (declaredEntry(scan, entry))
     return ok({
       ...empty(),
       setAside: [{ path: entry, rule: "regenerable-path" }],
     });
-  const dependency = scan.inputs
-    ? dependencyEntry(scan.root, entry, scan.deadline)
-    : ok(false);
-  if (!dependency.ok) return dependency;
-  if (dependency.value) return ok({ ...empty(), rebuildable: [entry] });
+  const dependency = dependencyContent(scan, entry);
+  if (dependency) return dependency;
   const above = checkAncestors
     ? ancestorMark(scan.root, entry, scan.marks)
     : null;
