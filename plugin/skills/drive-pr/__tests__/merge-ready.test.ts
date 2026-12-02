@@ -416,6 +416,27 @@ describe("the placement table, first match", () => {
     expect(r.waitsOn).toEqual({ kind: "person", act: "remove-label" });
   });
 
+  it("names a known failed check before an unspecified protection rule", () => {
+    const r = at(
+      {
+        mergeState: "BLOCKED",
+        checks: [
+          ...facts().checks,
+          {
+            name: "lint",
+            app: "github-actions",
+            required: true,
+            state: "failure",
+            startedAt: null,
+          },
+        ],
+      },
+      { ...RULES, requiredChecks: null },
+    );
+    expect(r.waitsOn).toEqual({ kind: "person", act: "re-run-check" });
+    expect(r.says).toContain("lint");
+  });
+
   it("names who was asked in approve first, and that other protection rules are unread", () => {
     const r = at({
       mergeState: "BLOCKED",

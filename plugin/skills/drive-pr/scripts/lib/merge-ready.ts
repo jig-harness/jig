@@ -597,14 +597,6 @@ const BLOCKERS: Array<(r: Read) => Row | null> = [
           "converged as a draft: marking it ready summons the reviewers that skip drafts",
         ]
       : null,
-  ({ state, requiredChecksKnown }) =>
-    state === "BLOCKED" && !requiredChecksKnown
-      ? [
-          "stay",
-          waiting("the required checks"),
-          "branch protection blocks this pull request, but the required checks are not configured here; it is not safe to infer that they have completed",
-        ]
-      : null,
   ({ ciHeld }) =>
     ciHeld
       ? [
@@ -663,6 +655,16 @@ const BLOCKERS: Array<(r: Read) => Row | null> = [
           "stay",
           waiting("the required checks"),
           `the required checks have not posted on this head (${missing.join(", ")})`,
+        ]
+      : null,
+  // An unset required-check list cannot explain a block until the facts we do
+  // know (holds, review state, failed and pending checks) have had precedence.
+  ({ state, requiredChecksKnown }) =>
+    state === "BLOCKED" && !requiredChecksKnown
+      ? [
+          "stay",
+          waiting("the required checks"),
+          "branch protection blocks this pull request, but the required checks are not configured here; it is not safe to infer that they have completed",
         ]
       : null,
   ({ facts, state }) =>

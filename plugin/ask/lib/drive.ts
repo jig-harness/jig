@@ -69,7 +69,7 @@ import {
 } from "./answer.ts";
 import { type HoldFacts, heldStopWait } from "./hold-wait.ts";
 import { actOfLineNeed } from "../../shared/acts.ts";
-import { busyHolderNeed, lineFactsReady } from "./line-needs.ts";
+import { busyHolderNeed } from "./line-needs.ts";
 import { personAct } from "./waiting.ts";
 import { lineParkOf, parkedWait } from "./park-wait.ts";
 import {
@@ -119,20 +119,6 @@ import {
 } from "./hold-diagnosis.ts";
 import type { LogRow } from "../../dispatch/lib/log.ts";
 import { currentMs, parseMs } from "../../shared/time.ts";
-
-/** The board's compact actions rendered in the words `jig ask` uses for a person. */
-const READY_PERSON_ACT = {
-  answer: "answer",
-  approve: "approve",
-  "mark-ready": "mark it ready",
-  merge: "merge",
-  "open-pr": "open the pull request",
-  "re-arm": "re-arm",
-  "re-run-check": "re-run a check",
-  "remove-label": "remove the label",
-  "request-review": "request a review",
-  "update-branch": "update the branch",
-} as const;
 
 /** What the drive's reads found. */
 interface DriveReads {
@@ -369,9 +355,6 @@ function waitsOnOf(
   const placed = placeLedger(ledger, r, base);
   const settled = conflictSettled(placed, ledger, r, ctx.host);
   if (settled !== null) return personWait("re-arm", settled);
-  const ready = lineFactsReady(ctx, r.pull.number, r.pull.head);
-  if (ready !== undefined)
-    return personWait("merge", `${ready.lane}: ${ready.says}`);
   // A dispatcher re-arms what settles by itself: this machine's, or one whose launch claims are on the pull request.
   const dispatched = ctx.dispatches || current(r.claims) !== null;
   const rearm = (why: string): WaitsOn => rearmWait(dispatched, why);
@@ -959,13 +942,7 @@ function driveWait(
     running,
   );
   if (diagnosis !== null) return diagnosis;
-  if (ledger === null) {
-    const ready = lineFactsReady(ctx, reads.pull.number, reads.pull.head);
-    if (ready === undefined) return running ?? "none";
-    return ready.act === null
-      ? { waiting: ready.waitingFor ?? ready.says }
-      : personWait(READY_PERSON_ACT[ready.act], `${ready.lane}: ${ready.says}`);
-  }
+  if (ledger === null) return running ?? "none";
   return waitsOnOf(ledger, reads, ctx, holder, facts.base, facts.merge);
 }
 
