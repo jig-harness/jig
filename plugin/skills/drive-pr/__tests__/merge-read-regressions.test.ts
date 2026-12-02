@@ -172,8 +172,10 @@ it("withdraws standing wording when the final readiness read changes", async () 
       `,
     );
     expectSpawnExit(r, 0);
-    expect(r.stdout.trim()).toBe("4");
-    expect(r.calls).toContain("DELETE");
+    // A person's hold label is a fact on the card and never moves the lane.
+    expect(r.stdout.trim()).toBe(changed === "hold" ? "0" : "4");
+    if (changed === "hold") expect(r.calls).not.toContain("DELETE");
+    else expect(r.calls).toContain("DELETE");
   }
 });
 

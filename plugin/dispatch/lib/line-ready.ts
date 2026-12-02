@@ -1,8 +1,8 @@
 /**
  * The line's Ready to merge: each repository's board read (`board.ts`) as
  * the dashboard reads it, the pull requests in merge now, approve first and
- * update next first, in the board's order, then the converged ones it placed
- * elsewhere. Bounded as the line is: `MAX_READY` cards a repository and
+ * update next first, in the board's order, whatever route finished them,
+ * then the ones it placed elsewhere. Bounded as the line is: `MAX_READY` cards a repository and
  * `MAX_FAILING` failing checks a card.
  */
 import type { LineReady } from "./dashboard-contract.ts";
@@ -28,6 +28,8 @@ export function readyOf(reports: readonly RepoReport[]): LineReady[] {
         title: card.title,
         head: card.head,
         place: card.place,
+        route: card.route,
+        held: card.held,
         lane: card.lane,
         says: card.says,
         act: card.waitsOn.kind === "person" ? card.waitsOn.act : null,

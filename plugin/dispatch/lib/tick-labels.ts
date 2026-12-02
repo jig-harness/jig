@@ -35,13 +35,17 @@ import { pullRequestHead, pullRequestLabels } from "./forge.ts";
 import type { ForgeRead } from "./tick-forge.ts";
 import type { RepoObservation } from "./tick-observe.ts";
 import type { RepoReport } from "./types.ts";
+import { type BoardIo, type BoardRead, keptReadiness } from "./board.ts";
+import { type ReadyReading, readinessOf } from "./readiness.ts";
+import { currentMs } from "../../shared/time.ts";
 
 /** Project the labels of one observed repository. */
 export async function projectObserved(
   context: TickContext,
   observation: RepoObservation,
 ): Promise<void> {
-  const { opened, labels, forge, ctx, serialized, tracked } = observation;
+  const { opened, labels, forge, ctx, serialized, tracked, board } =
+    observation;
   await projectLabels(
     context,
     opened.repo.slug,
@@ -53,9 +57,44 @@ export async function projectObserved(
       drives: observation.drives,
       listed: opened.listed && ctx.owner,
       serialized,
+      board,
     },
     opened,
     tracked,
+  );
+}
+
+/**
+ * Each open pull request's readiness this tick, read after the plan, whose
+ * launches and needs withhold it (`readiness.ts`). Only the actions the
+ * tick takes count: one a hold label stood down starts nothing and
+ * notifies nobody.
+ */
+export function readinessMap(
+  slug: string,
+  forge: Pick<ForgeRead, "open" | "read" | "drives"> & {
+    board?: BoardRead | undefined;
+  },
+  report: Pick<RepoReport, "actions" | "labels">,
+  io?: Pick<BoardIo, "kept">,
+): Map<number, ReadyReading> {
+  const drives = new Map(forge.drives.map((d) => [d.number, d]));
+  const actions = report.actions;
+  const nowMs = currentMs();
+  return new Map(
+    forge.open
+      .filter((p) => forge.read.has(p.number))
+      .map((pr) => [
+        pr.number,
+        readinessOf({
+          pr,
+          drive: drives.get(pr.number),
+          board: forge.board,
+          kept: keptReadiness(slug, pr.number, io),
+          actions,
+          nowMs,
+        }),
+      ]),
   );
 }
 
@@ -147,6 +186,7 @@ async function projectLabels(
   forge: ForgeRead & {
     listed: boolean;
     serialized: NonNullable<ProjectionInput["serialized"]>;
+    board?: BoardRead | undefined;
   },
   { values, section }: Pick<RepoObservation["opened"], "values" | "section">,
   tracked?: Pick<RepoObservation["tracked"], "tracker" | "keys">,
@@ -197,6 +237,7 @@ async function projectLabels(
     manualOps: ops,
     own: ownAuthors(adoptionOf(section, forge.login), forge.login),
     serialized: forge.serialized,
+    readiness: readinessMap(slug, forge, report),
   });
   planned.report.held = report.labels?.held ?? [];
   const writing = apply !== null && forge.listed;

@@ -1,10 +1,12 @@
 /**
  * The drive's own state label agrees with the dispatcher's classification
  * of the same stop, for every exit `drive.ts` ends with: both read one exit
- * table (`skills/drive-pr/scripts/lib/status/exit-classes.ts`). The one
- * deliberate difference: where the dispatcher re-drives a stop (`stale`),
- * the drive labels it `parked`, which a tick replaces with `stale` where a
- * dispatcher runs.
+ * table (`skills/drive-pr/scripts/lib/status/exit-classes.ts`). The
+ * one deliberate difference: where the dispatcher re-drives a stop
+ * (`stale`), the drive labels it `parked`, which a tick replaces with
+ * `stale` where a dispatcher runs. A stop the dispatcher re-arms projects
+ * `stale` for both; the drive, which writes no `stale`, leaves the
+ * `driving` it wrote as it armed until a tick replaces it.
  */
 import { describe, expect, it } from "bun:test";
 import { ledgerAt } from "../../skills/drive-pr/scripts/lib/driver/state-labels.ts";
@@ -66,18 +68,23 @@ function driveState(exit: number, byPerson = false): Projected {
   return reading === null ? "unknown" : ledgerState(reading, EXITS);
 }
 
-/** What the drive writes where the dispatcher projects `state`: the same, but `parked` for a re-drive. */
-function expected(state: Projected): Projected {
-  return state !== "unknown" && state.state === "stale"
-    ? { state: "parked" }
-    : state;
+/** The exits the dispatcher re-arms: `stale` for both readers. */
+const REARMED: ReadonlySet<number> = new Set([
+  DRIVE_EXIT.NOT_SETTLED,
+  DRIVE_EXIT.QUOTA_PARKED,
+]);
+
+/** What the drive projects where the dispatcher projects `state`: the same, but `parked` for a re-drive. */
+function expected(state: Projected, exit: number): Projected {
+  if (state === "unknown" || state.state !== "stale") return state;
+  return REARMED.has(exit) ? state : { state: "parked" };
 }
 
 describe("the drive's stop label and the dispatcher's classification", () => {
   for (const [name, exit] of Object.entries(DRIVE_EXIT))
     it(`agree on ${name} (${exit})`, () => {
       expect(driveState(exit)).toEqual(
-        expected(dispatcherState(stopped(exit), exit)),
+        expected(dispatcherState(stopped(exit), exit), exit),
       );
     });
 

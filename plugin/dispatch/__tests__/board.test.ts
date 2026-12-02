@@ -137,7 +137,9 @@ describe("the board read", () => {
 
   it("places one blocked on a required review in approve first, naming who was asked", async () => {
     const read = await readBoard(
-      input([converged(7)]),
+      input([converged(7)], {
+        values: { ci: { required_checks: ["AI review"] } },
+      }),
       io([
         new Map([
           [
@@ -368,7 +370,9 @@ describe("telling a person", () => {
       readyActions(
         SLUG,
         await readBoard(
-          input([converged(7)]),
+          input([converged(7)], {
+            values: { ci: { required_checks: ["AI review"] } },
+          }),
           io([new Map([[7, forge(7, over)]])]),
         ),
       )[0]?.notice?.key;
