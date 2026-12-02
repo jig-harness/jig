@@ -1,0 +1,27 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://jig-harness.dev/protocol/steward-records/v1/schemas/steward-rerun-checks.json",
+  "type": "object",
+  "properties": {
+    "kind": {
+      "const": "rerun-checks"
+    },
+    "target": {
+      "type": "string",
+      "pattern": "^PR #[1-9]\\d{0,3995}$",
+      "maxLength": 4000
+    },
+    "run": {
+      "type": "string",
+      "pattern": "^[1-9]\\d{0,19}$",
+      "maxLength": 20
+    },
+    "reason": {
+      "type": "string",
+      "pattern": "^(?=[\\s\\S]*\\S)[\\s\\S]{1,4000}$",
+      "maxLength": 4000
+    }
+  },
+  "required": ["kind", "target", "run", "reason"],
+  "additionalProperties": false
+}

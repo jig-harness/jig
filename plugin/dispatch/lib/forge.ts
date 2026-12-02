@@ -131,6 +131,35 @@ export async function ghJson(
   return text.ok ? parsed(text.value, what) : text;
 }
 
+/** What a `gh` read printed, as text. */
+export async function ghText(
+  args: string[],
+  timeoutSec?: number,
+  repository?: string,
+): Promise<Outcome<string, "unreadable">> {
+  return gh(args, "unreadable", undefined, timeoutSec, repository);
+}
+
+/** Ask the forge to run the failed jobs of workflow run `run` of `slug` again, one REST call; `refused` with the forge's reason. */
+export async function rerunFailedJobs(
+  slug: string,
+  run: number,
+  timeoutSec?: number,
+): Promise<Outcome<void, "refused">> {
+  const asked = await gh(
+    [
+      "api",
+      "--method",
+      "POST",
+      `repos/${slug}/actions/runs/${run}/rerun-failed-jobs`,
+    ],
+    "refused",
+    undefined,
+    timeoutSec,
+  );
+  return asked.ok ? ok(undefined) : asked;
+}
+
 /** The forge repository a checkout belongs to, or the one `slug` names, and its default branch. */
 export async function repoTarget(
   path: string,

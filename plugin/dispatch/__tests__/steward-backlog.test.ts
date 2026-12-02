@@ -509,3 +509,54 @@ describe("a launch that starts no pass", () => {
     expect(judgedMembers(REPO, root).size).toBe(0);
   });
 });
+
+test("a converged drive whose head now fails a check is offered for one re-run of its checks", () => {
+  const drive = {
+    number: 14,
+    title: "Converged",
+    url: "https://example.test/pull/14",
+    head: "abc",
+    class: "done",
+    why: "stopped 0 (converged), still at the verified head",
+    evidence: { exit: 0 },
+  } as const;
+  const failing = {
+    ...input([]),
+    drives: [drive],
+    failing: new Set([14]),
+    ciStates: new Map([[14, "rollup-1"]]),
+  };
+  expect(stewardBacklog(failing).members).toEqual([
+    {
+      kind: "rerun-checks",
+      target: "PR #14",
+      facts: "head abc, check rollup rollup-1",
+    },
+  ]);
+  // Passing checks, or a person's hold, leave nothing to judge.
+  expect(stewardBacklog({ ...failing, failing: new Set() }).members).toEqual(
+    [],
+  );
+  expect(stewardBacklog({ ...failing, held: new Set([14]) }).members).toEqual(
+    [],
+  );
+  // A record may name the drive only while the digest lists it as converged.
+  const record = {
+    kind: "rerun-checks" as const,
+    target: "PR #14",
+    run: "101",
+    reason: "The failed job passed on the base.",
+  };
+  const kept = {
+    ...digest(REPO),
+    drives: [drive] as never,
+    backlog: stewardBacklog(failing).members,
+  };
+  expect(recordBelongsToDigest(record, kept)).toBe(true);
+  expect(
+    recordBelongsToDigest(record, {
+      ...kept,
+      drives: [{ ...drive, class: "stale" }] as never,
+    }),
+  ).toBe(false);
+});

@@ -589,6 +589,11 @@ function backlogInput(
     ciStates: new Map(
       observation.forge.open.map((pr) => [pr.number, pr.checkRollup]),
     ),
+    failing: new Set(
+      observation.forge.open
+        .filter((pr) => pr.failingChecks === true)
+        .map((pr) => pr.number),
+    ),
     held: observation.held,
     queue,
     records: state.records,
