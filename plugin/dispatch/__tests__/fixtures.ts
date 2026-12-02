@@ -26,6 +26,7 @@ import {
 import { tmpdir } from "node:os";
 import { delimiter, dirname, join, resolve } from "node:path";
 import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts";
+import type { OrcaRow } from "./orca-row-fixture.ts";
 import { TERMINAL_PULL_FIXTURE } from "./terminal-pull-fixture.ts";
 import { writeFakeProgram } from "../../../lib/test-helpers/fake-program.ts";
 import {
@@ -463,32 +464,7 @@ while (!fs.existsSync(F + "/claude-exit") && Date.now() < until) Bun.sleepSync(5
 process.exit(0);
 `;
 
-export interface OrcaAgent {
-  state: string;
-  paneKey?: string;
-  /** When it entered its state, in milliseconds (`stateStartedAt`). */
-  since?: number;
-}
-
-export interface OrcaRow {
-  branch: string;
-  /**
-   * A real directory, for a workspace a launch runs in; `/ws/<i>` when
-   * absent. One under the world's root is made a checkout of the clone on
-   * `branch` (`checkoutOn`), keeping what it holds, unless `checkout` is
-   * `false`.
-   */
-  path?: string;
-  /** `false` keeps `path` as it is: a directory that is no checkout of the clone. */
-  checkout?: false;
-  linkedPR?: number;
-  agents?: OrcaAgent[];
-  unverifiableTerminalCount?: number;
-  comment?: string;
-  unread?: boolean;
-  /** The name Orca shows for it; its branch when absent. */
-  name?: string;
-}
+export type { OrcaRow } from "./orca-row-fixture.ts";
 
 /** The head commit an open pull request reports unless a test names another. */
 export const HEAD_SHA = "a".repeat(40);

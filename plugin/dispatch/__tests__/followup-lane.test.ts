@@ -398,7 +398,11 @@ it("names the tick deadline before a follow-up, workspace open, admission probe 
   s.startedAt = currentMs() - 24 * 3_600_000;
   s.records = [];
   s.table = [];
-  const action = { stage: "followup", target: "PR #7" } as Action;
+  const action = {
+    stage: "followup",
+    target: "PR #7",
+    evidence: {},
+  } as Action;
   const report = { actions: [action], launches: [] } as unknown as RepoReport;
   await applyFollowups(s, repo, report, {} as FollowupContext);
   expect(report.launches[0]).toMatchObject({
