@@ -1,3 +1,4 @@
+import { sameFacts } from "./recovery-facts.ts";
 /** The owner-local steward's closed records, digest and durable once-only decisions. */
 import type { Database } from "bun:sqlite";
 import { createHash } from "node:crypto";
@@ -35,6 +36,7 @@ export type BacklogKind =
   | "stalled"
   | "followup-failed"
   | "rearm"
+  | "redrive"
   | "resume"
   | "facet"
   | "need"
@@ -86,14 +88,22 @@ export interface StewardDigest {
   targets?: StewardTargetEvidence[];
   /** Current targets are always first; only this many additional historical targets are read. */
   targetHistoryLimit?: number;
-  /** The earlier order records the tick refused whose targets still read as they did then: proposing one again is not kept. */
-  refused?: RefusedOrder[];
+  /** The earlier records the tick refused whose targets still read as they did then: proposing one again is not kept. */
+  refused?: Array<RefusedOrder | RefusedRearm>;
 }
 /** An order record the tick refused, while the facts it was refused on still hold. */
 export interface RefusedOrder {
   record: number;
   kind: "order";
   targets: string[];
+  refusal: string;
+}
+/** A refused rearm whose current drive facts still match the refusal. */
+export interface RefusedRearm {
+  record: number;
+  kind: "rearm";
+  target: string;
+  facts: string;
   refusal: string;
 }
 /** Why the tick refused a record, and the facts it read when it did. */
@@ -129,6 +139,17 @@ export function recordBelongsToDigest(
     case "rearm":
       return digest.drives.some(
         (drive) => `PR #${drive.number}` === record.target,
+      );
+    case "redrive":
+      return digest.drives.some(
+        (drive) =>
+          `PR #${drive.number}` === record.target &&
+          drive.stewardRedrive !== undefined &&
+          (digest.backlog === undefined ||
+            digest.backlog.some(
+              (member) =>
+                member.kind === "redrive" && member.target === record.target,
+            )),
       );
     case "need":
       return digest.needs.some((need) => need.target === record.target);
@@ -494,6 +515,9 @@ function keptDigest(digest: string): StewardDigest | null {
   return got.ok && isStewardDigest(got.value) ? got.value : null;
 }
 
+export const REARM_OUTSIDE_DIGEST =
+  "the steward record names a target outside its own digest";
+
 /** The refusal an order meets when it names an item outside its own digest. */
 export const OUTSIDE_DIGEST_REASON =
   "the order names an item outside its own digest";
@@ -512,13 +536,24 @@ export function targetSetKey(targets: readonly string[]): string {
  */
 function refusedAgain(
   record: StewardRecord,
-  refused: readonly RefusedOrder[],
+  refused: readonly (RefusedOrder | RefusedRearm)[],
   digest: StewardDigest | null,
 ): boolean {
+  if (record.kind === "rearm")
+    return refused.some(
+      (r) =>
+        r.kind === "rearm" &&
+        r.target === record.target &&
+        sameFacts(r.facts, record.facts) &&
+        (r.refusal !== REARM_OUTSIDE_DIGEST ||
+          digest === null ||
+          !recordBelongsToDigest(record, digest)),
+    );
   if (record.kind !== "order") return false;
   const same = targetSetKey(record.targets);
   return refused.some(
     (r) =>
+      r.kind === "order" &&
       targetSetKey(r.targets) === same &&
       (r.refusal !== OUTSIDE_DIGEST_REASON ||
         digest === null ||
@@ -617,9 +652,9 @@ export function claimStewardRecord(id: number, root = stateRoot()): boolean {
   return (
     stateDb(root)
       .query(
-        "UPDATE steward_records SET applied = 1 WHERE id = ? AND applied = 0",
+        "UPDATE steward_records SET applied = 1, effect_at_ms = ? WHERE id = ? AND applied = 0",
       )
-      .run(id).changes === 1
+      .run(currentMs(), id).changes === 1
   );
 }
 
@@ -658,18 +693,21 @@ export function refuseStewardRecord(
   id: number,
   refusal: StewardRefusal,
   root = stateRoot(),
-): void {
-  stateDb(root)
-    .query(
-      "UPDATE steward_records SET applied = 1, effect = ?, effect_at_ms = ?, refusal = ? WHERE id = ? AND effect IS NULL",
-    )
-    .run(STEWARD_REFUSED, currentMs(), JSON.stringify(refusal), id);
+): boolean {
+  return (
+    stateDb(root)
+      .query(
+        "UPDATE steward_records SET applied = 1, effect = ?, effect_at_ms = ?, refusal = ? WHERE id = ? AND effect IS NULL",
+      )
+      .run(STEWARD_REFUSED, currentMs(), JSON.stringify(refusal), id)
+      .changes === 1
+  );
 }
 
 export function releaseStewardRecord(id: number, root = stateRoot()): void {
   stateDb(root)
     .query(
-      "UPDATE steward_records SET applied = 0 WHERE id = ? AND effect IS NULL",
+      "UPDATE steward_records SET applied = 0, effect_at_ms = NULL WHERE id = ? AND effect IS NULL",
     )
     .run(id);
 }

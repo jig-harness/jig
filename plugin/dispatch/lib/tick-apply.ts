@@ -34,6 +34,7 @@ import { applyPrOpenMoves } from "./actions/pr-open-moves.ts";
 import { timeLeftMs } from "./actions/launch.ts";
 import { applySteward } from "./actions/steward.ts";
 import { applyStewardRecords } from "./steward-apply.ts";
+import { stewardRedriveAllowed } from "./steward-redrive.ts";
 import { applySteers, retireSteers } from "./actions/steer.ts";
 import { adoptionOf, ownAuthors, trustedBot } from "./adopt.ts";
 import { type LaunchGroup, launchStageOrder } from "./apply-order.ts";
@@ -241,6 +242,7 @@ export async function actObserved(
     unplaced: withheldFromReplay(afterWait(context, observation.serialized)),
     book,
     values: opened.values,
+    stewardRedrive: opened.owner && opened.stages.has("steward"),
     about: aboutTargets(
       repo.slug,
       context.lineInputs.get(report.path),
@@ -341,6 +343,7 @@ interface ApplyInputs {
   book: ActionBook | null;
   /** The repository's configuration as the tick read it. */
   values: Record<string, unknown>;
+  stewardRedrive: boolean;
   /** A target's title and link as this tick's reads gave them (`aboutTargets`). */
   about: (target: string) => { title: string | null; url: string | null };
   /** Read the answers to the needs' framed decisions and act on the ones that count (`station-answers.ts`). */
@@ -440,8 +443,12 @@ async function applyStages(
   const drive = (): FreshDrive => ({
     read: (pr, steward) => freshDriveReading(inputs, labels, pr, steward),
     held: (pr) => hasCommand(section.labels, pr.labels, "hold"),
+    stewardRedrive:
+      inputs.stewardRedrive &&
+      stewardRedriveAllowed(apply.machine.steward, inputs.values),
     labelWrites: labels !== null,
     claimer: launchClaimer(inputs.shared),
+    self: login,
     unplaced: inputs.unplaced,
   });
   const stages: Array<[ApplyStage, () => Promise<void>]> = [

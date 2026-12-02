@@ -58,6 +58,7 @@ import {
 import { parkClassesOf } from "../steward-resume.ts";
 import { unreportedRuns } from "../steward-causes.ts";
 import { refusedOrders, unshownRefusals } from "../steward-orders.ts";
+import { refusedRearms } from "../steward-rearms.ts";
 import type { StationContext } from "../line-station.ts";
 import { parseTrackerLabels } from "../../../shared/tracker-labels.ts";
 import type { PoolIssue } from "../../../skills/do-item/scripts/lib/tracker/port.ts";
@@ -95,8 +96,8 @@ function triggerReason(
   trigger: Extract<StewardTrigger, { kind: "due" }>,
 ): string {
   return trigger.members === 0
-    ? `${trigger.unjudged} refused order(s) wait on the steward's reading`
-    : `${trigger.unjudged} of the judgment backlog's ${trigger.members} members, or refused orders, wait on the steward's judgment`;
+    ? `${trigger.unjudged} refused record(s) wait on the steward's reading`
+    : `${trigger.unjudged} of the judgment backlog's ${trigger.members} members, or refused records, wait on the steward's judgment`;
 }
 
 /**
@@ -143,6 +144,7 @@ export async function applySteward(
       observation.tracked.pickups,
       undefined,
       state.root,
+      refusedRearms(observation, state.root),
     ),
   );
   if (trigger.kind !== "due" && request === null) {
@@ -480,7 +482,7 @@ function stewardStatus(
   return {
     status: `started ${request === null ? "" : `on ${request.by}'s request, `}${
       counts.members === 0 && counts.unjudged > 0
-        ? `for ${counts.unjudged} refused order(s) awaiting the steward's reading`
+        ? `for ${counts.unjudged} refused record(s) awaiting the steward's reading`
         : `for ${counts.unjudged} unjudged of ${counts.members} in the judgment backlog`
     }`,
     hash,
@@ -584,6 +586,9 @@ function backlogInput(
     actions: opened.report.actions,
     running: opened.report.running,
     drives: observation.drives,
+    ciStates: new Map(
+      observation.forge.open.map((pr) => [pr.number, pr.checkRollup]),
+    ),
     held: observation.held,
     queue,
     records: state.records,
@@ -643,7 +648,10 @@ async function digestOf(
     failures: readFailures(repo.slug, state.root),
     load: state.load === undefined ? null : loadReport(state.load),
     history: stewardHistory(repo.slug, state.root),
-    refused: refusedOrders(repo.slug, observation.tracked.pickups, state.root),
+    refused: [
+      ...refusedOrders(repo.slug, observation.tracked.pickups, state.root),
+      ...refusedRearms(observation, state.root),
+    ],
   });
 }
 

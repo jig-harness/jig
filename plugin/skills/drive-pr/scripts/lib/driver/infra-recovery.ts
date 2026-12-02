@@ -43,6 +43,7 @@ import type { FailedRun } from "./../status/workflow-runs.ts";
 import { failedRunsField, rerunnableRuns } from "./failed-runs.ts";
 import { baseSync, guardedPush } from "./paths.ts";
 import type { DriveRoundContext } from "./round-context.ts";
+import { stopFinalCi } from "./failure-stop.ts";
 import {
   CI_INFRA_PERSISTED_EXIT,
   FINAL_CI_POLL_SECONDS,
@@ -229,10 +230,10 @@ export async function recoverInfrastructureFailure(
     "  Re-running instead of spending a CI-repair pass on a failure no code change fixes.",
   );
   if (context.dryRun || context.agent.length === 0) {
-    console.error(
+    return stopFinalCi(
+      "recover infrastructure CI",
       `(dry-run) would re-run run(s) ${runs.join(", ")} or move the head`,
     );
-    return 1;
   }
   const mailbox = await context.mailboxCheckpoint();
   if (typeof mailbox === "number") return mailbox;
@@ -360,8 +361,11 @@ async function mergeBase(
   });
   if (sync.code === 9) return "conflict";
   if (sync.code !== 0) {
+    const detail = `base-sync.ts exit ${sync.code}: ${sync.stderr.trim()}`;
+    if (sync.code === 1)
+      return stopFinalCi("merge base for infrastructure CI", detail, "tool");
     console.error(
-      `  Merging the base failed (base-sync.ts exit ${sync.code}): ${sync.stderr.trim()}; refusing to move the head.`,
+      `  Merging the base failed (${detail}); refusing to move the head.`,
     );
     return sync.code;
   }
@@ -369,7 +373,7 @@ async function mergeBase(
 }
 
 /** Only positive base-sync reports authorize a head move. */
-function readBaseSync(stdout: string): "merged" | "none" | 1 {
+function readBaseSync(stdout: string): "merged" | "none" | number {
   try {
     const report: unknown = JSON.parse(stdout);
     if (isRecord(report)) {
@@ -378,15 +382,17 @@ function readBaseSync(stdout: string): "merged" | "none" | 1 {
       if (report.action === "none" && report.reason === "in-sync")
         return "none";
     }
-    console.error(
+    return stopFinalCi(
+      "merge base for infrastructure CI",
       "  base-sync.ts returned no confirmed merge or in-sync reading; refusing to move the head.",
+      "tool",
     );
-    return 1;
   } catch {
-    console.error(
+    return stopFinalCi(
+      "merge base for infrastructure CI",
       "  base-sync.ts returned malformed JSON; refusing to move the head.",
+      "tool",
     );
-    return 1;
   }
 }
 
@@ -409,10 +415,11 @@ async function pushMoved(
     moved === head ||
     moved !== certified
   ) {
-    console.error(
+    return stopFinalCi(
+      "read local head for infrastructure CI",
       `  The local head '${moved || "unreadable"}' is not the certified recovery commit; not pushing.`,
+      "read",
     );
-    return 1;
   }
   const push = await exec(tsArgv(guardedPush, [pr, "--expect-head", moved]), {
     timeoutSec: seconds("DRIVE_PR_PUSH_TIMEOUT", 3600) + 60,
@@ -420,10 +427,11 @@ async function pushMoved(
   });
   if (push.code === 5) return 5;
   if (push.code !== 0) {
-    console.error(
+    return stopFinalCi(
+      "push infrastructure CI recovery",
       `  Pushing the moved head failed (guarded-push.ts exit ${push.code}): ${push.stderr.trim()}`,
+      "tool",
     );
-    return 1;
   }
   console.error(`  Pushed ${what} (${moved}); waiting for the checks.`);
   return "continue";
@@ -459,10 +467,11 @@ export async function moveHead(
   }
   const commit = await commitEmpty(pr, head);
   if (commit.code !== 0) {
-    console.error(
+    return stopFinalCi(
+      "commit infrastructure CI recovery",
       `  Committing '${RERUN_COMMIT_MESSAGE}' failed: ${commit.stderr.trim()}`,
+      "tool",
     );
-    return 1;
   }
   return await pushMoved(
     pr,

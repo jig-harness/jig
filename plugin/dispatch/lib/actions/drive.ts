@@ -40,6 +40,16 @@ import type {
   RepoTarget,
 } from "../types.ts";
 import { factsOf } from "./drive-hold.ts";
+import {
+  EARLIER_REARM,
+  unclaimed,
+  movedSinceRecord,
+  releasedRedrive,
+  requestMoved,
+  staleSince,
+  unstartedRearm,
+  unstartedRequestEnded,
+} from "./drive-pending.ts";
 import { leftBehind } from "./followup-lane.ts";
 import { changedStale, classChanged, wantedClass } from "./drive-class.ts";
 import { pullStateLabels } from "../forge.ts";
@@ -77,9 +87,12 @@ export interface FreshDrive {
   /** The drive read again; a failure when the pull request or its ledger does not read. */
   read: (pr: number, steward?: boolean) => Promise<Outcome<DrivenPr | null>>;
   held: (pr: DrivenPr) => boolean;
+  stewardRedrive?: boolean;
   /** Whether `dispatch.labels` allows the tick to write a label; `false` leaves every rearm acknowledgment pending. */
   labelWrites?: boolean;
   claimer?: LaunchClaimer;
+  /** The forge login the tick is signed in as; `null` or absent when it is not known. */
+  self?: string | null;
   /** Pull requests whose place in a serialized group this tick cannot tell, by number and why: no pending launch of theirs is replayed. */
   unplaced?: ReadonlyMap<number, string>;
 }
@@ -232,7 +245,7 @@ async function retryPending(
     blocked ??= await retryBlocked(state, repo, record, fresh);
     let claim: number | null = null;
     if (blocked === null) {
-      const taken = await unclaimed(state, record, fresh.claimer);
+      const taken = await claimedAndChecked(state, record, fresh);
       blocked = taken.blocked;
       claim = taken.claim;
     }
@@ -249,69 +262,17 @@ async function retryPending(
   }
 }
 
-/**
- * A pending record's claim is checked where another host reads it before
- * every replay: a record never launched (a tick stopped between writing it
- * and its launch) may never have been claimed, and one that was launched
- * without an answer may have lost its claim since, to another host's or to a
- * person's deletion. It claims now, which is a no-op while its own claim
- * holds the launch, and a claim refused gives the record back. Why it must
- * not be replayed (`null` when it may) and the claim that holds it, to give
- * back should the replay start nothing.
- */
-async function unclaimed(
+/** The claim a replay needs, then, for a steward redrive, one more check: the claim waits on the forge, so a hold, head or park that arrived meanwhile stops it before its runtime call. */
+async function claimedAndChecked(
   state: ApplyState,
   record: LaunchRecord,
-  claimer: LaunchClaimer | undefined,
-): Promise<{ blocked: string | null; claim: number | null }> {
-  if (claimer === undefined) return { blocked: null, claim: null };
-  const taken = await claimer.claim(record, true);
-  if (!("refused" in taken)) return { blocked: null, claim: taken.claim };
-  const why = `its launch is not claimed where another host reads it: ${taken.refused}`;
-  if (taken.uncertain === true)
-    return { blocked: `${why}; the record is kept`, claim: null };
-  const blocked = dropPendingRecord(state, record)
-    ? `${why}; the record is given back`
-    : `${why}; the record is kept, since its launch started meanwhile`;
-  return { blocked, claim: null };
-}
-
-const EARLIER_REARM = "a rearm request for an earlier stop is pending";
-
-function requestMoved(pr: DrivenPr, id: unknown): boolean {
-  return pr.evidence.rearm !== true || pr.evidence.rearmRequestId !== id;
-}
-
-function unstartedRearm(record: LaunchRecord): boolean {
-  return (
-    record.rearmRequestId !== undefined &&
-    record.launchCalled !== true &&
-    record.attempts.length === 0
-  );
-}
-
-/** Whether a record's rearm request ended before any launch of it started: its pull request closed or its request moved. */
-function unstartedRequestEnded(
-  record: LaunchRecord,
-  again: Outcome<DrivenPr | null>,
-): boolean {
-  if (!unstartedRearm(record)) return false;
-  if (!again.ok) return again.failure.code === "not-open";
-  const live = again.value;
-  return (
-    live === null ||
-    (live.readFailed !== true && requestMoved(live, record.rearmRequestId))
-  );
-}
-
-/** Why a recorded launch no longer matches the ledger or its rearm request; `null` when it does. */
-function movedSinceRecord(record: LaunchRecord, read: DrivenPr): string | null {
-  if (read.evidence.rearmMoved === true) return EARLIER_REARM;
-  if (!sameFacts(record.facts, factsOf(read)))
-    return `its ledger changed since the launch (now ${factsOf(read)})`;
-  if (record.rearmLabel != null && requestMoved(read, record.rearmRequestId))
-    return "the rearm request changed or expired since the launch was recorded";
-  return null;
+  fresh: FreshDrive,
+): Promise<{ blocked: string | ReplayBlock | null; claim: number | null }> {
+  const taken = await unclaimed(state, record, fresh.claimer);
+  if (taken.blocked !== null || record.stewardDecision === undefined)
+    return taken;
+  const read = await freshBlock(state, record, fresh);
+  return { blocked: read.blocked, claim: taken.claim };
 }
 
 /** Why the original tree stops a replay; a proven mismatch also releases an unstarted rearm's record. */
@@ -338,6 +299,36 @@ async function retryBlocked(
   record: LaunchRecord,
   fresh: FreshDrive,
 ): Promise<string | ReplayBlock | null> {
+  const first = await freshBlock(state, record, fresh);
+  if (first.blocked !== null || first.read === null) return first.blocked;
+  const original = await originalBlock(state, record, first.read);
+  if (original !== null) return original;
+  const stopped =
+    (await replayWorkspace(state, repo, record, first.read)) ??
+    (await accountBlock(state, record));
+  if (stopped !== null) return stopped;
+  // The checks above take time: a steward redrive reads the pull request once
+  // more after them, so a hold, head or park that arrived meanwhile stops it.
+  if (record.stewardDecision !== undefined) {
+    const last = await freshBlock(state, record, fresh);
+    if (last.blocked !== null || last.read === null) return last.blocked;
+    await refreshHeads(state, record, last.read);
+    return null;
+  }
+  await refreshHeads(state, record, first.read);
+  return null;
+}
+
+/** The cheap half of a replay's check: the ledger read again and judged; the read it judged, when it passed. */
+async function freshBlock(
+  state: ApplyState,
+  record: LaunchRecord,
+  fresh: FreshDrive,
+): Promise<{ blocked: string | ReplayBlock | null; read: DrivenPr | null }> {
+  const stop = (blocked: string | ReplayBlock | null) => ({
+    blocked,
+    read: null,
+  });
   let again: Outcome<DrivenPr | null>;
   try {
     again = await fresh.read(
@@ -345,24 +336,27 @@ async function retryBlocked(
       record.stewardDecision !== undefined,
     );
   } catch (error) {
-    return `its ledger cannot be read again: ${failureText(error)}`;
+    return stop(`its ledger cannot be read again: ${failureText(error)}`);
   }
   if (unstartedRequestEnded(record, again) && dropPendingRecord(state, record))
-    return "the rearm request ended and its unstarted launch record was released";
+    return stop(
+      "the rearm request ended and its unstarted launch record was released",
+    );
   if (!again.ok)
-    return `its ledger cannot be read again: ${again.failure.reason}`;
+    return stop(`its ledger cannot be read again: ${again.failure.reason}`);
   const verified = recoveryReplayReading(
     record,
     again.value,
     fresh.held,
     state.root,
+    fresh.stewardRedrive === true,
   );
-  if (!verified.ok) return verified.failure.reason;
+  if (!verified.ok) return stop(verified.failure.reason);
   const read = verified.value;
-  const moved = movedSinceRecord(record, read);
-  if (moved !== null) return moved;
+  const moved = releasedRedrive(state, record, read, movedSinceRecord);
+  if (moved !== null) return stop(moved);
   const unwanted = classBlocked(record, read);
-  if (unwanted !== null) return unwanted;
+  if (unwanted !== null) return stop(unwanted);
   // A stop on a conflict stands whatever moved since: its base moves often, and
   // this record holds the pull request until its launch is replayed. The replay
   // then acts on the change read now, so the record names that one, and keeps
@@ -370,15 +364,8 @@ async function retryBlocked(
   const blocked =
     record.redrive?.conflictStop === true
       ? replayedChange(state, record, read)
-      : changedStale(record.redrive, read);
-  if (blocked !== null) return blocked;
-  const original = await originalBlock(state, record, read);
-  if (original !== null) return original;
-  const stopped =
-    (await replayWorkspace(state, repo, record, read)) ??
-    (await accountBlock(state, record));
-  if (stopped === null) await refreshHeads(state, record, read);
-  return stopped;
+      : releasedRedrive(state, record, read, staleSince);
+  return blocked !== null ? stop(blocked) : { blocked: null, read };
 }
 
 /** Original-tree recoveries retain their actor and clone check on replay. */
@@ -389,7 +376,8 @@ async function replayOriginalTree(
   if (
     record.redrive?.uncleanTree === true ||
     record.rearmLabel != null ||
-    record.stewardDecision !== undefined
+    (record.stewardDecision !== undefined &&
+      record.redrive?.mechanicalStop !== "ci-repair")
   ) {
     if (record.workspace === null)
       return {
@@ -528,6 +516,11 @@ function stillWanted(
   if (fresh === null) return "its ledger cannot be read again";
   const stopped = heldOrMoved(fresh, held);
   if (stopped !== null) return stopped;
+  if (
+    action.steward?.kind === "redrive" &&
+    Number(fresh.evidence.parked ?? 0) > 0
+  )
+    return "a registry park holds this extra drive";
   if (!sameFacts(factsOf(fresh), action.facts))
     return `its ledger changed since the plan read it (now ${factsOf(fresh)})`;
   const want = wantedClass(isTakeover(action), action.redrive, action.facts);
@@ -853,7 +846,11 @@ async function launchOne(
     action,
     driveRecord(state, repo, action, pr, slots, workspace, id, named, heads),
     slots,
-    drive.claimer,
+    {
+      claimer: drive.claimer,
+      self: drive.self ?? null,
+      recheck: () => requestMovedSince(action, pr, drive),
+    },
   );
   if (pr.evidence.rearm === true) await consumeLaunched(state, result, drive);
   return leftBehind(result, detached);
@@ -865,8 +862,10 @@ async function requestMovedSince(
   pr: DrivenPr,
   drive: FreshDrive,
 ): Promise<string | null> {
-  if (action.steward !== undefined || pr.evidence.rearm !== true) return null;
-  const again = await drive.read(pr.number);
+  const stewardRedrive = action.steward?.kind === "redrive";
+  if (!stewardRedrive && (action.steward || pr.evidence.rearm !== true))
+    return null;
+  const again = await drive.read(pr.number, stewardRedrive);
   if (!again.ok) return again.failure.reason;
   return stillWanted(action, again.value, drive.held);
 }

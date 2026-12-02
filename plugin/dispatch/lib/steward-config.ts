@@ -1,12 +1,15 @@
 import { isMapping } from "../../shared/config-layers.ts";
-import { ok } from "../../shared/outcome.ts";
 import { duration } from "./duration.ts";
+import { ok } from "../../shared/outcome.ts";
 import { type Checked, flag, invalid, only } from "./machine-values.ts";
-import { STEWARD_RECORD_KINDS } from "./steward-record-values.ts";
+import {
+  STEWARD_RECORD_KINDS,
+  type StewardKindName,
+} from "./steward-record-values.ts";
 
 export interface StewardSettings {
   enabled: boolean;
-  remit?: string[];
+  remit?: StewardKindName[];
 }
 
 /**
@@ -29,14 +32,12 @@ export function stewardSettings(value: unknown): Checked<StewardSettings> {
   if (remit === undefined) return ok({ enabled: enabled.value });
   if (
     !Array.isArray(remit) ||
-    !remit.every(
+    remit.some(
       (kind) =>
-        typeof kind === "string" && Object.hasOwn(STEWARD_RECORD_KINDS, kind),
+        typeof kind !== "string" || !Object.hasOwn(STEWARD_RECORD_KINDS, kind),
     ) ||
     new Set(remit).size !== remit.length
   )
-    return invalid(
-      "steward.remit must list distinct known steward record kinds",
-    );
-  return ok({ enabled: enabled.value, remit });
+    return invalid("steward.remit must list distinct steward record kinds");
+  return ok({ enabled: enabled.value, remit: remit as StewardKindName[] });
 }

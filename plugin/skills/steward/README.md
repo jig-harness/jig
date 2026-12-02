@@ -41,6 +41,11 @@ refusal that depends on something that can change leaves the pass offered:
 the autonomy policy's human-decision classes, or a pass the steward named
 that is not in its digest or has not ended.
 
+When the tick refuses a rearm, it records the reason on the proposal and
+in the tick receipt. Later digests show the refusal while the checked drive
+facts still hold, and the steward skips another proposal with the same
+target and facts.
+
 Before filling a field, the tick re-reads the assignment and the field after
 recording its proposal. A value found nonempty is preserved. Tracker APIs
 do not combine that check and the write into one operation: a human edit
@@ -52,6 +57,17 @@ changes configuration, writes implementation code or sends free text to a
 session. The tick rechecks current facts and counts retries against the
 existing recovery budget. A cause re-armed three times in a week reaches the
 reflection store as a proposal for a deterministic rule.
+
+When the ordinary CI re-drive is spent, the steward can propose a
+`redrive` for a check that passed on the base or on another run of the
+same head. The tick checks the history itself. The owner host opts in
+through [`steward.remit`](../../CONFIGURATION.md#the-machines-dispatch-file), and the
+repository sets an unattended or wide autonomy ceiling. The usual
+recovery budget applies, with at most one extra drive per head and three
+per repository in a rolling week. The pull request's stop must be a CI stop
+that used its ordinary allowance and has no diagnosis recorded on the current
+head (that remains a person's stop), and the repository must have the `rearm`
+stage enabled.
 
 ## Enable it
 
@@ -72,9 +88,10 @@ A pass starts when the repository's judgment backlog holds work no earlier
 pass judged: a stalled pickup or failed follow-up with no running session, a
 stopped drive a re-arm could resolve, an ended pass recommending a resume, a
 queued item missing a facet, a need nothing has framed yet, or a run that
-ended without a report. An empty or
-already judged backlog starts no pass, and the receipt and the dashboard say
-which. A person can ask for a pass whatever the backlog holds with
+ended without a report. An unshown re-arm refusal also starts a pass, so the
+steward can see why the tick did not apply it even when the backlog is empty
+or already judged. Otherwise, an empty or already judged backlog starts no
+pass, and the receipt and the dashboard say which. A person can ask for a pass whatever the backlog holds with
 `jig send steward@owner/name start` on the owner host
 ([the plugin README](../../README.md#telling-a-station-what-to-do)); the
 next tick starts it under the same budget and hold, or says which refused

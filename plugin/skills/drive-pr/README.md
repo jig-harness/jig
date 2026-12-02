@@ -138,8 +138,9 @@ repository's `.gitignore` covers every clone and a round worked by hand
 without `drive.ts` too. Throwaway working files go
 under `.context/scratch/`, and the mailbox and foreground-wait directories
 carry a `CACHEDIR.TAG` file, since nothing needs them once the work is
-finished; `jig gc` keeps anything else under `.context/` until it is
-preserved.
+finished. Collection of dispatched process checkouts also sets aside ignored
+working files under `.context/` under the [collector's ignored-content
+rules](../../gc/README.md#ignored-content).
 
 The foreground supervisor establishes its process identity before starting the
 command. If it cannot establish ownership, the command does not run and the
@@ -744,6 +745,11 @@ tree is refused by the [attach](#which-working-tree-drives-it) with exit
 status check. A pass that fails stops the drive rather than handing its work
 to a round, and the stop lists what it left uncommitted and unpushed: keep or
 discard that work, then re-arm.
+
+When a final CI step exits indeterminate, the drive log and stop record
+name the step and its error. Use that reason to diagnose a stopped drive.
+Dispatch reports a failed read as **read failed** and other tool errors as
+**tool failed**. A failed gate or CI check is reported as **gates failed**.
 
 ### Picking up a stopped drive
 

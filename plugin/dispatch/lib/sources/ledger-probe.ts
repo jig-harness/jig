@@ -2,12 +2,12 @@ import type { Ledger } from "../../../skills/drive-pr/scripts/lib/state/ledger.t
 import { probeFailure } from "../../../skills/drive-pr/scripts/lib/status/probe-stop.ts";
 import { DRIVE_EXIT } from "../../../skills/drive-pr/scripts/lib/status/terminal-states.ts";
 
-/** Whether the stopped ledger's exit 1 came from a status read. */
+/** Whether exit 1 came from the round's status probe, the read eligible for retry. */
 export function stoppedOnProbeRead(ledger: Ledger): boolean {
   const { driver } = ledger;
   return (
     driver.exit === DRIVE_EXIT.INDETERMINATE &&
-    driver.probe !== undefined &&
+    driver.probe?.state === "INDETERMINATE" &&
     probeFailure(driver.probe) === "read"
   );
 }
@@ -57,6 +57,6 @@ export function withProbeReason<T extends { class: string; why: string }>(
     why:
       placed.class === "needs-person"
         ? `stopped ${exit} (${detail})${conflict}`
-        : `${placed.why}; status probe reported ${detail}`,
+        : `${placed.why}; the drive reported ${detail}`,
   };
 }

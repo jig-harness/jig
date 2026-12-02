@@ -6,7 +6,7 @@ export async function retryWitness(
   state: CiAttempts,
   forge: RetryForge,
   limit: number,
-): Promise<"clear" | "waiting" | "expired" | "refresh"> {
+): Promise<"clear" | "waiting" | "refresh" | { expired: string }> {
   let waiting = false;
   let refreshed = false;
   for (const [key, pending] of state.pending) {
@@ -24,10 +24,9 @@ export async function retryWitness(
     pending.polls += 1;
     // A retry must not wait forever when the forge never acknowledges it.
     if (pending.polls > (limit > 0 ? limit : 180)) {
-      console.error(
-        `Retry of run ${pending.run} on head ${head} has no newer completed attempt after ${pending.polls - 1} polls; CI remains indeterminate.`,
-      );
-      return "expired";
+      return {
+        expired: `Retry of run ${pending.run} on head ${head} has no newer completed attempt after ${pending.polls - 1} polls; CI remains indeterminate.`,
+      };
     }
     console.error(
       `Waiting for retry of run ${pending.run} on head ${head} after attempt ${pending.attempt}.`,

@@ -56,7 +56,7 @@ import {
   type ReadRecord,
   writeRecord,
 } from "../launches.ts";
-import { namedMembers } from "../batch-question.ts";
+import { namedMembers, releaseNamedSiblings } from "../batch-question.ts";
 import { CONTINUATION_STEP } from "../station-answer-store.ts";
 import { holdsItem } from "../launch-pickups.ts";
 import { testLockNote } from "../test-lock-waits.ts";
@@ -484,14 +484,16 @@ export function releaseEnded(
     // A claimed member keeps its own place; the record's other members
     // release one by one.
     const unclaimed = members.filter((key) => !claimedMembers.includes(key));
-    const dropped = unclaimed.filter(
-      (key) =>
-        leftUnclaimed(r, key) ||
-        !wantsRecord(record, key, partial ? null : wanted, returned),
+    const dropped = releaseNamedSiblings(
+      r,
+      unclaimed.filter(
+        (key) =>
+          leftUnclaimed(r, key) ||
+          !wantsRecord(record, key, partial ? null : wanted, returned),
+      ),
     );
     if (dropped.length === 0) continue;
-    // A member no longer wanted is released alone, so its siblings keep the
-    // question they wait on.
+    // Unnamed siblings share the release of the final named member.
     if (dropped.length === members.length) record.released = true;
     else record.releasedItems = [...(record.releasedItems ?? []), ...dropped];
     writeRecord(record, root);

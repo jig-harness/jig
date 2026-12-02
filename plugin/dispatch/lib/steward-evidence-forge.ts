@@ -1,16 +1,12 @@
 /** Bounded forge evidence for the steward; it never authorizes an effect. */
 import { isRecord } from "../../shared/guards.ts";
 import { failed, ok } from "../../shared/outcome.ts";
-import { ghRepoEnv } from "../../skills/drive-pr/scripts/lib/proc.ts";
 import { bodyLinker } from "../../skills/do-item/scripts/lib/linked-pr.ts";
+import { ghJson } from "./forge.ts";
 import type { ReadRecord } from "./launches.ts";
 import type { RepoObservation } from "./tick-observe.ts";
 import { mentionedKeys, workLinks } from "./work-links.ts";
-import {
-  evidenceCommand,
-  type EvidenceRead,
-  type EvidenceRoom,
-} from "./steward-evidence-git.ts";
+import type { EvidenceRead, EvidenceRoom } from "./steward-evidence-git.ts";
 import { parseMs } from "../../shared/time.ts";
 
 export interface LinkedPullRequest {
@@ -41,6 +37,8 @@ export interface PullRequestChecks {
   recentLimit: number;
   truncated: boolean;
   failing: CheckHistory[];
+  /** Every failed job on the current head, including one a later retry passed. */
+  failures?: CheckHistory[];
 }
 
 export type EvidenceJson = (
@@ -57,22 +55,17 @@ async function json(
   observation: RepoObservation,
   room: EvidenceRoom,
 ): Promise<EvidenceRead<unknown>> {
-  const out = await evidenceCommand(
-    ["gh", ...args],
-    observation.opened.repo.path,
-    room,
-    ghRepoEnv(),
+  const left = room();
+  if (left !== null && left < 1000)
+    return failed("unreadable", "the tick has no time to read forge evidence");
+  const { path, slug } = observation.opened.repo;
+  return ghJson(
+    args,
+    "the steward's forge evidence",
+    path,
+    Math.min(10, Math.floor((left ?? 10_000) / 1000)),
+    slug,
   );
-  if (!out.ok) return out;
-  try {
-    return ok(JSON.parse(out.value));
-  } catch (error) {
-    return failed(
-      "unreadable",
-      "the steward's forge evidence was not JSON",
-      error,
-    );
-  }
 }
 
 export async function linkedPullRequests(
@@ -115,7 +108,12 @@ export async function linkedPullRequests(
       "unreadable",
       "the item's pull requests did not read in full (limit 50)",
     );
-  const prs: PullCandidate[] = [];
+  const prs: Array<
+    LinkedPullRequest & {
+      body: string;
+      closing: ReadonlyArray<{ number: number; repository: string }> | null;
+    }
+  > = [];
   const append = (p: unknown): EvidenceRead<null> => {
     if (
       !isRecord(p) ||
@@ -218,22 +216,6 @@ export async function linkedPullRequests(
     const appended = append(candidate.value);
     if (!appended.ok) return appended;
   }
-  return ok(matchingPulls(prs, handoffNumbers, keys, target, observation));
-}
-
-type PullCandidate = LinkedPullRequest & {
-  body: string;
-  closing: ReadonlyArray<{ number: number; repository: string }> | null;
-};
-
-function matchingPulls(
-  prs: readonly PullCandidate[],
-  handoffNumbers: ReadonlySet<number>,
-  keys: NonNullable<RepoObservation["join"]["keys"]>,
-  target: string,
-  observation: RepoObservation,
-): LinkedPullRequest[] {
-  const { repo } = observation.opened;
   const links = workLinks(prs, {
     keys,
     branchPattern: observation.join.branchPattern,
@@ -245,34 +227,20 @@ function matchingPulls(
     keySource: keys.source,
     trackerRepository: observation.tracked.issueRepository ?? undefined,
   });
-  const matchesMention = mentionMatcher(
-    keys,
-    target,
-    repo.slug,
-    observation.tracked.issueRepository,
+  return ok(
+    prs
+      .filter(
+        (p) =>
+          links.itemsOf(p.number)?.includes(target) ||
+          direct(p.body) ||
+          handoffNumbers.has(p.number) ||
+          ((!keys.sharesPullRequestNumbers ||
+            observation.tracked.issueRepository?.toLowerCase() ===
+              repo.slug.toLowerCase()) &&
+            mentionedKeys(p.body, keys).includes(target)),
+      )
+      .map(({ body: _body, ...p }) => p),
   );
-  return prs
-    .filter(
-      (p) =>
-        links.itemsOf(p.number)?.includes(target) ||
-        direct(p.body) ||
-        handoffNumbers.has(p.number) ||
-        matchesMention(p.body),
-    )
-    .map(({ body: _body, ...p }) => p);
-}
-
-/** Bare numbers refer to the pull request's own repository. */
-function mentionMatcher(
-  keys: NonNullable<RepoObservation["join"]["keys"]>,
-  target: string,
-  repo: string,
-  issues: string | null,
-): (body: string) => boolean {
-  const match =
-    !keys.sharesPullRequestNumbers ||
-    issues?.toLowerCase() === repo.toLowerCase();
-  return (body) => match && mentionedKeys(body, keys).includes(target);
 }
 
 function escapeRegExp(value: string): string {
@@ -424,6 +392,9 @@ async function conclusions(
   return normalizedConclusions(checks.value, statuses.value);
 }
 
+/** The PR view plus both check-run and status listings for its head and base. */
+export const STEWARD_CHECK_HISTORY_READS = 5;
+
 /** Both histories are pinned to the exact head and base the PR view read. */
 export async function pullRequestChecks(
   pr: number,
@@ -481,10 +452,30 @@ export async function pullRequestChecks(
   ))
     if (!newest.has(`${row.source}\0${row.name}`))
       newest.set(`${row.source}\0${row.name}`, row);
-  const failing = [...newest.values()].filter(
-    (r) =>
-      r.conclusion !== null &&
-      !["success", "neutral", "skipped", "pending"].includes(r.conclusion),
+  const grouped = [...newest.values()].map((r) => ({
+    name: r.name,
+    source: r.source,
+    head: head.value.rows.filter(
+      (x) => x.name === r.name && x.source === r.source,
+    ),
+    base: base.value.rows.filter(
+      (x) => x.name === r.name && x.source === r.source,
+    ),
+  }));
+  const failing = grouped.filter((r) => {
+    const latest = newest.get(`${r.source}\0${r.name}`);
+    return (
+      latest?.conclusion !== null &&
+      latest?.conclusion !== undefined &&
+      !["success", "neutral", "skipped", "pending"].includes(latest.conclusion)
+    );
+  });
+  const failures = grouped.filter((r) =>
+    r.head.some(
+      (run) =>
+        run.conclusion !== null &&
+        !["success", "neutral", "skipped", "pending"].includes(run.conclusion),
+    ),
   );
   return ok({
     pr,
@@ -492,15 +483,7 @@ export async function pullRequestChecks(
     base: view.value.baseRefOid,
     recentLimit: 100,
     truncated: head.value.truncated || base.value.truncated,
-    failing: failing.map((r) => ({
-      name: r.name,
-      source: r.source,
-      head: head.value.rows.filter(
-        (x) => x.name === r.name && x.source === r.source,
-      ),
-      base: base.value.rows.filter(
-        (x) => x.name === r.name && x.source === r.source,
-      ),
-    })),
+    failing,
+    failures,
   });
 }

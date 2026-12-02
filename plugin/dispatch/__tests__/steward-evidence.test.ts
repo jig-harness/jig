@@ -1,6 +1,9 @@
 import { describe, expect, test } from "bun:test";
 import { failed, ok } from "../../shared/outcome.ts";
-import { collectStewardEvidence } from "../lib/steward-evidence.ts";
+import {
+  collectStewardEvidence,
+  takeStewardForgeReads,
+} from "../lib/steward-evidence.ts";
 import type { ReadRecord } from "../lib/launches.ts";
 import type { RepoObservation } from "../lib/tick-observe.ts";
 
@@ -49,19 +52,19 @@ describe("the steward's target evidence", () => {
       drives: [{ number: 8 }],
       sessions: { ok: false },
     } as unknown as RepoObservation;
+    const testHistory = {
+      name: "test",
+      head: [{ conclusion: "failure" }, { conclusion: "success" }],
+      base: [{ conclusion: "success" }],
+    };
     const history = {
       pr: 8,
       head: "abc",
       base: "def",
       recentLimit: 100,
       truncated: false,
-      failing: [
-        {
-          name: "test",
-          head: [{ conclusion: "failure" }, { conclusion: "success" }],
-          base: [{ conclusion: "success" }],
-        },
-      ],
+      failing: [testHistory],
+      failures: [testHistory],
     };
     const reads: string[] = [];
     const evidence = await collectStewardEvidence(
@@ -161,58 +164,66 @@ describe("the steward's target evidence", () => {
     expect(evidence[0]?.checks.ok).toBe(false);
   });
 
-  test("a low forge budget skips optional reads without discarding local output", async () => {
-    const observation = {
-      opened: {
-        repo: { slug: "acme/repo" },
-        report: { actions: [{ stage: "notify", target: "#7" }] },
-      },
-      drives: [{ number: 8 }],
-      sessions: { ok: false },
-      forgeBudget: { limit: 5000, remaining: 20, resetAt: "2026-01-03" },
-    } as unknown as RepoObservation;
-    const records = [
-      {
-        record: {
-          id: "pickup",
-          repo: "acme/repo",
-          item: "#7",
-          action: "pickup",
-          createdAt: "2026-01-01",
-          workspace: null,
+  test.each([
+    ["low starting budget", 20, 0],
+    ["proposal verification spent the available budget", 505, 5],
+  ] as const)(
+    "skips optional digest reads with %s and retains local output",
+    async (_, remaining, spent) => {
+      const observation = {
+        opened: {
+          repo: { slug: "acme/repo" },
+          report: { actions: [{ stage: "notify", target: "#7" }] },
         },
-        state: { kind: "ended", exit: { context: "x".repeat(8000) } },
-      },
-    ] as unknown as ReadRecord[];
-    let forgeCalled = false;
-    const evidence = await collectStewardEvidence(
-      records,
-      observation,
-      [],
-      () => null,
-      {
-        git: async () => failed("unreadable", "no workspace"),
-        prs: async () => {
-          forgeCalled = true;
-          return ok([]);
+        drives: [{ number: 8 }],
+        sessions: { ok: false },
+        forgeBudget: { limit: 5000, remaining, resetAt: "2026-01-03" },
+      } as unknown as RepoObservation;
+      if (spent) expect(takeStewardForgeReads(observation, spent)).toBe(true);
+      const records = [
+        {
+          record: {
+            id: "pickup",
+            repo: "acme/repo",
+            item: "#7",
+            action: "pickup",
+            createdAt: "2026-01-01",
+            workspace: null,
+          },
+          state: { kind: "ended", exit: { context: "x".repeat(8000) } },
         },
-        checks: async () => {
-          forgeCalled = true;
-          return failed("unreadable", "not called");
+      ] as unknown as ReadRecord[];
+      let forgeCalled = false;
+      const evidence = await collectStewardEvidence(
+        records,
+        observation,
+        [],
+        () => null,
+        {
+          git: async () => failed("unreadable", "no workspace"),
+          prs: async (_target, _observation, _records, _room, take) => {
+            if (!take(1)) return failed("unreadable", "no forge budget");
+            forgeCalled = true;
+            return ok([]);
+          },
+          checks: async () => {
+            forgeCalled = true;
+            return failed("unreadable", "not called");
+          },
         },
-      },
-    );
-    expect(forgeCalled).toBe(false);
-    expect(evidence[0]?.lastPass?.output).toMatchObject({
-      tail: "x".repeat(2000),
-      truncated: true,
-    });
-    expect(evidence[0]?.pullRequests).toMatchObject({
-      ok: false,
-      failure: { reason: expect.stringContaining("forge budget") },
-    });
-    expect(evidence[1]?.checks.ok).toBe(false);
-  });
+      );
+      expect(forgeCalled).toBe(false);
+      expect(evidence[0]?.lastPass?.output).toMatchObject({
+        tail: "x".repeat(2000),
+        truncated: true,
+      });
+      expect(evidence[0]?.pullRequests).toMatchObject({
+        ok: false,
+        failure: { reason: expect.stringContaining("budget") },
+      });
+      expect(evidence[1]?.checks.ok).toBe(false);
+    },
+  );
 
   test("current needs and drives precede a bounded set of historical targets", async () => {
     const observation = {

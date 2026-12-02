@@ -49,7 +49,10 @@ test.each([
     const collectDay = collect ? today : (today + 1) % 7;
     const config = join(home, ".jig");
     mkdirSync(config);
-    writeFileSync(join(config, "jig.yaml"), `gc: {collect_day: ${collectDay}}`);
+    writeFileSync(
+      join(config, "jig.yaml"),
+      `gc: {collect_day: ${collectDay}, min_free_bytes: 0}`,
+    );
     const result = Bun.spawnSync(
       [
         process.execPath,
