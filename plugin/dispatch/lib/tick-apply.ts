@@ -24,6 +24,7 @@ import {
   type FreshDrive,
 } from "./actions/drive.ts";
 import { applyFollowups } from "./actions/followup.ts";
+import type { CloseTabs } from "./followup-run-tabs.ts";
 import { applyNotices } from "./actions/notify.ts";
 import { noticeOutlets } from "./notify-config.ts";
 import { retireRearmRequests } from "./actions/retire-rearm.ts";
@@ -423,6 +424,19 @@ async function retireRequests(
   );
 }
 
+/** The runtime's closer of a merged pull request's idle run tabs, held to the tick's time left; none where the runtime opens no run tabs. */
+function closeTabsOf(
+  runtime: SessionRuntime,
+  apply: ApplyState,
+): { closeTabs?: CloseTabs } {
+  const close = runtime.closeIdleTabs?.bind(runtime);
+  if (close === undefined) return {};
+  return {
+    closeTabs: (subjects, path) =>
+      close(subjects, path, timeLeftMs(apply) ?? undefined),
+  };
+}
+
 /**
  * `--apply` for one repository: the launch stages its machine-file entry
  * enables, in this tick's turn, then its nudges and notifications, which
@@ -497,6 +511,7 @@ async function applyStages(
             merged: inputs.merged,
             sessions: fresh,
             shared: inputs.shared,
+            ...closeTabsOf(runtime, apply),
             ...(labels === null
               ? {}
               : {
