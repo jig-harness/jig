@@ -302,36 +302,46 @@ describe("the steward's rerun-checks record", () => {
     }),
   );
 
-  test(
-    "refuses a run whose commit is not the pull request's head",
-    withRoot(async (root) => {
-      const id = propose(root, "steward-1");
-      const { forge, calls } = fakeForge(history(["success"]), {
-        head: "c".repeat(40),
-      });
-      const result = await applyRerunChecks(input(root, id), forge, NOW);
-      expect(result).toEqual({
-        kind: "refused",
-        reason: "the run's commit is not the pull request's head",
-      });
-      expect(calls.reruns).toEqual([]);
-    }),
-  );
-
-  test(
-    "refuses a run that did not end failed",
-    withRoot(async (root) => {
-      const id = propose(root, "steward-1");
-      const { forge, calls } = fakeForge(history(["success"]), {
-        conclusion: "success",
-      });
-      expect(await applyRerunChecks(input(root, id), forge, NOW)).toEqual({
-        kind: "refused",
-        reason: "the run did not end failed",
-      });
-      expect(calls.reruns).toEqual([]);
-    }),
-  );
+  const refusals: [
+    string,
+    { head?: string; conclusion?: string; attempt?: number },
+    string,
+  ][] = [
+    [
+      "a run whose commit is not the pull request's head",
+      { head: "c".repeat(40) },
+      "the run's commit is not the pull request's head",
+    ],
+    [
+      "a run that did not end failed",
+      { conclusion: "success" },
+      "the run did not end failed",
+    ],
+    [
+      "a cancelled run",
+      { conclusion: "cancelled" },
+      "the run did not end failed",
+    ],
+    [
+      "a run someone re-ran already",
+      { attempt: 2 },
+      "the run was re-run already",
+    ],
+  ];
+  for (const [name, options, reason] of refusals) {
+    test(
+      `refuses ${name}`,
+      withRoot(async (root) => {
+        const id = propose(root, "steward-1");
+        const { forge, calls } = fakeForge(history(["success"]), options);
+        expect(await applyRerunChecks(input(root, id), forge, NOW)).toEqual({
+          kind: "refused",
+          reason,
+        });
+        expect(calls.reruns).toEqual([]);
+      }),
+    );
+  }
 
   test(
     "frames a need without reading the forge where policy does not allow the kind",
@@ -370,34 +380,6 @@ describe("the steward's rerun-checks record", () => {
 });
 
 describe("the rerun-checks record's edges", () => {
-  test(
-    "refuses a run someone re-ran already",
-    withRoot(async (root) => {
-      const id = propose(root, "steward-1");
-      const { forge, calls } = fakeForge(history(["success"]), { attempt: 2 });
-      expect(await applyRerunChecks(input(root, id), forge, NOW)).toEqual({
-        kind: "refused",
-        reason: "the run was re-run already",
-      });
-      expect(calls.reruns).toEqual([]);
-    }),
-  );
-
-  test(
-    "refuses a cancelled run",
-    withRoot(async (root) => {
-      const id = propose(root, "steward-1");
-      const { forge, calls } = fakeForge(history(["success"]), {
-        conclusion: "cancelled",
-      });
-      expect(await applyRerunChecks(input(root, id), forge, NOW)).toEqual({
-        kind: "refused",
-        reason: "the run did not end failed",
-      });
-      expect(calls.reruns).toEqual([]);
-    }),
-  );
-
   test(
     "keeps the record spent when the re-run request may have landed",
     withRoot(async (root) => {
