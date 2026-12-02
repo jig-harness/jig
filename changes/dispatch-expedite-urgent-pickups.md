@@ -15,8 +15,8 @@ release: minor
 ### Fixed
 
 - An Urgent fix to a broken base branch no longer waits behind
-  lower-priority work that does not overlap. It used to wait in tier 3
-  for `bound_patience` (24 hours by default), plus any wait for capacity,
-  when its file was over `max_per_file`. In a serialized area it was
+  lower-priority work that does not overlap. When its file was over
+  `max_per_file` it used to be placed in tier 3 and promoted only after
+  `bound_patience` (24 hours by default) had run, plus any wait for capacity. In a serialized area it was
   held behind an open pull request that could not merge until the fix
   landed, so neither moved without a person.

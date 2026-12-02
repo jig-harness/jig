@@ -278,7 +278,7 @@ export function pickupsInFlight(
   withPullRequests = false,
 ): InFlight[] {
   const { tracked, opened } = observation;
-  const links = itemLinks(observation);
+  const links = withPullRequests ? null : itemLinks(observation);
   const readings = observation.overlap?.readings;
   const urls = new Map<string, string | null>();
   for (const w of tracked.pickups) urls.set(w.key, w.url);

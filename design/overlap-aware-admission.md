@@ -330,8 +330,9 @@ weighed after it, so two expedited pickups in one serialized area still
 start one at a time. The serialized hold plans the pickups in the walk's
 order, the expedited first and the rest in rank order; the overlap walk
 shares the expedited-first rule, then orders the rest by promotion and tier
-before rank. A pickup ranked above an expedited one never
-holds it as planned ahead. A batch is expedited by its target item's
+before rank. An ordinary pickup ranked above an expedited one never
+holds it as planned ahead; a higher-ranked expedited pickup does hold a
+lower-ranked expedited one in the same area. A batch is expedited by its target item's
 priority, as its patience is.
 
 The rule is a priority, not a detection of a red base branch: the tick reads
