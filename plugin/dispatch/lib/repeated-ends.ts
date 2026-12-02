@@ -124,7 +124,7 @@ function ids(run: readonly ReadRecord[]): string {
 function notSettledRun(
   pr: DrivenPr,
   own: readonly ReadRecord[],
-): { head: string; run: ReadRecord[] } | null {
+): { head: string; run: ReadRecord[]; last: ReadRecord } | null {
   if (
     pr.class !== "re-armable" ||
     (pr.evidence.exit !== DRIVE_EXIT.NOT_SETTLED &&
