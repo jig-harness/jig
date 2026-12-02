@@ -404,6 +404,12 @@ changes are marked **Breaking** and say what a consumer changes.
 - M0's skill-invocation fallback gate recognizes generated-file exemption banners
   within the first 5 lines after a leading frontmatter block of any length.
 
+## [0.347.0] - 2026-12-02
+
+### Added
+
+- The steward can propose `rerun-checks` for a converged pull request whose head now fails a check, naming the failed workflow run. The tick re-runs that run's failed jobs once (the forge also re-runs the jobs that depend on them), only when the run's commit is still the pull request's head and the forge shows the failure passes (each failed job passed on the base or another run of the head, or the CI-infrastructure classifier reads the failed log as the infrastructure's), and posts a fixed comment naming the run and how to reverse it. A host opts in by adding `rerun-checks` to `steward.remit`, under an `unattended` or `wide` autonomy ceiling; otherwise the proposal becomes a need for a person. See [the steward records chapter](plugin/protocol/steward-records.md). **Consumer action:** none.
+
 ## [0.346.0] - 2026-12-02
 
 ### Added
@@ -12445,7 +12451,8 @@ warns.**
 - First packaged release of the `resolve-review-comments` skill, installed per
   worktree from a pinned release.
 
-[Unreleased]: https://github.com/jig-harness/jig/compare/v0.346.0...HEAD
+[Unreleased]: https://github.com/jig-harness/jig/compare/v0.347.0...HEAD
+[0.347.0]: https://github.com/jig-harness/jig/compare/v0.346.0...v0.347.0
 [0.346.0]: https://github.com/jig-harness/jig/compare/v0.345.3...v0.346.0
 [0.345.3]: https://github.com/jig-harness/jig/compare/v0.345.2...v0.345.3
 [0.345.2]: https://github.com/jig-harness/jig/compare/v0.345.1...v0.345.2
