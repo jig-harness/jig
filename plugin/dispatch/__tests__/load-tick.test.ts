@@ -282,6 +282,47 @@ describe("jig dispatch reads the host's load each tick", () => {
     expect(outstandingReservations(records, reading, load)).toBe(1.5 * GIB);
   });
 
+  it("keeps memory reserved when uncertain cleanup outlives recorded processes", () => {
+    const reading = {
+      ...windowsReading(),
+      platform: "linux",
+      sessions: new Map(),
+    } satisfies LoadReading;
+    const load = loadState(
+      LOAD_DEFAULTS,
+      reading,
+      { held: 1, capacity: 4 },
+      new Map(),
+    );
+    const here = thisHost();
+    const process = {
+      ...here,
+      pid: 123,
+      start: "1",
+      claimedAt: "2026-10-30T20:00:00.000Z",
+    };
+    const state = uncertainCleanupState(
+      {
+        ...process,
+        supervision: { supervisor: process, child: process, uncertain: true },
+      },
+      [],
+      here,
+    );
+    expect(state).toMatchObject({
+      kind: "unknown",
+      unjudged: true,
+      recordedProcessesGone: true,
+    });
+    const records = [
+      {
+        record: { action: "rearm", workspace: { id: "ws", path: "/ws" } },
+        state,
+      },
+    ] as ReadRecord[];
+    expect(outstandingReservations(records, reading, load)).toBe(1.5 * GIB);
+  });
+
   it("carries each gauge, the load factor and the gauge that binds on the receipt and the line", async () => {
     const w = fixture(["pickup"]);
     // 1 GiB above the floor: 12.6 GiB used of 13.6 usable, 93%.
@@ -363,7 +404,7 @@ describe("jig dispatch reads the host's load each tick", () => {
     expect(receipt.load?.holds).toEqual([]);
   });
 
-  it("admits a pickup with enforcement when older drive records await cleanup but have no live processes", async () => {
+  it("admits a pickup with enforcement when older drive records have no uncertain cleanup", async () => {
     const w = fixture(["pickup"], { enforce: true });
     const dead = { ...thisHost(), pid: 2147483647, start: "1" };
     for (let i = 0; i < 9; i++) {
@@ -381,7 +422,6 @@ describe("jig dispatch reads the host's load each tick", () => {
         supervision: {
           supervisor: dead,
           child: dead,
-          ...(i % 2 === 0 ? { uncertain: true } : {}),
         },
       });
     }
