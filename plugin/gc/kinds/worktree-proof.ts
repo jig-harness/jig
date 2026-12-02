@@ -618,11 +618,12 @@ function withSetAside(
   proof: Proof,
   source: string | null = null,
 ): Outcome<Proof> {
-  const { rebuildable, setAside } = facts.ignoredContent;
+  const { rebuildable, setAside, unreadable = [] } = facts.ignoredContent;
   const archive = facts.archive ?? null;
   const details = {
     ...(rebuildable.length ? { rebuildable } : {}),
     ...(setAside.length ? { setAside } : {}),
+    ...(unreadable.length ? { unreadable } : {}),
     ...(archive ? { archive } : {}),
   };
   const base =
@@ -651,10 +652,12 @@ function legacyArchivePlan(
   legacy: LegacyPolicy | undefined,
 ): Outcome<Proof | null> {
   const other = facts.ignoredContent.other;
+  const unreadable = facts.ignoredContent.unreadable ?? [];
   if (
     other.length === 0 ||
     legacy === undefined ||
     legacy.maxBytes === 0 ||
+    unreadable.length > 0 ||
     (facts.processOwned && other.some(retainedContextPath))
   )
     return ok(null);
@@ -687,6 +690,7 @@ export async function preserveLegacyContent(
   const content = await ignoredContentOf(path, regenerablePaths, processOwned);
   if (!content.ok) return content;
   const other = content.value.other;
+  const unreadable = content.value.unreadable ?? [];
   if (other.length === 0) return ok(null);
   const unpreserved = failed(
     "unpreserved",
@@ -695,6 +699,7 @@ export async function preserveLegacyContent(
   if (
     legacy === undefined ||
     legacy.maxBytes === 0 ||
+    unreadable.length > 0 ||
     (processOwned && other.some(retainedContextPath))
   )
     return unpreserved;

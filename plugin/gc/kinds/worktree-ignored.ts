@@ -34,7 +34,6 @@ import { currentMs } from "../../shared/time.ts";
  *   carry;
  * - `jig-scratch`: under `.context/scratch/`, where Jig's procedures write
  *   the files they never need again;
- * - `process-context`: ignored working files in a dispatched process checkout;
  * - `drive-handoff`: a drive handoff (`.context/pr-drive-<PR>.md`) whose
  *   machine block the drive wrote;
  * - `tracked-link`: a symbolic link whose target, resolved without leaving
@@ -46,7 +45,6 @@ export type SetAsideRule =
   | "regenerable-path"
   | "cache-tag"
   | "jig-scratch"
-  | "process-context"
   | "drive-handoff"
   | "tracked-link"
   | "empty";
@@ -64,6 +62,8 @@ export interface IgnoredContent {
   rebuildable: string[];
   setAside: SetAside[];
   other: string[];
+  /** Paths that could not be inspected, with the filesystem error that kept them. */
+  unreadable?: string[];
 }
 /** The ignored-content scan's failure once its deadline has passed. */
 type Late = { ok: false; failure: { code: "timed-out"; reason: string } };
@@ -323,6 +323,10 @@ function merge(into: IgnoredContent, from: IgnoredContent): void {
   into.rebuildable.push(...from.rebuildable);
   into.setAside.push(...from.setAside);
   into.other.push(...from.other);
+  if (from.unreadable?.length) {
+    if (into.unreadable === undefined) into.unreadable = [];
+    into.unreadable.push(...from.unreadable);
+  }
 }
 /**
  * A collapsed directory no mark covers, read entry by entry so that marked
@@ -374,7 +378,11 @@ function readableEntry(
     return classifyEntry(scan, entry, checkAncestors);
   } catch (error) {
     if (typeof (error as NodeJS.ErrnoException).code !== "string") throw error;
-    return ok({ ...empty(), other: [entry] });
+    return ok({
+      ...empty(),
+      other: [entry],
+      unreadable: [`${entry}: ${(error as NodeJS.ErrnoException).code}`],
+    });
   }
 }
 /** A declared root and every ancestor must be real directories, never links. */
@@ -411,29 +419,12 @@ export function retainedContextPath(entry: string): boolean {
   );
 }
 
-/** Classify dispatched working files while naming any records still owed. */
-function processContext(
-  scan: Scan,
-  entry: string,
-): Outcome<IgnoredContent, "timed-out"> | null {
-  if (!scan.processOwned || !entry.startsWith(".context/")) return null;
-  if (retainedContextPath(entry)) return ok({ ...empty(), other: [entry] });
-  if (!isDirectory(join(scan.root, ".context"))) return null;
-  if (entry === ".context/") return unmarkedDirectory(scan, entry);
-  return ok({
-    ...empty(),
-    setAside: [{ path: entry, rule: "process-context" }],
-  });
-}
-
 /** One ignored entry, `/`-terminated when it is a directory. */
 function classifyEntry(
   scan: Scan,
   entry: string,
   checkAncestors: boolean,
 ): Outcome<IgnoredContent, "timed-out"> {
-  const dispatched = processContext(scan, entry);
-  if (dispatched) return dispatched;
   if (declaredEntry(scan, entry))
     return ok({
       ...empty(),
@@ -468,8 +459,8 @@ function classifyEntry(
  * only its literal path and descendants, without following links. A mark counts only as
  * the writer leaves it: a tool's cache by the tag it writes inside its
  * directory, never by its own `.gitignore`, and Jig's own working files
- * by `.context/scratch/`, a tag, or a handoff's machine block. Process-owned
- * trees also set aside ignored `.context/` entries outside retained paths. A link is
+ * by `.context/scratch/`, a tag, or a handoff's machine block. A dispatched
+ * process's `.context/` files need one of those independent proofs too. A link is
  * never followed for a mark; it is resolved only to tell whether it points
  * at a path in `tracked`, the paths (files and directories, relative to
  * `root`) Git tracks at the worktree's HEAD. The walk fails `timed-out`

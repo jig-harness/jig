@@ -83,6 +83,30 @@ describe("marked ignored content", () => {
     });
   });
 
+  test("a process-owned context still needs an independent preservation proof", () => {
+    const root = tree({
+      ".context/notes.md": "keep this\n",
+      ".context/scratch/reply.md": "discard this\n",
+    });
+    expect(
+      classifyIgnored(
+        root,
+        [".context/"],
+        undefined,
+        undefined,
+        undefined,
+        true,
+      ),
+    ).toEqual({
+      ok: true,
+      value: {
+        rebuildable: [],
+        setAside: [{ path: ".context/scratch/", rule: "jig-scratch" }],
+        other: [".context/notes.md"],
+      },
+    });
+  });
+
   test("a directory nothing inside accounts for stays one named entry", () => {
     const root = tree({ "notes/a.md": "a\n", "notes/deep/b.md": "b\n" });
     expect(classify(root, ["notes/"]).other).toEqual(["notes/"]);
@@ -287,6 +311,7 @@ describe("ignored links to tracked content", () => {
         rebuildable: [],
         setAside: [],
         other: ["away", "climbs-out", "dangling", "env-link"],
+        unreadable: ["dangling: ENOENT"],
       },
     });
   });
