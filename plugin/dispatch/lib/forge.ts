@@ -389,12 +389,17 @@ function labelNames(
 function closingReferenceRepository(reference: unknown): string | null {
   if (!isRecord(reference) || !isRecord(reference.repository)) return null;
   const repository = reference.repository;
-  if (typeof repository.nameWithOwner === "string")
+  if (
+    typeof repository.nameWithOwner === "string" &&
+    repository.nameWithOwner !== ""
+  )
     return repository.nameWithOwner;
   if (
     typeof repository.name !== "string" ||
+    repository.name === "" ||
     !isRecord(repository.owner) ||
-    typeof repository.owner.login !== "string"
+    typeof repository.owner.login !== "string" ||
+    repository.owner.login === ""
   )
     return null;
   return `${repository.owner.login}/${repository.name}`;

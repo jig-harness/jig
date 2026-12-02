@@ -222,6 +222,21 @@ describe("the repository query's pull requests", () => {
         },
       }).closing,
     ).toBeUndefined();
+    for (const repository of [
+      { nameWithOwner: "" },
+      { name: "", owner: { login: "example-org" } },
+      { name: "example-repo", owner: { login: "" } },
+    ]) {
+      expect(
+        listed({
+          ...node,
+          closingIssuesReferences: {
+            pageInfo: { hasNextPage: false },
+            nodes: [{ number: 612, repository }],
+          },
+        }).closing,
+      ).toBeUndefined();
+    }
     expect(
       listed({
         ...node,

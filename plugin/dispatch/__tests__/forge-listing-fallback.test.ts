@@ -30,7 +30,13 @@ const PR = {
 /** Runs the open listing against a `gh` that outlasts its deadline when asked for the checks, and answers a listing without them as `answer`. */
 async function listing(
   answer: "answers" | "fails",
-  closingReferences: "slug" | "owner-and-name" | false = false,
+  closingReferences:
+    | "slug"
+    | "owner-and-name"
+    | "empty-slug"
+    | "empty-owner"
+    | "empty-name"
+    | false = false,
 ) {
   const dir = mkdtempSync(join(tmpdir(), "jig-listing-"));
   try {
@@ -54,7 +60,13 @@ ${
                   repository:
                     closingReferences === "slug"
                       ? { nameWithOwner: "o/r" }
-                      : { name: "r", owner: { login: "o" } },
+                      : closingReferences === "owner-and-name"
+                        ? { name: "r", owner: { login: "o" } }
+                        : closingReferences === "empty-slug"
+                          ? { nameWithOwner: "" }
+                          : closingReferences === "empty-owner"
+                            ? { name: "r", owner: { login: "" } }
+                            : { name: "", owner: { login: "o" } },
                 },
               ],
             }
@@ -117,6 +129,14 @@ describe("an open pull request listing the forge runs out of time on", () => {
       { number: 11, repository: "o/r" },
     ]);
   });
+
+  it.each(["empty-slug", "empty-owner", "empty-name"] as const)(
+    "does not read an empty closing-reference repository %s",
+    async (shape) => {
+      const { outcome } = await listing("answers", shape);
+      expect(outcome.ok).toBe(false);
+    },
+  );
 
   it("is asked once more without the checks, which then read as unknown", async () => {
     const { asked, outcome } = await listing("answers");
