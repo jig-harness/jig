@@ -404,6 +404,15 @@ changes are marked **Breaking** and say what a consumer changes.
 - M0's skill-invocation fallback gate recognizes generated-file exemption banners
   within the first 5 lines after a leading frontmatter block of any length.
 
+## [0.345.1] - 2026-12-02
+
+### Fixed
+
+- A drive that stops during final CI records the failed step and its error in
+  the driver log and stop record. Dispatch distinguishes read and tool failures
+  from failed gates and keeps the bounded output log of unsuccessful runs until
+  garbage collection.
+
 ## [0.345.0] - 2026-12-02
 
 ### Added
@@ -12378,7 +12387,8 @@ warns.**
 - First packaged release of the `resolve-review-comments` skill, installed per
   worktree from a pinned release.
 
-[Unreleased]: https://github.com/jig-harness/jig/compare/v0.345.0...HEAD
+[Unreleased]: https://github.com/jig-harness/jig/compare/v0.345.1...HEAD
+[0.345.1]: https://github.com/jig-harness/jig/compare/v0.345.0...v0.345.1
 [0.345.0]: https://github.com/jig-harness/jig/compare/v0.344.1...v0.345.0
 [0.344.1]: https://github.com/jig-harness/jig/compare/v0.344.0...v0.344.1
 [0.344.0]: https://github.com/jig-harness/jig/compare/v0.343.0...v0.344.0
