@@ -47,7 +47,6 @@ import { readSessions, type RepoObservation } from "./tick-observe.ts";
 import { lowBudget } from "./tick-reads.ts";
 import type { Action } from "./types.ts";
 import { workLinks } from "./work-links.ts";
-
 type Settle = Extract<StewardRecord, { kind: "settle" }>;
 type Rejected = "refused" | "merged" | "unreadable";
 type Checked<T> = Outcome<T, Rejected>;
@@ -67,14 +66,12 @@ export function replaySettle(kept: KeptStewardRecord): boolean {
 }
 const normalize = (value: string | null | undefined) =>
   value?.trim().toLowerCase();
-
 interface Move {
   to: CanonicalState;
   checks: string;
   association?: string;
   release?: string[];
 }
-
 interface SettleReaders {
   forge: typeof ghJson;
   tree: typeof readPickupTree;
@@ -87,15 +84,12 @@ const readers: SettleReaders = {
   sessions: readSessions,
   branch: boundedGit,
 };
-
 function repoOf(p: unknown): string | undefined {
   return isRecord(p) && isRecord(p.repo) && typeof p.repo.full_name === "string"
     ? normalize(p.repo.full_name)
     : undefined;
 }
-
 type Link = Extract<Settle, { action: "link" }>;
-
 function readForge(o: RepoObservation, bound: TickBound, read: SettleReaders) {
   const { repo } = o.opened;
   return (path: string, what: string) =>
@@ -111,7 +105,6 @@ function readForge(o: RepoObservation, bound: TickBound, read: SettleReaders) {
       bound,
     );
 }
-
 function checkedPull(
   pr: unknown,
   number: number,
@@ -126,7 +119,6 @@ function checkedPull(
     return refuse(`PR #${number} is not open from the same repository`);
   return ok(pr);
 }
-
 function hasIssueLink(
   o: RepoObservation,
   record: Link,
@@ -144,7 +136,6 @@ function hasIssueLink(
     verb,
   })(body);
 }
-
 async function trustedAuthor(
   user: unknown,
   pr: string,
@@ -174,7 +165,6 @@ async function trustedAuthor(
     ? ok(null)
     : refuse(`${pr}'s author is not trusted to write to the repository`);
 }
-
 async function link(
   o: RepoObservation,
   record: Link,
@@ -214,7 +204,6 @@ async function link(
     association: url,
   });
 }
-
 function releaseLinkFault(o: RepoObservation, key: string): string | null {
   const { linkTexts, openReadable } = o.forge;
   const { keys, branchPattern } = o.join;
@@ -241,7 +230,6 @@ function releaseLinkFault(o: RepoObservation, key: string): string | null {
     ? null
     : `open pull request #${number} carries ${key}`;
 }
-
 function latestClaimMarker(comments: readonly CommentFact[], issue: Issue) {
   const author = normalize(issue.assignee);
   if (!author) return null;
@@ -276,7 +264,6 @@ function latestClaimMarker(comments: readonly CommentFact[], issue: Issue) {
   }
   return null;
 }
-
 function claimLaunches(
   state: ApplyState,
   o: RepoObservation,
@@ -290,7 +277,6 @@ function claimLaunches(
       holdsItem(record, key),
   );
 }
-
 function cleanTrees(
   paths: Set<string>,
   bound: TickBound,
@@ -308,7 +294,6 @@ function cleanTrees(
   }
   return null;
 }
-
 function releaseDestination(
   o: RepoObservation,
   tracker: Tracker,
@@ -323,7 +308,6 @@ function releaseDestination(
     ? to
     : null;
 }
-
 function launchAttests(
   latest: ReadRecord | undefined,
   issue: Issue,
@@ -340,7 +324,6 @@ function launchAttests(
     updatedAt <= parseMs(latest.state.exit.at)
   );
 }
-
 function claimBranch(
   o: RepoObservation,
   issue: Issue,
@@ -375,7 +358,6 @@ function claimBranch(
     "the current claim could not be tied to a launch or marker from this host",
   );
 }
-
 function checkClaimBranch(
   paths: ReadonlySet<string>,
   branch: string,
@@ -396,7 +378,6 @@ function checkClaimBranch(
     ? refuse("the recorded claim branch is not checked out")
     : failed("unreadable", `the claim branch did not read: ${failure}`);
 }
-
 function safeTrees(
   sessions: Extract<SessionsReport, { ok: true }>,
   launches: ReadRecord[],
@@ -425,7 +406,6 @@ function safeTrees(
   if (treeFault !== null) return refuse(treeFault);
   return ok(null);
 }
-
 async function release(
   state: ApplyState,
   o: RepoObservation,
@@ -491,19 +471,16 @@ async function release(
       .map(({ record }) => record.id),
   });
 }
-
 function stall(actions: readonly Action[], target: string): Action | undefined {
   return actions.find(
     (a) => a.stage === "notify" && a.cause === "stalled" && a.target === target,
   );
 }
-
 function projectNeed(action: Action, reason: string): void {
   action.evidence.settleNeed = reason;
   if (!action.reason.includes(reason))
     action.reason += ` Settlement needs a person. ${reason}`;
 }
-
 function matchesStall(
   o: RepoObservation,
   digest: StewardDigest,
@@ -520,7 +497,6 @@ function matchesStall(
     ? current
     : undefined;
 }
-
 function report(o: RepoObservation, record: Settle, reason: string): void {
   o.opened.report.unplaced.push({
     record: "tracker",
@@ -528,7 +504,6 @@ function report(o: RepoObservation, record: Settle, reason: string): void {
     reason: `Steward settle ${record.action}: ${reason}`,
   });
 }
-
 function policyFault(
   state: ApplyState,
   o: RepoObservation,
@@ -546,7 +521,6 @@ function policyFault(
     ? null
     : `${action} requires a person under the repository's autonomy ceiling.`;
 }
-
 function comment(
   move: Move,
   record: Settle,
@@ -566,7 +540,6 @@ function comment(
       : [`<!-- do-item-pr: ${move.association} -->`]),
   ].join("\n");
 }
-
 function itemHold(
   state: ApplyState,
   o: RepoObservation,
@@ -592,7 +565,6 @@ function itemHold(
     return refuse("the item is held for a person");
   return ok(null);
 }
-
 function validClaim(
   o: RepoObservation,
   tracker: Tracker,
@@ -610,7 +582,6 @@ function validClaim(
     (observed.updatedAt === undefined || issue.updatedAt === observed.updatedAt)
   );
 }
-
 function sameIssue(issue: Issue, fresh: Issue | null): boolean {
   return (
     fresh !== null &&
@@ -623,28 +594,34 @@ function sameIssue(issue: Issue, fresh: Issue | null): boolean {
       JSON.stringify([...issue.labels].sort())
   );
 }
-
 interface CheckedMove {
   move: Move;
   issue: Issue;
   to: string;
 }
-
-async function checkedMove(
+type ReadableSessions = Extract<SessionsReport, { ok: true }>;
+async function checkedClaim(
   state: ApplyState,
   o: RepoObservation,
-  digest: StewardDigest,
-  record: Settle,
   tracker: Tracker,
+  target: string,
+  bound: TickBound,
+): Promise<Checked<Issue>> {
+  const issue = await heldTo(() => tracker.getIssue(target), bound);
+  if (issue?.conflictingWorkflowLabels) return refuse(WORKFLOW_CONFLICT);
+  if (!validClaim(o, tracker, issue, target))
+    return refuse("the item's claimed state changed or could not be verified");
+  const held = itemHold(state, o, issue, target);
+  return held.ok ? ok(issue) : held;
+}
+async function freeSessions(
+  state: ApplyState,
+  o: RepoObservation,
+  target: string,
   bound: TickBound,
   read: SettleReaders,
-): Promise<Checked<CheckedMove>> {
-  const issue = await heldTo(() => tracker.getIssue(record.target), bound);
-  if (issue?.conflictingWorkflowLabels) return refuse(WORKFLOW_CONFLICT);
-  if (!validClaim(o, tracker, issue, record.target))
-    return refuse("the item's claimed state changed or could not be verified");
-  const held = itemHold(state, o, issue, record.target);
-  if (!held.ok) return held;
+  reason: string,
+): Promise<Checked<ReadableSessions>> {
   const sessions = await read.sessions(
     state.runtime,
     o.opened.repo,
@@ -654,9 +631,31 @@ async function checkedMove(
   );
   if (!sessions.ok)
     return failed("unreadable", sessions.reason, sessions.failure);
-  if (holding(sessions, (w) => w.items.includes(record.target)).kind !== "free")
-    return refuse("a session holds the work or could not be ruled out");
-  const checked =
+  return holding(sessions, (w) => w.items.includes(target)).kind === "free"
+    ? ok(sessions)
+    : refuse(reason);
+}
+async function checkedMove(
+  state: ApplyState,
+  o: RepoObservation,
+  digest: StewardDigest,
+  record: Settle,
+  tracker: Tracker,
+  bound: TickBound,
+  read: SettleReaders,
+): Promise<Checked<CheckedMove>> {
+  const issue = await checkedClaim(state, o, tracker, record.target, bound);
+  if (!issue.ok) return issue;
+  const sessions = await freeSessions(
+    state,
+    o,
+    record.target,
+    bound,
+    read,
+    "a session holds the work or could not be ruled out",
+  );
+  if (!sessions.ok) return sessions;
+  const move =
     record.action === "link"
       ? await link(o, record, bound, read)
       : await release(
@@ -664,46 +663,39 @@ async function checkedMove(
           o,
           digest,
           tracker,
-          { ...issue, identifier: record.target },
-          sessions,
+          { ...issue.value, identifier: record.target },
+          sessions.value,
           bound,
           read,
         );
-  if (!checked.ok) return checked;
-  const to = tracker.stateName(checked.value.to, issue.nativeType);
+  if (!move.ok) return move;
+  const to = tracker.stateName(move.value.to, issue.value.nativeType);
   if (
     !to ||
-    normalize(to) === normalize(issue.state.name) ||
-    normalize(to) === normalize(tracker.stateName("done", issue.nativeType))
+    normalize(to) === normalize(issue.value.state.name) ||
+    normalize(to) ===
+      normalize(tracker.stateName("done", issue.value.nativeType))
   )
     return refuse(
       "the workflow does not name a distinct destination for the settlement",
     );
   // The forge and tree checks may have taken time. Check the item again
   // before the write, including the assignee and update that identify its claim.
-  const fresh = await heldTo(() => tracker.getIssue(record.target), bound);
-  if (fresh?.conflictingWorkflowLabels) return refuse(WORKFLOW_CONFLICT);
-  if (fresh === null || !sameIssue(issue, fresh))
+  const fresh = await checkedClaim(state, o, tracker, record.target, bound);
+  if (!fresh.ok) return fresh;
+  if (!sameIssue(issue.value, fresh.value))
     return refuse("the item changed while the tick checked the settlement");
-  const freshHold = itemHold(state, o, fresh, record.target);
-  if (!freshHold.ok) return freshHold;
-  const freshSessions = await read.sessions(
-    state.runtime,
-    o.opened.repo,
-    o.join,
-    undefined,
+  const freshSessions = await freeSessions(
+    state,
+    o,
+    record.target,
     bound,
+    read,
+    "a session started while the tick checked the settlement",
   );
-  if (!freshSessions.ok)
-    return failed("unreadable", freshSessions.reason, freshSessions.failure);
-  if (
-    holding(freshSessions, (w) => w.items.includes(record.target)).kind !==
-    "free"
-  )
-    return refuse("a session started while the tick checked the settlement");
-  return ok({ move: checked.value, issue, to });
+  if (!freshSessions.ok) return freshSessions;
+  return ok({ move: move.value, issue: issue.value, to });
 }
-
 interface Settlement {
   state: ApplyState;
   observation: RepoObservation;
@@ -712,7 +704,6 @@ interface Settlement {
   tracker: Tracker;
   bound: TickBound;
 }
-
 function competingMove({
   state,
   observation,
@@ -728,7 +719,6 @@ function competingMove({
       (other.effect?.startsWith(MOVING) || other.effect?.startsWith(PENDING)),
   );
 }
-
 async function applyMove(
   context: Settlement,
   action: Action,
@@ -768,7 +758,6 @@ async function applyMove(
   }
   await sendMove(context, action, checked.value);
 }
-
 async function sendMove(
   { state, observation: o, kept, record, tracker, bound }: Settlement,
   action: Action,
@@ -806,7 +795,6 @@ async function sendMove(
   actions.splice(actions.indexOf(action), 1);
   await finishPending(state, o, tracker, kept, record, pending, bound, false);
 }
-
 function policyNeedsPerson(
   state: ApplyState,
   o: RepoObservation,
@@ -824,7 +812,6 @@ function policyNeedsPerson(
     projectNeed(action, policy);
   return true;
 }
-
 async function reconcile({
   state,
   observation: o,
@@ -842,7 +829,6 @@ async function reconcile({
     return reconcileMove(state, o, tracker, kept, record, effect, bound);
   return true;
 }
-
 /** Apply a prior proposal once. Re-project the tick's own framing while that stall stands. */
 export async function applyStewardSettle(
   state: ApplyState,
@@ -875,7 +861,6 @@ export async function applyStewardSettle(
     return;
   if (context !== null) await applyMove(context, action, digest, read);
 }
-
 /** A move attempted before the tick stopped. Retry only from the same
  * unchanged claim, with the full guards. If the tracker confirms the
  * destination, finish the previous move's audit and local bookkeeping. */
@@ -946,11 +931,9 @@ async function reconcileMove(
   }
   return false;
 }
-
 function settleMarker(kept: KeptStewardRecord): string {
   return `<!-- jig-steward-settle: ${kept.run}/${kept.id} -->`;
 }
-
 async function finishPending(
   state: ApplyState,
   o: RepoObservation,
