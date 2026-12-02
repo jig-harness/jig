@@ -2503,6 +2503,13 @@ make, use the entry's term instead.
   which a *POSIX* process group does not guarantee. Work a member asks
   another service to start (through WMI's `Win32_Process.Create`, for one)
   is not in the job and survives it.
+- **Task Scheduler** — the Windows service that starts programs on a
+  schedule or on demand, as systemd and launchd do on Linux and macOS. A
+  task names the program, its arguments and working directory, and the user
+  it runs as; its **logon type** says how that user's credentials are found.
+  The **interactive token** logon type runs the task in the user's own
+  logged-on session, with everything that session can reach, and only while
+  the user is logged on.
 - **Hard link** — another filesystem name for the same file. Creating the name
   atomically lets a lock claim publish a complete owner record in one operation.
 - **Subagent (plugin agent)** — a separately prompted helper with its own
@@ -2806,7 +2813,8 @@ make, use the entry's term instead.
 - **Process runtime** — a *session runtime* that runs a *headless pass* as
   a plain managed process in a git worktree Jig opens itself, with no
   terminal and no desktop app, through the host's service manager. It runs
-  on Linux and macOS, not on native Windows. A host chooses it with
+  on Linux and macOS; on native Windows it is refused until its
+  verification on a Windows runner has passed. A host chooses it with
   `runtime: process` in its *machine dispatch file*
   ([configuration](plugin/CONFIGURATION.md#the-machines-dispatch-file)); Orca stays the default until the process runtime
   has run on a dispatching host. Its design is in

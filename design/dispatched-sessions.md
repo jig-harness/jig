@@ -329,11 +329,38 @@ in the tick changes but the new `endRun`. The implementation is
      wrapper and everything it starts;
    - launchd: a job of its own per run, labelled with the record;
    - cron, which ends nothing when its command exits: a new session and
-     process group (`setsid`).
+     process group (`setsid`);
+   - Task Scheduler, on native Windows: a task of its own per run
+     (`\Jig\jig-run-<record>`), defined by a task file in the run's private
+     directory, with no trigger and no run-time limit, started once on
+     demand and deleted when the run is retired. It runs as the user the
+     tick runs as, named by its security identifier, with the interactive
+     token logon type: the run gets that user's logged-on session, with its
+     network credentials and the protected stores (Windows Credential
+     Manager) git and the forge's command line usually keep their
+     credentials in. Windows has no installed tick job, so the tick runs
+     from a person's own command in that session, and a run ends when its
+     user logs off. The `S4U` logon type would run with nobody logged on,
+     but needs the "Log on as a batch job" right, reaches no network
+     credentials and cannot open those stores. Task Scheduler expands
+     `%NAME%` in a task's command line, so a run whose command line holds
+     `%` is refused.
 
-   The first release supports Linux and macOS. Native Windows support
-   requires verified detection of processes using a worktree before Jig
-   can safely reuse it.
+   Which processes work in a worktree is read on Linux from `/proc`, on
+   macOS from `lsof` (`plugin/shared/process-cwd.ts`), and on native
+   Windows from each process's own record of its current directory, read by
+   a small helper Windows PowerShell compiles
+   (`plugin/shared/windows-cwd.ts`). On Windows the probe skips a process
+   it cannot open or that another user owns, and a process of the same user
+   whose directory it cannot read (an elevated one, from a probe without
+   elevation) makes every worktree's answer unknown, as an incomplete
+   listing does everywhere. The machine file refuses `runtime: process` on
+   Windows until `.github/workflows/windows-process-runtime.yml` has passed
+   on a GitHub-hosted Windows runner, as a standard local user the job
+   creates: it checks that a process in a worktree, or in a directory under
+   it, keeps the worktree from being reused, that a probe that cannot answer
+   does too, and that a run started through Task Scheduler runs as that
+   user, reports its exit and leaves its worktree free once retired.
 
    Its working directory is the worktree and its standard input is closed.
    The wrapper reads its pass's output through a pipe it owns, passes it to

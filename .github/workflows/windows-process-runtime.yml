@@ -1,0 +1,182 @@
+# The dispatch process runtime's native Windows verification: worktree
+# occupancy and Task Scheduler's account handling, checked against the real
+# system rather than a stand-in. It runs
+# plugin/dispatch/__tests__/process-runtime-windows.native.test.ts, which
+# checks that a shell working in a worktree, or in a directory under it,
+# keeps the worktree from being reused and a probe that cannot answer does
+# too, and that a run submitted through Task Scheduler starts and ends as the
+# submitting user, reports its exit and releases its worktree once retired.
+#
+# Why a runner: native Windows is the only place these answers come from,
+# and a disposable GitHub-hosted image needs no person's host and leaves
+# nothing behind. Why a local test account: the account handling is the
+# thing under test, so the tests run as a standard user the job creates
+# (Users and Remote Desktop Users, never an administrator), not as the
+# runner's own administrator account. The run's task logs on with the
+# interactive token of the user's session (process-task-scheduler.ts says
+# why), so the test user needs a session of its own: the job opens one with
+# a Remote Desktop connection to the machine itself, then runs the tests in
+# it through a task that starts in that session. That is the only right the
+# account gets beyond a standard user's: logging on through Remote Desktop.
+#
+# The process runtime stays refused on Windows in the machine file until
+# this verification has passed.
+#
+# It runs on a pull request that changes what it checks, and on demand.
+name: windows process runtime
+
+on:
+  pull_request:
+    paths:
+      - plugin/shared/process-cwd.ts
+      - plugin/shared/windows-cwd.ts
+      - plugin/shared/idle-holder.ts
+      - plugin/dispatch/lib/runtime/process.ts
+      - plugin/dispatch/lib/runtime/process-launch.ts
+      - plugin/dispatch/lib/runtime/process-service.ts
+      - plugin/dispatch/lib/runtime/process-task-scheduler.ts
+      - plugin/dispatch/__tests__/process-runtime-windows.native.test.ts
+      - .github/workflows/windows-process-runtime.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-process-runtime-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  native:
+    name: native verification (windows)
+    runs-on: windows-latest
+    # Install, copy and the Remote Desktop logon take a few minutes; the
+    # tests themselves, each bounded by its own deadline, about five.
+    timeout-minutes: 40
+    env:
+      VERIFY_ROOT: C:\jig-verify
+      VERIFY_USER: jigverify
+      VERIFY_TASK: jig-native-verification
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: jdx/mise-action@6612f0ef07ed2a736cd1e00a94a065522dd41195 # v5.2.5
+      - name: Create the /tmp directory Git Bash expects
+        shell: pwsh
+        run: New-Item -ItemType Directory -Force -Path "C:\Program Files\Git\tmp" | Out-Null
+      - name: Install locked dependencies, scripts off
+        run: bun install --frozen-lockfile --ignore-scripts
+      # The test account cannot read the runner account's profile, where the
+      # checkout's runtime is installed, so the checkout and the Bun binary
+      # are copied to a directory the test account owns.
+      - name: Copy the checkout and Bun where the test account can run them
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $root = $env:VERIFY_ROOT
+          New-Item -ItemType Directory -Force -Path "$root\bin" | Out-Null
+          robocopy $env:GITHUB_WORKSPACE "$root\repo" /E /NFL /NDL /NJH /NJS /NP /R:1 /W:1 | Out-Null
+          if ($LASTEXITCODE -ge 8) { throw "robocopy failed with exit $LASTEXITCODE" }
+          $bun = (& bun -e "console.log(process.execPath)").Trim()
+          Copy-Item -LiteralPath $bun -Destination "$root\bin\bun.exe"
+          $global:LASTEXITCODE = 0
+      # The password is made here, masked, and never leaves this step.
+      - name: Run the native tests as a standard local user in a session of its own
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $root = $env:VERIFY_ROOT
+          $user = $env:VERIFY_USER
+          $bytes = New-Object byte[] 24
+          [System.Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($bytes)
+          $password = 'Aa1!' + (-join ($bytes | ForEach-Object { $_.ToString('x2') }))
+          Write-Output "::add-mask::$password"
+          $secure = ConvertTo-SecureString $password -AsPlainText -Force
+          New-LocalUser -Name $user -Password $secure -PasswordNeverExpires -AccountNeverExpires -Description 'Jig process runtime verification' | Out-Null
+          Add-LocalGroupMember -Group 'Remote Desktop Users' -Member $user
+          & icacls $root /setowner $user /T /C /Q | Out-Null
+          & icacls $root /grant "${user}:(OI)(CI)F" /T /C /Q | Out-Null
+          if ($LASTEXITCODE -ne 0) { throw "icacls failed with exit $LASTEXITCODE" }
+
+          # A Remote Desktop session for the test account, opened from the
+          # runner's own session to this machine: saved credentials allowed
+          # for a server authenticated by NTLM only, the certificate prompt
+          # off, the credentials stored for that one target.
+          Set-ItemProperty -Path 'HKLM:\System\CurrentControlSet\Control\Terminal Server' -Name fDenyTSConnections -Value 0
+          Start-Service -Name TermService
+          $policy = 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\CredentialsDelegation'
+          New-Item -Path "$policy\AllowSavedCredentialsWhenNTLMOnly" -Force | Out-Null
+          Set-ItemProperty -Path $policy -Name AllowSavedCredentialsWhenNTLMOnly -Value 1 -Type DWord
+          Set-ItemProperty -Path $policy -Name ConcatenateDefaults_AllowSavedNTLMOnly -Value 1 -Type DWord
+          Set-ItemProperty -Path "$policy\AllowSavedCredentialsWhenNTLMOnly" -Name 1 -Value 'TERMSRV/127.0.0.2'
+          $client = 'HKCU:\Software\Microsoft\Terminal Server Client'
+          New-Item -Path $client -Force | Out-Null
+          Set-ItemProperty -Path $client -Name AuthenticationLevelOverride -Value 0 -Type DWord
+          & cmdkey "/generic:TERMSRV/127.0.0.2" "/user:$user" "/pass:$password" | Out-Null
+          Start-Process -FilePath mstsc.exe -ArgumentList '/v:127.0.0.2'
+          $deadline = (Get-Date).AddMinutes(4)
+          do {
+            Start-Sleep -Seconds 2
+            $sessions = (& cmd.exe /d /c "query user 2>&1" | Out-String)
+            $active = $sessions -match "(?im)^\W*$user\s+\S+\s+\d+\s+Active"
+          } until ($active -or (Get-Date) -gt $deadline)
+          if (-not $active) { throw "the test account's Remote Desktop session did not start:`n$sessions" }
+
+          # The tests, started in that session as the test account.
+          $script = @"
+          @echo off
+          set CI=true
+          set JIG_WINDOWS_VERIFY_USER=$user
+          set PATH=$root\bin;%PATH%
+          cd /d $root\repo
+          bun run test --timeout 240000 ./plugin/dispatch/__tests__/process-runtime-windows.native.test.ts > "$root\native-output.txt" 2>&1
+          echo %ERRORLEVEL%> "$root\native-exit.txt"
+          "@
+          Set-Content -Path "$root\run-native.cmd" -Value $script -Encoding ASCII
+          $action = New-ScheduledTaskAction -Execute 'cmd.exe' -Argument "/d /c `"$root\run-native.cmd`""
+          $principal = New-ScheduledTaskPrincipal -UserId $user -LogonType Interactive -RunLevel Limited
+          $settings = New-ScheduledTaskSettingsSet -ExecutionTimeLimit (New-TimeSpan -Minutes 30) -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries
+          Register-ScheduledTask -TaskPath '\JigVerify\' -TaskName $env:VERIFY_TASK -Action $action -Principal $principal -Settings $settings | Out-Null
+          Start-ScheduledTask -TaskPath '\JigVerify\' -TaskName $env:VERIFY_TASK
+          $deadline = (Get-Date).AddMinutes(25)
+          while (-not (Test-Path "$root\native-exit.txt") -and (Get-Date) -lt $deadline) { Start-Sleep -Seconds 5 }
+          if (-not (Test-Path "$root\native-exit.txt")) {
+            $info = Get-ScheduledTask -TaskPath '\JigVerify\' -TaskName $env:VERIFY_TASK | Get-ScheduledTaskInfo
+            throw "the native tests did not finish (task result $($info.LastTaskResult))"
+          }
+      - name: Read the result
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $root = $env:VERIFY_ROOT
+          $output = Get-Content -Raw -Path "$root\native-output.txt"
+          Write-Output $output
+          $code = [int]((Get-Content -Raw -Path "$root\native-exit.txt").Trim())
+          $pass = if ($output -match '(?m)^\s*(\d+) pass') { [int]$Matches[1] } else { 0 }
+          $skip = if ($output -match '(?m)^\s*(\d+) skip') { [int]$Matches[1] } else { 0 }
+          $fail = if ($output -match '(?m)^\s*(\d+) fail') { [int]$Matches[1] } else { -1 }
+          if ($code -ne 0 -or $fail -ne 0) { throw "the native tests failed (exit $code, $fail failed)" }
+          if ($pass -lt 4 -or $skip -ne 0) { throw "the native tests did not all run ($pass passed, $skip skipped)" }
+      - name: Keep the test output
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: windows-process-runtime-output
+          path: ${{ env.VERIFY_ROOT }}\native-output.txt
+          if-no-files-found: ignore
+          retention-days: 7
+      - name: Remove the test account, its session and its tasks
+        if: always()
+        shell: powershell
+        run: |
+          $user = $env:VERIFY_USER
+          Unregister-ScheduledTask -TaskPath '\JigVerify\' -TaskName $env:VERIFY_TASK -Confirm:$false -ErrorAction SilentlyContinue
+          Get-ScheduledTask -TaskPath '\Jig\' -ErrorAction SilentlyContinue | Unregister-ScheduledTask -Confirm:$false -ErrorAction SilentlyContinue
+          foreach ($line in (& cmd.exe /d /c "query user 2>nul")) {
+            if ($line -match "(?i)^\W*$user\s+\S*\s+(\d+)\s") { & logoff $Matches[1] }
+          }
+          Get-Process -Name mstsc -ErrorAction SilentlyContinue | Stop-Process -Force
+          & cmdkey "/delete:TERMSRV/127.0.0.2" | Out-Null
+          Remove-LocalUser -Name $user -ErrorAction SilentlyContinue
+          $global:LASTEXITCODE = 0

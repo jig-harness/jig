@@ -5,6 +5,7 @@ import { run } from "../../../shared/proc.ts";
 import type { RuntimeReceipt } from "./port.ts";
 import { diagnostic, stepFailure } from "./process-diagnostic.ts";
 import { processRunDirectory } from "./process-spool.ts";
+import { retireScheduledTask } from "./process-task-scheduler.ts";
 import { currentMs } from "../../../shared/time.ts";
 
 export function processJobName(id: string): string {
@@ -136,6 +137,16 @@ export async function retireProcessJob(
   timeoutSec: number,
   omit: readonly string[] = [],
 ): Promise<string | null> {
+  if (process.platform === "win32") {
+    const problem = await retireScheduledTask(
+      processJobName(id),
+      timeoutSec,
+      omit,
+    );
+    if (problem !== null) return problem;
+    rmSync(join(processRunDirectory(id), "run.xml"), { force: true });
+    return null;
+  }
   if (process.platform !== "darwin") return null;
   const job = `gui/${process.getuid?.()}/${processJobName(id)}`;
   const problem = await retireLaunchdJob(
