@@ -10,6 +10,7 @@ import { join } from "node:path";
 import { askCommand } from "../../../ask/cli.ts";
 import { sendCommand } from "../../../send/cli.ts";
 import { SEND_VERBS } from "../../../send/lib/verb-values.ts";
+import { STATION_OPTIONS } from "../../../shared/decisions/station.ts";
 import { isVerb, parseRequest } from "../../../send/lib/verbs.ts";
 import { checkKey, parseAddress, STATIONS } from "../../../shared/address.ts";
 import { parse } from "../../../shared/vendor/optique.mjs";
@@ -344,6 +345,11 @@ describe("its rules for sending", () => {
     expect(text).toContain("return it unsent");
     expect(text).toContain("recommended by the decision it shows");
     expect(text).toContain("lists no need of that pull request");
+    expect(text).toContain("only from a complete reading: `unread` is null");
+    expect(text).toContain("`incomplete` does not list the repository");
+    expect(text).toContain("A `rearm` is a label command");
+    for (const id of ["release", "rerun"] as const)
+      expect(text).toContain(`--choose '${STATION_OPTIONS[id].name}'`);
   });
 
   test("says what follows a send: the link, the reader, and its next run", () => {

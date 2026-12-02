@@ -392,23 +392,27 @@ stands in for the person's instruction and their yes (rules 1 and 3):
 
 - `rearm` of a drive that stopped for a transient cause (a deadline, a
   usage limit, a tool or environment failure): ask the drive first, and go
-  on only when its answer names such a cause and `jig ask --waiting` lists
-  no need of that pull request, since a drive that raised one handed its
-  work to a person;
-- **Release the claim** chosen on a stale claim's need (`--choose 'release'`
-  on its `pickup` address);
-- **Run it again** chosen on a failed follow-up's need (`--choose 'rerun'`
-  on its `followup` address).
+  on only when its answer names such a cause and `jig ask --waiting`, asked
+  on the host that dispatches the repository, lists no need of that pull
+  request, since a drive that raised one handed its work to a person. The
+  absence counts only from a complete reading: `unread` is null, the tick
+  started (the time its `runId` begins with) after the drive's ledger was
+  last written, and `incomplete` does not list the repository;
+- **Release the claim** chosen on a stale claim's need
+  (`--choose 'Release the claim'` on its `pickup` address);
+- **Run it again** chosen on a failed follow-up's need
+  (`--choose 'Run it again'` on its `followup` address).
 
-For the last two, the need's own decision must recommend that option: a
-pickup or follow-up that stopped on a question recommends holding it, and
-stays the person's. Run the dry run, and send only when the dry run shows
-exactly that recovery: the address, the verb and the option the brief
-names, recommended by the decision it shows. Return the dry run, then
-`sent` and `next`. Anything else, such as another verb or option, another
-recommendation, a refusal, a changed digest, or a dry run showing a
-person's earlier answer: return it unsent, with what the dry run showed,
-for the person. Rule 8 still holds.
+Run the dry run, and send only when the dry run shows exactly that
+recovery: the address and the verb the brief names. A `rearm` is a label
+command and shows no decision. For the other two the dry run must also show
+the option the brief names, recommended by the decision it shows: a pickup
+or follow-up that stopped on a question recommends holding it, and stays the
+person's. Return the dry run, then `sent` and `next`. Anything else, such as
+another verb or option, another recommendation, evidence that is missing or
+incomplete, a refusal, a changed digest, or a dry run showing a person's
+earlier answer: return it unsent, with what you read, for the person.
+Rule 8 still holds.
 
 ### After a send
 

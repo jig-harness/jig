@@ -11,9 +11,11 @@ release: minor
   journals each one and reports it at the person's next return. Scope,
   architecture, merges, policy and registry-class questions stay with the
   person. `/jig:operator` accepts such a brief for those three recoveries
-  only, and sends one only when its dry run shows the need recommending
-  that very option; a pickup or follow-up that stopped on a question, or a
-  drive that handed its work to a person, stays the person's.
+  only. It releases a claim or runs a follow-up again only when the dry run
+  shows the need recommending that very option, and re-arms a drive only
+  when a complete, current waiting list shows no need of its pull request;
+  a pickup or follow-up that stopped on a question, or a drive that handed
+  its work to a person, stays the person's.
 - `/jig:orchestrate` watches for idle capacity: when far fewer sessions run
   than the accounts' slots allow while work is waiting, a read-only check
   finds out why (a silent hold, a missing facet, a blocked wave, an empty

@@ -254,11 +254,13 @@ in `state.md` under `## Cautions`, so a successor acts under the same grant
 and no wider. Under the grant, send each recovery through `/jig:operator` in
 a fresh session whose brief quotes the grant and its date, names the address
 and the recovery, and asks for the dry run and the send's result back.
-Before each one, check the journal: work already recovered under the grant
-that stopped again on the same head is no longer transient, so bring it to
-the person instead. Append each recovery sent to the journal, with its
-address, its head, its reason and the link the send printed, and report it
-at the person's next return.
+Before each one, check the journal. A drive already re-armed under the
+grant that stopped again on the same head is no longer transient, and
+neither is a pickup or follow-up address already recovered under the grant
+that raises its need again (a stalled pickup may have no pull request, so no
+head): bring it to the person instead. Append each recovery sent to the
+journal, with its address, its head where it has one, its reason and the
+link the send printed, and report it at the person's next return.
 
 Without a grant, and for anything outside it, bring the act to the person
 with a recommendation. These stay the person's whatever a grant says: scope,

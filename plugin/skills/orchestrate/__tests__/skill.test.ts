@@ -81,6 +81,7 @@ describe("orchestrate's contract", () => {
     expect(step).toContain("Record it in the journal");
     expect(step).toContain("Append each recovery sent");
     expect(step).toContain("no longer transient");
+    expect(step).toContain("pickup or follow-up address already recovered");
     expect(step).toContain("when the need itself recommends it");
     expect(step).toContain("they are not mechanical");
     for (const gated of [
