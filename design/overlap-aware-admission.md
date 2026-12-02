@@ -43,7 +43,7 @@ reads and rules that order the walk:
 ```mermaid
 flowchart TD
   Q[ranked pickups,<br/>declared holds applied] --> T[sort into tiers, rank order kept inside each,<br/>sorted again after each start]
-  T --> T1[tier 1: no overlap,<br/>or patience spent]
+  T --> T1[tier 1: no overlap,<br/>patience spent, or expedited]
   T --> T2[tier 2: overlap,<br/>within the overlap bound]
   T --> T3[tier 3: over the overlap bound]
   T1 & T2 & T3 --> S{{slots go tier by tier:<br/>an account slot and the load factor,<br/>validation capacity among its gauges}}
@@ -277,13 +277,15 @@ goes to tier 3 when starting it would put more than
 `dispatch.overlap.max_per_file` pieces of work in flight (4 by default) that change one of its files. Only file matches
 count: an area or a directory names no file. Patience does not move a
 tier 3 candidate forward; a slot reaches it only when no candidate of tiers
-1 and 2 can take it. So that it cannot wait forever behind a stream of
+1 and 2 can take it. An expedited candidate (§ Expedited pickups) is never
+held there. So that it cannot wait forever behind a stream of
 other candidates, a candidate that has waited in tier 3 longer than
 `dispatch.overlap.bound_patience` (24 hours) is promoted to tier 1, ahead
 of every candidate that has not waited past its own patience or bound
 patience, the longest waiter first, and may start past the bound once a
-slot is free. A stream of new tier 1 work therefore cannot starve it: it
-is served after at most the work already promoted before it. Its overlap
+slot is free. Only an expedited candidate goes ahead of it. A stream of new
+tier 1 work therefore cannot starve it: it is served after at most the work
+already promoted before it and the expedited work. Its overlap
 patience does not apply again; the promotion lasts until it starts or stops
 being wanted. A value of `0` turns the bound off.
 
@@ -294,6 +296,37 @@ When a slot is free, overlapping work can take it. The dispatcher ignores
 the retired `dispatch.epic_width` key. Each receipt and report that reads
 the key names its replacement, `dispatch.overlap`, and points to execution
 plan dependency edges or a serialized area for one child at a time.
+
+### Expedited pickups
+
+Overlap admission keeps work that collides behind work that does not. That
+is the wrong order for the fix to a broken base branch: when the
+integration branch is red, every open pull request's checks fail on it, and
+no open pull request can merge until the fix does. The fix's footprint is
+the shared build, test or runtime file those pull requests also touch, so
+its cost is high, its file is often over the bound, and its area may be
+serialized. Weighed like other work, it waits behind lower-priority work
+that does not overlap, for `bound_patience` in tier 3, or for good behind a
+blocked pull request in a serialized area, which waits on it in turn.
+
+`dispatch.overlap.expedite` lists the priorities whose pickups overlap
+never delays: `[urgent]` by default. An expedited pickup is in tier 1
+whatever its overlap cost or the bound, its patience and `bound_patience`
+unused, and the walk takes it first, ahead of a promoted pickup, in rank
+order among the expedited. A serialized area does not hold it behind an
+open pull request (§ Hard holds stay declared); a pickup in flight or
+planned ahead of it still holds it, since a pickup ends by its deadline. Its
+overlap is still weighed and reported (its raw tier, cost and bound, marked
+`expedited`), and once it starts it is work in flight for the pickups
+weighed after it, so two expedited pickups in one serialized area still
+start one at a time.
+
+The rule is a priority, not a detection of a red base branch: the tick reads
+no check state for it, and a person or the filing that knows the base is
+broken says so by the item's priority. A repository whose base-branch fixes
+are filed High lists `high` as well; `[]` expedites nothing. A drive of the
+fix's pull request still meets the serialized area's drive order, which goes
+by closeness to merge.
 
 ### Hard holds stay declared
 
@@ -324,9 +357,10 @@ before either:
   each pickup the tick plans ahead of the candidate, in rank order, and does
   not hold, since the tick may start it: two pickups in one area never start
   in one tick. A pull request that links the candidate's own item never
-  holds it. The hold applies after the priorities ranking and before overlap
-  weighs the pickups it leaves; a held pickup is reported among the
-  serialized holds and gets no slot. Where the catalog is configured and
+  holds it, and no open pull request holds an expedited pickup
+  (§ Expedited pickups). The hold applies after the priorities ranking and
+  before overlap weighs the pickups it leaves; a held pickup is reported
+  among the serialized holds and gets no slot. Where the catalog is configured and
   serialization cannot be decided this tick (the catalog or the open pull
   requests did not read), no pickup is placed, as no drive is.
 - **A person's hold** (`jig:hold`, `hitl`).
@@ -526,7 +560,8 @@ rather than on average; the gauge does not depend on it.
 ### Where the settings live
 
 The `dispatch.overlap` keys (`max_per_file`, `patience`, `file_rate`,
-`area_rate`, `unknown_cost`, `ignore`, `quiet_after`, `bound_patience`) are a section of the
+`area_rate`, `unknown_cost`, `ignore`, `quiet_after`, `bound_patience`,
+`expedite`) are a section of the
 repository's `dispatch` configuration, read from the default branch as the
 rest of that section is, so a pull request cannot loosen its own admission:
 which files collide, and how often, is the repository's. The `validation`

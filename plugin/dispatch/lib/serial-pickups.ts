@@ -21,6 +21,11 @@
  *   while another piece of work touches any serialized area (`footprint
  *   unknown`), and such work in flight occupies every serialized area, so a
  *   pickup that reaches one is held behind it (`#N's footprint unknown`).
+ * - **Expedited pickups.** A pickup whose priority `dispatch.overlap.expedite`
+ *   lists is never held behind an open pull request, which may itself wait
+ *   on that pickup (a fix to a broken base branch); it is still held behind
+ *   a pickup in flight or planned ahead of it, which ends by its deadline,
+ *   and once not held it occupies the area for the pickups after it.
  *
  * Every hold is read again from this tick's facts, so one ends as soon as
  * they change: the footprint becomes known, the pull request merges or
@@ -32,7 +37,7 @@
  */
 import type { ReadRecord } from "./launches.ts";
 import { reachesArea, type Footprint, type InFlight } from "./overlap.ts";
-import { overlapOf } from "./overlap-config.ts";
+import { overlapOf, patienceKey } from "./overlap-config.ts";
 import {
   combinedFootprint,
   footprintOf,
@@ -51,6 +56,8 @@ export interface SerialCandidate {
   target: string;
   keys: readonly string[];
   footprint: Footprint;
+  /** Its priority is one `dispatch.overlap.expedite` lists: no open pull request holds it. */
+  expedited?: boolean;
 }
 
 /** Why one pickup is held: the area, the work it waits behind, and which side's footprint is unknown, if either. */
@@ -115,7 +122,8 @@ export function serialPickupHolds(input: {
   for (const c of input.candidates) {
     const own = input.own?.(c.keys) ?? new Set<string>();
     const others = work.filter(
-      (w) => w.kind !== "pull request" || !own.has(w.ref),
+      (w) =>
+        w.kind !== "pull request" || (c.expedited !== true && !own.has(w.ref)),
     );
     const hold = input.areas.flatMap((area): PickupSerialHold[] => {
       const reaches = reachesArea(c.footprint, area, model);
@@ -152,12 +160,17 @@ export function serialPickupHolds(input: {
   return held;
 }
 
-/** The planned pickups in rank order, one per action target, each batch with its members' footprints together. */
+/**
+ * The planned pickups in rank order, one per action target, each batch with
+ * its members' footprints together and expedited by its target's priority.
+ */
 function candidatesOf(
   pickups: readonly Action[],
   observation: RepoObservation,
 ): SerialCandidate[] {
   const readings = observation.overlap?.readings;
+  const { expedite } = overlapOf(observation.opened.section);
+  const wanted = new Map(observation.tracked.pickups.map((w) => [w.key, w]));
   const seen = new Set<string>();
   return pickups.flatMap((a) => {
     if (seen.has(a.target)) return [];
@@ -170,6 +183,9 @@ function candidatesOf(
         keys,
         footprint: combinedFootprint(
           keys.map((key) => footprintOf(readings?.get(key))),
+        ),
+        expedited: expedite.includes(
+          patienceKey(wanted.get(a.target)?.queueIssue?.priority),
         ),
       },
     ];

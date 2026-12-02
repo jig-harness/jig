@@ -15,6 +15,7 @@
  * | `ignore` | none | globs of paths that count toward neither the cost nor the bound |
  * | `quiet_after` | `336h` (14 days) | a pull request with no change for this long counts toward the cost, not the bound |
  * | `bound_patience` | `24h` | how long a pickup over the bound waits before it is promoted to tier 1 |
+ * | `expedite` | `[urgent]` | the priorities whose pickups overlap never delays: tier 1 whatever their cost or the bound, and no serialized hold behind an open pull request |
  */
 import { isMapping } from "../../shared/config-layers.ts";
 import { globProblem } from "../../shared/glob.ts";
@@ -38,6 +39,8 @@ export interface OverlapSettings {
   ignore: string[];
   quietAfterMs: number;
   boundPatienceMs: number;
+  /** The priorities whose pickups are expedited past overlap and an open pull request's serialized hold. */
+  expedite: PatienceKey[];
 }
 
 const HOUR_MS = 3_600_000;
@@ -57,6 +60,7 @@ export const DEFAULT_OVERLAP: OverlapSettings = {
   ignore: [],
   quietAfterMs: 14 * 24 * HOUR_MS,
   boundPatienceMs: 24 * HOUR_MS,
+  expedite: ["urgent"],
 };
 
 const KEYS = [
@@ -68,6 +72,7 @@ const KEYS = [
   "ignore",
   "quiet_after",
   "bound_patience",
+  "expedite",
 ];
 
 type Checked<T> = Outcome<T, "invalid">;
@@ -192,6 +197,21 @@ function ignore(value: unknown): Checked<string[]> {
   return ok(value as string[]);
 }
 
+function expedite(value: unknown): Checked<PatienceKey[]> {
+  if (value === undefined || value === null)
+    return ok([...DEFAULT_OVERLAP.expedite]);
+  const keys: readonly unknown[] = PATIENCE_KEYS;
+  if (
+    !Array.isArray(value) ||
+    value.some((v) => !keys.includes(v)) ||
+    new Set(value).size !== value.length
+  )
+    return invalid(
+      `dispatch.overlap.expedite must be a list of priorities, each once (${PATIENCE_KEYS.join(", ")})`,
+    );
+  return ok(value as PatienceKey[]);
+}
+
 /** `dispatch.overlap`, with defaults; `invalid`, naming the key, for the first value that does not validate. */
 export function parseOverlap(value: unknown): Checked<OverlapSettings> {
   if (value === undefined || value === null) return ok(DEFAULT_OVERLAP);
@@ -232,6 +252,8 @@ export function parseOverlap(value: unknown): Checked<OverlapSettings> {
     false,
   );
   if (!boundPatience.ok) return boundPatience;
+  const expedited = expedite(value.expedite);
+  if (!expedited.ok) return expedited;
   return ok({
     maxPerFile: bound.value,
     patienceMs: patienceMs.value,
@@ -241,6 +263,7 @@ export function parseOverlap(value: unknown): Checked<OverlapSettings> {
     ignore: globs.value,
     quietAfterMs: quiet.value,
     boundPatienceMs: boundPatience.value,
+    expedite: expedited.value,
   });
 }
 

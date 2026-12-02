@@ -303,6 +303,74 @@ describe("serialPickupHolds", () => {
   });
 });
 
+describe("serialPickupHolds for an expedited pickup", () => {
+  const expedited = (
+    target: string,
+    footprint: Footprint,
+  ): SerialCandidate => ({ ...candidate(target, footprint), expedited: true });
+
+  it("does not hold an expedited pickup behind an open pull request in the area, which may wait on it", () => {
+    const held = holds(
+      [
+        expedited("#12", known(["db/migrations/002.sql"])),
+        candidate("#13", known(["db/schema.sql"])),
+      ],
+      [
+        pr(20, known(["db/migrations/001.sql"])),
+        pr(21, known(["db/schema.sql"])),
+      ],
+    );
+    expect(held.has("#12")).toBe(false);
+    expect(held.get("#13")?.behind).toBe("#21");
+  });
+
+  it("does not hold an expedited pickup whose footprint is unknown behind an open pull request either", () => {
+    const held = holds(
+      [expedited("#12", UNKNOWN_FOOTPRINT)],
+      [pr(20, known(["db/migrations/001.sql"]))],
+    );
+    expect(held.size).toBe(0);
+  });
+
+  it("still holds an expedited pickup behind a pickup in flight, which ends by its deadline", () => {
+    const held = holds(
+      [expedited("#12", known(["db/migrations/002.sql"]))],
+      [
+        pr(20, known(["db/migrations/001.sql"])),
+        pickup("#30", known(["db/migrations/003.sql"])),
+      ],
+    );
+    expect(held.get("#12")).toMatchObject({
+      area: "migrations",
+      behind: "#30",
+      unknown: null,
+    });
+    const unknown = holds(
+      [expedited("#12", UNKNOWN_FOOTPRINT)],
+      [pickup("#30", known(["db/schema.sql"]))],
+    );
+    expect(unknown.get("#12")).toMatchObject({
+      area: "schema",
+      behind: "#30",
+      unknown: "candidate",
+    });
+  });
+
+  it("counts an expedited pickup it does not hold in flight for those after it, expedited or not", () => {
+    const held = holds(
+      [
+        expedited("#12", known(["db/migrations/002.sql"])),
+        expedited("#13", known(["db/migrations/003.sql"])),
+        candidate("#14", known(["db/migrations/004.sql"])),
+      ],
+      [pr(20, known(["db/migrations/001.sql"]))],
+    );
+    expect(held.has("#12")).toBe(false);
+    expect(held.get("#13")?.behind).toBe("#12");
+    expect(held.get("#14")?.behind).toBe("#20");
+  });
+});
+
 describe("serialUndecided", () => {
   const observed = (decided: boolean, catalog: string | null) =>
     ({

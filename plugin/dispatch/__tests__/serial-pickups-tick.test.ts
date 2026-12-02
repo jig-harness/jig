@@ -183,6 +183,26 @@ describe("serialized areas hold pickups", () => {
     ]);
   }, 120_000);
 
+  it("does not hold an urgent pickup behind the open pull request, and starts it first", async () => {
+    const w = fixture();
+    w.setIssues([
+      assignedIssue(12, "factory-bot", ["area:dispatch", "priority: urgent"]),
+      assignedIssue(13, "factory-bot", ["area:docs"]),
+      assignedIssue(14, "factory-bot", []),
+    ]);
+    const receipt = await applyTick(w, false);
+    const held = heldOf(receipt);
+    expect(held.has("#12")).toBe(false);
+    // The urgent pickup, once not held, occupies the area for those after it.
+    expect(held.get("#14")).toStartWith(
+      "held: serialized behind #20 in dispatch, footprint unknown; ",
+    );
+    expect(launched(receipt)[0]).toEqual(["#12", "launched"]);
+    expect(
+      reportOf(receipt).overlap?.entries.find((e) => e.item === "#12"),
+    ).toMatchObject({ tier: 1, expedited: true });
+  }, 120_000);
+
   it("releases the hold once the pull request it waited behind is no longer open", async () => {
     const w = fixture();
     w.setIssues([assignedIssue(12, "factory-bot", ["area:dispatch"])]);
