@@ -65,7 +65,9 @@ describe("a pass's closing report", () => {
       expect(prompt).toContain(
         `dispatch report ${record.id} ${record.token} <that file>`,
       );
-      expect(prompt).toContain("needs-person, refused, tool-failed");
+      expect(prompt).toContain(
+        "needs-person, refused, gates-failed, tool-failed",
+      );
       expect(prompt).toContain(
         "Merge, Decide, Authorize, Reply, Do, Investigate",
       );

@@ -417,14 +417,10 @@ function closingReferences(
     if (
       !isRecord(reference) ||
       typeof reference.number !== "number" ||
-      slug === null ||
-      slug === ""
+      slug === null
     )
       return unreadable(`${what}'s closing references are unreadable`);
-    references.push({
-      number: reference.number,
-      repository: slug,
-    });
+    references.push({ number: reference.number, repository: slug });
   }
   return ok(references);
 }
