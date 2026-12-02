@@ -122,6 +122,8 @@ export interface ClaimedItem {
   nativeType?: string | null;
   /** Read for a served person rather than `dispatch.identity`: a person starts their own work too, so only this machine's pickup record makes the claim dispatch's. */
   served?: true;
+  /** Current tracker assignee for a served claim. */
+  servedAssignee?: string;
   /** When the tracker last saw the item change; absent where the read has none. */
   updatedAt?: string;
   /** Under `stalledScope: claimed`, a trusted claim marker naming the identity is on the item (`found`), or whether one is could not be read (`unread`); absent when none is. */
@@ -145,6 +147,8 @@ export interface PickupRelaunch {
   dependency?: string;
   /** The pickup's push was refused only because its wait for the host's test lock ran out (`pickup-lock-wait.ts`): the relaunch pushes and goes on, and waits for the host's validation capacity. */
   lockWait?: true;
+  /** Resume a failed pickup under its own claim, even with no edits to finish. */
+  failedPickup?: true;
 }
 
 /** `dispatch.stalled_relaunch`'s values. */

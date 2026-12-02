@@ -127,6 +127,7 @@ export function optionalLaunchFields(value: Record<string, unknown>): boolean {
       "routineTags",
       "launchCalled",
       "relaunchLockWait",
+      "relaunchFailedPickup",
     ]) &&
     (value.standing === undefined ||
       value.standing === null ||

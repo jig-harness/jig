@@ -40,6 +40,7 @@
  * JSON on stdout. In a pickup the dispatcher started (`JIG_LAUNCH` names
  * its launch record), a claim that landed is noted on that record, so the
  * dispatcher counts the item as its pickup's however soon the pass ends.
+ * Claim lock contention exits 12 with `"why": "lock"` and no write.
  *
  * Where the repository's default branch sets `do_item.preflight_command`,
  * `claim` first runs it, before the claim lock and any write, with the
@@ -144,12 +145,17 @@ import {
   type ServedClaim,
   claimServedIssue,
   claimFactoryIssue,
-  servedClaimStillStands,
 } from "./lib/served-claim.ts";
-import { withClaimLock } from "./lib/claim-lock.ts";
 import {
+  CLAIM_EXIT,
+  type ClaimCommandResult,
+  claimLockKey,
+  replayPickupClaim,
+  withClaimLock,
+} from "./lib/claim-lock.ts";
+import {
+  type ClaimResult,
   claimIssue,
-  claimStillStands,
   refusalBeforeWrite,
 } from "./lib/claim.ts";
 import { launchOf } from "../../../shared/launched-session.ts";
@@ -157,7 +163,6 @@ import { blockedClaimRefusal } from "./lib/blocked-claim.ts";
 import {
   type BlockerGate,
   blockerGate,
-  markerOverride,
   postCommentChecked,
   preflightRefusal,
   withOverrideRecorded,
@@ -180,8 +185,7 @@ import {
   claimFactoryIdentityFromDefaultBranch,
   claimSettingsFromDefaultBranch,
 } from "./lib/claim-settings.ts";
-import { claimBranch, claimSession } from "./lib/claim-marker.ts";
-import { claimWithMarker } from "./lib/claim-token.ts";
+import { claimWithMarkerFor } from "./lib/claim-token.ts";
 import {
   NOT_DISPATCHED,
   notePickupClaim,
@@ -235,16 +239,6 @@ const USAGE = `usage:
   tracker.ts attachments <issue-key>
   tracker.ts attach <issue-key>    (attachment as JSON on stdin)
   tracker.ts fetch-attachment <issue-key> <attachment-id> --out <file>`;
-
-/** The machine-local claim mutex identity for one canonical tracker issue. */
-export function claimLockKey(
-  tracker: Pick<Tracker, "adapter" | "team">,
-  issue: string,
-): string {
-  const namespace =
-    tracker.adapter === "github" ? tracker.team.toLowerCase() : tracker.team;
-  return `${tracker.adapter}:${namespace}:${issue}`;
-}
 
 async function readStdin(): Promise<string> {
   process.stdin.setEncoding("utf8");
@@ -495,62 +489,67 @@ async function claim(
   );
   const result = await withClaimLock(
     claimLockKey(tracker, normalized),
-    async () => {
-      // The projection may have blocked the item while the claim waited for the lock.
-      const stale = await blockedClaimRefusal(tracker, normalized);
-      if (stale !== null) return stale;
-      const ancestorKey = ancestor
-        ? (shape?.normalize(ancestor) ?? ancestor)
-        : undefined;
-      const served: ServedClaim | null = person
-        ? {
-            person,
-            ...(ancestorKey ? { ancestor: ancestorKey } : {}),
-            ...(blocking
-              ? { blocking: shape?.normalize(blocking) ?? blocking }
-              : {}),
-            hitlLabel: config.labels.hitl,
-            manualOpsLabel: config.labels.manualOps,
-            ...(planBlock?.ok && planBlock.value !== undefined
-              ? { executionPlanBlock: planBlock.value }
-              : {}),
-            claimFrom: settings.claimFrom,
-          }
-        : null;
-      const assignment = served ?? factory;
-      const body = () =>
-        claimAssignment(tracker, normalized, assignment, settings.claimFrom);
-      if (!settings.claimMarker) return body();
-      // The marker names who the item will be assigned to, before it is.
-      const claimant = person
-        ? (await tracker.user(person)).name
-        : (await tracker.viewer()).name;
-      return claimWithMarker(
-        tracker,
-        normalized,
-        {
-          session: claimSession(),
-          branch: await claimBranch(root),
-          claimant,
-          ...markerOverride(override),
-        },
-        body,
-        undefined,
-        async (claimed) =>
-          (await claimStillStands(tracker, normalized, claimed)) ??
-          (assignment
-            ? await servedClaimStillStands(tracker, normalized, assignment)
-            : null),
-      );
-    },
+    normalized,
+    () =>
+      claimUnderLock(tracker, root, normalized, person, async () => {
+        const ancestorKey = ancestor
+          ? (shape?.normalize(ancestor) ?? ancestor)
+          : undefined;
+        const served: ServedClaim | null = person
+          ? {
+              person,
+              ...(ancestorKey ? { ancestor: ancestorKey } : {}),
+              ...(blocking
+                ? { blocking: shape?.normalize(blocking) ?? blocking }
+                : {}),
+              hitlLabel: config.labels.hitl,
+              manualOpsLabel: config.labels.manualOps,
+              ...(planBlock?.ok && planBlock.value !== undefined
+                ? { executionPlanBlock: planBlock.value }
+                : {}),
+              claimFrom: settings.claimFrom,
+            }
+          : null;
+        const assignment = served ?? factory;
+        const body = () =>
+          claimAssignment(tracker, normalized, assignment, settings.claimFrom);
+        return settings.claimMarker
+          ? await claimWithMarkerFor(
+              tracker,
+              root,
+              normalized,
+              person,
+              override,
+              assignment,
+              body,
+            )
+          : await body();
+      }),
   );
-  if (result.outcome === "claimed") noteDispatchedClaim(result.issue);
+  if (result.outcome === "retry") return result;
   return withOverrideRecorded(
     tracker,
     result,
     override,
     settings.overrideLabel,
   );
+}
+
+/** Recheck ownership and note a new claim before releasing the host lock. */
+async function claimUnderLock(
+  tracker: Tracker,
+  root: string,
+  key: string,
+  person: string | undefined,
+  body: () => Promise<ClaimResult>,
+): Promise<ClaimResult> {
+  const replay = await replayPickupClaim(tracker, root, key, person);
+  if (replay !== null) return replay;
+  const blocked = await blockedClaimRefusal(tracker, key);
+  if (blocked !== null) return blocked;
+  const claimed = await body();
+  if (claimed.outcome === "claimed") noteDispatchedClaim(claimed.issue);
+  return claimed;
 }
 
 /**
@@ -661,9 +660,6 @@ function noteDispatchedClaim(issue: string): void {
     );
 }
 
-/** `claim`'s exit codes: refused before any write, stood down after the re-read. */
-const CLAIM_EXIT = { claimed: 0, refused: 3, stood_down: 4 } as const;
-
 const OPERATIONS: Record<string, Operation> = {
   states: {
     arity: 0,
@@ -760,7 +756,7 @@ const OPERATIONS: Record<string, Operation> = {
     run: async ([key], flags) =>
       claim(key as string, await resolveClaimOptions(flags)),
     exitOf: (out) => {
-      const result = out as Awaited<ReturnType<typeof claimIssue>>;
+      const result = out as ClaimCommandResult;
       if (result.outcome !== "claimed") console.error(result.reason);
       return CLAIM_EXIT[result.outcome];
     },

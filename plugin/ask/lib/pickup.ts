@@ -17,10 +17,14 @@ import {
 } from "../../skills/do-item/scripts/lib/tracker/config.ts";
 import { issueKeysOf } from "../../skills/do-item/scripts/lib/tracker/keys.ts";
 import { remoteUrl } from "../../skills/do-item/scripts/lib/tracker/github/refs.ts";
-import type {
-  CanonicalState,
-  Issue,
+import {
+  type CanonicalState,
+  type Issue,
+  isWorkingIssue,
 } from "../../skills/do-item/scripts/lib/tracker/port.ts";
+import { pickupClaimed } from "../../dispatch/lib/actions/pickup-hold.ts";
+import { holdsItem } from "../../dispatch/lib/launch-pickups.ts";
+import type { ReadRecord } from "../../dispatch/lib/launches.ts";
 import { dispatchSection } from "../../dispatch/lib/section.ts";
 import { lastEnded } from "../../dispatch/lib/log.ts";
 import type {
@@ -108,7 +112,7 @@ function needsOf(ctx: AskContext): LineNeed[] {
   );
 }
 
-/** The tick's needs that still hold of the item as the tracker reads it now: a closed item, or one the factory identity no longer holds or waits on, has none. */
+/** The tick's needs that still hold of the item as the tracker reads it now: a closed item, or one neither the factory identity nor a local served pickup holds, has none. */
 function currentNeeds(
   needs: LineNeed[],
   issue: Issue,
@@ -125,7 +129,7 @@ function currentNeeds(
   return needs;
 }
 
-/** Whether the tracker lists the item among the factory identity's claims and its waiting assignments, as the dispatcher reads them; `null` when a list did not read. */
+/** Whether the dispatcher holds the item's claim or has it waiting as an assignment; `null` when a list did not read. */
 interface Membership {
   claimed: boolean | null;
   assigned: boolean | null;
@@ -257,6 +261,31 @@ async function membershipOf(
       : { detail: `the items assigned to ${identity} did not read` }),
   });
   return { claimed, assigned };
+}
+
+/** Whether the local launch evidence still matches this served person's tracker claim. */
+function localServedClaim(
+  records: readonly ReadRecord[],
+  tracker: RepoTracker,
+  issue: Issue,
+): boolean {
+  if (issue.assignee === null) return false;
+  const person = issue.assignee.toLowerCase();
+  const item = issue.identifier;
+  const claimed = records.some(({ record }) => {
+    const served =
+      record.batchItems === undefined
+        ? record.servedPerson
+        : record.batchItems.find((member) => member.key === item)?.person;
+    return (
+      served?.toLowerCase() === person &&
+      holdsItem(record, item) &&
+      pickupClaimed(record, item)
+    );
+  });
+  return (
+    claimed && isWorkingIssue(openTracker(tracker.config, tracker.root), issue)
+  );
 }
 
 /** Who holds a pick-up nobody on this machine launched: the tracker claim's assignee, where the item is claimed. */
@@ -391,7 +420,10 @@ async function issueAnswer(
         (r.record.batchItems?.some((i) => i.key === address.key) ?? false)),
     address.key,
   );
-  const member = await membershipOf(ctx, tracker);
+  const factoryMember = await membershipOf(ctx, tracker);
+  const member = localServedClaim(local.records, tracker, issue)
+    ? { ...factoryMember, claimed: true }
+    : factoryMember;
   const needs = currentNeeds(needsOf(ctx), issue, tracker.identity, member);
   const raw = stateOf(issue, tracker.identity, needs, member);
   const { personHold, holdUnread, state, detail } = withPersonHold(ctx, raw);
@@ -422,7 +454,7 @@ async function issueAnswer(
     ...(queued?.footprint === undefined ? {} : { footprint: queued.footprint }),
     last: last === null ? null : lastOfRow(last),
     entries: [
-      ...(await assignment(ctx, tracker, issue, member)),
+      ...(await assignment(ctx, tracker, issue, factoryMember)),
       ...localLaunchEntries(local.records, name, new Set(), path),
       ...logEntries(local.rows, name, path),
     ],

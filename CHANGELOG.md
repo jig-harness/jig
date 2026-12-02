@@ -404,6 +404,15 @@ changes are marked **Breaking** and say what a consumer changes.
 - M0's skill-invocation fallback gate recognizes generated-file exemption banners
   within the first 5 lines after a leading frontmatter block of any length.
 
+## [0.350.1] - 2026-12-02
+
+### Fixed
+
+- A pickup distinguishes a busy claim lock from a tracker refusal and can recognize a claim it already made.
+- The dispatcher retries a failed single-item pickup once under its existing claim when its tree is clean and no pull request carries the item.
+- The pickup station shows claims made for a served person, including any stalled pickup need.
+- Pickup outcome logs use the reported cause to distinguish tracker refusals and gate failures.
+
 ## [0.350.0] - 2026-12-02
 
 ### Added
@@ -12525,7 +12534,8 @@ warns.**
 - First packaged release of the `resolve-review-comments` skill, installed per
   worktree from a pinned release.
 
-[Unreleased]: https://github.com/jig-harness/jig/compare/v0.350.0...HEAD
+[Unreleased]: https://github.com/jig-harness/jig/compare/v0.350.1...HEAD
+[0.350.1]: https://github.com/jig-harness/jig/compare/v0.350.0...v0.350.1
 [0.350.0]: https://github.com/jig-harness/jig/compare/v0.349.1...v0.350.0
 [0.349.1]: https://github.com/jig-harness/jig/compare/v0.349.0...v0.349.1
 [0.349.0]: https://github.com/jig-harness/jig/compare/v0.348.0...v0.349.0

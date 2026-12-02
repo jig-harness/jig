@@ -398,7 +398,8 @@ function closingOf(node: Record<string, unknown>): {
     repository: field(n, "repository", "nameWithOwner"),
   }));
   return closing.every(
-    (c) => typeof c.number === "number" && text(c.repository),
+    (c) =>
+      typeof c.number === "number" && text(c.repository) && c.repository !== "",
   )
     ? {
         closing: closing as Array<{ number: number; repository: string }>,

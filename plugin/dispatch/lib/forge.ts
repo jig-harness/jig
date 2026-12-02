@@ -42,6 +42,12 @@ import { OVERLAY_RELPATH } from "../../shared/config-layers.ts";
 import { failed, ok, type Outcome } from "../../shared/outcome.ts";
 import { checksFail, checksState } from "./automation.ts";
 import {
+  authorOf,
+  type ClosingIssueReference,
+  closingReferences,
+  labelNames,
+} from "./forge-pr-fields.ts";
+import {
   type CausedFailure,
   failedBy,
   outboundFailure,
@@ -326,6 +332,8 @@ export interface ListedPr {
   checkRollup?: string;
   /** An open pull request's unresolved review threads, where the repository's query read them. */
   unresolvedThreads?: number;
+  /** The issues this pull request closes, when a listing explicitly reads them. */
+  closingIssuesReferences?: ClosingIssueReference[];
   /** The state of its head's checks (`checksState`), which a kept readiness reading is reused under; absent when they do not read. */
   checksState?: string;
 }
@@ -334,6 +342,8 @@ export interface ListedPr {
 interface LabelRead {
   labels: boolean;
   headRepository?: boolean;
+  /** Read the forge's closing references as well as branch and body links. */
+  closingReferences?: boolean;
 }
 
 const NO_LABELS: LabelRead = { labels: false };
@@ -355,15 +365,6 @@ const OPEN_FIELDS = [
   "updatedAt",
   CHECKS,
 ];
-
-/** A pull request's author as the listing gives it (`{ login, is_bot }`); nothing when it does not read. */
-function authorOf(value: unknown): {
-  author?: { login: string; bot: boolean };
-} {
-  if (!isRecord(value) || typeof value.login !== "string" || value.login === "")
-    return {};
-  return { author: { login: value.login, bot: value.is_bot === true } };
-}
 
 /**
  * A digest of the checks a pull request's head reports: each one's kind,
@@ -408,19 +409,6 @@ function troubleFacts(
   };
 }
 
-/** A pull request's label names, or why they do not read. */
-function labelNames(
-  value: unknown,
-  what: string,
-): Outcome<string[], "unreadable"> {
-  if (
-    !Array.isArray(value) ||
-    value.some((l) => !isRecord(l) || typeof l.name !== "string")
-  )
-    return unreadable(`${what}'s labels are unreadable`);
-  return ok(value.map((l) => (l as { name: string }).name));
-}
-
 /** One pull request of a listing or a view, or why it does not read. */
 function listedPr(
   p: unknown,
@@ -435,6 +423,10 @@ function listedPr(
     return unreadable(`${what} is unreadable`);
   const labels = read.labels ? labelNames(p.labels, what) : null;
   if (labels !== null && !labels.ok) return labels;
+  const closing = read.closingReferences
+    ? closingReferences(p.closingIssuesReferences, what)
+    : null;
+  if (closing !== null && !closing.ok) return closing;
   const text = (key: string) =>
     typeof p[key] === "string" ? { [key]: p[key] as string } : {};
   return ok({
@@ -458,6 +450,7 @@ function listedPr(
     ...authorOf(p.author),
     ...(typeof p.isDraft === "boolean" ? { isDraft: p.isDraft } : {}),
     ...(labels === null ? {} : { labels: labels.value }),
+    ...(closing === null ? {} : { closingIssuesReferences: closing.value }),
   });
 }
 
@@ -478,6 +471,7 @@ async function listPrs(
   if (extra.includes("open")) fields.push(...OPEN_FIELDS);
   if (read.headRepository === true) fields.push("isCrossRepository");
   if (read.labels) fields.push("labels", "body");
+  if (read.closingReferences) fields.push("closingIssuesReferences");
   const ask = (asked: readonly string[]) =>
     ghAnswer(
       [
@@ -537,8 +531,9 @@ function listedAll(
 export async function openPullRequests(
   slug: string,
   read = NO_LABELS,
+  timeoutSec?: number,
 ): Promise<Outcome<ListedPr[], "unreadable">> {
-  return listPrs(slug, ["open"], read);
+  return listPrs(slug, ["open"], read, timeoutSec);
 }
 
 /**

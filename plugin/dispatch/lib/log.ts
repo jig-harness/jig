@@ -461,6 +461,8 @@ function sessionClass(
       r.state.kind === "ended" ? r.state.exit.said : undefined,
       r.waitsFor,
       r.framed,
+      r.report?.report,
+      r.refusal != null,
     ) ??
     ordinaryStartupClass(r.state) ??
     sessionEndClass(r, endedAt)
