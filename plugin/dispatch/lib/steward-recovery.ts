@@ -66,21 +66,28 @@ export function recoveryReplayReading(
     : ok(fresh);
 }
 
+/** The comment that announces a steward redrive of `change`, which a person reverses by holding the pull request. */
+export function redriveAnnouncement(change: string): string {
+  const witness = createHash("sha256")
+    .update(change)
+    .digest("hex")
+    .slice(0, 12);
+  return (
+    "Jig authorized a steward redrive after the failed check passed on the base or another run of this head. " +
+    "To reverse the authorization, hold this pull request and stop the drive if it has started. " +
+    `Authorization reference: ${witness}.`
+  );
+}
+
 /** Leave the operator a reversible record before the widened launch can start. */
 async function announceRedrive(
   state: ApplyState,
   record: LaunchRecord,
   pr: number,
   change: string,
+  self: string | null,
 ): Promise<Outcome<void, "unreadable" | "refused">> {
-  const witness = createHash("sha256")
-    .update(change)
-    .digest("hex")
-    .slice(0, 12);
-  const body =
-    "Jig authorized a steward redrive after the failed check passed on the base or another run of this head. " +
-    "To reverse the authorization, hold this pull request and stop the drive if it has started. " +
-    `Authorization reference: ${witness}.`;
+  const body = redriveAnnouncement(change);
   const timeout = () => {
     const left = timeLeftMs(state);
     return left === null ? 10 : Math.min(10, Math.floor(left / 1000));
@@ -104,7 +111,7 @@ async function announceRedrive(
         isRecord(c.user) &&
         typeof c.user.login === "string" &&
         typeof c.author_association === "string" &&
-        isTrustedAuthor(c.user.login, c.author_association, null),
+        isTrustedAuthor(c.user.login, c.author_association, self),
     )
   )
     return ok(undefined);
@@ -121,6 +128,7 @@ async function reserveAndAnnounceRedrive(
   state: ApplyState,
   record: LaunchRecord,
   id: number,
+  self: string | null,
 ): Promise<string | null> {
   const change = record.redrive?.change;
   if (record.pr === null || change === undefined)
@@ -141,12 +149,27 @@ async function reserveAndAnnounceRedrive(
     case "claimed":
       return "the steward decision was already claimed";
   }
-  const announced = await announceRedrive(state, record, record.pr, change);
+  const announced = await announceRedrive(
+    state,
+    record,
+    record.pr,
+    change,
+    self,
+  );
   if (announced.ok) return null;
   releaseStewardRecord(id, state.root);
   const failure = readFailureOf(announced.failure);
   const classification = failure === undefined ? "" : `[${failure.class}] `;
   return `the redrive comment could not be kept: ${classification}${announced.failure.reason}`;
+}
+
+/** How a checked recovery starts: the launch claim, the forge login the tick writes as, and a last check of the pull request. */
+export interface RecoveryStart {
+  claimer?: LaunchClaimer | undefined;
+  /** The forge login the tick is signed in as, whose own announcement counts whatever its association; `null` when unknown. */
+  self?: string | null;
+  /** Why the pull request no longer wants the extra drive (a new head, a hold, a registry park), read after its announcement; `null` when it still does. */
+  recheck?: () => Promise<string | null>;
 }
 
 /** Admission waits leave authorization pending; a durable reservation claims it immediately before launch. */
@@ -155,22 +178,30 @@ export async function startCheckedRecovery(
   action: Action,
   record: LaunchRecord,
   slots: Slots,
-  claimer?: LaunchClaimer,
+  start: RecoveryStart = {},
 ): Promise<LaunchOutcome> {
   if (action.steward?.kind === "redrive") {
     const refused = await reserveAndAnnounceRedrive(
       state,
       record,
       action.steward.id,
+      start.self ?? null,
     );
     if (refused !== null) return waits(action, refused);
+    // The announcement's reads and write take time: a head, hold or park that
+    // arrived meanwhile stops the start and gives the reservation back.
+    const moved = (await start.recheck?.()) ?? null;
+    if (moved !== null) {
+      releaseStewardRecord(action.steward.id, state.root);
+      return waits(action, moved);
+    }
   } else if (
     action.steward &&
     !claimStewardRecord(action.steward.id, state.root)
   ) {
     return waits(action, "the steward decision was already claimed");
   }
-  const result = await startRecord(state, record, slots, claimer);
+  const result = await startRecord(state, record, slots, start.claimer);
   if (action.steward && result.record === null)
     releaseStewardRecord(action.steward.id, state.root);
   return result;

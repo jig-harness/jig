@@ -300,7 +300,15 @@ async function applyRedrive(
     return;
   }
   const history = await readHistory(pr.number);
-  if (history === null) return;
+  if (history === null) {
+    observation.opened.report.unplaced.push({
+      record: "forge",
+      target: record.target,
+      reason:
+        "the tick's steward forge-read allowance has no room for the redrive's check history; the proposal waits for the next tick",
+    });
+    return;
+  }
   if (!history.ok) {
     observation.opened.report.unplaced.push({
       record: "forge",

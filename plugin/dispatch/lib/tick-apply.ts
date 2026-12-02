@@ -448,6 +448,7 @@ async function applyStages(
       stewardRedriveAllowed(apply.machine.steward, inputs.values),
     labelWrites: labels !== null,
     claimer: launchClaimer(inputs.shared),
+    self: login,
     unplaced: inputs.unplaced,
   });
   const stages: Array<[ApplyStage, () => Promise<void>]> = [

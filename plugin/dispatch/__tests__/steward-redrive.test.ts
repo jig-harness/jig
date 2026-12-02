@@ -105,56 +105,69 @@ describe("the steward's flake redrive guard", () => {
     ).toBe(false);
   });
 
+  /** A steward run whose digest names `pr` stopped at `change`, and its redrive proposal's reservation at `now`. */
+  const reserver = (root: string) => {
+    let runs = 0;
+    return (
+      repo: string,
+      pr: number,
+      change: string,
+      now: number,
+    ): ReturnType<typeof reserveStewardRedrive> => {
+      const run = `run-${++runs}`;
+      const digest: StewardDigest = {
+        version: 1,
+        repo,
+        drives: [{ number: pr, stewardRedrive: { change } }] as never,
+        needs: [],
+        queue: [],
+        passes: [],
+        failures: [],
+        load: null,
+      };
+      keepStewardRun(run, digest, now, root);
+      expect(
+        submitStewardRecords(
+          run,
+          [
+            {
+              kind: "redrive",
+              target: `PR #${pr}`,
+              class: "flake",
+              reason: "The CI check passed on this head.",
+            },
+          ],
+          root,
+        ).ok,
+      ).toBe(true);
+      const record = stewardRecords(repo, root).at(-1);
+      expect(record).toBeDefined();
+      if (!record) throw new Error("the redrive record was not kept");
+      return reserveStewardRedrive(record.id, repo, pr, change, now, root);
+    };
+  };
+  const stopAt = (sha: string) => `head ${sha.repeat(40)}, stopped 21`;
+
   test("refuses a second head and records reflection for a fourth weekly redrive", async () => {
     const root = mkdtempSync(join(tmpdir(), "steward-redrive-"));
     const repo = "example/repo";
     const now = 1_800_000_000_000;
     try {
-      const reserve = (run: string, pr: number, change: string) => {
-        const digest: StewardDigest = {
-          version: 1,
-          repo,
-          drives: [{ number: pr, stewardRedrive: { change } }] as never,
-          needs: [],
-          queue: [],
-          passes: [],
-          failures: [],
-          load: null,
-        };
-        keepStewardRun(run, digest, now, root);
-        expect(
-          submitStewardRecords(
-            run,
-            [
-              {
-                kind: "redrive",
-                target: `PR #${pr}`,
-                class: "flake",
-                reason: "The CI check passed on this head.",
-              },
-            ],
-            root,
-          ).ok,
-        ).toBe(true);
-        const record = stewardRecords(repo, root).at(-1);
-        expect(record).toBeDefined();
-        if (!record) throw new Error("the redrive record was not kept");
-        return reserveStewardRedrive(record.id, repo, pr, change, now, root);
-      };
+      const reserve = reserver(root);
+      expect(reserve(repo, 1, stopAt("1"), now)).toBe("reserved");
+      expect(stewardRedroveHead(repo, 1, stopAt("1"), root)).toBe(true);
+      expect(reserve(repo, 1, stopAt("1"), now)).toBe("head");
 
-      expect(reserve("first", 1, "head-one")).toBe("reserved");
-      expect(stewardRedroveHead(repo, 1, "head-one", root)).toBe(true);
-      expect(reserve("same-head", 1, "head-one")).toBe("head");
-
-      expect(reserve("second", 2, "head-two")).toBe("reserved");
-      expect(reserve("third", 3, "head-three")).toBe("reserved");
-      expect(reserve("fourth", 4, "head-four")).toBe("cap");
+      expect(reserve(repo, 2, stopAt("2"), now)).toBe("reserved");
+      expect(reserve(repo, 3, stopAt("3"), now)).toBe("reserved");
+      expect(reserve(repo, 4, stopAt("4"), now)).toBe("cap");
       expect(stewardRecurrences(stateDb(root), repo, now)).toContainEqual({
         repo,
         stage: "steward",
         class: "redrive-weekly-cap",
         rows: 1,
         nights: [],
+        capped: [{ target: "PR #4", head: stopAt("4") }],
       });
       const store = fakeStore(root);
       const reflection = parseReflection(
@@ -186,6 +199,37 @@ describe("the steward's flake redrive guard", () => {
         week: "2027-W02",
       });
       expect(store.events()).toHaveLength(1);
+      expect(store.events()[0]?.description).toContain(
+        `The proposals refused: PR #4 at head ${"4".repeat(40)}.`,
+      );
+    } finally {
+      closeStateDb(root);
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  test("keys the once-per-head guard by pull request and head, and the weekly cap by repository and week", () => {
+    const root = mkdtempSync(join(tmpdir(), "steward-redrive-"));
+    const repo = "example/repo";
+    const other = "example/other";
+    const now = 1_800_000_000_000;
+    try {
+      const reserve = reserver(root);
+      expect(reserve(repo, 1, stopAt("a"), now)).toBe("reserved");
+      // A new head on the same pull request is another head.
+      expect(reserve(repo, 1, stopAt("b"), now)).toBe("reserved");
+      // The same change on another pull request is that pull request's own.
+      expect(reserve(repo, 2, stopAt("a"), now)).toBe("reserved");
+      expect(reserve(repo, 3, stopAt("c"), now)).toBe("cap");
+      // Another repository's allowance is its own.
+      expect(reserve(other, 3, stopAt("c"), now)).toBe("reserved");
+      // A week after the first reservation, the capped repository has room again.
+      expect(reserve(repo, 4, stopAt("d"), now + 7 * 86_400_000 - 1)).toBe(
+        "cap",
+      );
+      expect(reserve(repo, 4, stopAt("d"), now + 7 * 86_400_000 + 1)).toBe(
+        "reserved",
+      );
     } finally {
       closeStateDb(root);
       rmSync(root, { recursive: true, force: true });

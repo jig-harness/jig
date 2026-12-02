@@ -359,13 +359,27 @@ function authorOf(value: unknown): {
   return { author: { login: value.login, bot: value.is_bot === true } };
 }
 
+/**
+ * A digest of the checks a pull request's head reports: each one's kind,
+ * name, run link and result, so a rerun of a check, or another check ending
+ * the same way, is a new rollup even where the results alone repeat.
+ */
 function checkRollupOf(value: unknown): string | undefined {
   if (!Array.isArray(value)) return undefined;
-  const states = value.map((check) =>
-    isRecord(check) ? String(check.conclusion ?? check.state ?? "pending") : "",
+  const field = (check: Record<string, unknown>, ...keys: string[]) =>
+    String(keys.map((k) => check[k]).find((v) => v != null) ?? "");
+  const checks = value.map((check) =>
+    isRecord(check)
+      ? JSON.stringify([
+          field(check, "__typename"),
+          field(check, "name", "context"),
+          field(check, "detailsUrl", "targetUrl"),
+          String(check.conclusion ?? check.state ?? "pending"),
+        ])
+      : "",
   );
   return createHash("sha256")
-    .update(JSON.stringify(states.sort()))
+    .update(JSON.stringify(checks.sort()))
     .digest("hex");
 }
 

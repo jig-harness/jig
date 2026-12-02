@@ -40,6 +40,15 @@ import type {
   RepoTarget,
 } from "../types.ts";
 import { factsOf } from "./drive-hold.ts";
+import {
+  EARLIER_REARM,
+  movedSinceRecord,
+  releasedRedrive,
+  requestMoved,
+  staleSince,
+  unstartedRearm,
+  unstartedRequestEnded,
+} from "./drive-pending.ts";
 import { leftBehind } from "./followup-lane.ts";
 import { changedStale, classChanged, wantedClass } from "./drive-class.ts";
 import { pullStateLabels } from "../forge.ts";
@@ -81,6 +90,8 @@ export interface FreshDrive {
   /** Whether `dispatch.labels` allows the tick to write a label; `false` leaves every rearm acknowledgment pending. */
   labelWrites?: boolean;
   claimer?: LaunchClaimer;
+  /** The forge login the tick is signed in as; `null` or absent when it is not known. */
+  self?: string | null;
   /** Pull requests whose place in a serialized group this tick cannot tell, by number and why: no pending launch of theirs is replayed. */
   unplaced?: ReadonlyMap<number, string>;
 }
@@ -277,44 +288,6 @@ async function unclaimed(
   return { blocked, claim: null };
 }
 
-const EARLIER_REARM = "a rearm request for an earlier stop is pending";
-
-function requestMoved(pr: DrivenPr, id: unknown): boolean {
-  return pr.evidence.rearm !== true || pr.evidence.rearmRequestId !== id;
-}
-
-function unstartedRearm(record: LaunchRecord): boolean {
-  return (
-    record.rearmRequestId !== undefined &&
-    record.launchCalled !== true &&
-    record.attempts.length === 0
-  );
-}
-
-/** Whether a record's rearm request ended before any launch of it started: its pull request closed or its request moved. */
-function unstartedRequestEnded(
-  record: LaunchRecord,
-  again: Outcome<DrivenPr | null>,
-): boolean {
-  if (!unstartedRearm(record)) return false;
-  if (!again.ok) return again.failure.code === "not-open";
-  const live = again.value;
-  return (
-    live === null ||
-    (live.readFailed !== true && requestMoved(live, record.rearmRequestId))
-  );
-}
-
-/** Why a recorded launch no longer matches the ledger or its rearm request; `null` when it does. */
-function movedSinceRecord(record: LaunchRecord, read: DrivenPr): string | null {
-  if (read.evidence.rearmMoved === true) return EARLIER_REARM;
-  if (!sameFacts(record.facts, factsOf(read)))
-    return `its ledger changed since the launch (now ${factsOf(read)})`;
-  if (record.rearmLabel != null && requestMoved(read, record.rearmRequestId))
-    return "the rearm request changed or expired since the launch was recorded";
-  return null;
-}
-
 /** Why the original tree stops a replay; a proven mismatch also releases an unstarted rearm's record. */
 async function originalBlock(
   state: ApplyState,
@@ -361,7 +334,7 @@ async function retryBlocked(
   );
   if (!verified.ok) return verified.failure.reason;
   const read = verified.value;
-  const moved = movedSinceRecord(record, read);
+  const moved = releasedRedrive(state, record, read, movedSinceRecord);
   if (moved !== null) return moved;
   const unwanted = classBlocked(record, read);
   if (unwanted !== null) return unwanted;
@@ -372,7 +345,7 @@ async function retryBlocked(
   const blocked =
     record.redrive?.conflictStop === true
       ? replayedChange(state, record, read)
-      : changedStale(record.redrive, read);
+      : releasedRedrive(state, record, read, staleSince);
   if (blocked !== null) return blocked;
   const original = await originalBlock(state, record, read);
   if (original !== null) return original;
@@ -861,7 +834,11 @@ async function launchOne(
     action,
     driveRecord(state, repo, action, pr, slots, workspace, id, named, heads),
     slots,
-    drive.claimer,
+    {
+      claimer: drive.claimer,
+      self: drive.self ?? null,
+      recheck: () => requestMovedSince(action, pr, drive),
+    },
   );
   if (pr.evidence.rearm === true) await consumeLaunched(state, result, drive);
   return leftBehind(result, detached);
