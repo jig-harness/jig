@@ -223,7 +223,7 @@ describe("re-arms that keep stopping NOT_SETTLED on one head", () => {
     expect(pr).toBe(asked);
   });
 
-  it("keeps the same named-head count when the live head intermittently does not read", () => {
+  it("counts an unread launch when the live head becomes readable", () => {
     const known = notSettled(4);
     const unread = notSettled(4);
     delete unread.evidence.headSha;
@@ -234,13 +234,22 @@ describe("re-arms that keep stopping NOT_SETTLED on one head", () => {
     ];
     const readings = settleRepeatedNotSettled([unread, known, unread], records);
     expect(readings.map((pr) => pr.evidence.notSettledRearms)).toEqual([
-      2, 2, 2,
+      2, 3, 2,
     ]);
     expect(readings.map((pr) => pr.class)).toEqual([
       "re-armable",
-      "re-armable",
+      "needs-person",
       "re-armable",
     ]);
+  });
+
+  it("counts an unattributed re-arm while the live head is readable", () => {
+    const unread = notSettled(2);
+    delete unread.evidence.headSha;
+    const records = [launch("rearm", factsOf(unread), NOT_SETTLED, 0, {})];
+    const [pr] = settleRepeatedNotSettled([notSettled(3)], records);
+    expect(pr?.evidence.notSettledRearms).toBe(1);
+    expect(pr?.retryAfter).toBeDefined();
   });
 
   it("still cap re-arms whose heads did not read", () => {

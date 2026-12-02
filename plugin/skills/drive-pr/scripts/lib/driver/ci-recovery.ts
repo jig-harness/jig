@@ -14,6 +14,7 @@ import { failedRunsField } from "./failed-runs.ts";
 import { recoverCancelledOnHead } from "../cancelled-recovery-live.ts";
 import {
   isTimedOut,
+  isRecoveryReadFailure,
   recoveryExit,
   type TimedOutRecovery,
 } from "../cancelled-recovery-reads.ts";
@@ -170,7 +171,8 @@ export async function cancelledRunRecovery(
     );
   const stop = recoveryExit(recovery);
   if (stop !== null) {
-    if (stop === DRIVE_EXIT.NOT_SETTLED) recordCancelledCiRecoveryStop();
+    if (stop === DRIVE_EXIT.NOT_SETTLED && isRecoveryReadFailure(recovery))
+      recordCancelledCiRecoveryStop(recovery);
     return stop;
   }
   if (isTimedOut(recovery))

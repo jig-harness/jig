@@ -4,6 +4,7 @@ import { recoverCancelledOnHead } from "../cancelled-recovery-live.ts";
 import {
   type LiveRecovery,
   recoveryExit,
+  isRecoveryReadFailure,
   recoveryWaits,
 } from "../cancelled-recovery-reads.ts";
 
@@ -442,7 +443,8 @@ export async function recoverBeforePass(
   const recovery = await recover(context.pr, head);
   const stop = recoveryExit(recovery);
   if (stop !== null) {
-    if (stop === DRIVE_EXIT.NOT_SETTLED) recordCancelledCiRecoveryStop();
+    if (stop === DRIVE_EXIT.NOT_SETTLED && isRecoveryReadFailure(recovery))
+      recordCancelledCiRecoveryStop(recovery);
     return stop;
   }
   // A gate that stopped with the cancelled-CI park among its parks is read

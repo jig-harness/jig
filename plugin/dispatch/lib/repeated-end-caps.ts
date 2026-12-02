@@ -48,8 +48,10 @@ export function notSettledAtHead(
       } else if (launchedHead !== head) break;
     }
     if (end === "skip") continue;
-    // Keep an unread head's count together until a known head can distinguish it.
-    if (launchedHead !== null || head === UNREAD_HEAD) run.push(record);
+    // A launch whose heads were unread is still a failed re-arm. Count it
+    // against the live head until a recorded, different head bounds the run.
+    // Otherwise repeated forge-read failures would never reach the backoff.
+    run.push(record);
   }
   return run.length === 0 ? null : { head, run };
 }

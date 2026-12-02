@@ -3,7 +3,11 @@ import { specialCiDisposition } from "./special-ci.ts";
 
 import type { DriveRoundContext } from "./round-context.ts";
 import { recoverCancelledOnHead } from "../cancelled-recovery-live.ts";
-import { isTimedOut, recoveryExit } from "../cancelled-recovery-reads.ts";
+import {
+  isRecoveryReadFailure,
+  isTimedOut,
+  recoveryExit,
+} from "../cancelled-recovery-reads.ts";
 import type { TimedOutJob } from "../job-timeout.ts";
 import { joinTimedOut, repairDetail } from "./timed-out-ci.ts";
 
@@ -655,7 +659,8 @@ async function waitForReplacement(
     const recovery = await recoverCancelledOnHead(context.pr, reviewedHead);
     const stop = recoveryExit(recovery);
     if (stop !== null) {
-      if (stop === DRIVE_EXIT.NOT_SETTLED) recordCancelledCiRecoveryStop();
+      if (stop === DRIVE_EXIT.NOT_SETTLED && isRecoveryReadFailure(recovery))
+        recordCancelledCiRecoveryStop(recovery);
       return stop;
     }
     // A job stopped at its time limit is a failure, repaired as one: waiting

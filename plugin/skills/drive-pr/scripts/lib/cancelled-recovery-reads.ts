@@ -70,6 +70,13 @@ export function isTimedOut(
   return typeof recovery === "object" && "timedOut" in recovery;
 }
 
+/** Whether a recovery stopped because one of its forge reads kept failing. */
+export function isRecoveryReadFailure(
+  recovery: LiveRecovery,
+): recovery is RecoveryReadFailure {
+  return typeof recovery === "object" && !isTimedOut(recovery);
+}
+
 /** Each timed-out job in words, joined: "job `test` ran 30m 4s and stopped at its 30-minute limit (timeout-minutes)". */
 export function timedOutWords(recovery: TimedOutRecovery): string {
   return recovery.timedOut.map(timeoutWording).join("; ");
