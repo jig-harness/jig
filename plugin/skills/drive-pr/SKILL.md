@@ -1779,23 +1779,31 @@ lists every provisional decision first.
 
 ## One round
 
-### 0. Is this a repair round? (check first)
+### 0. Check the dispatched task
 
-**exact** — Match the dispatched repair task to the fresh gate result before following its repair path.
+**exact** — Match the dispatched task to the fresh gate result before acting on it.
 
 **Before the gate.** Read `$DRIVE_PR_ROUND_TASK`. Unset — the overwhelmingly
 common case, and the only one an interactive invocation ever sees — means an
 ordinary review round: ignore this section entirely and start at § 1.
 
-Set, it names work the driver enumerated and could not do itself, on a PR
-whose *review* is already settled. Its companion `$DRIVE_PR_ROUND_TASK_DETAIL`
-carries the specifics.
+When set, the variable names the work the driver dispatched. Its companion
+`$DRIVE_PR_ROUND_TASK_DETAIL` carries the specifics.
 
 | `$DRIVE_PR_ROUND_TASK` | `…_DETAIL` | What this round is |
 |---|---|---|
 | `ci-repair` | the failing check names, as CI reported them, then `; timed out: ` and each job the runner stopped at its time limit, with its limit and run time; `$DRIVE_PR_ROUND_FAILED_RUNS` holds the ids of the workflow runs behind them, separated by spaces; `$DRIVE_PR_ROUND_FAILED_STATUSES` the failing commit statuses, a JSON list of `{context, target_url}`; `$DRIVE_PR_ROUND_REPAIR_SKILL` the repository's CI-repair skill (`ci.repair_skill`) | The reviewer has converged and the exact-head full-CI verdict is red. Repair CI. |
 | `ci-diagnose` | the failing check names, as `ci-repair` gives them; `$DRIVE_PR_ROUND_FAILED_RUNS`, `$DRIVE_PR_ROUND_FAILED_STATUSES` and `$DRIVE_PR_ROUND_REPAIR_SKILL` as there; `$DRIVE_PR_CI_DIAGNOSIS_HEAD` the failing head this session is bound to; `$DRIVE_PR_CI_DIAGNOSIS_REPORT` the path of the receipt it writes | The repair budget for this head and these checks is spent and CI is still red. Find why the earlier repairs failed, track the cause, and repair once more. |
 | `conflict-resolve` | the PR's base ref name | The PR conflicts with its base and has **no** workable finding. Merge the base in and resolve. |
+| `backlog-verify` | the exact PR head commit | Verify carried-forward summary findings before the driver spends a review round. |
+
+For `backlog-verify`, run § 1's gate once with `--no-count --backlog-verify`
+in place of `--bump-attempt`. Proceed only on `ROUND_READY` when
+`work.backlogVerification.head` equals the dispatched head. Use § 2's
+verification procedure for the fingerprints in `work.backlogVerification.keys`.
+Limit the pass to reading committed content and posting supported answers.
+End the pass after verification. The driver reads status again to decide
+whether there is work left.
 
 **Expect § 1's gate to answer [`CONVERGED`](../../protocol/drive-exits.md) on a `ci-repair` round, and
 [`PR_CONFLICTING`](../../protocol/drive-exits.md) on a `conflict-resolve` one.** That is not a reason
@@ -2242,6 +2250,26 @@ non-blocking section renders by its path, line and recorded comment, an
 abbreviated one included: the report lists it under `notBlockingBacklog` and
 status JSON under `work.summaryNotBlockingKeys`. It still needs its answer for
 convergence.
+
+For blocking backlog entries, status JSON under `work` reports
+`summaryRedetectedKeys`, `summaryCarriedForwardUnverifiedKeys`,
+`summaryCarriedForwardVerifiedFixedKeys`, and `summaryDeferredKeys`.
+The [reviewer contract](../../EXTENDING.md#sticky-backlog-re-detection)
+defines the per-entry evidence of confirmation at the current PR head.
+A linked deferral stays answered when the reviewer emits the finding again.
+
+Before holding or editing for a carried-forward, unverified backlog finding,
+verify its claim against the clean worktree at the current PR head. Inspect
+the cited code and related call sites. A moved line is insufficient evidence.
+When the cited code is gone, answer `moot` and name what removed it. When a
+fix already landed, answer `accepted` and name the fixing commit and the
+evidence that it addresses the claim. Post through `answer-summary-finding.ts`
+with that head as `--pushed-sha`. These answers require no commit or push.
+Use § 3's held-finding protocol for an entry that already has a hold.
+Leave the finding open if verification is inconclusive or shows the issue persists.
+In an ordinary round, after posting, re-read § 1's gate with `--no-count` in
+place of `--bump-attempt`. On `CONVERGED`, go to § 7. On `ROUND_READY`,
+continue with the remaining work. Follow § 1 for any other verdict.
 
 A finding the reviewer could not anchor to a diff line
 creates **no thread** — thread count reads zero while it sits live, so a
@@ -2809,11 +2837,11 @@ fixed the missing lock; will post the answer once pushed.
 bun "${CLAUDE_SKILL_DIR}/../../shared/command.ts" --stdin-file .context/scratch/finding-reason.md -- bun "${CLAUDE_SKILL_DIR}/scripts/drive-state.ts" hold [PR]  --key b9a7a18089043564 --kind finding --outcome accepted
 ```
 
-Their marker is proof the finding is answered, so it may not exist before the
-change that answers it does. The script enforces the ordering rather than
-trusting it: both require `--pushed-sha`, verified against the PR's live head
-*and* this worktree's clean HEAD, so they can only be posted in step 6 after
-the push has landed. `finish-round.ts` claims each finding before posting the batch; when you
+Their marker attests that the finding is answered. Both require
+`--pushed-sha`, verified against the PR's live head *and* this worktree's
+clean HEAD. Use step 6 after pushing a fix made in this round. For a
+carried-forward finding verified against the clean PR head, § 2 can post
+the answer directly. `finish-round.ts` claims each finding before posting the batch; when you
 post a held finding by hand instead (settling one of its refusals), do the same
 — `bun "${CLAUDE_SKILL_DIR}/scripts/drive-state.ts" claim-held --kind finding` before `answer-summary-finding.ts`,
 `release-held --key K --token T` after (§ Guardrails).
@@ -2830,13 +2858,11 @@ that head. Strictly **behind** it, the review predates the fix and the marker
 stands. **Past** it — ahead, or on a history the marked commit is not on at all
 after a rebase — the marker expires and the finding is re-asked, which costs one
 round on an outcome that *is* durable. Exactly **at** it, the marker stands only
-for a finding from the reviewer's own `ai-review-backlog` blob: that blob is the
-set it deliberately holds out of inline review and carries forward by the
-entry's original `firstRound` rather than re-deriving from the diff, so its
-re-emission at the fix's head judges nothing. A body bullet at that same head
-*is* a fresh judgment, so it still expires — including when the sticky emits
-one fingerprint **both** ways, where the fresh judgment takes precedence and the grace expires. A fingerprint is one global
-key, so there is no clearing "the backlog copy" alone.
+for a carried-forward entry in the reviewer's own `ai-review-backlog` blob.
+A backlog entry confirmed at the reviewed commit or a fresh body bullet
+of the same fingerprint expires the earlier fix-dependent answer. A
+fingerprint is one global key, so a fresh judgment takes precedence when
+the sticky emits the finding both ways.
 
 That `at` case is not an edge: step 6 orders push → `stamp-held` → status →
 answer, so every fix-dependent marker is posted at a head the reviewer has

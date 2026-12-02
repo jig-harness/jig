@@ -1,0 +1,123 @@
+/** Dispatch one bounded, existing-head-only carried-backlog verification pass. */
+import { runRepairPass } from "./repair.ts";
+import type { DriveRoundContext } from "./round-context.ts";
+import {
+  backlogVerificationTimeoutSeconds,
+  SINGLE_INSTANCE_LOCK_EXIT,
+} from "./settings.ts";
+import {
+  type CircuitLimits,
+  passDeadlineUnderCap,
+  stopAtCeiling,
+  wallClockReached,
+} from "./circuit-breaker.ts";
+import { readDriveState } from "./rearm.ts";
+import { driverRuntime } from "./runtime.ts";
+
+interface Witness {
+  head: string;
+  keys: string[];
+}
+
+const FULL_SHA = /^[0-9a-f]{40}$/;
+
+export function backlogVerificationFlags(context: DriveRoundContext): string[] {
+  if (context.inheritedHead !== "" || context.uncommittedMeasured !== "")
+    return [];
+  return [
+    "--backlog-verify",
+    ...[...context.backlogVerificationHeads].flatMap((head) => [
+      "--backlog-verify-after",
+      head,
+    ]),
+  ];
+}
+
+function parseWitness(witness: unknown): Witness | null {
+  if (witness === null || typeof witness !== "object") return null;
+  const { head, keys } = witness as Record<string, unknown>;
+  if (
+    typeof head !== "string" ||
+    !FULL_SHA.test(head) ||
+    !Array.isArray(keys) ||
+    keys.length === 0
+  )
+    return null;
+  if (!keys.every((key) => typeof key === "string" && key !== "")) return null;
+  return { head, keys };
+}
+
+/** Park at the persisted round count before a verification pass outlives its cap. */
+function stopAtWallClock(context: DriveRoundContext): Promise<number> | null {
+  const limits = context.circuit;
+  return limits !== undefined && wallClockReached(limits)
+    ? parkAtWallClock(limits, context.dryRun)
+    : null;
+}
+
+async function parkAtWallClock(
+  limits: CircuitLimits,
+  dryRun: boolean,
+): Promise<number> {
+  const state = await readDriveState(limits.pr, true);
+  if (state === null) return 1;
+  return stopAtCeiling(limits, "wall-clock", state.rounds, dryRun);
+}
+
+/**
+ * The status invocation is uncounted when it carries a verification witness.
+ * Refuse a malformed witness rather than admit an uncounted ordinary round.
+ */
+export async function verifyCarriedBacklog(
+  context: DriveRoundContext,
+  status: Record<string, unknown>,
+): Promise<number | "continue" | null> {
+  const raw = (status.work as Record<string, unknown> | undefined)
+    ?.backlogVerification;
+  if (raw == null) return null;
+  const witness = parseWitness(raw);
+  const apiHead = (status.head as Record<string, unknown> | undefined)?.api;
+  if (
+    witness === null ||
+    witness.head !== apiHead ||
+    context.backlogVerificationHeads.has(witness.head) ||
+    context.inheritedHead !== "" ||
+    context.uncommittedMeasured !== ""
+  ) {
+    console.error("drive.ts: invalid carried-backlog verification witness");
+    return 1;
+  }
+  if (context.dryRun) {
+    const stop = stopAtWallClock(context);
+    if (stop !== null) return await stop;
+    console.error(
+      `(dry-run) would verify carried backlog at ${witness.head} (${witness.keys.join(", ")}) without a round or push`,
+    );
+    context.backlogVerificationHeads.add(witness.head);
+    return "continue";
+  }
+  const result = await runRepairPass(
+    context.agent,
+    context.held,
+    "backlog-verify",
+    witness.head,
+    context.mailboxCheckpoint,
+    {},
+    () =>
+      passDeadlineUnderCap(
+        context.circuit,
+        backlogVerificationTimeoutSeconds(),
+      ),
+    () => stopAtWallClock(context),
+  );
+  if (!result.dispatched) return result.resumed ? "continue" : result.code;
+  context.backlogVerificationHeads.add(witness.head);
+  if (result.postPassMailboxExit !== null) return result.postPassMailboxExit;
+  if (driverRuntime.compromised !== "") return SINGLE_INSTANCE_LOCK_EXIT;
+  if (result.code === 5) return result.code;
+  if (result.code === 0) return "continue";
+  // An unwitnessed termination leaves `runRepairPass`'s locks cleared so no
+  // subsequent state write can race a survivor. Its existing failure wins.
+  if (context.held.length === 0) return 1;
+  return (await stopAtWallClock(context)) ?? 1;
+}

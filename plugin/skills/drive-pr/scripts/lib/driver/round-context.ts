@@ -11,6 +11,8 @@ import type { RoundFinish } from "../state/round-finish.ts";
 import type { CircuitLimits } from "./circuit-breaker.ts";
 
 export interface DriveRoundContext {
+  /** Heads already given this drive's uncounted carried-backlog check. */
+  backlogVerificationHeads: Set<string>;
   /** A requested worktree settlement is pending until a review pass succeeds. */
   settleWorktree?: boolean;
   passes: number;

@@ -44,6 +44,7 @@
  * unattended loop.
  */
 
+import { summaryBacklogKeys } from "./work-report.ts";
 import {
   isLeftOpenThread,
   latestCommentUrl,
@@ -167,9 +168,19 @@ export interface StatusReport extends CiReport {
   /** Latest comment per open thread; null when a version could not be read. */
   openThreadVersions: [string, string][] | null;
   summaryUnaddressedKeys: string[] | null;
+  /** Live backlog entries the reviewer re-detected at the current PR head. */
+  summaryRedetectedKeys: string[] | null;
+  /** Live carried entries without a current-head confirmation. */
+  summaryCarriedForwardUnverifiedKeys: string[] | null;
+  /** Carried entries answered accepted or moot at the head under review. */
+  summaryCarriedForwardVerifiedFixedKeys: string[] | null;
+  /** Carried or re-detected entries settled by a durable deferred answer. */
+  summaryDeferredKeys: string[] | null;
   summaryIgnoredBacklogKeys: string[] | null;
   /** The unaddressed summary findings the reviewer renders as not blocking, which the divergence stop leaves out. */
   summaryNotBlockingKeys: string[] | null;
+  /** Unaddressed summary findings with a live held disposition. */
+  summaryHeldKeys: string[] | null;
   /** Unaddressed finding holds whose promised fix has no recorded push stamp. */
   summaryHeldUndispatchedKeys: string[] | null;
   parkedItemKeys: string[] | null;
@@ -255,8 +266,13 @@ export function emptyReport(): StatusReport {
     openThreadKeys: null,
     openThreadVersions: null,
     summaryUnaddressedKeys: null,
+    summaryRedetectedKeys: null,
+    summaryCarriedForwardUnverifiedKeys: null,
+    summaryCarriedForwardVerifiedFixedKeys: null,
+    summaryDeferredKeys: null,
     summaryIgnoredBacklogKeys: null,
     summaryNotBlockingKeys: null,
+    summaryHeldKeys: null,
     summaryHeldUndispatchedKeys: null,
     parkedItemKeys: null,
     actionableParkKeys: null,
@@ -1014,6 +1030,8 @@ async function evaluateFresh(
     Number(ctx.pr),
     `${ctx.owner}/${ctx.repo}`,
     true,
+    undefined,
+    report.apiHead,
   );
   if (summary === null) {
     return readFailure(
@@ -1029,6 +1047,7 @@ async function evaluateFresh(
   report.summaryUnaddressedKeys = summary.unaddressed
     .map((f) => String(f.fingerprint))
     .sort((a, b) => a.localeCompare(b));
+  Object.assign(report, summaryBacklogKeys(summary.findings, report.apiHead));
   const unaddressedKeys = new Set(report.summaryUnaddressedKeys);
   report.summaryNotBlockingKeys = summary.notBlockingBacklog
     .filter((k) => unaddressedKeys.has(k))
@@ -1111,19 +1130,25 @@ async function evaluateFresh(
     ctx.helperTimeoutSec,
     report.reviewedSha === report.apiHead ? report.apiHead : "",
   );
-  report.summaryHeldUndispatchedKeys =
+  report.summaryHeldKeys =
     heldEvidence.reviewRound === null
       ? null
       : summary.unaddressed
           .filter((finding) => {
             const held = heldEvidence.byKey.get(finding.fingerprint);
-            return (
-              held?.kind === "finding" &&
-              (typeof held.verifiedSha !== "string" || held.verifiedSha === "")
-            );
+            return held?.kind === "finding";
           })
           .map((finding) => finding.fingerprint)
           .sort((a, b) => a.localeCompare(b));
+  report.summaryHeldUndispatchedKeys =
+    report.summaryHeldKeys === null
+      ? null
+      : report.summaryHeldKeys.filter((fingerprint) => {
+          const held = heldEvidence.byKey.get(fingerprint);
+          return (
+            typeof held?.verifiedSha !== "string" || held.verifiedSha === ""
+          );
+        });
   const heldByKey = new Map(
     [...heldEvidence.byKey].map(([key, record]) => [
       key,

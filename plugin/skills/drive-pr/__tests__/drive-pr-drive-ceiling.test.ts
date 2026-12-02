@@ -357,6 +357,42 @@ describe("the wall-clock cap", () => {
   );
 
   it(
+    "parks instead of dispatching an uncounted carried-backlog check after the wall-clock cap expires",
+    async () => {
+      const f = writeFixture({
+        threads: [],
+        head: scratchClean.head,
+        reviewedSha: scratchClean.head,
+        backlogEntries: [
+          {
+            fingerprint: "carry-at-wall-clock-cap",
+            path: "AGENTS.md",
+            line: null,
+            severity: "low",
+            dimension: "maintainability",
+            category: "drift",
+            comment: "A carry that needs verification.",
+            redetection: "carried-forward",
+            lastConfirmedSha: PREV,
+            blocking: true,
+          },
+        ],
+      });
+      seedRounds(f.stateDir, 1, PREV);
+      const seeded = readState(f.stateDir, "999") ?? {};
+      writeState(f.stateDir, "999", {
+        ...seeded,
+        firstDrivenAt: isoFromMs(currentMs() - 2 * 3_600_000),
+      });
+      const r = await drive(f, { max_wall_clock_hours: 1 }, [], PASS_LOUD);
+      expectSpawnExit({ ...r, stdout: null }, 8);
+      expect(r.passes).toBe(0);
+      expect(r.stderr).toContain("wall-clock cap reached on PR #999");
+    },
+    MULTI_ROUND_TIMEOUT_MS,
+  );
+
+  it(
     "records the first launch once and never moves it",
     async () => {
       const f = writeFixture({ threads: [bot("PRRT_a")] });

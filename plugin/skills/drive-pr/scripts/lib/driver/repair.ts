@@ -170,8 +170,9 @@ export async function runRepairPass(
   }) => Promise<"clear" | "resumed" | number>,
   // What a `ci-repair` pass is told beside its detail.
   ci: RepairCi = {},
+  deadlineSec: number | (() => number) = passTimeoutSeconds(),
+  stopBeforeSpawn?: () => Promise<number> | null,
 ): Promise<RepairDispatch> {
-  const deadlineSec = passTimeoutSeconds();
   // One more refresh, immediately before THIS spawn — not only at the PRIOR
   // pass's exit, below: the only other call in this function ran AFTER
   // `run()` returned, so the very FIRST repair pass of a drive got no
@@ -219,6 +220,13 @@ export async function runRepairPass(
     return { dispatched: false, resumed: false, code: mailboxBeforeSpawn };
   if (mailboxBeforeSpawn === "resumed")
     return { dispatched: false, resumed: true };
+  // Only a refusal awaits its recording. The admitted path spawns without
+  // yielding after the mailbox checkpoint.
+  const stop = stopBeforeSpawn?.();
+  if (stop != null)
+    return { dispatched: false, resumed: false, code: await stop };
+  const resolvedDeadlineSec =
+    typeof deadlineSec === "function" ? deadlineSec() : deadlineSec;
   const session = prepared?.correlation.sessionId ?? null;
   const res = await span("pass", { kind: "repair" }, () =>
     runRoundPass(
@@ -226,7 +234,7 @@ export async function runRepairPass(
       { pr, round, session },
       {
         env: prepared?.env ?? env,
-        ...(deadlineSec > 0 ? { timeoutSec: deadlineSec } : {}),
+        ...(resolvedDeadlineSec > 0 ? { timeoutSec: resolvedDeadlineSec } : {}),
       },
     ),
   );

@@ -44,7 +44,7 @@ import { TRUSTED_ASSOCIATIONS } from "../../../shared/trusted-authors.ts";
  * answer carries `<fingerprint>@<sha>#<round>` instead, and is scoped to where
  * the reviewer's own review sits relative to that head: honoured while the
  * review is BEHIND it, for one further head where the review sits exactly AT it
- * and the fingerprint is carried only in the reviewer's backlog blob. See
+ * and the fingerprint is carried forward without a fresh judgment. See
  * `collectAddressed` for the marker rules.
  *
  * Usage:
@@ -58,6 +58,7 @@ import { TRUSTED_ASSOCIATIONS } from "../../../shared/trusted-authors.ts";
  * Exits 0 with the report on stdout; 1 if the PR's comments cannot be read.
  */
 
+import { categoryOf } from "./lib/finding-category.ts";
 import { fingerprintOf } from "./lib/finding-fingerprint.ts";
 import { cachedRepoView } from "./lib/gh-conditional.ts";
 import {
@@ -79,6 +80,11 @@ import {
   parseBodyFindings,
   partitionBacklog,
 } from "./lib/backlog.ts";
+import {
+  backlogEvidence,
+  carriedForwardFingerprints,
+  type BacklogEvidence,
+} from "./lib/backlog-evidence.ts";
 import { reviewBodyReport } from "./lib/review-body.ts";
 import {
   type ReviewerPosition,
@@ -100,14 +106,15 @@ import {
 } from "./lib/status/summary-sticky.ts";
 
 export { parseDeclaredUnanchored };
-import {
-  headerOf,
-  SEVERITY_FIELD,
-  severityOf,
-  stickySeverityOf,
-} from "./lib/severity-formats.ts";
+import { severityOf, stickySeverityOf } from "./lib/severity-formats.ts";
 
-export { fingerprintOf, type ReviewerPosition, reviewerPosition, severityOf };
+export {
+  categoryOf,
+  fingerprintOf,
+  type ReviewerPosition,
+  reviewerPosition,
+  severityOf,
+};
 
 export {
   type BacklogEntry,
@@ -128,6 +135,9 @@ export interface SummaryFinding {
   category: string;
   text: string;
   addressed: boolean;
+  backlogEvidence?: BacklogEvidence;
+  answerOutcome?: string;
+  answerSha?: string;
 }
 
 export interface SummaryReport {
@@ -305,183 +315,36 @@ function bodyFingerprintsOf(stickyBody: string): Set<string> {
 }
 
 /**
- * Both exemption sets `collectAddressed` keys on, read off the same sticky
- * `classify()` parses — the whole backlog blob (the one-head `at` grace) and
- * the non-blocking `reason: "winddown-deferred"` subset (the expiry
- * exemption).
- *
- * Named functions rather than inlined expressions, because the CLI and the
- * probes that cover them would otherwise be hand-copies — and a hand-copy
- * agrees with itself. Narrowing `backlogFingerprintsOf` back to the winddown
- * subset passed the entire suite while the test re-implemented it inline, which
- * is exactly the regression that reproduces the measured non-convergence for a
- * plain "Beyond this PR" carry-forward.
- *
- * BOTH subtract `bodyFingerprintsOf`, and that is what makes them agree with
- * the rule they exist to implement rather than merely with the reviewer's
- * blob. Each exemption's premise is that a re-emission FALSIFIES NOTHING: a
- * backlog entry is carried forward by its original `firstRound` rather than
- * re-derived from the diff, and a winddown-deferred one is forwarded without
- * being re-verified at all. A fingerprint the sticky ALSO emits as a body
- * bullet has that premise fail — the reviewer did judge it, on this head — so
- * honouring a fix-dependent marker for it would clear a live finding on the
- * strength of an exemption whose reason does not apply. The fingerprint is a
- * single global key, so there is no "clear the backlog copy but keep the body
- * one" to fall back to; the only honest answer is to expire the marker and
- * re-ask, which costs one round.
- *
- * Subtracting rather than refusing the sticky outright: dual emission is
- * anomalous reviewer output, but unlike a duplicate fingerprint WITHIN the
- * backlog (which `decodeBacklog` rejects, because it collapses two findings
- * into one key) it loses nothing — the finding stays enumerated and stays open
- * work. Refusing would block the whole report on it instead.
- *
- * `decodeBacklog` throws on a malformed blob either way (`classify` would too),
- * so calling it here first moves the INDETERMINATE exit earlier, not wider.
+ * A carried-forward sticky entry gets one head of answer grace. A confirmation
+ * at the sticky's reviewed SHA or a body bullet of the same fingerprint is
+ * fresh reviewer evidence and takes that fingerprint out of the set. Both
+ * forms share the same answer marker, so the fresh judgment takes precedence.
  */
-export function backlogFingerprintsOf(stickyBody: string): Set<string> {
+export function backlogFingerprintsOf(
+  stickyBody: string,
+  reviewedSha?: string,
+): Set<string> {
   const body = bodyFingerprintsOf(stickyBody);
-  return new Set(
-    decodeBacklog(stickyBody)
-      .map((e) => e.fingerprint)
-      .filter((fp) => !body.has(fp)),
+  return carriedForwardFingerprints(
+    decodeBacklog(stickyBody).filter((entry) => !body.has(entry.fingerprint)),
+    reviewedSha,
   );
 }
 
-export function winddownFingerprintsOf(stickyBody: string): Set<string> {
+export function winddownFingerprintsOf(
+  stickyBody: string,
+  reviewedSha?: string,
+): Set<string> {
   const body = bodyFingerprintsOf(stickyBody);
-  return new Set(
-    decodeBacklog(stickyBody)
-      .filter((e) => e.reason === "winddown-deferred" && e.blocking !== true)
-      .map((e) => e.fingerprint)
-      .filter((fp) => !body.has(fp)),
+  return carriedForwardFingerprints(
+    decodeBacklog(stickyBody).filter(
+      (entry) =>
+        entry.reason === "winddown-deferred" &&
+        entry.blocking !== true &&
+        !body.has(entry.fingerprint),
+    ),
+    reviewedSha,
   );
-}
-
-/**
- * The `🏷️ category: <token>` field the reviewer renders next to severity on
- * both an inline finding's tag line and a backlog/body bullet's header — per
- * the reviewer's own contract, "A consumer reads it with `/🏷️ category:
- * ([a-z-]+)/` — as simple as severity's."
- *
- * Scoped to `headerOf`'s block, same as `severityOf`, for the same reason: an
- * unscoped search would misread the token if a finding's own body prose ever
- * quoted the tag as an example, the exact decoy class documented on
- * `severityOf`. But `headerOf`'s block can itself span SEVERAL lines before
- * the first blank line — a title line, then the real tag line — and
- * `severityOf` closed that exact gap only after three fixes by anchoring
- * `SEVERITY_FIELD` to line 0 with `^` and deliberately no `m` flag.
- * `CATEGORY_FIELD` cannot reuse that trick verbatim — the tag sits AFTER the
- * severity token on its line, never at column 0 — so the match target here is
- * narrowed to the header's OWN line 0 instead: a decoy on a later header line
- * (before the first blank line) is therefore invisible to this search,
- * matching `severityOf`'s guarantee by a different mechanism aimed at the
- * same property.
- *
- * No taxonomy check here: `.config/review-triage.yaml`'s `categories:` list is
- * the vocabulary, and it is loaded dynamically (may gain entries; a value is
- * "added but never renamed"). Validating against it is
- * `triage-ladder.ts`'s job at the point a value is actually acted on — this
- * function only extracts what the reviewer wrote, matching the upstream
- * contract's own stated simplicity.
- *
- * Line-0 scoping alone still leaves the token unanchored WITHIN line 0, and
- * two more decoys on this exact function each defeated a
- * punctuation-proximity patch: requiring "some `·` (or line start) precedes
- * the tag" accepted `Fix parsing of · 🏷️ category: security` (a coincidental
- * `·` in prose, not a field separator) and `🏷️ category: security is valid
- * syntax` (nothing genuine precedes it at all) equally as a real field —
- * because neither decoy was ever checked against what the OTHER side of that
- * separator actually is.
- * The permissive token class `[a-z][a-z-]*` had the same shape of bug on the
- * right: `security_critical` and `security-` both truncated to a
- * plausible-looking `security` instead of failing to parse.
- *
- * Both close under one invariant instead of two more patches: a genuine
- * `🏷️ category:` field is never the header's only or leading `·`-joined
- * segment — severity always leads — so this parses line 0 as actual
- * `·`-delimited fields rather than searching for the tag as a substring.
- * Field 0 must end in a real severity token (bold word; the badge form never
- * co-occurs with a category tag in the observed emissions, so it is not
- * matched here) before the one field right after it is trusted as the
- * category — never a later one: the tag's own contract renders it "next to
- * severity", and every observed emission (including the nested-`·`
- * `compliance (correctness · beyond-pr)` nesting above) puts it there, so a
- * match is only ever legitimate at that position. Scanning every later field
- * instead let a prose field between severity and the real tag — or a
- * fabricated tag quoted further along the line — be read as the category (`🟡
- * **medium** · confidence: high — Explain separator · 🏷️ category: security`
- * has no genuine category at all, yet the old loop reached field 2 and accepted
- * it). A standalone `🏷️ category: X` has no leading field at all and fails
- * immediately; `Fix parsing of · 🏷️ category: X` has a field 0 of `Fix parsing
- * of`, which does not end in a severity token, so it fails the same way — the
- * coincidental `·` bought it nothing. The token itself is bounded with
- * `(?=\s|$)` rather than left open on the right, so `security_critical` fails
- * to match at all (falling through to `unknown`) instead of matching a
- * truncated prefix.
- *
- * The right boundary itself needs the same anchoring: `(?=\s|$)` only
- * checked the character immediately after the token, not that nothing else
- * followed it on this (already `·`-split) field — so `🏷️ category: security
- * is valid syntax` matched `security` and stopped there, silently discarding
- * `is valid syntax` as if that trailing prose were a separate field.
- * `(?=\s*(?:$|·|\)` requires the token be followed only by the true end of
- * the field, a (mid-parenthetical) `·`, or an opening paren — the shape the
- * accepted `category: compliance (correctness · beyond-pr)` case above
- * actually needs, since the nested `·` inside that annotation splits the
- * field again and leaves `(correctness` dangling after `compliance`. A bare
- * `$` anchor (available only because the call site already trims each field)
- * would have closed the decoy but broken that accepted case.
- */
-/**
- * Field 0 must be a genuine severity field END TO END, not merely a field
- * that ENDS WITH a bold severity token: `\*\*(?:blocker|...)\*\*\s*$` alone
- * matched `Fix the **medium**` — a title, not a severity field, since
- * `severityOf()` requires nothing but permitted decoration (whitespace,
- * emoji, VS16, ZWJ) before the token, and `Fix the ` fails that. Reading this
- * lead field more loosely than `severityOf` itself fabricated a category on a
- * header `severityOf` classifies `unknown`, contaminating category metrics and
- * able to wrongly admit a finding through a late-round `categories` clause.
- *
- * Derived from `SEVERITY_FIELD` itself (its source plus an end anchor) rather
- * than a hand-written duplicate, so a future change to what counts as
- * permitted decoration there cannot silently leave this one lagging behind —
- * the exact way this field ended up wrong the first time.
- */
-const CATEGORY_LEAD_FIELD = new RegExp(
-  `${SEVERITY_FIELD.source}$`,
-  SEVERITY_FIELD.flags,
-);
-const CATEGORY_FIELD =
-  /^🏷️\s*category:\s*([a-z]+(?:-[a-z]+)*)(?=\s*(?:$|·|\())/u;
-
-/**
- * `🏷️ category: data-integrity` → `data-integrity`; no token at all — the
- * backward-compatible shape the reviewer emits for an uncategorized finding,
- * and every finding that predates the category tag — → `unknown`. Never a parse
- * error: an absent category changes nothing downstream (`review-triage.yaml`'s
- * `categories` clause can only ever ADMIT a finding, never decline one on the
- * strength of `unknown`).
- *
- * CodeRabbit's header (the `pipe-fields` shape in `lib/severity-formats.ts`)
- * also carries a category-shaped field — `**🩺 Stability & Availability**`, the
- * lead field ahead of its severity — but it is deliberately left unmapped
- * here: it is freeform prose, not the closed `categories:` vocabulary in
- * `review-triage.yaml`, and no confirmed table from CodeRabbit's freeform
- * phrasing onto that fixed taxonomy exists yet. It reads `unknown`, which is
- * safe by the same contract as the older shape above — `category` is
- * deliberately absent from `fail_open.inert_when_unknown`, so an unreadable
- * category never disarms the ladder the way an unreadable severity does; it
- * only forgoes the admission a correct mapping might have granted.
- */
-export function categoryOf(text: string): string {
-  const line0 = headerOf(text).split("\n", 1)[0] ?? "";
-  const fields = line0.split("·");
-  if (fields.length < 2 || !CATEGORY_LEAD_FIELD.test(fields[0]?.trim() ?? "")) {
-    return "unknown";
-  }
-  const m = fields[1]?.trim().match(CATEGORY_FIELD);
-  return m ? (m[1] ?? "").toLowerCase() : "unknown";
 }
 
 export interface ClassifyInput {
@@ -513,11 +376,14 @@ export interface ClassifyInput {
    */
   anchoredKeys: string[];
   addressedFingerprints: Set<string>;
+  addressedOutcomes?: ReadonlyMap<string, AddressedOutcome>;
   /**
    * The head the sticky says it reviewed. Scopes the `unaccounted` slot keys —
    * see below.
    */
   reviewedSha?: string;
+  /** The PR head this report is deciding about. */
+  currentHead?: string;
 }
 
 /** `path:line`, or bare `path` when the finding carries no line. */
@@ -533,16 +399,29 @@ export function classify(input: ClassifyInput): SummaryReport {
   const push = (f: Omit<SummaryFinding, "addressed">) => {
     if (seen.has(f.fingerprint)) return;
     seen.add(f.fingerprint);
+    const answer = input.addressedOutcomes?.get(f.fingerprint);
     findings.push({
       ...f,
       addressed: addressedFingerprints.has(f.fingerprint),
+      ...(answer !== undefined
+        ? {
+            answerOutcome: answer.outcome,
+            ...(answer.sha === undefined ? {} : { answerSha: answer.sha }),
+          }
+        : {}),
     });
   };
 
   const bullets = parseBodyFindings(stickyBody);
+  const freshFingerprints = new Set(
+    bullets.map((bullet) =>
+      fingerprintOf(bullet.path, bullet.line, bullet.text),
+    ),
+  );
   const { blockingBacklog, ignoredBacklog, notBlockingBacklog } =
     partitionBacklog(stickyBody, bullets);
   for (const e of blockingBacklog) {
+    const fromBody = freshFingerprints.has(e.fingerprint);
     push({
       fingerprint: e.fingerprint,
       source: "backlog",
@@ -551,6 +430,14 @@ export function classify(input: ClassifyInput): SummaryReport {
       severity: e.severity ?? "unknown",
       category: e.category ?? "unknown",
       text: e.comment ?? "",
+      ...(input.currentHead !== undefined &&
+      (!fromBody || input.reviewedSha === input.currentHead)
+        ? {
+            backlogEvidence: fromBody
+              ? "re-detected"
+              : backlogEvidence(e, input.reviewedSha, input.currentHead),
+          }
+        : {}),
     });
   }
 
@@ -789,13 +676,9 @@ export interface AddressedOptions {
    */
   reviewerPosition?: (sha: string) => ReviewerPosition;
   /**
-   * Every fingerprint in the reviewer's own `ai-review-backlog` blob — the set
-   * whose re-emission is a carry-forward rather than a judgment, so a marker
-   * naming the head the reviewer is sitting ON is still honoured for it. Absent
-   * means empty, i.e. no grace at all: fail closed. Build it with
-   * `backlogFingerprintsOf`, which excludes any fingerprint the same sticky
-   * also emits as a body bullet — that is a fresh judgment and the
-   * carry-forward premise fails for it. See `collectAddressed`.
+   * The carried-forward fingerprints eligible for the same-head answer
+   * grace. See `backlogFingerprintsOf` for the fresh evidence that excludes a
+   * fingerprint. If absent, no marker receives the grace.
    */
   backlogFingerprints?: Set<string>;
   /**
@@ -811,6 +694,11 @@ export interface AddressedOptions {
    * carries no falsification signal for exactly this set.
    */
   winddownDeferred?: Set<string>;
+}
+
+interface AddressedOutcome {
+  outcome: string;
+  sha?: string;
 }
 
 /**
@@ -836,25 +724,10 @@ export interface AddressedOptions {
  *   at      the reviewer reviewed `sha` itself — and only for a fingerprint in
  *           `opts.backlogFingerprints`.
  *
- * The `at` grace is scoped to the backlog because that blob is, per the
- * reviewer's own contract, the set it deliberately holds OUT of inline review
- * ("Beyond this PR" entries, wind-down deferrals), carried forward by the
- * entry's original `firstRound` rather than re-derived from the current diff. An
- * entry's presence at head X is therefore not a judgment about X, and expiring
- * on it retires nothing. A FRESH judgment arrives as an inline thread or as an
- * unanchored body bullet (`source: 'body'`), and those self-clear when the
- * reviewer stops emitting them — there re-emission genuinely does falsify, so
- * the strict rule stays.
- *
- * A fingerprint the sticky emits BOTH ways is the case that decides which of
- * those two sentences wins, and the fresh judgment does. `backlogFingerprintsOf`
- * (and `winddownFingerprintsOf`) subtract the body bullets' fingerprints before
- * either exemption sees them, so a dual-emitted finding gets neither the
- * one-head grace nor the winddown exemption. It has to be settled at the set
- * rather than here: a fingerprint is one global key, `collectAddressed`
- * returns keys, and `classify`'s own dedup reports the pair as a single
- * finding — so honouring the marker for "the backlog copy" clears the
- * freshly-judged one with it.
+ * The `at` grace applies when the sticky carries the finding forward. A
+ * same-head re-detection or a fresh body bullet falsifies the earlier fix
+ * answer. Both exemption sets exclude those fresh judgments before the
+ * marker is read, including when a fingerprint appears in both forms.
  *
  * Without that grace a fix-dependent marker was inert on arrival. SKILL.md § 6
  * mandates push → `stamp-held` → `drive-status.ts --no-count` → answer, so by
@@ -925,7 +798,18 @@ export function collectAddressed(
   sources: AddressedSource[],
   opts: AddressedOptions = {},
 ): Set<string> {
-  const out = new Set<string>();
+  return new Set(collectAddressedOutcomes(sources, opts).keys());
+}
+
+/**
+ * The honoured answer outcome for every fingerprint. A durable deferred
+ * decision wins over any fix-dependent marker for the same finding.
+ */
+export function collectAddressedOutcomes(
+  sources: AddressedSource[],
+  opts: AddressedOptions = {},
+): Map<string, AddressedOutcome> {
+  const out = new Map<string, AddressedOutcome>();
   const re = new RegExp(
     `<!--\\s*${ADDRESSED_MARKER}:\\s*([^\\s>]+)\\s*-->`,
     "g",
@@ -950,38 +834,41 @@ export function collectAddressed(
     if (outcome === null) continue;
     for (const m of body.matchAll(re)) {
       const { fingerprint, sha } = parseMarkerPayload(m[1] ?? "");
-      if (!sha) {
-        if (FIX_DEPENDENT_OUTCOMES.has(outcome)) continue;
-        out.add(fingerprint);
-        continue;
-      }
-      // A marker survives under the clauses below, and they are cumulative
-      // rather than alternatives to each other — neither subsumes the other:
-      //
-      //   behind          the review predates the fix, so it cannot have judged
-      //                   it. Every finding, always.
-      //   at + backlog    one head of grace for the whole backlog blob, because
-      //                   a marker is ALWAYS posted at the reviewed head (§ 6's
-      //                   push → stamp-held → status → answer ordering) and
-      //                   would otherwise be inert on arrival.
-      //   winddown        every head PAST that, for the narrower non-blocking
-      //                   `reason: "winddown-deferred"` subset the reviewer
-      //                   forwards without re-verifying — but only for a marker
-      //                   whose SHA git can actually resolve (not `unknown`).
-      //                   That clause ignores POSITION by design, never the
-      //                   dating requirement.
-      const where = position(sha);
-      const honour =
-        where === "behind" ||
-        (where === "at" &&
-          opts.backlogFingerprints?.has(fingerprint) === true) ||
-        (where !== "unknown" &&
-          opts.winddownDeferred?.has(fingerprint) === true);
-      if (!honour) continue;
-      out.add(fingerprint);
+      const answer = honouredAnswer(fingerprint, sha, outcome, opts, position);
+      if (answer !== undefined)
+        recordAddressedOutcome(out, fingerprint, answer);
     }
   }
   return out;
+}
+
+function honouredAnswer(
+  fingerprint: string,
+  sha: string,
+  outcome: string,
+  opts: AddressedOptions,
+  position: (sha: string) => ReviewerPosition,
+): AddressedOutcome | undefined {
+  if (sha === "")
+    return FIX_DEPENDENT_OUTCOMES.has(outcome) ? undefined : { outcome };
+  const where = position(sha);
+  const honour =
+    where === "behind" ||
+    (where === "at" && opts.backlogFingerprints?.has(fingerprint) === true) ||
+    (where !== "unknown" && opts.winddownDeferred?.has(fingerprint) === true);
+  return honour ? { outcome, sha } : undefined;
+}
+
+function recordAddressedOutcome(
+  outcomes: Map<string, AddressedOutcome>,
+  fingerprint: string,
+  answer: AddressedOutcome,
+): void {
+  if (
+    outcomes.get(fingerprint)?.outcome !== "deferred" ||
+    answer.outcome === "deferred"
+  )
+    outcomes.set(fingerprint, answer);
 }
 
 function trustedAnswerBlocks(sources: AddressedSource[]): string[] {
@@ -1227,6 +1114,7 @@ export async function summaryReport(
   repo: string,
   configuredReviewerOnly: boolean,
   comments?: IssueComment[],
+  currentHead?: string,
 ): Promise<SummaryReport | null> {
   try {
     if (readsNoComments(configuredReviewerOnly, undefined))
@@ -1259,18 +1147,24 @@ export async function summaryReport(
             .filter((c) => parseReviewRound(c.body ?? "") === stickyRound)
             .map((c) => anchorKey(c.path, c.line ?? null));
     const reviewedSha = reviewedShaFrom(stickyBody);
-    const addressed = collectAddressed(markerSourcesOf(issueComments), {
-      reviewerPosition: (sha) => reviewerPosition(sha, reviewedSha),
-      backlogFingerprints: backlogFingerprintsOf(stickyBody),
-    });
+    const addressedOptions = {
+      reviewerPosition: (sha: string) => reviewerPosition(sha, reviewedSha),
+      backlogFingerprints: backlogFingerprintsOf(stickyBody, reviewedSha),
+    };
+    const addressedOutcomes = collectAddressedOutcomes(
+      markerSourcesOf(issueComments),
+      addressedOptions,
+    );
     return classify({
       pr: prNumber,
       stickyCommentId: sticky.id,
       stickyBody,
       stickyAuthor: sticky.user.login,
       anchoredKeys,
-      addressedFingerprints: addressed,
+      addressedFingerprints: new Set(addressedOutcomes.keys()),
+      addressedOutcomes,
       ...definedFields({ reviewedSha }),
+      ...definedFields({ currentHead }),
     });
   } catch (error) {
     // This boundary is evidence only: an unreadable response or reviewer

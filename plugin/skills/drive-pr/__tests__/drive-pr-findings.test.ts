@@ -134,6 +134,71 @@ describe("answer-summary-finding.ts", () => {
     expect(r.posted).toBe("");
   });
 
+  it("only lets backlog verification answer on its dispatched PR and head with a fix-dependent outcome", async () => {
+    const env = {
+      DRIVE_PR_ROUND_TASK: "backlog-verify",
+      DRIVE_PR_ROUND_TASK_DETAIL: PREV,
+      DRIVE_PR_TARGET: "999",
+    };
+    const durable = await answer(
+      [
+        "--outcome",
+        "deferred",
+        "--fingerprint",
+        "abc123",
+        "--pushed-sha",
+        PREV,
+      ],
+      "The finding is tracked separately.",
+      { env },
+    );
+    expectSpawnExit({ ...durable, stdout: null }, 2);
+    expect(durable.stderr).toContain("backlog verification");
+    expect(durable.posted).toBe("");
+
+    const moved = await answer(
+      ["--outcome", "moot", "--fingerprint", "abc123"],
+      "An earlier change removed the code.",
+      { env },
+    );
+    expectSpawnExit({ ...moved, stdout: null }, 2);
+    expect(moved.stderr).toContain("backlog verification");
+    expect(moved.posted).toBe("");
+
+    const otherPr = await answer(
+      ["--outcome", "moot", "--fingerprint", "abc123", "--pushed-sha", PREV],
+      "An earlier change removed the code.",
+      { env: { ...env, DRIVE_PR_TARGET: "998" } },
+    );
+    expectSpawnExit({ ...otherPr, stdout: null }, 2);
+    expect(otherPr.stderr).toContain("backlog verification");
+    expect(otherPr.posted).toBe("");
+  });
+
+  it("refuses guarded pushes during backlog verification", async () => {
+    const { dir } = writeFixture({ prState: "CLOSED" });
+    const proc = Bun.spawn(
+      scriptArgv(join(SCRIPTS, "guarded-push.ts"), "999"),
+      {
+        env: {
+          ...gitCleanEnv(),
+          PATH: `${binDir}${delimiter}${process.env.PATH}`,
+          DRIVE_PR_FIXTURES: dir,
+          DRIVE_PR_ROUND_TASK: "backlog-verify",
+        },
+        stdout: "pipe",
+        stderr: "pipe",
+      },
+    );
+    const [exitCode, stdout, stderr] = await Promise.all([
+      proc.exited,
+      new Response(proc.stdout).text(),
+      new Response(proc.stderr).text(),
+    ]);
+    expectSpawnExit({ exitCode, stdout, stderr }, 2);
+    expect(stderr).toContain("backlog verification");
+  });
+
   it("rejects a separator embedded in a manual reason", async () => {
     const r = await answer(
       ["--outcome", "rejected", "--fingerprint", "fp-first"],

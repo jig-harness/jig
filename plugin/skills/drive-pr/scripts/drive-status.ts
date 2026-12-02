@@ -300,6 +300,10 @@ import { churnRoundsSetting, runChurnBrake } from "./lib/status/churn-brake.ts";
 import { readRoundBlobs } from "./lib/status/round-blobs.ts";
 import { normalizeRoundPaths } from "./lib/state/round-paths.ts";
 import { setProbeFailure } from "./lib/status/probe-stop.ts";
+import {
+  backlogVerificationWitness,
+  workReport,
+} from "./lib/status/work-report.ts";
 // `report.state` and the emitted/returned exit code for these two
 // out-of-band states are derived from ONE lookup — see
 // `outOfBand()`'s own doc comment for the pairing-drift bug this closes.
@@ -381,6 +385,8 @@ async function main(): Promise<number> {
   let noCount = false;
   let noReconcile = false;
   let bumpAttempt = false;
+  let backlogVerify = false;
+  const backlogVerifyAfter = new Set<string>();
 
   const argv = process.argv.slice(2);
   const inheritedHead = takeInheritedHead(argv);
@@ -415,6 +421,12 @@ async function main(): Promise<number> {
       case "--bump-attempt":
         bumpAttempt = true;
         break;
+      case "--backlog-verify":
+        backlogVerify = true;
+        break;
+      case "--backlog-verify-after":
+        backlogVerifyAfter.add(take(a, i++));
+        break;
       case "--timeout":
         timeoutRaw = take(a, i++);
         break;
@@ -432,6 +444,10 @@ async function main(): Promise<number> {
 
   if (!isDigits(timeoutRaw) || !isDigits(intervalRaw))
     fail(2, "--timeout and --interval take whole seconds");
+  if ([...backlogVerifyAfter].some((head) => !/^[0-9a-f]{40}$/.test(head)))
+    fail(2, "--backlog-verify-after takes a full lowercase SHA");
+  if (backlogVerifyAfter.size > 0 && !backlogVerify)
+    fail(2, "--backlog-verify-after requires --backlog-verify");
   timeout = Number.parseInt(timeoutRaw, 10);
   interval = Number.parseInt(intervalRaw, 10);
   if (interval < MIN_INTERVAL)
@@ -670,10 +686,6 @@ async function main(): Promise<number> {
   const report: StatusReport = emptyReport();
   /** The reset a `FORGE_RATE_LIMITED` report names. */
   let rateLimit: { until: string; reason: string } | null = null;
-
-  function countOrNull(n: number | null): number | null {
-    return n;
-  }
 
   // Mirrors drive.ts's arming of $DRIVE_PR_REFLECT_DUE from the SAME durable
   // state and through the SAME shared predicate, so the /reflect duty fires on
@@ -985,6 +997,10 @@ async function main(): Promise<number> {
   async function emit(code: number, full = true): Promise<void> {
     const advisory = await readAdvisory(full);
     const { drift } = advisory;
+    const backlogVerification =
+      backlogVerify && !backlogVerifyAfter.has(report.apiHead)
+        ? backlogVerificationWitness(report)
+        : null;
     if (json) {
       process.stdout.write(
         `${JSON.stringify({
@@ -1034,33 +1050,7 @@ async function main(): Promise<number> {
             reviewedSha: report.reviewedSha,
             reviewedShaSource: report.reviewedShaSource,
           },
-          work: {
-            unresolvedThreads: countOrNull(report.threadsOpen),
-            parkedThreads: countOrNull(report.threadsParked),
-            summaryFindings: countOrNull(report.summaryTotal),
-            summaryUnaddressed: countOrNull(report.summaryUnaddressed),
-            parkedSummaryFindings: countOrNull(report.summaryParked),
-            // WHICH items, not just how many: a count cannot tell a resolved
-            // thread replaced by a new one from a round that did nothing.
-            unresolvedThreadKeys: report.openThreadKeys,
-            unresolvedThreadVersions: report.openThreadVersions,
-            summaryUnaddressedKeys: report.summaryUnaddressedKeys,
-            summaryIgnoredBacklogKeys: report.summaryIgnoredBacklogKeys,
-            summaryNotBlockingKeys: report.summaryNotBlockingKeys,
-            summaryHeldUndispatchedKeys: report.summaryHeldUndispatchedKeys,
-            parkedKeys: report.parkedItemKeys,
-            actionableParkKeys: report.actionableParkKeys,
-            churnParkKeys: report.churnParkKeys,
-            // The evidence `structuralEscalationDue` above is derived from —
-            // published for visibility, the same reason the key sets beside
-            // it are. NOT the recurrence result itself: this is only THIS
-            // round's own live finding-anchor paths (threads AND summary-only
-            // findings both, despite the field's name), so with more than one
-            // file open it does not say which one is the file that recurred
-            // — only what this round contributed to that question. See
-            // SKILL.md § 1 on `work.unresolvedThreadPaths`.
-            unresolvedThreadPaths: report.openThreadPaths,
-          },
+          work: workReport(report, backlogVerification),
           ci: report.ci,
           // The structured evidence behind `ci`, which `drive.ts`'s
           // `staleRequiredFailure` and its CI-repair dispatch read from this
@@ -1773,6 +1763,10 @@ async function main(): Promise<number> {
         continue;
       }
       case 0: {
+        const backlogVerification =
+          backlogVerify && !backlogVerifyAfter.has(report.apiHead)
+            ? backlogVerificationWitness(report)
+            : null;
         // A round is a distinct push, not a distinct invocation: retrying the
         // same pass after an agent failure must not count twice, or a round
         // budget measures driver retries instead of reviewer rounds.
@@ -1782,7 +1776,7 @@ async function main(): Promise<number> {
         // another full `--max-rounds` on a counter that never advanced — a
         // bounded loop that is bounded only within one process. An unwritable
         // state dir is a real fault; say so and stop.
-        if (!noCount) {
+        if (!noCount && backlogVerification === null) {
           const bump = await run(
             tsArgv(ctx.driveStateScript, [
               "bump-round",
@@ -1840,13 +1834,15 @@ async function main(): Promise<number> {
         }
         // This round's finding anchors, filed against the round the bump above
         // just counted; see the function for what a failed write costs.
-        const recorded = await recordRoundPaths();
+        const recorded =
+          backlogVerification === null ? await recordRoundPaths() : true;
         // The structural-churn brake: park before the pass when the recorded
         // rounds churn, and stop when this round's evidence did not land
         // (`lib/status/churn-brake.ts`); never on a re-read.
-        const braked = noCount
-          ? null
-          : await runChurnBrake(ctx, report, recorded, sweepReconciled);
+        const braked =
+          noCount || backlogVerification !== null
+            ? null
+            : await runChurnBrake(ctx, report, recorded, sweepReconciled);
         if (braked !== null) {
           await emit(braked);
           return braked;

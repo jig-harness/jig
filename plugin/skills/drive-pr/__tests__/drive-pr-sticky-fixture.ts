@@ -51,10 +51,27 @@ export type StickyBacklog =
   | "blocking-only"
   | "held-not-blocking";
 
+/** An exact backlog payload for a probe that needs entry-level evidence. */
+export interface StickyBacklogEntry {
+  fingerprint: string;
+  path: string;
+  line: number | null;
+  severity: string;
+  dimension: string;
+  category: string;
+  comment: string;
+  firstRound?: number;
+  reason?: string;
+  blocking?: boolean;
+  redetection?: "re-detected" | "carried-forward";
+  lastConfirmedSha?: string;
+}
+
 export function stickyBody(
   opts: {
     sha?: string;
     backlog?: StickyBacklog;
+    entries?: StickyBacklogEntry[];
     unanchored?: number;
     /** `null` omits the `ai-review-round` marker, as a format regression would. */
     round?: number | null;
@@ -62,13 +79,14 @@ export function stickyBody(
 ): string {
   const sha = opts.sha ?? HEAD;
   const entries =
-    opts.backlog === "winddown-only"
+    opts.entries ??
+    (opts.backlog === "winddown-only"
       ? backlogEntries.slice(0, 1)
       : opts.backlog === "blocking-only"
         ? backlogEntries.map((entry) => ({ ...entry, blocking: true }))
         : opts.backlog === "held-not-blocking"
           ? backlogEntries.slice(1)
-          : backlogEntries;
+          : backlogEntries);
   const backlogBlob = Buffer.from(JSON.stringify(entries)).toString("base64");
   return [
     "<!-- ai-code-review -->",

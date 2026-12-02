@@ -11,6 +11,8 @@ import { join } from "node:path";
 
 import {
   DORMANT_ARM,
+  PREV,
+  SCRIPTS,
   scratchClean,
   gitCleanEnv,
   makeScratchRepo,
@@ -27,6 +29,8 @@ import {
   state,
 } from "./drive-loop-harness.ts";
 import { putLock } from "./state-rows.ts";
+import { seedRounds } from "./state-rows.ts";
+import { expectSpawnExit } from "../../../../lib/test-helpers/expect-spawn-exit.ts";
 
 const writeFixture = (f: Parameters<typeof rawFixture>[0]) =>
   rawFixture(f, scratchClean.dir);
@@ -34,6 +38,69 @@ const writeFixture = (f: Parameters<typeof rawFixture>[0]) =>
 useDrivePrSuite();
 
 describe("drive.ts loop control", () => {
+  it("verifies a carried backlog at an exhausted ordinary budget without opening a review round", async () => {
+    const { dir, stateDir } = writeFixture({
+      threads: [],
+      head: scratchClean.head,
+      reviewedSha: scratchClean.head,
+      backlogEntries: [
+        {
+          fingerprint: "carry-at-budget",
+          path: "AGENTS.md",
+          line: null,
+          severity: "low",
+          dimension: "maintainability",
+          category: "drift",
+          comment: "The existing tree already settles this entry.",
+          redetection: "carried-forward",
+          lastConfirmedSha: PREV,
+          blocking: true,
+        },
+      ],
+    });
+    seedRounds(stateDir, 1, PREV);
+    const pass = [
+      "sh",
+      "-c",
+      [
+        ": pass for 999",
+        'echo "pass for 999: TASK=$DRIVE_PR_ROUND_TASK DETAIL=$DRIVE_PR_ROUND_TASK_DETAIL" >&2',
+        'bun "$1" 999 --outcome moot --fingerprint carry-at-budget --pushed-sha "$DRIVE_PR_ROUND_TASK_DETAIL" <<\'EOF\'',
+        "The cited code is absent at this head.",
+        "EOF",
+        'body=$(tail -n 1 "$DRIVE_PR_FIXTURES/posted.jsonl" | jq -r .body)',
+        'jq --arg body "$body" \' . + [{id: 9901, body: $body, user: {login: "drive-user"}, author_association: "OWNER", updated_at: "2026-12-02T00:00:00Z"}] \' "$DRIVE_PR_FIXTURES/issue-comments.json" > "$DRIVE_PR_FIXTURES/issue-comments.next"',
+        'mv "$DRIVE_PR_FIXTURES/issue-comments.next" "$DRIVE_PR_FIXTURES/issue-comments.json"',
+      ].join("\n"),
+      "sh",
+      join(SCRIPTS, "answer-summary-finding.ts"),
+    ];
+    const result = await runDriveIn(dir, stateDir, [
+      "--keep-draft",
+      "--no-head-sync",
+      "--max-rounds",
+      "1",
+      "--",
+      ...pass,
+    ]);
+    expectSpawnExit({ ...result, stdout: null }, 0);
+    expect(result.stderr).toContain(
+      `TASK=backlog-verify DETAIL=${scratchClean.head}`,
+    );
+    expect(result.stderr).not.toContain("--- round 1/1");
+    expect(readFileSync(join(dir, "posted.jsonl"), "utf8")).toContain(
+      "carry-at-budget",
+    );
+    const persisted = JSON.parse(
+      (await state(stateDir, ["get", "999"])).stdout,
+    ) as {
+      rounds: number;
+      lastCountedHead: string;
+    };
+    expect(persisted.rounds).toBe(1);
+    expect(persisted.lastCountedHead).toBe(PREV);
+  }, 120_000);
+
   it('hands the pass $DRIVE_PR_TARGET — the signal SKILL.md § Entry mode keys "driver pass, do not arm" on', async () => {
     // `/drive-pr` from a session ARMS a driver; from a drive.ts-spawned pass it
     // works one round. The only thing telling them apart is this variable, so a

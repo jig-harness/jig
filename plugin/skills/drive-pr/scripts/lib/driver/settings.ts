@@ -364,6 +364,11 @@ export function passTimeoutSeconds(): number {
   return seconds;
 }
 
+/** A verification-only pass remains bounded when normal pass deadlines are off. */
+export function backlogVerificationTimeoutSeconds(): number {
+  return passTimeoutSeconds() || 15 * 60;
+}
+
 // ── Repair rounds ────────────────────────────────────────────────
 
 /**
@@ -521,7 +526,11 @@ function wholeEnv(raw: string | undefined, fallback: number): number {
  *
  * `SKILL.md` § "Repair rounds" is the pass-side half of this contract.
  */
-export type RepairTask = "ci-repair" | "ci-diagnose" | "conflict-resolve";
+export type RepairTask =
+  | "ci-repair"
+  | "ci-diagnose"
+  | "conflict-resolve"
+  | "backlog-verify";
 
 /**
  * The round budget: `--max-rounds` when given, else the repository's
