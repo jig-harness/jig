@@ -3,6 +3,8 @@ import { runRepairPass } from "./repair.ts";
 import type { DriveRoundContext } from "./round-context.ts";
 import {
   backlogVerificationTimeoutSeconds,
+  type RepairDispatch,
+  PASS_DEADLINE_EXIT,
   SINGLE_INSTANCE_LOCK_EXIT,
 } from "./settings.ts";
 import {
@@ -13,6 +15,10 @@ import {
 } from "./circuit-breaker.ts";
 import { readDriveState } from "./rearm.ts";
 import { driverRuntime } from "./runtime.ts";
+import {
+  claimBacklogVerification,
+  releaseBacklogVerification,
+} from "../state/backlog-verification-claims.ts";
 
 interface Witness {
   head: string;
@@ -64,6 +70,54 @@ async function parkAtWallClock(
   return stopAtCeiling(limits, "wall-clock", state.rounds, dryRun);
 }
 
+/** The head's witness, or `null` when this drive may not act on it. */
+function admissibleWitness(
+  context: DriveRoundContext,
+  status: Record<string, unknown>,
+  raw: unknown,
+): Witness | null {
+  const witness = parseWitness(raw);
+  const apiHead = (status.head as Record<string, unknown> | undefined)?.api;
+  return witness === null ||
+    witness.head !== apiHead ||
+    context.backlogVerificationHeads.has(witness.head) ||
+    context.inheritedHead !== "" ||
+    context.uncommittedMeasured !== ""
+    ? null
+    : witness;
+}
+
+async function previewVerification(
+  context: DriveRoundContext,
+  witness: Witness,
+): Promise<number | "continue"> {
+  const stop = stopAtWallClock(context);
+  if (stop !== null) return await stop;
+  console.error(
+    `(dry-run) would verify carried backlog at ${witness.head} (${witness.keys.join(", ")}) without a round or push`,
+  );
+  context.backlogVerificationHeads.add(witness.head);
+  return "continue";
+}
+
+/** What the drive does after a verification pass that ran. */
+async function afterVerification(
+  context: DriveRoundContext,
+  result: Extract<RepairDispatch, { dispatched: true }>,
+): Promise<number | "continue"> {
+  if (result.postPassMailboxExit !== null) return result.postPassMailboxExit;
+  if (driverRuntime.compromised !== "") return SINGLE_INSTANCE_LOCK_EXIT;
+  if (result.timedOut) {
+    // An unwitnessed termination leaves `runRepairPass`'s locks cleared, so
+    // no state write may follow: a survivor could race it.
+    if (context.held.length === 0) return PASS_DEADLINE_EXIT;
+    return (await stopAtWallClock(context)) ?? PASS_DEADLINE_EXIT;
+  }
+  if (result.code === 5) return result.code;
+  if (result.code === 0) return "continue";
+  return (await stopAtWallClock(context)) ?? 1;
+}
+
 /**
  * The status invocation is uncounted when it carries a verification witness.
  * Refuse a malformed witness rather than admit an uncounted ordinary round.
@@ -75,23 +129,15 @@ export async function verifyCarriedBacklog(
   const raw = (status.work as Record<string, unknown> | undefined)
     ?.backlogVerification;
   if (raw == null) return null;
-  const witness = parseWitness(raw);
-  const apiHead = (status.head as Record<string, unknown> | undefined)?.api;
-  if (
-    witness === null ||
-    witness.head !== apiHead ||
-    context.backlogVerificationHeads.has(witness.head) ||
-    context.inheritedHead !== "" ||
-    context.uncommittedMeasured !== ""
-  ) {
+  const witness = admissibleWitness(context, status, raw);
+  if (witness === null) {
     console.error("drive.ts: invalid carried-backlog verification witness");
     return 1;
   }
-  if (context.dryRun) {
-    const stop = stopAtWallClock(context);
-    if (stop !== null) return await stop;
+  if (context.dryRun) return await previewVerification(context, witness);
+  if (!(await claimBacklogVerification(context.pr, witness.head))) {
     console.error(
-      `(dry-run) would verify carried backlog at ${witness.head} (${witness.keys.join(", ")}) without a round or push`,
+      `drive.ts: carried backlog at ${witness.head} already had its verification pass; opening an ordinary round`,
     );
     context.backlogVerificationHeads.add(witness.head);
     return "continue";
@@ -102,7 +148,7 @@ export async function verifyCarriedBacklog(
     "backlog-verify",
     witness.head,
     context.mailboxCheckpoint,
-    {},
+    { backlogKeys: witness.keys },
     () =>
       passDeadlineUnderCap(
         context.circuit,
@@ -110,14 +156,10 @@ export async function verifyCarriedBacklog(
       ),
     () => stopAtWallClock(context),
   );
-  if (!result.dispatched) return result.resumed ? "continue" : result.code;
+  if (!result.dispatched) {
+    await releaseBacklogVerification(context.pr, witness.head);
+    return result.resumed ? "continue" : result.code;
+  }
   context.backlogVerificationHeads.add(witness.head);
-  if (result.postPassMailboxExit !== null) return result.postPassMailboxExit;
-  if (driverRuntime.compromised !== "") return SINGLE_INSTANCE_LOCK_EXIT;
-  if (result.code === 5) return result.code;
-  if (result.code === 0) return "continue";
-  // An unwitnessed termination leaves `runRepairPass`'s locks cleared so no
-  // subsequent state write can race a survivor. Its existing failure wins.
-  if (context.held.length === 0) return 1;
-  return (await stopAtWallClock(context)) ?? 1;
+  return await afterVerification(context, result);
 }

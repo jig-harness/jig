@@ -321,7 +321,13 @@ export const CHECK_RUNS_UNREADABLE_EXIT = DRIVE_EXIT.CHECK_RUNS_UNREADABLE;
  *    or a lock takeover) — safe to return directly from `main()`.
  */
 export type RepairDispatch =
-  | { dispatched: true; code: number; postPassMailboxExit: number | null }
+  | {
+      dispatched: true;
+      code: number;
+      /** The pass was killed at its deadline. */
+      timedOut: boolean;
+      postPassMailboxExit: number | null;
+    }
   | { dispatched: false; resumed: true }
   | { dispatched: false; resumed: false; code: number };
 

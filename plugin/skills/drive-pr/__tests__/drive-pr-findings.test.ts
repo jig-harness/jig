@@ -139,7 +139,17 @@ describe("answer-summary-finding.ts", () => {
       DRIVE_PR_ROUND_TASK: "backlog-verify",
       DRIVE_PR_ROUND_TASK_DETAIL: PREV,
       DRIVE_PR_TARGET: "999",
+      DRIVE_PR_BACKLOG_VERIFY_KEYS: "abc123 def456",
     };
+    const unauthorized = await answer(
+      ["--outcome", "moot", "--fingerprint", "ffff00", "--pushed-sha", PREV],
+      "An earlier change removed the code.",
+      { env },
+    );
+    expectSpawnExit({ ...unauthorized, stdout: null }, 2);
+    expect(unauthorized.stderr).toContain("was not dispatched for ffff00");
+    expect(unauthorized.posted).toBe("");
+
     const durable = await answer(
       [
         "--outcome",

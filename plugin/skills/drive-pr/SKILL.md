@@ -1800,7 +1800,11 @@ When set, the variable names the work the driver dispatched. Its companion
 For `backlog-verify`, run § 1's gate once with `--no-count --backlog-verify`
 in place of `--bump-attempt`. Proceed only on `ROUND_READY` when
 `work.backlogVerification.head` equals the dispatched head. Use § 2's
-verification procedure for the fingerprints in `work.backlogVerification.keys`.
+verification procedure for the fingerprints in
+`$DRIVE_PR_BACKLOG_VERIFY_KEYS` (separated by spaces), the set the driver
+dispatched; `answer-summary-finding.ts` refuses any other. A head gets one such
+pass in a clone, across re-arms; one that reaches its deadline stops the drive
+with [`PASS_DEADLINE`](../../protocol/drive-exits.md).
 Limit the pass to reading committed content and posting supported answers.
 End the pass after verification. The driver reads status again to decide
 whether there is work left.

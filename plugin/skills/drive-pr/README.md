@@ -199,7 +199,8 @@ The drive reports explicitly non-blocking wind-down backlog entries in its
 status JSON. Those entries need no reply and do not block convergence.
 For blocking backlog entries, the drive distinguishes findings the reviewer
 confirmed at the current head from carried-forward entries. Before admitting
-a review round, the drive can run one verification pass per head. It answers
+a review round, the drive can run one verification pass per head, counted
+across re-arms in this clone. It answers
 fixes already in the tree without pushing another commit. Entries without
 proof of a fix stay open.
 Reviewer authors can use the [backlog re-detection contract](../../EXTENDING.md#sticky-backlog-re-detection)

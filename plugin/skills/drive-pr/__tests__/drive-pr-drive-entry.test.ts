@@ -101,6 +101,50 @@ describe("drive.ts loop control", () => {
     expect(persisted.lastCountedHead).toBe(PREV);
   }, 120_000);
 
+  it("gives a head one verification pass across launches, and reports its deadline as PASS_DEADLINE", async () => {
+    const { dir, stateDir } = writeFixture({
+      threads: [],
+      head: scratchClean.head,
+      reviewedSha: scratchClean.head,
+      backlogEntries: [
+        {
+          fingerprint: "carry-past-deadline",
+          path: "AGENTS.md",
+          line: null,
+          severity: "low",
+          dimension: "maintainability",
+          category: "drift",
+          comment: "An entry whose check runs out of time.",
+          redetection: "carried-forward",
+          lastConfirmedSha: PREV,
+          blocking: true,
+        },
+      ],
+    });
+    seedRounds(stateDir, 1, PREV);
+    const flags = ["--keep-draft", "--no-head-sync", "--max-rounds", "1"];
+    const slow = await runDriveIn(dir, stateDir, [
+      ...flags,
+      "--pass-timeout",
+      "2",
+      "--",
+      "sh",
+      "-c",
+      ": pass for 999; exec sleep 60",
+    ]);
+    expectSpawnExit({ ...slow, stdout: null }, 15);
+
+    const rearmed = await runDriveIn(dir, stateDir, [
+      ...flags,
+      "--",
+      "sh",
+      "-c",
+      ': pass for 999; echo "unexpected pass" >&2',
+    ]);
+    expect(rearmed.stderr).toContain("already had its verification pass");
+    expect(rearmed.stderr).not.toContain("unexpected pass");
+  }, 120_000);
+
   it('hands the pass $DRIVE_PR_TARGET — the signal SKILL.md § Entry mode keys "driver pass, do not arm" on', async () => {
     // `/drive-pr` from a session ARMS a driver; from a drive.ts-spawned pass it
     // works one round. The only thing telling them apart is this variable, so a
