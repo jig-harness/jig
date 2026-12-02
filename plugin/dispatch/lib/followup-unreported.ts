@@ -9,15 +9,17 @@
 import { followupUnreportedNotice } from "./notices.ts";
 import type { Action } from "./types.ts";
 
-/** The need for the follow-up of `pr` that `wanted` says the tick would start, given the workspace that holds it and why. */
+/** The need for the follow-up of `pr` that `wanted` says the tick would start, given the workspace that holds it and why; it carries `launch`, the follow-up itself, when given, for `--apply` to start once the pull request's idle run tabs are closed. */
 export function followupUnreportedNeed(
   slug: string,
   pr: { number: number; url: string },
   command: string,
   wanted: string,
   replay = false,
+  launch?: Action,
 ): (workspace: string, reason: string) => Action {
   return (workspace, reason) => ({
+    ...(launch === undefined ? {} : { heldLaunch: launch }),
     stage: "notify",
     target: `PR #${pr.number}`,
     record: "forge",

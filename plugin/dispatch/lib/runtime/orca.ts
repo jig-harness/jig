@@ -38,7 +38,9 @@
  *
  * `endRun` closes the run tabs recorded for a launch record that ended,
  * whose wrapper died before it could, by the run-tab idle checks
- * (`orca-end-run.ts`).
+ * (`orca-end-run.ts`); `closeIdleTabs` closes, by the same checks, those
+ * recorded for a merged pull request in one of its workspaces, before its
+ * follow-up starts.
  */
 import type { HolderPolicy } from "../../../shared/orca-workspace/holder.ts";
 import { realpathSync } from "node:fs";
@@ -59,7 +61,7 @@ import {
   openPullRequestWorkspace,
 } from "./orca-open.ts";
 import { verifyPullRequestWorkspace } from "./orca-pr-workspace.ts";
-import { orcaEndRun } from "./orca-end-run.ts";
+import { orcaCloseIdleTabs, orcaEndRun } from "./orca-end-run.ts";
 import { orcaRetire } from "./orca-retire.ts";
 import { orcaSteer } from "./orca-steer.ts";
 import {
@@ -476,6 +478,15 @@ export function orcaRuntime(
         ),
         undefined,
         signal,
+      ),
+    closeIdleTabs: (subjects, path, timeoutMs) =>
+      orcaCloseIdleTabs(
+        { subjects, worktree: path },
+        orcaCommandOrInstalled(process.env),
+        Math.min(
+          timeoutMs ?? deadlines.runtimeTimeoutMs,
+          deadlines.runtimeTimeoutMs,
+        ),
       ),
   };
 }
