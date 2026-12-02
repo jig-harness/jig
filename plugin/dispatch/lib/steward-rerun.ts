@@ -69,9 +69,6 @@ export type RerunResult =
       comment: Outcome<void, "refused">;
     };
 
-/** The reads one record may cost beyond the pull request's check history: the run with its jobs, and the failed log. */
-export const STEWARD_RERUN_READS = 3;
-
 const FAILED = new Set([
   "failure",
   "timed_out",
@@ -188,73 +185,101 @@ export function rerunAnnouncement(
   );
 }
 
-/** Check a kept `rerun-checks` record against today's facts, and re-run the run's failed jobs when every guard holds. */
-export async function applyRerunChecks(
+/** A read's answer: the value, or the result that ends the check (no read allowance, or a failed read). */
+type Step<T> = { ok: true; value: T } | { ok: false; result: RerunResult };
+
+function step<T>(read: Outcome<T, "unreadable"> | null): Step<T> {
+  if (read === null) return { ok: false, result: roomless() };
+  return read.ok ? read : { ok: false, result: unread(read.failure) };
+}
+
+/** Why the run's failure passes, read from the forge: the history first, then the failed log; `null` reads it as a regression. */
+async function passingWhy(
   input: RerunInput,
+  run: WorkflowRunReading,
+  checks: PullRequestChecks,
+  forge: RerunForge,
+): Promise<Step<RerunWhy | null>> {
+  if (historyPasses(run.failedJobs, checks, input.run))
+    return { ok: true, value: "history" };
+  const log = step(await forge.log(input.run));
+  if (!log.ok) return log;
+  return {
+    ok: true,
+    value: readInfrastructure(log.value).infrastructure
+      ? "infrastructure"
+      : null,
+  };
+}
+
+/** Spend the record on the run and ask the forge for the re-run; a re-run the forge did not take gives the record back. */
+async function rerunOnce(
+  input: RerunInput & { root: string },
+  run: WorkflowRunReading,
+  why: RerunWhy,
   forge: RerunForge,
   nowMs: number,
-): Promise<RerunResult> {
-  const root = input.root ?? stateRoot();
-  const refuse = (reason: string, facts: string): RerunResult => {
-    refuseStewardRecord(input.record, { reason, facts }, root);
-    return { kind: "refused", reason };
-  };
-  const at = `run ${input.run}, PR #${input.pr}`;
-  if (stewardReranRun(input.repo, input.run, root))
-    return refuse("the steward already re-ran this run's failed jobs", at);
-  if (!input.allowed) return { kind: "framed" };
-  const run = await forge.run(input.run);
-  if (run === null) return roomless();
-  if (!run.ok) return unread(run.failure);
-  if (
-    run.value.status !== "completed" ||
-    !FAILED.has(run.value.conclusion ?? "")
-  )
-    return refuse("the run did not end failed", at);
-  const history = await forge.history(input.pr);
-  if (history === null) return roomless();
-  if (!history.ok) return unread(history.failure);
-  const facts = `${at}, head ${run.value.head}`;
-  if (run.value.head !== history.value.head)
-    return refuse("the run's commit is not the pull request's head", facts);
-  let why: RerunWhy | null = historyPasses(
-    run.value.failedJobs,
-    history.value,
+): Promise<RerunResult | "run"> {
+  const reserved = reserveRerun(
+    input.record,
+    input.repo,
     input.run,
-  )
-    ? "history"
-    : null;
-  if (why === null) {
-    const log = await forge.log(input.run);
-    if (log === null) return roomless();
-    if (!log.ok) return unread(log.failure);
-    if (readInfrastructure(log.value).infrastructure) why = "infrastructure";
-  }
-  if (why === null)
-    return refuse(
-      "the failure reads as a regression: no failed job passed elsewhere and the log is not the infrastructure's",
-      facts,
-    );
-  switch (reserveRerun(input.record, input.repo, input.run, nowMs, root)) {
-    case "run":
-      return refuse("the steward already re-ran this run's failed jobs", facts);
-    case "claimed":
-      return { kind: "claimed" };
-  }
+    nowMs,
+    input.root,
+  );
+  if (reserved === "run") return "run";
+  if (reserved === "claimed") return { kind: "claimed" };
   const asked = await forge.rerun(input.run);
   if (!asked.ok) {
-    releaseRerun(input.record, root);
+    releaseRerun(input.record, input.root);
     return {
       kind: "wait",
       reason: `the forge did not take the re-run: ${asked.failure.reason}`,
       failure: asked.failure,
     };
   }
-  const comment = await forge.comment(
-    input.pr,
-    rerunAnnouncement(run.value, why),
-  );
+  const comment = await forge.comment(input.pr, rerunAnnouncement(run, why));
   return { kind: "rerun", why, comment };
+}
+
+const ALREADY = "the steward already re-ran this run's failed jobs";
+
+/** Check a kept `rerun-checks` record against today's facts, and re-run the run's failed jobs when every guard holds. */
+export async function applyRerunChecks(
+  input: RerunInput,
+  forge: RerunForge,
+  nowMs: number,
+): Promise<RerunResult> {
+  const checked = { ...input, root: input.root ?? stateRoot() };
+  const refuse = (reason: string, facts: string): RerunResult => {
+    refuseStewardRecord(input.record, { reason, facts }, checked.root);
+    return { kind: "refused", reason };
+  };
+  const at = `run ${input.run}, PR #${input.pr}`;
+  if (stewardReranRun(input.repo, input.run, checked.root))
+    return refuse(ALREADY, at);
+  if (!input.allowed) return { kind: "framed" };
+  const run = step(await forge.run(input.run));
+  if (!run.ok) return run.result;
+  if (!endedFailed(run.value)) return refuse("the run did not end failed", at);
+  const history = step(await forge.history(input.pr));
+  if (!history.ok) return history.result;
+  const facts = `${at}, head ${run.value.head}`;
+  if (run.value.head !== history.value.head)
+    return refuse("the run's commit is not the pull request's head", facts);
+  const why = await passingWhy(input, run.value, history.value, forge);
+  if (!why.ok) return why.result;
+  if (why.value === null)
+    return refuse(
+      "the failure reads as a regression: no failed job passed elsewhere and the log is not the infrastructure's",
+      facts,
+    );
+  const result = await rerunOnce(checked, run.value, why.value, forge, nowMs);
+  return result === "run" ? refuse(ALREADY, facts) : result;
+}
+
+function endedFailed(run: WorkflowRunReading): boolean {
+  return run.status === "completed" && FAILED.has(run.conclusion ?? "");
 }
 
 function roomless(): RerunResult {
