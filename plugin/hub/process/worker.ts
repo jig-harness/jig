@@ -14,6 +14,7 @@ import { createStorage } from "../storage/storage.ts";
 import type { JobModule } from "./jobs.ts";
 import { processObservability } from "./observability.ts";
 import { openHubSqlite } from "./sqlite.ts";
+import { outboundPort } from "./outbound.ts";
 import type {
   RunMessage,
   WorkerData,
@@ -44,18 +45,12 @@ else {
       runSoon: async () => unsupported("schedule a job"),
       cancel: async () => unsupported("schedule a job"),
     },
-    outbound: {
-      call: async () => ({
-        ok: false,
-        failure: {
-          code: "unreachable",
-          reason: "the hub has no outbound transport yet",
-        },
-      }),
-    },
+    outbound: outboundPort(data),
   };
   const module = (await import(data.jobs)) as JobModule;
-  const handlers = module.jobHandlers(ports, sqlite);
+  const handlers = module.jobHandlers(ports, sqlite, {
+    githubApp: data.app != null,
+  });
   port.on("message", async (message: RunMessage) => {
     const handler = handlers.get(message.job);
     const ran =
