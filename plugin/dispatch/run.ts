@@ -381,7 +381,8 @@ async function finishWrapper(record: LaunchRecord): Promise<void> {
         ended?.report != null &&
         ended.state.kind === "ended" &&
         ended.state.exit.code === 0 &&
-        ended.state.exit.signal === null
+        ended.state.exit.signal === null &&
+        (ended.result === null || ended.result === "done")
       )
         removeProcessSpool(record.id);
     } catch (error) {

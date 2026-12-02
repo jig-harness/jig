@@ -806,6 +806,7 @@ async function settleFinalCiVerdict(
     return stopFinalCi(
       "check final CI",
       `fresh non-reviewer CI verdict: ${finalVerdict || "unknown"}`,
+      finalVerdict === "unknown" ? "read" : undefined,
     );
   }
   // DEFERRED from above (widened by the required-check handling
