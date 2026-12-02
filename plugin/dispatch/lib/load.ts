@@ -61,6 +61,8 @@ export interface LoadState {
   reading: LoadReading;
   accounts: AccountsReading;
   reservations: LineLoad["reservations"];
+  /** Memory reserved by earlier launches beyond the usage this tick measured. */
+  outstandingBytes: number;
   /** The memory reserved by the launches this tick admitted so far. */
   spentBytes: number;
   /** The account slots this tick's admitted launches took. */
@@ -125,11 +127,8 @@ export function loadState(
     reading,
     accounts,
     reservations: reservationsOf(settings, samples),
-    // A record can hold a launch between ticks before its process has made
-    // the host reading reflect its reservation.  Keep that reservation in
-    // the next tick's admission state rather than spending the same headroom
-    // again.
-    spentBytes: outstandingBytes,
+    outstandingBytes,
+    spentBytes: 0,
     spentSlots: 0,
     holds: [],
   };
@@ -152,11 +151,12 @@ function memory(
   const total = state.reading.totalBytes;
   if (available === null || !(total > 0)) return null;
   const floor = total * state.settings.memoryFree;
+  const reserved = state.outstandingBytes + state.spentBytes;
   return {
     floor,
     usable: total - floor,
-    used: total - available + state.spentBytes + extra,
-    available: available - state.spentBytes,
+    used: total - available + reserved + extra,
+    available: available - reserved,
   };
 }
 
@@ -600,7 +600,7 @@ export function holdsBefore(
   return `the host's load holds it: ${refused.detail}`;
 }
 
-/** What the tick reports: the gauges as they were read, the load factor, the reservations and the holds. */
+/** The gauges with outstanding reservations at the start of the tick, and the holds it recorded. */
 export function loadReport(state: LoadState): LineLoad {
   const read = gauges({ ...state, spentBytes: 0, spentSlots: 0 }, true);
   const top = factorOf(read);

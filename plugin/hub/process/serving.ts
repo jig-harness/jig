@@ -8,6 +8,7 @@
  * with the front's secret.
  */
 import { ok, type Outcome } from "../../shared/outcome.ts";
+import type { HostIdentity } from "../core/host-crypto.ts";
 import type { HubPorts } from "../core/ports.ts";
 import type { ServingPort } from "../core/serving.ts";
 import {
@@ -55,6 +56,7 @@ export function processServing(
   settings: Pick<HubSettings, "host" | "webhooks" | "feed">,
   ports: Pick<HubPorts, "clock" | "observability">,
   onBound: (listeners: readonly BoundListener[]) => void,
+  hostIdentity?: HostIdentity,
 ): ServingPort {
   return {
     serve: async (context, handlers) => {
@@ -66,7 +68,11 @@ export function processServing(
       for (const bind of binds.value) {
         const started = startListener(
           ports,
-          { ...bind, handler: handlers[bind.name] },
+          {
+            ...bind,
+            handler: handlers[bind.name],
+            ...(bind.name === "host" && hostIdentity ? { hostIdentity } : {}),
+          },
           context.signal,
         );
         if (!started.ok) {

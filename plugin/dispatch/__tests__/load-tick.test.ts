@@ -12,6 +12,7 @@ import { afterEach, describe, expect, it } from "bun:test";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts";
+import { thisHost } from "../../shared/liveness.ts";
 import type { LineSnapshot } from "../lib/dashboard-contract.ts";
 import type { TickReceipt } from "../receipts.ts";
 import {
@@ -23,8 +24,18 @@ import {
   type World,
   world,
 } from "./fixtures.ts";
-import { account, machineFile } from "./launch-fixtures.ts";
+import {
+  account,
+  claimed,
+  earlierRecord,
+  machineFile,
+} from "./launch-fixtures.ts";
 import { withOrigin } from "./pickup-fixtures.ts";
+import {
+  claimState,
+  UNCONFIRMED_CLEANUP,
+  uncertainCleanupState,
+} from "../lib/launch-supervision.ts";
 import type { ReadRecord } from "../lib/launches.ts";
 import { loadState } from "../lib/load.ts";
 import { LOAD_DEFAULTS } from "../lib/load-config.ts";
@@ -68,7 +79,7 @@ function host(w: World, left: number): Record<string, string> {
       lockWaiters: 0,
     }),
   );
-  return { JIG_DISPATCH_LOAD_READING: path };
+  return { JIG_DISPATCH_LOAD_READING: path, LOCK_ROOT: w.root };
 }
 
 function git(w: World, ...args: string[]): void {
@@ -127,6 +138,38 @@ function windowsReading(): LoadReading {
   };
 }
 
+function linuxLoad(sessions: ReadonlyArray<[string, number]> = []): {
+  reading: LoadReading;
+  load: ReturnType<typeof loadState>;
+} {
+  const reading: LoadReading = {
+    ...windowsReading(),
+    platform: "linux",
+    sessions: new Map(sessions),
+  };
+  return {
+    reading,
+    load: loadState(
+      LOAD_DEFAULTS,
+      reading,
+      { held: 1, capacity: 4 },
+      new Map(),
+    ),
+  };
+}
+
+function reservationFor(
+  state: ReadRecord["state"],
+  path = "/ws",
+  sessions: ReadonlyArray<[string, number]> = [],
+): number {
+  const { reading, load } = linuxLoad(sessions);
+  const records = [
+    { record: { action: "rearm", workspace: { id: path, path } }, state },
+  ] as ReadRecord[];
+  return outstandingReservations(records, reading, load);
+}
+
 describe("jig dispatch reads the host's load each tick", () => {
   it("keeps the dispatcher's host-reading override beside a filtered launch environment", () => {
     const own = { JIG_DISPATCH_LOAD_READING: "/fixture.json", LOCK_ROOT: "/a" };
@@ -171,6 +214,102 @@ describe("jig dispatch reads the host's load each tick", () => {
       },
     ] as ReadRecord[];
     expect(outstandingReservations(records, reading, load)).toBe(1.5 * GIB);
+  });
+
+  it("reserves the unrepresented memory of pending, live and unjudged launches", () => {
+    const here = thisHost();
+    const process = {
+      ...here,
+      pid: 123,
+      start: "1",
+      claimedAt: "2026-10-30T20:00:00.000Z",
+    };
+    const sessions: Array<[string, number]> = [
+      ["/alive", 0.5 * GIB],
+      ["/unknown", GIB],
+    ];
+    const uncertainUnjudged = uncertainCleanupState(
+      {
+        ...process,
+        supervision: { supervisor: process, child: null, uncertain: true },
+      },
+      [],
+      here,
+    );
+    expect(uncertainUnjudged).toMatchObject({
+      kind: "unknown",
+      unjudged: true,
+    });
+    if (uncertainUnjudged === null)
+      throw new Error("expected uncertain cleanup state");
+    const cases: Array<[string, ReadRecord["state"], number]> = [
+      ["/pending", { kind: "pending" }, 1.5],
+      ["/alive", { kind: "alive", process }, 1],
+      [
+        "/unknown",
+        {
+          kind: "unknown",
+          reason: UNCONFIRMED_CLEANUP,
+          process,
+          liveProcess: process,
+        },
+        0.5,
+      ],
+      ["/unread", claimState(process, null, here), 1.5],
+      [
+        "/handoff",
+        claimState(
+          { ...process, supervision: { supervisor: null, child: null } },
+          [],
+          here,
+        ),
+        1.5,
+      ],
+      ["/uncertain-unjudged", uncertainUnjudged, 1.5],
+    ];
+    for (const [path, state, expectedGiB] of cases) {
+      expect(reservationFor(state, path, sessions)).toBe(expectedGiB * GIB);
+    }
+  });
+
+  it("releases memory for dead unknown launches with no workspace RSS and keeps it while workspace RSS remains", () => {
+    const here = thisHost();
+    const process = {
+      ...here,
+      pid: 123,
+      start: "1",
+      claimedAt: "2026-10-30T20:00:00.000Z",
+    };
+    const uncertain = uncertainCleanupState(
+      {
+        ...process,
+        supervision: { supervisor: process, child: process, uncertain: true },
+      },
+      [],
+      here,
+    );
+    expect(uncertain).toMatchObject({
+      kind: "unknown",
+      unjudged: true,
+      recordedProcessesGone: true,
+    });
+    const unconfirmed = claimState(
+      { ...process, supervision: { supervisor: process, child: process } },
+      [],
+      here,
+    );
+    expect(unconfirmed).toMatchObject({
+      kind: "unknown",
+      reason: UNCONFIRMED_CLEANUP,
+    });
+    expect(
+      unconfirmed.kind === "unknown" && unconfirmed.unjudged,
+    ).toBeUndefined();
+    if (uncertain === null) throw new Error("expected uncertain cleanup state");
+    for (const state of [uncertain, unconfirmed]) {
+      expect(reservationFor(state, "/ws")).toBe(0);
+      expect(reservationFor(state, "/ws", [["/ws", 0.5 * GIB]])).toBe(1 * GIB);
+    }
   });
 
   it("carries each gauge, the load factor and the gauge that binds on the receipt and the line", async () => {
@@ -254,6 +393,40 @@ describe("jig dispatch reads the host's load each tick", () => {
     expect(receipt.load?.holds).toEqual([]);
   });
 
+  it("admits a pickup with enforcement behind dead unknown drive records from both cleanup paths", async () => {
+    const w = fixture(["pickup"], { enforce: true });
+    const dead = { ...thisHost(), pid: 2147483647, start: "1" };
+    for (let i = 0; i < 9; i++) {
+      const id = `20261030T200000Z-0000000${i}`;
+      earlierRecord(w, {
+        id,
+        account: "retired",
+        runtime: "process",
+        pr: 20 + i,
+        workspace: { id, path: join(w.root, id) },
+      });
+      claimed(w, id, {
+        ...dead,
+        claimedAt: "2026-10-30T20:00:00.000Z",
+        supervision: {
+          supervisor: dead,
+          child: dead,
+          ...(i % 2 === 0 ? { uncertain: true as const } : {}),
+        },
+      });
+    }
+    // Give validation enough slots so memory is the only possible hold here.
+    const receipt = await tick(w, {
+      ...host(w, 8 * GIB),
+      LOCK_STATIC_SLOTS: "1",
+      LOCK_SLOTS: "6",
+    });
+    expect(launches(receipt)).toMatchObject([
+      { action: "pickup", target: "#12", outcome: "launched" },
+    ]);
+    expect(receipt.load?.holds).toEqual([]);
+  });
+
   for (const enforce of [false, true]) {
     it(`admits an idle host without charging a run's execution to lock waiting (enforce=${enforce})`, async () => {
       const w = fixture(["pickup"], { enforce, validation: 0.4 });
@@ -297,6 +470,8 @@ describe("jig dispatch reads the host's load each tick", () => {
     });
     const receipt = await tick(w, {
       ...host(w, 12 * GIB),
+      LOCK_SLOTS: "1",
+      LOCK_STATIC_SLOTS: "1",
       LOCK_TIMEOUT: "10800",
     });
     expect(receipt.load?.binds).toBe("validation");

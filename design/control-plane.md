@@ -480,6 +480,11 @@ the file modes are not.
 | Structured logs | 14 days | Long enough to read back a week's incident |
 | The audit trail (enrollment, approval, scope changes, revocation, rotations) | 1 year | Who allowed what, after the fact |
 
+The enrollment and reporting slice uses a copy's last accepted revision as
+the retention clock. A copy expires after 30 days, or 7 days after its
+incarnation was superseded when that comes sooner. The world view supplies
+the verified closing time for close-based retention.
+
 At the target load the per-repository body budget, together with the other
 retention rows, bounds each repository partition under about 200 megabytes and
 each host partition under about 100, and the directory under
@@ -506,7 +511,13 @@ port.
   only a person who can act as that user approves; on the Cloudflare adapter
   it is a call through the identity front by a person the hub's settings
   name as an administrator. Each approval is recorded in the audit trail
-  with the approver and the time.
+  with the approver and the time. The approval signs a grant for the
+  approved scope and the joining host's public key. The host retrieves the
+  grant using a separate private polling token and redeems it once. The hub
+  encrypts the credentials to that host key, so seeing a grant or its
+  encrypted answer does not give another host the credentials. The host
+  verifies each answer against the fingerprint supplied by the administrator
+  through a trusted channel before saving the setting or its credential.
 - **A host credential lives 90 days.** The host receives a credential of
   its own and keeps it in its state folder, readable only by its user; the
   hub keeps only its hash. `hello` hands a host a new credential in the
