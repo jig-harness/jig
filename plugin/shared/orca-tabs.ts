@@ -453,6 +453,36 @@ export async function closeLaunchTabs(
   return ended;
 }
 
+/**
+ * Close the run tabs recorded for `subject` in `worktree`, whatever run
+ * opened them, by the idle checks `closeRunTab` makes, through `orca` (the
+ * caller's own command, never the one the record carries); a tab whose
+ * shell is gone keeps its record, as the terminal may still show. For a
+ * subject whose runs are over: a merged pull request's earlier pickup or
+ * drive, which holds its follow-up back while its tab stays. Returns one
+ * entry per tab it looked at; none when no tab is recorded there.
+ */
+export async function closeSubjectTabs(
+  run: { worktree: string; subject: string },
+  orca: string,
+  deps: Pick<RunTabDeps, "root" | "orca" | "table">,
+  until: number = Number.POSITIVE_INFINITY,
+): Promise<{ tab: RunTab; outcome: CloseOutcome }[]> {
+  const worktree = treePath(run.worktree);
+  const ended: { tab: RunTab; outcome: CloseOutcome }[] = [];
+  for (const tab of readRunTabs(deps.root).filter(
+    (t) => t.worktree === worktree && t.subject === run.subject,
+  ))
+    ended.push({
+      tab,
+      outcome:
+        currentMs() >= until
+          ? "out of time"
+          : await closeRunTab({ ...tab, orca }, deps, until, undefined, true),
+    });
+  return ended;
+}
+
 const POLL_MS = 250;
 
 const SELF = import.meta.path;

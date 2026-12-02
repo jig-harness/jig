@@ -7,7 +7,10 @@
  * that binds an interactive session. For each one:
  *
  * 1. the fresh read: still no trusted marker on the pull request, no
- *    running session joined to it;
+ *    running session joined to it (a need the plan raised for a joined
+ *    workspace's unreportable terminals gives way to the follow-up once
+ *    closing the idle run tabs Jig left there for the pull request clears
+ *    them, `followup-run-tabs.ts`, as a replay's read does);
  * 2. admit an account with a free slot and no wall, as a drive's pass is
  *    admitted (under the pass deadline it runs under), and check that the
  *    wrapper's environment resolves to that account's identity;
@@ -63,6 +66,12 @@ import {
 import { changedAtField } from "../launch-record-options.ts";
 import { retryable, stuckAction } from "../stuck-launches.ts";
 import { followupUnreportedNeed } from "../followup-unreported.ts";
+import {
+  type CloseTabs,
+  holdingAfterTabs,
+  releaseHeldFollowups,
+  withRunTabs,
+} from "../followup-run-tabs.ts";
 import { pullUrl } from "../forge.ts";
 import { narrowedClasses, offeredField } from "../routine-questions.ts";
 import {
@@ -118,6 +127,8 @@ export interface FollowupContext {
   holdReason?: (pr: number) => Promise<Outcome<string | null>>;
   /** The shared records the marker is posted and read through. */
   shared: SharedContext;
+  /** The runtime's closer of a subject's idle run tabs in one workspace, within the tick's time; absent where the runtime opens none (`followup-run-tabs.ts`). */
+  closeTabs?: CloseTabs;
   /** The repository's configuration as the tick read it, for the `followup` row of `routing.stages`; none keeps the agent's own model. */
   values?: Record<string, unknown>;
 }
@@ -550,6 +561,7 @@ async function replaySafety(
   repo: RepoTarget,
   ctx: FollowupContext,
   record: Marked,
+  runTabs: string[],
 ): Promise<ReplaySafety> {
   const hold = await heldNow(ctx, record.pr);
   if (hold !== null) return { wait: hold };
@@ -560,7 +572,7 @@ async function replaySafety(
   if (!claims.ok) return { wait: claims.failure.reason };
   const lost = markerLost(record, claims.value);
   if (lost !== null) return { never: lost };
-  return sessionsFree(ctx, record.pr);
+  return sessionsFree(ctx, record.pr, runTabs);
 }
 
 /** Why the record's own marker no longer holds its follow-up for it; `null` while it does. */
@@ -578,19 +590,20 @@ function markerLost(
   return first.says.value.end === null ? null : `${own} already carries an end`;
 }
 
-/** Whether no session is joined to the pull request, read afresh. */
+/**
+ * Whether no session is joined to the pull request, read afresh once the
+ * idle run tabs its earlier runs left are closed; each tab looked at is
+ * added to `runTabs`.
+ */
 async function sessionsFree(
   ctx: FollowupContext,
   pr: number,
+  runTabs: string[],
 ): Promise<ReplaySafety> {
-  let sessions: SessionsReport;
-  try {
-    sessions = await ctx.sessions();
-  } catch (error) {
-    return { wait: `the runtime cannot be read again: ${failureText(error)}` };
-  }
+  const read = await holdingAfterTabs(ctx.sessions, pr, ctx.closeTabs);
+  runTabs.push(...read.lines);
+  const { sessions, held } = read;
   const joined = (w: { prs: number[] }): boolean => w.prs.includes(pr);
-  const held = holding(sessions, joined);
   if (held.kind === "unknown")
     return held.workspace === undefined
       ? { wait: held.reason }
@@ -598,7 +611,7 @@ async function sessionsFree(
   // A terminal the runtime cannot report beside a joined workspace is an
   // uncertainty, not a verdict, even when a reported agent is working: wait
   // for it to clear rather than marking the record never replayable.
-  const unread = sessions.ok
+  const unread = sessions?.ok
     ? sessions.workspaces.find((w) => joined(w) && w.unverifiableTerminals > 0)
     : undefined;
   if (unread !== undefined)
@@ -661,7 +674,8 @@ async function retryMarked(
       });
       continue;
     }
-    const safety = await replaySafety(repo, ctx, record);
+    const runTabs: string[] = [];
+    const safety = await replaySafety(repo, ctx, record, runTabs);
     if (safety !== null && "never" in safety) {
       record.noReplay = safety.never;
       writeRecord(record, state.root);
@@ -687,7 +701,11 @@ async function retryMarked(
         : { detail: safety.wait, waitsOn: "admission" as const };
     const current = underCurrentPolicy(record, ctx);
     const outcome = await replay(state, current, action, blocked);
-    report.launches.push(headless(outcome, record));
+    const replayed = headless(outcome, record);
+    report.launches.push({
+      ...replayed,
+      detail: withRunTabs(replayed.detail, runTabs.join("; ")),
+    });
   }
   return held;
 }
@@ -744,6 +762,9 @@ export async function applyFollowups(
   ctx: FollowupContext,
 ): Promise<void> {
   await applyReleases(state, repo, report, ctx);
+  await releaseHeldFollowups(report, ctx.sessions, ctx.closeTabs, () =>
+    outOfTime(state),
+  );
   const wanted = report.actions.filter(
     (a) => a.stage === "followup" && !isRelease(a),
   );
@@ -763,6 +784,12 @@ export async function applyFollowups(
       report.launches.push(
         waits(action, `launch record ${holder} still holds its follow-up`),
       );
-    else report.launches.push(await launchOne(state, repo, action, ctx));
+    else {
+      const launched = await launchOne(state, repo, action, ctx);
+      report.launches.push({
+        ...launched,
+        detail: withRunTabs(launched.detail, action.evidence.runTabs),
+      });
+    }
   }
 }

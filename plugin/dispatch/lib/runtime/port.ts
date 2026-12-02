@@ -354,6 +354,25 @@ export interface SessionRuntime {
     timeoutMs?: number,
     signal?: AbortSignal,
   ): Promise<RuntimeReceipt>;
+  /**
+   * Close the idle run tabs Jig recorded for `subject` (`pr:<n>`) in the
+   * workspace at `path`, by the run-tab idle checks: only the recorded
+   * terminal, only while its recorded shell is alive with no child process,
+   * nothing when the process table does not read. For a merged pull
+   * request's follow-up, which those tabs would otherwise hold back. A
+   * runtime that opens no run tabs leaves it out.
+   */
+  closeIdleTabs?(
+    subject: string,
+    path: string,
+    timeoutMs?: number,
+  ): Promise<TabsClosed>;
+}
+
+/** What `closeIdleTabs` did: how many tabs it closed, and one line per tab it looked at. */
+export interface TabsClosed {
+  closed: number;
+  lines: string[];
 }
 
 /**

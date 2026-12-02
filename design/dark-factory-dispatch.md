@@ -1342,9 +1342,25 @@ workspace's terminals are unreported (an idle shell or an editor looks the
 same as an agent the runtime cannot see), a notification, being only a
 message, still goes out, as it does beside a running session, so a stopped
 or parked drive and a stopped pickup stay on the line's needs; and a
-drive's re-arm or takeover becomes a person's need that names the
-workspace: closing the terminals that run no agent lets the next tick act
-on it.
+drive's re-arm or takeover, and a merged pull request's follow-up, becomes
+a person's need that names the workspace: closing the terminals that run
+no agent lets the next tick act on it. A follow-up's need is often held
+only by a [run tab](../plugin/gc/README.md#run-tabs) Jig itself left
+there, the tab of the pull request's pickup or drive that parked for a
+person or was killed before its end. So before it starts or replays a
+follow-up, `--apply` closes the run tabs Jig recorded for that pull
+request (subject `pr:<n>`) in each joined workspace whose terminals the
+runtime cannot report, by the run tabs' own idle checks (only the
+recorded terminal, never its whole tab; only while its recorded shell is
+alive with no child process; nothing when the process table does not
+read), then reads the runtime again, and starts the follow-up in the
+need's place when that read finds no unreported terminal and no agent
+working. The follow-up's evidence and its launch's detail in the receipt
+name the tabs it closed. A terminal Jig did not record, a recorded tab
+whose shell runs a command and an agent the runtime reports working hold
+the follow-up as before, and the need stays, naming the tabs looked at
+(`plugin/dispatch/lib/followup-run-tabs.ts`). The plan reads no process
+table, so a report-only tick still shows the need.
 
 ### The tick reports by default and acts only with `--apply`
 

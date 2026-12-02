@@ -291,7 +291,15 @@ if (args[0] === "terminal" && args[1] === "create") {
 }
 if (args[0] === "terminal" && args[1] === "close") {
   if (fs.existsSync(F + "/orca-close-fail")) { process.stdout.write(JSON.stringify({ ok: false, error: { code: "refused" } })); process.exit(1); }
-  answer({ close: { handle: args[args.indexOf("--terminal") + 1] } });
+  const handle = args[args.indexOf("--terminal") + 1];
+  // A terminal orca-terminal-paths.json places in a workspace leaves that workspace's unreportable terminals as it closes.
+  const placed = fs.existsSync(F + "/orca-terminal-paths.json") ? JSON.parse(fs.readFileSync(F + "/orca-terminal-paths.json", "utf8"))[handle] : undefined;
+  if (placed !== undefined) {
+    const ps = JSON.parse(fs.readFileSync(F + "/orca-ps.json", "utf8"));
+    for (const row of ps.worktrees.filter((w) => w.path === placed)) row.unverifiableTerminalCount = Math.max(0, row.unverifiableTerminalCount - 1);
+    fs.writeFileSync(F + "/orca-ps.json", JSON.stringify(ps));
+  }
+  answer({ close: { handle } });
 }
 if (args[0] === "terminal" && args[1] === "show")
   answer({ terminal: { handle: args[args.indexOf("--terminal") + 1], tabId: "tab-1", leafId: "leaf-1" } });
