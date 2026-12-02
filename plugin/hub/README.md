@@ -3,16 +3,16 @@
 **What problem this solves.** Several machines that dispatch the same
 repositories each read the forge and the tracker for themselves, and none
 sees what the others are doing. The [hub](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md) is an optional
-service they enroll in: it keeps one view of the forge and the tracker for
-all of them. Without it, every host dispatches alone, as it does today;
-nothing here is needed for that. The design is
+service they enroll in. It receives each host's reports for a shared view
+of their work. Each host can dispatch directly when its hub is unavailable.
+The design is
 [design/control-plane.md](https://github.com/jig-harness/jig/blob/main/design/control-plane.md).
 
 This page is for the person who runs a hub on their own machine, with the
 process adapter: `jig hub serve` on Bun, its database a SQLite file. It
-covers setting it up, receiving webhooks from GitHub and Linear, upgrading
-it, backing it up, rotating its secrets and recovering it after a
-compromise. Enrolling hosts comes in a later release.
+covers setting it up, enrolling hosts, receiving webhooks from GitHub and
+Linear, upgrading it, backing it up, rotating its secrets and recovering it
+after a compromise.
 
 ## What runs
 
@@ -25,11 +25,41 @@ own paths:
 | Webhooks | `/webhooks/<source>`, and 404 to everything else | `webhooks.listen`; a [tunnel](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md) publishes this path and nothing else |
 | Feed | the page and the change feed | a Unix socket only the front's user may open, or loopback with a secret the [private-network front](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md) adds |
 
-Its background work (trimming old rows, the webhook [redrive](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md),
-and later the reconciliation sweep) runs as scheduled jobs. Each job's next run is kept in the database,
+Its background work (trimming old rows, backing up enrollments, the webhook
+[redrive](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md), and later
+the reconciliation sweep) runs as scheduled jobs. Each job's next run is kept
+in the database,
 so a restarted hub runs it when it was due, and every run happens in a
 worker thread with its own database connection: a long run never delays a
 webhook's acknowledgement or a host's call.
+
+## Enrolling a dispatcher
+
+On the hub, run `jig hub status` as its OS user and give the joining
+operator the displayed fingerprint over a trusted channel. The dispatcher
+host runs `jig hub join https://hub.example.net --fingerprint FINGERPRINT`.
+For a remote host, set up a private HTTPS front that forwards `/v1/`
+to the process adapter's loopback HTTP listener. Keep that front
+off the public webhook tunnel. The process adapter counts join attempts
+by the peer address it sees, so hosts behind one front share its limit.
+A same-machine test can use the listener's HTTP loopback address directly.
+
+The join command asks for the repositories in the dispatcher's machine
+file and the tracker namespaces listed under `serve_defaults`. It shows
+a short code. On the hub, run
+`jig hub approve CODE` as the hub's user. Check the displayed host,
+calling address and requested scope, then enter the fingerprint displayed
+on the joining host to approve it.
+The approval grants the displayed repositories and tracker queues and is
+recorded in the audit trail. The waiting host receives its credentials,
+then saves the pinned address in its machine file.
+
+`jig hub status` lists the host ID and its scope. Pass that ID to
+`jig hub revoke HOST` on the hub to end the host's access.
+`jig hub leave` removes the dispatcher's local enrollment. If the hub
+serves from a custom settings file, pass the same `--settings` path to
+its administrative commands. Dispatchers keep working directly if their hub
+cannot be reached or its identity cannot be verified.
 
 ## Setting it up
 
@@ -315,17 +345,19 @@ an upgrade when you want the image built before the job restarts.
 
 ## Backups
 
-The database is one SQLite file, `hub.sqlite`, in the database directory.
-Until the hub has its own backup command, copy it consistently with
-SQLite's online backup, as the hub's user:
+The hub backs up its identity key, enrollments and their audit trail
+daily. Run `jig hub backup` as the hub's user to write a backup immediately.
+The command prints the path to `enrollment-backup.sqlite` in the configured
+database directory. Keep a copy off the hub in storage accessible only to
+its operator. The backup holds the private identity key and credential
+hashes. The settings file is backed up separately, encrypted.
 
-```sh
-sqlite3 ~/.jig/hub/data/hub.sqlite ".backup '/backups/hub-$(date +%F).sqlite'"
-```
-
-or stop the job, copy the directory and start it again. Most of what the
-hub holds comes back on its own from the forge and the tracker; the
-settings file, which holds its secrets, is backed up apart, encrypted.
+Copied report bodies expire 30 days after their last accepted revision,
+including active copies whose bodies have stayed the same. A host's
+previous incarnation expires after 7 days when its replacement begins
+reporting. The hub keeps each active incarnation's last revision numbers
+so late requests still get the right replay decision. A restored hub
+requests a replay of retained records.
 
 ## Rotation
 
@@ -354,13 +386,12 @@ GitHub.
 
 ## Recovering from a compromise
 
-The shipped hub has no enrollment, identity-key or host-approval commands
-yet. Stop a suspected hub with
-`jig uninstall hub --machine --yes`; it removes the job and stops the running
-process while keeping the database for investigation. Rotate the webhook
-secrets (`jig hub rotate webhook`, with `--secret-stdin` for Linear, then
-`--finish` at once) and the App's
-private key, rotate other credentials in the services that issued them,
-preserve the database and settings file as evidence, then reinstall the hub after the affected settings have been
-replaced. Host enrollment and recovery audit records arrive with those
-features.
+Stop a suspected hub with `jig uninstall hub --machine --yes`; it removes
+the job and stops the running process while keeping the database for
+investigation. Preserve the database, settings file and enrollment audit
+trail as evidence. Rotate the webhook secrets (`jig hub rotate webhook`,
+with `--secret-stdin` for Linear, then `--finish` at once), the App's
+private key, and any other credentials in the services that issued them,
+then reinstall the hub after the affected settings have been replaced. If
+the hub identity key was exposed, enroll every host against a freshly
+initialized hub and verify its new fingerprint through a trusted channel.

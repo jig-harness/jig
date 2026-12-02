@@ -14,6 +14,7 @@
  */
 import { Database, SQLiteError } from "bun:sqlite";
 import { join } from "node:path";
+import { dropped } from "../../shared/dropped.ts";
 import { attempt, type Outcome } from "../../shared/outcome.ts";
 import type { ThrownClass } from "../storage/storage.ts";
 import {
@@ -129,7 +130,13 @@ export function openHubSqlite(path: string): Outcome<HubSqlite, "unavailable"> {
     },
   );
   if (!ready.ok) {
-    client.close();
+    const closed = attempt(
+      "unavailable",
+      "closing the unprepared hub database",
+      () => client.close(),
+    );
+    if (!closed.ok)
+      dropped(closed.failure, "the preparation failure is preserved");
     return ready;
   }
   let closed = false;

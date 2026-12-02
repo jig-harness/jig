@@ -58,6 +58,7 @@ export interface RetentionRule {
   readonly table: string;
   readonly column: string;
   readonly keepMs: number;
+  readonly partitionKind?: "directory" | "host";
 }
 
 /** Every table's retention rule. */
@@ -66,6 +67,36 @@ const RETENTION_RULES: readonly RetentionRule[] = [
     table: "in_flight_reads",
     column: "deadline_at",
     keepMs: RETENTION.inFlightReadAfterDeadline,
+  },
+  {
+    table: "hub_joins",
+    column: "expires_at",
+    keepMs: 0,
+    partitionKind: "directory",
+  },
+  {
+    table: "hub_join_attempts",
+    column: "received_at",
+    keepMs: HOUR_MS,
+    partitionKind: "directory",
+  },
+  {
+    table: "hub_enrollment_audit",
+    column: "occurred_at",
+    keepMs: RETENTION.auditTrail,
+    partitionKind: "directory",
+  },
+  {
+    table: "hub_reports",
+    column: "reported_at",
+    keepMs: RETENTION.hostRecordCopies,
+    partitionKind: "host",
+  },
+  {
+    table: "hub_reports",
+    column: "retired_at",
+    keepMs: 7 * DAY_MS,
+    partitionKind: "host",
   },
   {
     table: "webhook_deliveries",
@@ -169,6 +200,24 @@ function after(
     : position(partitions, rules, { partition: at.partition, rule: rules });
 }
 
+function trimRule(
+  ports: Pick<HubPorts, "clock" | "storage">,
+  unit: UnitContext,
+  partition: string,
+  rule: RetentionRule,
+  chunk: number,
+  kind: "directory" | "host" | "repository",
+) {
+  if (rule.partitionKind && rule.partitionKind !== kind)
+    return Promise.resolve(ok({ deleted: 0 }));
+  return ports.storage.run(unit, partition, trimExpired, {
+    table: rule.table,
+    column: rule.column,
+    before: ports.clock.now() - rule.keepMs,
+    limit: chunk,
+  });
+}
+
 /**
  * The trimming job's handler: one run walks every partition and rule from
  * its stored position, a chunk of rows a step, under the job's lease (kept
@@ -226,16 +275,13 @@ export function trimmingHandler(
             : ok({ progress: past, done: false });
         }
         const rule = rules[at.rule] as RetentionRule;
-        const trimmed = await ports.storage.run(
+        const trimmed = await trimRule(
+          ports,
           unit,
           at.partition,
-          trimExpired,
-          {
-            table: rule.table,
-            column: rule.column,
-            before: ports.clock.now() - rule.keepMs,
-            limit: chunk,
-          },
+          rule,
+          chunk,
+          parsed.value.kind,
         );
         if (!trimmed.ok) return trimmed;
         // A full chunk may leave more: the same position runs again.
