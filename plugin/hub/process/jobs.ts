@@ -12,11 +12,18 @@ import { Defect, failed, ok, type Outcome } from "../../shared/outcome.ts";
 import { DIRECTORY_PARTITION } from "../core/partitions.ts";
 import type { HubPorts } from "../core/ports.ts";
 import type { JobHandler } from "../core/scheduling.ts";
+import { REDRIVE_JOB, redriveHandler } from "../core/redrive.ts";
 import { TRIM_JOB, trimmingHandler } from "../core/trimming.ts";
-import { gt } from "../../shared/vendor/drizzle.mjs";
-import { hubReportCheckpoints, inFlightReads } from "../storage/schema.ts";
+import { APPLY_JOB, applyHandler } from "../core/webhooks.ts";
+import { sql } from "../../shared/vendor/drizzle.mjs";
 import { BACKUP_JOB, backupEnrollment } from "./backup.ts";
 import type { HubSqlite } from "./sqlite.ts";
+
+/** What the worker knows of the hub's setup beyond its ports. */
+export interface JobSetup {
+  /** Whether a GitHub App is configured, which the redrive reads its delivery log as. */
+  readonly githubApp: boolean;
+}
 
 /** What a module of jobs gives the worker and the scheduler. */
 export interface JobModule {
@@ -24,6 +31,7 @@ export interface JobModule {
   jobHandlers(
     ports: HubPorts,
     sqlite: HubSqlite,
+    setup: JobSetup,
   ): ReadonlyMap<string, JobHandler>;
 }
 
@@ -37,22 +45,17 @@ function listBatch(
 ): Outcome<string[], "unavailable"> {
   try {
     return ok(
-      [
-        ...new Set(
-          [inFlightReads, hubReportCheckpoints].flatMap((table) =>
-            sqlite.db
-              .selectDistinct({ partition: table.partition })
-              .from(table)
-              .where(gt(table.partition, after))
-              .orderBy(table.partition)
-              .limit(LISTING_BATCH)
-              .all()
-              .map(({ partition }) => partition),
-          ),
-        ),
-      ]
-        .sort((left, right) => left.localeCompare(right))
-        .slice(0, LISTING_BATCH),
+      sqlite.db
+        .all<{ partition: string }>(
+          sql`select partition from (${sql.join(
+            PARTITIONED.map(
+              (table) =>
+                sql`select distinct partition from ${sql.identifier(table)} where partition > ${after}`,
+            ),
+            sql` union `,
+          )}) order by partition limit ${LISTING_BATCH}`,
+        )
+        .map((row) => row.partition),
     );
   } catch (thrown) {
     const message = thrown instanceof Error ? thrown.message : String(thrown);
@@ -68,15 +71,38 @@ function listBatch(
   }
 }
 
-export const JOB_NAMES: readonly string[] = [TRIM_JOB, BACKUP_JOB];
+export const JOB_NAMES: readonly string[] = [
+  TRIM_JOB,
+  BACKUP_JOB,
+  APPLY_JOB,
+  REDRIVE_JOB,
+];
 
-/** The process store discovers partitions from in-flight reads and report checkpoints.
- * A partition created after the listing is picked up on the next sweep.
+/**
+ * The tables beyond the directory whose rows a retention rule trims in
+ * repository and host partitions: the trimming job's listing reads the
+ * partitions from these. The tables kept in the directory alone (the
+ * admitted-id index, the held issues, the rates) need no listing, since
+ * the directory is always trimmed.
+ */
+const PARTITIONED = [
+  "in_flight_reads",
+  "hub_report_checkpoints",
+  "webhook_deliveries",
+  "webhook_bodies",
+];
+
+/**
+ * The jobs the worker runs. The process store discovers partitions for
+ * trimming from the tables `PARTITIONED` names; a partition created after
+ * the listing is picked up on the next sweep.
  */
 export function jobHandlers(
   ports: HubPorts,
   sqlite: HubSqlite,
+  setup?: JobSetup,
 ): ReadonlyMap<string, JobHandler> {
+  const jobSetup = setup ?? { githubApp: false };
   return new Map<string, JobHandler>([
     [
       BACKUP_JOB,
@@ -86,6 +112,8 @@ export function jobHandlers(
         return backedUp.ok ? ok(undefined) : backedUp;
       },
     ],
+    [APPLY_JOB, applyHandler()],
+    [REDRIVE_JOB, redriveHandler(ports, { configured: jobSetup.githubApp })],
     [
       TRIM_JOB,
       trimmingHandler(ports, {

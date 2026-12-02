@@ -1,4 +1,5 @@
 #!/usr/bin/env bun
+import { failFinalCiRead } from "./lib/driver/failure-kind.ts";
 import { parseCiHoldArgs } from "./lib/ci-hold-args.ts";
 import { waitOnUnobserved } from "./lib/ci-hold-unobserved.ts";
 import { refuseRace, releaseHeldLabel } from "./lib/ci-hold-release.ts";
@@ -101,7 +102,8 @@ function listingStop(cut: ListingCutShort): number {
 
 /** A forge that was not reached is retried later; an answer that does not read stops. */
 function unread(failure: HoldReadFailure): number {
-  if (failure.code === "malformed") fail(1, `ci-hold: ${failure.reason}`);
+  if (failure.code === "malformed")
+    failFinalCiRead(`ci-hold: ${failure.reason}`);
   console.error(`ci-hold: ${failure.reason}; retrying later`);
   return 4;
 }

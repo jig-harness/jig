@@ -324,7 +324,9 @@ jig dispatch attach <record> [--take-over]
 Without `--take-over` it prints the run's worktree, account, stage and how
 long it has run, then the run's output as it is written
 (`~/.local/state/jig/dispatch/runs/<record>/output.log`), until the run
-ends; interrupting it leaves the run going. With `--take-over` it first
+ends. A failed run keeps its bounded output until the dispatcher removes
+the run's directory during retention cleanup. Interrupting attach leaves
+the run going. With `--take-over` it first
 holds the run's pull request or item in the person's name, as
 `jig send <address> hold` does, so no tick starts anything on it; then
 stops the run (a drive through `drives.ts --stop` too, so its ledger reads
@@ -1239,6 +1241,11 @@ the same way. The
 [pull-request labels chapter](protocol/pr-labels.md) lists the state
 and command labels, their writers and their meanings. A state label is a
 view of the ledger; a command label lets a person ask the dispatcher to act.
+`jig:ready` is the merge signal: the dispatcher's run grants it from facts
+read on the pull request's head, whatever route finished it, exactly where
+the board places the pull request in Ready to merge, beside an unchanged
+`jig:converged`
+([readiness label](protocol/pr-labels.md#readiness-label)).
 Read the chapter when filtering pull requests or choosing a command label.
 Every writer reads `dispatch.labels` from the default branch, so all use
 one prefix. A run re-reads the ledger just before writing, and leaves one
@@ -1278,8 +1285,8 @@ label, since that label is its only record of the failure, and
 needs is still missing or outdated after the write. An
 optional workflow, drive-pr's
 [`templates/github/state-labels.yml`](skills/drive-pr/templates/github/state-labels.yml),
-replaces `jig:converged` with `jig:stale` on a push to the pull request,
-without waiting for a run.
+replaces `jig:converged` with `jig:stale` and removes `jig:ready` on a push
+to the pull request, without waiting for a run.
 
 **Adoption** (`dispatch.adopt` in the repository's
 [configuration](CONFIGURATION.md#dispatch), off by default) drives the
@@ -1332,7 +1339,11 @@ is unknown cannot rule an area out, on either side: such a pickup waits
 while any serialized area is occupied (`, footprint unknown`), and such
 work occupies every serialized area (`, #N's footprint unknown`) until its
 footprint is known or it ends. Every open pull request counts, a draft or a
-quiet one included, so close a stale one to free its area. A run that
+quiet one included, so close a stale one to free its area. A pickup whose priority
+`dispatch.overlap.expedite` lists (`[urgent]` by default; `[]` lists none) is
+the exception: no open pull request holds it, since those pull requests may be waiting on
+it, as they do on a fix to a broken base branch; a pickup in flight or
+planned ahead of it still does. A run that
 cannot read the catalog or the open pull requests starts no pickup. The run
 never adds an area: the conflict report proposes them
 (`history.ts --propose-serialize` in
@@ -1361,8 +1372,9 @@ stages' results into these outcome classes:
 | stalled | a drive stalled, reached its round limit or was replaced by a takeover |
 | died | a process gone without an exit; a session that ended with no result |
 | refused | a stage's own refusal or a stop it was given |
-| gates failed | a stage that ran to its end without achieving it, or recorded failure |
+| gates failed | a failed gate or continuous integration check, or a stage that recorded failure without more specific evidence |
 | read failed | a stage could not read the state it needs to continue safely |
+| tool failed | a drive recorded a failed tool or driver step, with its step and reason |
 | double claim | an item more than one session joins to (an event row) |
 | unknown | anything else, with its last state |
 
@@ -1787,13 +1799,16 @@ changed, under the rule `jig send`'s wakes follow (below), and of no other.
 A run with no change starts no tick. On GitHub that search is one
 GraphQL call for a single page of results (measured at 2 points of the 5,000
 an hour; further pages add calls and points), apart from the REST limit, made
-from outside every checkout, so the account `gh` uses there must see every
-repository: one it cannot see is named in each probe's output, and its
-changes wait for the sweep. A probe that cannot read the forge wakes
+from outside every checkout. Where `gh` picks its account by the repository
+a command addresses (a host serving several people's accounts), the search
+runs once for each account, each over the repositories that account is used
+for and kept to that account's allowance; one an account cannot see is named
+in the probe's output with the account, and its changes wait for the sweep. A probe that cannot read the forge wakes
 nothing, says why and exits `1`; the sweep runs on its own timer either way.
 Each probe request is recorded under the caller `probe` and kept inside
-`probe_share`: a request the budget or the forge refuses for a rate limit
-wakes nothing, says why and when it clears, and exits `0`, as does an
+`probe_share` of its account's allowance: a request the budget or the forge
+refuses for a rate limit skips that account's search (the others still wake
+what changed), says why and when it clears, and exits `0`, as does an
 applying probe that starts too soon after the last for a floor above its
 configured interval.
 Only one applying probe runs at a time: one that finds another running does

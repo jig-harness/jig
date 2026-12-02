@@ -22,6 +22,7 @@ import {
   stewardRecords,
   type KeptStewardRecord,
   type RefusedOrder,
+  type RefusedRearm,
   type StewardRecord,
 } from "./steward.ts";
 import type { WantedItem } from "./types.ts";
@@ -129,8 +130,9 @@ export function unshownRefusals(
   items: readonly WantedItem[],
   runs = 20,
   root = stateRoot(),
+  rearms: readonly RefusedRearm[] = [],
 ): number {
-  const refused = refusedOrders(repo, items, root);
+  const refused = [...refusedOrders(repo, items, root), ...rearms];
   if (refused.length === 0) return 0;
   const rows = stateDb(root)
     .query(

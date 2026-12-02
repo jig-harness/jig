@@ -30,7 +30,10 @@ import {
   type HubRoutes,
   listenerHandlers,
 } from "../core/routes.ts";
+import { REDRIVE_JOB, scheduleRedrive } from "../core/redrive.ts";
 import { TRIM_JOB, scheduleTrimming } from "../core/trimming.ts";
+import type { WebhookSource } from "../core/webhook-operations.ts";
+import { webhookRoutes } from "../core/webhooks.ts";
 import { runUnit, type UnitContext } from "../core/unit.ts";
 import { createStorage } from "../storage/storage.ts";
 import { JOB_NAMES } from "./jobs.ts";
@@ -46,6 +49,8 @@ import {
   type StatReader,
 } from "./settings.ts";
 import { openHubSqlite } from "./sqlite.ts";
+import { outboundPort } from "./outbound.ts";
+import { secretsProvider } from "./webhook-secrets.ts";
 
 /** What a running hub bound, in the database directory. */
 const SERVE_RECORD = "serve.json";
@@ -62,7 +67,7 @@ export interface HubOptions {
   readonly identity: Pick<Identity, "uid">;
   /** Aborts to stop the hub. */
   readonly stop: AbortSignal;
-  /** Overrides the listeners' route tables for an in-process caller. */
+  /** Overrides the listeners' route tables; the host protocol and webhook intake the settings name when absent. */
   readonly routes?: HubRoutes;
   /** The module of jobs the worker runs, and their names; the hub's own when absent. */
   readonly jobs?: {
@@ -109,17 +114,24 @@ export function readServeRecord(database: string): ServeRecord | null {
   return parsed.ok && isServeRecord(parsed.value) ? parsed.value : null;
 }
 
-function unavailablePorts(): Pick<HubPorts, "outbound"> {
+/** The webhook listener's routes for the sources the settings name, over their secrets files. */
+function intakeRoutes(
+  ports: HubPorts,
+  settings: HubSettings,
+  options: Pick<HubOptions, "identity">,
+): HubRoutes {
+  const sources = settings.webhookSources;
+  const served: WebhookSource[] = [];
+  if (sources.github !== null) served.push("github");
+  if (sources.linear !== null) served.push("linear");
+  const secrets = secretsProvider(settings.secrets, options.identity);
   return {
-    outbound: {
-      call: async () => ({
-        ok: false,
-        failure: {
-          code: "unreachable",
-          reason: "the hub has no outbound transport yet",
-        },
-      }),
-    },
+    ...emptyRoutes(),
+    webhooks: webhookRoutes(ports, {
+      sources: served,
+      secrets: async (_context, source) => secrets(source),
+      linearQueues: sources.linear?.queues ?? [],
+    }),
   };
 }
 
@@ -179,6 +191,10 @@ async function armHubJobs(
 ): Promise<Outcome<void>> {
   const armed = await scheduling.start(context);
   if (!armed.ok) return armed;
+  if (names.includes(REDRIVE_JOB)) {
+    const redrive = await scheduleRedrive(ports, context);
+    if (!redrive.ok) return redrive;
+  }
   if (names.includes(TRIM_JOB)) {
     const trim = await scheduleTrimming(ports, context);
     if (!trim.ok) return trim;
@@ -208,7 +224,11 @@ export async function startHub(
   if (!opened.ok) return opened;
   const sqlite = opened.value;
   const jobs = options.jobs ?? { module: HUB_JOBS, names: JOB_NAMES };
-  const runner = workerRunner(file, jobs.module);
+  const app = settings.webhookSources.github?.app ?? null;
+  const runner = workerRunner(file, jobs.module, {
+    app,
+    uid: options.identity.uid,
+  });
   const observability = options.observability ?? processObservability();
   const base = {
     storage: createStorage(sqlite.db, sqlite),
@@ -238,7 +258,11 @@ export async function startHub(
   });
   const ports: HubPorts = {
     ...base,
-    ...unavailablePorts(),
+    outbound: outboundPort({
+      app,
+      uid: options.identity.uid,
+      database: file,
+    }),
     scheduling,
     serving: processServing(
       settings,
@@ -264,7 +288,7 @@ export async function startHub(
     return failed("unavailable", started.failure.reason);
   }
   const routes = options.routes ?? {
-    ...emptyRoutes(),
+    ...intakeRoutes(ports, settings, options),
     host: hostRoutes({
       ports,
       identity: identity.value,

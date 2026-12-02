@@ -17,9 +17,10 @@
 import { userInfo } from "node:os";
 import type { Component } from "../runtime/component.ts";
 import { scheduledStatus } from "../runtime/job-status.ts";
-import { pathValue } from "../shared/command-line.ts";
+import { pathValue, USAGE_EXIT } from "../shared/command-line.ts";
 import {
   argument,
+  choice,
   command,
   constant,
   type InferValue,
@@ -36,7 +37,9 @@ import { joinHub, leaveHub } from "./host/enrollment.ts";
 import { enrollmentCommand } from "./process/enrollment-command.ts";
 import { serveForeground, serveScheduled } from "./process/command.ts";
 import { hubDoctorChecks, systemDoctorProbes } from "./process/doctor.ts";
+import { hubWebhookChecks } from "./process/doctor-webhooks.ts";
 import { dispatcherReason, hubJobSpec, installHub } from "./process/install.ts";
+import { rotateWebhook, rotateWebhookFromStdin } from "./process/rotate.ts";
 
 const serve = command(
   "serve",
@@ -131,9 +134,38 @@ const backup = command(
   { brief: message`Back up the identity, enrollments and their audit trail.` },
 );
 
+const rotate = command(
+  "rotate",
+  command(
+    "webhook",
+    object({
+      action: constant("rotate-webhook"),
+      source: argument(
+        choice(["github", "linear"] as const, { metavar: "SOURCE" }),
+        {
+          description: message`The webhook source: github or linear.`,
+        },
+      ),
+      finish: option("--finish", {
+        description: message`Drop the older of the two live secrets, once the sender signs with the newer.`,
+      }),
+      secretStdin: option("--secret-stdin", {
+        description: message`Take the new secret from standard input instead of making one: for a sender, such as Linear, that makes a webhook's secret itself. At least 32 characters, with no whitespace.`,
+      }),
+    }),
+    {
+      brief: message`Rotate a webhook source's secret without dropping a delivery.`,
+      description: message`Adds a fresh secret beside the live one in ~/.jig/hub/secrets/webhook-<source> and prints it once, to paste into the GitHub App's or the Linear application's webhook settings; with --secret-stdin, adds the secret the sender made, read from standard input, instead. The hub takes either while both are live. With --finish, drops the older. Refuses a third secret, and a finish with one live.`,
+    },
+  ),
+  {
+    brief: message`Rotate one of the hub's secrets.`,
+  },
+);
+
 const hubCommand = command(
   "hub",
-  withDefault(or(serve, join, leave, approve, revoke, status, backup), {
+  withDefault(or(serve, join, leave, approve, revoke, status, backup, rotate), {
     action: "help" as const,
   }),
   {
@@ -143,6 +175,22 @@ const hubCommand = command(
 );
 
 type HubArguments = InferValue<typeof hubCommand>;
+
+/** `jig hub rotate webhook`: the rotation its options name. */
+function rotateCommand(
+  args: Extract<HubArguments, { action: "rotate-webhook" }>,
+): number {
+  if (args.finish && args.secretStdin) {
+    console.error(
+      "jig hub rotate webhook: --finish and --secret-stdin are two steps; run them one at a time",
+    );
+    return USAGE_EXIT;
+  }
+  if (args.finish) return rotateWebhook(args.source, { kind: "finish" });
+  return args.secretStdin
+    ? rotateWebhookFromStdin(args.source)
+    : rotateWebhook(args.source, { kind: "fresh" });
+}
 
 /** Prints `jig hub --help` and answers its exit code. */
 function printHelp(): number {
@@ -157,6 +205,7 @@ export const hubComponent: Component<HubArguments> = {
   command: hubCommand,
   main: async (args, script) => {
     if (args.action === "help") return printHelp();
+    if (args.action === "rotate-webhook") return rotateCommand(args);
     if (args.action === "serve")
       return args.scheduled
         ? serveScheduled(script)
@@ -182,14 +231,16 @@ export const hubComponent: Component<HubArguments> = {
       script: request.script,
     }),
   status: () => scheduledStatus("hub", hubJobSpec(), null),
-  doctor: () => {
+  doctor: async () => {
     const info = userInfo();
-    return hubDoctorChecks(
-      systemDoctorProbes(
-        { uid: info.uid, user: info.username },
-        dispatcherReason,
-      ),
+    const probes = systemDoctorProbes(
+      { uid: info.uid, user: info.username },
+      dispatcherReason,
     );
+    return [
+      ...(await hubDoctorChecks(probes)),
+      ...(await hubWebhookChecks(probes.settingsPath, probes.identity)),
+    ];
   },
   receipts: () => {
     console.log(

@@ -18,6 +18,14 @@
  *   request waiting its turn in a serialized change area carries it whatever
  *   its ledger says. A merged pull request's state comes from its
  *   follow-up's end instead.
+ * - **Readiness**: `ready`, the merge signal, which the tick alone writes
+ *   from facts read on the pull request's head, whatever route finished it
+ *   (`dispatch/lib/readiness.ts`). It sits beside the state, so a pull
+ *   request can carry `converged` and `ready`. Granting it removes
+ *   `parked`, `stale` and `driving`, which then say less than the facts do.
+ *   On a pull request a person holds, the tick adds no state that promises
+ *   the dispatcher will act: no `stale`, and no `driving` that no live drive
+ *   backs.
  * - **Commands**, read by the tick and never added by a writer: `drive`
  *   adopts a pull request with no drive ledger, `rearm` asks for a stopped
  *   drive to be re-armed in its existing tree, and `hold` stands the
@@ -59,8 +67,8 @@ export interface LabelValue {
  * A state label, with every writer that adds it and its color. A state
  * that signals a problem (one a person must act on, not one that waits on
  * them as a matter of course) takes a color of the alert family, red to
- * orange, that no other label of the set shares; green is `converged`'s
- * alone. `pr-label-colors.test.ts` holds the set to these rules.
+ * orange, that no other label of the set shares; green is the readiness
+ * label's alone. `pr-label-colors.test.ts` holds the set to these rules.
  */
 export interface StateLabel extends LabelValue {
   readonly writers: readonly LabelWriter[];
@@ -90,8 +98,8 @@ export const STATE_LABELS = {
   converged: {
     writers: ["drive", "tick"],
     problem: false,
-    /** Green, so a pull request ready for a person to merge stands out from one still driven. */
-    color: "0e8a16",
+    /** Blue: the drive's own verdict, apart from the green of the merge signal. */
+    color: "1d76db",
     meaning: "The drive converged at the pull request's head: a person merges",
   },
   parked: {
@@ -106,7 +114,7 @@ export const STATE_LABELS = {
     problem: false,
     color: STATE_COLOR,
     meaning:
-      "Its drive converged then went stale, or stopped or parked on a conflict: the dispatcher re-drives it",
+      "Its drive went stale once converged, or stopped where the dispatcher re-drives or re-arms it",
   },
   held: {
     writers: ["tick"],
@@ -134,6 +142,23 @@ export const PROJECTED_STATES = Object.keys(
   STATE_LABELS,
 ) as readonly StateName[];
 
+/**
+ * The readiness label: the one merge signal, granted from facts read on
+ * the pull request's head and withdrawn when one of them stops holding.
+ * It is not a state: it sits beside one, and only the tick writes it.
+ */
+export const READINESS_LABELS = {
+  ready: {
+    writers: ["tick"],
+    problem: false,
+    /** Green, so a pull request a person can merge stands out from every other. */
+    color: "0e8a16",
+    meaning:
+      "No conflict, required checks green, no open thread, nothing waits on a person: a person merges",
+  },
+} as const satisfies Readonly<Record<string, StateLabel>>;
+export type ReadinessName = keyof typeof READINESS_LABELS;
+
 /** The labels a person writes and the tick reads. */
 export const COMMAND_LABELS = {
   drive: {
@@ -144,7 +169,8 @@ export const COMMAND_LABELS = {
       "A person asks the dispatcher to re-arm a stopped drive in its existing tree",
   },
   hold: {
-    meaning: "A person stands the dispatcher down from this pull request",
+    meaning:
+      "A person stands the dispatcher down from this pull request; its readiness still shows",
   },
 } as const satisfies Readonly<Record<string, LabelValue>>;
 export type CommandName = keyof typeof COMMAND_LABELS;
@@ -171,24 +197,31 @@ export const MAX_LABEL = 50;
 
 /** The longest name the prefix goes before: a prefix leaves room for it within the forge's 50 characters. */
 export const LONGEST_NAME = Math.max(
-  ...[...PROJECTED_STATES, ...COMMANDS].map((n) => n.length),
+  ...[...PROJECTED_STATES, ...Object.keys(READINESS_LABELS), ...COMMANDS].map(
+    (n) => n.length,
+  ),
 );
 
 /** The full name of one label under the repository's prefix. */
 export function labelName(
   config: Pick<LabelConfig, "prefix">,
-  name: StateName | CommandName,
+  name: StateName | ReadinessName | CommandName,
 ): string {
   return `${config.prefix}${name}`;
 }
 
-/** Every label of the set, states first. */
+/** Every label of the set, states first, then readiness. */
 export function labelSet(config: LabelConfig): LabelSpec[] {
   return [
     ...PROJECTED_STATES.map((s) => ({
       name: labelName(config, s),
       color: STATE_LABELS[s].color,
       description: STATE_LABELS[s].meaning,
+    })),
+    ...(Object.keys(READINESS_LABELS) as ReadinessName[]).map((r) => ({
+      name: labelName(config, r),
+      color: READINESS_LABELS[r].color,
+      description: READINESS_LABELS[r].meaning,
     })),
     ...COMMANDS.map((c) => ({
       name: labelName(config, c),
@@ -255,7 +288,7 @@ const BY_CLASS: Record<
   driven: "driving",
   silent: "parked",
   refused: "driving",
-  "re-armable": "driving",
+  "re-armable": "stale",
   stale: "stale",
   parked: "parked",
   "needs-person": "parked",
@@ -312,11 +345,48 @@ export interface LabelChange {
 }
 
 /**
+ * What the tick reads beside the ledger: the readiness verdict, a
+ * person's hold, and whether a live drive backs the pull request. A writer
+ * that reads none of them (a drive, a follow-up) passes nothing.
+ */
+export interface LabelFacts {
+  /** `ready` grants the label, `not-ready` withdraws it, `unknown` leaves it as it is. */
+  ready?: "ready" | "not-ready" | "unknown";
+  /** A person's `hold` label is on it. */
+  held?: boolean;
+  /** A drive runs on it, here or in another clone. */
+  live?: boolean;
+}
+
+/** The states readiness and a hold take off a pull request whatever its ledger says. */
+const ACTING: readonly StateName[] = ["parked", "stale", "driving"];
+
+/**
+ * The state the labels show once the facts are read beside the ledger:
+ * none of `parked`, `stale` and `driving` on a ready pull request, and on
+ * a held one no state that promises the dispatcher will act (`stale`, or
+ * `driving` with no live drive).
+ */
+function factState(projected: Projected, facts: LabelFacts): Projected {
+  if (projected === "unknown" || projected.state === null) return projected;
+  const state = projected.state;
+  if (facts.ready === "ready" && ACTING.includes(state)) return { state: null };
+  if (
+    facts.held === true &&
+    (state === "stale" || (state === "driving" && facts.live !== true))
+  )
+    return { state: null };
+  return projected;
+}
+
+/**
  * What must change on one pull request so its labels agree with
- * `projected`; `null` when they already do. `consumeDrive` removes the
- * `drive` command, which a pull request with a readable ledger has had
- * carried out; it stays while the state is `unknown`, so the pull request
- * keeps its membership of the set until a state can replace it. `hold` is never touched.
+ * `projected` and its facts; `null` when they already do. `consumeDrive`
+ * removes the `drive` command, which a pull request with a readable ledger
+ * has had carried out; it stays while the state is `unknown`, so the pull
+ * request keeps its membership of the set until a state can replace it.
+ * `hold` is never touched. A ready pull request whose state is unknown
+ * still loses `parked`, `stale` and `driving`.
  */
 export function labelChange(
   config: LabelConfig,
@@ -324,8 +394,21 @@ export function labelChange(
   labels: readonly string[],
   projected: Projected,
   consumeDrive: boolean,
+  facts: LabelFacts = {},
 ): LabelChange | null {
-  const { add, remove } = stateChange(config, labels, projected);
+  const { add, remove } = stateChange(
+    config,
+    labels,
+    factState(projected, facts),
+  );
+  if (facts.ready === "ready")
+    for (const s of ACTING) {
+      const name = labelName(config, s);
+      if (labels.includes(name) && !remove.includes(name)) remove.push(name);
+    }
+  const ready = labelName(config, "ready");
+  if (facts.ready === "ready" && !labels.includes(ready)) add.push(ready);
+  if (facts.ready === "not-ready" && labels.includes(ready)) remove.push(ready);
   if (
     consumeDrive &&
     projected !== "unknown" &&

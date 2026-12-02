@@ -2,8 +2,8 @@
   "$comment": "Derived from the changelog's released sections by the changelog skill (consumer-actions-record.ts); the release step rewrites it, so never edit it by hand.",
   "schema": 1,
   "latestRelease": {
-    "version": "0.343.0",
-    "date": "2026-12-01"
+    "version": "0.349.1",
+    "date": "2026-12-02"
   },
   "releases": [
     {
@@ -486,6 +486,29 @@
           "description": "Jig's dispatcher checks served Jira projects for updates on a separate timer and wakes each repository in a project scope when an issue changes. The probe defaults to five minutes and uses Jira's hourly quota headers when available to calculate its minimum interval.",
           "instruction": "Run `jig dispatch install --yes` on hosts that serve Jira to install the probe's timer.",
           "hints": []
+        }
+      ],
+      "retracts": []
+    },
+    {
+      "version": "0.346.0",
+      "actions": [
+        {
+          "id": "0.346.0#e69cdd19",
+          "strength": "advised",
+          "levels": ["instructions"],
+          "description": "`jig:ready` is the merge signal: where the pull request state labels are on (`dispatch.labels.enabled`), the dispatcher's tick grants it from facts read on a pull request's head, whatever route finished it (a converged drive, or work finished by hand): no conflict, every required check green, no unresolved review thread, no park or need waiting on a person, not a draft, the named reviewer app's check on the head neither missing nor failed, and no drive running. It is exactly the dispatch board's Ready to merge, which `jig ask` and the merge-ready announcement read too, and the board's cards name the route. It is withdrawn when a fact stops holding (a push, a conflict, a failed required check, a new thread or park, a return to draft), never because the pull request only fell behind its base. `jig:converged` is unchanged and still means only that the drive converged; a pull request a drive finished carries both ([labels chapter](plugin/protocol/pr-labels.md#readiness-label), [ADR-0029](docs/adr/ADR-0029-merge-readiness-is-read-from-facts.md)).",
+          "instruction": "Merge from `jig:ready` rather than `jig:converged`; a repository that copied drive-pr's optional `state-labels.yml` workflow copies it again, so a push removes `jig:ready` before the next tick.",
+          "hints": [
+            {
+              "kind": "file",
+              "value": ".github/workflows/state-labels.yml"
+            },
+            {
+              "kind": "text",
+              "value": "jig:converged"
+            }
+          ]
         }
       ],
       "retracts": []

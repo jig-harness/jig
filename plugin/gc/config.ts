@@ -238,7 +238,7 @@ function schedule(
   const collect_day = integer(gc.collect_day ?? 0, "gc.collect_day", 0, 6);
   if (!collect_day.ok) return collect_day;
   const min_free_bytes = integer(
-    gc.min_free_bytes ?? 0,
+    gc.min_free_bytes ?? 400 * 1024 ** 3,
     "gc.min_free_bytes",
     0,
   );

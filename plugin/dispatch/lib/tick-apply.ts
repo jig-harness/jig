@@ -24,6 +24,7 @@ import {
   type FreshDrive,
 } from "./actions/drive.ts";
 import { applyFollowups } from "./actions/followup.ts";
+import type { CloseTabs } from "./followup-run-tabs.ts";
 import { applyNotices } from "./actions/notify.ts";
 import { noticeOutlets } from "./notify-config.ts";
 import { retireRearmRequests } from "./actions/retire-rearm.ts";
@@ -34,6 +35,7 @@ import { applyPrOpenMoves } from "./actions/pr-open-moves.ts";
 import { timeLeftMs } from "./actions/launch.ts";
 import { applySteward } from "./actions/steward.ts";
 import { applyStewardRecords } from "./steward-apply.ts";
+import { stewardRedriveAllowed } from "./steward-redrive.ts";
 import { applySteers, retireSteers } from "./actions/steer.ts";
 import { adoptionOf, ownAuthors, trustedBot } from "./adopt.ts";
 import { type LaunchGroup, launchStageOrder } from "./apply-order.ts";
@@ -241,6 +243,7 @@ export async function actObserved(
     unplaced: withheldFromReplay(afterWait(context, observation.serialized)),
     book,
     values: opened.values,
+    stewardRedrive: opened.owner && opened.stages.has("steward"),
     about: aboutTargets(
       repo.slug,
       context.lineInputs.get(report.path),
@@ -341,6 +344,7 @@ interface ApplyInputs {
   book: ActionBook | null;
   /** The repository's configuration as the tick read it. */
   values: Record<string, unknown>;
+  stewardRedrive: boolean;
   /** A target's title and link as this tick's reads gave them (`aboutTargets`). */
   about: (target: string) => { title: string | null; url: string | null };
   /** Read the answers to the needs' framed decisions and act on the ones that count (`station-answers.ts`). */
@@ -420,6 +424,19 @@ async function retireRequests(
   );
 }
 
+/** The runtime's closer of a merged pull request's idle run tabs, held to the tick's time left; none where the runtime opens no run tabs. */
+function closeTabsOf(
+  runtime: SessionRuntime,
+  apply: ApplyState,
+): { closeTabs?: CloseTabs } {
+  const close = runtime.closeIdleTabs?.bind(runtime);
+  if (close === undefined) return {};
+  return {
+    closeTabs: (subjects, path) =>
+      close(subjects, path, timeLeftMs(apply) ?? undefined),
+  };
+}
+
 /**
  * `--apply` for one repository: the launch stages its machine-file entry
  * enables, in this tick's turn, then its nudges and notifications, which
@@ -440,8 +457,12 @@ async function applyStages(
   const drive = (): FreshDrive => ({
     read: (pr, steward) => freshDriveReading(inputs, labels, pr, steward),
     held: (pr) => hasCommand(section.labels, pr.labels, "hold"),
+    stewardRedrive:
+      inputs.stewardRedrive &&
+      stewardRedriveAllowed(apply.machine.steward, inputs.values),
     labelWrites: labels !== null,
     claimer: launchClaimer(inputs.shared),
+    self: login,
     unplaced: inputs.unplaced,
   });
   const stages: Array<[ApplyStage, () => Promise<void>]> = [
@@ -490,6 +511,7 @@ async function applyStages(
             merged: inputs.merged,
             sessions: fresh,
             shared: inputs.shared,
+            ...closeTabsOf(runtime, apply),
             ...(labels === null
               ? {}
               : {

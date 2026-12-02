@@ -33,6 +33,15 @@ import type { UnitContext } from "../../core/unit.ts";
 import { openHubSqlite } from "../../process/sqlite.ts";
 import { createStorage } from "../storage.ts";
 
+/** The in-flight reads' rule alone, for the tests that count trims per partition. */
+const IN_FLIGHT_ONLY = [
+  {
+    table: "in_flight_reads",
+    column: "deadline_at",
+    keepMs: RETENTION.inFlightReadAfterDeadline,
+  },
+];
+
 const scratch = mkdtempSync(join(tmpdir(), "hub-jobs-"));
 afterAll(() => rmSync(scratch, { recursive: true, force: true }));
 let opened = 0;
@@ -353,7 +362,11 @@ describe("the trimming job", () => {
     });
     const handler = trimmingHandler(
       { ...ports, storage: counting },
-      { partitions: async () => ok(partitions), chunk: 2 },
+      {
+        partitions: async () => ok(partitions),
+        chunk: 2,
+        rules: IN_FLIGHT_ONLY,
+      },
     );
     expect(await handler(unit(), { job: TRIM_JOB, dueAt: 0 })).toEqual(
       ok(undefined),
@@ -447,7 +460,7 @@ describe("the trimming job", () => {
     });
     const handler = trimmingHandler(
       { ...ports, storage: watching },
-      { partitions: async () => ok(partitions) },
+      { partitions: async () => ok(partitions), rules: IN_FLIGHT_ONLY },
     );
     expect(await handler(unit(), { job: TRIM_JOB, dueAt: 0 })).toEqual(
       ok(undefined),
@@ -472,7 +485,7 @@ describe("the trimming job", () => {
     });
     const handler = trimmingHandler(
       { ...ports, storage: stopping },
-      { partitions: async () => ok(partitions) },
+      { partitions: async () => ok(partitions), rules: IN_FLIGHT_ONLY },
     );
     const stopped = await handler(
       { ...unit(), signal: stop.signal },
@@ -564,7 +577,11 @@ test("a process sweep resumes after an emptied partition disappears from discove
   const visited: string[] = [];
   const storage = Object.assign(Object.create(base), {
     run: (async (context, partition, op, input) => {
-      if (op.name === "trimExpired") {
+      // The in-flight reads' rule alone: the other tables hold no rows here.
+      if (
+        op.name === "trimExpired" &&
+        (input as { table: string }).table === "in_flight_reads"
+      ) {
         visited.push(partition);
         if (partition === "repo:acme/two" && !stop.signal.aborted) stop.abort();
       }
@@ -600,10 +617,6 @@ test("a process sweep resumes after an emptied partition disappears from discove
     ok(undefined),
   );
   expect(visited).toEqual([
-    // The directory also owns join requests, join rate limits and approval audit rows.
-    DIRECTORY_PARTITION,
-    DIRECTORY_PARTITION,
-    DIRECTORY_PARTITION,
     DIRECTORY_PARTITION,
     "repo:acme/one",
     "repo:acme/two",

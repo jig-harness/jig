@@ -1,5 +1,6 @@
 /** Settle the draft-to-Ready obligation before convergence can be reported. */
 import type { DriveRoundContext } from "./round-context.ts";
+import { recordNotSettledStop } from "./not-settled-stop.ts";
 
 import { run, tsArgv, markReadyTimeoutSeconds } from "./../proc.ts";
 
@@ -217,6 +218,10 @@ export async function settleConvergedReady(
     // the other driver finishes the transition or its lease expires and
     // a later drive takes it over — nothing here needs a fresh look, an
     // unattended wrapper's plain retry is exactly the right response.
+    recordNotSettledStop(
+      "READY_MARK_LEASE_HELD",
+      "another driver holds the Ready-mark lease while the pull request remains a draft",
+    );
     return 4;
   }
   if (context.readyFlippedToDraftBeforeRecord) {
@@ -256,6 +261,10 @@ export async function settleConvergedReady(
     );
     console.error(
       `  for review (gh pr ready ${context.pr}) and re-run the drive, which then waits for that review.`,
+    );
+    recordNotSettledStop(
+      "DRAFT_REVIEW_REQUIRED",
+      "the expected reviewer skips draft pull requests and this drive leaves the pull request a draft",
     );
     return 4;
   }

@@ -40,6 +40,7 @@ import { rerunnableRuns } from "./failed-runs.ts";
 import { driverRuntime } from "./runtime.ts";
 import { DRIVE_EXIT } from "../status/terminal-states.ts";
 import { stopOnLimit, waitForWatchReset } from "./forge-limit-wait.ts";
+import { stopFinalCi } from "./failure-stop.ts";
 
 /** The park key a converged head's unsettled CI parks under. */
 export const CONVERGED_CI_PARK = "converged-ci";
@@ -369,10 +370,7 @@ export async function convergedStopExit(
       return null;
     }
     if (verdict.kind === "unverified") {
-      console.error(
-        `converged CI: ${verdict.why}, so the stop is settled as INDETERMINATE for a person to investigate`,
-      );
-      return DRIVE_EXIT.INDETERMINATE;
+      return stopFinalCi("watch converged CI", verdict.why, "read");
     }
     if (verdict.kind === "rate-limited") return DRIVE_EXIT.FORGE_RATE_LIMITED;
     if (verdict.kind === "listing-cut-short") {
@@ -390,15 +388,17 @@ export async function convergedStopExit(
     console.error(`converged CI: parking: ${verdict.reason}`);
     if (await parkConvergedCi(pr, verdict.reason, verdict.labelCaused, owned))
       return DRIVE_EXIT.HITL_PARKED;
-    console.error(
-      "converged CI: the park could not be recorded, so the stop is settled as INDETERMINATE for a person to investigate",
+    return stopFinalCi(
+      "record the converged CI park",
+      `the park could not be recorded: ${verdict.reason}`,
+      "tool",
     );
-    return DRIVE_EXIT.INDETERMINATE;
   } catch (err) {
-    console.error(
-      `converged CI: the watch failed, so the stop is settled as INDETERMINATE for a person to investigate: ${described(err)}`,
+    return stopFinalCi(
+      "watch converged CI",
+      err instanceof Error ? err.message : String(err),
+      "tool",
     );
-    return DRIVE_EXIT.INDETERMINATE;
   }
 }
 
@@ -425,12 +425,16 @@ export async function stopAfterConvergedLabel(
     labelled === null ||
     (labelled.converged && labelled.write.outcome === "refused")
   ) {
-    console.error(
-      "converged CI: retrying the converged label requires a new drive to watch its CI.",
-    );
     const { value: ownership, limit } = await fenceOnForgeLimit(owned);
     return {
-      exit: limit === null ? DRIVE_EXIT.INDETERMINATE : stopOnLimit(pr, limit),
+      exit:
+        limit === null
+          ? stopFinalCi(
+              "write the converged label",
+              "retrying the converged label requires a new drive to watch its CI",
+              "tool",
+            )
+          : stopOnLimit(pr, limit),
       ownership,
     };
   }
@@ -449,7 +453,11 @@ export async function stopAfterConvergedLabel(
       return {
         exit:
           ownership === "unreadable"
-            ? DRIVE_EXIT.INDETERMINATE
+            ? stopFinalCi(
+                "read drive ownership after converged CI",
+                "the drive's ownership could not be verified",
+                "read",
+              )
             : (exit ?? DRIVE_EXIT.CONVERGED),
         ownership,
       };

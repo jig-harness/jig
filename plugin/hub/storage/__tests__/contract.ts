@@ -43,6 +43,11 @@ import { Worker } from "node:worker_threads";
 import type { StorageInspection } from "../storage.ts";
 import { enrollmentSamples, type Sample } from "./enrollment-samples.ts";
 import type { RaceAnswer } from "./racer.ts";
+import {
+  WEBHOOK_SAMPLES,
+  WEBHOOK_TRIM_SAMPLES,
+  webhookContract,
+} from "./contract-webhooks.ts";
 
 /** One opened store: its storage, and how a worker thread opens it again. */
 export interface StorageHarness {
@@ -234,7 +239,9 @@ const SAMPLES: Record<string, readonly Sample[]> = {
         "in_flight_reads USING INTEGER PRIMARY KEY (rowid=?)",
       ],
     },
+    ...WEBHOOK_TRIM_SAMPLES,
   ],
+  ...WEBHOOK_SAMPLES,
 };
 
 /** Every storage operation `core/operations.ts` declares. */
@@ -273,6 +280,8 @@ export function storageContract(
         throw new Error(`expected a value: ${JSON.stringify(outcome)}`);
       return outcome.value;
     };
+
+    webhookContract(store);
 
     describe("the operations it holds", () => {
       test("every operation the core declares, and a sample of each", () => {

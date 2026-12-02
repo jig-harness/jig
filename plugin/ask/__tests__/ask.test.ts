@@ -616,7 +616,7 @@ describe("jig ask", () => {
   });
 });
 
-it("honours a live dispatch hold from default-branch configuration away from a checkout", async () => {
+it("reads a person's hold from default-branch configuration away from a checkout as a fact that keeps nothing from merge now", async () => {
   const w = world();
   const head = "a".repeat(40);
   w.api(`repos/${REPO}/pulls/9`, pullDoc(9));
@@ -635,7 +635,7 @@ it("honours a live dispatch hold from default-branch configuration away from a c
   const r = await w.ask([`drive@${REPO}#9`, "--json"], w.away);
   expectSpawnExit(r, 0);
   const answer = JSON.parse(r.stdout);
-  expect(answer.waitsOn.person).toBe("remove the label");
+  expect(answer.waitsOn.person).toBe("merge");
 });
 
 it("waits behind the repository's first update-next pull request", async () => {

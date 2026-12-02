@@ -385,14 +385,19 @@ describe("tiers, patience and promotion", () => {
       patienceSpent: true,
       wait: { sinceMs: NOW - HOUR },
     });
+    // Patience 0 spends at once, here with urgent not expedited.
     const [urgent] = walkOverlap(
       [candidate("U", files("src/a.ts"), "urgent")],
       work,
       new Map(),
-      model(),
+      model({ expedite: [] }),
       NOW,
     );
-    expect(urgent).toMatchObject({ tier: 1, patienceSpent: true });
+    expect(urgent).toMatchObject({
+      tier: 1,
+      patienceSpent: true,
+      expedited: false,
+    });
     const [low] = walkOverlap(
       [candidate("B", files("src/a.ts"), "low")],
       work,
@@ -407,7 +412,7 @@ describe("tiers, patience and promotion", () => {
     const m = model({ maxPerFile: 1 });
     const long = new Map([["C", wait(NOW - 48 * HOUR)]]);
     const [first] = walkOverlap(
-      [candidate("C", files("src/a.ts"), "urgent")],
+      [candidate("C", files("src/a.ts"), "high")],
       work,
       long,
       m,
@@ -453,6 +458,156 @@ describe("tiers, patience and promotion", () => {
       NOW,
     );
     expect(p).toMatchObject({ tier: 1, promoted: true });
+  });
+});
+
+describe("expedited pickups", () => {
+  const hot = (n: number) =>
+    Array.from({ length: n }, (_, i) => pr(i + 1, files("src/hot.ts")));
+  const order = (placed: ReturnType<typeof walkOverlap>) =>
+    placed.map((p) => `${p.candidate.item}:${p.tier}`);
+
+  it("admits an urgent pickup over the bound in tier 1 at once, ahead of lower-priority work that does not overlap", () => {
+    const placed = walkOverlap(
+      [
+        candidate("L", files("src/calm.ts"), "low"),
+        candidate("U", files("src/hot.ts"), "urgent"),
+        candidate("M", files("src/a.ts", "src/hot.ts"), "medium"),
+      ],
+      hot(4),
+      new Map(),
+      model(),
+      NOW,
+    );
+    expect(placed[0]).toMatchObject({
+      raw: 3,
+      tier: 1,
+      expedited: true,
+      promoted: false,
+      patienceEndsMs: null,
+    });
+    expect(placed[0]?.evaluation.bound?.path).toBe("src/hot.ts");
+    expect(order(placed)).toEqual(["U:1", "L:1", "M:3"]);
+  });
+
+  it("takes an expedited pickup ahead of a promoted waiter", () => {
+    const waits = new Map<string, Wait>([
+      [
+        "P",
+        {
+          sinceMs: NOW - 30 * HOUR,
+          tier3SinceMs: NOW - 30 * HOUR,
+          promotedMs: NOW - HOUR,
+        },
+      ],
+    ]);
+    const placed = walkOverlap(
+      [
+        candidate("P", files("src/hot.ts"), "medium"),
+        candidate("U", files("src/hot.ts"), "urgent"),
+      ],
+      hot(4),
+      waits,
+      model(),
+      NOW,
+    );
+    expect(order(placed)).toEqual(["U:1", "P:1"]);
+  });
+
+  it("keeps a high-priority pickup that overlaps in tier 2 by default, and expedites it when the repository lists high", () => {
+    const work = [pr(1, files("src/a.ts")), ...hot(4)];
+    const fix = candidate("H", files("src/a.ts", "src/hot.ts"), "high");
+    const calm = candidate("L", files("src/calm.ts"), "low");
+    const plain = walkOverlap([calm, fix], work, new Map(), model(), NOW);
+    expect(order(plain)).toEqual(["L:1", "H:3"]);
+    expect(plain[1]?.expedited).toBe(false);
+    const below = walkOverlap(
+      [calm, candidate("H", files("src/a.ts"), "high")],
+      work,
+      new Map(),
+      model(),
+      NOW,
+    );
+    expect(order(below)).toEqual(["L:1", "H:2"]);
+    expect(below[1]).toMatchObject({ raw: 2, tier: 2, expedited: false });
+    const listed = walkOverlap(
+      [calm, fix],
+      work,
+      new Map(),
+      model({ expedite: ["urgent", "high"] }),
+      NOW,
+    );
+    expect(order(listed)).toEqual(["H:1", "L:1"]);
+    expect(listed[0]).toMatchObject({ raw: 3, expedited: true });
+    const overlapOnly = walkOverlap(
+      [calm, candidate("H", files("src/a.ts"), "high")],
+      work,
+      new Map(),
+      model({ expedite: ["high"] }),
+      NOW,
+    );
+    expect(overlapOnly[0]).toMatchObject({
+      candidate: { item: "H" },
+      raw: 2,
+      tier: 1,
+      expedited: true,
+    });
+  });
+
+  it("starts no wait and promotes nothing for an expedited pickup that overlaps over the bound", () => {
+    const [u] = walkOverlap(
+      [candidate("U", files("src/hot.ts"), "urgent")],
+      hot(4),
+      new Map(),
+      model(),
+      NOW,
+    );
+    expect(u).toMatchObject({ raw: 3, expedited: true, promoted: false });
+    expect(u?.wait).toBeNull();
+  });
+
+  it("expedites a pickup whose footprint is unknown too", () => {
+    const [u] = walkOverlap(
+      [candidate("U", UNKNOWN_FOOTPRINT, "urgent")],
+      hot(1),
+      new Map(),
+      model(),
+      NOW,
+    );
+    expect(u).toMatchObject({ raw: 2, tier: 1, expedited: true });
+  });
+
+  it("expedites nothing when the repository lists no priority", () => {
+    const [u] = walkOverlap(
+      [candidate("U", files("src/hot.ts"), "urgent")],
+      hot(4),
+      new Map(),
+      model({ expedite: [] }),
+      NOW,
+    );
+    expect(u).toMatchObject({ raw: 3, tier: 3, expedited: false });
+  });
+
+  it("counts an expedited start in flight for the pickups weighed after it", () => {
+    const turns = overlapTurns(
+      [
+        candidate("U", files("src/hot.ts"), "urgent"),
+        candidate("M", files("src/hot.ts"), "medium"),
+      ],
+      hot(3),
+      new Map(),
+      model(),
+      NOW,
+    );
+    const first = turns.next();
+    expect(first.value).toMatchObject({
+      candidate: { item: "U" },
+      raw: 2,
+      tier: 1,
+    });
+    const second = turns.next("claimed");
+    // Three pull requests and the urgent start reach the bound of 4.
+    expect(second.value).toMatchObject({ candidate: { item: "M" }, raw: 3 });
   });
 });
 

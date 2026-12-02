@@ -62,6 +62,8 @@ export interface IgnoredContent {
   rebuildable: string[];
   setAside: SetAside[];
   other: string[];
+  /** Paths that could not be inspected, with the filesystem error that kept them. */
+  unreadable?: string[];
 }
 /** The ignored-content scan's failure once its deadline has passed. */
 type Late = { ok: false; failure: { code: "timed-out"; reason: string } };
@@ -202,6 +204,7 @@ interface Scan {
   marks: Map<string, SetAsideRule | null>;
   regenerable: readonly string[];
   tracked: ReadonlySet<string>;
+  processOwned: boolean;
   /** The worktree's real path, read on the first link. */
   realRoot?: string;
 }
@@ -320,6 +323,10 @@ function merge(into: IgnoredContent, from: IgnoredContent): void {
   into.rebuildable.push(...from.rebuildable);
   into.setAside.push(...from.setAside);
   into.other.push(...from.other);
+  if (from.unreadable?.length) {
+    if (into.unreadable === undefined) into.unreadable = [];
+    into.unreadable.push(...from.unreadable);
+  }
 }
 /**
  * A collapsed directory no mark covers, read entry by entry so that marked
@@ -349,7 +356,12 @@ function unmarkedDirectory(
     if (!nested.ok) return nested;
     merge(found, nested.value);
   }
-  if (found.rebuildable.length === 0 && found.setAside.length === 0)
+  if (
+    !(scan.processOwned && directory === ".context") &&
+    found.rebuildable.length === 0 &&
+    found.setAside.length === 0 &&
+    found.unreadable === undefined
+  )
     return ok({ ...empty(), other: [entry] });
   return ok(found);
 }
@@ -367,7 +379,11 @@ function readableEntry(
     return classifyEntry(scan, entry, checkAncestors);
   } catch (error) {
     if (typeof (error as NodeJS.ErrnoException).code !== "string") throw error;
-    return ok({ ...empty(), other: [entry] });
+    return ok({
+      ...empty(),
+      other: [entry],
+      unreadable: [`${entry}: ${(error as NodeJS.ErrnoException).code}`],
+    });
   }
 }
 /** A declared root and every ancestor must be real directories, never links. */
@@ -393,22 +409,75 @@ function fileRule(scan: Scan, entry: string): SetAsideRule | null {
   if (trackedLink(scan, entry)) return "tracked-link";
   return null;
 }
+/** Records left for a later tracker write or to restore moved tracker fields. */
+export function retainedContextPath(entry: string): boolean {
+  const [directory, name] = entry.split("/");
+  return (
+    directory === ".context" &&
+    (name === "unfiled" ||
+      name === "facet-move" ||
+      name === "scout-findings.md")
+  );
+}
+
+/** Whether a dispatched context directory contains a record the collector must keep. */
+function hasRetainedContextPath(scan: Scan): boolean {
+  for (const name of ["unfiled", "facet-move", "scout-findings.md"]) {
+    try {
+      lstatSync(join(scan.root, ".context", name));
+      return true;
+    } catch (error) {
+      if (!missing(error)) throw error;
+    }
+  }
+  return false;
+}
+
+/** Classify process-owned context without letting a disposable mark hide retained records. */
+function processContext(
+  scan: Scan,
+  entry: string,
+): Outcome<IgnoredContent, "timed-out"> | null {
+  if (!scan.processOwned || !entry.startsWith(".context/")) return null;
+  if (retainedContextPath(entry)) return ok({ ...empty(), other: [entry] });
+  if (entry !== ".context/") return null;
+  if (!hasRetainedContextPath(scan)) {
+    const mark = directoryMark(scan.root, ".context");
+    if (mark)
+      return ok({ ...empty(), setAside: [{ path: entry, rule: mark }] });
+  }
+  return unmarkedDirectory(scan, entry);
+}
+
+/** Classify a dependency directory when rebuild inputs prove it can be restored. */
+function dependencyContent(
+  scan: Scan,
+  entry: string,
+): Outcome<IgnoredContent, "timed-out"> | null {
+  const dependency = scan.inputs
+    ? dependencyEntry(scan.root, entry, scan.deadline)
+    : ok(false);
+  if (!dependency.ok) return dependency;
+  return dependency.value ? ok({ ...empty(), rebuildable: [entry] }) : null;
+}
+
 /** One ignored entry, `/`-terminated when it is a directory. */
 function classifyEntry(
   scan: Scan,
   entry: string,
   checkAncestors: boolean,
 ): Outcome<IgnoredContent, "timed-out"> {
+  // Tracker records in a dispatched checkout stay retained even when a
+  // disposable rule would otherwise account for their containing directory.
+  const context = processContext(scan, entry);
+  if (context) return context;
   if (declaredEntry(scan, entry))
     return ok({
       ...empty(),
       setAside: [{ path: entry, rule: "regenerable-path" }],
     });
-  const dependency = scan.inputs
-    ? dependencyEntry(scan.root, entry, scan.deadline)
-    : ok(false);
-  if (!dependency.ok) return dependency;
-  if (dependency.value) return ok({ ...empty(), rebuildable: [entry] });
+  const dependency = dependencyContent(scan, entry);
+  if (dependency) return dependency;
   const above = checkAncestors
     ? ancestorMark(scan.root, entry, scan.marks)
     : null;
@@ -433,7 +502,8 @@ function classifyEntry(
  * only its literal path and descendants, without following links. A mark counts only as
  * the writer leaves it: a tool's cache by the tag it writes inside its
  * directory, never by its own `.gitignore`, and Jig's own working files
- * by `.context/scratch/`, a tag, or a handoff's machine block. A link is
+ * by `.context/scratch/`, a tag, or a handoff's machine block. A dispatched
+ * process's `.context/` files need one of those independent proofs too. A link is
  * never followed for a mark; it is resolved only to tell whether it points
  * at a path in `tracked`, the paths (files and directories, relative to
  * `root`) Git tracks at the worktree's HEAD. The walk fails `timed-out`
@@ -445,6 +515,7 @@ export function classifyIgnored(
   deadline = currentMs() + 30_000,
   regenerable: readonly string[] = DEFAULT_REGENERABLE_PATHS,
   tracked: ReadonlySet<string> = new Set(),
+  processOwned = false,
 ): Outcome<IgnoredContent, "timed-out"> {
   const scan: Scan = {
     root,
@@ -453,6 +524,7 @@ export function classifyIgnored(
     marks: new Map(),
     regenerable,
     tracked,
+    processOwned,
   };
   const content = empty();
   for (const path of paths) {

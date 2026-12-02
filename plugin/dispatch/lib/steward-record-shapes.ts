@@ -47,6 +47,9 @@ const PR_TARGET_SHAPE = s.string({
   maxLength: TEXT_MAX,
 });
 
+/** A workflow run's id on the forge, digits only. */
+const RUN_ID_SHAPE = s.string({ pattern: "^[1-9]\\d{0,14}$", maxLength: 15 });
+
 /** A record's own fields, closed: `kind`, `reason` and its kind's fields, every one required. */
 const record = <
   const K extends StewardKindName,
@@ -73,6 +76,14 @@ export const STEWARD_RECORD_SHAPES = {
     target: PR_TARGET_SHAPE,
     facts: STEWARD_TEXT_SHAPE,
     class: STEWARD_TEXT_SHAPE,
+  }),
+  redrive: record("redrive", {
+    target: PR_TARGET_SHAPE,
+    class: s.literal("flake"),
+  }),
+  "rerun-checks": record("rerun-checks", {
+    target: PR_TARGET_SHAPE,
+    run: RUN_ID_SHAPE,
   }),
   resume: record("resume", { record: STEWARD_TEXT_SHAPE }),
   need: record("need", {

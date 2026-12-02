@@ -624,6 +624,8 @@ areas:
           - "plugin/protocol/steward-records.md"
           - "plugin/protocol/data/steward-records.json"
           - "plugin/protocol/schemas/steward-rearm.json"
+          - "plugin/protocol/schemas/steward-redrive.json"
+          - "plugin/protocol/schemas/steward-rerun-checks.json"
           - "plugin/protocol/schemas/steward-resume.json"
           - "plugin/protocol/schemas/steward-need.json"
           - "plugin/protocol/schemas/steward-facet.json"

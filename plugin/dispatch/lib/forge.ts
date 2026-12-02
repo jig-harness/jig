@@ -34,12 +34,13 @@
  * (`shared/outbound/failure.ts`, `outboundOf`), so the tick tells a forge
  * that will answer after a wait from one that refused the read.
  */
+import { createHash } from "node:crypto";
 import { isRecord } from "../../shared/guards.ts";
 import { ghRepoEnvFor } from "../../shared/gh-repo-env.ts";
 import { ghCall, ghRepoEnv } from "../../skills/drive-pr/scripts/lib/proc.ts";
 import { OVERLAY_RELPATH } from "../../shared/config-layers.ts";
 import { failed, ok, type Outcome } from "../../shared/outcome.ts";
-import { checksFail } from "./automation.ts";
+import { checksFail, checksState } from "./automation.ts";
 import {
   type CausedFailure,
   failedBy,
@@ -129,6 +130,10 @@ export async function ghJson(
   const text = await gh(args, "unreadable", cwd, timeoutSec, repository);
   return text.ok ? parsed(text.value, what) : text;
 }
+
+/** What a `gh` call printed, as text, or why it did not answer. */
+export const ghText = (args: string[], timeoutSec?: number, slug?: string) =>
+  gh(args, "unreadable", undefined, timeoutSec, slug);
 
 /** The forge repository a checkout belongs to, or the one `slug` names, and its default branch. */
 export async function repoTarget(
@@ -317,8 +322,12 @@ export interface ListedPr {
   body?: string;
   /** Whether a check on an open pull request's head fails; absent when its checks do not read. */
   failingChecks?: boolean;
+  /** Stable identity of the observed head check states, including pending attempts. */
+  checkRollup?: string;
   /** An open pull request's unresolved review threads, where the repository's query read them. */
   unresolvedThreads?: number;
+  /** The state of its head's checks (`checksState`), which a kept readiness reading is reused under; absent when they do not read. */
+  checksState?: string;
 }
 
 /** Whether a read carries the pull requests' labels, and their descriptions with them: only where the repository turns dispatch labels on. */
@@ -356,14 +365,45 @@ function authorOf(value: unknown): {
   return { author: { login: value.login, bot: value.is_bot === true } };
 }
 
+/**
+ * A digest of the checks a pull request's head reports: each one's kind,
+ * name, run link and result, so a rerun of a check, or another check ending
+ * the same way, is a new rollup even where the results alone repeat.
+ */
+function checkRollupOf(value: unknown): string | undefined {
+  if (!Array.isArray(value)) return undefined;
+  const field = (check: Record<string, unknown>, ...keys: string[]) =>
+    String(keys.map((k) => check[k]).find((v) => v != null) ?? "");
+  const checks = value.map((check) =>
+    isRecord(check)
+      ? JSON.stringify([
+          field(check, "__typename"),
+          field(check, "name", "context"),
+          field(check, "detailsUrl", "targetUrl"),
+          String(check.conclusion ?? check.state ?? "pending"),
+        ])
+      : "",
+  );
+  return createHash("sha256")
+    .update(JSON.stringify(checks.sort((a, b) => (a < b ? -1 : a > b ? 1 : 0))))
+    .digest("hex");
+}
+
 /** What says an open pull request needs work, where the read gave it: whether a check fails, and its unresolved review threads. */
 function troubleFacts(
   p: Record<string, unknown>,
-): Pick<ListedPr, "failingChecks" | "unresolvedThreads"> {
+): Pick<
+  ListedPr,
+  "failingChecks" | "checkRollup" | "unresolvedThreads" | "checksState"
+> {
   const failing = checksFail(p.statusCheckRollup);
+  const state = checksState(p.statusCheckRollup);
+  const checkRollup = checkRollupOf(p.statusCheckRollup);
   const threads = p.unresolvedThreads;
   return {
     ...(failing === undefined ? {} : { failingChecks: failing }),
+    ...(state === undefined ? {} : { checksState: state }),
+    ...(checkRollup === undefined ? {} : { checkRollup }),
     ...(typeof threads === "number" ? { unresolvedThreads: threads } : {}),
   };
 }

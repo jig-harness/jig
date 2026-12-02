@@ -376,7 +376,15 @@ async function publishOwner(record: LaunchRecord, identity: ProcessIdentity) {
 async function finishWrapper(record: LaunchRecord): Promise<void> {
   if (record.runtime === "process") {
     try {
-      if (readEnded(record.id)?.report != null) removeProcessSpool(record.id);
+      const ended = readEnded(record.id);
+      if (
+        ended?.report != null &&
+        ended.state.kind === "ended" &&
+        ended.state.exit.code === 0 &&
+        ended.state.exit.signal === null &&
+        (ended.result === null || ended.result === "done")
+      )
+        removeProcessSpool(record.id);
     } catch (error) {
       swallow(error, "the run's output spool stays for inspection");
     }

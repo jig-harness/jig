@@ -54,7 +54,7 @@ function ledgerAt(w: World, generation: number): void {
 }
 
 /** A drive of PR #7 stopped `NOT_SETTLED`, whose every re-arm stops `NOT_SETTLED` again, its status probe reporting `AWAITING_REVIEWER`. */
-function fixture(machine: Record<string, unknown> = {}): World {
+function fixture(machine: Record<string, unknown> = {}, state = STATE): World {
   const w = world();
   current = w;
   w.setConfig(
@@ -70,8 +70,8 @@ function fixture(machine: Record<string, unknown> = {}): World {
   writeFileSync(join(w.dir, "drive-exit"), String(DRIVE_EXIT.NOT_SETTLED));
   const probe = {
     code: DRIVE_EXIT.NOT_SETTLED,
-    state: STATE,
-    reason: "the reviewer has not reviewed this head yet",
+    state,
+    reason: "the drive is still waiting on evidence for this head",
   };
   writeFileSync(
     join(w.dir, "drive-stderr"),
@@ -93,10 +93,18 @@ async function tick(w: World): Promise<TickReceipt> {
 }
 
 /** A tick that re-arms PR #7, waited on until the re-arm's exit is recorded; the run moves the ledger to `generation`. */
-async function rearmed(w: World, generation: number): Promise<void> {
+async function rearmed(
+  w: World,
+  generation: number,
+  reason?: string,
+): Promise<void> {
   const receipt = await tick(w);
   const launch = receipt.repos[0]?.launches?.[0];
   expect(launch).toMatchObject({ action: "rearm", outcome: "launched" });
+  if (reason !== undefined)
+    expect(
+      receipt.repos[0]?.actions.find((a) => a.stage === "rearm")?.reason,
+    ).toContain(reason);
   await waitFor("the re-arm's exit", () =>
     exitWritten(w, launch?.record ?? ""),
   );
@@ -104,17 +112,19 @@ async function rearmed(w: World, generation: number): Promise<void> {
 }
 
 /** PR #7's reviews as the forge lists them: one of `commit`, submitted a second from now, so after any end already recorded. */
-function reviewOf(w: World, commit: string): void {
+function reviewOf(w: World, commit: string): string {
+  const submittedAt = isoFromMs(currentMs() + 1000);
   writeFileSync(
     join(w.dir, "reviews-7.json"),
     JSON.stringify([
       {
         state: "COMMENTED",
-        submittedAt: isoFromMs(currentMs() + 1000),
+        submittedAt,
         commit: { oid: commit },
       },
     ]),
   );
+  return submittedAt;
 }
 
 describe("a re-arm that stops NOT_SETTLED again", () => {
@@ -136,8 +146,8 @@ describe("a re-arm that stops NOT_SETTLED again", () => {
     expect((await tick(w)).repos[0]?.launches).toEqual([]);
     expect(driveRuns(w)).toHaveLength(1);
 
-    reviewOf(w, HEAD_SHA);
-    await rearmed(w, 5);
+    const at = reviewOf(w, HEAD_SHA);
+    await rearmed(w, 5, `a review of that head was submitted at ${at}`);
     expect(driveRuns(w)).toHaveLength(2);
   }, 120_000);
 
@@ -153,7 +163,11 @@ describe("a re-arm that stops NOT_SETTLED again", () => {
   }, 120_000);
 
   it("is a person's at not_settled.notify_after: one needs-person event row naming the state, and one notice", async () => {
-    const w = fixture({ not_settled: { notify_after: 2, backoff: "1h" } });
+    const state = "FINAL_CI_WITNESS_MISSING";
+    const w = fixture(
+      { not_settled: { notify_after: 2, backoff: "1h" } },
+      state,
+    );
     await rearmed(w, 4);
     reviewOf(w, HEAD_SHA);
     await rearmed(w, 5);
@@ -168,26 +182,45 @@ describe("a re-arm that stops NOT_SETTLED again", () => {
       cause: "needs-person",
     });
     expect(action?.reason).toContain(
-      `after 2 re-arms in a row at the same pull request head ${HEAD_SHA.slice(0, 12)}, reporting ${STATE}`,
+      `after 2 re-arms in a row at the same pull request head ${HEAD_SHA.slice(0, 12)}, reporting ${state}`,
     );
     expect(action?.evidence).toMatchObject({
       notSettledRearms: 2,
-      notSettledState: STATE,
+      notSettledState: state,
     });
     expect(repo?.notifications).toMatchObject([
       { cause: "needs-person", outcome: "sent" },
     ]);
 
+    w.setPrs("open", [{ ...openPr(7, HEAD), headRefOid: undefined }]);
+    for (let i = 0; i < 2; i++) {
+      const unread = await tick(w);
+      expect(unread.repos[0]?.launches).toEqual([]);
+      expect(
+        unread.repos[0]?.actions.find((a) => a.cause === "needs-person")
+          ?.reason,
+      ).toContain("the current head could not be read");
+    }
+    w.setPrs("open", [openPr(7, HEAD)]);
+    w.setComments(7, [
+      ledgerComment(701, stoppedLedger(7, undefined, { generation: 6 })),
+    ]);
+    const noCause = await tick(w);
+    expect(noCause.repos[0]?.launches).toEqual([]);
+    expect(
+      noCause.repos[0]?.actions.find((a) => a.cause === "needs-person")?.reason,
+    ).toContain(state);
+    ledgerAt(w, 7);
     const again = await tick(w);
     expect(again.repos[0]?.launches).toEqual([]);
     expect(
       (again.repos[0]?.notifications ?? []).filter((n) => n.outcome === "sent"),
     ).toEqual([]);
     const needs = readRows(undefined, undefined, dispatchState(w)).filter(
-      (row) => row.kind === "event" && row.event === "needs-person",
+      (row) => row.kind === "event" && row.event === "need-opened",
     );
     expect(needs).toHaveLength(1);
-    expect(needs[0]?.reason).toContain(STATE);
+    expect(needs[0]?.reason).toContain(state);
     expect(driveRuns(w)).toHaveLength(2);
   }, 120_000);
 });

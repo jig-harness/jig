@@ -311,7 +311,7 @@ export function planTick(input: PlanInput): Plan {
   });
   plan.actions.push(...drift.actions);
   plan.running.push(...drift.running);
-  plan.actions.push(...readyActions(input.slug, input.board));
+  plan.actions.push(...readyActions(input.slug, input.board, plan.actions));
   // A pending record no tick launches again waits on a person.
   plan.actions.push(
     ...planStuck(input.slug, input.launches, {

@@ -8,8 +8,7 @@
  * the causes a `cause` record names and the bounds the reader holds; each
  * record kind's schema, and a submission's, are published from the shapes
  * the reader validates against (`steward-record-shapes.ts`). A need's acts
- * and a facet's names and priorities are other chapters' values, and the
- * kinds the steward's remit is planned to widen with are not built.
+ * and a facet's names and priorities are other chapters' values.
  */
 import { Defect } from "../../../plugin/shared/errors.ts";
 import {
@@ -182,7 +181,7 @@ const FIELDS: Readonly<Record<string, FieldSpec>> = {
     required: true,
     identifies: false,
     description:
-      "The record kind a field or a cause belongs to (rearm, resume, need, facet, order or cause), and a record kind's own name; null for the registry's kind, a field every kind carries and a bound.",
+      "The record kind a field or a cause belongs to, and a record kind's own name; null for the registry's kind, a field every kind carries and a bound.",
   },
   name: {
     type: "string",

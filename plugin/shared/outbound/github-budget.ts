@@ -268,6 +268,10 @@ export interface ForgeOwner {
   owner: string;
   /** Whose allowance the record keeps, for a person (`OwnerResolution.account`); absent when no owner was resolved. */
   account?: string;
+  /** Whether the owner was established; `false` for the host's unverified record, absent when no owner was resolved. */
+  verified?: boolean;
+  /** Why the owner could not be established, when its discovery failed: the run is then kept under the unverified record. */
+  discoveryFailure?: OutboundFailure;
   /** Tell the owner's resolver that GitHub refused the run for user `userId`'s allowance. */
   misattributed?: (userId: number) => void;
 }
@@ -287,6 +291,29 @@ export async function forgeOwner(
   cwd?: string,
 ): Promise<ForgeOwner | undefined> {
   if (limitsOf(args) === null || !forgeBudgetOn(env)) return undefined;
+  return resolveForgeOwner(args, env, deadlineMs, cwd);
+}
+
+/** Resolve the credential a probe uses even while admission is disabled. */
+export async function probeForgeOwner(
+  args: readonly string[],
+  env: Record<string, string | undefined> = process.env,
+  deadlineMs?: number,
+  cwd?: string,
+): Promise<ForgeOwner | undefined> {
+  if (limitsOf(args) === null) return undefined;
+  return resolveForgeOwner(args, env, deadlineMs, cwd, {
+    admit: forgeBudgetOn(env),
+  });
+}
+
+async function resolveForgeOwner(
+  args: readonly string[],
+  env: Record<string, string | undefined>,
+  deadlineMs?: number,
+  cwd?: string,
+  options?: { admit?: boolean },
+): Promise<ForgeOwner | undefined> {
   const owners = override === null ? machine().owners : overrideOwners;
   if (owners === null) return { owner: githubCredential(env) };
   const scope = ghRunScope(args, env, cwd);
@@ -294,16 +321,25 @@ export async function forgeOwner(
     owners.misattributed(env, scope, userId);
   const found = asksOwnIdentity(args)
     ? owners.known(env, scope)
-    : await owners.resolve(env, deadlineMs, scope, cwd);
+    : await owners.resolve(env, deadlineMs, scope, cwd, options);
   if (found === null) {
     const host = githubHost(env);
     return {
       owner: unverifiedOwner(host),
       account: unverifiedAccount(host),
+      verified: false,
       misattributed,
     };
   }
-  return { owner: found.owner, account: found.account, misattributed };
+  return {
+    owner: found.owner,
+    account: found.account,
+    verified: found.verified,
+    ...(found.discoveryFailure === undefined
+      ? {}
+      : { discoveryFailure: found.discoveryFailure }),
+    misattributed,
+  };
 }
 
 /** Resolve the login through quota-owner discovery. Undefined means discovery does not apply. */
