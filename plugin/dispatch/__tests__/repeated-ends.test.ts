@@ -198,6 +198,21 @@ describe("re-arms that keep stopping NOT_SETTLED on one head", () => {
     expect(pr?.evidence.notSettledRearms).toBe(1);
   });
 
+  it("keeps counting across a takeover and a re-arm launched without a cause", () => {
+    const first = notSettledRearm(1, 200);
+    const records = [
+      first,
+      launch("takeover", factsOf(notSettled(2)), 1, 150, {}),
+      notSettledRearm(3, 100),
+      launch("rearm", "no-cause: generation 4", 1, 50, {}),
+      notSettledRearm(5, 0),
+    ];
+    const [pr] = settleRepeatedNotSettled([notSettled(6)], records);
+    expect(pr?.class).toBe("needs-person");
+    expect(pr?.evidence.notSettledRearms).toBe(3);
+    expect(latestRepeatedEnds(records)).toContain(first.record.id);
+  });
+
   it("leave a person's rearm request to launch", () => {
     const records = Array.from({ length: NOT_SETTLED_REARMS }, (_, i) =>
       notSettledRearm(i + 1, 200 - i * 60),
@@ -206,6 +221,26 @@ describe("re-arms that keep stopping NOT_SETTLED on one head", () => {
     asked.evidence.rearm = true;
     const [pr] = settleRepeatedNotSettled([asked], records);
     expect(pr).toBe(asked);
+  });
+
+  it("keeps the same named-head count when the live head intermittently does not read", () => {
+    const known = notSettled(4);
+    const unread = notSettled(4);
+    delete unread.evidence.headSha;
+    const records = [
+      notSettledRearm(1, 200),
+      notSettledRearm(2, 100),
+      launch("rearm", factsOf(unread), NOT_SETTLED, 0, {}),
+    ];
+    const readings = settleRepeatedNotSettled([unread, known, unread], records);
+    expect(readings.map((pr) => pr.evidence.notSettledRearms)).toEqual([
+      2, 2, 2,
+    ]);
+    expect(readings.map((pr) => pr.class)).toEqual([
+      "re-armable",
+      "re-armable",
+      "re-armable",
+    ]);
   });
 
   it("still cap re-arms whose heads did not read", () => {
@@ -385,6 +420,27 @@ describe("launch record retention", () => {
     expect(kept.size).toBe(Math.max(NOT_SETTLED_ENDS_KEPT, FAILED_TAKEOVERS));
     expect(kept.has(records.at(-1)?.record.id ?? "")).toBe(true);
     expect(kept.has(records[0]?.record.id ?? "")).toBe(false);
+  });
+
+  it("keeps the full cap of exits attributed to a head across pruning", () => {
+    const known = Array.from({ length: NOT_SETTLED_ENDS_KEPT }, (_, index) =>
+      notSettledRearm(index + 1, (NOT_SETTLED_ENDS_KEPT - index) * 10),
+    );
+    const unread = notSettled(NOT_SETTLED_ENDS_KEPT + 1);
+    delete unread.evidence.headSha;
+    const records = [
+      ...known,
+      launch("rearm", factsOf(unread), NOT_SETTLED, 15, {}),
+    ];
+    const kept = latestRepeatedEnds(records);
+    const pruned = records.filter((r) => kept.has(r.record.id));
+    const [stillCapped] = settleRepeatedNotSettled(
+      [notSettled(NOT_SETTLED_ENDS_KEPT + 2)],
+      pruned,
+      { backoffMs: 15 * 60_000, notifyAfter: NOT_SETTLED_ENDS_KEPT },
+    );
+    expect(stillCapped?.class).toBe("needs-person");
+    expect(stillCapped?.evidence.notSettledRearms).toBe(NOT_SETTLED_ENDS_KEPT);
   });
 
   it("keeps the owner record that started the driver beside its failed takeovers", () => {

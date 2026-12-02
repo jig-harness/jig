@@ -21,6 +21,8 @@ import type { TimedOutJob } from "../job-timeout.ts";
 import { sleep } from "../cli.ts";
 import { FINAL_CI_POLL_SECONDS, UNLABEL_SETTLE_SECONDS } from "./settings.ts";
 import { sayWaiting } from "./wait-line.ts";
+import { DRIVE_EXIT } from "../status/terminal-states.ts";
+import { recordCancelledCiRecoveryStop } from "./not-settled-stop.ts";
 
 export async function pendingRetryDisposition(
   context: DriveRoundContext,
@@ -167,7 +169,10 @@ export async function cancelledRunRecovery(
       `review converged; '${finalVerdict}' failed only in cancelled runs, and their recovery could not establish the head's state; stopping`,
     );
   const stop = recoveryExit(recovery);
-  if (stop !== null) return stop;
+  if (stop !== null) {
+    if (stop === DRIVE_EXIT.NOT_SETTLED) recordCancelledCiRecoveryStop();
+    return stop;
+  }
   if (isTimedOut(recovery))
     return await repair(withTimedOut(failing, recovery), recovery.timedOut);
   if (recovery === "none") return null;

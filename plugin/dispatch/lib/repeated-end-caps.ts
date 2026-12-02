@@ -9,6 +9,51 @@ import {
   DRIVER_REFUSAL_EXITS,
 } from "../../skills/drive-pr/scripts/lib/status/terminal-states.ts";
 
+import type { ReadRecord } from "./launches.ts";
+import { NO_CAUSE_FACTS, prHeadOf } from "./recovery-facts.ts";
+
+/** How a launch affects the sequence of re-arms ending with exit 4. */
+function notSettledEnd(record: ReadRecord): "count" | "skip" | "break" {
+  if (record.record.rearmRequestId != null) return "break";
+  if (
+    record.record.action !== "rearm" ||
+    record.record.facts?.startsWith(NO_CAUSE_FACTS)
+  )
+    return "skip";
+  return record.state.kind === "ended" &&
+    record.state.exit.code === DRIVE_EXIT.NOT_SETTLED
+    ? "count"
+    : "break";
+}
+
+/** The head a head that did not read stands for: unread heads count as one head, so the cap still bounds them. */
+export const UNREAD_HEAD = "";
+
+/** The re-arms attributed to a head, using the latest launch head while the live head is unreadable. */
+export function notSettledAtHead(
+  newest: readonly ReadRecord[],
+  head: string,
+): { head: string; run: ReadRecord[] } | null {
+  const run: ReadRecord[] = [];
+  for (const record of newest) {
+    const end = notSettledEnd(record);
+    if (end === "break") break;
+    const launchedHead = prHeadOf(record.record.heads);
+    if (launchedHead !== null) {
+      if (head === UNREAD_HEAD) {
+        // Once the sequence names a head, count only exits attributed to it.
+        // This gives the same count when the forge reads that head again.
+        run.length = 0;
+        head = launchedHead;
+      } else if (launchedHead !== head) break;
+    }
+    if (end === "skip") continue;
+    // Keep an unread head's count together until a known head can distinguish it.
+    if (launchedHead !== null || head === UNREAD_HEAD) run.push(record);
+  }
+  return run.length === 0 ? null : { head, run };
+}
+
 /** The re-arms that may stop `NOT_SETTLED` on one head before the drive is a person's, unless the machine file says otherwise (`not_settled.notify_after`). */
 export const NOT_SETTLED_REARMS = 3;
 /** The most re-arms stopped `NOT_SETTLED` at the tail of a drive that retention keeps, and so the highest `not_settled.notify_after` the machine file takes. */

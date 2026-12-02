@@ -23,6 +23,7 @@
 import { uniqueLogins } from "../../shared/forge-logins.ts";
 import { createHash } from "node:crypto";
 import type { NoticeDecision, NoticeFields } from "../../chat/channel.ts";
+import { DRIVE_EXIT } from "../../skills/drive-pr/scripts/lib/status/terminal-states.ts";
 import { formatAddress } from "../../shared/address.ts";
 import { shellQuote } from "../../shared/cli.ts";
 import { decisionOf } from "./line-decision.ts";
@@ -494,11 +495,15 @@ function silentText(slug: string, pr: DrivenPr): Notice {
 
 /** A stopped drive's key and text. */
 function stopText(slug: string, pr: DrivenPr): Notice {
-  const exit = pr.evidence.exit;
+  const head = pr.evidence.notSettledHead;
+  const exit =
+    typeof head === "string" ? DRIVE_EXIT.NOT_SETTLED : pr.evidence.exit;
   const stop =
     exit === null || exit === undefined ? "with no exit" : `${String(exit)}`;
   return notice(
-    `${slug} PR #${pr.number} stopped ${stop}, ledger generation ${generation(pr)}`,
+    typeof head === "string"
+      ? `${slug} PR #${pr.number} stopped ${stop}, head ${head || "(unread)"}`
+      : `${slug} PR #${pr.number} stopped ${stop}, ledger generation ${generation(pr)}`,
     [
       typeof pr.evidence.probeReason === "string"
         ? `PR #${pr.number} (${pr.title}): ${pr.why}.`
