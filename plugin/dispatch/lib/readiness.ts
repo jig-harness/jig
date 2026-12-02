@@ -124,18 +124,24 @@ function listingWithdraws(
   return null;
 }
 
+/** The ledger classes the dispatcher re-drives or re-arms by itself, unless a person holds the pull request. */
+const ACTED_ON: ReadonlySet<string> = new Set(["stale", "re-armable"]);
+
 /**
  * Whether the board read reads the pull request for readiness: managed, not
  * a draft, not conflicting, every thread resolved on a complete page, its
- * head known, and nothing of its drive that waits.
+ * head known, nothing of its drive that waits, and no drive the dispatcher
+ * is about to start on it (a held pull request gets none).
  */
 export function readinessCandidate(
   pr: ListingFacts,
   drive: DrivenPr | undefined,
   managed: boolean,
+  held = false,
 ): boolean {
   return (
     managed &&
+    (held || drive === undefined || !ACTED_ON.has(drive.class)) &&
     pr.headRefOid !== undefined &&
     pr.isDraft !== true &&
     pr.mergeable !== "CONFLICTING" &&

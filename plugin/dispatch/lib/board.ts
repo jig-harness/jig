@@ -66,7 +66,7 @@ import type { TickBudget } from "./tick-reads.ts";
 import { readyNotice } from "./notices.ts";
 import type { Action, DrivenPr } from "./types.ts";
 import { currentMs, isoFromMs } from "../../shared/time.ts";
-import { carriesSet, type LabelConfig } from "./labels.ts";
+import { carriesSet, hasCommand, type LabelConfig } from "./labels.ts";
 import {
   type ListingFacts,
   readinessCandidate,
@@ -726,7 +726,8 @@ function candidatesOf(
     (labels !== null && carriesSet(labels, pr.labels ?? []));
   return open.flatMap((pr): Candidate[] => {
     const drive = byNumber.get(pr.number);
-    return readinessCandidate(pr, drive, managed(pr, drive))
+    const held = labels !== null && hasCommand(labels, pr.labels, "hold");
+    return readinessCandidate(pr, drive, managed(pr, drive), held)
       ? [candidateOf(pr, drive)]
       : [];
   });
