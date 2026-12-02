@@ -301,7 +301,7 @@ describe("re-arms that keep stopping NOT_SETTLED on one head", () => {
     expect(unknown?.evidence.notSettledRearms).toBe(NOT_SETTLED_REARMS);
   });
 
-  it("does not carry an unread cap across a changed readable head", () => {
+  it("caps unread launches after a readable head changes", () => {
     const unread = notSettled(5);
     delete unread.evidence.headSha;
     const records = [
@@ -311,8 +311,9 @@ describe("re-arms that keep stopping NOT_SETTLED on one head", () => {
       ),
     ];
     const [changed] = settleRepeatedNotSettled([notSettled(6, OTHER)], records);
-    expect(changed?.class).toBe("re-armable");
-    expect(changed?.evidence.notSettledRearms).toBeUndefined();
+    expect(changed?.class).toBe("needs-person");
+    expect(changed?.evidence.notSettledHead).toBe(UNREAD_HEAD);
+    expect(changed?.evidence.notSettledRearms).toBe(NOT_SETTLED_REARMS);
   });
 
   it("keeps independent unread and known-head runs through pruning", () => {

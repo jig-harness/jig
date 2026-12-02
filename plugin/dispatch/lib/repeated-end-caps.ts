@@ -84,13 +84,9 @@ export function notSettledAtHead(
   }
   const unread = unreadRun(newest);
   if (unread.length === 0) return null;
-  // A readable new head starts its own budget. The unread tail is only a
-  // fallback when no launch recorded any head, rather than evidence against a
-  // different head that appeared after those unread launches.
-  if (head !== UNREAD_HEAD && latestRecordedNotSettledRun(newest) !== null)
-    return null;
   // Without a recorded run, retain the unread evidence without assigning it
-  // to a later readable head.
+  // to a readable head. A changed head may still have only unread launches,
+  // and those failures need their own bounded tail.
   return { head: UNREAD_HEAD, run: unread, last: unread[0] as ReadRecord };
 }
 
