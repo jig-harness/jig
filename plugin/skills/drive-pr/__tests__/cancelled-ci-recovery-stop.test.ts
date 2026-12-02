@@ -13,7 +13,7 @@ test("records the failed cancelled-CI recovery read in its probe", () => {
     expect(driverRuntime.stopProbe).toMatchObject({
       state: "CANCELLED_CI_RECOVERY_READ_FAILED",
       reason:
-        "cancelled-CI recovery workflow runs read failed (unreachable) after its retry: the forge did not respond",
+        "cancelled-CI recovery workflow runs read failed (unreachable): the forge did not respond",
     });
   } finally {
     driverRuntime.stopProbe = before;

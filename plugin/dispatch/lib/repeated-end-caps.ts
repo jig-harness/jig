@@ -26,10 +26,16 @@ function notSettledEnd(record: ReadRecord): "count" | "skip" | "break" {
     : "break";
 }
 
-/** The head a head that did not read stands for: unread heads count as one head, so the cap still bounds them. */
+/** The head a launch with no readable head stands for: unread launches count together, without borrowing a later head. */
 export const UNREAD_HEAD = "";
 
-/** The re-arms attributed to a head, using the latest launch head while the live head is unreadable. */
+function matchesHead(launchedHead: string | null, head: string): boolean {
+  return launchedHead === null
+    ? head === UNREAD_HEAD
+    : head !== UNREAD_HEAD && launchedHead === head;
+}
+
+/** The re-arms attributed to one recorded head, or to consecutive unread launches. */
 export function notSettledAtHead(
   newest: readonly ReadRecord[],
   head: string,
@@ -39,18 +45,15 @@ export function notSettledAtHead(
     const end = notSettledEnd(record);
     if (end === "break") break;
     const launchedHead = prHeadOf(record.record.heads);
-    if (launchedHead !== null) {
-      if (head === UNREAD_HEAD) {
-        // Once the sequence names a head, count only exits attributed to it.
-        // This gives the same count when the forge reads that head again.
-        run.length = 0;
-        head = launchedHead;
-      } else if (launchedHead !== head) break;
+    // A launch that could not read its head may cap other unread launches,
+    // but cannot be attributed to a head observed later.
+    if (!matchesHead(launchedHead, head)) {
+      if (launchedHead === null) continue;
+      break;
     }
     if (end === "skip") continue;
-    // A launch whose heads were unread is still a failed re-arm. Count it
-    // against the live head until a recorded, different head bounds the run.
-    // Otherwise repeated forge-read failures would never reach the backoff.
+    // A launch whose head was unread is still a failed re-arm in the unread
+    // run, so repeated forge-read failures still reach the backoff.
     run.push(record);
   }
   return run.length === 0 ? null : { head, run };

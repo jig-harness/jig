@@ -9,6 +9,7 @@ import {
   notSettledAtHead,
   UNREAD_HEAD,
 } from "./repeated-end-caps.ts";
+import { prHeadOf } from "./recovery-facts.ts";
 
 const isDrive = (action: string): boolean =>
   action === "rearm" || action === "takeover";
@@ -102,10 +103,20 @@ function keepNotSettledEnds(
   newest: readonly ReadRecord[],
   kept: Set<string>,
 ): void {
-  const stopped = notSettledAtHead(newest, UNREAD_HEAD);
-  if (stopped === null) return;
-  for (const record of stopped.run.slice(0, NOT_SETTLED_ENDS_KEPT))
-    kept.add(record.record.id);
+  const heads = new Set<string>([UNREAD_HEAD]);
+  for (const record of newest) {
+    const head = prHeadOf(record.record.heads);
+    if (head !== null) {
+      heads.add(head);
+      break;
+    }
+  }
+  for (const head of heads) {
+    const stopped = notSettledAtHead(newest, head);
+    if (stopped === null) continue;
+    for (const record of stopped.run.slice(0, NOT_SETTLED_ENDS_KEPT))
+      kept.add(record.record.id);
+  }
 }
 
 /**

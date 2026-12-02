@@ -11,12 +11,12 @@ export function recordNotSettledStop(state: string, reason: string): void {
   });
 }
 
-/** A cancelled-CI recovery retried its forge read but still could not establish the head. */
+/** A cancelled-CI recovery could not establish the head from its forge read. */
 export function recordCancelledCiRecoveryStop(
   recovery: RecoveryReadFailure,
 ): void {
   recordNotSettledStop(
     "CANCELLED_CI_RECOVERY_READ_FAILED",
-    `cancelled-CI recovery ${recovery.read} read failed (${recovery.class}) after its retry: ${recovery.reason}`,
+    `cancelled-CI recovery ${recovery.read} read failed (${recovery.class}): ${recovery.reason}`,
   );
 }
