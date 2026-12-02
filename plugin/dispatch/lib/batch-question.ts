@@ -20,7 +20,9 @@ import { reportQuestion } from "./report-needs.ts";
 export function namedMembers(r: ReadRecord): string[] | null {
   const members = r.record.batchItems;
   if (members === undefined || members.length < 2) return null;
-  if (hostFault(r) !== null) return null;
+  // A host fault is a question about the whole batch, not a named-member
+  // question. Keep it on the anchor so its siblings remain held together.
+  if (hostFault(r) !== null) return [];
   const asked = endedQuestion(r);
   if (asked === null) return null;
   const question = reportQuestion(r.report, asked);

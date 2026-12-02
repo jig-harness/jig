@@ -702,11 +702,14 @@ function planIdleClaimed(
   const pr = readLaunchPr(item, input.launches, input.sessions, input.prOpen);
   const latest = latestPickupFor(item.key, input.launches);
   if (hostFaultStop(item, input, plan, latest, pr)) return;
+  const endedRecord = pickup.kind === "ended" ? pickup.record : null;
   const asked =
-    pickup.kind === "ended" ? questionAsked(input, item, pickup.record) : null;
+    endedRecord === null ? null : questionAsked(input, item, endedRecord);
   if (quietByPr(item, input, pr, plan, asksPerson(latest))) {
     if (
       asked !== null &&
+      endedRecord !== null &&
+      !continued(endedRecord.record) &&
       plan.quiet.some((q) => q.target === item.key && keepsClaim(q.class))
     ) {
       plan.actions.push(asked);

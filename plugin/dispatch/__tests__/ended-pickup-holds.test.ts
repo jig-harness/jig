@@ -383,6 +383,22 @@ describe("a batch pickup that ended after claiming one member", () => {
     expect(read.record.released).toBe(false);
   });
 
+  it("raises a host-fault question once on the batch anchor", () => {
+    const read = questionedBatch("No space left on device for #924");
+    const next = plan([], [read], [], ["#923", "#924", "#925"]);
+    expect(
+      next.actions.filter((a) => a.cause === "pickup-question"),
+    ).toMatchObject([{ target: "#923" }]);
+    expect(
+      next.quiet.filter((q) => q.why.includes("waits on the question")),
+    ).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ target: "#924" }),
+        expect.objectContaining({ target: "#925" }),
+      ]),
+    );
+  });
+
   it("keeps every member of a legacy record that only knows a claim was seen, whatever the question names", () => {
     const read = questionedBatch("Should #924 change its scope?");
     delete (read.record as { claimedItems?: string[] }).claimedItems;
