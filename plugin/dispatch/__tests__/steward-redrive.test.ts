@@ -264,6 +264,21 @@ describe("the redrive's last check", () => {
     expect(released).toEqual([7]);
   });
 
+  test("gives the claim back when the check itself fails", async () => {
+    const { released, claimer: c } = claimer();
+    const wrapped = recheckedClaimer(redrive, {
+      claimer: c,
+      recheck: async () => {
+        throw new Error("forge unreachable");
+      },
+    });
+    const taken = await wrapped?.claim(record);
+    expect(taken).toEqual({
+      refused: "the last check of the pull request failed: forge unreachable",
+    });
+    expect(released).toEqual([7]);
+  });
+
   test("keeps the claim when nothing moved", async () => {
     const { released, claimer: c } = claimer();
     const wrapped = recheckedClaimer(redrive, {

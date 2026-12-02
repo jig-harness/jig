@@ -190,7 +190,7 @@ export async function startCheckedRecovery(
     if (refused !== null) return waits(action, refused);
     // The announcement's reads and write take time: a head, hold or park that
     // arrived meanwhile stops the start and gives the reservation back.
-    const moved = (await start.recheck?.()) ?? null;
+    const moved = await rechecked(start.recheck);
     if (moved !== null) {
       releaseStewardRecord(action.steward.id, state.root);
       return waits(action, moved);
@@ -212,6 +212,19 @@ export async function startCheckedRecovery(
   return result;
 }
 
+/** The last check of a redrive, its failure to run read as a reason to stop, so the caller gives its claim back. */
+async function rechecked(
+  recheck: (() => Promise<string | null>) | undefined,
+): Promise<string | null> {
+  if (recheck === undefined) return null;
+  try {
+    return await recheck();
+  } catch (error) {
+    const why = error instanceof Error ? error.message : String(error);
+    return `the last check of the pull request failed: ${why}`;
+  }
+}
+
 /** A redrive's claim waits on the forge, so the last check runs after it and before the runtime call; a move gives the claim back. */
 export function recheckedClaimer(
   action: Action,
@@ -224,7 +237,7 @@ export function recheckedClaimer(
     claim: async (record, replay) => {
       const taken = await claimer.claim(record, replay);
       if ("refused" in taken) return taken;
-      const moved = await recheck();
+      const moved = await rechecked(recheck);
       if (moved === null) return taken;
       await claimer.release(record, taken.claim);
       return { refused: moved };

@@ -244,7 +244,7 @@ async function retryPending(
     blocked ??= await retryBlocked(state, repo, record, fresh);
     let claim: number | null = null;
     if (blocked === null) {
-      const taken = await claimedAndChecked(state, repo, record, fresh);
+      const taken = await claimedAndChecked(state, record, fresh);
       blocked = taken.blocked;
       claim = taken.claim;
     }
@@ -264,17 +264,14 @@ async function retryPending(
 /** The claim a replay needs, then, for a steward redrive, one more check: the claim waits on the forge, so a hold, head or park that arrived meanwhile stops it before its runtime call. */
 async function claimedAndChecked(
   state: ApplyState,
-  repo: RepoTarget,
   record: LaunchRecord,
   fresh: FreshDrive,
 ): Promise<{ blocked: string | ReplayBlock | null; claim: number | null }> {
   const taken = await unclaimed(state, record, fresh.claimer);
   if (taken.blocked !== null || record.stewardDecision === undefined)
     return taken;
-  return {
-    blocked: await retryBlocked(state, repo, record, fresh),
-    claim: taken.claim,
-  };
+  const read = await freshBlock(state, record, fresh);
+  return { blocked: read.blocked, claim: taken.claim };
 }
 
 /**
@@ -328,6 +325,36 @@ async function retryBlocked(
   record: LaunchRecord,
   fresh: FreshDrive,
 ): Promise<string | ReplayBlock | null> {
+  const first = await freshBlock(state, record, fresh);
+  if (first.blocked !== null || first.read === null) return first.blocked;
+  const original = await originalBlock(state, record, first.read);
+  if (original !== null) return original;
+  const stopped =
+    (await replayWorkspace(state, repo, record, first.read)) ??
+    (await accountBlock(state, record));
+  if (stopped !== null) return stopped;
+  // The checks above take time: a steward redrive reads the pull request once
+  // more after them, so a hold, head or park that arrived meanwhile stops it.
+  if (record.stewardDecision !== undefined) {
+    const last = await freshBlock(state, record, fresh);
+    if (last.blocked !== null || last.read === null) return last.blocked;
+    await refreshHeads(state, record, last.read);
+    return null;
+  }
+  await refreshHeads(state, record, first.read);
+  return null;
+}
+
+/** The cheap half of a replay's check: the ledger read again and judged; the read it judged, when it passed. */
+async function freshBlock(
+  state: ApplyState,
+  record: LaunchRecord,
+  fresh: FreshDrive,
+): Promise<{ blocked: string | ReplayBlock | null; read: DrivenPr | null }> {
+  const stop = (blocked: string | ReplayBlock | null) => ({
+    blocked,
+    read: null,
+  });
   let again: Outcome<DrivenPr | null>;
   try {
     again = await fresh.read(
@@ -335,12 +362,14 @@ async function retryBlocked(
       record.stewardDecision !== undefined,
     );
   } catch (error) {
-    return `its ledger cannot be read again: ${failureText(error)}`;
+    return stop(`its ledger cannot be read again: ${failureText(error)}`);
   }
   if (unstartedRequestEnded(record, again) && dropPendingRecord(state, record))
-    return "the rearm request ended and its unstarted launch record was released";
+    return stop(
+      "the rearm request ended and its unstarted launch record was released",
+    );
   if (!again.ok)
-    return `its ledger cannot be read again: ${again.failure.reason}`;
+    return stop(`its ledger cannot be read again: ${again.failure.reason}`);
   const verified = recoveryReplayReading(
     record,
     again.value,
@@ -348,12 +377,12 @@ async function retryBlocked(
     state.root,
     fresh.stewardRedrive === true,
   );
-  if (!verified.ok) return verified.failure.reason;
+  if (!verified.ok) return stop(verified.failure.reason);
   const read = verified.value;
   const moved = releasedRedrive(state, record, read, movedSinceRecord);
-  if (moved !== null) return moved;
+  if (moved !== null) return stop(moved);
   const unwanted = classBlocked(record, read);
-  if (unwanted !== null) return unwanted;
+  if (unwanted !== null) return stop(unwanted);
   // A stop on a conflict stands whatever moved since: its base moves often, and
   // this record holds the pull request until its launch is replayed. The replay
   // then acts on the change read now, so the record names that one, and keeps
@@ -362,14 +391,7 @@ async function retryBlocked(
     record.redrive?.conflictStop === true
       ? replayedChange(state, record, read)
       : releasedRedrive(state, record, read, staleSince);
-  if (blocked !== null) return blocked;
-  const original = await originalBlock(state, record, read);
-  if (original !== null) return original;
-  const stopped =
-    (await replayWorkspace(state, repo, record, read)) ??
-    (await accountBlock(state, record));
-  if (stopped === null) await refreshHeads(state, record, read);
-  return stopped;
+  return blocked !== null ? stop(blocked) : { blocked: null, read };
 }
 
 /** Original-tree recoveries retain their actor and clone check on replay. */
