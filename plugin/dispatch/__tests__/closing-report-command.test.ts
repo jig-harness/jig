@@ -215,8 +215,8 @@ describe("jig dispatch report", () => {
     );
     const [row] = ended(w);
     expect(row).toMatchObject({
-      class: "gates failed",
-      reason: "result failed",
+      class: "parked for a person",
+      reason: QUESTION,
       by: "agent",
       concluded: SHORT.concluded,
       question: QUESTION,
@@ -226,6 +226,41 @@ describe("jig dispatch report", () => {
     });
     expect(columns(w)).toEqual({ cause: "needs-person", report_by: "agent" });
   });
+
+  for (const when of ["before the tick", "after the tick"] as const) {
+    it(`classes a failed pickup by its report when it arrives ${when}`, async () => {
+      const w = fixture();
+      const refused = {
+        ...REPORT,
+        concluded: "The claim was refused.",
+        cause: "refused",
+      };
+      expectSpawnExit(
+        await w.dispatch(["result", ID, "earlier-token", "failed"]),
+        0,
+      );
+      if (when === "before the tick")
+        expectSpawnExit(await report(w, refused), 0);
+      await endAndLog(w);
+      if (when === "after the tick")
+        expectSpawnExit(await report(w, refused), 0);
+      expect(ended(w)[0]).toMatchObject({ class: "refused", cause: "refused" });
+
+      expectSpawnExit(
+        await report(w, {
+          ...REPORT,
+          concluded: "The repository gates failed.",
+          cause: "gates-failed",
+        }),
+        0,
+      );
+      expect(ended(w)[0]).toMatchObject({
+        class: "gates failed",
+        cause: "gates-failed",
+      });
+      expect(readResult(ID, dispatchState(w))).toBe("failed");
+    });
+  }
 
   it("takes a report before and after the result, the last valid one standing, and never touches the result", async () => {
     const w = fixture();

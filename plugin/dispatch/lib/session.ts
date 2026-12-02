@@ -103,7 +103,7 @@ function reportLines(
   runtime?: string,
 ): string[] {
   return [
-    `As your last act, after ${after}, write your closing report: what this run concluded, for the person and the stations that read it after you. Write it as JSON of this shape to a file, leaving out each field marked "only" that does not apply: ${REPORT_SHAPE}. Owner line means a stage of the line takes the next step (a drive, a follow-up). Name no secret and no personal data. Record it: ${jigCommand(["report", record.id, record.token], runtime)} <that file>. When the command refuses the report it names what is wrong: fix it and run the command again; the last report it takes stands, and it never changes a result.`,
+    `As your last act, after ${after}, write your closing report: what this run concluded, for the person and the stations that read it after you. Write it as JSON of this shape to a file, leaving out each field marked "only" that does not apply: ${REPORT_SHAPE}. Use the cause gates-failed when failed repository gates stopped the pass. Owner line means a stage of the line takes the next step (a drive, a follow-up). Name no secret and no personal data. Record it: ${jigCommand(["report", record.id, record.token], runtime)} <that file>. When the command refuses the report it names what is wrong: fix it and run the command again; the last report it takes stands, and it never changes a result.`,
   ];
 }
 
@@ -166,6 +166,7 @@ function relaunchLines(
     | "relaunchFault"
     | "relaunchDependency"
     | "relaunchLockWait"
+    | "relaunchFailedPickup"
   >,
 ): string[] {
   if (record.relaunchOf === undefined) return [];
@@ -176,6 +177,10 @@ function relaunchLines(
   if (record.relaunchLockWait === true)
     return [
       `This pass continues the pickup ${record.relaunchOf} of ${record.item ?? ""}, whose push the repository's pre-push hook refused only because its wait for the host's test lock ran out; the dispatcher relaunched it now that the host's validation capacity has room. Its work is committed in this workspace's tree (at ${record.relaunchHead ?? "its head"}). The item is already claimed: make no second claim. Push the branch the way do-item's push step does (the hook runs again; never bypass it), then go on from where the work stands: its validation, the pre-PR review, its pull request and its drive, as do-item says. Should the lock wait run out again, follow do-item's pre-push protocol for it. Either way, record how it ended with one of the result commands below.`,
+    ];
+  if (record.relaunchFailedPickup === true)
+    return [
+      `This pass retries the failed pickup ${record.relaunchOf} of ${record.item ?? ""} in its original tree. The item is already claimed: make no second claim. Read the item, finish its work under the existing claim, then validate, open its pull request and arm its drive as do-item says. Record how it ended with one of the result commands below.`,
     ];
   if (typeof record.relaunchFault === "string")
     return [
@@ -372,6 +377,7 @@ function pickupPassPrompt(
     | "relaunchFault"
     | "relaunchDependency"
     | "relaunchLockWait"
+    | "relaunchFailedPickup"
   >,
 ): string {
   return [

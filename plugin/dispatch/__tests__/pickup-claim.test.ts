@@ -14,7 +14,11 @@ import {
   readRecord,
   writeRecord,
 } from "../lib/launches.ts";
-import { NOT_DISPATCHED, notePickupClaim } from "../lib/pickup-claim.ts";
+import {
+  NOT_DISPATCHED,
+  notePickupClaim,
+  notedPickupClaim,
+} from "../lib/pickup-claim.ts";
 import { planPickups } from "../lib/plan-pickups.ts";
 import { closeStateDb } from "../lib/state.ts";
 import type { DispatchSection } from "../lib/types.ts";
@@ -72,12 +76,14 @@ const dispatched = { [LAUNCH_VARIABLE]: ID };
 describe("notePickupClaim", () => {
   it("notes the claim on the pickup record the pass runs under", () => {
     const dir = root();
-    writeRecord(pickup(), dir);
+    writeRecord(pickup({ claimedItems: ["#7"] }), dir);
+    expect(notedPickupClaim("#7", dispatched, dir)).toBeNull();
     expect(notePickupClaim("#7", dispatched, dir)).toEqual({
       ok: true,
       value: { noted: true, record: ID },
     });
     expect(readRecord(ID, dir)?.claimedItems).toEqual(["#7"]);
+    expect(notedPickupClaim("#7", dispatched, dir)?.id).toBe(ID);
   });
 
   it("notes a batch member, and keeps the members already noted", () => {

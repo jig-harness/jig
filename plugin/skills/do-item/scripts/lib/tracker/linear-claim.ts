@@ -95,8 +95,9 @@ export function claimOperations(
 
   async function read(
     key: string,
+    signal?: AbortSignal,
   ): Promise<{ id: string; assignee: TrackerUser | null }> {
-    const data = record(await transport(ASSIGNEE, { id: key }), "data");
+    const data = record(await transport(ASSIGNEE, { id: key }, signal), "data");
     const issue = record(data.issue, `issue ${key}`);
     if (typeof issue.id !== "string")
       throw new LinearClaimError(`issue ${key}.id: expected a string`);
@@ -167,8 +168,8 @@ export function claimOperations(
         "viewer",
       );
     },
-    async assignees(key) {
-      const { assignee } = await read(key);
+    async assignees(key, signal) {
+      const { assignee } = await read(key, signal);
       return assignee === null ? [] : [assignee];
     },
     async assign(key, user) {

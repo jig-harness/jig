@@ -514,6 +514,7 @@ function resumeRecord(
   delete record.relaunchHead;
   delete record.relaunchFault;
   delete record.relaunchLockWait;
+  delete record.relaunchFailedPickup;
   // The sweep that starts the resume is its starter, not the wake that started its source.
   delete record.startedBy;
   return record;
