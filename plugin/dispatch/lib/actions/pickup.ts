@@ -604,7 +604,7 @@ export function pickupSequence(
 }
 
 /** Why the tracker no longer confirms the failed pickup's current claim. */
-async function retryClaimChanged(
+export async function retryClaimChanged(
   state: ApplyState,
   ctx: PickupContext,
   key: string,
@@ -618,9 +618,10 @@ async function retryClaimChanged(
   const signal =
     left === null ? undefined : AbortSignal.timeout(Math.max(1, left));
   try {
-    const [item, holders] = await Promise.all([
+    const [item, holders, claimantUser] = await Promise.all([
       ctx.tracker.poolIssue(key, signal),
       ctx.tracker.assignees(key, signal),
+      ctx.tracker.user(claimant, signal),
     ]);
     const active = ctx.tracker.stateName(
       "in_progress",
@@ -630,7 +631,7 @@ async function retryClaimChanged(
       item !== null &&
       item.state.name.trim().toLowerCase() === active?.trim().toLowerCase() &&
       holders.length === 1 &&
-      holders[0]?.name.toLowerCase() === claimant.toLowerCase()
+      holders[0]?.id === claimantUser.id
     )
       return null;
     return "the tracker no longer shows the pickup's claimant actively working the item";

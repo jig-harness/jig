@@ -743,8 +743,6 @@ function retryFailedPickup(
   if (
     latest?.result !== "failed" ||
     latest.record.claimedItems?.includes(item.key) !== true ||
-    latest.record.servedPerson?.toLowerCase() !==
-      item.servedAssignee?.toLowerCase() ||
     (item.served === true && item.servedAssignee === undefined) ||
     pr.read.kind !== "none" ||
     input.prOpen?.prs === null ||

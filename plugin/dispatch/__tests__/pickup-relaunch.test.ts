@@ -17,6 +17,7 @@ import {
 } from "../lib/launches.ts";
 import type { Slots } from "../lib/accounts.ts";
 import type { ApplyState } from "../lib/actions/launch.ts";
+import { retryClaimChanged } from "../lib/actions/pickup.ts";
 import {
   pendingRelaunch,
   relaunchRecord,
@@ -187,6 +188,33 @@ it.each(["claimed-carried", "claimed-merged"] as const)(
 );
 
 describe("a stalled pickup's relaunch", () => {
+  it("confirms a served retry with tracker user IDs, not display names", async () => {
+    const tracker = {
+      async poolIssue() {
+        return { nativeType: null, state: { name: "In Progress" } };
+      },
+      async assignees() {
+        return [{ id: "account-42", name: "Different display name" }];
+      },
+      async user() {
+        return { id: "account-42", name: "configured@example.com" };
+      },
+      stateName() {
+        return "In Progress";
+      },
+    };
+    const context = { tracker } as never;
+
+    await expect(
+      retryClaimChanged(
+        {} as ApplyState,
+        context,
+        "ITEM-1",
+        "configured@example.com",
+      ),
+    ).resolves.toBeNull();
+  });
+
   it("relaunches a stalled pickup whose tree holds an unpushed commit once, in that tree, and raises a need on a second stall at the same head", () => {
     const first = planPickups(input([ended()]));
     expect(stalls(first)).toEqual([]);
@@ -279,13 +307,18 @@ describe("a stalled pickup's relaunch", () => {
     expect(stalls(second).map((a) => a.target)).toEqual([ITEM.key]);
   });
 
-  it("leaves a reassigned served item alone after its earlier pickup failed", () => {
+  it("defers a served claimant check to the fresh tracker read", () => {
     const plan = planPickups({
       ...input([ended({ servedPerson: "earlier" })], { tree: clean }),
       claimed: [{ ...ITEM, served: true, servedAssignee: "current" }],
       idleSince: new Map([[ITEM.key, NOW]]),
     });
-    expect(relaunches(plan)).toEqual([]);
+    expect(relaunches(plan)).toEqual([
+      expect.objectContaining({
+        target: ITEM.key,
+        relaunch: expect.objectContaining({ failedPickup: true }),
+      }),
+    ]);
   });
 
   it("relaunches a pass that recorded no result whatever its tree holds", () => {
