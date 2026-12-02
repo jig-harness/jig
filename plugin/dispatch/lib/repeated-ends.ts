@@ -32,15 +32,15 @@
  * states the stops reported (`HEAD_LAG`, `AWAITING_REVIEWER` and the rest
  * of exit `4`'s family), read from each launch's recorded probe, else from
  * the ledger.
- * A record of any other kind, a launch a person's rearm request made, a new
- * head or moved ledger facts ends the run, so the count starts again and
- * normal recovery proceeds. A takeover killed by a signal counts as failed.
+ * An intervening takeover or re-arm launched for a stop with no cause
+ * leaves the exit 4 count intact. A new head, a regular re-arm with a
+ * different exit or a person's rearm request starts the count again.
+ * A takeover killed by a signal counts as failed.
  */
 import { readProbeStop } from "../../skills/drive-pr/scripts/lib/status/probe-stop.ts";
 import { DRIVE_EXIT } from "../../skills/drive-pr/scripts/lib/status/terminal-states.ts";
 import { currentMs, isoFromMs, parseMs } from "../../shared/time.ts";
 import { driveHold, drivesOf, factsOf } from "./actions/drive-hold.ts";
-import { prHeadOf } from "./failed-rearms.ts";
 import type { ReadRecord } from "./launches.ts";
 import {
   NOT_SETTLED_DEFAULTS,
@@ -48,7 +48,13 @@ import {
 } from "./not-settled-config.ts";
 import { sameFacts } from "./recovery-facts.ts";
 import type { DrivenPr } from "./types.ts";
-import { FAILED_TAKEOVERS, failedTakeoverExit } from "./repeated-end-caps.ts";
+import {
+  FAILED_TAKEOVERS,
+  failedTakeoverExit,
+  latestRecordedNotSettledRun,
+  notSettledAtHead,
+  UNREAD_HEAD,
+} from "./repeated-end-caps.ts";
 
 export { FAILED_TAKEOVERS, NOT_SETTLED_REARMS } from "./repeated-end-caps.ts";
 /** The wait after the first failed takeover on the same facts, doubling with each. */
@@ -66,10 +72,6 @@ function trailing(
     run.push(r);
   }
   return run;
-}
-
-function endCode(r: ReadRecord): number | null {
-  return r.state.kind === "ended" ? r.state.exit.code : null;
 }
 
 /** When `last` ended. An end time that does not read is not an ended backoff: its launch time, else now. */
@@ -91,18 +93,6 @@ function notBefore(last: ReadRecord, count: number, baseMs: number): string {
 /** Whether a person's rearm request launched it: such a launch starts the count again. */
 function fromRequest(r: ReadRecord): boolean {
   return r.record.rearmRequestId != null;
-}
-
-/** The head a head that did not read stands for: unread heads count as one head, so the cap still bounds them. */
-const UNREAD_HEAD = "";
-
-/** A re-arm that stopped `NOT_SETTLED` at `head` (`UNREAD_HEAD` when neither it nor the launch read one). */
-function notSettledAt(head: string): (r: ReadRecord) => boolean {
-  return (r) =>
-    r.record.action === "rearm" &&
-    !fromRequest(r) &&
-    endCode(r) === DRIVE_EXIT.NOT_SETTLED &&
-    (prHeadOf(r.record.heads) ?? UNREAD_HEAD) === head;
 }
 
 /** A takeover that failed on `facts` without a cause answered elsewhere. */
@@ -131,21 +121,29 @@ function ids(run: readonly ReadRecord[]): string {
     .join(", ");
 }
 
-/** The head a `NOT_SETTLED` ledger shows now, and the re-arms at the tail of its drive records that stopped `NOT_SETTLED` there, newest first; `null` for any other drive, one with no such re-arm, and a person's rearm request. */
+/** The re-arms that stopped with exit 4 on the current head, newest first. */
 function notSettledRun(
   pr: DrivenPr,
   own: readonly ReadRecord[],
-): { head: string; run: ReadRecord[] } | null {
+): { head: string; run: ReadRecord[]; last: ReadRecord } | null {
   if (
     pr.class !== "re-armable" ||
-    pr.evidence.exit !== DRIVE_EXIT.NOT_SETTLED ||
+    (pr.evidence.exit !== DRIVE_EXIT.NOT_SETTLED &&
+      pr.evidence.noCause !== true) ||
     pr.evidence.rearm === true
   )
     return null;
-  const listed = pr.evidence.headSha;
-  const head = typeof listed === "string" ? listed : UNREAD_HEAD;
-  const run = trailing(drivesOf(pr, own), notSettledAt(head));
-  return run.length === 0 ? null : { head, run };
+  const head = pr.evidence.headSha;
+  const newest = drivesOf(pr, own).reverse();
+  if (typeof head === "string") return notSettledAtHead(newest, head);
+  const unread = notSettledAtHead(newest, UNREAD_HEAD);
+  const recorded = latestRecordedNotSettledRun(newest);
+  if (recorded === null || (unread?.run.length ?? 0) > recorded.run.length)
+    return unread;
+  return {
+    ...recorded,
+    last: unread?.last ?? (recorded.run[0] as ReadRecord),
+  };
 }
 
 /** Whether a `NOT_SETTLED` drive is under its cap and inside its backoff at `nowMs`: the only drives whose head's reviews the tick reads. */
@@ -156,8 +154,13 @@ export function notSettledWaiting(
   nowMs: number,
 ): boolean {
   const found = notSettledRun(pr, own);
-  const last = found?.run[0];
-  if (found == null || last === undefined || found.head === UNREAD_HEAD)
+  const last = found?.last;
+  if (
+    found == null ||
+    last === undefined ||
+    typeof pr.evidence.headSha !== "string" ||
+    pr.evidence.noCause === true
+  )
     return false;
   const count = found.run.length;
   if (changeSince(pr, last) !== null) return false;
@@ -250,16 +253,22 @@ export function settleRepeatedNotSettled(
 ): DrivenPr[] {
   return drives.map((pr) => {
     const found = notSettledRun(pr, own);
-    const last = found?.run[0];
+    const last = found?.last;
     if (found == null || last === undefined) return pr;
     const { head, run } = found;
     const cap = settings.notifyAfter;
+    if (pr.evidence.noCause === true && run.length < cap) return pr;
     const short = head === UNREAD_HEAD ? "(unread)" : head.slice(0, 12);
     const states = reportedStates(pr, run);
     const reporting =
       states.length === 0 ? "" : `, reporting ${states.join(", ")}`;
+    const headReadNote =
+      typeof pr.evidence.headSha === "string"
+        ? ""
+        : " (the current head could not be read)";
     const evidence = {
       ...pr.evidence,
+      notSettledHead: head,
       notSettledRearms: run.length,
       notSettledRecord: last.record.id,
       notSettledState: states.length === 0 ? null : states.join(", "),
@@ -268,27 +277,44 @@ export function settleRepeatedNotSettled(
       return {
         ...pr,
         class: "needs-person",
-        why: `stopped ${DRIVE_EXIT.NOT_SETTLED} (not judgeable yet) again after ${run.length} re-arms in a row at the same pull request head ${short}${reporting} (launch records ${ids(run)}): waiting on this head has not settled it (for example, a reviewer that does not review this head, or a required check that completed skipped or was cancelled and left no fresh exact-head witness), so it is not re-armed again until its head changes; a person settles what the drive kept waiting for and re-arms it, or pushes a commit (see the drive's handoff)`,
+        why: `stopped ${DRIVE_EXIT.NOT_SETTLED} (not judgeable yet) again after ${run.length} re-arms in a row at the same pull request head ${short}${reporting}${headReadNote} (launch records ${ids(run)}): waiting on this head has not settled it (for example, a reviewer that does not review this head, or a required check that completed skipped or was cancelled and left no fresh exact-head witness), so it is not re-armed again until its head changes; a person settles what the drive kept waiting for and re-arms it, or pushes a commit (see the drive's handoff)`,
         evidence,
       };
-    const stopped = `re-arm ${run.length} of ${cap} at head ${short} also stopped ${DRIVE_EXIT.NOT_SETTLED}${reporting}`;
-    const change = changeSince(pr, last);
-    if (change !== null)
-      return {
-        ...pr,
-        why: `${pr.why}; ${stopped}, and ${change}, so it is re-armed now`,
-        evidence,
-      };
-    const until = notBefore(last, run.length, settings.backoffMs);
-    if (nowMs !== undefined && parseMs(until) <= nowMs)
-      return endedBackoff(pr, stopped, until, evidence);
+    const stopped = `re-arm ${run.length} of ${cap} at head ${short} also stopped ${DRIVE_EXIT.NOT_SETTLED}${reporting}${headReadNote}`;
+    return settleNotSettledBackoff(
+      pr,
+      stopped,
+      notBefore(last, run.length, settings.backoffMs),
+      last,
+      evidence,
+      nowMs,
+    );
+  });
+}
+
+function settleNotSettledBackoff(
+  pr: DrivenPr,
+  stopped: string,
+  until: string,
+  last: ReadRecord,
+  evidence: DrivenPr["evidence"],
+  nowMs?: number,
+): DrivenPr {
+  const change = changeSince(pr, last);
+  if (change !== null)
     return {
       ...pr,
-      why: `${pr.why}; ${stopped}, so it is not re-armed until ${until}, or until ${awaitedSignals(pr, last)} arrives${unreadReviews(pr)}`,
+      why: `${pr.why}; ${stopped}, and ${change}, so it is re-armed now`,
       evidence,
-      retryAfter: until,
     };
-  });
+  if (nowMs !== undefined && parseMs(until) <= nowMs)
+    return endedBackoff(pr, stopped, until, evidence);
+  return {
+    ...pr,
+    why: `${pr.why}; ${stopped}, so it is not re-armed until ${until}, or until ${awaitedSignals(pr, last)} arrives${unreadReviews(pr)}`,
+    evidence,
+    retryAfter: until,
+  };
 }
 
 /**
