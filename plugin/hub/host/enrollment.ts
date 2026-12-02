@@ -85,11 +85,29 @@ function hubLine(hub: Required<HubTarget>): string {
 const MANUAL_HUB =
   "the dispatch machine file has a hub setting to edit by hand";
 const HUB_KEY = /^(?:hub|"hub"|'hub'):(?=\s|$)/;
-const DOCUMENT_END = /^\.\.\.(?:[ \t]*#.*)?[ \t]*(?:\r?\n)?$/;
+
+function isDocumentEnd(line: string): boolean {
+  const body = line.endsWith("\r\n")
+    ? line.slice(0, -2)
+    : line.endsWith("\n")
+      ? line.slice(0, -1)
+      : line;
+  return /^\.\.\.[ \t]*(?:#[^\r\n]*)?$/.test(body);
+}
 
 /** Separate the source lines without changing their individual newline bytes. */
 function sourceLines(source: string): string[] {
-  return source.match(/[^\r\n]*(?:\r\n|\n|\r)|[^\r\n]+$/g) ?? [];
+  const lines: string[] = [];
+  let start = 0;
+  for (let index = 0; index < source.length; index++) {
+    const char = source[index];
+    if (char !== "\r" && char !== "\n") continue;
+    if (char === "\r" && source[index + 1] === "\n") index++;
+    lines.push(source.slice(start, index + 1));
+    start = index + 1;
+  }
+  if (start < source.length) lines.push(source.slice(start));
+  return lines;
 }
 
 function replaceHubLines(
@@ -156,7 +174,7 @@ function editHubText(
 
 function appendHubLine(lines: string[], line: string, newline: string): void {
   // Keep an explicit document terminator and any comments following it.
-  const end = lines.findIndex((entry) => DOCUMENT_END.test(entry));
+  const end = lines.findIndex(isDocumentEnd);
   if (end >= 0) {
     lines.splice(end, 0, line + newline);
   } else {

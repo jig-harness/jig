@@ -147,6 +147,22 @@ test("a host redeems a signed grant and keeps its credentials in a private file"
     writeFileSync(machine, ambiguous);
     await expectSpawnExited(run("leaveHub()"), 1);
     expect(readFileSync(machine, "utf8")).toBe(ambiguous);
+
+    const terminated =
+      "repositories: []\r\n... # end of document\r\n# trailing note";
+    writeFileSync(machine, terminated);
+    await expectSpawnExited(
+      run(
+        `joinHub(${JSON.stringify(url)},${JSON.stringify(identity.fingerprint)})`,
+      ),
+      0,
+    );
+    const updated = readFileSync(machine, "utf8");
+    expect(updated).toContain(
+      `\r\nhub: ${JSON.stringify({ url, fingerprint: identity.fingerprint })}\r\n... # end of document\r\n# trailing note`,
+    );
+    await expectSpawnExited(run("leaveHub()"), 0);
+    expect(readFileSync(machine, "utf8")).toBe(terminated);
   } finally {
     server.stop(true);
     rmSync(dir, { recursive: true, force: true });

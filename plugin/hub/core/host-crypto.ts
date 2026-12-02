@@ -16,7 +16,7 @@ function base64(bytes: ArrayBuffer | Uint8Array): string {
   return btoa(raw)
     .replaceAll("+", "-")
     .replaceAll("/", "_")
-    .replace(/=+$/u, "");
+    .replaceAll("=", "");
 }
 
 function unbase64(value: string) {
