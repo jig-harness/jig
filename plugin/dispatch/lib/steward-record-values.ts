@@ -72,6 +72,21 @@ export const STEWARD_RECORD_KINDS = {
       },
     },
   },
+  redrive: {
+    meaning:
+      "Propose one extra re-drive after the ordinary CI re-drive is spent. The tick checks the host remit, repository autonomy, current check history and recovery budgets.",
+    fields: {
+      target: {
+        type: "string",
+        meaning:
+          "The stopped drive's pull request as `PR #<number>`, from the pass's digest.",
+      },
+      class: {
+        type: "string",
+        meaning: "The closed classification `flake`.",
+      },
+    },
+  },
   resume: {
     meaning:
       "Resume an ended pickup or follow-up pass that stopped on a question outside the repository's human-decision classes and recommended one option. The tick launches it again with one fixed instruction, to take the option it recommended and record it as a decision taken unattended, after checking the account, holds and recovery budget again; no free text reaches the session.",

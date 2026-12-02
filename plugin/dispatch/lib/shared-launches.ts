@@ -344,6 +344,7 @@ export function settleSharedConflictStops(
     return settledConflict(
       pr,
       `${claimWords(hold.claim)} already re-drove it for this change and has ended`,
+      true,
     );
   });
 }

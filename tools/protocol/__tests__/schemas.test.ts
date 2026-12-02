@@ -724,6 +724,7 @@ describe("the steward's records", () => {
       summary: "Wrote the migration; the transcript stops mid-test.",
       reason,
     },
+    { kind: "redrive", target: "PR #12", class: "flake", reason },
   ] as const;
 
   /** A record fits its kind's schema, and a submission of it the submission's, exactly when the reader reads it. */
@@ -746,9 +747,12 @@ describe("the steward's records", () => {
   });
 
   test("a record the reader refuses for its shape fits neither", () => {
-    const [rearm, resume, need, priority, size, order, cause] = records;
+    const [rearm, resume, need, priority, size, order, cause, redrive] =
+      records;
     for (const record of [
       { ...rearm, target: "PR #0" },
+      { ...redrive, class: "stall" },
+      { ...redrive, facts: "untrusted facts" },
       { ...rearm, model: "a model" },
       { ...rearm, reason: " " },
       { ...resume, record: "" },
