@@ -58,7 +58,7 @@ import {
   missingOf,
 } from "./label-create.ts";
 import { liveDrive, type ReadyReading } from "../readiness.ts";
-import type { PrFacts } from "../../../shared/pr-labels/projection.ts";
+import type { LabelFacts } from "../../../shared/pr-labels/projection.ts";
 import type {
   DrivenPr,
   LabelCommand,
@@ -169,7 +169,7 @@ function project(
   projected: Projected | null,
   consumeDrive: boolean,
   merged: FollowupState | null,
-  facts: PrFacts = {},
+  facts: LabelFacts = {},
 ): void {
   const { number } = pr;
   if (projected !== null) {

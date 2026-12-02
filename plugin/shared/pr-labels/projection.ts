@@ -349,7 +349,7 @@ export interface LabelChange {
  * person's hold, and whether a live drive backs the pull request. A writer
  * that reads none of them (a drive, a follow-up) passes nothing.
  */
-export interface PrFacts {
+export interface LabelFacts {
   /** `ready` grants the label, `not-ready` withdraws it, `unknown` leaves it as it is. */
   ready?: "ready" | "not-ready" | "unknown";
   /** A person's `hold` label is on it. */
@@ -367,7 +367,7 @@ const ACTING: readonly StateName[] = ["parked", "stale", "driving"];
  * a held one no state that promises the dispatcher will act (`stale`, or
  * `driving` with no live drive).
  */
-function factState(projected: Projected, facts: PrFacts): Projected {
+function factState(projected: Projected, facts: LabelFacts): Projected {
   if (projected === "unknown" || projected.state === null) return projected;
   const state = projected.state;
   if (facts.ready === "ready" && ACTING.includes(state)) return { state: null };
@@ -394,7 +394,7 @@ export function labelChange(
   labels: readonly string[],
   projected: Projected,
   consumeDrive: boolean,
-  facts: PrFacts = {},
+  facts: LabelFacts = {},
 ): LabelChange | null {
   const { add, remove } = stateChange(
     config,
