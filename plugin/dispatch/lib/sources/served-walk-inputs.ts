@@ -16,6 +16,7 @@ export function servedClaim(i: PoolIssue) {
     state: i.state.name,
     ...(i.nativeType === undefined ? {} : { nativeType: i.nativeType }),
     served: true as const,
+    ...(i.assignee === null ? {} : { servedAssignee: i.assignee.name }),
   };
 }
 

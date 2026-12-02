@@ -52,8 +52,8 @@ export function claimOperations(
       const name = (me as Record<string, unknown>).displayName;
       return { id, name: typeof name === "string" && name !== "" ? name : id };
     },
-    async assignees(key) {
-      const issue = await client.mustIssue(key);
+    async assignees(key, signal) {
+      const issue = await client.mustIssue(key, signal);
       return issue.assignee === null
         ? []
         : [

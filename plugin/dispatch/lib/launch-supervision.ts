@@ -146,11 +146,15 @@ export function uncertainCleanupState(
   const verdict = judge(claim, rows, here);
   if (verdict.ok && verdict.value.state === "dead" && restarted(claim, here))
     return null;
+  const facts = processFacts(claim, rows, here);
   return {
     kind: "unknown",
     reason: "the stage cleanup could not be confirmed",
     process: claim,
-    ...processFacts(claim, rows, here),
+    ...facts,
+    ...(facts.liveProcess === undefined && facts.unjudged === undefined
+      ? { recordedProcessesGone: true as const }
+      : {}),
     // Processes beyond the recorded ones may have outlived the stage.
     unjudged: true,
   };

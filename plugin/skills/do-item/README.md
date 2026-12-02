@@ -196,8 +196,14 @@ write, and a race whose replaced owner remains unverified; each stops the
 pickup so the queue can refresh.
 
 Command-line claims share a machine-local mutex across worktrees and
-re-read authority before writing. That does not serialize claims on
-separate hosts: two hosts claiming for the same person write the same
+re-read authority before writing. If a command runs past the shell's
+initial wait, the pickup waits for its result. A second command that
+times out waiting for the lock reports a retryable lock outcome. If a
+dispatched pickup already recorded its claim, repeating the command
+confirms the live assignment and in-progress state without writing
+again.
+
+The lock applies to claims on one machine. On separate hosts, two hosts claiming for the same person write the same
 assignee and state, so the re-read cannot tell them apart. The claim marker
 can (`do_item.claim_marker`, below): set it wherever more than one host
 picks up from one queue. The dispatcher's double-claim watch stays as the

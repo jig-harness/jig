@@ -16,6 +16,7 @@ import { REDRIVE_JOB, redriveHandler } from "../core/redrive.ts";
 import { TRIM_JOB, trimmingHandler } from "../core/trimming.ts";
 import { APPLY_JOB, applyHandler } from "../core/webhooks.ts";
 import { sql } from "../../shared/vendor/drizzle.mjs";
+import { BACKUP_JOB, backupEnrollment } from "./backup.ts";
 import type { HubSqlite } from "./sqlite.ts";
 
 /** What the worker knows of the hub's setup beyond its ports. */
@@ -70,7 +71,12 @@ function listBatch(
   }
 }
 
-export const JOB_NAMES: readonly string[] = [TRIM_JOB, APPLY_JOB, REDRIVE_JOB];
+export const JOB_NAMES: readonly string[] = [
+  TRIM_JOB,
+  BACKUP_JOB,
+  APPLY_JOB,
+  REDRIVE_JOB,
+];
 
 /**
  * The tables beyond the directory whose rows a retention rule trims in
@@ -79,7 +85,12 @@ export const JOB_NAMES: readonly string[] = [TRIM_JOB, APPLY_JOB, REDRIVE_JOB];
  * admitted-id index, the held issues, the rates) need no listing, since
  * the directory is always trimmed.
  */
-const PARTITIONED = ["in_flight_reads", "webhook_deliveries", "webhook_bodies"];
+const PARTITIONED = [
+  "in_flight_reads",
+  "hub_report_checkpoints",
+  "webhook_deliveries",
+  "webhook_bodies",
+];
 
 /**
  * The jobs the worker runs. The process store discovers partitions for
@@ -92,7 +103,15 @@ export function jobHandlers(
   setup?: JobSetup,
 ): ReadonlyMap<string, JobHandler> {
   const jobSetup = setup ?? { githubApp: false };
-  return new Map([
+  return new Map<string, JobHandler>([
+    [
+      BACKUP_JOB,
+      async (context) => {
+        if (context.signal.aborted) return failed("aborted", "backup stopped");
+        const backedUp = backupEnrollment(sqlite);
+        return backedUp.ok ? ok(undefined) : backedUp;
+      },
+    ],
     [APPLY_JOB, applyHandler()],
     [REDRIVE_JOB, redriveHandler(ports, { configured: jobSetup.githubApp })],
     [

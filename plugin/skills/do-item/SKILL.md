@@ -834,6 +834,18 @@ implementation. Skip this check for issues about the repository's own code.
    (`"recovery": "reclaimed"`), and stands down when one recorded its claim
    (`"held"`) or when the evidence cannot say (`"unresolved"`).
 
+   Run the claim once and read its completed result before taking any
+   further step. If the shell yields a session handle, wait on that
+   handle for the exit status and output. Exit `12` with `"why": "lock"`
+   means a claim on this host still held the lock when the wait ended.
+   Wait for any earlier command of this pass and use its result if it
+   claimed the item. Otherwise re-read the item and, after a bounded
+   backoff, retry with the same arguments while the pass has time.
+   A repeated claim from a dispatched pickup succeeds without another
+   write when run in its launch's workspace, its launch record lists the
+   claim, and the tracker confirms the same sole assignee and in-progress
+   state.
+
    Exit `0` is the claim. Exit `3` is a refusal with no change to the assignee
    or state. An epic or an issue with sub-issues is refused with
    `"why": "epic"`. Work proceeds through its children. The claim also refuses an
@@ -2168,6 +2180,12 @@ report. In such a pass:
   work only in its tree, or with no result recorded, leaves its item
   claimed and stalled; the dispatcher relaunches such a pickup at most
   once per head, in the same tree (`dispatch.stalled_relaunch`).
+- **A failed pickup can be retried under its own claim.** When a headless
+  single-item pickup records its claim and fails with a clean tree and no
+  linked pull request, the dispatcher can retry it once in the same tree.
+  If the relaunch prompt says it retries a failed pickup, make no second
+  claim. Read the issue and carry out its work under the recorded claim.
+  A second failure raises a need.
 - **A relaunch finishes, it does not start.** A pass whose prompt says it
   finishes a stalled pickup runs in that pickup's tree under its claim:
   make no second claim and start no work the tree does not hold. Commit

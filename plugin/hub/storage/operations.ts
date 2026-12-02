@@ -17,12 +17,12 @@
  * misses, a stored progress cell that is not JSON) is a `Defect`, thrown to
  * the unit's boundary, never answered as data.
  */
-import { Defect, failed, ok, type Outcome } from "../../shared/outcome.ts";
+import { Defect, failed, ok } from "../../shared/outcome.ts";
 import {
   and,
-  type BaseSQLiteDatabase,
   eq,
   inArray,
+  isNotNull,
   lt,
   lte,
   type SQL,
@@ -45,44 +45,29 @@ import {
   takeJobLease,
   trimExpired,
 } from "../core/operations.ts";
-import type { StorageOperation } from "../core/storage.ts";
-import { inFlightReads, jobLeases, jobSchedules } from "./schema.ts";
+import { enrollmentOperations } from "./enrollment.ts";
+import {
+  type HubDatabase,
+  implement,
+  type Implementation,
+} from "./prepared.ts";
+import { reportOperations } from "./reports.ts";
+import {
+  hubEnrollmentAudit,
+  hubJoinAttempts,
+  hubJoins,
+  hubReportCheckpoints,
+  hubReports,
+  inFlightReads,
+  jobLeases,
+  jobSchedules,
+} from "./schema.ts";
 import {
   WEBHOOK_IMPLEMENTATIONS,
   WEBHOOK_TRIMMABLE,
 } from "./webhook-operations.ts";
 
-/** A synchronous SQLite database through Drizzle, as every adapter opens one. */
-export type HubDatabase = BaseSQLiteDatabase<"sync", unknown>;
-
-/** A statement prepared to be sent: its SQL and parameters, for a query plan. */
-export interface PreparedStatement {
-  getQuery(): { sql: string; params: unknown[] };
-}
-
-/** An operation's statements, prepared, and how to send them for its result. */
-export interface Prepared<Result> {
-  readonly statements: readonly PreparedStatement[];
-  /** Sends the statements, synchronously, and reads the result. */
-  run(): Result;
-}
-
-/** One operation's implementation: prepares its statements for one partition and input. */
-export interface Implementation<Input, Result> {
-  readonly op: StorageOperation<Input, Result>;
-  prepare(
-    db: HubDatabase,
-    partition: string,
-    input: Input,
-  ): Outcome<Prepared<Result>, "refused">;
-}
-
-function implement<Input, Result>(
-  op: StorageOperation<Input, Result>,
-  prepare: Implementation<Input, Result>["prepare"],
-): Implementation<Input, Result> {
-  return { op, prepare };
-}
+export type { HubDatabase, Implementation };
 
 /** The first row a statement returned, if any. */
 function first<T>(rows: readonly T[]): T | undefined {
@@ -500,6 +485,21 @@ const TRIMMABLE: Readonly<
     }
   >
 > = {
+  hub_joins: {
+    table: hubJoins,
+    partition: hubJoins.partition,
+    columns: { expires_at: hubJoins.expiresAt },
+  },
+  hub_join_attempts: {
+    table: hubJoinAttempts,
+    partition: hubJoinAttempts.partition,
+    columns: { received_at: hubJoinAttempts.receivedAt },
+  },
+  hub_enrollment_audit: {
+    table: hubEnrollmentAudit,
+    partition: hubEnrollmentAudit.partition,
+    columns: { occurred_at: hubEnrollmentAudit.occurredAt },
+  },
   in_flight_reads: {
     table: inFlightReads,
     partition: inFlightReads.partition,
@@ -507,6 +507,73 @@ const TRIMMABLE: Readonly<
   },
   ...WEBHOOK_TRIMMABLE,
 };
+
+/** Expire payloads while retaining revision comparisons in the active incarnation. */
+function trimReportBodies(
+  db: HubDatabase,
+  partition: string,
+  before: number,
+  limit: number,
+) {
+  const oldest = db
+    .select({ id: sql<number>`rowid` })
+    .from(hubReports)
+    .where(
+      and(
+        eq(hubReports.partition, partition),
+        lt(hubReports.reportedAt, before),
+        isNotNull(hubReports.body),
+      ),
+    )
+    .orderBy(hubReports.reportedAt)
+    .limit(limit);
+  const clear = db
+    .update(hubReports)
+    .set({ body: null })
+    .where(inArray(sql`rowid`, oldest))
+    .returning({ id: sql<number>`rowid` })
+    .prepare();
+  return ok({
+    statements: [clear],
+    run: () => ({ deleted: clear.all().length }),
+  });
+}
+
+function trimRetiredReports(
+  db: HubDatabase,
+  partition: string,
+  before: number,
+  limit: number,
+) {
+  const retired = db
+    .select({ incarnation: hubReportCheckpoints.incarnation })
+    .from(hubReportCheckpoints)
+    .where(
+      and(
+        eq(hubReportCheckpoints.partition, partition),
+        lt(hubReportCheckpoints.retiredAt, before),
+      ),
+    );
+  const oldest = db
+    .select({ id: sql<number>`rowid` })
+    .from(hubReports)
+    .where(
+      and(
+        eq(hubReports.partition, partition),
+        inArray(hubReports.incarnation, retired),
+      ),
+    )
+    .limit(limit);
+  const trim = db
+    .delete(hubReports)
+    .where(inArray(sql`rowid`, oldest))
+    .returning({ id: sql<number>`rowid` })
+    .prepare();
+  return ok({
+    statements: [trim],
+    run: () => ({ deleted: trim.all().length }),
+  });
+}
 
 /** What a trim of `table` by `column` reads: the table, its partition and time columns, and the rows it keeps to; null when no rule may trim it. */
 function trimTarget(table: string, column: string) {
@@ -529,16 +596,20 @@ function trimTarget(table: string, column: string) {
 const trimExpiredImpl = implement(
   trimExpired,
   (db, partition, { table, column, before, limit }) => {
+    if (!isTime(before) || !Number.isSafeInteger(limit) || limit <= 0)
+      return refuse(
+        trimExpired.name,
+        "before must be whole milliseconds and limit a whole number above 0",
+      );
+    if (table === "hub_reports" && column === "reported_at")
+      return trimReportBodies(db, partition, before, limit);
+    if (table === "hub_reports" && column === "retired_at")
+      return trimRetiredReports(db, partition, before, limit);
     const target = trimTarget(table, column);
     if (target === null)
       return refuse(
         trimExpired.name,
         `no retention rule trims ${table}.${column}`,
-      );
-    if (!isTime(before) || !Number.isSafeInteger(limit) || limit <= 0)
-      return refuse(
-        trimExpired.name,
-        "before must be whole milliseconds and limit a whole number above 0",
       );
     // The oldest expired rows of the partition, through its (partition,
     // time) index; the delete looks each up by its row id, so the subquery
@@ -580,6 +651,8 @@ export const IMPLEMENTATIONS: ReadonlyMap<
       readJobSchedulesImpl,
       removeJobScheduleImpl,
       trimExpiredImpl,
+      ...enrollmentOperations(),
+      ...reportOperations(),
       ...WEBHOOK_IMPLEMENTATIONS,
     ] as unknown as Implementation<unknown, unknown>[]
   ).map((implementation) => [implementation.op.name, implementation]),

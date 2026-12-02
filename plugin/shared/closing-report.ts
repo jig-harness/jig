@@ -35,6 +35,7 @@ export const CLOSING_REPORT_SCHEMA = "closing-report/v1";
 export const REPORT_CAUSES = [
   "needs-person",
   "refused",
+  "gates-failed",
   "tool-failed",
   "environment",
   "scope",

@@ -490,6 +490,43 @@ function ledgerFindingsOf(
   };
 }
 
+/** Refresh host health notices when this tick supplies the dashboard's current receipt. */
+function updateHostHealthNeeds(
+  line: LineSnapshot,
+  previous: readonly LineNeed[],
+  storage: ReturnType<typeof readStateStorage> | undefined,
+  receipt: TickReceipt,
+): void {
+  if (storage !== undefined) {
+    line.needs = [
+      ...line.needs.filter((need) => need.cause !== "state-storage"),
+      ...stateStorageNeeds(storage, previous, receipt.finishedAt),
+    ];
+  }
+  const target = "hub-version";
+  line.needs = line.needs.filter(
+    (need) => need.repo !== "host" || need.target !== target,
+  );
+  if (receipt.hub?.code !== "incompatible-version") return;
+  line.needs.push({
+    cause: "calls-failing",
+    act: "Investigate",
+    stage: "steer",
+    repo: "host",
+    target,
+    title: "Hub and dispatcher versions are too far apart",
+    reason:
+      "Update the older Jig installation to fall within the 60-day compatibility window.",
+    since: receipt.hub.since,
+    pr: null,
+    item: null,
+    url: null,
+    workspaces: [],
+    decisions: [],
+    notified: null,
+  });
+}
+
 /** The merge of the line before with this tick's, read and written under the line's write lock. */
 function writeKept(
   receipt: TickReceipt,
@@ -574,19 +611,8 @@ function writeKept(
           only: keylessRepos(receipt),
         },
       );
-      if (receiptText === null && storage !== undefined) {
-        const remaining = line.needs.filter(
-          (need) => need.cause !== "state-storage",
-        );
-        line.needs = [
-          ...remaining,
-          ...stateStorageNeeds(
-            storage,
-            before?.needs ?? [],
-            receipt.finishedAt,
-          ),
-        ];
-      }
+      if (receiptText === null)
+        updateHostHealthNeeds(line, before?.needs ?? [], storage, receipt);
       const ticks = withTick(before?.ticks, tickHealthOf(receipt, whole));
       const listedSlugs = identifiedSlugs(line, before, machine.repositories);
       const slugsOf = (current: boolean): Set<string> =>

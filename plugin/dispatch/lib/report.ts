@@ -266,6 +266,19 @@ function reflectionLines(r: ReflectionReport | undefined): string[] {
   ];
 }
 
+function unavailableServices(receipt: TickReceipt): string[] {
+  const sources = (receipt.unanswered ?? []).map(
+    (source) =>
+      `${source.system} did not answer (${source.class}), so it was not asked again this tick: ${source.reason}`,
+  );
+  if (receipt.hub === undefined) return sources;
+  const { since, code } = receipt.hub;
+  return [
+    `hub unavailable since ${since} (${code}); using direct dispatch`,
+    ...sources,
+  ];
+}
+
 export function formatReceipt(receipt: TickReceipt, path: string): string {
   const head = receipt.apply
     ? `jig dispatch --apply: what the machine file enables was started (tick ${receipt.runId})`
@@ -304,10 +317,7 @@ export function formatReceipt(receipt: TickReceipt, path: string): string {
     ...(receipt.logCopyFailed === undefined
       ? []
       : [`outcome log: ${receipt.logCopyFailed}`]),
-    ...(receipt.unanswered ?? []).map(
-      (u) =>
-        `${u.system} did not answer (${u.class}), so it was not asked again this tick: ${u.reason}`,
-    ),
+    ...unavailableServices(receipt),
     ...(receipt.outboundUnavailable === true
       ? [
           "outbound: the cost ledger could not be read; spending and balances are unknown",

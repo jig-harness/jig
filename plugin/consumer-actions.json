@@ -1,6 +1,10 @@
 {
   "$comment": "Derived from the changelog's released sections by the changelog skill (consumer-actions-record.ts); the release step rewrites it, so never edit it by hand.",
   "schema": 1,
+  "latestRelease": {
+    "version": "0.350.1",
+    "date": "2026-12-02"
+  },
   "releases": [
     {
       "version": "0.224.0",

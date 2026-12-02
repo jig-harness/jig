@@ -95,6 +95,7 @@ import { hostCodexOptIn } from "./lib/accounts.ts";
 import { defectOf, logDefect } from "./lib/defect.ts";
 import { applyInTurns } from "./lib/apply-order.ts";
 import { hostTurns } from "./lib/host-order.ts";
+import { beginHubTick } from "./lib/hub-tick.ts";
 import { tickWorld, worldOf } from "./lib/world-view.ts";
 import {
   type ActedRepository,
@@ -144,7 +145,7 @@ import {
 } from "./lib/tick-repo.ts";
 import { noteBudget, routeReflection } from "./lib/tick-close.ts";
 import { noCredentialExit, settleNoCredential } from "./lib/no-credential.ts";
-import { takeTickStarter } from "./lib/tick-starter.ts";
+import { tickReceiptOrigin, upgradeField } from "./lib/tick-starter.ts";
 import { forgetMissingCredentials } from "../shared/outbound/missing-credential.ts";
 import {
   finalizeTickFailure,
@@ -156,10 +157,7 @@ import { planProjectedOverlap } from "./lib/overlap-plan.ts";
 import { holdSerialPickups } from "./lib/serial-pickups.ts";
 import { rankPriorities } from "./lib/tick-priorities.ts";
 import type { RepoReport } from "./lib/types.ts";
-import {
-  type ScheduledUpgrade,
-  takeScheduledUpgrade,
-} from "../runtime/upgrade-record.ts";
+import type { ScheduledUpgrade } from "../runtime/upgrade-record.ts";
 import { ExitError } from "../shared/cli.ts";
 import { swallow } from "../shared/errors.ts";
 import {
@@ -222,22 +220,6 @@ interface StartedTick {
   retireFailed: boolean;
 }
 
-/**
- * The plugin upgrade the launcher ran before this tick, as the receipt's
- * field: taken out of the environment, so the sessions the tick launches
- * never carry it.
- */
-function upgradeField(): Pick<TickReceipt, "upgrade"> {
-  const upgrade = takeScheduledUpgrade();
-  return upgrade === undefined ? {} : { upgrade };
-}
-
-/** What started the tick, as the receipt's field, taken out of the environment like the upgrade. */
-function starterField(): Pick<TickReceipt, "startedBy"> {
-  const startedBy = takeTickStarter();
-  return startedBy === undefined ? {} : { startedBy };
-}
-
 /** Where the systems a tick held outlive it, for the next tick's probe (`shared/outbound/hold.ts`). */
 const UNANSWERED_FILE = "unanswered.json";
 
@@ -274,13 +256,15 @@ async function startTick(
     completed: false,
     apply: false,
     exitStatus: 0,
-    // What started the tick is read before the scheduled upgrade is taken.
-    ...starterField(),
-    ...upgradeField(),
+    ...tickReceiptOrigin(),
     unreadableLaunches: read.unreadable,
     repos: [],
   };
+  const hub = await beginHubTick(machine);
+  const hubStatus = hub?.status();
+  if (hubStatus !== undefined) receipt.hub = hubStatus;
   const context: TickContext = {
+    ...(hub === undefined ? {} : { hub }),
     options,
     runtime,
     nowMs: now.epochMilliseconds,
@@ -699,7 +683,10 @@ async function closeTick(
   );
   if (costs.unavailable === true) receipt.outboundUnavailable = true;
   else Object.assign(receipt, ledgerFindings(costs, context.startedMs));
-  // The dashboard's copy is written here, so it carries the phases timed so far; the receipt file adds `close`.
+  await context.hub?.report();
+  const hubStatus = context.hub?.status();
+  if (hubStatus !== undefined) receipt.hub = hubStatus;
+  // The dashboard's copy is written here, so it carries the final hub status; the receipt file adds `close`.
   receipt.phasesMs = { ...timer.ms };
   writeTickLine(receipt, {
     machine,
@@ -956,8 +943,10 @@ async function underLocks(
     tick.upgrade = started.receipt.upgrade;
   const locks = new Map<string, Held>();
   try {
-    const observe = await timer.time("observe", () =>
-      observeAll(started.context, locks),
+    const read = () => observeAll(started.context, locks);
+    const observe = await timer.time(
+      "observe",
+      () => started.context.hub?.observe(read) ?? read(),
     );
     // Another tick holds every repository: it reads and acts on them, and this one has nothing to do.
     if (
