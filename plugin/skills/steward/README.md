@@ -69,6 +69,18 @@ that used its ordinary allowance and has no diagnosis recorded on the current
 head (that remains a person's stop), and the repository must have the `rearm`
 stage enabled.
 
+A drive that converged can still meet a failed run on its head afterwards.
+For it the steward can propose `rerun-checks`, naming the workflow run. The
+tick re-runs that run's failed jobs once (the forge also re-runs the jobs that
+depend on them, which may repeat side effects the run performs), and only when the run's commit is
+still the pull request's head and the forge shows the failure passes: each
+failed job passed on the base or on another run of the same head, or the
+CI-infrastructure classifier reads the failed log as the infrastructure's. It
+then posts a fixed comment on the pull request naming the run and how to
+reverse it. The same opt-in applies: `rerun-checks` in the host's
+`steward.remit` and an unattended or wide autonomy ceiling, without which the
+proposal becomes a need for a person.
+
 ## Enable it
 
 In the owner host's `~/.jig/dispatch.yaml`, enable `steward.enabled` and add
@@ -87,8 +99,10 @@ Keep the repository's other machine-file settings when adding these fields.
 A pass starts when the repository's judgment backlog holds work no earlier
 pass judged: a stalled pickup or failed follow-up with no running session, a
 stopped drive a re-arm could resolve, an ended pass recommending a resume, a
-queued item missing a facet, a need nothing has framed yet, or a run that
-ended without a report. An unshown re-arm refusal also starts a pass, so the
+queued item missing a facet, a need nothing has framed yet, a run that
+ended without a report, a converged drive whose head now fails a check, or a
+drive whose CI retry is spent. The list shows examples; the judgment backlog
+(`stewardBacklog`) holds the full inventory. An unshown re-arm refusal also starts a pass, so the
 steward can see why the tick did not apply it even when the backlog is empty
 or already judged. Otherwise, an empty or already judged backlog starts no
 pass, and the receipt and the dashboard say which. A person can ask for a pass whatever the backlog holds with

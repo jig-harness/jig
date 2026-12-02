@@ -131,6 +131,10 @@ export async function ghJson(
   return text.ok ? parsed(text.value, what) : text;
 }
 
+/** What a `gh` call printed, as text, or why it did not answer. */
+export const ghText = (args: string[], timeoutSec?: number, slug?: string) =>
+  gh(args, "unreadable", undefined, timeoutSec, slug);
+
 /** The forge repository a checkout belongs to, or the one `slug` names, and its default branch. */
 export async function repoTarget(
   path: string,
