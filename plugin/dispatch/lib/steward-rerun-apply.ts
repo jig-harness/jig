@@ -32,6 +32,19 @@ const FAILED_JOB = new Set([
   "startup_failure",
 ]);
 
+/** Every job conclusion the forge documents; another value means the reading is incomplete. */
+const KNOWN_CONCLUSION = new Set([
+  "success",
+  "failure",
+  "neutral",
+  "cancelled",
+  "skipped",
+  "timed_out",
+  "action_required",
+  "startup_failure",
+  "stale",
+]);
+
 /** The run and its latest attempt's failed jobs, from the two REST reads. */
 export function workflowRunReading(
   run: unknown,
@@ -44,20 +57,27 @@ export function workflowRunReading(
     typeof run.status !== "string" ||
     (run.conclusion !== null && typeof run.conclusion !== "string") ||
     typeof run.html_url !== "string" ||
-    typeof run.run_attempt !== "number"
+    typeof run.run_attempt !== "number" ||
+    !Number.isInteger(run.run_attempt) ||
+    run.run_attempt < 1
   )
     return failed("unreadable", "the workflow run did not read");
   if (
     !isRecord(jobs) ||
     !Array.isArray(jobs.jobs) ||
     typeof jobs.total_count !== "number" ||
-    jobs.total_count > jobs.jobs.length ||
+    jobs.total_count !== jobs.jobs.length ||
     !jobs.jobs.every(
       (job) =>
         isRecord(job) &&
         typeof job.name === "string" &&
-        (job.conclusion === null || typeof job.conclusion === "string"),
-    )
+        job.name !== "" &&
+        (job.conclusion === null ||
+          (typeof job.conclusion === "string" &&
+            KNOWN_CONCLUSION.has(job.conclusion))),
+    ) ||
+    new Set(jobs.jobs.map((job) => (job as { name: string }).name)).size !==
+      jobs.jobs.length
   )
     return failed("unreadable", "the workflow run's jobs did not read in full");
   return ok({
@@ -152,6 +172,13 @@ function report(
             }),
       });
       return;
+    case "refused":
+      opened.report.unplaced.push({
+        record: "forge",
+        target: record.target,
+        reason: `the rerun-checks record was refused: ${result.reason}`,
+      });
+      return;
     case "uncertain":
       opened.report.unplaced.push({
         record: "forge",
@@ -204,14 +231,21 @@ export async function applyRerunRecord(
   const pr = observation.drives.find(
     (drive) => `PR #${drive.number}` === record.target,
   );
-  const failing = observation.forge.open.some(
-    (open) => open.number === pr?.number && open.failingChecks === true,
-  );
+  const open = observation.forge.open.find((o) => o.number === pr?.number);
+  if (open?.failingChecks === undefined && pr?.class === "done") {
+    observation.opened.report.unplaced.push({
+      record: "forge",
+      target: record.target,
+      reason:
+        "the pull request's check state did not read this tick; the proposal waits for the next tick",
+    });
+    return;
+  }
   if (
     pr === undefined ||
     pr.class !== "done" ||
     observation.held.has(pr.number) ||
-    !failing
+    open?.failingChecks !== true
   ) {
     refuseStewardRecord(
       kept.id,

@@ -258,6 +258,51 @@ describe("the steward's rerun-checks record", () => {
   );
 
   test(
+    "does not read an infrastructure log that omits a failed job",
+    withRoot(async (root) => {
+      const id = propose(root, "steward-1");
+      const { forge, calls } = fakeForge(history(["failure"]), {
+        log: RUNNER_LOST_LOG,
+      });
+      const two: RerunForge = {
+        ...forge,
+        async run(run) {
+          const read = await forge.run(run);
+          return read !== null && read.ok
+            ? ok({ ...read.value, failedJobs: ["test", "lint"] })
+            : read;
+        },
+      };
+      const result = await applyRerunChecks(input(root, id), two, NOW);
+      expect(result).toMatchObject({ kind: "refused" });
+      expect(calls.reruns).toEqual([]);
+    }),
+  );
+
+  test(
+    "does not send the re-run when the run was re-run during the reads",
+    withRoot(async (root) => {
+      const id = propose(root, "steward-1");
+      const { forge, calls } = fakeForge(history(["success"]));
+      let reads = 0;
+      const racing: RerunForge = {
+        ...forge,
+        async run(run) {
+          const read = await forge.run(run);
+          reads += 1;
+          return reads > 1 && read !== null && read.ok
+            ? ok({ ...read.value, attempt: 2 })
+            : read;
+        },
+      };
+      const result = await applyRerunChecks(input(root, id), racing, NOW);
+      expect(result).toMatchObject({ kind: "refused" });
+      expect(calls.reruns).toEqual([]);
+      expect(effectOf(root, id)?.effect ?? null).toBe(null);
+    }),
+  );
+
+  test(
     "refuses a run whose commit is not the pull request's head",
     withRoot(async (root) => {
       const id = propose(root, "steward-1");
@@ -406,6 +451,18 @@ describe("the rerun-checks history guard", () => {
     ).toBe(false);
   });
 
+  test("needs a pass for every failed job, and a canonical run link for another run", () => {
+    const two = history(["success"]);
+    expect(historyPasses(["test", "lint"], two, RUN)).toBe(false);
+    const odd = history([], [{ conclusion: "success", run: 202 }]);
+    expect(historyPasses(["test"], odd, RUN)).toBe(true);
+    const first = odd.failing[0];
+    if (first === undefined) throw new Error("no history");
+    first.head[1]!.url = "https://example.test/some/where";
+    odd.failures = odd.failing;
+    expect(historyPasses(["test"], odd, RUN)).toBe(false);
+  });
+
   test("proves nothing from a truncated history, an unnamed job or an unknown source", () => {
     expect(
       historyPasses(
@@ -469,6 +526,27 @@ describe("the rerun-checks record and its reads", () => {
       }),
     );
     expect(workflowRunReading(run, { ...jobs, total_count: 3 }).ok).toBe(false);
+    expect(workflowRunReading(run, { ...jobs, total_count: 1 }).ok).toBe(false);
+    expect(workflowRunReading({ ...run, run_attempt: 0 }, jobs).ok).toBe(false);
+    expect(workflowRunReading({ ...run, run_attempt: 1.5 }, jobs).ok).toBe(
+      false,
+    );
+    const odd = (job: object) => ({ total_count: 1, jobs: [job] });
+    expect(
+      workflowRunReading(run, odd({ name: "t", conclusion: "weird" })).ok,
+    ).toBe(false);
+    expect(
+      workflowRunReading(run, odd({ name: "", conclusion: "failure" })).ok,
+    ).toBe(false);
+    expect(
+      workflowRunReading(run, {
+        total_count: 2,
+        jobs: [
+          { name: "t", conclusion: "failure" },
+          { name: "t", conclusion: "failure" },
+        ],
+      }).ok,
+    ).toBe(false);
     expect(workflowRunReading({ ...run, head_sha: 1 }, jobs).ok).toBe(false);
   });
 

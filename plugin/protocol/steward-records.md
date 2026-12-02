@@ -162,8 +162,10 @@ them, every one required, and no other.
 Each record kind has a schema generated from the description its reader
 validates against: [`rearm`](schemas/steward-rearm.json),
 [`resume`](schemas/steward-resume.json), [`need`](schemas/steward-need.json),
-[`facet`](schemas/steward-facet.json), [`order`](schemas/steward-order.json)
-and [`cause`](schemas/steward-cause.json); and a submission, the list of
+[`facet`](schemas/steward-facet.json), [`order`](schemas/steward-order.json),
+[`cause`](schemas/steward-cause.json),
+[`redrive`](schemas/steward-redrive.json) and
+[`rerun-checks`](schemas/steward-rerun-checks.json); and a submission, the list of
 records a pass submits, has [its own](schemas/steward-submission.json). What
 a schema cannot say, the tick still checks: that a record's target is in the
 pass's own digest.

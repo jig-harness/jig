@@ -79,9 +79,13 @@ const FAILED = new Set(["failure", "timed_out", "startup_failure"]);
 
 const passed = (conclusion: string | null) => conclusion === "success";
 
-/** A check conclusion that belongs to `run` (any attempt of it): its link names the run. */
-function inRun(url: string | undefined, run: number): boolean {
-  return url?.includes(`/actions/runs/${run}/`) === true;
+/** The workflow run a check link names, or `null` when the link is not a canonical run link. */
+function runOfUrl(url: string | undefined): number | null {
+  const match =
+    /^https:\/\/[^/]+\/[^/]+\/[^/]+\/actions\/runs\/([1-9]\d*)(?:\/|$)/.exec(
+      url ?? "",
+    );
+  return match === null ? null : Number(match[1]);
 }
 
 /**
@@ -107,10 +111,10 @@ export function historyPasses(
         history.source !== undefined &&
         history.source !== "check:unknown" &&
         (history.base.some((c) => passed(c.conclusion)) ||
-          history.head.some(
-            (c) =>
-              passed(c.conclusion) && c.url !== undefined && !inRun(c.url, run),
-          )),
+          history.head.some((c) => {
+            const other = runOfUrl(c.url);
+            return passed(c.conclusion) && other !== null && other !== run;
+          })),
     ),
   );
 }
@@ -205,11 +209,18 @@ async function passingWhy(
     return { ok: true, value: "history" };
   const log = step(await forge.log(input.run));
   if (!log.ok) return log;
+  const lines = log.value.split("\n");
+  const everyJobLogged =
+    run.failedJobs.length > 0 &&
+    run.failedJobs.every((job) =>
+      lines.some((line) => line.startsWith(`${job}\t`)),
+    );
   return {
     ok: true,
-    value: readInfrastructure(log.value).infrastructure
-      ? "infrastructure"
-      : null,
+    value:
+      everyJobLogged && readInfrastructure(log.value).infrastructure
+        ? "infrastructure"
+        : null,
   };
 }
 
@@ -221,6 +232,20 @@ async function rerunOnce(
   forge: RerunForge,
   nowMs: number,
 ): Promise<RerunResult | "run"> {
+  const again = await forge.run(input.run);
+  if (again === null) return roomless();
+  if (!again.ok) return unread(again.failure);
+  if (!endedFailed(again.value) || again.value.attempt !== 1)
+    return {
+      kind: "refused",
+      reason:
+        "the run changed while the guard read it: it was re-run or is no longer failed",
+    };
+  if (again.value.head !== run.head)
+    return {
+      kind: "refused",
+      reason: "the run's commit changed while the guard read it",
+    };
   const reserved = reserveRerun(
     input.record,
     input.repo,
@@ -291,7 +316,9 @@ export async function applyRerunChecks(
   const run = step(await forge.run(input.run));
   if (!run.ok) return run.result;
   if (!endedFailed(run.value)) return refuse("the run did not end failed", at);
-  if (run.value.attempt > 1)
+  if (run.value.id !== input.run)
+    return refuse("the forge answered for another run", at);
+  if (run.value.attempt !== 1)
     return refuse(
       "the run was re-run already",
       `${at}, attempt ${run.value.attempt}`,
