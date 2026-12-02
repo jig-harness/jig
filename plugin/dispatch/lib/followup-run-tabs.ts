@@ -138,9 +138,19 @@ export async function releaseHeldFollowups(
     const pr = Number(launch.target.replace(/\D/g, ""));
     if ((await release.standsDown(pr)) !== null) continue;
     const after = await holdingAfterTabs(read, pr, close);
-    if (after.lines.length === 0) continue;
+    if (
+      after.lines.length === 0 &&
+      after.held.kind !== "free" &&
+      !rebuilds(after)
+    )
+      continue;
     report.actions[index] = settled(need, launch, after, release);
   }
+}
+
+/** Whether the fresh read names a workspace the plan's need may not have named. */
+function rebuilds(after: HoldingAfterTabs): boolean {
+  return after.held.kind === "unknown" && after.held.workspace !== undefined;
 }
 
 /** The need, or the follow-up in its place once the read after closing found its workspaces free. */
@@ -154,14 +164,14 @@ function settled(
   if (after.held.kind === "free")
     return { ...launch, evidence: { ...launch.evidence, runTabs } };
   const { heldLaunch: _started, ...kept } = need;
-  if (!after.reread)
-    return { ...kept, evidence: { ...need.evidence, runTabs } };
   const now = heldNow(after.held);
   // The fresh read, not the plan's, says what holds the follow-up now.
   const rebuilt =
     after.held.kind === "unknown" && after.held.workspace !== undefined
       ? release.need(launch, after.held.workspace, now)
       : null;
+  if (!after.reread && rebuilt === null)
+    return { ...kept, evidence: { ...need.evidence, runTabs } };
   if (rebuilt !== null)
     return {
       ...rebuilt,

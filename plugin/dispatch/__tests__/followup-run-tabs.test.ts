@@ -279,13 +279,17 @@ describe("closing a merged pull request's run tabs, as --apply is handed its nee
       /** What the runtime reports once a tab closed, in place of a free workspace. */
       after?: SessionsReport;
       joined?: number[];
+      /** What the runtime reports before any tab closes, in place of the plan's one terminal. */
+      first?: SessionsReport;
+      terminals?: number;
     } = {},
   ): Promise<string[]> {
-    let terminals = 1;
+    let terminals = opts.terminals ?? 1;
     const closed: string[] = [];
     await releaseHeldFollowups(
       report,
       async () => {
+        if (opts.first !== undefined) return opts.first;
         if (terminals === 0 && opts.after !== undefined) return opts.after;
         const base = listed(terminals);
         return opts.joined === undefined || !base.ok
@@ -420,6 +424,42 @@ describe("closing a merged pull request's run tabs, as --apply is handed its nee
       expect.objectContaining({
         stage: "notify",
         reason: expect.stringContaining("rebuilt: workspace /work/other has 2"),
+        evidence: expect.objectContaining({ workspace: "/work/other" }),
+      }),
+    ]);
+  });
+
+  it("starts the follow-up when the fresh read finds the workspace already free, with no tab to close", async () => {
+    const report = planned();
+    const closed = await release(
+      report,
+      recordedTabs({}),
+      async () => [SHELL],
+      {
+        terminals: 0,
+      },
+    );
+    expect(closed).toEqual([]);
+    expect(report.actions).toEqual([
+      expect.objectContaining({ stage: "followup", target: "PR #9" }),
+    ]);
+  });
+
+  it("rebuilds the need when the fresh read names another workspace and no tab closes", async () => {
+    const report = planned();
+    const other: Workspace = { ...workspace(2), path: "/work/other", prs: [9] };
+    const closed = await release(
+      report,
+      recordedTabs({}),
+      async () => [SHELL],
+      {
+        first: { ok: true, source: "test", workspaces: [other] },
+      },
+    );
+    expect(closed).toEqual([]);
+    expect(report.actions).toEqual([
+      expect.objectContaining({
+        stage: "notify",
         evidence: expect.objectContaining({ workspace: "/work/other" }),
       }),
     ]);
