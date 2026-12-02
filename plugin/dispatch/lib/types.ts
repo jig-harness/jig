@@ -936,6 +936,12 @@ export interface LabelReport {
     cause?: NotifyCause;
   }>;
   writes: LabelWrite[];
+  /** Each managed open pull request's readiness (`readiness.ts`): granted, withdrawn, or not read and left as it is, with why; absent from a receipt written before the readiness label. */
+  ready?: Array<{
+    target: string;
+    verdict: "ready" | "not-ready" | "unknown";
+    why: string;
+  }>;
   /** The tracker moves to and out of `blocked` (`actions/blocked.ts`); absent where the repository does not name that state, or nothing was moved. */
   blocked?: BlockedWrite[];
 }
