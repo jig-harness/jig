@@ -428,8 +428,13 @@ function classifyEntry(
 ): Outcome<IgnoredContent, "timed-out"> {
   // Tracker records in a dispatched checkout stay retained even when a
   // disposable rule would otherwise account for their containing directory.
-  if (scan.processOwned && retainedContextPath(entry))
-    return ok({ ...empty(), other: [entry] });
+  if (scan.processOwned) {
+    // Git can collapse `.context/` to one ignored entry. Expand it before a
+    // cache or dependency mark can classify the parent, so retained records
+    // beneath it still veto collection.
+    if (entry === ".context/") return unmarkedDirectory(scan, entry);
+    if (retainedContextPath(entry)) return ok({ ...empty(), other: [entry] });
+  }
   if (declaredEntry(scan, entry))
     return ok({
       ...empty(),

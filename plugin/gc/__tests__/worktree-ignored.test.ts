@@ -133,6 +133,60 @@ describe("marked ignored content", () => {
     });
   });
 
+  test("process-owned retained records expand a collapsed context directory", () => {
+    const root = tree({
+      ".context/CACHEDIR.TAG": TAG,
+      ".context/unfiled/pending.json": "{}\n",
+      ".context/facet-move/rollback.json": "{}\n",
+      ".context/scout-findings.md": "findings\n",
+    });
+    expect(
+      classifyIgnored(
+        root,
+        [".context/"],
+        undefined,
+        undefined,
+        undefined,
+        true,
+      ),
+    ).toEqual({
+      ok: true,
+      value: {
+        rebuildable: [],
+        setAside: [],
+        other: [
+          ".context/CACHEDIR.TAG",
+          ".context/facet-move/",
+          ".context/scout-findings.md",
+          ".context/unfiled/",
+        ],
+      },
+    });
+  });
+
+  test("a retained context directory is not hidden as a dependency tree", () => {
+    const root = tree({
+      ".context/unfiled/node_modules/pkg/index.js": "module.exports = {}\n",
+    });
+    expect(
+      classifyIgnored(
+        root,
+        [".context/"],
+        undefined,
+        undefined,
+        undefined,
+        true,
+      ),
+    ).toEqual({
+      ok: true,
+      value: {
+        rebuildable: [],
+        setAside: [],
+        other: [".context/unfiled/"],
+      },
+    });
+  });
+
   test("a directory nothing inside accounts for stays one named entry", () => {
     const root = tree({ "notes/a.md": "a\n", "notes/deep/b.md": "b\n" });
     expect(classify(root, ["notes/"]).other).toEqual(["notes/"]);
