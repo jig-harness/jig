@@ -37,11 +37,14 @@ export function wholeBatchQuestion(r: ReadRecord): boolean {
   return namedMembers(r)?.length === 0;
 }
 
+function heldNamedMembers(r: ReadRecord): string[] {
+  return (namedMembers(r) ?? []).filter((key) => holdsItem(r.record, key));
+}
+
 /** The named members whose question still holds an unnamed sibling. */
 export function waitingOnNamedMembers(r: ReadRecord, item: string): string[] {
-  const named = namedMembers(r);
-  if (named === null || named.includes(item)) return [];
-  return named.filter((key) => holdsItem(r.record, key));
+  if (namedMembers(r)?.includes(item)) return [];
+  return heldNamedMembers(r);
 }
 
 /** Once every named member is released, the batch question holds no siblings. */
@@ -49,11 +52,8 @@ export function releaseNamedSiblings(
   r: ReadRecord,
   released: string[],
 ): string[] {
-  const named = namedMembers(r);
-  if (
-    !named?.length ||
-    named.some((key) => holdsItem(r.record, key) && !released.includes(key))
-  )
+  const named = heldNamedMembers(r);
+  if (!named.length || named.some((key) => !released.includes(key)))
     return released;
   const siblings = (r.record.batchItems ?? [])
     .map(({ key }) => key)
