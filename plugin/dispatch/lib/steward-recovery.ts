@@ -201,8 +201,34 @@ export async function startCheckedRecovery(
   ) {
     return waits(action, "the steward decision was already claimed");
   }
-  const result = await startRecord(state, record, slots, start.claimer);
+  const result = await startRecord(
+    state,
+    record,
+    slots,
+    recheckedClaimer(action, start),
+  );
   if (action.steward && result.record === null)
     releaseStewardRecord(action.steward.id, state.root);
   return result;
+}
+
+/** A redrive's claim waits on the forge, so the last check runs after it and before the runtime call; a move gives the claim back. */
+export function recheckedClaimer(
+  action: Action,
+  start: RecoveryStart,
+): LaunchClaimer | undefined {
+  const { claimer, recheck } = start;
+  if (claimer === undefined || recheck === undefined) return claimer;
+  if (action.steward?.kind !== "redrive") return claimer;
+  return {
+    claim: async (record, replay) => {
+      const taken = await claimer.claim(record, replay);
+      if ("refused" in taken) return taken;
+      const moved = await recheck();
+      if (moved === null) return taken;
+      await claimer.release(record, taken.claim);
+      return { refused: moved };
+    },
+    release: (record, claim) => claimer.release(record, claim),
+  };
 }

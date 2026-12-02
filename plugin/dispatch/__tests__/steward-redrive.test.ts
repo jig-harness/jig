@@ -9,6 +9,7 @@ import {
   reserveStewardRedrive,
   stewardRedroveHead,
 } from "../lib/steward-redrive.ts";
+import { recheckedClaimer } from "../lib/steward-recovery.ts";
 import { stewardRecurrences } from "../lib/steward-recurring.ts";
 import {
   keepStewardRun,
@@ -234,5 +235,42 @@ describe("the steward's flake redrive guard", () => {
       closeStateDb(root);
       rmSync(root, { recursive: true, force: true });
     }
+  });
+});
+
+describe("the redrive's last check", () => {
+  const redrive = { steward: { kind: "redrive", id: "s" } } as never;
+  const record = {} as never;
+  function claimer() {
+    const released: number[] = [];
+    return {
+      released,
+      claimer: {
+        claim: async () => ({ claim: 7 }),
+        release: async (_r: unknown, n: number) => {
+          released.push(n);
+        },
+      } as never,
+    };
+  }
+
+  test("runs after the claim and gives the claim back when the pull request moved", async () => {
+    const { released, claimer: c } = claimer();
+    const wrapped = recheckedClaimer(redrive, {
+      claimer: c,
+      recheck: async () => "a hold arrived",
+    });
+    expect(await wrapped?.claim(record)).toEqual({ refused: "a hold arrived" });
+    expect(released).toEqual([7]);
+  });
+
+  test("keeps the claim when nothing moved", async () => {
+    const { released, claimer: c } = claimer();
+    const wrapped = recheckedClaimer(redrive, {
+      claimer: c,
+      recheck: async () => null,
+    });
+    expect(await wrapped?.claim(record)).toEqual({ claim: 7 });
+    expect(released).toEqual([]);
   });
 });

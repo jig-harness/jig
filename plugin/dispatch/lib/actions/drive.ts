@@ -244,7 +244,7 @@ async function retryPending(
     blocked ??= await retryBlocked(state, repo, record, fresh);
     let claim: number | null = null;
     if (blocked === null) {
-      const taken = await unclaimed(state, record, fresh.claimer);
+      const taken = await claimedAndChecked(state, repo, record, fresh);
       blocked = taken.blocked;
       claim = taken.claim;
     }
@@ -259,6 +259,22 @@ async function retryPending(
     if (claim !== null && !state.records.some((r) => r.record.id === record.id))
       await fresh.claimer?.release(record, claim);
   }
+}
+
+/** The claim a replay needs, then, for a steward redrive, one more check: the claim waits on the forge, so a hold, head or park that arrived meanwhile stops it before its runtime call. */
+async function claimedAndChecked(
+  state: ApplyState,
+  repo: RepoTarget,
+  record: LaunchRecord,
+  fresh: FreshDrive,
+): Promise<{ blocked: string | ReplayBlock | null; claim: number | null }> {
+  const taken = await unclaimed(state, record, fresh.claimer);
+  if (taken.blocked !== null || record.stewardDecision === undefined)
+    return taken;
+  return {
+    blocked: await retryBlocked(state, repo, record, fresh),
+    claim: taken.claim,
+  };
 }
 
 /**
