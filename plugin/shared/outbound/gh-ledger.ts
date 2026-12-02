@@ -14,9 +14,16 @@ import {
   ghRunFailure,
   graphQLErrorsClass,
 } from "./github.ts";
-import { operationName } from "./ledger.ts";
+import { callerForChild, operationName } from "./ledger.ts";
 import { restOperation } from "./operations.ts";
-import { apiRepo, repoFlag, repoOfName } from "./github-scope.ts";
+import {
+  apiRepo,
+  repoFlag,
+  repoOfName,
+  scopedCredential,
+} from "./github-scope.ts";
+import { githubToken } from "./github-credential.ts";
+import { PROBE_CALLER } from "./probe-share.ts";
 
 export { restOperation } from "./operations.ts";
 import { recordAttempt, type Attempt } from "./record-attempt.ts";
@@ -327,6 +334,22 @@ function quotaWindowOf(args: readonly string[], resource?: string): string {
 }
 
 /**
+ * The credential a run's row is kept under: the client's. A change probe's
+ * run of the stored login that names its repository in `GH_REPO` reads as
+ * the account the client picks for that repository, one run per account
+ * (`dispatch/lib/change-probe-credentials.ts`), so its row is kept under
+ * that repository's credential, the key the account's owner is kept under
+ * (`github-owner.ts`): one stored login's probe runs on different accounts
+ * keep apart, and the probe share reads each owner's spending.
+ */
+function rowCredential(env: Record<string, string | undefined>): string {
+  const credential = githubCredential(env);
+  if (callerForChild() !== PROBE_CALLER || githubToken(env) !== null)
+    return credential;
+  return scopedCredential(credential, repoOfName(env.GH_REPO));
+}
+
+/**
  * Captured conditional status or query points determine cost; opaque commands
  * remain estimated. Local credential operations send none. `attribution` is
  * what governance learnt of the run: the quota owner's record it was kept
@@ -341,7 +364,7 @@ export function recordGhAttempt<T extends GhRun, O>(
   if (args[0] === "auth" || args[0] === "--help" || args[0] === "--version")
     return send();
   const opts = options as CaptureOptions;
-  const credential = githubCredential(opts.env ?? process.env);
+  const credential = rowCredential(opts.env ?? process.env);
   const observation: Attempt = {
     system: "github",
     credential,
