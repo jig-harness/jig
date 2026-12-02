@@ -331,7 +331,9 @@ export type LaunchState =
       process: LaunchClaim;
       /** It ended on its account's wall, which was never written: the whole account stays closed. */
       wallUnrecorded?: true;
+      /** A registered process proved alive even though the launch cannot be settled. */
       liveProcess?: ProcessIdentity;
+      /** Every recorded process (wrapper, supervisor and stage child) was judged dead on this host, even though cleanup remains uncertain. */
       recordedProcessesGone?: true;
       /** A process of the launch could not be judged from here (another host's, one never recorded, or a failed read), so it may still run. */
       unjudged?: true;
