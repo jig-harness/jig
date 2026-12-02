@@ -404,6 +404,16 @@ changes are marked **Breaking** and say what a consumer changes.
 - M0's skill-invocation fallback gate recognizes generated-file exemption banners
   within the first 5 lines after a leading frontmatter block of any length.
 
+## [0.350.0] - 2026-12-02
+
+### Added
+
+- Enroll dispatchers with a hub using an approved, single-use grant and a pinned hub identity. Enrolled dispatchers send scoped reports and keep dispatching directly when the hub cannot answer. Hub operators can list and revoke enrollments and back up the enrollment state and audit trail.
+
+### Fixed
+
+- Dispatch releases the memory reservations of unknown launches whose recorded processes are gone and whose workspace has no live memory usage. Load reports show the memory still reserved by launches from earlier ticks.
+
 ## [0.349.1] - 2026-12-02
 
 ### Fixed
@@ -12515,7 +12525,8 @@ warns.**
 - First packaged release of the `resolve-review-comments` skill, installed per
   worktree from a pinned release.
 
-[Unreleased]: https://github.com/jig-harness/jig/compare/v0.349.1...HEAD
+[Unreleased]: https://github.com/jig-harness/jig/compare/v0.350.0...HEAD
+[0.350.0]: https://github.com/jig-harness/jig/compare/v0.349.1...v0.350.0
 [0.349.1]: https://github.com/jig-harness/jig/compare/v0.349.0...v0.349.1
 [0.349.0]: https://github.com/jig-harness/jig/compare/v0.348.0...v0.349.0
 [0.348.0]: https://github.com/jig-harness/jig/compare/v0.347.0...v0.348.0

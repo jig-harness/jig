@@ -1,0 +1,200 @@
+import { parsePartition, repositoryPartition } from "./partitions.ts";
+
+export const NONCE_HEADER = "x-jig-nonce";
+export const KEY_HEADER = "x-jig-public-key";
+export const SIGNATURE_HEADER = "x-jig-signature";
+export const DAY_MS = 86_400_000;
+export const JOIN_MS = 10 * 60_000;
+export const CREDENTIAL_MS = 90 * DAY_MS;
+export const ROTATE_MS = 14 * DAY_MS;
+export const VERSION_SKEW_MS = 60 * DAY_MS;
+export const REPORT_LIMIT = 500;
+export const REPORT_BYTES = 1_048_576;
+export const JOIN_CODE = /^[ABCDEFGHJKLMNPQRSTUVWXYZ23456789]{8}$/;
+export const HOST_ID = /^[a-f0-9]{32}$/;
+
+export interface HostScope {
+  readonly repositories: readonly string[];
+  readonly queues: readonly string[];
+}
+
+export interface JoinRequest extends HostScope {
+  readonly name: string;
+  readonly user: string;
+  readonly machineId: string;
+  readonly version: string;
+  readonly releaseAt: number;
+  readonly publicKey: string;
+}
+
+export interface HelloRequest extends HostScope {
+  readonly version: string;
+  readonly releaseAt: number;
+  readonly incarnation: string;
+  readonly capabilities: readonly string[];
+}
+
+export interface ReportRecord {
+  readonly repository: string;
+  readonly kind: string;
+  readonly key: string;
+  readonly generation: number;
+  readonly revision: number;
+  readonly body: unknown;
+}
+
+export interface ReportRequest {
+  readonly incarnation: string;
+  readonly records: readonly ReportRecord[];
+}
+
+export function asObject(input: unknown): Record<string, unknown> | null {
+  return typeof input === "object" && input !== null && !Array.isArray(input)
+    ? (input as Record<string, unknown>)
+    : null;
+}
+
+function text(value: unknown, max: number): value is string {
+  return (
+    typeof value === "string" &&
+    value.length > 0 &&
+    value.length <= max &&
+    !/[\p{Cc}\p{Cf}]/u.test(value)
+  );
+}
+
+function list(value: unknown, max: number): value is string[] {
+  return (
+    Array.isArray(value) &&
+    value.length <= max &&
+    value.every((part: unknown) => text(part, 255))
+  );
+}
+
+function repository(value: unknown): value is string {
+  return (
+    typeof value === "string" && parsePartition(repositoryPartition(value)).ok
+  );
+}
+
+export function readScope(input: Record<string, unknown>): HostScope | null {
+  const { repositories, queues } = input;
+  if (
+    !list(repositories, 500) ||
+    !repositories.every(repository) ||
+    !list(queues, 500)
+  )
+    return null;
+  return {
+    repositories: [...new Set(repositories.map((name) => name.toLowerCase()))],
+    queues: [...new Set(queues)],
+  };
+}
+
+export function readJoin(input: Record<string, unknown>): JoinRequest | null {
+  const { name, user, machineId, version, releaseAt, publicKey } = input;
+  const scope = readScope(input);
+  if (
+    !scope ||
+    !text(name, 128) ||
+    !text(user, 128) ||
+    !text(machineId, 128) ||
+    !text(version, 64) ||
+    typeof releaseAt !== "number" ||
+    !Number.isSafeInteger(releaseAt) ||
+    !text(publicKey, 128)
+  )
+    return null;
+  return { ...scope, name, user, machineId, version, releaseAt, publicKey };
+}
+
+function incarnationId(value: unknown): value is string {
+  return typeof value === "string" && /^[A-Za-z0-9._-]{1,128}$/.test(value);
+}
+
+export function readHello(input: Record<string, unknown>): HelloRequest | null {
+  const { version, releaseAt, incarnation, capabilities } = input;
+  const scope = readScope(input);
+  if (
+    !scope ||
+    !text(version, 64) ||
+    typeof releaseAt !== "number" ||
+    !Number.isSafeInteger(releaseAt) ||
+    !incarnationId(incarnation) ||
+    !list(capabilities, 100)
+  )
+    return null;
+  return { ...scope, version, releaseAt, incarnation, capabilities };
+}
+
+const REPORT_KINDS = new Set([
+  "line",
+  "receipt",
+  "launch",
+  "outcome",
+  "pickup-progress",
+  "drive-ledger",
+  "correspondence",
+]);
+
+function readRecord(value: unknown): ReportRecord | null {
+  const row = asObject(value);
+  if (!row) return null;
+  const { repository: repo, kind, key, generation, revision, body } = row;
+  if (
+    !repository(repo) ||
+    typeof kind !== "string" ||
+    !REPORT_KINDS.has(kind) ||
+    !text(key, 1024) ||
+    typeof generation !== "number" ||
+    !Number.isSafeInteger(generation) ||
+    generation < 0 ||
+    typeof revision !== "number" ||
+    !Number.isSafeInteger(revision) ||
+    revision < 1 ||
+    asObject(body) === null
+  )
+    return null;
+  return {
+    repository: repo.toLowerCase(),
+    kind,
+    key,
+    generation,
+    revision,
+    body,
+  };
+}
+
+export function readReport(
+  input: Record<string, unknown>,
+): ReportRequest | null {
+  const { incarnation, records } = input;
+  if (
+    !incarnationId(incarnation) ||
+    !Array.isArray(records) ||
+    records.length < 1 ||
+    records.length > REPORT_LIMIT
+  )
+    return null;
+  const page: ReportRecord[] = [];
+  let previous = 0;
+  const keys = new Set<string>();
+  for (const value of records) {
+    const row = readRecord(value);
+    if (!row || row.revision <= previous) return null;
+    const key = JSON.stringify([row.repository, row.kind, row.key]);
+    if (keys.has(key)) return null;
+    keys.add(key);
+    previous = row.revision;
+    page.push(row);
+  }
+  return { incarnation, records: page };
+}
+
+export function signedBody(
+  nonce: string,
+  status: number,
+  body: string,
+): string {
+  return JSON.stringify([nonce, status, body]);
+}

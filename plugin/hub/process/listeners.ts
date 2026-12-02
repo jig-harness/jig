@@ -18,6 +18,8 @@ import { createHash, timingSafeEqual } from "node:crypto";
 import { chmodSync, lstatSync, mkdirSync, rmSync, statSync } from "node:fs";
 import { dirname } from "node:path";
 import { attempt, failed, ok, type Outcome } from "../../shared/outcome.ts";
+import type { HostIdentity } from "../core/host-crypto.ts";
+import { NONCE_HEADER, REPORT_BYTES } from "../core/host-wire.ts";
 import type { HubPorts } from "../core/ports.ts";
 import { codedResponse, type ListenerName } from "../core/routes.ts";
 import type {
@@ -29,8 +31,10 @@ import { runUnit } from "../core/unit.ts";
 
 /** The largest body the webhook listener reads: GitHub's cap on a payload. */
 const WEBHOOK_BODY_LIMIT = 25 * 1024 * 1024;
-/** The largest body the host and feed listeners read. */
+/** The feed does not carry a request body above this. */
 const REQUEST_BODY_LIMIT = 1024 * 1024;
+/** Bun refuses larger bodies before dispatch. Leave room to sign ordinary size refusals. */
+const HOST_TRANSPORT_LIMIT = 2 * REPORT_BYTES;
 /** How long one request's unit may run before it answers 503. */
 const REQUEST_TIMEOUT_MS = 10_000;
 /** The header the front adds to a feed request on a port. */
@@ -52,6 +56,7 @@ export interface ListenerSpec {
   /** For a feed on a port: the secret every request must carry. */
   readonly secret?: string;
   readonly timeoutMs?: number;
+  readonly hostIdentity?: HostIdentity;
 }
 
 /** A listener that is up: what it bound, and how to stop it. */
@@ -80,6 +85,7 @@ async function hubRequest(
   request: Request,
   listener: ListenerName,
   receivedAt: number,
+  address: string | null,
 ): Promise<HubRequest> {
   const url = new URL(request.url);
   const authorization = request.headers.get("authorization") ?? "";
@@ -91,6 +97,7 @@ async function hubRequest(
     credential: bearer?.[1] ?? null,
     signatureHeaders:
       listener === "webhook" ? signatureHeaders(request.headers) : {},
+    ...(listener === "host" && address !== null ? { address } : {}),
     body: new Uint8Array(await request.arrayBuffer()),
     receivedAt,
   };
@@ -114,8 +121,24 @@ function fetchHandler(
   ports: Pick<HubPorts, "clock" | "observability">,
   spec: ListenerSpec,
   stop: AbortSignal,
-): (request: Request) => Promise<Response> {
-  return async (request) => {
+): (request: Request, server: Bun.Server<unknown>) => Promise<Response> {
+  return async (request, server) => {
+    const nonce = request.headers.get(NONCE_HEADER) ?? "";
+    const answer = async (value: HubResponse) =>
+      respond(
+        spec.hostIdentity
+          ? await spec.hostIdentity.signAnswer(nonce, value)
+          : value,
+      );
+    if (spec.hostIdentity && !/^[A-Za-z0-9_-]{16,128}$/u.test(nonce))
+      return answer(
+        codedResponse(
+          400,
+          "invalid-nonce",
+          "the host protocol requires a request nonce",
+        ),
+      );
+
     if (
       spec.secret !== undefined &&
       !secretMatches(request.headers.get(FRONT_SECRET_HEADER), spec.secret)
@@ -123,7 +146,16 @@ function fetchHandler(
       return respond(
         codedResponse(401, "front-secret", "the front's secret is missing"),
       );
-    const received = await hubRequest(request, spec.name, ports.clock.now());
+    const received = await hubRequest(
+      request,
+      spec.name,
+      ports.clock.now(),
+      server.requestIP(request)?.address ?? null,
+    );
+    if (spec.hostIdentity && received.body.byteLength > REPORT_BYTES)
+      return answer(
+        codedResponse(413, "body-too-large", "the request exceeds 1 MiB"),
+      );
     const answered = await runUnit(
       ports,
       {
@@ -133,9 +165,12 @@ function fetchHandler(
       },
       (context) => spec.handler(context, received),
     );
-    if (answered.ok) return respond(answered.value);
+    if (answered.ok) return answer(answered.value);
+    console.error(
+      `jig hub ${spec.name}: ${answered.failure.code}: ${answered.failure.reason}`,
+    );
     const late = answered.failure.code === "deadline-passed";
-    return respond(
+    return answer(
       codedResponse(
         late ? 503 : 500,
         late ? "deadline-passed" : "failed",
@@ -179,7 +214,7 @@ function guardingDirectory(directory: string): Outcome<void, "unavailable"> {
 /** Binds a Unix socket created 0600, or 0666 for its directory to guard; stops it again when its mode cannot be set. */
 function serveSocket(
   bind: Extract<Bind, { unix: string }>,
-  fetch: (request: Request) => Promise<Response>,
+  fetch: (request: Request, server: Bun.Server<unknown>) => Promise<Response>,
 ): Outcome<ReturnType<typeof Bun.serve>, "unavailable"> {
   const where = `the feed socket ${bind.unix}`;
   const made = attempt(
@@ -238,7 +273,9 @@ export function startListener(
               maxRequestBodySize:
                 spec.name === "webhook"
                   ? WEBHOOK_BODY_LIMIT
-                  : REQUEST_BODY_LIMIT,
+                  : spec.hostIdentity
+                    ? HOST_TRANSPORT_LIMIT
+                    : REQUEST_BODY_LIMIT,
             }),
         );
   if (!started.ok)

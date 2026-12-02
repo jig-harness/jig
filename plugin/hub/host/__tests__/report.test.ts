@@ -1,0 +1,374 @@
+import { afterEach, expect, test } from "bun:test";
+import { Database } from "bun:sqlite";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import {
+  closeStateDb,
+  stateDb,
+  statePath,
+} from "../../../dispatch/lib/state.ts";
+import { emptyReport } from "../../../dispatch/lib/tick-context.ts";
+import { newRunId, writeReceipt } from "../../../dispatch/receipts.ts";
+import { closeDatabase } from "../../../shared/records/db.ts";
+import { isoFromMs, currentMs } from "../../../shared/time.ts";
+import { REPORT_BYTES, REPORT_LIMIT } from "../../core/host-wire.ts";
+import {
+  hostIncarnation,
+  hostReportObservations,
+  observeHubPull,
+  type ReportPage,
+  reportHostTick,
+  stageHostReportObservations,
+} from "../report.ts";
+
+const roots: string[] = [];
+const REPO = "example/allowed";
+const hello = {
+  knownIncarnation: false,
+  acknowledgement: 0,
+  repositories: [REPO],
+};
+
+function root(): string {
+  const path = mkdtempSync(join(tmpdir(), "jig-hub-report-"));
+  roots.push(path);
+  return path;
+}
+
+afterEach(() => {
+  for (const path of roots.splice(0)) {
+    closeStateDb(path);
+    closeDatabase(join(path, "hub-report.sqlite"));
+    closeDatabase(join(path, "hub-report-observations.sqlite"));
+    rmSync(path, { recursive: true, force: true });
+  }
+});
+
+function outcome(path: string, repo: string, key: string, body: object): void {
+  const now = currentMs();
+  stateDb(path)
+    .query(`INSERT INTO log
+    (key, kind, at, at_ms, repo, stage, bucket, reason, row)
+    VALUES (?, 'event', ?, ?, ?, 'dispatch', '', '', ?)`)
+    .run(key, isoFromMs(now), now, repo, JSON.stringify(body));
+}
+
+function collect(pages: ReportPage[]) {
+  return async (page: ReportPage) => {
+    pages.push(page);
+    const last = page.records.at(-1);
+    if (last === undefined) throw new Error("the host sent an empty page");
+    return { acknowledgement: last.revision };
+  };
+}
+
+test("pages survive restart and repeat safely when an answer disappears", async () => {
+  const path = root();
+  for (let index = 0; index < REPORT_LIMIT + 1; index++)
+    outcome(path, REPO, String(index), { index });
+  const first: ReportPage[] = [];
+  await reportHostTick(path, hello, async (page) => {
+    first.push(page);
+    return null;
+  });
+  const firstPage = first[0];
+  expect(first).toHaveLength(1);
+  expect(firstPage?.records).toHaveLength(REPORT_LIMIT);
+  closeDatabase(join(path, "hub-report.sqlite"));
+
+  const retry: ReportPage[] = [];
+  await reportHostTick(path, hello, collect(retry));
+  expect(retry).toHaveLength(2);
+  expect(retry[0]).toEqual(firstPage);
+  expect(retry[1]?.records).toHaveLength(1);
+  const known = {
+    ...hello,
+    knownIncarnation: true,
+    acknowledgement: REPORT_LIMIT + 1,
+  };
+  await reportHostTick(path, known, collect(retry));
+  expect(retry).toHaveLength(2);
+
+  const reset: ReportPage[] = [];
+  await reportHostTick(path, hello, collect(reset));
+  expect(reset).toEqual(retry);
+  closeStateDb(path);
+  rmSync(statePath(path));
+  expect(hostIncarnation(path)).not.toEqual(firstPage?.incarnation);
+  await reportHostTick(path, hello, collect(reset));
+  expect(reset).toHaveLength(2);
+});
+
+test("respects repository scope and revisions order changed bodies at the same generation", async () => {
+  const path = root();
+  const shown = hostReportObservations(["Example/Allowed"]);
+  shown.run(() => {
+    observeHubPull(REPO, 6, [{ id: 8, body: "first" }], {
+      kind: "ledger",
+      ledger: { generation: 4, title: "before" } as { generation: number },
+    });
+    observeHubPull("example/private", 7, [{ id: 9, body: "private" }]);
+  });
+  outcome(path, "example/private", "r", { note: "private" });
+  outcome(path, "Example/Allowed", "r-visible", {
+    note: "allowed",
+    transcript: "/private/local/path",
+  });
+  const first: ReportPage[] = [];
+  expect(stageHostReportObservations(path, shown.records).ok).toBe(true);
+  await reportHostTick(path, hello, collect(first));
+  const records = first[0]?.records ?? [];
+  expect(records).toHaveLength(3);
+  expect(records.every((row) => row.repository === REPO)).toBe(true);
+  expect(JSON.stringify(records)).not.toContain("private");
+  const changed = hostReportObservations([REPO]);
+  changed.run(() => {
+    observeHubPull(REPO, 6, [{ id: 8, body: "first" }], {
+      kind: "ledger",
+      ledger: { generation: 4, title: "after" } as { generation: number },
+    });
+  });
+  expect(stageHostReportObservations(path, changed.records).ok).toBe(true);
+  const next: ReportPage[] = [];
+  await reportHostTick(
+    path,
+    {
+      ...hello,
+      knownIncarnation: true,
+      acknowledgement: records.at(-1)?.revision ?? 0,
+    },
+    collect(next),
+  );
+  expect(next[0]?.records).toEqual([
+    {
+      repository: REPO,
+      kind: "drive-ledger",
+      key: "6",
+      revision: records.length + 1,
+      generation: 4,
+      body: { generation: 4, title: "after" },
+    },
+  ]);
+});
+
+test("wire-level UTF-8 byte limit splits pages and an invalid acknowledgement is not accepted", async () => {
+  const path = root();
+  const wide = "é".repeat(300_000);
+  outcome(path, REPO, "first", { wide });
+  outcome(path, REPO, "second", { wide });
+  const invalid = await reportHostTick(path, hello, async () => ({
+    acknowledgement: 99,
+  }));
+  expect(invalid).toEqual({
+    ok: false,
+    failure: {
+      code: "invalid-report-acknowledgement",
+      reason: "the hub acknowledged a different report page",
+    },
+  });
+  const pages: ReportPage[] = [];
+  await reportHostTick(path, hello, collect(pages));
+  expect(pages).toHaveLength(2);
+  for (const page of pages) {
+    expect(Buffer.byteLength(JSON.stringify(page))).toBeLessThanOrEqual(
+      REPORT_BYTES,
+    );
+    expect(page.records).toHaveLength(1);
+  }
+});
+
+test("projects launch and pickup progress without the wrapper's token or configuration", async () => {
+  const path = root();
+  const db = stateDb(path);
+  const created = isoFromMs(currentMs());
+  db.query(`INSERT INTO launches (id, repo, action, item, created_at, record)
+    VALUES ('launch', ?, 'pickup', '#12', ?, ?)`).run(
+    REPO,
+    created,
+    JSON.stringify({
+      token: "private-launch-token",
+      configDir: "/private-directory",
+      account: "account-a",
+      openedAt: created,
+    }),
+  );
+  db.run("INSERT INTO pickup_claims (launch, item) VALUES ('launch', '#12')");
+  const pages: ReportPage[] = [];
+  await reportHostTick(path, hello, collect(pages));
+  expect(pages.flatMap((page) => page.records.map((row) => row.kind))).toEqual([
+    "launch",
+    "pickup-progress",
+  ]);
+  expect(JSON.stringify(pages)).not.toContain("private");
+});
+
+test("one tick sends ten pages and resumes after the last page it acknowledged", async () => {
+  const path = root();
+  const staged = hostReportObservations([REPO]);
+  staged.run(() => {
+    observeHubPull(
+      REPO,
+      1,
+      Array.from({ length: REPORT_LIMIT * 10 + 1 }, (_, index) => ({
+        id: index + 1,
+        body: "comment",
+      })),
+    );
+  });
+  const first: ReportPage[] = [];
+  expect(stageHostReportObservations(path, staged.records).ok).toBe(true);
+  await reportHostTick(path, hello, collect(first));
+  expect(first).toHaveLength(10);
+
+  const resumed: ReportPage[] = [];
+  await reportHostTick(
+    path,
+    {
+      ...hello,
+      knownIncarnation: true,
+      acknowledgement: first.at(-1)?.records.at(-1)?.revision ?? 0,
+    },
+    collect(resumed),
+  );
+  expect(resumed).toHaveLength(1);
+  expect(resumed[0]?.records).toHaveLength(1);
+});
+
+test("observations captured offline remain available after reopening the local store and are scoped on send", async () => {
+  const path = root();
+  const staged = hostReportObservations([REPO, "example/private"]);
+  staged.run(() => {
+    observeHubPull(REPO, 1, [{ id: 8, body: "approved offline observation" }]);
+    observeHubPull("example/private", 2, [
+      { id: 9, body: "private offline observation" },
+    ]);
+  });
+  expect(stageHostReportObservations(path, staged.records).ok).toBe(true);
+  closeDatabase(join(path, "hub-report-observations.sqlite"));
+
+  const pages: ReportPage[] = [];
+  expect((await reportHostTick(path, hello, collect(pages))).ok).toBe(true);
+  expect(
+    pages.flatMap((page) => page.records.map((row) => row.repository)),
+  ).toEqual([REPO]);
+  expect(JSON.stringify(pages)).toContain("approved offline observation");
+  expect(JSON.stringify(pages)).not.toContain("private offline observation");
+});
+
+test("a tick that loses the send lock preserves observations and cannot replace the sender's scope or checkpoint", async () => {
+  const path = root();
+  outcome(path, REPO, "already-sent", { done: true });
+  const first: ReportPage[] = [];
+  await reportHostTick(path, hello, collect(first));
+  const checkpoint = first[0]?.records[0]?.revision ?? 0;
+  outcome(path, REPO, "in-flight", { sending: true });
+
+  const downstream: ReportPage[] = [];
+  const announced = {
+    ...hello,
+    knownIncarnation: true,
+    acknowledgement: checkpoint,
+  };
+  await reportHostTick(path, announced, async (page) => {
+    const contending = hostReportObservations([REPO, "example/private"]);
+    contending.run(() => {
+      observeHubPull(REPO, 1, [{ id: 8, body: "contending observation" }]);
+      observeHubPull("example/private", 2, [
+        { id: 9, body: "private contending observation" },
+      ]);
+    });
+    expect(stageHostReportObservations(path, contending.records).ok).toBe(true);
+    const held = await reportHostTick(
+      path,
+      { ...hello, repositories: ["example/private"] },
+      collect(downstream),
+    );
+    expect(held.ok).toBe(true);
+    expect(downstream).toHaveLength(0);
+
+    const outbox = new Database(join(path, "hub-report.sqlite"), {
+      readonly: true,
+    });
+    try {
+      expect(
+        outbox.query("SELECT acknowledgement, scope FROM report_state").get(),
+      ).toEqual({ acknowledgement: checkpoint, scope: JSON.stringify([REPO]) });
+    } finally {
+      outbox.close();
+    }
+    return collect(downstream)(page);
+  });
+
+  const sent = downstream[0]?.records[0]?.revision ?? 0;
+  await reportHostTick(
+    path,
+    { ...announced, acknowledgement: sent },
+    collect(downstream),
+  );
+  expect(downstream).toHaveLength(2);
+  expect(downstream[1]?.records).toHaveLength(1);
+  expect(JSON.stringify(downstream[1])).toContain("contending observation");
+  expect(JSON.stringify(downstream)).not.toContain(
+    "private contending observation",
+  );
+});
+
+test("receipts keep per-repository detail and omit host-wide channel starts", async () => {
+  const path = root();
+  const now = Temporal.Now.instant();
+  const report = (slug: string) => ({
+    ...emptyReport(slug, "no work in this fixture"),
+    slug,
+    channelStarts: [
+      { channel: `private-notice-channel-for-${slug}`, causes: 2 },
+    ],
+  });
+  writeReceipt(
+    {
+      version: 1,
+      runId: newRunId(now),
+      startedAt: now.toString(),
+      finishedAt: now.toString(),
+      completed: true,
+      apply: true,
+      exitStatus: 0,
+      repos: [report(REPO), report("example/private")],
+    },
+    path,
+  );
+
+  const pages: ReportPage[] = [];
+  await reportHostTick(path, hello, collect(pages));
+  expect(pages[0]?.records).toHaveLength(1);
+  expect(pages[0]?.records[0]?.kind).toBe("receipt");
+  expect(JSON.stringify(pages)).not.toContain("private");
+  expect(JSON.stringify(pages)).not.toContain("channelStarts");
+});
+
+test("an enrolled tick trims expired observations even when it sees nothing new", () => {
+  const path = root();
+  expect(
+    stageHostReportObservations(path, [
+      {
+        repository: REPO,
+        kind: "correspondence",
+        key: "expired",
+        generation: 0,
+        body: { body: "old copied comment" },
+        observedAt: currentMs() - 31 * 86_400_000,
+      },
+    ]).ok,
+  ).toBe(true);
+  expect(stageHostReportObservations(path, []).ok).toBe(true);
+  const local = new Database(join(path, "hub-report-observations.sqlite"), {
+    readonly: true,
+  });
+  try {
+    expect(local.query("SELECT key FROM report_observations").all()).toEqual(
+      [],
+    );
+  } finally {
+    local.close();
+  }
+});

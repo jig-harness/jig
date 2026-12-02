@@ -25,6 +25,7 @@ import { boundAt, type TickBound } from "./sources/bounded.ts";
 import type { PreparedPriorities } from "./tick-priorities.ts";
 import type { TickReads } from "./tick-reads.ts";
 import type { RepoReport } from "./types.ts";
+import type { HubTick } from "./hub-tick.ts";
 import type { WorldView } from "./world-view.ts";
 
 export interface TickOptions {
@@ -98,6 +99,7 @@ export interface TickContext {
   reads: TickReads;
   /** What the observe phase reads the forge and the tracker through (`world-view.ts`); the direct view over `reads` when absent. */
   world?: WorldView;
+  hub?: HubTick;
   /** Why runs again of the follow-ups the host failed are held this tick (`rerun-gate.ts`); `null` or absent while the host's health check passes. */
   rerunsHeld?: string | null;
   /** Each repository's failure ledger book, by `owner/name`, opened by its first action. */
