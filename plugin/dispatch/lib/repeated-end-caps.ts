@@ -29,34 +29,50 @@ function notSettledEnd(record: ReadRecord): "count" | "skip" | "break" {
 /** The head a launch with no readable head stands for: unread launches count together, without borrowing a later head. */
 export const UNREAD_HEAD = "";
 
-function matchesHead(launchedHead: string | null, head: string): boolean {
-  return launchedHead === null
-    ? head === UNREAD_HEAD
-    : head !== UNREAD_HEAD && launchedHead === head;
+/** The consecutive failed re-arms whose launch did not read a head. */
+function unreadRun(newest: readonly ReadRecord[]): ReadRecord[] {
+  const run: ReadRecord[] = [];
+  for (const record of newest) {
+    const end = notSettledEnd(record);
+    if (end === "break" || prHeadOf(record.record.heads) !== null) break;
+    if (end === "count") run.push(record);
+  }
+  return run;
 }
 
-/** The re-arms attributed to one recorded head, or to consecutive unread launches. */
-export function notSettledAtHead(
+/** The failed re-arms attributed to one recorded head, skipping unread launches. */
+function recordedHeadRun(
   newest: readonly ReadRecord[],
-  head: string,
+  requestedHead: string,
 ): { head: string; run: ReadRecord[] } | null {
+  let head = requestedHead;
   const run: ReadRecord[] = [];
   for (const record of newest) {
     const end = notSettledEnd(record);
     if (end === "break") break;
     const launchedHead = prHeadOf(record.record.heads);
-    // A launch that could not read its head may cap other unread launches,
-    // but cannot be attributed to a head observed later.
-    if (!matchesHead(launchedHead, head)) {
-      if (launchedHead === null) continue;
+    if (launchedHead === null) continue;
+    if (head === UNREAD_HEAD) {
+      head = launchedHead;
+      run.length = 0;
+    } else if (launchedHead !== head) {
       break;
     }
-    if (end === "skip") continue;
-    // A launch whose head was unread is still a failed re-arm in the unread
-    // run, so repeated forge-read failures still reach the backoff.
-    run.push(record);
+    if (end === "count") run.push(record);
   }
   return run.length === 0 ? null : { head, run };
+}
+
+/** The re-arms attributed to a recorded head or an independently capped unread tail. */
+export function notSettledAtHead(
+  newest: readonly ReadRecord[],
+  head: string,
+): { head: string; run: ReadRecord[] } | null {
+  const unread = unreadRun(newest);
+  const recorded = recordedHeadRun(newest, head);
+  if (unread.length > (recorded?.run.length ?? 0))
+    return { head: UNREAD_HEAD, run: unread };
+  return recorded;
 }
 
 /** The re-arms that may stop `NOT_SETTLED` on one head before the drive is a person's, unless the machine file says otherwise (`not_settled.notify_after`). */
