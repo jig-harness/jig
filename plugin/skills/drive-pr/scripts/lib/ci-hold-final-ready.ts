@@ -22,6 +22,7 @@ import {
   requiredCiAggregateIsGreen,
 } from "./ci-proof.ts";
 import { fail } from "./cli.ts";
+import { failFinalCiRead } from "./driver/failure-kind.ts";
 import type { ListingCutShort } from "./paged-read.ts";
 import type { CiHoldState } from "./state/schema.ts";
 import { attributeStatuses, commitStatusesFor } from "./status/evidence.ts";
@@ -313,7 +314,7 @@ export async function finalReady(
   mergedFrom?: string,
 ): Promise<number> {
   const live = valueOrNull(await readPrSnapshot(pr, policy.holdLabel));
-  if (live === null) fail(1, "ci-hold: cannot read the PR state");
+  if (live === null) failFinalCiRead("ci-hold: cannot read the PR state");
   if (live.state !== "OPEN") return 5;
   if (live.head !== head || live.held) return 4;
   const options = { requireSuccess, classifyPending: mergedFrom !== undefined };
@@ -324,7 +325,8 @@ export async function finalReady(
   const timeline = valueOrNull(
     await readHoldTransitions(pr, holdLabelOf(policy)),
   );
-  if (timeline === null) fail(1, "ci-hold: cannot read the label timeline");
+  if (timeline === null)
+    failFinalCiRead("ci-hold: cannot read the label timeline");
   if (persisted === null) {
     if (timeline.length !== 0) return 4;
     return verifyFinalHead(

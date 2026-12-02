@@ -40,7 +40,9 @@ describe("retry replacement witness", () => {
     const forge = forgeOf([null, { attempt: 1, completed: true }, null]);
     expect(await retryWitness(HEAD, state, forge, 2)).toBe("waiting");
     expect(await retryWitness(HEAD, state, forge, 2)).toBe("waiting");
-    expect(await retryWitness(HEAD, state, forge, 2)).toBe("expired");
+    expect(await retryWitness(HEAD, state, forge, 2)).toMatchObject({
+      expired: expect.stringContaining("no newer completed attempt"),
+    });
     expect(state.repairs.size).toBe(0);
   });
   it("does not hold another head and retains the witness if the old head returns", async () => {

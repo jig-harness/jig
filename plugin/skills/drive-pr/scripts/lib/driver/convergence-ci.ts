@@ -3,7 +3,7 @@ import { specialCiDisposition } from "./special-ci.ts";
 
 import type { DriveRoundContext } from "./round-context.ts";
 import { recoverCancelledOnHead } from "../cancelled-recovery-live.ts";
-import { isTimedOut, recoveryExit } from "../cancelled-recovery-reads.ts";
+import { isTimedOut } from "../cancelled-recovery-reads.ts";
 import type { TimedOutJob } from "../job-timeout.ts";
 import { joinTimedOut, repairDetail } from "./timed-out-ci.ts";
 
@@ -20,6 +20,7 @@ import {
   finalReadAgrees,
   finalReadArgs,
   finalReadDisagrees,
+  stopFinalStatusRead,
 } from "./final-regate.ts";
 
 import { sleep } from "./../cli.ts";
@@ -45,6 +46,7 @@ import { driverRuntime } from "./runtime.ts";
 import { attemptsFor, repairSelection } from "./ci-attempts.ts";
 import {
   beforeRepairRecovery,
+  cancelledRecoveryStop,
   cancelledRunRecovery,
   pendingRetryDisposition,
   freshTimedOutInputs,
@@ -52,23 +54,13 @@ import {
 } from "./ci-recovery.ts";
 import { diagnoseCi, diagnosedHeadStop } from "./ci-diagnosis.ts";
 import { repairChannel, runChargedRepair } from "./ci-repair-pass.ts";
-
-/**
- * Why a CI-hold release failed when it printed nothing: what ended it, the
- * step it was, and the command that shows its own error.
- */
-function silentReleaseCause(
-  release: Awaited<ReturnType<typeof run>>,
-  pr: string,
-  head: string,
-): string {
-  const ended = release.spawnFailed
-    ? "could not be started"
-    : release.timedOut
-      ? `did not finish within its ${ciHoldTimeoutSeconds()}s deadline and was stopped`
-      : "printed no error: a process stopped from outside (a signal) ends this way, as does one that exits before it can report";
-  return `ci-hold.ts release ${ended}. The step that failed is removing the CI hold label from PR #${pr} at head ${head}. Run the release by hand ('ci-hold.ts release ${pr} --expect-head ${head}', which removes the label as this step would) to see its error, check whether something outside the drive stopped it, then re-arm.`;
-}
+import {
+  childFailureDetail,
+  logChildStderr,
+  silentReleaseCause,
+  stopFinalCi,
+} from "./failure-stop.ts";
+import { childFailureKind } from "./failure-kind.ts";
 
 /**
  * The drive's stop when the final status re-read found the check-runs listing
@@ -110,10 +102,11 @@ async function awaitReleaseProof(
 ): Promise<number | "continue"> {
   const releasing = await readCiState(context.pr);
   if (releasing?.phase !== "releasing") {
-    console.error(
+    return stopFinalCi(
+      "ci-hold.ts release",
       "CI hold removal reported an unproven release without its durable releasing record; stopping rather than carrying a retry count across an unknown transition.",
+      "tool",
     );
-    return 1;
   }
   const key = `${reviewedHead}:${releasing.heldEventId}`;
   if (context.releaseProofKey !== key) {
@@ -122,10 +115,11 @@ async function awaitReleaseProof(
   }
   context.releaseProofWaits += 1;
   if (context.releaseProofWaits > context.releaseProofWaitLimit) {
-    console.error(
+    return stopFinalCi(
+      "ci-hold.ts release",
       `CI hold removal is still unproven after ${context.releaseProofWaits} consecutive read(s); stopping with the releasing record retained for reconciliation. Run 'ci-hold.ts release ${context.pr} --expect-head ${reviewedHead}' to inspect the current forge response, then re-arm. (DRIVE_PR_RELEASE_PROOF_ATTEMPTS=${context.releaseProofWaitLimit})`,
+      "read",
     );
-    return 1;
   }
   console.error("Waiting to verify the CI hold label removal");
   await sleep(UNLABEL_SETTLE_SECONDS);
@@ -143,7 +137,7 @@ async function releaseCiHold(
     tsArgv(ciHold, ["release", context.pr, "--expect-head", reviewedHead]),
     { timeoutSec: ciHoldTimeoutSeconds() },
   );
-  if (release.stderr.trim() !== "") console.error(release.stderr.trimEnd());
+  logChildStderr(release);
   if (release.code === 5) return 5;
   if (release.code === 4 && release.stdout.trim() === "release-proof-pending")
     return awaitReleaseProof(context, reviewedHead);
@@ -165,7 +159,11 @@ async function releaseCiHold(
       console.error(
         `  ${silentReleaseCause(release, context.pr, reviewedHead)}`,
       );
-    return 1;
+    return stopFinalCi(
+      "ci-hold.ts release",
+      childFailureDetail(release),
+      childFailureKind(release),
+    );
   }
   if (release.stdout.trim() === "removed") {
     // The current status snapshot predates the `unlabeled` event. It may
@@ -211,9 +209,10 @@ export async function releaseAndReadFinalCi(
         "--expect-head",
         reviewedHead,
       ]),
-      { stderr: "inherit", timeoutSec: ciHoldTimeoutSeconds() },
+      { timeoutSec: ciHoldTimeoutSeconds() },
     ),
   );
+  logChildStderr(finalCi);
   if (finalCi.code === 5) return 5;
   if (finalCi.code === CHECK_RUNS_UNREADABLE_EXIT)
     return heldListingStop(finalCi);
@@ -223,18 +222,24 @@ export async function releaseAndReadFinalCi(
     console.error(
       `could not establish final CI freshness (exit ${finalCi.code})`,
     );
-    return 1;
+    return stopFinalCi(
+      "ci-hold.ts final-ready",
+      childFailureDetail(finalCi),
+      childFailureKind(finalCi),
+    );
   }
   const finalStatusRes = await run(
     tsArgv(driveStatus, finalReadArgs(context)),
     {
-      stderr: "inherit",
       timeoutSec: driveStatusOnceTimeoutSeconds(),
     },
   );
+  logChildStderr(finalStatusRes);
   let finalStatus: Record<string, unknown> = {};
   try {
-    finalStatus = JSON.parse(finalStatusRes.stdout) as Record<string, unknown>;
+    const parsed: unknown = JSON.parse(finalStatusRes.stdout);
+    if (typeof parsed === "object" && parsed !== null && !Array.isArray(parsed))
+      finalStatus = parsed as Record<string, unknown>;
   } catch {
     finalStatus = {};
   }
@@ -354,13 +359,17 @@ export async function checkFinalCiStatus(
     finalRemoteHead === "" ||
     finalStatusRes.code !== 3 ||
     finalStatus.state !== "CONVERGED"
-  )
-    return finalReadDisagrees(
+  ) {
+    const outcome = finalReadDisagrees(
       context,
       reviewedHead,
       finalStatus,
       finalStatusRes.code,
     );
+    return outcome === 1
+      ? stopFinalStatusRead(finalStatus, finalStatusRes, finalRemoteHead)
+      : outcome;
+  }
   finalReadAgrees(context);
   // Only the CONFIRMED-fresh case takes this short, unbounded poll:
   // `finalCi.code === 4` means final-ready could not yet witness a
@@ -454,10 +463,11 @@ export async function requiredFailureMayBeStale(
   try {
     requiredChecks = (await ciPolicy(context.pr)).requiredChecks;
   } catch (error) {
-    console.error(
-      `could not read the required checks: ${error instanceof Error ? error.message : String(error)}`,
+    return stopFinalCi(
+      "read required CI checks",
+      error instanceof Error ? error.message : String(error),
+      "read",
     );
-    return 1;
   }
   const staleRequiredFailure =
     finalCi.code === 4 &&
@@ -556,15 +566,17 @@ async function repairConvergedCi(
   await announcePolicyBase(context.pr);
   const repaired = diagnosis ? failing : selection.failing;
   const told = await repairChannel(context.pr, repaired);
-  if (told === null) return 1;
-  if (diagnosis) return await diagnoseCi(context, head, failingNames, told);
+  if (!told.ok)
+    return stopFinalCi("prepare CI repair", told.failure.reason, "tool");
+  if (diagnosis)
+    return await diagnoseCi(context, head, failingNames, told.value);
   return await runChargedRepair(
     context,
     head,
     repaired,
     attempts,
     failingNames,
-    told,
+    told.value,
   );
 }
 
@@ -586,10 +598,10 @@ async function beforeCiRepair(
   diagnosis: boolean,
 ): Promise<number | "continue" | null> {
   if (context.ciRepairBudget === 0 || failingNames === "") {
-    console.error(
+    return stopFinalCi(
+      "check final CI",
       `The fresh non-reviewer CI verdict is '${finalVerdict}', stopping for /fix-ci.`,
     );
-    return 1;
   }
   if (context.dryRun || context.agent.length === 0) {
     console.error(
@@ -597,7 +609,7 @@ async function beforeCiRepair(
         ? `(dry-run) would start a diagnosing CI repair for: ${failingNames}`
         : `(dry-run) would run a CI-repair pass for: ${failingNames}`,
     );
-    return 1;
+    return stopFinalCi("prepare CI repair", `dry run for ${failingNames}`);
   }
   const mailbox = await context.mailboxCheckpoint();
   if (typeof mailbox === "number") return mailbox;
@@ -647,7 +659,7 @@ async function waitForReplacement(
 ): Promise<number | "continue"> {
   if (!context.dryRun) {
     const recovery = await recoverCancelledOnHead(context.pr, reviewedHead);
-    const stop = recoveryExit(recovery);
+    const stop = cancelledRecoveryStop(recovery);
     if (stop !== null) return stop;
     // A job stopped at its time limit is a failure, repaired as one: waiting
     // for a replacement would wait for a run nothing starts.
@@ -791,7 +803,10 @@ async function settleFinalCiVerdict(
       );
       return CI_REPAIR_SPENT_EXIT;
     }
-    return 1;
+    return stopFinalCi(
+      "check final CI",
+      `fresh non-reviewer CI verdict: ${finalVerdict || "unknown"}`,
+    );
   }
   // DEFERRED from above (widened by the required-check handling
   // above): either the aggregate verdict is green with nothing
