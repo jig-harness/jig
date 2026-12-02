@@ -7,7 +7,7 @@
  */
 import { detectScheduler } from "../../runtime/scheduler.ts";
 import { currentMs } from "../../shared/time.ts";
-import { observedForgeSpend } from "./change-probe.ts";
+import { observedForgeSpends } from "./change-probe.ts";
 import { jiraProbeFloors } from "./change-probe-jira.ts";
 import { hasJiraProbeScope } from "./jira-probe-scopes.ts";
 import {
@@ -66,7 +66,7 @@ export function hostProbeIntervals(
   includeUndiscoveredJira = false,
 ): { intervals: ProbeInterval[]; unread: string | null } {
   const scheduler = detectScheduler();
-  const observed = observedForgeSpend(dir);
+  const observed = observedForgeSpends(dir);
   const kind = scheduler.ok ? scheduler.value : "systemd";
   const intervals = probeIntervals(
     machine,

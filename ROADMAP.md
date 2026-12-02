@@ -147,8 +147,8 @@ work end to end, with its correspondence. A card shows the drive's round and how
 which review threads wait on a person rather than a bot. A pull request held
 back from CI on purpose reads held, never failing. A pickup shows its
 progress before its pull request exists. The dashboard reads the records the line
-keeps and stores no copy of them. On a host, the dashboard only reads and accepts
-no commands. A laptop serves the page to any browser, and shows every
+keeps and stores no copy of them. On a host, the dashboard only reads unless its
+owner turns on the act route, which hands a person's confirmed command to `jig send`. A laptop serves the page to any browser, and shows every
 host when the team runs the hub (item 49). Every view works without Orca. A team that uses
 Orca opens the dashboard in Orca's own browser. A phone reaches a host's page
 through a front on a private network. Phone access is required, with read-only

@@ -150,11 +150,13 @@ it.skipIf(process.platform !== "linux")(
   "opens, launches and reads a process-owned worktree without Orca",
   async () => {
     const w = world();
+    const id = "20261118T141627Z-11111111";
     const runner = join(w.root, "process-fixture.ts");
     const port = resolve(import.meta.dir, "../lib/runtime/port.ts");
     const runtime = resolve(import.meta.dir, "../lib/runtime/process.ts");
     const launches = resolve(import.meta.dir, "../lib/launches.ts");
     const output = resolve(import.meta.dir, "../lib/runtime/process-spool.ts");
+    const transcript = resolve(import.meta.dir, "../lib/transcript-copy.ts");
     const owner = resolve(
       import.meta.dir,
       "../../shared/process-worktree-owner.ts",
@@ -170,11 +172,25 @@ it.skipIf(process.platform !== "linux")(
     try {
       writeFileSync(join(w.dir, "drive-hold"), "");
       writeFileSync(join(w.dir, "drive-output"), "the final output\n");
+      writeFileSync(join(w.dir, "drive-exit"), "1");
+      writeFileSync(
+        join(w.dir, "drive-report"),
+        JSON.stringify({
+          schema: "driver-closing-report/v1",
+          launch: id,
+          report: {
+            schema: "closing-report/v1",
+            concluded: "Final CI proof failed.",
+            suggested_next: { step: "Inspect the output.", owner: "none" },
+            cause: "tool-failed",
+          },
+        }),
+      );
       writeFileSync(
         runner,
         `
 import { expect } from "bun:test";
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { expectSpawnExit } from ${JSON.stringify(helper)};
 import { dispatched } from ${JSON.stringify(port)};
@@ -183,6 +199,7 @@ import { openSpool, processRunDirectory, readProcessStartupLog } from ${JSON.str
 import { readEnded, writeRecord } from ${JSON.stringify(launches)};
 import { readWorktreeOwner } from ${JSON.stringify(owner)};
 import { processTable } from ${JSON.stringify(processTable)};
+import { pruneTranscriptCopies } from ${JSON.stringify(transcript)};
 
 const until = performance.now() + 15_000;
 async function waitFor<T>(read: () => T | undefined): Promise<T> {
@@ -202,7 +219,7 @@ const git = (...argv: string[]) => {
 git("remote", "add", "origin", repo.path);
 git("fetch", "origin");
 git("remote", "set-head", "origin", "--auto");
-const id = "20261118T141627Z-11111111";
+const id = ${JSON.stringify(id)};
 const named = dispatched("rearm", "#7", id);
 const runtime = processRuntime({ runtimeTimeoutMs: 8_000, workspaceTimeoutMs: 8_000,
   process: { envKeep: ["DISPATCH_FAKE_DIR", "JIG_DISPATCH_DRIVE_SCRIPT", "GH_TOKEN"] } });
@@ -248,12 +265,13 @@ try {
 }
 const ended = await waitFor(() => readEnded(id) ?? undefined);
 expect(ended.state).toMatchObject({
-  kind: "ended", exit: { code: 0 },
+  kind: "ended", exit: { code: 1 },
   process: { supervision: { child: { pgid: expect.any(Number) } } },
 });
-const spool = join(process.env.HOME!, ".local", "state", "jig", "dispatch", "runs", id, "output.log");
-await waitFor(() => existsSync(spool) && readFileSync(spool, "utf8").includes("the final output")
-  ? true : undefined);
+expect(ended.report).toMatchObject({
+  by: "driver",
+  report: { concluded: "Final CI proof failed." },
+});
 const recorded = JSON.parse(readFileSync(join(dir, "drive-runs.jsonl"), "utf8").trim());
 expect(recorded).toMatchObject({
   configDir: join(repo.path, "selected-account"), token: null, codexHome: null,
@@ -269,6 +287,16 @@ while (performance.now() < until) {
   await Bun.sleep(20);
 }
 expect(outerFinished).toBe(true);
+const runDir = processRunDirectory(id);
+const spool = join(runDir, "output.log");
+expect(existsSync(spool)).toBe(true);
+expect(readFileSync(spool, "utf8")).toContain("the final output");
+const retentionDays = 30;
+const retentionMs = retentionDays * 86_400_000;
+const mtime = statSync(runDir).mtimeMs;
+expect(pruneTranscriptCopies(mtime + retentionMs - 1, retentionDays)).toEqual([]);
+expect(pruneTranscriptCopies(mtime + retentionMs + 1, retentionDays)).toEqual([id]);
+expect(existsSync(runDir)).toBe(false);
 if (existsSync(join(dir, "orca-calls.log"))) throw new Error("used Orca");
 const overflowId = "20261118T141627Z-22222222";
 const overflow = openSpool(overflowId, (error) => { throw error; });

@@ -3,13 +3,22 @@ import {
   parkAnswers,
   threadComments,
 } from "../../../skills/drive-pr/scripts/lib/driver/rearm.ts";
+import {
+  answeredChoice,
+  answerKeepsStopped,
+} from "../../../skills/drive-pr/scripts/lib/driver/circuit-park.ts";
 import type { Ledger } from "../../../skills/drive-pr/scripts/lib/state/ledger.ts";
+import {
+  receiptsFor,
+  type ResolutionReceipt,
+} from "../../../skills/drive-pr/scripts/lib/state/resolution-receipt.ts";
 import { framedDecisionLines } from "../../../skills/drive-pr/scripts/lib/state/park-frame.ts";
 import { DRIVE_EXIT } from "../../../skills/drive-pr/scripts/lib/status/terminal-states.ts";
 import { CUT_AT_BOUND, ended, secondsLeft, type TickBound } from "./bounded.ts";
 import { keptParkThreads } from "./park-threads.ts";
 import { combinedFailure, readFailureOf } from "../read-failures.ts";
 import type { ReadFailure, WaitingPark } from "../types.ts";
+import type { Classified } from "./ledgers.ts";
 
 /** What answers a park's items, when the ledger stopped `HITL_PARKED`; where they did not read, the failed calls' class. */
 export type ParkReading =
@@ -18,6 +27,10 @@ export type ParkReading =
       waiting: string[];
       parks?: WaitingPark[];
       disputed?: string[];
+      /** A circuit park (`divergence-stop`, `round-ceiling`) a person answered with anything but the option that drives on: the drive stays stopped for them, as the driver's re-arm would record it. */
+      circuitStop?: { key: string; choice: string };
+      /** A receipt synthesized from an answer that intentionally leaves a circuit park stopped. */
+      observedReceipts?: ResolutionReceipt[];
     }
   | { unreadable: string; failure?: ReadFailure };
 
@@ -65,51 +78,106 @@ export async function readPark(
     ...loaders,
   });
   kept?.save();
-  if (!("unreadable" in found) && found.unread.length > 0) {
-    // A park with no time is also an unclassified defect beside its thread's failed call, so a class that waiting does not clear still wins over it.
-    const reads = found.unread.flatMap((p) =>
-      p.at === undefined
-        ? [failures.get(p.key), undefined]
-        : [failures.get(p.key)],
+  if (!("unreadable" in found) && found.unread.length > 0)
+    return unreadReading(found.unread, failures);
+  if ("unreadable" in found) return found;
+  const stops = found.answered.filter(answerKeepsStopped);
+  const stop = stops[0];
+  const observedReceipts = observedReceiptsOf(ledger, stops);
+  return {
+    ...(stop === undefined
+      ? {}
+      : { circuitStop: { key: stop.key, choice: answeredChoice(stop) } }),
+    ...(observedReceipts.length === 0 ? {} : { observedReceipts }),
+    answered: found.answered.length,
+    disputed: found.disputed.map((d) => `${d.item.kind} ${d.item.key}`),
+    waiting: found.waiting.map((p) => `${p.kind} ${p.key}`),
+    parks: found.waiting.map((p) => waitingPark(found, p)),
+  };
+}
+
+type Found = Exclude<
+  Awaited<ReturnType<typeof parkAnswers>>,
+  { unreadable: string }
+>;
+
+function unreadReading(
+  unread: Found["unread"],
+  failures: Map<string, ReadFailure | undefined>,
+): ParkReading {
+  // A park with no time is also an unclassified defect beside its thread's failed call, so a class that waiting does not clear still wins over it.
+  const reads = unread.flatMap((p) =>
+    p.at === undefined
+      ? [failures.get(p.key), undefined]
+      : [failures.get(p.key)],
+  );
+  // An absence beside a read of another class does not compete with it: that read decides the class and its waiting policy.
+  const allAbsent = reads.every((f) => f?.class === "not-found");
+  const combined = combinedFailure(
+    allAbsent ? reads : reads.filter((f) => f?.class !== "not-found"),
+  );
+  // An absence is an answer only when every unread read was one: a read with no class, or of another class, still fails the turn.
+  const failure =
+    combined !== undefined && allAbsent
+      ? { ...combined, absence: true as const }
+      : combined;
+  return {
+    unreadable: unread.map((p) => `${p.kind} ${p.key}`).join(", "),
+    ...(failure === undefined ? {} : { failure }),
+  };
+}
+
+function observedReceiptsOf(
+  ledger: Ledger,
+  stops: Found["answered"],
+): ResolutionReceipt[] {
+  return stops.flatMap((stopped) => {
+    const resolvedAt = stopped.answers.reduce(
+      (latest, answer) =>
+        latest === undefined || answer.at.localeCompare(latest) > 0
+          ? answer.at
+          : latest,
+      undefined as string | undefined,
     );
-    // An absence beside a read of another class does not compete with it: that read decides the class and its waiting policy.
-    const allAbsent = reads.every((f) => f?.class === "not-found");
-    const combined = combinedFailure(
-      allAbsent ? reads : reads.filter((f) => f?.class !== "not-found"),
-    );
-    // An absence is an answer only when every unread read was one: a read with no class, or of another class, still fails the turn.
-    const failure =
-      combined !== undefined && allAbsent
-        ? { ...combined, absence: true as const }
-        : combined;
-    return {
-      unreadable: found.unread.map((p) => `${p.kind} ${p.key}`).join(", "),
-      ...(failure === undefined ? {} : { failure }),
-    };
-  }
-  return "unreadable" in found
-    ? found
+    return receiptsFor(ledger.parked, [stopped], resolvedAt ?? "");
+  });
+}
+
+function waitingPark(found: Found, p: Found["waiting"][number]): WaitingPark {
+  const disputed = found.disputed.find((d) => d.item.key === p.key);
+  const stale = found.stale.find((d) => d.item.key === p.key);
+  const answers = found.responses.find((d) => d.item.key === p.key);
+  return {
+    ...(p.person === undefined ? {} : { person: p.person }),
+    key: p.key,
+    kind: p.kind,
+    ...(p.digest === undefined ? {} : { digest: p.digest }),
+    ...(p.at === undefined ? {} : { parkedAt: p.at }),
+    ...(stale === undefined ? {} : { stale: stale.answers }),
+    lines: framedDecisionLines(p),
+    reason: p.reason,
+    ...(p.decision === undefined ? {} : { decision: p.decision }),
+    ...(disputed === undefined ? {} : { disputed: disputed.answers }),
+    ...(answers === undefined ? {} : { answers: answers.answers }),
+  };
+}
+
+/**
+ * A park every item of which is answered: re-armable, unless a person
+ * answered a circuit park with anything but the option that drives on, which
+ * keeps the drive stopped for them as the driver's re-arm would.
+ */
+export function answeredParkClass(
+  park: Exclude<ParkReading, { unreadable: string }>,
+): Classified {
+  const stop = park.circuitStop;
+  return stop === undefined
+    ? {
+        class: "re-armable",
+        why: `stopped ${DRIVE_EXIT.HITL_PARKED} (parked), every parked item answered (${park.answered}): re-arm on any account`,
+      }
     : {
-        answered: found.answered.length,
-        disputed: found.disputed.map((d) => `${d.item.kind} ${d.item.key}`),
-        waiting: found.waiting.map((p) => `${p.kind} ${p.key}`),
-        parks: found.waiting.map((p) => {
-          const disputed = found.disputed.find((d) => d.item.key === p.key);
-          const stale = found.stale.find((d) => d.item.key === p.key);
-          const answers = found.responses.find((d) => d.item.key === p.key);
-          return {
-            ...(p.person === undefined ? {} : { person: p.person }),
-            key: p.key,
-            kind: p.kind,
-            ...(p.digest === undefined ? {} : { digest: p.digest }),
-            ...(p.at === undefined ? {} : { parkedAt: p.at }),
-            ...(stale === undefined ? {} : { stale: stale.answers }),
-            lines: framedDecisionLines(p),
-            reason: p.reason,
-            ...(p.decision === undefined ? {} : { decision: p.decision }),
-            ...(disputed === undefined ? {} : { disputed: disputed.answers }),
-            ...(answers === undefined ? {} : { answers: answers.answers }),
-          };
-        }),
+        class: "stopped-by-person",
+        why: `stopped ${DRIVE_EXIT.HITL_PARKED} (parked), every parked item answered, and a person answered the ${stop.key} park with ${stop.choice}: the drive stays stopped for them until a person arms it with --past-ceiling`,
       };
 }

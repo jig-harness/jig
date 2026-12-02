@@ -206,7 +206,7 @@ export function keepForgeReading(
 }
 
 /** How long ago `atMs` was, in a few words. */
-function ageOf(atMs: number, nowMs: number): string {
+export function ageOf(atMs: number, nowMs: number): string {
   const minutes = Math.max(0, Math.round((nowMs - atMs) / 60_000));
   if (minutes < 120) return `${minutes}m`;
   const hours = Math.round(minutes / 60);

@@ -51,7 +51,7 @@ import { launchOf } from "../../../../../shared/launched-session.ts";
 import type { ParkedItem } from "../state/park-frame.ts";
 import { readRoundReport } from "../state/round-report.ts";
 import type { DriveState } from "../state/schema.ts";
-import { probeFailure } from "../status/probe-stop.ts";
+import { probeFailure, type ProbeFailure } from "../status/probe-stop.ts";
 import { driveExitReport } from "../status/terminal-states.ts";
 import { readDriveState } from "./rearm.ts";
 import { driverRuntime } from "./runtime.ts";
@@ -123,6 +123,12 @@ function checked(report: ClosingReport): ClosingReport | null {
   return done.ok ? done.value : null;
 }
 
+const failureCause = {
+  read: "environment",
+  quota: "environment",
+  tool: "tool-failed",
+} satisfies Record<ProbeFailure, ReportCause>;
+
 /**
  * The driver's closing report for pull request `pr`'s stop with exit
  * `code`, from the drive's state (`null` when it could not be read) and the
@@ -148,7 +154,7 @@ export function composeDriverReport(input: {
   );
   const cause =
     failure !== null
-      ? "environment"
+      ? failureCause[failure]
       : named === null || unscanned !== null
         ? "unknown"
         : stall !== null

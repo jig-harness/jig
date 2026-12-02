@@ -9,6 +9,10 @@ export interface WorkerData {
   readonly database: string;
   /** The module of jobs it runs (`jobs.ts`, or a test's), as a URL. */
   readonly jobs: string;
+  /** The hub's GitHub App, which its outbound calls sign in as; null for none. */
+  readonly app?: { readonly id: number; readonly privateKey: string } | null;
+  /** The hub user's uid, which owns the App's key. */
+  readonly uid?: number;
 }
 
 /** The process asks for one run. */

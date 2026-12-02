@@ -335,6 +335,7 @@ export function settleConflictStops(
     return settledConflict(
       pr,
       `launch record ${hold.record.record.id} already re-drove it for this change${hold.times > 1 ? `${spentWords(hold.times)},` : ""} and ${endOf(hold.record)}`,
+      true,
     );
   });
 }
@@ -344,17 +345,31 @@ export function settleConflictStops(
  * person's. A park stays parked, so its notice still carries the decisions it
  * waits on beside the conflict; any other stop needs a person.
  */
-export function settledConflict(pr: DrivenPr, redriven: string): DrivenPr {
+export function settledConflict(
+  pr: DrivenPr,
+  redriven: string,
+  reDriven = false,
+): DrivenPr {
   const { stale, ...rest } = pr;
   const until = "until its head or its base moves (see the drive's handoff)";
+  // The ordinary allowance still settles this stop. Only the steward's
+  // separately guarded flake proposal may inspect the original CI-repair
+  // change; keeping it apart from `stale` prevents any ordinary re-drive
+  // path from treating the stop as launchable again.
+  const stewardRedrive =
+    reDriven && stale?.mechanicalStop === "ci-repair"
+      ? { stewardRedrive: stale }
+      : {};
   return pr.evidence.exit === DRIVE_EXIT.HITL_PARKED
     ? {
         ...rest,
+        ...stewardRedrive,
         class: "parked",
         why: `${stale?.cause ?? pr.why}, and ${redriven}: a person answers its parks and settles the conflict ${until}`,
       }
     : {
         ...rest,
+        ...stewardRedrive,
         class: "needs-person",
         why: settledWhy(pr, redriven),
       };

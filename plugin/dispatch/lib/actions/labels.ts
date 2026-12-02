@@ -9,7 +9,11 @@
  * set or not, until a follow-up is done. An open pull request a serialized
  * change area holds behind another (`contention.ts`) carries `held`
  * whatever its ledger says, and one whose place there cannot be told this
- * tick keeps the labels it has. Every pull request read also gets its
+ * tick keeps the labels it has. A managed open pull request also gets the
+ * readiness label (`readiness.ts`) granted, withdrawn or left as it is
+ * from the facts read on its head; granting it takes `parked`, `stale` and
+ * `driving` off, and on a pull request a person holds the tick adds no
+ * state that promises the dispatcher will act. Every pull request read also gets its
  * marker labels (`pr-markers.ts`). Only a pull request whose labels
  * disagree is written, in one `gh` call for its state and one for its
  * markers; one that agrees costs nothing.
@@ -53,6 +57,8 @@ import {
   labelCreator,
   missingOf,
 } from "./label-create.ts";
+import { liveDrive, type ReadyReading } from "../readiness.ts";
+import type { LabelFacts } from "../../../shared/pr-labels/projection.ts";
 import type {
   DrivenPr,
   LabelCommand,
@@ -81,6 +87,8 @@ export interface ProjectionInput {
   own: readonly string[];
   /** The pull requests serialization holds, or cannot place, this tick. */
   serialized?: Pick<Contention, "held" | "unplaced">;
+  /** Each managed open pull request's readiness this tick (`readiness.ts`); absent, the readiness label is left as it is. */
+  readiness?: ReadonlyMap<number, ReadyReading>;
 }
 
 /** The ledger classes whose ledger reads: the `drive` command on them has been carried out. */
@@ -161,6 +169,7 @@ function project(
   projected: Projected | null,
   consumeDrive: boolean,
   merged: FollowupState | null,
+  facts: LabelFacts = {},
 ): void {
   const { number } = pr;
   if (projected !== null) {
@@ -175,6 +184,7 @@ function project(
       labels,
       projected,
       consumeDrive,
+      facts,
     );
     if (state !== null) changes.push(state);
   }
@@ -185,20 +195,39 @@ function project(
 
 /** The open pull requests read: a managed one's state, and every one's markers. */
 function projectOpen(planning: Planning): void {
-  const { input, report } = planning;
-  const { config } = input;
+  const { input } = planning;
   const drives = new Map(input.drives.map((d) => [d.number, d]));
   // Merged between the two listings: the merged state wins, as the plan has it.
   const mergedNumbers = new Set(input.merged.map((m) => m.number));
   for (const pr of input.open) {
     if (!input.read.has(pr.number) || mergedNumbers.has(pr.number)) continue;
-    const labels = pr.labels ?? [];
-    const drive = drives.get(pr.number);
-    report.commands.push(...commandsOf(config, pr.number, labels, drive, true));
-    const managed = drive !== undefined || carriesSet(config, labels);
-    const state = managed ? serialState(input, pr.number, drive) : null;
-    project(planning, pr, state, READABLE(drive), null);
+    projectOpenPr(planning, pr, drives.get(pr.number));
   }
+}
+
+/** One open pull request read: its commands, its readiness verdict and its projection. */
+function projectOpenPr(
+  planning: Planning,
+  pr: Planning["input"]["open"][number],
+  drive: Planning["input"]["drives"][number] | undefined,
+): void {
+  const { input, report } = planning;
+  const { config } = input;
+  const labels = pr.labels ?? [];
+  report.commands.push(...commandsOf(config, pr.number, labels, drive, true));
+  const managed = drive !== undefined || carriesSet(config, labels);
+  const state = managed ? serialState(input, pr.number, drive) : null;
+  const ready = managed ? input.readiness?.get(pr.number) : undefined;
+  if (ready !== undefined)
+    report.ready = [
+      ...(report.ready ?? []),
+      { target: `PR #${pr.number}`, ...ready },
+    ];
+  project(planning, pr, state, READABLE(drive), null, {
+    ...(ready === undefined ? {} : { ready: ready.verdict }),
+    held: hasCommand(config, labels, "hold"),
+    live: liveDrive(drive),
+  });
 }
 
 /** The merged pull requests: a managed one's state, or a failed follow-up's whatever it carries, and every one's markers. */
@@ -219,7 +248,8 @@ function projectMerged(planning: Planning): void {
       : input.followupUnplaced.has(pr.number)
         ? "unknown"
         : "not-done";
-    project(planning, pr, state, false, followup);
+    // A merged pull request is no longer one a person merges: its readiness label goes with its state's write.
+    project(planning, pr, state, false, followup, { ready: "not-ready" });
   }
 }
 

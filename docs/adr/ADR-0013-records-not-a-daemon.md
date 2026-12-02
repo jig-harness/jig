@@ -4,8 +4,8 @@ type: adr
 status: draft
 description: "Jig's components share registered records on the machine, in the working tree and on the forge and tracker, and each derives what to do from records it does not own; no resident daemon or message bus coordinates them, one resident reader per machine may serve a person's view of them, a chat bridge may turn a person's click into one request, and the record names the conditions for reopening that"
 lifecycle: permanent
-version: "1.5"
-last_updated: 2026-11-13
+version: "1.6"
+last_updated: 2026-11-30
 owner: maintainers
 decision_date: 2026-11-04
 supersedes: ~
@@ -81,11 +81,13 @@ One resident reader per machine is allowed: the dashboard, which serves a
 person's view of the line. It listens on loopback (127.0.0.1, which nothing
 outside the machine reaches) or on a socket only a
 [private-network front](../../GLOSSARY.md) reaches, and opens every
-database read-only. It holds no request, no component reads from it, and
-the line never waits on it, so stopping it changes nothing the line does. A
-write it makes for a person is one of the records the line already reads,
-written as that person
-([ADR-0014](ADR-0014-addresses-are-derived-and-requests-are-records.md));
+database read-only. No component reads from it, and the line never waits
+on it, so stopping it changes nothing the line does. The one request it
+accepts, where its machine file turns acts on, is a person's act on its
+private socket, which it hands to `jig send`: the write is one of the
+records the line already reads, written as that person
+([ADR-0014](ADR-0014-addresses-are-derived-and-requests-are-records.md)),
+and the reader adds only its own act log, which no component reads;
 a parked decision's answer from its page goes from the person's browser to
 the forge, never through the reader
 ([ADR-0019](ADR-0019-the-dashboard-page-answers-as-the-person.md)).
@@ -169,3 +171,17 @@ string and template literals begin and end.
 That no component opens a listening socket other than the dashboard's, or
 the hub's where one runs, is not checked, nor that the dashboard listens only on
 loopback or on a front's socket; review holds both.
+
+## Amendments
+
+### 2026-11-30 · The dashboard's act route runs `jig send` (v1.6)
+
+Touches the Decision section's paragraph on the resident reader. Where the
+machine file sets `dashboard.acts`, the dashboard accepts a request on its
+private socket for one purpose: to run `jig send`, which writes one of the
+records the line already reads
+([ADR-0019](ADR-0019-the-dashboard-page-answers-as-the-person.md#the-act-route)).
+The reader appends each act and refusal to its own act log, which only the
+dashboard reads. It adds no record kind the line reads and no daemon: the
+line still never waits on the reader, and stopping it changes nothing the
+line does.

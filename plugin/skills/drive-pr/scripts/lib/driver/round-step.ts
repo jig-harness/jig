@@ -4,6 +4,7 @@ import { recoverCancelledOnHead } from "../cancelled-recovery-live.ts";
 import {
   type LiveRecovery,
   recoveryExit,
+  isRecoveryReadFailure,
   recoveryWaits,
 } from "../cancelled-recovery-reads.ts";
 
@@ -38,6 +39,7 @@ import { answerForgeLimit } from "./forge-limit-stop.ts";
 
 import { terminalProbeStop } from "../status/probe-stop.ts";
 import { DRIVE_EXIT } from "./../status/terminal-states.ts";
+import { recordCancelledCiRecoveryStop } from "./not-settled-stop.ts";
 
 import {
   checkRoundStall,
@@ -440,7 +442,11 @@ export async function recoverBeforePass(
   if (head === "") return null;
   const recovery = await recover(context.pr, head);
   const stop = recoveryExit(recovery);
-  if (stop !== null) return stop;
+  if (stop !== null) {
+    if (stop === DRIVE_EXIT.NOT_SETTLED && isRecoveryReadFailure(recovery))
+      recordCancelledCiRecoveryStop(recovery);
+    return stop;
+  }
   // A gate that stopped with the cancelled-CI park among its parks is read
   // again once the recovery has cleared that park: the next gate says whether
   // an actionable park remains, rather than handing back a stale set.

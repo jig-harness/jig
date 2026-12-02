@@ -1,10 +1,10 @@
 /**
  * The colors of the pull request state labels (`shared/pr-labels/projection.ts`):
  * a state that signals a problem stands out in a color of the alert family
- * that no other label of the set shares, and green belongs to `converged`
- * alone, so a person scanning a repository's pull requests tells a pull
- * request ready to merge from one that needs them, and one problem from
- * another.
+ * that no other label of the set shares, and green belongs to the
+ * readiness label (`ready`) alone, so a person scanning a repository's pull
+ * requests tells a pull request ready to merge from one that needs them, and
+ * one problem from another.
  */
 import { describe, expect, it } from "bun:test";
 import {
@@ -64,8 +64,9 @@ describe("the state labels' colors", () => {
     expect(SET.filter((l) => !/^[0-9a-fA-F]{6}$/.test(l.color))).toEqual([]);
   });
 
-  it("give converged, parked and followup-failed their own colors", () => {
-    expect(colorOf("converged")).toBe("0e8a16");
+  it("give ready, converged, parked and followup-failed their own colors", () => {
+    expect(colorOf("ready")).toBe("0e8a16");
+    expect(colorOf("converged")).toBe("1d76db");
     expect(colorOf("parked")).toBe("d93f0b");
     expect(colorOf("followup-failed")).toBe("a40e4c");
   });
@@ -95,9 +96,9 @@ describe("the state labels' colors", () => {
     expect(others.filter((l) => alert(l.color)).map((l) => l.name)).toEqual([]);
   });
 
-  it("keep green for converged alone", () => {
+  it("keep green for the readiness label alone", () => {
     expect(SET.filter((l) => green(l.color)).map((l) => l.name)).toEqual([
-      `${DEFAULT_LABELS.prefix}converged`,
+      `${DEFAULT_LABELS.prefix}ready`,
     ]);
   });
 });

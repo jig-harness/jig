@@ -2186,7 +2186,7 @@ make, use the entry's term instead.
   change rather than at its next full run, without the service having to
   call in. Jig's dispatcher has one probe for each service, each on its own
   timer and inside its *probe share*. The forge's makes one search a minute
-  by default over every repository it dispatches, and wakes only the ticks
+  by default over every repository it dispatches (one search for each forge account it reads them with, on a host serving several), and wakes only the ticks
   of the repositories where a pull request was updated or its checks
   changed. Linear's asks each tracker scope the tick reads (one team, read
   with one credential) once a minute by default whether an item it serves,
@@ -2947,8 +2947,19 @@ make, use the entry's term instead.
   request header, but the dashboard does not use that identity for
   per-repository access control. A reverse proxy with an identity provider,
   or an *SSH* tunnel, does the same job. A front never publishes
-  to the open internet, and it does not let the dashboard write. See
+  to the open internet. The dashboard reads the viewer's identity only for
+  its *act route*, where the host's owner turns that on; otherwise a front
+  does not let the dashboard write. See
   [design/dispatch-dashboard.md](design/dispatch-dashboard.md#a-front-on-a-private-network).
+- **Act route** — the *dispatch dashboard*'s guarded way to take a
+  person's command through its *private-network front* and hand it to
+  `jig send`, which writes it: off unless the machine file sets
+  `dashboard.acts`, only on the dashboard's private socket, only for a
+  listed tailnet login on a device the tailnet's grant names, a dry run's
+  plan first and the send confirmed against that plan's digest. Every act
+  and refusal is a line in its act log; an answer it sends is marked
+  `via: "hub"` and is never an *attested class*'s answer
+  ([ADR-0019](docs/adr/ADR-0019-the-dashboard-page-answers-as-the-person.md#the-act-route)).
 - **WebAuthn** — the browser standard for asking a credential on a device or
   security key to authenticate a person. Local verification can require the
   device's unlock; it does not prove to Jig that a forge comment came from
@@ -3017,6 +3028,12 @@ make, use the entry's term instead.
   a secret both sides hold, so the receiver can check who sent it, and it
   can be lost, late, repeated or out of order, so a receiver that relies
   on webhooks also runs a *reconciliation sweep*.
+- **Redrive** — asking a sender to deliver again a *webhook* that failed:
+  the *hub* reads its GitHub App's delivery log every 10 minutes and asks
+  GitHub to resend each delivery that failed or timed out (one it refused
+  as over its rate, for one) and that it has not admitted, within the 3
+  days GitHub keeps them. GitHub does not resend a failed delivery on its
+  own; Linear does, so its deliveries are not redriven.
 - **Reconciliation sweep** — the *hub*'s slow, scheduled read of every
   target it serves (hourly by default, using conditional requests where the
   source honours them, which GitHub does not charge against its primary
@@ -3196,9 +3213,11 @@ make, use the entry's term instead.
   writing when what it owns changes: the drive when it writes its ledger
   (driving, converged, parked), the follow-up
   when it ends (followed-up, followup-failed), and the dispatcher at every
-  *tick*, which also writes stale and held (from the *serialized areas*)
-  and corrects any label that disagrees. No writer reads a state label to
-  decide what to start, and none creates one: a one-time setup does. Where
+  *tick*, which also writes stale (a drive the dispatcher re-drives or
+  re-arms) and held (from the *serialized areas*) and corrects any label
+  that disagrees. Beside the state the tick writes the *readiness label*.
+  No writer reads a state label to decide what to start, and none creates
+  one: a one-time setup does. Where
   a repository names a `blocked` tracker state, the same projection moves
   the items a parked pull request links to `blocked`, and back once its
   drive runs again. Beside
@@ -3206,7 +3225,21 @@ make, use the entry's term instead.
   *owed-steps label* and `automation` (*automation pull request*). A person
   adds the commands: `drive` asks the dispatcher to drive a pull request
   that has no drive yet, and `hold` stands the dispatcher and the drive's
-  own label writes down from a pull request until the person removes it.
+  own label writes down from a pull request until the person removes it
+  (it means only "don't drive": a held pull request can still be ready to
+  merge, and the tick adds it no state that promises the dispatcher will
+  act).
+- **Readiness label (`jig:ready`)** — the merge signal: the label the
+  *dispatcher*'s *tick* grants a pull request from facts read on its head,
+  whatever route finished it (a drive that converged, or work finished by
+  hand): no conflict, every required check green, no unresolved review
+  thread, nothing waiting on a person, not a draft, the named reviewer
+  app's check on the head neither missing nor failed, and no drive
+  running. It is exactly the *dispatch board*'s Ready to merge, and it sits
+  beside the state label, so a pull request a drive finished carries
+  `converged` and `ready`. The tick withdraws it when a fact stops holding
+  (a push, a conflict, a failed required check, a new thread or park, a
+  return to draft); falling behind the base does not.
 - **Adoption rule** — a repository's opt-in (`dispatch.adopt`) under which
   the *dispatcher* drives its own recent pull requests without anyone
   labelling them: an open pull request with no drive ledger, opened by one
@@ -3261,8 +3294,10 @@ make, use the entry's term instead.
   request and item it reads, in one column each (coming, picking up,
   driven, needs you, ready to merge, merged), placed again from the records
   at every *tick*, so work moves in any direction and is never moved by
-  hand. **Ready to merge** groups converged pull requests by the next known
-  act: the drive converged at the head it verified, the
+  hand. **Ready to merge** groups the pull requests a person can merge by
+  the next known act, by either route: the drive converged at the head it
+  verified, or the pull request was finished by hand with nothing waiting
+  on a person (the facts route); the
   forge itself witnesses a review of that head (a reviewer app's check run,
   or a person's approval where none is configured; a pull request still
   owed that approval waits in approve first), it does not conflict, is

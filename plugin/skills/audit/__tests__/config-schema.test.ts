@@ -165,7 +165,6 @@ import {
 } from "../../../dispatch/lib/load-config.ts";
 import { notifyChannels } from "../../../dispatch/lib/notify-config.ts";
 import { WEBHOOK_FORMATS } from "../../../chat/webhook.ts";
-
 const schema = loadSchema();
 const field = (path: string) => schema.fields.find((f) => f.path === path);
 const under = (prefix: string) =>
@@ -635,6 +634,7 @@ describe("the reading skills", () => {
       "dispatch.overlap.file_rate": dispatch.value.overlap?.fileRate,
       "dispatch.overlap.area_rate": dispatch.value.overlap?.areaRate,
       "dispatch.overlap.unknown_cost": dispatch.value.overlap?.unknownCost,
+      "dispatch.overlap.expedite": dispatch.value.overlap?.expedite,
       "dispatch.reviewer_failures_before_escalation":
         dispatch.value.reviewerFailures?.threshold,
     });

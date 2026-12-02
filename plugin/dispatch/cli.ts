@@ -48,6 +48,7 @@ import {
 } from "../shared/vendor/optique.mjs";
 import { pickupConditionOptions } from "../shared/pickup-condition-options.ts";
 import { DEFAULT_PORT, dashboardMain } from "./dashboard.ts";
+import { actSettings } from "./lib/dashboard-acts.ts";
 import { dashboardAccess } from "./dashboard-access.ts";
 import {
   dashboardInstall,
@@ -778,6 +779,7 @@ function dashboardCommand(port: number | undefined): Promise<number> {
     machine?.dashboardRequireToken ?? true,
     machine?.dashboardAllowedHosts ?? [],
     machine?.dashboardSocket ?? null,
+    actSettings(machine),
   );
 }
 

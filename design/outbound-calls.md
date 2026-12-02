@@ -345,10 +345,12 @@ governed path, `shared/outbound/probe-share.ts`):
    runs whether or not anything changed, from using the room the woken ticks
    and the passes need.
 
-A refused request ends the run: the probe wakes nothing, keeps what the last
-run saw, prints why and when the refusal clears, and exits as a run that
-went as meant (a refusal is the budget working, not a fault), so the next
-run, or the sweep, finds the change.
+A refused request ends its run: that run's repositories wake nothing and
+keep what the last run saw, the probe prints why and when the refusal
+clears, and it exits as a run that went as meant (a refusal is the budget
+working, not a fault), so the next run, or the sweep, finds the change.
+Where the forge's probe reads with several credentials (below), a refusal
+ends only that credential's run; the others decide and wake as usual.
 
 Each probe's interval has a **floor**, the smallest interval at which its
 requests stay inside the probe share: its cost per run times 3,600 seconds,
@@ -358,8 +360,10 @@ allowance count together, and a Jira scope joins them once its window is
 known). A run's cost is its observed one: each page a run reads is charged,
 and a run that grows past its estimate raises the floor from the next run
 rather than spending past the share unseen. The forge's probe keeps what its
-last applied run cost in GraphQL points beside what it saw, and the floor takes that cost where it is above the
-figure in the table; where that floor is above the configured interval, an
+last applied run cost in GraphQL points on each quota owner's allowance
+beside what it saw, and the floor takes each owner's cost where it is above the
+figure in the table, computes each owner's floor on its own (the runs that
+share an owner summed) and binds on the largest; where that floor is above the configured interval, an
 applying probe that starts less than three quarters of it after the last
 run asks nothing and says when it may, so a grown run slows the next
 whatever timer runs it, and a timer's own slack never skips a run the
@@ -383,7 +387,8 @@ the floor rounds further up to an interval a crontab line expresses (one that
 divides an hour, or a whole number of hours that divides a day). A configured interval under its
 floor is raised to the floor, and install and the tick's report say so:
 install prints each probe's configured interval, its floor and the
-interval it installed, with why it was raised; the tick's report prints
+interval it installed, with why it was raised, and, where the forge's probe
+reads with more than one credential, each quota owner's floor beneath it; the tick's report prints
 the same line for every raise, saying the probe runs at most that often,
 since a host keeps the timer an earlier install wrote until it runs
 `jig dispatch install --yes` again. The dashboard shows a host need
@@ -405,15 +410,46 @@ that a sweep would have read together may wake several ticks, each at most a
 minute apart, so the woken ticks' reads can grow; the dispatcher's report
 counts them so the sweep interval grows on the evidence.
 
-**Each credential a host serves.** A host that serves several forge
+**Each credential a host serves.** A host may serve several forge
 credentials (the machine file's `serve` entries, each person's own
-account) probes today only what the signed-in account sees, and the
-probe's report names each repository that account cannot see, whose
-changes wait for the sweep. Decided: the probe should run once for each
-forge credential the host serves, each run admitted and recorded against
-that credential's quota owner, since the floor already sums every probe
-that spends one owner's allowance. It is a change of its own, not built
-yet: [#2200](https://github.com/jig-harness/jig/issues/2200).
+account), and the forge client may pick its account by the repository a
+command addresses. The forge's probe therefore runs once for each forge
+credential the repositories it reads are read with: for each repository it
+asks which quota owner a run addressing it spends (the budget's own owner,
+found and kept per repository once a day and shared with the tick, so one
+`GET /user` a day for each repository at most) and groups the repositories
+by it. A run for an established owner names one of its repositories
+(`GH_REPO`), so the client picks that account and the run is admitted
+against that owner's probe share and recorded there: its ledger rows are
+kept under that repository's credential, so one stored login's runs on
+different accounts keep apart. The repositories whose owner is not
+established, and every repository of a client that sends a token (whose
+user is the same whatever the repository), are read in one run that names
+no repository, as the signed-in account; a client that picks one account
+for every repository makes one run. A repository whose owner lookup failed
+is read in that run too, and the report says so with the lookup's reason.
+Each further credential costs one more GraphQL search, 2 points before
+pagination, on its own allowance.
+
+Each owner's run reads from its own last read: the probe keeps, per quota
+owner, when its run last read, and starts that owner's window the overlap
+(10 minutes) before it, never more than an hour back. An owner the kept
+state holds no time for (one never read, or whose key changed, or a state
+that keeps no time per owner) reads from the last probe's time, and a first
+probe, with no state, reads the last minute. A run refused for a rate limit
+leaves that owner's
+repositories exactly as the last probe kept them (every update time and
+every open pull request's head and checks), its last read time and its last
+cost (the estimate's, for an owner with none, so the floor counts its
+allowance); its next run reads the whole gap, so an update made while it
+was skipped wakes then, and an hour-long gap leaves the rest to the sweep.
+The probe's own time, which the floor's wait counts from, is the time of
+the run.
+
+The probe's report gives each credential's run (its account, where its
+window started, the repositories it read, its calls, cost and remaining
+balance, or why it was skipped) and names each repository not visible to
+the account its run read with, whose changes wait for the sweep.
 
 **On an enrolled host** the probes are replaced by the hub's change feed while
 the hub answers, so they spend none of the host's budget; when the hub does

@@ -15,6 +15,12 @@ import {
   WORKTREE_UNCLEAN_EXIT,
 } from "./settings.ts";
 import { heldListingStop } from "./convergence-ci.ts";
+import {
+  childFailureDetail,
+  logChildStderr,
+  stopFinalCi,
+} from "./failure-stop.ts";
+import { childFailureKind } from "./failure-kind.ts";
 
 import { loopEconomy, certifyFinalWorktree } from "./reports.ts";
 
@@ -204,8 +210,9 @@ export async function finishConvergence(
 ): Promise<number | "continue"> {
   const verified = await run(
     tsArgv(driveState, ["set-verified", context.pr, "--sha", reviewedHead]),
-    { stderr: "inherit", timeoutSec: finalVerifyTimeoutSeconds() },
+    { timeoutSec: finalVerifyTimeoutSeconds() },
   );
+  logChildStderr(verified);
   if (verified.code === 5) return 5;
   if (verified.code === CHECK_RUNS_UNREADABLE_EXIT)
     return heldListingStop(verified);
@@ -219,7 +226,11 @@ export async function finishConvergence(
     console.error(
       `recording the final green-verified SHA failed (exit ${verified.code})`,
     );
-    return 1;
+    return stopFinalCi(
+      "drive-state.ts set-verified",
+      childFailureDetail(verified),
+      childFailureKind(verified),
+    );
   }
 
   if (!(await certifyFinalWorktree(reviewedHead, context.passes)))

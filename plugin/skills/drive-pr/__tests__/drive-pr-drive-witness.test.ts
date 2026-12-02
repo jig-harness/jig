@@ -24,6 +24,12 @@ import {
 } from "./drive-loop-harness.ts";
 import { skipsOnWindows } from "../../../../lib/test-helpers/windows-skip.ts";
 import { expectSpawnExit } from "../../../../lib/test-helpers/expect-spawn-exit.ts";
+import { lastStopEvent } from "../scripts/lib/state/events.ts";
+import type { DriveState } from "../scripts/lib/state/schema.ts";
+import {
+  probeStopOf,
+  readProbeStop,
+} from "../scripts/lib/status/probe-stop.ts";
 
 const writeFixture = (f: Parameters<typeof rawFixture>[0]) =>
   rawFixture(f, scratchClean.dir);
@@ -126,6 +132,22 @@ describe("drive.ts loop control", () => {
       // /fix-ci would send an operator to fix code that is fine.
       expect(r.stderr).not.toContain("stopping for /fix-ci");
       expect(r.stderr).not.toContain("RAN_THE_PASS");
+      // Final-CI exhaustion is its own not-settled condition, not the
+      // preceding CONVERGED status probe. The driver records it under the
+      // exit that stopped it so the dispatcher can identify repeated ends.
+      const saved = await state(stateDir, ["get", "999"]);
+      expectSpawnExit(saved, 0);
+      const stop = lastStopEvent(
+        (JSON.parse(saved.stdout) as DriveState).events ?? [],
+      );
+      const probe = probeStopOf(stop?.probe);
+      if (probe === null)
+        throw Error("the driver did not persist its stop probe");
+      expect(probe).toMatchObject({
+        code: 4,
+        state: "FINAL_CI_WITNESS_MISSING",
+      });
+      expect(readProbeStop(r.stderr)).toEqual(probe);
     },
   );
 
@@ -248,5 +270,6 @@ describe("drive.ts loop control", () => {
         expect(r.stderr).not.toContain("RAN_THE_PASS");
       }
     },
+    90_000,
   );
 });

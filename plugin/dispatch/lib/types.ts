@@ -306,6 +306,8 @@ export interface DrivenPr {
   parks?: import("./park-events.ts").LedgerParks;
   /** For a `stale` ledger: what its stop does not settle. */
   stale?: StaleCause;
+  /** A CI-repair re-drive that the ordinary allowance spent, kept only for the steward's separately guarded flake re-drive. */
+  stewardRedrive?: StaleCause;
   /** Its labels, read only where the repository turns dispatch labels on. */
   labels?: string[];
   /** For an `unplaced` ledger: its comments or its ledger did not read, as against a state the forge leaves undecided. */
@@ -463,7 +465,7 @@ export interface Notice extends NoticeFields {
 
 /** One action the tick would take: the stage, its target and why. */
 export interface Action {
-  steward?: { id: number; facts: string };
+  steward?: { id: number; facts: string; kind?: "redrive" };
   stage: Stage;
   /** `#12`, `ENG-4`, `PR #7`. */
   target: string;
@@ -495,6 +497,8 @@ export interface Action {
   launched?: true;
   /** For a nudge: the launch record, the agent it goes to, and the waiting episode it answers. */
   nudge?: { record: string; agent: string; episode: string; account: string };
+  /** For a need that stands in for a merged pull request's follow-up held back by a workspace's unreportable terminals: that follow-up, which `--apply` starts in the need's place once closing the pull request's idle run tabs there leaves its workspaces free (`followup-run-tabs.ts`). */
+  heldLaunch?: Action;
   /** For a follow-up: the stale claim the tick releases, rather than a launch. */
   release?: StaleClaim;
   /** For a follow-up's routine run again: the earlier question and the classes whose standing answers its prompt gives. */
@@ -934,6 +938,12 @@ export interface LabelReport {
     cause?: NotifyCause;
   }>;
   writes: LabelWrite[];
+  /** Each managed open pull request's readiness (`readiness.ts`): granted, withdrawn, or not read and left as it is, with why; absent from a receipt written before the readiness label. */
+  ready?: Array<{
+    target: string;
+    verdict: "ready" | "not-ready" | "unknown";
+    why: string;
+  }>;
   /** The tracker moves to and out of `blocked` (`actions/blocked.ts`); absent where the repository does not name that state, or nothing was moved. */
   blocked?: BlockedWrite[];
 }

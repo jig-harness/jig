@@ -18,6 +18,8 @@ export interface OverlapEntry {
   tier: Tier;
   /** Expected conflict resolution rounds, to two decimals. */
   cost: number;
+  /** Its priority is one `dispatch.overlap.expedite` lists: tier 1 whatever its overlap. */
+  expedited?: true;
   promoted?: true;
   patienceSpent?: true;
   /** When it first waited on overlap, while it waits. */
@@ -163,6 +165,9 @@ export function entryOf(
     turn,
     tier: p.tier,
     cost: Math.round(p.evaluation.cost * 100) / 100,
+    ...(p.expedited && p.raw > 1 && !p.promoted
+      ? { expedited: true as const }
+      : {}),
     ...(p.promoted ? { promoted: true as const } : {}),
     ...(p.patienceSpent ? { patienceSpent: true as const } : {}),
     ...(p.wait === null ? {} : { waitingSince: isoFromMs(p.wait.sinceMs) }),
@@ -194,11 +199,13 @@ export function overlapLines(o: OverlapReport | undefined): string[] {
   return [
     `  overlap  in flight: ${o.inFlight.pullRequests} pull request(s), ${o.inFlight.pickups} pickup(s)${unknown}; ${rates}`,
     ...o.entries.map((e) => {
-      const how = e.promoted
-        ? ", promoted past the bound"
-        : e.patienceSpent
-          ? ", patience spent"
-          : "";
+      const how = e.expedited
+        ? ", expedited past overlap"
+        : e.promoted
+          ? ", promoted past the bound"
+          : e.patienceSpent
+            ? ", patience spent"
+            : "";
       const why = e.reason === undefined ? "" : `: ${e.reason.text}`;
       const note = e.footprintNote === undefined ? "" : ` [${e.footprintNote}]`;
       return `  overlap  ${e.item} (rank ${e.rank}) tier ${e.tier}, ${e.cost} round(s)${how}${why}${note}`;

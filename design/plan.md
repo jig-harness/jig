@@ -242,8 +242,9 @@ per issue in the design's order:
 - **The steward.** First its digest's missing facts and its no-result rate;
   then, under
   [ADR-0018](../docs/adr/ADR-0018-the-steward-proposes-within-a-remit-the-host-widens.md),
-  the `settle`, `redrive` and `rerun-checks` records, each an opt-in of the
-  host (`steward.remit`) that the tick applies only on its own reads.
+  the `settle` record and `rerun-checks` on a releasing commit, each an
+  opt-in of the host (`steward.remit`) that the tick applies only on its
+  own reads.
 - **Releases.** A releasing commit's failed gates re-run once and every
   untagged release reported (`changelog.release.rerun_failed_gates`).
 - **Re-drives.** The re-drives per head as configuration
@@ -481,7 +482,8 @@ the hub where a person runs one, and each
 thing Orca adds has a Herdr or plain-text equivalent. Every write is the
 person's, made with their own credential. A card's Send answers a parked
 decision from the person's browser with a token kept there, the host
-serving no write route and the dispatcher relaying nothing; every other
+writing nothing itself (its act route, where turned on, hands a confirmed
+act to `jig send`) and the dispatcher relaying nothing; every other
 act the page makes goes from the person's browser straight to the forge or
 tracker with the person's own token, after the physical-device probes pass
 ([ADR-0019](../docs/adr/ADR-0019-the-dashboard-page-answers-as-the-person.md),

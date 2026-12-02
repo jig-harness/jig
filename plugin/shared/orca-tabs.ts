@@ -453,6 +453,60 @@ export async function closeLaunchTabs(
   return ended;
 }
 
+/**
+ * Close the run tabs recorded for any of `subjects` in `worktree`, whatever
+ * run opened them, by the idle checks `closeRunTab` makes, through `orca`
+ * (the caller's own command, never the one the record carries); a tab whose
+ * shell is gone keeps its record, as the terminal may still show. For
+ * subjects whose runs are over: a merged pull request's earlier drive
+ * (`pr:<n>`) or pickup (`item:<key>`), which holds its follow-up back while
+ * its tab stays. A process table that does not read closes nothing, and
+ * says so; a tab whose close throws is reported as failed and the others
+ * are still tried. Returns one entry per tab it looked at; none when no tab
+ * is recorded there.
+ */
+export async function closeSubjectTabs(
+  run: { worktree: string; subjects: readonly string[] },
+  orca: string,
+  deps: Pick<RunTabDeps, "root" | "orca" | "table">,
+  until: number = Number.POSITIVE_INFINITY,
+): Promise<{ tab: RunTab; outcome: CloseOutcome }[]> {
+  const worktree = treePath(run.worktree);
+  const tabs = readRunTabs(deps.root).filter(
+    (t) => t.worktree === worktree && run.subjects.includes(t.subject),
+  );
+  if (tabs.length === 0) return [];
+  const budget = within(until, TABLE_CALL_SEC);
+  if (budget !== null && (await deps.table(budget)) === null)
+    return tabs.map((tab) => ({
+      tab,
+      outcome: {
+        failed: "the process table did not read, so it counts as busy",
+      },
+    }));
+  const ended: { tab: RunTab; outcome: CloseOutcome }[] = [];
+  for (const tab of tabs)
+    ended.push({
+      tab,
+      outcome: await closeIdle({ ...tab, orca }, deps, until),
+    });
+  return ended;
+}
+
+/** `closeRunTab` for a tab whose shell may be gone, with a throw as its failure. */
+async function closeIdle(
+  tab: RunTab,
+  deps: Pick<RunTabDeps, "root" | "orca" | "table">,
+  until: number,
+): Promise<CloseOutcome> {
+  if (currentMs() >= until) return "out of time";
+  try {
+    return await closeRunTab(tab, deps, until, undefined, true);
+  } catch (error) {
+    return { failed: error instanceof Error ? error.message : String(error) };
+  }
+}
+
 const POLL_MS = 250;
 
 const SELF = import.meta.path;

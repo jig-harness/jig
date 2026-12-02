@@ -31,6 +31,7 @@ describe("dispatch.overlap", () => {
       ignore: [],
       quietAfterMs: 14 * 24 * HOUR,
       boundPatienceMs: 24 * HOUR,
+      expedite: ["urgent"],
       patienceMs: {
         urgent: 0,
         high: 30 * 60_000,
@@ -52,6 +53,7 @@ describe("dispatch.overlap", () => {
       ignore: ["CHANGELOG.md", "docs/**"],
       quiet_after: "48h",
       bound_patience: "12h",
+      expedite: ["high", "urgent"],
     });
     expect(read.ok && read.value).toEqual({
       maxPerFile: 0,
@@ -68,7 +70,10 @@ describe("dispatch.overlap", () => {
       ignore: ["CHANGELOG.md", "docs/**"],
       quietAfterMs: 48 * HOUR,
       boundPatienceMs: 12 * HOUR,
+      expedite: ["high", "urgent"],
     });
+    const none = parseOverlap({ expedite: [] });
+    expect(none.ok && none.value.expedite).toEqual([]);
   });
 
   it("refuses an unknown key, here and in patience, as the section does", () => {
@@ -119,6 +124,10 @@ describe("dispatch.overlap", () => {
     expect(refusal({ patience: "1h" })).toStartWith(
       "dispatch.overlap.patience must be a mapping",
     );
+    for (const v of ["urgent", ["critical"], ["high", "high"], [1]])
+      expect(refusal({ expedite: v })).toBe(
+        "dispatch.overlap.expedite must be a list of priorities, each once (urgent, high, medium, low, none)",
+      );
   });
 
   it("names a tracker priority's patience: 1 urgent to 4 low, anything else none", () => {

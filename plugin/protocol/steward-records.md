@@ -62,9 +62,9 @@ of [the tracker facets chapter](tracker-facets.md).
 A reader never applies a record of a kind this chapter does not list, a
 record with a field it does not list, or a value outside a closed list: it
 refuses the record, and a submission that holds one. The tick skips a kept
-record that no longer reads. The record kinds a host is planned to opt into,
-`settle`, `redrive` and `rerun-checks`, are not built and not listed here;
-until they are, the reader refuses them like any other kind it does not know.
+record that no longer reads. The record kind a host is planned to opt into,
+`settle`, is not built and not listed here; until it is, the reader refuses
+it like any other kind it does not know.
 
 ## The records
 
@@ -85,6 +85,8 @@ The registry's kind the host keeps the submitted records as:
 | Kind | Meaning |
 | --- | --- |
 | `rearm` | Re-arm a stopped drive once, its handoff and logs showing a passing cause. The tick re-arms it only while the drive's facts read as the record's, no person stopped or held it, no registry-class park waits on it, the recovery budget is not spent and no earlier record re-armed the same facts; otherwise it refuses the record. |
+| `redrive` | Propose one extra re-drive after the ordinary CI re-drive is spent. The tick checks the host remit, repository autonomy, current check history and recovery budgets. |
+| `rerun-checks` | Propose re-running the failed jobs of one failed workflow run on a converged pull request's head, once. The tick checks the host remit, repository autonomy, that the run's commit is the pull request's head, and that the CI-infrastructure classifier or the failed jobs' history on the forge reads the failure as passing. |
 | `resume` | Resume an ended pickup or follow-up pass that stopped on a question outside the repository's human-decision classes and recommended one option. The tick launches it again with one fixed instruction, to take the option it recommended and record it as a decision taken unattended, after checking the account, holds and recovery budget again; no free text reaches the session. |
 | `need` | Frame a need that arrived with no framing and stays a person's: the act it asks for and a one-sentence ask. The tick shows them on the need while its cause and question are unchanged; a need that arrived framed is never framed again, and a record for one is refused. |
 | `facet` | Fill a missing priority, type or size of an assigned issue in the queue. The tick posts the proposal and its reason on the issue, reads the issue again, and writes the value only while the facet is still empty and the issue still assigned as the digest read it. |
@@ -107,6 +109,10 @@ them, every one required, and no other.
 | `rearm` | `target` | string | The stopped drive's pull request, as `PR #<number>`: one of the drives in the pass's digest. |
 | `rearm` | `facts` | string | The drive's facts as the digest gives them (`evidence.stewardFacts`), copied exactly: the tick compares them with the drive's facts when it applies the record. |
 | `rearm` | `class` | string | The recurring cause the steward read, in its own words. Three applied re-arms of one class in a repository within a week propose a reflection finding for a rule that settles it without judgment. |
+| `redrive` | `target` | string | The stopped drive's pull request as `PR #<number>`, from the pass's digest. |
+| `redrive` | `class` | string | The closed classification `flake`. |
+| `rerun-checks` | `target` | string | The converged drive's pull request as `PR #<number>`, from the pass's digest. |
+| `rerun-checks` | `run` | string | The failed workflow run's id on the forge, digits only, as its link in the digest's check history names it. |
 | `resume` | `record` | string | The launch record of the ended pass: one of the passes in the digest. |
 | `need` | `target` | string | The need's target, as the digest's `needs` name it: only a need with no framing may be named. |
 | `need` | `act` | string | What the person is asked to do: one of the closed acts a need names (`NEED_ACTS` in `plugin/shared/acts.ts`). A registry-class park keeps its own act. |
@@ -156,8 +162,10 @@ them, every one required, and no other.
 Each record kind has a schema generated from the description its reader
 validates against: [`rearm`](schemas/steward-rearm.json),
 [`resume`](schemas/steward-resume.json), [`need`](schemas/steward-need.json),
-[`facet`](schemas/steward-facet.json), [`order`](schemas/steward-order.json)
-and [`cause`](schemas/steward-cause.json); and a submission, the list of
+[`facet`](schemas/steward-facet.json), [`order`](schemas/steward-order.json),
+[`cause`](schemas/steward-cause.json),
+[`redrive`](schemas/steward-redrive.json) and
+[`rerun-checks`](schemas/steward-rerun-checks.json); and a submission, the list of
 records a pass submits, has [its own](schemas/steward-submission.json). What
 a schema cannot say, the tick still checks: that a record's target is in the
 pass's own digest.

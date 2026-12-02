@@ -1086,6 +1086,11 @@ below lives in the scripts, not the session.
 How long one session is allowed to run before handing off is set per drive with
 `--handoff-at` — see § Handing off before you degrade.
 
+When a final CI step exits indeterminate, the drive log and stop record
+name the step and its error. Use that reason to diagnose a stopped drive.
+Dispatch reports a failed read as **read failed** and other tool errors as
+**tool failed**. A failed gate or CI check is reported as **gates failed**.
+
 ### Picking up a stopped drive
 
 **exact** — Re-arm or take over only on the states below; the scripts admit or refuse, never your judgement.
@@ -1129,7 +1134,11 @@ stops admit it on a mechanical state:
   `--rearm-budget`. Any other answer to `round-ceiling`, and any answer to
   `divergence-stop` but **Continue driving**, keeps the drive stopped: the
   re-arm records it as `circuitStop` and stops with `INDETERMINATE`, asking
-  nothing again, until a person's `--past-ceiling`. An agent never passes
+  nothing again, until a person's `--past-ceiling`. The dispatcher reads the
+  same answer and launches no re-arm for it: of the answered parks, only an
+  ordinary one, **Continue driving** and **Allow one more budget** re-arm,
+  and a stop-keeping circuit answer beside any other answers keeps the
+  drive stopped-by-person. An agent never passes
   `--past-ceiling`, and never answers these parks for a person.
 - **[`HITL_PARKED`](../../protocol/drive-exits.md).** Once **every** parked item has an answer — a
   comment by an author GitHub reports as the repository's owner, member or
