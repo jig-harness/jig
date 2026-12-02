@@ -1,6 +1,7 @@
 /** Guards and durable limits for the steward's extra CI flake re-drive. */
 import { isMapping } from "../../shared/config-layers.ts";
 import type { StewardSettings } from "./steward-config.ts";
+import type { StewardKindName } from "./steward-record-values.ts";
 import { stateRoot } from "../receipts.ts";
 import { parseMs } from "../../shared/time.ts";
 import { stateDb } from "./state.ts";
@@ -159,12 +160,13 @@ export function reserveStewardRedrive(
     .immediate();
 }
 
-/** The maximum authority the repository's base configuration permits for a widened steward record. */
-export function stewardRedriveAllowed(
+/** Whether the host remit names the widened `kind` and the repository's base configuration permits it. */
+export function stewardRemitAllows(
+  kind: StewardKindName,
   settings: StewardSettings | undefined,
   values: Record<string, unknown>,
 ): boolean {
-  if (!settings?.enabled || !settings.remit?.includes("redrive")) return false;
+  if (!settings?.enabled || !settings.remit?.includes(kind)) return false;
   const autonomy = values.autonomy;
   if (!isMapping(autonomy)) return false;
   const level = autonomy.level ?? undefined;
@@ -176,4 +178,12 @@ export function stewardRedriveAllowed(
       level === "unattended" ||
       (level === "wide" && ceiling === "wide"))
   );
+}
+
+/** The maximum authority the repository's base configuration permits for a widened steward record. */
+export function stewardRedriveAllowed(
+  settings: StewardSettings | undefined,
+  values: Record<string, unknown>,
+): boolean {
+  return stewardRemitAllows("redrive", settings, values);
 }

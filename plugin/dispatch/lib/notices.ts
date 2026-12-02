@@ -323,6 +323,19 @@ export function rearmFailureNotice(
   );
 }
 
+/** A steward proposal to re-run a converged pull request's failed checks that host or repository policy leaves to a person. */
+export function rerunChecksNotice(
+  slug: string,
+  pr: DrivenPr,
+  run: string,
+): Notice {
+  return notice(`${slug} PR #${pr.number} rerun-checks run ${run}`, [
+    `PR #${pr.number} (${pr.title}): the steward proposed re-running the failed jobs of workflow run ${run} once, and host or repository policy leaves that to a person.`,
+    "Re-run the failed jobs if the failure is not the change's, or leave the pull request to its author.",
+    pr.url,
+  ]);
+}
+
 /** A drive stopped on an exit only a person settles, or with no exit at all. */
 export function stopNotice(slug: string, pr: DrivenPr): Notice {
   if (typeof pr.evidence.rearmFailure === "string")
