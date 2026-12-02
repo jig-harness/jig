@@ -3,7 +3,7 @@ import { failed, ok } from "../../shared/outcome.ts";
 import { targetOf, type ReadRecord } from "./launches.ts";
 import type { PoolIssue } from "../../skills/do-item/scripts/lib/tracker/port.ts";
 import type { RepoObservation } from "./tick-observe.ts";
-import { lowBudget } from "./tick-reads.ts";
+import { lowBudget, optionalForgeReadsLeft } from "./tick-reads.ts";
 import {
   treeEvidence,
   type TreeEvidence,
@@ -13,6 +13,7 @@ import {
 import {
   linkedPullRequests,
   pullRequestChecks,
+  STEWARD_CHECK_HISTORY_READS,
   type LinkedPullRequest,
   type PullRequestChecks,
 } from "./steward-evidence-forge.ts";
@@ -94,8 +95,6 @@ interface EvidenceContext {
   room: EvidenceRoom;
   readers: StewardEvidenceReaders;
   checkCache: Map<number, EvidenceRead<PullRequestChecks>>;
-  /** Optional evidence must not consume the forge's reserve for the tick. */
-  forgeReadsLeft: number | null;
 }
 
 function targetNames(context: EvidenceContext, queue: PoolIssue[]): string[] {
@@ -124,10 +123,19 @@ function budgetAvailable(context: EvidenceContext): boolean {
   return left === null || left >= 1000;
 }
 
-function takeForgeReads(context: EvidenceContext, count: number): boolean {
-  if (context.forgeReadsLeft === null) return true;
-  if (context.forgeReadsLeft < count) return false;
-  context.forgeReadsLeft -= count;
+const forgeReadRoom = new WeakMap<RepoObservation, number>();
+
+/** One allowance shares the forge reserve between proposal checks and the digest. */
+export function takeStewardForgeReads(
+  observation: RepoObservation,
+  count: number,
+): boolean {
+  const left =
+    forgeReadRoom.get(observation) ??
+    optionalForgeReadsLeft(observation.forgeBudget);
+  if (left === null) return true;
+  if (left < count) return false;
+  forgeReadRoom.set(observation, left - count);
   return true;
 }
 
@@ -215,7 +223,7 @@ async function readPullRequests(
     context.observation,
     context.records,
     context.room,
-    (count) => takeForgeReads(context, count),
+    (count) => takeStewardForgeReads(context.observation, count),
   );
 }
 
@@ -237,7 +245,10 @@ async function readChecks(
     if (read === undefined) {
       // `pullRequestChecks` reads the PR plus head/base check runs and
       // statuses: five forge requests per uncached pull request.
-      if (!takeForgeReads(context, 5)) return noBudget();
+      if (
+        !takeStewardForgeReads(context.observation, STEWARD_CHECK_HISTORY_READS)
+      )
+        return noBudget();
       read = await context.readers.checks(
         pr,
         context.observation,
@@ -283,15 +294,6 @@ export async function collectStewardEvidence(
     room,
     readers,
     checkCache: new Map(),
-    forgeReadsLeft:
-      observation.forgeBudget === undefined ||
-      !("remaining" in observation.forgeBudget)
-        ? null
-        : Math.max(
-            0,
-            observation.forgeBudget.remaining -
-              Math.ceil(observation.forgeBudget.limit * 0.1),
-          ),
   };
   const results: StewardTargetEvidence[] = [];
   for (const target of targetNames(context, queue))

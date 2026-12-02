@@ -306,6 +306,8 @@ export interface DrivenPr {
   parks?: import("./park-events.ts").LedgerParks;
   /** For a `stale` ledger: what its stop does not settle. */
   stale?: StaleCause;
+  /** A CI-repair re-drive that the ordinary allowance spent, kept only for the steward's separately guarded flake re-drive. */
+  stewardRedrive?: StaleCause;
   /** Its labels, read only where the repository turns dispatch labels on. */
   labels?: string[];
   /** For an `unplaced` ledger: its comments or its ledger did not read, as against a state the forge leaves undecided. */
@@ -463,7 +465,7 @@ export interface Notice extends NoticeFields {
 
 /** One action the tick would take: the stage, its target and why. */
 export interface Action {
-  steward?: { id: number; facts: string };
+  steward?: { id: number; facts: string; kind?: "redrive" };
   stage: Stage;
   /** `#12`, `ENG-4`, `PR #7`. */
   target: string;
