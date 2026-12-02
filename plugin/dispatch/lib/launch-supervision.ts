@@ -205,6 +205,9 @@ export function claimState(
       reason: UNCONFIRMED_CLEANUP,
       process: claim,
       ...facts,
+      // A wrapper that ends before it publishes cleanup cannot rule out a
+      // descendant that outlived its recorded stage processes.
+      unjudged: true,
     };
   }
   return { kind: "died", reason: wrapper.value.reason, process: claim };

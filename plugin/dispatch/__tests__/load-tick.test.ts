@@ -323,6 +323,46 @@ describe("jig dispatch reads the host's load each tick", () => {
     expect(outstandingReservations(records, reading, load)).toBe(1.5 * GIB);
   });
 
+  it("keeps memory reserved when a wrapper ends before publishing cleanup", () => {
+    const reading = {
+      ...windowsReading(),
+      platform: "linux",
+      sessions: new Map(),
+    } satisfies LoadReading;
+    const load = loadState(
+      LOAD_DEFAULTS,
+      reading,
+      { held: 1, capacity: 4 },
+      new Map(),
+    );
+    const process = {
+      ...thisHost(),
+      pid: 123,
+      start: "1",
+      claimedAt: "2026-10-30T20:00:00.000Z",
+    };
+    const state = claimState(
+      {
+        ...process,
+        supervision: { supervisor: process, child: process },
+      },
+      [],
+      thisHost(),
+    );
+    expect(state).toMatchObject({
+      kind: "unknown",
+      reason: UNCONFIRMED_CLEANUP,
+      unjudged: true,
+    });
+    const records = [
+      {
+        record: { action: "rearm", workspace: { id: "ws", path: "/ws" } },
+        state,
+      },
+    ] as ReadRecord[];
+    expect(outstandingReservations(records, reading, load)).toBe(1.5 * GIB);
+  });
+
   it("carries each gauge, the load factor and the gauge that binds on the receipt and the line", async () => {
     const w = fixture(["pickup"]);
     // 1 GiB above the floor: 12.6 GiB used of 13.6 usable, 93%.
