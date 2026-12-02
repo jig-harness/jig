@@ -1339,9 +1339,9 @@ is unknown cannot rule an area out, on either side: such a pickup waits
 while any serialized area is occupied (`, footprint unknown`), and such
 work occupies every serialized area (`, #N's footprint unknown`) until its
 footprint is known or it ends. Every open pull request counts, a draft or a
-quiet one included, so close a stale one to free its area. An Urgent
-pickup is the exception (the priorities `dispatch.overlap.expedite` lists):
-no open pull request holds it, since those pull requests may be waiting on
+quiet one included, so close a stale one to free its area. A pickup whose priority
+`dispatch.overlap.expedite` lists (`[urgent]` by default; `[]` lists none) is
+the exception: no open pull request holds it, since those pull requests may be waiting on
 it, as they do on a fix to a broken base branch; a pickup in flight or
 planned ahead of it still does. A run that
 cannot read the catalog or the open pull requests starts no pickup. The run

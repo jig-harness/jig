@@ -265,11 +265,17 @@ export function itemLinks(
       });
 }
 
-/** Every pickup in flight with no linked open pull request: this host's running pickups, then the claimed items. */
+/**
+ * Every pickup in flight with no linked open pull request: this host's running
+ * pickups, then the claimed items. `withPullRequests` keeps those that have
+ * opened one too, for serialization, which holds an area while the pickup
+ * runs whatever it has opened.
+ */
 export function pickupsInFlight(
   observation: RepoObservation,
   candidates: ReadonlySet<string>,
   records: readonly ReadRecord[],
+  withPullRequests = false,
 ): InFlight[] {
   const { tracked, opened } = observation;
   const links = itemLinks(observation);
@@ -281,7 +287,8 @@ export function pickupsInFlight(
   const launchOf = launchesOf(records, opened.repo.slug);
   const groups = new Map<string, string[]>();
   for (const [key] of states) {
-    if (candidates.has(key) || (links?.prsOf(key)?.length ?? 0) > 0) continue;
+    if (candidates.has(key)) continue;
+    if (!withPullRequests && (links?.prsOf(key)?.length ?? 0) > 0) continue;
     const group = launchOf.get(key) ?? key;
     groups.set(group, [...(groups.get(group) ?? []), key]);
   }

@@ -165,7 +165,9 @@ export function entryOf(
     turn,
     tier: p.tier,
     cost: Math.round(p.evaluation.cost * 100) / 100,
-    ...(p.expedited && p.raw > 1 ? { expedited: true as const } : {}),
+    ...(p.expedited && p.raw > 1 && !p.promoted && !p.patienceSpent
+      ? { expedited: true as const }
+      : {}),
     ...(p.promoted ? { promoted: true as const } : {}),
     ...(p.patienceSpent ? { patienceSpent: true as const } : {}),
     ...(p.wait === null ? {} : { waitingSince: isoFromMs(p.wait.sinceMs) }),

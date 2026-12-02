@@ -381,6 +381,22 @@ describe("serialPickupHolds for an expedited pickup", () => {
     expect(held.get("#13")?.behind).toBe("#12");
     expect(held.get("#14")?.behind).toBe("#20");
   });
+
+  it("holds an ordinary pickup behind an expedited one only, when the pull request in the area is its own", () => {
+    const held = holds(
+      [
+        expedited("#12", known(["db/migrations/002.sql"])),
+        candidate("#14", known(["db/migrations/004.sql"])),
+      ],
+      [pr(20, known(["db/migrations/001.sql"]))],
+      (keys) => (keys.includes("#14") ? new Set(["#20"]) : new Set()),
+    );
+    expect(held.has("#12")).toBe(false);
+    expect(held.get("#14")).toMatchObject({
+      area: "migrations",
+      behind: "#12",
+    });
+  });
 });
 
 describe("serialUndecided", () => {

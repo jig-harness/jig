@@ -521,6 +521,15 @@ describe("expedited pickups", () => {
     const plain = walkOverlap([calm, fix], work, new Map(), model(), NOW);
     expect(order(plain)).toEqual(["L:1", "H:3"]);
     expect(plain[1]?.expedited).toBe(false);
+    const below = walkOverlap(
+      [calm, candidate("H", files("src/a.ts"), "high")],
+      work,
+      new Map(),
+      model(),
+      NOW,
+    );
+    expect(order(below)).toEqual(["L:1", "H:2"]);
+    expect(below[1]).toMatchObject({ raw: 2, tier: 2, expedited: false });
     const listed = walkOverlap(
       [calm, fix],
       work,
@@ -543,6 +552,18 @@ describe("expedited pickups", () => {
       tier: 1,
       expedited: true,
     });
+  });
+
+  it("starts no wait and promotes nothing for an expedited pickup that overlaps over the bound", () => {
+    const [u] = walkOverlap(
+      [candidate("U", files("src/hot.ts"), "urgent")],
+      hot(4),
+      new Map(),
+      model(),
+      NOW,
+    );
+    expect(u).toMatchObject({ raw: 3, expedited: true, promoted: false });
+    expect(u?.wait).toBeNull();
   });
 
   it("expedites a pickup whose footprint is unknown too", () => {

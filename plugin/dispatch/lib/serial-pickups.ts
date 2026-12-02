@@ -246,7 +246,7 @@ export function holdSerialPickups(
     candidates,
     inFlight: [
       ...pullRequestsInFlight(observation, overlapOf(opened.section), nowMs),
-      ...pickupsInFlight(observation, keys, records),
+      ...pickupsInFlight(observation, keys, records, true),
     ],
     own: (members) =>
       new Set(

@@ -438,8 +438,12 @@ function place(
   settings: OverlapSettings,
 ): Placed {
   const raw = rawTier(evaluation);
-  const wait = nextWait(previous, raw, nowMs, settings);
   const expedited = settings.expedite.includes(candidate.priority);
+  // An expedited pickup takes its turn whatever it overlaps, so its raw
+  // overlap is no waiting: it neither starts nor advances a wait.
+  const wait = expedited
+    ? (previous ?? null)
+    : nextWait(previous, raw, nowMs, settings);
   const promoted = wait?.promotedMs != null;
   const ends = patienceEnd(candidate, evaluation, raw, wait, settings);
   const patienceSpent = ends !== null && nowMs >= ends;

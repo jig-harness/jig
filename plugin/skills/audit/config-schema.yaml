@@ -316,6 +316,7 @@ fields:
     type: list
     items: { type: enum, values: [urgent, high, medium, low, none] }
     distinct: true
+    default: [urgent]
     read_by: [dispatch]
     repository_only: true
     since: next

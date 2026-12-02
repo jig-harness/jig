@@ -285,7 +285,11 @@ of every candidate that has not waited past its own patience or bound
 patience, the longest waiter first, and may start past the bound once a
 slot is free. Only an expedited candidate goes ahead of it. A stream of new
 tier 1 work therefore cannot starve it: it is served after at most the work
-already promoted before it and the expedited work. Its overlap
+already promoted before it and the expedited work. Expedited work is the
+exception to that guarantee: with one slot a tick and a fresh expedited
+pickup each tick, the promoted waiter gets no slot until the expedited
+arrivals stop, a tradeoff accepted because an expedited priority is the
+repository's statement that this work comes first. Its overlap
 patience does not apply again; the promotion lasts until it starts or stops
 being wanted. A value of `0` turns the bound off.
 
@@ -300,9 +304,10 @@ plan dependency edges or a serialized area for one child at a time.
 ### Expedited pickups
 
 Overlap admission keeps work that collides behind work that does not. That
-is the wrong order for the fix to a broken base branch: when the
-integration branch is red, every open pull request's checks fail on it, and
-no open pull request can merge until the fix does. The fix's footprint is
+is the wrong order for the fix to a broken base branch: when a failure on
+the integration branch affects the required checks of the open pull requests
+ahead of the fix, none of them can merge until the fix does. The tick reads
+no check state to tell, so the priority says it. The fix's footprint is
 the shared build, test or runtime file those pull requests also touch, so
 its cost is high, its file is often over the bound, and its area may be
 serialized. Weighed like other work, it waits behind lower-priority work
@@ -316,11 +321,16 @@ unused, and the walk takes it first, ahead of a promoted pickup, in rank
 order among the expedited. A serialized area does not hold it behind an
 open pull request (§ Hard holds stay declared); a pickup in flight or
 planned ahead of it still holds it, since a pickup ends by its deadline. Its
-overlap is still weighed and reported (its raw tier, cost and bound, marked
-`expedited`), and once it starts it is work in flight for the pickups
+overlap is still weighed: the receipt entry carries its effective tier and
+cost, and the `expedited` mark says its priority let it pass an overlap that
+would have placed it below tier 1 and that neither its patience nor a
+promotion had already cleared. The receipt keeps no raw tier or bound, and
+a bypassed serialized hold is not marked. Once it starts it is work in flight for the pickups
 weighed after it, so two expedited pickups in one serialized area still
 start one at a time. The serialized hold plans the pickups in the walk's
-order, the expedited first, so a pickup ranked above an expedited one never
+order, the expedited first and the rest in rank order; the overlap walk
+shares the expedited-first rule, then orders the rest by promotion and tier
+before rank. A pickup ranked above an expedited one never
 holds it as planned ahead. A batch is expedited by its target item's
 priority, as its patience is.
 
