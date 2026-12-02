@@ -18,6 +18,7 @@ import {
   stewardRedroveHead,
 } from "./steward-redrive.ts";
 import { applyStewardCause } from "./steward-causes.ts";
+import { applyRerunRecord } from "./steward-rerun-apply.ts";
 import { applyStewardFacet } from "./steward-facets.ts";
 import { projectStewardNeed } from "./steward-needs.ts";
 import { resumeSteward } from "./steward-resume.ts";
@@ -493,6 +494,14 @@ async function applyOne(
         kept,
         kept.value,
         digest.value,
+        readHistory,
+      );
+    case "rerun-checks":
+      return applyRerunRecord(
+        state,
+        observation,
+        kept,
+        kept.value,
         readHistory,
       );
   }

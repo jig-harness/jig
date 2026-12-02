@@ -32,6 +32,8 @@ export interface BacklogInput {
   running: readonly Running[];
   drives: readonly DrivenPr[];
   ciStates?: ReadonlyMap<number, string | undefined>;
+  /** The open pull requests whose head has a failing check, as the forge listing read it. */
+  failing?: ReadonlySet<number>;
   /** The pull requests a person's hold label keeps every stage off. */
   held: ReadonlySet<number>;
   /** The queued items the observe phase already read. */
@@ -150,6 +152,22 @@ function recoveryMembers(input: BacklogInput): BacklogMember[] {
     }));
 }
 
+/** A converged drive whose head now fails a check: a candidate for one re-run of its failed jobs. */
+function rerunMembers(input: BacklogInput): BacklogMember[] {
+  return input.drives
+    .filter(
+      (pr) =>
+        pr.class === "done" &&
+        !input.held.has(pr.number) &&
+        input.failing?.has(pr.number) === true,
+    )
+    .map((pr) => ({
+      kind: "rerun-checks",
+      target: `PR #${pr.number}`,
+      facts: `head ${pr.head}, check rollup ${input.ciStates?.get(pr.number) ?? "unread"}`,
+    }));
+}
+
 function resumeMembers(input: BacklogInput): BacklogMember[] {
   return input.records
     .filter(
@@ -182,6 +200,7 @@ export function stewardBacklog(input: BacklogInput): Backlog {
   const members = [
     ...needs.members,
     ...recoveryMembers(input),
+    ...rerunMembers(input),
     ...resumeMembers(input),
     ...facetMembers(input),
     ...causeMembers(
