@@ -379,7 +379,7 @@ function checkRollupOf(value: unknown): string | undefined {
       : "",
   );
   return createHash("sha256")
-    .update(JSON.stringify(checks.sort()))
+    .update(JSON.stringify(checks.sort((a, b) => (a < b ? -1 : a > b ? 1 : 0))))
     .digest("hex");
 }
 
