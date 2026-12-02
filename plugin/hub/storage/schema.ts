@@ -328,3 +328,89 @@ export const redriveMarks = sqliteTable(
   },
   (table) => [primaryKey({ columns: [table.partition, table.source] })],
 );
+
+/**
+ * One target of the world view: a pull request (`pull:<number>`) or the
+ * open pull requests' listing (`repo`) in its repository's partition, or a
+ * tracker issue (`linear:<id>`, its team in `scope`) in the directory.
+ * `open` and `drive_label` come from its facts; `reported_at` is when a
+ * host last reported a drive for it; `departed` says a tracker issue left
+ * every served queue, its content cleared. A target marked to be read is
+ * read once at `read_due_at`, at most 3 times in the minute starting
+ * `read_minute_at`. `confirmed_at` is when an authoritative read last
+ * confirmed it, `swept_at` when the sweep last read it.
+ */
+export const worldTargets = sqliteTable(
+  "world_targets",
+  {
+    partition: text("partition").notNull(),
+    target: text("target").notNull(),
+    kind: text("kind").notNull(),
+    scope: text("scope"),
+    open: integer("open").notNull(),
+    driveLabel: integer("drive_label").notNull(),
+    reportedAt: integer("reported_at"),
+    departed: integer("departed").notNull(),
+    markedAt: integer("marked_at"),
+    readDueAt: integer("read_due_at"),
+    readMinuteAt: integer("read_minute_at").notNull(),
+    readsInMinute: integer("reads_in_minute").notNull(),
+    copiedAt: integer("copied_at").notNull(),
+    confirmedAt: integer("confirmed_at"),
+    sweptAt: integer("swept_at"),
+  },
+  (table) => [
+    primaryKey({ columns: [table.partition, table.target] }),
+    index("world_targets_due")
+      .on(table.partition, table.readDueAt)
+      .where(isNotNull(table.readDueAt)),
+    index("world_targets_scope").on(
+      table.partition,
+      table.kind,
+      table.scope,
+      table.sweptAt,
+    ),
+  ],
+);
+
+/**
+ * One fact of a target: its value as JSON (null once cleared), the
+ * version its source gave it (an update time, epoch milliseconds), when
+ * the hub's copy last changed, and when an authoritative read last
+ * confirmed it; an applied delivery moves the copy, never the
+ * confirmation.
+ */
+export const worldFacts = sqliteTable(
+  "world_facts",
+  {
+    partition: text("partition").notNull(),
+    target: text("target").notNull(),
+    fact: text("fact").notNull(),
+    value: text("value"),
+    version: integer("version").notNull(),
+    copiedAt: integer("copied_at").notNull(),
+    confirmedAt: integer("confirmed_at"),
+  },
+  (table) => [
+    primaryKey({ columns: [table.partition, table.target, table.fact] }),
+  ],
+);
+
+/**
+ * A count in a window, taken by one conditional statement: a host's
+ * read-throughs in a minute, or the start of a sweep in an hour. Kept a
+ * day.
+ */
+export const worldRates = sqliteTable(
+  "world_rates",
+  {
+    partition: text("partition").notNull(),
+    key: text("key").notNull(),
+    windowAt: integer("window_at").notNull(),
+    count: integer("count").notNull(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.partition, table.key, table.windowAt] }),
+    index("world_rates_window").on(table.partition, table.windowAt),
+  ],
+);

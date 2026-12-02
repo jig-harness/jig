@@ -1,0 +1,191 @@
+/**
+ * The storage operations of the hub's world view
+ * ([design/control-plane.md § The world view: events first, reconciled](../../../design/control-plane.md#the-world-view-events-first-reconciled)):
+ * reading the deliveries not yet applied, writing a target's facts from a
+ * delivery or an authoritative read, taking a marked target's read, the
+ * targets the re-validation and the sweep read, the copy `read` answers
+ * from, and the windowed counts that cap read-throughs. Each is declared
+ * here by its name, its kind, its input and its result; the storage
+ * implementation (`plugin/hub/storage/world-operations.ts`) holds the
+ * statements behind each.
+ */
+import type { JsonValue } from "./operations.ts";
+import { operation } from "./storage.ts";
+
+/** What a target is: a pull request, a repository's open pull requests, or a tracker issue. */
+export type TargetKind = "pull" | "repo" | "linear";
+
+/** One fact to write: its name, its value (null clears it) and its source's version. */
+export interface FactWrite {
+  readonly fact: string;
+  readonly value: JsonValue | null;
+  readonly version: number;
+}
+
+/** What one delivery or read says of one target. */
+export interface TargetWrite {
+  readonly target: string;
+  readonly kind: TargetKind;
+  /** A tracker issue's team key; null for a forge target. */
+  readonly scope?: string | null;
+  readonly facts: readonly FactWrite[];
+  /**
+   * For an authoritative read: the prefixes of the facts the read lists in
+   * full (`check:`), so a held fact under one the read no longer lists goes.
+   */
+  readonly replaces?: readonly string[];
+  /** Whether the target is open, when this write says. */
+  readonly open?: boolean;
+  /** Whether the target carries the `drive` label, when this write says. */
+  readonly driveLabel?: boolean;
+  /** Marks the target to be read: once, 10 s after the first mark, at most 3 times a minute. */
+  readonly mark?: boolean;
+  /** A tracker issue that left every served queue, its content cleared. */
+  readonly departed?: boolean;
+}
+
+/** One delivery's body row, applied or not. */
+export interface DeliveryKey {
+  readonly source: string;
+  readonly deliveryId: string;
+}
+
+/**
+ * Writes targets' facts in one transaction, then marks `applied` bodies
+ * applied. A delivery (`read` null) changes a fact only when its version
+ * is newer than the held one, and never its confirmation time; one at the
+ * held version with another value cannot be placed, and marks its target
+ * to be read. An authoritative read (`read.at`) changes a fact unless the
+ * held one is newer, and confirms every fact it names, and its target, at
+ * `read.at`; it also stamps the target swept when `read.swept` is set.
+ * `changed` lists, per target, the facts whose value moved.
+ */
+export const writeWorld = operation<
+  {
+    readonly writes: readonly TargetWrite[];
+    readonly now: number;
+    readonly read: { readonly at: number; readonly swept: boolean } | null;
+    readonly applied: readonly DeliveryKey[];
+  },
+  {
+    readonly changed: readonly {
+      readonly target: string;
+      readonly facts: readonly string[];
+    }[];
+    readonly conflicts: readonly string[];
+  }
+>("writeWorld", "change");
+
+/** A delivery not yet applied, its body when one was kept. */
+export interface UnappliedDelivery extends DeliveryKey {
+  readonly event: string;
+  readonly receivedAt: number;
+  /** The body; null for a departure or a delivery admitted by id alone. */
+  readonly body: string | null;
+  /** Admitted by id alone, past the partition's body budget. */
+  readonly reread: boolean;
+  /** A departure: the tracker issue left every served queue. */
+  readonly departure: boolean;
+  readonly issue: string | null;
+}
+
+/** At most `limit` deliveries of the partition not yet applied, oldest first. */
+export const readUnapplied = operation<
+  { readonly limit: number },
+  UnappliedDelivery[]
+>("readUnapplied", "read");
+
+/** Marks the pull requests whose head is `head` to be read; `marked` lists them. */
+export const markByHead = operation<
+  { readonly head: string; readonly now: number },
+  { readonly marked: readonly string[] }
+>("markByHead", "change");
+
+/**
+ * Takes the earliest marked target due by `now` whose minute has a read
+ * left: clears its mark and counts the read; a due target whose minute
+ * has none left is moved to the next minute and passed. Null when none is
+ * due.
+ */
+export const takeDueRead = operation<
+  { readonly now: number },
+  { readonly target: string; readonly kind: TargetKind } | null
+>("takeDueRead", "change");
+
+/** One target as the re-validation and the sweep list it. */
+export interface ListedTarget {
+  readonly target: string;
+  readonly kind: TargetKind;
+  readonly open: boolean;
+  /** Open, with the `drive` label or a host's drive reported since `activeSince`. */
+  readonly active: boolean;
+}
+
+/** At most `limit` targets of `kind` after `after`, by name; open ones only when `openOnly`. */
+export const listTargets = operation<
+  {
+    readonly kind: TargetKind;
+    readonly after: string;
+    readonly limit: number;
+    readonly openOnly: boolean;
+    readonly activeSince: number;
+  },
+  ListedTarget[]
+>("listTargets", "read");
+
+/**
+ * Records that hosts reported a drive for each of `targets` at `at`; a
+ * pull request the partition does not hold yet is added, open, so the
+ * re-validation reads it.
+ */
+export const noteDriveReports = operation<
+  { readonly targets: readonly string[]; readonly at: number },
+  { readonly noted: number }
+>("noteDriveReports", "change");
+
+/** The drives a host reported since `since`, from its report records. */
+export const readDriveReports = operation<
+  { readonly since: number },
+  { readonly repository: string; readonly pull: number }[]
+>("readDriveReports", "read");
+
+/**
+ * Removes the tracker issues of team `scope` the sweep did not read since
+ * `before`, with their facts; `removed` lists them.
+ */
+export const removeUnswept = operation<
+  { readonly scope: string; readonly before: number },
+  { readonly removed: readonly string[] }
+>("removeUnswept", "change");
+
+/** One fact of the copy. */
+export interface HeldFact {
+  readonly value: JsonValue | null;
+  readonly version: number;
+  readonly copiedAt: number;
+  readonly confirmedAt: number | null;
+}
+
+/** One target of the copy, as `read` answers it. */
+export interface HeldTarget {
+  readonly target: string;
+  readonly kind: TargetKind;
+  readonly open: boolean;
+  readonly departed: boolean;
+  readonly copiedAt: number;
+  /** When an authoritative read last confirmed it; null when none has. */
+  readonly confirmedAt: number | null;
+  readonly facts: Readonly<Record<string, HeldFact>>;
+}
+
+/** The held copy of each of `targets` the partition holds. */
+export const readWorldTargets = operation<
+  { readonly targets: readonly string[] },
+  HeldTarget[]
+>("readWorldTargets", "read");
+
+/** Takes one of `cap` counts of `key` in the window starting `windowAt`. */
+export const takeWorldRate = operation<
+  { readonly key: string; readonly windowAt: number; readonly cap: number },
+  { readonly taken: boolean }
+>("takeWorldRate", "change");
