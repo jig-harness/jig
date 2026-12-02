@@ -24,7 +24,7 @@
       "required": true,
       "identifies": false,
       "comparedAs": "exact",
-      "description": "The record kind a field or a cause belongs to (rearm, resume, need, facet, order or cause), and a record kind's own name; null for the registry's kind, a field every kind carries and a bound."
+      "description": "The record kind a field or a cause belongs to, and a record kind's own name; null for the registry's kind, a field every kind carries and a bound."
     },
     "name": {
       "type": "string",
@@ -85,6 +85,15 @@
       "version": null,
       "limit": null,
       "meaning": "Re-arm a stopped drive once, its handoff and logs showing a passing cause. The tick re-arms it only while the drive's facts read as the record's, no person stopped or held it, no registry-class park waits on it, the recovery budget is not spent and no earlier record re-armed the same facts; otherwise it refuses the record."
+    },
+    {
+      "kind": "record",
+      "record": "redrive",
+      "name": "redrive",
+      "type": null,
+      "version": null,
+      "limit": null,
+      "meaning": "Propose one extra re-drive after the ordinary CI re-drive is spent. The tick checks the host remit, repository autonomy, current check history and recovery budgets."
     },
     {
       "kind": "record",
@@ -175,6 +184,24 @@
       "version": null,
       "limit": null,
       "meaning": "The recurring cause the steward read, in its own words. Three applied re-arms of one class in a repository within a week propose a reflection finding for a rule that settles it without judgment."
+    },
+    {
+      "kind": "field",
+      "record": "redrive",
+      "name": "redrive.target",
+      "type": "string",
+      "version": null,
+      "limit": null,
+      "meaning": "The stopped drive's pull request as `PR #<number>`, from the pass's digest."
+    },
+    {
+      "kind": "field",
+      "record": "redrive",
+      "name": "redrive.class",
+      "type": "string",
+      "version": null,
+      "limit": null,
+      "meaning": "The closed classification `flake`."
     },
     {
       "kind": "field",
@@ -415,6 +442,29 @@
       "required": ["kind", "target", "facts", "class", "reason"],
       "additionalProperties": false
     },
+    "steward-redrive": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "const": "redrive"
+        },
+        "target": {
+          "type": "string",
+          "pattern": "^PR #[1-9]\\d{0,3995}$",
+          "maxLength": 4000
+        },
+        "class": {
+          "const": "flake"
+        },
+        "reason": {
+          "type": "string",
+          "pattern": "^(?=[\\s\\S]*\\S)[\\s\\S]{1,4000}$",
+          "maxLength": 4000
+        }
+      },
+      "required": ["kind", "target", "class", "reason"],
+      "additionalProperties": false
+    },
     "steward-resume": {
       "type": "object",
       "properties": {
@@ -614,6 +664,29 @@
               }
             },
             "required": ["kind", "target", "facts", "class", "reason"],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "const": "redrive"
+              },
+              "target": {
+                "type": "string",
+                "pattern": "^PR #[1-9]\\d{0,3995}$",
+                "maxLength": 4000
+              },
+              "class": {
+                "const": "flake"
+              },
+              "reason": {
+                "type": "string",
+                "pattern": "^(?=[\\s\\S]*\\S)[\\s\\S]{1,4000}$",
+                "maxLength": 4000
+              }
+            },
+            "required": ["kind", "target", "class", "reason"],
             "additionalProperties": false
           },
           {

@@ -67,14 +67,20 @@ if (args[0] === "pr" && args[1] === "view" && args.includes("author")) {
 if (args[0] !== "api") { process.stderr.write("fake gh: unhandled " + args.join(" ") + "\\n"); process.exit(1); }
 let method = "GET";
 let endpoint = "";
+let formBody;
 for (let i = 1; i < args.length; i++) {
   const a = args[i];
-  if (a === "-X") { method = args[++i]; continue; }
-  if (a === "-f" || a === "--jq" || a === "--input") { i++; continue; }
+  if (a === "-X" || a === "--method") { method = args[++i]; continue; }
+  if (a === "-f") {
+    const field = args[++i] ?? "";
+    if (field.startsWith("body=")) formBody = { body: field.slice(5) };
+    continue;
+  }
+  if (a === "--jq" || a === "--input") { i++; continue; }
   if (a.startsWith("-")) continue;
   if (endpoint === "") endpoint = a;
 }
-const input = args.includes("--input") ? JSON.parse(fs.readFileSync(0, "utf8")) : null;
+const input = args.includes("--input") ? JSON.parse(fs.readFileSync(0, "utf8")) : (formBody ?? null);
 if (input !== null && method === "GET") method = "POST";
 const self = has("login") ? text("login").trim() : "drive-bot";
 if (endpoint.startsWith("search/issues")) {

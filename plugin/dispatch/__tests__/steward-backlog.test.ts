@@ -16,6 +16,7 @@ import { closeStateDb, stateDb } from "../lib/state.ts";
 import {
   forgetStewardRun,
   keepStewardRun,
+  memberKey,
   recordBelongsToDigest,
   type StewardDigest,
 } from "../lib/steward.ts";
@@ -137,7 +138,7 @@ function stateAt(root: string, records: ReadRecord[] = []): ApplyArgs[0] {
 
 function observation(actions: Action[]): ApplyArgs[1] {
   return {
-    forge: { ok: true, drives: [] },
+    forge: { ok: true, drives: [], open: [] },
     drives: [],
     held: new Set(),
     tracked: { pickups: [] },
@@ -291,6 +292,44 @@ describe("the steward's trigger", () => {
       unjudged: 1,
     });
   });
+});
+
+test("a spent ordinary CI re-drive is offered for flake review", () => {
+  const drive = {
+    number: 12,
+    title: "Checks",
+    url: "https://example.test/pull/12",
+    head: "head",
+    class: "needs-person",
+    why: "CI recovery spent its ordinary re-drive",
+    evidence: { exit: 21 },
+    stewardRedrive: {
+      cause: "CI recovery spent",
+      change: "head head, stopped 21",
+      mechanicalStop: "ci-repair",
+    },
+  } as const;
+
+  const failing = {
+    ...input([]),
+    drives: [drive],
+    ciStates: new Map([[12, "failure"]]),
+  };
+  const backlog = stewardBacklog(failing);
+  const judged = new Set(backlog.members.map(memberKey));
+  expect(stewardTrigger(backlog.members, judged).kind).toBe("judged");
+  const passing = stewardBacklog({
+    ...failing,
+    ciStates: new Map([[12, "success"]]),
+  });
+  expect(stewardTrigger(passing.members, judged).kind).toBe("due");
+  expect(backlog.members).toMatchObject([
+    { kind: "redrive", target: "PR #12" },
+  ]);
+  expect(
+    stewardBacklog({ ...input([]), drives: [drive], held: new Set([12]) })
+      .members,
+  ).toEqual([]);
 });
 
 describe("the judgment backlog's needs", () => {

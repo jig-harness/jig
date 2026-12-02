@@ -31,6 +31,7 @@ export interface BacklogInput {
   actions: readonly Action[];
   running: readonly Running[];
   drives: readonly DrivenPr[];
+  ciStates?: ReadonlyMap<number, string | undefined>;
   /** The pull requests a person's hold label keeps every stage off. */
   held: ReadonlySet<number>;
   /** The queued items the observe phase already read. */
@@ -135,13 +136,16 @@ function needMembers(
   return { members, needs, framed };
 }
 
-function rearmMembers(input: BacklogInput): BacklogMember[] {
+function recoveryMembers(input: BacklogInput): BacklogMember[] {
   return input.drives
     .filter((pr) => rearmableBySteward(pr, input.held.has(pr.number)))
     .map((pr) => ({
-      kind: "rearm",
+      kind: pr.stewardRedrive === undefined ? "rearm" : "redrive",
       target: `PR #${pr.number}`,
-      facts: factsOf(pr),
+      facts:
+        pr.stewardRedrive === undefined
+          ? factsOf(pr)
+          : `${pr.stewardRedrive.change}: ${factsOf(pr)}, check rollup ${input.ciStates?.get(pr.number) ?? "unread"}`,
     }));
 }
 
@@ -176,7 +180,7 @@ export function stewardBacklog(input: BacklogInput): Backlog {
   const needs = needMembers(input);
   const members = [
     ...needs.members,
-    ...rearmMembers(input),
+    ...recoveryMembers(input),
     ...resumeMembers(input),
     ...facetMembers(input),
     ...causeMembers(

@@ -161,7 +161,9 @@ describe("checkFinalCiStatus on a re-read that disagrees", () => {
     checkFinalCiStatus(
       status,
       HEAD,
-      { code } as Parameters<typeof checkFinalCiStatus>[2],
+      { code, stderr: "", stderrTail: "" } as Parameters<
+        typeof checkFinalCiStatus
+      >[2],
       "green",
       { code: 0 } as Parameters<typeof checkFinalCiStatus>[4],
       c,

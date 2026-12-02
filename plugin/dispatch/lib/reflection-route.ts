@@ -73,7 +73,10 @@ import {
   topReasons,
 } from "./recurring-rows.ts";
 import { stateDb } from "./state.ts";
-import { stewardRecurrences } from "./steward-recurring.ts";
+import {
+  type StewardRecurrence,
+  stewardRecurrences,
+} from "./steward-recurring.ts";
 import { failureText } from "./text.ts";
 import { currentMs, isoFromMs } from "../../shared/time.ts";
 
@@ -194,14 +197,38 @@ function dashboardFilter(
     .join("&");
 }
 
+/** The refused proposals a cap finding names, each as its pull request at the head it named, and how many more it counts. */
+function cappedText(r: StewardRecurrence): string {
+  const capped = r.capped ?? [];
+  if (capped.length === 0) return "";
+  const named = capped
+    .map(({ target, head }) => {
+      const sha =
+        head === null ? null : (/^head (\S+?),/.exec(head)?.[1] ?? head);
+      return sha === null
+        ? `${target} (head unknown)`
+        : `${target} at head ${sha}`;
+    })
+    .join("; ");
+  const more = r.rows - capped.length;
+  return ` The proposals refused: ${named}${more > 0 ? `; and ${more} more` : ""}.`;
+}
+
 /** What a finding about one recurring class says. */
 function findingText(
   db: Database,
-  r: RecurringClass,
+  r: StewardRecurrence,
   nowMs: number,
   timeZone: string,
   week: string,
 ): Pick<FindingEvent, "title" | "description" | "suggested_fix"> {
+  if (r.stage === "steward" && r.class === "redrive-weekly-cap")
+    return {
+      title: `The steward reached the weekly flake re-drive cap on ${r.repo}`,
+      description: `The owner host refused ${r.rows} additional steward flake re-drive proposal${r.rows === 1 ? "" : "s"} in the rolling week ending ${isoFromMs(nowMs)} after the repository's bounded allowance was spent.${cappedText(r)}`,
+      suggested_fix:
+        "Identify the recurring failure in the failed and passing CI histories. Propose a deterministic rule for that pattern within the per-head, recovery-budget and human-stop guards.",
+    };
   if (r.stage === "steward")
     return {
       title: `The steward re-armed ${r.class} ${r.rows} times in a week on ${r.repo}`,
@@ -270,7 +297,7 @@ function settledText(settled: readonly Occurrence[]): string {
 /** The finding event for one recurring class, its id derived from the repository, stage, class and week. */
 function findingEvent(
   db: Database,
-  r: RecurringClass,
+  r: StewardRecurrence,
   repository: string,
   nowMs: number,
   timeZone: string,

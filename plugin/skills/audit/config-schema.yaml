@@ -85,6 +85,12 @@ machine_fields:
       optional: [format]
     read_by: [dispatch]
     since: 0.296.0
+  steward.remit:
+    type: list
+    items: { type: enum, values: [rearm, redrive, resume, need, facet, order, cause] }
+    default: [rearm, resume, need, facet, order, cause]
+    read_by: [dispatch]
+    since: 0.345.0
 
 strict:
   - gc
@@ -817,18 +823,18 @@ fields:
     type: enum
     values: [attended, unattended, wide]
     default: attended
-    read_by: [drive-pr, resolve-review-comments, file-issue, decide]
+    read_by: [drive-pr, resolve-review-comments, file-issue, decide, dispatch]
     since: 0.103.0
   autonomy.max_level:
     type: enum
     values: [attended, unattended, wide]
-    read_by: [drive-pr, resolve-review-comments, file-issue, decide]
+    read_by: [drive-pr, resolve-review-comments, file-issue, decide, dispatch]
     repository_only: true
     since: 0.103.0
   autonomy.off_hours.level:
     type: enum
     values: [attended, unattended, wide]
-    read_by: [drive-pr, resolve-review-comments, file-issue, decide]
+    read_by: [drive-pr, resolve-review-comments, file-issue, decide, dispatch]
     since: 0.113.0
   autonomy.off_hours.schedule:
     type: list

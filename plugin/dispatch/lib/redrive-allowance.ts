@@ -61,6 +61,7 @@ export function settleRedriveAllowance(
       made === 0
         ? `no re-drive of it is allowed (dispatch.redrive.${kind}, capped by this host's redrive_max, is 0)`
         : `this host and another already re-drove it ${made} times for this change, the most its repository allows`,
+      made > 0,
     );
   });
 }

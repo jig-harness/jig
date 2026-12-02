@@ -244,6 +244,18 @@ describe("a batch pickup that ended after claiming one member", () => {
       recordExit(read.record.id, read.state.exit, dir);
   }
 
+  function releasePersistedMember(
+    read: ReadRecord,
+    dir: string,
+    key: string,
+  ): void {
+    const inputs = {
+      repo: { slug: SLUG },
+      root: dir,
+    } as unknown as Parameters<typeof releaseRecord>[0];
+    expect(releaseRecord(inputs, key, read.record.id)).toBeNull();
+  }
+
   function questionTargets(keys: string[], records: ReadRecord[]): string[] {
     return plan(keys, records)
       .actions.filter((a) => a.cause === "pickup-question")
@@ -374,6 +386,31 @@ describe("a batch pickup that ended after claiming one member", () => {
     expect(read.record.releasedItems).toEqual(["#924", "#925"]);
   });
 
+  it("keeps every member held when the batch stopped on a host fault", () => {
+    const dir = root();
+    const read = questionedBatch("No space left on device for #924");
+    read.record.claimedItems = ["#923", "#924", "#925"];
+    release([read], ["#924"], ["#923", "#925"], dir);
+    expect(read.record.releasedItems ?? []).toEqual(["#924"]);
+    expect(read.record.released).toBe(false);
+  });
+
+  it("raises a host-fault question once on the batch anchor", () => {
+    const read = questionedBatch("No space left on device for #924");
+    const next = plan([], [read], [], ["#923", "#924", "#925"]);
+    expect(
+      next.actions.filter((a) => a.cause === "pickup-question"),
+    ).toMatchObject([{ target: "#923" }]);
+    expect(
+      next.quiet.filter((q) => q.why.includes("waits on the question")),
+    ).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ target: "#924" }),
+        expect.objectContaining({ target: "#925" }),
+      ]),
+    );
+  });
+
   it("keeps every member of a legacy record that only knows a claim was seen, whatever the question names", () => {
     const read = questionedBatch("Should #924 change its scope?");
     delete (read.record as { claimedItems?: string[] }).claimedItems;
@@ -411,11 +448,7 @@ describe("a batch pickup that ended after claiming one member", () => {
       "Should the batch follow the shared approach?",
     );
     persist(read, dir);
-    const inputs = {
-      repo: { slug: SLUG },
-      root: dir,
-    } as unknown as Parameters<typeof releaseRecord>[0];
-    expect(releaseRecord(inputs, "#923", read.record.id)).toBeNull();
+    releasePersistedMember(read, dir, "#923");
     const after = readEnded(read.record.id, dir);
     expect(after?.record.releasedItems).toEqual(["#923", "#924", "#925"]);
     expect(after?.record.released).toBe(true);
@@ -471,28 +504,55 @@ describe("a batch pickup that ended after claiming one member", () => {
       read.state.exit.said =
         "Question: Should the batch follow the shared approach?\n";
     persist(read, dir);
-    const inputs = {
-      repo: { slug: SLUG },
-      root: dir,
-    } as unknown as Parameters<typeof releaseRecord>[0];
-    expect(releaseRecord(inputs, "#924", read.record.id)).toBeNull();
+    releasePersistedMember(read, dir, "#924");
     expect(readEnded(read.record.id, dir)?.record.releasedItems).toEqual([
       "#924",
     ]);
   });
 
-  it("settles only the member answered when the question names members", () => {
+  it("holds claimed siblings quietly until the named member's question is answered", () => {
+    const dir = root();
+    const members = ["#923", "#924", "#925"];
+    const read = questionedBatch("Should #924 change its scope?");
+    read.record.claimedItems = members;
+
+    const next = plan([], [read], [], members);
+    expect(next.actions.map((a) => [a.target, a.cause])).toEqual([
+      ["#924", "pickup-question"],
+    ]);
+    expect(next.quiet.map((q) => q.target)).toEqual(["#923", "#925"]);
+    expect(next.quiet.every((q) => q.why.includes("asked on #924"))).toBe(true);
+    expect(pickupHold("#923", [read]).kind).toBe("ended");
+    expect(pickupHold("#925", [read]).kind).toBe("ended");
+
+    persist(read, dir);
+    releasePersistedMember(read, dir, "#924");
+    const after = readEnded(read.record.id, dir);
+    expect(after?.record.released).toBe(true);
+  });
+
+  it("releases the claimed siblings on the tick that releases the named member", () => {
     const dir = root();
     const read = questionedBatch("Should #924 change its scope?");
+    read.record.claimedItems = ["#923", "#924", "#925"];
+
+    release([read], ["#924"], ["#923", "#925"], dir);
+
+    expect(read.record.released).toBe(true);
+    expect(pickupHold("#923", [read]).kind).toBe("none");
+    expect(pickupHold("#925", [read]).kind).toBe("none");
+  });
+
+  it("keeps the other named member and claimed sibling until the last named member is released", () => {
+    const dir = root();
+    const read = questionedBatch("Should #924 and #925 change their scope?");
     persist(read, dir);
-    const inputs = {
-      repo: { slug: SLUG },
-      root: dir,
-    } as unknown as Parameters<typeof releaseRecord>[0];
-    expect(releaseRecord(inputs, "#924", read.record.id)).toBeNull();
+    releasePersistedMember(read, dir, "#924");
     expect(readEnded(read.record.id, dir)?.record.releasedItems).toEqual([
       "#924",
     ]);
+    releasePersistedMember(read, dir, "#925");
+    expect(readEnded(read.record.id, dir)?.record.released).toBe(true);
   });
 
   it("does not recognize an HTML entity as a GitHub member key", () => {

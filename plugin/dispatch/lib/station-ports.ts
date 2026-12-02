@@ -37,7 +37,7 @@ import { readMarkers } from "./followup-marker.ts";
 import { openPullRequest, pullRequestLabels } from "./forge.ts";
 import { holding } from "./holding.ts";
 import { commandLabel, hasCommand } from "./labels.ts";
-import { wholeBatchQuestion } from "./batch-question.ts";
+import { releaseNamedSiblings, wholeBatchQuestion } from "./batch-question.ts";
 import { holdsItem, pickupItems } from "./launch-pickups.ts";
 import { pickupClaimed } from "./actions/pickup-hold.ts";
 import {
@@ -260,13 +260,12 @@ export function releaseRecord(
   if (!members.includes(item))
     return `launch record ${id} is not a pickup of ${item}`;
   if (!holdsItem(record, item)) return null;
-  // The member answered is released, and, when it is the anchor carrying a
-  // whole-batch question, the members that question held and the pass never claimed; otherwise its siblings keep
-  // the question they wait on.
+  // The last named member releases the siblings waiting on the question.
+  // A whole-batch anchor still releases only the siblings its pass never claimed.
   const settled =
     wholeBatchQuestion(ended) && item === record.item
       ? members.filter((m) => m === item || !pickupClaimed(record, m))
-      : [item];
+      : releaseNamedSiblings(ended, [item]);
   const released = [...new Set([...(record.releasedItems ?? []), ...settled])];
   record.releasedItems = released;
   if (members.every((m) => released.includes(m))) record.released = true;

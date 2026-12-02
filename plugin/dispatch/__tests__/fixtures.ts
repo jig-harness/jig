@@ -92,11 +92,11 @@ if (fs.existsSync(F + "/gh-hold.json")) {
   if (args.join(" ").includes(hold.match)) Bun.sleepSync(hold.ms);
 }
 const out = (v) => { process.stdout.write(typeof v === "string" ? v : JSON.stringify(v)); process.exit(0); };
-// CI evidence by head, where a fixture supplies it.
-const ci = args[0] === "api" && /\\/commits\\/([a-f0-9]+)\\/(check-runs|status)\\?/.exec(args.find((a) => a.includes("/commits/")) ?? "");
+const ci = args[0] === "api" && /\\/commits\\/([a-f0-9]+)\\/(check-runs|statuses|status)\\?/.exec(args.find((a) => a.includes("/commits/")) ?? "");
 if (ci && fs.existsSync(F + "/ci-" + ci[1] + ".json")) {
   const evidence = JSON.parse(fs.readFileSync(F + "/ci-" + ci[1] + ".json", "utf8"));
-  out(ci[2] === "check-runs" ? [{ total_count: evidence.length, check_runs: evidence }] : [{ statuses: [] }]);
+  const response = { "check-runs": { total_count: evidence.length, check_runs: evidence }, status: { statuses: [] }, statuses: [] }[ci[2]];
+  out(args.includes("--slurp") ? [response] : response);
 }
 // The repository's labels as labels-repo.json lists them: a name alone is a label with no description and the forge's gray.
 const repoLabels = () => (fs.existsSync(F + "/labels-repo.json") ? JSON.parse(fs.readFileSync(F + "/labels-repo.json", "utf8")) : [])

@@ -30,10 +30,7 @@ export function endedNeed(
   why: string,
 ): Action {
   const { record } = latest;
-  const sibling = batchQuestionForSibling(latest, item.key);
-  const reason = sibling
-    ? "the ended batch pickup still holds this member; it can be released from the batch"
-    : `the pickup ended without moving it on, and no rule starts it again: ${why}`;
+  const reason = `the pickup ended without moving it on, and no rule starts it again: ${why}`;
   return {
     stage: "notify",
     target: item.key,
@@ -45,20 +42,15 @@ export function endedNeed(
       title: item.title,
       state: item.state,
       account: record.account,
-      ...(sibling
-        ? {}
-        : { ended: endedHow(latest), ...reportEvidence(latest.report) }),
+      ended: endedHow(latest),
+      ...reportEvidence(latest.report),
     },
     cause: "pickup-ended",
-    ...(sibling
-      ? {}
-      : {
-          notice: pickupNotice(
-            slug,
-            `${item.key} pickup ended, record ${record.id}`,
-            `${item.key} (${item.title}): ${reason}; a person picks it up again or leaves it`,
-          ),
-        }),
+    notice: pickupNotice(
+      slug,
+      `${item.key} pickup ended, record ${record.id}`,
+      `${item.key} (${item.title}): ${reason}; a person picks it up again or leaves it`,
+    ),
     ...(record.workspace === null ? {} : { workspace: record.workspace.path }),
     // The pass's ended row in the outcome log already holds how it ended.
     launched: true,
