@@ -374,6 +374,13 @@ test("the schedule reports daily and collects weekly or under pressure", () => {
     scheduledCollection(policy, Temporal.PlainDate.from("2026-10-19"), 50),
   ).toBe(true);
 });
+test("low disk space triggers collection on a report day by default", () => {
+  const monday = Temporal.PlainDate.from("2026-10-19");
+  expect(scheduledCollection(value(parseMachine({})), monday, 1)).toBe(true);
+  expect(
+    scheduledCollection(value(parseMachine({ min_free_bytes: 0 })), monday, 1),
+  ).toBe(false);
+});
 test("scheduler files preserve exact argv and explicit environment", () => {
   const job = {
     command: ["/opt/bun", "/cache/jig's plugin/jig.ts", "gc", "--scheduled"],
