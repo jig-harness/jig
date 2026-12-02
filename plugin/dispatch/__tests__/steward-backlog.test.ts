@@ -589,7 +589,8 @@ test("failed workflow runs on an owed release create a re-run judgment", () => {
     {
       kind: "rerun-checks",
       target: "Release v1.2.3",
-      facts: "releasing commit abc, failed workflow runs 42",
+      facts:
+        "releasing commit abc, failed workflow runs 42, history unreadable: test",
     },
   ]);
 });

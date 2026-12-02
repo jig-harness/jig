@@ -12,13 +12,12 @@ import {
 } from "./steward-evidence-forge.ts";
 import { takeStewardForgeReads } from "./steward-evidence.ts";
 import type { RerunForge } from "./steward-rerun.ts";
-import { refuseStewardRecord } from "./steward.ts";
 import type { RepoObservation } from "./tick-observe.ts";
 
 export function releaseRerunTarget(
   state: ApplyState,
   observation: RepoObservation,
-  record: number,
+  _record: number,
   tag: string,
 ): {
   item: string;
@@ -29,21 +28,13 @@ export function releaseRerunTarget(
     releaseNeeds(repo.slug, state.root).find((row) => row.tag === tag);
   const tracker = observation.tracked.tracker;
   const current = need();
-  const personTags = releasePolicyOf(values).personTags;
+  const policy = releasePolicyOf(values);
   const eligible = (row: typeof current) =>
-    row !== undefined && stewardMayRerunRelease(row, personTags);
-  if (tracker === null || current?.item == null || !eligible(current)) {
-    refuseStewardRecord(
-      record,
-      {
-        reason:
-          "the release no longer has a tracker need eligible for an unattended rerun",
-        facts: `Release ${tag}`,
-      },
-      state.root,
-    );
+    row !== undefined && stewardMayRerunRelease(row, policy);
+  // A temporarily unavailable tracker is not a release-policy decision. Leave
+  // the proposal pending so the next steward tick can retry it.
+  if (tracker === null || current?.item == null || !eligible(current))
     return null;
-  }
   const item = current.item;
   const room = () => readRoomMs(state);
   const takeReads = (count: number) =>
@@ -51,7 +42,9 @@ export function releaseRerunTarget(
   async function head(
     final = false,
   ): Promise<Outcome<string | null, "unreadable"> | null> {
-    if (!eligible(need())) return ok(null);
+    const latest = need();
+    if (latest === undefined || !eligible(latest) || latest.item !== item)
+      return ok(null);
     const budget = room();
     if (budget !== null && budget < 1_000) return null;
     const bound = boundAt(currentMs() + Math.min(budget ?? 60_000, 60_000));
@@ -64,7 +57,14 @@ export function releaseRerunTarget(
       const tags = await taggedReleases(repo, [tag], bound);
       if (!tags.ok)
         return { ok: false, failure: { ...tags.failure, code: "unreadable" } };
-      if (tags.value.has(tag) || !eligible(need())) return ok(null);
+      const finalNeed = need();
+      if (
+        tags.value.has(tag) ||
+        finalNeed === undefined ||
+        !eligible(finalNeed) ||
+        finalNeed.item !== item
+      )
+        return ok(null);
     }
     return ok(read.value.sha);
   }

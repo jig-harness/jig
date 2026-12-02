@@ -242,7 +242,15 @@ export async function applyRerunRecord(
   if (record.target.startsWith("Release ")) {
     const tag = record.target.slice("Release ".length);
     const target = releaseRerunTarget(state, observation, kept.id, tag);
-    if (target === null) return;
+    if (target === null) {
+      observation.opened.report.unplaced.push({
+        record: "forge",
+        target: record.target,
+        reason:
+          "the release rerun proposal remains pending because its tracker or current release need could not be used this tick",
+      });
+      return;
+    }
     if (!allowed) {
       observation.opened.report.actions.push({
         stage: "notify",

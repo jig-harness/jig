@@ -173,7 +173,7 @@ function rerunMembers(input: BacklogInput): BacklogMember[] {
 function releaseRerunMembers(input: BacklogInput): BacklogMember[] {
   return (input.releases ?? []).flatMap(({ target, eligible, checkRuns }) => {
     if (!eligible || !checkRuns.ok) return [];
-    const { head, runs } = checkRuns.value;
+    const { head, runs, history } = checkRuns.value;
     const available = runs
       .filter((run) => !stewardReranRun(input.slug, run, input.root))
       .sort((a, b) => a - b);
@@ -183,7 +183,10 @@ function releaseRerunMembers(input: BacklogInput): BacklogMember[] {
           {
             kind: "rerun-checks",
             target,
-            facts: `releasing commit ${head}, failed workflow runs ${available.join(", ")}`,
+            // A history read can be temporarily unavailable.  Keep it in the
+            // member identity so a later usable read is reconsidered rather
+            // than suppressed by a prior, inconclusive steward pass.
+            facts: `releasing commit ${head}, failed workflow runs ${available.join(", ")}, history ${history.ok ? "read" : `unreadable: ${history.failure.reason}`}`,
           },
         ];
   });

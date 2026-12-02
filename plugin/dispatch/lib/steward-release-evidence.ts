@@ -10,6 +10,7 @@ import {
   releasePolicyOf,
   type ReleaseNeed,
 } from "./release-needs.ts";
+import type { ReleasePolicy } from "./release-groups.ts";
 import { boundAt } from "./sources/bounded.ts";
 import {
   releaseCheckHistory,
@@ -36,10 +37,11 @@ export interface StewardReleaseEvidence {
 /** A person holding the release or creating its tag keeps authority over its checks. */
 export function stewardMayRerunRelease(
   need: ReleaseNeed,
-  personTags: boolean,
+  policy: ReleasePolicy,
 ): boolean {
   return (
-    !personTags &&
+    !policy.personTags &&
+    !policy.noReruns &&
     need.taken_as === null &&
     need.plan_state !== "manual" &&
     need.plan_state !== "imported"
@@ -100,7 +102,7 @@ export async function collectStewardReleaseEvidence(
   root?: string,
 ): Promise<StewardReleaseEvidence[]> {
   const { repo, values } = observation.opened;
-  const personTags = releasePolicyOf(values).personTags;
+  const policy = releasePolicyOf(values);
   const results: StewardReleaseEvidence[] = [];
   for (const need of releaseNeeds(repo.slug, root)) {
     if (need.item === null) continue;
@@ -108,8 +110,15 @@ export async function collectStewardReleaseEvidence(
       target: `Release ${need.tag}`,
       tag: need.tag,
       item: need.item,
-      eligible: stewardMayRerunRelease(need, personTags),
-      checkRuns: await releaseChecks(need.tag, observation, room),
+      eligible: stewardMayRerunRelease(need, policy),
+      // Do not spend the shared forge allowance on a release the policy has
+      // already made ineligible; eligible releases must get a fair chance.
+      checkRuns: stewardMayRerunRelease(need, policy)
+        ? await releaseChecks(need.tag, observation, room)
+        : failed(
+            "unreadable",
+            "the release is not eligible for an unattended rerun",
+          ),
     });
   }
   return results;
