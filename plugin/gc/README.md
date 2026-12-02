@@ -367,7 +367,11 @@ drive armed in a tab when it ends with nothing left for a person. A
 dispatched run whose wrapper died has its tab closed by a later dispatcher
 tick with `--apply`, while nothing runs in it. A run killed before
 its end that nothing closed leaves the tab and its record behind, and a
-tab a drive parked for a person stays until someone closes it. The
+tab a drive parked for a person stays until someone closes it, or until
+its pull request merges: before the merge's follow-up starts, a
+dispatcher tick with `--apply` closes, while it is idle, each run tab
+recorded for the pull request or its item in the workspace joined to it
+([how the dispatcher reads a workspace](https://github.com/jig-harness/jig/blob/main/design/dark-factory-dispatch.md#the-records-it-reads)). The
 `orca-terminals` kind joins those records to `orca terminal list --json`,
 read with the machine entry's `orca.command`, and proves each tab:
 

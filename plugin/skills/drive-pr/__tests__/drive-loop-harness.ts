@@ -108,9 +108,15 @@ export function spawnDriveIn(
     extraBinDir?: string;
     pacing?: boolean;
     stdout?: "pipe" | "ignore";
+    preload?: string;
   } = {},
 ) {
-  return Bun.spawn(scriptArgv(join(SCRIPTS, "drive.ts"), "999", ...args), {
+  const script = join(SCRIPTS, "drive.ts");
+  const argv =
+    opts.preload === undefined
+      ? scriptArgv(script, "999", ...args)
+      : [process.execPath, "--preload", opts.preload, script, "999", ...args];
+  return Bun.spawn(argv, {
     cwd: cwd ?? scratchClean.dir,
     // gitCleanEnv, not process.env: a git hook exports GIT_DIR and
     // GIT_INDEX_FILE, and inheriting them makes every git call inside the

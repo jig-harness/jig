@@ -259,7 +259,8 @@ describe("jig dispatch reads a person's drive and hold labels", () => {
       command: "hold",
       note: "a person's hold: no stage runs on it while the label is there, and the tick never removes it",
     });
-    expect(labelsOf(w, 7)).toEqual(["jig:hold", "jig:driving"]);
+    // Re-armable projects stale, which a hold keeps off: nothing promises the dispatcher acts.
+    expect(labelsOf(w, 7)).toEqual(["jig:hold"]);
     expect(driveRuns(w)).toEqual([]);
 
     // The person removes it: the next tick re-arms.
@@ -286,7 +287,10 @@ describe("jig dispatch with only_labeled", () => {
     expect(calls.filter((c) => c.includes("issues/9/comments"))).not.toEqual(
       [],
     );
-    expect(edits(calls)).toEqual([]);
+    // A re-armable ledger projects stale, never driving.
+    expect(edits(calls)).toEqual([
+      "pr edit 9 --repo example-org/example-repo --add-label jig:stale --remove-label jig:driving",
+    ]);
     expect(repo(r)?.launches).toMatchObject([
       { target: "PR #9", outcome: "launched" },
     ]);
@@ -429,7 +433,7 @@ describe("jig install dispatch --repo", () => {
     ghCalls(w, true);
     const made = await labelsPart(w, "--yes");
     expectSpawnExit(made, 0);
-    expect(created(ghCalls(w, true))).toHaveLength(11);
+    expect(created(ghCalls(w, true))).toHaveLength(12);
     expect(repoLabels(w).map((l) => l.name)).toEqual(
       [
         "automation",
@@ -442,6 +446,7 @@ describe("jig install dispatch --repo", () => {
         "jig:held",
         "jig:hold",
         "jig:parked",
+        "jig:ready",
         "jig:rearm",
         "jig:stale",
         "manual-ops",

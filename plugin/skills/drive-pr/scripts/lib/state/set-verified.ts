@@ -1,3 +1,4 @@
+import { failFinalCiRead } from "../driver/failure-kind.ts";
 /** `set-verified`: record a head as globally green once fresh CI proves it. */
 import {
   completedRequiredCi,
@@ -93,14 +94,15 @@ async function requireOpenOnHead(pr: string, sha: string): Promise<void> {
     "--json",
     "state,headRefOid,labels",
   ]);
-  if (live.code !== 0) fail(1, "set-verified: cannot read the PR");
+  if (live.code !== 0) failFinalCiRead("set-verified: cannot read the PR");
   let snapshot: ReturnType<typeof parsePrSnapshot>;
   try {
     snapshot = parsePrSnapshot(JSON.parse(live.stdout) as unknown, holdLabel());
   } catch {
-    fail(1, "set-verified: cannot parse the PR snapshot");
+    failFinalCiRead("set-verified: cannot parse the PR snapshot");
   }
-  if (snapshot === null) fail(1, "set-verified: PR snapshot is malformed");
+  if (snapshot === null)
+    failFinalCiRead("set-verified: PR snapshot is malformed");
   if (snapshot.state !== "OPEN") fail(5, `set-verified: PR #${pr} is not open`);
   if (snapshot.head !== sha) {
     fail(4, `set-verified: PR head is ${snapshot.head}, not ${sha}`);

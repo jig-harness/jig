@@ -19,9 +19,10 @@
  * Its requests keep to the dispatcher's share of each window, as the tick's
  * do (`outbound_share`), and to the probes' own share (`probe_share`). A
  * request refused for a rate limit, by the budget or by the forge, is the
- * budget working as meant, not a failure: the probe wakes nothing, prints
- * why and when it clears, and exits 0, as does a run that starts too soon
- * after the last for the floor under its interval.
+ * budget working as meant, not a failure: that credential's run is skipped,
+ * and the probe prints why and when it clears and exits 0; with every
+ * credential's run refused it wakes nothing, as with a run that starts too
+ * soon after the last for the floor under its interval.
  */
 import { ExitError } from "../shared/cli.ts";
 import { USAGE_EXIT } from "../shared/command-line.ts";
@@ -46,6 +47,10 @@ import {
 } from "./lib/change-probe-linear.ts";
 import { hasJiraProbeScope } from "./lib/jira-probe-scopes.ts";
 import type { ScopeEntry } from "./lib/linear-scopes.ts";
+import {
+  type CredentialReport,
+  SIGNED_IN_ACCOUNT,
+} from "./lib/change-probe-credentials.ts";
 import { type MachineConfig, machineConfigPath } from "./lib/machine-config.ts";
 import { jiraProbeMs } from "./lib/probe-config.ts";
 import { failureText } from "./lib/text.ts";
@@ -117,6 +122,71 @@ function unprobed(report: ProbeReport): string | null {
   }
 }
 
+/** `count` repositories, as a person reads it. */
+function repositories(count: number): string {
+  return `${count} repositor${count === 1 ? "y" : "ies"}`;
+}
+
+/** What `calls`, `cost` and `remaining` came to, as a person reads it. */
+function spent(r: {
+  calls: number;
+  cost: number;
+  remaining: number | null;
+}): string {
+  return `${r.calls} call(s) costing ${r.cost} point(s)${r.remaining === null ? "" : `, ${r.remaining} left`}`;
+}
+
+/** A line for each credential's run, where the probe read with more than one. */
+function credentialLines(credentials: readonly CredentialReport[]): string[] {
+  if (credentials.length < 2) return [];
+  return credentials.map((c) =>
+    c.refused === undefined
+      ? `  ${c.account}: ${repositories(c.probed.length)}, ${spent(c)}`
+      : `  ${c.account}: ${repositories(c.probed.length)} skipped, a request was refused, so the sweep finds what changed there: ${c.refused.reason}${c.refused.until === null ? "" : `; it clears at ${c.refused.until}`}`,
+  );
+}
+
+/** Each repository not visible to the account its run read with, and whose it was; and each read as the signed-in account because its owner lookup failed, and why. */
+function unseenLines(report: ProbeReport): string[] {
+  const credentials: Pick<
+    CredentialReport,
+    "account" | "unseen" | "lookupFailed"
+  >[] = report.credentials ?? [
+    { account: SIGNED_IN_ACCOUNT, unseen: report.unseen },
+  ];
+  return credentials.flatMap((c) => {
+    const failed = new Map(
+      (c.lookupFailed ?? []).map((f) => [f.slug, f.reason]),
+    );
+    const unseen = c.unseen.map((slug) =>
+      failed.has(slug)
+        ? `  ${slug}: ${lookupClause(failed.get(slug))}, which cannot see it; its changes wait for the sweep`
+        : `  ${slug}: not visible to ${c.account}, so its changes wait for the sweep`,
+    );
+    const seen = [...failed]
+      .filter(([slug]) => !c.unseen.includes(slug))
+      .map(([slug, reason]) => `  ${slug}: ${lookupClause(reason)}`);
+    return [...unseen, ...seen];
+  });
+}
+
+/** Why a repository was read as the signed-in account. */
+function lookupClause(reason: string | undefined): string {
+  return `its account's owner lookup failed (${reason}), so it was read as ${SIGNED_IN_ACCOUNT}`;
+}
+
+/** Each change and how each of its checkouts' wakes went, or that nothing changed. */
+function changeLines(report: ProbeReport): string[] {
+  if (report.changes.length === 0) return ["  no change: nothing woken"];
+  return report.changes.flatMap((change) => [
+    `  ${change.slug}: ${change.what.join(", ")}`,
+    ...change.paths.map(
+      (path) =>
+        `    ${path}: ${change.woke?.[path] ?? "would be woken (no --apply)"}`,
+    ),
+  ]);
+}
+
 /** What a report says of its kept state: started over, or not kept. */
 function keptLines(report: { restarted?: string; unkept?: string }): string[] {
   return [
@@ -132,22 +202,23 @@ function keptLines(report: { restarted?: string; unkept?: string }): string[] {
 /** The report in lines, for a person and the scheduler's log. */
 function formatProbe(report: ProbeReport): string {
   const said = unprobed(report);
-  if (said !== null) return said;
+  const credentials = credentialLines(report.credentials ?? []);
+  if (said !== null)
+    return [
+      said,
+      ...credentials,
+      ...unseenLines(report),
+      ...report.unresolved.map(
+        ({ path, reason }) =>
+          `  ${path}: its forge repository did not read (${reason}), so its changes wait for the sweep`,
+      ),
+    ].join("\n");
   const lines = [
-    `probe: ${report.probed.length} repositor${report.probed.length === 1 ? "y" : "ies"}${report.since === null ? "" : ` since ${report.since}`}, ${report.calls} call(s) costing ${report.cost} point(s)${report.remaining === null ? "" : `, ${report.remaining} left`}`,
+    `probe: ${repositories(report.probed.length)}${report.since === null ? "" : ` since ${report.since}`}, ${spent(report)}`,
+    ...credentials,
+    ...changeLines(report),
+    ...unseenLines(report),
   ];
-  if (report.changes.length === 0) lines.push("  no change: nothing woken");
-  for (const change of report.changes) {
-    lines.push(`  ${change.slug}: ${change.what.join(", ")}`);
-    for (const path of change.paths)
-      lines.push(
-        `    ${path}: ${change.woke?.[path] ?? "would be woken (no --apply)"}`,
-      );
-  }
-  for (const slug of report.unseen)
-    lines.push(
-      `  ${slug}: not visible to the signed-in account, so its changes wait for the sweep`,
-    );
   for (const { path, reason } of report.unresolved)
     lines.push(
       `  ${path}: its forge repository did not read (${reason}), so its changes wait for the sweep`,

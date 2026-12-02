@@ -743,28 +743,36 @@ function wantFollowup(
     return;
   }
   const reason = wantReason(input, pr, again);
-  want(
-    {
-      stage: "followup",
-      target: `PR #${pr.number}`,
-      record: "forge",
-      reason,
-      ...againFields(again),
-      evidence: {
-        url: pr.url,
-        head: pr.head,
-        mergedAt: pr.mergedAt,
-        ...(ignored.length === 0
-          ? {}
-          : {
-              ignoredMarkers: ignored
-                .map((m) => `${m.id} by ${m.login}`)
-                .join(", "),
-            }),
-      },
+  const action: Action = {
+    stage: "followup",
+    target: `PR #${pr.number}`,
+    record: "forge",
+    reason,
+    ...againFields(again),
+    evidence: {
+      url: pr.url,
+      head: pr.head,
+      mergedAt: pr.mergedAt,
+      ...(ignored.length === 0
+        ? {}
+        : {
+            ignoredMarkers: ignored
+              .map((m) => `${m.id} by ${m.login}`)
+              .join(", "),
+          }),
     },
+  };
+  want(
+    action,
     joined,
-    followupUnreportedNeed(input.slug, pr, input.command, reason),
+    followupUnreportedNeed(
+      input.slug,
+      pr,
+      input.command,
+      reason,
+      false,
+      action,
+    ),
   );
 }
 

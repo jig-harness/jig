@@ -92,6 +92,8 @@ const RECORDED: Record<RecordedSet, Record<string, RoleKey>> = {
     converged: "well",
     merged: "well",
     "gates failed": "badly",
+    "read failed": "badly",
+    "tool failed": "badly",
     died: "badly",
     stalled: "badly",
     refused: "badly",

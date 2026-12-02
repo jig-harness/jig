@@ -106,7 +106,7 @@ function repositoryQuery(mode: RepositoryReadMode): string {
         author { __typename login }
         labels(first: ${ITEMS}) { pageInfo { hasNextPage } nodes { name } }
         baseRef { target { oid } }
-        headRef { target { ... on Commit { statusCheckRollup { contexts(first: ${ITEMS}) { pageInfo { hasNextPage } nodes { __typename ... on CheckRun { conclusion } ... on StatusContext { state } } } } } } }
+        headRef { target { ... on Commit { statusCheckRollup { contexts(first: ${ITEMS}) { pageInfo { hasNextPage } nodes { __typename ... on CheckRun { name detailsUrl conclusion } ... on StatusContext { context targetUrl state } } } } } } }
         reviewThreads(first: ${ITEMS}) { pageInfo { hasNextPage } nodes { isResolved } }
         closingIssuesReferences(first: ${CLOSING}) { pageInfo { hasNextPage } nodes { number repository { nameWithOwner } } }
         ${mode === "full" ? COMMENTS : ""}
@@ -363,7 +363,8 @@ function unresolvedOf(node: Record<string, unknown>): {
 
 /**
  * The checks on a pull request's head commit in the listing's shape (each a
- * run's `conclusion` or a status's `state`); nothing when they do not read,
+ * run's name, link and `conclusion` or a status's context, link and
+ * `state`); nothing when they do not read,
  * or when one page held no failure and there are more, so whether one
  * failed would be a guess.
  */

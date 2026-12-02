@@ -93,10 +93,13 @@ import {
 import { hostFaultNeed, restartedNote } from "./host-fault-need.ts";
 import { wholeBatchQuestion } from "./batch-question.ts";
 import {
+  awaitsOnAnchor,
   continued,
   keepsClaim,
   settleBatchSiblings,
   waitForBatchAnchor,
+  waitsOnBatchQuestion,
+  waitsOnNamedQuestion,
 } from "./batch-siblings.ts";
 import { relaunched, relaunchStep } from "./pickup-relaunch.ts";
 import { strandedPickup, strandedRaised } from "./stranded-pickups.ts";
@@ -438,6 +441,7 @@ function planStopped(
     plan.actions.push(asked);
     return;
   }
+  if (waitsOnNamedQuestion(plan, hold.record, item.key)) return;
   // A question about the whole batch is one need, on its anchor: the siblings wait on it.
   if (
     wholeBatchQuestion(hold.record) &&
@@ -655,22 +659,39 @@ function planClaimed(
   planIdleClaimed(item, input, plan, held, pickup);
 }
 
-/**
- * Whether `item` anchors `record`'s whole-batch question behind a pull
- * request that keeps its claim, with the question still unanswered by its
- * continuation (`continued`): the question is then raised on it.
- */
-function awaitsOnAnchor(
+/** Surface any pending batch or pickup question behind a pull request that keeps the claim. */
+function quietIdleClaimed(
   item: ClaimedItem,
-  record: ReadRecord,
+  input: PickupInput,
   plan: PickupPlan,
-): boolean {
-  return (
-    wholeBatchQuestion(record) &&
-    record.record.item === item.key &&
-    !continued(record.record) &&
+  seen: {
+    held: Holding;
+    pr: LaunchPrReading;
+    latest: ReadRecord | undefined;
+    endedRecord: ReadRecord | null;
+    asked: Action | null;
+  },
+): void {
+  const { held, pr, latest, endedRecord, asked } = seen;
+  if (endedRecord === null) return;
+  if (
+    asked !== null &&
+    !continued(endedRecord.record) &&
     plan.quiet.some((q) => q.target === item.key && keepsClaim(q.class))
-  );
+  ) {
+    plan.actions.push(asked);
+    return;
+  }
+  if (awaitsOnAnchor(item, endedRecord, plan))
+    waitForBatchAnchor(plan, {
+      item,
+      input,
+      held,
+      pr,
+      latest,
+      record: endedRecord,
+      anchor: item.key,
+    });
 }
 
 /** An idle claimed item no session holds: settled by its pull request, relaunched, asked about, held, or planned as idle. */
@@ -684,50 +705,37 @@ function planIdleClaimed(
   const pr = readLaunchPr(item, input.launches, input.sessions, input.prOpen);
   const latest = latestPickupFor(item.key, input.launches);
   if (hostFaultStop(item, input, plan, latest, pr)) return;
+  const endedRecord = pickup.kind === "ended" ? pickup.record : null;
+  const asked =
+    endedRecord === null ? null : questionAsked(input, item, endedRecord);
   if (quietByPr(item, input, pr, plan, asksPerson(latest))) {
-    if (pickup.kind === "ended" && awaitsOnAnchor(item, pickup.record, plan))
-      waitForBatchAnchor(plan, {
-        item,
-        input,
-        held,
-        pr,
-        latest,
-        record: pickup.record,
-        anchor: item.key,
-      });
+    quietIdleClaimed(item, input, plan, {
+      held,
+      pr,
+      latest,
+      endedRecord,
+      asked,
+    });
     return;
   }
   if (lockWaitStop(item, input, plan, latest, pr)) return;
-  const asked =
-    pickup.kind === "ended" ? questionAsked(input, item, pickup.record) : null;
   if (asked !== null) {
     plan.actions.push(asked);
     return;
   }
   if (settledByPr(item.key, pr.step, plan)) return;
   if (
-    pickup.kind === "ended" &&
-    batchQuestionForSibling(pickup.record, item.key)
-  ) {
-    // A question about the whole batch is one need, on its anchor. Whether the
-    // anchor shows it depends on how the anchor itself is planned, so the
-    // sibling is settled once every item is (`settleBatchSiblings`).
-    const anchor = pickup.record.record.item;
-    if (wholeBatchQuestion(pickup.record) && anchor !== null) {
-      waitForBatchAnchor(plan, {
-        item,
-        input,
-        held,
-        pr,
-        latest,
-        record: pickup.record,
-        anchor,
-      });
-      return;
-    }
-    plan.actions.push(endedNeed(input.slug, item, pickup.record, pickup.why));
+    endedRecord !== null &&
+    waitsOnBatchQuestion(plan, {
+      item,
+      input,
+      held,
+      pr,
+      latest,
+      record: endedRecord,
+    })
+  )
     return;
-  }
   if (retryFailedPickup(item, input, plan, { held, pr, latest })) return;
   planIdle(item, input, plan, { held, pr, latest });
 }

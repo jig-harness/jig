@@ -282,6 +282,28 @@ describe("jig dispatch --apply re-drives a stall and a spent CI-repair budget", 
       "which no open workspace on this host holds",
     );
   }, 180_000);
+
+  it("reports the final CI read failure without retrying it", async () => {
+    const exit = DRIVE_EXIT.INDETERMINATE;
+    const reason = "drive-status.ts final read: fixture failed";
+    const { w } = fixture({ mergeable: "MERGEABLE" }, () =>
+      stop(exit, 3, {
+        driver: {
+          ...stoppedLedger(7, exit).driver,
+          probe: {
+            code: exit,
+            state: "FINAL_CI_FAILURE",
+            failure: "read",
+            reason,
+          },
+        },
+      }),
+    );
+    const r = await tick(w);
+    expect(launches(r)).toEqual([]);
+    expect(notified(r)).toEqual([["PR #7", "needs-person", "sent"]]);
+    expect(r.repos[0]?.actions[0]?.notice?.text).toContain(reason);
+  }, 180_000);
 });
 
 describe("jig dispatch --apply re-drives an in-pass check-runs listing stop", () => {

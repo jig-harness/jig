@@ -44,6 +44,7 @@
  */
 import {
   type ProbeStop,
+  type ProbeFailure,
   readProbeStop,
   probeFailure,
 } from "../../skills/drive-pr/scripts/lib/status/probe-stop.ts";
@@ -88,6 +89,7 @@ export const OUTCOME_CLASSES = [
   "refused",
   "gates failed",
   "read failed",
+  "tool failed",
   "double claim",
   "unknown",
 ] as const;
@@ -377,6 +379,12 @@ export interface EndFacts {
   merged: boolean | null;
 }
 
+const DRIVE_FAILURE_CLASSES = {
+  quota: "quota wall",
+  read: "read failed",
+  tool: "tool failed",
+} as const satisfies Record<ProbeFailure, OutcomeClass>;
+
 /** The class of a drive's exit, as the closed list places it (`PR_NOT_OPEN` reads as closed when `merged` is false). */
 export function driveClass(
   code: number,
@@ -387,12 +395,7 @@ export function driveClass(
   if (probe?.code !== code) return placed;
   const failure = probeFailure(probe);
   return {
-    class:
-      failure === "quota"
-        ? "quota wall"
-        : failure === "read"
-          ? "read failed"
-          : placed.class,
+    class: failure === null ? placed.class : DRIVE_FAILURE_CLASSES[failure],
     reason: `exit ${code}, ${probe.state}: ${probe.reason}`,
   };
 }

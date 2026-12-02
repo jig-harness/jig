@@ -153,7 +153,9 @@ describe("failed-check attempts", () => {
     });
     expect(
       await retryFailedChecks("9", HEAD, failing(), state, forge, record),
-    ).toBe("indeterminate");
+    ).toMatchObject({
+      indeterminate: expect.stringContaining("acknowledgement timed out"),
+    });
     expect(repairSelection(HEAD, failing(), state, 2).used).toBe(0);
   });
 

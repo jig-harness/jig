@@ -36,6 +36,8 @@ export type BacklogKind =
   | "stalled"
   | "followup-failed"
   | "rearm"
+  | "redrive"
+  | "rerun-checks"
   | "resume"
   | "facet"
   | "need"
@@ -136,6 +138,29 @@ export function recordBelongsToDigest(
     case "rearm":
       return digest.drives.some(
         (drive) => `PR #${drive.number}` === record.target,
+      );
+    case "redrive":
+      return digest.drives.some(
+        (drive) =>
+          `PR #${drive.number}` === record.target &&
+          drive.stewardRedrive !== undefined &&
+          (digest.backlog === undefined ||
+            digest.backlog.some(
+              (member) =>
+                member.kind === "redrive" && member.target === record.target,
+            )),
+      );
+    case "rerun-checks":
+      return digest.drives.some(
+        (drive) =>
+          `PR #${drive.number}` === record.target &&
+          drive.class === "done" &&
+          (digest.backlog === undefined ||
+            digest.backlog.some(
+              (member) =>
+                member.kind === "rerun-checks" &&
+                member.target === record.target,
+            )),
       );
     case "need":
       return digest.needs.some((need) => need.target === record.target);
@@ -602,9 +627,9 @@ export function claimStewardRecord(id: number, root = stateRoot()): boolean {
   return (
     stateDb(root)
       .query(
-        "UPDATE steward_records SET applied = 1 WHERE id = ? AND applied = 0",
+        "UPDATE steward_records SET applied = 1, effect_at_ms = ? WHERE id = ? AND applied = 0",
       )
-      .run(id).changes === 1
+      .run(currentMs(), id).changes === 1
   );
 }
 
@@ -657,7 +682,7 @@ export function refuseStewardRecord(
 export function releaseStewardRecord(id: number, root = stateRoot()): void {
   stateDb(root)
     .query(
-      "UPDATE steward_records SET applied = 0 WHERE id = ? AND effect IS NULL",
+      "UPDATE steward_records SET applied = 0, effect_at_ms = NULL WHERE id = ? AND effect IS NULL",
     )
     .run(id);
 }

@@ -4,7 +4,9 @@
  * once every item is planned, by whether the anchor's own plan raised it.
  */
 import { pickupClaimed } from "./actions/pickup-hold.ts";
+import { waitingOnNamedMembers, wholeBatchQuestion } from "./batch-question.ts";
 import { holdsItem } from "./launch-pickups.ts";
+import { batchQuestionForSibling } from "./plan-pickup-questions.ts";
 import type { LaunchRecord, ReadRecord } from "./launches.ts";
 import type { Holding } from "./holding.ts";
 import type { latestPickupFor } from "./pickup-host-fault.ts";
@@ -60,6 +62,57 @@ export function waitForBatchAnchor(
   const waiting = waitingSiblings.get(plan) ?? [];
   waiting.push(sibling);
   waitingSiblings.set(plan, waiting);
+}
+
+/**
+ * Whether `item` anchors `record`'s whole-batch question behind a pull
+ * request that keeps its claim, with the question still unanswered by its
+ * continuation (`continued`): the question is then raised on it.
+ */
+export function awaitsOnAnchor(
+  item: ClaimedItem,
+  record: ReadRecord,
+  plan: PickupPlan,
+): boolean {
+  return (
+    wholeBatchQuestion(record) &&
+    record.record.item === item.key &&
+    !continued(record.record) &&
+    plan.quiet.some((q) => q.target === item.key && keepsClaim(q.class))
+  );
+}
+
+/** Show a sibling's hold on the named members' question without asking again. */
+export function waitsOnNamedQuestion(
+  plan: PickupPlan,
+  read: ReadRecord,
+  key: string,
+): boolean {
+  const named = waitingOnNamedMembers(read, key);
+  if (named.length === 0) return false;
+  plan.quiet.push({
+    target: key,
+    class: "pickup-ended",
+    why: `waits on the question its batch's pass asked on ${named.join(", ")} (launch record ${read.record.id})`,
+  });
+  return true;
+}
+
+/** Place a claimed sibling behind the batch's question. */
+export function waitsOnBatchQuestion(
+  plan: PickupPlan,
+  sibling: Omit<WaitingSibling, "anchor">,
+): boolean {
+  const { item, record } = sibling;
+  if (!batchQuestionForSibling(record, item.key)) return false;
+  // The anchor owns the whole-batch question. Resolve the sibling once the
+  // planner knows whether the anchor can show its question.
+  const anchor = record.record.item;
+  if (wholeBatchQuestion(record) && anchor !== null) {
+    waitForBatchAnchor(plan, { ...sibling, anchor });
+    return true;
+  }
+  return waitsOnNamedQuestion(plan, record, item.key);
 }
 
 /**
