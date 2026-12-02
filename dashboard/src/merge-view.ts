@@ -48,6 +48,10 @@ export interface MergeCardView {
   conditions: LineReady["conditions"];
   unblocks: number[];
   age: string;
+  /** How it reached Ready to merge, in words: its drive converged, or finished by hand; `null` when the line does not say. */
+  route: string | null;
+  /** A person's hold label is on it: shown as a fact, never a blocker. */
+  held: boolean;
   /** The work the line links it to; absent when the line does not say. */
   links?: LineLinks;
 }
@@ -80,6 +84,13 @@ function cardOf(r: LineReady, nowMs: number): MergeCardView {
     conditions: r.conditions,
     unblocks: r.unblocks,
     age: ago(Date.parse(r.since), nowMs),
+    route:
+      r.route === "drive"
+        ? "Drive converged"
+        : r.route === "facts"
+          ? "Finished by hand"
+          : null,
+    held: r.held === true,
     ...(r.links === undefined ? {} : { links: r.links }),
   };
 }
