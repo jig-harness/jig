@@ -52,6 +52,10 @@ export function restOperation(method: string, path: string): string {
     "issuetype",
     "resolution",
     "serverInfo",
+    "app",
+    "hook",
+    "deliveries",
+    "attempts",
   ]);
   const route =
     path
