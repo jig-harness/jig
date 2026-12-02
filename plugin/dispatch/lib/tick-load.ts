@@ -15,7 +15,12 @@ import {
 } from "./accounts.ts";
 import type { LoadKind } from "./dashboard-contract.ts";
 import { driversOf } from "./host-drivers.ts";
-import { holds, type LaunchRecord, type ReadRecord } from "./launches.ts";
+import {
+  holds,
+  type LaunchRecord,
+  type LaunchState,
+  type ReadRecord,
+} from "./launches.ts";
 import { accountsReading, loadState, type LoadState } from "./load.ts";
 import { readLoad } from "./load-read.ts";
 import { type LoadSample, readSamples, recordSamples } from "./load-samples.ts";
@@ -43,6 +48,16 @@ function running(
   );
 }
 
+/** Whether an unknown launch has every recorded process judged gone on this host. */
+function recordedProcessesGone(
+  state: Extract<LaunchState, { kind: "unknown" }>,
+): boolean {
+  return (
+    state.liveProcess === undefined &&
+    (state.unjudged !== true || state.recordedProcessesGone === true)
+  );
+}
+
 /** Reservations whose sessions the host reading does not represent yet. */
 export function outstandingReservations(
   records: readonly ReadRecord[],
@@ -59,13 +74,22 @@ export function outstandingReservations(
       state.kind !== "pending"
     )
       return total;
-    const kind = kindOfRecord(record);
-    const reserved =
-      load.reservations.find((entry) => entry.kind === kind)?.bytes ?? 0;
     const represented =
       record.workspace === null
         ? 0
         : (reading.sessions?.get(record.workspace.path) ?? 0);
+    // Dead unknown records hold their slot until cleanup is settled, but stop
+    // reserving full memory once every recorded process is gone and the
+    // workspace has no live RSS.
+    if (
+      state.kind === "unknown" &&
+      recordedProcessesGone(state) &&
+      represented === 0
+    )
+      return total;
+    const kind = kindOfRecord(record);
+    const reserved =
+      load.reservations.find((entry) => entry.kind === kind)?.bytes ?? 0;
     return total + Math.max(reserved - represented, 0);
   }, 0);
 }
@@ -159,7 +183,7 @@ export function readTickLoad(input: {
       launchEnv,
       reading.host,
     );
-    load.spentBytes = outstandingReservations(records, reading, load);
+    load.outstandingBytes = outstandingReservations(records, reading, load);
     return load;
   });
 }

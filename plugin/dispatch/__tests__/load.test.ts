@@ -107,6 +107,26 @@ describe("the load factor", () => {
     expect(factorText(report)).toBe("82% · processors binds");
   });
 
+  it("reports outstanding reservations in the memory gauge before this tick's admissions", () => {
+    const load = loadState(
+      { ...LOAD_DEFAULTS, enforce: true },
+      reading({ host: { load1: 2, cores: 8, availableBytes: 13 * GIB } }),
+      { held: 1, capacity: 8 },
+      new Map(),
+      8 * GIB,
+    );
+    expect(judge(load, "drive", "o/r", "PR #7")).toBeNull();
+    expect(judge(load, "pickup", "o/r", "#12")).toContain("memory binds");
+
+    const report = loadReport(load);
+    const gauge = report.gauges.find((g) => g.gauge === "memory");
+    const expectedFill = (11 * GIB) / (TOTAL - FLOOR);
+    expect(gauge?.reads).toBe("5.0 GiB available of 16.0 GiB");
+    expect(gauge?.fill).toBeCloseTo(expectedFill);
+    expect(report.factor).toBeCloseTo(expectedFill);
+    expect(report.binds).toBe("memory");
+  });
+
   it("leaves out a gauge the host cannot read, and says why", () => {
     const report = loadReport(
       state({

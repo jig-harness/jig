@@ -106,6 +106,8 @@ export interface TickReceipt {
   lineFailed?: string;
   /** The repositories another tick held the observe lock of, so this tick neither read nor acted on them. */
   busy?: { path: string; heldBy: string }[];
+  /** The hub has not answered successfully since this time. The tick reads directly. */
+  hub?: { since: string; code: string };
   /** The outside systems that did not answer in this tick, so no further request went to them in it; the next tick probes each once before it reads on. */
   unanswered?: { system: string; class: string; reason: string }[];
   /** The trackers this tick had no credential for, each named once: it sent such a tracker nothing after its first call, and exits with the `unauthorized` class's status (`lib/no-credential.ts`). */

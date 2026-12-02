@@ -112,6 +112,7 @@
  * (`dispatch.adopt`, `adopt.ts`), whatever the labels. No state label is
  * read here.
  */
+import { observeHubPull } from "../../../hub/host/report.ts";
 import { stallThresholdMs } from "../../../skills/drive-pr/scripts/lib/doctor.ts";
 import type {
   Ledger,
@@ -844,6 +845,7 @@ async function driveOf(pr: OpenPr, r: Reading): Promise<DrivenPr | null> {
       ...classed(readFailureOf(listing.failure)),
     };
   const snapshot = snapshotFromListing(listing.value, login);
+  observeHubPull(slug, pr.number, listing.value, snapshot.canonical?.parsed);
   const why = unreadable(snapshot);
   if (why === "") return noLedger(pr, base, r, listing.value);
   if (why !== null || snapshot.canonical?.parsed.kind !== "ledger")

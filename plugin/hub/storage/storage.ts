@@ -33,12 +33,8 @@ import type {
   StoragePort,
 } from "../core/storage.ts";
 import type { UnitContext } from "../core/unit.ts";
-import {
-  type HubDatabase,
-  IMPLEMENTATIONS,
-  type Prepared,
-  type PreparedStatement,
-} from "./operations.ts";
+import { IMPLEMENTATIONS } from "./operations.ts";
+import type { HubDatabase, Prepared, PreparedStatement } from "./prepared.ts";
 
 /** One row of SQLite's query plan: what it does for one step of a statement. */
 export interface PlanRow {

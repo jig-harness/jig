@@ -1,0 +1,265 @@
+import { attempt, ok, type Outcome } from "../../shared/outcome.ts";
+import { hashText, type HostIdentity } from "./host-crypto.ts";
+import {
+  directory,
+  hostJson,
+  pollJoin,
+  startJoin,
+  useJoin,
+} from "./host-enrollment.ts";
+import {
+  authenticateHost,
+  type Authorized,
+  offerRotation,
+  promoteHostCredential,
+  readCheckpoint,
+  writeReport,
+} from "./host-operations.ts";
+import {
+  asObject,
+  CREDENTIAL_MS,
+  readHello,
+  readReport,
+  REPORT_BYTES,
+  ROTATE_MS,
+  VERSION_SKEW_MS,
+} from "./host-wire.ts";
+import { hostPartition } from "./partitions.ts";
+import type { HubPorts } from "./ports.ts";
+import { codedResponse } from "./routes.ts";
+import type { HubRequest, HubResponse, RequestHandler } from "./serving.ts";
+import type { UnitContext } from "./unit.ts";
+
+type HostPorts = Pick<HubPorts, "storage">;
+type Answer = Promise<Outcome<HubResponse>>;
+const AUTH_FAILURE = "a live host credential is required";
+
+function bodyOf(request: HubRequest): Record<string, unknown> | null {
+  const value = attempt(
+    "invalid-body",
+    "expected a JSON object request",
+    (): unknown =>
+      JSON.parse(
+        new TextDecoder("utf-8", { fatal: true }).decode(request.body),
+      ),
+  );
+  return value.ok ? asObject(value.value) : null;
+}
+
+interface HostOptions {
+  readonly ports: HostPorts;
+  readonly identity: HostIdentity;
+  readonly releaseAt: number;
+}
+
+interface AuthContext extends HostOptions {
+  readonly context: UnitContext;
+  readonly request: HubRequest;
+  readonly auth: Authorized;
+  readonly bearer: string;
+  readonly body: Record<string, unknown>;
+}
+
+async function hello({
+  ports,
+  identity,
+  releaseAt,
+  context,
+  request,
+  auth,
+  bearer,
+  body,
+}: AuthContext): Answer {
+  const value = readHello(body);
+  if (!value)
+    return ok(
+      codedResponse(
+        400,
+        "invalid-hello",
+        "hello requires an incarnation, version and scope",
+      ),
+    );
+  if (Math.abs(releaseAt - value.releaseAt) > VERSION_SKEW_MS)
+    return ok(
+      codedResponse(
+        409,
+        "incompatible-version",
+        "the host and hub releases are more than 60 days apart",
+      ),
+    );
+  const checkpoint = await ports.storage.run(
+    context,
+    hostPartition(auth.host),
+    readCheckpoint,
+    { incarnation: value.incarnation },
+  );
+  if (!checkpoint.ok) return checkpoint;
+  const result = {
+    host: auth.host,
+    capabilities: ["report-v1"],
+    repositories: value.repositories.filter((repo) =>
+      auth.scope.repositories.includes(repo),
+    ),
+    queues: value.queues.filter((queue) => auth.scope.queues.includes(queue)),
+    knownIncarnation: checkpoint.value !== null,
+    acknowledgement: checkpoint.value ?? 0,
+  };
+  if (auth.expiresAt - request.receivedAt > ROTATE_MS)
+    return ok(hostJson(result));
+  const credential = await identity.rotate(bearer);
+  const expiresAt = await directory(ports.storage, context)(offerRotation, {
+    host: auth.host,
+    currentHash: await hashText(bearer),
+    nextHash: await hashText(credential),
+    expiresAt: request.receivedAt + CREDENTIAL_MS,
+    now: request.receivedAt,
+  });
+  if (!expiresAt.ok) return expiresAt;
+  return expiresAt.value !== null
+    ? ok(hostJson({ ...result, credential, expiresAt: expiresAt.value }))
+    : ok(codedResponse(401, "invalid-credential", AUTH_FAILURE));
+}
+
+async function report({
+  ports,
+  context,
+  request,
+  auth,
+  body,
+}: AuthContext): Answer {
+  const page = readReport(body);
+  if (!page)
+    return ok(
+      codedResponse(
+        400,
+        "invalid-report",
+        "report needs an incarnation and an ordered, bounded page",
+      ),
+    );
+  if (
+    page.records.some(
+      (record) => !auth.scope.repositories.includes(record.repository),
+    )
+  )
+    return ok(
+      codedResponse(
+        403,
+        "outside-scope",
+        "the report includes a repository outside the approved scope",
+      ),
+    );
+  const saved = await ports.storage.run(
+    context,
+    hostPartition(auth.host),
+    writeReport,
+    {
+      ...page,
+      now: request.receivedAt,
+    },
+  );
+  if (!saved.ok) return saved;
+  return saved.value.stale
+    ? ok(
+        codedResponse(
+          409,
+          "stale-report",
+          "a newer revision is already stored",
+        ),
+      )
+    : ok(hostJson({ acknowledgement: saved.value.acknowledgement }));
+}
+
+async function authenticate(
+  ports: HostPorts,
+  context: UnitContext,
+  bearer: string,
+  now: number,
+) {
+  const run = directory(ports.storage, context);
+  const input = { hash: await hashText(bearer), now };
+  const presented = await run(authenticateHost, input);
+  return presented.ok && presented.value?.kind === "pending"
+    ? run(promoteHostCredential, input)
+    : presented;
+}
+
+function wrapHost(
+  options: HostOptions,
+  handler: (input: AuthContext) => Answer,
+): RequestHandler {
+  return async (context, request) => {
+    if (request.method !== "POST")
+      return ok(
+        codedResponse(405, "method-not-allowed", "the host protocol uses POST"),
+      );
+    if (request.body.byteLength > REPORT_BYTES)
+      return ok(
+        codedResponse(413, "body-too-large", "the request exceeds 1 MiB"),
+      );
+    const bearer = request.credential;
+    if (!bearer || !/^[A-Za-z0-9_-]{43}$/u.test(bearer))
+      return ok(codedResponse(401, "invalid-credential", AUTH_FAILURE));
+    const auth = await authenticate(
+      options.ports,
+      context,
+      bearer,
+      request.receivedAt,
+    );
+    if (!auth.ok) return auth;
+    if (auth.value?.kind !== "host")
+      return ok(codedResponse(401, "invalid-credential", AUTH_FAILURE));
+    const body = bodyOf(request);
+    if (!body)
+      return ok(
+        codedResponse(
+          400,
+          "invalid-body",
+          "the host call requires a JSON object",
+        ),
+      );
+    return handler({
+      ...options,
+      context,
+      request,
+      auth: auth.value,
+      bearer,
+      body,
+    });
+  };
+}
+
+function wrapJoin(
+  { ports, identity, releaseAt }: HostOptions,
+  handler: typeof startJoin,
+): RequestHandler {
+  return (context, request) =>
+    request.method === "POST"
+      ? handler({
+          run: directory(ports.storage, context),
+          identity,
+          releaseAt,
+          request,
+          body: bodyOf(request),
+        })
+      : Promise.resolve(
+          ok(
+            codedResponse(
+              405,
+              "method-not-allowed",
+              "the host protocol uses POST",
+            ),
+          ),
+        );
+}
+
+export function hostRoutes(
+  options: HostOptions,
+): ReadonlyMap<string, RequestHandler> {
+  return new Map([
+    ["join", wrapJoin(options, startJoin)],
+    ["join-status", wrapJoin(options, pollJoin)],
+    ["join-redeem", wrapJoin(options, useJoin)],
+    ["hello", wrapHost(options, hello)],
+    ["report", wrapHost(options, report)],
+  ]);
+}

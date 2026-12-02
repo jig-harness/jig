@@ -30,6 +30,8 @@ export interface HubRequest {
    * case; empty for a request that is no webhook.
    */
   readonly signatureHeaders: Readonly<Record<string, string>>;
+  /** The calling socket address on the host listener. */
+  readonly address?: string;
   readonly body: Uint8Array;
   /** When the adapter received it, epoch milliseconds. */
   readonly receivedAt: number;

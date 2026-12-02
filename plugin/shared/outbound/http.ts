@@ -26,7 +26,7 @@
  *   `server-fault` is not asked again in the run, and the next run probes it
  *   once first; a request that hold refuses is marked `unsent` too.
  *
- * The answer's body is not read. The address never appears in a reason, a
+ * A webhook answer's body is not read. The address never appears in a reason, a
  * ledger row or a hold. A reason names the destination by `destination`, a
  * label the caller chooses that holds no secret. Only `https:` addresses are
  * sent, and `http:` to the loopback host (`localhost`, `127.0.0.1`,
@@ -59,7 +59,7 @@ export interface HttpRequest {
   system: string;
   /** The operation, as the ledger names it. */
   operation: string;
-  /** Where it goes: an address `httpAddress` accepts. It is the credential. */
+  /** Where the request goes. A webhook address is itself a credential. */
   url: string;
   /** A name for the destination that holds no secret, for reasons and the hold. */
   destination: string;
@@ -83,14 +83,22 @@ export interface HttpAnswer {
 }
 
 /** A request's answer; a failure marked `unsent` never left the machine, so it says nothing of the destination. */
-export type HttpOutcome =
-  | { ok: true; value: HttpAnswer }
+export type HttpOutcome = HttpResult<HttpAnswer>;
+
+interface HttpExchange<T> {
+  address(raw: string): Outcome<URL, "invalid">;
+  read(response: Response, tookMs: number): Promise<HttpResult<T>>;
+  budgetAddress: string;
+}
+
+type HttpResult<T> =
+  | { ok: true; value: T }
   | { ok: false; failure: OutboundFailure; unsent?: true };
 
 const LOOPBACK = new Set(["localhost", "127.0.0.1", "[::1]"]);
 
 /** A failure of a request that was not sent. */
-function unsent(failure: OutboundFailure): HttpOutcome {
+function unsent(failure: OutboundFailure): HttpResult<never> {
   return { ok: false, failure, unsent: true };
 }
 
@@ -171,6 +179,7 @@ function answerFailure(
   request: HttpRequest,
   response: Response,
   tookMs: number,
+  acceptRetryAfter = true,
 ): OutboundFailure | null {
   const { status } = response;
   if (status >= 200 && status < 300) return null;
@@ -181,7 +190,7 @@ function answerFailure(
     );
   const code: FailureClass = answerClass(status, tookMs) ?? "invalid";
   if (code === "rate-limited") {
-    const wait = retryAfterMs(response.headers);
+    const wait = acceptRetryAfter ? retryAfterMs(response.headers) : null;
     return outboundFailure(
       "rate-limited",
       `${request.destination} answered HTTP ${status}: it asks to wait${wait === null ? "" : ` ${Math.ceil(wait / 1000)}s`}`,
@@ -195,8 +204,11 @@ function answerFailure(
 }
 
 /** Why a request that never left was not sent; `null` when it may be sent. */
-function notSendable(request: HttpRequest): OutboundFailure | null {
-  const address = httpAddress(request.url);
+function notSendable(
+  request: HttpRequest,
+  acceptAddress: HttpExchange<unknown>["address"],
+): OutboundFailure | null {
+  const address = acceptAddress(request.url);
   if (!address.ok)
     return outboundFailure(
       "invalid",
@@ -273,19 +285,20 @@ function observeHold(
 }
 
 /** Send once, never throwing: the answer, or the failure's class. */
-async function sendOnce(
+async function sendOnce<T>(
   request: HttpRequest,
+  exchange: HttpExchange<T>,
   deadline: AbortSignal,
   signal: AbortSignal,
   timeoutMs: number,
-): Promise<HttpOutcome> {
-  const refused = notSendable(request);
+): Promise<HttpResult<T>> {
+  const refused = notSendable(request, exchange.address);
   if (refused !== null) return unsent(refused);
   const governor = request.governor ?? machineGovernor();
-  const key = credentialKey(request.system, request.url);
+  const key = credentialKey(request.system, exchange.budgetAddress);
   const admission = admitted(governor, key, request);
   if ("held" in admission) {
-    record(request, 0, 0, admission.held);
+    record(request, key, 0, 0, admission.held);
     return unsent(admission.held);
   }
   const began = currentMs();
@@ -299,34 +312,33 @@ async function sendOnce(
       signal,
     });
     const tookMs = currentMs() - began;
-    discard(response);
+    const answer = await exchange.read(response, tookMs);
     failure = observeHold(
       governor,
       key,
       admission.at,
-      answerFailure(request, response, tookMs),
+      answer.ok ? null : answer.failure,
     );
-    return failure === null
-      ? { ok: true, value: { status: response.status, tookMs } }
-      : { ok: false, failure };
+    return failure === null ? answer : { ok: false, failure };
   } catch (error) {
     failure = thrownFailure(request, error, signal, deadline, timeoutMs);
     return { ok: false, failure };
   } finally {
-    record(request, 1, currentMs() - began, failure);
+    record(request, key, 1, currentMs() - began, failure);
   }
 }
 
 /** One ledger row: `requests` that left (none when the hold refused it). */
 function record(
   request: HttpRequest,
+  key: string,
   requests: number,
   durationMs: number,
   failure: OutboundFailure | null,
 ): void {
   recordCall({
     system: request.system,
-    credential: credentialKey(request.system, request.url),
+    credential: key,
     operation: request.operation,
     requests,
     cost: requests,
@@ -342,6 +354,74 @@ function record(
  * closed classes, its reason naming `destination` and never the address.
  */
 export async function sendHttp(request: HttpRequest): Promise<HttpOutcome> {
+  return exchangeHttp(request, {
+    address: httpAddress,
+    budgetAddress: request.url,
+    async read(response, tookMs) {
+      discard(response);
+      const failure = answerFailure(request, response, tookMs);
+      return failure === null
+        ? ok({ status: response.status, tookMs })
+        : { ok: false, failure };
+    },
+  });
+}
+
+/** An operator-configured service origin. TLS protects every non-loopback request. */
+export function serviceOrigin(raw: string): Outcome<URL, "invalid"> {
+  if (!URL.canParse(raw)) return failed("invalid", "use an absolute URL");
+  const url = new URL(raw);
+  if (
+    url.username ||
+    url.password ||
+    url.search ||
+    url.hash ||
+    url.pathname !== "/"
+  )
+    return failed(
+      "invalid",
+      "use an origin with no credentials, path, query or fragment",
+    );
+  if (
+    url.protocol === "https:" ||
+    (url.protocol === "http:" && LOOPBACK.has(url.hostname))
+  )
+    return ok(url);
+  return failed("invalid", "use HTTPS or HTTP on loopback");
+}
+
+/** Send to an operator-configured service, authenticating the response before trusting its status or body. */
+export function sendServiceHttp<T>(
+  request: HttpRequest,
+  origin: URL,
+  verify: (response: Response) => Promise<HttpResult<T>>,
+): Promise<HttpResult<T>> {
+  return exchangeHttp(request, {
+    address: (raw) => {
+      const configured = serviceOrigin(origin.href);
+      if (!configured.ok) return configured;
+      if (!URL.canParse(raw))
+        return failed("invalid", "it is not an absolute address");
+      const url = new URL(raw);
+      return url.origin === origin.origin && !url.username && !url.password
+        ? ok(url)
+        : failed("invalid", "it differs from the configured service origin");
+    },
+    budgetAddress: origin.origin,
+    async read(response, tookMs) {
+      const verified = await verify(response);
+      if (!verified.ok) return verified;
+      // The service signature authenticates the status, but not Retry-After.
+      const failure = answerFailure(request, response, tookMs, false);
+      return failure === null ? verified : { ok: false, failure };
+    },
+  });
+}
+
+async function exchangeHttp<T>(
+  request: HttpRequest,
+  exchange: HttpExchange<T>,
+): Promise<HttpResult<T>> {
   // The deadline starts before the hold's wait, so it bounds the whole call.
   const timeoutMs = Math.max(1, request.timeoutMs);
   const deadline = AbortSignal.timeout(timeoutMs);
@@ -349,10 +429,10 @@ export async function sendHttp(request: HttpRequest): Promise<HttpOutcome> {
     request.signal === undefined ? [deadline] : [deadline, request.signal],
   );
   try {
-    return await guarded<HttpOutcome>(
+    return await guarded<HttpResult<T>>(
       // The hold is the destination's, whatever name a caller gives it.
-      credentialKey(request.system, request.url),
-      () => sendOnce(request, deadline, signal, timeoutMs),
+      credentialKey(request.system, exchange.budgetAddress),
+      () => sendOnce(request, exchange, deadline, signal, timeoutMs),
       (answer) => (answer.ok ? null : answer.failure),
       (held) => unsent(held),
       signal,
