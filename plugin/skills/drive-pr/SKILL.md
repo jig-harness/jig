@@ -1086,6 +1086,11 @@ below lives in the scripts, not the session.
 How long one session is allowed to run before handing off is set per drive with
 `--handoff-at` — see § Handing off before you degrade.
 
+When a final CI step exits indeterminate, the drive log and stop record
+name the step and its error. Use that reason to diagnose a stopped drive.
+Dispatch reports a failed read as **read failed** and other tool errors as
+**tool failed**. A failed gate or CI check is reported as **gates failed**.
+
 ### Picking up a stopped drive
 
 **exact** — Re-arm or take over only on the states below; the scripts admit or refuse, never your judgement.

@@ -21,6 +21,7 @@ import {
 import { DRIVE_EXIT } from "../status/terminal-states.ts";
 import { recordCiAttempt } from "./ci-attempt-record.ts";
 import { afterTakeover } from "./ci-repair-pass.ts";
+import { stopFinalCi } from "./failure-stop.ts";
 import { mirrorNow } from "./ledger.ts";
 import { readDriveState } from "./rearm.ts";
 import { type RepairCi, runRepairPass } from "./repair.ts";
@@ -227,7 +228,9 @@ async function stopWithDiagnosis(
   detail: string,
   record: RecordOutcome = reportOutcome,
 ): Promise<number> {
-  return (await record(pr, head, detail)) ? CI_REPAIR_SPENT_EXIT : 1;
+  return (await record(pr, head, detail))
+    ? CI_REPAIR_SPENT_EXIT
+    : stopFinalCi("record CI diagnosis", detail, "tool");
 }
 
 /**
@@ -243,7 +246,12 @@ export async function diagnosedHeadStop(
   record: RecordOutcome = reportOutcome,
 ): Promise<number | null> {
   const prior = await readState(context.pr);
-  if (prior === null) return 1;
+  if (prior === null)
+    return stopFinalCi(
+      "read CI diagnosis",
+      "could not read drive state",
+      "read",
+    );
   const previous = lastDiagnosisAt(prior.ciActions ?? [], head);
   if (
     previous === undefined ||
@@ -306,7 +314,12 @@ export async function diagnoseCi(
   const dir = mkdtempSync(join(tmpdir(), "jig-ci-diagnosis-"));
   const report = join(dir, "report.json");
   try {
-    if (!(await reserveDiagnosis(context.pr, head, names))) return 1;
+    if (!(await reserveDiagnosis(context.pr, head, names)))
+      return stopFinalCi(
+        "reserve CI diagnosis",
+        `could not record and publish the reservation for ${names}`,
+        "tool",
+      );
     console.error(
       `  Running diagnosing CI repair on head ${head} for ${names}.`,
     );
@@ -325,7 +338,12 @@ export async function diagnoseCi(
         head,
         "the pass was not dispatched",
       );
-      if (!recorded) return result.resumed ? 1 : result.code;
+      if (!recorded && result.resumed)
+        return stopFinalCi(
+          "record CI diagnosis",
+          "could not record the skipped pass",
+          "tool",
+        );
       return result.resumed ? "continue" : result.code;
     }
     const receipt = await judgeReceipt(context.pr, readDiagnosis(report));
@@ -388,14 +406,18 @@ async function settleDiagnosis(
     );
   if (result.code === 5) return 5;
   const undiagnosed = await settleUndiagnosed(pr, head, result.code, receipt);
-  if (undiagnosed !== null || !("text" in receipt)) return undiagnosed ?? 1;
+  if (undiagnosed !== null) return undiagnosed;
+  if (!("text" in receipt))
+    return stopFinalCi("read CI diagnosis", INCOMPLETE, "tool");
   const replaced =
     receipt.pushedHead !== undefined && receipt.pushedHead !== head;
   if (result.code !== 0 && !replaced) {
     const detail = `${receipt.text} (pass exit ${result.code}; no replacement head pushed)`;
     if (!receipt.parked) return await stopWithDiagnosis(pr, head, detail);
     // The decision the receipt names stays open: hand it back, not a failure.
-    return (await reportOutcome(pr, head, detail)) ? DRIVE_EXIT.HITL_PARKED : 1;
+    return (await reportOutcome(pr, head, detail))
+      ? DRIVE_EXIT.HITL_PARKED
+      : stopFinalCi("record CI diagnosis park", detail, "tool");
   }
   const note = result.code === 0 ? "" : ` (pass exit ${result.code})`;
   return await pushedHeadOutcome(pr, head, receipt, note);
@@ -411,7 +433,12 @@ async function standDownOutcome(
   head: string,
 ): Promise<number | "continue"> {
   const earlier = await standDownsAt(pr, head);
-  if (earlier === null) return 1;
+  if (earlier === null)
+    return stopFinalCi(
+      "read CI diagnosis attempts",
+      "could not read drive state",
+      "read",
+    );
   if (earlier + 1 >= STAND_DOWN_LIMIT)
     return await stopWithDiagnosis(
       pr,
@@ -419,7 +446,9 @@ async function standDownOutcome(
       `The diagnosing pass stood down ${earlier + 1} times on this head without diagnosing it.`,
     );
   const recorded = await recordSkipped(pr, head, STOOD_DOWN, earlier + 1);
-  return recorded ? "continue" : 1;
+  return recorded
+    ? "continue"
+    : stopFinalCi("record CI diagnosis", STOOD_DOWN, "tool");
 }
 
 /** The pass reported that the pull request left the failing head. */
@@ -435,7 +464,13 @@ async function staleHeadOutcome(
       head,
       `the pull request moved to ${current.value.head}`,
     );
-    return recorded ? "continue" : 1;
+    return recorded
+      ? "continue"
+      : stopFinalCi(
+          "record CI diagnosis",
+          `could not record the move to ${current.value.head}`,
+          "tool",
+        );
   }
   return await stopWithDiagnosis(
     pr,
@@ -475,7 +510,13 @@ async function pushedHeadOutcome(
       head,
       `${diagnosis} The pass reported no replacement head pushed.`,
     );
-    return recorded ? exit : 1;
+    return recorded
+      ? exit
+      : stopFinalCi(
+          "record CI diagnosis",
+          "could not record the pass's report of no replacement head",
+          "tool",
+        );
   }
   const current = await readPrSnapshot(pr, null);
   const verified = current.ok && current.value.head === pushedHead;
@@ -486,6 +527,6 @@ async function pushedHeadOutcome(
     `${diagnosis} ${redactReportText(outcome)}`,
   );
   if (current.ok && current.value.state !== "OPEN") return 5;
-  if (!recorded) return 1;
+  if (!recorded) return stopFinalCi("record CI diagnosis", outcome, "tool");
   return verified ? "continue" : exit;
 }
