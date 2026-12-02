@@ -404,6 +404,31 @@ function nextWait(
   return { sinceMs: wait.sinceMs, tier3SinceMs, promotedMs };
 }
 
+/** The tier before patience and promotion: over the bound, overlapping, or neither. */
+function rawTier(evaluation: Evaluation): Tier {
+  if (evaluation.bound !== null) return 3;
+  return evaluation.cost > 0 ? 2 : 1;
+}
+
+/**
+ * When a tier-2 wait's patience ends, its priority's patience times its cost
+ * from when it first waited; `null` for a pickup patience does not move (not
+ * in tier 2, not waiting, promoted or expedited).
+ */
+function patienceEnd(
+  candidate: Candidate,
+  evaluation: Evaluation,
+  raw: Tier,
+  wait: Wait | null,
+  settings: OverlapSettings,
+): number | null {
+  if (raw !== 2 || wait === null || wait.promotedMs !== null) return null;
+  if (settings.expedite.includes(candidate.priority)) return null;
+  return Math.ceil(
+    wait.sinceMs + settings.patienceMs[candidate.priority] * evaluation.cost,
+  );
+}
+
 function place(
   candidate: Candidate,
   rank: number,
@@ -412,18 +437,12 @@ function place(
   nowMs: number,
   settings: OverlapSettings,
 ): Placed {
-  const raw: Tier = evaluation.bound !== null ? 3 : evaluation.cost > 0 ? 2 : 1;
+  const raw = rawTier(evaluation);
   const wait = nextWait(previous, raw, nowMs, settings);
   const expedited = settings.expedite.includes(candidate.priority);
   const promoted = wait?.promotedMs != null;
-  let patienceEndsMs: number | null = null;
-  let patienceSpent = false;
-  if (!expedited && !promoted && raw === 2 && wait !== null) {
-    patienceEndsMs = Math.ceil(
-      wait.sinceMs + settings.patienceMs[candidate.priority] * evaluation.cost,
-    );
-    patienceSpent = nowMs >= patienceEndsMs;
-  }
+  const ends = patienceEnd(candidate, evaluation, raw, wait, settings);
+  const patienceSpent = ends !== null && nowMs >= ends;
   const tier: Tier = expedited || promoted || patienceSpent ? 1 : raw;
   return {
     candidate,
@@ -434,7 +453,7 @@ function place(
     expedited,
     promoted,
     patienceSpent,
-    patienceEndsMs: patienceSpent ? null : patienceEndsMs,
+    patienceEndsMs: patienceSpent ? null : ends,
     wait,
   };
 }
