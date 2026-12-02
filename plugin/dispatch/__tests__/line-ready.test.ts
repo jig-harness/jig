@@ -7,6 +7,8 @@ import { report } from "./line-fixtures.ts";
 function card(n: number): BoardCard {
   return {
     number: n,
+    route: "drive",
+    held: false,
     url: "",
     title: "change",
     head: "a".repeat(40),
