@@ -63,17 +63,23 @@ function recordedHeadRun(
   return run.length === 0 ? null : { head, run };
 }
 
-/** The re-arms attributed to a recorded head or to the independently capped unread tail. */
+/** The re-arms attributed to a recorded head, or to the independently capped unread tail when no recorded run remains. */
 export function notSettledAtHead(
   newest: readonly ReadRecord[],
   head: string,
 ): { head: string; run: ReadRecord[]; last: ReadRecord } | null {
-  const unread = unreadRun(newest);
   const recorded = recordedHeadRun(newest, head);
-  if (unread.length > (recorded?.run.length ?? 0))
-    return { head: UNREAD_HEAD, run: unread, last: unread[0] as ReadRecord };
-  if (recorded === null) return null;
-  return { ...recorded, last: unread[0] ?? (recorded.run[0] as ReadRecord) };
+  if (recorded !== null) {
+    // An unread stop can set the backoff for a known-head run, but never adds
+    // to that run or makes that readable head look capped.
+    const unread = unreadRun(newest);
+    return { ...recorded, last: unread[0] ?? (recorded.run[0] as ReadRecord) };
+  }
+  const unread = unreadRun(newest);
+  if (unread.length === 0) return null;
+  // Without a recorded run, retain the unread evidence without assigning it
+  // to a later readable head.
+  return { head: UNREAD_HEAD, run: unread, last: unread[0] as ReadRecord };
 }
 
 /** The re-arms that may stop `NOT_SETTLED` on one head before the drive is a person's, unless the machine file says otherwise (`not_settled.notify_after`). */

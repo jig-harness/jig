@@ -269,6 +269,22 @@ describe("re-arms that keep stopping NOT_SETTLED on one head", () => {
     expect(pr?.retryAfter).toBeDefined();
   });
 
+  it("does not let a longer unread tail cap a readable head", () => {
+    const unread = notSettled(5);
+    delete unread.evidence.headSha;
+    const records = [
+      notSettledRearm(1, 500),
+      notSettledRearm(2, 400),
+      ...Array.from({ length: NOT_SETTLED_REARMS }, (_, index) =>
+        launch("rearm", factsOf(unread), NOT_SETTLED, 300 - index * 30, {}),
+      ),
+    ];
+    const [known] = settleRepeatedNotSettled([notSettled(6)], records);
+    expect(known?.class).toBe("re-armable");
+    expect(known?.evidence.notSettledHead).toBe(HEAD);
+    expect(known?.evidence.notSettledRearms).toBe(2);
+  });
+
   it("keeps independent unread and known-head runs through pruning", () => {
     const unread = notSettled(4);
     delete unread.evidence.headSha;
