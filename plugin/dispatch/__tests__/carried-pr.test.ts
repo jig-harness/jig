@@ -622,18 +622,34 @@ describe("a claimed item an open pull request carries", () => {
 });
 
 describe("a claimed sibling of a whole-batch question whose anchor an open pull request carries", () => {
-  function carriedBatchPlan(claimed: ClaimedItem[]) {
+  function carriedBatchPlan(
+    claimed: ClaimedItem[],
+    options: {
+      batchItems?: string[];
+      claimedItems?: string[];
+      releasedItems?: string[];
+      continuedItems?: string[];
+      question?: string;
+    } = {},
+  ) {
     const batch = endedPickup(
       "20261114T145000Z-abcdef12",
       "2026-11-14T14:54:00Z",
     );
     Object.assign(batch.record, {
-      batchItems: [{ key: "#12" }, { key: "#13" }, { key: "#14" }],
-      claimedItems: ["#12", "#13", "#14"],
+      batchItems: (options.batchItems ?? ["#12", "#13", "#14"]).map((key) => ({
+        key,
+      })),
+      claimedItems: options.claimedItems ?? ["#12", "#13", "#14"],
+      ...(options.releasedItems === undefined
+        ? {}
+        : { releasedItems: options.releasedItems }),
+      ...(options.continuedItems === undefined
+        ? {}
+        : { continuedItems: options.continuedItems }),
     });
     if (batch.state.kind === "ended")
-      batch.state.exit.said =
-        "Question: Should the batch follow the shared approach?\n";
+      batch.state.exit.said = `Question: ${options.question ?? "Should the batch follow the shared approach?"}\n`;
     const base = input(stalled([pr()], [LIVE]));
     return planPickups({
       ...base,
@@ -675,55 +691,31 @@ describe("a claimed sibling of a whole-batch question whose anchor an open pull 
   });
 
   it("does not raise a question an anchor's continuation has answered", () => {
-    const batch = endedPickup(
-      "20261114T145000Z-abcdef12",
-      "2026-11-14T14:54:00Z",
+    const plan = carriedBatchPlan(
+      [{ key: "#12", title: "issue 12", state: "In Progress" }],
+      {
+        claimedItems: ["#12"],
+        releasedItems: ["#13", "#14"],
+        continuedItems: ["#13", "#14"],
+      },
     );
-    Object.assign(batch.record, {
-      batchItems: [{ key: "#12" }, { key: "#13" }, { key: "#14" }],
-      claimedItems: ["#12"],
-      releasedItems: ["#13", "#14"],
-      continuedItems: ["#13", "#14"],
-    });
-    if (batch.state.kind === "ended")
-      batch.state.exit.said =
-        "Question: Should the batch follow the shared approach?\\n";
-    const base = input(stalled([pr()], [LIVE]));
-    const plan = planPickups({
-      ...base,
-      claimed: [{ key: "#12", title: "issue 12", state: "In Progress" }],
-      launches: [batch],
-      idleSince: new Map([["#12", NOW - 2 * HOUR]]),
-    });
     expect(plan.actions.filter((a) => a.cause === "pickup-question")).toEqual(
       [],
     );
   });
 
   it("surfaces a named question when its named member is carried", () => {
-    const batch = endedPickup(
-      "20261114T145000Z-abcdef12",
-      "2026-11-14T14:54:00Z",
-    );
-    Object.assign(batch.record, {
-      batchItems: [{ key: "#12" }, { key: "#13" }],
-      claimedItems: ["#12", "#13"],
-    });
-    if (batch.state.kind === "ended")
-      batch.state.exit.said = "Question: Should #12 change its scope?\\n";
-    const base = input(stalled([pr()], [LIVE]));
-    const plan = planPickups({
-      ...base,
-      claimed: [
+    const plan = carriedBatchPlan(
+      [
         { key: "#12", title: "issue 12", state: "In Progress" },
         { key: "#13", title: "issue 13", state: "In Progress" },
       ],
-      launches: [batch],
-      idleSince: new Map([
-        ["#12", NOW - 2 * HOUR],
-        ["#13", NOW - 2 * HOUR],
-      ]),
-    });
+      {
+        batchItems: ["#12", "#13"],
+        claimedItems: ["#12", "#13"],
+        question: "Should #12 change its scope?",
+      },
+    );
     expect(plan.quiet).toContainEqual(
       expect.objectContaining({ target: "#12", class: "claimed-carried" }),
     );
