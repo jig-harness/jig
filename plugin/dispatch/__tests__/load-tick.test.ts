@@ -12,6 +12,7 @@ import { afterEach, describe, expect, it } from "bun:test";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts";
+import { thisHost } from "../../shared/liveness.ts";
 import type { LineSnapshot } from "../lib/dashboard-contract.ts";
 import type { TickReceipt } from "../receipts.ts";
 import {
@@ -23,8 +24,14 @@ import {
   type World,
   world,
 } from "./fixtures.ts";
-import { account, machineFile } from "./launch-fixtures.ts";
+import {
+  account,
+  claimed,
+  earlierRecord,
+  machineFile,
+} from "./launch-fixtures.ts";
 import { withOrigin } from "./pickup-fixtures.ts";
+import { UNCONFIRMED_CLEANUP } from "../lib/launch-supervision.ts";
 import type { ReadRecord } from "../lib/launches.ts";
 import { loadState } from "../lib/load.ts";
 import { LOAD_DEFAULTS } from "../lib/load-config.ts";
@@ -68,7 +75,7 @@ function host(w: World, left: number): Record<string, string> {
       lockWaiters: 0,
     }),
   );
-  return { JIG_DISPATCH_LOAD_READING: path };
+  return { JIG_DISPATCH_LOAD_READING: path, LOCK_ROOT: w.root };
 }
 
 function git(w: World, ...args: string[]): void {
@@ -173,6 +180,54 @@ describe("jig dispatch reads the host's load each tick", () => {
     expect(outstandingReservations(records, reading, load)).toBe(1.5 * GIB);
   });
 
+  it("reserves the unrepresented memory of pending and verified live launches", () => {
+    const reading: LoadReading = {
+      ...windowsReading(),
+      platform: "linux",
+      sessions: new Map([
+        ["/alive", 0.5 * GIB],
+        ["/unknown", GIB],
+      ]),
+    };
+    const load = loadState(
+      LOAD_DEFAULTS,
+      reading,
+      { held: 3, capacity: 4 },
+      new Map(),
+    );
+    const process = {
+      ...thisHost(),
+      pid: 123,
+      start: "1",
+      claimedAt: "2026-10-30T20:00:00.000Z",
+    };
+    const cases: Array<[string, ReadRecord["state"], number]> = [
+      ["/pending", { kind: "pending" }, 1.5],
+      ["/alive", { kind: "alive", process }, 1],
+      [
+        "/unknown",
+        {
+          kind: "unknown",
+          reason: UNCONFIRMED_CLEANUP,
+          process,
+          liveProcess: process,
+        },
+        0.5,
+      ],
+    ];
+    for (const [path, state, expectedGiB] of cases) {
+      const records = [
+        {
+          record: { action: "rearm", workspace: { id: path, path } },
+          state,
+        },
+      ] as ReadRecord[];
+      expect(outstandingReservations(records, reading, load)).toBe(
+        expectedGiB * GIB,
+      );
+    }
+  });
+
   it("carries each gauge, the load factor and the gauge that binds on the receipt and the line", async () => {
     const w = fixture(["pickup"]);
     // 1 GiB above the floor: 12.6 GiB used of 13.6 usable, 93%.
@@ -254,6 +309,36 @@ describe("jig dispatch reads the host's load each tick", () => {
     expect(receipt.load?.holds).toEqual([]);
   });
 
+  it("admits a pickup with enforcement when older drive records await cleanup but have no live processes", async () => {
+    const w = fixture(["pickup"], { enforce: true });
+    const dead = { ...thisHost(), pid: 2147483647, start: "1" };
+    for (let i = 0; i < 9; i++) {
+      const id = `20261030T200000Z-0000000${i}`;
+      earlierRecord(w, {
+        id,
+        account: "retired",
+        runtime: "process",
+        pr: 20 + i,
+        workspace: { id, path: join(w.root, id) },
+      });
+      claimed(w, id, {
+        ...dead,
+        claimedAt: "2026-10-30T20:00:00.000Z",
+        supervision: { supervisor: dead, child: dead },
+      });
+    }
+    // Give validation enough slots so memory is the only possible hold here.
+    const receipt = await tick(w, {
+      ...host(w, 12 * GIB),
+      LOCK_STATIC_SLOTS: "1",
+      LOCK_SLOTS: "6",
+    });
+    expect(launches(receipt)).toMatchObject([
+      { action: "pickup", target: "#12", outcome: "launched" },
+    ]);
+    expect(receipt.load?.holds).toEqual([]);
+  });
+
   for (const enforce of [false, true]) {
     it(`admits an idle host without charging a run's execution to lock waiting (enforce=${enforce})`, async () => {
       const w = fixture(["pickup"], { enforce, validation: 0.4 });
@@ -297,6 +382,8 @@ describe("jig dispatch reads the host's load each tick", () => {
     });
     const receipt = await tick(w, {
       ...host(w, 12 * GIB),
+      LOCK_SLOTS: "1",
+      LOCK_STATIC_SLOTS: "1",
       LOCK_TIMEOUT: "10800",
     });
     expect(receipt.load?.binds).toBe("validation");
