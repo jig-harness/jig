@@ -78,6 +78,7 @@
  */
 import { readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
+import { hubOrigin, isHubFingerprint } from "../../hub/host/client.ts";
 import { isMapping, jigHome } from "../../shared/config-layers.ts";
 import { OPEN_LIMIT_MS } from "../../shared/orca-workspace/limits.ts";
 import { failed, ok, type Outcome } from "../../shared/outcome.ts";
@@ -107,8 +108,12 @@ import { type PreflightProbe, preflightSetting } from "./preflight-config.ts";
 import { redriveMax } from "./redrive-config.ts";
 import type { HolderPolicy } from "../../shared/orca-workspace/holder.ts";
 import { HOLDER_KEYS, holderSettings } from "./holder-config.ts";
+import {
+  type ServedPerson,
+  serveDefaults,
+  servedPeople,
+} from "./serve-config.ts";
 import { type StewardSettings, stewardSettings } from "./steward-config.ts";
-import { type ServedPerson, servedPeople } from "./serve-config.ts";
 import { isoFromMs, parseMs } from "../../shared/time.ts";
 import { duration } from "./duration.ts";
 import {
@@ -193,11 +198,18 @@ export interface MachineRepository {
 const SHARED_MEDIA = ["forge"] as const;
 export type SharedMedium = (typeof SHARED_MEDIA)[number];
 
+export interface MachineHub {
+  url: string;
+  fingerprint: string;
+}
+
 export interface MachineConfig {
   runtime?: "orca" | "process";
   process?: ProcessSettings;
   steward?: StewardSettings;
   path: string;
+  /** The hub identity this host enrolled with, pinned by its public-key fingerprint. */
+  hub?: MachineHub;
   /** People authorized by this host, never by a repository overlay. */
   serve?: ServedPerson[];
   /**
@@ -283,6 +295,7 @@ const DEFAULTS = {
 } as const;
 
 const TOP_KEYS = [
+  "hub",
   "runtime",
   "process",
   "steward",
@@ -478,53 +491,6 @@ function repositories(value: unknown): Checked<MachineRepository[]> {
   return distinct(read.value, (r) => r.path, "a repository");
 }
 
-/** `linear:<team>`, or `jira:<site>:<project>` where the site is the https hostname the Jira settings accept (no port), its scheme colon kept. */
-function isTrackerNamespace(key: string): boolean {
-  if (/\s/.test(key)) return false;
-  if (key.startsWith("linear:")) {
-    const team = key.slice("linear:".length);
-    return team !== "" && !team.includes(":");
-  }
-  if (!key.startsWith("jira:")) return false;
-  const rest = key.slice("jira:".length);
-  const split = rest.lastIndexOf(":");
-  if (split < 0) return false;
-  const site = rest.slice(0, split);
-  const project = rest.slice(split + 1);
-  return /^https:\/\/[a-z0-9.-]+$/.test(site) && project !== "";
-}
-
-/**
- * `serve_defaults`: each tracker namespace's default repository, a checkout
- * listed under `repositories`. A namespace is written once, whatever its case.
- */
-function serveDefaults(
-  value: unknown,
-  listed: readonly MachineRepository[],
-): Checked<Record<string, string>> {
-  if (value === undefined || value === null) return ok({});
-  if (!isMapping(value)) return invalid("serve_defaults must be a mapping");
-  const out: Record<string, string> = {};
-  for (const [team, raw] of Object.entries(value)) {
-    const where = `serve_defaults.${team}`;
-    const checkout = path(raw, where);
-    if (!checkout.ok) return checkout;
-    if (!listed.some((r) => r.path === checkout.value))
-      return invalid(
-        `${where} must be a repository listed under repositories: ${checkout.value}`,
-      );
-    const key = team.trim().toLowerCase();
-    if (!isTrackerNamespace(key))
-      return invalid(
-        `${where} must name a tracker namespace as linear:<team> or jira:<site>:<project>`,
-      );
-    if (key in out)
-      return invalid(`serve_defaults lists a tracker namespace twice: ${team}`);
-    out[key] = checkout.value;
-  }
-  return ok(out);
-}
-
 /** Read repository stages together with the machine's session runtime. */
 function machineRepositories(
   top: Record<string, unknown>,
@@ -564,6 +530,8 @@ function parseValues(values: unknown, where: string): Checked<MachineConfig> {
   if (!isMapping(top)) return invalid(`${where} must be a mapping`);
   const known = only(top, TOP_KEYS, where);
   if (!known.ok) return known;
+  const hub = parseMachineHub(top.hub);
+  if (!hub.ok) return hub;
   const serve = servedPeople(top.serve);
   if (!serve.ok) return serve;
   const repos = machineRepositories(top, where);
@@ -582,6 +550,7 @@ function parseValues(values: unknown, where: string): Checked<MachineConfig> {
     ...policy.value,
     ...repos.value,
     path: where,
+    ...(hub.value === undefined ? {} : { hub: hub.value }),
     serve: serve.value,
     serveDefaults: defaults.value,
     ...accounts.value,
@@ -592,6 +561,21 @@ function parseValues(values: unknown, where: string): Checked<MachineConfig> {
     ...timing.value,
     ...shared.value,
   });
+}
+
+function parseMachineHub(value: unknown): Checked<MachineHub | undefined> {
+  if (value === undefined) return ok(undefined);
+  if (!isMapping(value)) return invalid("hub must be a mapping");
+  const known = only(value, ["url", "fingerprint"], "hub");
+  if (!known.ok) return known;
+  const { url, fingerprint } = value;
+  if (typeof url !== "string")
+    return invalid("hub.url must be an absolute HTTPS origin");
+  const parsed = hubOrigin(url);
+  if (!parsed.ok) return invalid(`hub.url: ${parsed.failure.reason}`);
+  if (!isHubFingerprint(fingerprint))
+    return invalid("hub.fingerprint must be a lower-case SHA-256 fingerprint");
+  return ok({ url: parsed.value.origin, fingerprint });
 }
 
 /** The host's credential settings and the accounts validated against them. */

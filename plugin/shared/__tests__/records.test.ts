@@ -305,7 +305,9 @@ describe("the registry", () => {
     for (const kind of [LAUNCH_KIND, HEARTBEAT_KIND])
       expect(recordKind(kind)?.version).toBe(GUARD_VERSION);
     const tables = RECORD_KINDS.filter(
-      (k) => k.table !== undefined && k.at.includes("/dispatch/"),
+      (k) =>
+        k.table !== undefined &&
+        k.at === "~/.local/state/jig/dispatch/state.sqlite",
     );
     expect(tables.length).toBeGreaterThan(0);
     for (const kind of tables) expect(kind.version).toBe(SCHEMA_VERSION);

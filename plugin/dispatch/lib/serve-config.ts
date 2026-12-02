@@ -2,6 +2,7 @@
 import { isMapping } from "../../shared/config-layers.ts";
 import { failed, ok, type Outcome } from "../../shared/outcome.ts";
 import { isGithubLogin } from "../../shared/forge-logins.ts";
+import { path } from "./machine-values.ts";
 
 const TRACKERS = ["github", "linear", "jira"] as const;
 export interface ServedPerson {
@@ -100,4 +101,51 @@ function personName(
     return invalid(`${where}.name is listed twice: ${name}`);
   names.add(name.toLowerCase());
   return ok({ name, fields: item });
+}
+
+/** `linear:<team>`, or `jira:<site>:<project>` where the site is the https hostname the Jira settings accept (no port), its scheme colon kept. */
+function isTrackerNamespace(key: string): boolean {
+  if (/\s/.test(key)) return false;
+  if (key.startsWith("linear:")) {
+    const team = key.slice("linear:".length);
+    return team !== "" && !team.includes(":");
+  }
+  if (!key.startsWith("jira:")) return false;
+  const rest = key.slice("jira:".length);
+  const split = rest.lastIndexOf(":");
+  if (split < 0) return false;
+  const site = rest.slice(0, split);
+  const project = rest.slice(split + 1);
+  return /^https:\/\/[a-z0-9.-]+$/.test(site) && project !== "";
+}
+
+/**
+ * `serve_defaults`: each tracker namespace's default repository, a checkout
+ * listed under `repositories`. A namespace is written once, whatever its case.
+ */
+export function serveDefaults(
+  value: unknown,
+  listed: readonly { path: string }[],
+): Checked<Record<string, string>> {
+  if (value === undefined || value === null) return ok({});
+  if (!isMapping(value)) return invalid("serve_defaults must be a mapping");
+  const out: Record<string, string> = {};
+  for (const [team, raw] of Object.entries(value)) {
+    const where = `serve_defaults.${team}`;
+    const checkout = path(raw, where);
+    if (!checkout.ok) return checkout;
+    if (!listed.some((r) => r.path === checkout.value))
+      return invalid(
+        `${where} must be a repository listed under repositories: ${checkout.value}`,
+      );
+    const key = team.trim().toLowerCase();
+    if (!isTrackerNamespace(key))
+      return invalid(
+        `${where} must name a tracker namespace as linear:<team> or jira:<site>:<project>`,
+      );
+    if (key in out)
+      return invalid(`serve_defaults lists a tracker namespace twice: ${team}`);
+    out[key] = checkout.value;
+  }
+  return ok(out);
 }

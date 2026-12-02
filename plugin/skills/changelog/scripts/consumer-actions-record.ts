@@ -68,6 +68,8 @@ export interface ConsumerActionsRecord {
   schema: number;
   /** Oldest first; only releases with an action or a retraction. */
   releases: RecordedRelease[];
+  /** The latest dated release, including a release with no consumer actions. */
+  latestRelease?: { version: string; date: string };
 }
 
 const COMMENT =
@@ -144,10 +146,14 @@ export function deriveRecord(
   format: Format,
 ): Outcome<ConsumerActionsRecord> {
   const problems: string[] = [];
+  let latestRelease: ConsumerActionsRecord["latestRelease"];
   const releases = blocks(changelog.replace(/\r\n?/g, "\n"), 2).parts.flatMap(
     (part) => {
       const version = releaseVersion(part.title, format);
       if (version === null) return [];
+      const date = / - (\d{4}-\d{2}-\d{2})$/.exec(part.title)?.[1];
+      if (latestRelease === undefined && date !== undefined)
+        latestRelease = { version, date };
       const release = releaseOf(version, part.text, problems);
       return release.actions.length || release.retracts.length ? [release] : [];
     },
@@ -158,7 +164,12 @@ export function deriveRecord(
       `consumer actions the record cannot read:\n  ${problems.join("\n  ")}`,
     );
   releases.sort((a, b) => Bun.semver.order(a.version, b.version));
-  return ok({ $comment: COMMENT, schema: RECORD_SCHEMA, releases });
+  return ok({
+    $comment: COMMENT,
+    schema: RECORD_SCHEMA,
+    ...(latestRelease === undefined ? {} : { latestRelease }),
+    releases,
+  });
 }
 
 /** The width a line of the record keeps to, as JSON formatters lay it out. */
