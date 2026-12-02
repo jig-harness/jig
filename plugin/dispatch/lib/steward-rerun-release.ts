@@ -19,10 +19,13 @@ export function releaseRerunTarget(
   observation: RepoObservation,
   _record: number,
   tag: string,
-): {
-  item: string;
-  forge: Pick<RerunForge, "history" | "comment" | "recheckRelease">;
-} | null {
+):
+  | {
+      item: string;
+      forge: Pick<RerunForge, "history" | "comment" | "recheckRelease">;
+    }
+  | { pending: "tracker-unavailable" }
+  | { refused: string } {
   const { repo, values } = observation.opened;
   const need = () =>
     releaseNeeds(repo.slug, state.root).find((row) => row.tag === tag);
@@ -32,9 +35,17 @@ export function releaseRerunTarget(
   const eligible = (row: typeof current) =>
     row !== undefined && stewardMayRerunRelease(row, policy);
   // A temporarily unavailable tracker is not a release-policy decision. Leave
-  // the proposal pending so the next steward tick can retry it.
-  if (tracker === null || current?.item == null || !eligible(current))
-    return null;
+  // the proposal pending so the next steward tick can retry it. The remaining
+  // cases are durable changes to the release target and must be refused.
+  if (tracker === null) return { pending: "tracker-unavailable" };
+  if (current === undefined)
+    return { refused: "the release need no longer exists" };
+  if (current.item === null)
+    return { refused: "the release need no longer has a tracker item" };
+  if (!eligible(current))
+    return {
+      refused: "the release is no longer eligible for an automatic rerun",
+    };
   const item = current.item;
   const room = () => readRoomMs(state);
   const takeReads = (count: number) =>

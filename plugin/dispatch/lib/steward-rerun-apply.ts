@@ -242,13 +242,24 @@ export async function applyRerunRecord(
   if (record.target.startsWith("Release ")) {
     const tag = record.target.slice("Release ".length);
     const target = releaseRerunTarget(state, observation, kept.id, tag);
-    if (target === null) {
+    if ("pending" in target) {
       observation.opened.report.unplaced.push({
         record: "forge",
         target: record.target,
         reason:
-          "the release rerun proposal remains pending because its tracker or current release need could not be used this tick",
+          "the release rerun proposal remains pending because the tracker could not be used this tick",
       });
+      return;
+    }
+    if ("refused" in target) {
+      refuseStewardRecord(
+        kept.id,
+        {
+          reason: target.refused,
+          facts: `run ${record.run}, ${record.target}`,
+        },
+        state.root,
+      );
       return;
     }
     if (!allowed) {
