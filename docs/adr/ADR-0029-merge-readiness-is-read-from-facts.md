@@ -71,8 +71,11 @@ The forces:
    **drive route** (its drive converged at the head it verified) or the
    **facts route**: no drive verified the head, no drive runs on it or is
    launched on it this tick, and no park, line need or steward need waits
-   on a person. A park on a review thread counts as settled once its thread
-   is resolved; any other park waits for a person's answer. On either
+   on a person. An action a hold label stands down launches nothing and
+   notifies nobody, so it withholds nothing. A park on a review thread
+   counts as settled once its thread is resolved, and the notification the
+   plan sends of a parked drive withholds nothing beyond its parks; any
+   other park waits for a person's answer. On either
    route the head must have no conflict, every required check green
    (required as the base branch's protection and rulesets say, or as
    `ci.required_checks` lists), no unresolved thread, not be a draft, and
@@ -93,9 +96,12 @@ The forces:
 5. **Withdrawn only on its own facts.** The tick withdraws the label at the
    first tick at which a fact stops holding: a push, a conflict, a failed
    required check, a new unresolved thread, a new park, a return to draft,
-   a drive that starts. A pull request that only falls behind its base, or
-   waits on an approval the forge requires, stays in Ready to merge and
-   keeps it.
+   a drive that starts. After a push, only a read of the new head that
+   places it in Ready to merge again keeps it: a new head whose checks
+   still run, or whose mergeability the forge still computes, has not
+   earned it. A pull request that only falls behind its base (the one in
+   update next, and those in Coming behind it), or waits on an approval the
+   forge requires, keeps it.
 6. **No answer grants nothing.** When the board read is skipped for the
    forge's budget or fails, the tick grants nothing, withdraws only on what
    its listing of pull requests shows (a moved head, a conflict, a draft,

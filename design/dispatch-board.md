@@ -915,9 +915,9 @@ step 4.
   `ready` is withdrawn only when one of its facts stops holding (a push, a
   conflict, a failed required check, a new thread, a new park, a return to
   draft, a drive that starts), never because the base moved: a pull request
-  that only falls behind its base stays in Ready to merge (update next) and
-  keeps the label, and so does one that waits on an approval (approve
-  first). Only a block the board cannot explain (`BLOCKED` for none of the
+  that only falls behind its base stays in Ready to merge (update next), or
+  waits in Coming behind the one in update next, and keeps the label, and
+  so does one that waits on an approval (approve first). Only a block the board cannot explain (`BLOCKED` for none of the
   reasons it reads) puts the card in Needs you and withholds the label.
 - **Updating every branch that is behind.** One pull request at a time is
   updated, by a person, as update next; a repository that wants the rest

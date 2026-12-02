@@ -106,11 +106,14 @@ The tick grants it where every one of these holds on the head:
   required;
 - no drive runs on it, on this clone or another.
 
-A pull request that only falls behind its base keeps the label. `hold` does
-not withhold it; the CI hold label does. The tick withdraws it at the first
-tick at which a fact stops holding: a push to the head, a conflict, a failed
-required check, a new unresolved thread, a new park, a return to draft, or a
-drive that starts. When the tick cannot read the facts (the forge's budget is
+A pull request that only falls behind its base keeps the label, whether it
+is the one to update next or waits behind that one. `hold` does not withhold
+it; the CI hold label does. The tick withdraws it at the first tick at which
+a fact stops holding: a push to the head, a conflict, a failed required
+check, a new unresolved thread, a new park, a return to draft, or a drive
+that starts. After a push, only a read of the new head that finds the facts
+holding again keeps it: a new head whose checks still run, or whose
+mergeability the forge still computes, has not earned it. When the tick cannot read the facts (the forge's budget is
 kept for the drives, or the read fails), it grants nothing, withdraws the
 label only on what its listing of pull requests shows (a moved head, a
 conflict, a draft, an unresolved thread), and otherwise leaves it and reports

@@ -68,6 +68,7 @@ import type { Action, DrivenPr } from "./types.ts";
 import { currentMs, isoFromMs } from "../../shared/time.ts";
 import { carriesSet, hasCommand, type LabelConfig } from "./labels.ts";
 import {
+  type KeptReadiness,
   type ListingFacts,
   readinessCandidate,
   settledOf,
@@ -106,6 +107,8 @@ export interface BoardCard {
   unblocks: number[];
   /** When its drive converged, as its ledger last wrote; on the facts route, when the facts were read. */
   since: string;
+  /** In Coming only because this pull request, also behind its base, is in update next: the predicate places it in Ready to merge. */
+  queuedBehind?: number;
 }
 
 function carriedBoardReview(
@@ -176,21 +179,38 @@ export interface KeptCard {
   key: string;
   head: string;
   atMs: number;
+  /** The head a read last placed it in Ready to merge at; absent once a read places it anywhere else than Ready to merge or still being read. */
+  granted?: string;
   card: BoardCard;
 }
 
-/** The last reading the board kept of one pull request: the head and when; `null` when none is kept. */
+/** The last reading the board kept of one pull request: the head and when, and the head it was last placed in Ready to merge at; `null` when none is kept. */
 export function keptReadiness(
   slug: string,
   number: number,
   io: Pick<BoardIo, "kept"> = realIo,
-): { head: string; atMs: number } | null {
+): KeptReadiness | null {
   const kept = io.kept?.get(slug, number) ?? null;
   return kept === null ||
     typeof kept.head !== "string" ||
     typeof kept.atMs !== "number"
     ? null
-    : { head: kept.head, atMs: kept.atMs };
+    : {
+        head: kept.head,
+        atMs: kept.atMs,
+        granted: typeof kept.granted === "string" ? kept.granted : null,
+      };
+}
+
+/** The head the label holds for after a placement: this head in Ready to merge, the earlier one while still being read, none elsewhere. */
+function grantedAfter(
+  card: BoardCard,
+  head: string,
+  earlier: KeptCard | null,
+): string | undefined {
+  if (card.place === "ready") return head;
+  if (card.place === "stay") return earlier?.granted;
+  return undefined;
 }
 
 /** What the board read reads through, which a test replaces. */
@@ -612,10 +632,16 @@ async function placeAll(
     }
     const facts = read.pulls.get(item.number) as ForgeFacts;
     const card = await placeOne(placing, item, facts);
+    const granted = grantedAfter(
+      card,
+      facts.head,
+      io.kept?.get(input.slug, item.number) ?? null,
+    );
     io.kept?.set(input.slug, item.number, {
       key: item.key,
       head: facts.head,
       atMs: io.now(),
+      ...(granted === undefined ? {} : { granted }),
       card,
     });
     cards.push(card);
@@ -701,6 +727,7 @@ export function oneUpdateNext(cards: BoardCard[]): BoardCard[] {
             says: `behind its base, updated after #${first?.number} in update next`,
             waitsOn: { kind: "waiting", for: `#${first?.number}` },
             command: null,
+            ...(first === undefined ? {} : { queuedBehind: first.number }),
           },
   );
   return [...placed, ...cards.filter((c) => c.lane === null)];

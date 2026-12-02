@@ -34,8 +34,8 @@ import { bookOf, type TickContext } from "./tick-context.ts";
 import { pullRequestHead, pullRequestLabels } from "./forge.ts";
 import type { ForgeRead } from "./tick-forge.ts";
 import type { RepoObservation } from "./tick-observe.ts";
-import type { Action, RepoReport } from "./types.ts";
-import { type BoardRead, keptReadiness } from "./board.ts";
+import type { RepoReport } from "./types.ts";
+import { type BoardIo, type BoardRead, keptReadiness } from "./board.ts";
 import { type ReadyReading, readinessOf } from "./readiness.ts";
 import { currentMs } from "../../shared/time.ts";
 
@@ -64,19 +64,22 @@ export async function projectObserved(
   );
 }
 
-/** Each open pull request's readiness this tick, read after the plan, whose launches and needs withhold it (`readiness.ts`). */
-function readinessMap(
+/**
+ * Each open pull request's readiness this tick, read after the plan, whose
+ * launches and needs withhold it (`readiness.ts`). Only the actions the
+ * tick takes count: one a hold label stood down starts nothing and
+ * notifies nobody.
+ */
+export function readinessMap(
   slug: string,
   forge: Pick<ForgeRead, "open" | "read" | "drives"> & {
     board?: BoardRead | undefined;
   },
-  report: RepoReport,
+  report: Pick<RepoReport, "actions" | "labels">,
+  io?: Pick<BoardIo, "kept">,
 ): Map<number, ReadyReading> {
   const drives = new Map(forge.drives.map((d) => [d.number, d]));
-  const actions = [
-    ...report.actions,
-    ...(report.labels?.held ?? []),
-  ] as Action[];
+  const actions = report.actions;
   const nowMs = currentMs();
   return new Map(
     forge.open
@@ -87,7 +90,7 @@ function readinessMap(
           pr,
           drive: drives.get(pr.number),
           board: forge.board,
-          kept: keptReadiness(slug, pr.number),
+          kept: keptReadiness(slug, pr.number, io),
           actions,
           nowMs,
         }),

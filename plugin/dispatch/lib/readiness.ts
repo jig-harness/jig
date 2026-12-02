@@ -13,8 +13,10 @@
  * other park waits for a person's answer.
  *
  * It withdraws the label at the first tick at which a fact stops holding.
- * A pull request that merely falls behind its base keeps it: the predicate
- * places that one in Ready to merge too (update next). When the board read
+ * After a push only a read of the new head that places it in Ready to merge
+ * keeps it. A pull request that merely falls behind its base keeps it: the
+ * predicate places that one in Ready to merge too (update next, or Coming
+ * behind the one in update next). When the board read
  * gives no answer (skipped for the forge's budget, failed, cut at the
  * tick's bound), nothing is granted, the label is withdrawn only on what the
  * listing itself shows (a moved head, a conflict, a draft, an unresolved
@@ -43,10 +45,13 @@ export interface ReadyReading {
   why: string;
 }
 
-/** What the board read keeps of one pull request between ticks: the head and the time it was read at. */
+/** What the board read keeps of one pull request between ticks. */
 export interface KeptReadiness {
+  /** The head it last read, and when. */
   head: string;
   atMs: number;
+  /** The head a read last placed it in Ready to merge at; `null` once a read places it anywhere else, or when none has. */
+  granted: string | null;
 }
 
 /** A drive that runs: on this clone, or refused because another clone holds it. */
@@ -115,12 +120,15 @@ function listingWithdraws(
   if (pr.mergeable === "CONFLICTING") return "it conflicts with its base";
   if ((pr.unresolvedThreads ?? 0) > 0)
     return `${pr.unresolvedThreads} review thread(s) are unresolved`;
+  // The head the label was granted at, not the last one read: a read at a
+  // new head whose checks still run leaves the head it granted at behind.
+  const granted = kept?.granted ?? null;
   if (
-    kept !== null &&
+    granted !== null &&
     pr.headRefOid !== undefined &&
-    pr.headRefOid !== kept.head
+    pr.headRefOid !== granted
   )
-    return `its head moved (${kept.head.slice(0, 7)}, then ${pr.headRefOid.slice(0, 7)})`;
+    return `its head moved (${granted.slice(0, 7)}, then ${pr.headRefOid.slice(0, 7)})`;
   return null;
 }
 
@@ -170,18 +178,32 @@ export interface ReadinessInput {
   board: BoardRead | undefined;
   /** The last reading the board read kept of it; `null` when none is kept. */
   kept: KeptReadiness | null;
-  /** This tick's actions, the needs among them and the drives it launches. */
+  /** The actions this tick takes, the needs among them and the drives it launches; none a hold stood down. */
   actions: readonly Action[];
   nowMs: number;
 }
 
-/** What the tick's own actions on the pull request withhold: a drive it launches, or a need that waits on a person. */
+/**
+ * What the tick's own actions on the pull request withhold: a drive it
+ * launches, or a need that waits on a person. The notification of a parked
+ * ledger is left out: it repeats the parks `settledOf` already judged, and
+ * the plan sends it whether or not they are settled.
+ */
 function actionWithholds(
   number: number,
   actions: readonly Action[],
+  drive: DrivenPr | undefined,
 ): string | null {
   const target = `PR #${number}`;
-  const mine = actions.filter((a) => a.target === target);
+  const mine = actions.filter(
+    (a) =>
+      a.target === target &&
+      !(
+        drive?.class === "parked" &&
+        a.stage === "notify" &&
+        a.cause === "parked"
+      ),
+  );
   if (mine.some((a) => a.stage === "rearm"))
     return "the dispatcher launches a drive on it";
   const need = mine.find(isNeed);
@@ -190,10 +212,17 @@ function actionWithholds(
     : `a need waits on a person (${need.cause}): ${need.reason}`;
 }
 
-/** The card's verdict: Ready to merge grants, still being read leaves, anything else withdraws. */
+/**
+ * The card's verdict: Ready to merge grants, still being read leaves,
+ * anything else withdraws. A card in Coming only because another one behind
+ * its base is in update next is in Ready to merge by the predicate, and
+ * keeps the label: it falls behind on every merge into the base.
+ */
 function cardVerdict(card: BoardCard): ReadyReading {
   if (card.place === "ready")
     return { verdict: "ready", why: `${card.lane}: ${card.says}` };
+  if (card.queuedBehind !== undefined)
+    return { verdict: "ready", why: `update-next: ${card.says}` };
   if (card.place === "stay") return { verdict: "unknown", why: card.says };
   return { verdict: "not-ready", why: card.says };
 }
@@ -205,7 +234,7 @@ export function readinessOf(input: ReadinessInput): ReadyReading {
   if (listed !== null) return { verdict: "not-ready", why: listed };
   const settled = settledOf(drive, pr);
   if (!settled.met) return { verdict: "not-ready", why: settled.fact };
-  const acted = actionWithholds(pr.number, input.actions);
+  const acted = actionWithholds(pr.number, input.actions, drive);
   if (acted !== null) return { verdict: "not-ready", why: acted };
   if (board === undefined)
     return notRead("the board read did not run", kept, nowMs);

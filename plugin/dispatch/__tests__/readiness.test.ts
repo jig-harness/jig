@@ -23,6 +23,9 @@ import {
 import type { LabelConfig } from "../lib/labels.ts";
 import { type ListingFacts, readinessOf } from "../lib/readiness.ts";
 import { readyOf } from "../lib/line-ready.ts";
+import { planTick } from "../lib/plan.ts";
+import { readinessMap } from "../lib/tick-labels.ts";
+import { planInput } from "./plan-input-fixtures.ts";
 import type {
   Action,
   DrivenPr,
@@ -310,6 +313,76 @@ describe("the readiness label, granted", () => {
   });
 });
 
+describe("the readiness label beside the tick's own plan", () => {
+  it("grants it on a held parked or stale pull request and on a parked one whose parks are settled, and withholds it where the plan launches a drive", async () => {
+    const w = world();
+    const prs = [
+      listed(7, { labels: ["jig:hold", "jig:parked", "jig:driving"] }),
+      listed(8, { labels: ["jig:hold", "jig:stale"] }),
+      listed(9, { labels: ["jig:parked"] }),
+      listed(10, { labels: ["jig:stale"] }),
+    ];
+    const drives = [
+      drive(7, "parked"),
+      drive(8, "stale"),
+      drive(9, "parked"),
+      drive(10, "stale"),
+    ];
+    const held = new Set([7, 8]);
+    const board = await observeBoard(
+      {
+        slug: SLUG,
+        values: { review: { reviewer_app: "example-review" } },
+        drives,
+        open: prs,
+        labels: ON,
+        held,
+        serialized: { held: new Map() },
+        budget: async () =>
+          ({
+            remaining: 4900,
+            limit: 5000,
+            resetAt: "2026-12-01T19:00:00Z",
+          }) as BoardInput["budget"],
+      },
+      w.ioOf(new Map(prs.map((p) => [p.number, forge(p.number)]))),
+    );
+    const plan = planTick(planInput(NOW, { drives, held }));
+    expect(plan.held.map((a) => [a.target, a.stage]).sort()).toEqual([
+      ["PR #7", "notify"],
+      ["PR #8", "rearm"],
+    ]);
+    expect(
+      plan.actions
+        .filter((a) => /^PR #(9|10)$/.test(a.target))
+        .map((a) => [a.target, a.stage]),
+    ).toEqual(
+      expect.arrayContaining([
+        ["PR #9", "notify"],
+        ["PR #10", "rearm"],
+      ]),
+    );
+    const readiness = readinessMap(
+      SLUG,
+      { open: prs, read: new Set(prs.map((p) => p.number)), drives, board },
+      {
+        actions: plan.actions,
+        labels: { held: plan.held } as NonNullable<RepoReport["labels"]>,
+      },
+      w.ioOf(null),
+    );
+    expect([7, 8, 9, 10].map((n) => readiness.get(n)?.verdict)).toEqual([
+      "ready",
+      "ready",
+      "ready",
+      "not-ready",
+    ]);
+    expect(readiness.get(10)?.why).toBe(
+      "the dispatcher launches a drive on it",
+    );
+  });
+});
+
 describe("one predicate", () => {
   it("gives the label, the board's card and the line jig ask reads the same placement", async () => {
     const t = await tick(world(), {
@@ -343,6 +416,37 @@ describe("the readiness label, withdrawn", () => {
       forge: new Map([[7, forge(7, { head: MOVED, checks: [TEST] })]]),
     });
     expect(pushed.change(7)?.remove).toEqual(["jig:ready"]);
+    for (const values of [{ review: { reviewer_app: "example-review" } }, {}]) {
+      const v = world();
+      await tick(v, {
+        prs: [ready()],
+        forge: new Map([[7, forge(7)]]),
+        values,
+      });
+      const running = await tick(v, {
+        prs: [listed(7, { labels: ["jig:ready"], headRefOid: MOVED })],
+        forge: new Map([
+          [
+            7,
+            forge(7, {
+              head: MOVED,
+              checks: [REVIEW, { ...TEST, state: "pending" }],
+            }),
+          ],
+        ]),
+        values,
+      });
+      expect(running.board.cards[0]?.place).toBe("stay");
+      expect(running.readiness.get(7)?.why).toContain("its head moved");
+      expect(running.change(7)?.remove).toEqual(["jig:ready"]);
+      const settled = await tick(v, {
+        prs: [listed(7, { labels: ["jig:ready"], headRefOid: MOVED })],
+        forge: new Map([[7, forge(7, { head: MOVED })]]),
+        values,
+      });
+      expect(settled.readiness.get(7)?.verdict).toBe("ready");
+      expect(settled.change(7)).toBeNull();
+    }
     const conflict = await tick(world(), {
       prs: [listed(7, { labels: ["jig:ready"], mergeable: "CONFLICTING" })],
       forge: new Map([[7, forge(7, { mergeable: "CONFLICTING" })]]),
@@ -354,6 +458,25 @@ describe("the readiness label, withdrawn", () => {
     });
     expect(behind.readiness.get(7)?.verdict).toBe("ready");
     expect(behind.change(7)).toBeNull();
+  });
+
+  it("keeps it on every ready pull request behind its base, the one in update next and the ones in Coming behind it", async () => {
+    const prs = [7, 8, 9].map((n) => listed(n, { labels: ["jig:ready"] }));
+    const t = await tick(world(), {
+      prs,
+      forge: new Map(
+        [7, 8, 9].map((n) => [n, forge(n, { mergeState: "BEHIND" })] as const),
+      ),
+    });
+    expect(t.board.cards.map((c) => c.place).sort()).toEqual([
+      "coming",
+      "coming",
+      "ready",
+    ]);
+    for (const n of [7, 8, 9]) {
+      expect(t.readiness.get(n)?.verdict).toBe("ready");
+      expect(t.change(n)).toBeNull();
+    }
   });
 
   it("withholds it while a required check is pending or failed or the reviewer app's check is missing, not for a failure that is not required", async () => {
