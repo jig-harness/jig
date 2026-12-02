@@ -1,4 +1,5 @@
 /** Dispatch one charged CI-repair pass on a converged head and read its end. */
+import { ok, type Outcome } from "../../../../../shared/outcome.ts";
 import { recordCiAttempt } from "./ci-attempt-record.ts";
 import {
   type CiAttempts,
@@ -11,30 +12,26 @@ import { ciRepairSkillSetting } from "./../overlay.ts";
 import { type RepairCi, runRepairPass } from "./repair.ts";
 import type { DriveRoundContext } from "./round-context.ts";
 import { driverRuntime } from "./runtime.ts";
+import { stopFinalCi } from "./failure-stop.ts";
 
 /**
  * What a CI-repair pass is told beside its detail: the failed runs, the
- * failing commit statuses and the repository's CI-repair skill. `null` once
- * an invalid `ci.repair_skill` has been reported: the drive stops.
+ * failing commit statuses and the repository's CI-repair skill. An invalid
+ * `ci.repair_skill` stops the drive.
  */
 export async function repairChannel(
   pr: string,
   failing: FailingChecks,
-): Promise<RepairCi | null> {
+): Promise<Outcome<RepairCi>> {
   const skill = ciRepairSkillSetting();
-  if (!skill.ok) {
-    console.error(
-      `could not read the CI-repair skill: ${skill.failure.reason}`,
-    );
-    return null;
-  }
+  if (!skill.ok) return skill;
   if (skill.value !== undefined)
     console.error(`  The pass loads the CI-repair skill ${skill.value}.`);
-  return {
+  return ok({
     failedRuns: await failedRunsToTell(pr, failing.runs),
     failedStatuses: failedStatusesToTell(failing.statuses),
     ...(skill.value === undefined ? {} : { repairSkill: skill.value }),
-  };
+  });
 }
 
 /**
@@ -107,8 +104,11 @@ export async function runChargedRepair(
         .length === 0
     )
       return "continue";
-    console.error("the CI-repair pass failed; stopping for /fix-ci by hand.");
-    return 1;
+    return stopFinalCi(
+      "CI repair pass",
+      `the CI-repair pass failed with exit ${repair.code}; stopping for /fix-ci by hand.`,
+      "tool",
+    );
   }
   // Re-gate rather than re-check CI here: a repair that pushed moved the head,
   // which makes every piece of evidence gathered under `reviewedHead` stale,

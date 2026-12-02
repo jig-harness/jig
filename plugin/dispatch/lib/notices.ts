@@ -23,6 +23,7 @@
 import { uniqueLogins } from "../../shared/forge-logins.ts";
 import { createHash } from "node:crypto";
 import type { NoticeDecision, NoticeFields } from "../../chat/channel.ts";
+import { DRIVE_EXIT } from "../../skills/drive-pr/scripts/lib/status/terminal-states.ts";
 import { formatAddress } from "../../shared/address.ts";
 import { shellQuote } from "../../shared/cli.ts";
 import { decisionOf } from "./line-decision.ts";
@@ -322,6 +323,19 @@ export function rearmFailureNotice(
   );
 }
 
+/** A steward proposal to re-run a converged pull request's failed checks that host or repository policy leaves to a person. */
+export function rerunChecksNotice(
+  slug: string,
+  pr: DrivenPr,
+  run: string,
+): Notice {
+  return notice(`${slug} PR #${pr.number} rerun-checks run ${run}`, [
+    `PR #${pr.number} (${pr.title}): the steward proposed re-running the failed jobs of workflow run ${run} once, and host or repository policy leaves that to a person.`,
+    "Re-run the failed jobs if the failure is not the change's, or leave the pull request to its author.",
+    pr.url,
+  ]);
+}
+
 /** A drive stopped on an exit only a person settles, or with no exit at all. */
 export function stopNotice(slug: string, pr: DrivenPr): Notice {
   if (typeof pr.evidence.rearmFailure === "string")
@@ -494,11 +508,15 @@ function silentText(slug: string, pr: DrivenPr): Notice {
 
 /** A stopped drive's key and text. */
 function stopText(slug: string, pr: DrivenPr): Notice {
-  const exit = pr.evidence.exit;
+  const head = pr.evidence.notSettledHead;
+  const exit =
+    typeof head === "string" ? DRIVE_EXIT.NOT_SETTLED : pr.evidence.exit;
   const stop =
     exit === null || exit === undefined ? "with no exit" : `${String(exit)}`;
   return notice(
-    `${slug} PR #${pr.number} stopped ${stop}, ledger generation ${generation(pr)}`,
+    typeof head === "string"
+      ? `${slug} PR #${pr.number} stopped ${stop}, head ${head || "(unread)"}`
+      : `${slug} PR #${pr.number} stopped ${stop}, ledger generation ${generation(pr)}`,
     [
       typeof pr.evidence.probeReason === "string"
         ? `PR #${pr.number} (${pr.title}): ${pr.why}.`

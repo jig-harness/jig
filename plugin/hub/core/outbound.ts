@@ -40,6 +40,11 @@ export interface OutboundAnswer {
   readonly body: unknown;
   /** Whether the system answered "not modified", which costs nothing. */
   readonly notModified: boolean;
+  /**
+   * The next page of a paged list, as a path under the system's API root,
+   * from the answer's `Link` header; absent or null on the last page.
+   */
+  readonly next?: string | null;
 }
 
 /** A call's outcome: its answer, or a failure of one of the closed classes. */

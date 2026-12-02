@@ -324,7 +324,9 @@ jig dispatch attach <record> [--take-over]
 Without `--take-over` it prints the run's worktree, account, stage and how
 long it has run, then the run's output as it is written
 (`~/.local/state/jig/dispatch/runs/<record>/output.log`), until the run
-ends; interrupting it leaves the run going. With `--take-over` it first
+ends. A failed run keeps its bounded output until the dispatcher removes
+the run's directory during retention cleanup. Interrupting attach leaves
+the run going. With `--take-over` it first
 holds the run's pull request or item in the person's name, as
 `jig send <address> hold` does, so no tick starts anything on it; then
 stops the run (a drive through `drives.ts --stop` too, so its ledger reads
@@ -1239,6 +1241,11 @@ the same way. The
 [pull-request labels chapter](protocol/pr-labels.md) lists the state
 and command labels, their writers and their meanings. A state label is a
 view of the ledger; a command label lets a person ask the dispatcher to act.
+`jig:ready` is the merge signal: the dispatcher's run grants it from facts
+read on the pull request's head, whatever route finished it, exactly where
+the board places the pull request in Ready to merge, beside an unchanged
+`jig:converged`
+([readiness label](protocol/pr-labels.md#readiness-label)).
 Read the chapter when filtering pull requests or choosing a command label.
 Every writer reads `dispatch.labels` from the default branch, so all use
 one prefix. A run re-reads the ledger just before writing, and leaves one
@@ -1278,8 +1285,8 @@ label, since that label is its only record of the failure, and
 needs is still missing or outdated after the write. An
 optional workflow, drive-pr's
 [`templates/github/state-labels.yml`](skills/drive-pr/templates/github/state-labels.yml),
-replaces `jig:converged` with `jig:stale` on a push to the pull request,
-without waiting for a run.
+replaces `jig:converged` with `jig:stale` and removes `jig:ready` on a push
+to the pull request, without waiting for a run.
 
 **Adoption** (`dispatch.adopt` in the repository's
 [configuration](CONFIGURATION.md#dispatch), off by default) drives the
@@ -1361,8 +1368,9 @@ stages' results into these outcome classes:
 | stalled | a drive stalled, reached its round limit or was replaced by a takeover |
 | died | a process gone without an exit; a session that ended with no result |
 | refused | a stage's own refusal or a stop it was given |
-| gates failed | a stage that ran to its end without achieving it, or recorded failure |
+| gates failed | a failed gate or continuous integration check, or a stage that recorded failure without more specific evidence |
 | read failed | a stage could not read the state it needs to continue safely |
+| tool failed | a drive recorded a failed tool or driver step, with its step and reason |
 | double claim | an item more than one session joins to (an event row) |
 | unknown | anything else, with its last state |
 

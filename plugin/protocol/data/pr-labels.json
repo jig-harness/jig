@@ -10,7 +10,7 @@
       "required": true,
       "identifies": true,
       "comparedAs": "exact",
-      "description": "state for a label that shows where a pull request's drive or follow-up stands, command for a label a person adds for the dispatcher to act on."
+      "description": "state for a label that shows where a pull request's drive or follow-up stands, readiness for the label the dispatcher's tick grants from the facts read on a pull request's head (the merge signal, carried beside a state), command for a label a person adds for the dispatcher to act on."
     },
     "name": {
       "type": "string",
@@ -26,7 +26,7 @@
       "required": true,
       "identifies": false,
       "comparedAs": "names",
-      "description": "For a state label, who adds it, comma-separated: drive, followup (the follow-up of a merged pull request) and tick (the dispatcher's tick, which corrects every state label that disagrees with the pull request's drive ledger). Null for a command label, which only a person adds."
+      "description": "For a state or readiness label, who adds it, comma-separated: drive, followup (the follow-up of a merged pull request) and tick (the dispatcher's tick, which corrects every state label that disagrees with the pull request's drive ledger, and grants or withdraws the readiness label). Null for a command label, which only a person adds."
     },
     "meaning": {
       "type": "string",
@@ -60,7 +60,7 @@
       "kind": "state",
       "name": "stale",
       "writers": "tick",
-      "meaning": "Its drive converged then went stale, or stopped or parked on a conflict: the dispatcher re-drives it"
+      "meaning": "Its drive went stale once converged, or stopped where the dispatcher re-drives or re-arms it"
     },
     {
       "kind": "state",
@@ -81,6 +81,12 @@
       "meaning": "Merged, and its follow-up failed: a person acts"
     },
     {
+      "kind": "readiness",
+      "name": "ready",
+      "writers": "tick",
+      "meaning": "No conflict, required checks green, no open thread, nothing waits on a person: a person merges"
+    },
+    {
       "kind": "command",
       "name": "drive",
       "writers": null,
@@ -96,7 +102,7 @@
       "kind": "command",
       "name": "hold",
       "writers": null,
-      "meaning": "A person stands the dispatcher down from this pull request"
+      "meaning": "A person stands the dispatcher down from this pull request; its readiness still shows"
     }
   ]
 }

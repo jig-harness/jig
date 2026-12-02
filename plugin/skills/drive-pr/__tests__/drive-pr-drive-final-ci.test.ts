@@ -11,6 +11,7 @@ import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import { expectSpawnExit } from "../../../../lib/test-helpers/expect-spawn-exit.ts";
 import { CI_REPAIR_SPENT_EXIT } from "../scripts/lib/driver/settings.ts";
+import { readProbeStop } from "../scripts/lib/status/probe-stop.ts";
 import type {
   CheckRun as EvidenceCheckRun,
   CommitStatus as EvidenceCommitStatus,
@@ -72,6 +73,9 @@ describe("drive.ts loop control", () => {
     );
     expect(r.stderr).toContain("stopping for /fix-ci");
     expect(r.exitCode).toBe(1);
+    const probe = readProbeStop(r.stderr);
+    expect(probe?.reason).toContain("failing:");
+    expect(probe?.failure).toBeUndefined();
     expect(r.stderr).not.toContain("RAN_THE_PASS");
   });
 

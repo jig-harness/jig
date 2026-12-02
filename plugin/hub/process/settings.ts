@@ -16,6 +16,10 @@
  *   listen: [127.0.0.1:7461, 100.101.102.103:7461]
  * webhooks:
  *   listen: 127.0.0.1:7462            # where the tunnel forwards /webhooks/
+ *   github:                           # take the GitHub App's deliveries
+ *     app: { id: 123456, private_key: ~/.jig/hub/secrets/github-app.pem }
+ *   linear:                           # take the Linear application's
+ *     queues: [ENG, OPS]              # the served teams, by key
  * feed:
  *   socket: ~/.jig/hub-feed/feed.sock # or listen: 127.0.0.1:7463 with secret
  *   group: jig-front
@@ -30,6 +34,11 @@
  * request. The feed's default socket sits outside the hub's own directory,
  * which stays the hub user's alone, so the front's group can be let
  * through to it (`host-paths.ts`).
+ *
+ * A webhook source is served when `webhooks` names it. Its secrets sit in
+ * the hub's own directory, `~/.jig/hub/secrets/webhook-<source>`
+ * (`webhook-secrets.ts`), so a rotation needs no restart; the App's
+ * private key is a PEM file the settings name, mode 0600.
  */
 import { lstatSync, readFileSync, type Stats } from "node:fs";
 import { homedir } from "node:os";
@@ -62,7 +71,25 @@ export interface HubSettings {
   readonly host: readonly ListenAddress[];
   /** Where the webhook listener listens. */
   readonly webhooks: ListenAddress;
+  /** The webhook sources served, each `null` when the settings name it not. */
+  readonly webhookSources: WebhookSources;
+  /** The directory of the webhook secrets: `~/.jig/hub/secrets`. */
+  readonly secrets: string;
   readonly feed: FeedListen;
+}
+
+/** The hub's GitHub App: its id and its private key's PEM file. */
+export interface GithubAppSettings {
+  readonly id: number;
+  readonly privateKey: string;
+}
+
+/** The webhook sources the settings name. */
+export interface WebhookSources {
+  /** GitHub deliveries; `app` is null when no App is set, which leaves the redrive off. */
+  readonly github: { readonly app: GithubAppSettings | null } | null;
+  /** Linear deliveries, for the served teams' issues. */
+  readonly linear: { readonly queues: readonly string[] } | null;
 }
 
 export type SettingsFailureCode = "unreadable" | "invalid" | "exposed";
@@ -215,15 +242,90 @@ function hostAddresses(
 function webhookAddress(
   values: Record<string, unknown>,
   file: string,
-): Checked<ListenAddress> {
-  const webhooks = section(values, "webhooks", ["listen"], file);
+): Checked<{ listen: ListenAddress; sources: WebhookSources }> {
+  const webhooks = section(
+    values,
+    "webhooks",
+    ["listen", "github", "linear"],
+    file,
+  );
   if (!webhooks.ok) return webhooks;
-  return boundedAddress(
+  const listen = boundedAddress(
     webhooks.value.listen ?? `127.0.0.1:${DEFAULT_WEBHOOK_PORT}`,
     "webhooks.listen",
     file,
     false,
   );
+  if (!listen.ok) return listen;
+  const github = githubSource(webhooks.value, file);
+  if (!github.ok) return github;
+  const linear = linearSource(webhooks.value, file);
+  if (!linear.ok) return linear;
+  return ok({
+    listen: listen.value,
+    sources: { github: github.value, linear: linear.value },
+  });
+}
+
+/** `webhooks.github.app`: the App's id and its private key's file. */
+function githubApp(app: unknown, file: string): Checked<GithubAppSettings> {
+  if (!isMapping(app))
+    return invalid(file, "webhooks.github.app must be a mapping");
+  const extra = unknownKeys(
+    app,
+    ["id", "private_key"],
+    "webhooks.github.app",
+    file,
+  );
+  if (!extra.ok) return extra;
+  const id = app.id;
+  if (typeof id !== "number" || !Number.isSafeInteger(id) || id <= 0)
+    return invalid(
+      file,
+      "webhooks.github.app.id must be the App's id, a whole number",
+    );
+  const key = pathValue(
+    app.private_key,
+    "webhooks.github.app.private_key",
+    file,
+  );
+  return key.ok ? ok({ id, privateKey: key.value }) : key;
+}
+
+/** `webhooks.github`: served when named, with the App when `app` is set. */
+function githubSource(
+  webhooks: Record<string, unknown>,
+  file: string,
+): Checked<WebhookSources["github"]> {
+  if (!("github" in webhooks)) return ok(null);
+  const github = section(webhooks, "github", ["app"], file);
+  if (!github.ok) return github;
+  const { app } = github.value;
+  if (app === undefined || app === null) return ok({ app: null });
+  const parsed = githubApp(app, file);
+  return parsed.ok ? ok({ app: parsed.value }) : parsed;
+}
+
+/** `webhooks.linear`: served when named, for the teams `queues` lists by key. */
+function linearSource(
+  webhooks: Record<string, unknown>,
+  file: string,
+): Checked<WebhookSources["linear"]> {
+  if (!("linear" in webhooks)) return ok(null);
+  const linear = section(webhooks, "linear", ["queues"], file);
+  if (!linear.ok) return linear;
+  const queues = linear.value.queues ?? [];
+  if (
+    !Array.isArray(queues) ||
+    !queues.every(
+      (key) => typeof key === "string" && /^[A-Za-z0-9]+$/.test(key),
+    )
+  )
+    return invalid(
+      file,
+      "webhooks.linear.queues must list the served Linear teams by key (ENG)",
+    );
+  return ok({ queues: queues.map((key: string) => key.toUpperCase()) });
 }
 
 /** A feed on loopback, with the secret the front adds. */
@@ -328,7 +430,9 @@ export function parseHubSettings(
     user,
     database: database.value,
     host: host.value,
-    webhooks: webhooks.value,
+    webhooks: webhooks.value.listen,
+    webhookSources: webhooks.value.sources,
+    secrets: join(hubHome(env), "secrets"),
     feed: feed.value,
   });
 }

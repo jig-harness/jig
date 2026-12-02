@@ -31,6 +31,9 @@ export interface BacklogInput {
   actions: readonly Action[];
   running: readonly Running[];
   drives: readonly DrivenPr[];
+  ciStates?: ReadonlyMap<number, string | undefined>;
+  /** The open pull requests whose head has a failing check, as the forge listing read it. */
+  failing?: ReadonlySet<number>;
   /** The pull requests a person's hold label keeps every stage off. */
   held: ReadonlySet<number>;
   /** The queued items the observe phase already read. */
@@ -135,13 +138,32 @@ function needMembers(
   return { members, needs, framed };
 }
 
-function rearmMembers(input: BacklogInput): BacklogMember[] {
+function recoveryMembers(input: BacklogInput): BacklogMember[] {
   return input.drives
     .filter((pr) => rearmableBySteward(pr, input.held.has(pr.number)))
     .map((pr) => ({
-      kind: "rearm",
+      kind: pr.stewardRedrive === undefined ? "rearm" : "redrive",
       target: `PR #${pr.number}`,
-      facts: factsOf(pr),
+      facts:
+        pr.stewardRedrive === undefined
+          ? factsOf(pr)
+          : `${pr.stewardRedrive.change}: ${factsOf(pr)}, check rollup ${input.ciStates?.get(pr.number) ?? "unread"}`,
+    }));
+}
+
+/** A converged drive whose head now fails a check: a candidate for one re-run of its failed jobs. */
+function rerunMembers(input: BacklogInput): BacklogMember[] {
+  return input.drives
+    .filter(
+      (pr) =>
+        pr.class === "done" &&
+        !input.held.has(pr.number) &&
+        input.failing?.has(pr.number) === true,
+    )
+    .map((pr) => ({
+      kind: "rerun-checks",
+      target: `PR #${pr.number}`,
+      facts: `head ${pr.head}, check rollup ${input.ciStates?.get(pr.number) ?? "unread"}`,
     }));
 }
 
@@ -176,7 +198,8 @@ export function stewardBacklog(input: BacklogInput): Backlog {
   const needs = needMembers(input);
   const members = [
     ...needs.members,
-    ...rearmMembers(input),
+    ...recoveryMembers(input),
+    ...rerunMembers(input),
     ...resumeMembers(input),
     ...facetMembers(input),
     ...causeMembers(

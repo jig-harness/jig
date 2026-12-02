@@ -99,17 +99,22 @@ export function wrapperReport(
   return sessionWrapperReport(record, seen, submitted);
 }
 
+const PROBE_CAUSE = {
+  read: "environment",
+  quota: "environment",
+  tool: "tool-failed",
+} as const;
+
 function driveWrapperReport(seen: SeenEnd | null): ClosingReport | null {
   const probe = readProbeStop(seen?.output ?? "");
   if (probe === null || probe.code !== seen?.code) return null;
   const named = driveExitReport(probe.code);
   if (named === null) return null;
+  const failure = probeFailure(probe);
   return report(
-    `Status probe stopped the drive at exit ${probe.code} (${probe.state}): ${probe.reason}`,
+    `The drive stopped at exit ${probe.code} (${probe.state}): ${probe.reason}`,
     named.report.next,
-    probeFailure(probe) === null
-      ? (named.report.cause ?? "unknown")
-      : "environment",
+    failure === null ? (named.report.cause ?? "unknown") : PROBE_CAUSE[failure],
   );
 }
 

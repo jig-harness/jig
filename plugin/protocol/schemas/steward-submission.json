@@ -38,6 +38,54 @@
         "type": "object",
         "properties": {
           "kind": {
+            "const": "redrive"
+          },
+          "target": {
+            "type": "string",
+            "pattern": "^PR #[1-9]\\d{0,3995}$",
+            "maxLength": 4000
+          },
+          "class": {
+            "const": "flake"
+          },
+          "reason": {
+            "type": "string",
+            "pattern": "^(?=[\\s\\S]*\\S)[\\s\\S]{1,4000}$",
+            "maxLength": 4000
+          }
+        },
+        "required": ["kind", "target", "class", "reason"],
+        "additionalProperties": false
+      },
+      {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "const": "rerun-checks"
+          },
+          "target": {
+            "type": "string",
+            "pattern": "^PR #[1-9]\\d{0,3995}$",
+            "maxLength": 4000
+          },
+          "run": {
+            "type": "string",
+            "pattern": "^[1-9]\\d{0,14}$",
+            "maxLength": 15
+          },
+          "reason": {
+            "type": "string",
+            "pattern": "^(?=[\\s\\S]*\\S)[\\s\\S]{1,4000}$",
+            "maxLength": 4000
+          }
+        },
+        "required": ["kind", "target", "run", "reason"],
+        "additionalProperties": false
+      },
+      {
+        "type": "object",
+        "properties": {
+          "kind": {
             "const": "resume"
           },
           "record": {

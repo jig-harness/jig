@@ -120,6 +120,13 @@ writer left, or a repository declaration:
   mailbox, foreground waits, intent chains, refocus state).
 - **`jig-scratch`**: `.context/scratch/`, where Jig's procedures write the
   files they never need again.
+- **`process-context`**: ignored content under `.context/` in a checkout
+  owned by the dispatched process runtime. This covers loose working files
+  and directories. Retained paths are `.context/unfiled/` for failed tracker
+  writes, `.context/facet-move/` for rollback records, and
+  `.context/scout-findings.md` for findings awaiting a tracker comment. These
+  paths keep a dispatched checkout in place, including when a legacy
+  archive would otherwise allow removal.
 - **`drive-handoff`**: a drive's handoff (`.context/pr-drive-<PR>.md`) that
   carries the machine block the drive writes in its first lines. Its
   narrative part is the drive's notes on rounds of a pull request that is
@@ -133,9 +140,8 @@ writer left, or a repository declaration:
 - **`empty`**: a directory with nothing in it.
 
 A link is never followed for a mark, so a link named like a marked
-directory, or a tag that is a link, marks nothing. Anything else under
-`.context/`, such as a facet move's record a procedure tells a person to
-keep, still vetoes. The
+directory, or a tag that is a link, marks nothing. Ignored content outside
+these rules needs preservation proof. The
 receipt's `details.setAside` lists each path a rule set aside with its rule,
 and `details.rebuildable` the dependency directories.
 
@@ -727,8 +733,12 @@ naming why: `code` is `configuration` for a gc setting the run refuses (exit 2) 
 records `completed: true` and expires with the rest. A receipt without
 `failure` planned its kinds.
 
-The installed job runs daily, reports by default, and collects on the
-configured weekday or under configured disk pressure. It uses launchd on
+The installed job reports daily and collects on the configured weekday
+(Sunday by default), or on any day when free space on the home filesystem
+falls below `gc.min_free_bytes` (400 GiB by default). Set the threshold to
+`0` for weekday-only collection. The same schedule applies to worktrees
+with merged or closed pull requests, and every collection still requires
+the kind's removal proofs. The job uses launchd on
 macOS, a systemd user timer on Linux where available, and cron otherwise.
 The job records its environment and the path of Bun, but not the plugin
 copy's, which changes with each release. It runs a launcher that install

@@ -168,44 +168,63 @@ describe("a failed re-arm", () => {
     expect(action?.notice?.text).not.toContain("Close and reopen");
   }, 120_000);
 
-  it("keeps the probe's read failure in the re-arm outcome and need", async () => {
-    const w = fixture(HEAD_SHA);
-    const probe = {
-      code: DRIVE_EXIT.INDETERMINATE,
-      state: "INDETERMINATE",
-      failure: "read",
-      reason: "cannot enumerate review threads on #7",
-    };
-    writeFileSync(
-      join(w.dir, "drive-stderr"),
-      `drive.ts: status probe stopped: ${JSON.stringify(probe)}\n`,
-    );
-    await rearmed(w);
+  it.each([
+    [
+      "read",
+      "INDETERMINATE",
+      "cannot enumerate review threads on #7",
+      "read failed",
+      "environment",
+    ],
+    [
+      "tool",
+      "FINAL_CI_FAILURE",
+      "ci-hold.ts final-ready: could not start",
+      "tool failed",
+      "tool-failed",
+    ],
+  ] as const)(
+    "keeps a %s failure in the re-arm outcome and need",
+    async (failure, state, reason, cls, cause) => {
+      const w = fixture(HEAD_SHA);
+      const probe = {
+        code: DRIVE_EXIT.INDETERMINATE,
+        state,
+        failure,
+        reason,
+      };
+      writeFileSync(
+        join(w.dir, "drive-stderr"),
+        `drive.ts: status probe stopped: ${JSON.stringify(probe)}\n`,
+      );
+      await rearmed(w);
 
-    const second = await tick(w);
-    const [need] = second.repos[0]?.actions ?? [];
-    expect(need?.notice?.text).toContain(probe.reason);
-    const row = readRows(undefined, undefined, dispatchState(w)).find(
-      (entry) => entry.kind === "ended",
-    );
-    expect(row).toMatchObject({
-      class: "read failed",
-      by: "wrapper",
-      concluded: expect.stringContaining(probe.reason),
-      cause: "environment",
-    });
-    expect(row?.reason).toContain(`${probe.state}: ${probe.reason}`);
-    expect(JSON.stringify(row)).not.toContain("no handoff was recorded");
+      const second = await tick(w);
+      const [need] = second.repos[0]?.actions ?? [];
+      expect(need?.notice?.text).toContain(probe.reason);
+      const row = readRows(undefined, undefined, dispatchState(w)).find(
+        (entry) => entry.kind === "ended",
+      );
+      expect(row).toMatchObject({
+        class: cls,
+        by: "wrapper",
+        concluded: expect.stringContaining(probe.reason),
+        cause,
+      });
+      expect(row?.reason).toContain(`${probe.state}: ${probe.reason}`);
+      expect(JSON.stringify(row)).not.toContain("no handoff was recorded");
 
-    const asked = await w.dispatch(
-      ["ask", `drive@${SLUG}#7`],
-      fileURLToPath(new URL("../../jig.ts", import.meta.url)),
-    );
-    expectSpawnExit(asked, 0);
-    expect(
-      asked.stdout.split("\n").find((line) => line.includes("last.run")),
-    ).toContain(probe.reason);
-  }, 120_000);
+      const asked = await w.dispatch(
+        ["ask", `drive@${SLUG}#7`],
+        fileURLToPath(new URL("../../jig.ts", import.meta.url)),
+      );
+      expectSpawnExit(asked, 0);
+      expect(
+        asked.stdout.split("\n").find((line) => line.includes("last.run")),
+      ).toContain(probe.reason);
+    },
+    120_000,
+  );
 
   const changes: Array<[string, (w: World) => void]> = [
     [

@@ -404,6 +404,137 @@ changes are marked **Breaking** and say what a consumer changes.
 - M0's skill-invocation fallback gate recognizes generated-file exemption banners
   within the first 5 lines after a leading frontmatter block of any length.
 
+## [0.347.0] - 2026-12-02
+
+### Added
+
+- The steward can propose `rerun-checks` for a converged pull request whose head now fails a check, naming the failed workflow run. The tick re-runs that run's failed jobs once (the forge also re-runs the jobs that depend on them), only when the run's commit is still the pull request's head and the forge shows the failure passes (each failed job passed on the base or another run of the head, or the CI-infrastructure classifier reads the failed log as the infrastructure's), and posts a fixed comment naming the run and how to reverse it. A host opts in by adding `rerun-checks` to `steward.remit`, under an `unattended` or `wide` autonomy ceiling; otherwise the proposal becomes a need for a person. See [the steward records chapter](plugin/protocol/steward-records.md). **Consumer action:** none.
+
+## [0.346.0] - 2026-12-02
+
+### Added
+
+- `jig:ready` is the merge signal: where the pull request state labels are
+  on (`dispatch.labels.enabled`), the dispatcher's tick grants it from facts
+  read on a pull request's head, whatever route finished it (a converged
+  drive, or work finished by hand): no conflict, every required check green,
+  no unresolved review thread, no park or need waiting on a person, not a
+  draft, the named reviewer app's check on the head neither missing nor
+  failed, and no drive running. It is exactly the dispatch board's Ready to
+  merge, which `jig ask` and the merge-ready announcement read too, and the
+  board's cards name the route. It is withdrawn when a fact stops holding (a
+  push, a conflict, a failed required check, a new thread or park, a return
+  to draft), never because the pull request only fell behind its base.
+  `jig:converged` is unchanged and still means only that the drive
+  converged; a pull request a drive finished carries both
+  ([labels chapter](plugin/protocol/pr-labels.md#readiness-label),
+  [ADR-0029](docs/adr/ADR-0029-merge-readiness-is-read-from-facts.md)).
+  **Consumer action:** advised at instructions. Merge from `jig:ready` rather
+  than `jig:converged`; a repository that copied drive-pr's optional
+  `state-labels.yml` workflow copies it again, so a push removes `jig:ready`
+  before the next tick. **Detect:** `file:.github/workflows/state-labels.yml`,
+  `text:jig:converged`.
+
+### Changed
+
+- A person's `jig:hold` label means only "don't drive": it no longer keeps a
+  pull request out of the board's Ready to merge, and the card shows it as a
+  fact. On a held pull request the tick adds no `jig:stale` and no
+  `jig:driving` that no live drive backs, and granting `jig:ready` removes
+  `jig:parked`, `jig:stale` and `jig:driving`. **Consumer action:** none.
+- A drive the dispatcher re-arms is labelled `jig:stale` (the dispatcher
+  re-drives or re-arms it), never `jig:driving`, which a live drive alone
+  backs. `jig:converged` turns blue; green is `jig:ready`'s alone, and
+  `jig dispatch labels --yes` updates the colors. **Consumer action:** none.
+- A failing check that is not required no longer keeps a pull request out of
+  Ready to merge where the forge lets it merge (`UNSTABLE`), and
+  `ci.required_checks`, where it is set, decides which checks are required
+  there as it does for the drive. **Consumer action:** none.
+
+### Fixed
+
+- Read current readiness facts before announcing or labelling a pull request ready, keep readiness withheld when required checks cannot be established, and show a facts-route ready card in `jig ask` even without a drive ledger. **Consumer action:** none.
+
+## [0.345.3] - 2026-12-02
+
+### Fixed
+
+- When a drive repeatedly stops while waiting for review or CI, the dispatcher's notice identifies what the drive was waiting for. A temporary unreadable head or an intervening recovery launch no longer drops the count for the same head.
+- Unread launch records no longer count against a later pull request head, and cancelled-CI recovery stops report the read's actual attempt count, including a rate limit that was not retried.
+
+## [0.345.2] - 2026-12-02
+
+### Fixed
+
+- When a batch pickup stops on a question about a named item, claimed siblings that the question omits wait on the named item’s decision. Settling the question releases those siblings from the batch without asking for separate decisions.
+
+## [0.345.1] - 2026-12-02
+
+### Fixed
+
+- A drive that stops during final CI records the failed step and its error in
+  the driver log and stop record. Dispatch distinguishes read and tool failures
+  from failed gates and keeps the bounded output log of unsuccessful runs until
+  garbage collection.
+
+## [0.345.0] - 2026-12-02
+
+### Added
+
+- The dispatcher can grant one extra drive at the same pull request head when
+  the ordinary CI re-drive is spent and the forge shows a passing run for
+  the failing check. Enable it with `steward.remit: [redrive]` on the owner
+  host and an unattended or wide repository autonomy ceiling. The recovery
+  budget and a limit of three extra drives per repository per week apply.
+
+## [0.344.1] - 2026-12-02
+
+### Fixed
+
+- Scheduled garbage collection can now retire finished process-runtime worktrees that contain ignored working files under `.context/`. Records for failed tracker writes, facet restoration, and unposted scout findings still keep the worktree in place.
+- Scheduled garbage collection collects on any day when the home filesystem has less than 400 GiB available by default. Set `gc.min_free_bytes` to `0` for collection on the configured weekday only.
+
+## [0.344.0] - 2026-12-02
+
+### Added
+
+- The hub takes signed webhooks from its GitHub App and its Linear
+  application on `/webhooks/github` and `/webhooks/linear`, for the sources
+  its settings name (`webhooks.github`, `webhooks.linear.queues`). Each
+  delivery's signature is verified before anything in it is read, its body
+  is at most 25 MiB, each source sends at most 100 a second (429 above
+  it), and a Linear delivery more than a minute old is refused. A delivery
+  is admitted once by its id and acknowledged at once; one whose body the
+  hub already holds changes nothing. A Linear delivery for an issue outside
+  every served team, or naming no team, is dropped, unless the hub holds
+  the issue (keeps a body for it): a move out is then kept as the issue's
+  departure with its content cleared. Each repository, and the directory,
+  holds at most 100 MiB of delivery bodies; a delivery past that is
+  admitted by its id alone and marked to be read from its source instead.
+- With a GitHub App configured (`webhooks.github.app`), the hub reads the
+  App's delivery log every 10 minutes, back to where its last run reached
+  less 15 minutes and never past GitHub's 3 days, and asks GitHub to
+  resend each delivery that failed or timed out and that it has not
+  admitted, at most 3 times a delivery. The hub writes nothing else on
+  GitHub or Linear.
+- `jig hub rotate webhook <source>` adds a fresh secret beside the live one
+  and prints it once; `--secret-stdin` adds the secret the sender made
+  (Linear makes a webhook's own) from standard input instead. The hub
+  takes either while both are live, so a rotation drops no delivery, and
+  `--finish` drops the older. The secrets
+  live in `~/.jig/hub/secrets/`, mode 0700 and 0600, and the running hub
+  reads a rotation without a restart.
+- `jig doctor hub` checks each served source's secrets file, the App's
+  permissions (read-only, never Contents), the App's webhook subscription
+  from its delivery log, and a signed `ping` sent to the running hub's
+  webhook listener. [plugin/hub/README.md](plugin/hub/README.md) covers
+  creating the App and the Linear application, and publishing only
+  `/webhooks/` through Cloudflare Tunnel or Tailscale Funnel.
+
+### Fixed
+
+- When the dispatcher refuses a steward rearm proposal, it records the reason in the tick receipt and shows it to the next steward pass while the drive facts still match.
+
 ## [0.343.0] - 2026-12-01
 
 ### Added
@@ -12320,7 +12451,15 @@ warns.**
 - First packaged release of the `resolve-review-comments` skill, installed per
   worktree from a pinned release.
 
-[Unreleased]: https://github.com/jig-harness/jig/compare/v0.343.0...HEAD
+[Unreleased]: https://github.com/jig-harness/jig/compare/v0.347.0...HEAD
+[0.347.0]: https://github.com/jig-harness/jig/compare/v0.346.0...v0.347.0
+[0.346.0]: https://github.com/jig-harness/jig/compare/v0.345.3...v0.346.0
+[0.345.3]: https://github.com/jig-harness/jig/compare/v0.345.2...v0.345.3
+[0.345.2]: https://github.com/jig-harness/jig/compare/v0.345.1...v0.345.2
+[0.345.1]: https://github.com/jig-harness/jig/compare/v0.345.0...v0.345.1
+[0.345.0]: https://github.com/jig-harness/jig/compare/v0.344.1...v0.345.0
+[0.344.1]: https://github.com/jig-harness/jig/compare/v0.344.0...v0.344.1
+[0.344.0]: https://github.com/jig-harness/jig/compare/v0.343.0...v0.344.0
 [0.343.0]: https://github.com/jig-harness/jig/compare/v0.342.2...v0.343.0
 [0.342.2]: https://github.com/jig-harness/jig/compare/v0.342.1...v0.342.2
 [0.342.1]: https://github.com/jig-harness/jig/compare/v0.342.0...v0.342.1

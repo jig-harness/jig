@@ -16,6 +16,7 @@ import { closeStateDb, stateDb } from "../lib/state.ts";
 import {
   forgetStewardRun,
   keepStewardRun,
+  memberKey,
   recordBelongsToDigest,
   type StewardDigest,
 } from "../lib/steward.ts";
@@ -137,7 +138,7 @@ function stateAt(root: string, records: ReadRecord[] = []): ApplyArgs[0] {
 
 function observation(actions: Action[]): ApplyArgs[1] {
   return {
-    forge: { ok: true, drives: [] },
+    forge: { ok: true, drives: [], open: [] },
     drives: [],
     held: new Set(),
     tracked: { pickups: [] },
@@ -291,6 +292,44 @@ describe("the steward's trigger", () => {
       unjudged: 1,
     });
   });
+});
+
+test("a spent ordinary CI re-drive is offered for flake review", () => {
+  const drive = {
+    number: 12,
+    title: "Checks",
+    url: "https://example.test/pull/12",
+    head: "head",
+    class: "needs-person",
+    why: "CI recovery spent its ordinary re-drive",
+    evidence: { exit: 21 },
+    stewardRedrive: {
+      cause: "CI recovery spent",
+      change: "head head, stopped 21",
+      mechanicalStop: "ci-repair",
+    },
+  } as const;
+
+  const failing = {
+    ...input([]),
+    drives: [drive],
+    ciStates: new Map([[12, "failure"]]),
+  };
+  const backlog = stewardBacklog(failing);
+  const judged = new Set(backlog.members.map(memberKey));
+  expect(stewardTrigger(backlog.members, judged).kind).toBe("judged");
+  const passing = stewardBacklog({
+    ...failing,
+    ciStates: new Map([[12, "success"]]),
+  });
+  expect(stewardTrigger(passing.members, judged).kind).toBe("due");
+  expect(backlog.members).toMatchObject([
+    { kind: "redrive", target: "PR #12" },
+  ]);
+  expect(
+    stewardBacklog({ ...input([]), drives: [drive], held: new Set([12]) })
+      .members,
+  ).toEqual([]);
 });
 
 describe("the judgment backlog's needs", () => {
@@ -469,4 +508,55 @@ describe("a launch that starts no pass", () => {
     keepStewardRun("silent", digest(REPO, [seen]), Date.now(), root);
     expect(judgedMembers(REPO, root).size).toBe(0);
   });
+});
+
+test("a converged drive whose head now fails a check is offered for one re-run of its checks", () => {
+  const drive = {
+    number: 14,
+    title: "Converged",
+    url: "https://example.test/pull/14",
+    head: "abc",
+    class: "done",
+    why: "stopped 0 (converged), still at the verified head",
+    evidence: { exit: 0 },
+  } as const;
+  const failing = {
+    ...input([]),
+    drives: [drive],
+    failing: new Set([14]),
+    ciStates: new Map([[14, "rollup-1"]]),
+  };
+  expect(stewardBacklog(failing).members).toEqual([
+    {
+      kind: "rerun-checks",
+      target: "PR #14",
+      facts: "head abc, check rollup rollup-1",
+    },
+  ]);
+  // Passing checks, or a person's hold, leave nothing to judge.
+  expect(stewardBacklog({ ...failing, failing: new Set() }).members).toEqual(
+    [],
+  );
+  expect(stewardBacklog({ ...failing, held: new Set([14]) }).members).toEqual(
+    [],
+  );
+  // A record may name the drive only while the digest lists it as converged.
+  const record = {
+    kind: "rerun-checks" as const,
+    target: "PR #14",
+    run: "101",
+    reason: "The failed job passed on the base.",
+  };
+  const kept = {
+    ...digest(REPO),
+    drives: [drive] as never,
+    backlog: stewardBacklog(failing).members,
+  };
+  expect(recordBelongsToDigest(record, kept)).toBe(true);
+  expect(
+    recordBelongsToDigest(record, {
+      ...kept,
+      drives: [{ ...drive, class: "stale" }] as never,
+    }),
+  ).toBe(false);
 });
