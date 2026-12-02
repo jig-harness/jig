@@ -37,6 +37,7 @@ export type BacklogKind =
   | "followup-failed"
   | "rearm"
   | "redrive"
+  | "rerun-checks"
   | "resume"
   | "facet"
   | "need"
@@ -147,6 +148,18 @@ export function recordBelongsToDigest(
             digest.backlog.some(
               (member) =>
                 member.kind === "redrive" && member.target === record.target,
+            )),
+      );
+    case "rerun-checks":
+      return digest.drives.some(
+        (drive) =>
+          `PR #${drive.number}` === record.target &&
+          drive.class === "done" &&
+          (digest.backlog === undefined ||
+            digest.backlog.some(
+              (member) =>
+                member.kind === "rerun-checks" &&
+                member.target === record.target,
             )),
       );
     case "need":

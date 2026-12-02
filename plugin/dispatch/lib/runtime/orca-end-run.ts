@@ -9,16 +9,22 @@
  * its guard. A run with no recorded tab (one whose wrapper closed it, a
  * launch an earlier release recorded, a reservation cancelled before its tab
  * opened) leaves nothing to end.
+ *
+ * `orcaCloseIdleTabs` closes by the same checks the run tabs recorded for
+ * given subjects in one workspace, whatever run opened them: a merged pull
+ * request's earlier drive or pickup, whose idle tab its follow-up would
+ * otherwise wait on.
  */
 import {
   closeLaunchTabs,
+  closeSubjectTabs,
   defaultRunTabDeps,
   outcomeText,
   type RunTabDeps,
 } from "../../../shared/orca-tabs.ts";
 import { failureText } from "../text.ts";
 import { currentMs } from "../../../shared/time.ts";
-import type { EndedRun, RuntimeReceipt } from "./port.ts";
+import type { EndedRun, RuntimeReceipt, TabsClosed } from "./port.ts";
 
 /** Close the run tabs `run`'s launch record left, within `timeoutMs`. */
 export async function orcaEndRun(
@@ -56,5 +62,32 @@ export async function orcaEndRun(
           `run tab ${e.tab.handle} (${e.tab.title}): ${outcomeText(e.outcome)}`,
       )
       .join("; "),
+  };
+}
+
+/** Close the idle run tabs recorded for any of `run.subjects` in `run.worktree`, within `timeoutMs`; a record store that does not read closes nothing. */
+export async function orcaCloseIdleTabs(
+  run: { subjects: readonly string[]; worktree: string },
+  orca: string,
+  timeoutMs: number,
+  deps: Pick<RunTabDeps, "root" | "orca" | "table"> = defaultRunTabDeps(),
+): Promise<TabsClosed> {
+  let ended: Awaited<ReturnType<typeof closeSubjectTabs>>;
+  try {
+    ended = await closeSubjectTabs(run, orca, deps, currentMs() + timeoutMs);
+  } catch (error) {
+    return {
+      closed: 0,
+      lines: [
+        `the run tabs recorded for ${run.subjects.join(", ")} did not read: ${failureText(error)}`,
+      ],
+    };
+  }
+  return {
+    closed: ended.filter((e) => e.outcome === "closed").length,
+    lines: ended.map(
+      (e) =>
+        `run tab ${e.tab.handle} (${e.tab.title}): ${outcomeText(e.outcome)}`,
+    ),
   };
 }

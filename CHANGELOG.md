@@ -404,6 +404,76 @@ changes are marked **Breaking** and say what a consumer changes.
 - M0's skill-invocation fallback gate recognizes generated-file exemption banners
   within the first 5 lines after a leading frontmatter block of any length.
 
+## [0.349.1] - 2026-12-02
+
+### Fixed
+
+- A merged pull request's follow-up no longer waits on a person when the
+  only thing holding it back is a run tab Jig itself left open in its
+  workspace (the tab of its drive that parked for a person, or of its
+  pickup or drive killed before its end). Before it starts or replays the
+  follow-up, `jig dispatch --apply` closes the idle run tabs it recorded
+  there for that pull request or its item, by the run tabs' own idle
+  checks and without waiting for `jig gc`'s idle hours, reads the session
+  runtime again and starts the follow-up in the need's place when nothing
+  else holds it; the receipt names the tabs it closed. A terminal Jig did
+  not record, a tab whose shell runs a command, an agent the runtime
+  reports working, or a process table that does not read still hold the
+  follow-up, and the person's need stays.
+
+## [0.349.0] - 2026-12-02
+
+### Added
+
+- `dispatch.overlap.expedite` lists the priorities whose pickups overlap
+  never delays, `[urgent]` by default. Such a pickup goes to tier 1 whatever
+  its overlap cost or the overlap bound, the dispatcher tries it first, and a
+  serialized area no longer holds it behind an open pull request. A pickup in
+  flight or planned ahead of it still holds it. The receipt marks it
+  `expedited`. List `high` as well for a repository whose base-branch fixes
+  are filed High. Set `[]` to weigh Urgent pickups like any other, as before.
+
+### Fixed
+
+- An Urgent fix to a broken base branch no longer waits behind
+  lower-priority work that does not overlap. When its file was over
+  `max_per_file` it used to be placed in tier 3 and promoted only after
+  `bound_patience` (24 hours by default) had run, plus any wait for capacity. In a serialized area it was
+  held behind an open pull request that could not merge until the fix
+  landed, so neither moved without a person.
+
+## [0.348.0] - 2026-12-02
+
+### Changed
+
+- The dispatcher's forge change probe (`jig dispatch probe`) now runs once
+  for each forge credential the host reads its repositories with. Where the
+  `gh` client picks its account by the repository a command addresses, as a
+  host serving several people's accounts does, each account's repositories
+  are searched in their own run, named to the client by `GH_REPO` and admitted
+  against and recorded under that account's quota owner, so a repository the
+  signed-in account cannot see no longer waits for the sweep. A run refused
+  for a rate limit skips that account only, and the report says why and when
+  it clears. The floor under the probe's interval is computed for each quota
+  owner and binds on the largest; `jig dispatch install` prints each owner's
+  floor when there is more than one. The probe's report lists each
+  credential's run and names each repository not visible to its account
+  ([CONFIGURATION.md](plugin/CONFIGURATION.md)). Each further account
+  costs one more GraphQL search, 2 points before pagination, on its own
+  allowance. Each account's run reads from its own last read, so an
+  account skipped for a while reads the whole gap when it runs again, and a
+  repository whose owner lookup failed is read as the signed-in account with
+  the report saying why. With one stored `gh` login serving several
+  accounts, `jig budget` now shows the probe's requests per
+  repository-scoped credential, one row for each account's run, rather than
+  under the login itself. **Consumer action:** none.
+
+## [0.347.0] - 2026-12-02
+
+### Added
+
+- The steward can propose `rerun-checks` for a converged pull request whose head now fails a check, naming the failed workflow run. The tick re-runs that run's failed jobs once (the forge also re-runs the jobs that depend on them), only when the run's commit is still the pull request's head and the forge shows the failure passes (each failed job passed on the base or another run of the head, or the CI-infrastructure classifier reads the failed log as the infrastructure's), and posts a fixed comment naming the run and how to reverse it. A host opts in by adding `rerun-checks` to `steward.remit`, under an `unattended` or `wide` autonomy ceiling; otherwise the proposal becomes a need for a person. See [the steward records chapter](plugin/protocol/steward-records.md). **Consumer action:** none.
+
 ## [0.346.0] - 2026-12-02
 
 ### Added
@@ -12445,7 +12515,11 @@ warns.**
 - First packaged release of the `resolve-review-comments` skill, installed per
   worktree from a pinned release.
 
-[Unreleased]: https://github.com/jig-harness/jig/compare/v0.346.0...HEAD
+[Unreleased]: https://github.com/jig-harness/jig/compare/v0.349.1...HEAD
+[0.349.1]: https://github.com/jig-harness/jig/compare/v0.349.0...v0.349.1
+[0.349.0]: https://github.com/jig-harness/jig/compare/v0.348.0...v0.349.0
+[0.348.0]: https://github.com/jig-harness/jig/compare/v0.347.0...v0.348.0
+[0.347.0]: https://github.com/jig-harness/jig/compare/v0.346.0...v0.347.0
 [0.346.0]: https://github.com/jig-harness/jig/compare/v0.345.3...v0.346.0
 [0.345.3]: https://github.com/jig-harness/jig/compare/v0.345.2...v0.345.3
 [0.345.2]: https://github.com/jig-harness/jig/compare/v0.345.1...v0.345.2

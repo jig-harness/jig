@@ -14,13 +14,21 @@ import {
 import {
   apiRoute,
   forgeAnswerOf,
+  forgeBudgetOn,
   ghGovernance,
   githubCredential,
   limitsOf,
+  probeForgeOwner,
   setForgeGovernor,
   splitHeaders,
   withHeaders,
 } from "../outbound/github-budget.ts";
+import { userOwner } from "../outbound/github-credential.ts";
+import { setDefaultLedgerPath } from "../outbound/ledger.ts";
+import {
+  githubOwnerResolver,
+  sqliteOwnerStore,
+} from "../outbound/github-owner.ts";
 import type { OutboundFailure } from "../outbound/failure.ts";
 import { ghRunFailure } from "../outbound/github.ts";
 import { seededBudget } from "./outbound-budget-fixture.ts";
@@ -872,6 +880,42 @@ describe("what a refusal holds and what its caller is told", () => {
     expect(
       ghGovernance(["api", "user"], { env: { ...ENV }, captured: true }),
     ).not.toBeNull();
+  });
+
+  it("resolves a probe credential through the owner resolver", async () => {
+    const path = databasePath();
+    const store = sqliteBudgetStore(path);
+    const governor = budgetGovernor(store, { share: () => null });
+    let asked = 0;
+    const owners = githubOwnerResolver({
+      owners: sqliteOwnerStore(path),
+      budget: store,
+      governor,
+      discover: async () => {
+        asked++;
+        return { user: { id: 42, login: "probe-user" } };
+      },
+    });
+    setForgeGovernor(governor, owners);
+    const found = await probeForgeOwner(["api", "graphql"], ENV);
+    expect(asked).toBe(1);
+    expect(found?.verified).toBe(true);
+    expect(found?.discoveryFailure).toBeUndefined();
+    expect(found?.owner).toBe(userOwner("github.com", 42));
+  });
+
+  it("enters the owner resolver for a probe when forge budgeting is off", async () => {
+    setDefaultLedgerPath(databasePath());
+    try {
+      const env = { ...ENV, JIG_FORGE_BUDGET: "off" };
+      expect(forgeBudgetOn(env)).toBe(false);
+      const found = await probeForgeOwner(["api", "graphql"], env);
+      // The bare credential key is what a short-circuit would return, with no verified flag.
+      expect(found?.verified).toBeDefined();
+      expect(found?.owner).not.toBe(KEY);
+    } finally {
+      setDefaultLedgerPath(null);
+    }
   });
 });
 
