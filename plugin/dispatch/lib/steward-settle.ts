@@ -978,6 +978,7 @@ async function finishPending(
         record.target,
         id,
         false,
+        false,
       );
       if (fault !== null) {
         report(o, record, fault);

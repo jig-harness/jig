@@ -248,6 +248,7 @@ export function releaseRecord(
   item: string,
   id: string,
   whole = true,
+  releaseSiblings = true,
 ): string | null {
   const root = inputs.root ?? stateRoot();
   const ended = readEnded(id, root);
@@ -266,7 +267,9 @@ export function releaseRecord(
   const settled =
     whole && wholeBatchQuestion(ended) && item === record.item
       ? members.filter((m) => m === item || !pickupClaimed(record, m))
-      : releaseNamedSiblings(ended, [item]);
+      : releaseSiblings
+        ? releaseNamedSiblings(ended, [item])
+        : [item];
   const released = [...new Set([...(record.releasedItems ?? []), ...settled])];
   record.releasedItems = released;
   if (members.every((m) => released.includes(m))) record.released = true;
