@@ -129,6 +129,7 @@ export async function ghReadJson(
 export async function readPrSnapshot(
   pr: string,
   holdLabel: string | null,
+  additionalHoldLabel: string | null = null,
 ): Promise<Outcome<PrSnapshot, ForgeReadCode>> {
   const decoded = await ghReadJson(
     ["pr", "view", pr, "--json", "state,headRefOid,labels"],
@@ -137,9 +138,13 @@ export async function readPrSnapshot(
   );
   if (!decoded.ok) return decoded;
   const snapshot = parsePrSnapshot(decoded.value, holdLabel);
-  return snapshot === null
-    ? failed("malformed", "the pull request view is not a snapshot")
-    : ok(snapshot);
+  if (snapshot === null)
+    return failed("malformed", "the pull request view is not a snapshot");
+  const extra =
+    additionalHoldLabel === null
+      ? null
+      : parsePrSnapshot(decoded.value, additionalHoldLabel);
+  return ok({ ...snapshot, held: snapshot.held || extra?.held === true });
 }
 
 /** The hold label's transitions on the timeline. */

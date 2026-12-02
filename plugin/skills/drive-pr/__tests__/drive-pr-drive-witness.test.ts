@@ -152,6 +152,50 @@ describe("drive.ts loop control", () => {
   );
 
   it.skipIf(skipLongDriveFixture)(
+    "parks a converged head with zero workflow runs past the grace",
+    async () => {
+      const { dir, stateDir } = writeFixture({
+        threads: [],
+        head: scratchClean.head,
+        reviewedSha: scratchClean.head,
+        ciHeld: true,
+        withoutRequiredSuccess: true,
+        checkRuns: [REVIEWER_RUN, DORMANT_ARM],
+      });
+      const seeded = await seedHeldCiHold(dir, stateDir);
+      expectSpawnExit(seeded, 0);
+      rmSync(join(scratchClean.dir, ".context"), {
+        recursive: true,
+        force: true,
+      });
+      const result = await runDriveIn(
+        dir,
+        stateDir,
+        ["--keep-draft", "--no-head-sync", "--", ...PASS_LOUD],
+        undefined,
+        {
+          env: {
+            DRIVE_PR_FINAL_CI_WITNESS_POLLS: "1",
+            DRIVE_PR_MISSING_RUN_GRACE_MS: "0",
+            JIG__dispatch__person: "maintainer",
+          },
+        },
+      );
+      expectSpawnExit({ ...result, stdout: "" }, 8);
+      expect(result.stderr).not.toContain("FINAL_CI_WITNESS_MISSING");
+      const saved = await state(stateDir, ["get", "999"]);
+      expectSpawnExit(saved, 0);
+      const { parked } = JSON.parse(saved.stdout) as DriveState;
+      expect(parked).toContainEqual(
+        expect.objectContaining({
+          key: "missing-required-run",
+          reason: expect.stringContaining("zero workflow runs"),
+        }),
+      );
+    },
+  );
+
+  it.skipIf(skipLongDriveFixture)(
     "bounds a required check stuck queued/in-progress forever, not just skipped",
     async () => {
       // Another shape reaching the same unwitnessed state as the test above: a

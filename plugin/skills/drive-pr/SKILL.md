@@ -520,8 +520,10 @@ These are scheduling bounds: an
 in-flight helper adds its configured deadline and a GitHub rate-limit hold
 remains authoritative. Age and witness expiry force fresh evidence before
 any terminal verdict; no cached wait authorizes success, a push or a launch.
-The wait it bounds has one state it cannot leave on its own: a
-required check whose fresh run completed `skipped` is *passing* to the
+When the exact head has zero workflow runs and a required check is missing
+past the grace, the drive parks `missing-required-run` with a fresh-push
+recovery command. It stops with [`HITL_PARKED`](../../protocol/drive-exits.md).
+A required check whose fresh run completed `skipped` is *passing* to the
 aggregate verdict and *no witness at all* to the exact-head check, and nothing
 later turns a skipped run into a successful one. The drive reports [`NOT_SETTLED`](../../protocol/drive-exits.md) there
 (retry-safe, not terminal) naming the rerun as the fix, rather than sleeping

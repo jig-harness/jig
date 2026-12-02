@@ -1,3 +1,5 @@
+import { parkZeroWorkflowRuns } from "../missing-required-run-live.ts";
+import { DRIVE_EXIT } from "../status/terminal-states.ts";
 import { specialCiDisposition } from "./special-ci.ts";
 /** Release held CI, establish fresh evidence, repair actionable failures and bound witness polling. */
 
@@ -714,7 +716,19 @@ async function waitForCiWitness(
     ReturnType<DriveRoundContext["finalCiWait"]["prime"]>
   >,
 ): Promise<number | "continue"> {
-  if (witnessBoundSpent(reviewedHead, context)) {
+  const witnessSpent = witnessBoundSpent(reviewedHead, context);
+  let zeroRunGrace = false;
+  if (!context.dryRun && !finalVerdictPending && !staleRequiredFailure) {
+    const zeroRun = await parkZeroWorkflowRuns(
+      context.pr,
+      reviewedHead,
+      await ciPolicy(context.pr),
+      context.finalCiWait.witnessObservedAt(),
+    );
+    if (zeroRun === "parked") return DRIVE_EXIT.HITL_PARKED;
+    zeroRunGrace = zeroRun === "grace";
+  }
+  if (witnessSpent && !zeroRunGrace) {
     const reason = staleRequiredFailure
       ? `review converged, but the only failing check(s) reported ('${finalVerdict}') are required checks final-ready could not confirm are fresh, and no fresh exact-head witness appeared in ${Math.round((context.witnessWaitLimit * FINAL_CI_POLL_SECONDS) / 60)} minute(s).`
       : finalVerdictPending

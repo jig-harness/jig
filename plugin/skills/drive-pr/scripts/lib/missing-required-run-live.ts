@@ -8,13 +8,19 @@
  * GraphQL points. The check runs are read after the workflow runs, so a job
  * a finished workflow run created is in them.
  */
+import { readConfig } from "../../../../shared/consumer.ts";
+import { isRecord } from "../../../../shared/guards.ts";
+import { parseLabelConfig } from "../../../../shared/pr-labels/config.ts";
+import { commandLabel } from "../../../../shared/pr-labels/projection.ts";
 import type { ParkedDecision } from "../../../../shared/decisions/park.ts";
 import { currentMs } from "../../../../shared/time.ts";
 import { testPacing } from "./cli.ts";
+import type { CiPolicy } from "./ci-policy.ts";
 import type { CheckRunLite } from "./ci-hold.ts";
 import { readCheckRuns, readPrSnapshot } from "./ci-hold-state.ts";
 import {
   describeMissing,
+  headPushedMs,
   type MissingRunVerdict,
   MISSING_RUN_GRACE_MS,
   MISSING_RUN_SETTLE_MS,
@@ -95,6 +101,119 @@ async function workflowFiles(
     else files.push({ path, text });
   }
   return { files, complete };
+}
+
+/** Park after review when no workflow was created for the exact head. */
+export async function parkZeroWorkflowRuns(
+  pr: string,
+  head: string,
+  policy: CiPolicy,
+  observedAt: number,
+): Promise<"parked" | "grace" | "none"> {
+  const { requiredChecks: required, holdLabel } = policy;
+  const missing = await readZeroRunChecks(head, required, observedAt);
+  if (typeof missing === "string") return missing;
+  const dispatch = readConfig().dispatch;
+  const labels = parseLabelConfig(
+    isRecord(dispatch) ? dispatch.labels : undefined,
+  );
+  if (!labels.ok) return zeroRunUnread(labels.failure.reason);
+  const live = await readPrSnapshot(
+    pr,
+    holdLabel,
+    commandLabel(labels.value, "hold"),
+  );
+  if (!live.ok) return zeroRunUnread(live.failure.reason);
+  if (
+    live.value.state !== "OPEN" ||
+    live.value.head !== head ||
+    live.value.held
+  )
+    return "none";
+
+  const decision = zeroRunDecision(head, missing);
+  await parkFinding(pr, MISSING_RUN_PARK_KEY, decision);
+  console.error(decision.call.question);
+  return "parked";
+}
+
+/** A fresh listing that confirms missing checks, or why the caller should keep polling. */
+async function readZeroRunChecks(
+  head: string,
+  required: readonly string[],
+  observedAt: number,
+): Promise<string[] | "grace" | "none"> {
+  if (required.length === 0) return "none";
+  const initial = await readCheckRuns(head);
+  if (!initial.ok) return zeroRunUnread(initial.failure.reason);
+  if (requiredWithoutAnyRun(initial.value, [], required, head).length === 0)
+    return "none";
+  const [statuses, workflowRuns] = await Promise.all([
+    commitStatusesFor("{owner}", "{repo}", head),
+    readWorkflowRuns("{owner}", "{repo}", head),
+  ]);
+  if (statuses === null) return zeroRunUnread("commit statuses did not read");
+  if (!workflowRuns.ok) return zeroRunUnread(workflowRuns.failure.reason);
+  if (workflowRuns.value.length > 0) return "none";
+  const graceMs = testPacing(
+    "DRIVE_PR_MISSING_RUN_GRACE_MS",
+    MISSING_RUN_GRACE_MS,
+    0,
+  );
+  const firstSeen = headPushedMs(initial.value, [], head) ?? observedAt;
+  if (
+    requiredWithoutAnyRun(initial.value, statuses, required, head).length === 0
+  )
+    return "none";
+  if (currentMs() - firstSeen < graceMs) return "grace";
+  // Read jobs after workflows so a newly registered required check wins.
+  const checks = await readCheckRuns(head);
+  if (!checks.ok) return zeroRunUnread(checks.failure.reason);
+  const missing = requiredWithoutAnyRun(checks.value, statuses, required, head);
+  return missing.length === 0 ? "none" : missing;
+}
+
+function zeroRunUnread(reason: string): "none" {
+  console.error(`cannot confirm zero workflow runs: ${reason}`);
+  return "none";
+}
+
+function zeroRunDecision(
+  head: string,
+  missing: readonly string[],
+): ParkedDecision {
+  return {
+    schema: "parked-decision/v1",
+    class: "human-decision",
+    call: {
+      id: "a",
+      question: `Head ${head.slice(0, 12)} has zero workflow runs and is missing required checks. How should CI be started?`,
+      options: [
+        {
+          id: "trigger",
+          name: "Trigger CI with a fresh push",
+          summary:
+            "After the forge recovers, from a clean checkout of the pull request branch run `git commit --allow-empty -m 'chore: retrigger CI' && git push` to send a fresh push event.",
+          pay: ["A new head needs review and passing checks."],
+        },
+        {
+          id: "wait",
+          name: "Investigate the trigger",
+          summary:
+            "Inspect the forge or workflow triggers, then start CI using the repository’s supported trigger.",
+          pay: ["The pull request waits for a new CI trigger."],
+        },
+      ],
+      recommended: "trigger",
+      why: "A fresh push can start CI when the forge dropped the original event.",
+    },
+    steps: [
+      `Missing required checks: ${missing.slice(0, NAMED_CHECKS).join(", ")}${missing.length > NAMED_CHECKS ? ` and ${missing.length - NAMED_CHECKS} more` : ""}.`,
+      "Leave the decision unanswered during investigation. Once CI has been triggered, answer it and re-arm the drive.",
+    ],
+    alreadyDone:
+      "The drive waited out the grace period and confirmed the exact pull request head still has no workflow runs.",
+  };
 }
 
 /** The decision a person makes for checks that never ran on `head`. */
