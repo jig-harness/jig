@@ -31,7 +31,11 @@ import {
   machineFile,
 } from "./launch-fixtures.ts";
 import { withOrigin } from "./pickup-fixtures.ts";
-import { UNCONFIRMED_CLEANUP } from "../lib/launch-supervision.ts";
+import {
+  claimState,
+  UNCONFIRMED_CLEANUP,
+  uncertainCleanupState,
+} from "../lib/launch-supervision.ts";
 import type { ReadRecord } from "../lib/launches.ts";
 import { loadState } from "../lib/load.ts";
 import { LOAD_DEFAULTS } from "../lib/load-config.ts";
@@ -180,7 +184,7 @@ describe("jig dispatch reads the host's load each tick", () => {
     expect(outstandingReservations(records, reading, load)).toBe(1.5 * GIB);
   });
 
-  it("reserves the unrepresented memory of pending and verified live launches", () => {
+  it("reserves the unrepresented memory of pending, live and unjudged launches", () => {
     const reading: LoadReading = {
       ...windowsReading(),
       platform: "linux",
@@ -214,6 +218,19 @@ describe("jig dispatch reads the host's load each tick", () => {
         },
         0.5,
       ],
+      ["/unread", claimState(process, null, thisHost()), 1.5],
+      [
+        "/handoff",
+        claimState(
+          {
+            ...process,
+            supervision: { supervisor: null, child: null },
+          },
+          [],
+          thisHost(),
+        ),
+        1.5,
+      ],
     ];
     for (const [path, state, expectedGiB] of cases) {
       const records = [
@@ -226,6 +243,43 @@ describe("jig dispatch reads the host's load each tick", () => {
         expectedGiB * GIB,
       );
     }
+  });
+
+  it("keeps memory reserved for uncertain cleanup if a recorded process cannot be judged", () => {
+    const reading = {
+      ...windowsReading(),
+      platform: "linux",
+      sessions: new Map(),
+    } satisfies LoadReading;
+    const load = loadState(
+      LOAD_DEFAULTS,
+      reading,
+      { held: 1, capacity: 4 },
+      new Map(),
+    );
+    const here = thisHost();
+    const process = {
+      ...here,
+      pid: 123,
+      start: "1",
+      claimedAt: "2026-10-30T20:00:00.000Z",
+    };
+    const state = uncertainCleanupState(
+      {
+        ...process,
+        supervision: { supervisor: process, child: null, uncertain: true },
+      },
+      [],
+      here,
+    );
+    expect(state).toMatchObject({ kind: "unknown", unjudged: true });
+    const records = [
+      {
+        record: { action: "rearm", workspace: { id: "ws", path: "/ws" } },
+        state,
+      },
+    ] as ReadRecord[];
+    expect(outstandingReservations(records, reading, load)).toBe(1.5 * GIB);
   });
 
   it("carries each gauge, the load factor and the gauge that binds on the receipt and the line", async () => {
@@ -324,12 +378,16 @@ describe("jig dispatch reads the host's load each tick", () => {
       claimed(w, id, {
         ...dead,
         claimedAt: "2026-10-30T20:00:00.000Z",
-        supervision: { supervisor: dead, child: dead },
+        supervision: {
+          supervisor: dead,
+          child: dead,
+          ...(i % 2 === 0 ? { uncertain: true } : {}),
+        },
       });
     }
     // Give validation enough slots so memory is the only possible hold here.
     const receipt = await tick(w, {
-      ...host(w, 12 * GIB),
+      ...host(w, 8 * GIB),
       LOCK_STATIC_SLOTS: "1",
       LOCK_SLOTS: "6",
     });

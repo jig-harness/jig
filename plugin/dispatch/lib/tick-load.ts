@@ -51,9 +51,13 @@ export function outstandingReservations(
 ): number {
   return records.reduce((total, { record, state }) => {
     if (!holds(state)) return total;
-    // Unknown cleanup can hold a stage after its processes are gone.
-    // Reserve memory for an unknown launch only while a process is verified alive.
-    if (state.kind === "unknown" && state.liveProcess === undefined)
+    // Unknown cleanup can hold a stage after its recorded processes are gone.
+    // Keep the reservation when a recorded process may still be alive.
+    if (
+      state.kind === "unknown" &&
+      state.liveProcess === undefined &&
+      (state.unjudged !== true || state.recordedProcessesGone === true)
+    )
       return total;
     // Windows cannot attribute RSS to a workspace, but a pending record has
     // not started a process for the host reading to account for yet.
