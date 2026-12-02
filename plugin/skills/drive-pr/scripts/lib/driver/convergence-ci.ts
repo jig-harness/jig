@@ -54,6 +54,7 @@ import {
 } from "./ci-recovery.ts";
 import { diagnoseCi, diagnosedHeadStop } from "./ci-diagnosis.ts";
 import { repairChannel, runChargedRepair } from "./ci-repair-pass.ts";
+import { recordNotSettledStop } from "./not-settled-stop.ts";
 import {
   childFailureDetail,
   logChildStderr,
@@ -146,9 +147,10 @@ async function releaseCiHold(
   if (release.code === CHECK_RUNS_UNREADABLE_EXIT)
     return heldListingStop(release);
   if (release.code === 4) {
-    console.error(
-      "review converged, but the CI hold's release could not settle (the head moved, the label changed, or the forge could not be read); not reporting merge-ready",
-    );
+    const reason =
+      "review converged, but the CI hold's release could not settle (the head moved, the label changed, or the forge could not be read); not reporting merge-ready";
+    console.error(reason);
+    recordNotSettledStop("FINAL_CI_RELEASE_UNSETTLED", reason);
     return 4;
   }
   if (release.code !== 0) {
@@ -678,9 +680,8 @@ async function waitForReplacement(
     }
   }
   if (witnessBoundSpent(reviewedHead, context)) {
-    console.error(
-      `review converged, but the verdict has stayed '${finalVerdict}': no run replaced the cancelled check(s) in ${Math.round((context.witnessWaitLimit * FINAL_CI_POLL_SECONDS) / 60)} minute(s).`,
-    );
+    const reason = `review converged, but the verdict has stayed '${finalVerdict}': no run replaced the cancelled check(s) in ${Math.round((context.witnessWaitLimit * FINAL_CI_POLL_SECONDS) / 60)} minute(s).`;
+    console.error(reason);
     console.error(
       "  A cancelled check is unknown: not a failure to repair, and not a pass. Run the workflow or build",
     );
@@ -690,6 +691,7 @@ async function waitForReplacement(
     console.error(
       `  then re-arm. ($DRIVE_PR_FINAL_CI_WITNESS_POLLS=${context.witnessWaitLimit}; 0 waits forever.)`,
     );
+    recordNotSettledStop("FINAL_CI_REPLACEMENT_MISSING", reason);
     return 4;
   }
   sayWaiting(
@@ -713,13 +715,12 @@ async function waitForCiWitness(
   >,
 ): Promise<number | "continue"> {
   if (witnessBoundSpent(reviewedHead, context)) {
-    console.error(
-      staleRequiredFailure
-        ? `review converged, but the only failing check(s) reported ('${finalVerdict}') are required checks final-ready could not confirm are fresh, and no fresh exact-head witness appeared in ${Math.round((context.witnessWaitLimit * FINAL_CI_POLL_SECONDS) / 60)} minute(s).`
-        : finalVerdictPending
-          ? `review converged, but the verdict has stayed '${finalVerdict}' with no fresh exact-head required-check witness for ${Math.round((context.witnessWaitLimit * FINAL_CI_POLL_SECONDS) / 60)} minute(s).`
-          : `review converged and nothing is failing, but no fresh exact-head required-check witness appeared in ${Math.round((context.witnessWaitLimit * FINAL_CI_POLL_SECONDS) / 60)} minute(s).`,
-    );
+    const reason = staleRequiredFailure
+      ? `review converged, but the only failing check(s) reported ('${finalVerdict}') are required checks final-ready could not confirm are fresh, and no fresh exact-head witness appeared in ${Math.round((context.witnessWaitLimit * FINAL_CI_POLL_SECONDS) / 60)} minute(s).`
+      : finalVerdictPending
+        ? `review converged, but the verdict has stayed '${finalVerdict}' with no fresh exact-head required-check witness for ${Math.round((context.witnessWaitLimit * FINAL_CI_POLL_SECONDS) / 60)} minute(s).`
+        : `review converged and nothing is failing, but no fresh exact-head required-check witness appeared in ${Math.round((context.witnessWaitLimit * FINAL_CI_POLL_SECONDS) / 60)} minute(s).`;
+    console.error(reason);
     console.error(
       "  A required check whose fresh run completed SKIPPED reads as passing to the aggregate",
     );
@@ -735,6 +736,7 @@ async function waitForCiWitness(
     console.error(
       `  then re-arm. ($DRIVE_PR_FINAL_CI_WITNESS_POLLS=${context.witnessWaitLimit}; 0 waits forever, as before.)`,
     );
+    recordNotSettledStop("FINAL_CI_WITNESS_MISSING", reason);
     return 4;
   }
   console.error(

@@ -6,7 +6,10 @@ import {
   FAILED_TAKEOVERS,
   failedTakeoverExit,
   NOT_SETTLED_ENDS_KEPT,
+  notSettledAtHead,
+  UNREAD_HEAD,
 } from "./repeated-end-caps.ts";
+import { prHeadOf } from "./recovery-facts.ts";
 
 const isDrive = (action: string): boolean =>
   action === "rearm" || action === "takeover";
@@ -95,6 +98,27 @@ function repeatedEnd(r: ReadRecord): boolean {
     : r.record.action === "takeover" && failedTakeoverExit(code, signal);
 }
 
+/** Keep exit 4 evidence even if a different recovery path ran between re-arms. */
+function keepNotSettledEnds(
+  newest: readonly ReadRecord[],
+  kept: Set<string>,
+): void {
+  const heads = new Set<string>([UNREAD_HEAD]);
+  for (const record of newest) {
+    const head = prHeadOf(record.record.heads);
+    if (head !== null) {
+      heads.add(head);
+      break;
+    }
+  }
+  for (const head of heads) {
+    const stopped = notSettledAtHead(newest, head);
+    if (stopped === null) continue;
+    for (const record of stopped.run.slice(0, NOT_SETTLED_ENDS_KEPT))
+      kept.add(record.record.id);
+  }
+}
+
 /**
  * The ids of each pull request's drive records (re-arms and takeovers, not
  * cancelled before they ran) at the tail of its drive records that ended the
@@ -115,6 +139,7 @@ export function latestRepeatedEnds(records: ReadRecord[]): Set<string> {
     const newest = [...mine].sort((a, b) =>
       b.record.createdAt.localeCompare(a.record.createdAt),
     );
+    keepNotSettledEnds(newest, kept);
     let takeovers = false;
     let i = 0;
     for (; i < Math.min(cap, newest.length); i++) {

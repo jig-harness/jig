@@ -64,7 +64,8 @@ export function settleNoCauseStops(
 
 /** Which launch of a drive the budget bounds: a no-cause re-arm, a recovery re-drive, or none. */
 function boundedKind(pr: DrivenPr): "no-cause" | "recovery" | null {
-  if (pr.evidence.noCause === true) return "no-cause";
+  if (pr.evidence.noCause === true && pr.class !== "needs-person")
+    return "no-cause";
   const launchable = pr.class === "stale" || pr.class === "silent";
   return launchable && isRecovery(pr) ? "recovery" : null;
 }
