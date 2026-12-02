@@ -268,7 +268,7 @@ describe("the steward's rerun-checks record", () => {
         ...forge,
         async run(run) {
           const read = await forge.run(run);
-          return read !== null && read.ok
+          return read?.ok
             ? ok({ ...read.value, failedJobs: ["test", "lint"] })
             : read;
         },
@@ -440,7 +440,9 @@ describe("the rerun-checks history guard", () => {
     expect(historyPasses(["test"], odd, RUN)).toBe(true);
     const first = odd.failing[0];
     if (first === undefined) throw new Error("no history");
-    first.head[1]!.url = "https://example.test/some/where";
+    const link = first.head[1];
+    if (link === undefined) throw new Error("no link");
+    link.url = "https://example.test/some/where";
     odd.failures = odd.failing;
     expect(historyPasses(["test"], odd, RUN)).toBe(false);
   });
