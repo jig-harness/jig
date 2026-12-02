@@ -404,6 +404,13 @@ changes are marked **Breaking** and say what a consumer changes.
 - M0's skill-invocation fallback gate recognizes generated-file exemption banners
   within the first 5 lines after a leading frontmatter block of any length.
 
+## [0.345.3] - 2026-12-02
+
+### Fixed
+
+- When a drive repeatedly stops while waiting for review or CI, the dispatcher's notice identifies what the drive was waiting for. A temporary unreadable head or an intervening recovery launch no longer drops the count for the same head.
+- Unread launch records no longer count against a later pull request head, and cancelled-CI recovery stops report the read's actual attempt count, including a rate limit that was not retried.
+
 ## [0.345.2] - 2026-12-02
 
 ### Fixed
@@ -12393,7 +12400,8 @@ warns.**
 - First packaged release of the `resolve-review-comments` skill, installed per
   worktree from a pinned release.
 
-[Unreleased]: https://github.com/jig-harness/jig/compare/v0.345.2...HEAD
+[Unreleased]: https://github.com/jig-harness/jig/compare/v0.345.3...HEAD
+[0.345.3]: https://github.com/jig-harness/jig/compare/v0.345.2...v0.345.3
 [0.345.2]: https://github.com/jig-harness/jig/compare/v0.345.1...v0.345.2
 [0.345.1]: https://github.com/jig-harness/jig/compare/v0.345.0...v0.345.1
 [0.345.0]: https://github.com/jig-harness/jig/compare/v0.344.1...v0.345.0
