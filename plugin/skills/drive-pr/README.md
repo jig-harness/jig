@@ -138,8 +138,9 @@ repository's `.gitignore` covers every clone and a round worked by hand
 without `drive.ts` too. Throwaway working files go
 under `.context/scratch/`, and the mailbox and foreground-wait directories
 carry a `CACHEDIR.TAG` file, since nothing needs them once the work is
-finished; `jig gc` keeps anything else under `.context/` until it is
-preserved.
+finished. Collection of dispatched process checkouts also sets aside ignored
+working files under `.context/` under the [collector's ignored-content
+rules](../../gc/README.md#ignored-content).
 
 The foreground supervisor establishes its process identity before starting the
 command. If it cannot establish ownership, the command does not run and the

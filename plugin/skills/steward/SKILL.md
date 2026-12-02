@@ -39,7 +39,7 @@ it, are in [the steward records chapter](../../protocol/steward-records.md).
 
 | `kind` | Fields beside `kind` and `reason` | Use when |
 | --- | --- | --- |
-| `rearm` | `target`, `facts`, `class` | The stopped drive's handoff and logs show a transient cause. Name the drive as `target`, `PR #N`; copy its digest `evidence.stewardFacts` exactly as `facts`, and name the recurring cause as `class` |
+| `rearm` | `target`, `facts`, `class` | The stopped drive's handoff and logs show a transient cause. Name the drive as `target`, `PR #N`; copy its digest `evidence.stewardFacts` exactly as `facts`, and name the recurring cause as `class`. Skip a rearm the digest’s `refused` list names with the same target and facts |
 | `resume` | `record` | A dispatched pickup or follow-up ended on a question outside the repository's human-decision classes and explicitly recommended an option. `record` is the ended launch id |
 | `need` | `target`, `act`, `ask` | A need in the digest's `needs` (one with no framing) stays a person's: frame one sentence asking for the action. A target in `framed` already carries its decision; leave it, a record for it is refused |
 | `facet` | `target`, `facet`, `value` | An assigned issue, its key the `target`, lacks `priority`, `type` or `size`; explain the proposed value from the work's evidence |
