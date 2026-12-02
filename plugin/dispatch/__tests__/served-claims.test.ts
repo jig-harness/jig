@@ -181,6 +181,7 @@ describe("claimed items read for a served person", () => {
         title: "#7",
         state: "In Progress",
         served: true,
+        servedAssignee: "alex",
         url: null,
       },
     ]);
