@@ -7,6 +7,7 @@ import { describe, expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { failedBy } from "../../shared/outbound/failure.ts";
 import { failed, ok } from "../../shared/outcome.ts";
 import { closeStateDb } from "../lib/state.ts";
 import { workflowRunReading } from "../lib/steward-rerun-apply.ts";
@@ -78,7 +79,8 @@ function fakeForge(
     log?: string;
     head?: string;
     conclusion?: string;
-    rerun?: "ok" | "refused";
+    rerun?: "ok" | "refused" | "sent" | "unauthorized";
+    attempt?: number;
   } = {},
 ): { forge: RerunForge; calls: Calls } {
   const calls: Calls = { reads: [], reruns: [], comments: [] };
@@ -90,6 +92,7 @@ function fakeForge(
         head: options.head ?? HEAD,
         status: "completed",
         conclusion: options.conclusion ?? "failure",
+        attempt: options.attempt ?? 1,
         url: `https://github.com/${REPO}/actions/runs/${id}`,
         failedJobs: ["test"],
       });
@@ -104,9 +107,23 @@ function fakeForge(
     },
     async rerun(id) {
       calls.reruns.push(id);
-      return options.rerun === "refused"
-        ? failed("refused", "gh api exited 1: HTTP 403")
-        : ok(undefined);
+      switch (options.rerun) {
+        case "refused":
+          return failed("refused", "gh api exited 1: HTTP 502");
+        case "sent":
+          return failedBy("refused", {
+            code: "unreachable",
+            reason: "gh api timed out",
+            sent: true,
+          });
+        case "unauthorized":
+          return failedBy("refused", {
+            code: "unauthorized",
+            reason: "gh api exited 1: HTTP 403",
+          });
+        default:
+          return ok(undefined);
+      }
     },
     async comment(_pr, body) {
       calls.comments.push(body);
@@ -307,6 +324,69 @@ describe("the steward's rerun-checks record", () => {
   );
 });
 
+describe("the rerun-checks record's edges", () => {
+  test(
+    "refuses a run someone re-ran already",
+    withRoot(async (root) => {
+      const id = propose(root, "steward-1");
+      const { forge, calls } = fakeForge(history(["success"]), { attempt: 2 });
+      expect(await applyRerunChecks(input(root, id), forge, NOW)).toEqual({
+        kind: "refused",
+        reason: "the run was re-run already",
+      });
+      expect(calls.reruns).toEqual([]);
+    }),
+  );
+
+  test(
+    "refuses a cancelled run",
+    withRoot(async (root) => {
+      const id = propose(root, "steward-1");
+      const { forge, calls } = fakeForge(history(["success"]), {
+        conclusion: "cancelled",
+      });
+      expect(await applyRerunChecks(input(root, id), forge, NOW)).toEqual({
+        kind: "refused",
+        reason: "the run did not end failed",
+      });
+      expect(calls.reruns).toEqual([]);
+    }),
+  );
+
+  test(
+    "keeps the record spent when the re-run request may have landed",
+    withRoot(async (root) => {
+      const id = propose(root, "steward-1");
+      const { forge } = fakeForge(history(["success"]), { rerun: "sent" });
+      expect(await applyRerunChecks(input(root, id), forge, NOW)).toMatchObject(
+        { kind: "uncertain" },
+      );
+      expect(effectOf(root, id)?.effect).toBe("rerun");
+      expect(stewardReranRun(REPO, RUN, root)).toBe(true);
+      const second = propose(root, "steward-2");
+      const again = fakeForge(history(["success"]));
+      expect(
+        await applyRerunChecks(input(root, second), again.forge, NOW),
+      ).toMatchObject({ kind: "refused" });
+      expect(again.calls.reruns).toEqual([]);
+    }),
+  );
+
+  test(
+    "refuses the record when the forge refuses the re-run for good",
+    withRoot(async (root) => {
+      const id = propose(root, "steward-1");
+      const { forge } = fakeForge(history(["success"]), {
+        rerun: "unauthorized",
+      });
+      const result = await applyRerunChecks(input(root, id), forge, NOW);
+      expect(result).toMatchObject({ kind: "refused" });
+      expect(effectOf(root, id)?.effect).toBe("refused");
+      expect(stewardReranRun(REPO, RUN, root)).toBe(false);
+    }),
+  );
+});
+
 describe("the rerun-checks history guard", () => {
   test("counts a pass on the base or on another run of the head, never the run itself", () => {
     expect(historyPasses(["test"], history(["success"]), RUN)).toBe(true);
@@ -368,6 +448,7 @@ describe("the rerun-checks record and its reads", () => {
       status: "completed",
       conclusion: "failure",
       html_url: "https://example.test/run",
+      run_attempt: 1,
     };
     const jobs = {
       total_count: 2,
@@ -383,6 +464,7 @@ describe("the rerun-checks record and its reads", () => {
         status: "completed",
         conclusion: "failure",
         url: "https://example.test/run",
+        attempt: 1,
         failedJobs: ["test"],
       }),
     );
@@ -398,6 +480,7 @@ describe("the rerun-checks record and its reads", () => {
         status: "completed",
         conclusion: "failure",
         url: "https://example.test/run",
+        attempt: 1,
         failedJobs: ["test"],
       },
       "history",

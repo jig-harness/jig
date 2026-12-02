@@ -505,8 +505,8 @@
         },
         "run": {
           "type": "string",
-          "pattern": "^[1-9]\\d{0,19}$",
-          "maxLength": 20
+          "pattern": "^[1-9]\\d{0,14}$",
+          "maxLength": 15
         },
         "reason": {
           "type": "string",
@@ -754,8 +754,8 @@
               },
               "run": {
                 "type": "string",
-                "pattern": "^[1-9]\\d{0,19}$",
-                "maxLength": 20
+                "pattern": "^[1-9]\\d{0,14}$",
+                "maxLength": 15
               },
               "reason": {
                 "type": "string",

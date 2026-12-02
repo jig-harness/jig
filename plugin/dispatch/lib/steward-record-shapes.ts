@@ -48,7 +48,7 @@ const PR_TARGET_SHAPE = s.string({
 });
 
 /** A workflow run's id on the forge, digits only. */
-const RUN_ID_SHAPE = s.string({ pattern: "^[1-9]\\d{0,19}$", maxLength: 20 });
+const RUN_ID_SHAPE = s.string({ pattern: "^[1-9]\\d{0,14}$", maxLength: 15 });
 
 /** A record's own fields, closed: `kind`, `reason` and its kind's fields, every one required. */
 const record = <

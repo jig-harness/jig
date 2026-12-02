@@ -10,6 +10,7 @@
 import { createHash } from "node:crypto";
 import { readInfrastructure } from "../../shared/ci-infra.ts";
 import type { Failure, Outcome } from "../../shared/outcome.ts";
+import { clearsByWaiting, outboundOf } from "../../shared/outbound/failure.ts";
 import { stateRoot } from "../receipts.ts";
 import { stateDb } from "./state.ts";
 import type {
@@ -26,6 +27,8 @@ export interface WorkflowRunReading {
   status: string;
   conclusion: string | null;
   url: string;
+  /** The run's attempt: above 1 when anyone re-ran it already. */
+  attempt: number;
   /** The names of the jobs whose latest attempt failed. */
   failedJobs: string[];
 }
@@ -61,7 +64,9 @@ export type RerunWhy = "history" | "infrastructure";
 export type RerunResult =
   | { kind: "refused"; reason: string }
   | { kind: "framed" }
-  | { kind: "wait"; reason: string; failure?: Failure }
+  | { kind: "wait"; reason: string; failure?: Failure; write?: true }
+  /** The re-run request may have landed: the record stays spent and a person checks the run. */
+  | { kind: "uncertain"; reason: string }
   | { kind: "claimed" }
   | {
       kind: "rerun";
@@ -69,12 +74,8 @@ export type RerunResult =
       comment: Outcome<void, "refused">;
     };
 
-const FAILED = new Set([
-  "failure",
-  "timed_out",
-  "cancelled",
-  "startup_failure",
-]);
+/** A run's conclusions that read as failed; a cancelled run is someone's stop, never re-run. */
+const FAILED = new Set(["failure", "timed_out", "startup_failure"]);
 
 const passed = (conclusion: string | null) => conclusion === "success";
 
@@ -178,7 +179,7 @@ export function rerunAnnouncement(
       ? "each failed job passed on the base or on another run of this head"
       : "the CI-infrastructure classifier read the failed log as the infrastructure's, not the code's";
   return (
-    `Jig re-ran the failed jobs of workflow run ${run.id} once, at head ${run.head.slice(0, 12)}, because ${because}. ` +
+    `Jig's steward record rerun-checks re-ran the failed jobs of workflow run ${run.id} once, at head ${run.head.slice(0, 12)}, because ${because}. ` +
     "The steward re-runs a run at most once; a failure that repeats is left to the drive or a person. " +
     `To reverse it, cancel the re-run from the run's page: ${run.url}. ` +
     `Re-run reference: ${witness}.`
@@ -230,16 +231,44 @@ async function rerunOnce(
   if (reserved === "run") return "run";
   if (reserved === "claimed") return { kind: "claimed" };
   const asked = await forge.rerun(input.run);
-  if (!asked.ok) {
-    releaseRerun(input.record, input.root);
-    return {
-      kind: "wait",
-      reason: `the forge did not take the re-run: ${asked.failure.reason}`,
-      failure: asked.failure,
-    };
-  }
+  if (!asked.ok) return rerunFailed(input, asked.failure);
   const comment = await forge.comment(input.pr, rerunAnnouncement(run, why));
   return { kind: "rerun", why, comment };
+}
+
+/**
+ * A re-run request the forge did not answer with success. One whose request
+ * left before its answer was lost may have landed: the record stays spent,
+ * so the run is never re-run twice, and a person checks it. A refusal that
+ * waiting does not clear (no permission, a run too old) refuses the record;
+ * any other failure gives it back for a later tick.
+ */
+function rerunFailed(
+  input: RerunInput & { root: string },
+  failure: Failure,
+): RerunResult {
+  const outbound = outboundOf(failure);
+  if (outbound?.sent === true)
+    return {
+      kind: "uncertain",
+      reason: `the re-run request for run ${input.run} got no answer and may have landed: ${failure.reason}`,
+    };
+  releaseRerun(input.record, input.root);
+  if (outbound !== null && !clearsByWaiting(outbound.code)) {
+    const reason = `the forge refused the re-run: ${failure.reason}`;
+    refuseStewardRecord(
+      input.record,
+      { reason, facts: `run ${input.run}, PR #${input.pr}` },
+      input.root,
+    );
+    return { kind: "refused", reason };
+  }
+  return {
+    kind: "wait",
+    reason: `the forge did not take the re-run: ${failure.reason}`,
+    failure,
+    write: true,
+  };
 }
 
 const ALREADY = "the steward already re-ran this run's failed jobs";
@@ -262,6 +291,11 @@ export async function applyRerunChecks(
   const run = step(await forge.run(input.run));
   if (!run.ok) return run.result;
   if (!endedFailed(run.value)) return refuse("the run did not end failed", at);
+  if (run.value.attempt > 1)
+    return refuse(
+      "the run was re-run already",
+      `${at}, attempt ${run.value.attempt}`,
+    );
   const history = step(await forge.history(input.pr));
   if (!history.ok) return history.result;
   const facts = `${at}, head ${run.value.head}`;

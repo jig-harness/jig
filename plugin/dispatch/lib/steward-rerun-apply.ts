@@ -43,7 +43,8 @@ export function workflowRunReading(
     typeof run.head_sha !== "string" ||
     typeof run.status !== "string" ||
     (run.conclusion !== null && typeof run.conclusion !== "string") ||
-    typeof run.html_url !== "string"
+    typeof run.html_url !== "string" ||
+    typeof run.run_attempt !== "number"
   )
     return failed("unreadable", "the workflow run did not read");
   if (
@@ -65,6 +66,7 @@ export function workflowRunReading(
     status: run.status,
     conclusion: run.conclusion,
     url: run.html_url,
+    attempt: run.run_attempt,
     failedJobs: (
       jobs.jobs as Array<{ name: string; conclusion: string | null }>
     )
@@ -142,12 +144,19 @@ function report(
         record: "forge",
         target: record.target,
         reason: result.reason,
-        ...(result.failure === undefined
+        ...(result.failure === undefined || result.write === true
           ? {}
           : {
               readFailed: true as const,
               ...classed(readFailureOf(result.failure)),
             }),
+      });
+      return;
+    case "uncertain":
+      opened.report.unplaced.push({
+        record: "forge",
+        target: record.target,
+        reason: `Investigate: ${result.reason}; the steward will not re-run it again`,
       });
       return;
     case "rerun":
@@ -195,15 +204,20 @@ export async function applyRerunRecord(
   const pr = observation.drives.find(
     (drive) => `PR #${drive.number}` === record.target,
   );
+  const failing = observation.forge.open.some(
+    (open) => open.number === pr?.number && open.failingChecks === true,
+  );
   if (
     pr === undefined ||
     pr.class !== "done" ||
-    observation.held.has(pr.number)
+    observation.held.has(pr.number) ||
+    !failing
   ) {
     refuseStewardRecord(
       kept.id,
       {
-        reason: "the pull request is no longer a converged drive",
+        reason:
+          "the pull request is no longer a converged, unheld drive whose checks fail",
         facts: `run ${record.run}, ${record.target}`,
       },
       state.root,
