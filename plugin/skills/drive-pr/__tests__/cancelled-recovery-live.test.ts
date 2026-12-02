@@ -449,6 +449,7 @@ describe("a cancelled-run recovery read that fails", () => {
       read: "workflow runs",
       class: "server-fault" as const,
       reason: "HTTP 502",
+      attempts: 2,
     };
     expect(recoveryExit(failure)).toBe(4);
     expect(recoveryExit("unknown")).toBe(1);
