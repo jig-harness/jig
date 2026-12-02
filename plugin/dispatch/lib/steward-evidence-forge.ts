@@ -29,15 +29,19 @@ export interface CheckHistory {
   head: CheckConclusion[];
   base: CheckConclusion[];
 }
-export interface PullRequestChecks {
-  pr: number;
+export interface CommitChecks {
   head: string;
-  base: string;
+  base: string | null;
   recentLimit: number;
   truncated: boolean;
   failing: CheckHistory[];
   /** Every failed job on the current head, including one a later retry passed. */
   failures?: CheckHistory[];
+}
+
+export interface PullRequestChecks extends CommitChecks {
+  pr: number;
+  base: string;
 }
 
 export type EvidenceJson = (
@@ -308,7 +312,14 @@ function checkRun(row: unknown): NamedConclusion | null {
   if (row.conclusion !== null && typeof row.conclusion !== "string")
     return null;
   const at = textField(row, "completed_at");
-  const url = textField(row, "html_url");
+  const details = textField(row, "details_url");
+  const url =
+    details !== undefined &&
+    /^https:\/\/[^/]+\/[^/]+\/[^/]+\/actions\/runs\/[1-9]\d*(?:\/|$)/.test(
+      details,
+    )
+      ? details
+      : textField(row, "html_url");
   return {
     ...conclusionIdentity(row, row.name, checkSource(row)),
     conclusion: row.conclusion,
@@ -418,19 +429,37 @@ export async function pullRequestChecks(
       "unreadable",
       "the pull request's head and base did not read",
     );
-  const head = await conclusions(
-    view.value.headRefOid,
-    observation,
-    room,
-    readJson,
-  );
+  const { headRefOid: head, baseRefOid: base } = view.value;
+  const checks = await commitChecks(head, base, observation, room, readJson);
+  return checks.ok ? ok({ ...checks.value, pr, base }) : checks;
+}
+
+/** A releasing commit's check runs and commit statuses. */
+export const STEWARD_RELEASE_HISTORY_READS = 2;
+
+/** Other attempts of the releasing commit may establish a failed job's history. */
+export function releaseCheckHistory(
+  sha: string,
+  observation: RepoObservation,
+  room: EvidenceRoom,
+  readJson: EvidenceJson = json,
+): Promise<EvidenceRead<CommitChecks>> {
+  return commitChecks(sha, null, observation, room, readJson);
+}
+
+async function commitChecks(
+  sha: string,
+  baseSha: string | null,
+  observation: RepoObservation,
+  room: EvidenceRoom,
+  readJson: EvidenceJson,
+): Promise<EvidenceRead<CommitChecks>> {
+  const head = await conclusions(sha, observation, room, readJson);
   if (!head.ok) return head;
-  const base = await conclusions(
-    view.value.baseRefOid,
-    observation,
-    room,
-    readJson,
-  );
+  const base =
+    baseSha === null
+      ? ok({ rows: [], truncated: false })
+      : await conclusions(baseSha, observation, room, readJson);
   if (!base.ok) return base;
   if (head.value.rows.some((row) => row.started === "" && row.id === null))
     return failed(
@@ -471,9 +500,8 @@ export async function pullRequestChecks(
     ),
   );
   return ok({
-    pr,
-    head: view.value.headRefOid,
-    base: view.value.baseRefOid,
+    head: sha,
+    base: baseSha,
     recentLimit: 100,
     truncated: head.value.truncated || base.value.truncated,
     failing,

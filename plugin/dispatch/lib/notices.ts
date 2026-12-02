@@ -336,6 +336,19 @@ export function rerunChecksNotice(
   ]);
 }
 
+/** A proposed release rerun that host or repository policy leaves to a person. */
+export function releaseRerunChecksNotice(
+  slug: string,
+  target: string,
+  item: string,
+  run: string,
+): Notice {
+  return notice(`${slug} ${target} rerun-checks run ${run}`, [
+    `${target}: the steward proposed re-running the failed jobs of workflow run ${run} once. Host or repository policy leaves the decision to a person.`,
+    `See release tracker item ${item}.`,
+  ]);
+}
+
 /** A drive stopped on an exit only a person settles, or with no exit at all. */
 export function stopNotice(slug: string, pr: DrivenPr): Notice {
   if (typeof pr.evidence.rearmFailure === "string")
