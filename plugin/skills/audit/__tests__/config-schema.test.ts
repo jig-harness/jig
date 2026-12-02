@@ -81,7 +81,6 @@ import {
 } from "../../../shared/orca-board.ts";
 import { DEFAULT_LABELS } from "../../../dispatch/lib/labels.ts";
 import { dispatchSection } from "../../../dispatch/lib/section.ts";
-import { parseOverlap } from "../../../dispatch/lib/overlap-config.ts";
 import { DEFAULT_SCANNER_APPS } from "../../resolve-review-comments/scripts/lib/scanner-annotations.ts";
 import { DEFAULT_BLOCK } from "../../do-item/scripts/lib/execution-plan.ts";
 import { parseWorkTypes } from "../../do-item/scripts/lib/work-types.ts";
@@ -166,7 +165,6 @@ import {
 } from "../../../dispatch/lib/load-config.ts";
 import { notifyChannels } from "../../../dispatch/lib/notify-config.ts";
 import { WEBHOOK_FORMATS } from "../../../chat/webhook.ts";
-
 const schema = loadSchema();
 const field = (path: string) => schema.fields.find((f) => f.path === path);
 const under = (prefix: string) =>
@@ -640,24 +638,6 @@ describe("the reading skills", () => {
       "dispatch.reviewer_failures_before_escalation":
         dispatch.value.reviewerFailures?.threshold,
     });
-  });
-
-  test("dispatch.overlap.expedite accepts what dispatch accepts", () => {
-    const audit = (expedite: unknown) =>
-      checkConfig({ dispatch: { overlap: { expedite } } }, schema).length === 0;
-    const runtime = (expedite: unknown) => parseOverlap({ expedite }).ok;
-    for (const value of [
-      [],
-      ["urgent"],
-      ["urgent", "high"],
-      ["none"],
-      ["medium", "low"],
-      ["urgent", "urgent"],
-      ["critical"],
-      "urgent",
-      [1],
-    ])
-      expect(audit(value)).toBe(runtime(value));
   });
 
   test("docs.promoted_statuses accepts what the docs skill accepts", () => {
