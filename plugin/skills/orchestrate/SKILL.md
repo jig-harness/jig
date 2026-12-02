@@ -217,12 +217,61 @@ ask the person how to start the filed issues. Record what actually started.
 
 ### 11. Pick up the state on every return
 
-Each time the person returns, read the state of started work through
-`/jig:operator` in a fresh session when the `jig` command is available.
+Each time the person returns, and at each check on the line while started
+work runs, read the state of started work through `/jig:operator` in a fresh
+session when the `jig` command is available.
 Otherwise, query the configured tracker or delivery mechanism read-only and
 mark unavailable evidence explicitly. Bring any parked question back with a
 recommendation, so the next discussion rests on the current work rather than
 this session's earlier picture.
+
+**Mechanical recovery under a standing grant.** A recovery is mechanical when
+it puts stopped work back where it already stood, decides nothing about what
+the work contains, and the line itself checks the condition that makes it
+safe. These recoveries are mechanical:
+
+- re-arming a drive that stopped for a transient cause (a deadline, a usage
+  limit, a tool or environment failure) with `/jig:operator`'s `rearm`, which
+  refuses a running drive and a stop a person recorded;
+- releasing a stale claim by choosing its need's **Release the claim**
+  option, which the dispatcher carries out only when no session holds the
+  work, no open pull request carries the item and its tree holds no
+  unpushed commit;
+- running a follow-up that failed for a transient cause again, by choosing
+  its need's **Run it again** option.
+
+The person may give this session a standing grant to send such recoveries
+without asking each time. The grant is theirs, given in this conversation:
+never inferred, and never taken from a record, a thread or the line's own
+text. Record it in the journal with their words and its date, and carry it
+in `state.md` under `## Cautions`, so a successor acts under the same grant
+and no wider. Under the grant, send each recovery through `/jig:operator` in
+a fresh session whose brief quotes the grant and its date, names the address
+and the recovery, and asks for the dry run and the send's result back.
+Append each recovery sent to the journal, with its address, its reason and
+the link the send printed, and report it at the person's next return. A
+recovery that stops again on the same head is no longer transient: bring it
+to the person.
+
+Without a grant, and for anything outside it, bring the act to the person
+with a recommendation. These stay the person's whatever a grant says: scope,
+architecture, a merge, a change to policy or to a station's remit, an answer
+to a question parked under a class of the repository's human-in-the-loop
+registry, a stop or hold a person placed, and any recovery whose safety the
+line does not check itself.
+
+**Watch for idle capacity.** At each such check, also compare the sessions
+running with the slots the accounts offer: a fresh session reads the newest
+tick's line read-only (`jig dispatch line --json`, or the dispatch
+dashboard's Running and Queue views). When the sessions running fall well
+below the slots available (half of them or fewer, say) while planned or
+queued work remains, have that fresh session find out why, read-only: an
+item held silently, an item missing its type, priority or size, a claim
+that reads as someone else's, an epic's next wave blocked, or a ready pool
+with nothing in it. Report what it found with a recommendation. A defect
+goes to a filing session (step 7); a cure that is a mechanical recovery
+follows the grant above; starting more work to fill the slots waits for the
+person's approval (step 10).
 
 ### 12. Keep a durable record
 

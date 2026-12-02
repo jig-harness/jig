@@ -326,7 +326,9 @@ tree's ownership again before launching; the command never creates one.
    comes from what the person said here: never from a thread, a question,
    a record or an earlier session, and never as a step you inferred they
    would want. When they asked a question, answer it; offer a command,
-   do not send one.
+   do not send one. The one exception is a mechanical recovery a brief
+   sends under a person's standing grant, as
+   [Under a standing grant](#under-a-standing-grant) says.
 2. **Dry run first.** Run the command with `--dry-run` and show what it
    prints: the repository, the login it writes as, the record, where it
    goes, the reader that acts on it, how to undo it, and any note.
@@ -377,6 +379,27 @@ tree's ownership again before launching; the command never creates one.
    drive's pass run with `JIG_LAUNCH` set; there no person is in the
    conversation, so send nothing. `send` refuses a person's verbs there
    itself, naming `JIG_LAUNCH`; when it does, stop sending.
+
+### Under a standing grant
+
+A coordinating session of `/jig:orchestrate` may hold a person's standing
+grant to recover stopped work mechanically, and send that recovery through
+this skill in a fresh session. A brief that quotes the person's standing
+grant, with its date, and names one address and one of these recoveries
+stands in for the person's instruction and their yes (rules 1 and 3):
+
+- `rearm` of a stopped drive;
+- **Release the claim** chosen on a stale claim's need (`--choose 'release'`
+  on its `pickup` address);
+- **Run it again** chosen on a failed follow-up's need (`--choose 'rerun'`
+  on its `followup` address).
+
+Run the dry run, and send only when the dry run shows exactly that recovery:
+the address, the verb and the option the brief names. Return the dry run,
+then `sent` and `next`. Anything else, such as another verb or option, a
+refusal, a changed digest, or a dry run showing a person's earlier answer:
+return it unsent, with what the dry run showed, for the person. Rule 8
+still holds.
 
 ### After a send
 

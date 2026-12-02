@@ -328,6 +328,22 @@ describe("its rules for sending", () => {
       expect(skill).toContain(rule);
   });
 
+  test("acts on a standing grant only for the mechanical recoveries it names", () => {
+    const text = skill.replace(/\s+/g, " ");
+    expect(skill).toContain("### Under a standing grant");
+    expect(text).toContain("quotes the person's standing grant");
+    for (const recovery of [
+      "`rearm`",
+      "**Release the claim**",
+      "**Run it again**",
+    ])
+      expect(text).toContain(recovery);
+    expect(text).toContain(
+      "send only when the dry run shows exactly that recovery",
+    );
+    expect(text).toContain("return it unsent");
+  });
+
   test("says what follows a send: the link, the reader, and its next run", () => {
     expect(skill).toContain("### After a send");
     expect(skill).toContain(

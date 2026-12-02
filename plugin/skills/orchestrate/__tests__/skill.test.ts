@@ -66,6 +66,46 @@ describe("orchestrate's contract", () => {
     expect(step).toContain("stops acting");
   });
 
+  test("recovers mechanically only under the person's standing grant", () => {
+    const pickup = /^### 11\. (.+)$([\s\S]*?)(?=^## |^### )/m.exec(skill);
+    expect(pickup?.[1]).toBe("Pick up the state on every return");
+    const step = (pickup?.[2] ?? "").replace(/\s+/g, " ");
+    expect(step).toContain("**Mechanical recovery under a standing grant.**");
+    for (const recovery of [
+      "re-arming a drive",
+      "**Release the claim**",
+      "**Run it again**",
+    ])
+      expect(step).toContain(recovery);
+    expect(step).toContain("given in this conversation");
+    expect(step).toContain("Record it in the journal");
+    expect(step).toContain("Append each recovery sent");
+    expect(step).toContain("no longer transient");
+    for (const gated of [
+      "scope",
+      "architecture",
+      "a merge",
+      "a change to policy or to a station's remit",
+      "human-in-the-loop registry",
+    ])
+      expect(step).toContain(gated);
+  });
+
+  test("watches for capacity left idle while work waits", () => {
+    const step = skill.replace(/\s+/g, " ");
+    expect(step).toContain("**Watch for idle capacity.**");
+    expect(step).toContain("`jig dispatch line --json`");
+    expect(step).toContain("well below the slots available");
+    for (const cause of [
+      "held silently",
+      "missing its type, priority or size",
+      "a claim",
+      "next wave blocked",
+      "ready pool",
+    ])
+      expect(step).toContain(cause);
+  });
+
   test("every sibling invocation resolves to an installed skill", () => {
     const commands = [...skill.matchAll(/`\/jig:([a-z-]+)`/g)];
     expect(commands.length).toBeGreaterThan(0);
