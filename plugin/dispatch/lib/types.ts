@@ -497,6 +497,8 @@ export interface Action {
   launched?: true;
   /** For a nudge: the launch record, the agent it goes to, and the waiting episode it answers. */
   nudge?: { record: string; agent: string; episode: string; account: string };
+  /** For a need that stands in for a merged pull request's follow-up held back by a workspace's unreportable terminals: that follow-up, which `--apply` starts in the need's place once closing the pull request's idle run tabs there leaves its workspaces free (`followup-run-tabs.ts`). */
+  heldLaunch?: Action;
   /** For a follow-up: the stale claim the tick releases, rather than a launch. */
   release?: StaleClaim;
   /** For a follow-up's routine run again: the earlier question and the classes whose standing answers its prompt gives. */
