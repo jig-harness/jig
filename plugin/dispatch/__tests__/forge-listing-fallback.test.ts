@@ -28,7 +28,10 @@ const PR = {
 };
 
 /** Runs the open listing against a `gh` that outlasts its deadline when asked for the checks, and answers a listing without them as `answer`. */
-async function listing(answer: "answers" | "fails", closingReferences = false) {
+async function listing(
+  answer: "answers" | "fails",
+  closingReferences: "slug" | "owner-and-name" | false = false,
+) {
   const dir = mkdtempSync(join(tmpdir(), "jig-listing-"));
   try {
     const log = join(dir, "asked.log");
@@ -48,7 +51,10 @@ ${
               closingIssuesReferences: [
                 {
                   number: 11,
-                  repository: { nameWithOwner: "o/r" },
+                  repository:
+                    closingReferences === "slug"
+                      ? { nameWithOwner: "o/r" }
+                      : { name: "r", owner: { login: "o" } },
                 },
               ],
             }
@@ -97,7 +103,15 @@ console.log(JSON.stringify(await m.openPullRequests("o/r", ${closingReferences ?
 
 describe("an open pull request listing the forge runs out of time on", () => {
   it("reads closing references when a caller needs to check fresh issue links", async () => {
-    const { outcome } = await listing("answers", true);
+    const { outcome } = await listing("answers", "slug");
+    expect(outcome.ok).toBe(true);
+    expect(outcome.value[0].closingIssuesReferences).toEqual([
+      { number: 11, repository: "o/r" },
+    ]);
+  });
+
+  it("normalizes owner-and-name closing references", async () => {
+    const { outcome } = await listing("answers", "owner-and-name");
     expect(outcome.ok).toBe(true);
     expect(outcome.value[0].closingIssuesReferences).toEqual([
       { number: 11, repository: "o/r" },

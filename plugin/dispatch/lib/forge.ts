@@ -386,6 +386,20 @@ function labelNames(
 }
 
 /** A pull request's closing references as the forge listing gives them. */
+function closingReferenceRepository(reference: unknown): string | null {
+  if (!isRecord(reference) || !isRecord(reference.repository)) return null;
+  const repository = reference.repository;
+  if (typeof repository.nameWithOwner === "string")
+    return repository.nameWithOwner;
+  if (
+    typeof repository.name !== "string" ||
+    !isRecord(repository.owner) ||
+    typeof repository.owner.login !== "string"
+  )
+    return null;
+  return `${repository.owner.login}/${repository.name}`;
+}
+
 function closingReferences(
   value: unknown,
   what: string,
@@ -394,17 +408,17 @@ function closingReferences(
     return unreadable(`${what}'s closing references are unreadable`);
   const references: Array<{ number: number; repository: string }> = [];
   for (const reference of value) {
+    const slug = closingReferenceRepository(reference);
     if (
       !isRecord(reference) ||
       typeof reference.number !== "number" ||
-      !isRecord(reference.repository) ||
-      typeof reference.repository.nameWithOwner !== "string" ||
-      reference.repository.nameWithOwner === ""
+      slug === null ||
+      slug === ""
     )
       return unreadable(`${what}'s closing references are unreadable`);
     references.push({
       number: reference.number,
-      repository: reference.repository.nameWithOwner,
+      repository: slug,
     });
   }
   return ok(references);
