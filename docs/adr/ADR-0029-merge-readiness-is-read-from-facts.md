@@ -141,8 +141,9 @@ The forces:
 - The board read widens from converged drives to readiness candidates,
   pre-filtered from the listing the tick already holds (managed, not a
   draft, not conflicting, every thread resolved on a complete page,
-  nothing of its drive waiting), so it reads only pull requests that could
-  be ready.
+  nothing of its drive waiting, and no drive the dispatcher re-drives or
+  re-arms by itself unless a person holds it), so it reads only pull
+  requests that could be ready.
 - A team that copied the optional state-labels workflow copies it again,
   so `jig:ready` leaves on a push before the next tick.
 - The chat bridge, the hub and delegated merge read readiness from this
