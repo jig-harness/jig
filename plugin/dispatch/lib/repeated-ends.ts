@@ -51,6 +51,7 @@ import type { DrivenPr } from "./types.ts";
 import {
   FAILED_TAKEOVERS,
   failedTakeoverExit,
+  latestRecordedNotSettledRun,
   notSettledAtHead,
   UNREAD_HEAD,
 } from "./repeated-end-caps.ts";
@@ -133,10 +134,16 @@ function notSettledRun(
   )
     return null;
   const head = pr.evidence.headSha;
-  return notSettledAtHead(
-    drivesOf(pr, own).reverse(),
-    typeof head === "string" ? head : UNREAD_HEAD,
-  );
+  const newest = drivesOf(pr, own).reverse();
+  if (typeof head === "string") return notSettledAtHead(newest, head);
+  const unread = notSettledAtHead(newest, UNREAD_HEAD);
+  const recorded = latestRecordedNotSettledRun(newest);
+  if (recorded === null || (unread?.run.length ?? 0) > recorded.run.length)
+    return unread;
+  return {
+    ...recorded,
+    last: unread?.last ?? (recorded.run[0] as ReadRecord),
+  };
 }
 
 /** Whether a `NOT_SETTLED` drive is under its cap and inside its backoff at `nowMs`: the only drives whose head's reviews the tick reads. */

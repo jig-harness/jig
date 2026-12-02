@@ -63,12 +63,19 @@ function recordedHeadRun(
   return run.length === 0 ? null : { head, run };
 }
 
+/** The newest bounded run whose launch recorded a pull-request head. */
+export function latestRecordedNotSettledRun(
+  newest: readonly ReadRecord[],
+): { head: string; run: ReadRecord[] } | null {
+  return recordedHeadRun(newest, UNREAD_HEAD);
+}
+
 /** The re-arms attributed to a recorded head, or to the independently capped unread tail when no recorded run remains. */
 export function notSettledAtHead(
   newest: readonly ReadRecord[],
   head: string,
 ): { head: string; run: ReadRecord[]; last: ReadRecord } | null {
-  const recorded = recordedHeadRun(newest, head);
+  const recorded = head === UNREAD_HEAD ? null : recordedHeadRun(newest, head);
   if (recorded !== null) {
     // An unread stop can set the backoff for a known-head run, but never adds
     // to that run or makes that readable head look capped.
@@ -77,6 +84,11 @@ export function notSettledAtHead(
   }
   const unread = unreadRun(newest);
   if (unread.length === 0) return null;
+  // A readable new head starts its own budget. The unread tail is only a
+  // fallback when no launch recorded any head, rather than evidence against a
+  // different head that appeared after those unread launches.
+  if (head !== UNREAD_HEAD && latestRecordedNotSettledRun(newest) !== null)
+    return null;
   // Without a recorded run, retain the unread evidence without assigning it
   // to a later readable head.
   return { head: UNREAD_HEAD, run: unread, last: unread[0] as ReadRecord };
