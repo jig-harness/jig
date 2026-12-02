@@ -120,6 +120,20 @@ import {
 import type { LogRow } from "../../dispatch/lib/log.ts";
 import { currentMs, parseMs } from "../../shared/time.ts";
 
+/** The board's compact actions rendered in the words `jig ask` uses for a person. */
+const READY_PERSON_ACT = {
+  answer: "answer",
+  approve: "approve",
+  "mark-ready": "mark it ready",
+  merge: "merge",
+  "open-pr": "open the pull request",
+  "re-arm": "re-arm",
+  "re-run-check": "re-run a check",
+  "remove-label": "remove the label",
+  "request-review": "request a review",
+  "update-branch": "update the branch",
+} as const;
+
 /** What the drive's reads found. */
 interface DriveReads {
   keptAnswers: ThreadEntry[];
@@ -945,7 +959,13 @@ function driveWait(
     running,
   );
   if (diagnosis !== null) return diagnosis;
-  if (ledger === null) return running ?? "none";
+  if (ledger === null) {
+    const ready = lineFactsReady(ctx, reads.pull.number, reads.pull.head);
+    if (ready === undefined) return running ?? "none";
+    return ready.act === null
+      ? { waiting: ready.waitingFor ?? ready.says }
+      : personWait(READY_PERSON_ACT[ready.act], `${ready.lane}: ${ready.says}`);
+  }
   return waitsOnOf(ledger, reads, ctx, holder, facts.base, facts.merge);
 }
 

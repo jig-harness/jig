@@ -53,6 +53,7 @@ import {
 } from "../../skills/drive-pr/scripts/lib/merge-ready.ts";
 import { defaultReviewerCheckFor } from "../../skills/drive-pr/scripts/lib/overlay.ts";
 import { trustedAutomationOf } from "../../skills/drive-pr/scripts/lib/trusted-automation.ts";
+import { isNeed } from "./line.ts";
 import {
   automationFor,
   AUTOMATION_CACHE_PREFIX,
@@ -363,7 +364,10 @@ function reusable(
     lane === "update-next"
   )
     return null;
-  return kept;
+  // A facts-route placement also depends on review decisions, approvals and
+  // rules which the listing does not carry. Re-read it rather than retaining
+  // a card that could still say Ready after one of those facts changed.
+  return null;
 }
 
 /** Whether the wait for an uncomputed mergeability was made: not when too little time is left or the tick's bound has ended, before or during it. */
@@ -766,7 +770,9 @@ function candidateOf(pr: ListedOpen, drive: DrivenPr | undefined): Candidate {
     pr.headRefOid,
     pr.checksState ?? "?",
     drive?.class ?? "none",
-    (pr.labels ?? []).toSorted().join(","),
+    (pr.labels ?? [])
+      .toSorted((left, right) => left.localeCompare(right))
+      .join(","),
   ].join("|");
   return {
     number: pr.number,
@@ -808,9 +814,14 @@ export async function observeBoard(
 export function readyActions(
   slug: string,
   board: BoardRead | undefined,
+  prior: readonly Action[] = [],
 ): Action[] {
   if (board === undefined) return [];
   return board.cards.flatMap((card): Action[] => {
+    const hasPersonNeed = prior.some(
+      (action) => action.target === `PR #${card.number}` && isNeed(action),
+    );
+    if (hasPersonNeed) return [];
     const lane = card.lane;
     if (lane !== "merge-now" && lane !== "approve-first") return [];
     return [

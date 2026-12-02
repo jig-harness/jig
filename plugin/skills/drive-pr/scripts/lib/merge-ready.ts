@@ -398,6 +398,8 @@ interface Read {
   /** A trusted bot's verdict; `null` when the author is not a listed bot. */
   trusted: TrustVerdict | null;
   approved: boolean;
+  /** Whether the repository explicitly told this reader which required checks to expect. */
+  requiredChecksKnown: boolean;
 }
 
 /** Whether branch protection lets it merge now: `null` while the forge is computing. */
@@ -595,6 +597,14 @@ const BLOCKERS: Array<(r: Read) => Row | null> = [
           "converged as a draft: marking it ready summons the reviewers that skip drafts",
         ]
       : null,
+  ({ state, requiredChecksKnown }) =>
+    state === "BLOCKED" && !requiredChecksKnown
+      ? [
+          "stay",
+          waiting("the required checks"),
+          "branch protection blocks this pull request, but the required checks are not configured here; it is not safe to infer that they have completed",
+        ]
+      : null,
   ({ ciHeld }) =>
     ciHeld
       ? [
@@ -778,6 +788,7 @@ function readOf(given: MergeFacts, rules: ReadyRules): Read {
     own: OWN.has(facts.authorAssociation) || trusted?.met === true,
     trusted,
     approved: approvedHere(facts),
+    requiredChecksKnown: rules.requiredChecks !== null,
   };
 }
 

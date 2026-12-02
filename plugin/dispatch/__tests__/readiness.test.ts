@@ -538,17 +538,17 @@ describe("the readiness label, withdrawn", () => {
 });
 
 describe("the readiness candidates' reads", () => {
-  it("reuses a candidate's card under an unchanged head and checks state, and reads it again once either moves", async () => {
+  it("re-reads a candidate even when its listed head and checks state are unchanged", async () => {
     const w = world();
     const facts = new Map([[7, forge(7)]]);
     const held = { labels: ["jig:hold"] };
     await tick(w, { prs: [listed(7, held)], forge: facts });
     await tick(w, { prs: [listed(7, held)], forge: facts });
-    expect(w.reads()).toBe(1);
+    expect(w.reads()).toBe(2);
     await tick(w, {
       prs: [listed(7, { ...held, checksState: "FAILURE:1,SUCCESS:1" })],
       forge: facts,
     });
-    expect(w.reads()).toBe(2);
+    expect(w.reads()).toBe(3);
   });
 });
