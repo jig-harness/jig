@@ -14,7 +14,10 @@ import {
   readStewardDigest,
   recordBelongsToDigest,
   rearmableBySteward,
+  refuseStewardRecord,
+  REARM_OUTSIDE_DIGEST,
   releaseStewardRecord,
+  STEWARD_REFUSED,
   STEWARD_REFUSED_OPEN,
   stewardRecords,
   type KeptStewardRecord,
@@ -24,6 +27,8 @@ import {
 import type { RepoObservation } from "./tick-observe.ts";
 import type { Action, DrivenPr } from "./types.ts";
 import { currentMs } from "../../shared/time.ts";
+
+import { REARM_DUPLICATE, rearmFacts } from "./steward-rearms.ts";
 
 type Rearm = Extract<StewardRecord, { kind: "rearm" }>;
 type Need = Extract<StewardRecord, { kind: "need" }>;
@@ -118,15 +123,28 @@ function duplicateRearm(
   records: KeptStewardRecord[],
   kept: KeptStewardRecord,
   record: Rearm,
+  facts: string,
+  actions: readonly Action[],
 ): boolean {
-  return records.some(
-    (r) =>
-      r.id !== kept.id &&
-      ((r.applied && r.effect !== null && r.effect !== "refused") ||
-        (!r.applied && r.id < kept.id)) &&
-      r.value.kind === "rearm" &&
-      r.value.target === record.target &&
-      sameFacts(r.value.facts, record.facts),
+  return (
+    actions.some(
+      (action) =>
+        action.target === record.target &&
+        action.steward !== undefined &&
+        sameFacts(action.steward.facts, record.facts),
+    ) ||
+    records.some(
+      (r) =>
+        r.id !== kept.id &&
+        ((r.applied && r.effect !== null && r.effect !== "refused") ||
+          (r.id < kept.id &&
+            r.refusal?.facts === facts &&
+            r.refusal.reason !== REARM_OUTSIDE_DIGEST &&
+            r.refusal.reason !== REARM_DUPLICATE)) &&
+        r.value.kind === "rearm" &&
+        r.value.target === record.target &&
+        sameFacts(r.value.facts, record.facts),
+    )
   );
 }
 
@@ -141,17 +159,18 @@ function applyRearm(
   const pr = observation.drives.find(
     (p) => `PR #${p.number}` === record.target,
   );
-  const duplicate = duplicateRearm(records, kept, record);
-  if (
-    !pr ||
-    duplicate ||
-    !rearmableBySteward(pr, observation.held.has(pr.number)) ||
-    !sameFacts(factsOf(pr), record.facts)
-  ) {
-    if (claimStewardRecord(kept.id, state.root))
-      markStewardEffect(kept.id, "refused", state.root);
-    return;
-  }
+  const held = pr ? observation.held.has(pr.number) : false;
+  const facts = rearmFacts(pr, held);
+  const duplicate = duplicateRearm(
+    records,
+    kept,
+    record,
+    facts,
+    observation.opened.report.actions,
+  );
+  const refusal = rearmRefusal(record, pr, held, duplicate);
+  if (refusal !== null) refuseRearm(state, observation, kept, facts, refusal);
+  if (refusal !== null || !pr) return;
   if (!String(pr.evidence.handoff ?? "").trim() && !digest.history?.length)
     return;
   const spent = localRecoverySpent(
@@ -179,6 +198,70 @@ function applyRearm(
   });
 }
 
+function rearmRefusal(
+  record: Rearm,
+  pr: DrivenPr | undefined,
+  held: boolean,
+  duplicate: boolean,
+): string | null {
+  if (duplicate) return REARM_DUPLICATE;
+  if (!pr) return "the drive is absent from the current observation";
+  if (!rearmableBySteward(pr, held))
+    return "the drive is no longer eligible for steward rearm";
+  if (!sameFacts(factsOf(pr), record.facts))
+    return "the drive facts changed since the proposal";
+  return null;
+}
+
+function refuseRearm(
+  state: ApplyState,
+  observation: RepoObservation,
+  kept: KeptStewardRecord,
+  facts: string,
+  reason: string,
+): void {
+  const refusal = { facts, reason };
+  if (!refuseStewardRecord(kept.id, refusal, state.root)) return;
+  Object.assign(kept, { applied: true, effect: STEWARD_REFUSED, refusal });
+  observation.opened.report.unplaced.push({
+    record: "runtime",
+    target: `steward record ${kept.id}`,
+    reason,
+  });
+}
+
+function refuseOutsideDigest(
+  state: ApplyState,
+  observation: RepoObservation,
+  kept: KeptStewardRecord,
+): void {
+  if (kept.value.kind === "rearm") {
+    const target = kept.value.target;
+    const pr = observation.drives.find(
+      (drive) => `PR #${drive.number}` === target,
+    );
+    refuseRearm(
+      state,
+      observation,
+      kept,
+      rearmFacts(pr, pr ? observation.held.has(pr.number) : false),
+      REARM_OUTSIDE_DIGEST,
+    );
+    return;
+  }
+  if (claimStewardRecord(kept.id, state.root))
+    markStewardEffect(
+      kept.id,
+      kept.value.kind === "resume" ? STEWARD_REFUSED_OPEN : "refused",
+      state.root,
+    );
+  observation.opened.report.unplaced.push({
+    record: "runtime",
+    target: `steward record ${kept.id}`,
+    reason: REARM_OUTSIDE_DIGEST,
+  });
+}
+
 async function applyOne(
   state: ApplyState,
   observation: RepoObservation,
@@ -199,17 +282,7 @@ async function applyOne(
     return;
   }
   if (!recordBelongsToDigest(kept.value, digest.value)) {
-    if (claimStewardRecord(kept.id, state.root))
-      markStewardEffect(
-        kept.id,
-        kept.value.kind === "resume" ? STEWARD_REFUSED_OPEN : "refused",
-        state.root,
-      );
-    observation.opened.report.unplaced.push({
-      record: "runtime",
-      target: `steward record ${kept.id}`,
-      reason: "the steward record names a target outside its own digest",
-    });
+    refuseOutsideDigest(state, observation, kept);
     return;
   }
   if (kept.value.kind === "need")

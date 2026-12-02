@@ -36,6 +36,7 @@ function scheduledRun(
         ...f.machine,
         repositories: [{ ...entry, bounds: declaration }],
         collect_day: collects ? today : (today + 1) % 7,
+        min_free_bytes: 0,
       },
     }),
   );

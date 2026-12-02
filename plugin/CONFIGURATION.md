@@ -1849,7 +1849,7 @@ the installed plugin copy, outside a Git checkout.
 | `receipts_days` | 30; positive days to retain receipts; each kind's latest receipt is always kept |
 | `hour` | 4; local hour (0–23) for the daily scheduled run |
 | `collect_day` | 0; local weekday (Sunday 0 through Saturday 6) on which the daily run collects |
-| `min_free_bytes` | 0, disabled; collect on other days when available space in the home filesystem falls below this threshold |
+| `min_free_bytes` | 429496729600 (400 GiB); collect on other days when available space in the home filesystem falls below this threshold. Set to 0 for weekday-only collection |
 | `archive_max_bytes` | 67108864 (64 MiB); the most the one-time archive of one worktree's ignored content may hold, for a worktree made before marking began ([the collector's README](gc/README.md#ignored-content)); 0 archives nothing, so that content keeps vetoing |
 | `orca.command` | Unset; the absolute path of Orca's command (`orca`, or `orca-ide` on Linux). When set, the worktrees kind tells worktrees Orca manages from plain ones and collects them through Orca ([the collector's README](gc/README.md#worktrees-orca-manages)), and the machine kind `orca-terminals` closes idle [run tabs](gc/README.md#run-tabs) |
 | `orca.terminal_idle_hours` | 24; hours since a run tab's last output (or its opening, when Orca reports no output time) before the `orca-terminals` kind may close it, and only while no command is running in it at collection time; a command that finished moments ago earns no further grace. Allowed range 24–8760, so machine policy can only lengthen the guard |
@@ -2814,6 +2814,9 @@ fails, otherwise. An unknown key is refused.
 | `database` | `~/.jig/hub/data` | The database directory, holding `hub.sqlite` |
 | `host.listen` | `[127.0.0.1:7461]` | Where `/v1/` listens: loopback or private-network addresses, `host:port` or `[v6]:port`; never `0.0.0.0`, `::`, a link-local (`fe80::/10`) or a public address |
 | `webhooks.listen` | `127.0.0.1:7462` | Where the webhook listener listens, the address a tunnel forwards `/webhooks/` to; the same ranges |
+| `webhooks.github` | none | Take GitHub's deliveries on `/webhooks/github`, verified with the secrets in `~/.jig/hub/secrets/webhook-github` (`jig hub rotate webhook github`); `{}` takes them without an App |
+| `webhooks.github.app.id`, `webhooks.github.app.private_key` | none | The hub's GitHub App, its id and the private key file GitHub gives it (`.pem`, mode 0600, the hub user's): the redrive reads the App's delivery log as the App and asks GitHub to resend failed deliveries; without it there is no redrive |
+| `webhooks.linear.queues` | `[]` | Take Linear's deliveries on `/webhooks/linear`, verified with `~/.jig/hub/secrets/webhook-linear` (`jig hub rotate webhook linear --secret-stdin`), for the issues of these teams, by key (`[ENG, OPS]`); a delivery for an issue of another team is dropped |
 | `feed.socket`, `feed.group` | `~/.jig/hub-feed/feed.sock`, none | The feed's Unix socket and the front's group: the socket's directory is mode 0700 and the socket 0600, or with a group the directory is 0710 with that group and the socket 0666 inside it |
 | `feed.listen`, `feed.secret` | none | Instead of the socket: a loopback address, and the secret of at least 32 characters the front sends in `x-jig-front-secret` |
 

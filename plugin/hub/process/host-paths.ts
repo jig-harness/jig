@@ -25,6 +25,7 @@ import {
 } from "node:fs";
 import { dirname } from "node:path";
 import { attempt, failed, ok, type Outcome } from "../../shared/outcome.ts";
+import { servesWebhooks } from "./container.ts";
 import type { HubSettings } from "./settings.ts";
 
 /** The group id of `name`, from the host's group database. */
@@ -116,13 +117,15 @@ export function feedPathBlocks(socket: string, gid: number): string[] {
 }
 
 /**
- * Makes the database directory and the feed socket's directory, with their
+ * Makes the database directory, the webhook secrets' directory when a
+ * source is served, and the feed socket's directory, with their
  * owner and mode: what a front's group cannot pass on the way to the socket,
  * for the caller to warn about; `unavailable` when a directory cannot be
  * made or given its group and mode.
  */
 export function prepareHostPaths(
-  settings: Pick<HubSettings, "database" | "feed">,
+  settings: Pick<HubSettings, "database" | "feed"> &
+    Partial<Pick<HubSettings, "secrets" | "webhookSources">>,
   resolveGroup: (name: string) => Outcome<number, "unavailable"> = groupId,
 ): Outcome<string[], "unavailable"> {
   const database = attempt(
@@ -131,6 +134,15 @@ export function prepareHostPaths(
     () => mkdirSync(settings.database, { recursive: true, mode: 0o700 }),
   );
   if (!database.ok) return database;
+  const { secrets } = settings;
+  if (secrets !== undefined && servesWebhooks(settings.webhookSources)) {
+    const made = attempt(
+      "unavailable",
+      `cannot make the webhook secrets' directory ${secrets}`,
+      () => mkdirSync(secrets, { recursive: true, mode: 0o700 }),
+    );
+    if (!made.ok) return made;
+  }
   const { feed } = settings;
   if (!("socket" in feed)) return ok([]);
   const directory = dirname(feed.socket);
