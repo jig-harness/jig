@@ -514,6 +514,7 @@ async function admitAfterHook(
   checks: (final: boolean) => Promise<Outcome<undefined, string>>,
   archived: (written: Archived | null) => void,
   regenerablePaths: readonly string[],
+  processOwned = false,
 ): Promise<Outcome<undefined, string>> {
   const before = await checks(false);
   if (!before.ok) return before;
@@ -523,6 +524,7 @@ async function admitAfterHook(
     legacy,
     currentMs() + ARCHIVE_LIMIT_MS,
     regenerablePaths,
+    processOwned,
   );
   if (!preserved.ok) return preserved;
   archived(preserved.value);
@@ -596,6 +598,7 @@ async function collectAgentWorktree(
               archived = written;
             },
             regenerablePaths,
+            checkOwner !== undefined,
           ),
       },
       remove: (worktree) => gitRemove(repository, worktree),
