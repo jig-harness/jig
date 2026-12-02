@@ -62,9 +62,9 @@ of [the tracker facets chapter](tracker-facets.md).
 A reader never applies a record of a kind this chapter does not list, a
 record with a field it does not list, or a value outside a closed list: it
 refuses the record, and a submission that holds one. The tick skips a kept
-record that no longer reads. The record kinds a host is planned to opt into,
-`settle`, `redrive` and `rerun-checks`, are not built and not listed here;
-until they are, the reader refuses them like any other kind it does not know.
+record that no longer reads. The record kind a host is planned to opt into,
+`settle`, is not built and not listed here; until it is, the reader refuses
+it like any other kind it does not know.
 
 ## The records
 

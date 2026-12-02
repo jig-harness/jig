@@ -69,6 +69,17 @@ that used its ordinary allowance and has no diagnosis recorded on the current
 head (that remains a person's stop), and the repository must have the `rearm`
 stage enabled.
 
+A drive that converged can still meet a failed run on its head afterwards.
+For it the steward can propose `rerun-checks`, naming the workflow run. The
+tick re-runs that run's failed jobs once, and only when the run's commit is
+still the pull request's head and the forge shows the failure passes: each
+failed job passed on the base or on another run of the same head, or the
+CI-infrastructure classifier reads the failed log as the infrastructure's. It
+then posts a fixed comment on the pull request naming the run and how to
+reverse it. The same opt-in applies: `rerun-checks` in the host's
+`steward.remit` and an unattended or wide autonomy ceiling, without which the
+proposal becomes a need for a person.
+
 ## Enable it
 
 In the owner host's `~/.jig/dispatch.yaml`, enable `steward.enabled` and add
