@@ -3,7 +3,7 @@ import { isRecord } from "../../shared/guards.ts";
 import { failed, ok, type Outcome } from "../../shared/outcome.ts";
 import { readRoomMs, type ApplyState } from "./actions/launch.ts";
 import { commentOnPull, ghJson, ghText } from "./forge.ts";
-import { rerunChecksNotice } from "./notices.ts";
+import { releaseRerunChecksNotice, rerunChecksNotice } from "./notices.ts";
 import { readFailureOf } from "./read-failures.ts";
 import { classed } from "./sources/base-heads.ts";
 import type { pullRequestChecks } from "./steward-evidence-forge.ts";
@@ -18,6 +18,7 @@ import {
 import { type KeptStewardRecord, refuseStewardRecord } from "./steward.ts";
 import type { StewardRecord } from "./steward-record-shapes.ts";
 import type { RepoObservation } from "./tick-observe.ts";
+import { releaseRerunTarget } from "./steward-rerun-release.ts";
 import { currentMs } from "../../shared/time.ts";
 
 type RerunChecks = Extract<StewardRecord, { kind: "rerun-checks" }>;
@@ -98,7 +99,7 @@ export function workflowRunReading(
 function forgeOf(
   state: ApplyState,
   observation: RepoObservation,
-  readHistory: ReadCheckHistory,
+  target: Pick<RerunForge, "history" | "comment" | "recheckRelease">,
 ): RerunForge {
   const slug = observation.opened.repo.slug;
   const path = observation.opened.repo.path;
@@ -121,7 +122,7 @@ function forgeOf(
       if (!jobs.ok) return jobs;
       return workflowRunReading(run.value, jobs.value);
     },
-    history: async (pr) => readHistory(pr),
+    ...target,
     async log(id) {
       if (seconds(30) < 1 || !takeStewardForgeReads(observation, 1))
         return null;
@@ -146,8 +147,6 @@ function forgeOf(
         ? ok(undefined)
         : { ok: false, failure: { ...asked.failure, code: "refused" } };
     },
-    comment: (pr, body) =>
-      commentOnPull(slug, pr, body, Math.max(1, seconds(10))),
   };
 }
 
@@ -228,6 +227,53 @@ export async function applyRerunRecord(
   record: RerunChecks,
   readHistory: ReadCheckHistory,
 ): Promise<void> {
+  const allowed = stewardRemitAllows(
+    "rerun-checks",
+    state.machine.steward,
+    observation.opened.values,
+  );
+  const input = {
+    repo: observation.opened.repo.slug,
+    record: kept.id,
+    run: Number(record.run),
+    allowed,
+    ...(state.root === undefined ? {} : { root: state.root }),
+  };
+  if (record.target.startsWith("Release ")) {
+    const tag = record.target.slice("Release ".length);
+    const target = releaseRerunTarget(state, observation, kept.id, tag);
+    if (target === null) return;
+    if (!allowed) {
+      observation.opened.report.actions.push({
+        stage: "notify",
+        cause: "needs-person",
+        record: "forge",
+        target: record.target,
+        reason:
+          "Host or repository policy leaves re-running a release's failed checks to a person.",
+        evidence: {
+          item: target.item,
+          run: record.run,
+          stewardAsk: `Should the failed jobs of workflow run ${record.run} be re-run once?`,
+          stewardAct: "Decide",
+        },
+        notice: releaseRerunChecksNotice(
+          input.repo,
+          record.target,
+          target.item,
+          record.run,
+        ),
+      });
+      return;
+    }
+    const result = await applyRerunChecks(
+      { ...input, release: tag },
+      forgeOf(state, observation, target.forge),
+      currentMs(),
+    );
+    report(observation, record, result);
+    return;
+  }
   const pr = observation.drives.find(
     (drive) => `PR #${drive.number}` === record.target,
   );
@@ -259,19 +305,20 @@ export async function applyRerunRecord(
     return;
   }
   const result = await applyRerunChecks(
-    {
-      repo: observation.opened.repo.slug,
-      record: kept.id,
-      pr: pr.number,
-      run: Number(record.run),
-      allowed: stewardRemitAllows(
-        "rerun-checks",
-        state.machine.steward,
-        observation.opened.values,
-      ),
-      ...(state.root === undefined ? {} : { root: state.root }),
-    },
-    forgeOf(state, observation, readHistory),
+    { ...input, pr: pr.number },
+    forgeOf(state, observation, {
+      history: async () => readHistory(pr.number),
+      comment: (body) =>
+        commentOnPull(
+          input.repo,
+          pr.number,
+          body,
+          Math.max(
+            1,
+            Math.min(10, Math.floor((readRoomMs(state) ?? 10_000) / 1000)),
+          ),
+        ),
+    }),
     currentMs(),
   );
   if (result.kind === "framed") frame(observation, record, pr);

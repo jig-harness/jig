@@ -18,7 +18,10 @@ import {
   type RerunForge,
   stewardReranRun,
 } from "../lib/steward-rerun.ts";
-import type { PullRequestChecks } from "../lib/steward-evidence-forge.ts";
+import type {
+  CommitChecks,
+  PullRequestChecks,
+} from "../lib/steward-evidence-forge.ts";
 import {
   checkedRecords,
   keepStewardRun,
@@ -60,6 +63,11 @@ function history(
   };
 }
 
+const releaseHistory = (run = RUN): CommitChecks => ({
+  ...history([], [{ conclusion: "success", run: run + 1 }]),
+  base: null,
+});
+
 const CODE_LOG = [
   "test\tRun tests\t2026-11-08T10:12:10.0000000Z src/a.test.ts:3:7 expected 1 to be 2",
   "test\tRun tests\t2026-11-08T10:12:11.0000000Z ##[error]Process completed with exit code 1.",
@@ -74,7 +82,7 @@ interface Calls {
 }
 
 function fakeForge(
-  checks: PullRequestChecks,
+  checks: CommitChecks,
   options: {
     log?: string;
     head?: string;
@@ -97,8 +105,8 @@ function fakeForge(
         failedJobs: ["test"],
       });
     },
-    async history(pr) {
-      calls.reads.push(`history ${pr}`);
+    async history() {
+      calls.reads.push("history");
       return ok(checks);
     },
     async log(id) {
@@ -125,7 +133,7 @@ function fakeForge(
           return ok(undefined);
       }
     },
-    async comment(_pr, body) {
+    async comment(body) {
       calls.comments.push(body);
       return ok(undefined);
     },
@@ -133,8 +141,14 @@ function fakeForge(
   return { forge, calls };
 }
 
-/** A converged drive's digest, and its `rerun-checks` proposal for `run`, kept as record `id`. */
-function propose(root: string, steward: string, run = RUN): number {
+/** Keep a pull request or release digest and submit its rerun proposal. */
+function propose(
+  root: string,
+  steward: string,
+  run = RUN,
+  release?: string,
+): number {
+  const target = release === undefined ? `PR #${PR}` : `Release ${release}`;
   const digest: StewardDigest = {
     version: 1,
     repo: REPO,
@@ -144,6 +158,27 @@ function propose(root: string, steward: string, run = RUN): number {
     passes: [],
     failures: [],
     load: null,
+    ...(release === undefined
+      ? {}
+      : {
+          backlog: [{ kind: "rerun-checks", target, facts: "" }],
+          releases: [
+            {
+              target,
+              tag: release,
+              item: "#23",
+              eligible: true,
+              checkRuns: {
+                ok: true,
+                value: {
+                  head: HEAD,
+                  runs: [run],
+                  history: ok(releaseHistory(run)),
+                },
+              },
+            },
+          ],
+        }),
   };
   keepStewardRun(steward, digest, NOW, root);
   expect(
@@ -152,9 +187,12 @@ function propose(root: string, steward: string, run = RUN): number {
       [
         {
           kind: "rerun-checks",
-          target: `PR #${PR}`,
+          target,
           run: String(run),
-          reason: "The failed job passed on the base.",
+          reason:
+            release === undefined
+              ? "The failed job passed on the base."
+              : "The failed job passed on another run of the releasing commit.",
         },
       ],
       root,
@@ -375,6 +413,77 @@ describe("the steward's rerun-checks record", () => {
         await applyRerunChecks(input(root, id), taken.forge, NOW),
       ).toMatchObject({ kind: "rerun" });
       expect(taken.calls.reruns).toEqual([RUN]);
+    }),
+  );
+});
+
+describe("re-running release checks", () => {
+  const TAG = "v1.2.3";
+  const releaseInput = (root: string, record: number) => ({
+    repo: REPO,
+    record,
+    release: TAG,
+    run: RUN,
+    allowed: true,
+    root,
+  });
+
+  test(
+    "refuses a run on a commit other than the releasing commit",
+    withRoot(async (root) => {
+      const id = propose(root, "steward-release", RUN, TAG);
+      const { forge, calls } = fakeForge(releaseHistory(), {
+        head: "c".repeat(40),
+      });
+      const result = await applyRerunChecks(
+        releaseInput(root, id),
+        { ...forge, recheckRelease: async () => ok(HEAD) },
+        NOW,
+      );
+      expect(result).toEqual({
+        kind: "refused",
+        reason: "the run's commit is not the releasing commit",
+      });
+      expect(calls.reruns).toEqual([]);
+      expect(calls.comments).toEqual([]);
+    }),
+  );
+
+  test(
+    "does not rerun if the tag is taken while the guard reads",
+    withRoot(async (root) => {
+      const id = propose(root, "steward-release", RUN, TAG);
+      const { forge, calls } = fakeForge(releaseHistory());
+      const result = await applyRerunChecks(
+        releaseInput(root, id),
+        { ...forge, recheckRelease: async () => ok(null) },
+        NOW,
+      );
+      expect(result.kind).toBe("refused");
+      expect(calls.reruns).toEqual([]);
+      expect(effectOf(root, id)?.effect).toBe("refused");
+    }),
+  );
+
+  test(
+    "shares the run budget across release and pull request records",
+    withRoot(async (root) => {
+      const first = propose(root, "steward-release", RUN, TAG);
+      const second = propose(root, "steward-pr");
+      const { forge, calls } = fakeForge(releaseHistory());
+      const result = await applyRerunChecks(
+        releaseInput(root, first),
+        { ...forge, recheckRelease: async () => ok(HEAD) },
+        NOW,
+      );
+      expect(result).toMatchObject({ kind: "rerun", why: "history" });
+      expect(calls.comments[0]).toContain(TAG);
+      expect(await applyRerunChecks(input(root, second), forge, NOW)).toEqual({
+        kind: "refused",
+        reason: "the steward already re-ran this run's failed jobs",
+      });
+      expect(calls.reruns).toEqual([RUN]);
+      expect(calls.comments).toHaveLength(1);
     }),
   );
 });

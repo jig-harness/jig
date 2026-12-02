@@ -21,6 +21,8 @@ import {
 } from "./steward.ts";
 import { causeMembers } from "./steward-causes.ts";
 import { missingFacets } from "./steward-facets.ts";
+import type { StewardReleaseEvidence } from "./steward-release-evidence.ts";
+import { stewardReranRun } from "./steward-rerun.ts";
 import { resumeSource } from "./steward-resume.ts";
 import type { Action, DrivenPr, Running } from "./types.ts";
 import type { NeedCause } from "./dashboard-contract.ts";
@@ -36,6 +38,7 @@ export interface BacklogInput {
   failing?: ReadonlySet<number>;
   /** The pull requests a person's hold label keeps every stage off. */
   held: ReadonlySet<number>;
+  releases?: readonly StewardReleaseEvidence[];
   /** The queued items the observe phase already read. */
   queue: readonly PoolIssue[];
   records: readonly ReadRecord[];
@@ -167,6 +170,25 @@ function rerunMembers(input: BacklogInput): BacklogMember[] {
     }));
 }
 
+function releaseRerunMembers(input: BacklogInput): BacklogMember[] {
+  return (input.releases ?? []).flatMap(({ target, eligible, checkRuns }) => {
+    if (!eligible || !checkRuns.ok) return [];
+    const { head, runs } = checkRuns.value;
+    const available = runs
+      .filter((run) => !stewardReranRun(input.slug, run, input.root))
+      .sort((a, b) => a - b);
+    return available.length === 0
+      ? []
+      : [
+          {
+            kind: "rerun-checks",
+            target,
+            facts: `releasing commit ${head}, failed workflow runs ${available.join(", ")}`,
+          },
+        ];
+  });
+}
+
 function resumeMembers(input: BacklogInput): BacklogMember[] {
   return input.records
     .filter(
@@ -200,6 +222,7 @@ export function stewardBacklog(input: BacklogInput): Backlog {
     ...needs.members,
     ...recoveryMembers(input),
     ...rerunMembers(input),
+    ...releaseRerunMembers(input),
     ...resumeMembers(input),
     ...facetMembers(input),
     ...causeMembers(

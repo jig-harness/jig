@@ -318,34 +318,49 @@ export async function observeReleaseTags(
   return ok(null);
 }
 
-export async function rerunReleaseGates(
+/** Resolve an untagged release against the current integration branch. */
+export async function currentUntaggedRelease(
   repo: RepoTarget,
   tag: string,
-  root?: string,
-  bound = boundAt(currentMs() + 120_000),
-): Promise<Outcome<string, "refused">> {
+  bound?: TickBound,
+  takeForgeReads?: (count: number) => boolean,
+): Promise<Outcome<ReleasingCommit | null, "refused">> {
   if (ended(bound))
     return refused("the tick ran out of time before reading the release");
+  if (takeForgeReads?.(1) === false)
+    return refused("the steward has no forge reads left for release tags");
   const tags = await taggedReleases(repo, [tag], bound);
   if (!tags.ok) return tags;
-  if (tags.value.has(tag)) {
-    recordTagged(repo.slug, [tag], root);
-    return ok(`release ${tag} already has its tag`);
-  }
+  if (tags.value.has(tag)) return ok(null);
   const branchRead = await inspectIntegrationBranch(repo, bound);
   if (!branchRead.ok) return branchRead;
   const branch = branchRead.value;
   if (branch === null)
     return refused(`the integration branch for ${tag} could not be identified`);
+  if (ended(bound))
+    return refused(
+      "the tick ran out of time refreshing the integration branch",
+    );
   const refreshed = await refreshIntegration(repo, branch, bound);
   if (!refreshed.ok) return refreshed;
   const current = await inspectReleasingCommit(repo, tag, branch, bound);
   if (!current.ok) return current;
-  if (current.value === null)
-    return refused(`the releasing commit for ${tag} could not be identified`);
-  const runs = await failedGateRuns(async (endpoint) => {
+  return current.value === null
+    ? refused(`the releasing commit for ${tag} could not be identified`)
+    : current;
+}
+
+export function readFailedReleaseRuns(
+  repo: RepoTarget,
+  current: ReleasingCommit,
+  bound?: TickBound,
+  takeForgeReads?: (count: number) => boolean,
+): Promise<Outcome<number[], "refused">> {
+  return failedGateRuns(async (endpoint) => {
     if (ended(bound))
       return refused("the tick ran out of time reading the failed gates");
+    if (takeForgeReads?.(1) === false)
+      return refused("the steward has no forge reads left for failed gates");
     const reply = await forge(
       repo,
       ["api", `repos/${repo.slug}/${endpoint}`],
@@ -358,7 +373,22 @@ export async function rerunReleaseGates(
           (): unknown => JSON.parse(reply.value),
         )
       : reply;
-  }, current.value);
+  }, current);
+}
+
+export async function rerunReleaseGates(
+  repo: RepoTarget,
+  tag: string,
+  root?: string,
+  bound = boundAt(currentMs() + 120_000),
+): Promise<Outcome<string, "refused">> {
+  const current = await currentUntaggedRelease(repo, tag, bound);
+  if (!current.ok) return current;
+  if (current.value === null) {
+    recordTagged(repo.slug, [tag], root);
+    return ok(`release ${tag} already has its tag`);
+  }
+  const runs = await readFailedReleaseRuns(repo, current.value, bound);
   if (!runs.ok) return runs;
   if (runs.value.length === 0)
     return refused(

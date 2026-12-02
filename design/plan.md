@@ -242,9 +242,8 @@ per issue in the design's order:
 - **The steward.** First its digest's missing facts and its no-result rate;
   then, under
   [ADR-0018](../docs/adr/ADR-0018-the-steward-proposes-within-a-remit-the-host-widens.md),
-  the `settle` record and `rerun-checks` on a releasing commit, each an
-  opt-in of the host (`steward.remit`) that the tick applies only on its
-  own reads.
+  the `settle` record, an opt-in of the host (`steward.remit`) that the
+  tick applies only on its own reads.
 - **Releases.** A releasing commit's failed gates re-run once and every
   untagged release reported (`changelog.release.rerun_failed_gates`).
 - **Re-drives.** The re-drives per head as configuration
