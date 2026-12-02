@@ -2309,7 +2309,7 @@ serve:
     tracker: { github: maintainer-login, linear: maintainer@example.com }
 interval: 5m
 wall_backoff: 1h
-# runtime: process                   # Linux and macOS default; set orca for Orca workspaces
+runtime: process                    # the Linux and macOS default; orca keeps Orca workspaces
 runtime_timeout: 1m
 opens_per_tick: 4
 followup_opens_per_tick: 2          # the follow-ups' own opens, beside opens_per_tick
