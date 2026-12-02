@@ -67,6 +67,7 @@ export const WORKTREE_LOCK = await worktreeLockName();
  */
 import {
   HEAD,
+  type StickyBacklogEntry,
   type StickyBacklog,
   stickyBody,
 } from "./drive-pr-sticky-fixture.ts";
@@ -282,6 +283,11 @@ export interface Fixture {
     }>;
   }>;
   addressed?: string[];
+  /** Durable answers with an outcome needed by a status-classification probe. */
+  durableAddressed?: Array<{
+    fingerprint: string;
+    outcome: "rejected" | "wont-fix" | "deferred";
+  }>;
   /** `author_association` for the addressed-marker comments. Default OWNER. */
   addressedBy?: string;
   /**
@@ -344,6 +350,8 @@ export interface Fixture {
   /** Extra reviewer comments that are NOT the sticky (no ai-code-review marker). */
   decoyReviewerComments?: string[];
   backlog?: StickyBacklog;
+  /** Exact sticky backlog entries, for entry-level protocol probes. */
+  backlogEntries?: StickyBacklogEntry[];
   unanchoredSummary?: number;
   /**
    * GitHub's mergeability verdict: `MERGEABLE`, `CONFLICTING`, or `UNKNOWN`
@@ -2582,7 +2590,10 @@ export function writeFixture(
       id: 5165287731,
       body: stickyBody({
         sha: f.reviewedSha ?? head,
-        backlog: f.backlog ?? false,
+        backlog: f.backlog ?? f.backlogEntries !== undefined,
+        ...(f.backlogEntries === undefined
+          ? {}
+          : { entries: f.backlogEntries }),
         ...(f.unanchoredSummary === undefined
           ? {}
           : { unanchored: f.unanchoredSummary }),
@@ -2608,6 +2619,15 @@ export function writeFixture(
       body: `**wont-fix** — declined per the rubric.\n<!-- drive-pr-addressed: ${fp} -->`,
       user: { login: "example-user-2" },
       author_association: f.addressedBy ?? "OWNER",
+      updated_at: stickyUpdatedAt,
+    });
+  }
+  for (const { fingerprint, outcome } of f.durableAddressed ?? []) {
+    comments.push({
+      id: 925 + comments.length,
+      body: `**${outcome}** — follow-up: https://example.invalid/issues/42\n<!-- drive-pr-addressed: ${fingerprint} -->`,
+      user: { login: "example-user-2" },
+      author_association: "OWNER",
       updated_at: stickyUpdatedAt,
     });
   }
