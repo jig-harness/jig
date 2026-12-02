@@ -123,6 +123,8 @@ export interface FollowupContext {
   merged: MarkedPr[];
   /** The runtime's answer read afresh, for the read just before a launch. */
   sessions: () => Promise<SessionsReport>;
+  /** The runtime's answer the plan read, which the closing of a held follow-up's run tabs starts from. */
+  observed?: SessionsReport;
   /** Why a person's label stands the dispatcher down from the pull request now, read afresh; `null` when none does, a failure when its labels do not read. */
   holdReason?: (pr: number) => Promise<Outcome<string | null>>;
   /** The shared records the marker is posted and read through. */
@@ -762,8 +764,12 @@ export async function applyFollowups(
   ctx: FollowupContext,
 ): Promise<void> {
   await applyReleases(state, repo, report, ctx);
-  await releaseHeldFollowups(report, ctx.sessions, ctx.closeTabs, () =>
-    outOfTime(state),
+  await releaseHeldFollowups(
+    report,
+    ctx.sessions,
+    ctx.closeTabs,
+    () => outOfTime(state),
+    ctx.observed,
   );
   const wanted = report.actions.filter(
     (a) => a.stage === "followup" && !isRelease(a),

@@ -479,9 +479,9 @@ export function orcaRuntime(
         undefined,
         signal,
       ),
-    closeIdleTabs: (subject, path, timeoutMs) =>
+    closeIdleTabs: (subjects, path, timeoutMs) =>
       orcaCloseIdleTabs(
-        { subject, worktree: path },
+        { subjects, worktree: path },
         orcaCommandOrInstalled(process.env),
         Math.min(
           timeoutMs ?? deadlines.runtimeTimeoutMs,

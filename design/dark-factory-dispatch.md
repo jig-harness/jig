@@ -1346,21 +1346,24 @@ drive's re-arm or takeover, and a merged pull request's follow-up, becomes
 a person's need that names the workspace: closing the terminals that run
 no agent lets the next tick act on it. A follow-up's need is often held
 only by a [run tab](../plugin/gc/README.md#run-tabs) Jig itself left
-there, the tab of the pull request's pickup or drive that parked for a
-person or was killed before its end. So before it starts or replays a
-follow-up, `--apply` closes the run tabs Jig recorded for that pull
-request (subject `pr:<n>`) in each joined workspace whose terminals the
-runtime cannot report, by the run tabs' own idle checks (only the
+there, the tab of the pull request's drive that parked for a person, or of
+its pickup or drive killed before its end. So before it starts or replays
+a follow-up, `--apply` closes, in each joined workspace whose terminals
+the runtime cannot report, the run tabs Jig recorded there for that pull
+request (subject `pr:<n>`) and for the items the workspace is joined to
+(`item:<key>`, a pickup's), by the run tabs' own idle checks: only the
 recorded terminal, never its whole tab; only while its recorded shell is
 alive with no child process; nothing when the process table does not
-read), then reads the runtime again, and starts the follow-up in the
-need's place when that read finds no unreported terminal and no agent
-working. The follow-up's evidence and its launch's detail in the receipt
-name the tabs it closed. A terminal Jig did not record, a recorded tab
-whose shell runs a command and an agent the runtime reports working hold
-the follow-up as before, and the need stays, naming the tabs looked at
-(`plugin/dispatch/lib/followup-run-tabs.ts`). The plan reads no process
-table, so a report-only tick still shows the need.
+read. It waits for none of `jig gc`'s idle hours, since the pull request
+is merged and the run the tab belonged to is over. It then reads the
+runtime again, and starts the follow-up in the need's place when that
+read finds no unreported terminal and no agent working. The follow-up's
+evidence and its launch's detail in the receipt name the tabs it closed.
+A terminal Jig did not record, a recorded tab whose shell runs a command
+and an agent the runtime reports working hold the follow-up back, and
+the need stays, naming the tabs looked at and what the read after
+closing found (`plugin/dispatch/lib/followup-run-tabs.ts`). The plan
+reads no process table, so a report-only tick still shows the need.
 
 ### The tick reports by default and acts only with `--apply`
 

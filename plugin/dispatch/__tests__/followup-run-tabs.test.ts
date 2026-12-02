@@ -39,12 +39,16 @@ const CLOSED = JSON.stringify({
   result: { close: { handle: "term-left" } },
 });
 const TITLE = "jig dispatch · rearm #9";
+/** A run tab of another pull request in the same workspace, which nothing here closes. */
+const OTHER = "term-other";
 
 let current: World | null = null;
 let shells: ChildProcess[] = [];
 let scratch: string | null = null;
 afterEach(() => {
-  for (const shell of shells) shell.kill("SIGKILL");
+  // Each stand-in leads its own process group, so its command goes with it.
+  for (const shell of shells)
+    if (shell.pid !== undefined) process.kill(-shell.pid, "SIGKILL");
   shells = [];
   if (current !== null) writeFileSync(join(current.dir, "claude-exit"), "");
   current?.close();
@@ -56,8 +60,11 @@ afterEach(() => {
 /** A stand-in for a tab's login shell: idle, or running a command as its child. */
 async function shell(busy: boolean): Promise<number> {
   const child = busy
-    ? spawn("sh", ["-c", "sleep 600; true"], { stdio: "ignore" })
-    : spawn("sleep", ["600"], { stdio: "ignore" });
+    ? spawn("sh", ["-c", "sleep 600; true"], {
+        stdio: "ignore",
+        detached: true,
+      })
+    : spawn("sleep", ["600"], { stdio: "ignore", detached: true });
   shells.push(child);
   const pid = child.pid;
   if (pid === undefined) throw new Error("the stand-in shell did not start");
@@ -76,19 +83,21 @@ async function shell(busy: boolean): Promise<number> {
   }
 }
 
-/** Record the tab `handle` for PR #9 in `worktree`, as the opener of a run on it would. */
+/** Record the tab `handle` for `subject` in `worktree`, as the opener of a run on it would. */
 async function recorded(
   root: string,
   worktree: string,
   busy: boolean,
+  handle = HANDLE,
+  subject = "pr:9",
 ): Promise<RunTab> {
   const pid = await shell(busy);
   const done = await recordRunTab(
     {
       orca: "orca-ide",
-      result: { terminal: { handle: HANDLE, tabId: "tab-9", processId: pid } },
+      result: { terminal: { handle, tabId: "tab-9", processId: pid } },
       worktree,
-      subject: "pr:9",
+      subject,
       title: TITLE,
     },
     { root, table: (sec) => processTable(sec), now: currentMs },
@@ -97,7 +106,7 @@ async function recorded(
   return done.tab;
 }
 
-/** PR #9 merged, its workspace holding `terminals` terminals the runtime cannot report, one of them the run tab its earlier run left. */
+/** PR #9 merged, its workspace holding `terminals` terminals the runtime cannot report, one of them the run tab its earlier run left, beside an idle run tab of PR #10's. */
 async function fixture(
   terminals: number,
   busy = false,
@@ -129,6 +138,7 @@ async function fixture(
     JSON.stringify({ [HANDLE]: ws }),
   );
   await recorded(tabs, ws, busy);
+  await recorded(tabs, ws, false, OTHER, "pr:10");
   return { w, ws, tabs };
 }
 
@@ -152,6 +162,7 @@ describe("a merged pull request's follow-up beside the run tab its earlier run l
     const receipt = await applyTick(w, false);
     expect(closes(w)).toEqual([expect.arrayContaining(["--terminal", HANDLE])]);
     expect(existsSync(join(tabs, `${HANDLE}.json`))).toBe(false);
+    expect(existsSync(join(tabs, `${OTHER}.json`))).toBe(true);
     expect(need(receipt)).toBeUndefined();
     expect(followups(receipt)).toEqual([
       expect.objectContaining({
@@ -188,7 +199,7 @@ describe("a merged pull request's follow-up beside the run tab its earlier run l
   }, 60_000);
 });
 
-describe("closing a merged pull request's run tabs, when the process table does not read", () => {
+describe("closing a merged pull request's run tabs, as --apply is handed its need", () => {
   const WS = "/work/merged-9";
   const merged: MarkedPr = {
     number: 9,
@@ -202,7 +213,7 @@ describe("closing a merged pull request's run tabs, when the process table does 
     id: "w-9",
     path: WS,
     branch: HEAD,
-    items: [],
+    items: ["#9"],
     prs: [9],
     agents: [],
     unverifiableTerminals: terminals,
@@ -215,6 +226,14 @@ describe("closing a merged pull request's run tabs, when the process table does 
     source: "test",
     workspaces: [workspace(terminals)],
   });
+  const SHELL = {
+    pid: 4242,
+    ppid: 1,
+    pgid: 4242,
+    start: "Sun Nov  1 10:00:00 2026",
+    stat: "S",
+    args: "-zsh",
+  };
 
   /** The plan's actions for PR #9 beside one unreportable terminal, as `--apply` is handed them. */
   function planned(): RepoReport {
@@ -227,46 +246,63 @@ describe("closing a merged pull request's run tabs, when the process table does 
     return { actions: plan.actions } as unknown as RepoReport;
   }
 
-  /** A run tab recorded for PR #9 in the workspace, with a shell nothing checks. */
-  function tabsWithOne(): string {
+  /** Run tabs recorded in the workspace by handle and subject, each with the shell `SHELL` stands for. */
+  function recordedTabs(tabs: Record<string, string>): string {
     scratch = mkdtempSync(join(tmpdir(), "followup-run-tabs-"));
     const root = join(scratch, "tabs");
     mkdirSync(root);
-    const tab: RunTab = {
-      version: 1,
-      handle: HANDLE,
-      tabId: null,
-      shellPid: 4242,
-      shellStart: "Sun Nov  1 10:00:00 2026",
-      worktree: WS,
-      subject: "pr:9",
-      title: TITLE,
-      orca: "orca-ide",
-      openedAt: "2026-11-01T10:00:00.000Z",
-    };
-    writeFileSync(join(root, `${HANDLE}.json`), JSON.stringify(tab));
+    for (const [handle, subject] of Object.entries(tabs)) {
+      const tab: RunTab = {
+        version: 1,
+        handle,
+        tabId: null,
+        shellPid: SHELL.pid,
+        shellStart: SHELL.start,
+        worktree: WS,
+        subject,
+        title: TITLE,
+        orca: "orca-ide",
+        openedAt: "2026-11-01T10:00:00.000Z",
+      };
+      writeFileSync(join(root, `${handle}.json`), JSON.stringify(tab));
+    }
     return root;
   }
 
-  it("counts the tab as busy: nothing is closed, and the need stays in the follow-up's place", async () => {
-    const root = tabsWithOne();
-    const report = planned();
-    const orca: string[][] = [];
+  /** Release the planned need through the Orca closer, over `root`'s records and `table`; returns the handles Orca was asked to close. */
+  async function release(
+    report: RepoReport,
+    root: string,
+    table: () => Promise<(typeof SHELL)[] | null>,
+  ): Promise<string[]> {
+    let terminals = 1;
+    const closed: string[] = [];
     await releaseHeldFollowups(
       report,
-      async () => listed(1),
-      (subject, path) =>
-        orcaCloseIdleTabs({ subject, worktree: path }, "orca-ide", 5_000, {
+      async () => listed(terminals),
+      (subjects, path) =>
+        orcaCloseIdleTabs({ subjects, worktree: path }, "orca-ide", 5_000, {
           root,
           orca: async (_command, args) => {
-            orca.push(args);
+            closed.push(String(args[args.indexOf("--terminal") + 1]));
+            terminals = 0;
             return { code: 0, stdout: CLOSED, stderr: "" };
           },
-          table: async () => null,
+          table,
         }),
       () => null,
     );
-    expect(orca).toEqual([]);
+    return closed;
+  }
+
+  it("counts the tab as busy when the process table does not read: nothing is closed, and the need stays in the follow-up's place", async () => {
+    const report = planned();
+    const closed = await release(
+      report,
+      recordedTabs({ [HANDLE]: "pr:9" }),
+      async () => null,
+    );
+    expect(closed).toEqual([]);
     expect(report.actions.filter((a) => a.stage === "followup")).toEqual([]);
     expect(report.actions).toEqual([
       expect.objectContaining({
@@ -274,39 +310,20 @@ describe("closing a merged pull request's run tabs, when the process table does 
         target: "PR #9",
         cause: "needs-person",
         evidence: expect.objectContaining({
-          runTabs: `run tab ${HANDLE} (${TITLE}): busy in ${WS}`,
+          runTabs: `run tab ${HANDLE} (${TITLE}): the process table did not read, so it counts as busy in ${WS}`,
         }),
       }),
     ]);
   });
 
   it("starts the follow-up in the need's place once the closed tab leaves the workspace free", async () => {
-    const root = tabsWithOne();
     const report = planned();
-    let terminals = 1;
-    await releaseHeldFollowups(
+    const closed = await release(
       report,
-      async () => listed(terminals),
-      (subject, path) =>
-        orcaCloseIdleTabs({ subject, worktree: path }, "orca-ide", 5_000, {
-          root,
-          orca: async () => {
-            terminals = 0;
-            return { code: 0, stdout: CLOSED, stderr: "" };
-          },
-          table: async () => [
-            {
-              pid: 4242,
-              ppid: 1,
-              pgid: 4242,
-              start: "Sun Nov  1 10:00:00 2026",
-              stat: "S",
-              args: "-zsh",
-            },
-          ],
-        }),
-      () => null,
+      recordedTabs({ [HANDLE]: "pr:9" }),
+      async () => [SHELL],
     );
+    expect(closed).toEqual([HANDLE]);
     expect(report.actions).toEqual([
       expect.objectContaining({
         stage: "followup",
@@ -315,6 +332,19 @@ describe("closing a merged pull request's run tabs, when the process table does 
           runTabs: `run tab ${HANDLE} (${TITLE}): closed in ${WS}`,
         }),
       }),
+    ]);
+  });
+
+  it("closes the tab its pickup left under the item's subject, and never another pull request's", async () => {
+    const report = planned();
+    const closed = await release(
+      report,
+      recordedTabs({ "term-pickup": "item:#9", [OTHER]: "pr:10" }),
+      async () => [SHELL],
+    );
+    expect(closed).toEqual(["term-pickup"]);
+    expect(report.actions).toEqual([
+      expect.objectContaining({ stage: "followup", target: "PR #9" }),
     ]);
   });
 });

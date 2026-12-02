@@ -432,8 +432,8 @@ function closeTabsOf(
   const close = runtime.closeIdleTabs?.bind(runtime);
   if (close === undefined) return {};
   return {
-    closeTabs: (subject, path) =>
-      close(subject, path, timeLeftMs(apply) ?? undefined),
+    closeTabs: (subjects, path) =>
+      close(subjects, path, timeLeftMs(apply) ?? undefined),
   };
 }
 
@@ -510,6 +510,7 @@ async function applyStages(
             login,
             merged: inputs.merged,
             sessions: fresh,
+            observed: inputs.sessions,
             shared: inputs.shared,
             ...closeTabsOf(runtime, apply),
             ...(labels === null

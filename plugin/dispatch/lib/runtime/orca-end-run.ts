@@ -10,9 +10,9 @@
  * launch an earlier release recorded, a reservation cancelled before its tab
  * opened) leaves nothing to end.
  *
- * `orcaCloseIdleTabs` closes by the same checks the run tabs recorded for a
- * subject in one workspace, whatever run opened them: a merged pull
- * request's earlier pickup or drive, whose idle tab its follow-up would
+ * `orcaCloseIdleTabs` closes by the same checks the run tabs recorded for
+ * given subjects in one workspace, whatever run opened them: a merged pull
+ * request's earlier drive or pickup, whose idle tab its follow-up would
  * otherwise wait on.
  */
 import {
@@ -65,9 +65,9 @@ export async function orcaEndRun(
   };
 }
 
-/** Close the idle run tabs recorded for `run.subject` in `run.worktree`, within `timeoutMs`; a record store that does not read closes nothing. */
+/** Close the idle run tabs recorded for any of `run.subjects` in `run.worktree`, within `timeoutMs`; a record store that does not read closes nothing. */
 export async function orcaCloseIdleTabs(
-  run: { subject: string; worktree: string },
+  run: { subjects: readonly string[]; worktree: string },
   orca: string,
   timeoutMs: number,
   deps: Pick<RunTabDeps, "root" | "orca" | "table"> = defaultRunTabDeps(),
@@ -79,7 +79,7 @@ export async function orcaCloseIdleTabs(
     return {
       closed: 0,
       lines: [
-        `the run tabs recorded for ${run.subject} did not read: ${failureText(error)}`,
+        `the run tabs recorded for ${run.subjects.join(", ")} did not read: ${failureText(error)}`,
       ],
     };
   }
