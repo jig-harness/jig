@@ -172,6 +172,13 @@ platforms retain the Orca default.
 The operator [approved the proof week](https://github.com/jig-harness/jig/issues/1063#issuecomment-7326600567)
 on 2026-12-01. The launch log from 2026-11-22 at 18:38 UTC through
 2026-12-01 at 21:38 UTC shows 2,562 process launches across pickups,
-re-arms, takeovers, follow-ups and the steward. The operator approved the
-change with notifications disabled and without separate confirmation of an
-interactive attach and takeover.
+re-arms, takeovers, follow-ups and the steward, which meets the week and
+the launch count the earlier amendment requires.
+
+This amendment also changes the proof the decision asked for. The operator
+accepted the change on the launch log alone: the checks for closing reports
+or causes, outlived processes, account binding, pickup drives and worktree
+collection are not recorded here as results, and the check that a person
+attached to a run and took one over without Orca was not separately
+confirmed. The default changed on that approval, and those checks remain
+open for the operator to record as they are run.
