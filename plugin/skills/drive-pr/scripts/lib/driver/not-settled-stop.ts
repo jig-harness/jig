@@ -17,6 +17,6 @@ export function recordCancelledCiRecoveryStop(
 ): void {
   recordNotSettledStop(
     "CANCELLED_CI_RECOVERY_READ_FAILED",
-    `cancelled-CI recovery ${recovery.read} read failed (${recovery.class}): ${recovery.reason}`,
+    `cancelled-CI recovery ${recovery.read} read failed after ${recovery.attempts} attempt${recovery.attempts === 1 ? "" : "s"} (${recovery.class}): ${recovery.reason}`,
   );
 }

@@ -9,10 +9,7 @@ import { describe, expect, it } from "bun:test";
 import { DRIVE_EXIT } from "../../skills/drive-pr/scripts/lib/status/terminal-states.ts";
 import { driveHold, factsOf } from "../lib/actions/drive-hold.ts";
 import { latestRepeatedEnds } from "../lib/launch-keep.ts";
-import {
-  NOT_SETTLED_ENDS_KEPT,
-  UNREAD_HEAD,
-} from "../lib/repeated-end-caps.ts";
+import { NOT_SETTLED_ENDS_KEPT } from "../lib/repeated-end-caps.ts";
 import type { LaunchClaim, LaunchRecord, ReadRecord } from "../lib/launches.ts";
 import { stopNotice } from "../lib/notices.ts";
 import {
@@ -237,7 +234,7 @@ describe("re-arms that keep stopping NOT_SETTLED on one head", () => {
     ];
     const readings = settleRepeatedNotSettled([unread, known, unread], records);
     expect(readings.map((pr) => pr.evidence.notSettledRearms)).toEqual([
-      2, 2, 2,
+      1, 2, 1,
     ]);
     expect(readings.map((pr) => pr.class)).toEqual([
       "re-armable",
@@ -246,14 +243,14 @@ describe("re-arms that keep stopping NOT_SETTLED on one head", () => {
     ]);
   });
 
-  it("caps unread re-arms without attributing them to a later readable head", () => {
+  it("does not cap a later readable head with unread re-arms", () => {
     const unread = notSettled(2);
     delete unread.evidence.headSha;
     const records = [launch("rearm", factsOf(unread), NOT_SETTLED, 0, {})];
     const [pr] = settleRepeatedNotSettled([notSettled(3)], records);
-    expect(pr?.evidence.notSettledHead).toBe(UNREAD_HEAD);
-    expect(pr?.evidence.notSettledRearms).toBe(1);
-    expect(pr?.retryAfter).toBeDefined();
+    expect(pr?.evidence.notSettledHead).toBeUndefined();
+    expect(pr?.evidence.notSettledRearms).toBeUndefined();
+    expect(pr?.retryAfter).toBeUndefined();
   });
 
   it("uses the newest unread stop for a recorded run's backoff", () => {
@@ -267,6 +264,27 @@ describe("re-arms that keep stopping NOT_SETTLED on one head", () => {
     const [pr] = settleRepeatedNotSettled([notSettled(5)], records);
     expect(pr?.evidence.notSettledRearms).toBe(2);
     expect(pr?.retryAfter).toBeDefined();
+  });
+
+  it("keeps independent unread and known-head runs through pruning", () => {
+    const unread = notSettled(4);
+    delete unread.evidence.headSha;
+    const knownBefore = Array.from({ length: 2 }, (_, index) =>
+      notSettledRearm(index + 1, 300 - index * 30),
+    );
+    const unreadRun = Array.from({ length: 3 }, (_, index) =>
+      launch("rearm", factsOf(unread), NOT_SETTLED, 200 - index * 30, {}),
+    );
+    const knownAfter = notSettledRearm(6, 0);
+    const records = [...knownBefore, ...unreadRun, knownAfter];
+    const kept = latestRepeatedEnds(records);
+    expect(knownBefore.every((record) => kept.has(record.record.id))).toBe(
+      true,
+    );
+    expect(unreadRun.every((record) => kept.has(record.record.id))).toBe(true);
+    expect(kept.has(knownAfter.record.id)).toBe(true);
+    const [known] = settleRepeatedNotSettled([notSettled(7)], records);
+    expect(known?.evidence.notSettledRearms).toBe(3);
   });
 
   it("still cap re-arms whose heads did not read", () => {
