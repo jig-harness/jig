@@ -766,7 +766,19 @@ function candidatesOf(
 
 /** One candidate, with the key its kept card is reused under. */
 function candidateOf(pr: ListedOpen, drive: DrivenPr | undefined): Candidate {
-  const key = [
+  return {
+    number: pr.number,
+    url: pr.url ?? drive?.url ?? "",
+    title: pr.title ?? drive?.title ?? "",
+    drive,
+    settled: settledOf(drive, pr),
+    key: candidateKey(pr, drive),
+  };
+}
+
+/** The key a kept card is reused under: the head, the checks, the drive's class and the labels. */
+function candidateKey(pr: ListedOpen, drive: DrivenPr | undefined): string {
+  return [
     pr.headRefOid,
     pr.checksState ?? "?",
     drive?.class ?? "none",
@@ -774,14 +786,6 @@ function candidateOf(pr: ListedOpen, drive: DrivenPr | undefined): Candidate {
       .toSorted((left, right) => left.localeCompare(right))
       .join(","),
   ].join("|");
-  return {
-    number: pr.number,
-    url: pr.url ?? drive?.url ?? "",
-    title: pr.title ?? drive?.title ?? "",
-    drive,
-    settled: settledOf(drive, pr),
-    key,
-  };
 }
 
 /** The board read in the observe phase: a failure is a value on the report, and touches nothing the tick plans or launches (ADR-0012). */

@@ -120,16 +120,16 @@ function listingWithdraws(
   if (pr.mergeable === "CONFLICTING") return "it conflicts with its base";
   if ((pr.unresolvedThreads ?? 0) > 0)
     return `${pr.unresolvedThreads} review thread(s) are unresolved`;
-  // The head the label was granted at, not the last one read: a read at a
-  // new head whose checks still run leaves the head it granted at behind.
-  const granted = kept?.granted ?? null;
-  if (
-    granted !== null &&
-    pr.headRefOid !== undefined &&
-    pr.headRefOid !== granted
-  )
-    return `its head moved (${granted.slice(0, 7)}, then ${pr.headRefOid.slice(0, 7)})`;
-  return null;
+  return headMoved(pr.headRefOid, kept?.granted ?? null);
+}
+
+/** The head the label was granted at, not the last one read: a read at a new head whose checks still run leaves the head it granted at behind. */
+function headMoved(
+  head: string | undefined,
+  granted: string | null,
+): string | null {
+  if (granted === null || head === undefined || head === granted) return null;
+  return `its head moved (${granted.slice(0, 7)}, then ${head.slice(0, 7)})`;
 }
 
 /** The ledger classes the dispatcher re-drives or re-arms by itself, unless a person holds the pull request. */

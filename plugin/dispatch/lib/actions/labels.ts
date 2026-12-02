@@ -195,30 +195,39 @@ function project(
 
 /** The open pull requests read: a managed one's state, and every one's markers. */
 function projectOpen(planning: Planning): void {
-  const { input, report } = planning;
-  const { config } = input;
+  const { input } = planning;
   const drives = new Map(input.drives.map((d) => [d.number, d]));
   // Merged between the two listings: the merged state wins, as the plan has it.
   const mergedNumbers = new Set(input.merged.map((m) => m.number));
   for (const pr of input.open) {
     if (!input.read.has(pr.number) || mergedNumbers.has(pr.number)) continue;
-    const labels = pr.labels ?? [];
-    const drive = drives.get(pr.number);
-    report.commands.push(...commandsOf(config, pr.number, labels, drive, true));
-    const managed = drive !== undefined || carriesSet(config, labels);
-    const state = managed ? serialState(input, pr.number, drive) : null;
-    const ready = managed ? input.readiness?.get(pr.number) : undefined;
-    if (ready !== undefined)
-      report.ready = [
-        ...(report.ready ?? []),
-        { target: `PR #${pr.number}`, ...ready },
-      ];
-    project(planning, pr, state, READABLE(drive), null, {
-      ...(ready === undefined ? {} : { ready: ready.verdict }),
-      held: hasCommand(config, labels, "hold"),
-      live: liveDrive(drive),
-    });
+    projectOpenPr(planning, pr, drives.get(pr.number));
   }
+}
+
+/** One open pull request read: its commands, its readiness verdict and its projection. */
+function projectOpenPr(
+  planning: Planning,
+  pr: Planning["input"]["open"][number],
+  drive: Planning["input"]["drives"][number] | undefined,
+): void {
+  const { input, report } = planning;
+  const { config } = input;
+  const labels = pr.labels ?? [];
+  report.commands.push(...commandsOf(config, pr.number, labels, drive, true));
+  const managed = drive !== undefined || carriesSet(config, labels);
+  const state = managed ? serialState(input, pr.number, drive) : null;
+  const ready = managed ? input.readiness?.get(pr.number) : undefined;
+  if (ready !== undefined)
+    report.ready = [
+      ...(report.ready ?? []),
+      { target: `PR #${pr.number}`, ...ready },
+    ];
+  project(planning, pr, state, READABLE(drive), null, {
+    ...(ready === undefined ? {} : { ready: ready.verdict }),
+    held: hasCommand(config, labels, "hold"),
+    live: liveDrive(drive),
+  });
 }
 
 /** The merged pull requests: a managed one's state, or a failed follow-up's whatever it carries, and every one's markers. */
