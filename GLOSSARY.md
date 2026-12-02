@@ -2785,8 +2785,7 @@ make, use the entry's term instead.
   stop and the last *round report*, and the dispatcher's wrapper records
   it. The wrapper prints the report as the run's last lines. The *steward*
   reads a run's transcript only when the run left no report. Designed in
-  [design/dispatched-sessions.md](design/dispatched-sessions.md#the-closing-report),
-  [ROADMAP.md](ROADMAP.md) item 51.
+  [design/dispatched-sessions.md](design/dispatched-sessions.md#the-closing-report).
 - **Round report** — what one pass of a drive concluded about its round, in
   the fields of a *closing report*, written by the pass as its last act
   (`round-report.ts`) to the drive's state directory, stamped with the
@@ -2806,10 +2805,9 @@ make, use the entry's term instead.
 - **Process runtime** — a *session runtime* that runs a *headless pass* as
   a plain managed process in a git worktree Jig opens itself, with no
   terminal and no desktop app, through the host's service manager. It runs
-  on Linux and macOS, not on native Windows. A host chooses it with
-  `runtime: process` in its *machine dispatch file*
-  ([configuration](plugin/CONFIGURATION.md#the-machines-dispatch-file)); Orca stays the default until the process runtime
-  has run on a dispatching host. Its design is in
+  by default on Linux and macOS. A host chooses Orca with `runtime: orca`
+  in its *machine dispatch file*
+  ([configuration](plugin/CONFIGURATION.md#the-machines-dispatch-file)). Its design is in
   [design/dispatched-sessions.md](design/dispatched-sessions.md#the-process-runtime).
 - **Machine dispatch file** — the one file on a host that says what its
   *dispatcher* starts: which repositories and stages, on which accounts,

@@ -20,11 +20,11 @@ the work, and the dashboard and `jig ask` show it. Since the report keeps
 what a person needs, a run's tab closes on every exit. A second session
 runtime, the **process runtime**, runs a pass as a plain managed process in
 a worktree Jig opens itself, so a host needs no terminal kept open and no
-desktop app to dispatch; once it has run on a host that dispatches, it
-becomes the default, and Orca stays supported as an option.
+desktop app to dispatch. The process runtime is the default on Linux and
+macOS. A host can opt into Orca through its machine file.
 
-This is the design of [plan.md](plan.md) item 51. Steps 1 to 8 of the
-[build order](#build-order) are built: the `closing-report/v1` check,
+This design covers what dispatched sessions leave and where they run. The
+[build order](#build-order) delivered the `closing-report/v1` check,
 `jig dispatch report`, the report on the launch record and the outcome
 log, and the prompts that ask for it; a drive's round reports, the report
 `drive.ts` writes at its stop, the per-round session ids on the launch
@@ -40,7 +40,7 @@ follow-ups; and the run tab closed on every exit the wrapper records,
 with `endRun` in the session runtime interface, which the tick calls for a
 record that ended without its wrapper; and the worktree opener and process
 runtime; and `jig dispatch attach`, which follows a process run's spool or
-takes the run over. Changing the default remains pending. It builds on the dispatcher (item 33,
+takes the run over. The design builds on the dispatcher (item 33,
 [dark-factory-dispatch.md](dark-factory-dispatch.md)), whose
 [session runtime interface](dark-factory-dispatch.md#the-session-runtime-interface)
 the process runtime implements, and on the
@@ -272,7 +272,7 @@ transcript's copy.
 A host selects it in its machine file:
 
 ```yaml
-runtime: process    # orca (the default until the default changes) or process
+runtime: process    # default on Linux and macOS; set orca for Orca workspaces
 process:
   path: /home/me/.local/bin:/usr/local/bin:/usr/bin:/bin   # the runs' PATH
   env_keep: []      # further variables a run keeps, by name
@@ -598,8 +598,6 @@ without making it the default; step 7 waits on step 6, and step 8 on step
 
 ## Left out
 
-- **Building the rest of it.** Steps 1 to 8 of the build order are built;
-  step 9 is filed when the proof week is run.
 - **`jig gc`'s own fixes** (#990, #991), which come first.
 - **The closing report as a protocol chapter.** The Jig Protocol (#1016) may
   make the report's shape one of its chapters; this design defines the

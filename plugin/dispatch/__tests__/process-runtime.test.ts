@@ -9,7 +9,7 @@ import {
 } from "../lib/runtime/process-environment.ts";
 import { world } from "./fixtures.ts";
 
-it("refuses to configure the process runtime on Windows", () => {
+it("keeps the Orca default on Windows and refuses explicit process configuration there", () => {
   const config = resolve(import.meta.dir, "../lib/machine-config.ts");
   const child = Bun.spawnSync([
     process.execPath,
@@ -17,20 +17,30 @@ it("refuses to configure the process runtime on Windows", () => {
     `
       import { parseMachineConfigText } from ${JSON.stringify(config)};
       Object.defineProperty(process, "platform", { value: "win32" });
-      console.log(JSON.stringify(parseMachineConfigText("runtime: process", "machine")));
+      console.log(JSON.stringify([
+        parseMachineConfigText("", "machine"),
+        parseMachineConfigText("runtime: process", "machine"),
+      ]));
     `,
   ]);
   expectSpawnExit(child, 0);
-  expect(JSON.parse(child.stdout.toString())).toMatchObject({
-    ok: false,
-    failure: { reason: expect.stringContaining("Linux and macOS") },
-  });
+  expect(JSON.parse(child.stdout.toString())).toMatchObject([
+    { ok: true, value: { runtime: "orca" } },
+    {
+      ok: false,
+      failure: { reason: expect.stringContaining("Linux and macOS") },
+    },
+  ]);
 });
 
-it.skipIf(process.platform === "win32")(
-  "reads the process runtime only from host configuration and refuses notices",
+it.skipIf(!["linux", "darwin"].includes(process.platform))(
+  "defaults to the process runtime and keeps explicit Orca configuration",
   () => {
     expect(parseMachineConfigText("", "machine")).toMatchObject({
+      ok: true,
+      value: { runtime: "process" },
+    });
+    expect(parseMachineConfigText("runtime: orca", "machine")).toMatchObject({
       ok: true,
       value: { runtime: "orca" },
     });
@@ -44,12 +54,12 @@ it.skipIf(process.platform === "win32")(
     });
     expect(
       parseMachineConfigText(
-        `runtime: process\nrepositories:\n  - path: ${JSON.stringify(import.meta.dir)}\n    stages: [pickup, notify]\n`,
+        `repositories:\n  - path: ${JSON.stringify(import.meta.dir)}\n    stages: [pickup, notify]\n`,
         "machine",
       ),
     ).toMatchObject({
       ok: false,
-      failure: { reason: expect.stringContaining("notify") },
+      failure: { reason: expect.stringContaining("notify.channels") },
     });
   },
 );

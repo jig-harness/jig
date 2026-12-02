@@ -53,7 +53,7 @@ export function codexAccount(w: World, name: string, id: string): Account {
   return { name, identity: id, dir, vendor: "codex" };
 }
 
-/** The machine file: the world's repository with `stages` (`rearm` by default) and `repository`'s keys, and these accounts. */
+/** The fake Orca world's machine file, with its repository, stages and accounts. Tests of another runtime can override it. */
 export function machineFile(
   w: World,
   accounts: Array<Account & { max?: number }>,
@@ -65,6 +65,7 @@ export function machineFile(
   writeFileSync(
     join(w.home, ".jig", "dispatch.yaml"),
     dump({
+      runtime: "orca",
       repositories: [{ path: w.repo, stages, ...repository }],
       accounts: accounts.map((a) => ({
         name: a.name,
