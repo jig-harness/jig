@@ -14,8 +14,9 @@
  *   of the area (`reachesArea`).
  * - **The work in flight** is every open pull request, by its changed files,
  *   every pickup in flight with no linked open pull request, by its footprint
- *   record, and each pickup planned ahead of this one in rank order and not
- *   held itself, since this tick may start it.
+ *   record, and each pickup planned ahead of this one and not held itself,
+ *   since this tick may start it. Pickups are planned in the overlap walk's
+ *   order: the expedited first, then the rest, each in rank order.
  * - **Unknown, on both sides.** A footprint that is unknown, or a batch's
  *   that is partly unknown, cannot exclude an area: such a pickup is held
  *   while another piece of work touches any serialized area (`footprint
@@ -103,7 +104,8 @@ function occupantOf(
 }
 
 /**
- * Hold each candidate, in rank order, whose footprint reaches a serialized
+ * Hold each candidate, the expedited first and then the rest, each in rank
+ * order, whose footprint reaches a serialized
  * area another piece of work occupies, or cannot exclude one; a candidate
  * not held is counted in flight for those after it. `areas` is in catalog
  * order; `own` names the pull requests that carry a candidate's own items,
@@ -119,7 +121,11 @@ export function serialPickupHolds(input: {
   const held = new Map<string, PickupSerialHold>();
   const work: InFlight[] = [...input.inFlight];
   const model = { areaGlobs: input.globs };
-  for (const c of input.candidates) {
+  const ordered = [
+    ...input.candidates.filter((c) => c.expedited === true),
+    ...input.candidates.filter((c) => c.expedited !== true),
+  ];
+  for (const c of ordered) {
     const own = input.own?.(c.keys) ?? new Set<string>();
     const others = work.filter(
       (w) =>

@@ -356,6 +356,18 @@ describe("serialPickupHolds for an expedited pickup", () => {
     });
   });
 
+  it("plans the expedited first, as the overlap walk takes them, so a lower-ranked one is not held behind a pickup ranked above it", () => {
+    const held = holds(
+      [
+        candidate("#11", known(["db/migrations/001.sql"])),
+        expedited("#12", known(["db/migrations/002.sql"])),
+      ],
+      [],
+    );
+    expect([...held.keys()]).toEqual(["#11"]);
+    expect(held.get("#11")?.behind).toBe("#12");
+  });
+
   it("counts an expedited pickup it does not hold in flight for those after it, expedited or not", () => {
     const held = holds(
       [

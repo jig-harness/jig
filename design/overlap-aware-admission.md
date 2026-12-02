@@ -319,7 +319,10 @@ planned ahead of it still holds it, since a pickup ends by its deadline. Its
 overlap is still weighed and reported (its raw tier, cost and bound, marked
 `expedited`), and once it starts it is work in flight for the pickups
 weighed after it, so two expedited pickups in one serialized area still
-start one at a time.
+start one at a time. The serialized hold plans the pickups in the walk's
+order, the expedited first, so a pickup ranked above an expedited one never
+holds it as planned ahead. A batch is expedited by its target item's
+priority, as its patience is.
 
 The rule is a priority, not a detection of a red base branch: the tick reads
 no check state for it, and a person or the filing that knows the base is

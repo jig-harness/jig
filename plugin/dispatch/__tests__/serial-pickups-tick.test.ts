@@ -203,6 +203,26 @@ describe("serialized areas hold pickups", () => {
     ).toMatchObject({ tier: 1, expedited: true });
   }, 120_000);
 
+  it("holds a high-priority pickup by default, and not once the repository expedites high", async () => {
+    const w = fixture();
+    w.setIssues([
+      assignedIssue(12, "factory-bot", ["area:dispatch", "priority: high"]),
+    ]);
+    const plain = await applyTick(w, false);
+    expect(heldOf(plain).get("#12")).toStartWith(
+      "held: serialized behind #20 in dispatch; ",
+    );
+    w.setConfig(
+      CONFIG.replace(
+        "  identity: factory-bot\n",
+        "  identity: factory-bot\n  overlap:\n    expedite: [urgent, high]\n",
+      ),
+    );
+    const listed = await applyTick(w, false);
+    expect(heldOf(listed).has("#12")).toBe(false);
+    expect(launched(listed)).toEqual([["#12", "launched"]]);
+  }, 120_000);
+
   it("releases the hold once the pull request it waited behind is no longer open", async () => {
     const w = fixture();
     w.setIssues([assignedIssue(12, "factory-bot", ["area:dispatch"])]);
