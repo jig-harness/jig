@@ -404,6 +404,13 @@ changes are marked **Breaking** and say what a consumer changes.
 - M0's skill-invocation fallback gate recognizes generated-file exemption banners
   within the first 5 lines after a leading frontmatter block of any length.
 
+## [0.344.1] - 2026-12-02
+
+### Fixed
+
+- Scheduled garbage collection can now retire finished process-runtime worktrees that contain ignored working files under `.context/`. Records for failed tracker writes, facet restoration, and unposted scout findings still keep the worktree in place.
+- Scheduled garbage collection collects on any day when the home filesystem has less than 400 GiB available by default. Set `gc.min_free_bytes` to `0` for collection on the configured weekday only.
+
 ## [0.344.0] - 2026-12-02
 
 ### Added
@@ -12361,7 +12368,8 @@ warns.**
 - First packaged release of the `resolve-review-comments` skill, installed per
   worktree from a pinned release.
 
-[Unreleased]: https://github.com/jig-harness/jig/compare/v0.344.0...HEAD
+[Unreleased]: https://github.com/jig-harness/jig/compare/v0.344.1...HEAD
+[0.344.1]: https://github.com/jig-harness/jig/compare/v0.344.0...v0.344.1
 [0.344.0]: https://github.com/jig-harness/jig/compare/v0.343.0...v0.344.0
 [0.343.0]: https://github.com/jig-harness/jig/compare/v0.342.2...v0.343.0
 [0.342.2]: https://github.com/jig-harness/jig/compare/v0.342.1...v0.342.2
