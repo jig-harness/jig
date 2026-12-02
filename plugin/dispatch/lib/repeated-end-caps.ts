@@ -67,12 +67,13 @@ function recordedHeadRun(
 export function notSettledAtHead(
   newest: readonly ReadRecord[],
   head: string,
-): { head: string; run: ReadRecord[] } | null {
+): { head: string; run: ReadRecord[]; last: ReadRecord } | null {
   const unread = unreadRun(newest);
   const recorded = recordedHeadRun(newest, head);
   if (unread.length > (recorded?.run.length ?? 0))
-    return { head: UNREAD_HEAD, run: unread };
-  return recorded;
+    return { head: UNREAD_HEAD, run: unread, last: unread[0] as ReadRecord };
+  if (recorded === null) return null;
+  return { ...recorded, last: unread[0] ?? (recorded.run[0] as ReadRecord) };
 }
 
 /** The re-arms that may stop `NOT_SETTLED` on one head before the drive is a person's, unless the machine file says otherwise (`not_settled.notify_after`). */

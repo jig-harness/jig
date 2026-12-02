@@ -256,6 +256,19 @@ describe("re-arms that keep stopping NOT_SETTLED on one head", () => {
     expect(pr?.retryAfter).toBeDefined();
   });
 
+  it("uses the newest unread stop for a recorded run's backoff", () => {
+    const unread = notSettled(4);
+    delete unread.evidence.headSha;
+    const records = [
+      notSettledRearm(1, 200),
+      notSettledRearm(2, 100),
+      launch("rearm", factsOf(unread), NOT_SETTLED, 0, {}),
+    ];
+    const [pr] = settleRepeatedNotSettled([notSettled(5)], records);
+    expect(pr?.evidence.notSettledRearms).toBe(2);
+    expect(pr?.retryAfter).toBeDefined();
+  });
+
   it("still cap re-arms whose heads did not read", () => {
     const unread = (generation: number): DrivenPr => {
       const pr = notSettled(generation);

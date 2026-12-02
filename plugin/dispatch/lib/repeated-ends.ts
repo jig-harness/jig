@@ -147,7 +147,7 @@ export function notSettledWaiting(
   nowMs: number,
 ): boolean {
   const found = notSettledRun(pr, own);
-  const last = found?.run[0];
+  const last = found?.last;
   if (
     found == null ||
     last === undefined ||
@@ -246,7 +246,7 @@ export function settleRepeatedNotSettled(
 ): DrivenPr[] {
   return drives.map((pr) => {
     const found = notSettledRun(pr, own);
-    const last = found?.run[0];
+    const last = found?.last;
     if (found == null || last === undefined) return pr;
     const { head, run } = found;
     const cap = settings.notifyAfter;
