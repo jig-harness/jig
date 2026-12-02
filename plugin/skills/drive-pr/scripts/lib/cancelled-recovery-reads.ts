@@ -1,10 +1,10 @@
 /**
  * What the cancelled-CI recovery makes of a forge read that failed. A failure
  * waiting can clear (a timeout, a rate limit, a fault or silence of the forge)
- * says nothing about the head, so it is never `unknown`: the read is asked once
- * more, and a read that still fails stops the drive with the exit the line
- * re-arms. A failure waiting cannot clear, and an answer that does not read,
- * stay `unknown`.
+ * says nothing about the head, so it is never `unknown`: a retryable read is
+ * asked once more, while a rate limit is not retried before its reset. A read
+ * that still fails stops the drive with the exit the line re-arms. A failure
+ * waiting cannot clear, and an answer that does not read, stay `unknown`.
  */
 import type { Failure, Outcome } from "../../../../shared/outcome.ts";
 import {
@@ -30,6 +30,8 @@ export interface RecoveryReadFailure {
   read: string;
   class: FailureClass;
   reason: string;
+  /** How many attempts recovery made before this failure stopped it. */
+  attempts: number;
 }
 
 /**
@@ -70,6 +72,13 @@ export function isTimedOut(
   return typeof recovery === "object" && "timedOut" in recovery;
 }
 
+/** Whether a recovery stopped because one of its forge reads kept failing. */
+export function isRecoveryReadFailure(
+  recovery: LiveRecovery,
+): recovery is RecoveryReadFailure {
+  return typeof recovery === "object" && !isTimedOut(recovery);
+}
+
 /** Each timed-out job in words, joined: "job `test` ran 30m 4s and stopped at its 30-minute limit (timeout-minutes)". */
 export function timedOutWords(recovery: TimedOutRecovery): string {
   return recovery.timedOut.map(timeoutWording).join("; ");
@@ -86,14 +95,15 @@ const asksAgain = (code: ForgeReadCode): boolean =>
 function failedAnswer(
   read: string,
   failure: Failure<ForgeReadCode>,
+  attempts: number,
 ): "unknown" | RecoveryReadFailure {
   const { code, reason } = failure;
   return code !== "malformed" && clearsByWaiting(code)
-    ? { read, class: code, reason }
+    ? { read, class: code, reason, attempts }
     : "unknown";
 }
 
-/** `ask`, sent once more when it failed in a way that may clear; every failure is logged. */
+/** `ask`, sent once more when a retry may clear it; every failure is logged. */
 export async function recoveryRead<T>(
   read: string,
   ask: () => Promise<Outcome<T, ForgeReadCode>>,
@@ -105,11 +115,13 @@ export async function recoveryRead<T>(
   const wait =
     retryMs ?? testPacing("DRIVE_PR_RECOVERY_READ_RETRY_MS", READ_RETRY_MS, 10);
   let last: Failure<ForgeReadCode> | null = null;
+  let attemptsMade = 0;
   for await (const attempt of retryAttempts({
     attempts: READ_ATTEMPTS,
     baseMs: wait,
     maxMs: wait,
   })) {
+    attemptsMade += 1;
     const outcome = await ask();
     if (outcome.ok) return outcome;
     last = outcome.failure;
@@ -120,7 +132,7 @@ export async function recoveryRead<T>(
   }
   return {
     ok: false,
-    answer: last === null ? "unknown" : failedAnswer(read, last),
+    answer: last === null ? "unknown" : failedAnswer(read, last, attemptsMade),
   };
 }
 

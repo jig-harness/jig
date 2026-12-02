@@ -14,6 +14,7 @@ import { failedRunsField } from "./failed-runs.ts";
 import { recoverCancelledOnHead } from "../cancelled-recovery-live.ts";
 import {
   isTimedOut,
+  isRecoveryReadFailure,
   recoveryExit,
   type LiveRecovery,
   type TimedOutRecovery,
@@ -22,6 +23,7 @@ import type { TimedOutJob } from "../job-timeout.ts";
 import { sleep } from "../cli.ts";
 import { FINAL_CI_POLL_SECONDS, UNLABEL_SETTLE_SECONDS } from "./settings.ts";
 import { sayWaiting } from "./wait-line.ts";
+import { recordCancelledCiRecoveryStop } from "./not-settled-stop.ts";
 import { stopFinalCi } from "./failure-stop.ts";
 
 export async function pendingRetryDisposition(
@@ -75,6 +77,10 @@ export type RepairTimedOut = (
 
 /** Preserve the name of the final-CI read that could not classify a cancellation. */
 export function cancelledRecoveryStop(recovery: LiveRecovery): number | null {
+  if (isRecoveryReadFailure(recovery)) {
+    recordCancelledCiRecoveryStop(recovery);
+    return recoveryExit(recovery);
+  }
   return recovery === "unknown"
     ? stopFinalCi(
         "recover cancelled CI",

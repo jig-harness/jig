@@ -22,7 +22,7 @@ import { swallow } from "../../shared/errors.ts";
 import { parseMs } from "../../shared/time.ts";
 import { DRIVE_EXIT } from "../../skills/drive-pr/scripts/lib/status/terminal-states.ts";
 import type { RecurringClass } from "./dashboard-contract.ts";
-import { prHeadOf } from "./failed-rearms.ts";
+import { prHeadOf } from "./recovery-facts.ts";
 import { OUTCOME_CLASSES, type OutcomeClass } from "./log.ts";
 
 /** The classes that are not a stage finishing badly: the finished-well ones, a park, which is a person's to answer, and a follow-up waiting on an arm still pending. */

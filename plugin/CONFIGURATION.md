@@ -1958,7 +1958,7 @@ cannot supply its Bun configuration or preloads, and name the checkout with
 | `dispatch.redrive.conflict` | whole number, `0` or more | `1`: how many times the dispatcher re-drives a drive that stopped on a conflict with its base (exit `9`, or a failure or a park while its pull request conflicts) at one pair of its head and its base branch's head, so its conflict-resolve round runs again; a head or a base that moves is a new attempt. Capped by the host's `redrive_max`; `0` tells a person at once | dispatch |
 | `dispatch.redrive.ci` | whole number, `0` or more | `1`: how many times the dispatcher re-drives a drive whose CI-repair passes were spent (exit `21`) at one head commit. Capped by the host's `redrive_max`; `0` tells a person at once. A head whose CI was diagnosed goes to a person whatever this says | dispatch |
 | `dispatch.labels.enabled` | `true` or `false` | `false`: no label is read or written. `true` turns the [pull request state labels](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md) on (below), for every writer (the drive, the follow-up through `jig dispatch marker` and the dispatcher's wrapper, and the dispatcher's tick): a repository with no dispatcher turns them on here too | dispatch, drive-pr |
-| `dispatch.labels.prefix` | string of at most 35 characters, with no comma and no space at either end | `jig:`: put before every label name (`jig:driving`, `jig:hold`). A repository whose label taxonomy has a convention of its own picks one that fits it | dispatch, drive-pr |
+| `dispatch.labels.prefix` | string of at most 35 characters, with no comma and no space at either end | `jig:`: put before every label name (`jig:driving`, `jig:ready`, `jig:hold`). A repository whose label taxonomy has a convention of its own picks one that fits it | dispatch, drive-pr |
 | `dispatch.labels.only_labeled` | `true` or `false` | `false`: every open pull request is read for a drive ledger. `true` limits the dispatcher to the pull requests that carry a label of the set: one that carries none is never read, re-armed or followed up. A drive labels its own pull request (`driving` once it arms), so a drive a person arms by hand comes into the dispatcher's scope with its first label, and the dispatcher re-arms, re-drives and follows it up from then on; a person keeps one out with `hold`. Refused unless `enabled` is `true` | dispatch |
 | `dispatch.adopt.enabled` | `true` or `false` | `false`: a pull request with no drive ledger is not adopted by its author; its first drive starts when a person labels it `drive`, arms it by hand, or when a completed process pickup arms its own same-repository pull request (the pickup handoff is closed to a listed bot's pull request by `adopt.trusted_automation: false`). `true` turns the adoption rule on (below). Refused beside `labels.only_labeled: true` | dispatch |
 | `dispatch.adopt.authors` | nonempty list of forge logins (a GitHub App's as `<name>[bot]`) | The login the dispatcher reads the forge as, the one the host's sessions open pull requests under: the authors whose pull requests the rule adopts | dispatch |
@@ -2101,7 +2101,44 @@ which every writer shares (`shared/pr-labels/`). The
 [pull-request labels chapter](protocol/pr-labels.md#state-labels) gives the
 states each writer owns; the [drive exits chapter](protocol/drive-exits.md)
 gives the stops the dispatcher reads to decide whether to re-arm a drive,
-re-drive its pull request or wait for a person.
+re-drive its pull request or wait for a person. A drive that stops where the
+dispatcher re-arms it reads `jig:stale` (the dispatcher re-drives or re-arms
+it), never `jig:driving`, which a live drive alone backs.
+
+`jig:ready` is the merge signal: a person merges a pull request that carries
+it. The dispatcher's tick grants it to a managed open pull request from
+facts read on its head, whatever route finished it (a converged drive, or
+work finished by hand): no conflict with the base, every required check
+green (required as the base branch's protection and rulesets say, or as
+`ci.required_checks` lists), no unresolved review thread, no park, line need
+or steward need waiting on a person (a park on a review thread counts as
+settled once its thread is resolved), not a draft, the named reviewer app's
+check on the head neither missing nor failed (`review.reviewer_app`; with
+none named, no person's approval is required), and no drive running on it.
+It is exactly the [board's](https://github.com/jig-harness/jig/blob/main/design/dispatch-board.md#ready-exactly)
+Ready to merge, which `jig ask` and the merge-ready announcement read too.
+`jig:converged` is unchanged and still says only that the drive converged,
+so a pull request a drive finished can carry both. Granting `jig:ready`
+removes `jig:parked`, `jig:stale` and `jig:driving` (never `jig:held` or
+`jig:hold`); the tick withdraws it at the first run at which a fact stops
+holding (a push, a conflict, a failed required check, a new unresolved
+thread, a new park, a return to draft, a drive that starts), and a pull
+request that only falls behind its base keeps it. When the forge's facts do
+not read (the forge's budget is kept for the drives, or the read fails), the
+run grants nothing, withdraws only on what its listing of pull requests
+shows (a moved head, a conflict, a draft, an unresolved thread), and
+otherwise leaves the label, reporting it as not read with the age of the
+last reading. `jig:ready` changes nothing the dispatcher starts, and a
+delegated merge never arms on it.
+
+`jig:hold` means only "don't drive": while it is on a pull request the
+dispatcher starts nothing there and notifies nobody of it, and the run adds
+no state label that promises the dispatcher will act (`jig:stale`, or a
+`jig:driving` no live drive backs), but it still writes `jig:ready` and
+removes `jig:parked`, `jig:stale` and an unbacked `jig:driving`. A hold never
+keeps a pull request from being ready to merge; the CI hold label
+(`ci.hold_label`) does, since under it the required checks fail on
+purpose.
 
 The same projection has one output on the tracker where the repository
 names `issue_tracker.states.blocked`: each item the pull request links goes
@@ -2178,16 +2215,17 @@ repository that installed the labels earlier comes to this release's
 colors; a marker label's description and color, the repository's own, are
 never compared. A state that signals a problem (`jig:parked`,
 `jig:followup-failed`) has a red-to-orange color no other label of the set
-shares, and green is `jig:converged`'s alone. `jig install
+shares, and green is `jig:ready`'s alone. `jig install
 dispatch --repo <path> --yes` does the same beside the dispatcher's timer.
 
-An optional workflow clears `jig:converged` when the head moves, without
-waiting for a run: copy drive-pr's
+An optional workflow clears `jig:converged` and `jig:ready` when the head
+moves, without waiting for a run: copy drive-pr's
 [`templates/github/state-labels.yml`](skills/drive-pr/templates/github/state-labels.yml)
 to `.github/workflows/`, set its `PREFIX` to `dispatch.labels.prefix`, and
-on each push to a pull request carrying `jig:converged` it replaces the
-label with `jig:stale`; a pull request without `jig:converged` is left as it
-is. It runs on `pull_request_target` with a token that may write pull
+on each push to a pull request it replaces `jig:converged` with `jig:stale`
+and removes `jig:ready`; a pull request with neither is left as it is. A
+repository that copied an earlier version copies it again to have
+`jig:ready` removed on a push. It runs on `pull_request_target` with a token that may write pull
 request labels, and checks out and runs nothing from the pull request.
 
 The adoption rule (`dispatch.adopt`) drives a repository's own recent pull
@@ -2379,7 +2417,7 @@ rejects any other form.
 | `failures.rerun_died` | `1`; `0` or `1`: whether a follow-up of this host's whose pass died during its work (no result and no question, within the 6-hour session lease) or whose result or exit this host could not write (`jig dispatch result` exits `4`, whatever the pass said and however long ago) is run again once, within the pull request's recovery budget. The run again waits for the host's health check: the tick releases the follow-up's marker, and starts it again, only while the dispatcher's last run passed (`jig doctor dispatch`'s `dispatch:last-run`). While it fails, every such follow-up that is not itself a run again is held, whatever its age, with nothing released or notified, and the host's own `host-failing` notice is what a person sees by default (`ticks-failing` or `repository-failing` when `failures.group` is `scope`); once it passes, the 6-hour window applies again, and a plain death older than it goes to a person. A run again never earns another, so no other bound is taken. `0` hands each such follow-up to a person as a failed follow-up. Read when the follow-up is launched, as `wall_backoff` is. A pass whose result could not be written raises no question of its own, a pickup's included: what it asked is the host's fault |
 | `failures.startup_threshold` | `3`; consecutive unsuccessful Claude Code startups of the same class before the dispatcher backs off the account. A successful startup resets the count. A recognized sign-in refusal backs off the account immediately |
 | `failures.group` | `cause`; how this host's own failing rows (a repository's turn, a tick scope) are told. `cause` tells one notice per cause (`host-failing`), naming every scope that cause fails, each with its failures in a row, since when and its last reason, so one fault (the session runtime failing for every repository, an unreadable catalog) is told once rather than once for each repository and tick scope it touches; a scope failing with another cause is told under that cause. A row's cause is read from its last reason against a closed list: the session runtime, the state database, the configuration, the tracker, the forge, or other; a record that did not read names its system, and otherwise the first system the reason names decides, the configuration only when none failed. The notice is sent once a row of its cause reaches `failures.notify_after`, keeps its identity while another scope joins or leaves, and retires once none of its rows fails. `scope` tells each row on its own (`repository-failing`, `ticks-failing`). Either way each row counts and clears as its own, and an action's row (which does back off) is told at its own repository |
-| `not_settled.backoff` | `15m`; how long the tick waits before it re-arms a drive again after a re-arm of a drive stopped [`NOT_SETTLED`](protocol/drive-exits.md) (exit `4`, not judgeable yet: `HEAD_LAG`, `AWAITING_REVIEWER`, `STALE_REVIEW`, `HEAD_MOVED`, `MERGEABILITY_UNKNOWN`) stopped `NOT_SETTLED` again at the pull request head the forge shows now, doubled with each such stop in a row on that head. The wait ends early when the tick sees what the drive was waiting for: a review of that head, by anyone, submitted after the last stop (read for each drive that waits, one forge call a tick), a new head, or, after a stop on `MERGEABILITY_UNKNOWN`, mergeability the forge has settled. A reviewer that answers only in a comment ends no wait. While a drive waits, the tick's report says until when, what would end the wait, and the state its stops reported; a review read that fails leaves the wait standing and says so. The count is this host's, read from its launch records; a re-arm that ended any other way, or a person's rearm request, starts it again |
+| `not_settled.backoff` | `15m`; how long the tick waits before it re-arms a drive again after a re-arm of a drive stopped [`NOT_SETTLED`](protocol/drive-exits.md) (exit `4`, not judgeable yet: `HEAD_LAG`, `AWAITING_REVIEWER`, `STALE_REVIEW`, `HEAD_MOVED`, `MERGEABILITY_UNKNOWN`) stopped `NOT_SETTLED` again at the pull request head the forge shows now, doubled with each such stop in a row on that head. The wait ends early when the tick sees what the drive was waiting for: a review of that head, by anyone, submitted after the last stop (read for each drive that waits, one forge call a tick), a new head, or, after a stop on `MERGEABILITY_UNKNOWN`, mergeability the forge has settled. A reviewer that answers only in a comment ends no wait. While a drive waits, the tick's report says until when, what would end the wait, and the state its stops reported; a review read that fails leaves the wait standing and says so. The count is this host's, read from its launch records. Takeovers, re-arms launched without a recorded cause, and temporary failures to read the head leave the existing count in place. A regular re-arm that ended with another exit, a new head, or a person's rearm request starts the count again |
 | `not_settled.notify_after` | `3`; whole number from 1 to 10 of such stops in a row on one head at which the drive is a person's: the tick re-arms it no more until its head changes or a person re-arms it, and tells a person once (one needs-person event row and one notice, naming the states the drive kept reporting). A review of the head or settled mergeability still re-arms a drive under the count, and the count runs on, so a head that never settles reaches it all the same. Ten is the most the launch records keep for each pull request |
 | `records.shared` | `forge`, the only value; where this host publishes the records another host dispatching the same repository reads: a claim per drive launch on the pull request it concerns (its launch record, its host and, once it ended, its end), and the follow-up marker with the follow-up's answer. A value this version does not know is refused. The claims coordinate launches and never authorize anything a person does; the forge cannot create a comment only if none exists, so two hosts can each read themselves the holder of one launch, and the stage's own refusal (the drive's lock and ledger claim, `do-item`'s claim) is the backstop |
 | `send` | `true`; whether [`jig send`](README.md#telling-a-station-what-to-do) may write a request from this machine. `false` refuses every send, `--dry-run` included, so a machine whose sessions should only ask the line can say so once. Read by `jig send` alone; the dispatcher ignores it |

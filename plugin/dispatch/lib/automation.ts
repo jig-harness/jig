@@ -129,6 +129,27 @@ export function checksFail(checks: unknown): boolean | undefined {
   );
 }
 
+/**
+ * The state of a head's checks in a few characters, from the list of checks
+ * the forge gives: each run's conclusion (or its status while it runs) and
+ * each status's state, counted. Two readings with the same state saw the same
+ * checks end the same way; `undefined` when the checks do not read.
+ */
+export function checksState(checks: unknown): string | undefined {
+  if (!Array.isArray(checks)) return undefined;
+  const counts = new Map<string, number>();
+  for (const c of checks) {
+    if (!isRecord(c)) continue;
+    const s =
+      String(c.conclusion ?? c.state ?? c.status ?? "PENDING") || "PENDING";
+    counts.set(s, (counts.get(s) ?? 0) + 1);
+  }
+  return [...counts]
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([s, n]) => `${s}:${n}`)
+    .join(",");
+}
+
 /** A pull request a drive's ledger reads: whether it is an automation pull request with no trouble observed, which the dispatcher then starts no drive on of itself; a fact the forge did not give is no trouble observed. A bot `trusted` lists is never idle. */
 export function idleAutomation(
   pr: TroubleFacts & { author?: Author; labels?: readonly string[] },

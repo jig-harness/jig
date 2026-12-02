@@ -1,8 +1,15 @@
 /**
- * The board read: one repository's converged pull requests placed by the
- * Ready predicate (`skills/drive-pr/scripts/lib/merge-ready.ts`) in a lane
- * of Ready to merge, or wherever its reason says
- * (design/dispatch-board.md § Ready, exactly and § The board read).
+ * The board read: one repository's converged pull requests and readiness
+ * candidates placed by the Ready predicate
+ * (`skills/drive-pr/scripts/lib/merge-ready.ts`) in a lane of Ready to
+ * merge, or wherever its reason says (design/dispatch-board.md § Ready,
+ * exactly and § The board read). A readiness candidate is a managed pull
+ * request, finished by any route, that the listing the tick holds already
+ * shows could be ready (`readiness.ts`): it is placed by the facts route,
+ * and its placement is the readiness label's verdict. A candidate's card is
+ * kept between ticks under its head and the state of its checks, and reused
+ * while both are unchanged, except while it waits on the forge or on a
+ * review or update the listing does not show.
  *
  * It runs in the tick's observe phase, through the observe pool, as a query
  * of its own (`merge-facts.ts`), apart from the repository's query
@@ -46,6 +53,7 @@ import {
 } from "../../skills/drive-pr/scripts/lib/merge-ready.ts";
 import { defaultReviewerCheckFor } from "../../skills/drive-pr/scripts/lib/overlay.ts";
 import { trustedAutomationOf } from "../../skills/drive-pr/scripts/lib/trusted-automation.ts";
+import { isNeed } from "./line.ts";
 import {
   automationFor,
   AUTOMATION_CACHE_PREFIX,
@@ -58,7 +66,14 @@ import { attempt, type Outcome } from "../../shared/outcome.ts";
 import type { TickBudget } from "./tick-reads.ts";
 import { readyNotice } from "./notices.ts";
 import type { Action, DrivenPr } from "./types.ts";
-import { currentMs } from "../../shared/time.ts";
+import { currentMs, isoFromMs } from "../../shared/time.ts";
+import { carriesSet, hasCommand, type LabelConfig } from "./labels.ts";
+import {
+  type KeptReadiness,
+  type ListingFacts,
+  readinessCandidate,
+  settledOf,
+} from "./readiness.ts";
 
 /** How long one repository's board read may take. */
 export const BOARD_DEADLINE_MS = 30_000;
@@ -69,14 +84,18 @@ export const UNKNOWN_WAIT_MS = 15_000;
 /** Below this share of its limit left, the forge's budget is kept for the drives and the board read is skipped. */
 const BUDGET_FLOOR_SHARE = 0.2;
 
-/** One converged pull request as the board places it. */
+/** One pull request as the board places it. */
 export interface BoardCard {
   number: number;
   url: string;
   title: string;
-  /** The head the drive verified. */
+  /** The head the drive verified, or on the facts route the head the facts were read at. */
   head: string;
   place: Readiness["place"];
+  /** How it reached its place: its drive converged, or the facts read on it hold with no drive behind them. */
+  route: Readiness["route"];
+  /** A person's hold label is on it: a fact, never a blocker. */
+  held: boolean;
   lane: Lane | null;
   says: string;
   waitsOn: WaitsOn;
@@ -87,8 +106,10 @@ export interface BoardCard {
   withheld: string | null;
   /** The pull requests that wait behind it in a serialized area. */
   unblocks: number[];
-  /** When its drive converged, as its ledger last wrote. */
+  /** When its drive converged, as its ledger last wrote; on the facts route, when the facts were read. */
   since: string;
+  /** In Coming only because this pull request, also behind its base, is in update next: the predicate places it in Ready to merge. */
+  queuedBehind?: number;
 }
 
 function carriedBoardReview(
@@ -131,6 +152,8 @@ export interface BoardInput {
   /** The repository's configuration on its default branch. */
   values: Record<string, unknown>;
   drives: readonly DrivenPr[];
+  /** The readiness candidates the listing gives (`readiness.ts`), each with its drive, if any, and the key its card is kept under; none by default. */
+  candidates?: readonly Candidate[];
   /** Each open pull request's head as the tick's listing gave it. */
   heads: ReadonlyMap<number, string>;
   /** The pull requests a person's hold label holds. */
@@ -141,8 +164,65 @@ export interface BoardInput {
   ended?: () => boolean;
 }
 
+/** A readiness candidate: an open pull request the facts route may place. */
+export interface Candidate {
+  number: number;
+  url: string;
+  title: string;
+  drive: DrivenPr | undefined;
+  settled: { met: boolean; fact: string };
+  /** What its kept card is reused under: its head and the state of its checks, as the listing gave them. */
+  key: string;
+}
+
+/** What the board keeps of one candidate between ticks. */
+export interface KeptCard {
+  key: string;
+  head: string;
+  atMs: number;
+  /** The head a read last placed it in Ready to merge at; absent once a read places it anywhere else than Ready to merge or still being read. */
+  granted?: string;
+  card: BoardCard;
+}
+
+/** The last reading the board kept of one pull request: the head and when, and the head it was last placed in Ready to merge at; `null` when none is kept. */
+export function keptReadiness(
+  slug: string,
+  number: number,
+  io: Pick<BoardIo, "kept"> = realIo,
+): KeptReadiness | null {
+  const kept = io.kept?.get(slug, number) ?? null;
+  return kept === null ||
+    typeof kept.head !== "string" ||
+    typeof kept.atMs !== "number"
+    ? null
+    : {
+        head: kept.head,
+        atMs: kept.atMs,
+        granted: typeof kept.granted === "string" ? kept.granted : null,
+      };
+}
+
+/** The head the label holds for after a placement: this head in Ready to merge, the earlier one while still being read, none elsewhere. */
+function grantedAfter(
+  card: BoardCard,
+  head: string,
+  earlier: KeptCard | null,
+): string | undefined {
+  if (card.place === "ready") return head;
+  if (card.place === "stay") return earlier?.granted;
+  return undefined;
+}
+
 /** What the board read reads through, which a test replaces. */
 export interface BoardIo {
+  /** The candidates' kept cards; none are kept without it. */
+  kept?: {
+    get: (slug: string, number: number) => KeptCard | null;
+    set: (slug: string, number: number, value: KeptCard) => void;
+    /** Drop the kept cards of pull requests outside `numbers`. */
+    prune: (slug: string, numbers: readonly number[]) => void;
+  };
   read: (
     slug: string,
     numbers: readonly number[],
@@ -162,8 +242,24 @@ export interface BoardIo {
   now: () => number;
 }
 
+/** The prefix of the kept cards' keys in the tick's kept reads. */
+const READY_CACHE_PREFIX = "ready-card:";
+
 const realIo: BoardIo = {
   read: readMergeFacts,
+  kept: {
+    get: (slug, number) =>
+      pickupReads.get<KeptCard>(`${READY_CACHE_PREFIX}${slug}:${number}`),
+    set: (slug, number, value) =>
+      pickupReads.set(`${READY_CACHE_PREFIX}${slug}:${number}`, value),
+    prune: (slug, numbers) => {
+      const prefix = `${READY_CACHE_PREFIX}${slug}:`;
+      pickupReads.prune(
+        prefix,
+        numbers.map((n) => `${prefix}${n}`),
+      );
+    },
+  },
   automation: (slug, facts, rules, timeoutSec, ended) =>
     automationFor(slug, facts, rules, timeoutSec, pickupReads, ended),
   keepAutomation: (slug, numbers) => {
@@ -190,7 +286,12 @@ function setting(
 /** The repository's Ready rules, from its configuration on the default branch. */
 export function rulesOf(values: Record<string, unknown>): ReadyRules {
   const reviewerApp = setting(values, "review", "reviewer_app");
+  const ci = isRecord(values.ci) ? values.ci : {};
+  const listed = ci.required_checks;
   return {
+    requiredChecks: Array.isArray(listed)
+      ? listed.filter((n): n is string => typeof n === "string")
+      : null,
     reviewerApp,
     reviewerCheck: checkPattern(
       setting(values, "review", "reviewer_check_pattern") ??
@@ -202,7 +303,7 @@ export function rulesOf(values: Record<string, unknown>): ReadyRules {
 }
 
 /** The drives the board places: stopped converged, at the head they verified. */
-export function convergedDrives(drives: readonly DrivenPr[]): DrivenPr[] {
+function convergedDrives(drives: readonly DrivenPr[]): DrivenPr[] {
   return drives.filter(
     (d) => d.class === "done" && d.evidence.exit === DRIVE_EXIT.CONVERGED,
   );
@@ -239,6 +340,34 @@ export function unstartedBoard(
     reason,
     convergedDrives(drives).map((d) => d.number),
   );
+}
+
+/** The candidates the converged drives do not already cover: those whose drive is not converged at the head listed. */
+function factsCandidates(
+  input: BoardInput,
+  converged: DrivenPr[],
+): Candidate[] {
+  const placed = new Set(converged.map((d) => d.number));
+  return (input.candidates ?? []).filter((c) => !placed.has(c.number));
+}
+
+/** A kept card reused under an unchanged key: never one that waits on the forge, or on a review or update the listing does not show. */
+function reusable(
+  kept: KeptCard | null,
+  candidate: Candidate,
+): KeptCard | null {
+  if (kept === null || kept.key !== candidate.key) return null;
+  const lane = kept.card.lane;
+  if (
+    kept.card.place === "stay" ||
+    lane === "approve-first" ||
+    lane === "update-next"
+  )
+    return null;
+  // A facts-route placement also depends on review decisions, approvals and
+  // rules which the listing does not carry. Re-read it rather than retaining
+  // a card that could still say Ready after one of those facts changed.
+  return null;
 }
 
 /** Whether the wait for an uncomputed mergeability was made: not when too little time is left or the tick's bound has ended, before or during it. */
@@ -362,10 +491,28 @@ export async function readBoard(
   io: BoardIo = realIo,
 ): Promise<BoardRead> {
   const converged = convergedDrives(input.drives);
-  if (converged.length === 0) return emptyRead(input.slug, io);
-  const numbers = converged.map((d) => d.number);
+  const candidates = factsCandidates(input, converged);
+  if (converged.length === 0 && candidates.length === 0)
+    return emptyRead(input.slug, io);
+  // Below the floor nothing is placed, a kept card included: no answer grants readiness.
   const floor = budgetFloor(input.budget);
-  if (floor !== null) return notRead(floor, numbers);
+  if (floor !== null)
+    return notRead(floor, [
+      ...converged.map((d) => d.number),
+      ...candidates.map((c) => c.number),
+    ]);
+  const reused = new Map(
+    candidates.flatMap((c) => {
+      const kept = reusable(io.kept?.get(input.slug, c.number) ?? null, c);
+      return kept === null ? [] : [[c.number, kept.card] as const];
+    }),
+  );
+  const fresh = candidates.filter((c) => !reused.has(c.number));
+  const numbers = [
+    ...converged.map((d) => d.number),
+    ...fresh.map((c) => c.number),
+  ];
+  if (numbers.length === 0) return reusedRead(reused);
   const startedMs = io.now();
   const retryUnread = new Map<number, string>();
   const facts = await readFacts(input, numbers, io, startedMs, retryUnread);
@@ -385,61 +532,24 @@ export async function readBoard(
   );
   if (!checkedRules.ok)
     return notRead(checkedRules.failure.reason, numbers, ms);
-  const rules = checkedRules.value;
-  const cards: BoardCard[] = [];
-  const unread: BoardRead["unread"] = [];
-  for (const drive of converged) {
-    const why = unreadReason(drive.number, input, read, retryUnread);
-    if (why !== null) {
-      unread.push({ number: drive.number, reason: why });
-      continue;
-    }
-    const facts = read.pulls.get(drive.number) as ForgeFacts;
-    const verifiedSha = String(drive.evidence.verifiedSha ?? "");
-    const automation = await boardAutomation(
-      io,
-      input.slug,
-      facts,
-      rules,
-      startedMs,
-      input.ended,
-    );
-    const answer = readiness(
-      {
-        ...facts,
-        slug: input.slug,
-        converged: true,
-        verifiedSha,
-        ...(await carriedBoardReview(input, drive, facts, rules)),
-        held: input.held.has(drive.number),
-        ...automation,
-      },
-      rules,
-    );
-    cards.push({
-      number: drive.number,
-      url: drive.url,
-      title: drive.title,
-      head: verifiedSha,
-      place: answer.place,
-      lane: answer.lane,
-      says: answer.says,
-      waitsOn: answer.waitsOn,
-      conditions: answer.conditions,
-      failing: answer.failing,
-      requested: answer.requested,
-      command: answer.command,
-      withheld: answer.withheld,
-      unblocks: [...input.serialized.held]
-        .filter(([, hold]) => hold.leader === drive.number)
-        .map(([n]) => n)
-        .sort((a, b) => a - b),
-      since: String(drive.evidence.heartbeat ?? ""),
-    });
-  }
+  const placing: Placing = {
+    input,
+    io,
+    read,
+    rules: checkedRules.value,
+    startedMs,
+    retryUnread,
+  };
+  const placed = await placeAll(placing, [
+    ...converged.map(drivePlace),
+    ...fresh.map(candidatePlace),
+  ]);
+  const cards = [...placed.cards, ...reused.values()];
+  const unread = placed.unread;
   const total = io.now() - startedMs;
   if (total > BOARD_DEADLINE_MS) return pastDeadline(numbers, total);
-  io.keepAutomation?.(input.slug, numbers);
+  io.keepAutomation?.(input.slug, [...numbers, ...reused.keys()]);
+  io.kept?.prune(input.slug, [...input.heads.keys()]);
   return {
     ok: true,
     reason: null,
@@ -452,6 +562,155 @@ export async function readBoard(
     ms: total,
     cost: read.cost,
     remaining: read.remaining,
+  };
+}
+
+/** A read whose every candidate reused its kept card: nothing was sent to the forge. */
+function reusedRead(reused: ReadonlyMap<number, BoardCard>): BoardRead {
+  const cards = [...reused.values()];
+  return {
+    ok: true,
+    reason: null,
+    cards: oneUpdateNext(cards),
+    unread: [],
+    pending: [],
+    ms: 0,
+    cost: 0,
+    remaining: null,
+  };
+}
+
+/** One pull request the read places: a converged drive, or a readiness candidate by the facts route. */
+interface ToPlace {
+  number: number;
+  url: string;
+  title: string;
+  /** The key its kept card is reused under; empty for a converged drive, which is read every tick. */
+  key: string;
+  /** The converged drive; absent for a candidate. */
+  drive?: DrivenPr;
+  /** A candidate's fact that nothing beside the forge waits. */
+  settled?: Candidate["settled"];
+}
+
+const drivePlace = (drive: DrivenPr): ToPlace => ({
+  number: drive.number,
+  url: drive.url,
+  title: drive.title,
+  key: "",
+  drive,
+});
+
+const candidatePlace = (c: Candidate): ToPlace => ({
+  number: c.number,
+  url: c.url,
+  title: c.title,
+  key: c.key,
+  settled: c.settled,
+});
+
+/** What placing each pull request of one read shares. */
+interface Placing {
+  input: BoardInput;
+  io: BoardIo;
+  read: FactsRead;
+  rules: ReadyRules;
+  startedMs: number;
+  /** The pull requests whose second read failed, with why. */
+  retryUnread: ReadonlyMap<number, string>;
+}
+
+/** Place each pull request the read gave at the listed head, keeping each card; the rest are unread, with why. */
+async function placeAll(
+  placing: Placing,
+  items: readonly ToPlace[],
+): Promise<{ cards: BoardCard[]; unread: BoardRead["unread"] }> {
+  const { input, io, read } = placing;
+  const cards: BoardCard[] = [];
+  const unread: BoardRead["unread"] = [];
+  for (const item of items) {
+    const why = unreadReason(item.number, input, read, placing.retryUnread);
+    if (why !== null) {
+      unread.push({ number: item.number, reason: why });
+      continue;
+    }
+    const facts = read.pulls.get(item.number) as ForgeFacts;
+    const card = await placeOne(placing, item, facts);
+    const granted = grantedAfter(
+      card,
+      facts.head,
+      io.kept?.get(input.slug, item.number) ?? null,
+    );
+    io.kept?.set(input.slug, item.number, {
+      key: item.key,
+      head: facts.head,
+      atMs: io.now(),
+      ...(granted === undefined ? {} : { granted }),
+      card,
+    });
+    cards.push(card);
+  }
+  return { cards, unread };
+}
+
+/** Place one pull request: by the drive route for a converged drive, by the facts route for a candidate. */
+async function placeOne(
+  { input, io, rules, startedMs }: Placing,
+  item: ToPlace,
+  facts: ForgeFacts,
+): Promise<BoardCard> {
+  const drive = item.drive;
+  const verifiedSha =
+    drive === undefined ? "" : String(drive.evidence.verifiedSha ?? "");
+  const automation = await boardAutomation(
+    io,
+    input.slug,
+    facts,
+    rules,
+    startedMs,
+    input.ended,
+  );
+  const carried =
+    drive === undefined
+      ? {}
+      : await carriedBoardReview(input, drive, facts, rules);
+  const answer = readiness(
+    {
+      ...facts,
+      slug: input.slug,
+      converged: drive !== undefined,
+      verifiedSha,
+      ...carried,
+      held: input.held.has(item.number),
+      ...(item.settled === undefined ? {} : { settled: item.settled }),
+      ...automation,
+    },
+    rules,
+  );
+  return {
+    number: item.number,
+    url: item.url,
+    title: item.title,
+    head: drive === undefined ? facts.head : verifiedSha,
+    place: answer.place,
+    route: answer.route,
+    held: answer.held,
+    lane: answer.lane,
+    says: answer.says,
+    waitsOn: answer.waitsOn,
+    conditions: answer.conditions,
+    failing: answer.failing,
+    requested: answer.requested,
+    command: answer.command,
+    withheld: answer.withheld,
+    unblocks: [...input.serialized.held]
+      .filter(([, hold]) => hold.leader === item.number)
+      .map(([n]) => n)
+      .sort((a, b) => a - b),
+    since:
+      drive === undefined
+        ? isoFromMs(io.now())
+        : String(drive.evidence.heartbeat ?? ""),
   };
 }
 
@@ -472,15 +731,69 @@ export function oneUpdateNext(cards: BoardCard[]): BoardCard[] {
             says: `behind its base, updated after #${first?.number} in update next`,
             waitsOn: { kind: "waiting", for: `#${first?.number}` },
             command: null,
+            ...(first === undefined ? {} : { queuedBehind: first.number }),
           },
   );
   return [...placed, ...cards.filter((c) => c.lane === null)];
 }
 
+/** An open pull request as the listing gives it to the board read. */
+type ListedOpen = ListingFacts & {
+  url?: string;
+  title?: string;
+  labels?: string[];
+  checksState?: string;
+};
+
+/** The readiness candidates of the listing: managed (a drive ledger, or a label of the set) and showing nothing that withholds readiness (`readiness.ts`). */
+function candidatesOf(
+  open: readonly ListedOpen[],
+  drives: readonly DrivenPr[],
+  labels: LabelConfig | null,
+): Candidate[] {
+  const byNumber = new Map(drives.map((d) => [d.number, d]));
+  const managed = (pr: ListedOpen, drive: DrivenPr | undefined) =>
+    drive !== undefined ||
+    (labels !== null && carriesSet(labels, pr.labels ?? []));
+  return open.flatMap((pr): Candidate[] => {
+    const drive = byNumber.get(pr.number);
+    const held = labels !== null && hasCommand(labels, pr.labels, "hold");
+    return readinessCandidate(pr, drive, managed(pr, drive), held)
+      ? [candidateOf(pr, drive)]
+      : [];
+  });
+}
+
+/** One candidate, with the key its kept card is reused under. */
+function candidateOf(pr: ListedOpen, drive: DrivenPr | undefined): Candidate {
+  return {
+    number: pr.number,
+    url: pr.url ?? drive?.url ?? "",
+    title: pr.title ?? drive?.title ?? "",
+    drive,
+    settled: settledOf(drive, pr),
+    key: candidateKey(pr, drive),
+  };
+}
+
+/** The key a kept card is reused under: the head, the checks, the drive's class and the labels. */
+function candidateKey(pr: ListedOpen, drive: DrivenPr | undefined): string {
+  return [
+    pr.headRefOid,
+    pr.checksState ?? "?",
+    drive?.class ?? "none",
+    (pr.labels ?? [])
+      .toSorted((left, right) => left.localeCompare(right))
+      .join(","),
+  ].join("|");
+}
+
 /** The board read in the observe phase: a failure is a value on the report, and touches nothing the tick plans or launches (ADR-0012). */
 export async function observeBoard(
-  input: Omit<BoardInput, "budget" | "heads"> & {
-    open: ReadonlyArray<{ number: number; headRefOid?: string }>;
+  input: Omit<BoardInput, "budget" | "heads" | "candidates"> & {
+    open: readonly ListedOpen[];
+    /** The repository's dispatch labels; `null` where they are off, and only a pull request with a drive ledger is managed. */
+    labels?: LabelConfig | null;
     budget: () => Promise<TickBudget>;
   },
   io: BoardIo = realIo,
@@ -490,16 +803,29 @@ export async function observeBoard(
       p.headRefOid === undefined ? [] : [[p.number, p.headRefOid] as const],
     ),
   );
-  return await readBoard({ ...input, heads, budget: await input.budget() }, io);
+  const candidates = candidatesOf(
+    input.open,
+    input.drives,
+    input.labels ?? null,
+  );
+  return await readBoard(
+    { ...input, heads, candidates, budget: await input.budget() },
+    io,
+  );
 }
 
 /** The notifications of the pull requests in merge now and approve first: each sent once per pull request and verified head. */
 export function readyActions(
   slug: string,
   board: BoardRead | undefined,
+  prior: readonly Action[] = [],
 ): Action[] {
   if (board === undefined) return [];
   return board.cards.flatMap((card): Action[] => {
+    const hasPersonNeed = prior.some(
+      (action) => action.target === `PR #${card.number}` && isNeed(action),
+    );
+    if (hasPersonNeed) return [];
     const lane = card.lane;
     if (lane !== "merge-now" && lane !== "approve-first") return [];
     return [

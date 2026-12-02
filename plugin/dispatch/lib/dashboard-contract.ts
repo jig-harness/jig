@@ -410,9 +410,11 @@ export interface LineRepo {
 }
 
 /**
- * One converged pull request as the tick's board read placed it: in a lane
- * of Ready to merge (merge now, approve first, update next), or wherever its
- * reason says, with the act that settles it or what it waits for.
+ * One pull request as the tick's board read placed it: in a lane of Ready to
+ * merge (merge now, approve first, update next), or wherever its reason says,
+ * with the act that settles it or what it waits for. A pull request reaches
+ * Ready to merge by either route, its drive converged or finished by hand,
+ * and one there carries the readiness label (`jig:ready`), the merge signal.
  */
 export interface LineReady {
   repo: string;
@@ -421,9 +423,13 @@ export interface LineReady {
   /** Its title: text the pull request's author wrote, shown as quoted text. */
   title: string;
   links?: LineLinks;
-  /** The head the drive verified. */
+  /** The head the drive verified, or on the facts route the head the facts were read at. */
   head: string;
   place: Placement;
+  /** How it reached its place: `drive` (its drive converged at this head) or `facts` (finished by hand); `null` while neither applies; absent from a line written before the facts route. */
+  route?: "drive" | "facts" | null;
+  /** A person's hold label is on it: a fact shown on the card, which keeps nothing from Ready to merge; absent from an older line. */
+  held?: boolean;
   /** Its lane, for a pull request in Ready to merge; `null` elsewhere. */
   lane: Lane | null;
   /** What the card says, in the board's own words. */
@@ -446,7 +452,7 @@ export interface LineReady {
   conditions: Array<{ name: string; met: boolean | null; fact: string }>;
   /** The pull requests that wait behind it in a serialized area. */
   unblocks: number[];
-  /** When it converged, as its ledger last wrote. */
+  /** When it converged, as its ledger last wrote; on the facts route, when the facts were read. */
   since: string;
 }
 
