@@ -274,12 +274,30 @@ describe("closing a merged pull request's run tabs, as --apply is handed its nee
     report: RepoReport,
     root: string,
     table: () => Promise<(typeof SHELL)[] | null>,
+    opts: {
+      standsDown?: string | null;
+      /** What the runtime reports once a tab closed, in place of a free workspace. */
+      after?: SessionsReport;
+      joined?: number[];
+    } = {},
   ): Promise<string[]> {
     let terminals = 1;
     const closed: string[] = [];
     await releaseHeldFollowups(
       report,
-      async () => listed(terminals),
+      async () => {
+        if (terminals === 0 && opts.after !== undefined) return opts.after;
+        const base = listed(terminals);
+        return opts.joined === undefined || !base.ok
+          ? base
+          : {
+              ...base,
+              workspaces: base.workspaces.map((w) => ({
+                ...w,
+                prs: opts.joined ?? [],
+              })),
+            };
+      },
       (subjects, path) =>
         orcaCloseIdleTabs({ subjects, worktree: path }, "orca-ide", 5_000, {
           root,
@@ -291,6 +309,17 @@ describe("closing a merged pull request's run tabs, as --apply is handed its nee
           table,
         }),
       () => null,
+      {
+        standsDown: async () => opts.standsDown ?? null,
+        need: (launch, workspace, reason) => ({
+          stage: "notify",
+          target: launch.target,
+          record: "forge",
+          reason: `rebuilt: ${reason}`,
+          evidence: { workspace },
+          cause: "needs-person",
+        }),
+      },
     );
     return closed;
   }
@@ -345,6 +374,54 @@ describe("closing a merged pull request's run tabs, as --apply is handed its nee
     expect(closed).toEqual(["term-pickup"]);
     expect(report.actions).toEqual([
       expect.objectContaining({ stage: "followup", target: "PR #9" }),
+    ]);
+  });
+
+  it("closes no item's tab in a workspace joined to other pull requests too", async () => {
+    const report = planned();
+    const closed = await release(
+      report,
+      recordedTabs({ "term-pickup": "item:#9", [HANDLE]: "pr:9" }),
+      async () => [SHELL],
+      { joined: [9, 10] },
+    );
+    expect(closed).toEqual([HANDLE]);
+  });
+
+  it("closes nothing while a hold label or claim stands the follow-up down", async () => {
+    const report = planned();
+    const closed = await release(
+      report,
+      recordedTabs({ [HANDLE]: "pr:9" }),
+      async () => [SHELL],
+      { standsDown: "a person's hold label is on it now" },
+    );
+    expect(closed).toEqual([]);
+    expect(report.actions).toEqual([
+      expect.objectContaining({ stage: "notify", target: "PR #9" }),
+    ]);
+  });
+
+  it("rebuilds the need from the read after closing when another workspace now holds the follow-up", async () => {
+    const report = planned();
+    const other: Workspace = {
+      ...workspace(2),
+      path: "/work/other",
+      prs: [9],
+    };
+    const closed = await release(
+      report,
+      recordedTabs({ [HANDLE]: "pr:9" }),
+      async () => [SHELL],
+      { after: { ok: true, source: "test", workspaces: [other] } },
+    );
+    expect(closed).toEqual([HANDLE]);
+    expect(report.actions).toEqual([
+      expect.objectContaining({
+        stage: "notify",
+        reason: expect.stringContaining("rebuilt: workspace /work/other has 2"),
+        evidence: expect.objectContaining({ workspace: "/work/other" }),
+      }),
     ]);
   });
 });

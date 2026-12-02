@@ -123,8 +123,6 @@ export interface FollowupContext {
   merged: MarkedPr[];
   /** The runtime's answer read afresh, for the read just before a launch. */
   sessions: () => Promise<SessionsReport>;
-  /** The runtime's answer the plan read, which the closing of a held follow-up's run tabs starts from. */
-  observed?: SessionsReport;
   /** Why a person's label stands the dispatcher down from the pull request now, read afresh; `null` when none does, a failure when its labels do not read. */
   holdReason?: (pr: number) => Promise<Outcome<string | null>>;
   /** The shared records the marker is posted and read through. */
@@ -166,6 +164,21 @@ async function heldNow(
   return hold.ok
     ? hold.value
     : `its labels cannot be read again: ${hold.failure.reason}`;
+}
+
+/** Why the follow-up must stand down now: a person's label, or a marker already on the pull request; `null` when neither. */
+async function standsDown(
+  repo: RepoTarget,
+  ctx: FollowupContext,
+  pr: number,
+): Promise<string | null> {
+  const hold = await heldNow(ctx, pr);
+  if (hold !== null) return hold;
+  const claims = await ctx.shared.records.list(targetOf(repo, pr), "followup");
+  if (!claims.ok) return claims.failure.reason;
+  return claims.value.some((c) => c.trusted)
+    ? "a follow-up marker is already on the pull request"
+    : null;
 }
 
 /** Why the follow-up must not be started now; `null` when nothing changed. */
@@ -679,13 +692,14 @@ async function retryMarked(
     const runTabs: string[] = [];
     const safety = await replaySafety(repo, ctx, record, runTabs);
     if (safety !== null && "never" in safety) {
-      record.noReplay = safety.never;
+      const never = withRunTabs(safety.never, runTabs.join("; "));
+      record.noReplay = never;
       writeRecord(record, state.root);
-      report.actions.push(stuckAction(repo.slug, r, safety.never));
+      report.actions.push(stuckAction(repo.slug, r, never));
       report.launches.push({
         ...refused(
           action,
-          `the pending launch of ${record.id} is never replayed: ${safety.never}`,
+          `the pending launch of ${record.id} is never replayed: ${never}`,
           record.account,
         ),
         record: record.id,
@@ -769,7 +783,21 @@ export async function applyFollowups(
     ctx.sessions,
     ctx.closeTabs,
     () => outOfTime(state),
-    ctx.observed,
+    {
+      standsDown: (pr) => standsDown(repo, ctx, pr),
+      need: (launch, workspace, reason) =>
+        followupUnreportedNeed(
+          repo.slug,
+          {
+            number: Number(launch.target.replace(/\D/g, "")),
+            url: pullUrl(repo.slug, Number(launch.target.replace(/\D/g, ""))),
+          },
+          ctx.section.followupCommand ?? "",
+          launch.reason,
+          false,
+          launch,
+        )(workspace, reason),
+    },
   );
   const wanted = report.actions.filter(
     (a) => a.stage === "followup" && !isRelease(a),

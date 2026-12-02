@@ -76,7 +76,13 @@ export async function holdingAfterTabs(
   for (const w of sessions.workspaces.filter(
     (w) => joined(w) && w.unverifiableTerminals > 0,
   )) {
-    const subjects = [prSubject(pr), ...w.items.map((key) => `item:${key}`)];
+    // A workspace joined to other pull requests too holds items that need
+    // not be this pull request's pickup: only a workspace joined to this
+    // one alone ties its items' tabs to it.
+    const subjects = [
+      prSubject(pr),
+      ...(w.prs.length === 1 ? w.items.map((key) => `item:${key}`) : []),
+    ];
     try {
       const done = await close(subjects, w.path);
       closed += done.closed;
@@ -91,7 +97,7 @@ export async function holdingAfterTabs(
   return { ...(await holdingAgain(read, joined)), lines, reread: true };
 }
 
-/** What a fresh read that still holds the follow-up back found, for the need's evidence. */
+/** What a fresh read that still holds the follow-up back found. */
 function heldNow(held: Holding): string {
   if (held.kind === "unknown") return held.reason;
   return held.kind === "running"
@@ -99,20 +105,30 @@ function heldNow(held: Holding): string {
     : "free";
 }
 
+/** What the follow-up's own context decides once a read finds it still held. */
+export interface Release {
+  /** Why the follow-up must stand down now (a hold label, a claim); `null` when nothing does. Read before any tab closes. */
+  standsDown(pr: number): Promise<string | null>;
+  /** The need for the workspace a fresh read found holding the follow-up, built from that read. */
+  need(launch: Action, workspace: string, reason: string): Action;
+}
+
 /**
  * Start in its need's place each follow-up the plan held back on a
  * workspace's unreportable terminals, once closing the idle run tabs its
  * pull request's earlier runs left leaves its workspaces free; a need still
  * held keeps its place, names the tabs looked at and what the read after
- * closing found. `observed` is the listing the plan read. Nothing is closed
- * once `late` names why the tick has no time left.
+ * closing found, which also rebuilds the need's message. The runtime and the
+ * follow-up's hold and claims are read afresh before a tab closes, never from
+ * the plan's snapshot. Nothing is closed once `late` names why the tick has
+ * no time left.
  */
 export async function releaseHeldFollowups(
   report: RepoReport,
   read: () => Promise<SessionsReport>,
   close: CloseTabs | undefined,
   late: () => string | null,
-  observed?: SessionsReport,
+  release: Release,
 ): Promise<void> {
   if (close === undefined) return;
   for (const [index, need] of report.actions.entries()) {
@@ -120,9 +136,10 @@ export async function releaseHeldFollowups(
     if (launch?.stage !== "followup") continue;
     if (late() !== null) return;
     const pr = Number(launch.target.replace(/\D/g, ""));
-    const after = await holdingAfterTabs(read, pr, close, observed);
+    if ((await release.standsDown(pr)) !== null) continue;
+    const after = await holdingAfterTabs(read, pr, close);
     if (after.lines.length === 0) continue;
-    report.actions[index] = settled(need, launch, after);
+    report.actions[index] = settled(need, launch, after, release);
   }
 }
 
@@ -131,18 +148,30 @@ function settled(
   need: Action,
   launch: Action,
   after: HoldingAfterTabs,
+  release: Release,
 ): Action {
   const runTabs = after.lines.join("; ");
   if (after.held.kind === "free")
     return { ...launch, evidence: { ...launch.evidence, runTabs } };
   const { heldLaunch: _started, ...kept } = need;
+  if (!after.reread)
+    return { ...kept, evidence: { ...need.evidence, runTabs } };
+  const now = heldNow(after.held);
+  // The fresh read, not the plan's, says what holds the follow-up now.
+  const rebuilt =
+    after.held.kind === "unknown" && after.held.workspace !== undefined
+      ? release.need(launch, after.held.workspace, now)
+      : null;
+  if (rebuilt !== null)
+    return {
+      ...rebuilt,
+      evidence: { ...rebuilt.evidence, runTabs, heldAfterTabs: now },
+    };
+  const { notice: _stale, ...bare } = kept;
   return {
-    ...kept,
-    evidence: {
-      ...need.evidence,
-      runTabs,
-      ...(after.reread ? { heldAfterTabs: heldNow(after.held) } : {}),
-    },
+    ...bare,
+    reason: `${launch.reason}; but ${now}, so nothing is started now`,
+    evidence: { ...need.evidence, runTabs, heldAfterTabs: now },
   };
 }
 

@@ -510,7 +510,6 @@ async function applyStages(
             login,
             merged: inputs.merged,
             sessions: fresh,
-            observed: inputs.sessions,
             shared: inputs.shared,
             ...closeTabsOf(runtime, apply),
             ...(labels === null
