@@ -83,6 +83,136 @@ describe("marked ignored content", () => {
     });
   });
 
+  test("a process-owned context still needs an independent preservation proof", () => {
+    const root = tree({
+      ".context/notes.md": "keep this\n",
+      ".context/scratch/reply.md": "discard this\n",
+    });
+    expect(
+      classifyIgnored(
+        root,
+        [".context/"],
+        undefined,
+        undefined,
+        undefined,
+        true,
+      ),
+    ).toEqual({
+      ok: true,
+      value: {
+        rebuildable: [],
+        setAside: [{ path: ".context/scratch/", rule: "jig-scratch" }],
+        other: [".context/notes.md"],
+      },
+    });
+  });
+
+  test("process-owned retained records outrank disposable directory marks", () => {
+    const root = tree({
+      ".context/unfiled/CACHEDIR.TAG": TAG,
+      ".context/unfiled/pending.json": "{}\n",
+      ".context/facet-move/CACHEDIR.TAG": TAG,
+      ".context/facet-move/rollback.json": "{}\n",
+    });
+    expect(
+      classifyIgnored(
+        root,
+        [".context/"],
+        undefined,
+        undefined,
+        undefined,
+        true,
+      ),
+    ).toEqual({
+      ok: true,
+      value: {
+        rebuildable: [],
+        setAside: [],
+        other: [".context/facet-move/", ".context/unfiled/"],
+      },
+    });
+  });
+
+  test("process-owned retained records expand a collapsed context directory", () => {
+    const root = tree({
+      ".context/CACHEDIR.TAG": TAG,
+      ".context/unfiled/pending.json": "{}\n",
+      ".context/facet-move/rollback.json": "{}\n",
+      ".context/scout-findings.md": "findings\n",
+    });
+    expect(
+      classifyIgnored(
+        root,
+        [".context/"],
+        undefined,
+        undefined,
+        undefined,
+        true,
+      ),
+    ).toEqual({
+      ok: true,
+      value: {
+        rebuildable: [],
+        setAside: [],
+        other: [
+          ".context/CACHEDIR.TAG",
+          ".context/facet-move/",
+          ".context/scout-findings.md",
+          ".context/unfiled/",
+        ],
+      },
+    });
+  });
+
+  test("a retained context directory is not hidden as a dependency tree", () => {
+    const root = tree({
+      "package.json": '{"packageManager":"bun@1.4.4"}\n',
+      "bun.lock": "\n",
+      ".context/unfiled/node_modules/pkg/index.js": "module.exports = {}\n",
+    });
+    expect(
+      classifyIgnored(
+        root,
+        [".context/"],
+        undefined,
+        undefined,
+        undefined,
+        true,
+      ),
+    ).toEqual({
+      ok: true,
+      value: {
+        rebuildable: [],
+        setAside: [],
+        other: [".context/unfiled/"],
+      },
+    });
+  });
+
+  test("a tagged process context without retained records is set aside", () => {
+    const root = tree({
+      ".context/CACHEDIR.TAG": TAG,
+      ".context/cache.bin": "cache\n",
+    });
+    expect(
+      classifyIgnored(
+        root,
+        [".context/"],
+        undefined,
+        undefined,
+        undefined,
+        true,
+      ),
+    ).toEqual({
+      ok: true,
+      value: {
+        rebuildable: [],
+        setAside: [{ path: ".context/", rule: "cache-tag" }],
+        other: [],
+      },
+    });
+  });
+
   test("a directory nothing inside accounts for stays one named entry", () => {
     const root = tree({ "notes/a.md": "a\n", "notes/deep/b.md": "b\n" });
     expect(classify(root, ["notes/"]).other).toEqual(["notes/"]);
@@ -148,6 +278,25 @@ describe("marked ignored content", () => {
         ]);
       } finally {
         chmodSync(join(root, "locked"), 0o700);
+      }
+    },
+  );
+
+  test.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
+    "a collapsed directory retains unreadable evidence",
+    () => {
+      const root = tree({ "notes/locked/inner.md": "keep\n" });
+      const locked = join(root, "notes", "locked");
+      chmodSync(locked, 0o000);
+      try {
+        expect(classify(root, ["notes/"])).toEqual({
+          rebuildable: [],
+          setAside: [],
+          other: ["notes/locked/"],
+          unreadable: ["notes/locked/: EACCES"],
+        });
+      } finally {
+        chmodSync(locked, 0o700);
       }
     },
   );
@@ -287,6 +436,7 @@ describe("ignored links to tracked content", () => {
         rebuildable: [],
         setAside: [],
         other: ["away", "climbs-out", "dangling", "env-link"],
+        unreadable: ["dangling: ENOENT"],
       },
     });
   });
