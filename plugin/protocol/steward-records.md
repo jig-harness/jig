@@ -85,6 +85,7 @@ The registry's kind the host keeps the submitted records as:
 | Kind | Meaning |
 | --- | --- |
 | `rearm` | Re-arm a stopped drive once, its handoff and logs showing a passing cause. The tick re-arms it only while the drive's facts read as the record's, no person stopped or held it, no registry-class park waits on it, the recovery budget is not spent and no earlier record re-armed the same facts; otherwise it refuses the record. |
+| `redrive` | Propose one extra re-drive after the ordinary CI re-drive is spent. The tick checks the host remit, repository autonomy, current check history and recovery budgets. |
 | `resume` | Resume an ended pickup or follow-up pass that stopped on a question outside the repository's human-decision classes and recommended one option. The tick launches it again with one fixed instruction, to take the option it recommended and record it as a decision taken unattended, after checking the account, holds and recovery budget again; no free text reaches the session. |
 | `need` | Frame a need that arrived with no framing and stays a person's: the act it asks for and a one-sentence ask. The tick shows them on the need while its cause and question are unchanged; a need that arrived framed is never framed again, and a record for one is refused. |
 | `facet` | Fill a missing priority, type or size of an assigned issue in the queue. The tick posts the proposal and its reason on the issue, reads the issue again, and writes the value only while the facet is still empty and the issue still assigned as the digest read it. |
@@ -107,6 +108,8 @@ them, every one required, and no other.
 | `rearm` | `target` | string | The stopped drive's pull request, as `PR #<number>`: one of the drives in the pass's digest. |
 | `rearm` | `facts` | string | The drive's facts as the digest gives them (`evidence.stewardFacts`), copied exactly: the tick compares them with the drive's facts when it applies the record. |
 | `rearm` | `class` | string | The recurring cause the steward read, in its own words. Three applied re-arms of one class in a repository within a week propose a reflection finding for a rule that settles it without judgment. |
+| `redrive` | `target` | string | The stopped drive's pull request as `PR #<number>`, from the pass's digest. |
+| `redrive` | `class` | string | The closed classification `flake`. |
 | `resume` | `record` | string | The launch record of the ended pass: one of the passes in the digest. |
 | `need` | `target` | string | The need's target, as the digest's `needs` name it: only a need with no framing may be named. |
 | `need` | `act` | string | What the person is asked to do: one of the closed acts a need names (`NEED_ACTS` in `plugin/shared/acts.ts`). A registry-class park keeps its own act. |

@@ -324,7 +324,9 @@ jig dispatch attach <record> [--take-over]
 Without `--take-over` it prints the run's worktree, account, stage and how
 long it has run, then the run's output as it is written
 (`~/.local/state/jig/dispatch/runs/<record>/output.log`), until the run
-ends; interrupting it leaves the run going. With `--take-over` it first
+ends. A failed run keeps its bounded output until the dispatcher removes
+the run's directory during retention cleanup. Interrupting attach leaves
+the run going. With `--take-over` it first
 holds the run's pull request or item in the person's name, as
 `jig send <address> hold` does, so no tick starts anything on it; then
 stops the run (a drive through `drives.ts --stop` too, so its ledger reads
@@ -1366,8 +1368,9 @@ stages' results into these outcome classes:
 | stalled | a drive stalled, reached its round limit or was replaced by a takeover |
 | died | a process gone without an exit; a session that ended with no result |
 | refused | a stage's own refusal or a stop it was given |
-| gates failed | a stage that ran to its end without achieving it, or recorded failure |
+| gates failed | a failed gate or continuous integration check, or a stage that recorded failure without more specific evidence |
 | read failed | a stage could not read the state it needs to continue safely |
+| tool failed | a drive recorded a failed tool or driver step, with its step and reason |
 | double claim | an item more than one session joins to (an event row) |
 | unknown | anything else, with its last state |
 

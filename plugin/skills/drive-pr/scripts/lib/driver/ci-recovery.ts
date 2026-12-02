@@ -15,12 +15,14 @@ import { recoverCancelledOnHead } from "../cancelled-recovery-live.ts";
 import {
   isTimedOut,
   recoveryExit,
+  type LiveRecovery,
   type TimedOutRecovery,
 } from "../cancelled-recovery-reads.ts";
 import type { TimedOutJob } from "../job-timeout.ts";
 import { sleep } from "../cli.ts";
 import { FINAL_CI_POLL_SECONDS, UNLABEL_SETTLE_SECONDS } from "./settings.ts";
 import { sayWaiting } from "./wait-line.ts";
+import { stopFinalCi } from "./failure-stop.ts";
 
 export async function pendingRetryDisposition(
   context: DriveRoundContext,
@@ -32,7 +34,12 @@ export async function pendingRetryDisposition(
     failedCheckForge,
     context.witnessWaitLimit,
   );
-  if (witness === "expired") return 1;
+  if (typeof witness === "object")
+    return stopFinalCi(
+      "wait for the failed-check retry",
+      witness.expired,
+      "read",
+    );
   if (witness === "refresh") return "continue";
   if (witness === "waiting") {
     await sleep(FINAL_CI_POLL_SECONDS);
@@ -65,6 +72,17 @@ export type RepairTimedOut = (
   failing: FailingChecks,
   timedOut: readonly TimedOutJob[],
 ) => Promise<number | "continue" | null>;
+
+/** Preserve the name of the final-CI read that could not classify a cancellation. */
+export function cancelledRecoveryStop(recovery: LiveRecovery): number | null {
+  return recovery === "unknown"
+    ? stopFinalCi(
+        "recover cancelled CI",
+        "could not establish the head's state",
+        "read",
+      )
+    : recoveryExit(recovery);
+}
 
 /**
  * The failing checks with the timed-out jobs added, each a failing check run
@@ -156,17 +174,13 @@ export async function cancelledRunRecovery(
       : await repair(failing, kept);
   }
   if (context.dryRun) {
-    console.error(
+    return stopFinalCi(
+      "recover cancelled CI",
       `(dry-run) would recover '${finalVerdict}' as a cancellation: it failed only in cancelled runs, so no CI-repair pass`,
     );
-    return 1;
   }
   const recovery = await recoverCancelledOnHead(context.pr, head);
-  if (recovery === "unknown")
-    console.error(
-      `review converged; '${finalVerdict}' failed only in cancelled runs, and their recovery could not establish the head's state; stopping`,
-    );
-  const stop = recoveryExit(recovery);
+  const stop = cancelledRecoveryStop(recovery);
   if (stop !== null) return stop;
   if (isTimedOut(recovery))
     return await repair(withTimedOut(failing, recovery), recovery.timedOut);
@@ -200,8 +214,7 @@ export async function beforeRepairRecovery(
   }
   const enabled = reviewedRerunFailedOnceSetting();
   if (!enabled.ok) {
-    console.error(enabled.failure.reason);
-    return 1;
+    return stopFinalCi("read CI retry policy", enabled.failure.reason, "tool");
   }
   if (!enabled.value) return null;
   const checkpoint = await context.mailboxCheckpoint();
@@ -217,12 +230,8 @@ export async function beforeRepairRecovery(
       await recordCiAttempt(context.pr, "rerun", detail);
     },
   );
-  if (retried === "indeterminate") {
-    console.error(
-      "The failed-check retry was not acknowledged; CI remains indeterminate rather than starting a repair.",
-    );
-    return 1;
-  }
+  if (typeof retried === "object")
+    return stopFinalCi("re-run failed checks", retried.indeterminate, "tool");
   if (!retried) return null;
   await sleep(UNLABEL_SETTLE_SECONDS);
   return "continue";

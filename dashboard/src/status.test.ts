@@ -63,7 +63,7 @@ describe("the legend", () => {
   it("lists each recorded word under its role, per set", () => {
     const badly = buildLegend().find((r) => r.word === "finished badly");
     expect(badly?.sets.find((s) => s.set === "outcome class")?.items).toBe(
-      "gates failed, died, stalled, refused, quota wall, double claim, unknown",
+      "gates failed, read failed, tool failed, died, stalled, refused, quota wall, double claim, unknown",
     );
   });
 

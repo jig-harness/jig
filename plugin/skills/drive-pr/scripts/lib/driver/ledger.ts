@@ -98,6 +98,7 @@ import {
 } from "./converged-ci-live.ts";
 import type { Ownership } from "./converged-ci.ts";
 import { stopOnLimit } from "./forge-limit-wait.ts";
+import { stopFinalCi } from "./failure-stop.ts";
 import { afterHandoff, writeStoppedHandoff } from "./ledger-handoff.ts";
 
 export { afterHandoff };
@@ -785,7 +786,7 @@ async function settleConvergedStop(
   let ownership = initial.value;
   let finalExit =
     initial.limit === null
-      ? DRIVE_EXIT.INDETERMINATE
+      ? null
       : stopOnLimit(
           pr,
           initial.limit,
@@ -812,6 +813,11 @@ async function settleConvergedStop(
     await dropRecord();
     return TAKEN_OVER_EXIT;
   }
+  finalExit ??= stopFinalCi(
+    "read drive ownership before converged CI",
+    "the drive's ownership could not be verified",
+    "read",
+  );
   rememberPendingExit(await resolveStateDir(), pr, started, finalExit);
   const { written, limit } = await writeStop(
     finalExit,

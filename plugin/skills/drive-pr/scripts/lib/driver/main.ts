@@ -1,5 +1,5 @@
 /** Validate driver options, acquire ownership and keep its resources alive through the round loop. */
-import { ExitError, fail, isDigits, shellQuote } from "./../cli.ts";
+import { fail, isDigits, shellQuote } from "./../cli.ts";
 import { parseDriverOptions, applyPassTimeout } from "./options.ts";
 
 import {
@@ -50,6 +50,7 @@ import { passLaunchEnv } from "./../../../../../shared/launched-session.ts";
 
 import { swallow } from "../../../../../shared/errors.ts";
 import { driverRuntime } from "./runtime.ts";
+import { driverExceptionExit, settleOwnedDrive } from "./failure-stop.ts";
 
 import { startHeartbeat } from "./identity.ts";
 
@@ -196,7 +197,7 @@ export async function main(): Promise<number> {
   try {
     exit = await drive(ctx);
   } catch (error) {
-    await afterDrive(ctx, error instanceof ExitError ? error.code : 1);
+    await afterDrive(ctx, driverExceptionExit(error));
     throw error;
   }
   await afterDrive(ctx, exit);
@@ -564,75 +565,75 @@ async function drive(ctx: DriveContext): Promise<number> {
   // Ownership and the seeded state are durable before this driver publishes;
   // every later exit attempts its stopped ledger under the same ownership.
   await using settlement = ledgerSettlement(pr, held, dryRun);
-  await publishStartup(pr);
-  const afterStop = await stopPickup(pr, pickup);
-  const firstPassNotice = [
-    await pickUpDrive(pr, plan, pickup, {
-      agent,
-      botsOnly,
-      dryRun,
-      windowReopened,
-    }),
-    afterStop.notice,
-  ]
-    .filter((part) => part !== "")
-    .join("\n\n");
-
-  // A dry run inspects; it does not work a round. Counting it would inflate
-  // the round total the bound is measured against.
-  //
-  // `--once` too: without it, drive-status.ts takes
-  // its OWN internal polling path — up to its full `--timeout` (30 minutes by
-  // default) — because `--no-count` marks the reconciliation sweep suppressed
-  // (`sweepSuppressed`), and every UNRECONCILED_STOPPERS code (2/7/8/9/10,
-  // which includes both repair states this drive can dispatch) can only be
-  // CERTIFIED once that sweep has run and succeeded — never true
-  // under suppression. So a dry run against a PR sitting in any of those
-  // states, or simply not yet settled (case 4), used to block for minutes
-  // before reporting anything, which defeats the entire point of a preview.
-  // `--once` was already the correct pattern for exactly this shape of call —
-  // see `announce-merge-ready.ts`'s own `--no-count` re-read — and this call
-  // site is a "re-read" too: dry-run's whole premise is inspecting current
-  // state without doing work, i.e. without a prior sweep of its own to lean
-  // on either. It still cannot CERTIFY those codes (nothing short of running
-  // the sweep can, and a dry run must not mutate GitHub thread state as a side
-  // effect of a preview) — it now just says so immediately instead of after a
-  // long, silent wait.
-  const probeFlags = dryRun ? ["--no-count", "--once"] : [];
-
-  // The budget the rounds enforce: the base plus what a re-arm granted, and
-  // under `--rearm-budget` another grant when the counters spent it, held to
-  // the round ceiling; a re-arm that finds the ceiling spent stops here.
-  const roundsExit = await withRoundBudget(
-    pr,
-    maxRoundsN,
-    { rearm: options.rearmBudget, pastCeiling: options.pastCeiling, dryRun },
-    async (budget) => {
-      await announceRoundBudget(pr, budget.rounds, handoffAt);
-      await capturePickup(pr, dryRun, diag);
-      return await runDriverRounds({
-        pr,
-        mailboxDir,
-        generation,
-        keepDraft,
-        dryRun,
+  return await settleOwnedDrive(settlement, async () => {
+    await publishStartup(pr);
+    const afterStop = await stopPickup(pr, pickup);
+    const firstPassNotice = [
+      await pickUpDrive(pr, plan, pickup, {
         agent,
-        held,
-        maxRoundsN: budget.rounds,
-        maxAttemptsN: budget.attempts,
-        circuit: budget.circuit,
-        forward,
-        probeFlags,
-        markReadyPolicy,
-        deadlineRetryBudget,
-        firstPassNotice,
-        settleWorktree: options.settleWorktree,
-        inheritsEdits: afterStop.inheritsEdits,
-      });
-    },
-  );
-  const exit = await settlement.done(roundsExit);
-  return exit;
+        botsOnly,
+        dryRun,
+        windowReopened,
+      }),
+      afterStop.notice,
+    ]
+      .filter((part) => part !== "")
+      .join("\n\n");
+
+    // A dry run inspects; it does not work a round. Counting it would inflate
+    // the round total the bound is measured against.
+    //
+    // `--once` too: without it, drive-status.ts takes
+    // its OWN internal polling path — up to its full `--timeout` (30 minutes by
+    // default) — because `--no-count` marks the reconciliation sweep suppressed
+    // (`sweepSuppressed`), and every UNRECONCILED_STOPPERS code (2/7/8/9/10,
+    // which includes both repair states this drive can dispatch) can only be
+    // CERTIFIED once that sweep has run and succeeded — never true
+    // under suppression. So a dry run against a PR sitting in any of those
+    // states, or simply not yet settled (case 4), used to block for minutes
+    // before reporting anything, which defeats the entire point of a preview.
+    // `--once` was already the correct pattern for exactly this shape of call —
+    // see `announce-merge-ready.ts`'s own `--no-count` re-read — and this call
+    // site is a "re-read" too: dry-run's whole premise is inspecting current
+    // state without doing work, i.e. without a prior sweep of its own to lean
+    // on either. It still cannot CERTIFY those codes (nothing short of running
+    // the sweep can, and a dry run must not mutate GitHub thread state as a side
+    // effect of a preview) — it now just says so immediately instead of after a
+    // long, silent wait.
+    const probeFlags = dryRun ? ["--no-count", "--once"] : [];
+
+    // The budget the rounds enforce: the base plus what a re-arm granted, and
+    // under `--rearm-budget` another grant when the counters spent it, held to
+    // the round ceiling; a re-arm that finds the ceiling spent stops here.
+    return await withRoundBudget(
+      pr,
+      maxRoundsN,
+      { rearm: options.rearmBudget, pastCeiling: options.pastCeiling, dryRun },
+      async (budget) => {
+        await announceRoundBudget(pr, budget.rounds, handoffAt);
+        await capturePickup(pr, dryRun, diag);
+        return await runDriverRounds({
+          pr,
+          mailboxDir,
+          generation,
+          keepDraft,
+          dryRun,
+          agent,
+          held,
+          maxRoundsN: budget.rounds,
+          maxAttemptsN: budget.attempts,
+          circuit: budget.circuit,
+          forward,
+          probeFlags,
+          markReadyPolicy,
+          deadlineRetryBudget,
+          firstPassNotice,
+          settleWorktree: options.settleWorktree,
+          inheritsEdits: afterStop.inheritsEdits,
+        });
+      },
+    );
+  });
 }
 
 /**

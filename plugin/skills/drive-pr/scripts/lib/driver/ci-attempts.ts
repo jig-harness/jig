@@ -133,6 +133,8 @@ function retryableRuns(
 }
 
 /** Retry one run and record the answer; `indeterminate` when the forge may have acted. */
+type RetryResult = boolean | { indeterminate: string };
+
 async function retryRun(
   pr: string,
   head: string,
@@ -141,13 +143,13 @@ async function retryRun(
   state: CiAttempts,
   forge: RetryForge,
   record: (detail: string) => Promise<void>,
-): Promise<boolean | "indeterminate"> {
+): Promise<RetryResult> {
   const answer = await forge.retry(pr, head, run.id);
   if (!answer.ok && answer.indeterminate) {
     const detail = `Retry of run ${run.id} on head ${head} is indeterminate: ${answer.detail}.`;
     console.error(`  ${detail}`);
     await record(detail);
-    return "indeterminate";
+    return { indeterminate: detail };
   }
   if (answer.ok)
     state.pending.set(key(head, String(run.id)), {
@@ -172,7 +174,7 @@ export async function retryFailedChecks(
   state: CiAttempts,
   forge: RetryForge,
   record: (detail: string) => Promise<void>,
-): Promise<boolean | "indeterminate"> {
+): Promise<RetryResult> {
   const names = failing.checkRunNames;
   if (names === null || failing.statusNames === null || names.length === 0)
     return false;
@@ -186,7 +188,7 @@ export async function retryFailedChecks(
     if (jobs.some((name) => state.retries.has(key(head, name)))) continue;
     for (const name of jobs) state.retries.add(key(head, name));
     const result = await retryRun(pr, head, run, jobs, state, forge, record);
-    if (result === "indeterminate") return result;
+    if (typeof result === "object") return result;
     retried ||= result;
   }
   return retried;

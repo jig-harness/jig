@@ -1,5 +1,7 @@
 /** Read the converged round's final status with the gate's view, and bound the re-gates its disagreements take. */
 import type { DriveRoundContext } from "./round-context.ts";
+import type { RunResult } from "../proc.ts";
+import { childFailureDetail, stopFinalCi } from "./failure-stop.ts";
 
 /** The forwarded flags that only pace `drive-status.ts`'s polling, each with its value. */
 const POLL_FLAGS = new Set(["--timeout", "--interval"]);
@@ -103,4 +105,40 @@ export function finalReadDisagrees(
     `  Run 'drive-status.ts ${finalReadArgs(context).join(" ")}' to see what it names; answer or resolve that (a thread, a finding, a parked item), or repair the read, then re-arm. ($DRIVE_PR_FINAL_REGATE_LIMIT=${context.finalRegateLimit} re-gates per head.)`,
   );
   return 1;
+}
+
+export function stopFinalStatusRead(
+  status: Record<string, unknown>,
+  result: RunResult,
+  head: string,
+): number {
+  const reason = typeof status.reason === "string" ? status.reason : "";
+  const state = typeof status.state === "string" ? status.state : null;
+  const unreadable = state === null || (result.code === 3 && head === "");
+  const detail =
+    result.code === 1 || unreadable
+      ? [
+          unreadable ? "missing or unreadable status report" : reason,
+          childFailureDetail(result),
+        ]
+          .filter(Boolean)
+          .join("; ")
+      : `${state} (exit ${result.code}): ${reason || "disagreed with the round gate"}`;
+  return stopFinalCi(
+    "drive-status.ts final read",
+    detail,
+    finalStatusFailureKind(result, status.failure, unreadable),
+  );
+}
+
+function finalStatusFailureKind(
+  result: RunResult,
+  failure: unknown,
+  unreadable: boolean,
+): "read" | "tool" | undefined {
+  if (result.spawnFailed || result.timedOut || result.bufferExceeded)
+    return "tool";
+  if (failure === "read") return "read";
+  if (result.code === 1) return "tool";
+  return unreadable ? "read" : undefined;
 }

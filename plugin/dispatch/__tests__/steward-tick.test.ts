@@ -1,21 +1,30 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { writeFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts";
 import {
   world,
   type World,
+  BASE_SHA,
+  HEAD_SHA,
   openPr,
   stoppedLedger,
   ledgerComment,
   checkoutOn,
+  labeled,
 } from "./fixtures.ts";
 import { cloneId } from "../../skills/drive-pr/scripts/lib/state/ledger-mirror.ts";
 import { cloneKey } from "../../skills/drive-pr/scripts/lib/state/clone-key.ts";
 import { worktreePathKey } from "../../skills/drive-pr/scripts/lib/state/actor.ts";
 import { factsOf } from "../lib/actions/drive-hold.ts";
-import { account, machineFile, dispatchState } from "./launch-fixtures.ts";
+import {
+  account,
+  earlierRecord,
+  machineFile,
+  dispatchState,
+} from "./launch-fixtures.ts";
 import { withOrigin } from "./pickup-fixtures.ts";
+import { redriveAnnouncement } from "../lib/steward-recovery.ts";
 import { stateDb } from "../lib/state.ts";
 import type { TickReceipt } from "../receipts.ts";
 import type { LineSnapshot } from "../lib/dashboard-contract.ts";
@@ -383,5 +392,287 @@ describe("steward tick integration", () => {
     expect(
       (await tick(w)).repos[0]?.launches.some((l) => l.action === "rearm"),
     ).toBe(false);
+  }, 60_000);
+
+  /**
+   * A drive stopped with its CI repair spent after the ordinary re-drive, a
+   * steward pass that proposed the flake re-drive, and the check history the
+   * apply tick reads: the failed check passed on the base when `passes`.
+   */
+  async function ciRedrive(passes: boolean) {
+    const w = world();
+    current = w;
+    w.setConfig(
+      "issue_tracker:\n  adapter: github\nautonomy:\n  max_level: unattended\ndispatch:\n  identity: factory-bot\n",
+    );
+    withOrigin(w);
+    machineFile(
+      w,
+      [account(w, "a", "a@example.com")],
+      { steward: { enabled: true, remit: ["redrive"] } },
+      ["steward", "rearm"],
+    );
+    const stale = {
+      cause: "stopped 21, CI still failing with its repair passes spent",
+      change: `head ${HEAD_SHA}, stopped 21`,
+      mechanicalStop: "ci-repair" as const,
+    };
+    const branch = "feature/7";
+    const ws = join(w.root, "ci-redrive-worktree");
+    checkoutOn(w.repo, ws, branch, w.env);
+    w.setWorkspaces([{ branch, linkedPR: 7, path: ws }]);
+    const ledger = stoppedLedger(7, 21);
+    ledger.driver.actor = `wt-${worktreePathKey(w.repo)}`;
+    ledger.driver.clone = cloneId(cloneKey(join(w.repo, ".git")));
+    w.setPrs("open", [{ ...openPr(7, branch), baseRefOid: BASE_SHA }]);
+    w.setComments(7, [ledgerComment(701, ledger)]);
+    const root = dispatchState(w);
+    const ordinary = earlierRecord(w, {
+      id: "ordinary-ci-redrive",
+      account: "a",
+      facts:
+        "recovery: generation 3, exit 21, heartbeat 2026-10-30T22:00:00.000Z",
+      workspace: null,
+      redrive: stale,
+    });
+    stateDb(root)
+      .query("UPDATE launches SET exit = ? WHERE id = ?")
+      .run(
+        JSON.stringify({
+          at: "2026-10-30T23:00:00.000Z",
+          code: 21,
+          signal: null,
+        }),
+        ordinary.id,
+      );
+    await tick(w);
+    const run = stateDb(root)
+      .query("SELECT id FROM steward_runs LIMIT 1")
+      .get() as { id: string };
+    const digest = readStewardDigest(run.id, root);
+    expect(digest.ok).toBe(true);
+    expect(digest.ok && digest.value.drives[0]?.stewardRedrive).toMatchObject(
+      stale,
+    );
+    expect(
+      submitStewardRecords(
+        run.id,
+        [
+          {
+            kind: "redrive",
+            target: "PR #7",
+            class: "flake",
+            reason: "the check looks flaky",
+          },
+        ],
+        root,
+      ),
+    ).toEqual({ ok: true, value: "submitted" });
+    const failedCheck = {
+      id: 1,
+      name: "test",
+      status: "completed",
+      conclusion: "failure",
+      started_at: "2026-10-30T21:00:00.000Z",
+      completed_at: "2026-10-30T21:10:00.000Z",
+      app: { slug: "ci" },
+    };
+    writeFileSync(
+      join(w.dir, `ci-${HEAD_SHA}.json`),
+      JSON.stringify([failedCheck]),
+    );
+    writeFileSync(
+      join(w.dir, `ci-${BASE_SHA}.json`),
+      JSON.stringify(passes ? [{ ...failedCheck, conclusion: "success" }] : []),
+    );
+    stateDb(root)
+      .query("UPDATE launches SET exit = ? WHERE id = ?")
+      .run(
+        JSON.stringify({
+          at: "2026-10-30T23:00:00.000Z",
+          code: 0,
+          signal: null,
+        }),
+        run.id,
+      );
+    writeFileSync(join(w.dir, "orca-terminal-noop"), "");
+    return { w, root, stale, branch, ledger };
+  }
+
+  /** The apply tick's steward re-arm launch, and the redrive record as it stands after it. */
+  async function applied(w: World, root: string) {
+    const receipt = await tick(w);
+    return {
+      receipt,
+      rearm: receipt.repos[0]?.launches.find(
+        (launch) => launch.action === "rearm",
+      ),
+      kept: stewardRecords("example-org/example-repo", root)[0],
+    };
+  }
+
+  /** The announcements of `change` on PR 7. */
+  const announcements = (w: World, change: string) =>
+    (
+      JSON.parse(
+        readFileSync(join(w.dir, "comments-7.json"), "utf8"),
+      ) as Array<{
+        body: string;
+      }>
+    ).filter((c) => c.body === redriveAnnouncement(change));
+
+  test.each([
+    ["no passing run", false, false],
+    ["a passing base run", true, false],
+    ["insufficient forge budget", true, true],
+  ] as const)(
+    "applies a classified CI flake proposal with %s",
+    async (_, passes, lowBudget) => {
+      const { w, root } = await ciRedrive(passes);
+      const callsFile = join(w.dir, "gh-calls.log");
+      const used = readFileSync(callsFile, "utf8").length;
+      if (lowBudget) writeFileSync(join(w.dir, "rate-remaining"), "504");
+      const { receipt, rearm, kept } = await applied(w, root);
+      if (lowBudget) {
+        expect(rearm).toBeUndefined();
+        expect(kept).toMatchObject({ applied: false, effect: null });
+        expect(readFileSync(callsFile, "utf8").slice(used)).not.toContain(
+          "/commits/",
+        );
+        expect(receipt.repos[0]?.unplaced).toContainEqual({
+          record: "forge",
+          target: "PR #7",
+          reason:
+            "the tick's steward forge-read allowance has no room for the redrive's check history; the proposal waits for the next tick",
+        });
+        return;
+      }
+      if (passes) {
+        expect(rearm).toMatchObject({ outcome: "launched" });
+        expect(kept).toMatchObject({ applied: true, effect: rearm?.record });
+        expect(readFileSync(join(w.dir, "comments-7.json"), "utf8")).toContain(
+          "Jig authorized a steward redrive",
+        );
+        // A lost initial response reuses the admitted checkout even though
+        // the stopped ledger came from a different one.
+        const db = stateDb(root);
+        const row = db
+          .query("SELECT record FROM launches WHERE id = ?")
+          .get(rearm?.record ?? "") as { record: string };
+        const pending = JSON.parse(row.record);
+        pending.attempts = [
+          {
+            at: new Date().toISOString(),
+            outcome: "lost",
+            detail: "response lost",
+          },
+        ];
+        db.query(
+          "UPDATE launches SET record = ?, claim = NULL, exit = NULL WHERE id = ?",
+        ).run(JSON.stringify(pending), rearm?.record ?? "");
+        const replayed = await tick(w);
+        expect(replayed.repos[0]?.launches).toContainEqual(
+          expect.objectContaining({
+            action: "rearm",
+            outcome: "retried",
+            record: rearm?.record,
+          }),
+        );
+      } else {
+        expect(kept).toMatchObject({ applied: true, effect: "refused" });
+        expect(rearm).toBeUndefined();
+      }
+    },
+    60_000,
+  );
+
+  test("an announcement the tick's own login left counts whatever its association, so none is posted again", async () => {
+    const { w, root, stale, ledger } = await ciRedrive(true);
+    w.setComments(7, [
+      ledgerComment(701, ledger),
+      {
+        id: 702,
+        body: redriveAnnouncement(stale.change),
+        user: { login: "drive-bot" },
+        author_association: "NONE",
+        updated_at: "2026-10-30T23:30:00.000Z",
+      },
+    ]);
+    const { rearm, kept } = await applied(w, root);
+    expect(rearm).toMatchObject({ outcome: "launched" });
+    expect(kept).toMatchObject({ applied: true, effect: rearm?.record });
+    expect(announcements(w, stale.change)).toHaveLength(1);
+  }, 60_000);
+
+  test("a hold that lands while the redrive is announced stops the start and gives the reservation back", async () => {
+    const { w, root, stale, branch } = await ciRedrive(true);
+    const count = join(w.dir, "list-count");
+    const listed = existsSync(count) ? Number(readFileSync(count, "utf8")) : 0;
+    // The tick lists the pull request's comments for the fresh read before
+    // admission, for the read before the start, and then for the
+    // announcement: a person's hold lands while that third listing reads.
+    writeFileSync(
+      join(w.dir, "write-on-list"),
+      JSON.stringify({
+        n: listed + 3,
+        path: join(w.dir, "prs-open.json"),
+        text: JSON.stringify([
+          labeled({ ...openPr(7, branch), baseRefOid: BASE_SHA }, "jig:hold"),
+        ]),
+      }),
+    );
+    const { receipt, rearm, kept } = await applied(w, root);
+    expect(announcements(w, stale.change)).toHaveLength(1);
+    expect(rearm).toMatchObject({
+      outcome: "waits",
+      detail: expect.stringContaining("hold label"),
+    });
+    expect(rearm?.record ?? null).toBeNull();
+    expect(kept).toMatchObject({ applied: false, effect: null });
+    expect(
+      stateDb(root)
+        .query("SELECT id FROM launches WHERE action = 'rearm'")
+        .all(),
+    ).toEqual([{ id: "ordinary-ci-redrive" }]);
+    expect(receipt.repos[0]?.launches).toHaveLength(1);
+  }, 60_000);
+
+  test("an unstarted steward redrive whose head moved is released, its reservation still spent", async () => {
+    const { w, root, branch } = await ciRedrive(true);
+    const { rearm, kept } = await applied(w, root);
+    expect(rearm).toMatchObject({ outcome: "launched" });
+    expect(kept).toMatchObject({ applied: true });
+    const db = stateDb(root);
+    const id = rearm?.record ?? "";
+    const row = db
+      .query("SELECT record FROM launches WHERE id = ?")
+      .get(id) as { record: string };
+    // A tick that stopped between writing the record and its launch.
+    const pending = JSON.parse(row.record);
+    pending.attempts = [];
+    delete pending.launchCalled;
+    db.query(
+      "UPDATE launches SET record = ?, claim = NULL, exit = NULL WHERE id = ?",
+    ).run(JSON.stringify(pending), id);
+    w.setPrs("open", [
+      {
+        ...openPr(7, branch, { headRefOid: "b".repeat(40) }),
+        baseRefOid: BASE_SHA,
+      },
+    ]);
+    const replayed = await tick(w);
+    expect(replayed.repos[0]?.launches).toContainEqual(
+      expect.objectContaining({
+        action: "rearm",
+        record: id,
+        detail: expect.stringContaining(
+          "its unstarted steward re-drive record was released",
+        ),
+      }),
+    );
+    expect(db.query("SELECT id FROM launches WHERE id = ?").get(id)).toBeNull();
+    expect(stewardRecords("example-org/example-repo", root)[0]).toMatchObject({
+      applied: true,
+    });
   }, 60_000);
 });

@@ -199,6 +199,52 @@ describe("the repository query's pull requests", () => {
     expect(unlabelled.ok && unlabelled.value[0]?.labels).toBeUndefined();
   });
 
+  it("tell check rollups apart by which check and which run ended, in the query and the listing alike", () => {
+    const run = (name: string, job: number, conclusion: string) => ({
+      __typename: "CheckRun",
+      name,
+      detailsUrl: `https://github.com/jig-harness/jig/actions/runs/9/job/${job}`,
+      conclusion,
+    });
+    const status = {
+      __typename: "StatusContext",
+      context: "ci/legacy",
+      targetUrl: "https://ci.example/build/4",
+      state: "SUCCESS",
+    };
+    const rollups = (checks: Array<Record<string, unknown>>) => {
+      const contexts = { pageInfo: { hasNextPage: false }, nodes: checks };
+      const batched = listedOpen([
+        listed({
+          ...node,
+          headRef: { target: { statusCheckRollup: { contexts } } },
+        }),
+      ]);
+      // The listing's checks carry fields the query does not select.
+      const viewed = listedOpen([
+        {
+          ...listing,
+          statusCheckRollup: checks.map((c) => ({
+            ...c,
+            status: "COMPLETED",
+            workflowName: "CI",
+          })),
+        },
+      ]);
+      const of = (r: typeof batched) => (r.ok ? r.value[0]?.checkRollup : "");
+      expect(of(batched)).toBeString();
+      expect(of(batched)).toBe(of(viewed));
+      return of(batched);
+    };
+    const first = rollups([run("test", 1, "FAILURE"), status]);
+    expect(rollups([status, run("test", 1, "FAILURE")])).toBe(first);
+    expect(rollups([run("test", 2, "FAILURE"), status])).not.toBe(first);
+    expect(rollups([run("build", 1, "FAILURE"), status])).not.toBe(first);
+    expect(
+      rollups([run("test", 1, "FAILURE"), { ...status, context: "ci/other" }]),
+    ).not.toBe(first);
+  });
+
   it("carry the issues the forge says each closes, with their repository, and nothing when those do not read", () => {
     const closing = [
       { number: 612, repository: { nameWithOwner: "jig-harness/jig" } },

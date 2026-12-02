@@ -746,6 +746,11 @@ status check. A pass that fails stops the drive rather than handing its work
 to a round, and the stop lists what it left uncommitted and unpushed: keep or
 discard that work, then re-arm.
 
+When a final CI step exits indeterminate, the drive log and stop record
+name the step and its error. Use that reason to diagnose a stopped drive.
+Dispatch reports a failed read as **read failed** and other tool errors as
+**tool failed**. A failed gate or CI check is reported as **gates failed**.
+
 ### Picking up a stopped drive
 
 A drive that stopped holds no lock, except one that stopped with [`PASS_DEADLINE`](../../protocol/drive-exits.md)

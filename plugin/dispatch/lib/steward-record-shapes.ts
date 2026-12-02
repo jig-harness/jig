@@ -74,6 +74,10 @@ export const STEWARD_RECORD_SHAPES = {
     facts: STEWARD_TEXT_SHAPE,
     class: STEWARD_TEXT_SHAPE,
   }),
+  redrive: record("redrive", {
+    target: PR_TARGET_SHAPE,
+    class: s.literal("flake"),
+  }),
   resume: record("resume", { record: STEWARD_TEXT_SHAPE }),
   need: record("need", {
     target: STEWARD_TEXT_SHAPE,
