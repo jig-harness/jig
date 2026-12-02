@@ -63,22 +63,16 @@ function recordedHeadRun(
   return run.length === 0 ? null : { head, run };
 }
 
-/** The re-arms attributed to one known head or to the independently capped unread tail. */
+/** The re-arms attributed to a recorded head or to the independently capped unread tail. */
 export function notSettledAtHead(
   newest: readonly ReadRecord[],
   head: string,
 ): { head: string; run: ReadRecord[]; last: ReadRecord } | null {
-  const recorded = recordedHeadRun(newest, head);
-  if (head === UNREAD_HEAD) {
-    const unread = unreadRun(newest);
-    return unread.length === 0
-      ? null
-      : { head, run: unread, last: unread[0] as ReadRecord };
-  }
-  if (recorded === null) return null;
-  // An unread stop can set the backoff for a known-head run, but never adds
-  // to that run or makes a later readable head look capped.
   const unread = unreadRun(newest);
+  const recorded = recordedHeadRun(newest, head);
+  if (unread.length > (recorded?.run.length ?? 0))
+    return { head: UNREAD_HEAD, run: unread, last: unread[0] as ReadRecord };
+  if (recorded === null) return null;
   return { ...recorded, last: unread[0] ?? (recorded.run[0] as ReadRecord) };
 }
 

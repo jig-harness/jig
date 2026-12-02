@@ -9,7 +9,10 @@ import { describe, expect, it } from "bun:test";
 import { DRIVE_EXIT } from "../../skills/drive-pr/scripts/lib/status/terminal-states.ts";
 import { driveHold, factsOf } from "../lib/actions/drive-hold.ts";
 import { latestRepeatedEnds } from "../lib/launch-keep.ts";
-import { NOT_SETTLED_ENDS_KEPT } from "../lib/repeated-end-caps.ts";
+import {
+  NOT_SETTLED_ENDS_KEPT,
+  UNREAD_HEAD,
+} from "../lib/repeated-end-caps.ts";
 import type { LaunchClaim, LaunchRecord, ReadRecord } from "../lib/launches.ts";
 import { stopNotice } from "../lib/notices.ts";
 import {
@@ -234,7 +237,7 @@ describe("re-arms that keep stopping NOT_SETTLED on one head", () => {
     ];
     const readings = settleRepeatedNotSettled([unread, known, unread], records);
     expect(readings.map((pr) => pr.evidence.notSettledRearms)).toEqual([
-      1, 2, 1,
+      2, 2, 2,
     ]);
     expect(readings.map((pr) => pr.class)).toEqual([
       "re-armable",
@@ -243,14 +246,14 @@ describe("re-arms that keep stopping NOT_SETTLED on one head", () => {
     ]);
   });
 
-  it("does not cap a later readable head with unread re-arms", () => {
+  it("caps unread re-arms without attributing them to a later readable head", () => {
     const unread = notSettled(2);
     delete unread.evidence.headSha;
     const records = [launch("rearm", factsOf(unread), NOT_SETTLED, 0, {})];
     const [pr] = settleRepeatedNotSettled([notSettled(3)], records);
-    expect(pr?.evidence.notSettledHead).toBeUndefined();
-    expect(pr?.evidence.notSettledRearms).toBeUndefined();
-    expect(pr?.retryAfter).toBeUndefined();
+    expect(pr?.evidence.notSettledHead).toBe(UNREAD_HEAD);
+    expect(pr?.evidence.notSettledRearms).toBe(1);
+    expect(pr?.retryAfter).toBeDefined();
   });
 
   it("uses the newest unread stop for a recorded run's backoff", () => {
