@@ -113,6 +113,7 @@ export const REPOSITORY_ONLY_FIELDS: readonly string[] = [
   "dispatch.overlap.ignore",
   "dispatch.overlap.quiet_after",
   "dispatch.overlap.bound_patience",
+  "dispatch.overlap.expedite",
   "dispatch.allowed_providers",
   "repository.base_branch",
   "issue_tracker.team",
