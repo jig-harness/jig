@@ -97,6 +97,7 @@ function host(
   writeFileSync(
     join(home, ".jig", "dispatch.yaml"),
     dump({
+      runtime: "orca",
       repositories: [
         {
           path: w.repo,

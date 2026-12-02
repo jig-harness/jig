@@ -680,32 +680,6 @@ when the operator chat proposes and never sends and, once item 40 has
 settled, a commit from the dashboard writes only as the person, after proof that
 they are present and a dry run that still matches.
 
-### 51. What a dispatched session leaves and where it runs
-
-A dispatched run's conclusion is lost: the wrapper keeps only its last
-`Question:` line, so why a run died or stalled is found only in the
-terminal tab it left. And the dispatcher runs nothing
-without Orca. [design/dispatched-sessions.md](dispatched-sessions.md) has
-how it works. The closing report and the process runtime are built: a
-dispatched run can end with a `closing-report/v1` record kept on its launch
-record and the outcome log, a host's machine file can choose
-`runtime: process`, and `jig dispatch attach` lets a person follow a process
-run or take it over. What is left:
-
-- **The default changes** to the process runtime after a week's run on a
-  dispatching host, as the
-  [ADR-0011](../docs/adr/ADR-0011-the-dispatcher-targets-orca-first.md)
-  amendment states; Orca stays an option.
-
-Done when, on a host running the dispatcher, every run of a week ended with
-a closing report or a recorded cause shown on the dashboard, no run's tab
-outlived its run, and the same week on `runtime: process` meets the
-design's proof: runs went on after the tick that started them ended, no
-pass outlived its launch record, every launch billed its admitted account,
-every pickup's first drive ran through the runtime, every worktree whose
-pull request merged was collected or kept with a reason, and a person
-attached to a run and took one over without Orca.
-
 ### 34. Jig in the Orca ecosystem
 
 Jig's tooling reaches [Orca](https://www.onorca.dev) in the workspace tool
