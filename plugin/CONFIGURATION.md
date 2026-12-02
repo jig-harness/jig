@@ -2814,6 +2814,9 @@ fails, otherwise. An unknown key is refused.
 | `database` | `~/.jig/hub/data` | The database directory, holding `hub.sqlite` |
 | `host.listen` | `[127.0.0.1:7461]` | Where `/v1/` listens: loopback or private-network addresses, `host:port` or `[v6]:port`; never `0.0.0.0`, `::`, a link-local (`fe80::/10`) or a public address |
 | `webhooks.listen` | `127.0.0.1:7462` | Where the webhook listener listens, the address a tunnel forwards `/webhooks/` to; the same ranges |
+| `webhooks.github` | none | Take GitHub's deliveries on `/webhooks/github`, verified with the secrets in `~/.jig/hub/secrets/webhook-github` (`jig hub rotate webhook github`); `{}` takes them without an App |
+| `webhooks.github.app.id`, `webhooks.github.app.private_key` | none | The hub's GitHub App, its id and the private key file GitHub gives it (`.pem`, mode 0600, the hub user's): the redrive reads the App's delivery log as the App and asks GitHub to resend failed deliveries; without it there is no redrive |
+| `webhooks.linear.queues` | `[]` | Take Linear's deliveries on `/webhooks/linear`, verified with `~/.jig/hub/secrets/webhook-linear` (`jig hub rotate webhook linear --secret-stdin`), for the issues of these teams, by key (`[ENG, OPS]`); a delivery for an issue of another team is dropped |
 | `feed.socket`, `feed.group` | `~/.jig/hub-feed/feed.sock`, none | The feed's Unix socket and the front's group: the socket's directory is mode 0700 and the socket 0600, or with a group the directory is 0710 with that group and the socket 0666 inside it |
 | `feed.listen`, `feed.secret` | none | Instead of the socket: a loopback address, and the secret of at least 32 characters the front sends in `x-jig-front-secret` |
 
