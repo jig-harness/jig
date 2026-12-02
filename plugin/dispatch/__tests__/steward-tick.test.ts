@@ -30,6 +30,7 @@ import type { TickReceipt } from "../receipts.ts";
 import type { LineSnapshot } from "../lib/dashboard-contract.ts";
 import {
   stewardRecords,
+  keepStewardRun,
   submitStewardRecords,
   readStewardDigest,
 } from "../lib/steward.ts";
@@ -196,10 +197,98 @@ describe("steward tick integration", () => {
     expect(stewardRecords("example-org/example-repo", root)[0]?.applied).toBe(
       true,
     );
+    const refusal = "the drive is no longer eligible for steward rearm";
+    expect(
+      stewardRecords("example-org/example-repo", root)[0]?.refusal,
+    ).toMatchObject({ reason: refusal });
+    expect(receipt.repos[0]?.unplaced).toContainEqual(
+      expect.objectContaining({ reason: refusal }),
+    );
     expect(receipt.repos[0]?.launches.some((r) => r.action === "rearm")).toBe(
       false,
     );
   }, 60_000);
+  for (const [condition, refusal] of [
+    ["outside", "the steward record names a target outside its own digest"],
+    ["absent", "the drive is absent from the current observation"],
+    ["ineligible", "the drive is no longer eligible for steward rearm"],
+    ["changed", "the drive facts changed since the proposal"],
+  ] as const) {
+    test(`rearm refused for ${condition} facts is recorded and shown while those facts hold`, async () => {
+      const w = fixture();
+      await tick(w);
+      const root = dispatchState(w);
+      const db = stateDb(root);
+      const row = db.query("SELECT id FROM steward_runs LIMIT 1").get() as {
+        id: string;
+      };
+      const digest = readStewardDigest(row.id, root);
+      if (!digest.ok) throw new Error(digest.failure.reason);
+      const pr = digest.value.drives[0];
+      if (!pr) throw new Error("expected a drive in the steward digest");
+      const proposal = {
+        kind: "rearm",
+        target: condition === "outside" ? "PR #8" : "PR #7",
+        facts: condition === "changed" ? "generation 1" : factsOf(pr),
+        class: "transient",
+        reason: "timed out",
+      };
+      if (condition === "outside") stopped(w, [7, 8]);
+      if (condition === "absent") w.setPrs("open", []);
+      if (condition === "ineligible")
+        w.setComments(7, [ledgerComment(701, stoppedLedger(7, 18))]);
+
+      expect(submitStewardRecords(row.id, [proposal], root)).toMatchObject({
+        ok: true,
+      });
+      db.query("UPDATE launches SET exit = ? WHERE id = ?").run(
+        JSON.stringify({ at: new Date().toISOString(), code: 0, signal: null }),
+        row.id,
+      );
+      db.query("UPDATE steward_runs SET at_ms = at_ms - 1200001").run();
+      const receipt = await tick(w);
+      const [kept] = stewardRecords(digest.value.repo, root);
+      expect(kept?.refusal).toMatchObject({
+        reason: refusal,
+        facts: expect.any(String),
+      });
+      expect(receipt.repos[0]?.unplaced).toContainEqual(
+        expect.objectContaining({ reason: refusal }),
+      );
+      const next = db
+        .query("SELECT id FROM steward_runs WHERE id != ?")
+        .get(row.id) as { id: string };
+      expect(readStewardDigest(next.id, root)).toMatchObject({
+        ok: true,
+        value: {
+          refused: [{ kind: "rearm", target: proposal.target, refusal }],
+        },
+      });
+      expect(submitStewardRecords(next.id, [proposal], root)).toMatchObject({
+        ok: true,
+      });
+      expect(stewardRecords(digest.value.repo, root)).toHaveLength(
+        condition === "outside" ? 2 : 1,
+      );
+
+      if (condition === "outside") return;
+
+      // A pass with a digest made before the verdict can still submit a duplicate.
+      keepStewardRun("earlier-digest", digest.value, Date.now(), root);
+      expect(
+        submitStewardRecords("earlier-digest", [proposal], root),
+      ).toMatchObject({ ok: true });
+      const duplicate = await tick(w);
+      const repeated = "the rearm was already proposed on these facts";
+      expect(stewardRecords(digest.value.repo, root)[1]?.refusal).toMatchObject(
+        { reason: repeated },
+      );
+      expect(duplicate.repos[0]?.unplaced).toContainEqual(
+        expect.objectContaining({ reason: repeated }),
+      );
+    }, 60_000);
+  }
+
   test("a transient recovery waits for an account, then launches once and spends the shared recovery budget", async () => {
     const w = fixture();
     machineFile(
