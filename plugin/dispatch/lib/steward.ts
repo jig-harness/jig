@@ -12,6 +12,7 @@ import type { Action, DrivenPr } from "./types.ts";
 import type { FailureRow } from "./failures.ts";
 import type { LineLoad } from "./dashboard-contract.ts";
 import type { StewardTargetEvidence } from "./steward-evidence.ts";
+import type { StewardReleaseEvidence } from "./steward-release-evidence.ts";
 import type { UnreportedRun } from "./steward-causes.ts";
 import { currentIso, currentMs } from "../../shared/time.ts";
 import { inTransaction } from "../../shared/records/db.ts";
@@ -87,6 +88,8 @@ export interface StewardDigest {
   unreported?: UnreportedRun[];
   /** Facts read for this digest, never authority for applying a record. */
   targets?: StewardTargetEvidence[];
+  /** Release check evidence is tied to the version and its tracker item. */
+  releases?: StewardReleaseEvidence[];
   /** Current targets are always first; only this many additional historical targets are read. */
   targetHistoryLimit?: number;
   /** The earlier records the tick refused whose targets still read as they did then: proposing one again is not kept. */
@@ -152,18 +155,29 @@ export function recordBelongsToDigest(
                 member.kind === "redrive" && member.target === record.target,
             )),
       );
-    case "rerun-checks":
-      return digest.drives.some(
-        (drive) =>
-          `PR #${drive.number}` === record.target &&
-          drive.class === "done" &&
-          (digest.backlog === undefined ||
-            digest.backlog.some(
-              (member) =>
-                member.kind === "rerun-checks" &&
-                member.target === record.target,
-            )),
+    case "rerun-checks": {
+      const inBacklog = digest.backlog?.some(
+        (member) =>
+          member.kind === "rerun-checks" && member.target === record.target,
       );
+      if (record.target.startsWith("Release "))
+        return (
+          inBacklog === true &&
+          digest.releases?.some(
+            (release) =>
+              release.target === record.target &&
+              release.checkRuns.ok &&
+              release.checkRuns.value.runs.includes(Number(record.run)),
+          ) === true
+        );
+      return (
+        inBacklog !== false &&
+        digest.drives.some(
+          (drive) =>
+            `PR #${drive.number}` === record.target && drive.class === "done",
+        )
+      );
+    }
     case "need":
       return digest.needs.some((need) => need.target === record.target);
     case "resume":

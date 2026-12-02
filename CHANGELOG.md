@@ -404,6 +404,22 @@ changes are marked **Breaking** and say what a consumer changes.
 - M0's skill-invocation fallback gate recognizes generated-file exemption banners
   within the first 5 lines after a leading frontmatter block of any length.
 
+## [0.351.0] - 2026-12-02
+
+### Changed
+
+- **Breaking:** Dispatch defaults to the process runtime on Linux and macOS. **Consumer action:** required at machine. Set `runtime: orca` to keep Orca workspaces, or finish pending launches first, list tracker and forge credential variables in `process.env_keep` and configure `notify.channels`; see the `runtime` field in [CONFIGURATION.md](plugin/CONFIGURATION.md).
+
+## [0.350.2] - 2026-12-02
+
+### Fixed
+
+- When the host and repository allow steward reruns, the steward can propose a
+  rerun for failed release gates. The tick verifies the releasing commit and
+  checks that the tag is still owed before rerunning failed jobs. The same
+  once-per-run guard covers pull requests and releases, and the rerun is recorded
+  on the release's tracker item.
+
 ## [0.350.1] - 2026-12-02
 
 ### Fixed
@@ -12534,7 +12550,9 @@ warns.**
 - First packaged release of the `resolve-review-comments` skill, installed per
   worktree from a pinned release.
 
-[Unreleased]: https://github.com/jig-harness/jig/compare/v0.350.1...HEAD
+[Unreleased]: https://github.com/jig-harness/jig/compare/v0.351.0...HEAD
+[0.351.0]: https://github.com/jig-harness/jig/compare/v0.350.2...v0.351.0
+[0.350.2]: https://github.com/jig-harness/jig/compare/v0.350.1...v0.350.2
 [0.350.1]: https://github.com/jig-harness/jig/compare/v0.350.0...v0.350.1
 [0.350.0]: https://github.com/jig-harness/jig/compare/v0.349.1...v0.350.0
 [0.349.1]: https://github.com/jig-harness/jig/compare/v0.349.0...v0.349.1

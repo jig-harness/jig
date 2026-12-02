@@ -113,8 +113,9 @@ its own service manager in a plain Git worktree, with no workspace app. That
 is the [process runtime](GLOSSARY.md), and a person follows its runs, or
 takes one over, from any shell. On either, the dispatcher starts pickups and
 follow-ups as non-interactive agent runs, or [headless passes](GLOSSARY.md),
-on the account it chose. Orca is the default until the process runtime has run on a dispatching host, a
-change the [roadmap](ROADMAP.md) holds. Another runtime, Herdr among them, joins as a further
+on the account it chose. The process runtime is the default on Linux and
+macOS. A host that uses Orca sets `runtime: orca` in its machine dispatch
+file. Another runtime, Herdr among them, joins as a further
 implementation of the same interface once it can list a host's accounts. An
 interactive pickup session on Orca waits until the runtime can bind it to an
 account. The dispatcher ships in the plugin, and

@@ -64,9 +64,18 @@
             "const": "rerun-checks"
           },
           "target": {
-            "type": "string",
-            "pattern": "^PR #[1-9]\\d{0,3995}$",
-            "maxLength": 4000
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^PR #[1-9]\\d{0,3995}$",
+                "maxLength": 4000
+              },
+              {
+                "type": "string",
+                "pattern": "^Release [^\\s]{1,3992}$",
+                "maxLength": 4000
+              }
+            ]
           },
           "run": {
             "type": "string",

@@ -89,17 +89,17 @@ export const STEWARD_RECORD_KINDS = {
   },
   "rerun-checks": {
     meaning:
-      "Propose re-running the failed jobs of one failed workflow run on a converged pull request's head, once. The tick checks the host remit, repository autonomy, that the run's commit is the pull request's head, and that the CI-infrastructure classifier or the failed jobs' history on the forge reads the failure as passing.",
+      "Propose re-running the failed jobs of one failed workflow run on a converged pull request's head or an untagged release's releasing commit, once. The tick checks the host remit, repository autonomy, that the run's commit matches the current target, and that the CI-infrastructure classifier or the failed jobs' history on the forge reads the failure as passing.",
     fields: {
       target: {
         type: "string",
         meaning:
-          "The converged drive's pull request as `PR #<number>`, from the pass's digest.",
+          "The converged drive as `PR #<number>` or the untagged release as `Release <tag>`, from the pass's digest.",
       },
       run: {
         type: "string",
         meaning:
-          "The failed workflow run's id on the forge, digits only, as its link in the digest's check history names it.",
+          "The failed workflow run's id on the forge, digits only, from the digest's check history or release run list.",
       },
     },
   },

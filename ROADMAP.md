@@ -164,18 +164,6 @@ person made it. The first stage puts each pull request's status on the dispatch
 dashboard a team already runs. A person decides on the rest once that stage
 is in use.
 
-### 51. What a dispatched session leaves and where it runs
-
-A run the dispatcher starts ends with a short closing report. The agent that
-did the work writes it: what it concluded, its question for a person, and
-the next step it suggests. The dashboard and `jig ask` show the report, so a
-run's terminal tab closes however the run ended. A run that leaves no report
-gets its cause recorded from its transcript. On Linux and macOS, a second
-session runtime runs each pass as a plain process. A host then dispatches
-with no desktop app and no terminal kept open, and a person can follow a
-run or take it over. What is open: that runtime becomes the default once it
-has run on a dispatching host, and Orca stays supported.
-
 ### 34. Jig in the Orca ecosystem
 
 [Orca](https://www.onorca.dev) is one of the workspace runtimes Jig's

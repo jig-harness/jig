@@ -560,3 +560,37 @@ test("a converged drive whose head now fails a check is offered for one re-run o
     }),
   ).toBe(false);
 });
+
+test("failed workflow runs on an owed release create a re-run judgment", () => {
+  const backlog = stewardBacklog({
+    ...input([]),
+    root: freshRoot(),
+    releases: [
+      {
+        target: "Release v1.2.3",
+        tag: "v1.2.3",
+        item: "#23",
+        eligible: true,
+        checkRuns: {
+          ok: true,
+          value: {
+            head: "abc",
+            runs: [42],
+            history: {
+              ok: false,
+              failure: { code: "unreadable", reason: "test" },
+            },
+          },
+        },
+      },
+    ],
+  });
+  expect(backlog.members).toEqual([
+    {
+      kind: "rerun-checks",
+      target: "Release v1.2.3",
+      facts:
+        "releasing commit abc, failed workflow runs 42, history unreadable: test",
+    },
+  ]);
+});
