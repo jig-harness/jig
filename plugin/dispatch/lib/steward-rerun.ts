@@ -1,11 +1,7 @@
 /**
- * The steward's widened `rerun-checks` record: the tick re-runs the failed
- * jobs of one failed workflow run on a converged pull request's head, once
- * per run. Every guard is read from the forge and the tick's own records,
- * never from the steward's words: the run ended failed, its commit is the
- * pull request's head, and either each failed job passed on the base or on
- * another run of that head, or the CI-infrastructure classifier
- * (`shared/ci-infra.ts`) reads the run's failed log as the infrastructure's.
+ * A steward can re-run failed jobs once per run on a converged pull
+ * request's head or an untagged release's releasing commit. The tick checks
+ * the run, target, job history and infrastructure classification itself.
  */
 import { createHash } from "node:crypto";
 import { readInfrastructure } from "../../shared/ci-infra.ts";
@@ -13,10 +9,7 @@ import type { Failure, Outcome } from "../../shared/outcome.ts";
 import { clearsByWaiting, outboundOf } from "../../shared/outbound/failure.ts";
 import { stateRoot } from "../receipts.ts";
 import { stateDb } from "./state.ts";
-import type {
-  CheckHistory,
-  PullRequestChecks,
-} from "./steward-evidence-forge.ts";
+import type { CheckHistory, CommitChecks } from "./steward-evidence-forge.ts";
 import { refuseStewardRecord } from "./steward.ts";
 
 /** One run's reading and the jobs that failed in its latest attempt. */
@@ -40,23 +33,24 @@ export interface WorkflowRunReading {
  */
 export interface RerunForge {
   run(id: number): Promise<Outcome<WorkflowRunReading, "unreadable"> | null>;
-  history(pr: number): Promise<Outcome<PullRequestChecks, "unreadable"> | null>;
+  history(): Promise<Outcome<CommitChecks | null, "unreadable"> | null>;
+  /** The current releasing commit, or an empty result if it is no longer owed. */
+  recheckRelease?(): Promise<Outcome<string | null, "unreadable"> | null>;
   /** The run's failed steps' log, `gh run view --log-failed`'s form. */
   log(id: number): Promise<Outcome<string, "unreadable"> | null>;
   rerun(id: number): Promise<Outcome<void, "refused">>;
-  comment(pr: number, body: string): Promise<Outcome<void, "refused">>;
+  comment(body: string): Promise<Outcome<void, "refused">>;
 }
 
-export interface RerunInput {
+export type RerunInput = {
   repo: string;
   /** The kept record's id. */
   record: number;
-  pr: number;
   run: number;
   /** Whether the host remit and the repository's autonomy ceiling permit the kind. */
   allowed: boolean;
   root?: string;
-}
+} & ({ pr: number; release?: never } | { release: string; pr?: never });
 
 /** Why the guard read the failure as passing. */
 export type RerunWhy = "history" | "infrastructure";
@@ -96,7 +90,7 @@ function runOfUrl(url: string | undefined): number | null {
  */
 export function historyPasses(
   failedJobs: readonly string[],
-  checks: Pick<PullRequestChecks, "truncated" | "failing" | "failures">,
+  checks: Pick<CommitChecks, "truncated" | "failing" | "failures">,
   run: number,
 ): boolean {
   if (checks.truncated || failedJobs.length === 0) return false;
@@ -169,22 +163,32 @@ function releaseRerun(id: number, root: string): void {
     .run(id);
 }
 
-/** The fixed comment the tick posts on the pull request once it re-ran `run`'s failed jobs. */
+/** The fixed comment the tick posts after re-running the failed jobs. */
 export function rerunAnnouncement(
   run: WorkflowRunReading,
   why: RerunWhy,
+  release?: string,
 ): string {
   const witness = createHash("sha256")
     .update(`${run.id} ${run.head}`)
     .digest("hex")
     .slice(0, 12);
+  const comparison =
+    release === undefined
+      ? "the base or on another run of this head"
+      : "another run of the releasing commit";
   const because =
     why === "history"
-      ? "each failed job passed on the base or on another run of this head"
-      : "the CI-infrastructure classifier read the failed log as the infrastructure's, not the code's";
+      ? `each failed job passed on ${comparison}`
+      : "the CI-infrastructure classifier read the failed log as an infrastructure failure";
+  const where =
+    release === undefined
+      ? `head ${run.head.slice(0, 12)}`
+      : `releasing commit ${run.head.slice(0, 12)} for ${release}`;
+  const owner = release === undefined ? "the drive or a person" : "a person";
   return (
-    `Jig's steward record rerun-checks re-ran the failed jobs of workflow run ${run.id} once, at head ${run.head.slice(0, 12)}, because ${because}. ` +
-    "The steward re-runs a run at most once; a failure that repeats is left to the drive or a person. " +
+    `Jig's steward record rerun-checks re-ran the failed jobs of workflow run ${run.id} once, at ${where}, because ${because}. ` +
+    `The steward re-runs a run at most once. It leaves any recurring failure to ${owner}. ` +
     `To reverse it, cancel the re-run from the run's page: ${run.url}. ` +
     `Re-run reference: ${witness}.`
   );
@@ -202,7 +206,7 @@ function step<T>(read: Outcome<T, "unreadable"> | null): Step<T> {
 async function passingWhy(
   input: RerunInput,
   run: WorkflowRunReading,
-  checks: PullRequestChecks,
+  checks: CommitChecks,
   forge: RerunForge,
 ): Promise<Step<RerunWhy | null>> {
   if (historyPasses(run.failedJobs, checks, input.run))
@@ -241,11 +245,21 @@ async function rerunOnce(
       reason:
         "the run changed while the guard read it: it was re-run or is no longer failed",
     };
-  if (again.value.head !== run.head)
+  if (again.value.id !== run.id || again.value.head !== run.head)
     return {
       kind: "refused",
-      reason: "the run's commit changed while the guard read it",
+      reason: "the run or its commit changed while the guard read it",
     };
+  if (input.release !== undefined) {
+    const current = step((await forge.recheckRelease?.()) ?? null);
+    if (!current.ok) return current.result;
+    if (current.value !== run.head)
+      return refuse(
+        input,
+        "the release is no longer untagged at the run's commit",
+        `head ${run.head}`,
+      );
+  }
   const reserved = reserveRerun(
     input.record,
     input.repo,
@@ -257,7 +271,9 @@ async function rerunOnce(
   if (reserved === "claimed") return { kind: "claimed" };
   const asked = await forge.rerun(input.run);
   if (!asked.ok) return rerunFailed(input, asked.failure);
-  const comment = await forge.comment(input.pr, rerunAnnouncement(run, why));
+  const comment = await forge.comment(
+    rerunAnnouncement(run, why, input.release),
+  );
   return { kind: "rerun", why, comment };
 }
 
@@ -279,21 +295,36 @@ function rerunFailed(
       reason: `the re-run request for run ${input.run} got no answer and may have landed: ${failure.reason}`,
     };
   releaseRerun(input.record, input.root);
-  if (outbound !== null && !clearsByWaiting(outbound.code)) {
-    const reason = `the forge refused the re-run: ${failure.reason}`;
-    refuseStewardRecord(
-      input.record,
-      { reason, facts: `run ${input.run}, PR #${input.pr}` },
-      input.root,
-    );
-    return { kind: "refused", reason };
-  }
+  if (outbound !== null && !clearsByWaiting(outbound.code))
+    return refuse(input, `the forge refused the re-run: ${failure.reason}`);
   return {
     kind: "wait",
     reason: `the forge did not take the re-run: ${failure.reason}`,
     failure,
     write: true,
   };
+}
+
+function recordFacts(input: RerunInput): string {
+  const target =
+    input.release === undefined
+      ? `PR #${input.pr}`
+      : `release ${input.release}`;
+  return `run ${input.run}, ${target}`;
+}
+
+function refuse(
+  input: RerunInput & { root: string },
+  reason: string,
+  detail?: string,
+): RerunResult {
+  const facts = recordFacts(input);
+  refuseStewardRecord(
+    input.record,
+    { reason, facts: detail === undefined ? facts : `${facts}, ${detail}` },
+    input.root,
+  );
+  return { kind: "refused", reason };
 }
 
 const ALREADY = "the steward already re-ran this run's failed jobs";
@@ -305,38 +336,44 @@ export async function applyRerunChecks(
   nowMs: number,
 ): Promise<RerunResult> {
   const checked = { ...input, root: input.root ?? stateRoot() };
-  const refuse = (reason: string, facts: string): RerunResult => {
-    refuseStewardRecord(input.record, { reason, facts }, checked.root);
-    return { kind: "refused", reason };
-  };
-  const at = `run ${input.run}, PR #${input.pr}`;
   if (stewardReranRun(input.repo, input.run, checked.root))
-    return refuse(ALREADY, at);
+    return refuse(checked, ALREADY);
   if (!input.allowed) return { kind: "framed" };
   const run = step(await forge.run(input.run));
   if (!run.ok) return run.result;
-  if (!endedFailed(run.value)) return refuse("the run did not end failed", at);
+  if (!endedFailed(run.value))
+    return refuse(checked, "the run did not end failed");
   if (run.value.id !== input.run)
-    return refuse("the forge answered for another run", at);
+    return refuse(checked, "the forge answered for another run");
   if (run.value.attempt !== 1)
     return refuse(
+      checked,
       "the run was re-run already",
-      `${at}, attempt ${run.value.attempt}`,
+      `attempt ${run.value.attempt}`,
     );
-  const history = step(await forge.history(input.pr));
+  const history = step(await forge.history());
   if (!history.ok) return history.result;
-  const facts = `${at}, head ${run.value.head}`;
+  if (history.value === null)
+    return refuse(checked, "the release is no longer untagged");
+  const detail = `head ${run.value.head}`;
   if (run.value.head !== history.value.head)
-    return refuse("the run's commit is not the pull request's head", facts);
+    return refuse(
+      checked,
+      input.release === undefined
+        ? "the run's commit is not the pull request's head"
+        : "the run's commit is not the releasing commit",
+      detail,
+    );
   const why = await passingWhy(input, run.value, history.value, forge);
   if (!why.ok) return why.result;
   if (why.value === null)
     return refuse(
+      checked,
       "the failure reads as a regression: no failed job passed elsewhere and the log is not the infrastructure's",
-      facts,
+      detail,
     );
   const result = await rerunOnce(checked, run.value, why.value, forge, nowMs);
-  return result === "run" ? refuse(ALREADY, facts) : result;
+  return result === "run" ? refuse(checked, ALREADY, detail) : result;
 }
 
 function endedFailed(run: WorkflowRunReading): boolean {
