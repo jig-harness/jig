@@ -302,8 +302,10 @@ readers and prints the tick's message for each reading that fails
 taxonomy from the host's checkout, so a taxonomy change reaches the tick
 only once the dispatch hosts have it too.
 
-The machine file can select [`runtime: process`](CONFIGURATION.md#the-machines-dispatch-file)
-on Linux and macOS to run without Orca. The dispatcher opens plain Git
+On Linux and macOS, the machine file defaults to [`runtime: process`](CONFIGURATION.md#the-machines-dispatch-file)
+to run without Orca; set `runtime: orca` to keep using Orca. Before an upgrade
+uses that default, let pending Orca launches finish under `runtime: orca`, or
+clear only records that `jig dispatch` identifies as no longer live. The dispatcher opens plain Git
 worktrees and starts headless runs through the host's service manager. Each run receives an
 allowlisted environment for its account. A pickup hands its first drive
 back to the dispatcher, which admits it when the pickup has ended. With
