@@ -28,8 +28,9 @@
  * busy, never a pass. A probe cut short by the caller's time limit is
  * marked (`timedOut`), so the caller can tell its own clock from a busy
  * tree. The process probe reads `/proc` where the host has it, else `lsof`,
- * through the caller's runner, so it looks at the machine the clone is on
- * (`process-cwd.ts` says which errors it accepts).
+ * and on native Windows each process's own record of its directory, through
+ * the caller's runner, so it looks at the machine the clone is on
+ * (`process-cwd.ts` and `windows-cwd.ts` say which errors they accept).
  *
  * What it cannot see:
  *
