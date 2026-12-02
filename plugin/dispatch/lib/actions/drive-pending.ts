@@ -9,7 +9,11 @@ import { sameFacts } from "../recovery-facts.ts";
 import type { DrivenPr } from "../types.ts";
 import { changedStale } from "./drive-class.ts";
 import { factsOf } from "./drive-hold.ts";
-import { type ApplyState, dropPendingRecord } from "./launch.ts";
+import {
+  type ApplyState,
+  dropPendingRecord,
+  type LaunchClaimer,
+} from "./launch.ts";
 
 export const EARLIER_REARM = "a rearm request for an earlier stop is pending";
 
@@ -85,4 +89,31 @@ export function releasedRedrive(
   )
     return reason;
   return `${reason}; its unstarted steward re-drive record was released`;
+}
+
+/**
+ * A pending record's claim is checked where another host reads it before
+ * every replay: a record never launched (a tick stopped between writing it
+ * and its launch) may never have been claimed, and one that was launched
+ * without an answer may have lost its claim since, to another host's or to a
+ * person's deletion. It claims now, which is a no-op while its own claim
+ * holds the launch, and a claim refused gives the record back. Why it must
+ * not be replayed (`null` when it may) and the claim that holds it, to give
+ * back should the replay start nothing.
+ */
+export async function unclaimed(
+  state: ApplyState,
+  record: LaunchRecord,
+  claimer: LaunchClaimer | undefined,
+): Promise<{ blocked: string | null; claim: number | null }> {
+  if (claimer === undefined) return { blocked: null, claim: null };
+  const taken = await claimer.claim(record, true);
+  if (!("refused" in taken)) return { blocked: null, claim: taken.claim };
+  const why = `its launch is not claimed where another host reads it: ${taken.refused}`;
+  if (taken.uncertain === true)
+    return { blocked: `${why}; the record is kept`, claim: null };
+  const blocked = dropPendingRecord(state, record)
+    ? `${why}; the record is given back`
+    : `${why}; the record is kept, since its launch started meanwhile`;
+  return { blocked, claim: null };
 }
