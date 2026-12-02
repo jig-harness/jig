@@ -80,7 +80,7 @@ const passed = (conclusion: string | null) => conclusion === "success";
 
 /** A check conclusion that belongs to `run` (any attempt of it): its link names the run. */
 function inRun(url: string | undefined, run: number): boolean {
-  return url !== undefined && url.includes(`/actions/runs/${run}/`);
+  return url?.includes(`/actions/runs/${run}/`) === true;
 }
 
 /**

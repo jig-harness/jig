@@ -2,7 +2,7 @@
 import { isRecord } from "../../shared/guards.ts";
 import { failed, ok, type Outcome } from "../../shared/outcome.ts";
 import { readRoomMs, type ApplyState } from "./actions/launch.ts";
-import { commentOnPull, ghJson, ghText, rerunFailedJobs } from "./forge.ts";
+import { commentOnPull, ghJson, ghText } from "./forge.ts";
 import { rerunChecksNotice } from "./notices.ts";
 import { readFailureOf } from "./read-failures.ts";
 import { classed } from "./sources/base-heads.ts";
@@ -109,7 +109,21 @@ function forgeOf(
         slug,
       );
     },
-    rerun: (id) => rerunFailedJobs(slug, id, Math.max(1, seconds(10))),
+    async rerun(id) {
+      const asked = await ghText(
+        [
+          "api",
+          "--method",
+          "POST",
+          `repos/${slug}/actions/runs/${id}/rerun-failed-jobs`,
+        ],
+        Math.max(1, seconds(10)),
+        slug,
+      );
+      return asked.ok
+        ? ok(undefined)
+        : { ok: false, failure: { ...asked.failure, code: "refused" } };
+    },
     comment: (pr, body) =>
       commentOnPull(slug, pr, body, Math.max(1, seconds(10))),
   };
