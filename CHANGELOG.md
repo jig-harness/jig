@@ -404,6 +404,16 @@ changes are marked **Breaking** and say what a consumer changes.
 - M0's skill-invocation fallback gate recognizes generated-file exemption banners
   within the first 5 lines after a leading frontmatter block of any length.
 
+## [0.345.0] - 2026-12-02
+
+### Added
+
+- The dispatcher can grant one extra drive at the same pull request head when
+  the ordinary CI re-drive is spent and the forge shows a passing run for
+  the failing check. Enable it with `steward.remit: [redrive]` on the owner
+  host and an unattended or wide repository autonomy ceiling. The recovery
+  budget and a limit of three extra drives per repository per week apply.
+
 ## [0.344.1] - 2026-12-02
 
 ### Fixed
@@ -12368,7 +12378,8 @@ warns.**
 - First packaged release of the `resolve-review-comments` skill, installed per
   worktree from a pinned release.
 
-[Unreleased]: https://github.com/jig-harness/jig/compare/v0.344.1...HEAD
+[Unreleased]: https://github.com/jig-harness/jig/compare/v0.345.0...HEAD
+[0.345.0]: https://github.com/jig-harness/jig/compare/v0.344.1...v0.345.0
 [0.344.1]: https://github.com/jig-harness/jig/compare/v0.344.0...v0.344.1
 [0.344.0]: https://github.com/jig-harness/jig/compare/v0.343.0...v0.344.0
 [0.343.0]: https://github.com/jig-harness/jig/compare/v0.342.2...v0.343.0

@@ -90,7 +90,7 @@ machine_fields:
     items: { type: enum, values: [rearm, redrive, resume, need, facet, order, cause] }
     default: [rearm, resume, need, facet, order, cause]
     read_by: [dispatch]
-    since: next
+    since: 0.345.0
 
 strict:
   - gc
