@@ -28,7 +28,7 @@ const PR = {
 };
 
 /** Runs the open listing against a `gh` that outlasts its deadline when asked for the checks, and answers a listing without them as `answer`. */
-async function listing(answer: "answers" | "fails") {
+async function listing(answer: "answers" | "fails", closingReferences = false) {
   const dir = mkdtempSync(join(tmpdir(), "jig-listing-"));
   try {
     const log = join(dir, "asked.log");
@@ -41,7 +41,19 @@ case "$*" in
 esac
 ${
   answer === "answers"
-    ? `echo '${JSON.stringify([PR])}'`
+    ? `echo '${JSON.stringify([
+        closingReferences
+          ? {
+              ...PR,
+              closingIssuesReferences: [
+                {
+                  number: 11,
+                  repository: { nameWithOwner: "o/r" },
+                },
+              ],
+            }
+          : PR,
+      ])}'`
     : `echo "HTTP 500" >&2; exit 1`
 }
 `,
@@ -51,7 +63,7 @@ ${
         process.execPath,
         "-e",
         `const m = await import(${JSON.stringify(FORGE)});
-console.log(JSON.stringify(await m.openPullRequests("o/r")));`,
+console.log(JSON.stringify(await m.openPullRequests("o/r", ${closingReferences ? "{ labels: false, closingReferences: true }" : "undefined"})));`,
       ],
       {
         cwd: dir,
@@ -84,6 +96,14 @@ console.log(JSON.stringify(await m.openPullRequests("o/r")));`,
 }
 
 describe("an open pull request listing the forge runs out of time on", () => {
+  it("reads closing references when a caller needs to check fresh issue links", async () => {
+    const { outcome } = await listing("answers", true);
+    expect(outcome.ok).toBe(true);
+    expect(outcome.value[0].closingIssuesReferences).toEqual([
+      { number: 11, repository: "o/r" },
+    ]);
+  });
+
   it("is asked once more without the checks, which then read as unknown", async () => {
     const { asked, outcome } = await listing("answers");
     expect(asked.length).toBe(2);

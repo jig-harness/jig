@@ -484,7 +484,7 @@ async function applyStages(
                 return "the tick deadline expired before linked pull requests could be checked";
               const open = await openPullRequests(
                 repo.slug,
-                { labels: true },
+                { labels: true, closingReferences: true },
                 left === null ? undefined : Math.max(0.001, left / 1000),
               );
               if (!open.ok)
@@ -495,7 +495,7 @@ async function applyStages(
                   url: pr.url,
                   headRefName: pr.headRefName,
                   body: pr.body ?? "",
-                  closing: null,
+                  closing: pr.closingIssuesReferences ?? null,
                 })),
                 {
                   keys,

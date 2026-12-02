@@ -319,12 +319,16 @@ export interface ListedPr {
   failingChecks?: boolean;
   /** An open pull request's unresolved review threads, where the repository's query read them. */
   unresolvedThreads?: number;
+  /** The issues this pull request closes, when a listing explicitly reads them. */
+  closingIssuesReferences?: Array<{ number: number; repository: string }>;
 }
 
 /** Whether a read carries the pull requests' labels, and their descriptions with them: only where the repository turns dispatch labels on. */
 interface LabelRead {
   labels: boolean;
   headRepository?: boolean;
+  /** Read the forge's closing references as well as branch and body links. */
+  closingReferences?: boolean;
 }
 
 const NO_LABELS: LabelRead = { labels: false };
@@ -381,6 +385,31 @@ function labelNames(
   return ok(value.map((l) => (l as { name: string }).name));
 }
 
+/** A pull request's closing references as the forge listing gives them. */
+function closingReferences(
+  value: unknown,
+  what: string,
+): Outcome<Array<{ number: number; repository: string }>, "unreadable"> {
+  if (!Array.isArray(value))
+    return unreadable(`${what}'s closing references are unreadable`);
+  const references: Array<{ number: number; repository: string }> = [];
+  for (const reference of value) {
+    if (
+      !isRecord(reference) ||
+      typeof reference.number !== "number" ||
+      !isRecord(reference.repository) ||
+      typeof reference.repository.nameWithOwner !== "string" ||
+      reference.repository.nameWithOwner === ""
+    )
+      return unreadable(`${what}'s closing references are unreadable`);
+    references.push({
+      number: reference.number,
+      repository: reference.repository.nameWithOwner,
+    });
+  }
+  return ok(references);
+}
+
 /** One pull request of a listing or a view, or why it does not read. */
 function listedPr(
   p: unknown,
@@ -395,6 +424,10 @@ function listedPr(
     return unreadable(`${what} is unreadable`);
   const labels = read.labels ? labelNames(p.labels, what) : null;
   if (labels !== null && !labels.ok) return labels;
+  const closing = read.closingReferences
+    ? closingReferences(p.closingIssuesReferences, what)
+    : null;
+  if (closing !== null && !closing.ok) return closing;
   const text = (key: string) =>
     typeof p[key] === "string" ? { [key]: p[key] as string } : {};
   return ok({
@@ -418,6 +451,7 @@ function listedPr(
     ...authorOf(p.author),
     ...(typeof p.isDraft === "boolean" ? { isDraft: p.isDraft } : {}),
     ...(labels === null ? {} : { labels: labels.value }),
+    ...(closing === null ? {} : { closingIssuesReferences: closing.value }),
   });
 }
 
@@ -438,6 +472,7 @@ async function listPrs(
   if (extra.includes("open")) fields.push(...OPEN_FIELDS);
   if (read.headRepository === true) fields.push("isCrossRepository");
   if (read.labels) fields.push("labels", "body");
+  if (read.closingReferences) fields.push("closingIssuesReferences");
   const ask = (asked: readonly string[]) =>
     ghAnswer(
       [
