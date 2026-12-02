@@ -59,6 +59,7 @@ interface Scenario {
   conflictingWorkflowLabels?: boolean;
   stale?: boolean;
   claimChangedAfterLaunch?: boolean;
+  retainedOpen?: boolean;
   remit?: string[];
 }
 function fixture(record: (typeof RECORDS)[number], scenario: Scenario = {}) {
@@ -147,17 +148,21 @@ function fixture(record: (typeof RECORDS)[number], scenario: Scenario = {}) {
         },
         checks: ok([]),
         lastPass: null,
-        pullRequests: ok([
-          {
-            number: 9,
-            url: URL,
-            state: "OPEN",
-            headRefName: "feature",
-            createdAt: updatedAt,
-            launch: null,
-            launchProvenance: "unknown",
-          },
-        ]),
+        pullRequests: ok(
+          record.action === "release" && !scenario.retainedOpen
+            ? []
+            : [
+                {
+                  number: 9,
+                  url: URL,
+                  state: "OPEN",
+                  headRefName: "feature",
+                  createdAt: updatedAt,
+                  launch: null,
+                  launchProvenance: "unknown",
+                },
+              ],
+        ),
       },
     ],
   };
@@ -331,6 +336,17 @@ describe("the tick checks a steward settlement", () => {
     expect(f.unplaced).toEqual([
       expect.objectContaining({
         reason: expect.stringContaining("unpushed commits"),
+      }),
+    ]);
+  });
+
+  it("refuses release when retained handoff evidence names an open PR", async () => {
+    const f = fixture(RECORDS[1], { retainedOpen: true });
+    await f.apply();
+    expect(f.writes).toEqual([]);
+    expect(f.unplaced).toEqual([
+      expect.objectContaining({
+        reason: expect.stringContaining("open pull request #9"),
       }),
     ]);
   });

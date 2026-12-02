@@ -429,6 +429,7 @@ function safeTrees(
 async function release(
   state: ApplyState,
   o: RepoObservation,
+  digest: StewardDigest,
   tracker: Tracker,
   issue: Issue,
   sessions: Extract<SessionsReport, { ok: true }>,
@@ -440,6 +441,18 @@ async function release(
     return refuse("the repository does not name a usable pickup start state");
   const noPr = releaseLinkFault(o, issue.identifier);
   if (noPr !== null) return refuse(noPr);
+  // The digest retains a target-specific forge search. The ordinary open-PR
+  // listing cannot see a handoff PR that was not linked by its body.
+  const retained = digest.targets?.find(
+    (target) => target.target === issue.identifier,
+  )?.pullRequests;
+  if (retained === undefined || !retained.ok)
+    return refuse("the item's retained pull-request evidence did not read");
+  const retainedOpen = retained.value.find((pr) => pr.state === "OPEN");
+  if (retainedOpen !== undefined)
+    return refuse(
+      `open pull request #${retainedOpen.number} carries ${issue.identifier}`,
+    );
   const launches = claimLaunches(state, o, issue.identifier);
   if (launches.some((launch) => !hasEnded(launch)))
     return refuse("a pickup launch still holds the claim");
@@ -620,6 +633,7 @@ interface CheckedMove {
 async function checkedMove(
   state: ApplyState,
   o: RepoObservation,
+  digest: StewardDigest,
   record: Settle,
   tracker: Tracker,
   bound: TickBound,
@@ -648,6 +662,7 @@ async function checkedMove(
       : await release(
           state,
           o,
+          digest,
           tracker,
           { ...issue, identifier: record.target },
           sessions,
@@ -717,6 +732,7 @@ function competingMove({
 async function applyMove(
   context: Settlement,
   action: Action,
+  digest: StewardDigest,
   read: SettleReaders,
 ): Promise<void> {
   const { state, observation: o, kept, record, tracker, bound } = context;
@@ -735,7 +751,7 @@ async function applyMove(
   }
   let checked: Awaited<ReturnType<typeof checkedMove>>;
   try {
-    checked = await checkedMove(state, o, record, tracker, bound, read);
+    checked = await checkedMove(state, o, digest, record, tracker, bound, read);
   } catch (error) {
     checked = failed("unreadable", failureText(error));
   }
@@ -857,7 +873,7 @@ export async function applyStewardSettle(
   const action = matchesStall(o, digest, record.target);
   if (action === undefined || policyNeedsPerson(state, o, kept, record, action))
     return;
-  if (context !== null) await applyMove(context, action, read);
+  if (context !== null) await applyMove(context, action, digest, read);
 }
 
 /** A move attempted before the tick stopped. Retry only from the same

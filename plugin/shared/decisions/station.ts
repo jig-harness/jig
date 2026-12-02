@@ -370,9 +370,9 @@ function carriage(carriedBy: readonly number[] | null): {
 function stalled(
   f: Extract<StationFacts, { kind: "stalled" }>,
 ): StationDecision {
-  const { carried, free } = carriage(
-    f.settleNeed === undefined ? f.carriedBy : null,
-  );
+  // A settlement needing a person does not erase independently observed PR
+  // evidence. Show both facts in the attended framing.
+  const { carried, free } = carriage(f.carriedBy);
   return decision(
     "pickup",
     `How should the stalled pickup of ${f.item} go on?`,
