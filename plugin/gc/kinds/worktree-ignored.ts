@@ -359,7 +359,8 @@ function unmarkedDirectory(
   if (
     !(scan.processOwned && directory === ".context") &&
     found.rebuildable.length === 0 &&
-    found.setAside.length === 0
+    found.setAside.length === 0 &&
+    found.unreadable === undefined
   )
     return ok({ ...empty(), other: [entry] });
   return ok(found);
@@ -425,6 +426,10 @@ function classifyEntry(
   entry: string,
   checkAncestors: boolean,
 ): Outcome<IgnoredContent, "timed-out"> {
+  // Tracker records in a dispatched checkout stay retained even when a
+  // disposable rule would otherwise account for their containing directory.
+  if (scan.processOwned && retainedContextPath(entry))
+    return ok({ ...empty(), other: [entry] });
   if (declaredEntry(scan, entry))
     return ok({
       ...empty(),
