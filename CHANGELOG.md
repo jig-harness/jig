@@ -404,6 +404,23 @@ changes are marked **Breaking** and say what a consumer changes.
 - M0's skill-invocation fallback gate recognizes generated-file exemption banners
   within the first 5 lines after a leading frontmatter block of any length.
 
+## [0.349.1] - 2026-12-02
+
+### Fixed
+
+- A merged pull request's follow-up no longer waits on a person when the
+  only thing holding it back is a run tab Jig itself left open in its
+  workspace (the tab of its drive that parked for a person, or of its
+  pickup or drive killed before its end). Before it starts or replays the
+  follow-up, `jig dispatch --apply` closes the idle run tabs it recorded
+  there for that pull request or its item, by the run tabs' own idle
+  checks and without waiting for `jig gc`'s idle hours, reads the session
+  runtime again and starts the follow-up in the need's place when nothing
+  else holds it; the receipt names the tabs it closed. A terminal Jig did
+  not record, a tab whose shell runs a command, an agent the runtime
+  reports working, or a process table that does not read still hold the
+  follow-up, and the person's need stays.
+
 ## [0.349.0] - 2026-12-02
 
 ### Added
@@ -12498,7 +12515,8 @@ warns.**
 - First packaged release of the `resolve-review-comments` skill, installed per
   worktree from a pinned release.
 
-[Unreleased]: https://github.com/jig-harness/jig/compare/v0.349.0...HEAD
+[Unreleased]: https://github.com/jig-harness/jig/compare/v0.349.1...HEAD
+[0.349.1]: https://github.com/jig-harness/jig/compare/v0.349.0...v0.349.1
 [0.349.0]: https://github.com/jig-harness/jig/compare/v0.348.0...v0.349.0
 [0.348.0]: https://github.com/jig-harness/jig/compare/v0.347.0...v0.348.0
 [0.347.0]: https://github.com/jig-harness/jig/compare/v0.346.0...v0.347.0
