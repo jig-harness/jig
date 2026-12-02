@@ -7,11 +7,13 @@ release: minor
 - `/jig:orchestrate` separates mechanical recoveries from a person's
   decisions. Under a person's standing grant, its coordinating session
   re-arms a drive stopped for a transient cause, releases a stale claim or
-  runs a transiently failed follow-up again through `/jig:operator`,
+  runs a follow-up that failed without asking anything again through `/jig:operator`,
   journals each one and reports it at the person's next return. Scope,
   architecture, merges, policy and registry-class questions stay with the
   person. `/jig:operator` accepts such a brief for those three recoveries
-  only, and still dry-runs each one first.
+  only, and sends one only when its dry run shows the need recommending
+  that very option; a pickup or follow-up that stopped on a question, or a
+  drive that handed its work to a person, stays the person's.
 - `/jig:orchestrate` watches for idle capacity: when far fewer sessions run
   than the accounts' slots allow while work is waiting, a read-only check
   finds out why (a silent hold, a missing facet, a blocked wave, an empty

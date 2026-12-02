@@ -686,8 +686,8 @@ make, use the entry's term instead.
 - **Mechanical recovery** — a recovery that puts stopped work back where it
   already stood, decides nothing about what the work contains, and whose
   safety the line checks itself: re-arming a drive stopped for a transient
-  cause, releasing a stale claim, running a transiently failed follow-up
-  again.
+  cause, releasing a stale claim, running again a follow-up that failed
+  without asking a person anything.
 
 - **Cause fingerprint** — a stable identity for one cause of a scheduled
   failure, built from the check or prerequisite, its scope and a normalized

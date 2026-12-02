@@ -342,6 +342,8 @@ describe("its rules for sending", () => {
       "send only when the dry run shows exactly that recovery",
     );
     expect(text).toContain("return it unsent");
+    expect(text).toContain("recommended by the decision it shows");
+    expect(text).toContain("lists no need of that pull request");
   });
 
   test("says what follows a send: the link, the reader, and its next run", () => {

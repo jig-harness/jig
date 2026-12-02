@@ -231,14 +231,20 @@ the work contains, and the line itself checks the condition that makes it
 safe. These recoveries are mechanical:
 
 - re-arming a drive that stopped for a transient cause (a deadline, a usage
-  limit, a tool or environment failure) with `/jig:operator`'s `rearm`, which
-  refuses a running drive and a stop a person recorded;
+  limit, a tool or environment failure) and handed nothing to a person, with
+  `/jig:operator`'s `rearm`, which refuses a running drive and a stop a
+  person recorded;
 - releasing a stale claim by choosing its need's **Release the claim**
-  option, which the dispatcher carries out only when no session holds the
-  work, no open pull request carries the item and its tree holds no
-  unpushed commit;
-- running a follow-up that failed for a transient cause again, by choosing
-  its need's **Run it again** option.
+  option, when the need itself recommends it: the dispatcher recommends and
+  carries it out only when no session holds the item and no pull request
+  carries its work;
+- running a follow-up that failed again, by choosing its need's **Run it
+  again** option, when the need itself recommends it: it does so only when
+  the pass stopped without asking a person anything.
+
+A pickup or follow-up that stopped on a question, and a drive that handed
+its pull request to a person, offer the same options but recommend holding
+the work: they are not mechanical.
 
 The person may give this session a standing grant to send such recoveries
 without asking each time. The grant is theirs, given in this conversation:
@@ -248,10 +254,11 @@ in `state.md` under `## Cautions`, so a successor acts under the same grant
 and no wider. Under the grant, send each recovery through `/jig:operator` in
 a fresh session whose brief quotes the grant and its date, names the address
 and the recovery, and asks for the dry run and the send's result back.
-Append each recovery sent to the journal, with its address, its reason and
-the link the send printed, and report it at the person's next return. A
-recovery that stops again on the same head is no longer transient: bring it
-to the person.
+Before each one, check the journal: work already recovered under the grant
+that stopped again on the same head is no longer transient, so bring it to
+the person instead. Append each recovery sent to the journal, with its
+address, its head, its reason and the link the send printed, and report it
+at the person's next return.
 
 Without a grant, and for anything outside it, bring the act to the person
 with a recommendation. These stay the person's whatever a grant says: scope,
