@@ -96,14 +96,27 @@ export function reviewOnDemand(
   if (opts.json)
     console.log(
       JSON.stringify(
-        // The digest the output was made from: this review's, or the reused one's.
-        { ...status, digest: lastReviewed(db, repo)?.digest ?? null },
+        { ...status, digest: digestOf(db, repo, status) },
         null,
         2,
       ),
     );
   else for (const line of statusLines(repo, status)) console.log(line);
   return status.status === "reviewed" || status.status === "reused" ? 0 : 1;
+}
+
+/**
+ * The digest the output was made from: this review's, or the reused
+ * review's; `null` for a review that failed or did not run, so no earlier
+ * digest stands beside its report.
+ */
+function digestOf(
+  db: Database,
+  repo: string,
+  status: ReviewStatus,
+): ReviewDigest | null {
+  if (status.status !== "reviewed" && status.status !== "reused") return null;
+  return lastReviewed(db, repo)?.digest ?? null;
 }
 
 /** The review's input from the newest ranking, the line's records, the host's policy and the epics file. */
@@ -286,7 +299,7 @@ export function submitReview(db: Database, repo: string, file: string): number {
       repo,
       { id: last.id, atMs: nowMs },
       checked.value.findings,
-      resolvable(digest, read.value.covers, checked.value.findings),
+      resolvable(digest, read.value.covers),
     );
   });
   console.log(
@@ -296,17 +309,14 @@ export function submitReview(db: Database, repo: string, file: string): number {
 }
 
 /**
- * The judgment kinds a submission may resolve: those it covers or makes a
- * finding of, and none unless the review's tracker, launch and needs
+ * The judgment kinds a submission may resolve: only those it lists in
+ * `covers`, and none unless the review's tracker, launch and needs
  * readings were whole, so a partial reading never says a finding went away.
  */
-function resolvable(
-  digest: ReviewDigest,
-  covers: readonly string[],
-  findings: readonly Finding[],
-): string[] {
-  if (!sourcesComplete(digest, ["tracker", "launches", "needs"])) return [];
-  return [...new Set([...covers, ...findings.map((f) => f.kind)])];
+function resolvable(digest: ReviewDigest, covers: readonly string[]): string[] {
+  return sourcesComplete(digest, ["tracker", "launches", "needs"])
+    ? [...covers]
+    : [];
 }
 
 interface Submission {

@@ -13,7 +13,10 @@ import { rank } from "../../../shared/priorities/ranker.ts";
 import { input, item } from "../../../shared/__tests__/priorities-fixtures.ts";
 import { reviewCommand, reviewOnDemand } from "../scripts/lib/review.ts";
 import type { Database } from "bun:sqlite";
-import { reviewProgress } from "../../../dispatch/lib/progress-review.ts";
+import {
+  PROGRESS_REVIEW_STARTS_PER_HOUR,
+  reviewProgress,
+} from "../../../dispatch/lib/progress-review.ts";
 import { findingsOf } from "../../../dispatch/lib/progress-review-store.ts";
 import {
   reviewInput,
@@ -139,6 +142,27 @@ describe("review on demand, in process", () => {
   });
 });
 
+describe("the JSON output's digest", () => {
+  test("is null beside a review the hour's cap held back", () => {
+    const { db } = seeded();
+    const json = () =>
+      JSON.parse(
+        captured(() =>
+          reviewOnDemand(db, "acme/widgets", {
+            fresh: true,
+            json: true,
+            policy: DEFAULT_REVIEW_POLICY,
+          }),
+        ).out,
+      ) as { status: string; digest: unknown };
+    for (let i = 0; i < PROGRESS_REVIEW_STARTS_PER_HOUR; i++)
+      expect(json().digest).not.toBeNull();
+    const held = json();
+    expect(held.status).toBe("budget");
+    expect(held.digest).toBeNull();
+  });
+});
+
 describe("what a submission resolves", () => {
   const owed = (hash: string, decision: string) => ({
     kind: "decision-owed",
@@ -207,6 +231,19 @@ describe("what a submission resolves", () => {
       submitted(db, dir, { findings: [], covers: ["decision-owed"] }),
     ).toBe(0);
     expect(open(db)).toHaveLength(0);
+  });
+
+  test("submitting a finding of a kind does not cover that kind", () => {
+    const { db, dir } = seeded();
+    const hash = reviewed(db, true);
+    expect(submitted(db, dir, { findings: [owed(hash, "d-1")] })).toBe(0);
+    const second = { ...owed(hash, "d-2"), targets: ["#102"] };
+    expect(submitted(db, dir, { findings: [second] })).toBe(0);
+    expect(open(db)).toHaveLength(2);
+    expect(
+      submitted(db, dir, { findings: [second], covers: ["decision-owed"] }),
+    ).toBe(0);
+    expect(open(db).map((f) => f.targets)).toEqual([["#102"]]);
   });
 
   test("covers names judgment kinds only", () => {

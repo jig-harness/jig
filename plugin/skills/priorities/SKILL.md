@@ -148,16 +148,17 @@ review's output and says so; `--fresh` reviews again, within the host's cap
 of reviews in a rolling hour. Exit 0 for a review made or reused, 1 when
 none ran (no ranking yet, the hour's cap spent, the deadline passed).
 
-Read the digest (`--json` prints it beside the report, as `digest`) and propose the judgment findings it supports:
+Read the digest (`--json` prints it beside the report, as `digest`; `null` when the review failed or did not run) and propose the judgment findings it supports:
 `repeated-hold` (a hold class that recurs, its remedy and an existing issue
 or a file draft), `idle-capacity`, `scope-growth` and `decision-owed`, each
 with the facts [the design](https://github.com/jig-harness/jig/blob/main/design/priorities-and-overview.md#progress-review-proposals-after-mechanical-facts)
 lists. Write them to a JSON file, `{"findings": [...], "drafts": [...],
 "covers": [...]}`, each finding naming the review's `inputHash` as its
 `inputRevision`, and submit it. `covers` lists the judgment kinds you judged
-whole: an open finding of a covered kind (or of a kind you submit) that the
-submission no longer makes is resolved, and only when the review's tracker,
-launch and needs inputs were complete; a kind you leave out stays as it is:
+whole: an open finding of a covered kind that the submission no longer
+makes is resolved, and only when the review's tracker, launch and needs
+inputs were complete. Submitting a finding of a kind does not cover it; a
+kind `covers` leaves out stays as it is:
 
 ```sh
 bun --no-env-file --config="<skill-dir>/../../dispatch/bunfig.toml" "<skill-dir>/scripts/priorities.ts" review --submit <findings.json> [--repo owner/name]
