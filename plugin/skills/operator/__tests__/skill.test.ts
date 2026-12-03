@@ -2,7 +2,8 @@
  * The operator skill names only what `jig ask` and `jig send` take: every
  * command it prescribes parses with the real commands' parsers and their
  * address and verb checks, every option it names is one of theirs, and its
- * allowed tools admit those two commands and nothing else that writes.
+ * allowed tools admit those two commands, the read of the dispatcher's line
+ * and nothing else that writes.
  */
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
@@ -137,10 +138,14 @@ describe("SKILL.md's frontmatter", () => {
     expect(description.length).toBeLessThanOrEqual(512);
   });
 
-  test("admits jig ask and jig send, and no other tool that writes", () => {
+  test("admits jig ask, jig send and the read of the line, and no other tool that writes", () => {
     const tools = field("allowed-tools").split(/ (?![^(]*\))/);
     const shell = tools.filter((t) => t.startsWith("Bash("));
-    expect(shell.sort()).toEqual(["Bash(jig ask *)", "Bash(jig send *)"]);
+    expect(shell.sort()).toEqual([
+      "Bash(jig ask *)",
+      "Bash(jig dispatch line --json)",
+      "Bash(jig send *)",
+    ]);
     const readOnly = new Set(["Read", "Grep", "Glob", "AskUserQuestion"]);
     expect(
       tools.filter((t) => !t.startsWith("Bash(") && !readOnly.has(t)),
@@ -348,9 +353,13 @@ describe("its rules for sending", () => {
     );
     expect(text).toContain("return it unsent");
     expect(text).toContain("recommended by the decision it shows");
-    expect(text).toContain("lists no need of that pull request");
-    expect(text).toContain("only from a complete reading: `unread` is null");
-    expect(text).toContain("`incomplete` does not list the repository");
+    expect(text).toContain("`jig dispatch line --json`");
+    expect(text).toContain(
+      "holds no need in `needs` with that `repo` and `pr`",
+    );
+    expect(text).toContain("`refused` null and a `readAt` later than");
+    expect(text).toContain("has `answer.framedBy` `dispatcher`");
+    expect(text).toContain("the `digest` the dry run shows");
     expect(text).toContain("A `rearm` is a label command");
     for (const id of ["release", "rerun"] as const)
       expect(text).toContain(`--choose '${STATION_OPTIONS[id].name}'`);

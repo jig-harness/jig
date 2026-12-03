@@ -2,7 +2,7 @@
 name: operator
 description: "Ask and tell the line's stations for a person: where a pull request, item or follow-up stands, what waits on a person, and a person's command to a station (hold, release, drive, answer, pause, stop, start a steward pass), through jig ask and jig send. Not for doing a station's work (use drive-pr) or how Jig works (use jig)."
 argument-hint: "[question | command]"
-allowed-tools: "Read AskUserQuestion Bash(jig ask *) Bash(jig send *)"
+allowed-tools: "Read AskUserQuestion Bash(jig ask *) Bash(jig send *) Bash(jig dispatch line --json)"
 ---
 
 # Operator
@@ -30,7 +30,9 @@ more than this page says.
 ## Before anything
 
 Run `jig ask` and `jig send` only, and only as written below: no `gh`, no
-`git`, no script of the plugin's in their place. When the `jig` command is
+`git`, no script of the plugin's in their place. The one other command is the
+read-only `jig dispatch line --json`, for the evidence a send
+[under a standing grant](#under-a-standing-grant) needs. When the `jig` command is
 not found, say that the `jig` command is not installed on this machine,
 point to `<plugin>/README.md` section "The `jig` command" for its install,
 and stop.
@@ -220,7 +222,7 @@ earlier answer:
     sending](#the-rules-for-sending) say;
   - a recovery command the answer prints (the drive doctor's, in a
     drive's state): quote it exactly and say the person runs it, since
-    this skill runs nothing but `jig ask` and `jig send`;
+    this skill runs no such command;
   - a re-arm, or any other station's work: say which skill does it, such
     as `/jig:drive-pr`;
   - a merge: say it is the person's, on the forge.
@@ -392,16 +394,22 @@ stands in for the person's instruction and their yes (rules 1 and 3), only
 where the quoted words cover that recovery on that address. A grant covers no
 more than it names: one for some of these recoveries, or limited to a
 repository, an item or a period, covers those alone. Where the words do not
-plainly cover this send, return it unsent. The recoveries:
+plainly cover this send, return it unsent.
+
+What a recovery rests on is read from the field that records it, never
+inferred from a neighbouring one. `jig ask` and the dry run do not show every
+such field, so also read the line, with `jig dispatch line --json` on the
+host that dispatches the repository (it writes nothing), keeping only the
+fields named here from its `value.line`. The recoveries:
 
 - `rearm` of a drive that stopped for a transient cause (a deadline, a
   usage limit, a tool or environment failure): ask the drive first, and go
-  on only when its answer names such a cause and `jig ask --waiting`, asked
-  on the host that dispatches the repository, lists no need of that pull
-  request, since a drive that raised one handed its work to a person. The
-  absence counts only from a complete reading: `unread` is null, the tick
-  started (the time its `runId` begins with) after the drive's ledger was
-  last written, and `incomplete` does not list the repository;
+  on only when its answer names such a cause and the line holds no need in
+  `needs` with that `repo` and `pr`, since a drive that raised one handed its
+  work to a person. The absence counts only when the repository's own entry
+  in `repos` has `refused` null and a `readAt` later than the drive's ledger
+  was last written: the line's own tick can be newer than a repository it did
+  not read;
 - **Release the claim** chosen on a stale claim's need
   (`--choose 'Release the claim'` on its `pickup` address);
 - **Run it again** chosen on a failed follow-up's need
@@ -410,13 +418,17 @@ plainly cover this send, return it unsent. The recoveries:
 Run the dry run, and send only when the dry run shows exactly that
 recovery: the address and the verb the brief names. A `rearm` is a label
 command and shows no decision. For the other two the dry run must also show
-the option the brief names, recommended by the decision it shows: a pickup
-or follow-up that stopped on a question recommends holding it, and stays the
-person's. Return the dry run, then `sent` and `next`. Anything else, such as
-another verb or option, another recommendation, evidence that is missing or
-incomplete, a refusal, a changed digest, or a dry run showing a person's
-earlier answer: return it unsent, with what you read, for the person.
-Rule 8 still holds.
+the option the brief names, recommended by the decision it shows, and that
+decision must be the dispatcher's own: in the line's `needs`, the entry of
+`decisions` whose `answer.address` is that address has `answer.framedBy`
+`dispatcher` and the `digest` the dry run shows. A session's decision can
+name an option the same way. A pickup or follow-up that stopped on a question
+recommends holding it, and stays the person's. Return the dry run, then
+`sent` and `next`. Anything else, such as another verb or option, another
+recommendation, a decision a session framed, evidence that is missing or
+incomplete (no line, or a field named here absent), a refusal, a changed
+digest, or a dry run showing a person's earlier answer: return it unsent,
+with what you read, for the person. Rule 8 still holds.
 
 ### After a send
 
