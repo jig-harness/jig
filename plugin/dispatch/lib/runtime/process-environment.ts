@@ -8,6 +8,8 @@
  * `process.env_keep` keeps for a subscription account's pass, such as
  * `GEMINI_API_KEY`, never reaches it; its route's identity and base URL are
  * added, and the wrapper adds its credential once it has resolved it.
+ * Neither carries a credential command's variable (`credentialEnv`), even
+ * one a harness restores as a host anchor.
  */
 import { delimiter, isAbsolute, join, resolve } from "node:path";
 import {
@@ -24,6 +26,7 @@ import { HOOK_WORKTREE_ENV } from "../../../shared/worktree-hooks.ts";
 import {
   type ProviderLaunch,
   withoutRouting,
+  withoutVariables,
   withProviderVariables,
 } from "../provider-environment.ts";
 
@@ -161,6 +164,8 @@ export function processEnvironment(
     account.configDir,
     source,
   );
+  // The harness may restore host anchors (`GH_CONFIG_DIR`…) from `source`; a name the credential command supplies never reaches the pass.
+  withoutVariables(env, settings.credentialEnv ?? []);
   if (launch !== undefined) env.JIG_LAUNCH = launch;
   withoutRouting(env);
   return provider === undefined

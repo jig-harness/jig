@@ -130,6 +130,24 @@ it("binds only the chosen account and refuses credentials and loader controls in
   });
 });
 
+it("keeps a credential command's variable out of a pass whose harness restores host anchors", () => {
+  const env = processEnvironment(
+    {
+      PATH: "/runner/bin",
+      HOME: "/fixture/home",
+      MISE_DATA_DIR: "/vault/session",
+      mise_state_dir: "/vault/state",
+    },
+    { envKeep: [], credentialEnv: ["MISE_DATA_DIR", "MISE_STATE_DIR"] },
+    { vendor: "opencode", configDir: "/selected/account" },
+  );
+  const names = Object.keys(env).map((name) => name.toUpperCase());
+  expect(names).not.toContain("MISE_DATA_DIR");
+  expect(names).not.toContain("MISE_STATE_DIR");
+  expect(Object.values(env)).not.toContain("/vault/session");
+  expect(env.MISE_CONFIG_DIR).toBeDefined();
+});
+
 it("drops relative entries from the schedule's inherited executable path", () => {
   const kept = resolve(import.meta.dir, "tools");
   const value = [".", "", "relative/bin", kept].join(delimiter);
