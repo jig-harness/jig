@@ -36,7 +36,7 @@ function seeded() {
 }
 
 function captured(run: () => number): { code: number; out: string } {
-  const log = spyOn(console, "log").mockImplementation(() => {});
+  const log = spyOn(console, "log").mockImplementation(() => undefined);
   try {
     const code = run();
     return { code, out: log.mock.calls.map((c) => String(c[0])).join("\n") };
