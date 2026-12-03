@@ -10,7 +10,13 @@
  */
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { failed, ok, type Outcome } from "../../../../shared/outcome.ts";
+import {
+  attempt,
+  failed,
+  JigError,
+  ok,
+  type Outcome,
+} from "../../../../shared/outcome.ts";
 import { load } from "../../../../shared/vendor/js-yaml.mjs";
 import type {
   Catalog,
@@ -42,9 +48,14 @@ const TIERS: readonly SimTier[] = ["frontier", "mid", "mechanical"];
 
 type Value = Record<string, unknown>;
 
-class Refused {
+/** The first field of a catalog file that does not have the catalog's shape; it travels as a throw only to `parseCatalog`'s catch. */
+class Refused extends JigError<"invalid-catalog"> {
   readonly at: string;
   constructor(at: string) {
+    super(
+      "invalid-catalog",
+      `${at} is missing or does not have the catalog's shape`,
+    );
     this.at = at;
   }
 }
@@ -209,14 +220,18 @@ export function parseCatalog(
   content: string,
   path: string,
 ): Outcome<ReadCatalog, "invalid-catalog"> {
+  const parsed = attempt(
+    "invalid-catalog",
+    `${path} does not read as YAML`,
+    () => load(content),
+  );
+  if (!parsed.ok) return parsed;
   try {
-    return ok(catalogOf(load(content)));
+    return ok(catalogOf(parsed.value));
   } catch (error) {
-    const at = error instanceof Refused ? error.at : "its YAML";
-    return failed(
-      "invalid-catalog",
-      `${path}: ${at} is missing or does not have the catalog's shape`,
-    );
+    if (error instanceof Refused)
+      return failed("invalid-catalog", `${path}: ${error.message}`, error);
+    throw error;
   }
 }
 
@@ -247,14 +262,18 @@ function readCatalog(path: string): Outcome<ReadCatalog, "invalid-catalog"> {
   return parseCatalog(content, path);
 }
 
-/** The shipped catalog with `overridePath`'s file over it, when that file exists. */
+/** The shipped catalog with `overridePath`'s file over it: when that file exists, or, `required`, a refusal when it does not. */
 export function loadCatalog(
   overridePath: string | null,
-  shipped = SHIPPED_CATALOG,
+  options: { required?: boolean; shipped?: string } = {},
 ): Outcome<Catalog, "invalid-catalog"> {
-  const defaults = readCatalog(shipped);
-  if (!defaults.ok || overridePath === null || !existsSync(overridePath))
-    return defaults;
+  const defaults = readCatalog(options.shipped ?? SHIPPED_CATALOG);
+  if (!defaults.ok || overridePath === null) return defaults;
+  // The machine's default file is optional; a file named explicitly is not.
+  if (!existsSync(overridePath))
+    return options.required === true
+      ? failed("invalid-catalog", `${overridePath} does not exist`)
+      : defaults;
   const override = readCatalog(overridePath);
   if (!override.ok) return override;
   return ok(

@@ -7,12 +7,13 @@
  * model's share can be seen.
  *
  * `output` here never includes `reasoning`: a program that counts reasoning
- * inside its output (Codex, Claude Code's thinking) has it taken out, so the
- * five fields add up to every token the request billed.
+ * inside its output (Codex, Claude Code's thinking) has it taken out, so
+ * the fields together are every token the request billed.
  *
  * A model's name comes from a transcript, which is text a session wrote, so
- * it reaches a report only when it has the shape of a model identifier
- * (`modelLabel`); anything else is counted under `unrecognised`.
+ * it reaches a report only when it has the shape of a model identifier and
+ * not of a credential (`modelLabel`); anything else is counted under
+ * `unrecognised`.
  */
 
 /** One request's tokens, or a sum of requests', by what they bill as. */
@@ -36,6 +37,25 @@ const UNRECOGNISED_MODEL = "unrecognised";
 
 /** A model identifier as a vendor writes one: letters, digits and `._:/+-`, starting with a letter or digit. */
 const MODEL_ID = /^[A-Za-z0-9][A-Za-z0-9._:/+-]{0,95}$/;
+
+/**
+ * The shapes of credentials a model identifier must not have: a secret key
+ * with a vendor's prefix (`sk-…`, `ghp_…`, `xoxb-…`, `glpat-…`, `AIza…`), a
+ * cloud access key id (`AKIA…`), and one unbroken run of 32 or more letters
+ * and digits, which no model name is.
+ */
+const KEY_SHAPES: readonly RegExp[] = [
+  /^(sk|rk|pk)[-_]/i,
+  /^(ghp|gho|ghu|ghs|ghr|github_pat|glpat|xox[abpors])[-_]/i,
+  /^AIza[0-9A-Za-z_-]{20,}$/,
+  /^(AKIA|ASIA|AGPA|AIDA|AROA|ANPA|ANVA|AIPA)[A-Z0-9]{12,}$/,
+  /[A-Za-z0-9]{32,}/,
+];
+
+/** Whether `text` has the shape of a credential rather than a name. */
+export function keyShaped(text: string): boolean {
+  return KEY_SHAPES.some((shape) => shape.test(text));
+}
 
 /** The anatomy of nothing. */
 export function zeroAnatomy(): TokenAnatomy {
@@ -86,7 +106,7 @@ export function tokenCount(value: unknown): number {
 export function modelLabel(model: unknown): string {
   if (model === null || model === undefined || model === "")
     return UNKNOWN_MODEL;
-  return typeof model === "string" && MODEL_ID.test(model)
+  return typeof model === "string" && MODEL_ID.test(model) && !keyShaped(model)
     ? model
     : UNRECOGNISED_MODEL;
 }

@@ -3786,8 +3786,24 @@ make, use the entry's term instead.
   ([capacity](plugin/skills/capacity/README.md)).
 - **Coupling ratio** — how many launches of a downstream stage (a drive's
   re-arm, a follow-up, a takeover, an external review) the dispatcher made
-  for each pickup over a window. The capacity simulator scales those
-  stages by it when development throughput is scaled.
+  for each pickup over a window: how much downstream work one pickup
+  brought. The capacity simulator multiplies the measured tokens of those
+  stages, and of the pickups, by the development multiplier, which keeps
+  each ratio as measured.
+- **Capacity snapshot** — the `capacity-snapshot/v1` report
+  `jig dispatch capacity` prints: a dispatch host's accounts, stages and
+  models over a window, with their *token anatomy*, *coupling ratios* and
+  waste findings, carrying counts and names only
+  ([capacity](plugin/skills/capacity/README.md#the-report)).
+- **Plan catalog** — the list of subscription and per-token plans the
+  capacity simulator offers, each price and term with the vendor page it
+  was read from and the day; a value the page did not state is unknown. A
+  machine's own file replaces or adds plans and names each account's plan
+  ([its fields](plugin/CONFIGURATION.md#the-capacity-plan-catalog)).
+- **Trap** (plan catalog) — an entry of the *plan catalog* that names a
+  model and the plans on which running it has a cost a person may not
+  expect, with the vendor pages that show it; the simulator shows it when
+  the mix holds one of those plans and the report ran a matching model.
 - **Review-usage export** — a SQLite file in the `jig-review-usage`
   schema Jig defines, which an external AI reviewer writes so its reviews'
   tokens, models and tiers join the capacity report as the `ai-review`

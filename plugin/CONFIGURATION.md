@@ -2950,6 +2950,8 @@ accounts:
 | `version` | required | `1` |
 | `replace_defaults` | `false` | `true` drops the shipped plans and traps |
 | `plans[].id` | required | lower-case letters, digits and `._-`; a shipped id replaces that plan |
+| `plans[].vendor` | required | the vendor's name, as the page shows it |
+| `plans[].name` | required | the plan's name, as the page shows it |
 | `plans[].billing` | required | `flat` (a price a month per account) or `per-token` |
 | `plans[].price` | required | `amount` (`null` when unknown), `currency` (three letters), `source` (`url`, `https://` only, and `read_on`, `YYYY-MM-DD`); a price needs its source |
 | `plans[].token_prices` | `null` | a per-token plan's `uncached`, `cache_write`, `cache_read` and `output` prices per million tokens, `currency` and `source` |
@@ -2961,8 +2963,9 @@ accounts:
 | `traps` | `[]` | each `id`, `model` (a regular expression, matched ignoring case), `plans`, `text` and `sources`: shown when the mix holds one of the plans and the report ran a matching model |
 | `accounts` | `{}` | each dispatch account's plan id, so the simulator starts from the real mix |
 
-A file with a field of the wrong shape is refused, naming the file and the
-field. The skill's `SKILL.md` says how an agent refreshes prices and terms
+A file with a field of the wrong shape, or that does not read as YAML, is
+refused, naming the file and the field or the parser's message. The
+default file is optional; a file `--catalog` names must exist. The skill's `SKILL.md` says how an agent refreshes prices and terms
 from each `source` page, only when asked and only from what the page
 states.
 

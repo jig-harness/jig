@@ -172,6 +172,12 @@ export interface HarnessCapabilities {
   usage: boolean;
   /** Whether `classifyStop` reads an exit as a failure class. */
   classifyStop: boolean;
+  /**
+   * Whether `telemetry` reads its sessions' tokens over a window. A harness
+   * that declares it supplies the `telemetry` member; one that does not
+   * leaves it out, and a reader counts its launches without tokens.
+   */
+  telemetry: boolean;
 }
 
 /** `identify`'s answer. */
@@ -232,10 +238,18 @@ export interface QuotaReading {
 export interface SessionTelemetry {
   /** Tokens by model label (`token-anatomy.ts`'s `modelLabel`). */
   byModel: Record<string, TokenAnatomy>;
+  /** Every token counted, by the epoch minute its request was made in; requests whose time the program does not record are in `byModel` only. */
+  byMinute: Map<number, number>;
   /** The model requests counted. */
   requests: number;
   /** The newest quota reading the file records in the window; `null` when it records none. */
   quota: QuotaReading | null;
+  /**
+   * The session this file's session was started from, when the file says
+   * so (a Codex subagent's rollout names its parent's); its tokens count
+   * toward that session's launch. `null` for a session of its own.
+   */
+  parentSession: string | null;
 }
 
 /** A session file under an account's directory, with the session it counts toward. */
@@ -243,6 +257,15 @@ export interface SessionFile {
   /** The session id: the file's own, or for a subagent's file its parent session's. */
   session: string;
   path: string;
+}
+
+/** What a listing of an account's session files found, and what it could not read. */
+export interface SessionListing {
+  files: SessionFile[];
+  /** Directories and files that could not be read, with why: the listing left them out. */
+  unread: { path: string; cause: string }[];
+  /** Whether the listing stopped at its bound on entries read, so files past it were not listed. */
+  truncated: boolean;
 }
 
 /** The bounded directory walk a caller passes, as `TranscriptQuery.walk`. */
@@ -266,7 +289,7 @@ export interface HarnessTelemetry {
     configDir: string,
     sinceMs: number,
     walk: DirectoryWalk,
-  ): Outcome<SessionFile[], NotSupplied>;
+  ): Outcome<SessionListing, NotSupplied>;
   /** A reader of one session file's lines, counting the requests made in `[sinceMs, untilMs)`. */
   reader(window: { sinceMs: number; untilMs: number }): {
     line(text: string): void;
@@ -339,6 +362,6 @@ export interface AgentHarness {
     output: string,
   ): Outcome<StopClass, NotSupplied>;
   readonly capabilities: HarnessCapabilities;
-  /** Its sessions' tokens by what they bill as and its quota readings; absent when the harness supplies none. */
+  /** Its sessions' tokens by what they bill as and its quota readings; present exactly when `capabilities.telemetry` is true. */
   readonly telemetry?: HarnessTelemetry;
 }

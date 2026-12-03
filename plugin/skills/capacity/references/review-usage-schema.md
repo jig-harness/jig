@@ -38,13 +38,13 @@ CREATE TABLE jig_review_usage (
 CREATE INDEX jig_review_usage_at ON jig_review_usage (reviewed_at);
 ```
 
-`jig_review_usage_meta` holds two required rows and one optional:
+`jig_review_usage_meta` holds these rows, `source` optional:
 
 | `key` | `value` |
 | --- | --- |
 | `schema` | `jig-review-usage`, exactly |
 | `version` | `1` |
-| `source` | optional: the name the report gives this reviewer (letters, digits and `._@+:-`, up to 128); without it the report says `review-1`, `review-2`, … in the order given |
+| `source` | the name the report gives this reviewer: letters, digits and `._:-`, up to 64, no `@`; without it, or with another shape, the report says `review-1`, `review-2`, … in the order given |
 
 ## Rows
 
@@ -63,7 +63,7 @@ One row per model a review used:
   served or stored, `cache_write` input written to the cache, `cache_read`
   input read back from it, `output` without reasoning, and `reasoning`
   (thinking) tokens. A vendor that counts reasoning inside its output has it
-  taken out of `output`, so the five add up to every token billed.
+  taken out of `output`, so together they are every token billed.
 
 Write nothing else into the export: no prompt, diff, comment or credential.
 Jig reads only these columns.
@@ -74,8 +74,9 @@ The rows whose `reviewed_at` falls in the report's window become the
 `ai-review` stage, one entry per tier, with each review counted once; the
 reviews per pickup become the report's `reviewPerPickup`, and the
 simulator scales them with development throughput. A row whose values do
-not have this shape is left out and counted (`rowsLeftOut`). A model
-identifier without a model identifier's shape is reported as
+not have this shape, a `reviewed_at` that does not read as a time among
+them, is left out and counted (`rowsLeftOut`). A model identifier without
+a model identifier's shape, or shaped like a credential, is reported as
 `unrecognised`.
 
 A file that does not open, has no `jig_review_usage_meta` and

@@ -15,15 +15,12 @@ the tokens and agent-hours go, how much downstream work does each pickup
 bring, which account runs into its walls, and what mix of plans would carry
 more development throughput within a budget.
 
-It has two parts:
-
-- **The report**: `jig dispatch capacity`, a read-only command that writes
-  the `capacity-snapshot/v1` report from the host's dispatch state, tick
-  receipts, machine file and session files. Its fields are in the
-  [README](README.md#the-report).
-- **The simulator**: one self-contained HTML page, seeded with the report
-  and the plan catalog, where a person scales development throughput and
-  edits the account mix.
+The **report** is the `capacity-snapshot/v1` report that
+`jig dispatch capacity` prints, read-only, from the host's dispatch state,
+tick receipts, machine file and session files; its fields are in the
+[README](README.md#the-report). The **simulator** is one self-contained
+HTML page, seeded with the report and the plan catalog, where a person
+scales development throughput and edits the account mix.
 
 ### Paths and working directory
 
@@ -37,24 +34,27 @@ Run every command from the root of a repository (the page goes under its
 
 ## Steps
 
-1. Read the terminal summary first, for the user and for you: run
-   `jig dispatch capacity --days 14`. Add `--ai-review-db <path>` once per external reviewer's
-   [review-usage export](references/review-usage-schema.md) the user names.
-   Never point it at a reviewer's own database: it reads only the export.
-   Exit 1 means an input did not read; report its message as it is.
-2. Write the simulator page:
+1. Collect the report once and write the page from it:
 
    ```bash
    bun "${CLAUDE_SKILL_DIR}/scripts/capacity.ts" --days 14
    ```
 
-   It collects the same report the command prints (the same code, not a
-   second reading), reads the catalog, and prints the page's path, by
-   default `.context/capacity/capacity.html`. Give the user that path; it
-   works offline in a browser or an inline frame. The page names accounts
-   and models, never prompts or credentials; still, ask before publishing
-   it. `--snapshot <file>` renders a report saved from
-   `jig dispatch capacity --json` instead.
+   Add `--ai-review-db <path>` once per external reviewer's
+   [review-usage export](references/review-usage-schema.md) the user names.
+   Never point it at a reviewer's own database: it reads only the export.
+   It runs the collector `jig dispatch capacity` runs, once, and prints the
+   report's summary, then the path of the report it saved
+   (`snapshot.json`) and, on its last line, the page's path, by default
+   `.context/capacity/capacity.html`. Inputs it could not read are named on
+   standard error with their cause, and the page and the summary say the
+   results are partial. Exit 1 means the report or the catalog could not be
+   read; report its message as it is. To render a report saved earlier
+   (`jig dispatch capacity --json`, or the `snapshot.json` it wrote), pass
+   `--snapshot <file>` instead of collecting again.
+2. Give the user the page's path; it works offline in a browser or an
+   inline frame. The page names accounts and models, never prompts or
+   credentials; still, ask before publishing it.
 3. Summarise for the user in a few lines: the findings, the stage that
    spends most, the coupling ratios (re-arms and follow-ups per pickup),
    the account with the highest safety-ceiling or wall share, and what the
@@ -75,8 +75,12 @@ has the same shape: a plan or trap with a shipped id replaces it, a new id
 adds one, `replace_defaults: true` drops the shipped ones, and `accounts`
 names each dispatch account's plan, so the simulator starts from the real
 mix. Vendors state allowances relative to other plans, not in tokens, so
-`weekly_tokens` is the user's own figure; for a Codex account the page
-estimates one from its weekly quota reading.
+`weekly_tokens` is the user's own figure. Where neither the catalog nor
+the user gives one, the page estimates it for an account whose program
+records a weekly quota reading (Codex): the tokens the account spent since
+that window opened, over the share of the window the reading says is used.
+It leaves the estimate unknown when the reading is stale, when the window
+opened before the report's data, or when under 5% is used.
 
 ## Refreshing prices and terms
 
@@ -91,16 +95,22 @@ price from memory.
 ## Reading the simulator
 
 - **Coupled stages** (`pickup`, `rearm`, `followup`, `takeover`,
-  `ai-review`) scale with the development multiplier; `steward` and
-  `interactive` stay as measured.
+  `ai-review`): their measured tokens are multiplied by the development
+  multiplier; `steward` and `interactive` stay as measured.
 - **Tiers**: frontier (M0's strategic and judgment), mid (execution),
   mechanical (scout); a model outside Jig's model families is
   unclassified, and any plan may serve it. A tier is served only by the
   plans that cover it, so spare mid capacity does not hide a frontier
   deficit.
-- **Max sustainable dev multiplier** is the largest multiplier with no
-  deficit in any tier; the **primary bottleneck** is the tier that runs
-  short first above it and the stage bringing most of that tier's work.
+- **Max sustainable dev multiplier** is the largest multiplier, in
+  hundredths, with no deficit in any tier. The **primary bottleneck** names
+  the plans whose capacity runs out just above it, the tier of the work
+  that fills most of them and the stage bringing most of that work; where
+  no plan runs out, the tier no plan covers.
+- **Incomplete**: when the report could not read everything (receipts,
+  launch records, session files, review rows, launches without a session
+  read, an account's tokens), the page lists it and marks the results
+  partial.
 - **Guardrails** list the monthly cost against the budget, a plan's seat
   limit per person, the terms its vendor states, one account holding most
   of a tier, and the catalog's traps for a model on a plan.

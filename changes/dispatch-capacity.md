@@ -14,14 +14,19 @@ release: minor
   its tokens split into uncached, cache-written, cache-read, output and
   reasoning, its cache hit and its models; the re-arms, follow-ups and
   reviews each pickup brings; how many launches ran at once; and findings
-  such as a frontier model on a follow-up or steward pass. It is read-only
+  such as a frontier model on a follow-up or steward pass. A Codex
+  subagent's tokens count toward the launch of the session it was started
+  from. What it cannot read (a receipt, a launch record, a session file or
+  directory) is left out, counted in the report and named on standard
+  error with its cause. It is read-only
   and sends nothing off the machine; its collector is a function another
   program can import. See [the capacity skill](../plugin/skills/capacity/README.md).
 - `/jig:capacity` writes an offline, theme-aware scenario simulator page
   from that report and a plan catalog that ships with each price and term's
   vendor page and the day it was read: it scales development throughput,
   serves each model tier from the plans that cover it, and shows the largest
-  multiplier a mix sustains, its bottleneck, its monthly cost against a
+  multiplier a mix sustains, the plans that run out above it, its monthly
+  cost against a
   budget, seat limits, vendor terms, an account holding most of a tier, and
   the catalog's traps for a model on a plan. A machine's
   `~/.jig/capacity-plans.yaml` replaces or adds plans and names each

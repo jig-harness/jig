@@ -11,6 +11,7 @@ import {
   demandAt,
   estimatedWeeklyTokens,
   simulate,
+  snapshotGaps,
   startingMix,
   weeklyDemand,
 } from "../scripts/lib/simulate.ts";
@@ -87,7 +88,12 @@ describe("tier-matched serving", () => {
       unclassified: 0,
     });
     expect(result.maxSustainable).toBe(0);
-    expect(result.bottleneck).toEqual({ tier: "frontier", stage: "steward" });
+    // No plan runs out: the frontier tier has none to run out.
+    expect(result.bottleneck).toEqual({
+      pool: [],
+      tier: "frontier",
+      stage: "steward",
+    });
   });
 
   it("finds the largest multiplier the mix sustains and the tier that runs short above it", () => {
@@ -100,8 +106,9 @@ describe("tier-matched serving", () => {
     // 460 a multiplier plus 100 held fits 700 up to 1.304.
     expect(result.maxSustainable).toBe(1.3);
     expect(result.bottleneck).toEqual({
-      tier: "unclassified",
-      stage: "takeover",
+      pool: ["Vendor flat-all", "Vendor flat-mid"],
+      tier: "mid",
+      stage: "rearm",
     });
     const more = run({
       mix: [
@@ -110,6 +117,32 @@ describe("tier-matched serving", () => {
       ],
     });
     expect(more.maxSustainable).toBeGreaterThan(2.5);
+  });
+
+  it("names the plans that run out and the work filling most of them, not the tier served last", () => {
+    // One plan serves every tier; mid work fills most of it, mechanical work least.
+    const result = run({ mix: [{ plan: "flat-all", count: 1 }] });
+    expect(result.bottleneck).toEqual({
+      pool: ["Vendor flat-all"],
+      tier: "mid",
+      stage: "rearm",
+    });
+  });
+
+  it("reports the largest sustainable multiplier to the hundredth, never one below", () => {
+    const deficit = (fields: Partial<Scenario>) =>
+      run(fields).tiers.some((t) => t.deficit > Math.max(1, t.demand * 1e-6));
+    for (let weekly = 300; weekly <= 420; weekly += 1) {
+      const mix = [
+        { plan: "flat-all", count: 1, weeklyTokens: weekly },
+        { plan: "flat-mid", count: 1 },
+      ];
+      const max = run({ mix }).maxSustainable;
+      expect(deficit({ mix, devMultiplier: max })).toBe(false);
+      expect(
+        deficit({ mix, devMultiplier: Math.round(max * 100 + 1) / 100 }),
+      ).toBe(true);
+    }
   });
 
   it("names a bottleneck whenever the mix sustains less than the most it tries", () => {
@@ -216,16 +249,90 @@ describe("guardrails", () => {
 });
 
 describe("the starting mix", () => {
-  it("estimates an account's weekly tokens from its weekly quota reading", () => {
+  it("estimates weekly tokens from the spend since the weekly window opened, not the report's average", () => {
     const [alpha, beta] = weekSnapshot().accounts;
-    expect(alpha && estimatedWeeklyTokens(alpha, 7)).toBe(1_400);
-    expect(beta && estimatedWeeklyTokens(beta, 7)).toBeNull();
+    if (alpha === undefined || beta === undefined) throw new Error("fixture");
+    // 700 spent in the window at 50% used.
+    expect(estimatedWeeklyTokens(alpha)).toBe(1_400);
+    // The report's own total does not enter it.
+    expect(
+      estimatedWeeklyTokens({
+        ...alpha,
+        tokens: { ...alpha.tokens, uncached: 70_000 },
+      }),
+    ).toBe(1_400);
+    expect(estimatedWeeklyTokens(beta)).toBeNull();
+    const stale = {
+      ...alpha,
+      quota: {
+        ...alpha.quota,
+        spentInWindow: null,
+        spendGap: "stale" as const,
+      },
+    };
+    expect(estimatedWeeklyTokens(stale)).toBeNull();
+    const reading = alpha.quota.reading;
+    if (reading === null) throw new Error("fixture");
+    const little = {
+      ...alpha,
+      quota: {
+        ...alpha.quota,
+        reading: {
+          ...reading,
+          windows: reading.windows.map((w) => ({ ...w, usedPercent: 4 })),
+        },
+      },
+    };
+    expect(estimatedWeeklyTokens(little)).toBeNull();
   });
 
-  it("puts each account on the plan the catalog names, else on a line of its own", () => {
+  it("puts each account on the plan the catalog names, and never lets an estimate replace a plan's weekly tokens", () => {
+    const catalog = testCatalog();
+    catalog.accounts = { alpha: "flat-all", beta: "flat-unknown" };
+    expect(startingMix(weekSnapshot(), catalog)).toEqual([
+      { plan: "flat-all", count: 1 },
+      { plan: "flat-unknown", count: 1, weeklyTokens: null },
+    ]);
     expect(startingMix(weekSnapshot(), testCatalog())).toEqual([
       { plan: "account:alpha", count: 1, weeklyTokens: 1_400 },
       { plan: "flat-all", count: 1 },
     ]);
+  });
+});
+
+describe("a report that did not read whole", () => {
+  it("says what it left out and marks the results partial", () => {
+    const snapshot = weekSnapshot();
+    expect(snapshotGaps(snapshot)).toEqual([]);
+    snapshot.unread.receipts = 2;
+    snapshot.unread.sessionFiles = 1;
+    (
+      snapshot.stages[0] as { launchesWithoutUsage: number }
+    ).launchesWithoutUsage = 3;
+    (snapshot.accounts[1] as { telemetryGap: string | null }).telemetryGap =
+      "truncated";
+    const gaps = snapshotGaps(snapshot);
+    expect(gaps).toHaveLength(4);
+    expect(gaps.join(" ")).toContain("2 tick receipts");
+    const result = simulate(
+      snapshot,
+      testCatalog(),
+      scenario({ mix: [{ plan: "flat-all", count: 3, weeklyTokens: 10_000 }] }),
+    );
+    expect(result.gaps).toEqual(gaps);
+    expect(result.complete).toBe(false);
+  });
+
+  it("says a trap whose pattern does not compile is unknown, never silent", () => {
+    const catalog = testCatalog();
+    (catalog.traps[0] as { model: string }).model = "(";
+    const warnings = simulate(
+      weekSnapshot(),
+      catalog,
+      scenario({ mix: [{ plan: "token-glm", count: 1 }] }),
+    ).warnings;
+    expect(
+      warnings.some((w) => w.kind === "unknown" && w.text.includes("glm-trap")),
+    ).toBe(true);
   });
 });

@@ -81,8 +81,26 @@ export interface StandingWall {
   refusal: "rate-limited" | "too-costly" | "unauthorized" | null;
 }
 
-/** Why an account's sessions were not read. */
-export type TelemetryGap = "unknown-harness" | "no-telemetry" | "not-supplied";
+/** Why an account's sessions were not read, or not all of them: `truncated` when the listing reached its bound. */
+export type TelemetryGap =
+  | "unknown-harness"
+  | "no-telemetry"
+  | "not-supplied"
+  | "truncated";
+
+/** Why an account's spend in its quota window is unknown. */
+export type SpendGap =
+  /** Its program recorded no quota reading. */
+  | "no-reading"
+  /** The reading has no weekly window with a length and a reset. */
+  | "no-window"
+  /** The window the reading belongs to has closed since. */
+  | "stale"
+  /** The window opened before the report's window, so part of its spend was not read. */
+  | "before-data";
+
+/** The quota window an account's spend is measured in. */
+export const SPEND_WINDOW_MINUTES = 7 * 24 * 60;
 
 export interface AccountTelemetry {
   name: string;
@@ -108,6 +126,13 @@ export interface AccountTelemetry {
     /** The newest reading its program recorded on this machine; `null` when none. */
     reading: QuotaReading | null;
     wall: StandingWall | null;
+    /**
+     * The tokens its sessions spent from when the reading's weekly window
+     * opened to when the reading was taken: what the reading's used share
+     * stands for. `null` when that cannot be known (`spendGap`).
+     */
+    spentInWindow: { window: string; openedAt: string; tokens: number } | null;
+    spendGap: SpendGap | null;
   };
   /** Why its sessions were not read; `null` when they were. */
   telemetryGap: TelemetryGap | null;
@@ -176,12 +201,17 @@ export interface CapacitySnapshot {
   unread: {
     receipts: number;
     launchRecords: number;
+    /** Account startup rows whose history did not read. */
+    startupRows: number;
+    /** Session files and directories that did not read. */
     sessionFiles: number;
   };
 }
 
-/** A name a snapshot carries: an account, a stage, a source, a harness. */
+/** A name a snapshot carries: an account, a stage, a harness. */
 export const NAME_SHAPE = /^[A-Za-z0-9][A-Za-z0-9._@+:-]{0,127}$/;
+/** A review export's source name: no `@`, so no address can reach a report as one. */
+export const SOURCE_SHAPE = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$/;
 /** A model identifier, or `unknown` / `unrecognised` (`token-anatomy.ts`). */
 export const MODEL_SHAPE = /^[A-Za-z0-9][A-Za-z0-9._:/+-]{0,95}$/;
 /** A moment, ISO 8601 UTC to the millisecond. */

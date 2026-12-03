@@ -163,13 +163,30 @@ export interface SimResult {
   lines: LineResult[];
   /** The largest multiplier the mix serves with no deficit, to two places; `MAX_MULTIPLIER` when it serves all of them. */
   maxSustainable: number;
-  /** The tier that runs short first above `maxSustainable`, and the stage that brings most of its demand; `null` when none does. */
-  bottleneck: { tier: SimTier; stage: string } | null;
+  /** What runs out first above `maxSustainable`; `null` when nothing does. */
+  bottleneck: Bottleneck | null;
   monthlyCost: number | null;
   warnings: Warning[];
-  /** Whether every line's capacity and price is known. */
+  /** What the report could not read, which the results leave out (`snapshotGaps`). */
+  gaps: string[];
+  /** Whether every line's capacity and price is known and the report read whole. */
   complete: boolean;
 }
+
+/**
+ * What runs out first as the multiplier rises: the lines whose capacity is
+ * spent (the pool), the tier of the work that fills most of it, and the
+ * stage that brings most of that tier's work. With no line spent, the pool
+ * is empty and the tier is one no line covers.
+ */
+export interface Bottleneck {
+  pool: string[];
+  tier: SimTier;
+  stage: string;
+}
+
+/** The used share of a weekly window under which an estimate would divide by too little, in percent. */
+export const MIN_USED_PCT = 5;
 
 /** An M0 tier as the simulator groups it. */
 export function simTier(m0: string | null): SimTier {
@@ -277,12 +294,17 @@ function drawOrder(lines: readonly Line[]): Line[] {
   });
 }
 
-/** Serve `byTier` from `lines`, tier by tier; what each line served and each tier's result. */
+/** Serve `byTier` from `lines`, tier by tier; what each line served, of each tier, and each tier's result. */
 export function allocate(
   lines: readonly Line[],
   byTier: Record<SimTier, number>,
-): { tiers: TierResult[]; used: Map<Line, number> } {
+): {
+  tiers: TierResult[];
+  used: Map<Line, number>;
+  usedByTier: Map<Line, Record<SimTier, number>>;
+} {
   const used = new Map<Line, number>(lines.map((l) => [l, 0]));
+  const usedByTier = new Map(lines.map((l) => [l, emptyTiers()]));
   const left = (l: Line) => (l.capacity ?? 0) - (used.get(l) ?? 0);
   const tiers = SIM_TIERS.map((tier) => {
     const demand = byTier[tier];
@@ -291,12 +313,14 @@ export function allocate(
     for (const line of eligible) {
       const take = Math.min(rest, Math.max(0, left(line)));
       used.set(line, (used.get(line) ?? 0) + take);
+      (usedByTier.get(line) as Record<SimTier, number>)[tier] += take;
       rest -= take;
     }
     return { tier, demand, served: demand - rest, deficit: rest, eligible };
   });
   return {
     used,
+    usedByTier,
     tiers: tiers.map(({ eligible, ...t }) => ({
       ...t,
       surplus: eligible.some((l) => l.capacity === Number.POSITIVE_INFINITY)
@@ -306,15 +330,14 @@ export function allocate(
   };
 }
 
+function emptyTiers(): Record<SimTier, number> {
+  return { frontier: 0, mid: 0, mechanical: 0, unclassified: 0 };
+}
+
 function sumTiers(
   demand: readonly { byTier: Record<SimTier, number> }[],
 ): Record<SimTier, number> {
-  const total: Record<SimTier, number> = {
-    frontier: 0,
-    mid: 0,
-    mechanical: 0,
-    unclassified: 0,
-  };
+  const total = emptyTiers();
   for (const d of demand)
     for (const tier of SIM_TIERS) total[tier] += d.byTier[tier];
   return total;
@@ -325,53 +348,72 @@ function short(tiers: readonly TierResult[]): boolean {
   return tiers.some((t) => t.deficit > Math.max(1, t.demand * 1e-6));
 }
 
-/** The largest multiplier, to two places, at which `lines` serve the demand. */
+/** Whether the mix runs short at `hundredths` / 100. */
+function shortAt(
+  demand: ReturnType<typeof weeklyDemand>,
+  lines: readonly Line[],
+  hundredths: number,
+): boolean {
+  return short(
+    allocate(lines, sumTiers(demandAt(demand, hundredths / 100))).tiers,
+  );
+}
+
+/** The largest multiplier, in whole hundredths, at which `lines` serve the demand: searched over the hundredths themselves, so it is never one below. */
 export function maxSustainable(
   demand: ReturnType<typeof weeklyDemand>,
   lines: readonly Line[],
 ): number {
-  const shortAt = (m: number) =>
-    short(allocate(lines, sumTiers(demandAt(demand, m))).tiers);
-  if (shortAt(0)) return 0;
-  if (!shortAt(MAX_MULTIPLIER)) return MAX_MULTIPLIER;
+  const top = MAX_MULTIPLIER * 100;
+  if (shortAt(demand, lines, 0)) return 0;
+  if (!shortAt(demand, lines, top)) return MAX_MULTIPLIER;
+  // Invariant: `low` is served, `high` runs short.
   let low = 0;
-  let high = MAX_MULTIPLIER;
-  while (high - low > 0.005) {
-    const mid = (low + high) / 2;
-    if (shortAt(mid)) high = mid;
+  let high = top;
+  while (high - low > 1) {
+    const mid = Math.floor((low + high) / 2);
+    if (shortAt(demand, lines, mid)) high = mid;
     else low = mid;
   }
-  return Math.floor(low * 100) / 100;
+  return low / 100;
 }
 
-/** The first multiplier above `at`, in hundredths, at which a tier runs short, and its result; `null` when none does up to `MAX_MULTIPLIER`. */
-function firstShort(
-  demand: ReturnType<typeof weeklyDemand>,
-  lines: readonly Line[],
-  at: number,
-) {
-  for (let m = Math.round(at * 100) + 1; m <= MAX_MULTIPLIER * 100; m++) {
-    const scaled = demandAt(demand, m / 100);
-    const tiers = allocate(lines, sumTiers(scaled)).tiers;
-    if (short(tiers)) return { scaled, tiers };
-  }
-  return null;
+/** The tier with the most of `byTier`. */
+function largest(byTier: Record<SimTier, number>): SimTier {
+  return SIM_TIERS.reduce((best, t) => (byTier[t] > byTier[best] ? t : best));
 }
 
-/** The tier short first above `at`, and the stage bringing most of its demand. */
+/** What runs out first above `at`: the spent lines, the tier filling most of them, and its largest stage. */
 export function bottleneck(
   demand: ReturnType<typeof weeklyDemand>,
   lines: readonly Line[],
   at: number,
-): { tier: SimTier; stage: string } | null {
-  const found = firstShort(demand, lines, at);
-  if (found === null) return null;
-  const worst = [...found.tiers].sort((a, b) => b.deficit - a.deficit)[0];
-  if (worst === undefined) return null;
-  const stage = [...found.scaled].sort(
-    (a, b) => b.byTier[worst.tier] - a.byTier[worst.tier],
-  )[0];
-  return { tier: worst.tier, stage: stage?.stage ?? "" };
+): Bottleneck | null {
+  const hundredths = Math.round(at * 100) + 1;
+  if (hundredths > MAX_MULTIPLIER * 100) return null;
+  const scaled = demandAt(demand, hundredths / 100);
+  const run = allocate(lines, sumTiers(scaled));
+  if (!short(run.tiers)) return null;
+  const spent = lines.filter(
+    (l) =>
+      l.capacity !== null &&
+      l.capacity !== Number.POSITIVE_INFINITY &&
+      l.capacity > 0 &&
+      (run.used.get(l) ?? 0) >= l.capacity * (1 - 1e-9),
+  );
+  const filled = emptyTiers();
+  for (const line of spent)
+    for (const tier of SIM_TIERS)
+      filled[tier] += (run.usedByTier.get(line) as Record<SimTier, number>)[
+        tier
+      ];
+  const tier =
+    spent.length > 0
+      ? largest(filled)
+      : ([...run.tiers].sort((a, b) => b.deficit - a.deficit)[0]?.tier ??
+        "frontier");
+  const stage = [...scaled].sort((a, b) => b.byTier[tier] - a.byTier[tier])[0];
+  return { pool: spent.map((l) => l.label), tier, stage: stage?.stage ?? "" };
 }
 
 /** A per-token line's monthly cost for `tokens` a week, priced at the snapshot's mix of uncached, cache and output tokens. */
@@ -533,6 +575,11 @@ function trapWarnings(
     try {
       pattern = new RegExp(trap.model, "i");
     } catch {
+      warnings.push({
+        kind: "unknown",
+        text: `The catalog's trap ${trap.id} has a model pattern this page cannot read, so whether it applies is unknown.`,
+        sources: trap.sources,
+      });
       continue;
     }
     const hit = models.find((m) => pattern.test(m));
@@ -601,6 +648,7 @@ export function simulate(
   ];
   const cost = costs(lineResults, scenario);
   const unknownCapacity = lines.filter((l) => l.capacity === null);
+  const gaps = snapshotGaps(snapshot);
   const warnings = [
     ...cost.warnings,
     ...planWarnings(lines, scenario.persons),
@@ -621,31 +669,60 @@ export function simulate(
     bottleneck: bottleneck(demand, lines, max),
     monthlyCost: cost.total,
     warnings,
+    gaps,
     complete:
+      gaps.length === 0 &&
       unknownCapacity.length === 0 &&
       lineResults.every((r) => r.monthlyCost !== null),
   };
 }
 
+/** What the report says it could not read, each as a sentence; none when it read whole. */
+export function snapshotGaps(snapshot: CapacitySnapshot): string[] {
+  const gaps: string[] = [];
+  const u = snapshot.unread;
+  const unread: [number, string][] = [
+    [u.receipts, "tick receipts"],
+    [u.launchRecords, "launch records"],
+    [u.startupRows, "account startup rows"],
+    [u.sessionFiles, "session files or directories"],
+    [
+      snapshot.reviewSources.reduce((n, r) => n + r.rowsLeftOut, 0),
+      "review rows",
+    ],
+    [
+      snapshot.stages.reduce((n, s) => n + s.launchesWithoutUsage, 0),
+      "launches whose sessions",
+    ],
+  ];
+  for (const [n, what] of unread)
+    if (n > 0) gaps.push(`${n} ${what} did not read and are left out.`);
+  for (const a of snapshot.accounts)
+    if (a.telemetryGap !== null)
+      gaps.push(
+        `The tokens of ${a.name} were not read whole (${a.telemetryGap}).`,
+      );
+  return gaps;
+}
+
 /**
- * The weekly tokens an account served, estimated from its quota reading:
- * its tokens a week over the share of a weekly window it had spent; `null`
- * without a weekly window reading or with under 5% spent.
+ * The weekly tokens an account's plan serves, estimated from its quota
+ * reading: the tokens it spent since its weekly window opened, over the
+ * share of the window that spend used. `null` when the report could not
+ * measure that spend (a stale reading, a window that opened before the
+ * report's data) or the share is under `MIN_USED_PCT`, too little to
+ * divide by.
  */
 export function estimatedWeeklyTokens(
   account: CapacitySnapshot["accounts"][number],
-  windowDays: number,
 ): number | null {
-  const weekly = account.quota.reading?.windows.find(
-    (w) => w.windowMinutes === WEEK_DAYS * 24 * 60,
+  const spent = account.quota.spentInWindow;
+  if (spent === null) return null;
+  const window = account.quota.reading?.windows.find(
+    (w) => w.name === spent.window,
   );
-  if (weekly === undefined || weekly.usedPercent < 5 || windowDays <= 0)
-    return null;
-  const perWeek =
-    (stageTotal(account.tokens as unknown as Record<string, number>) *
-      WEEK_DAYS) /
-    windowDays;
-  return Math.round(perWeek / (weekly.usedPercent / 100));
+  if (window === undefined || window.usedPercent < MIN_USED_PCT) return null;
+  return Math.round(spent.tokens / (window.usedPercent / 100));
 }
 
 /** The mix the page starts from: each account on its catalog plan, or a line of its own. */
@@ -656,14 +733,14 @@ export function startingMix(
   const mix: MixLine[] = [];
   for (const account of snapshot.accounts) {
     const plan = catalog.accounts[account.name];
-    const estimate = estimatedWeeklyTokens(account, snapshot.window.days);
-    const known =
-      plan !== undefined && catalog.plans.some((p) => p.id === plan);
+    const known = catalog.plans.find((p) => p.id === plan);
     const line: MixLine = {
-      plan: known ? (plan as string) : `account:${account.name}`,
+      plan: known === undefined ? `account:${account.name}` : known.id,
       count: 1,
     };
-    if (estimate !== null || !known) line.weeklyTokens = estimate;
+    // An estimate stands in only where neither the catalog nor the user gave weekly tokens.
+    if (known === undefined || known.weeklyTokens === null)
+      line.weeklyTokens = estimatedWeeklyTokens(account);
     mix.push(line);
   }
   return mix;

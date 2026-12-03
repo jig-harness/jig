@@ -15,7 +15,7 @@
 import { Database } from "bun:sqlite";
 import { modelLabel } from "../../shared/agent-harness/token-anatomy.ts";
 import { attempt, failed, ok, type Outcome } from "../../shared/outcome.ts";
-import { NAME_SHAPE, REVIEW_TIERS } from "../../shared/capacity/snapshot.ts";
+import { REVIEW_TIERS, SOURCE_SHAPE } from "../../shared/capacity/snapshot.ts";
 import { isoFromMs, parseMs } from "../../shared/time.ts";
 import type { CapacityWindow, ReviewRow } from "./capacity-core.ts";
 
@@ -55,6 +55,10 @@ const COLUMNS = [
   "output",
   "reasoning",
 ];
+
+/** The ISO form an export writes its times in, as a SQLite pattern. */
+const ISO_GLOB =
+  "[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]:[0-9][0-9]*Z";
 
 /** A review id: no space, no control character. */
 const REVIEW_ID = /^[A-Za-z0-9][A-Za-z0-9._:/#-]{0,127}$/;
@@ -169,15 +173,17 @@ function read(
   if (!marker.ok) return marker;
   const named = marker.value.get("source");
   const source =
-    named !== undefined && NAME_SHAPE.test(named) ? named : fallback;
-  // A reviewer writes its times in one ISO form; the window is selected on them, then each is parsed.
+    named !== undefined && SOURCE_SHAPE.test(named) ? named : fallback;
+  // A time in the export's ISO form is selected by the window as text; one
+  // in no such form is read too, so it is counted as left out, not missed.
   const rows = db
     .query(
-      `SELECT ${COLUMNS.join(", ")} FROM jig_review_usage WHERE reviewed_at >= ? AND reviewed_at < ?`,
+      `SELECT ${COLUMNS.join(", ")} FROM jig_review_usage WHERE (reviewed_at >= ? AND reviewed_at < ?) OR typeof(reviewed_at) != 'text' OR reviewed_at NOT GLOB ?`,
     )
     .all(
       isoFromMs(window.sinceMs - 86_400_000),
       isoFromMs(window.untilMs + 86_400_000),
+      ISO_GLOB,
     ) as Row[];
   const out: ReviewRow[] = [];
   let left = 0;

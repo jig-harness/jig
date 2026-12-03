@@ -169,6 +169,7 @@ const capabilities: HarnessCapabilities = {
   structuredQuestion: true,
   usage: true,
   classifyStop: false,
+  telemetry: true,
 };
 
 /** Claude Code's transcript of the session under the account's directory, in any project. */

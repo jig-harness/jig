@@ -73,6 +73,12 @@ export function weekSnapshot(): CapacitySnapshot {
             ],
           },
           wall: null,
+          spentInWindow: {
+            window: "primary",
+            openedAt: "2026-11-26T00:00:00.000Z",
+            tokens: 700,
+          },
+          spendGap: null,
         },
         telemetryGap: null,
       },
@@ -87,7 +93,12 @@ export function weekSnapshot(): CapacitySnapshot {
         wallHitPct: null,
         manualZeroPct: null,
         startup: null,
-        quota: { reading: null, wall: null },
+        quota: {
+          reading: null,
+          wall: null,
+          spentInWindow: null,
+          spendGap: "no-reading",
+        },
         telemetryGap: null,
       },
     ],
@@ -120,7 +131,7 @@ export function weekSnapshot(): CapacitySnapshot {
       openLaunches: 0,
     },
     findings: [],
-    unread: { receipts: 0, launchRecords: 0, sessionFiles: 0 },
+    unread: { receipts: 0, launchRecords: 0, startupRows: 0, sessionFiles: 0 },
   };
 }
 

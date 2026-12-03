@@ -18,7 +18,10 @@
  *   at its safety ceiling past the outage share, a stage whose input the
  *   cache hardly serves.
  */
-import type { SessionTelemetry } from "../../shared/agent-harness/port.ts";
+import type {
+  QuotaReading,
+  SessionTelemetry,
+} from "../../shared/agent-harness/port.ts";
 import {
   addAnatomy,
   anatomyInput,
@@ -48,14 +51,17 @@ import {
   type ReviewSource,
   type ReviewTier,
   SAFETY_CEILING_OUTAGE_PCT,
+  SPEND_WINDOW_MINUTES,
+  type SpendGap,
   type StageAnatomy,
   type StandingWall,
   type TelemetryGap,
 } from "../../shared/capacity/snapshot.ts";
-import { isoFromMs } from "../../shared/time.ts";
+import { isoFromMs, parseMs } from "../../shared/time.ts";
 
 const DAY_MS = 86_400_000;
 const HOUR_MS = 3_600_000;
+const MINUTE_MS = 60_000;
 /** How often the concurrency is sampled, in minutes. */
 const CONCURRENCY_STEP_MIN = 5;
 
@@ -208,6 +214,56 @@ function attribute(facts: CapacityFacts): AttributedSession[] {
   });
 }
 
+/** The tokens `account`'s sessions spent in `[fromMs, toMs]`, a minute at a time. */
+function spentBetween(
+  sessions: readonly AttributedSession[],
+  account: string,
+  fromMs: number,
+  toMs: number,
+): number {
+  let tokens = 0;
+  for (const s of sessions) {
+    if (s.account !== account) continue;
+    for (const [minute, n] of s.telemetry.byMinute) {
+      const at = minute * MINUTE_MS;
+      if (at >= fromMs && at <= toMs) tokens += n;
+    }
+  }
+  return tokens;
+}
+
+/**
+ * What the reading's used share of its weekly window stands for: the
+ * tokens the account spent from the window's opening (its reset less its
+ * length) to the reading; or why that is unknown. A window that has closed
+ * since, or that opened before the report's window, cannot be measured.
+ */
+export function windowSpend(
+  reading: QuotaReading | null,
+  facts: Pick<CapacityFacts, "window" | "nowMs">,
+  spent: (fromMs: number, toMs: number) => number,
+): Pick<AccountTelemetry["quota"], "spentInWindow" | "spendGap"> {
+  const unknown = (spendGap: SpendGap) => ({ spentInWindow: null, spendGap });
+  if (reading === null) return unknown("no-reading");
+  const weekly = reading.windows.find(
+    (w) => w.windowMinutes === SPEND_WINDOW_MINUTES && w.resetsAt !== null,
+  );
+  if (weekly === undefined) return unknown("no-window");
+  const resetMs = parseMs(weekly.resetsAt as string);
+  const openedMs = resetMs - SPEND_WINDOW_MINUTES * 60_000;
+  const observedMs = parseMs(reading.observedAt);
+  if (resetMs <= facts.nowMs || observedMs < openedMs) return unknown("stale");
+  if (openedMs < facts.window.sinceMs) return unknown("before-data");
+  return {
+    spentInWindow: {
+      window: weekly.name,
+      openedAt: isoFromMs(openedMs),
+      tokens: spent(openedMs, observedMs),
+    },
+    spendGap: null,
+  };
+}
+
 function accountsOf(
   facts: CapacityFacts,
   sessions: readonly AttributedSession[],
@@ -221,6 +277,7 @@ function accountsOf(
     for (const s of sessions)
       if (s.account === account.name)
         addAnatomy(tokens, sessionTokens(s.telemetry));
+    const reading = newestQuota(sessions, account.name);
     return {
       name: account.name,
       harness: account.harness,
@@ -231,8 +288,11 @@ function accountsOf(
       ...tickShares(account.name, facts.ticks),
       startup: facts.startup.get(account.name) ?? null,
       quota: {
-        reading: newestQuota(sessions, account.name),
+        reading,
         wall: facts.walls.get(account.name) ?? null,
+        ...windowSpend(reading, facts, (from, to) =>
+          spentBetween(sessions, account.name, from, to),
+        ),
       },
       telemetryGap: account.gap,
     };

@@ -10,9 +10,12 @@
 import { Database } from "bun:sqlite";
 import { afterEach, describe, expect, it } from "bun:test";
 import {
+  existsSync,
   mkdirSync,
   mkdtempSync,
+  readFileSync,
   rmSync,
+  statSync,
   utimesSync,
   writeFileSync,
 } from "node:fs";
@@ -26,6 +29,8 @@ import { renderSimulator } from "../../skills/capacity/scripts/lib/render.ts";
 import { loadCatalog } from "../../skills/capacity/scripts/lib/catalog.ts";
 import { capacityMain } from "../capacity-command.ts";
 import { collectCapacity } from "../lib/capacity-collect.ts";
+import { forEachLine } from "../lib/capacity-sessions.ts";
+import type { UnreadItem } from "../lib/capacity-unread.ts";
 import { type LaunchRecord, writeRecord } from "../lib/launches.ts";
 import { readMachineConfig } from "../lib/machine-config.ts";
 import { REVIEW_USAGE_DDL } from "../lib/review-usage-db.ts";
@@ -363,14 +368,21 @@ function reviewDb(
   return path;
 }
 
-const collect = (w: World, reviewDatabases: string[] = []) =>
+const collect = (
+  w: World,
+  reviewDatabases: string[] = [],
+  onUnread?: (item: UnreadItem) => void,
+) =>
   collectCapacity({
     days: 1,
     root: w.root,
     machine: machineOf(w),
     nowMs: NOW,
     reviewDatabases,
+    ...(onUnread === undefined ? {} : { onUnread }),
   });
+
+const CHILD = "eeeeeeee-5555-4555-8555-555555555555";
 
 describe("the capacity collector", () => {
   it("reads the state, receipts, machine file and session files into a valid report", () => {
@@ -599,6 +611,35 @@ describe("the capacity collector", () => {
 
   it("leaves out a review row without the export's shape, and counts it", () => {
     const w = world();
+    const bad = reviewDb(
+      join(w.home, "times.db"),
+      [
+        [
+          "ok",
+          isoFromMs(NOW - HOUR),
+          "base",
+          "claude-sonnet-5-5",
+          1,
+          0,
+          0,
+          1,
+          0,
+        ],
+        ["late", "last tuesday", "base", "claude-sonnet-5-5", 1, 0, 0, 1, 0],
+        ["unix", 1_796_000_000, "base", "claude-sonnet-5-5", 1, 0, 0, 1, 0],
+      ],
+      [
+        ["schema", "jig-review-usage"],
+        ["version", "1"],
+        ["source", "reviewer@example.com"],
+      ],
+    );
+    const times = collect(w, [bad]);
+    expect(times.ok && times.value.reviewSources[0]).toEqual({
+      source: "review-1",
+      reviews: 1,
+      rowsLeftOut: 2,
+    });
     const path = reviewDb(join(w.home, "rows.db"), [
       ["ok", isoFromMs(NOW - HOUR), "base", "claude-sonnet-5-5", 1, 0, 0, 1, 0],
       ["bad id with spaces", isoFromMs(NOW - HOUR), "base", "m", 1, 0, 0, 1, 0],
@@ -609,6 +650,131 @@ describe("the capacity collector", () => {
       reviews: 1,
       rowsLeftOut: 1,
     });
+  });
+
+  it("counts a Codex subagent's tokens toward the launch of the session it was started from", () => {
+    const w = world();
+    write(
+      join(
+        w.codex,
+        "sessions",
+        "2026",
+        "11",
+        "30",
+        `rollout-2026-11-30T09-00-00-${CHILD}.jsonl`,
+      ),
+      [
+        {
+          type: "session_meta",
+          timestamp: isoFromMs(NOW - 3 * HOUR),
+          payload: { id: CHILD, session_id: S_CODEX },
+        },
+        {
+          type: "session_meta",
+          timestamp: isoFromMs(NOW - 3 * HOUR),
+          payload: { id: S_CODEX, session_id: S_CODEX },
+        },
+        {
+          type: "turn_context",
+          timestamp: isoFromMs(NOW - 3 * HOUR),
+          payload: { model: "gpt-5.6-terra" },
+        },
+        {
+          type: "event_msg",
+          timestamp: isoFromMs(NOW - 3 * HOUR),
+          payload: {
+            type: "token_count",
+            info: { total_token_usage: { input_tokens: 70, output_tokens: 7 } },
+          },
+        },
+      ],
+    );
+    const read = collect(w);
+    if (!read.ok) throw new Error(read.failure.reason);
+    const followup = read.value.stages.find((s) => s.stage === "followup");
+    expect(followup?.sessions).toBe(1);
+    expect(followup?.models.map((m) => m.model).sort()).toEqual([
+      "gpt-5.6-terra",
+      "gpt-6.2-sol",
+    ]);
+    expect(
+      read.value.stages
+        .find((s) => s.stage === "interactive")
+        ?.models.map((m) => m.model),
+    ).not.toContain("gpt-5.6-terra");
+  });
+
+  it("leaves out what does not read, counts it and hands on its path and cause, and makes the report", () => {
+    const w = world();
+    // A receipt whose weights are not a list, one whose weight has no reason, one with no readable start.
+    receipt(w, NOW - 3 * HOUR, "broken" as never);
+    receipt(w, NOW - 2 * HOUR, [
+      { account: "claude-a", configured: 1, effective: 1 } as never,
+    ]);
+    const odd = join(w.root, "receipts", isoFromMs(NOW).slice(0, 10));
+    const name = `${newRunId(Temporal.Instant.fromEpochMilliseconds(NOW - HOUR))}.json`;
+    writeFileSync(
+      join(odd, name),
+      JSON.stringify({
+        version: 1,
+        runId: name.slice(0, -5),
+        startedAt: "yesterday",
+        finishedAt: "x",
+        completed: true,
+        apply: true,
+        exitStatus: 0,
+        repos: [],
+        accountWeights: [],
+      }),
+    );
+    record(w, { id: "torn-exit", createdAt: isoFromMs(NOW - 2 * HOUR) });
+    record(w, { id: "torn-sessions", createdAt: isoFromMs(NOW - 2 * HOUR) });
+    const db = stateDb(w.root);
+    db.query("UPDATE launches SET exit = ? WHERE id = ?").run(
+      "{torn",
+      "torn-exit",
+    );
+    db.query("UPDATE launches SET sessions = ? WHERE id = ?").run(
+      "[{",
+      "torn-sessions",
+    );
+    db.query(
+      "UPDATE account_startup SET death_history = ? WHERE vendor = 'codex'",
+    ).run("not json");
+    const items: UnreadItem[] = [];
+    const read = collect(w, [], (item) => items.push(item));
+    if (!read.ok) throw new Error(read.failure.reason);
+    expect(read.value.unread).toEqual({
+      receipts: 3,
+      launchRecords: 2,
+      startupRows: 1,
+      sessionFiles: 0,
+    });
+    expect(read.value.accounts[1]?.startup).toBeNull();
+    expect(items.map((i) => i.kind).sort()).toEqual([
+      "launchRecords",
+      "launchRecords",
+      "receipts",
+      "receipts",
+      "receipts",
+      "startupRows",
+    ]);
+    expect(items.every((i) => i.path.length > 0 && i.cause.length > 0)).toBe(
+      true,
+    );
+    expect(items.map((i) => i.cause).join(" ")).toContain("torn-exit");
+    // The launches that read still count; the torn ones do not.
+    expect(read.value.coupling.pickups).toBe(1);
+    expect(JSON.stringify(read.value)).not.toContain(w.home);
+  });
+
+  it("keeps the cause when the state does not read", () => {
+    const w = world();
+    rmSync(join(w.root, "state.sqlite"), { force: true });
+    mkdirSync(join(w.root, "state.sqlite"), { recursive: true });
+    const read = collect(w);
+    expect(read.ok).toBe(false);
+    expect(!read.ok && read.failure.cause).toBeDefined();
   });
 
   it("carries no credential, prompt text or markup from a transcript into the JSON or the page", () => {
@@ -628,6 +794,28 @@ describe("the capacity collector", () => {
       expect(output).not.toContain("onerror");
       expect(output).not.toContain("a@example.com");
     }
+  });
+});
+
+describe("reading a session file", () => {
+  it("reports a file that does not read, and lets a reader's throw through as the defect it is", () => {
+    const dir = mkdtempSync(join(tmpdir(), "lines-"));
+    roots.push(dir);
+    const missing = forEachLine(join(dir, "gone.jsonl"), () => undefined);
+    expect(missing).toMatchObject({
+      ok: false,
+      failure: { code: "unreadable" },
+    });
+    const path = join(dir, "s.jsonl");
+    writeFileSync(path, "a\nb\nc\n");
+    const seen: string[] = [];
+    expect(forEachLine(path, (line) => seen.push(line)).ok).toBe(true);
+    expect(seen).toEqual(["a", "b", "c"]);
+    expect(() =>
+      forEachLine(path, () => {
+        throw new Error("a reader bug");
+      }),
+    ).toThrow("a reader bug");
   });
 });
 
@@ -703,8 +891,25 @@ describe("jig dispatch capacity", () => {
           stderr: "pipe",
         },
       );
+    const db = join(w.root, "state.sqlite");
+    const bytes = readFileSync(db);
+    const mtime = statSync(db).mtimeMs;
+    // A wall whose reset has passed: a tick would remove it; the report leaves it.
+    const expired = join(w.root, "walls", "claude-a", "1-expired.json");
+    mkdirSync(join(expired, ".."), { recursive: true });
+    writeFileSync(
+      expired,
+      JSON.stringify({
+        account: "claude-a",
+        resetAt: isoFromMs(NOW - DAY),
+        source: "test",
+      }),
+    );
     const ok = run("--days", "30", "--json");
     expectSpawnExit(ok, 0);
+    expect(readFileSync(db).equals(bytes)).toBe(true);
+    expect(statSync(db).mtimeMs).toBe(mtime);
+    expect(existsSync(expired)).toBe(true);
     const report = JSON.parse(ok.stdout.toString());
     expect(validateSnapshot(report).ok).toBe(true);
     expect(report.accounts.map((a: { name: string }) => a.name)).toEqual([

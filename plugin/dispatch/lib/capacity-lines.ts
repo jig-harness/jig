@@ -26,6 +26,15 @@ function anatomy(a: TokenAnatomy): string {
   return `${tokens(anatomyTotal(a))} (uncached ${tokens(a.uncached)}, cache write ${tokens(a.cacheWrite)}, cache read ${tokens(a.cacheRead)}, output ${tokens(a.output)}, reasoning ${tokens(a.reasoning)})`;
 }
 
+function spend(a: AccountTelemetry): string {
+  const spent = a.quota.spentInWindow;
+  if (spent !== null)
+    return `; ${tokens(spent.tokens)} spent since its ${spent.window} window opened`;
+  return a.quota.spendGap === null || a.quota.spendGap === "no-reading"
+    ? ""
+    : `; spend in its window unknown (${a.quota.spendGap})`;
+}
+
 function quota(a: AccountTelemetry): string {
   const parts: string[] = [];
   for (const w of a.quota.reading?.windows ?? [])
@@ -33,7 +42,7 @@ function quota(a: AccountTelemetry): string {
       `${w.name} ${w.usedPercent}%${w.windowMinutes === null ? "" : ` of ${w.windowMinutes} min`}`,
     );
   if (a.quota.wall !== null) parts.push(`walled until ${a.quota.wall.resetAt}`);
-  return parts.length === 0 ? "no reading" : parts.join(", ");
+  return (parts.length === 0 ? "no reading" : parts.join(", ")) + spend(a);
 }
 
 function accountLine(a: AccountTelemetry): string {
@@ -89,10 +98,10 @@ export function capacityLines(s: CapacitySnapshot): string[] {
     s.findings.length === 0 ? "findings: none" : "findings:",
     ...s.findings.map(findingLine),
   );
-  const { receipts, launchRecords, sessionFiles } = s.unread;
-  if (receipts + launchRecords + sessionFiles > 0)
+  const { receipts, launchRecords, startupRows, sessionFiles } = s.unread;
+  if (receipts + launchRecords + startupRows + sessionFiles > 0)
     lines.push(
-      `incomplete: ${receipts} receipt(s), ${launchRecords} launch record(s) and ${sessionFiles} session file(s) did not read and are left out`,
+      `incomplete: ${receipts} receipt(s), ${launchRecords} launch record(s), ${startupRows} startup row(s) and ${sessionFiles} session file(s) or directories did not read and are left out`,
     );
   return lines;
 }

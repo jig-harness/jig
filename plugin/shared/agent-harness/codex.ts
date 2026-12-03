@@ -257,6 +257,7 @@ const capabilities: HarnessCapabilities = {
   structuredQuestion: false,
   usage: true,
   classifyStop: false,
+  telemetry: true,
 };
 
 const NOT_SUPPLIED = (operation: string) =>

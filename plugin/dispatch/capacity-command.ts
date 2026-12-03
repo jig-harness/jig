@@ -17,6 +17,7 @@ import {
   type ValueParser,
 } from "../shared/vendor/optique.mjs";
 import { capacityLines } from "./lib/capacity-lines.ts";
+import { unreadPrinter } from "./lib/capacity-unread.ts";
 import {
   CAPACITY_DAYS,
   type CapacityOptions,
@@ -80,10 +81,16 @@ export function capacityMain(
   ) => ReturnType<typeof collectCapacity> = collectCapacity,
   print: (line: string) => void = console.log,
 ): number {
+  // What did not read goes to standard error, path and cause; the report counts it.
+  const printer = unreadPrinter((line) =>
+    console.error(`jig dispatch capacity: ${line}`),
+  );
   const read = collect({
     reviewDatabases: options.reviewDatabases,
+    onUnread: printer.onUnread,
     ...(options.days === undefined ? {} : { days: options.days }),
   });
+  printer.finish();
   if (!read.ok) {
     console.error(`jig dispatch capacity: ${read.failure.reason}`);
     return 1;

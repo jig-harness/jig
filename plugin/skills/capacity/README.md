@@ -11,10 +11,11 @@ receipts, the machine file and every session's transcript, and a model
 asked to read the transcripts reads them differently each time.
 
 **What it looks like with it.** `jig dispatch capacity` reads those
-records the same way every time and prints one report; `/jig:capacity`
-turns the report into an offline page where a person scales development
-throughput and edits the account mix, against plan prices, seat limits and
-a budget.
+records the same way every time and prints one report, the
+[capacity snapshot](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md); `/jig:capacity` turns the report into an offline
+page where a person scales development throughput and edits the account
+mix, against the [plan catalog](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md)'s prices, seat limits and terms and a
+budget.
 
 The agent's steps are in [SKILL.md](SKILL.md).
 
@@ -26,11 +27,15 @@ jig dispatch capacity [--days N] [--ai-review-db PATH]... [--json]
 
 - `--days`: the window, ending now; 14 by default.
 - `--ai-review-db`: an external reviewer's
-  [review-usage export](references/review-usage-schema.md), repeatable.
+  [review-usage export](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md), repeatable; its schema is in
+  [the reference](references/review-usage-schema.md).
 - `--json`: the `capacity-snapshot/v1` report; without it, a summary.
 
-It exits 0 with the report, 1 when an input did not read (the message
-names it), 2 on a command line it cannot act on. It is read-only: the
+It exits 0 with the report, 1 when an input it cannot do without did not
+read (the message names it), 2 on a command line it cannot act on. An
+input it can do without (a receipt, a launch record, a session file or
+directory, a review row) is left out, counted in the report's `unread` or
+`rowsLeftOut`, and named on standard error with its cause. It is read-only: the
 state database is opened read-only, the dispatcher's walls are read
 without removing a passed one, and no call leaves the machine. The
 collector is a function another program can import:
@@ -44,18 +49,22 @@ collector is a function another program can import:
 | Safety ceiling, wall, manual 0 | the tick receipts' account weights: the share of ticks whose reason said the account was at its safety ceiling, walled, or weighted 0 |
 | Startup fault | the state database's account startup rows: a sign-in or startup-breaker fault and the quick deaths since the account last worked |
 | Quota reading | the newest reading the account's program recorded in its own session files (Codex records its rate limits there), and a wall the dispatcher recorded that still stands |
-| Token anatomy, models | each session file the account's agent harness lists, read through its `telemetry` operation ([ADR-0026](https://github.com/jig-harness/jig/blob/main/docs/adr/ADR-0026-the-agent-harness-is-an-interface.md)) |
-| Coupling, concurrency | the launch records: each stage's launches per pickup, and how many launches ran at once, sampled every 5 minutes |
+| Spend in the quota window | the account's tokens from when the reading's weekly window opened (its reset less a week) to the reading; unknown when the window has closed since, opened before the report's window, or there is no weekly reading |
+| [Token anatomy](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md), models | each session file the account's [agent harness](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md) lists, read through its `telemetry` operation ([ADR-0026](https://github.com/jig-harness/jig/blob/main/docs/adr/ADR-0026-the-agent-harness-is-an-interface.md)) |
+| [Coupling ratios](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md), concurrency | the launch records: each stage's launches per pickup, and how many launches ran at once, sampled every 5 minutes |
 | `ai-review` | the review-usage exports given |
 
 A session's tokens go to the stage of the launch that names it (a pickup's
-or follow-up's own session, a drive's round passes, with their subagents);
-a session on a dispatch account that no launch names is `interactive`. Where
+or follow-up's own session, a drive's round passes, with their subagents,
+and a Codex subagent's rollout, which names the session it was started
+from); a session on a dispatch account that no launch names is
+`interactive`. Where
 several accounts' directories share one session store, a session counts
 toward its launch's account, and an unlaunched one toward no account. A
 harness that keeps its sessions where no file names them (OpenCode keeps
 them in a database) leaves the account's tokens unread, and the report says
-so (`telemetryGap`); its launches and hours still count.
+so (`telemetryGap`); its launches and hours still count. A listing that
+reached its bound on entries says `truncated`.
 
 ### The report
 
@@ -65,14 +74,15 @@ existing one is a new schema.
 | Field | What it holds |
 | --- | --- |
 | `window` | `since`, `until`, `days` |
-| `accounts[]` | `name`, `harness`, `launches`, `agentHoursPerDay`, `tokens`, `ticks`, `safetyCeilingPct`, `wallHitPct`, `manualZeroPct`, `startup`, `quota` (`reading`, `wall`), `telemetryGap` |
+| `accounts[]` | `name`, `harness`, `launches`, `agentHoursPerDay`, `tokens`, `ticks`, `safetyCeilingPct`, `wallHitPct`, `manualZeroPct`, `startup`, `quota` (`reading`, `wall`, `spentInWindow`, `spendGap`), `telemetryGap` |
 | `stages[]` | `stage` (`pickup`, `rearm`, `followup`, `steward`, `takeover`, `interactive`, `ai-review` with `tier`), `launches`, `sessions`, `launchesWithoutUsage`, `tokens`, `cacheHitPct`, `models[]` (`model`, `tier`, `tokens`, `sharePct`) |
 | `reviewSources[]` | each export's `source`, `reviews`, `rowsLeftOut` |
 | `coupling` | `pickups`, `rearmPerPickup`, `followupPerPickup`, `takeoverPerPickup`, `reviewPerPickup`, `concurrency` (`p50` to `p99`, `max`), `openLaunches` |
 | `findings[]` | `kind`, `subject`, `model`, `valuePct`, `thresholdPct` |
-| `unread` | receipts, launch records and session files that did not read |
+| `unread` | receipts, launch records, startup rows and session files or directories that did not read |
 
-`tokens` is a [token anatomy](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md):
+The check before it prints refuses a field the schema does not name, at
+any level. `tokens` is a token anatomy:
 `uncached`, `cacheWrite`, `cacheRead`, `output` (reasoning left out) and
 `reasoning`. A model's `tier` is its M0 tier from Jig's model families, or
 `null` for a model outside them.
@@ -91,7 +101,9 @@ The findings:
 Counts, durations, times, stage and account names, model identifiers and
 numeric utilization only. Every string in the report has one of a few
 shapes the report's check enforces before anything prints it; a model name
-without a model identifier's shape is `unrecognised`. No prompt, file
+without a model identifier's shape, or shaped like a credential (`sk-…`, a
+cloud access key id, a long unbroken run of letters and digits), is
+`unrecognised`, and a review export's `source` cannot hold an `@`. No prompt, file
 content or credential from a transcript or an export reaches the report or
 the page.
 
@@ -107,15 +119,23 @@ the tests run.
 
 - **Workload anatomy**: each stage's tokens by what they bill as, its cache
   hit and its model tiers.
-- **Scenario**: a development multiplier (0.75× to 2.5×) scales the
-  stages a pickup brings (re-arms, follow-ups, takeovers, reviews) by the
-  measured ratios and holds steward and interactive work. Each tier's
-  demand is served only by the plans that cover it; the page shows each
-  tier's surplus or deficit, the largest multiplier the mix sustains and
-  the bottleneck above it.
+- **Incomplete**: what the report could not read, when anything; the
+  scenario's results are then marked partial.
+- **Scenario**: a development multiplier (0.75× to 2.5×) multiplies the
+  measured tokens of pickups and of the stages a pickup brings (re-arms,
+  follow-ups, takeovers, reviews), and holds steward and interactive work
+  as measured. Each tier's demand is served only by the plans that cover
+  it; the page shows each tier's surplus or deficit, the largest
+  multiplier the mix sustains, in hundredths, and the bottleneck above it:
+  the plans whose capacity runs out, the tier of the work filling most of
+  them and the stage bringing most of that work.
+- **Starting mix**: each account on the plan the catalog names for it.
+  Where neither the catalog nor the user gives a plan's weekly tokens, an
+  account with a weekly quota reading gets an estimate: its spend in that
+  window over the share the reading says is used, unknown under 5%.
 - **Guardrails**: the monthly cost against a budget, a plan's seat limit
   per person and the terms its vendor states, an account holding most of a
-  tier's capacity, and the catalog's traps for a model on a plan.
+  tier's capacity, and the catalog's [traps](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md) for a model on a plan.
 
 ### The catalog
 

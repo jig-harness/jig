@@ -112,5 +112,6 @@ export const fakeHarness: AgentHarness = {
     structuredQuestion: false,
     usage: false,
     classifyStop: false,
+    telemetry: false,
   },
 };

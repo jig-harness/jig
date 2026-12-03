@@ -73,7 +73,7 @@
     color: var(--text-primary);
     font: 15px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
   }
-  .wrap { max-width: 1100px; margin: 0 auto; padding: 20px 16px 48px; }
+  .wrap { max-width: 1240px; margin: 0 auto; padding: 20px 16px 48px; }
   h1 { font-size: 1.5rem; margin: 0 0 4px; }
   h2 { font-size: 1.1rem; margin: 0 0 10px; }
   section {
@@ -124,6 +124,11 @@
   .ok { color: var(--good); }
   a { color: var(--accent); }
   .src { font-size: 0.8rem; margin-left: 4px; }
+  td.models { white-space: normal; text-align: left; min-width: 190px; }
+  .models div { font-size: 0.8rem; color: var(--text-secondary); margin-top: 3px; }
+  .notice { border-color: var(--warn); }
+  .notice h2 { color: var(--warn); }
+  .partial { display: block; color: var(--warn); font-size: 0.85rem; font-weight: 500; margin-top: 2px; }
 </style>
 </head>
 <body>
@@ -132,6 +137,11 @@
     <h1>Dispatch capacity</h1>
     <p id="window" class="muted"></p>
   </header>
+  <section id="incomplete" class="notice" hidden>
+    <h2>Incomplete</h2>
+    <p class="note">The report could not read everything; what it left out is not in the numbers below, and the scenario's results are partial.</p>
+    <ul id="gaps" class="list"></ul>
+  </section>
   <section>
     <h2>Findings</h2>
     <ul id="findings" class="list"></ul>
@@ -153,7 +163,7 @@
   </section>
   <section>
     <h2>Scenario</h2>
-    <p class="note">Scale development (pickup) throughput: rearm, follow-up, takeover and review work scale with it by the measured ratios; steward and interactive work stay as measured. Each tier's demand is served by the plans that cover it.</p>
+    <p class="note">Scale development (pickup) throughput: the tokens of pickups and of the work they bring (re-arms, follow-ups, takeovers, reviews) are multiplied by it; steward and interactive work stay as measured. Each tier's demand is served by the plans that cover it.</p>
     <div class="controls">
       <label><span>Development throughput <output id="multOut"></output></span>
         <input type="range" id="mult" min="0.75" max="2.5" step="0.05" value="1">
@@ -224,7 +234,8 @@ function money(n, cur) { return n === null ? "unknown" : n.toFixed(2) + " " + cu
 function total(t) { return t.uncached + t.cacheWrite + t.cacheRead + t.output + t.reasoning; }
 function row(cells, header) {
   return el("tr", null, cells.map(function (c) {
-    return c instanceof Node ? el(header ? "th" : "td", null, [c]) : el(header ? "th" : "td", { text: String(c) });
+    var attrs = c instanceof Element && c.getAttribute("data-cell") === "models" ? { class: "models" } : null;
+    return c instanceof Node ? el(header ? "th" : "td", attrs, [c]) : el(header ? "th" : "td", { text: String(c) });
   }));
 }
 function sourceLink(s) {
@@ -242,7 +253,15 @@ function tierBar(models) {
   return bar;
 }
 
+function renderGaps() {
+  var gaps = snapshotGaps(snapshot);
+  var list = clear(document.getElementById("gaps"));
+  gaps.forEach(function (g) { list.appendChild(el("li", { text: g })); });
+  document.getElementById("incomplete").hidden = gaps.length === 0;
+}
+
 function renderStatic() {
+  renderGaps();
   document.getElementById("window").textContent =
     snapshot.window.days + " days from " + snapshot.window.since + " to " + snapshot.window.until + "; report made " + snapshot.generatedAt;
   var findings = clear(document.getElementById("findings"));
@@ -256,17 +275,17 @@ function renderStatic() {
     findings.appendChild(el("li", { text: text }));
   });
   var stages = clear(document.getElementById("stages"));
-  stages.appendChild(row(["Stage", "Launches", "Sessions", "Tokens", "Uncached", "Cache write", "Cache read", "Output", "Reasoning", "Cache hit", "Tiers", "Top model"], true));
+  stages.appendChild(row(["Stage", "Launches", "Sessions", "Tokens", "Uncached", "Cache write", "Cache read", "Output", "Reasoning", "Cache hit", "Tiers and models"], true));
   snapshot.stages.forEach(function (s) {
-    var top = s.models[0];
+    var models = el("div", { "data-cell": "models" }, [tierBar(s.models)]);
+    s.models.slice(0, 3).forEach(function (m) { models.appendChild(el("div", { text: m.model + " " + m.sharePct + "%" })); });
     stages.appendChild(row([
       s.tier ? s.stage + " " + s.tier : s.stage,
       s.launches === null ? "–" : s.launches,
       s.sessions,
       fmt(total(s.tokens)), fmt(s.tokens.uncached), fmt(s.tokens.cacheWrite), fmt(s.tokens.cacheRead), fmt(s.tokens.output), fmt(s.tokens.reasoning),
       pct(s.cacheHitPct),
-      tierBar(s.models),
-      top ? top.model + " " + top.sharePct + "%" : "–"
+      models
     ]));
   });
   var legend = clear(document.getElementById("legend"));
@@ -341,10 +360,18 @@ function renderScenario() {
   });
   var headline = clear(document.getElementById("headline"));
   var maxText = result.maxSustainable >= MAX_MULTIPLIER ? "≥ " + MAX_MULTIPLIER + "×" : result.maxSustainable.toFixed(2) + "×";
-  [["Max sustainable dev multiplier", maxText + (result.complete ? "" : " (some capacity unknown)")],
-   ["Primary bottleneck", result.bottleneck ? result.bottleneck.tier + " tier, most from " + result.bottleneck.stage : "none"],
+  var b = result.bottleneck;
+  var bottleneckText = b === null ? "none up to " + MAX_MULTIPLIER + "×"
+    : b.pool.length === 0 ? "no plan covers the " + b.tier + " tier (most from " + b.stage + ")"
+    : b.pool.join(", ") + " run out, filled mostly by " + b.tier + " work, most from " + b.stage;
+  [["Max sustainable dev multiplier", maxText],
+   ["Primary bottleneck", bottleneckText],
    ["Monthly cost", money(result.monthlyCost, scenario.budgetCurrency)]
-  ].forEach(function (p) { headline.appendChild(el("div", null, [el("dt", { text: p[0] }), el("dd", { text: p[1] })])); });
+  ].forEach(function (p) {
+    var dd = el("dd", { text: p[1] });
+    if (!result.complete) dd.appendChild(el("span", { class: "partial", text: "partial: some capacity, prices or inputs unknown" }));
+    headline.appendChild(el("div", null, [el("dt", { text: p[0] }), dd]));
+  });
   var tiers = clear(document.getElementById("tiers"));
   tiers.appendChild(row(["Tier", "Demand a week", "Served", "Deficit", "Capacity left"], true));
   result.tiers.forEach(function (t) {

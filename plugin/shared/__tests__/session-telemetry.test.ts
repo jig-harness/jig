@@ -5,6 +5,8 @@
  */
 import { afterEach, describe, expect, it } from "bun:test";
 import {
+  chmodSync,
+  type Dirent,
   mkdirSync,
   mkdtempSync,
   rmSync,
@@ -13,7 +15,8 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { harnessNamed } from "../agent-harness/index.ts";
+import { harnesses, harnessNamed } from "../agent-harness/index.ts";
+import { fakeHarness } from "./fake-harness.ts";
 import {
   claudeCodeSessionFiles,
   codexSessionFiles,
@@ -24,6 +27,7 @@ import {
   openCodeTelemetryReader,
 } from "../agent-harness/session-telemetry.ts";
 import { modelLabel } from "../agent-harness/token-anatomy.ts";
+import { byPlatform } from "../../../lib/test-helpers/windows-skip.ts";
 import { forEachDirEntry } from "../../skills/drive-pr/scripts/lib/quota/types.ts";
 
 const T0 = Date.parse("2026-11-20T10:00:00.000Z");
@@ -88,8 +92,10 @@ describe("Claude Code's telemetry reader", () => {
           reasoning: 0,
         },
       },
+      byMinute: new Map([[T0 / 60_000, 3_372]]),
       requests: 2,
       quota: null,
+      parentSession: null,
     });
   });
 
@@ -161,8 +167,10 @@ describe("Codex's telemetry reader", () => {
           reasoning: 20,
         },
       },
+      byMinute: new Map([[T0 / 60_000, 1_050]]),
       requests: 1,
       quota: null,
+      parentSession: null,
     });
   });
 
@@ -218,6 +226,42 @@ describe("Codex's telemetry reader", () => {
   });
 });
 
+describe("a Codex subagent's rollout", () => {
+  const CHILD = "01a23b98-0000-4000-8000-000000000001";
+  const PARENT = "01a23b96-0000-4000-8000-000000000002";
+  it("names the session it was started from, by its root or by the parent's record after its own", () => {
+    const byRoot = read(codexTelemetryReader(WINDOW), [
+      {
+        type: "session_meta",
+        timestamp: at(0),
+        payload: { id: CHILD, session_id: PARENT },
+      },
+    ]) as { parentSession: string | null };
+    expect(byRoot.parentSession).toBe(PARENT);
+    const byLater = read(codexTelemetryReader(WINDOW), [
+      {
+        type: "session_meta",
+        timestamp: at(0),
+        payload: { id: CHILD, session_id: CHILD },
+      },
+      {
+        type: "session_meta",
+        timestamp: at(0),
+        payload: { id: PARENT, session_id: PARENT },
+      },
+    ]) as { parentSession: string | null };
+    expect(byLater.parentSession).toBe(PARENT);
+    const own = read(codexTelemetryReader(WINDOW), [
+      {
+        type: "session_meta",
+        timestamp: at(0),
+        payload: { id: PARENT, session_id: PARENT },
+      },
+    ]) as { parentSession: string | null };
+    expect(own.parentSession).toBeNull();
+  });
+});
+
 describe("Codex's running total going down", () => {
   it("reads a total that went down as a total that started again", () => {
     const result = read(codexTelemetryReader(WINDOW), [
@@ -255,8 +299,10 @@ describe("OpenCode's telemetry reader", () => {
           reasoning: 2,
         },
       },
+      byMinute: new Map(),
       requests: 1,
       quota: null,
+      parentSession: null,
     });
   });
 });
@@ -270,12 +316,22 @@ describe("model labels", () => {
     expect(modelLabel(null)).toBe("unknown");
     expect(modelLabel("<script>alert(1)</script>")).toBe("unrecognised");
     expect(modelLabel("sk-ant-api03 secret value")).toBe("unrecognised");
+    expect(modelLabel("sk-proj-abc123")).toBe("unrecognised");
+    expect(modelLabel("AKIAIOSFODNN7EXAMPLE")).toBe("unrecognised");
+    expect(modelLabel("ghp_0123456789abcdef")).toBe("unrecognised");
+    expect(modelLabel("a8f5f167f44f4964e6c998dee827110c")).toBe("unrecognised");
+    expect(modelLabel("claude-sonnet-5-5-20261001")).toBe(
+      "claude-sonnet-5-5-20261001",
+    );
+    expect(modelLabel("gpt-6.2-sol")).toBe("gpt-6.2-sol");
   });
 });
 
 describe("where the session files are", () => {
   const roots: string[] = [];
+  const locked: string[] = [];
   afterEach(() => {
+    for (const dir of locked.splice(0)) chmodSync(dir, 0o700);
     for (const root of roots.splice(0))
       rmSync(root, { recursive: true, force: true });
   });
@@ -297,10 +353,9 @@ describe("where the session files are", () => {
     file(join(project, `${S2}.jsonl`), T0 - 1_000);
     file(join(project, "notes.jsonl"), T0 + 1_000);
     const listed = claudeCodeSessionFiles(dir, T0, forEachDirEntry);
-    expect(listed.ok && listed.value.map((f) => f.session).sort()).toEqual([
-      S1,
-      S1,
-    ]);
+    expect(
+      listed.ok && listed.value.files.map((f) => f.session).sort(),
+    ).toEqual([S1, S1]);
   });
 
   it("lists Codex's rollouts by day and archived", () => {
@@ -333,15 +388,64 @@ describe("where the session files are", () => {
       T0 + 1_000,
     );
     const listed = codexSessionFiles(dir, T0, forEachDirEntry, T0 + 3_600_000);
-    expect(listed.ok && listed.value.map((f) => f.session).sort()).toEqual([
-      S1,
-      S2,
-    ]);
+    expect(
+      listed.ok && listed.value.files.map((f) => f.session).sort(),
+    ).toEqual([S1, S2]);
+  });
+
+  it("goes on past a directory or file that does not read, and says so, and says when it reached its bound", () => {
+    const dir = mkdtempSync(join(tmpdir(), "claude-partial-"));
+    roots.push(dir);
+    const projects = join(dir, "projects");
+    file(join(projects, "a-broken", `${S1}.jsonl`), T0 + 1_000);
+    file(join(projects, "b-locked", `${S1}.jsonl`), T0 + 1_000);
+    file(join(projects, "c-fine", `${S2}.jsonl`), T0 + 1_000);
+    // Listed but not searchable: each file's time does not read.
+    chmodSync(join(projects, "b-locked"), 0o600);
+    locked.push(join(projects, "b-locked"));
+    const walk: Parameters<typeof claudeCodeSessionFiles>[2] = (
+      path,
+      onEntry,
+    ) => {
+      if (path.endsWith("a-broken")) return false;
+      // In name order, so the broken project comes before the others.
+      const entries: Dirent[] = [];
+      const read = forEachDirEntry(path, (entry) => entries.push(entry) > 0);
+      entries.sort((x, y) => x.name.localeCompare(y.name));
+      for (const entry of entries) if (!onEntry(entry)) break;
+      return read;
+    };
+    const listed = claudeCodeSessionFiles(dir, T0, walk);
+    if (!listed.ok) throw new Error("not listed");
+    const reason =
+      "a directory's mode does not deny reading a file's time on Windows";
+    expect(listed.value.files.map((f) => f.session).sort()).toEqual(
+      byPlatform(reason, { windows: [S1, S2], posix: [S2] }),
+    );
+    expect(listed.value.unread.map((u) => u.path).sort()).toEqual(
+      byPlatform(reason, {
+        windows: [join(projects, "a-broken")],
+        posix: [
+          join(projects, "a-broken"),
+          join(projects, "b-locked", `${S1}.jsonl`),
+        ],
+      }),
+    );
+    expect(listed.value.unread.every((u) => u.cause.length > 0)).toBe(true);
+    expect(listed.value.truncated).toBe(false);
+    const bounded = claudeCodeSessionFiles(dir, T0, forEachDirEntry, 2);
+    expect(bounded.ok && bounded.value.truncated).toBe(true);
   });
 
   it("is supplied by Claude Code and Codex, and refused by OpenCode, which keeps its sessions in a database", () => {
-    expect(harnessNamed("claude")?.telemetry).toBeDefined();
-    expect(harnessNamed("codex")?.telemetry).toBeDefined();
+    // A harness declares the operation in its capabilities exactly when it has the member.
+    for (const harness of harnesses())
+      expect(harness.capabilities.telemetry).toBe(
+        harness.telemetry !== undefined,
+      );
+    expect(fakeHarness.capabilities.telemetry).toBe(false);
+    expect(harnessNamed("claude")?.capabilities.telemetry).toBe(true);
+    expect(harnessNamed("codex")?.capabilities.telemetry).toBe(true);
     const opencode = harnessNamed("opencode")?.telemetry;
     expect(
       opencode?.sessionFiles("/nowhere", 0, forEachDirEntry),

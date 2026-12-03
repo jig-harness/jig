@@ -7,6 +7,7 @@ import { describe, expect, it } from "bun:test";
 import type { SessionTelemetry } from "../../shared/agent-harness/port.ts";
 import type { TokenAnatomy } from "../../shared/agent-harness/token-anatomy.ts";
 import { validateSnapshot } from "../../shared/capacity/validate.ts";
+import { isoFromMs } from "../../shared/time.ts";
 import {
   buildCapacitySnapshot,
   type CapacityFacts,
@@ -15,6 +16,7 @@ import {
   percentile,
   type ReviewRow,
   type SessionFacts,
+  windowSpend,
 } from "../lib/capacity-core.ts";
 
 const HOUR = 3_600_000;
@@ -33,8 +35,15 @@ const tokens = (
 function telemetry(
   byModel: Record<string, TokenAnatomy>,
   quota: SessionTelemetry["quota"] = null,
+  byMinute: Map<number, number> = new Map(),
 ): SessionTelemetry {
-  return { byModel, requests: Object.keys(byModel).length, quota };
+  return {
+    byModel,
+    byMinute,
+    requests: Object.keys(byModel).length,
+    quota,
+    parentSession: null,
+  };
 }
 
 function launch(fields: Partial<LaunchFacts>): LaunchFacts {
@@ -63,7 +72,7 @@ function facts(fields: Partial<CapacityFacts> = {}): CapacityFacts {
     sessions: [],
     reviews: [],
     reviewSources: [],
-    unread: { receipts: 0, launchRecords: 0, sessionFiles: 0 },
+    unread: { receipts: 0, launchRecords: 0, startupRows: 0, sessionFiles: 0 },
     ...fields,
   };
 }
@@ -194,12 +203,124 @@ describe("per-account metrics", () => {
     expect(alpha?.quota).toEqual({
       reading: null,
       wall: { resetAt: "2026-11-30T05:00:00.000Z", refusal: null },
+      spentInWindow: null,
+      spendGap: "no-reading",
     });
     expect(alpha?.tokens).toEqual(tokens(10, 20, 70, 5, 1));
   });
 
   it("is a valid capacity-snapshot/v1 report", () => {
     expect(validateSnapshot(report).ok).toBe(true);
+  });
+});
+
+describe("an account's spend in its weekly quota window", () => {
+  const WEEK = 7 * DAY;
+  const reading = (resetsAt: number, observedAt: number, minutes = 10_080) => ({
+    observedAt: isoFromMs(observedAt),
+    plan: null,
+    windows: [
+      {
+        name: "primary",
+        usedPercent: 20,
+        windowMinutes: minutes,
+        resetsAt: isoFromMs(resetsAt),
+      },
+    ],
+  });
+  const wide = {
+    window: { sinceMs: NOW - 14 * DAY, untilMs: NOW },
+    nowMs: NOW,
+  };
+  const minute = (ms: number) => ms / 60_000;
+
+  it("counts the tokens from the window's opening to the reading, not the report's average", () => {
+    // The window opened six hours before the reading; the account spent 900 before it and 100 since.
+    const opened = NOW - 6 * HOUR;
+    const report = buildCapacitySnapshot(
+      facts({
+        window: wide.window,
+        sessions: [
+          {
+            session: "s",
+            foundUnder: ["beta"],
+            telemetry: telemetry(
+              { m: tokens(1_000, 0, 0, 0) },
+              reading(opened + WEEK, NOW - HOUR),
+              new Map([
+                [minute(opened - 3 * DAY), 900],
+                [minute(opened + HOUR), 60],
+                [minute(NOW - 2 * HOUR), 40],
+                // After the reading: not what its share stands for.
+                [minute(NOW - 30 * 60_000), 7],
+              ]),
+            ),
+          },
+        ],
+      }),
+    );
+    expect(report.accounts[1]?.quota).toMatchObject({
+      spentInWindow: {
+        window: "primary",
+        openedAt: isoFromMs(opened),
+        tokens: 100,
+      },
+      spendGap: null,
+    });
+    expect(validateSnapshot(report).ok).toBe(true);
+  });
+
+  it("is unknown for a stale reading, a window that opened before the data, or no weekly window", () => {
+    const spend = (r: ReturnType<typeof reading>) =>
+      windowSpend(r, { window: WINDOW, nowMs: NOW }, () => 1);
+    expect(spend(reading(NOW - HOUR, NOW - 2 * HOUR)).spendGap).toBe("stale");
+    expect(spend(reading(NOW + 4 * DAY, NOW - HOUR)).spendGap).toBe(
+      "before-data",
+    );
+    expect(spend(reading(NOW + HOUR, NOW - HOUR, 300)).spendGap).toBe(
+      "no-window",
+    );
+    expect(
+      windowSpend(null, { window: WINDOW, nowMs: NOW }, () => 1).spendGap,
+    ).toBe("no-reading");
+    expect(spend(reading(NOW + 6.5 * DAY, NOW - HOUR))).toEqual({
+      spentInWindow: {
+        window: "primary",
+        openedAt: isoFromMs(NOW - 0.5 * DAY),
+        tokens: 1,
+      },
+      spendGap: null,
+    });
+  });
+});
+
+describe("validated output", () => {
+  it("refuses a field the schema does not name, at any level", () => {
+    const report = buildCapacitySnapshot(facts({}));
+    expect(validateSnapshot(report).ok).toBe(true);
+    const extra = JSON.parse(JSON.stringify(report));
+    extra.note = "hello";
+    expect(validateSnapshot(extra)).toMatchObject({
+      ok: false,
+      failure: { reason: expect.stringContaining("snapshot.note") },
+    });
+    const email = JSON.parse(JSON.stringify(report));
+    email.accounts[0].email = "person@example.com";
+    expect(validateSnapshot(email)).toMatchObject({
+      ok: false,
+      failure: { reason: expect.stringContaining("accounts[0].email") },
+    });
+    const deep = JSON.parse(JSON.stringify(report));
+    deep.stages[0].tokens.extra = 1;
+    expect(validateSnapshot(deep).ok).toBe(false);
+    const keyed = JSON.parse(JSON.stringify(report));
+    keyed.stages[0].models.push({
+      model: "sk-proj-abcdef",
+      tier: null,
+      tokens: tokens(0, 0, 0, 0),
+      sharePct: 0,
+    });
+    expect(validateSnapshot(keyed).ok).toBe(false);
   });
 });
 

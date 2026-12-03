@@ -30,6 +30,7 @@ import { isoFromMs, parseMs } from "../time.ts";
 import type { QuotaReading, SessionTelemetry } from "./port.ts";
 import {
   addToModel,
+  anatomyTotal,
   modelLabel,
   type TokenAnatomy,
   tokenCount,
@@ -64,12 +65,32 @@ function inWindow(ms: number, window: Window): boolean {
   return Number.isFinite(ms) && ms >= window.sinceMs && ms < window.untilMs;
 }
 
+const MINUTE_MS = 60_000;
+
+/** Add `tokens` to the minute `atMs` falls in. */
+function addToMinute(
+  byMinute: Map<number, number>,
+  atMs: number,
+  tokens: TokenAnatomy,
+): void {
+  const minute = Math.floor(atMs / MINUTE_MS);
+  byMinute.set(minute, (byMinute.get(minute) ?? 0) + anatomyTotal(tokens));
+}
+
 function result(
   byModel: Map<string, TokenAnatomy>,
+  byMinute: Map<number, number>,
   requests: number,
   quota: QuotaReading | null,
+  parentSession: string | null = null,
 ): SessionTelemetry {
-  return { byModel: Object.fromEntries(byModel), requests, quota };
+  return {
+    byModel: Object.fromEntries(byModel),
+    byMinute,
+    requests,
+    quota,
+    parentSession,
+  };
 }
 
 /** A Claude Code request's anatomy, from its `message.usage`. */
@@ -97,7 +118,10 @@ function claudeKey(record: Line, message: Line): string | null {
 
 /** Reads one Claude Code transcript's requests in `window`. */
 export function claudeCodeTelemetryReader(window: Window) {
-  const requests = new Map<string, { model: string; anatomy: TokenAnatomy }>();
+  const requests = new Map<
+    string,
+    { model: string; anatomy: TokenAnatomy; atMs: number }
+  >();
   return {
     line(text: string): void {
       // Only an assistant record carries usage; the rest are not parsed.
@@ -109,19 +133,24 @@ export function claudeCodeTelemetryReader(window: Window) {
       if (message === null || usage === null) return;
       if (typeof message.model === "string" && message.model.startsWith("<"))
         return;
-      if (!inWindow(timeOf(record), window)) return;
+      const atMs = timeOf(record);
+      if (!inWindow(atMs, window)) return;
       const key = claudeKey(record, message);
       if (key === null) return;
       requests.set(key, {
         model: modelLabel(message.model),
         anatomy: claudeAnatomy(usage),
+        atMs,
       });
     },
     result(): SessionTelemetry {
       const byModel = new Map<string, TokenAnatomy>();
-      for (const { model, anatomy } of requests.values())
+      const byMinute = new Map<number, number>();
+      for (const { model, anatomy, atMs } of requests.values()) {
         addToModel(byModel, model, anatomy);
-      return result(byModel, requests.size, null);
+        addToMinute(byMinute, atMs, anatomy);
+      }
+      return result(byModel, byMinute, requests.size, null);
     },
   };
 }
@@ -222,61 +251,96 @@ function codexQuota(value: unknown, atMs: number): QuotaReading | null {
   };
 }
 
+/** A Codex session id: a UUID. */
+const CODEX_SESSION =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+
+function sessionId(value: unknown): string | null {
+  const id = typeof value === "string" ? value.toLowerCase() : null;
+  return id !== null && CODEX_SESSION.test(id) ? id : null;
+}
+
+/**
+ * Which session a Codex rollout belongs to, from its `session_meta`
+ * records: the first names the rollout's own session, and a subagent's
+ * names the session it was started from in `session_id` (the root of its
+ * tree) or in a later record that carries the parent's own id.
+ */
+class CodexLineage {
+  private own: string | null = null;
+  parent: string | null = null;
+  meta(payload: Line): void {
+    const id = sessionId(payload.id);
+    if (this.own === null) {
+      this.own = id;
+      const root = sessionId(payload.session_id);
+      if (root !== null && root !== id) this.parent = root;
+      return;
+    }
+    if (this.parent === null && id !== null && id !== this.own)
+      this.parent = id;
+  }
+}
+
+/** The kind of Codex record a line holds, read from its text before it is parsed; `null` for one the reader skips. */
+function codexKind(text: string): "count" | "turn" | "session" | null {
+  if (text.includes('"token_count"')) return "count";
+  if (text.includes('"turn_context"')) return "turn";
+  return text.includes('"session_meta"') ? "session" : null;
+}
+
 /** Reads one Codex rollout's requests in `window`, and its newest quota reading before the window's end. */
 export function codexTelemetryReader(window: Window) {
   const byModel = new Map<string, TokenAnatomy>();
+  const byMinute = new Map<number, number>();
+  const lineage = new CodexLineage();
   let requests = 0;
   let model = modelLabel(null);
   let before: CodexTotal | null = null;
   let quota: QuotaReading | null = null;
   let quotaMs = Number.NEGATIVE_INFINITY;
-  const tokenCountEvent = (record: Line, payload: Line) => {
-    const at = timeOf(record);
-    const info = mapping(payload.info);
+  const count = (at: number, info: Line | null) => {
     const total = mapping(info?.total_token_usage);
-    if (total !== null) {
-      const now = codexTotal(total);
-      const delta = codexDelta(before, now);
-      before = now;
-      if (inWindow(at, window) && delta.input + delta.output > 0) {
-        requests++;
-        const includes = info?.last_usage_includes_reasoning !== false;
-        addToModel(byModel, model, codexAnatomy(delta, includes));
-      }
-    }
-    if (Number.isFinite(at) && at < window.untilMs && at >= quotaMs) {
-      const reading = codexQuota(payload.rate_limits, at);
-      if (reading !== null) {
-        quota = reading;
-        quotaMs = at;
-      }
-    }
+    if (total === null) return;
+    const now = codexTotal(total);
+    const delta = codexDelta(before, now);
+    before = now;
+    if (!inWindow(at, window) || delta.input + delta.output === 0) return;
+    requests++;
+    const tokens = codexAnatomy(
+      delta,
+      info?.last_usage_includes_reasoning !== false,
+    );
+    addToModel(byModel, model, tokens);
+    addToMinute(byMinute, at, tokens);
+  };
+  const read = (at: number, limits: unknown) => {
+    if (!Number.isFinite(at) || at >= window.untilMs || at < quotaMs) return;
+    const reading = codexQuota(limits, at);
+    if (reading === null) return;
+    quota = reading;
+    quotaMs = at;
   };
   return {
     line(text: string): void {
-      const kind = text.includes('"token_count"')
-        ? "count"
-        : text.includes('"turn_context"')
-          ? "turn"
-          : text.includes('"session_meta"')
-            ? "session"
-            : null;
+      const kind = codexKind(text);
       if (kind === null) return;
       const record = parsed(text);
       const payload = mapping(record?.payload);
       if (record === null || payload === null) return;
-      if (kind === "session" && record.type === "session_meta") before = null;
+      if (kind === "session" && record.type === "session_meta") {
+        before = null;
+        lineage.meta(payload);
+      }
       if (kind === "turn" && record.type === "turn_context")
         model = modelLabel(payload.model);
-      if (
-        kind === "count" &&
-        record.type === "event_msg" &&
-        payload.type === "token_count"
-      )
-        tokenCountEvent(record, payload);
+      if (kind !== "count" || payload.type !== "token_count") return;
+      const at = timeOf(record);
+      count(at, mapping(payload.info));
+      read(at, payload.rate_limits);
     },
     result(): SessionTelemetry {
-      return result(byModel, requests, quota);
+      return result(byModel, byMinute, requests, quota, lineage.parent);
     },
   };
 }
@@ -311,7 +375,7 @@ export function openCodeTelemetryReader(_window: Window) {
       addToModel(byModel, modelLabel(part?.modelID ?? null), anatomy);
     },
     result(): SessionTelemetry {
-      return result(byModel, requests, null);
+      return result(byModel, new Map(), requests, null);
     },
   };
 }

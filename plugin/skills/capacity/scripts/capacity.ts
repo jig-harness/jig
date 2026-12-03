@@ -20,6 +20,8 @@ import { validateSnapshot } from "../../../shared/capacity/validate.ts";
 import { jigHome } from "../../../shared/config-layers.ts";
 import { consumerRoot } from "../../../shared/consumer.ts";
 import { collectCapacity } from "../../../dispatch/lib/capacity-collect.ts";
+import { capacityLines } from "../../../dispatch/lib/capacity-lines.ts";
+import { unreadPrinter } from "../../../dispatch/lib/capacity-unread.ts";
 import { loadCatalog } from "./lib/catalog.ts";
 import { renderSimulator } from "./lib/render.ts";
 
@@ -35,7 +37,11 @@ Usage:
   --catalog FILE      The machine's catalog file
                       (default: ~/.jig/capacity-plans.yaml, when it exists)
   --currency CUR      The budget's currency (default USD)
-  --out FILE          The page (default: .context/capacity/capacity.html)`;
+  --out FILE          The page (default: .context/capacity/capacity.html);
+                      the report it was made from is written beside it,
+                      as snapshot.json
+
+It prints the report's summary, then the page's path on its last line.`;
 
 /** The machine's own catalog file, beside its other Jig files. */
 function machineCatalogPath(): string {
@@ -47,6 +53,8 @@ interface Options {
   reviewDatabases: string[];
   snapshot: string | null;
   catalog: string;
+  /** Whether the catalog was named on the command line, so it must exist. */
+  catalogNamed: boolean;
   currency: string;
   out: string;
 }
@@ -104,6 +112,7 @@ function parseOptions(argv: readonly string[]): Options | string {
     reviewDatabases: databases.map((p) => resolve(p)),
     snapshot: pathOr(v.snapshot, null),
     catalog: pathOr(v.catalog, machineCatalogPath()),
+    catalogNamed: typeof v.catalog === "string",
     currency,
     out: pathOr(
       v.out,
@@ -113,11 +122,16 @@ function parseOptions(argv: readonly string[]): Options | string {
 }
 
 function readSnapshot(options: Options) {
-  if (options.snapshot === null)
-    return collectCapacity({
+  if (options.snapshot === null) {
+    const printer = unreadPrinter((line) => console.error(line));
+    const read = collectCapacity({
       days: options.days,
       reviewDatabases: options.reviewDatabases,
+      onUnread: printer.onUnread,
     });
+    printer.finish();
+    return read;
+  }
   let value: unknown;
   try {
     value = JSON.parse(readFileSync(options.snapshot, "utf8"));
@@ -151,7 +165,9 @@ export function main(argv: readonly string[]): number {
     console.error(`capacity: ${snapshot.failure.reason}`);
     return 1;
   }
-  const catalog = loadCatalog(options.catalog);
+  const catalog = loadCatalog(options.catalog, {
+    required: options.catalogNamed,
+  });
   if (!catalog.ok) {
     console.error(`capacity: ${catalog.failure.reason}`);
     return 1;
@@ -161,6 +177,12 @@ export function main(argv: readonly string[]): number {
     options.out,
     renderSimulator(snapshot.value, catalog.value, options.currency),
   );
+  // The report the page was made from, beside it, so it is read once.
+  const saved = join(dirname(options.out), "snapshot.json");
+  if (options.snapshot === null)
+    writeFileSync(saved, `${JSON.stringify(snapshot.value, null, 2)}\n`);
+  for (const line of capacityLines(snapshot.value)) console.log(line);
+  if (options.snapshot === null) console.log(`report: ${saved}`);
   console.log(options.out);
   return 0;
 }

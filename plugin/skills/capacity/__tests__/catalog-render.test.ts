@@ -116,6 +116,22 @@ describe("the plan catalog", () => {
     expect(!refused.ok && refused.failure.reason).toBe(
       "/machine/capacity-plans.yaml: plans[0].price.source.url is missing or does not have the catalog's shape",
     );
+    const yaml = parseCatalog(
+      "version: [1\nplans: {",
+      "/machine/capacity-plans.yaml",
+    );
+    expect(!yaml.ok && yaml.failure.reason).toMatch(
+      /^\/machine\/capacity-plans\.yaml does not read as YAML: .+/,
+    );
+  });
+
+  it("refuses a catalog named explicitly that does not exist, and passes over a default one that does not", () => {
+    const missing = join(scratch(), "absent.yaml");
+    expect(loadCatalog(missing).ok).toBe(true);
+    expect(loadCatalog(missing, { required: true })).toMatchObject({
+      ok: false,
+      failure: { reason: `${missing} does not exist` },
+    });
   });
 });
 
@@ -131,6 +147,7 @@ describe("the simulator page", () => {
     );
     expect(page).not.toContain("localStorage");
     expect(page).not.toContain("/*__");
+    expect(page).toContain('<section id="incomplete" class="notice" hidden>');
   });
 
   it("embeds its data so no value can close the block or open markup", () => {
@@ -185,6 +202,7 @@ describe("the skill's script", () => {
     Bun.spawnSync([process.execPath, "--no-env-file", script, ...args], {
       stdout: "pipe",
       stderr: "pipe",
+      env: { ...process.env, JIG_HOME: join(scratch(), "jig-home") },
     });
 
   it("writes the page from a saved report and exits 1 on one that is not a report, 2 on a bad command line", () => {
@@ -192,16 +210,22 @@ describe("the skill's script", () => {
     const snapshot = join(dir, "snapshot.json");
     writeFileSync(snapshot, JSON.stringify(weekSnapshot()));
     const out = join(dir, "page.html");
-    const written = run(
+    const written = run("--snapshot", snapshot, "--out", out);
+    expectSpawnExit(written, 0);
+    const lines = written.stdout.toString().trim().split("\n");
+    expect(lines[0]).toStartWith("capacity over the 7 days");
+    expect(lines.at(-1)).toBe(out);
+    const absent = join(dir, "absent.yaml");
+    const named = run(
       "--snapshot",
       snapshot,
       "--catalog",
-      join(dir, "absent.yaml"),
+      absent,
       "--out",
       out,
     );
-    expectSpawnExit(written, 0);
-    expect(written.stdout.toString().trim()).toBe(out);
+    expectSpawnExit(named, 1);
+    expect(named.stderr.toString()).toContain(`${absent} does not exist`);
     expect(readFileSync(out, "utf8")).toContain("capacity-snapshot/v1");
     writeFileSync(snapshot, JSON.stringify({ schema: "capacity-snapshot/v1" }));
     const invalid = run("--snapshot", snapshot, "--out", out);
@@ -211,5 +235,26 @@ describe("the skill's script", () => {
     );
     expectSpawnExit(run("--days", "0"), 2);
     expectSpawnExit(run("--wat"), 2);
+  });
+
+  it("collects the report once, saves it beside the page and prints its summary", () => {
+    const home = scratch();
+    const out = join(home, "page", "capacity.html");
+    const collected = Bun.spawnSync(
+      [process.execPath, "--no-env-file", script, "--days", "2", "--out", out],
+      {
+        stdout: "pipe",
+        stderr: "pipe",
+        env: { ...process.env, HOME: home, JIG_HOME: join(home, ".jig") },
+      },
+    );
+    expectSpawnExit(collected, 0);
+    const saved = join(home, "page", "snapshot.json");
+    const lines = collected.stdout.toString().trim().split("\n");
+    expect(lines).toContain(`report: ${saved}`);
+    expect(lines.at(-1)).toBe(out);
+    const report = JSON.parse(readFileSync(saved, "utf8"));
+    expect(report.window.days).toBe(2);
+    expect(readFileSync(out, "utf8")).toContain(report.generatedAt);
   });
 });

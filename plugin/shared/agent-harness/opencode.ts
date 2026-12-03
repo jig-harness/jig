@@ -435,6 +435,7 @@ const capabilities: HarnessCapabilities = {
   structuredQuestion: false,
   usage: true,
   classifyStop: true,
+  telemetry: true,
 };
 
 /** Where a model option goes: after `run` or `mini`, else after the program. */
