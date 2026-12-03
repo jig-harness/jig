@@ -63,6 +63,7 @@ import {
   type ReadRecord,
   targetOf,
 } from "./launches.ts";
+import type { WrapperRefusal } from "./cancellation.ts";
 import { insertLogRow } from "./log-insert.ts";
 import { sessionResultClass } from "./session-result-class.ts";
 import { unwrittenResult } from "./session-startup.ts";
@@ -530,6 +531,11 @@ export function classifyEnded(
   endedAt: string,
   facts: EndFacts,
 ): { class: OutcomeClass; reason: string; probeStopped?: true } {
+  if (r.state.kind === "ended" && r.state.exit.wrapperRefused !== undefined)
+    return refusedBeforeStageClass(
+      r.state.exit.wrapperRefused,
+      r.state.exit.wallUnrecorded === true,
+    );
   return isDrive(r.record)
     ? driveEndedClass(r, facts)
     : sessionClass(r, endedAt);
@@ -555,6 +561,29 @@ function driveEndedClass(
   return probe?.code === s.exit.code
     ? { ...placed, probeStopped: true }
     : placed;
+}
+
+/** A launch its wrapper refused before the stage: the account's park or hold, never a drive's exit. */
+function refusedBeforeStageClass(
+  why: WrapperRefusal,
+  wallUnrecorded: boolean,
+): { class: OutcomeClass; reason: string } {
+  const unrecorded = wallUnrecorded
+    ? ", which could not be recorded: no launch is admitted on the account until a person clears this record"
+    : "";
+  if (why === "rate-limited")
+    return {
+      class: "quota wall",
+      reason: wallUnrecorded
+        ? `refused before its stage: a usage window of the account is spent, and its park${unrecorded}`
+        : "refused before its stage: a usage window of the account is spent, and the account is parked until it resets",
+    };
+  const held =
+    why === "unauthorized" ? `; the account is held${unrecorded}` : "";
+  return {
+    class: "refused",
+    reason: `refused before its stage (${why}); nothing ran${held}`,
+  };
 }
 
 /** Whether a record has ended, as the log counts an end: an exit, or a process gone without one. */
@@ -630,7 +659,10 @@ export function endedRow(
       framed: r.framed,
       class: placed.class,
       reason,
-      driveExit: r.state.kind === "ended" ? r.state.exit.code : null,
+      driveExit:
+        r.state.kind === "ended" && r.state.exit.wrapperRefused === undefined
+          ? r.state.exit.code
+          : null,
       ...(placed.probeStopped ? { probeStopped: true } : {}),
     }),
     ...aboutFields(about),

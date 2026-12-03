@@ -184,6 +184,25 @@ export interface LineWall {
   source: string;
 }
 
+/** One usage window of a plan that reports them (OpenCode Go), as last read. */
+export interface LineUsageWindow {
+  /** `rolling` (five hours), `weekly` or `monthly`. */
+  name: string;
+  /** `rate-limited` once the window is spent. */
+  status: string;
+  percent: number;
+  resetsAt: string;
+}
+
+/** An account's usage windows as last read before a launch on it (`usage-windows.ts`). */
+export interface LineUsage {
+  /** When the windows were read; `null` when no read has succeeded. */
+  readAt: string | null;
+  windows: LineUsageWindow[];
+  /** The last read, when it failed: the launch went ahead and nothing was parked. */
+  failure: { at: string; code: string; reason: string } | null;
+}
+
 /** One account on this machine. */
 export interface LineAccount {
   /** Absent on snapshots written before host-local weights were supported. */
@@ -201,6 +220,8 @@ export interface LineAccount {
   wallUnrecorded: boolean;
   /** Why a drive's pass is never admitted on it; `null` when it is. */
   notAdmitted: string | null;
+  /** Its usage windows, for a plan whose windows are read; absent for any other account. */
+  usage?: LineUsage;
 }
 
 /** A live driver on the host that no launch record holding its stage accounts for: it holds a slot of the account its passes bill. */

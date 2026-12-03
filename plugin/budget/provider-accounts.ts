@@ -5,7 +5,9 @@
  * (`shared/outbound/provider-budget.ts`). A pass still running counts at its
  * reservation, and one whose cost is unknown at the reservation it kept plus
  * any cost it did report, as admission counts them. A flat-rate account has no cap: its passes are
- * counted, not priced.
+ * counted, not priced. An OpenCode Go account adds its usage windows as the
+ * last launch's wrapper read them (`dispatch/lib/usage-windows.ts`): each
+ * window's percent and reset, and the last read's failure.
  */
 import type { MachineAccount } from "../dispatch/lib/machine-config.ts";
 import {
@@ -19,6 +21,12 @@ import {
   nextDayStartMs,
 } from "../shared/outbound/provider-money.ts";
 import { isoFromMs } from "../shared/time.ts";
+import { stateRoot } from "../dispatch/receipts.ts";
+import {
+  readUsageReading,
+  type UsageReading,
+  usageSummary,
+} from "../dispatch/lib/usage-windows.ts";
 
 /** One stage's part of an account's day. */
 export interface StageSpend {
@@ -52,6 +60,8 @@ export interface ProviderAccountSpend {
   stages: StageSpend[];
   /** When the day ends and the cap refills. */
   resetAt: string;
+  /** The usage windows last read, for a plan that has them (OpenCode Go); `null` otherwise, or before any read. */
+  usage: UsageReading | null;
 }
 
 /** What one row counts on its day: its known cost, else its reservation; an unknown cost counts both its reservation and its reported part. */
@@ -87,6 +97,7 @@ function accountSpend(
   },
   nowMs: number,
   path?: string,
+  root = stateRoot(),
 ): ProviderAccountSpend {
   const cap = account.provider.spendCap;
   const zone = cap?.timezone ?? "UTC";
@@ -113,6 +124,7 @@ function accountSpend(
         : ended.filter((p) => (p.costMicros ?? 0) > ceiling).length,
     stages: stagesOf(passes),
     resetAt: isoFromMs(nextDayStartMs(nowMs, zone)),
+    usage: readUsageReading(account, root),
   };
 }
 
@@ -121,11 +133,19 @@ export function providerAccountSpend(
   accounts: readonly MachineAccount[],
   nowMs: number,
   path?: string,
+  root?: string,
 ): ProviderAccountSpend[] {
   return accounts.flatMap((account) =>
     account.provider === undefined
       ? []
-      : [accountSpend({ ...account, provider: account.provider }, nowMs, path)],
+      : [
+          accountSpend(
+            { ...account, provider: account.provider },
+            nowMs,
+            path,
+            root,
+          ),
+        ],
   );
 }
 
@@ -155,5 +175,6 @@ export function providerLine(row: ProviderAccountSpend): string {
           .slice(0, 3)
           .map((s) => `${s.stage} ${dollarsText(s.micros)}`)
           .join(", ")}`;
-  return `  ${row.account} (${row.provider}) on ${row.day} in ${row.zone}: ${against}${notes.length === 0 ? "" : ` (${notes.join(", ")})`}${stages}; the day ends ${row.resetAt}`;
+  const usage = usageSummary(row.usage);
+  return `  ${row.account} (${row.provider}) on ${row.day} in ${row.zone}: ${against}${notes.length === 0 ? "" : ` (${notes.join(", ")})`}${stages}; the day ends ${row.resetAt}${usage === null ? "" : `; ${usage}`}`;
 }
