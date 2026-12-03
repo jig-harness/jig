@@ -352,10 +352,12 @@ in the tick changes but the new `endRun`. The implementation is
    a small helper Windows PowerShell compiles
    (`plugin/shared/windows-cwd.ts`). On Windows the probe skips a process
    another user owns, or that Windows denies it without naming this user as
-   its owner. A process whose owner it cannot read for another reason, a
+   its owner, and a protected process that denies its own user the memory
+   read. It resolves a directory from the handle the process holds on it,
+   never by opening its name. A process whose owner it cannot read for another reason, a
    process of the same user whose directory it cannot read (an elevated one,
-   from a probe without elevation), or a working directory it will not or
-   cannot resolve makes every worktree's answer unknown, as an incomplete
+   from a probe without elevation), or a working directory it cannot
+   resolve to a drive letter makes every worktree's answer unknown, as an incomplete
    listing does everywhere. The machine file refuses `runtime: process` on
    Windows; enabling it is a separate change that follows a passing run of
    `.github/workflows/windows-process-runtime.yml` on a GitHub-hosted

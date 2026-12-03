@@ -256,6 +256,13 @@ test("detachedCarriers asks nothing on Windows, which keeps no environment to re
 });
 
 describe("the helper", () => {
+  // A directory string from another process's memory, or a link swapped
+  // under it, could name a share: nothing is opened by name.
+  test("asks the final name of the process's own handle and opens no path", () => {
+    expect(WINDOWS_CWD_SCRIPT).toContain("DuplicateHandle(process");
+    expect(WINDOWS_CWD_SCRIPT).not.toContain("CreateFile");
+  });
+
   // The helper runs only on Windows; this holds the order of its two reads.
   test("lists the processes before their owners", () => {
     const processes = WINDOWS_CWD_SCRIPT.indexOf("= Process.GetProcesses()");

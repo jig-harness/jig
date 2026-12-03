@@ -18,10 +18,14 @@
  *   privileges their owner lacks. A denied process is still asked after in
  *   the session list, which names an owner without opening the process: one
  *   it names as this user's makes the scan blocked.
- * - A process of this user whose directory cannot be read (an elevated one
- *   whose token the probe may read but whose memory it may not is the usual
- *   case) or cannot be resolved to its final name makes the scan blocked: it
- *   could be in any tree.
+ * - A protected process of this user that denies the memory read (an
+ *   antimalware helper, say) is skipped: only a signed system component runs
+ *   protected, and its owner lacks the privilege to read it, which is the
+ *   Linux rule for a process holding privileges its owner lacks.
+ * - Any other process of this user whose directory cannot be read (an
+ *   elevated one whose token the probe may read but whose memory it may not
+ *   is the usual case) or cannot be resolved to its final name makes the
+ *   scan blocked: it could be in any tree.
  * - A process whose ownership cannot be told for another reason (an error
  *   other than "denied" or "ended") blocks the scan too.
  * - A helper that fails to compile or run, runs past its deadline, or prints
@@ -31,14 +35,12 @@
  * probe open and whose owner the session list does not name reads as another
  * user's and is skipped. A directory is compared by its final name, the one
  * Windows gives after resolving junctions, substituted drives and short
- * names. Only a directory on a local drive is opened to read it: the string
- * comes from another process's memory, and opening a share would send the
- * probe's credentials to it. A directory on a share, on a drive this logon
- * session does not map, or that fails to open leaves the scan blocked.
- * Before opening it, each component is checked without following it: a
- * junction is followed only to a local drive or volume, and a symbolic link,
- * or another reparse point that names a different path, leaves the scan
- * blocked, since it could lead to a share.
+ * names. The name is asked of a duplicate of the handle the process itself
+ * holds on its current directory, so the probe never opens a path by name: a
+ * string in another process's memory, or a link swapped under it, cannot send
+ * the probe's credentials to a share. A final name that is not on a drive
+ * letter (a share, a volume with none) leaves the scan blocked, as does a
+ * handle that cannot be duplicated or changes while it is read.
  *
  * It runs only on x64 Windows: it reads the process parameters block at the
  * x64 and WOW64 offsets, and refuses to answer on another architecture.
@@ -70,7 +72,7 @@ using System.Security.Principal;
 using System.Text;
 
 public static class JigCwd {
-  const uint QueryLimited = 0x1000, VmRead = 0x0010, TokenQuery = 0x0008;
+  const uint QueryLimited = 0x1000, VmRead = 0x0010, DupHandle = 0x0040, TokenQuery = 0x0008;
   const int AccessDenied = 5, InvalidParameter = 87, StillActive = 259;
 
   [DllImport("kernel32.dll", SetLastError = true)]
@@ -85,20 +87,14 @@ public static class JigCwd {
   static extern bool IsWow64Process2(IntPtr process, out ushort processMachine, out ushort nativeMachine);
   [DllImport("kernel32.dll")]
   static extern IntPtr GetCurrentProcess();
-  [DllImport("kernel32.dll", CharSet = CharSet.Unicode)]
-  static extern uint GetDriveTypeW(string root);
-  [DllImport("kernel32.dll", CharSet = CharSet.Unicode)]
-  static extern uint GetFileAttributesW(string name);
   [DllImport("kernel32.dll", SetLastError = true)]
-  static extern bool DeviceIoControl(IntPtr file, uint code, IntPtr input, int inputSize, byte[] output, int outputSize, out int returned, IntPtr overlapped);
+  static extern bool DuplicateHandle(IntPtr source, IntPtr handle, IntPtr target, out IntPtr copy, uint access, bool inherit, uint options);
   [DllImport("wtsapi32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
   static extern bool WTSEnumerateProcessesExW(IntPtr server, ref int level, int session, out IntPtr info, out int count);
   [DllImport("wtsapi32.dll")]
   static extern bool WTSFreeMemoryExW(int typeClass, IntPtr memory, int count);
   [DllImport("kernel32.dll", SetLastError = true)]
   static extern bool ReadProcessMemory(IntPtr process, IntPtr address, byte[] buffer, IntPtr size, out IntPtr read);
-  [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
-  static extern IntPtr CreateFileW(string name, uint access, uint share, IntPtr security, uint disposition, uint flags, IntPtr template);
   [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
   static extern int GetFinalPathNameByHandleW(IntPtr file, StringBuilder path, int size, int flags);
   [DllImport("advapi32.dll", SetLastError = true)]
@@ -184,97 +180,56 @@ public static class JigCwd {
     return read.ToInt64() == size ? buffer : null;
   }
 
-  static string Text(IntPtr process, int length, long address) {
-    if (length == 0 || length % 2 != 0) return null;
-    byte[] chars = Read(process, address, length);
-    return chars == null ? null : Encoding.Unicode.GetString(chars);
-  }
-
-  // The current directory in the process parameters block: the 64-bit
-  // layout, or the 32-bit one a WOW64 process keeps up to date.
-  static string Directory(IntPtr process) {
+  // The handle the process holds on its current directory, from its process
+  // parameters block: the 64-bit layout, or the 32-bit one a WOW64 process
+  // keeps up to date. Zero when it cannot be read.
+  static long CurrentDirectory(IntPtr process) {
     bool wow64;
     int returned;
-    if (!IsWow64Process(process, out wow64)) return null;
+    if (!IsWow64Process(process, out wow64)) return 0;
     if (wow64) {
       byte[] peb = new byte[8];
-      if (NtQueryInformationProcess(process, 26, peb, 8, out returned) != 0) return null;
+      if (NtQueryInformationProcess(process, 26, peb, 8, out returned) != 0) return 0;
       byte[] parameters = Read(process, BitConverter.ToInt64(peb, 0) + 0x10, 4);
-      if (parameters == null) return null;
-      byte[] name = Read(process, (long)BitConverter.ToUInt32(parameters, 0) + 0x24, 8);
-      if (name == null) return null;
-      return Text(process, BitConverter.ToUInt16(name, 0), BitConverter.ToUInt32(name, 4));
+      if (parameters == null) return 0;
+      byte[] held = Read(process, (long)BitConverter.ToUInt32(parameters, 0) + 0x2C, 4);
+      return held == null ? 0 : BitConverter.ToInt32(held, 0);
     }
     byte[] basic = new byte[48];
-    if (NtQueryInformationProcess(process, 0, basic, 48, out returned) != 0) return null;
+    if (NtQueryInformationProcess(process, 0, basic, 48, out returned) != 0) return 0;
     byte[] block = Read(process, BitConverter.ToInt64(basic, 8) + 0x20, 8);
-    if (block == null) return null;
-    byte[] text = Read(process, BitConverter.ToInt64(block, 0) + 0x38, 16);
-    if (text == null) return null;
-    return Text(process, BitConverter.ToUInt16(text, 0), BitConverter.ToInt64(text, 8));
+    if (block == null) return 0;
+    byte[] handle = Read(process, BitConverter.ToInt64(block, 0) + 0x48, 8);
+    return handle == null ? 0 : BitConverter.ToInt64(handle, 0);
   }
 
-  // A reparse point's own data, read without following it; null when it
-  // cannot be read.
-  static byte[] Reparse(string path) {
-    IntPtr file = CreateFileW(path, 0, 7, IntPtr.Zero, 3, 0x02200000, IntPtr.Zero);
-    if (file == new IntPtr(-1)) return null;
+  // The final name of the directory behind the process's handle: junctions,
+  // substituted drives and short names resolved, with no path opened. Null
+  // for anything but a drive letter's directory, when the process changed
+  // directory during the read, and when it cannot be resolved.
+  static string Final(IntPtr process, long held) {
+    IntPtr copy;
+    if (!DuplicateHandle(process, new IntPtr(held), GetCurrentProcess(), out copy, 0, false, 2)) return null;
     try {
-      byte[] data = new byte[16384];
-      int returned;
-      return DeviceIoControl(file, 0x000900A8, IntPtr.Zero, 0, data, data.Length, out returned, IntPtr.Zero) ? data : null;
-    } finally {
-      CloseHandle(file);
-    }
-  }
-
-  // Whether opening the directory stays on this machine. Components are
-  // checked from the root down, so none is reached through an unchecked one.
-  static bool StaysLocal(string directory, int links) {
-    if (directory.Length < 3 || !char.IsLetter(directory[0]) || directory[1] != ':' || directory[2] != '\\') return false;
-    // Removable, fixed and RAM disks; never a network drive or an unmapped one.
-    uint type = GetDriveTypeW(directory.Substring(0, 3));
-    if (type != 2 && type != 3 && type != 6) return false;
-    string[] parts = directory.Substring(3).Split(new char[] { '\\' }, StringSplitOptions.RemoveEmptyEntries);
-    string path = directory.Substring(0, 2);
-    for (int i = 0; i < parts.Length; i++) {
-      path = path + "\\" + parts[i];
-      uint attributes = GetFileAttributesW(path);
-      if (attributes == 0xFFFFFFFF) return false;
-      if ((attributes & 0x400) == 0) continue;
-      byte[] data = Reparse(path);
-      if (data == null) return false;
-      uint tag = BitConverter.ToUInt32(data, 0);
-      // Not a name for another path (a cloud file's placeholder, say).
-      if ((tag & 0x20000000) == 0) continue;
-      // Only a junction's target is followed; a symbolic link is refused.
-      if (tag != 0xA0000003) return false;
-      string target = Encoding.Unicode.GetString(data, 16 + BitConverter.ToUInt16(data, 8), BitConverter.ToUInt16(data, 10));
-      if (!target.StartsWith("\\??\\", StringComparison.Ordinal)) return false;
-      target = target.Substring(4);
-      // A volume mounted in a folder.
-      if (target.StartsWith("Volume{", StringComparison.OrdinalIgnoreCase)) continue;
-      if (links == 0) return false;
-      string rest = string.Join("\\", parts, i + 1, parts.Length - i - 1);
-      return StaysLocal(target.TrimEnd('\\') + "\\" + rest, links - 1);
-    }
-    return true;
-  }
-
-  // The directory's final name: junctions, substituted drives and short
-  // names resolved. Null for anything but a local drive's directory, which
-  // alone is opened, and when it cannot be resolved.
-  static string Final(string directory) {
-    if (!StaysLocal(directory, 16)) return null;
-    IntPtr file = CreateFileW(directory, 0, 7, IntPtr.Zero, 3, 0x02000000, IntPtr.Zero);
-    if (file == new IntPtr(-1)) return null;
-    try {
+      // The value still names the directory only if the process still holds it.
+      if (CurrentDirectory(process) != held) return null;
       StringBuilder path = new StringBuilder(32768);
-      int length = GetFinalPathNameByHandleW(file, path, path.Capacity, 0);
-      return length > 0 && length < path.Capacity ? path.ToString() : null;
+      int length = GetFinalPathNameByHandleW(copy, path, path.Capacity, 0);
+      if (length <= 0 || length >= path.Capacity) return null;
+      string name = path.ToString();
+      bool drive = name.Length > 6 && name.StartsWith(@"\\?\", StringComparison.Ordinal) && name[5] == ':';
+      return drive ? name : null;
     } finally {
-      CloseHandle(file);
+      CloseHandle(copy);
     }
+  }
+
+  // Whether Windows runs the process protected, which keeps its memory from
+  // its own user.
+  static bool Protected(IntPtr process) {
+    byte[] level = new byte[1];
+    int returned;
+    return NtQueryInformationProcess(process, 61, level, 1, out returned) == 0 && level[0] != 0;
   }
 
   static string Probe(int pid, string self, Dictionary<int, string> owners) {
@@ -285,8 +240,10 @@ public static class JigCwd {
       return error == AccessDenied ? Denied(pid, self, owners) : "error\topen " + error;
     }
     string owner;
+    bool shielded;
     try {
       if (!Alive(process)) return "gone";
+      shielded = Protected(process);
       int error;
       owner = Owner(process, out error);
       if (owner == null) {
@@ -297,15 +254,16 @@ public static class JigCwd {
       CloseHandle(process);
     }
     if (owner != self) return "other";
-    process = OpenProcess(QueryLimited | VmRead, false, pid);
+    process = OpenProcess(QueryLimited | VmRead | DupHandle, false, pid);
     if (process == IntPtr.Zero) {
       int error = Marshal.GetLastWin32Error();
-      return error == InvalidParameter ? "gone" : "unreadable\topen " + error;
+      if (error == InvalidParameter) return "gone";
+      return error == AccessDenied && shielded ? "other" : "unreadable\topen " + error;
     }
     try {
-      string directory = Directory(process);
-      if (directory != null) {
-        string name = Final(directory);
+      long held = CurrentDirectory(process);
+      if (held != 0) {
+        string name = Final(process, held);
         if (name != null) return "dir\t" + name;
         return Alive(process) ? "unreadable\tfinal name" : "gone";
       }
