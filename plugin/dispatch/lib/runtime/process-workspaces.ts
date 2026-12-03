@@ -1,10 +1,21 @@
 /** Worktree opening and publication for the process runtime. */
+import { realpathSync } from "node:fs";
+import { holdHead } from "../../../gc/kinds/worktree-head-hold.ts";
+import { holderOf } from "../../../gc/kinds/worktree-git.ts";
+import { worktreeIdentity } from "../../../gc/kinds/worktree-proof.ts";
+import { layeredConfig } from "../../../shared/consumer.ts";
+import {
+  processWorktreeIdle,
+  retireProcessWorktreeCompletions,
+} from "../../../gc/process-worktrees.ts";
+import { isRecord } from "../../../shared/guards.ts";
 import type { HolderPolicy } from "../../../shared/orca-workspace/holder.ts";
-import { failed, ok } from "../../../shared/outcome.ts";
+import { failed, ok, type Failure } from "../../../shared/outcome.ts";
 import {
   captureIdentity,
   type ProcessIdentity,
 } from "../../../shared/liveness.ts";
+import type { ProtectCollision } from "../../../shared/process-worktree-collision.ts";
 import { openProcessWorktree } from "../../../shared/process-worktree.ts";
 import {
   localContext,
@@ -94,6 +105,77 @@ function reserve(
   }
 }
 
+function collisionBase(repo: RepoTarget): string | undefined {
+  const config = layeredConfig(repo.path).values.repository;
+  const base =
+    isRecord(config) && typeof config.base_branch === "string"
+      ? config.base_branch
+      : repo.defaultBranch;
+  return base ? `refs/remotes/origin/${base}` : undefined;
+}
+
+async function protectCollision(
+  repository: string,
+  path: string,
+  checkedOut: string | null,
+  admin: string,
+): ReturnType<ProtectCollision> {
+  const owner = await processWorktreeIdle(
+    path,
+    realpathSync(repository),
+    { name: checkedOut ?? "HEAD", admin },
+    true,
+  );
+  if (!owner.ok) return owner;
+  const holders = await holderOf(path);
+  if (holders.held !== false)
+    return failed(
+      "worktree-held",
+      holders.held === null
+        ? `process holders could not be verified: ${holders.unknown}`
+        : "a process has the worktree open",
+    );
+  const identity = await worktreeIdentity(path);
+  if (!identity.ok) return identity;
+  if (
+    identity.value.admin !== admin ||
+    identity.value.name !== (checkedOut ?? "HEAD")
+  )
+    return failed(
+      "worktree-changed",
+      "the worktree identity changed during verification",
+    );
+  return holdHead(path, identity.value);
+}
+
+function refusedOpen(
+  failure: Failure,
+  branch: string,
+  left: DetachedCheckout | undefined,
+): RuntimeReceipt {
+  const { code, cause } = failure;
+  const collision =
+    code === "worktree-collision" &&
+    isRecord(cause) &&
+    typeof cause.path === "string" &&
+    typeof cause.why === "string"
+      ? {
+          busyHolder: {
+            path: cause.path,
+            branch,
+            reasons: [cause.why],
+            collision: true,
+          },
+        }
+      : {};
+  return {
+    ok: false,
+    detail: failure.reason,
+    ...detachedField(left),
+    ...collision,
+  };
+}
+
 export async function processOpen(
   repo: RepoTarget,
   target: Target,
@@ -135,6 +217,11 @@ export async function processOpen(
       branch,
       launch,
       ...(expected === null ? {} : { expectedHead: expected.value }),
+      protectCollision: (path, checkedOut, admin) =>
+        protectCollision(repo.path, path, checkedOut, admin),
+      collisionBase: () => collisionBase(repo),
+      retireCollision: (path) =>
+        retireProcessWorktreeCompletions(path, realpathSync(repo.path)),
       onDetached: (holder) => {
         left = holder;
       },
@@ -143,12 +230,7 @@ export async function processOpen(
     },
     () => ok(undefined),
   );
-  if (!opened.ok)
-    return {
-      ok: false,
-      detail: opened.failure.reason,
-      ...detachedField(left),
-    };
+  if (!opened.ok) return refusedOpen(opened.failure, branch, left);
   const { worktree, reattached, hookRan, detached } = opened.value;
   return {
     ok: true,
