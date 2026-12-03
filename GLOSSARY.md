@@ -678,6 +678,16 @@ make, use the entry's term instead.
   the topic's current state, rewritten whole at every change, and a dated
   journal that is only ever added to. A fresh session given only the topic
   resumes from the state, so a handover needs no agent's private memory.
+- **Standing grant** — a person's leave, given once in a *topic
+  coordination*, for its coordinating session to send *mechanical
+  recoveries* through `/jig:operator` without asking each time. It is
+  recorded in the *orchestration notebook*, covers only the recoveries it
+  names, and never covers a decision the person keeps.
+- **Mechanical recovery** — a recovery that puts stopped work back where it
+  already stood, decides nothing about what the work contains, and whose
+  safety the line checks itself: re-arming a drive stopped for a transient
+  cause, releasing a stale claim, running again a follow-up that failed
+  without asking a person anything.
 
 - **Cause fingerprint** — a stable identity for one cause of a scheduled
   failure, built from the check or prerequisite, its scope and a normalized
@@ -2792,8 +2802,7 @@ make, use the entry's term instead.
   stop and the last *round report*, and the dispatcher's wrapper records
   it. The wrapper prints the report as the run's last lines. The *steward*
   reads a run's transcript only when the run left no report. Designed in
-  [design/dispatched-sessions.md](design/dispatched-sessions.md#the-closing-report),
-  [ROADMAP.md](ROADMAP.md) item 51.
+  [design/dispatched-sessions.md](design/dispatched-sessions.md#the-closing-report).
 - **Round report** — what one pass of a drive concluded about its round, in
   the fields of a *closing report*, written by the pass as its last act
   (`round-report.ts`) to the drive's state directory, stamped with the
@@ -2813,11 +2822,9 @@ make, use the entry's term instead.
 - **Process runtime** — a *session runtime* that runs a *headless pass* as
   a plain managed process in a git worktree Jig opens itself, with no
   terminal and no desktop app, through the host's service manager. It runs
-  on Linux and macOS; on native Windows it is refused until its
-  verification on a Windows runner has passed. A host chooses it with
-  `runtime: process` in its *machine dispatch file*
-  ([configuration](plugin/CONFIGURATION.md#the-machines-dispatch-file)); Orca stays the default until the process runtime
-  has run on a dispatching host. Its design is in
+  by default on Linux and macOS; on native Windows it is refused. A host
+  chooses Orca with `runtime: orca` in its *machine dispatch file*
+  ([configuration](plugin/CONFIGURATION.md#the-machines-dispatch-file)). Its design is in
   [design/dispatched-sessions.md](design/dispatched-sessions.md#the-process-runtime).
 - **Machine dispatch file** — the one file on a host that says what its
   *dispatcher* starts: which repositories and stages, on which accounts,

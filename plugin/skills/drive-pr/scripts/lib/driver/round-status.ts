@@ -1,6 +1,7 @@
 /** Read the live round report and preview conflicts from positively measured dry-run evidence. */
 import { announcePolicyBase } from "./policy-base.ts";
 import type { DriveRoundContext } from "./round-context.ts";
+import { backlogVerificationFlags } from "./backlog-verification.ts";
 
 import {
   conflictFixCommands,
@@ -102,6 +103,7 @@ export async function readRoundStatus(
       "--json",
       ...forward,
       ...probeFlags,
+      ...backlogVerificationFlags(context),
       ...inherited,
     ]),
     { stderr: "inherit" },

@@ -93,6 +93,7 @@ it.skipIf(process.platform === "win32")(
     writeFileSync(
       join(w.home, ".jig", "dispatch.yaml"),
       dump({
+        runtime: "orca",
         repositories: [{ path: w.repo, stages: ["rearm"] }],
         credential_command: [process.execPath, command],
         accounts: [

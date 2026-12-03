@@ -197,6 +197,14 @@ reviewer's check run, comment marker and commit stamp
 
 The drive reports explicitly non-blocking wind-down backlog entries in its
 status JSON. Those entries need no reply and do not block convergence.
+For blocking backlog entries, the drive distinguishes findings the reviewer
+confirmed at the current head from carried-forward entries. Before admitting
+a review round, the drive can run one verification pass per head, counted
+across re-arms in this clone. It answers
+fixes already in the tree without pushing another commit. Entries without
+proof of a fix stay open.
+Reviewer authors can use the [backlog re-detection contract](../../EXTENDING.md#sticky-backlog-re-detection)
+to report the last confirmed commit per entry.
 When a round answers several summary findings, it posts their outcomes and
 reasons in one PR comment, with a marker for each finding.
 
@@ -414,6 +422,11 @@ that an unavailable forge will answer. Terminal verdicts, launches and pushes
 still gather their authoritative evidence afresh. Required-check witness
 waits measure elapsed time on one head, and overall reviewer waits keep
 their existing wall-clock deadline.
+
+If the reviewed head has zero workflow runs and a required check is still
+missing a grace period after the drive began waiting on it, whatever the rest
+of CI reports, the drive parks with a command to send a fresh push
+event. The new head needs its own review and passing checks.
 
 Processes that send with the same GitHub credential key are admitted to send
 their `gh` calls at least 200 milliseconds apart, through send slots recorded

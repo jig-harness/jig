@@ -3,6 +3,7 @@ import { pickupConditionWords } from "./pickup-condition.ts";
 import { armWords, type WaitFor } from "./wait-for.ts";
 import type { FramedResult } from "./framed-result.ts";
 import type { SessionResult } from "./session-result-types.ts";
+import type { ClosingReport } from "../../shared/closing-report.ts";
 import type { OutcomeClass } from "./log.ts";
 import { questionIn } from "./session.ts";
 
@@ -20,6 +21,8 @@ export function sessionResultClass(
   said: unknown,
   wait?: WaitFor,
   framed?: FramedResult,
+  report?: ClosingReport,
+  refused = false,
 ): { class: OutcomeClass; reason: string } | null {
   if (result === "done") return { class: "converged", reason: "result done" };
   if (result === "waits" && wait?.condition !== undefined)
@@ -56,7 +59,24 @@ export function sessionResultClass(
       class: "parked for a person",
       reason: `stopped on a question: ${question}`,
     };
-  if (result === "failed")
-    return { class: "gates failed", reason: "result failed" };
+  if (result === "failed") return failureClass(report, refused);
   return null;
+}
+
+/** A failed result records the end, while its closing report names the cause. */
+function failureClass(
+  report: ClosingReport | undefined,
+  refused: boolean,
+): { class: OutcomeClass; reason: string } {
+  const cause = refused ? "refused" : report?.cause;
+  const reason =
+    cause === undefined ? "result failed" : `result failed: ${cause}`;
+  if (cause === "refused") return { class: "refused", reason };
+  if (cause === "gates-failed") return { class: "gates failed", reason };
+  if (cause === "usage-limit") return { class: "quota wall", reason };
+  if (cause === "crashed" || cause === "deadline")
+    return { class: "died", reason };
+  if (cause === "needs-person")
+    return { class: "parked for a person", reason: report?.question ?? reason };
+  return { class: "unknown", reason };
 }

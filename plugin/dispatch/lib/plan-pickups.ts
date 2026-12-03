@@ -79,6 +79,7 @@ import {
   pickupHold,
 } from "./actions/pickup-hold.ts";
 import { type Holding, holding, liveAgents } from "./holding.ts";
+import { holdsItem } from "./launch-pickups.ts";
 import type { ReadRecord } from "./launches.ts";
 import { type Carriage, readCarriage } from "./carried-pr.ts";
 import { pickupNotice, withUnreported } from "./notices.ts";
@@ -89,15 +90,18 @@ import {
   type HostFault,
   hostFault,
   latestPickupFor,
+  pickupsOf,
 } from "./pickup-host-fault.ts";
 import { hostFaultNeed, restartedNote } from "./host-fault-need.ts";
-import { waitingOnNamedMembers, wholeBatchQuestion } from "./batch-question.ts";
+import { wholeBatchQuestion } from "./batch-question.ts";
 import {
+  awaitsOnAnchor,
   continued,
   keepsClaim,
   settleBatchSiblings,
-  type WaitingSibling,
   waitForBatchAnchor,
+  waitsOnBatchQuestion,
+  waitsOnNamedQuestion,
 } from "./batch-siblings.ts";
 import { relaunched, relaunchStep } from "./pickup-relaunch.ts";
 import { strandedPickup, strandedRaised } from "./stranded-pickups.ts";
@@ -455,22 +459,6 @@ function planStopped(
   plan.actions.push(endedNeed(input.slug, item, hold.record, why));
 }
 
-/** Show a sibling's hold on the named members' question without asking again. */
-function waitsOnNamedQuestion(
-  plan: PickupPlan,
-  read: ReadRecord,
-  key: string,
-): boolean {
-  const named = waitingOnNamedMembers(read, key);
-  if (named.length === 0) return false;
-  plan.quiet.push({
-    target: key,
-    class: "pickup-ended",
-    why: `waits on the question its batch's pass asked on ${named.join(", ")} (launch record ${read.record.id})`,
-  });
-  return true;
-}
-
 /** An unclaimed item whose ended pickup, stopped on a host fault, still holds it once the health check passes: the need that says why it is not picked up afresh. */
 function stoppedOnHostFault(
   input: PickupInput,
@@ -518,21 +506,38 @@ function heldAfterHostFault(
  */
 function outsideScope(
   item: ClaimedItem,
-  section: DispatchSection,
+  input: PickupInput,
   pickup: PickupHold,
-  endedUnclaimed: boolean,
 ): string | null {
   if (item.served === true)
-    return pickup.kind === "none" || endedUnclaimed
-      ? `in ${item.state}, started by its served person: no pickup of this machine claimed it`
-      : null;
+    return item.claimMarker === "found" || servedPickupClaimed(item, input)
+      ? null
+      : `in ${item.state}, started by its served person: no pickup of this machine claimed it`;
   if (
-    section.stalledScope === "claimed" &&
+    input.section.stalledScope === "claimed" &&
     item.claimMarker === undefined &&
     pickup.kind === "none"
   )
     return `in ${item.state}, claimed outside dispatch: no launch record of this machine and no claim marker took it (dispatch.stalled_scope claimed)`;
   return null;
+}
+
+/** A member release ends the claim cycle. A startup stop can release its launch without releasing the item. */
+function servedPickupClaimed(item: ClaimedItem, input: PickupInput): boolean {
+  const history = pickupsOf(item.key, input.launches);
+  for (const { record } of history.reverse()) {
+    if (record.repo !== input.slug) continue;
+    if (
+      record.releasedItems?.includes(item.key) ||
+      (record.released &&
+        record.relaunchOf === undefined &&
+        pickupClaimed(record, item.key))
+    )
+      return false;
+    if (holdsItem(record, item.key) && pickupClaimed(record, item.key))
+      return true;
+  }
+  return false;
 }
 
 /** The carriage of an item a driven pull request may carry: none for one already in pr_open, which keeps its existing handling whichever pull request links it. */
@@ -643,12 +648,7 @@ function planClaimed(
     input.nowMs,
     true,
   );
-  // A rate-limit wait holds an ended pickup, which claims nothing by waiting.
-  const endedUnclaimed =
-    (pickup.kind === "ended" ||
-      (pickup.kind === "held" && pickup.record.result === "waits")) &&
-    !pickupClaimed(pickup.record.record, item.key);
-  const why = outsideScope(item, input.section, pickup, endedUnclaimed);
+  const why = outsideScope(item, input, pickup);
   if (why !== null) {
     plan.quiet.push({ target: item.key, class: "claimed-by-person", why });
     return;
@@ -673,22 +673,39 @@ function planClaimed(
   planIdleClaimed(item, input, plan, held, pickup);
 }
 
-/**
- * Whether `item` anchors `record`'s whole-batch question behind a pull
- * request that keeps its claim, with the question still unanswered by its
- * continuation (`continued`): the question is then raised on it.
- */
-function awaitsOnAnchor(
+/** Surface any pending batch or pickup question behind a pull request that keeps the claim. */
+function quietIdleClaimed(
   item: ClaimedItem,
-  record: ReadRecord,
+  input: PickupInput,
   plan: PickupPlan,
-): boolean {
-  return (
-    wholeBatchQuestion(record) &&
-    record.record.item === item.key &&
-    !continued(record.record) &&
+  seen: {
+    held: Holding;
+    pr: LaunchPrReading;
+    latest: ReadRecord | undefined;
+    endedRecord: ReadRecord | null;
+    asked: Action | null;
+  },
+): void {
+  const { held, pr, latest, endedRecord, asked } = seen;
+  if (endedRecord === null) return;
+  if (
+    asked !== null &&
+    !continued(endedRecord.record) &&
     plan.quiet.some((q) => q.target === item.key && keepsClaim(q.class))
-  );
+  ) {
+    plan.actions.push(asked);
+    return;
+  }
+  if (awaitsOnAnchor(item, endedRecord, plan))
+    waitForBatchAnchor(plan, {
+      item,
+      input,
+      held,
+      pr,
+      latest,
+      record: endedRecord,
+      anchor: item.key,
+    });
 }
 
 /** An idle claimed item no session holds: settled by its pull request, relaunched, asked about, held, or planned as idle. */
@@ -706,25 +723,13 @@ function planIdleClaimed(
   const asked =
     endedRecord === null ? null : questionAsked(input, item, endedRecord);
   if (quietByPr(item, input, pr, plan, asksPerson(latest))) {
-    if (
-      asked !== null &&
-      endedRecord !== null &&
-      !continued(endedRecord.record) &&
-      plan.quiet.some((q) => q.target === item.key && keepsClaim(q.class))
-    ) {
-      plan.actions.push(asked);
-      return;
-    }
-    if (pickup.kind === "ended" && awaitsOnAnchor(item, pickup.record, plan))
-      waitForBatchAnchor(plan, {
-        item,
-        input,
-        held,
-        pr,
-        latest,
-        record: pickup.record,
-        anchor: item.key,
-      });
+    quietIdleClaimed(item, input, plan, {
+      held,
+      pr,
+      latest,
+      endedRecord,
+      asked,
+    });
     return;
   }
   if (lockWaitStop(item, input, plan, latest, pr)) return;
@@ -734,35 +739,52 @@ function planIdleClaimed(
   }
   if (settledByPr(item.key, pr.step, plan)) return;
   if (
-    pickup.kind === "ended" &&
+    endedRecord !== null &&
     waitsOnBatchQuestion(plan, {
       item,
       input,
       held,
       pr,
       latest,
-      record: pickup.record,
+      record: endedRecord,
     })
   )
     return;
+  if (retryFailedPickup(item, input, plan, { held, pr, latest })) return;
   planIdle(item, input, plan, { held, pr, latest });
 }
 
-/** Place a claimed sibling behind the batch's question. */
-function waitsOnBatchQuestion(
+/** Retry a failed pickup under its own claim before starting the stall timer. */
+function retryFailedPickup(
+  item: ClaimedItem,
+  input: PickupInput,
   plan: PickupPlan,
-  sibling: Omit<WaitingSibling, "anchor">,
+  seen: { held: Holding; pr: LaunchPrReading; latest: ReadRecord | undefined },
 ): boolean {
-  const { item, record } = sibling;
-  if (!batchQuestionForSibling(record, item.key)) return false;
-  // The anchor owns the whole-batch question. Resolve the sibling once the
-  // planner knows whether the anchor can show its question.
-  const anchor = record.record.item;
-  if (wholeBatchQuestion(record) && anchor !== null) {
-    waitForBatchAnchor(plan, { ...sibling, anchor });
-    return true;
-  }
-  return waitsOnNamedQuestion(plan, record, item.key);
+  const { held, pr, latest } = seen;
+  if (
+    latest?.result !== "failed" ||
+    latest.record.claimedItems?.includes(item.key) !== true ||
+    (item.served === true && item.servedAssignee === undefined) ||
+    pr.read.kind !== "none" ||
+    input.prOpen?.prs === null ||
+    carriageOf(item, input, pr).kind !== "none"
+  )
+    return false;
+  const step = relaunchStep(item, latest, { ...input, failedPickup: true });
+  if (step.kind !== "stall") return relaunched(step, item.key, plan);
+  plan.actions.push(
+    stalledPickup(
+      item,
+      input,
+      held,
+      input.idleSince.get(item.key) ?? input.nowMs,
+      pr,
+      step.note,
+      null,
+    ),
+  );
+  return true;
 }
 
 /**
@@ -905,6 +927,9 @@ function stalledPickup(
         ? { finishedSessions: held.evidence }
         : {}),
       ...(pr.read.kind === "open" ? { pullRequest: pr.read.pr.url } : {}),
+      ...(item.updatedAt === undefined
+        ? {}
+        : { claimUpdatedAt: item.updatedAt }),
     },
     cause: "stalled",
     notice: pickupNotice(

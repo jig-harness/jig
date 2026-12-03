@@ -213,6 +213,40 @@ function options() {
   }
 }
 
+/** A verification pass answers only the fingerprints the driver dispatched. */
+function refuseUndispatchedKeys(answers: readonly Answer[]): void {
+  const dispatched = process.env.DRIVE_PR_BACKLOG_VERIFY_KEYS ?? "";
+  const authorized = new Set(dispatched.split(" ").filter(Boolean));
+  const outside = answers
+    .map((answer) => answer.fingerprint)
+    .filter((fingerprint) => !authorized.has(fingerprint));
+  if (outside.length === 0) return;
+  fail(
+    2,
+    `answer-summary-finding.ts: backlog verification was not dispatched for ${outside.join(" ")}.`,
+  );
+}
+
+function validateBacklogAnswerScope(
+  pr: string,
+  pushedSha: string,
+  answers: readonly Answer[],
+): void {
+  if (process.env.DRIVE_PR_ROUND_TASK !== "backlog-verify") return;
+  refuseUndispatchedKeys(answers);
+  if (
+    pr !== process.env.DRIVE_PR_TARGET ||
+    pushedSha !== process.env.DRIVE_PR_ROUND_TASK_DETAIL ||
+    !/^[0-9a-f]{40}$/.test(pushedSha) ||
+    answers.some((answer) => !isFixDependentOutcome(answer.outcome))
+  ) {
+    fail(
+      2,
+      "answer-summary-finding.ts: backlog verification may post only accepted or moot answers on the dispatched PR and head.",
+    );
+  }
+}
+
 async function main(): Promise<number> {
   const { batch, fingerprints, outcome, pushedSha, requestedPr } = options();
 
@@ -278,6 +312,7 @@ async function main(): Promise<number> {
   if (!isDigits(pr)) {
     fail(2, "answer-summary-finding.ts: could not resolve a PR number");
   }
+  validateBacklogAnswerScope(pr, pushedSha, answers);
 
   // Enforce the held-batch ordering for the fix-dependent outcomes. The
   // durable ones assert something about the finding's merit that no commit

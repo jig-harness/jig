@@ -102,7 +102,7 @@
       "type": null,
       "version": null,
       "limit": null,
-      "meaning": "Propose re-running the failed jobs of one failed workflow run on a converged pull request's head, once. The tick checks the host remit, repository autonomy, that the run's commit is the pull request's head, and that the CI-infrastructure classifier or the failed jobs' history on the forge reads the failure as passing."
+      "meaning": "Propose re-running the failed jobs of one failed workflow run on a converged pull request's head or an untagged release's releasing commit, once. The tick checks the host remit, repository autonomy, that the run's commit matches the current target, and that the CI-infrastructure classifier or the failed jobs' history on the forge reads the failure as passing."
     },
     {
       "kind": "record",
@@ -142,6 +142,15 @@
     },
     {
       "kind": "record",
+      "record": "settle",
+      "name": "settle",
+      "type": null,
+      "version": null,
+      "limit": null,
+      "meaning": "Propose linking a stalled pickup to an open pull request or releasing a stale claim. The tick checks the host remit, repository autonomy and current evidence before changing tracker state. The reason is kept on the host."
+    },
+    {
+      "kind": "record",
       "record": "cause",
       "name": "cause",
       "type": null,
@@ -165,7 +174,7 @@
       "type": "string",
       "version": null,
       "limit": null,
-      "meaning": "Why the steward proposes the record, in its own words. The tick carries it as the reason of what it does: beside a framed need's ask, on a facet's proposal comment, on a re-arm's receipt. It is text a pass wrote after reading untrusted evidence, so a program never acts on it."
+      "meaning": "Why the steward proposes the record, in its own words. A settle reason stays in the host's state database. Other records may carry it beside a framed need's ask, on a facet's proposal comment, or on a re-arm's receipt. The steward writes it after reading untrusted evidence, so a program never acts on it."
     },
     {
       "kind": "field",
@@ -219,7 +228,7 @@
       "type": "string",
       "version": null,
       "limit": null,
-      "meaning": "The converged drive's pull request as `PR #<number>`, from the pass's digest."
+      "meaning": "The converged drive as `PR #<number>` or the untagged release as `Release <tag>`, from the pass's digest."
     },
     {
       "kind": "field",
@@ -228,7 +237,7 @@
       "type": "string",
       "version": null,
       "limit": null,
-      "meaning": "The failed workflow run's id on the forge, digits only, as its link in the digest's check history names it."
+      "meaning": "The failed workflow run's id on the forge, digits only, from the digest's check history or release run list."
     },
     {
       "kind": "field",
@@ -301,6 +310,33 @@
       "version": null,
       "limit": null,
       "meaning": "The tied issues' keys in the order proposed, each in the digest's queue and none twice."
+    },
+    {
+      "kind": "field",
+      "record": "settle",
+      "name": "settle.action",
+      "type": "string",
+      "version": null,
+      "limit": null,
+      "meaning": "Which change to propose, either `link` or `release`."
+    },
+    {
+      "kind": "field",
+      "record": "settle",
+      "name": "settle.target",
+      "type": "string",
+      "version": null,
+      "limit": null,
+      "meaning": "The item key of a stalled pickup in the digest's judgment backlog."
+    },
+    {
+      "kind": "field",
+      "record": "settle",
+      "name": "settle.pr",
+      "type": "string or null",
+      "version": null,
+      "limit": null,
+      "meaning": "For a link, a pull request in the target's digest evidence, as `PR #<number>`. For a release, null."
     },
     {
       "kind": "field",
@@ -499,9 +535,18 @@
           "const": "rerun-checks"
         },
         "target": {
-          "type": "string",
-          "pattern": "^PR #[1-9]\\d{0,3995}$",
-          "maxLength": 4000
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^PR #[1-9]\\d{0,3995}$",
+              "maxLength": 4000
+            },
+            {
+              "type": "string",
+              "pattern": "^Release [^\\s]{1,3992}$",
+              "maxLength": 4000
+            }
+          ]
         },
         "run": {
           "type": "string",
@@ -648,6 +693,64 @@
       "required": ["kind", "targets", "reason"],
       "additionalProperties": false
     },
+    "steward-settle": {
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "const": "settle"
+            },
+            "action": {
+              "const": "link"
+            },
+            "target": {
+              "type": "string",
+              "pattern": "^(?=[\\s\\S]*\\S)[\\s\\S]{1,4000}$",
+              "maxLength": 4000
+            },
+            "pr": {
+              "type": "string",
+              "pattern": "^PR #[1-9]\\d{0,3995}$",
+              "maxLength": 4000
+            },
+            "reason": {
+              "type": "string",
+              "pattern": "^(?=[\\s\\S]*\\S)[\\s\\S]{1,4000}$",
+              "maxLength": 4000
+            }
+          },
+          "required": ["kind", "action", "target", "pr", "reason"],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "const": "settle"
+            },
+            "action": {
+              "const": "release"
+            },
+            "target": {
+              "type": "string",
+              "pattern": "^(?=[\\s\\S]*\\S)[\\s\\S]{1,4000}$",
+              "maxLength": 4000
+            },
+            "pr": {
+              "const": null
+            },
+            "reason": {
+              "type": "string",
+              "pattern": "^(?=[\\s\\S]*\\S)[\\s\\S]{1,4000}$",
+              "maxLength": 4000
+            }
+          },
+          "required": ["kind", "action", "target", "pr", "reason"],
+          "additionalProperties": false
+        }
+      ]
+    },
     "steward-cause": {
       "type": "object",
       "properties": {
@@ -748,9 +851,18 @@
                 "const": "rerun-checks"
               },
               "target": {
-                "type": "string",
-                "pattern": "^PR #[1-9]\\d{0,3995}$",
-                "maxLength": 4000
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "pattern": "^PR #[1-9]\\d{0,3995}$",
+                    "maxLength": 4000
+                  },
+                  {
+                    "type": "string",
+                    "pattern": "^Release [^\\s]{1,3992}$",
+                    "maxLength": 4000
+                  }
+                ]
               },
               "run": {
                 "type": "string",
@@ -903,6 +1015,64 @@
             },
             "required": ["kind", "targets", "reason"],
             "additionalProperties": false
+          },
+          {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "kind": {
+                    "const": "settle"
+                  },
+                  "action": {
+                    "const": "link"
+                  },
+                  "target": {
+                    "type": "string",
+                    "pattern": "^(?=[\\s\\S]*\\S)[\\s\\S]{1,4000}$",
+                    "maxLength": 4000
+                  },
+                  "pr": {
+                    "type": "string",
+                    "pattern": "^PR #[1-9]\\d{0,3995}$",
+                    "maxLength": 4000
+                  },
+                  "reason": {
+                    "type": "string",
+                    "pattern": "^(?=[\\s\\S]*\\S)[\\s\\S]{1,4000}$",
+                    "maxLength": 4000
+                  }
+                },
+                "required": ["kind", "action", "target", "pr", "reason"],
+                "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "kind": {
+                    "const": "settle"
+                  },
+                  "action": {
+                    "const": "release"
+                  },
+                  "target": {
+                    "type": "string",
+                    "pattern": "^(?=[\\s\\S]*\\S)[\\s\\S]{1,4000}$",
+                    "maxLength": 4000
+                  },
+                  "pr": {
+                    "const": null
+                  },
+                  "reason": {
+                    "type": "string",
+                    "pattern": "^(?=[\\s\\S]*\\S)[\\s\\S]{1,4000}$",
+                    "maxLength": 4000
+                  }
+                },
+                "required": ["kind", "action", "target", "pr", "reason"],
+                "additionalProperties": false
+              }
+            ]
           },
           {
             "type": "object",

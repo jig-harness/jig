@@ -67,6 +67,7 @@ export const WORKTREE_LOCK = await worktreeLockName();
  */
 import {
   HEAD,
+  type StickyBacklogEntry,
   type StickyBacklog,
   stickyBody,
 } from "./drive-pr-sticky-fixture.ts";
@@ -282,6 +283,11 @@ export interface Fixture {
     }>;
   }>;
   addressed?: string[];
+  /** Durable answers with an outcome needed by a status-classification probe. */
+  durableAddressed?: Array<{
+    fingerprint: string;
+    outcome: "rejected" | "wont-fix" | "deferred";
+  }>;
   /** `author_association` for the addressed-marker comments. Default OWNER. */
   addressedBy?: string;
   /**
@@ -344,6 +350,8 @@ export interface Fixture {
   /** Extra reviewer comments that are NOT the sticky (no ai-code-review marker). */
   decoyReviewerComments?: string[];
   backlog?: StickyBacklog;
+  /** Exact sticky backlog entries, for entry-level protocol probes. */
+  backlogEntries?: StickyBacklogEntry[];
   unanchoredSummary?: number;
   /**
    * GitHub's mergeability verdict: `MERGEABLE`, `CONFLICTING`, or `UNKNOWN`
@@ -984,7 +992,7 @@ export DRIVE_PR_STUB_GH_NESTED=1
   [[ "$needs_value" -eq 0 ]] || { echo 'gh: missing flag value' >&2; exit 2; }
   if [[ "$requires_json" -eq 1 ]]; then
     case "$command:$json_fields" in
-      'pr checks:name,bucket,state'|'repo view:owner,name'|'repo view:owner,name,url'|\
+      'pr checks:name,bucket,state'|'repo view:owner,name'|'repo view:owner,name,url'|'repo view:nameWithOwner,defaultBranchRef'|\
       'pr view:number'|'pr view:state'|'pr view:headRefOid'|'pr view:mergeable'|\
       'pr view:baseRefName'|'pr view:baseRefName,url'|'pr view:state,isDraft'|\
       'pr view:labels'|'pr view:state,headRefOid,labels'|\
@@ -1023,7 +1031,7 @@ export DRIVE_PR_STUB_GH_NESTED=1
         # A selector is a pull request URL or a branch, which gh resolves to
         # the number; only the fixture's pull request (999) resolves.
         [[ "$has_positional" -eq 0 || "$selector" == 'feature-branch' || "$selector" =~ /pull/999$ ]] || { echo "gh: no pull request found for: $selector" >&2; exit 1; } ;;
-      'repo view:owner,name'|'repo view:owner,name,url')
+      'repo view:owner,name'|'repo view:owner,name,url'|'repo view:nameWithOwner,defaultBranchRef')
         [[ "$has_positional" -eq 0 ]] || { echo "gh: unexpected selector: $selector" >&2; exit 2; } ;;
       'run view:'|'run view:headSha,status,attempt'|'run rerun:')
         [[ "$has_positional" -eq 1 && "$selector" =~ ^[0-9]+$ ]] || { echo "gh: expected a run id, got: $selector" >&2; exit 2; } ;;
@@ -2582,7 +2590,10 @@ export function writeFixture(
       id: 5165287731,
       body: stickyBody({
         sha: f.reviewedSha ?? head,
-        backlog: f.backlog ?? false,
+        backlog: f.backlog ?? f.backlogEntries !== undefined,
+        ...(f.backlogEntries === undefined
+          ? {}
+          : { entries: f.backlogEntries }),
         ...(f.unanchoredSummary === undefined
           ? {}
           : { unanchored: f.unanchoredSummary }),
@@ -2608,6 +2619,15 @@ export function writeFixture(
       body: `**wont-fix** — declined per the rubric.\n<!-- drive-pr-addressed: ${fp} -->`,
       user: { login: "example-user-2" },
       author_association: f.addressedBy ?? "OWNER",
+      updated_at: stickyUpdatedAt,
+    });
+  }
+  for (const { fingerprint, outcome } of f.durableAddressed ?? []) {
+    comments.push({
+      id: 925 + comments.length,
+      body: `**${outcome}** — follow-up: https://example.invalid/issues/42\n<!-- drive-pr-addressed: ${fingerprint} -->`,
+      user: { login: "example-user-2" },
+      author_association: "OWNER",
       updated_at: stickyUpdatedAt,
     });
   }

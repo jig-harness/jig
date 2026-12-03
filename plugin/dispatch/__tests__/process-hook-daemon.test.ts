@@ -1,5 +1,5 @@
 /**
- * dispatch --apply through a whole tick on `runtime: process`, in a
+ * dispatch --apply through a whole tick on the default process runtime, in a
  * repository whose worktree create hook leaves a daemon running in the new
  * worktree (as a build tool's install does): the daemon is the dispatcher's
  * own preparation, so the pickup it was prepared for launches in the same
@@ -137,7 +137,7 @@ function fixture(hook: string | null): World {
   machineFile(
     w,
     [account(w, "a", "a@example.com")],
-    { runtime: "process", process: { env_keep: FAKES } },
+    { runtime: undefined, process: { env_keep: FAKES } },
     ["pickup"],
   );
   pidDir = join(w.root, "daemon-pids");

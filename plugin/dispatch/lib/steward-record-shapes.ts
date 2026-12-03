@@ -47,6 +47,11 @@ const PR_TARGET_SHAPE = s.string({
   maxLength: TEXT_MAX,
 });
 
+const RELEASE_TARGET_SHAPE = s.string({
+  pattern: `^Release [^\\s]{1,${TEXT_MAX - "Release ".length}}$`,
+  maxLength: TEXT_MAX,
+});
+
 /** A workflow run's id on the forge, digits only. */
 const RUN_ID_SHAPE = s.string({ pattern: "^[1-9]\\d{0,14}$", maxLength: 15 });
 
@@ -82,7 +87,7 @@ export const STEWARD_RECORD_SHAPES = {
     class: s.literal("flake"),
   }),
   "rerun-checks": record("rerun-checks", {
-    target: PR_TARGET_SHAPE,
+    target: s.union([PR_TARGET_SHAPE, RELEASE_TARGET_SHAPE]),
     run: RUN_ID_SHAPE,
   }),
   resume: record("resume", { record: STEWARD_TEXT_SHAPE }),
@@ -109,6 +114,18 @@ export const STEWARD_RECORD_SHAPES = {
       uniqueItems: true,
     }),
   }),
+  settle: s.union([
+    record("settle", {
+      action: s.literal("link"),
+      target: STEWARD_TEXT_SHAPE,
+      pr: PR_TARGET_SHAPE,
+    }),
+    record("settle", {
+      action: s.literal("release"),
+      target: STEWARD_TEXT_SHAPE,
+      pr: s.literal(null),
+    }),
+  ]),
   cause: record("cause", {
     record: STEWARD_TEXT_SHAPE,
     cause: s.enum(Object.keys(STEWARD_CAUSE_VALUES) as Cause[]),

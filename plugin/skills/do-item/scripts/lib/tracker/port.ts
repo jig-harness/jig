@@ -161,7 +161,7 @@ export function workingStates(
 /** Whether this issue is actively worked in its own workflow. */
 export function isWorkingIssue(
   tracker: Pick<Tracker, "stateName" | "stateMaps">,
-  issue: Pick<PoolIssue, "nativeType" | "state">,
+  issue: Pick<IssueSummary, "nativeType" | "state">,
 ): boolean {
   const context = issue.nativeType ?? null;
   return workingStates(tracker, context).some(
@@ -227,6 +227,8 @@ export interface Issue extends FacetValues {
   url: string | null;
   updatedAt?: string;
   state: IssueState;
+  /** Several distinct configured workflow labels are present on this open issue. */
+  conflictingWorkflowLabels?: true;
   labels: string[];
   /**
    * The tracker's own type for the issue (GitHub's issue types: `Bug`,
@@ -235,11 +237,7 @@ export interface Issue extends FacetValues {
    * facet (`type`) is the value callers decide with.
    */
   nativeType: string | null;
-  /**
-   * The issue is an epic: it carries the epic label, or its native type is
-   * one of `issue_tracker.labels.epic_types` (`isEpic` in
-   * `shared/tracker-labels.ts`).
-   */
+  /** Its label or native issue type identifies it as an epic (`shared/tracker-labels.ts`). */
   isEpic: boolean;
   parent: { identifier: string; title?: string } | null;
   children: IssueSummary[];
@@ -907,7 +905,7 @@ export interface Tracker
   /** The user this tracker's credential acts as: who "yourself" is. An aborted `signal` ends the request in flight. */
   viewer(signal?: AbortSignal): Promise<TrackerUser>;
   /** Every user the issue is assigned to; empty when nobody. */
-  assignees(key: string): Promise<TrackerUser[]>;
+  assignees(key: string, signal?: AbortSignal): Promise<TrackerUser[]>;
   /** Assign the issue to `user` alone, replacing any other assignee. */
   assign(key: string, user: TrackerUser): Promise<void>;
   /**

@@ -24,6 +24,7 @@ import {
   stationDecision,
 } from "../../dispatch/lib/line-station.ts";
 import { isoFromMs, parseMs } from "../../shared/time.ts";
+import { writeRecord } from "../../dispatch/lib/launches.ts";
 import { writeLine } from "../../dispatch/lib/line-store.ts";
 import { buildLine } from "../../dispatch/lib/line.ts";
 import { STRANDED_HOLD_MS } from "../../dispatch/lib/stranded-holds.ts";
@@ -53,7 +54,7 @@ function world(): AskWorld {
   // The facets' stores named, so no detection read comes before the item's.
   writeFileSync(
     join(w.repo, ".config", "jig.yaml"),
-    `issue_tracker:\n  adapter: github\n  github:\n    repository: ${REPO}\n  facets:\n    type: { store: label }\n    priority: { store: label }\ndispatch:\n  identity: factory-bot\n`,
+    `issue_tracker:\n  adapter: github\n  github:\n    repository: ${REPO}\n  states:\n    pr_open: PR Open\n  facets:\n    type: { store: label }\n    priority: { store: label }\ndispatch:\n  identity: factory-bot\n`,
   );
   server = Bun.serve({
     port: 0,
@@ -98,12 +99,19 @@ function world(): AskWorld {
         return Response.json({ errors: [{ message: `unhandled ${op}` }] });
       return Response.json({
         data: oneIssue(
-          variables.number === 12 || variables.number === 13
+          typeof variables.number === "number" &&
+            variables.number >= 12 &&
+            variables.number <= 15
             ? issueNode({
                 number: variables.number,
                 repo: REPO,
-                assignee: "factory-bot",
-                ...(variables.number === 13 ? { labels: ["In Progress"] } : {}),
+                assignee: variables.number >= 14 ? "maintainer" : "factory-bot",
+                labels:
+                  variables.number === 15
+                    ? ["PR Open"]
+                    : variables.number === 12
+                      ? []
+                      : ["In Progress"],
                 extra: {
                   subIssues: { pageInfo: { hasNextPage: false }, nodes: [] },
                 },
@@ -146,11 +154,11 @@ function writeLineOf(
 }
 
 /** The newest tick's line in `w`, holding a stalled pickup need on #12 whose decision's answers did not read for `unread`. */
-function unreadNeed(w: AskWorld, unread: string): void {
+function unreadNeed(w: AskWorld, unread: string, key = "#12"): void {
   const decision = stationDecision(
     {
       stage: "notify",
-      target: "#12",
+      target: key,
       record: "tracker",
       reason: "stalled pickup",
       cause: "stalled",
@@ -166,9 +174,9 @@ function unreadNeed(w: AskWorld, unread: string): void {
     cause: "stalled",
     stage: "pickup",
     repo: REPO,
-    target: "#12",
+    target: key,
     pr: null,
-    item: "#12",
+    item: key,
     url: null,
     title: null,
     since: "2026-11-12T10:00:00.000Z",
@@ -200,6 +208,58 @@ describe("jig ask pickup", () => {
     const r = await w.ask([`pickup@${REPO}#13`, "--json"]);
     expectSpawnExit(r, 0);
     expect((JSON.parse(r.stdout) as AskAnswer).state).toBe("claimed");
+  });
+
+  it("shows a local served claim and its stalled need while the claim stands", async () => {
+    const w = world();
+    const key = "#14";
+    const { record } = launchRecord({
+      action: "pickup",
+      repo: REPO,
+      item: key,
+      pr: null,
+      servedPerson: "maintainer",
+      claimedItems: [key],
+    });
+    const read = async () => {
+      const result = await w.ask([`pickup@${REPO}${key}`, "--json"]);
+      expectSpawnExit(result, 0);
+      return JSON.parse(result.stdout) as AskAnswer;
+    };
+
+    writeRecord(record, w.state);
+    expect((await read()).state).toBe("claimed");
+    unreadNeed(w, "no answer yet", key);
+    const stalled = await read();
+    expect(stalled.state).toBe("stalled");
+    expect(stalled.waitsOn).toMatchObject({
+      why: "stalled pickup; its answers are unreadable: no answer yet",
+    });
+
+    writeRecord({ ...record, released: true }, w.state);
+    const released = await read();
+    expect(released.state).toBe("not assigned");
+    expect(released.waitsOn).toBe("none");
+  });
+
+  it("recognizes a served batch member's claim when its PR is open", async () => {
+    const w = world();
+    const key = "#15";
+    const { record } = launchRecord({
+      action: "pickup",
+      repo: REPO,
+      item: "#14",
+      pr: null,
+      batchItems: [
+        { key: "#14", person: "other-maintainer" },
+        { key, person: "maintainer" },
+      ],
+      claimedItems: [key],
+    });
+    writeRecord(record, w.state);
+    const result = await w.ask([`pickup@${REPO}${key}`, "--json"]);
+    expectSpawnExit(result, 0);
+    expect((JSON.parse(result.stdout) as AskAnswer).state).toBe("claimed");
   });
 
   it("does not ask for the hold's release while a tracker claim still holds the item", async () => {

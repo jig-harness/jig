@@ -59,11 +59,15 @@
  */
 import { randomUUID } from "node:crypto";
 import { type Clock, systemClock } from "../../../../shared/clock.ts";
-import type { ClaimResult } from "./claim.ts";
+import { markerOverride, type BlockerOverride } from "./blocker-override.ts";
+import { claimStillStands, type ClaimResult } from "./claim.ts";
+import { servedClaimStillStands, type ServedClaim } from "./served-claim.ts";
 import {
   type ClaimMarkerFacts,
   type ClaimOutcome,
+  claimBranch,
   claimMarkerBody,
+  claimSession,
   claimOutcomeBody,
   readClaimMarker,
   readClaimOutcome,
@@ -467,4 +471,37 @@ function settle(
   if ([...open].some((a) => v.outcomes.get(a) === "claimed")) return "held";
   for (const a of [...open]) if (released(v, a)) open.delete(a);
   return open.size === 0 && !lostOwn ? "reclaimed" : "open";
+}
+
+/** Run a tracker claim with the repository's marker and verify the resulting ownership. */
+export async function claimWithMarkerFor(
+  tracker: Tracker,
+  root: string,
+  key: string,
+  person: string | undefined,
+  override: BlockerOverride | null,
+  assignment: ServedClaim | null,
+  body: () => Promise<ClaimResult>,
+) {
+  // The marker names who the item will be assigned to, before it is.
+  const claimant = person
+    ? (await tracker.user(person)).name
+    : (await tracker.viewer()).name;
+  return claimWithMarker(
+    tracker,
+    key,
+    {
+      session: claimSession(),
+      branch: await claimBranch(root),
+      claimant,
+      ...markerOverride(override),
+    },
+    body,
+    undefined,
+    async (claimed) =>
+      (await claimStillStands(tracker, key, claimed)) ??
+      (assignment
+        ? await servedClaimStillStands(tracker, key, assignment)
+        : null),
+  );
 }

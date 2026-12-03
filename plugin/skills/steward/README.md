@@ -81,6 +81,12 @@ reverse it. The same opt-in applies: `rerun-checks` in the host's
 `steward.remit` and an unattended or wide autonomy ceiling, without which the
 proposal becomes a need for a person.
 
+The digest also lists failed gate runs and check history for untagged release
+needs. A steward may propose a rerun for a listed run on the releasing commit.
+The tick checks the current releasing commit and tag before requesting it,
+uses the same once-per-run guard as for pull requests, and posts the fixed
+comment on the release's tracker item.
+
 ## Enable it
 
 In the owner host's `~/.jig/dispatch.yaml`, enable `steward.enabled` and add

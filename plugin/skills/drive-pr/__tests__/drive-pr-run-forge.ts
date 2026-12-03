@@ -1,5 +1,20 @@
 /** Workflow-run reads and retries for the drive fixture forge. */
-export const RUN_FORGE_FIXTURE = `# \`gh run view <id> --log-failed\` answers from \`run-<id>.log\`, failing
+export const RUN_FORGE_FIXTURE = `# The default branch's configuration reads only where a test wrote
+# \`default-config.json\`. With \`workflow-runs-later.json\`, every workflow-run
+# listing after the first answers with it.
+if [ "\${1:-}" = "api" ]; then
+  case "$*" in
+    *contents/.config/jig.yaml*) emit "$F/default-config.json"; exit 0 ;;
+    *actions/runs*)
+      if [ -f "$F/workflow-runs-later.json" ]; then
+        emit "$F/workflow-runs.json"
+        mv "$F/workflow-runs-later.json" "$F/workflow-runs.json"
+        exit 0
+      fi ;;
+  esac
+fi
+
+# \`gh run view <id> --log-failed\` answers from \`run-<id>.log\`, failing
 # without one, as for a run whose log cannot be read. \`gh run rerun <id>\`
 # records the id in \`reruns.log\`; with \`rerun-refused\` it is refused the
 # way the forge refuses a run it does not re-run, and otherwise the re-run

@@ -9,7 +9,8 @@
  * keeps a run's conclusion after the record expires; `cause` and `by` are
  * columns too (`report_by`), which the dashboard filters on. A run that
  * ended without a report has `by: none`. A report recorded after the row
- * was written refreshes the row's fields in the same transaction.
+ * was written refreshes the row's fields and any failed result's class in
+ * the same transaction.
  */
 import { isMapping } from "../../shared/config-layers.ts";
 import {
@@ -21,10 +22,17 @@ import {
   type SuggestedNext,
 } from "../../shared/closing-report.ts";
 import type { ParkedDecision } from "../../shared/decisions/park.ts";
-import { swallow } from "../../shared/errors.ts";
-import { stateRoot } from "../receipts.ts";
-import { inTransaction, stateDb } from "./state.ts";
+import { Defect, swallow } from "../../shared/errors.ts";
 import { currentIso } from "../../shared/time.ts";
+import { stateRoot } from "../receipts.ts";
+import { readFramedResult } from "./framed-result.ts";
+import type { LaunchRow } from "./launches.ts";
+import { endedNext, readNext } from "./next-owner.ts";
+import { sessionResultClass } from "./session-result-class.ts";
+import { rowResult, type SessionResult } from "./session-result-types.ts";
+import { testLockNote } from "./test-lock-note.ts";
+import { readWaitFor } from "./wait-for.ts";
+import { inTransaction, stateDb } from "./state.ts";
 
 /** A report as the launch record keeps it. */
 export interface KeptReport {
@@ -97,7 +105,7 @@ export function reportFields(
 /**
  * Keep `report` on record `id`, replacing any earlier report, and refresh
  * the record's `ended` row when it is already written; false when there is
- * no such record. The result is never read or written.
+ * no such record. The result is never changed.
  */
 export function recordReport(
   id: string,
@@ -168,12 +176,70 @@ function refreshEnded(
   for (const field of FIELDS) delete row[field];
   const fields = reportFields(kept);
   Object.assign(row, fields);
+  refreshEndedResult(db, id, row, "failed");
   db.query(
-    "UPDATE log SET seq = (SELECT MAX(seq) + 1 FROM log), cause = ?, report_by = ?, row = ? WHERE key = ?",
+    "UPDATE log SET seq = (SELECT MAX(seq) + 1 FROM log), cause = ?, report_by = ?, bucket = ?, reason = ?, row = ? WHERE key = ?",
   ).run(
     fields.cause ?? null,
     fields.by ?? null,
+    String(row.class),
+    String(row.reason),
     JSON.stringify(row),
     `ended ${id}`,
   );
+}
+
+/** Refresh an ended row when a result arrives after the tick logged it. */
+export function refreshEndedAfterResult(
+  db: ReturnType<typeof stateDb>,
+  id: string,
+): void {
+  const row = storedEndedRow(db, id);
+  if (row !== null && refreshEndedResult(db, id, row))
+    db.query(
+      "UPDATE log SET seq = (SELECT MAX(seq) + 1 FROM log), bucket = ?, reason = ?, row = ? WHERE key = ?",
+    ).run(
+      String(row.class),
+      String(row.reason),
+      JSON.stringify(row),
+      `ended ${id}`,
+    );
+}
+
+/** Refresh an ended session's classification when its result or report changes. */
+function refreshEndedResult(
+  db: ReturnType<typeof stateDb>,
+  id: string,
+  row: Record<string, unknown>,
+  only?: SessionResult,
+): boolean {
+  if (row.stage !== "pickup" && row.stage !== "followup") return false;
+  const stored = db
+    .query("SELECT * FROM launches WHERE id = ?")
+    .get(id) as LaunchRow;
+  const result = rowResult(stored);
+  if (result === null || (only !== undefined && result !== only)) return false;
+  const exit: unknown = stored.exit === null ? null : JSON.parse(stored.exit);
+  const framed = readFramedResult(stored.result_decision) ?? undefined;
+  const placed = sessionResultClass(
+    result,
+    isMapping(exit) ? exit.said : undefined,
+    readWaitFor(stored.result_wait),
+    framed,
+    readKeptReport(stored.report)?.report,
+    stored.refusal != null,
+  );
+  if (placed === null) throw new Defect("a recorded result must classify");
+  const wait = testLockNote(JSON.parse(stored.record), undefined, true);
+  const reason = wait === null ? placed.reason : `${placed.reason}; ${wait}`;
+  row.class = placed.class;
+  row.reason = reason;
+  row.next = endedNext(row.stage, {
+    result,
+    next: readNext(stored.result_next),
+    framed,
+    class: placed.class,
+    reason,
+  });
+  return true;
 }

@@ -50,6 +50,7 @@ export function claimOperations(
   /** The issue's node id and every assignee; throws when the issue is absent or the list is cut. */
   async function read(
     key: string,
+    signal?: AbortSignal,
   ): Promise<{ id: string; users: TrackerUser[]; ref: IssueRef }> {
     const ref = client.ref(key);
     const data = record(
@@ -60,7 +61,7 @@ export function claimOperations(
           name: ref.name,
           number: ref.number,
         },
-        undefined,
+        signal,
         true,
       ),
       "data",
@@ -90,8 +91,8 @@ export function claimOperations(
       );
       return userOf(data.viewer, "viewer");
     },
-    async assignees(key) {
-      return (await read(key)).users;
+    async assignees(key, signal) {
+      return (await read(key, signal)).users;
     },
     async assign(key, user) {
       const { id, ref } = await read(key);

@@ -55,6 +55,10 @@ import {
   stewardTrigger,
   type StewardTrigger,
 } from "../steward-backlog.ts";
+import {
+  collectStewardReleaseEvidence,
+  type StewardReleaseEvidence,
+} from "../steward-release-evidence.ts";
 import { parkClassesOf } from "../steward-resume.ts";
 import { unreportedRuns } from "../steward-causes.ts";
 import { refusedOrders, unshownRefusals } from "../steward-orders.ts";
@@ -152,7 +156,13 @@ export async function applySteward(
     return;
   }
   const counts = countsOf(trigger);
-  const read = await readDigest(state, observation, backlog, found.value.queue);
+  const read = await readDigest(
+    state,
+    observation,
+    backlog,
+    found.value.queue,
+    found.value.releases,
+  );
   if (!read.ok) return skip(read.failure.reason);
   const digest = read.value;
   const hash = backlogHash(backlog.members);
@@ -523,16 +533,32 @@ async function backlogOf(
   observation: RepoObservation,
   station: StationContext,
   judged: ReadonlySet<string>,
-): Promise<Outcome<{ backlog: Backlog; queue: PoolIssue[] }, QueueFailure>> {
+): Promise<
+  Outcome<
+    {
+      backlog: Backlog;
+      queue: PoolIssue[];
+      releases: StewardReleaseEvidence[];
+    },
+    QueueFailure
+  >
+> {
   const queued = await stewardQueue(observation.tracked, () =>
     readRoomMs(state),
   );
   if (!queued.ok) return queued;
+  const releases = await collectStewardReleaseEvidence(
+    observation,
+    () => readRoomMs(state),
+    state.root,
+  );
   return ok({
-    backlog: stewardBacklog(
-      backlogInput(state, observation, station, queued.value, judged),
-    ),
+    backlog: stewardBacklog({
+      ...backlogInput(state, observation, station, queued.value, judged),
+      releases,
+    }),
     queue: queued.value,
+    releases,
   });
 }
 
@@ -621,6 +647,7 @@ async function digestOf(
   observation: RepoObservation,
   backlog: Backlog,
   queue: PoolIssue[],
+  releases: StewardReleaseEvidence[],
 ): Promise<Outcome<StewardDigest, QueueFailure>> {
   const { opened } = observation;
   const { repo } = opened;
@@ -634,6 +661,7 @@ async function digestOf(
     version: 1,
     repo: repo.slug,
     backlog: backlog.members,
+    remit: state.machine.steward?.remit ?? [],
     drives: observation.drives.map((pr) => ({
       ...pr,
       evidence: { ...pr.evidence, stewardFacts: factsOf(pr) },
@@ -642,6 +670,7 @@ async function digestOf(
     framed: backlog.framed,
     queue,
     targets,
+    releases,
     targetHistoryLimit: STEWARD_HISTORY_TARGET_LIMIT,
     passes: stewardPasses(
       state.records,

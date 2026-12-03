@@ -254,7 +254,12 @@ describe("drive.ts loop control", () => {
               diagnosis: "the ratchet needs a decision",
               parked: "ratchet-rule",
             }));
-            return { dispatched: true, code: 0, postPassMailboxExit: null };
+            return {
+              dispatched: true,
+              code: 0,
+              timedOut: false,
+              postPassMailboxExit: null,
+            };
           },
         }));
         const { diagnoseCi } = await import(driver + "/ci-diagnosis.ts");

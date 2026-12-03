@@ -22,6 +22,8 @@ export interface BacklogEntry {
   firstRound?: number;
   reason?: string;
   blocking?: boolean;
+  redetection?: "re-detected" | "carried-forward";
+  lastConfirmedSha?: string;
 }
 
 /**
@@ -128,6 +130,14 @@ function backlogEntryOf(entry: Record<string, unknown>): BacklogEntry {
     ...(typeof entry.reason === "string" ? { reason: entry.reason } : {}),
     ...(typeof entry.blocking === "boolean"
       ? { blocking: entry.blocking }
+      : {}),
+    ...(entry.redetection === "re-detected" ||
+    entry.redetection === "carried-forward"
+      ? { redetection: entry.redetection }
+      : {}),
+    ...(typeof entry.lastConfirmedSha === "string" &&
+    /^[0-9a-f]{40}$/.test(entry.lastConfirmedSha)
+      ? { lastConfirmedSha: entry.lastConfirmedSha }
       : {}),
   };
 }

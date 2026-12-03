@@ -302,9 +302,15 @@ readers and prints the tick's message for each reading that fails
 taxonomy from the host's checkout, so a taxonomy change reaches the tick
 only once the dispatch hosts have it too.
 
-The machine file can select [`runtime: process`](CONFIGURATION.md#the-machines-dispatch-file)
-on Linux and macOS to run without Orca. The dispatcher opens plain Git
-worktrees and starts headless runs through the host's service manager. Each run receives an
+On Linux and macOS, the machine file defaults to [`runtime: process`](CONFIGURATION.md#the-machines-dispatch-file)
+to run without Orca; set `runtime: orca` to keep using Orca. Before an upgrade
+uses that default, let pending Orca launches finish under `runtime: orca`, or
+clear only records that `jig dispatch` identifies as no longer live. The dispatcher opens plain Git
+worktrees and starts headless runs through the host's service manager. If a
+new checkout's path is occupied, Jig removes the old checkout only when it
+verifies the checkout is idle, has no local changes or ignored content, and
+its commit is already in the remote base branch's history. Otherwise the
+dashboard shows a need with the path and the reason it was kept. Each run receives an
 allowlisted environment for its account. A pickup hands its first drive
 back to the dispatcher, which admits it when the pickup has ended. With
 `dispatch.labels.only_labeled` enabled, the pull request needs a dispatch
@@ -773,8 +779,8 @@ the agent that did the work: `concluded` (at most 600 characters), the
 `suggested_next` step and who takes it (`line`, `person` with the act they
 take, or `none`), a `question` with its framed `decision` when a person
 must decide, the `cause` when the run fell short (`needs-person`,
-`refused`, `tool-failed`, `environment`, `scope`, `deadline`, `startup`,
-`usage-limit`, `crashed` or `unknown`) and up to 10 `evidence` references
+`refused`, `gates-failed`, `tool-failed`, `environment`, `scope`, `deadline`,
+`startup`, `usage-limit`, `crashed` or `unknown`) and up to 10 `evidence` references
 (`pr:#12`, `commit:<sha>`, `item:<key>`, `path:<path>`, `run:<CI run
 address>`), never contents. The prompt names the command,
 `jig dispatch report <record> <token> <file>`, and asks for the report as
@@ -789,7 +795,8 @@ report that passes stands, and none touches the result. The launch record
 keeps the report whole; the outcome log's `ended` row keeps its fields and
 who wrote it (`by`: `agent` for a pass's own report, `wrapper`, `steward`,
 or `none` for a run that left none), with `cause` and `by` as columns. A
-run that ends without a report still leaves its `Question:` line.
+failed pickup or follow-up takes its outcome class from the cause it
+reported. A run that stops on a question can also leave its `Question:` line.
 
 When a pass leaves no report, its wrapper records what it saw, `by:
 wrapper`: a pass that could not start (`startup`, or `usage-limit` on the
@@ -1372,7 +1379,7 @@ stages' results into these outcome classes:
 | stalled | a drive stalled, reached its round limit or was replaced by a takeover |
 | died | a process gone without an exit; a session that ended with no result |
 | refused | a stage's own refusal or a stop it was given |
-| gates failed | a failed gate or continuous integration check, or a stage that recorded failure without more specific evidence |
+| gates failed | a failed gate or continuous integration check, or a failed session whose closing report names failed gates |
 | read failed | a stage could not read the state it needs to continue safely |
 | tool failed | a drive recorded a failed tool or driver step, with its step and reason |
 | double claim | an item more than one session joins to (an event row) |

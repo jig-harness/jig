@@ -62,9 +62,9 @@ of [the tracker facets chapter](tracker-facets.md).
 A reader never applies a record of a kind this chapter does not list, a
 record with a field it does not list, or a value outside a closed list: it
 refuses the record, and a submission that holds one. The tick skips a kept
-record that no longer reads. The record kind a host is planned to opt into,
-`settle`, is not built and not listed here; until it is, the reader refuses
-it like any other kind it does not know.
+record that no longer reads. A host may opt into a record kind only when this
+chapter lists it and its configured remit permits it; a reader refuses every
+other kind like any other unknown record.
 
 ## The records
 
@@ -86,11 +86,12 @@ The registry's kind the host keeps the submitted records as:
 | --- | --- |
 | `rearm` | Re-arm a stopped drive once, its handoff and logs showing a passing cause. The tick re-arms it only while the drive's facts read as the record's, no person stopped or held it, no registry-class park waits on it, the recovery budget is not spent and no earlier record re-armed the same facts; otherwise it refuses the record. |
 | `redrive` | Propose one extra re-drive after the ordinary CI re-drive is spent. The tick checks the host remit, repository autonomy, current check history and recovery budgets. |
-| `rerun-checks` | Propose re-running the failed jobs of one failed workflow run on a converged pull request's head, once. The tick checks the host remit, repository autonomy, that the run's commit is the pull request's head, and that the CI-infrastructure classifier or the failed jobs' history on the forge reads the failure as passing. |
+| `rerun-checks` | Propose re-running the failed jobs of one failed workflow run on a converged pull request's head or an untagged release's releasing commit, once. The tick checks the host remit, repository autonomy, that the run's commit matches the current target, and that the CI-infrastructure classifier or the failed jobs' history on the forge reads the failure as passing. |
 | `resume` | Resume an ended pickup or follow-up pass that stopped on a question outside the repository's human-decision classes and recommended one option. The tick launches it again with one fixed instruction, to take the option it recommended and record it as a decision taken unattended, after checking the account, holds and recovery budget again; no free text reaches the session. |
 | `need` | Frame a need that arrived with no framing and stays a person's: the act it asks for and a one-sentence ask. The tick shows them on the need while its cause and question are unchanged; a need that arrived framed is never framed again, and a record for one is refused. |
 | `facet` | Fill a missing priority, type or size of an assigned issue in the queue. The tick posts the proposal and its reason on the issue, reads the issue again, and writes the value only while the facet is still empty and the issue still assigned as the digest read it. |
 | `order` | Order issues of the queue its own rules leave tied: equal on priority, unblocking, epic order, size and the exact creation time. The tick takes the record when every target is wanted and tied, exchanges their places while they stay so, and never moves an issue past one the rules rank apart; otherwise it refuses the record for good with its reason, and the next digest lists the refusal while the targets read as they did. |
+| `settle` | Propose linking a stalled pickup to an open pull request or releasing a stale claim. The tick checks the host remit, repository autonomy and current evidence before changing tracker state. The reason is kept on the host. |
 | `cause` | Say why a pickup's or a follow-up's run that ended without a closing report fell short, read from the excerpt of its transcript. The tick records it as the run's closing report, written by the steward, only while the run holds none; otherwise it refuses the record. |
 
 <!-- /protocol:generated -->
@@ -105,14 +106,14 @@ them, every one required, and no other.
 | Kind | Field | Type | Meaning |
 | --- | --- | --- | --- |
 | every kind | `kind` | string | Which of the record kinds it is. A record of a kind not listed, or with a field its kind does not have, is refused with the whole submission. |
-| every kind | `reason` | string | Why the steward proposes the record, in its own words. The tick carries it as the reason of what it does: beside a framed need's ask, on a facet's proposal comment, on a re-arm's receipt. It is text a pass wrote after reading untrusted evidence, so a program never acts on it. |
+| every kind | `reason` | string | Why the steward proposes the record, in its own words. A settle reason stays in the host's state database. Other records may carry it beside a framed need's ask, on a facet's proposal comment, or on a re-arm's receipt. The steward writes it after reading untrusted evidence, so a program never acts on it. |
 | `rearm` | `target` | string | The stopped drive's pull request, as `PR #<number>`: one of the drives in the pass's digest. |
 | `rearm` | `facts` | string | The drive's facts as the digest gives them (`evidence.stewardFacts`), copied exactly: the tick compares them with the drive's facts when it applies the record. |
 | `rearm` | `class` | string | The recurring cause the steward read, in its own words. Three applied re-arms of one class in a repository within a week propose a reflection finding for a rule that settles it without judgment. |
 | `redrive` | `target` | string | The stopped drive's pull request as `PR #<number>`, from the pass's digest. |
 | `redrive` | `class` | string | The closed classification `flake`. |
-| `rerun-checks` | `target` | string | The converged drive's pull request as `PR #<number>`, from the pass's digest. |
-| `rerun-checks` | `run` | string | The failed workflow run's id on the forge, digits only, as its link in the digest's check history names it. |
+| `rerun-checks` | `target` | string | The converged drive as `PR #<number>` or the untagged release as `Release <tag>`, from the pass's digest. |
+| `rerun-checks` | `run` | string | The failed workflow run's id on the forge, digits only, from the digest's check history or release run list. |
 | `resume` | `record` | string | The launch record of the ended pass: one of the passes in the digest. |
 | `need` | `target` | string | The need's target, as the digest's `needs` name it: only a need with no framing may be named. |
 | `need` | `act` | string | What the person is asked to do: one of the closed acts a need names (`NEED_ACTS` in `plugin/shared/acts.ts`). A registry-class park keeps its own act. |
@@ -121,6 +122,9 @@ them, every one required, and no other.
 | `facet` | `facet` | string | Which facet is missing: `priority`, `type` or `size`, the issue facets of the tracker facets chapter. |
 | `facet` | `value` | integer or string | The value proposed: for a priority, its number from 1 (urgent) to 4 (low); for a type or a size, a canonical value of the repository's label taxonomy and facet configuration, which the tracker checks in the facet's configured store. |
 | `order` | `targets` | string[] | The tied issues' keys in the order proposed, each in the digest's queue and none twice. |
+| `settle` | `action` | string | Which change to propose, either `link` or `release`. |
+| `settle` | `target` | string | The item key of a stalled pickup in the digest's judgment backlog. |
+| `settle` | `pr` | string or null | For a link, a pull request in the target's digest evidence, as `PR #<number>`. For a release, null. |
 | `cause` | `record` | string | The launch record of the run: one of the runs the digest lists as ended without a report (`unreported`). |
 | `cause` | `cause` | string | Why the run fell short: one of the causes listed below. |
 | `cause` | `summary` | string | What the run had done and where it stopped, with no secret, personal data or quoted output; it becomes the closing report's `concluded`. |

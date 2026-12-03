@@ -106,6 +106,7 @@ import type { NotSettledSettings } from "./not-settled-config.ts";
 import { notSettledSettings } from "./not-settled-config.ts";
 import { type PreflightProbe, preflightSetting } from "./preflight-config.ts";
 import { redriveMax } from "./redrive-config.ts";
+import { type StewardSettings, stewardSettings } from "./steward-config.ts";
 import type { HolderPolicy } from "../../shared/orca-workspace/holder.ts";
 import { HOLDER_KEYS, holderSettings } from "./holder-config.ts";
 import {
@@ -113,7 +114,6 @@ import {
   serveDefaults,
   servedPeople,
 } from "./serve-config.ts";
-import { type StewardSettings, stewardSettings } from "./steward-config.ts";
 import { isoFromMs, parseMs } from "../../shared/time.ts";
 import { duration } from "./duration.ts";
 import {
@@ -503,10 +503,11 @@ function machineRepositories(
 }> {
   const repos = repositories(top.repositories);
   if (!repos.ok) return repos;
-  const runtime = top.runtime ?? "orca";
+  const supportsProcess = ["linux", "darwin"].includes(process.platform);
+  const runtime = top.runtime ?? (supportsProcess ? "process" : "orca");
   if (runtime !== "orca" && runtime !== "process")
     return invalid(`${where}: runtime must be orca or process`);
-  if (runtime === "process" && !["linux", "darwin"].includes(process.platform))
+  if (runtime === "process" && !supportsProcess)
     return invalid(
       `${where}: runtime: process is supported on Linux and macOS only`,
     );

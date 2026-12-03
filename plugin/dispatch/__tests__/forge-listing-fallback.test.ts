@@ -28,7 +28,16 @@ const PR = {
 };
 
 /** Runs the open listing against a `gh` that outlasts its deadline when asked for the checks, and answers a listing without them as `answer`. */
-async function listing(answer: "answers" | "fails") {
+async function listing(
+  answer: "answers" | "fails",
+  closingReferences:
+    | "slug"
+    | "owner-and-name"
+    | "empty-slug"
+    | "empty-owner"
+    | "empty-name"
+    | false = false,
+) {
   const dir = mkdtempSync(join(tmpdir(), "jig-listing-"));
   try {
     const log = join(dir, "asked.log");
@@ -41,7 +50,28 @@ case "$*" in
 esac
 ${
   answer === "answers"
-    ? `echo '${JSON.stringify([PR])}'`
+    ? `echo '${JSON.stringify([
+        closingReferences
+          ? {
+              ...PR,
+              closingIssuesReferences: [
+                {
+                  number: 11,
+                  repository:
+                    closingReferences === "slug"
+                      ? { nameWithOwner: "o/r" }
+                      : closingReferences === "owner-and-name"
+                        ? { name: "r", owner: { login: "o" } }
+                        : closingReferences === "empty-slug"
+                          ? { nameWithOwner: "" }
+                          : closingReferences === "empty-owner"
+                            ? { name: "r", owner: { login: "" } }
+                            : { name: "", owner: { login: "o" } },
+                },
+              ],
+            }
+          : PR,
+      ])}'`
     : `echo "HTTP 500" >&2; exit 1`
 }
 `,
@@ -51,7 +81,7 @@ ${
         process.execPath,
         "-e",
         `const m = await import(${JSON.stringify(FORGE)});
-console.log(JSON.stringify(await m.openPullRequests("o/r")));`,
+console.log(JSON.stringify(await m.openPullRequests("o/r", ${closingReferences ? "{ labels: false, closingReferences: true }" : "undefined"})));`,
       ],
       {
         cwd: dir,
@@ -84,6 +114,30 @@ console.log(JSON.stringify(await m.openPullRequests("o/r")));`,
 }
 
 describe("an open pull request listing the forge runs out of time on", () => {
+  it("reads closing references when a caller needs to check fresh issue links", async () => {
+    const { outcome } = await listing("answers", "slug");
+    expect(outcome.ok).toBe(true);
+    expect(outcome.value[0].closingIssuesReferences).toEqual([
+      { number: 11, repository: "o/r" },
+    ]);
+  });
+
+  it("normalizes owner-and-name closing references", async () => {
+    const { outcome } = await listing("answers", "owner-and-name");
+    expect(outcome.ok).toBe(true);
+    expect(outcome.value[0].closingIssuesReferences).toEqual([
+      { number: 11, repository: "o/r" },
+    ]);
+  });
+
+  it.each(["empty-slug", "empty-owner", "empty-name"] as const)(
+    "does not read an empty closing-reference repository %s",
+    async (shape) => {
+      const { outcome } = await listing("answers", shape);
+      expect(outcome.ok).toBe(false);
+    },
+  );
+
   it("is asked once more without the checks, which then read as unknown", async () => {
     const { asked, outcome } = await listing("answers");
     expect(asked.length).toBe(2);

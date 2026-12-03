@@ -183,6 +183,7 @@ export async function runDriverRounds({
     return (await standDownOnNewerClaim(pr)) ?? outcome;
   };
   const context: DriveRoundContext = {
+    backlogVerificationHeads: new Set(),
     settleWorktree,
     prevFingerprint,
     noopRounds,

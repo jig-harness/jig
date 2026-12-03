@@ -336,6 +336,19 @@ export function rerunChecksNotice(
   ]);
 }
 
+/** A proposed release rerun that host or repository policy leaves to a person. */
+export function releaseRerunChecksNotice(
+  slug: string,
+  target: string,
+  item: string,
+  run: string,
+): Notice {
+  return notice(`${slug} ${target} rerun-checks run ${run}`, [
+    `${target}: the steward proposed re-running the failed jobs of workflow run ${run} once. Host or repository policy leaves the decision to a person.`,
+    `See release tracker item ${item}.`,
+  ]);
+}
+
 /** A drive stopped on an exit only a person settles, or with no exit at all. */
 export function stopNotice(slug: string, pr: DrivenPr): Notice {
   if (typeof pr.evidence.rearmFailure === "string")
@@ -780,15 +793,21 @@ export function holderNotice(
     path: string;
     branch: string;
     reasons: string[];
+    collision?: boolean;
     url: string | null;
   },
 ): Notice {
   return notice(
     `${slug} ${busy.target}${HOLDER_KEY_MARK}${busy.branch} at ${busy.path}`,
-    [
-      `${busy.target}: the ${busy.stage} cannot open a workspace on ${busy.branch}, because the checkout at ${busy.path}, which the workspace runtime does not list, has that branch checked out and is in use: ${busy.reasons.join("; ")}.`,
-      `Once nothing keeps it busy, the next tick detaches it at its commit and opens the workspace. To free the branch yourself, finish or save the work there (commit and push it, or discard it) and end what runs in it, then run \`git -C ${shellQuote(busy.path)} switch --detach\`, or remove it with \`git worktree remove ${shellQuote(busy.path)}\`.`,
-    ],
+    busy.collision
+      ? [
+          `${busy.target}: an existing entry occupies ${busy.path}, the workspace path for ${busy.branch}. Jig could not prune it: ${busy.reasons.join("; ")}.`,
+          "Inspect the path and preserve any work there before moving or removing the entry.",
+        ]
+      : [
+          `${busy.target}: the ${busy.stage} cannot open a workspace on ${busy.branch}, because the checkout at ${busy.path}, which the workspace runtime does not list, has that branch checked out and is in use: ${busy.reasons.join("; ")}.`,
+          `Once nothing keeps it busy, the next tick detaches it at its commit and opens the workspace. To free the branch yourself, finish or save the work there (commit and push it, or discard it) and end what runs in it, then run \`git -C ${shellQuote(busy.path)} switch --detach\`, or remove it with \`git worktree remove ${shellQuote(busy.path)}\`.`,
+        ],
     busy.url === null ? [] : [busy.url],
   );
 }

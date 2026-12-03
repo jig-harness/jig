@@ -321,7 +321,13 @@ export const CHECK_RUNS_UNREADABLE_EXIT = DRIVE_EXIT.CHECK_RUNS_UNREADABLE;
  *    or a lock takeover) — safe to return directly from `main()`.
  */
 export type RepairDispatch =
-  | { dispatched: true; code: number; postPassMailboxExit: number | null }
+  | {
+      dispatched: true;
+      code: number;
+      /** The pass was killed at its deadline. */
+      timedOut: boolean;
+      postPassMailboxExit: number | null;
+    }
   | { dispatched: false; resumed: true }
   | { dispatched: false; resumed: false; code: number };
 
@@ -362,6 +368,11 @@ export function passTimeoutSeconds(): number {
   // exempt: it means "disabled" here, never a delay handed to a timer.
   if (seconds !== 0 && seconds * 1000 > 2_147_483_647) return 90 * 60;
   return seconds;
+}
+
+/** A verification-only pass remains bounded when normal pass deadlines are off. */
+export function backlogVerificationTimeoutSeconds(): number {
+  return passTimeoutSeconds() || 15 * 60;
 }
 
 // ── Repair rounds ────────────────────────────────────────────────
@@ -521,7 +532,11 @@ function wholeEnv(raw: string | undefined, fallback: number): number {
  *
  * `SKILL.md` § "Repair rounds" is the pass-side half of this contract.
  */
-export type RepairTask = "ci-repair" | "ci-diagnose" | "conflict-resolve";
+export type RepairTask =
+  | "ci-repair"
+  | "ci-diagnose"
+  | "conflict-resolve"
+  | "backlog-verify";
 
 /**
  * The round budget: `--max-rounds` when given, else the repository's

@@ -132,6 +132,10 @@ export class FinalCiWait {
     return this.deps.now() >= this.witnessDeadline(limit);
   }
 
+  witnessObservedAt(): number {
+    return this.witness?.since ?? this.deps.now();
+  }
+
   witnessDeadline(limit: number): number {
     return limit > 0 && this.witness !== null
       ? this.witness.since + limit * this.witnessUnitMs

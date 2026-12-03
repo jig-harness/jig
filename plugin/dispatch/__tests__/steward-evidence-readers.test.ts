@@ -10,6 +10,7 @@ import type { RunResult } from "../../shared/proc.ts";
 import {
   linkedPullRequests,
   pullRequestChecks,
+  releaseCheckHistory,
   type EvidenceJson,
 } from "../lib/steward-evidence-forge.ts";
 import type { ReadRecord } from "../lib/launches.ts";
@@ -222,6 +223,26 @@ describe("steward evidence readers", () => {
         },
       ],
     });
+    const external = await linkedPullRequests(
+      "#7",
+      {
+        ...observation,
+        tracked: {
+          ...observation.tracked,
+          issueRepository: "tracker-org/issues",
+        },
+      },
+      [],
+      () => null,
+      async () =>
+        ok([
+          pr(15, "OPEN", "Refs tracker-org/issues#7"),
+          pr(16, "OPEN", "Refs #7"),
+          pr(17, "OPEN", "Refs other-org/issues#7"),
+        ]),
+    );
+    expect(external).toMatchObject({ ok: true, value: [{ number: 15 }] });
+
     expect(
       await linkedPullRequests(
         "#7",
@@ -379,6 +400,61 @@ describe("steward evidence readers", () => {
         async () => failed("unreadable", "offline"),
       ),
     ).toMatchObject({ ok: false });
+  });
+
+  test("a release's check history retains workflow links on the releasing commit", async () => {
+    const readJson: EvidenceJson = async (args) => {
+      expect(args[1]).toContain("commits/releasing-sha/");
+      if (args[1]?.includes("statuses")) return ok([]);
+      return ok({
+        check_runs: [
+          {
+            id: 1,
+            name: "test",
+            app: { id: 3 },
+            conclusion: "failure",
+          },
+          {
+            id: 2,
+            name: "test",
+            app: { id: 3 },
+            conclusion: "success",
+            html_url: "https://github.com/example/repo/runs/2",
+            details_url:
+              "https://github.com/example/repo/actions/runs/42/job/2",
+          },
+        ],
+      });
+    };
+    expect(
+      await releaseCheckHistory(
+        "releasing-sha",
+        observation,
+        () => null,
+        readJson,
+      ),
+    ).toMatchObject({
+      ok: true,
+      value: {
+        head: "releasing-sha",
+        base: null,
+        failing: [],
+        failures: [
+          {
+            name: "test",
+            source: "check:3",
+            head: [
+              { conclusion: "failure" },
+              {
+                conclusion: "success",
+                url: "https://github.com/example/repo/actions/runs/42/job/2",
+              },
+            ],
+            base: [],
+          },
+        ],
+      },
+    });
   });
 
   test("a new pending attempt supersedes an older failure even before it has a completion time", async () => {

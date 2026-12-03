@@ -17,6 +17,7 @@ import {
 } from "../lib/launches.ts";
 import type { Slots } from "../lib/accounts.ts";
 import type { ApplyState } from "../lib/actions/launch.ts";
+import { retryClaimChanged } from "../lib/actions/pickup.ts";
 import {
   pendingRelaunch,
   relaunchRecord,
@@ -187,6 +188,33 @@ it.each(["claimed-carried", "claimed-merged"] as const)(
 );
 
 describe("a stalled pickup's relaunch", () => {
+  it("confirms a served retry with tracker user IDs, not display names", async () => {
+    const tracker = {
+      async poolIssue() {
+        return { nativeType: null, state: { name: "In Progress" } };
+      },
+      async assignees() {
+        return [{ id: "account-42", name: "Different display name" }];
+      },
+      async user() {
+        return { id: "account-42", name: "configured@example.com" };
+      },
+      stateName() {
+        return "In Progress";
+      },
+    };
+    const context = { tracker } as never;
+
+    await expect(
+      retryClaimChanged(
+        {} as ApplyState,
+        context,
+        "ITEM-1",
+        "configured@example.com",
+      ),
+    ).resolves.toBeNull();
+  });
+
   it("relaunches a stalled pickup whose tree holds an unpushed commit once, in that tree, and raises a need on a second stall at the same head", () => {
     const first = planPickups(input([ended()]));
     expect(stalls(first)).toEqual([]);
@@ -254,10 +282,43 @@ describe("a stalled pickup's relaunch", () => {
     ]);
   });
 
-  it("leaves a clean tree whose pass recorded a result to the stall need", () => {
-    const plan = planPickups(input([ended()], { tree: clean }));
-    expect(relaunches(plan)).toEqual([]);
-    expect(stalls(plan).map((a) => a.target)).toEqual(["#12"]);
+  it("retries its own failed claim with a clean tree on the next tick, once", () => {
+    const source = ended();
+    const fresh = (launches: ReadRecord[]) => ({
+      ...input(launches, { tree: clean }),
+      idleSince: new Map([[ITEM.key, NOW]]),
+    });
+    const first = planPickups(fresh([source]));
+    expect(relaunches(first)).toEqual([
+      expect.objectContaining({
+        target: ITEM.key,
+        relaunch: expect.objectContaining({ failedPickup: true }),
+      }),
+    ]);
+    const retry = ended({
+      id: "20261118T070000Z-bbbbbbbb",
+      createdAt: "2026-11-18T07:00:00.000Z",
+      relaunchOf: source.record.id,
+      relaunchHead: HEAD,
+      relaunchFailedPickup: true,
+    });
+    const second = planPickups(fresh([source, retry]));
+    expect(relaunches(second)).toEqual([]);
+    expect(stalls(second).map((a) => a.target)).toEqual([ITEM.key]);
+  });
+
+  it("defers a served claimant check to the fresh tracker read", () => {
+    const plan = planPickups({
+      ...input([ended({ servedPerson: "earlier" })], { tree: clean }),
+      claimed: [{ ...ITEM, served: true, servedAssignee: "current" }],
+      idleSince: new Map([[ITEM.key, NOW]]),
+    });
+    expect(relaunches(plan)).toEqual([
+      expect.objectContaining({
+        target: ITEM.key,
+        relaunch: expect.objectContaining({ failedPickup: true }),
+      }),
+    ]);
   });
 
   it("relaunches a pass that recorded no result whatever its tree holds", () => {
@@ -461,6 +522,18 @@ describe("the pickup pass's prompt", () => {
     expect(prompt(record)).toContain(
       "and record how the pickup ended with one of the result commands below",
     );
+  });
+
+  it("lets a retry finish the item's work under its existing claim", () => {
+    const text = prompt({
+      ...record,
+      relaunchOf: "20261118T050000Z-cccccccc",
+      relaunchHead: HEAD,
+      relaunchFailedPickup: true,
+    });
+    expect(text).toContain("make no second claim");
+    expect(text).toContain("finish its work under the existing claim");
+    expect(text).not.toContain("Claim this served assignment");
   });
 
   it("gives a relaunch the fixed push-and-record prompt, with no second claim", () => {

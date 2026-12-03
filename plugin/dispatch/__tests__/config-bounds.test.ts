@@ -58,7 +58,7 @@ describe("the machine file's bounds", () => {
   it("keeps a launch open beside the notices reservation", () => {
     expect(
       config(
-        "opens_per_tick: 1\nrepositories:\n  - {path: /tmp/web, stages: [notify]}\n",
+        "runtime: orca\nopens_per_tick: 1\nrepositories:\n  - {path: /tmp/web, stages: [notify]}\n",
       ),
     ).toEqual(invalid("opens_per_tick must be at least 2"));
     expect(machine("opens_per_tick: 1\n")).not.toBeNull();

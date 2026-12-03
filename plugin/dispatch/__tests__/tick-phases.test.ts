@@ -255,6 +255,7 @@ describe("admission", () => {
     writeFileSync(
       join(w.home, ".jig", "dispatch.yaml"),
       dump({
+        runtime: "orca",
         repositories: [w.repo, second].map((path) => ({
           path,
           stages: ["rearm"],

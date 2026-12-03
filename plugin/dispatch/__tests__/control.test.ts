@@ -256,7 +256,7 @@ describe("the outcome classifier", () => {
     const done = { ...exited(0, pickup), result: "done" as const };
     expect(classifyEnded(done, AT, NONE).class).toBe("converged");
     const failed = { ...exited(0, pickup), result: "failed" as const };
-    expect(classifyEnded(failed, AT, NONE).class).toBe("gates failed");
+    expect(classifyEnded(failed, AT, NONE).class).toBe("unknown");
     const episode = {
       observedAt: "2026-11-01T00:30:00.000Z",
       evidence: "You've hit your session limit",

@@ -34,6 +34,7 @@ import { sleep } from "./../cli.ts";
 import { type MarkReady, markReadyDueAfterRound } from "./../pr-policy.ts";
 
 import { readRoundStatus } from "./round-status.ts";
+import { verifyCarriedBacklog } from "./backlog-verification.ts";
 
 import { answerForgeLimit } from "./forge-limit-stop.ts";
 
@@ -255,6 +256,10 @@ export async function runRoundIteration(
   if (cancellation !== null) return cancellation;
   {
     const stage = await gateRoundStatus(context, code, status, reasonLine);
+    if (stage !== null) return stage;
+  }
+  {
+    const stage = await verifyCarriedBacklog(context, status);
     if (stage !== null) return stage;
   }
   {
