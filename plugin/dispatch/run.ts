@@ -210,11 +210,7 @@ function driveCommand(record: LaunchRecord, script: string): string[] {
   const settleTree =
     record.redrive?.uncleanTree === true ||
     (record.rearmLabel != null && record.facts.includes(", exit 12,"));
-  // Only a harness that keeps the host's words at admission carries them; one that takes none is pinned to none.
-  const words =
-    harnessNamed(record.vendor)?.capabilities.hostArgsAt === "admission"
-      ? (record.codexPassArgs ?? [])
-      : [];
+  const words = admissionWords(record);
   const pass = passCommand(
     record.vendor,
     pr,
@@ -256,6 +252,13 @@ function resolvedParkPr(record: LaunchRecord): string {
   )
     return "";
   return String(record.pr);
+}
+
+/** The host's extra pass words the record kept at admission: only a harness that keeps them there carries them, and one that takes none is pinned to none. */
+function admissionWords(record: LaunchRecord): readonly string[] {
+  return harnessNamed(record.vendor)?.capabilities.hostArgsAt === "admission"
+    ? (record.codexPassArgs ?? [])
+    : [];
 }
 
 /** Whether the record's harness reads the host's extra pass words as the pass starts; one that fixed them at admission pins them. */
