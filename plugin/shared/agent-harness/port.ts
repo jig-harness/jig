@@ -20,6 +20,7 @@
  */
 import type { Dirent } from "node:fs";
 import type { Outcome } from "../outcome.ts";
+import type { TokenAnatomy } from "./token-anatomy.ts";
 
 /**
  * A registered harness's name: the value an account's `vendor` and a launch
@@ -207,6 +208,72 @@ export interface PartlyReported {
   unpricedOutputTokens: number;
 }
 
+/** One usage window of a quota reading: how much of it is spent and when it reopens. */
+export interface QuotaWindowReading {
+  /** The window's name as the program reports it (`primary`, `secondary`). */
+  name: string;
+  usedPercent: number;
+  /** The window's length in minutes; `null` when the program does not say. */
+  windowMinutes: number | null;
+  /** When the window reopens, ISO 8601 UTC; `null` when the program does not say. */
+  resetsAt: string | null;
+}
+
+/** An account's quota as its program last recorded it in a session file, read on this machine. */
+export interface QuotaReading {
+  /** When the program recorded it, ISO 8601 UTC. */
+  observedAt: string;
+  /** The plan the program names (`pro`), when it names one with a plan name's shape. */
+  plan: string | null;
+  windows: QuotaWindowReading[];
+}
+
+/** What one session file says about the tokens its requests used in a window. */
+export interface SessionTelemetry {
+  /** Tokens by model label (`token-anatomy.ts`'s `modelLabel`). */
+  byModel: Record<string, TokenAnatomy>;
+  /** The model requests counted. */
+  requests: number;
+  /** The newest quota reading the file records in the window; `null` when it records none. */
+  quota: QuotaReading | null;
+}
+
+/** A session file under an account's directory, with the session it counts toward. */
+export interface SessionFile {
+  /** The session id: the file's own, or for a subagent's file its parent session's. */
+  session: string;
+  path: string;
+}
+
+/** The bounded directory walk a caller passes, as `TranscriptQuery.walk`. */
+export type DirectoryWalk = (
+  dir: string,
+  onEntry: (entry: Dirent) => boolean,
+) => boolean;
+
+/**
+ * What a harness says about its sessions' tokens over a window, for a
+ * reader that measures a fleet (`jig dispatch capacity`). Absent on a
+ * harness that supplies none; its launches are then counted without tokens.
+ */
+export interface HarnessTelemetry {
+  /**
+   * The session files under the account's directory `configDir` written at
+   * or after `sinceMs`; `not-supplied` when the program keeps its sessions
+   * where no file names them.
+   */
+  sessionFiles(
+    configDir: string,
+    sinceMs: number,
+    walk: DirectoryWalk,
+  ): Outcome<SessionFile[], NotSupplied>;
+  /** A reader of one session file's lines, counting the requests made in `[sinceMs, untilMs)`. */
+  reader(window: { sinceMs: number; untilMs: number }): {
+    line(text: string): void;
+    result(): SessionTelemetry;
+  };
+}
+
 /**
  * How a stopped pass is read: a plain failure, or one of the closed failure
  * classes. `too-costly` is a provider that refused the account for its
@@ -272,4 +339,6 @@ export interface AgentHarness {
     output: string,
   ): Outcome<StopClass, NotSupplied>;
   readonly capabilities: HarnessCapabilities;
+  /** Its sessions' tokens by what they bill as and its quota readings; absent when the harness supplies none. */
+  readonly telemetry?: HarnessTelemetry;
 }

@@ -17,6 +17,8 @@ import { failed } from "../outcome.ts";
 import { resolved, tokenFingerprint, unresolved } from "./account-identity.ts";
 import { routeWords } from "./route-words.ts";
 import { claudeCodeUsage } from "./transcript-usage.ts";
+import { claudeCodeSessionFiles } from "./session-files.ts";
+import { claudeCodeTelemetryReader } from "./session-telemetry.ts";
 import type {
   AccountIdentity,
   AgentHarness,
@@ -233,4 +235,8 @@ export const claudeCode: AgentHarness = {
   usage: claudeCodeUsage,
   classifyStop: () => NOT_SUPPLIED("stop classification"),
   capabilities,
+  telemetry: {
+    sessionFiles: claudeCodeSessionFiles,
+    reader: claudeCodeTelemetryReader,
+  },
 };

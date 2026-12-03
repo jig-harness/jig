@@ -21,6 +21,8 @@ import { isoFromMs } from "../time.ts";
 import { resolved, tokenFingerprint, unresolved } from "./account-identity.ts";
 import { namedSkillPrompt, routeWords } from "./route-words.ts";
 import { codexUsage } from "./transcript-usage.ts";
+import { codexSessionFiles } from "./session-files.ts";
+import { codexTelemetryReader } from "./session-telemetry.ts";
 import type {
   AccountIdentity,
   AgentHarness,
@@ -305,4 +307,9 @@ export const codex: AgentHarness = {
   usage: codexUsage,
   classifyStop: () => NOT_SUPPLIED("stop classification"),
   capabilities,
+  telemetry: {
+    sessionFiles: (configDir, sinceMs, walk) =>
+      codexSessionFiles(configDir, sinceMs, walk),
+    reader: codexTelemetryReader,
+  },
 };
