@@ -12,7 +12,7 @@ import type {
 } from "../../shared/records/shared.ts";
 import type { ClearedForge } from "../lib/cleared-claims.ts";
 
-export const HOST = "thishostdigest";
+const HOST = "thishostdigest";
 
 export interface MemoryRecords {
   forge: Required<ClearedForge>;

@@ -43,13 +43,9 @@ afterEach(() => {
   current = null;
 });
 
-/** A stopped drive of PR 12 whose re-arm launch record is of unknown process, with this host's open launch claim on the pull request. */
-function heldByClearable(): SendWorld {
-  const w = sendWorld();
-  current = w;
-  w.stoppedDriver(12);
-  const now = currentIso();
-  const record: LaunchRecord = {
+/** A re-arm's launch record of PR 12, its launch answered as started at `now`. */
+function rearmRecord(w: SendWorld, now: string): LaunchRecord {
+  return {
     version: 1,
     id: RECORD,
     token: "token",
@@ -74,6 +70,15 @@ function heldByClearable(): SendWorld {
     command: null,
     marker: null,
   };
+}
+
+/** A stopped drive of PR 12 whose re-arm launch record is of unknown process, with this host's open launch claim on the pull request. */
+function heldByClearable(): SendWorld {
+  const w = sendWorld();
+  current = w;
+  w.stoppedDriver(12);
+  const now = currentIso();
+  const record = rearmRecord(w, now);
   writeRecord(record, w.state);
   // Claimed on a host this machine cannot see: its state reads unknown.
   claimRecord(

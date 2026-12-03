@@ -61,7 +61,7 @@ function stageOf(record: LaunchRecord): SharedStage | null {
 }
 
 /** Whether the cleared launch never started: pending, with every attempt answered as not started. */
-export function neverStarted(
+function neverStarted(
   record: LaunchRecord,
   state: LaunchState["kind"],
 ): boolean {
@@ -86,6 +86,14 @@ function ownOpen(
   );
 }
 
+/** One cleared launch's settle: where it writes, as which host, and what it did so far. */
+interface Settle {
+  records: SharedRecords;
+  host: string;
+  target: { repo: string; pr: number };
+  done: ClearedClaims;
+}
+
 /**
  * Settle this host's own open claims of a launch record just cleared;
  * `null` when the record's stage makes no shared claim. Never throws: a read
@@ -100,77 +108,77 @@ export async function settleClearedClaims(
   const stage = stageOf(record);
   if (stage === null || record.pr === null) return null;
   const pr = Number(record.pr);
-  const records =
-    forge.records ??
-    forgeShared({
-      login: await resolveLogin(CLEAR_CALL_SEC),
-      timeoutSec: CLEAR_CALL_SEC,
-    });
-  const host = forge.host ?? hostOf(root);
-  const target = { repo: record.repo, pr };
-  const done: ClearedClaims = {
-    stage,
-    pr,
-    ended: [],
-    released: [],
-    unsettled: [],
+  const s: Settle = {
+    records: forge.records ?? (await forgeRecords()),
+    host: forge.host ?? hostOf(root),
+    target: { repo: record.repo, pr },
+    done: { stage, pr, ended: [], released: [], unsettled: [] },
   };
-  const read = await records.list(target, stage);
+  const read = await s.records.list(s.target, stage);
   if (!read.ok) {
-    done.unsettled.push(
+    s.done.unsettled.push(
       `PR #${pr}: its ${stage} claims could not be read: ${read.failure.reason}`,
     );
-    return done;
+    return s.done;
   }
-  const mine = ownOpen(readable(read.value), record.id, host, stage);
-  const unstarted = neverStarted(record, state);
+  const listed = readable(read.value);
+  const mine = ownOpen(listed, record.id, s.host, stage);
+  if (!neverStarted(record, state)) {
+    for (const c of mine) await endClaim(s, c);
+    return s.done;
+  }
   const ids = mine.map((c) => c.id);
-  // The listing can lag a marker just posted: the record names its own.
-  if (
-    unstarted &&
-    stage === "followup" &&
-    record.marker !== null &&
-    !ids.includes(record.marker) &&
-    !readable(read.value).some((c) => c.id === record.marker)
-  )
-    ids.push(record.marker);
-  if (unstarted) {
-    for (const id of ids) await withdraw(records, target, id, done);
-    return done;
-  }
+  const marker = unlistedMarker(record, listed);
+  for (const id of marker === null ? ids : [...ids, marker])
+    await withdraw(s, id);
+  return s.done;
+}
+
+/** The shared records on the forge, as the login gh acts as. */
+async function forgeRecords(): Promise<SharedRecords> {
+  return forgeShared({
+    login: await resolveLogin(CLEAR_CALL_SEC),
+    timeoutSec: CLEAR_CALL_SEC,
+  });
+}
+
+/** A follow-up's own marker the listing does not show (it can lag a marker just posted); `null` otherwise. */
+function unlistedMarker(
+  record: LaunchRecord,
+  listed: ReadClaim[],
+): number | null {
+  if (record.action !== "followup" || record.marker === null) return null;
+  const marker = record.marker;
+  return listed.some((c) => c.id === marker) ? null : marker;
+}
+
+/** End one claim as died, a person having cleared its record. */
+async function endClaim(s: Settle, c: ReadClaim): Promise<void> {
   const end: LaunchEnd = {
     state: "died",
     at: currentIso(),
     reason: CLEARED_REASON,
   };
-  for (const c of mine) {
-    const written = await records.end(
-      target,
-      stage,
-      c.id,
-      end,
-      c.says.value.host === null ? host : undefined,
+  const written = await s.records.end(
+    s.target,
+    s.done.stage,
+    c.id,
+    end,
+    c.says.value.host === null ? s.host : undefined,
+  );
+  if (written.ok) s.done.ended.push(c.id);
+  else
+    s.done.unsettled.push(
+      `PR #${s.target.pr}: the end of claim comment ${c.id} could not be written: ${written.failure.reason}`,
     );
-    if (written.ok) done.ended.push(c.id);
-    else
-      done.unsettled.push(
-        `PR #${pr}: the end of claim comment ${c.id} could not be written: ${written.failure.reason}`,
-      );
-  }
-  return done;
 }
 
 /** Withdraw one claim; one already gone counts as withdrawn. */
-async function withdraw(
-  records: SharedRecords,
-  target: { repo: string; pr: number },
-  id: number,
-  done: ClearedClaims,
-): Promise<void> {
-  const r = await records.release(target, id);
-  if (r.ok || r.failure.code === "not-found") done.released.push(id);
+async function withdraw(s: Settle, id: number): Promise<void> {
+  const r = await s.records.release(s.target, id);
+  if (r.ok || r.failure.code === "not-found") s.done.released.push(id);
   else
-    done.unsettled.push(
-      `PR #${target.pr}: claim comment ${id} could not be withdrawn: ${r.failure.reason}`,
+    s.done.unsettled.push(
+      `PR #${s.target.pr}: claim comment ${id} could not be withdrawn: ${r.failure.reason}`,
     );
 }
