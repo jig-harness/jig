@@ -74,7 +74,7 @@ function takeDriverReport(id: string, root = stateRoot()): string[] {
       `the driver's closing report was not recorded: ${read.failure.reason}`,
     ]);
   if (read.value === null) return [];
-  const recorded = recordReport(id, read.value, "driver", root);
+  const recorded = recordReport(id, read.value.report, "driver", root);
   return withRemoval(
     path,
     recorded

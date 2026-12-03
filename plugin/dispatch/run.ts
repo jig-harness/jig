@@ -164,7 +164,10 @@ import {
   printKeptReport,
   recordAndSay,
 } from "./lib/run-report.ts";
-import { DRIVER_REPORT_VARIABLE } from "../shared/driver-report.ts";
+import {
+  DRIVER_REPORT_VARIABLE,
+  readDriverReport,
+} from "../shared/driver-report.ts";
 import { settleAtExit } from "./lib/shared-launches.ts";
 import { labelFollowupRun } from "./lib/followup-label.ts";
 import {
@@ -778,7 +781,16 @@ async function publishEnd(
   // The wall first: once the exit is published the record no longer holds its
   // slot, and a tick in between would admit the walled account.
   const wallUnrecorded = !(await wallRecorded(record, code));
-  const refusal = settleProviderEnd(record, ran);
+  const report =
+    isDrive(record) &&
+    record.vendor === "opencode" &&
+    record.provider !== undefined
+      ? readDriverReport(driverReportFile(id), id)
+      : null;
+  const refusal = settleProviderEnd(record, ran, {
+    drivePassesCompleted:
+      report?.ok === true && report.value?.drivePassesCompleted === true,
+  });
   recordFinishedExit(
     id,
     record,

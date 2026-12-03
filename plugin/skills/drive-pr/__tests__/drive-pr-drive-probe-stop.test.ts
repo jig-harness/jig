@@ -2,7 +2,12 @@ import { expect, test } from "bun:test";
 import { join } from "node:path";
 import { readDriverReport } from "../../../shared/driver-report.ts";
 import { expectSpawnExit } from "../../../../lib/test-helpers/expect-spawn-exit.ts";
-import { PASS_LOUD, spawnDriveIn, state } from "./drive-loop-harness.ts";
+import {
+  PASS_LOUD,
+  runDriveIn,
+  spawnDriveIn,
+  state,
+} from "./drive-loop-harness.ts";
 import {
   type Fixture,
   DORMANT_ARM,
@@ -20,6 +25,7 @@ import {
 } from "../scripts/lib/state/ledger.ts";
 import type { DriveState } from "../scripts/lib/state/schema.ts";
 import { readProbeStop } from "../scripts/lib/status/probe-stop.ts";
+import { DRIVE_EXIT } from "../scripts/lib/status/terminal-states.ts";
 
 const launch = "probe-stop-test";
 
@@ -136,9 +142,35 @@ for (const { code, probeState, reason, fixture, env } of cases) {
     expect(report).toMatchObject({
       ok: true,
       value: {
-        concluded: expect.stringContaining(reason),
-        ...(code === 1 ? { cause: "environment" } : {}),
+        report: {
+          concluded: expect.stringContaining(reason),
+          ...(code === 1 ? { cause: "environment" } : {}),
+        },
       },
     });
   }, 30_000);
 }
+
+test("a drive that stops after a clean pass reports that its model passes completed", async () => {
+  const { dir, stateDir } = writeFixture(
+    {
+      head: scratchClean.head,
+      threads: [{ id: "PRRT_a", path: "a.ts", bot: true }],
+    },
+    scratchClean.dir,
+  );
+  const reportFile = join(dir, "driver-report.json");
+  const run = await runDriveIn(
+    dir,
+    stateDir,
+    ["--no-head-sync", "--max-rounds", "1", "--", ...PASS_LOUD],
+    undefined,
+    { env: { JIG_DRIVER_REPORT: reportFile, JIG_LAUNCH: launch } },
+  );
+  expectSpawnExit({ ...run, stdout: null }, DRIVE_EXIT.MAX_ROUNDS);
+  expect(run.stderr).toContain("RAN_THE_PASS");
+  expect(readDriverReport(reportFile, launch)).toMatchObject({
+    ok: true,
+    value: { drivePassesCompleted: true },
+  });
+}, 30_000);

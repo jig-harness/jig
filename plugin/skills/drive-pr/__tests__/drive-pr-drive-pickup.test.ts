@@ -9,6 +9,7 @@ import { describe, expect, it } from "bun:test";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { expectSpawnExit } from "../../../../lib/test-helpers/expect-spawn-exit.ts";
+import { readDriverReport } from "../../../shared/driver-report.ts";
 import {
   gitCleanEnv,
   hold,
@@ -56,6 +57,8 @@ describe("drive.ts restarts a pass killed at its deadline", () => {
   it("restarts the round, tells the next pass what the killed one left, and drives on", async () => {
     const tree = ownTree("deadline-retry");
     const marker = join(tmpRoot, "pickup-deadline-retry-killed");
+    const reportFile = join(tmpRoot, "pickup-deadline-retry-report.json");
+    const launch = "pickup-deadline-retry";
     // The first pass leaves an uncommitted file and hangs past its deadline;
     // the restarted one reads its notice and completes.
     const pass = [
@@ -82,12 +85,16 @@ describe("drive.ts restarts a pass killed at its deadline", () => {
         ...pass,
       ],
       tree,
+      { env: { JIG_DRIVER_REPORT: reportFile, JIG_LAUNCH: launch } },
     );
     expectSpawnExit({ ...r, stdout: null }, 6);
     expect(r.stderr).toContain("deadline retry 1 of 2");
     expect(r.stderr).toContain("wip.txt");
     expect(r.stderr).toContain("RETRY_PASS_OK");
     expect(r.stderr).not.toContain("retry budget is spent");
+    const report = readDriverReport(reportFile, launch);
+    expect(report).toMatchObject({ ok: true, value: { launch } });
+    if (report.ok) expect(report.value?.drivePassesCompleted).toBeUndefined();
   }, 120_000);
 
   it("dispatches the restarted pass over a commit the killed one left unpushed, under head synchronization", async () => {
