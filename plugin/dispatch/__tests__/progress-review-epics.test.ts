@@ -6,6 +6,8 @@
  */
 import { describe, expect, it } from "bun:test";
 import { isoFromMs } from "../../shared/time.ts";
+import { TrackerRateLimited } from "../../shared/outbound/budget-governor.ts";
+import { OutboundError } from "../../shared/outbound/failure.ts";
 import type {
   IssueFact,
   StartedIssueActivity,
@@ -110,13 +112,28 @@ describe("reading the epics", () => {
   });
 
   it("a failed read is partial, with its failure class", async () => {
-    const limited = Object.assign(new Error("slow down"), {
-      code: "rate-limited",
-    });
+    const limited = new OutboundError("rate-limited", "slow down");
     const read = await readEpics(fakeSource([], [], limited), T0, null);
     expect(read.reading?.complete).toBe(false);
     expect(read.failure).toBe("rate-limited");
     expect(read.reading?.failure).toBe("rate-limited: slow down");
+  });
+
+  it("the budget's own refusal is a partial reading, rate-limited", async () => {
+    const refused = new TrackerRateLimited(
+      "linear",
+      T0 + HOUR,
+      "the share is spent",
+    );
+    const read = await readEpics(fakeSource([], [], refused), T0, null);
+    expect(read.reading?.complete).toBe(false);
+    expect(read.failure).toBe("rate-limited");
+  });
+
+  it("a platform abort or timeout is a partial reading, unreachable", async () => {
+    const timeout = new DOMException("timed out", "TimeoutError");
+    const read = await readEpics(fakeSource([], [], timeout), T0, null);
+    expect(read.failure).toBe("unreachable");
   });
 
   it("a defect is no partial reading: it propagates", async () => {
@@ -212,7 +229,7 @@ describe("the scheduled review's epics", () => {
       fakeSource(
         ["E-1", "E-2", "E-3", "E-4"],
         [],
-        Object.assign(new Error("down"), { code: "unreachable" }),
+        new OutboundError("unreachable", "down"),
       ),
     );
     await reviewPrepared([p], enabled, T0);

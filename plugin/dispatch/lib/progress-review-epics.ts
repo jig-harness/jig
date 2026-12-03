@@ -16,8 +16,9 @@
  */
 import { swallow } from "../../shared/errors.ts";
 import {
-  FAILURE_CLASSES,
   type FailureClass,
+  failureOf,
+  OutboundError,
 } from "../../shared/outbound/failure.ts";
 import { parseTrackerLabels } from "../../shared/tracker-labels.ts";
 import { isoFromMs, parseMs } from "../../shared/time.ts";
@@ -177,14 +178,19 @@ function inWindow(
   return ms >= sinceMs && ms < untilMs;
 }
 
-/** The closed class of a transport failure or the deadline; `null` for anything else, which is a defect. */
+/**
+ * The closed class of a transport failure or the deadline; `null` for
+ * anything else, which is a defect. The shared classifier (`failureOf`)
+ * answers `invalid` for an error no transport classified; only an
+ * `OutboundError` (this release's or another's) means a transport's own
+ * `invalid`.
+ */
 function recognised(error: unknown): FailureClass | null {
   if (error instanceof DeadlinePassed) return "unreachable";
-  const code =
-    typeof error === "object" && error !== null && "code" in error
-      ? error.code
-      : undefined;
-  return (FAILURE_CLASSES as readonly unknown[]).includes(code)
-    ? (code as FailureClass)
-    : null;
+  const failure = failureOf(error);
+  if (failure.code !== "invalid") return failure.code;
+  const transport =
+    error instanceof OutboundError ||
+    (error instanceof Error && error.name === "OutboundError");
+  return transport ? "invalid" : null;
 }
