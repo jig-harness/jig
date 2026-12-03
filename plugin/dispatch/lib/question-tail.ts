@@ -4,6 +4,7 @@
  * its first bytes until the rest arrive.
  */
 import { StringDecoder } from "node:string_decoder";
+import { redactExact } from "../../shared/credentials.ts";
 import { swallow } from "../../shared/errors.ts";
 
 /** Enough for a complete OpenCode event without retaining an unbounded line. */
@@ -16,10 +17,12 @@ export class QuestionTail {
 
   private readonly prefix: string;
   private readonly chars: number;
+  private readonly secrets: readonly string[];
 
-  constructor(prefix: string, chars: number) {
+  constructor(prefix: string, chars: number, secrets: readonly string[] = []) {
     this.prefix = prefix;
     this.chars = chars;
+    this.secrets = secrets;
   }
 
   /** The last question seen, or the empty string. */
@@ -49,7 +52,7 @@ export class QuestionTail {
     const text = this.line.trim();
     const decoded = openCodeText(text);
     for (const question of (decoded ?? text).split("\n")) {
-      const trimmed = question.trim();
+      const trimmed = redactExact(question.trim(), "<redacted>", this.secrets);
       if (trimmed.startsWith(this.prefix) && trimmed !== this.prefix)
         this.last = trimmed.slice(0, this.prefix.length + this.chars);
     }

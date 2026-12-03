@@ -53,3 +53,15 @@ test("reads the last question from a complete, long OpenCode text event", () => 
   tail.end();
   expect(tail.question).toBe("Question: continue continue c");
 });
+
+test("redacts a secret restored while decoding an OpenCode event", () => {
+  const secret = 'token "quoted\\value"';
+  const tail = new QuestionTail("Question:", 80, [secret]);
+  tail.write(
+    Buffer.from(
+      `${JSON.stringify({ type: "text", text: `Question: ${secret}` })}\n`,
+    ),
+  );
+  tail.end();
+  expect(tail.question).toBe("Question: <redacted>");
+});

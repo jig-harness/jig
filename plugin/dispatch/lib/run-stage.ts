@@ -224,7 +224,11 @@ export function runStage(
       }
       child.kill(name);
     };
-    const tail = new QuestionTail(QUESTION_PREFIX, QUESTION_CHARS);
+    const tail = new QuestionTail(
+      QUESTION_PREFIX,
+      QUESTION_CHARS,
+      options.secrets,
+    );
     let drained = child.stdout === null;
     const keepCombined = (decoded: string) => {
       output = (output + decoded).slice(-8192);
