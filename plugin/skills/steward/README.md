@@ -25,18 +25,20 @@ so vendor cache updates cannot remove its runtime files. If the copy cannot
 supply those files, the dispatcher records an installation failure.
 
 A pickup's or a follow-up's run that ended without a closing report, and
-whose end its wrapper could not explain, is listed in the steward's digest
-with an excerpt of its transcript: its last assistant turns and every tool
-error after its last success. The steward reads the excerpt as evidence and
-records the run's cause, from a closed list, with a short summary of what
-the run had got to; the next tick writes it onto the run's line in the
-outcome log as its closing report, by the steward. It writes nothing to the
-tracker, runs no CI and starts no pass. The steward's own passes are never
-put to it: one that leaves no report is recorded by its wrapper. Without the
-steward, or once its hourly passes are spent, the run stays "ended without
-a report" on the dashboard, with the path of its transcript's copy on the
-host. The copy is kept seven days after the cause is recorded, and at the
-latest for the machine file's `receipts_days`.
+whose end its wrapper could not explain, is listed in the steward's digest.
+The evidence can be a redacted OpenCode diagnostic or a transcript excerpt
+with the last assistant turns and every tool error after the last success.
+The steward reads the evidence and records a cause from a closed list, with
+a short summary of where the run stopped. The next tick writes that summary
+as the steward's closing report on the run's outcome log entry. The steward
+writes nothing to the tracker, runs no CI and starts no pass. Its own
+unreported runs are recorded by its wrapper.
+
+Without the steward, or once its hourly passes are spent, the run stays
+"ended without a report" on the dashboard. The transcript copy's path is on
+the dashboard when available, and the OpenCode diagnostic's path is in the
+dispatch log. The evidence is kept for seven days after the cause is
+recorded, up to the machine file's `receipts_days` limit.
 
 A resume the tick cannot apply is refused once, with its reason, and the
 digest then stops offering that pass: the pass framed a decision for a person,

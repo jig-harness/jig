@@ -32,6 +32,9 @@ function textLine(row: LogRow): string {
     row.repo,
     row.account ?? "-",
     row.reason,
+    ...(row.kind === "ended" && row.diagnostic !== undefined
+      ? [row.diagnostic]
+      : []),
   ].join("\t");
 }
 
