@@ -48,10 +48,10 @@ over it raises no need; Codex's provider refusals inside a drive's pass are
 not read by the drive; the low-quota forecast of a cap is not raised; and
 refusing a route whose model the account's `models` lacks is not enforced.
 OpenCode keeps its sessions in a database. Jig reads usage and refusals
-from the events a headless OpenCode pass prints. A refusal inside an
-OpenCode drive's pass still parks nothing. Jig does not read OpenCode's
-account usage windows, and the session's content stays in the account's
-database until the idle sweep.
+from the events an OpenCode launch prints. A refusal read from a drive's
+events parks the account when the drive exits with a failure. Jig does not
+read OpenCode's account usage windows, and the session's content stays in
+the account's database until the idle sweep.
 
 ## How it works
 
@@ -254,8 +254,9 @@ The wrapper refreshes the installed Jig skill definitions beneath
 `config/opencode/skills` in the claimed account directory before launch.
 OpenCode discovers names such as `drive-pr` there. The definitions point to
 the installed plugin for scripts and references. Refresh also removes
-retired Jig definitions. The account's skills and
-provider policy stay across idle session sweeps.
+retired Jig definitions. A definition under a Jig skill's
+name that Jig did not write stops the launch, and is left as it is. The
+account's skills and provider policy stay across idle session sweeps.
 
 **What the invariant does not cover.** It holds for the environment a launch
 starts with. Once the harness runs, it also reads the checkout's own

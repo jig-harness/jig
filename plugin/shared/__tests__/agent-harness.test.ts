@@ -91,7 +91,11 @@ describe("every harness keeps the interface's contract", () => {
 
       it("carries a skill's invocation in its prompt", () => {
         const harness = registered(candidate);
-        expect(harness.skillPrompt("/jig:steward")).toContain("/jig:steward");
+        // OpenCode discovers a skill by its frontmatter name, without the
+        // plugin prefix.
+        expect(harness.skillPrompt("/jig:steward")).toContain(
+          harness.name === "opencode" ? "/steward" : "/jig:steward",
+        );
       });
 
       it("names its model once, where its own words take it", () => {

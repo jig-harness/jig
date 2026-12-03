@@ -165,6 +165,29 @@ export function materializeProviderPinFiles(
 }
 
 /**
+ * The first of `files` that exists beneath the profile without Jig's `marker`:
+ * the operator's own, which a refresh must not replace. `null` when none does.
+ * Throws when an existing file cannot be read.
+ */
+export function operatorProfileFile(
+  configDir: string,
+  files: readonly string[],
+  marker: string,
+): string | null {
+  const root = resolve(configDir);
+  return (
+    files.find((rel) => {
+      const path = safePinTarget(root, rel);
+      return (
+        path !== null &&
+        lstatSync(path, { throwIfNoEntry: false })?.isFile() === true &&
+        !readFileSync(path, "utf8").includes(marker)
+      );
+    }) ?? null
+  );
+}
+
+/**
  * Remove only obsolete skill definitions marked as managed by Jig. Other
  * files in the harness's skill directory belong to the profile's operator.
  */

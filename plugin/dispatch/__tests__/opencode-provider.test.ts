@@ -245,6 +245,10 @@ describe("an OpenCode provider account's stage model", () => {
       expect(fallback.model).toBe("melious/default#high");
       launch.model = "melious/route#low";
       expect(stageCommand(launch).model).toBe("melious/route#low");
+      launch.model = "melious/route#";
+      expect(() => stageCommand(launch)).toThrow(
+        "must name a model on provider melious",
+      );
     }
   });
 });

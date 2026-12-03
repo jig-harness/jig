@@ -526,7 +526,7 @@ export function effectivePass(
     where,
     runtime = PASS_RUNTIME,
   ) => resolveModelValue(value, where, readOptionalOverlay, runtime),
-  context: ProviderPassContext = { provider: pinnedProvider() },
+  context?: ProviderPassContext,
 ): EffectivePass {
   const first = argv[0];
   if (first === undefined)
@@ -541,7 +541,13 @@ export function effectivePass(
     const chosen = resolve(flag, "--pass-model", CODEX_RUNTIME);
     return { argv: withCodexModel(argv, chosen.model), ...chosen };
   }
-  if (vendor !== "claude") return registeredPass(argv, flag, resolve, context);
+  if (vendor !== "claude")
+    return registeredPass(
+      argv,
+      flag,
+      resolve,
+      context ?? { provider: pinnedProvider() },
+    );
   const own = modelOption(argv);
   if (flag !== undefined) {
     const chosen = resolve(flag, "--pass-model");

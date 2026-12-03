@@ -250,7 +250,7 @@ describe("OpenCode's isolated skills", () => {
     }
     const driveSkill = join(skills, "drive-pr/SKILL.md");
     const original = readFileSync(driveSkill, "utf8");
-    writeFileSync(driveSkill, "stale");
+    writeFileSync(driveSkill, `stale${MANAGED_SKILL_MARKER}`);
     expect(materializeProviderSkills(configDir, skillDirectory).ok).toBe(true);
     expect(readFileSync(driveSkill, "utf8")).toBe(original);
 
@@ -277,6 +277,19 @@ describe("OpenCode's isolated skills", () => {
       throw new Error("expected global OpenCode policy");
     expect(readFileSync(join(configDir, pin), "utf8")).toBe(policy);
     expect(existsSync(join(configDir, ".agents/skills"))).toBe(false);
+  });
+
+  it("refuses to replace the operator's own definition under a Jig skill's name", () => {
+    const configDir = join(temp(), "profile");
+    expect(claimAccountDirectory(configDir)).toBe(true);
+    const own = join(configDir, skillDirectory, "drive-pr/SKILL.md");
+    mkdirSync(dirname(own), { recursive: true });
+    writeFileSync(own, "---\nname: drive-pr\n---\nmine\n");
+    expect(materializeProviderSkills(configDir, skillDirectory)).toMatchObject({
+      ok: false,
+      failure: { reason: expect.stringContaining("drive-pr/SKILL.md") },
+    });
+    expect(readFileSync(own, "utf8")).toBe("---\nname: drive-pr\n---\nmine\n");
   });
 
   it("refuses an unclaimed profile and a symlink out of a claimed profile", () => {

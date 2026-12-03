@@ -579,7 +579,7 @@ export function followupPassArgv(
   return headlessArgv(record, passArgs, followupPrompt(record), true);
 }
 
-/** Model and effort of an admitted headless route, with the account's default available when the route has no usable model. */
+/** Model and effort of an admitted headless route. The account's default stands in for an absent route model or one on another provider; a malformed one stays on the command, where the pass's model resolution refuses it. */
 function headlessRoute(
   record: LaunchRecord,
   routed: boolean,
@@ -593,7 +593,8 @@ function headlessRoute(
     const route = model === null ? null : parseProviderModel(model);
     if (route?.provider === account.provider)
       return { model, effort: route.hasVariant ? null : record.effort };
-    return { model: account.model ?? null, effort: null };
+    const malformed = route === null ? model : null;
+    return { model: malformed ?? account.model ?? null, effort: null };
   }
   return {
     model: account?.model ?? (routed ? record.model : null),

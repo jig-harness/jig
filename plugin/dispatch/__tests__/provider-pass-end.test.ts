@@ -381,6 +381,37 @@ describe("a provider pass's cost", () => {
   });
 });
 
+describe("pricing a pass whose usage names no model", () => {
+  const usage = {
+    inputTokens: 1_000_000,
+    outputTokens: 0,
+    model: null,
+    costUsd: null,
+  };
+  for (const [name, model, expected] of [
+    [
+      "prices the started model by its entry, past its prefix and variant",
+      "openrouter/some-model#high",
+      { source: "priced", costMicros: 3_000_000 },
+    ],
+    [
+      "never prices a model the list lacks by the list's one entry",
+      "openrouter/other-model",
+      { source: "unknown", costMicros: null },
+    ],
+  ] as const)
+    it(name, () => {
+      const metered = account(`priced-${expected.source}`, "pay-per-token");
+      const record = { ...launchOn(metered), vendor: "opencode" };
+      settleProviderEnd(
+        record,
+        { code: 0, usage, model },
+        { readMachine: machine(metered), root: temp("provider-end-state-") },
+      );
+      expect(launchPass(record.id)).toMatchObject({ ...expected, model });
+    });
+});
+
 describe("a provider's refusal of a pass", () => {
   it("parks an OpenCode drive after its retained error event reports a refusal", () => {
     const metered = account("opencode-drive", "pay-per-token");

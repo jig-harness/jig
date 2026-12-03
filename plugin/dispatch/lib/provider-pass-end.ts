@@ -44,6 +44,7 @@ import {
   type MachineConfig,
   readMachineConfig,
 } from "./machine-config.ts";
+import type { ProviderAccount } from "./provider-account.ts";
 import { parkForRefusal, parkZone } from "./provider-park.ts";
 import { launchItem, spendOf } from "./provider-spend.ts";
 import { launchSessions, launchUsage } from "./provider-usage.ts";
@@ -81,11 +82,32 @@ type ProviderRecord = LaunchRecord & {
   provider: NonNullable<LaunchRecord["provider"]>;
 };
 
+/**
+ * `usage` as the account's price list reads it: where the usage names no model,
+ * under the model the pass was started on, matched to a `models[].id` written
+ * in full, without its variant, or without its provider prefix. A model the
+ * list lacks keeps its own name, so no other entry prices it.
+ */
+function pricedUsage(
+  usage: PassUsage | null,
+  resolved: string | null | undefined,
+  provider: ProviderAccount | undefined,
+): PassUsage | null {
+  if (usage === null || usage.model !== null || resolved == null) return usage;
+  const base = resolved.split("#")[0] ?? resolved;
+  const prefix = `${provider?.provider ?? ""}/`;
+  const bare = base.startsWith(prefix) ? base.slice(prefix.length) : base;
+  const listed = [resolved, base, bare].find((name) =>
+    provider?.models?.some((entry) => entry.id === name),
+  );
+  return { ...usage, model: listed ?? resolved };
+}
+
 /** What the launch cost, from its sessions' usage and the account's billing and models. */
 function costOf(
   record: ProviderRecord,
   account: MachineAccount | undefined,
-  ran: Pick<Ran, "code" | "head" | "output" | "usage">,
+  ran: Pick<Ran, "code" | "head" | "output" | "usage" | "model">,
   root: string,
 ): { usage: PassUsage | null; cost: PassCost } {
   const provider = account?.provider;
@@ -116,7 +138,8 @@ function costOf(
     usage = read?.ok === true ? read.value : null;
   }
   const billing = provider?.billing ?? "pay-per-token";
-  return { usage, cost: passCost(usage, billing, provider?.models ?? null) };
+  const priced = pricedUsage(usage, ran.model, provider);
+  return { usage, cost: passCost(priced, billing, provider?.models ?? null) };
 }
 
 /** The row a launch that reserved nothing is recorded under, reserving what a launch on its account reserves now. */

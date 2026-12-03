@@ -2575,14 +2575,18 @@ pass command's own model. The dispatcher can set that model from
 `accounts[].model`. Without a command model, the standard OpenCode cell in
 `routing.stages.rearm.models` or `routing.models` applies when it names the
 admitted provider. For pickup, follow-up and steward stages, the account
-model supplies a fallback when routing has no model for that provider.
-When usage omits the model, Jig records the resolved launch model with the
-pass's spend.
+model supplies a fallback when routing has no model for that provider; a
+malformed route model stops the launch. When usage omits the model, Jig
+records the resolved launch model with the pass's spend and prices it only
+by that model's `models` entry, whose `id` may be written with or without
+the provider prefix and variant.
 
 The OpenCode launch refreshes Jig's skill definitions under
 `$XDG_CONFIG_HOME/opencode/skills` in the claimed `config_dir`. OpenCode
 discovers skills by names such as `drive-pr`. Their scripts and references
-come from the installed plugin. Refresh removes retired Jig definitions.
+come from the installed plugin. Refresh removes retired Jig definitions. A
+definition under a Jig skill's name that Jig did not write stops the launch,
+and is left as it is.
 Idle session cleanup leaves those skills
 and the account's global provider and plugin policies in place.
 

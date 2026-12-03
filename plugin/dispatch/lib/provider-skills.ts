@@ -4,6 +4,7 @@ import { swallow } from "../../shared/errors.ts";
 import { failed, ok, type Outcome } from "../../shared/outcome.ts";
 import {
   materializeProviderPinFiles,
+  operatorProfileFile,
   pruneProviderSkills,
 } from "./provider-transcripts.ts";
 
@@ -45,6 +46,16 @@ export function materializeProviderSkills(
     }
     if (current.size === 0)
       return failed("skills", "the installed plugin has no skill definitions");
+    const kept = operatorProfileFile(
+      configDir,
+      Object.keys(files),
+      MANAGED_SKILL_MARKER,
+    );
+    if (kept !== null)
+      return failed(
+        "skills",
+        `${kept} in the claimed profile is not Jig's own definition; move or rename it, since Jig does not replace it`,
+      );
     if (!materializeProviderPinFiles(configDir, files))
       return failed(
         "skills",
