@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it } from "bun:test";
 import {
+  chmodSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -87,7 +88,170 @@ function refresh(cwd: string, args: string[], code = 0, extraEnv = {}) {
   return JSON.parse(result.stdout.toString());
 }
 
+function workspaceFixture(workspace: string, manifest = "{}") {
+  const cwd = fixture();
+  rmSync(join(cwd, "bun.lock"));
+  writeFileSync(
+    join(cwd, ".config/jig.yaml"),
+    "drive:\n  dependency_install:\n    pnpm-lock.yaml: 'bun -e 0 -- pnpm'\n    yarn.lock: 'bun -e 0 -- yarn'\n    bun.lock: 'bun -e 0 -- bun'\n",
+  );
+  writeFileSync(join(cwd, workspace ? "pnpm-lock.yaml" : "yarn.lock"), "lock");
+  writeFileSync(join(cwd, "package.json"), manifest);
+  if (workspace) writeFileSync(join(cwd, "pnpm-workspace.yaml"), workspace);
+  mkdirSync(join(cwd, "tools/subpkg"), { recursive: true });
+  writeFileSync(join(cwd, "tools/subpkg/bun.lock"), "lock");
+  writeFileSync(join(cwd, "tools/subpkg/package.json"), "{}");
+  git(cwd, ["add", "-A"]);
+  git(cwd, ["commit", "-qm", "workspace"]);
+  return cwd;
+}
+
 describe("dependency refresh before merge validation", () => {
+  for (const rootLockChanges of [true, false])
+    it(`attributes a pnpm workspace member to its root (root lock changed: ${rootLockChanges})`, () => {
+      const cwd = workspaceFixture("packages:\n  - 'tools/*'\n");
+      const before = baseChange(
+        cwd,
+        "tools/subpkg/package.json",
+        '{"dependencies":{"shared":"workspace:*","pkg":"catalog:"}}',
+      );
+      if (rootLockChanges) {
+        git(cwd, ["switch", "-q", "base"]);
+        writeFileSync(join(cwd, "pnpm-lock.yaml"), "new lock");
+        git(cwd, ["commit", "-qam", "lock"]);
+        git(cwd, ["switch", "-q", "topic"]);
+      }
+      git(cwd, ["merge", "-q", "--no-ff", "base"]);
+      expect(refresh(cwd, ["--before", before]).installs).toEqual([
+        { command: "bun -e 0 -- pnpm", cwd: ".", exitCode: 0 },
+      ]);
+    });
+
+  for (const [workspace, manifest, expected] of [
+    ["packages:\n  - 'tools/*'\n  - '!tools/subpkg'\n", "{}", "tools/subpkg"],
+    ["", '{"workspaces":{"packages":["tools/*"]}}', "."],
+    ["packages:\n  - 'other/*'\n", "{}", "tools/subpkg"],
+  ] as const)
+    it(`respects workspace membership for ${workspace || "package.json"}`, () => {
+      const cwd = workspaceFixture(workspace, manifest);
+      const before = baseChange(
+        cwd,
+        "tools/subpkg/package.json",
+        '{"name":"changed"}',
+      );
+      git(cwd, ["merge", "-q", "--no-ff", "base"]);
+      expect(refresh(cwd, ["--before", before]).installs).toEqual([
+        {
+          command: expected === "." ? "bun -e 0 -- yarn" : "bun -e 0 -- bun",
+          cwd: expected,
+          exitCode: 0,
+        },
+      ]);
+    });
+
+  it.skipIf(
+    skipsOnWindows("file-system", "fixture uses an executable shell script"),
+  )(
+    "runs the default frozen installs for the workspace and independent package",
+    () => {
+      const cwd = workspaceFixture("packages:\n  - 'tools/*'\n");
+      writeFileSync(join(cwd, ".config/jig.yaml"), "{}");
+      mkdirSync(join(cwd, "standalone"));
+      writeFileSync(join(cwd, "standalone/bun.lock"), "lock");
+      writeFileSync(join(cwd, "standalone/package.json"), "{}");
+      git(cwd, ["add", "-A"]);
+      git(cwd, ["commit", "-qm", "use default installs"]);
+      const before = baseChange(
+        cwd,
+        "tools/subpkg/package.json",
+        '{"dependencies":{"shared":"workspace:*","pkg":"catalog:"}}',
+      );
+      git(cwd, ["switch", "-q", "base"]);
+      writeFileSync(join(cwd, "pnpm-lock.yaml"), "new lock");
+      writeFileSync(
+        join(cwd, "standalone/package.json"),
+        '{"name":"standalone"}',
+      );
+      git(cwd, ["commit", "-qam", "refresh dependencies"]);
+      git(cwd, ["switch", "-q", "topic"]);
+      git(cwd, ["merge", "-q", "--no-ff", "base"]);
+      const bin = mkdtempSync(join(tmpdir(), "jig-install-bin-"));
+      tempRoots.push(bin);
+      for (const manager of ["pnpm", "bun"]) {
+        writeFileSync(
+          join(bin, manager),
+          '#!/bin/sh\nif [ "$1" != install ]; then exec "$TEST_REAL_BUN" "$@"; fi\n[ "$#" -eq 2 ] && [ "$2" = --frozen-lockfile ]\n',
+        );
+        chmodSync(join(bin, manager), 0o755);
+      }
+      expect(
+        refresh(cwd, ["--before", before], 0, {
+          PATH: `${bin}:${env.PATH}`,
+          TEST_REAL_BUN: process.execPath,
+        }).installs,
+      ).toEqual([
+        { command: "pnpm install --frozen-lockfile", cwd: ".", exitCode: 0 },
+        {
+          command: "bun install --frozen-lockfile",
+          cwd: "standalone",
+          exitCode: 0,
+        },
+      ]);
+    },
+  );
+
+  it("routes a changed nested lockfile to its workspace root", () => {
+    const cwd = workspaceFixture("packages:\n  - './tools//*/'\n");
+    const before = baseChange(cwd, "tools/subpkg/bun.lock", "new lock");
+    git(cwd, ["merge", "-q", "--no-ff", "base"]);
+    expect(refresh(cwd, ["--before", before]).installs).toEqual([
+      { command: "bun -e 0 -- pnpm", cwd: ".", exitCode: 0 },
+    ]);
+  });
+
+  it("keeps a hidden package independent under a pnpm wildcard", () => {
+    const cwd = workspaceFixture("packages:\n  - 'tools/*'\n");
+    mkdirSync(join(cwd, "tools/.hidden"));
+    writeFileSync(join(cwd, "tools/.hidden/bun.lock"), "old lock");
+    writeFileSync(join(cwd, "tools/.hidden/package.json"), "{}");
+    git(cwd, ["add", "-A"]);
+    git(cwd, ["commit", "-qm", "hidden package"]);
+    const before = baseChange(cwd, "tools/.hidden/bun.lock", "new lock");
+    git(cwd, ["merge", "-q", "--no-ff", "base"]);
+    expect(refresh(cwd, ["--before", before]).installs).toEqual([
+      { command: "bun -e 0 -- bun", cwd: "tools/.hidden", exitCode: 0 },
+    ]);
+  });
+
+  it("includes the directory named before a pnpm globstar", () => {
+    const cwd = workspaceFixture("packages:\n  - 'tools/**'\n");
+    writeFileSync(join(cwd, "tools/bun.lock"), "lock");
+    writeFileSync(join(cwd, "tools/package.json"), "{}");
+    git(cwd, ["add", "-A"]);
+    git(cwd, ["commit", "-qm", "workspace package at globstar root"]);
+    const before = baseChange(cwd, "tools/package.json", '{"name":"tools"}');
+    git(cwd, ["merge", "-q", "--no-ff", "base"]);
+    expect(refresh(cwd, ["--before", before]).installs).toEqual([
+      { command: "bun -e 0 -- pnpm", cwd: ".", exitCode: 0 },
+    ]);
+  });
+
+  it("uses pnpm workspace declarations in preference to package.json", () => {
+    const cwd = workspaceFixture(
+      "packages:\n  - 'other/*'\n",
+      '{"workspaces":["tools/*"]}',
+    );
+    const before = baseChange(
+      cwd,
+      "tools/subpkg/package.json",
+      '{"name":"changed"}',
+    );
+    git(cwd, ["merge", "-q", "--no-ff", "base"]);
+    expect(refresh(cwd, ["--before", before]).installs).toEqual([
+      { command: "bun -e 0 -- bun", cwd: "tools/subpkg", exitCode: 0 },
+    ]);
+  });
+
   it("installs the merged lockfile before a validation command reads it", () => {
     const cwd = fixture();
     const before = baseChange(cwd, "bun.lock", "new");

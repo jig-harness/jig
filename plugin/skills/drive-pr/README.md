@@ -12,7 +12,8 @@ with its context and nobody notices.
 
 When a round merges the base and changes dependency inputs, it runs a [frozen
 install](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md) before
-validation. The round report records the command and outcome so an install
+validation. It installs JavaScript workspace members from their enclosing
+workspace root. The round report records the command and outcome so an install
 failure can be diagnosed independently of a validation failure.
 
 A few behaviours worth knowing before you arm one:
