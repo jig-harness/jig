@@ -11,12 +11,16 @@
  */
 import type { JsonValue } from "./operations.ts";
 import { operation } from "./storage.ts";
+import type { GitHubReadHint } from "./webhook-operations.ts";
 
 /** What a target is: a pull request, a repository's open pull requests, or a tracker issue. */
 export type TargetKind = "pull" | "repo" | "linear";
 
 /** The target tracker issue `id` is held as. */
 export const issueTarget = (id: string) => `linear:${id}`;
+
+/** The target that confirms a complete team inventory. */
+export const queueTarget = (team: string) => `queue:${team}`;
 
 /** One fact to write: its name, its value (null clears it) and its source's version. */
 export interface FactWrite {
@@ -58,6 +62,10 @@ export interface TargetWrite {
   readonly driveLabel?: Flag;
   /** Marks the target to be read: once, 10 s after the first mark, at most 3 times a minute. */
   readonly mark?: boolean;
+  /** Schedule details when a pull's head moves, including its first discovery when requested. */
+  readonly markOnHeadChange?: "known" | "discovered";
+  /** A check or status delivery applies only to its pull request's held head. */
+  readonly forHead?: string;
   /** Where a tracker issue is, when this write says. */
   readonly placement?: Placement;
 }
@@ -118,6 +126,7 @@ export interface UnappliedDelivery extends DeliveryKey {
   /** A departure: the tracker issue left every served queue. */
   readonly departure: boolean;
   readonly issue: string | null;
+  readonly hint: GitHubReadHint | null;
 }
 
 /** At most `limit` deliveries of the partition not yet applied, oldest first. */
@@ -132,6 +141,12 @@ export const markByHead = operation<
   { readonly marked: readonly string[] }
 >("markByHead", "change");
 
+/** Pulls with this held head, for a delivery naming only a commit. */
+export const pullsByHead = operation<
+  { readonly head: string },
+  { readonly targets: readonly string[] }
+>("pullsByHead", "read");
+
 /**
  * Takes the earliest marked target due by `now` whose minute has a read
  * left: clears its mark and counts the read. A due target whose minute
@@ -139,9 +154,15 @@ export const markByHead = operation<
  * a read left.
  */
 export const takeDueRead = operation<
-  { readonly now: number },
+  { readonly now: number; readonly recoverAt?: number },
   { readonly target: string; readonly kind: TargetKind } | null
 >("takeDueRead", "change");
+
+/** Clears a claimed mark after success, preserving a new mark made while it ran. */
+export const completeDueRead = operation<
+  { readonly target: string; readonly recoverAt: number },
+  { readonly completed: boolean }
+>("completeDueRead", "change");
 
 /** One target as the re-validation and the sweep list it. */
 export interface ListedTarget {
@@ -160,6 +181,8 @@ export const listTargets = operation<
     readonly limit: number;
     readonly openOnly: boolean;
     readonly activeSince: number;
+    /** Restrict the listing to active targets when true, or inactive targets when false. */
+    readonly activeOnly?: boolean;
   },
   ListedTarget[]
 >("listTargets", "read");
@@ -173,6 +196,12 @@ export const noteDriveReports = operation<
   { readonly targets: readonly string[]; readonly at: number },
   { readonly noted: number }
 >("noteDriveReports", "change");
+
+/** Clears activity from the preceding snapshots once a repo's live drives are known. */
+export const clearDriveReports = operation<
+  { readonly before: number },
+  { readonly cleared: number }
+>("clearDriveReports", "change");
 
 /** Where a listing of drive reports stopped: the last report's time and row. */
 export interface ReportCursor {
@@ -195,15 +224,18 @@ export const readDriveReports = operation<
     readonly drives: readonly {
       readonly repository: string;
       readonly pull: number;
+      readonly at: number;
+      readonly generation: number;
+      readonly active: boolean;
     }[];
     readonly next: ReportCursor | null;
   }
 >("readDriveReports", "read");
 
 /**
- * Removes the tracker issues of team `scope` the sweep did not read since
- * `before`, with their facts, keeping any a write reached since then or
- * whose read is still owed; `removed` lists them.
+ * Departs the tracker issues of team `scope` the sweep did not read since
+ * `before`, keeping a tombstone against late deliveries. Issues reached
+ * by a concurrent write or owed a read stay; `removed` names the departures.
  */
 export const removeUnswept = operation<
   { readonly scope: string; readonly before: number },
@@ -222,6 +254,14 @@ export interface HeldFact {
 export interface HeldTarget {
   readonly target: string;
   readonly kind: TargetKind;
+  /** The current team key for a Linear issue, when known. */
+  readonly scope?: string;
+  /** Whether review threads are actively followed. */
+  readonly active?: boolean;
+  /** Current issue targets in a Linear queue. */
+  readonly issues?: readonly string[];
+  /** The bounded queue member list has more rows than this response includes. */
+  readonly issuesIncomplete?: true;
   readonly open: boolean;
   readonly departed: boolean;
   readonly copiedAt: number;
@@ -232,7 +272,7 @@ export interface HeldTarget {
 
 /** The held copy of each of `targets` the partition holds. */
 export const readWorldTargets = operation<
-  { readonly targets: readonly string[] },
+  { readonly targets: readonly string[]; readonly activeSince?: number },
   HeldTarget[]
 >("readWorldTargets", "read");
 

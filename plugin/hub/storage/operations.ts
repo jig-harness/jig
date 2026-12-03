@@ -26,6 +26,7 @@ import {
   lt,
   lte,
   type SQL,
+  type SQLWrapper,
   type SQLiteColumn,
   type SQLiteTable,
   sql,
@@ -230,7 +231,7 @@ function sameOwnProperties(value: object, stored: object): boolean {
 
 /**
  * `job`'s stored progress as the value it was stored from; `null` when none
- * is stored. Only `saveJobProgress` writes it, as JSON, so a cell that does
+ * is stored. Progress is written as JSON, so a cell that does
  * not parse is a broken invariant: a defect, which the unit's boundary
  * reports, never progress a run would resume from.
  */
@@ -311,28 +312,21 @@ const takeJobLeaseImpl = implement(
 
 const saveJobProgressImpl = implement(
   saveJobProgress,
-  (db, partition, { job, holder, now, leaseMs, progress }) => {
+  (db, partition, { job, holder, now, leaseMs, progress, release }) => {
     if (!isTime(now) || !isTime(leaseMs) || leaseMs <= 0)
       return refuse(
         saveJobProgress.name,
         "now and leaseMs must be whole milliseconds, leaseMs above 0",
       );
-    if (!isJsonValue(progress))
-      return refuse(
-        saveJobProgress.name,
-        "progress must survive JSON unchanged: no NaN, Infinity or undefined",
-      );
-    const text = JSON.stringify(progress);
-    if (!sameJson(progress, JSON.parse(text)))
-      return refuse(
-        saveJobProgress.name,
-        "progress must survive JSON unchanged: no holes, toJSON or non-plain objects",
-      );
+    const text = encodeProgress(saveJobProgress.name, progress);
+    if (!text.ok) return text;
     const save = db
       .update(jobLeases)
       .set({
-        progress: text,
-        leaseUntil: now + leaseMs,
+        progress: text.value,
+        ...(release
+          ? { holder: null, leaseUntil: null }
+          : { leaseUntil: now + leaseMs }),
         updatedAt: now,
       })
       .where(
@@ -354,14 +348,19 @@ const saveJobProgressImpl = implement(
 
 const finishJobImpl = implement(
   finishJob,
-  (db, partition, { job, holder, now }) => {
+  (db, partition, { job, holder, now, progress }) => {
     if (!isTime(now)) return refuse(finishJob.name, "now is no time");
+    const text =
+      progress === undefined
+        ? ok(null)
+        : encodeProgress(finishJob.name, progress);
+    if (!text.ok) return text;
     const finish = db
       .update(jobLeases)
       .set({
         holder: null,
         leaseUntil: null,
-        progress: null,
+        progress: text.value,
         finishedAt: now,
         updatedAt: now,
       })
@@ -380,6 +379,21 @@ const finishJobImpl = implement(
     });
   },
 );
+
+function encodeProgress(operation: string, value: JsonValue) {
+  if (!isJsonValue(value))
+    return refuse(
+      operation,
+      "progress must survive JSON unchanged: no NaN, Infinity or undefined",
+    );
+  const text = JSON.stringify(value);
+  return sameJson(value, JSON.parse(text))
+    ? ok(text)
+    : refuse(
+        operation,
+        "progress must survive JSON unchanged: no holes, toJSON or non-plain objects",
+      );
+}
 
 const readJobImpl = implement(readJob, (db, partition, { job }) => {
   const read = db
@@ -570,8 +584,12 @@ function trimRetiredReports(
       ),
     )
     .limit(limit);
+  return deleteOldest(db, hubReports, oldest);
+}
+
+function deleteOldest(db: HubDatabase, table: SQLiteTable, oldest: SQLWrapper) {
   const trim = db
-    .delete(hubReports)
+    .delete(table)
     .where(inArray(sql`rowid`, oldest))
     .returning({ id: sql<number>`rowid` })
     .prepare();
@@ -629,15 +647,7 @@ const trimExpiredImpl = implement(
       .where(and(eq(target.partition, partition), lt(time, before), only))
       .orderBy(time)
       .limit(limit);
-    const trim = db
-      .delete(target.table)
-      .where(inArray(sql`rowid`, oldest))
-      .returning({ id: sql<number>`rowid` })
-      .prepare();
-    return ok({
-      statements: [trim],
-      run: () => ({ deleted: trim.all().length }),
-    });
+    return deleteOldest(db, target.table, oldest);
   },
 );
 

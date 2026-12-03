@@ -12,6 +12,7 @@ import type { StorageOperation, StoragePort } from "../../core/storage.ts";
 import type { UnitContext } from "../../core/unit.ts";
 import { admitDelivery } from "../../core/webhook-operations.ts";
 import {
+  completeDueRead,
   noteDriveReports,
   readDriveReports,
   readUnapplied,
@@ -85,12 +86,16 @@ export const WORLD_SAMPLES: Record<string, readonly WorldSample[]> = {
   ]),
   markByHead: sample({ head: "abc", now: T0 }, [
     TARGET_KEY,
-    "world_facts USING INDEX sqlite_autoindex_world_facts_1 (partition=?)",
+    "world_facts USING INDEX world_facts_by_head (partition=? AND value=?)",
+  ]),
+  pullsByHead: sample({ head: "abc" }, [
+    "world_facts USING INDEX world_facts_by_head (partition=? AND value=?)",
   ]),
   takeDueRead: sample({ now: T0 }, [
     TARGET_KEY,
     "world_targets USING INDEX world_targets_due (partition=? AND read_due_at<?)",
   ]),
+  completeDueRead: sample({ target: "pull:1", recoverAt: T0 }, [TARGET_KEY]),
   listTargets: sample(
     { kind: "pull", after: "", limit: 10, openOnly: true, activeSince: T0 },
     [
@@ -98,17 +103,23 @@ export const WORLD_SAMPLES: Record<string, readonly WorldSample[]> = {
     ],
   ),
   noteDriveReports: sample({ targets: ["pull:1"], at: T0 }, []),
+  clearDriveReports: sample({ before: T0 }, [
+    "world_targets USING INDEX world_targets_scope (partition=?)",
+  ]),
   readDriveReports: [null, { at: T0, row: 1 }].map((after) => ({
     partition: P,
     input: { since: T0, after, limit: 10 },
     searches: [
       "hub_reports USING INDEX hub_reports_kind_time (partition=? AND kind=? AND reported_at>?)",
+      "hub_report_checkpoints EXISTS USING INDEX sqlite_autoindex_hub_report_checkpoints_1 (partition=? AND incarnation=?)",
     ],
   })),
   removeUnswept: sample({ scope: "ENG", before: T0 }, [
-    FACTS_KEY,
-    "world_targets USING INDEX world_targets_scope (partition=? AND kind=? AND scope=?)",
-    "world_targets USING INDEX world_targets_scope (partition=? AND kind=? AND scope=?)",
+    ...times(2, FACTS_KEY),
+    ...times(
+      3,
+      "world_targets USING INDEX world_targets_scope (partition=? AND kind=? AND scope=?)",
+    ),
   ]),
   readWorldTargets: sample({ targets: ["pull:1"] }, [TARGET_KEY, FACTS_KEY]),
   takeWorldRate: sample({ key: "host", windowAt: T0, cap: 30 }, []),
@@ -303,6 +314,32 @@ export function worldContract(
       expect(
         await run(removeUnswept, { scope: "ENG", before: T0 + 10 }),
       ).toEqual({ removed: ["linear:gone"] });
+    });
+
+    test("a sweep departure fences earlier in-queue deliveries", async () => {
+      const { write, run } = opened();
+      const target = "linear:gone";
+      const held = async () =>
+        (await run(readWorldTargets, { targets: [target] }))[0];
+      const issue = (version: number, title: string) => ({
+        target,
+        kind: "linear" as const,
+        placement: { departed: false, scope: "ENG", version },
+        facts: [fact("title", title, version)],
+      });
+      await write(issue(T0, "Original"));
+      await run(removeUnswept, { scope: "ENG", before: T0 + 100 });
+      await write(issue(T0 + 50, "Delayed"), { now: T0 + 200 });
+      expect(await held()).toMatchObject({ departed: true, facts: {} });
+
+      await write(issue(T0 + 50, "Current"), {
+        now: T0 + 320,
+        readAt: T0 + 300,
+      });
+      expect(await held()).toMatchObject({
+        departed: false,
+        facts: { title: { value: "Current" } },
+      });
     });
 
     test("each later read that still omits a dropped fact holds it gone", async () => {
@@ -529,6 +566,52 @@ export function worldContract(
         target: "pull:1",
         kind: "pull",
       });
+    });
+
+    test("a claimed read survives a stop and does not erase a later mark", async () => {
+      const { run } = opened();
+      const target = "pull:1";
+      const mark = (now: number) =>
+        run(writeWorld, {
+          writes: [{ target, kind: "pull", facts: [], mark: true }],
+          now,
+          read: null,
+          applied: [],
+        });
+      await mark(T0);
+      expect(
+        await run(takeDueRead, {
+          now: T0 + 10_000,
+          recoverAt: T0 + 40_000,
+        }),
+      ).toEqual({ target, kind: "pull" });
+      expect(await run(takeDueRead, { now: T0 + 39_999 })).toBeNull();
+      expect(
+        await run(takeDueRead, {
+          now: T0 + 40_000,
+          recoverAt: T0 + 70_000,
+        }),
+      ).toEqual({ target, kind: "pull" });
+      await mark(T0 + 42_000);
+      expect(
+        await run(completeDueRead, {
+          target,
+          recoverAt: T0 + 70_000,
+        }),
+      ).toEqual({ completed: false });
+      expect(
+        await run(takeDueRead, {
+          now: T0 + 52_000,
+          recoverAt: T0 + 82_000,
+        }),
+      ).toEqual({ target, kind: "pull" });
+      expect(
+        await run(completeDueRead, {
+          target,
+          recoverAt: T0 + 82_000,
+        }),
+      ).toEqual({ completed: true });
+      expect(await run(takeDueRead, { now: T0 + 100_000 })).toBeNull();
     });
 
     test("drive reports are listed a page at a time", async () => {

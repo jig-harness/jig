@@ -28,7 +28,7 @@ type Settle = (outcome: Outcome<void>) => void;
 export function workerRunner(
   database: string,
   jobs = HUB_JOBS,
-  setup: Pick<WorkerData, "app" | "uid"> = {},
+  setup: Omit<WorkerData, "database" | "jobs"> = {},
 ): JobRunner {
   let worker: Worker | null = null;
   let ready: Promise<Outcome<Worker, "unavailable">> | null = null;

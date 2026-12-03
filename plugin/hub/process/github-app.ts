@@ -24,9 +24,17 @@ import { sqliteBudgetStore } from "../../shared/outbound/budget.ts";
 import { outboundFailure } from "../../shared/outbound/failure.ts";
 import { githubFetchTransport } from "../../shared/outbound/github-fetch.ts";
 import { type CallRecord, recordCall } from "../../shared/outbound/ledger.ts";
+import { isRecord } from "../../shared/guards.ts";
 import { linkNext } from "../../shared/outbound/paging.ts";
 import { currentMs } from "../../shared/time.ts";
-import type { OutboundPort } from "../core/outbound.ts";
+import type {
+  OutboundAnswer,
+  OutboundOutcome,
+  OutboundPort,
+  OutboundRequest,
+} from "../core/outbound.ts";
+import type { UnitContext } from "../core/unit.ts";
+import { githubInstallations } from "./github-installation.ts";
 import { exposure, type GithubAppSettings, type Identity } from "./settings.ts";
 
 /** GitHub's REST API. */
@@ -119,6 +127,39 @@ function parsed(text: string): Outcome<unknown, "invalid"> {
   );
 }
 
+async function graph(
+  transport: ReturnType<typeof githubFetchTransport>,
+  call: Pick<UnitContext, "signal" | "deadlineAt"> & {
+    operation: string;
+    repository: string | null;
+  },
+  request: OutboundRequest,
+): Promise<OutboundOutcome<OutboundAnswer>> {
+  const document = request.body;
+  if (
+    !request.read ||
+    request.method !== "POST" ||
+    !isRecord(document) ||
+    typeof document.query !== "string" ||
+    !/^\s*query\b/.test(document.query) ||
+    (document.variables !== undefined && !isRecord(document.variables))
+  )
+    return {
+      ok: false,
+      failure: outboundFailure("invalid", "no GitHub GraphQL query was given"),
+    };
+  const answered = await transport.graphql({
+    ...call,
+    query: document.query,
+    ...(document.variables === undefined
+      ? {}
+      : { variables: document.variables }),
+  });
+  return answered.ok
+    ? ok({ status: 200, body: answered.value, notModified: false })
+    : answered;
+}
+
 /**
  * The outbound port for the App; a key that cannot be read fails every
  * call `unauthorized` with the reason, rather than failing the hub's start.
@@ -130,14 +171,28 @@ export function githubAppOutbound(options: AppOutboundOptions): OutboundPort {
       ? readAppKey(options.app.privateKey, options.identity)
       : ok(options.key);
   const ledger = join(options.database, BUDGET_FILE);
+  const fetchApi = options.fetch ?? ((url, init) => fetch(url, init));
+  const governor =
+    options.governor ??
+    budgetGovernorWith(sqliteBudgetStore(ledger), { share: () => 0.95 });
+  const record =
+    options.record ?? ((call) => recordCall({ ...call, path: ledger }));
   const transport = githubFetchTransport({
-    fetch: options.fetch ?? ((url, init) => fetch(url, init)),
+    fetch: fetchApi,
     baseUrl: API,
     token: () => (key.ok ? appJwt(options.app.id, key.value, now()) : null),
     credential: `github-app:${options.app.id}`,
-    record: options.record ?? ((call) => recordCall({ ...call, path: ledger })),
-    governor: options.governor ?? budgetGovernorWith(sqliteBudgetStore(ledger)),
+    record,
+    governor,
     caller: "hub",
+    now,
+  });
+  const installationFor = githubInstallations({
+    app: transport,
+    appId: options.app.id,
+    governor,
+    record,
+    fetch: fetchApi,
     now,
   });
   return {
@@ -155,14 +210,29 @@ export function githubAppOutbound(options: AppOutboundOptions): OutboundPort {
             `the App's transport reaches GitHub only, not ${request.system}`,
           ),
         };
-      const answered = await transport.rest({
+      const call = {
         signal: context.signal,
         deadlineAt: context.deadlineAt,
         operation: request.operation,
         repository: request.repository,
+      };
+      // App delivery redrive and inventory probes use the App's JWT.
+      // Repository world reads use the installation that can see the repo.
+      const credential =
+        request.conditional === true || request.path === "/graphql"
+          ? await installationFor(context, request)
+          : ok(transport);
+      if (!credential.ok) return credential;
+      if (request.path === "/graphql")
+        return graph(credential.value, call, request);
+      const answered = await credential.value.rest({
+        ...call,
         method: request.method,
         path: request.path,
         ...(request.body === undefined ? {} : { body: request.body }),
+        ...(request.conditional === undefined
+          ? {}
+          : { conditional: request.conditional }),
       });
       if (!answered.ok) return answered;
       const body = parsed(answered.value.body);

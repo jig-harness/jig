@@ -1,0 +1,103 @@
+import { ok } from "../../shared/outcome.ts";
+import { and, eq, isNull, sql } from "../../shared/vendor/drizzle.mjs";
+import {
+  completeDueRead,
+  markByHead,
+  takeDueRead,
+  type TargetKind,
+} from "../core/world-operations.ts";
+import { implement } from "./prepared.ts";
+import { worldFacts, worldTargets } from "./schema.ts";
+import {
+  dueOnMark,
+  isTime,
+  minuteOf,
+  READS_A_MINUTE,
+  refuse,
+} from "./world-write.ts";
+
+export const markByHeadImpl = implement(
+  markByHead,
+  (db, partition, { head, now }) => {
+    if (!isTime(now)) return refuse(markByHead.name, "now is no time");
+    const mark = db
+      .update(worldTargets)
+      .set({
+        readDueAt: dueOnMark(now),
+        markedAt: sql`coalesce(${worldTargets.markedAt}, ${now})`,
+      })
+      .where(
+        and(
+          eq(worldTargets.partition, partition),
+          eq(worldTargets.open, 1),
+          sql`${worldTargets.target} in (select ${worldFacts.target} from ${worldFacts} where ${worldFacts.partition} = ${partition} and ${worldFacts.fact} = 'head' and ${worldFacts.value} = ${JSON.stringify(head)})`,
+        ),
+      )
+      .returning({ target: worldTargets.target })
+      .prepare();
+    return ok({
+      statements: [mark],
+      run: () => ({ marked: mark.all().map((row) => row.target) }),
+    });
+  },
+);
+
+export const takeDueReadImpl = implement(
+  takeDueRead,
+  (db, partition, { now, recoverAt }) => {
+    if (!isTime(now)) return refuse(takeDueRead.name, "now is no time");
+    if (recoverAt !== undefined && (!isTime(recoverAt) || recoverAt <= now))
+      return refuse(takeDueRead.name, "recoverAt must be after now");
+    const minute = minuteOf(now);
+    // A target whose minute is spent is not a candidate, so it never hides one
+    // that is.
+    const take = db
+      .update(worldTargets)
+      .set({
+        readDueAt: recoverAt ?? null,
+        markedAt: null,
+        readsInMinute: sql`case when ${worldTargets.readMinuteAt} = ${minute} then ${worldTargets.readsInMinute} + 1 else 1 end`,
+        readMinuteAt: minute,
+      })
+      .where(
+        and(
+          eq(worldTargets.partition, partition),
+          sql`${worldTargets.target} = (select ${worldTargets.target} from ${worldTargets} where ${worldTargets.partition} = ${partition} and ${worldTargets.readDueAt} <= ${now} and not (${worldTargets.readMinuteAt} = ${minute} and ${worldTargets.readsInMinute} >= ${READS_A_MINUTE}) order by ${worldTargets.readDueAt}, ${worldTargets.target} limit 1)`,
+        ),
+      )
+      .returning({ target: worldTargets.target, kind: worldTargets.kind })
+      .prepare();
+    return ok({
+      statements: [take],
+      run: () => {
+        const row = take.all()[0];
+        return row === undefined
+          ? null
+          : { target: row.target, kind: row.kind as TargetKind };
+      },
+    });
+  },
+);
+
+export const completeDueReadImpl = implement(
+  completeDueRead,
+  (db, partition, { target, recoverAt }) => {
+    const clear = db
+      .update(worldTargets)
+      .set({ readDueAt: null })
+      .where(
+        and(
+          eq(worldTargets.partition, partition),
+          eq(worldTargets.target, target),
+          eq(worldTargets.readDueAt, recoverAt),
+          isNull(worldTargets.markedAt),
+        ),
+      )
+      .returning({ target: worldTargets.target })
+      .prepare();
+    return ok({
+      statements: [clear],
+      run: () => ({ completed: clear.all().length > 0 }),
+    });
+  },
+);

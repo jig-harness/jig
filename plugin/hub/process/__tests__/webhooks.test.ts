@@ -316,6 +316,163 @@ describe("the GitHub App", () => {
     ]);
   });
 
+  test("repository reads sign as the installation and keep a revalidated page's cursor", async () => {
+    const seen: Array<{
+      path: string;
+      auth: string | null;
+      validator: string | null;
+    }> = [];
+    const ledger: CallRecord[] = [];
+    const next = "/repos/owner/project/pulls?page=2";
+    const port = githubAppOutbound({
+      app: { id: 42, privateKey: "/unused.pem" },
+      identity,
+      database: scratch,
+      key: privateKey,
+      now: () => now,
+      governor: budgetGovernorWith(memoryBudgetStore()),
+      record: (call) => ledger.push(call),
+      fetch: async (url, init) => {
+        const path = new URL(url).pathname;
+        const headers = new Headers(init.headers);
+        seen.push({
+          path,
+          auth: headers.get("authorization"),
+          validator: headers.get("if-none-match"),
+        });
+        switch (path) {
+          case "/repos/owner/project/installation":
+            return Response.json({ id: 17 });
+          case "/app/installations/17/access_tokens":
+            return Response.json({
+              token: "installation",
+              expires_at: new Date(now + 3_600_000).toISOString(),
+            });
+          default:
+            return headers.get("if-none-match") === '"abc"'
+              ? new Response(null, { status: 304 })
+              : Response.json([{ number: 7 }], {
+                  headers: {
+                    etag: '"abc"',
+                    link: `<https://api.github.com${next}>; rel="next"`,
+                  },
+                });
+        }
+      },
+    });
+    const read = () =>
+      port.call(
+        {
+          unit: "test",
+          signal: new AbortController().signal,
+          deadlineAt: now + 10_000,
+        },
+        {
+          system: "github",
+          operation: "hub.world.rest",
+          repository: "owner/project",
+          read: true,
+          method: "GET",
+          path: "/repos/owner/project/pulls",
+          conditional: true,
+        },
+      );
+    expect(await read()).toEqual(
+      ok({ status: 200, body: [{ number: 7 }], notModified: false, next }),
+    );
+    expect(await read()).toEqual(
+      ok({ status: 304, body: [{ number: 7 }], notModified: true, next }),
+    );
+    expect(seen).toEqual([
+      {
+        path: "/repos/owner/project/installation",
+        auth: `Bearer ${appJwt(42, privateKey, now)}`,
+        validator: null,
+      },
+      {
+        path: "/app/installations/17/access_tokens",
+        auth: `Bearer ${appJwt(42, privateKey, now)}`,
+        validator: null,
+      },
+      {
+        path: "/repos/owner/project/pulls",
+        auth: "Bearer installation",
+        validator: null,
+      },
+      {
+        path: "/repos/owner/project/pulls",
+        auth: "Bearer installation",
+        validator: '"abc"',
+      },
+    ]);
+    expect(ledger.at(-1)).toMatchObject({
+      system: "github",
+      repository: "owner/project",
+      credential: "github-app:42:installation:17",
+      cost: 0,
+      notModified: 1,
+    });
+  });
+
+  test("concurrent repository reads share App authentication even if the first one stops waiting", async () => {
+    const paths: string[] = [];
+    const began = Promise.withResolvers<void>();
+    const resumed = Promise.withResolvers<void>();
+    const port = githubAppOutbound({
+      app: { id: 42, privateKey: "/unused.pem" },
+      identity,
+      database: scratch,
+      key: privateKey,
+      now: () => now,
+      governor: budgetGovernorWith(memoryBudgetStore()),
+      record: () => undefined,
+      fetch: async (url) => {
+        const path = new URL(url).pathname;
+        paths.push(path);
+        if (path.endsWith("/installation")) {
+          began.resolve();
+          await resumed.promise;
+          return Response.json({ id: 17 });
+        }
+        if (path.endsWith("/access_tokens"))
+          return Response.json({
+            token: "installation",
+            expires_at: new Date(now + 3_600_000).toISOString(),
+          });
+        return Response.json([]);
+      },
+    });
+    const read = (signal: AbortSignal, pull: number) =>
+      port.call(
+        { unit: "test", signal, deadlineAt: now + 10_000 },
+        {
+          system: "github",
+          operation: "hub.world.rest",
+          repository: "owner/project",
+          read: true,
+          method: "GET",
+          path: `/repos/owner/project/pulls/${pull}`,
+          conditional: true,
+        },
+      );
+    const first = new AbortController();
+    const cancelled = read(first.signal, 1);
+    await began.promise;
+    const second = read(new AbortController().signal, 2);
+    first.abort();
+    resumed.resolve();
+    expect(await cancelled).toMatchObject({
+      ok: false,
+      failure: { code: "unreachable" },
+    });
+    expect(await second).toMatchObject({ ok: true });
+    expect(paths).toEqual([
+      "/repos/owner/project/installation",
+      "/app/installations/17/access_tokens",
+      "/repos/owner/project/pulls/2",
+    ]);
+  });
+
   test("a next-page link it cannot follow fails the call rather than reading as the last page", async () => {
     const answer = (link: string | null) =>
       githubAppOutbound({
@@ -376,9 +533,9 @@ describe("the GitHub App", () => {
   });
 });
 
-test("the container mounts the secrets' directory and the App's key read-only", () => {
+test("the container mounts the secrets' directory and application credentials read-only", () => {
   const parsed = parse(
-    "database: /srv/hub/data\nwebhooks:\n  github:\n    app: { id: 42, private_key: /srv/hub/app.pem }\n",
+    "database: /srv/hub/data\nwebhooks:\n  github:\n    app: { id: 42, private_key: /srv/hub/app.pem }\n  linear:\n    token_file: /srv/hub/linear-token\n",
   );
   if (!parsed.ok) throw new Error(parsed.failure.reason);
   const command = runCommand("podman", parsed.value, "1.2.3", {
@@ -390,6 +547,7 @@ test("the container mounts the secrets' directory and the App's key read-only", 
     "/home/jig-hub/.jig/hub/secrets:/home/jig-hub/.jig/hub/secrets:ro",
   );
   expect(command).toContain("/srv/hub/app.pem:/srv/hub/app.pem:ro");
+  expect(command).toContain("/srv/hub/linear-token:/srv/hub/linear-token:ro");
 });
 
 describe("jig doctor hub's webhook checks", () => {

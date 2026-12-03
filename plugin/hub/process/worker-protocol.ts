@@ -13,6 +13,8 @@ export interface WorkerData {
   readonly app?: { readonly id: number; readonly privateKey: string } | null;
   /** The hub user's uid, which owns the App's key. */
   readonly uid?: number;
+  readonly linearTokenFile?: string;
+  readonly linearQueues?: readonly string[];
 }
 
 /** The process asks for one run. */

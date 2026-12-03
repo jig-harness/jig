@@ -46,7 +46,7 @@ const MOST_PREFIXES = 20;
  * fact's name starts with it. Its `droppedAt` is the time up to which
  * nothing under the prefix is held that the copy does not hold.
  */
-const LISTED = "\u0001";
+export const LISTED = "\u0001";
 
 export const isTime = (value: unknown): value is number =>
   Number.isSafeInteger(value);
@@ -59,10 +59,13 @@ export const minuteOf = (now: number) =>
 const stored = (value: JsonValue | null) =>
   value === null ? null : JSON.stringify(value);
 
-/** The due time a mark at `now` sets on a target with no read due yet. */
+/** The first mark's deadline, or the earlier of a new mark and a pending restart. */
 export function dueOnMark(now: number): SQL {
   const minute = minuteOf(now);
-  return sql`coalesce(${worldTargets.readDueAt}, max(${now + READ_DELAY_MS}, case when ${worldTargets.readMinuteAt} = ${minute} and ${worldTargets.readsInMinute} >= ${READS_A_MINUTE} then ${minute + MINUTE_MS} else 0 end))`;
+  const due = sql`max(${now + READ_DELAY_MS}, case when ${worldTargets.readMinuteAt} = ${minute} and ${worldTargets.readsInMinute} >= ${READS_A_MINUTE} then ${minute + MINUTE_MS} else 0 end)`;
+  return sql`case when ${worldTargets.readDueAt} is null then ${due}
+    when ${worldTargets.markedAt} is null then min(${worldTargets.readDueAt}, ${due})
+    else ${worldTargets.readDueAt} end`;
 }
 
 const ofTarget = (partition: string, target: string) =>
@@ -327,8 +330,8 @@ const newTarget = (
 /**
  * Departs an issue's target for a departure admitted at `at` and not yet
  * applied, leaving what an applied one leaves: departed, with no facts,
- * erased as of `at`. Its placement keeps the version held, which is its
- * source's; the time erased up to is what bounds a return. An issue the copy
+ * erased as of `at`. Its placement records the source version when given;
+ * the time erased up to is what bounds a return. An issue the copy
  * holds no target of gets one, so a write that comes later is judged against
  * the departure too, and a sweep begun before `at` spares it.
  */
@@ -337,13 +340,26 @@ export function forgetContent(
   partition: string,
   target: string,
   at: number,
+  sourceVersion?: number,
 ) {
   const stamped = db
     .insert(worldTargets)
-    .values({ ...newTarget(partition, target, "linear", at), departed: 1 })
+    .values({
+      ...newTarget(partition, target, "linear", at),
+      departed: 1,
+      placementVersion: sourceVersion ?? 0,
+    })
     .onConflictDoUpdate({
       target: [worldTargets.partition, worldTargets.target],
-      set: { departed: 1, copiedAt: sql`max(${worldTargets.copiedAt}, ${at})` },
+      set: {
+        departed: 1,
+        copiedAt: sql`max(${worldTargets.copiedAt}, ${at})`,
+        readDueAt: null,
+        markedAt: null,
+        ...(sourceVersion === undefined
+          ? {}
+          : { placementVersion: sourceVersion }),
+      },
     })
     .prepare();
   const { erased, purge } = erasure(db, partition, target, at, at);
@@ -593,7 +609,27 @@ function placeFacts(
   const held = new Map(
     statements.held.all().map((row) => [row.fact, row] as const),
   );
+  const head = held.get("head")?.value;
+  if (write.forHead !== undefined && head !== stored(write.forHead)) {
+    // The PR timestamp can move without its head moving. A check run's
+    // identity binds it to a commit, while a status context can be reused.
+    const older = write.facts.every((fact) => {
+      const version = held.get(fact.fact)?.version;
+      return (
+        fact.fact.startsWith("check:") &&
+        version !== undefined &&
+        fact.version < version
+      );
+    });
+    return { changed: [], written: false, conflict: !older, stale: older };
+  }
   const put = putFacts(statements, held, write, readAt);
+  const watch = write.markOnHeadChange;
+  if (
+    (watch === "discovered" || (watch === "known" && head != null)) &&
+    put.changed.includes("head")
+  )
+    statements.mark.run();
   if (readAt === null) return put;
   const dropped = dropUnlisted(statements, held, write, readAt);
   return {

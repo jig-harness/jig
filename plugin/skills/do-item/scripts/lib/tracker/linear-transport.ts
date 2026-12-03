@@ -48,6 +48,7 @@ import { retryRead } from "../../../../../shared/outbound/retry.ts";
 import {
   operationName,
   recordCall,
+  type CallRecord,
 } from "../../../../../shared/outbound/ledger.ts";
 import {
   clientCredential,
@@ -528,6 +529,7 @@ export function httpTransport(
   token: string,
   fetchImpl: typeof fetch = fetch,
   governor?: BudgetGovernor,
+  options?: { readonly record: (event: CallRecord) => void },
 ): LinearTransport {
   const governed: Governed | null =
     governor === undefined
@@ -558,6 +560,7 @@ export function httpTransport(
                 observation,
               ),
             (answer) => failureOfAnswer(answer)?.code ?? null,
+            options?.record,
           );
         },
         query,

@@ -31,6 +31,8 @@ export async function cacheByVersion<T>(
 export interface ValidatedBody {
   etag: string;
   body: string;
+  /** Pagination metadata of a held REST page, where the cache stores it. */
+  link?: string;
 }
 
 /** Validator entries moved from the forge's conditional-request cache, including its request guard. */

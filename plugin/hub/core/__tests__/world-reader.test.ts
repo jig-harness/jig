@@ -1,0 +1,359 @@
+import { expect, test } from "bun:test";
+import { ok } from "../../../shared/outcome.ts";
+import { outboundFailure } from "../../../shared/outbound/failure.ts";
+import type {
+  OutboundAnswer,
+  OutboundOutcome,
+  OutboundRequest,
+} from "../outbound.ts";
+import type { UnitContext } from "../unit.ts";
+import type { HeldTarget } from "../world-operations.ts";
+import { worldReader } from "../world-reader.ts";
+
+const linearId = "01234567-89ab-cdef-0123-456789abcdef";
+const now = 1_800_000_000_000;
+const at = new Date(now).toISOString();
+const head = "a".repeat(40);
+const context: UnitContext = {
+  unit: "test",
+  signal: new AbortController().signal,
+  deadlineAt: now + 30_000,
+};
+const repository = "owner/project";
+const partition = `repo:${repository}`;
+const pull = {
+  number: 7,
+  updated_at: at,
+  title: "Work",
+  state: "open",
+  draft: false,
+  head: { sha: head },
+  labels: [{ name: "drive" }],
+};
+
+test("a repository read publishes its open inventory and seeds each pull target", async () => {
+  const calls: OutboundRequest[] = [];
+  const reader = worldReader(
+    {
+      clock: { now: () => now },
+      outbound: {
+        call: async (_context, request) => {
+          calls.push(request);
+          return ok({ body: [pull], status: 304, notModified: true });
+        },
+      },
+    },
+    [],
+  );
+  const answer = await reader.read(context, {
+    kind: "repo",
+    target: "repo",
+    active: false,
+    partition,
+  });
+  expect(answer).toMatchObject({
+    ok: true,
+    value: {
+      notModified: true,
+      writes: [
+        {
+          target: "repo",
+          facts: [{ fact: "openPulls", value: [7], version: now }],
+        },
+        { target: "pull:7", driveLabel: { value: true } },
+      ],
+    },
+  });
+  expect(calls).toMatchObject([
+    { method: "GET", repository, conditional: true },
+  ]);
+});
+
+test("revalidates every REST resource and reads threads on every active pull refresh", async () => {
+  const calls: OutboundRequest[] = [];
+  let reviewState = "APPROVED";
+  const reader = worldReader(
+    {
+      clock: { now: () => now },
+      outbound: {
+        call: async (_context, request) => {
+          calls.push(request);
+          if (request.path === "/graphql") {
+            return ok({
+              body: {
+                repository: {
+                  pullRequest: {
+                    reviewThreads: {
+                      pageInfo: { hasNextPage: false },
+                      nodes: [{ id: "thread", isResolved: true }],
+                    },
+                  },
+                },
+              },
+              status: 200,
+              notModified: false,
+            });
+          }
+          let body: unknown = [];
+          if (request.path.endsWith("/pulls/7")) body = pull;
+          if (request.path.includes("/labels?")) body = pull.labels;
+          if (request.path.includes("/check-runs?")) body = { check_runs: [] };
+          if (request.path.includes("/reviews?"))
+            body = [{ id: 8, state: reviewState, submitted_at: at }];
+          return ok({ body, status: 304, notModified: true });
+        },
+      },
+    },
+    [],
+  );
+  const input = { partition, target: "pull:7", kind: "pull" } as const;
+  const inactive = await reader.read(context, { ...input, active: false });
+  expect(inactive).toMatchObject({ ok: true, value: { notModified: true } });
+  expect(
+    calls.every((request) => request.method === "GET" && request.conditional),
+  ).toBe(true);
+  calls.length = 0;
+  const active = await reader.read(context, { ...input, active: true });
+  expect(active).toMatchObject({ ok: true });
+  if (!active.ok) return;
+  const written = active.value.writes[0];
+  expect(written?.facts).toContainEqual({
+    fact: "thread:thread",
+    value: { resolved: true },
+    version: now,
+  });
+  expect(calls.filter((request) => request.path === "/graphql")).toHaveLength(
+    1,
+  );
+  const marker = written?.facts.find((fact) => fact.fact === "threadInventory");
+  expect(marker?.value).toBeString();
+  if (marker === undefined) return;
+  const held: HeldTarget = {
+    ...input,
+    open: true,
+    departed: false,
+    confirmedAt: now,
+    copiedAt: now,
+    facts: { threadInventory: { ...marker, confirmedAt: now, copiedAt: now } },
+  };
+  calls.length = 0;
+  await reader.read(context, { ...input, active: true, held });
+  expect(calls.filter((request) => request.path === "/graphql")).toHaveLength(
+    1,
+  );
+  reviewState = "CHANGES_REQUESTED";
+  await reader.read(context, { ...input, active: true, held });
+  expect(calls.filter((request) => request.path === "/graphql")).toHaveLength(
+    2,
+  );
+});
+
+test("Linear inventory pages use the full served queue and preserve source versions", async () => {
+  const calls: OutboundRequest[] = [];
+  const reader = worldReader(
+    {
+      clock: { now: () => now },
+      outbound: {
+        call: async (_context, request) => {
+          calls.push(request);
+          return ok({
+            body: {
+              issues: {
+                pageInfo: { hasNextPage: true, endCursor: "next" },
+                nodes: [
+                  {
+                    id: linearId.toUpperCase(),
+                    identifier: "ENG-1",
+                    title: "Work",
+                    updatedAt: at,
+                    team: { key: "ENG" },
+                    state: { id: "todo" },
+                  },
+                ],
+              },
+            },
+            status: 200,
+            notModified: false,
+          });
+        },
+      },
+    },
+    ["ENG"],
+  );
+  expect(await reader.inventory(context, "ENG", "previous")).toMatchObject({
+    ok: true,
+    value: {
+      next: "next",
+      writes: [
+        {
+          target: `linear:${linearId}`,
+          placement: { scope: "ENG", departed: false, version: now },
+          facts: [
+            {
+              fact: "issue",
+              value: { id: linearId, stateId: "todo" },
+              version: now,
+            },
+          ],
+        },
+      ],
+    },
+  });
+  expect(calls).toMatchObject([
+    {
+      system: "linear",
+      read: true,
+      body: {
+        query: expect.not.stringContaining("updatedAt:"),
+        variables: { team: "ENG", after: "previous" },
+      },
+    },
+  ]);
+});
+
+test("a malformed pull resource row refuses the read without replacing its held family", async () => {
+  const fixtures = new Map<string, unknown>();
+  const reader = worldReader(
+    {
+      clock: { now: () => now },
+      outbound: {
+        call: async (_context, request) => {
+          let body: unknown = [];
+          if (request.path.endsWith("/pulls/7")) body = pull;
+          if (request.path.includes("/labels?")) body = pull.labels;
+          if (request.path.includes("/check-runs?")) body = { check_runs: [] };
+          for (const [resource, response] of fixtures)
+            if (request.path.includes(resource)) body = response;
+          return ok({ body, status: 200, notModified: false });
+        },
+      },
+    },
+    [],
+  );
+  const input = {
+    partition,
+    target: "pull:7",
+    kind: "pull",
+    active: false,
+  } as const;
+  const malformed = {
+    "/check-runs?": {
+      check_runs: [
+        { id: 8, head_sha: head, status: "completed", completed_at: at },
+      ],
+    },
+    "/statuses?": [
+      {
+        context: "build",
+        state: "success",
+        updated_at: "malformed",
+        created_at: at,
+      },
+    ],
+    "/reviews?": [{ id: 8, state: "APPROVED", submitted_at: null }],
+  };
+  for (const [resource, response] of Object.entries(malformed)) {
+    fixtures.set(resource, response);
+    expect(await reader.read(context, input)).toMatchObject({
+      ok: false,
+      failure: { code: "invalid" },
+    });
+    fixtures.delete(resource);
+  }
+  fixtures.set("/check-runs?", {
+    check_runs: [
+      {
+        id: 8,
+        name: "build",
+        head_sha: head,
+        status: "queued",
+        started_at: null,
+        completed_at: null,
+        conclusion: null,
+      },
+    ],
+  });
+  fixtures.set("/reviews?", [{ id: 9, state: "PENDING", submitted_at: null }]);
+  const answer = await reader.read(context, input);
+  expect(answer).toMatchObject({ ok: true });
+  if (!answer.ok) return;
+  expect(answer.value.writes[0]?.facts).toContainEqual({
+    fact: "check:8",
+    value: { name: "build", status: "queued", head, conclusion: null },
+    version: now,
+  });
+  expect(
+    answer.value.writes[0]?.facts.some((fact) => fact.fact === "review:9"),
+  ).toBe(false);
+});
+
+test("only the requested Linear UUID or an explicit absence can update the world copy", async () => {
+  const calls: OutboundRequest[] = [];
+  let answer: OutboundOutcome<OutboundAnswer> = {
+    ok: false,
+    failure: outboundFailure("not-found", "Linear endpoint was not found"),
+  };
+  const reader = worldReader(
+    {
+      clock: { now: () => now },
+      outbound: {
+        call: async (_context, request) => {
+          calls.push(request);
+          return answer;
+        },
+      },
+    },
+    ["ENG"],
+  );
+  const input = {
+    partition: "directory",
+    kind: "linear",
+    active: false,
+    target: `linear:${linearId}`,
+  } as const;
+  expect(
+    await reader.read(context, { ...input, target: "linear:ENG-17" }),
+  ).toMatchObject({
+    ok: false,
+    failure: { code: "invalid" },
+  });
+  expect(calls).toHaveLength(0);
+  expect(await reader.read(context, input)).toMatchObject({
+    ok: false,
+    failure: { code: "not-found" },
+  });
+  const successful = (issue: unknown) =>
+    ok({ body: { issue }, status: 200, notModified: false });
+  answer = successful({
+    id: "01234567-89ab-cdef-0123-456789abcdee",
+    updatedAt: at,
+    team: { key: "ENG" },
+  });
+  expect(await reader.read(context, input)).toMatchObject({
+    ok: false,
+    failure: { code: "invalid" },
+  });
+  answer = successful({
+    id: linearId.toUpperCase(),
+    updatedAt: at,
+    team: { key: "ENG" },
+  });
+  expect(await reader.read(context, input)).toMatchObject({
+    ok: true,
+    value: {
+      writes: [{ target: input.target, facts: [{ value: { id: linearId } }] }],
+    },
+  });
+  answer = ok({ body: {}, status: 200, notModified: false });
+  expect(await reader.read(context, input)).toMatchObject({
+    ok: false,
+    failure: { code: "invalid" },
+  });
+  answer = successful(null);
+  expect(await reader.read(context, input)).toMatchObject({
+    ok: true,
+    value: {
+      writes: [{ target: input.target, placement: { departed: true } }],
+    },
+  });
+});
