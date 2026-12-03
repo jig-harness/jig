@@ -106,6 +106,23 @@ function triggerReason(
     : `${trigger.unjudged} of the judgment backlog's ${trigger.members} members, or refused records, wait on the steward's judgment`;
 }
 
+/** Pace automatic cause-only catch-up so it cannot drain the host budget. */
+function causeCatchUpWaits(
+  state: ApplyState,
+  repo: string,
+  backlog: Backlog,
+  judged: ReadonlySet<string>,
+): boolean {
+  if (
+    backlog.members.some((m) => m.kind !== "cause" && !judged.has(memberKey(m)))
+  )
+    return false;
+  const cutoff = currentMs() - STEWARD_BUDGET_WINDOW_MS;
+  return countedRuns(state.records, stewardRuns(repo, state.root)).some(
+    (run) => run.at > cutoff,
+  );
+}
+
 /**
  * Start the steward when the judgment backlog holds a member no earlier pass
  * saw, or a person requested a pass (`steward-requests.ts`): at once, within
@@ -161,13 +178,7 @@ export async function applySteward(
   if (
     request === null &&
     refusals === 0 &&
-    !backlog.members.some(
-      (m) => m.kind !== "cause" && !judged.has(memberKey(m)),
-    ) &&
-    countedRuns(
-      currentRecords ?? state.records,
-      stewardRuns(repo.slug, state.root),
-    ).some((run) => run.at > currentMs() - STEWARD_BUDGET_WINDOW_MS)
+    causeCatchUpWaits(state, repo.slug, backlog, judged)
   )
     return skip(
       "historical cause catch-up waits an hour after this repository's last steward pass",
