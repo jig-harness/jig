@@ -5,7 +5,13 @@
  * against the closed schema and the review it was made from.
  */
 import { afterAll, describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import {
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expectSpawnExit } from "../../../../lib/test-helpers/expect-spawn-exit.ts";
@@ -195,4 +201,10 @@ describe("a pass's submission", () => {
     expectSpawnExit(draft, 1, "draft");
     expect(draft.out).toContain("taxonomy check");
   });
+});
+
+test("the skill's description names its review mode", () => {
+  const skill = readFileSync(join(import.meta.dir, "..", "SKILL.md"), "utf8");
+  const description = /^description: "(.*)"$/m.exec(skill)?.[1] ?? "";
+  expect(description).toContain("progress review");
 });
