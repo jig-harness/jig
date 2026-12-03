@@ -35,6 +35,8 @@
 import { SECRET_VARIABLES } from "../../shared/credentials.ts";
 import { claudeCode } from "../../shared/agent-harness/claude-code.ts";
 import { codex } from "../../shared/agent-harness/codex.ts";
+import { harnessOfProgram } from "../../shared/agent-harness/index.ts";
+import { opencode } from "../../shared/agent-harness/opencode.ts";
 import { PROVIDER_IDENTITY_VARIABLE } from "../../skills/drive-pr/scripts/lib/identity.ts";
 
 /**
@@ -85,6 +87,7 @@ const OTHER_PROVIDER_KEYS = [
   "ZAI_API_KEY",
   "MINIMAX_API_KEY",
   "OPENCODE_API_KEY",
+  "MELIOUS_API_KEY",
 ] as const;
 
 /** Every name a provider account's launch removes before the routing table adds its own (with `ROUTING_PREFIXES`). */
@@ -125,10 +128,11 @@ export function withoutRouting(
   return withoutVariables(env, ROUTING_NAMES, ROUTING_PREFIXES);
 }
 
-/** The harnesses a provider account may run in: each vendor's own program. */
+/** The harnesses a provider account may run in: each vendor's own program, and OpenCode, which reaches many providers. */
 export const HARNESS_VENDOR = {
   "claude-code": claudeCode.program,
   codex: codex.program,
+  opencode: opencode.program,
 } satisfies Record<string, string>;
 export type Harness = keyof typeof HARNESS_VENDOR;
 
@@ -136,8 +140,8 @@ export type Harness = keyof typeof HARNESS_VENDOR;
 interface ProviderRoute {
   /** The variable the resolved credential goes in. */
   credential: string;
-  /** The variable the base URL goes in. */
-  baseUrl: string;
+  /** The variable the base URL goes in; `null` where the harness's provider pin carries it (`providerPin`). */
+  baseUrl: string | null;
   /** Variables set to the empty string, so the harness does not prefer another way to authenticate. */
   emptied: readonly string[];
 }
@@ -147,8 +151,11 @@ interface ProviderRoute {
  * and how. Claude Code reaches Anthropic with an API key; OpenRouter's
  * Anthropic-compatible endpoint takes its key as a bearer token
  * (`ANTHROPIC_AUTH_TOKEN`), with `ANTHROPIC_API_KEY` empty so Claude Code
- * sends no other key. Codex reaches OpenAI with an API key. Any other pair
- * has no route and is not admitted.
+ * sends no other key. Codex reaches OpenAI with an API key. OpenCode reaches
+ * Melious, OpenCode Go and OpenRouter, each with the key its own catalog
+ * reads, and its base URL in the provider pin that enables that provider
+ * alone (`providerPin`, set beside the route). Any other pair has no route
+ * and is not admitted.
  */
 const ROUTES: Record<Harness, Readonly<Record<string, ProviderRoute>>> = {
   "claude-code": {
@@ -167,6 +174,19 @@ const ROUTES: Record<Harness, Readonly<Record<string, ProviderRoute>>> = {
     openai: {
       credential: "OPENAI_API_KEY",
       baseUrl: "OPENAI_BASE_URL",
+      emptied: [],
+    },
+  },
+  opencode: {
+    melious: { credential: "MELIOUS_API_KEY", baseUrl: null, emptied: [] },
+    "opencode-go": {
+      credential: "OPENCODE_API_KEY",
+      baseUrl: null,
+      emptied: [],
+    },
+    openrouter: {
+      credential: "OPENROUTER_API_KEY",
+      baseUrl: null,
       emptied: [],
     },
   },
@@ -210,8 +230,9 @@ export type ProviderRecord = ProviderLaunch;
  * and add the account's own route: its identity, its base URL where it
  * names one, the variables its route empties, and its resolved credential
  * where one is given (`null` for a read that needs no secret, such as the
- * identity check). A pair with no route gets its identity and nothing
- * else, so a launch on it cannot authenticate; admission never reaches one.
+ * identity check), and the harness's provider pin where it has one. A
+ * pair with no route gets its identity and nothing else, so a launch on it
+ * cannot authenticate; admission never reaches one.
  */
 export function withProviderVariables(
   env: Record<string, string>,
@@ -223,7 +244,10 @@ export function withProviderVariables(
   const route = providerRoute(launch.harness, launch.provider);
   if (route === null) return env;
   for (const name of route.emptied) env[name] = "";
-  if (launch.baseUrl !== null) env[route.baseUrl] = launch.baseUrl;
+  if (launch.baseUrl !== null && route.baseUrl !== null)
+    env[route.baseUrl] = launch.baseUrl;
+  const pin = harnessOfProgram(HARNESS_VENDOR[launch.harness])?.environment;
+  Object.assign(env, pin?.providerPin(launch.provider, launch.baseUrl) ?? {});
   if (credential !== null) {
     env[route.credential] = credential;
     env[SECRET_VARIABLES] = route.credential;

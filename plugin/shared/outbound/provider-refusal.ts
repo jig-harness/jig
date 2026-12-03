@@ -4,8 +4,9 @@
  * Jig sends no model request itself, so it reads what the program printed or
  * wrote to its transcript, in the program's own error forms only, each at the
  * start of a line: `API Error: 429 …` from Claude Code, `ERROR: … last status:
- * 429` or `ERROR: unexpected status 402` from Codex, or the status a
- * transcript record carries. Another tool's error a pass printed (a forge's
+ * 429` or `ERROR: unexpected status 402` from Codex, OpenCode's error event
+ * (a whole line of `opencode run --format json`: `{"type":"error",…}`), or
+ * the status a transcript record carries. Another tool's error a pass printed (a forge's
  * `HTTP 401`) is no refusal of the account.
  *
  * - **402 is `too-costly`**: the account's credit is spent; waiting does not
@@ -15,6 +16,11 @@
  *   (`Retry-After`, `try again in 20s`, `resets at <time>`), bounded at 8
  *   days, else none: the caller then chooses the wait (`provider-park.ts`).
  * - **401 is `unauthorized`**: the credential is missing, expired or refused.
+ * - **OpenCode's event** is read by its `statusCode`. One without a status
+ *   of these is read by its error's name and message: an `EntitlementError`
+ *   (the plan does not cover the request) as a 402, and a spent usage
+ *   allowance (`quota`, `allowance`, `usage limit`), which its window's
+ *   reset clears, as a 429.
  *
  * Anything else is no refusal of these, and the caller treats the stop as it
  * would without this reading. The evidence it keeps is the status, the class
@@ -59,6 +65,65 @@ const CLASS_OF_STATUS: Readonly<Record<number, ProviderRefusalClass>> = {
 /** A 429 that says the credit or the quota is spent, not that requests come too fast. */
 const SPENT =
   /insufficient[_ ]quota|exceeded your current quota|insufficient (?:credits|balance|funds)|credit balance is too low/i;
+
+/** An error that says the plan does not cover the request: waiting does not clear it. */
+const ENTITLEMENT = /entitlement/i;
+
+/** An error that says a usage window's allowance is spent: its reset clears it. */
+const ALLOWANCE_SPENT = /\bquota\b|\ballowance\b|usage limit/i;
+
+/** A mapping's own field, or `undefined`. */
+function field(value: unknown, key: string): unknown {
+  return typeof value === "object" && value !== null && !Array.isArray(value)
+    ? (value as Record<string, unknown>)[key]
+    : undefined;
+}
+
+/** The parts of an OpenCode error event a reading uses: its name, message, answer body and `retry-after` header, one per line. */
+function eventDetail(error: unknown): string {
+  const data = field(error, "data");
+  const retry = field(field(data, "responseHeaders"), "retry-after");
+  return [
+    field(error, "name"),
+    field(data, "message"),
+    field(data, "responseBody"),
+    typeof retry === "string" ? `retry-after: ${retry}` : undefined,
+  ]
+    .filter((part): part is string => typeof part === "string")
+    .join("\n");
+}
+
+/** The status an OpenCode error event reports, read from its `statusCode`, else its name and message; `null` when it reports none of these. */
+function eventStatus(error: unknown, detail: string): number | null {
+  const code = field(field(error, "data"), "statusCode");
+  if (typeof code === "number" && CLASS_OF_STATUS[code] !== undefined)
+    return code;
+  if (ENTITLEMENT.test(String(field(error, "name") ?? ""))) return 402;
+  return ALLOWANCE_SPENT.test(detail) ? 429 : null;
+}
+
+/** The last OpenCode error event in `text` that reports a refusal: its status and the detail the class and the reset are read from. */
+function openCodeRefusal(
+  text: string,
+): { status: number; detail: string } | null {
+  let found: { status: number; detail: string } | null = null;
+  for (const line of text.split("\n")) {
+    const trimmed = line.trim();
+    if (!trimmed.startsWith("{") || !trimmed.includes('"error"')) continue;
+    let event: unknown;
+    try {
+      event = JSON.parse(trimmed);
+    } catch {
+      continue;
+    }
+    if (field(event, "type") !== "error") continue;
+    const error = field(event, "error");
+    const detail = eventDetail(error);
+    const status = eventStatus(error, detail);
+    if (status !== null) found = { status, detail };
+  }
+  return found;
+}
 
 /** The last status in `text` this reading knows a class for; `null` when none is. */
 function reportedStatus(text: string): number | null {
@@ -119,16 +184,17 @@ export function classifyProviderRefusal(
   observedMs: number,
   status: number | null = null,
 ): ProviderRefusal | null {
-  const reported =
-    status !== null && CLASS_OF_STATUS[status] !== undefined
-      ? status
-      : reportedStatus(text);
+  const known = status !== null && CLASS_OF_STATUS[status] !== undefined;
+  const printed = known ? status : reportedStatus(text);
+  const event = printed === null ? openCodeRefusal(text) : null;
+  const reported = printed ?? event?.status ?? null;
   if (reported === null) return null;
+  const read = event?.detail ?? text;
   let refusalClass = CLASS_OF_STATUS[reported] as ProviderRefusalClass;
-  if (refusalClass === "rate-limited" && SPENT.test(text))
+  if (refusalClass === "rate-limited" && SPENT.test(read))
     refusalClass = "too-costly";
   const reset =
-    refusalClass === "rate-limited" ? namedReset(text, observedMs) : null;
+    refusalClass === "rate-limited" ? namedReset(read, observedMs) : null;
   const believed = reset !== null && reset.atMs > observedMs ? reset : null;
   return {
     class: refusalClass,

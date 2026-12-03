@@ -70,6 +70,7 @@ import { run } from "../../shared/proc.ts";
 import {
   credentialVariables,
   directoryVariables,
+  withAccountDirectory,
   type HarnessName,
   harnessNamed,
   harnessOrDefault,
@@ -156,9 +157,12 @@ export function passEnvironment(
   withoutRouting(env);
   for (const name of Object.keys(env))
     if (isSessionMarker(name)) delete env[name];
-  env[harnessOrDefault(account.vendor).environment.directoryVariable] =
-    account.configDir;
-  return env;
+  return withAccountDirectory(
+    env,
+    harnessOrDefault(account.vendor),
+    account.configDir,
+    base,
+  );
 }
 
 /**

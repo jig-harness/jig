@@ -2633,16 +2633,23 @@ make, use the entry's term instead.
   checkout's own harness settings can still set one inside a pass, with the
   same trust as the checkout's hooks
   ([design/provider-accounts.md](design/provider-accounts.md#the-routing-environment)).
+- **Provider pin** — what a launch of an *agent harness* that reaches many
+  providers (OpenCode) carries beside its *provider account*'s credential:
+  the inline configuration, above every configuration file a repository or
+  the host holds, that enables the account's provider alone and sends it to
+  the account's base URL, so no other login or endpoint is used in the pass
+  ([design/provider-accounts.md](design/provider-accounts.md#the-provider-pin)).
 - **Agent harness** — the program that runs an AI model as an agent: it
   reads the prompt, calls the tools, edits files and ends with a result.
-  Claude Code and Codex are the harnesses Jig supports. Jig
+  Claude Code and Codex are the harnesses Jig supports, and OpenCode an
+  opt-in trial that runs only under a *provider account*. Jig
   reaches a harness through one interface, whose operations are what the
   *dispatcher* and the skills need of it: the command that starts a
   pass, the name a model has there, what a launch carries, what a run cost
   and how a stop is classified
   ([ADR-0026](docs/adr/ADR-0026-the-agent-harness-is-an-interface.md)).
-  Claude Code and Codex are behind that interface today; a third harness
-  and the skills' harness-neutral wording are planned. Not the *session
+  Claude Code, Codex and OpenCode are behind that interface today; the
+  skills' harness-neutral wording is planned. Not the *session
   runtime*, which says where a session runs and not which program runs in
   it.
 - **Spend cap** — the amount of money per day against which the

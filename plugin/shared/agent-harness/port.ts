@@ -1,8 +1,9 @@
 /**
  * The agent-harness interface
  * ([ADR-0026](../../../docs/adr/ADR-0026-the-agent-harness-is-an-interface.md)):
- * what Jig asks of the program that runs a model as an agent. Claude Code and
- * Codex implement it (`claude-code.ts`, `codex.ts`) and the registry
+ * what Jig asks of the program that runs a model as an agent. Claude Code,
+ * Codex and OpenCode implement it (`claude-code.ts`, `codex.ts`,
+ * `opencode.ts`) and the registry
  * (`index.ts`) lists them; code outside this directory holds a harness
  * through the interface and names none by value.
  *
@@ -51,6 +52,8 @@ export interface PassRequest {
   bypass?: boolean;
   /** The host's own extra words for this harness's pass. */
   hostArgs?: readonly string[];
+  /** The directory the pass works in, for a harness that names it on its command line; none names the directory it starts in. */
+  cwd?: string | null;
 }
 
 /** A session a person attaches to. */
@@ -72,10 +75,36 @@ export interface TranscriptQuery {
   walk: (dir: string, onEntry: (entry: Dirent) => boolean) => boolean;
 }
 
+/** The environment a launch starts from, as the host gave it. */
+export type HostEnvironment = Record<string, string | undefined>;
+
 /** What a launch carries and removes for this harness. */
 export interface HarnessEnvironment {
   /** The variable naming the account's configuration directory. */
   directoryVariable: string;
+  /**
+   * The variables a launch on the account's directory `configDir` sets: the
+   * directory variable, and for a harness that keeps its state in the XDG
+   * base directories, those directories beneath `configDir`, with what the
+   * pass's other programs need from `host` to keep finding the host's own.
+   */
+  accountVariables(
+    configDir: string,
+    host: HostEnvironment,
+  ): Record<string, string>;
+  /** Variables a launch of this harness removes, whatever the host set them to. */
+  launchUnset: readonly string[];
+  /**
+   * The variables that hold a provider account's launch to its provider,
+   * beyond the routing table's credential and base URL: for a harness that
+   * reaches many providers, the configuration that enables `provider` alone
+   * and sends it to `baseUrl`. `null` for a harness the routing table's
+   * variables hold.
+   */
+  providerPin(
+    provider: string,
+    baseUrl: string | null,
+  ): Record<string, string> | null;
   /** The credential variables a launch on any account removes. */
   credentialVariables: readonly string[];
   /** Whether `name` is a variable the harness sets in its own sessions, removed so a launched session detects its own agent. */
@@ -103,8 +132,18 @@ export interface HarnessCapabilities {
   turnCap: boolean;
   /** Whether an unattended pass needs the host's opt-in to run without sandbox and approvals. */
   bypassOptIn: boolean;
-  /** When the host's extra pass words are read: as the pass starts, or kept on the launch record at admission. */
-  hostArgsAt: "launch" | "admission";
+  /**
+   * When the host's extra pass words are read: as the pass starts, kept on
+   * the launch record at admission, or never, for a harness no host setting
+   * names extra words for.
+   */
+  hostArgsAt: "launch" | "admission" | "never";
+  /**
+   * Whether an account signed in inside its directory (`kind: subscription`)
+   * may run it. A harness that reaches many providers runs only under a
+   * provider account, whose launch pins its provider.
+   */
+  subscriptionLogin: boolean;
   /**
    * Whether the dispatcher checks the account's sign-in before a launch and reads a sign-in failure at startup.
    * Both are Claude Code's probe and phrases today: only a harness that supplies its own may declare it.
@@ -150,8 +189,18 @@ export interface HarnessUsage {
   costUsd: number | null;
 }
 
-/** How a stopped pass is read: a plain failure, or one of the closed failure classes. */
-export type StopClass = "ok" | "failure" | "rate-limited" | "timeout" | "auth";
+/**
+ * How a stopped pass is read: a plain failure, or one of the closed failure
+ * classes. `too-costly` is a provider that refused the account for its
+ * credit, plan or entitlement, which waiting does not clear.
+ */
+export type StopClass =
+  | "ok"
+  | "failure"
+  | "rate-limited"
+  | "too-costly"
+  | "timeout"
+  | "auth";
 
 export interface AgentHarness {
   readonly name: HarnessName;

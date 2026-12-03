@@ -2,10 +2,10 @@
 title: "ADR-0026: The agent harness is an interface, and a session runtime is a separate one"
 type: adr
 status: approved
-description: "The program that runs an AI model as an agent is reached through one agent-harness interface, with Claude Code and Codex as its first two implementations; where a session runs stays ADR-0011's session runtime, and the two vary independently"
+description: "The program that runs an AI model as an agent is reached through one agent-harness interface, with Claude Code and Codex as its first two implementations and OpenCode as an opt-in third; where a session runs stays ADR-0011's session runtime, and the two vary independently"
 lifecycle: permanent
-version: "1.0"
-last_updated: 2026-11-23
+version: "1.1"
+last_updated: 2026-12-03
 owner: maintainers
 decision_date: 2026-11-20
 supersedes: ~
@@ -36,7 +36,7 @@ written for the one that reads it first.
 
 This holds only while the harness is one of two. A host that holds a key with
 a model provider cannot have the dispatcher run on it. A team that wants to
-try a third harness, such as [pi](../../design/provider-accounts.md#the-harness-trial),
+try a third harness, such as [OpenCode](../../design/provider-accounts.md#the-harness-trial),
 would add a third value to every branch. What the dispatcher needs of a
 harness is the same whichever it is, and it is small: the command that starts
 a pass, the name a model has in that program, what the launch must carry and
@@ -47,14 +47,15 @@ dispatcher one interface of this kind, the
 [session runtime](../../GLOSSARY.md): the sessions in a repository's
 workspaces, opening a workspace, launching a session on an account, notifying
 a person. It answers *where a session runs*: Orca, or a plain process. It does
-not answer *which agent program runs in it*, and the two vary independently. A
-pi session can run in Orca or as a process; a Claude Code session can run in
+not answer *which agent program runs in it*, and the two vary independently. An
+OpenCode session can run in Orca or as a process; a Claude Code session can run in
 either. Tying them together would make every new agent a new runtime.
 
 ## Decision
 
 Jig reaches an agent program through one **agent-harness interface**. Claude
-Code and Codex are its first two implementations. Code outside an
+Code and Codex are its first two implementations, and OpenCode its third, an
+opt-in trial. Code outside an
 implementation names no harness by value: it holds a harness through the
 interface, and the two-value type appears only inside the implementations and
 the registry that lists them.
@@ -117,16 +118,20 @@ host-level allowlist. How a profile is built is in
 [design/provider-accounts.md](../../design/provider-accounts.md#the-harness-profile-of-a-stage).
 
 **A Claude or Google consumer subscription login never goes through a
-third-party harness.** Which harness runs is the account's choice, and Jig's profile
-for a third-party harness disables that program's login with a Claude Pro or
-Max subscription. A Claude or Google consumer subscription login (Gemini CLI
-or Antigravity OAuth) is never routed through pi or any other third-party
-harness. An OpenAI subscription login is routed through a third-party harness only once
+third-party harness.** Which harness runs is the account's choice. A
+third-party harness runs only under a provider account, and its launch
+enables that account's provider alone, so the program's own login with a
+Claude Pro or Max subscription is never used. A Claude or Google consumer
+subscription login (Gemini CLI or Antigravity OAuth) is never routed through
+OpenCode, pi or any other third-party harness. An OpenAI subscription login is routed through a third-party harness only once
 OpenAI's own wording allows it.
 
-**A third harness is proven on one stage first.** pi is an opt-in third
-harness, tried on drive-pr passes on one host's trial accounts. opencode is the
-alternative if pi fails. Whether any third harness becomes a default is a
+**A third harness is proven on one stage first.** OpenCode is the opt-in third
+harness, tried on drive-pr passes on one host's trial accounts. It is tried
+before pi because it reaches each provider through that provider's own API,
+with the provider's prompt caching intact, rather than through an endpoint
+that translates another vendor's API. pi is the alternative if OpenCode
+fails. Whether any third harness becomes a default is a
 ruling a person makes from the trial's record; nothing here makes it one.
 
 ## Alternatives considered
@@ -171,7 +176,8 @@ ruling a person makes from the trial's record; nothing here makes it one.
 
 Built by [plan.md](../../design/plan.md) item 59, one pull request per step:
 the interface with Claude Code and Codex behind it, and harness-neutral skill
-forms; then pi as an opt-in third harness on one stage; then per-stage
+forms; then OpenCode as an opt-in third harness on one stage, pi the
+alternative; then per-stage
 profiles; then the ruling on a default harness from the trial. The design of
 the accounts a harness runs under, the open model vocabulary and the
 measurement is
@@ -186,4 +192,5 @@ implementation passes. Until those arrive, review holds it, and
 [ADR-0021](ADR-0021-outbound-calls-are-governed.md)'s integration lens asks
 the provider obligations of any change to a launch. Whether a third-party
 harness may receive a given login is not mechanically checkable beyond the
-profile that disables the login and the test that reads it.
+pin that enables one provider, the loader that refuses a third-party harness
+a subscription account, and the tests that read both.

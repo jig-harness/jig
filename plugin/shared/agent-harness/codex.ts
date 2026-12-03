@@ -230,6 +230,9 @@ function route(request: {
 
 const environment: HarnessEnvironment = {
   directoryVariable: "CODEX_HOME",
+  accountVariables: (configDir) => ({ CODEX_HOME: configDir }),
+  launchUnset: [],
+  providerPin: () => null,
   credentialVariables: ["OPENAI_API_KEY"],
   isSessionMarker: (variable) => variable.startsWith("CODEX_"),
   sessionMarkers: (configDir) => ({ CODEX_HOME: configDir }),
@@ -241,6 +244,7 @@ const capabilities: HarnessCapabilities = {
   turnCap: false,
   bypassOptIn: true,
   hostArgsAt: "admission",
+  subscriptionLogin: true,
   signInProbe: false,
   backgroundTasks: false,
   subagents: true,

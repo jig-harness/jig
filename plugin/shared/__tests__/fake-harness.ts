@@ -66,6 +66,9 @@ export const fakeHarness: AgentHarness = {
   },
   environment: {
     directoryVariable: FAKE_DIRECTORY_VARIABLE,
+    accountVariables: (configDir) => ({ [FAKE_DIRECTORY_VARIABLE]: configDir }),
+    launchUnset: [],
+    providerPin: () => null,
     credentialVariables: [FAKE_CREDENTIAL],
     isSessionMarker: (variable) => variable === FAKE_MARKER,
     sessionMarkers: () => ({ [FAKE_MARKER]: "1" }),
@@ -98,6 +101,7 @@ export const fakeHarness: AgentHarness = {
     turnCap: true,
     bypassOptIn: false,
     hostArgsAt: "launch",
+    subscriptionLogin: true,
     signInProbe: false,
     backgroundTasks: false,
     subagents: false,

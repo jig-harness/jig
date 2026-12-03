@@ -205,8 +205,10 @@ keeps the subscription accounts it uses now.
 
 Choosing an agent becomes an interface, with Claude Code and Codex as its
 first two implementations. A third joins without a change to its callers.
-The first to try is pi, an agent program, as an opt-in trial on one stage,
-with OpenRouter and the Gemini API among the providers tried. A consumer
+The first to try is OpenCode, an agent program that reaches each provider
+through that provider's own API, as an opt-in trial on one stage, with
+Melious, OpenCode Go and OpenRouter among the providers tried; pi is the
+alternative. A consumer
 subscription login for Claude or Google never goes through a third-party
 harness. A model Jig does not list runs on configuration alone.
 Jig measures a fast model offline against the steward's recorded decisions,
