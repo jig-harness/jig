@@ -103,11 +103,15 @@ export const WORLD_SAMPLES: Record<string, readonly WorldSample[]> = {
     ],
   ),
   noteDriveReports: sample({ targets: ["pull:1"], at: T0 }, []),
+  clearDriveReports: sample({ before: T0 }, [
+    "world_targets USING INDEX world_targets_scope (partition=?)",
+  ]),
   readDriveReports: [null, { at: T0, row: 1 }].map((after) => ({
     partition: P,
     input: { since: T0, after, limit: 10 },
     searches: [
       "hub_reports USING INDEX hub_reports_kind_time (partition=? AND kind=? AND reported_at>?)",
+      "hub_report_checkpoints EXISTS USING INDEX sqlite_autoindex_hub_report_checkpoints_1 (partition=? AND incarnation=?)",
     ],
   })),
   removeUnswept: sample({ scope: "ENG", before: T0 }, [

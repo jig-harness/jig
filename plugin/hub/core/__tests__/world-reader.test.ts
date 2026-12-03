@@ -198,3 +198,79 @@ test("Linear inventory pages use the full served queue and preserve source versi
     },
   ]);
 });
+
+test("a malformed pull resource row refuses the read without replacing its held family", async () => {
+  const fixtures = new Map<string, unknown>();
+  const reader = worldReader(
+    {
+      clock: { now: () => now },
+      outbound: {
+        call: async (_context, request) => {
+          let body: unknown = [];
+          if (request.path.endsWith("/pulls/7")) body = pull;
+          if (request.path.includes("/labels?")) body = pull.labels;
+          if (request.path.includes("/check-runs?")) body = { check_runs: [] };
+          for (const [resource, response] of fixtures)
+            if (request.path.includes(resource)) body = response;
+          return ok({ body, status: 200, notModified: false });
+        },
+      },
+    },
+    [],
+  );
+  const input = {
+    partition,
+    target: "pull:7",
+    kind: "pull",
+    active: false,
+  } as const;
+  const malformed = {
+    "/check-runs?": {
+      check_runs: [
+        { id: 8, head_sha: head, status: "completed", completed_at: at },
+      ],
+    },
+    "/statuses?": [
+      {
+        context: "build",
+        state: "success",
+        updated_at: "malformed",
+        created_at: at,
+      },
+    ],
+    "/reviews?": [{ id: 8, state: "APPROVED", submitted_at: null }],
+  };
+  for (const [resource, response] of Object.entries(malformed)) {
+    fixtures.set(resource, response);
+    expect(await reader.read(context, input)).toMatchObject({
+      ok: false,
+      failure: { code: "invalid" },
+    });
+    fixtures.delete(resource);
+  }
+  fixtures.set("/check-runs?", {
+    check_runs: [
+      {
+        id: 8,
+        name: "build",
+        head_sha: head,
+        status: "queued",
+        started_at: null,
+        completed_at: null,
+        conclusion: null,
+      },
+    ],
+  });
+  fixtures.set("/reviews?", [{ id: 9, state: "PENDING", submitted_at: null }]);
+  const answer = await reader.read(context, input);
+  expect(answer).toMatchObject({ ok: true });
+  if (!answer.ok) return;
+  expect(answer.value.writes[0]?.facts).toContainEqual({
+    fact: "check:8",
+    value: { name: "build", status: "queued", head, conclusion: null },
+    version: now,
+  });
+  expect(
+    answer.value.writes[0]?.facts.some((fact) => fact.fact === "review:9"),
+  ).toBe(false);
+});

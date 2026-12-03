@@ -3,6 +3,7 @@ import { ok } from "../../../shared/outcome.ts";
 import { applyHandler } from "../apply-deliveries.ts";
 import { DIRECTORY_PARTITION, repositoryPartition } from "../partitions.ts";
 import { runUnit } from "../unit.ts";
+import { admitDelivery } from "../webhook-operations.ts";
 import { APPLY_JOB } from "../webhooks.ts";
 import {
   issueTarget,
@@ -10,6 +11,8 @@ import {
   takeDueRead,
   writeWorld,
 } from "../world-operations.ts";
+import { worldReader } from "../world-reader.ts";
+import { refreshWorld } from "../world-refresh.ts";
 import { type IntakeHarness, intakeHarness } from "./webhook-harness.ts";
 
 const REPO = repositoryPartition("acme/widgets");
@@ -18,10 +21,10 @@ const iso = (at: number) => new Date(at).toISOString();
 let harness: IntakeHarness;
 afterEach(() => harness.close());
 
-function apply() {
+function apply(partitions = [DIRECTORY_PARTITION, REPO]) {
   const { ports } = harness;
   const handler = applyHandler(ports, (_context, after) =>
-    ok([DIRECTORY_PARTITION, REPO].filter((name) => name > after)),
+    ok(partitions.filter((name) => name > after)),
   );
   return runUnit(ports, { name: "test-apply", timeoutMs: 30_000 }, (context) =>
     handler(context, { job: APPLY_JOB, dueAt: ports.clock.now() }),
@@ -242,4 +245,115 @@ test("a stale in-queue Linear delivery cannot retain content or return a departe
   expect(
     harness.rows("webhook_bodies").every((row) => row.applied_at !== null),
   ).toBe(true);
+});
+
+test("a check received before its pull is discovered schedules the detailed read", async () => {
+  harness = intakeHarness();
+  const { ports } = harness;
+  const at = ports.clock.now();
+  const { repository, pull_request: header } = pull(at, true);
+  expect(
+    (
+      await harness.github(
+        {
+          repository,
+          check_run: {
+            id: 8,
+            head_sha: HEAD,
+            status: "completed",
+            conclusion: "success",
+            completed_at: iso(at),
+          },
+        },
+        "early-check",
+        { event: "check_run" },
+      )
+    ).status,
+  ).toBe(202);
+  expect(await apply()).toEqual(ok(undefined));
+  const reader = worldReader(
+    {
+      clock: ports.clock,
+      outbound: {
+        call: async () =>
+          ok({ status: 200, body: [header], notModified: false }),
+      },
+    },
+    [],
+  );
+  const due = () =>
+    runUnit(ports, { name: "test-due", timeoutMs: 1000 }, (context) =>
+      ports.storage.run(context, REPO, takeDueRead, { now: ports.clock.now() }),
+    );
+  ports.advance(10_000);
+  expect(await due()).toEqual(ok({ target: "repo", kind: "repo" }));
+  expect(
+    await runUnit(ports, { name: "test-repo", timeoutMs: 1000 }, (context) =>
+      refreshWorld(ports, reader, context, REPO, "repo", "repo", false),
+    ),
+  ).toEqual(ok(true));
+  ports.advance(10_000);
+  expect(await due()).toEqual(ok({ target: "pull:7", kind: "pull" }));
+});
+
+test("repositories from new and legacy webhooks share the same lowercase world view", async () => {
+  harness = intakeHarness();
+  const { ports } = harness;
+  const at = ports.clock.now();
+  const legacy = "repo:Acme/Widgets";
+  const old = {
+    ...pull(at, false),
+    repository: { full_name: "Acme/Widgets" },
+  };
+  expect(
+    await runUnit(
+      ports,
+      { name: "test-old-admission", timeoutMs: 1000 },
+      (context) =>
+        ports.storage.run(context, legacy, admitDelivery, {
+          source: "github",
+          deliveryId: "old",
+          event: "pull_request",
+          receivedAt: at,
+          bodyHash: "old-body",
+          body: JSON.stringify(old),
+          bodyBudget: 10_000,
+        }),
+    ),
+  ).toEqual(ok({ admission: "admitted", reread: false }));
+  expect(await apply([legacy])).toEqual(ok(undefined));
+  expect(await world(REPO, ["pull:7"])).toEqual(
+    ok([
+      expect.objectContaining({
+        facts: expect.objectContaining({
+          draft: expect.objectContaining({ value: false }),
+        }),
+      }),
+    ]),
+  );
+  expect(harness.rows("webhook_bodies")[0]?.applied_at).toBe(at);
+  ports.advance(1000);
+  expect(
+    (
+      await harness.github(
+        {
+          ...pull(ports.clock.now(), true),
+          repository: { full_name: "Acme/Widgets" },
+        },
+        "new",
+        { event: "pull_request" },
+      )
+    ).status,
+  ).toBe(202);
+  expect(await apply()).toEqual(ok(undefined));
+  expect(await world(REPO, ["pull:7"])).toEqual(
+    ok([
+      expect.objectContaining({
+        facts: expect.objectContaining({
+          draft: expect.objectContaining({ value: true }),
+        }),
+      }),
+    ]),
+  );
+  expect(await world(legacy, ["pull:7"])).toEqual(ok([]));
 });

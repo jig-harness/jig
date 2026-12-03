@@ -43,8 +43,10 @@ a repository, `{kind: "pull", repository, pull}` for a pull request,
 
 The answer gives `targets` in the same order, with `null` for an
 unavailable copy. Each copy carries its last authoritative confirmation
-time. When a credential's upstream budget stops a refresh, the answer
-includes `resetAt` in epoch milliseconds.
+time. A failed refresh includes a `failures` entry with its target index
+and failure code. When a credential's upstream budget stops a refresh,
+that entry carries its `resetAt` in epoch milliseconds, and the answer
+includes the latest reset time across the requested targets.
 
 ## Enrolling a dispatcher
 
@@ -294,8 +296,8 @@ itself, back to where its last run reached less 15 minutes (never more than
 the 3 days GitHub keeps them), and asks GitHub to deliver again each one
 that failed or timed out and that the hub has not admitted, at most 3
 times a delivery.
-Without an App, deliveries are still taken; a failed one waits for the
-reconciliation sweep.
+The hub can accept signed deliveries while the App credential is
+unavailable. GitHub reconciliation runs when the credential is available.
 
 ### The Linear application
 

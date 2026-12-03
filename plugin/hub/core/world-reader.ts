@@ -15,6 +15,7 @@ import {
 import {
   checkFact,
   labelFact,
+  pendingReview,
   linearWrite,
   pullWrite,
   record,
@@ -119,33 +120,70 @@ interface PullReading {
   readonly answer: OutboundAnswer;
   readonly header: TargetWrite;
   readonly head: string;
+  readonly startedAt: number;
   readonly family: {
     readonly items: Record<PullResource, unknown[]>;
     readonly notModified: boolean;
   };
 }
 
-function keepNewest(
-  facts: Map<string, FactWrite>,
-  fact: FactWrite | null,
-): void {
-  if (fact === null) return;
+function keepNewest(facts: Map<string, FactWrite>, fact: FactWrite): void {
   const previous = facts.get(fact.fact);
   if (previous === undefined || fact.version > previous.version)
     facts.set(fact.fact, fact);
 }
 
-function pullResourceFacts(
-  header: TargetWrite,
-  resources: Record<PullResource, unknown[]>,
+function checkReadFact(
+  value: unknown,
   head: string,
-): Map<string, FactWrite> {
+  startedAt: number,
+): FactWrite | null {
+  const check = record(value);
+  if (
+    check?.head_sha !== head ||
+    typeof check.name !== "string" ||
+    check.name === "" ||
+    typeof check.status !== "string" ||
+    check.status === ""
+  )
+    return null;
+  if (
+    check.conclusion !== null &&
+    check.conclusion !== undefined &&
+    typeof check.conclusion !== "string"
+  )
+    return null;
+  return checkFact(check, startedAt);
+}
+
+function pullResourceFacts(
+  reading: PullReading,
+): OutboundOutcome<Map<string, FactWrite>> {
+  const {
+    header,
+    family: { items },
+    head,
+    startedAt,
+  } = reading;
   const facts = new Map(header.facts.map((fact) => [fact.fact, fact]));
-  for (const check of resources.checks) keepNewest(facts, checkFact(check));
-  for (const status of resources.statuses)
-    keepNewest(facts, statusFact(status, head));
-  for (const review of resources.reviews) keepNewest(facts, reviewFact(review));
-  return facts;
+  const readers = {
+    checks: (value: unknown) => checkReadFact(value, head, startedAt),
+    statuses: (value: unknown) => statusFact(value, head),
+    reviews: (value: unknown) =>
+      pendingReview(value) ? ("pending" as const) : reviewFact(value),
+  };
+  const names = ["checks", "statuses", "reviews"] as const;
+  for (const name of names) {
+    for (const row of items[name]) {
+      const fact = readers[name](row);
+      if (fact === null)
+        return invalid(
+          `the hub's pull request ${name} contain an unreadable row`,
+        );
+      if (fact !== "pending") keepNewest(facts, fact);
+    }
+  }
+  return ok(facts);
 }
 
 /** Construct a reader over the caller's ports and the configured Linear queues. */
@@ -277,6 +315,7 @@ export function worldReader(
       return invalid("the hub's pull request target is invalid");
     const api = `/repos/${repository}`;
     const route = `${api}/pulls/${number}`;
+    const startedAt = ports.clock.now();
     const answer = await rest(context, repository, route);
     if (!answer.ok) return answer;
     const header = pullWrite(input.target, answer.value.body);
@@ -300,6 +339,7 @@ export function worldReader(
       answer: answer.value,
       header,
       head,
+      startedAt,
       family: family.value,
     });
   }
@@ -361,7 +401,7 @@ export function worldReader(
     input: WorldReadTarget,
     reading: PullReading,
   ): Promise<OutboundOutcome<WorldReadAnswer>> {
-    const { answer, header, head, family } = reading;
+    const { answer, header, family } = reading;
     const labelVersion = header.open?.version;
     const labels =
       labelVersion === undefined
@@ -371,7 +411,9 @@ export function worldReader(
       return invalid(
         "the hub's pull request labels lack their names or version",
       );
-    const facts = pullResourceFacts(header, family.items, head);
+    const gathered = pullResourceFacts(reading);
+    if (!gathered.ok) return gathered;
+    const facts = gathered.value;
     facts.set(labels.fact, labels);
     const driveLabel = {
       value: labels.value.includes("drive"),
@@ -436,7 +478,8 @@ export function worldReader(
         );
       // A repository inventory discovers and updates pulls but does not confirm
       // their independent checks and review facts; their target reads do that.
-      if (!openPulls.has(number)) writes.push(write);
+      if (!openPulls.has(number))
+        writes.push({ ...write, markOnHeadChange: true });
       openPulls.add(number);
     }
     return ok({

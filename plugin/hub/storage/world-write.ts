@@ -682,7 +682,10 @@ function settleTarget(
   // Any accepted write stamps the target, moved or not: the sweep spares it.
   if (flagged || written || changed.length > 0) statements.copied.run();
   const behind = stale && readAt !== null;
-  if (write.mark === true || conflict || behind) statements.mark.run();
+  const headChanged =
+    write.markOnHeadChange === true && changed.includes("head");
+  if (write.mark === true || conflict || behind || headChanged)
+    statements.mark.run();
 }
 
 /** Why a target's write is refused, or null when it is within bounds. */

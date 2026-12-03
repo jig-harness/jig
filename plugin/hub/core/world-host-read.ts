@@ -1,4 +1,9 @@
 import { ok, type Outcome } from "../../shared/outcome.ts";
+import {
+  FAILURE_CLASSES,
+  type FailureClass,
+  type OutboundFailure,
+} from "../../shared/outbound/failure.ts";
 import { hostJson } from "./host-enrollment.ts";
 import type { Authorized } from "./host-operations.ts";
 import { asObject } from "./host-wire.ts";
@@ -22,9 +27,10 @@ import {
   type TargetKind,
 } from "./world-operations.ts";
 import { withWorldReadLease } from "./world-read-lease.ts";
-import { finishWorldInventory, persistWorldRead } from "./world-read-write.ts";
+import { persistWorldRead } from "./world-read-write.ts";
 import type { WorldReader } from "./world-reader.ts";
-import { ACTIVE_REPORT_MS, drift, keepRead } from "./world-refresh.ts";
+import { ACTIVE_REPORT_MS, drift } from "./world-refresh.ts";
+import { stepWorldInventory } from "./world-inventory.ts";
 
 const MINUTE_MS = 60_000;
 const READS_PER_MINUTE = 30;
@@ -93,9 +99,53 @@ function visible(
   return !held.departed && held.scope === target.queue ? held : null;
 }
 
-interface ReadResult {
-  readonly copy: HeldTarget | null;
+interface ReadStatus {
+  readonly failure?: FailureClass;
   readonly resetAt?: number;
+}
+
+interface ReadResult extends ReadStatus {
+  readonly copy: HeldTarget | null;
+}
+
+function refreshFailed({
+  code,
+  until,
+}: Pick<OutboundFailure, "code" | "until">): ReadStatus {
+  return {
+    failure: code,
+    ...(code === "rate-limited" && until !== undefined
+      ? { resetAt: until }
+      : {}),
+  };
+}
+
+function readResponse(
+  results: readonly Outcome<ReadResult>[],
+): Outcome<HubResponse> {
+  const targets: Array<HeldTarget | null> = [];
+  const resets: number[] = [];
+  const failures: { index: number; code: FailureClass; resetAt?: number }[] =
+    [];
+  for (const result of results) {
+    if (!result.ok) return result;
+    const { copy, failure, resetAt } = result.value;
+    if (failure !== undefined)
+      failures.push({
+        index: targets.length,
+        code: failure,
+        ...(resetAt === undefined ? {} : { resetAt }),
+      });
+    targets.push(copy);
+    if (resetAt !== undefined) resets.push(resetAt);
+  }
+  return ok(
+    hostJson({
+      targets,
+      ...(failures.length === 0 ? {} : { failures }),
+      ...(resets.length === 0 ? {} : { resetAt: Math.max(...resets) }),
+    }),
+  );
 }
 
 async function readQueue(
@@ -103,36 +153,25 @@ async function readQueue(
   reader: WorldReader,
   context: UnitContext,
   team: string,
-  startedAt: number,
-): Promise<Outcome<{ readonly resetAt?: number }>> {
-  let cursor: string | null = null;
-  const visited = new Set<string>();
+): Promise<Outcome<ReadStatus>> {
   for (;;) {
-    const page = await reader.inventory(context, team, cursor);
-    if (!page.ok)
-      return ok(
-        page.failure.code === "rate-limited" && page.failure.until !== undefined
-          ? { resetAt: page.failure.until }
-          : {},
+    const page = await stepWorldInventory(ports, reader, context, team);
+    if (!page.ok) {
+      const code = FAILURE_CLASSES.find(
+        (candidate) => candidate === page.failure.code,
       );
-    const saved = await keepRead(
-      ports,
-      context,
-      DIRECTORY_PARTITION,
-      page.value.writes,
-      ports.clock.now(),
-      true,
-    );
-    if (!saved.ok) return saved;
-    cursor = page.value.next;
-    if (cursor === null) break;
-    if (visited.has(cursor)) return ok({});
-    visited.add(cursor);
+      if (code === undefined) return page;
+      const { failure } = page;
+      const until =
+        "until" in failure && typeof failure.until === "number"
+          ? failure.until
+          : undefined;
+      return ok(
+        refreshFailed(until === undefined ? { code } : { code, until }),
+      );
+    }
+    if (page.value.done) return ok({});
   }
-  const finished = await finishWorldInventory(ports, context, team, startedAt);
-  if (!finished.ok) return finished;
-  drift(ports, context, DIRECTORY_PARTITION, finished.value.removed.length);
-  return ok({});
 }
 
 export function hostWorldReader(ports: ReadPorts, reader: WorldReader) {
@@ -153,27 +192,19 @@ export function hostWorldReader(ports: ReadPorts, reader: WorldReader) {
     });
     const currentCopy = async (
       unit: UnitContext,
-      resetAt?: number,
+      status: ReadStatus = {},
     ): Promise<Outcome<ReadResult>> => {
       const current = await load(unit);
       return current.ok
-        ? ok({
-            ...copied(current.value[0]),
-            ...(resetAt === undefined ? {} : { resetAt }),
-          })
+        ? ok({ ...copied(current.value[0]), ...status })
         : current;
     };
     const fresh = (held: HeldTarget | undefined) =>
       held?.confirmedAt != null && held.confirmedAt >= notOlderThan;
-    const otherQueue = (held: HeldTarget | undefined) =>
-      target.kind === "linear" &&
-      held?.scope !== undefined &&
-      held.scope !== target.queue;
-
     const first = await load(context);
     if (!first.ok) return first;
     const held = first.value[0];
-    if (fresh(held) || otherQueue(held)) return ok(copied(held));
+    if (fresh(held)) return ok(copied(held));
 
     const attempt = await withWorldReadLease(
       ports,
@@ -184,8 +215,7 @@ export function hostWorldReader(ports: ReadPorts, reader: WorldReader) {
         const current = await load(unit);
         if (!current.ok) return current;
         const latest = current.value[0];
-        if (fresh(latest) || otherQueue(latest))
-          return ok<ReadResult>(copied(latest));
+        if (fresh(latest)) return ok<ReadResult>(copied(latest));
 
         const at = ports.clock.now();
         const count = await ports.storage.run(
@@ -201,15 +231,9 @@ export function hostWorldReader(ports: ReadPorts, reader: WorldReader) {
         if (!count.ok) return count;
         if (!count.value.taken) return ok<ReadResult>(copied(latest));
         if (target.inventory && target.queue !== undefined) {
-          const inventory = await readQueue(
-            ports,
-            reader,
-            unit,
-            target.queue,
-            at,
-          );
+          const inventory = await readQueue(ports, reader, unit, target.queue);
           if (!inventory.ok) return inventory;
-          return currentCopy(unit, inventory.value.resetAt);
+          return currentCopy(unit, inventory.value);
         }
         const answer = await reader.read(unit, {
           partition,
@@ -218,10 +242,7 @@ export function hostWorldReader(ports: ReadPorts, reader: WorldReader) {
           active: latest?.active ?? false,
           ...(latest === undefined ? {} : { held: latest }),
         });
-        if (!answer.ok) {
-          const { code, until } = answer.failure;
-          return currentCopy(unit, code === "rate-limited" ? until : undefined);
-        }
+        if (!answer.ok) return currentCopy(unit, refreshFailed(answer.failure));
         const saved = await persistWorldRead(
           ports,
           unit,
@@ -300,21 +321,10 @@ export function hostWorldReader(ports: ReadPorts, reader: WorldReader) {
         );
       parsed.push(target);
     }
-    const results = await Promise.all(
-      parsed.map((target) => one(context, auth.host, target, notOlderThan)),
-    );
-    const copies: Array<HeldTarget | null> = [];
-    const resets: number[] = [];
-    for (const result of results) {
-      if (!result.ok) return result;
-      copies.push(result.value.copy);
-      if (result.value.resetAt !== undefined) resets.push(result.value.resetAt);
-    }
-    return ok(
-      hostJson({
-        targets: copies,
-        ...(resets.length === 0 ? {} : { resetAt: Math.max(...resets) }),
-      }),
+    return readResponse(
+      await Promise.all(
+        parsed.map((target) => one(context, auth.host, target, notOlderThan)),
+      ),
     );
   };
 }

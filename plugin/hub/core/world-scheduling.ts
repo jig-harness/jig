@@ -12,17 +12,18 @@ import type { HubPorts } from "./ports.ts";
 import type { JobHandler } from "./scheduling.ts";
 import type { UnitContext } from "./unit.ts";
 import {
+  clearDriveReports,
   listTargets,
   noteDriveReports,
+  queueTarget,
   readDriveReports,
 } from "./world-operations.ts";
-import { finishWorldInventory } from "./world-read-write.ts";
+import { stepWorldInventory } from "./world-inventory.ts";
+import { withWorldReadLease } from "./world-read-lease.ts";
 import type { WorldReader } from "./world-reader.ts";
 import {
   ACTIVE_INTERVAL_MS,
   ACTIVE_REPORT_MS,
-  drift,
-  keepRead,
   refreshWorld,
   type WorldJobPorts,
 } from "./world-refresh.ts";
@@ -57,11 +58,24 @@ type Walk = {
   readonly missed: boolean;
 };
 type Idle = { readonly phase: "idle"; readonly nextAt: number };
+type DriveReport = {
+  readonly at: number;
+  readonly generation: number;
+  readonly active: boolean;
+};
+type Drives = Readonly<Record<string, Readonly<Record<string, DriveReport>>>>;
 type Reports = Walk & {
   readonly phase: "reports";
   readonly hosts: readonly Host[];
   readonly host: number;
   readonly cursor: { readonly at: number; readonly row: number } | null;
+  readonly drives: Drives;
+};
+type DriveSnapshot = Walk & {
+  readonly phase: "drive-snapshot";
+  readonly drives: Drives;
+  readonly repository: number;
+  readonly offset: number;
 };
 type Repositories = Walk & {
   readonly phase: "repositories";
@@ -73,11 +87,9 @@ type Teams = {
   readonly phase: "teams";
   readonly startedAt: number;
   readonly team: number;
-  readonly cursor: string | null;
-  readonly pageStartedAt: number;
   readonly missed: boolean;
 };
-type Progress = Idle | Reports | Repositories | Teams;
+type Progress = Idle | Reports | DriveSnapshot | Repositories | Teams;
 type Move = Outcome<StepResult<Progress>>;
 
 export interface ReconciliationOptions {
@@ -132,7 +144,14 @@ async function startWalk(
   return ok({
     progress:
       active && options.github
-        ? { ...walk, phase: "reports", hosts: live, host: 0, cursor: null }
+        ? {
+            ...walk,
+            phase: "reports",
+            hosts: live,
+            host: 0,
+            cursor: null,
+            drives: {},
+          }
         : nextRepositories(walk),
     done: false,
   });
@@ -145,36 +164,107 @@ async function noteReports(
 ): Promise<Move> {
   const host = progress.hosts[progress.host];
   if (host === undefined)
-    return ok({ progress: nextRepositories(progress), done: false });
+    return ok({
+      progress: {
+        ...progress,
+        phase: "drive-snapshot",
+        repository: 0,
+        offset: 0,
+      },
+      done: false,
+    });
   const page = await ports.storage.run(
     context,
     hostPartition(host.host),
     readDriveReports,
     {
-      since: Math.max(0, progress.startedAt - ACTIVE_REPORT_MS),
+      since: 0,
       after: progress.cursor,
       limit: CHUNK_SIZE,
     },
   );
   if (!page.ok) return page;
+  const drives = { ...progress.drives };
   for (const drive of page.value.drives) {
     if (!host.repositories.includes(drive.repository)) continue;
-    const noted = await ports.storage.run(
-      context,
-      repositoryPartition(drive.repository),
-      noteDriveReports,
-      { targets: [`pull:${drive.pull}`], at: drive.at },
-    );
-    if (!noted.ok) return noted;
+    const known = drives[drive.repository] ?? {};
+    const target = `pull:${drive.pull}`;
+    const held = known[target];
+    if (held === undefined || newerDrive(drive, held))
+      drives[drive.repository] = {
+        ...known,
+        [target]: {
+          generation: drive.generation,
+          active: drive.active,
+          at: drive.at,
+        },
+      };
   }
   return ok({
     progress: {
       ...progress,
       host: progress.host + (page.value.next === null ? 1 : 0),
       cursor: page.value.next,
+      drives,
     },
     done: false,
   });
+}
+
+function newerDrive(incoming: DriveReport, held: DriveReport): boolean {
+  if (incoming.generation !== held.generation)
+    return incoming.generation > held.generation;
+  if (incoming.at !== held.at) return incoming.at > held.at;
+  return !incoming.active;
+}
+
+async function projectDrives(
+  ports: WorldJobPorts,
+  context: UnitContext,
+  progress: DriveSnapshot,
+): Promise<Move> {
+  const repository = progress.repositories[progress.repository];
+  if (repository === undefined)
+    return ok({ progress: nextRepositories(progress), done: false });
+  const partition = repositoryPartition(repository);
+  const known = progress.drives[repository] ?? {};
+  const active = Object.keys(known).filter(
+    (target) => known[target]?.active === true,
+  );
+  const targets = active.slice(progress.offset, progress.offset + CHUNK_SIZE);
+  if (targets.length > 0) {
+    const noted = await ports.storage.run(
+      context,
+      partition,
+      noteDriveReports,
+      {
+        targets,
+        at: progress.startedAt,
+      },
+    );
+    if (!noted.ok) return noted;
+  }
+  const offset = progress.offset + targets.length;
+  if (offset < active.length)
+    return ok({ progress: { ...progress, offset }, done: false });
+  const cleared = await ports.storage.run(
+    context,
+    partition,
+    clearDriveReports,
+    {
+      before: progress.startedAt,
+    },
+  );
+  return cleared.ok
+    ? ok({
+        progress: {
+          ...progress,
+          repository: progress.repository + 1,
+          offset: 0,
+        },
+        done: false,
+      })
+    : cleared;
 }
 
 function idle(startedAt: number, active: boolean): Idle {
@@ -236,8 +326,6 @@ async function readRepositories(
             phase: "teams",
             startedAt: progress.startedAt,
             team: 0,
-            cursor: null,
-            pageStartedAt: ports.clock.now(),
             missed: progress.missed,
           },
           done: false,
@@ -335,52 +423,26 @@ async function readTeam(
   const queue = queues[progress.team];
   if (queue === undefined)
     return finish(progress.startedAt, false, progress.missed);
-  const at = ports.clock.now();
-  const page = await reader.inventory(context, queue, progress.cursor);
+  const page = await withWorldReadLease(
+    ports,
+    context,
+    DIRECTORY_PARTITION,
+    queueTarget(queue),
+    (unit): Promise<Outcome<{ readonly done: boolean }>> =>
+      stepWorldInventory(ports, reader, unit, queue, progress.startedAt),
+  );
   if (!page.ok)
     return unavailable(ports, context, queue, page.failure.code)
       ? ok({
-          progress: {
-            ...progress,
-            team: progress.team + 1,
-            cursor: null,
-            pageStartedAt: ports.clock.now(),
-            missed: true,
-          },
+          progress: { ...progress, team: progress.team + 1, missed: true },
           done: false,
           yield: true,
         })
       : page;
-  const saved = await keepRead(
-    ports,
-    context,
-    DIRECTORY_PARTITION,
-    page.value.writes,
-    at,
-    true,
-  );
-  if (!saved.ok) return saved;
-  if (page.value.next !== null)
-    return ok({
-      progress: { ...progress, cursor: page.value.next },
-      done: false,
-      yield: true,
-    });
-  const removed = await finishWorldInventory(
-    ports,
-    context,
-    queue,
-    progress.pageStartedAt,
-  );
-  if (!removed.ok) return removed;
-  drift(ports, context, DIRECTORY_PARTITION, removed.value.removed.length);
+  if (!page.value.taken || !page.value.value.done)
+    return ok({ progress, done: false, yield: true });
   return ok({
-    progress: {
-      ...progress,
-      team: progress.team + 1,
-      cursor: null,
-      pageStartedAt: ports.clock.now(),
-    },
+    progress: { ...progress, team: progress.team + 1 },
     done: false,
     yield: true,
   });
@@ -437,9 +499,11 @@ export function reconciliationHandler(
         const moved =
           progress.phase === "reports"
             ? await noteReports(ports, unit, progress)
-            : progress.phase === "repositories"
-              ? await readRepositories(ports, reader, unit, progress, active)
-              : await readTeam(ports, reader, unit, progress, options.queues);
+            : progress.phase === "drive-snapshot"
+              ? await projectDrives(ports, unit, progress)
+              : progress.phase === "repositories"
+                ? await readRepositories(ports, reader, unit, progress, active)
+                : await readTeam(ports, reader, unit, progress, options.queues);
         if (!moved.ok || moved.value.done) return moved;
         if (moved.value.progress.phase === "idle") {
           stale = true;

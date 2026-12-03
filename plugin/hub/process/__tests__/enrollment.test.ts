@@ -286,6 +286,7 @@ test("a host enrolls by pinned identity, reports in scope, and backfills after e
     );
     expect((await call(host, "read", worldRead, credential)).body).toEqual({
       targets: [null],
+      failures: [{ index: 0, code: "unauthorized" }],
     });
     expect(
       (

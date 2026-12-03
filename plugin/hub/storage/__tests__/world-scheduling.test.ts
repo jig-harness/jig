@@ -1,13 +1,26 @@
 import { expect, test } from "bun:test";
 import { failed, ok } from "../../../shared/outcome.ts";
 import { fakePorts } from "../../core/__tests__/fake-ports.ts";
+import {
+  approveJoin,
+  openJoin,
+  redeemJoin,
+  writeReport,
+} from "../../core/host-operations.ts";
 import { readJob } from "../../core/operations.ts";
 import {
   DIRECTORY_PARTITION,
+  hostPartition,
   repositoryPartition,
 } from "../../core/partitions.ts";
 import type { UnitContext } from "../../core/unit.ts";
-import { writeWorld, type TargetWrite } from "../../core/world-operations.ts";
+import {
+  queueTarget,
+  writeWorld,
+  type TargetWrite,
+} from "../../core/world-operations.ts";
+import { stepWorldInventory } from "../../core/world-inventory.ts";
+import { withWorldReadLease } from "../../core/world-read-lease.ts";
 import type { WorldReader } from "../../core/world-reader.ts";
 import { ACTIVE_INTERVAL_MS } from "../../core/world-refresh.ts";
 import {
@@ -215,6 +228,167 @@ test("an unreachable target leaves the sweep stale while later targets are read"
       { job: SWEEP_JOB },
     );
     expect(held.ok && held.value?.finishedAt).toBeNull();
+  } finally {
+    close();
+  }
+});
+
+async function enroll(
+  f: ReturnType<typeof fixture>,
+  host: string,
+  code: string,
+) {
+  const { ports, context } = f;
+  const scope = { repositories: [REPOSITORY], queues: [] };
+  const request = {
+    ...scope,
+    name: host,
+    user: host,
+    machineId: host,
+    version: "0.1.0",
+    releaseAt: START,
+    publicKey: "test-key",
+  };
+  const expiresAt = START + SWEEP_MS;
+  const at = ports.clock.now();
+  const grant = `grant-${host}`;
+  expect(
+    (
+      await ports.storage.run(context(), DIRECTORY_PARTITION, openJoin, {
+        code,
+        request,
+        expiresAt,
+        pollHash: host,
+        address: "127.0.0.1",
+      })
+    ).ok,
+  ).toBe(true);
+  expect(
+    (
+      await ports.storage.run(context(), DIRECTORY_PARTITION, approveJoin, {
+        code,
+        now: at,
+        actor: "admin",
+        grant,
+        refused: false,
+        scope,
+        fingerprint: host,
+      })
+    ).ok,
+  ).toBe(true);
+  expect(
+    await ports.storage.run(context(), DIRECTORY_PARTITION, redeemJoin, {
+      code,
+      now: at,
+      grant,
+      host,
+      request,
+      scope,
+      credentialHash: host,
+      watchHash: `${host}-watch`,
+      expiresAt,
+    }),
+  ).toEqual(ok(true));
+}
+
+test("active reconciliation uses the current running ledger regardless of the last report's age", async () => {
+  const f = fixture();
+  const { close, context, ports } = f;
+  try {
+    await enroll(f, "first", "ABCD2345");
+    await enroll(f, "second", "ABCD2346");
+    const report = async (
+      host: string,
+      incarnation: string,
+      states: readonly [number, number, "running" | "stopped"][],
+    ) =>
+      expect(
+        (
+          await ports.storage.run(context(), hostPartition(host), writeReport, {
+            incarnation,
+            now: ports.clock.now(),
+            records: states.map(([pull, generation, state], index) => ({
+              repository: REPOSITORY,
+              kind: "drive-ledger",
+              key: String(pull),
+              generation,
+              revision: index + 1,
+              body: { driver: { state } },
+            })),
+          })
+        ).ok,
+      ).toBe(true);
+
+    await report("first", "first-v1", [
+      [1, 1, "running"],
+      [2, 1, "running"],
+    ]);
+    ports.advance(3 * ACTIVE_INTERVAL_MS);
+    await report("second", "second-v1", [[2, 2, "stopped"]]);
+    const reads: string[] = [];
+    const reader: WorldReader = {
+      read: async (_context, input) => {
+        reads.push(input.target);
+        expect(input.active).toBe(true);
+        return ok({
+          writes: [{ target: input.target, kind: "pull", facts: [] }],
+          notModified: true,
+        });
+      },
+      inventory: async () => ok({ writes: [], next: null }),
+    };
+    const handler = reconciliationHandler(ports, reader, setup, true);
+    expect(
+      (await handler(context(), { job: ACTIVE_JOB, dueAt: ports.clock.now() }))
+        .ok,
+    ).toBe(true);
+    expect(reads).toEqual(["pull:1"]);
+
+    // First host replaces its report incarnation, retiring pull 1's only live ledger.
+    ports.advance(ACTIVE_INTERVAL_MS);
+    await report("first", "first-v2", [[2, 1, "running"]]);
+    expect(
+      (await handler(context(), { job: ACTIVE_JOB, dueAt: ports.clock.now() }))
+        .ok,
+    ).toBe(true);
+    expect(reads).toEqual(["pull:1"]);
+  } finally {
+    close();
+  }
+});
+
+test("a host read-through resumes a sweep's inventory without repeating a page", async () => {
+  const { close, context, ports } = fixture();
+  try {
+    const seen: (string | null)[] = [];
+    const reader: WorldReader = {
+      read: async () => ok({ writes: [], notModified: true }),
+      inventory: async (_context, _team, cursor) => {
+        seen.push(cursor);
+        return ok({ writes: [], next: cursor === null ? "page-2" : null });
+      },
+    };
+    const handler = reconciliationHandler(
+      ports,
+      reader,
+      { ...setup, github: false, queues: ["ENG"] },
+      false,
+    );
+    const run = { job: SWEEP_JOB, dueAt: START };
+    expect((await handler(context(), run)).ok).toBe(true);
+    expect(seen).toEqual([null]);
+
+    ports.advance(1);
+    const taken = await withWorldReadLease(
+      ports,
+      context(),
+      DIRECTORY_PARTITION,
+      queueTarget("ENG"),
+      (unit) => stepWorldInventory(ports, reader, unit, "ENG"),
+    );
+    expect(taken).toEqual(ok({ taken: true, value: { done: true } }));
+    expect((await handler(context(), run)).ok).toBe(true);
+    expect(seen).toEqual([null, "page-2"]);
   } finally {
     close();
   }

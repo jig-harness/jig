@@ -228,18 +228,33 @@ async function applyOne(
   delivery: UnappliedDelivery,
 ): Promise<Outcome<void>> {
   const now = ports.clock.now();
+  // Older admissions used GitHub's display spelling. Write the canonical
+  // copy first, then acknowledge the original row if its partition differs.
+  const world =
+    delivery.source === "github" ? partition.toLowerCase() : partition;
   const writes =
     delivery.source === "linear"
       ? ok(applyLinear(delivery))
-      : await applyGitHub(ports, context, partition, delivery, now);
+      : await applyGitHub(ports, context, world, delivery, now);
   if (!writes.ok) return writes;
-  const applied = await ports.storage.run(context, partition, writeWorld, {
+  const applied = [
+    { source: delivery.source, deliveryId: delivery.deliveryId },
+  ];
+  const saved = await ports.storage.run(context, world, writeWorld, {
     writes: writes.value,
     now,
     read: null,
-    applied: [{ source: delivery.source, deliveryId: delivery.deliveryId }],
+    applied: world === partition ? applied : [],
   });
-  return applied.ok ? ok(undefined) : applied;
+  if (!saved.ok) return saved;
+  if (world === partition) return ok(undefined);
+  const acknowledged = await ports.storage.run(context, partition, writeWorld, {
+    writes: [],
+    now,
+    read: null,
+    applied,
+  });
+  return acknowledged.ok ? ok(undefined) : acknowledged;
 }
 
 /** One bounded page from a partition, applied in receipt order. */

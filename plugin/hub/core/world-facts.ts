@@ -1,5 +1,6 @@
 /** The same fact names and source versions for webhook and authoritative writes. */
 import { isRecord } from "../../shared/guards.ts";
+import { parseMs } from "../../shared/time.ts";
 import type { JsonValue } from "./operations.ts";
 import type { FactWrite, TargetWrite } from "./world-operations.ts";
 
@@ -8,7 +9,7 @@ export const record = (value: unknown): Record<string, unknown> | null =>
 
 export function sourceVersion(value: unknown): number | null {
   if (typeof value !== "string") return null;
-  const version = Date.parse(value);
+  const version = parseMs(value);
   return Number.isSafeInteger(version) && version >= 0 ? version : null;
 }
 
@@ -66,13 +67,37 @@ function itemKey(value: unknown): string | null {
       : null;
 }
 
-export function checkFact(value: unknown): FactWrite | null {
+function observedVersion(
+  fields: readonly unknown[],
+  fallback: number | null = null,
+): number | null {
+  for (const field of fields)
+    if (field !== undefined && field !== null) return sourceVersion(field);
+  return fallback;
+}
+
+const VERSIONLESS_CHECK_STATES = new Set([
+  "queued",
+  "requested",
+  "waiting",
+  "pending",
+]);
+
+export function checkFact(
+  value: unknown,
+  observedAt?: number,
+): FactWrite | null {
   const check = record(value);
   const id = itemKey(check?.id);
-  const version =
-    sourceVersion(check?.completed_at) ??
-    sourceVersion(check?.started_at) ??
-    sourceVersion(check?.created_at);
+  const fallback =
+    typeof check?.status === "string" &&
+    VERSIONLESS_CHECK_STATES.has(check.status)
+      ? (observedAt ?? null)
+      : null;
+  const version = observedVersion(
+    [check?.completed_at, check?.started_at, check?.created_at],
+    fallback,
+  );
   if (check === null || id === null || version === null) return null;
   return {
     fact: `check:${id}`,
@@ -87,16 +112,27 @@ export function checkFact(value: unknown): FactWrite | null {
   };
 }
 
+/** Pending reviews have no submitted verdict and may have no source version. */
+export function pendingReview(value: unknown): boolean {
+  const review = record(value);
+  return (
+    itemKey(review?.id) !== null &&
+    typeof review?.state === "string" &&
+    review.state.toLowerCase() === "pending" &&
+    (review.submitted_at === undefined || review.submitted_at === null)
+  );
+}
+
 export function reviewFact(value: unknown): FactWrite | null {
   const review = record(value);
   const id = itemKey(review?.id);
-  const version =
-    sourceVersion(review?.updated_at) ?? sourceVersion(review?.submitted_at);
+  const version = observedVersion([review?.updated_at, review?.submitted_at]);
   if (
     review === null ||
     id === null ||
     version === null ||
-    typeof review.state !== "string"
+    typeof review.state !== "string" ||
+    review.state === ""
   )
     return null;
   const login = record(review.user)?.login;
@@ -112,11 +148,12 @@ export function reviewFact(value: unknown): FactWrite | null {
 
 export function statusFact(value: unknown, head?: string): FactWrite | null {
   const status = record(value);
-  const version =
-    sourceVersion(status?.updated_at) ?? sourceVersion(status?.created_at);
+  const version = observedVersion([status?.updated_at, status?.created_at]);
   if (
     typeof status?.context !== "string" ||
+    status.context === "" ||
     typeof status.state !== "string" ||
+    status.state === "" ||
     version === null
   )
     return null;

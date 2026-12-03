@@ -62,6 +62,8 @@ export interface TargetWrite {
   readonly driveLabel?: Flag;
   /** Marks the target to be read: once, 10 s after the first mark, at most 3 times a minute. */
   readonly mark?: boolean;
+  /** Repository discovery schedules details when it learns a pull's head changed. */
+  readonly markOnHeadChange?: boolean;
   /** A check or status delivery applies only to its pull request's held head. */
   readonly forHead?: string;
   /** Where a tracker issue is, when this write says. */
@@ -195,6 +197,12 @@ export const noteDriveReports = operation<
   { readonly noted: number }
 >("noteDriveReports", "change");
 
+/** Clears activity from the preceding snapshots once a repo's live drives are known. */
+export const clearDriveReports = operation<
+  { readonly before: number },
+  { readonly cleared: number }
+>("clearDriveReports", "change");
+
 /** Where a listing of drive reports stopped: the last report's time and row. */
 export interface ReportCursor {
   readonly at: number;
@@ -217,6 +225,8 @@ export const readDriveReports = operation<
       readonly repository: string;
       readonly pull: number;
       readonly at: number;
+      readonly generation: number;
+      readonly active: boolean;
     }[];
     readonly next: ReportCursor | null;
   }

@@ -20,7 +20,9 @@ import {
   or,
   sql,
 } from "../../shared/vendor/drizzle.mjs";
+import { asObject } from "../core/host-wire.ts";
 import {
+  clearDriveReports,
   type HeldTarget,
   listTargets,
   noteDriveReports,
@@ -39,6 +41,7 @@ import {
 } from "./prepared.ts";
 import {
   hubReports,
+  hubReportCheckpoints,
   webhookBodies,
   webhookDeliveries,
   worldFacts,
@@ -208,6 +211,35 @@ const noteDriveReportsImpl = implement(
   },
 );
 
+const clearDriveReportsImpl = implement(
+  clearDriveReports,
+  (db, partition, { before }) => {
+    if (!isTime(before))
+      return refuse(clearDriveReports.name, "before is no time");
+    const clear = db
+      .update(worldTargets)
+      .set({ reportedAt: null })
+      .where(
+        and(
+          eq(worldTargets.partition, partition),
+          lt(worldTargets.reportedAt, before),
+        ),
+      )
+      .returning({ target: worldTargets.target })
+      .prepare();
+    return ok({
+      statements: [clear],
+      run: () => ({ cleared: clear.all().length }),
+    });
+  },
+);
+
+function reportedRunning(body: string | null): boolean {
+  if (body === null) return false;
+  const ledger = asObject(JSON.parse(body));
+  return asObject(ledger?.driver)?.state === "running";
+}
+
 const readDriveReportsImpl = implement(
   readDriveReports,
   (db, partition, { since, after, limit }) => {
@@ -221,6 +253,8 @@ const readDriveReportsImpl = implement(
         repository: hubReports.repository,
         key: hubReports.key,
         at: hubReports.reportedAt,
+        generation: hubReports.generation,
+        body: hubReports.body,
         row,
       })
       .from(hubReports)
@@ -229,6 +263,10 @@ const readDriveReportsImpl = implement(
           eq(hubReports.partition, partition),
           eq(hubReports.kind, "drive-ledger"),
           isNotNull(hubReports.body),
+          sql`exists (select 1 from ${hubReportCheckpoints}
+            where ${hubReportCheckpoints.partition} = ${hubReports.partition}
+            and ${hubReportCheckpoints.incarnation} = ${hubReports.incarnation}
+            and ${hubReportCheckpoints.retiredAt} is null)`,
           gte(hubReports.reportedAt, Math.max(since, after?.at ?? since)),
           after === null
             ? undefined
@@ -245,10 +283,12 @@ const readDriveReportsImpl = implement(
         const last = rows.length < limit ? undefined : rows.at(-1);
         return {
           drives: rows
-            .map(({ repository, key, at }) => ({
+            .map(({ repository, key, at, generation, body }) => ({
               repository,
               pull: Number(key),
               at,
+              generation,
+              active: reportedRunning(body),
             }))
             .filter(({ pull }) => Number.isSafeInteger(pull) && pull > 0),
           next: last === undefined ? null : { at: last.at, row: last.row },
@@ -537,6 +577,7 @@ export const WORLD_IMPLEMENTATIONS = [
   completeDueReadImpl,
   listTargetsImpl,
   noteDriveReportsImpl,
+  clearDriveReportsImpl,
   readDriveReportsImpl,
   removeUnsweptImpl,
   readWorldTargetsImpl,

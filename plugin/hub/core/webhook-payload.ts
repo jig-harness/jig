@@ -4,6 +4,7 @@
  * delivery is about. Read only after the signature verified.
  */
 import { attempt } from "../../shared/outcome.ts";
+import { parseMs } from "../../shared/time.ts";
 import {
   DIRECTORY_PARTITION,
   parsePartition,
@@ -40,7 +41,7 @@ export function parsePayload(body: string): Payload | null {
 export function githubPartition(payload: Payload): string {
   const name = text(record(payload.repository)?.full_name);
   if (name === null) return DIRECTORY_PARTITION;
-  const partition = repositoryPartition(name);
+  const partition = repositoryPartition(name.toLowerCase());
   return parsePartition(partition).ok ? partition : DIRECTORY_PARTITION;
 }
 
@@ -102,7 +103,7 @@ export function linearPlacementVersion(payload: Payload): number | undefined {
     payload.action === "remove"
       ? text(payload.createdAt)
       : text(data?.updatedAt ?? data?.createdAt);
-  const at = version === null ? Number.NaN : Date.parse(version);
+  const at = version === null ? Number.NaN : parseMs(version);
   if (Number.isSafeInteger(at)) return at;
   return payload.action === "remove"
     ? (linearTimestamp(payload) ?? undefined)

@@ -8,6 +8,7 @@ import { coalesce } from "../../shared/outbound/coalesce.ts";
 import { outboundFailure } from "../../shared/outbound/failure.ts";
 import { githubFetchTransport } from "../../shared/outbound/github-fetch.ts";
 import type { CallRecord } from "../../shared/outbound/ledger.ts";
+import { parseMs } from "../../shared/time.ts";
 import type { OutboundOutcome, OutboundRequest } from "../core/outbound.ts";
 import type { UnitContext } from "../core/unit.ts";
 
@@ -165,9 +166,7 @@ export function githubInstallations(options: InstallationsOptions) {
       if (!minted.ok) return minted;
       const body = object(minted.value.body);
       const until =
-        typeof body?.expires_at === "string"
-          ? Date.parse(body.expires_at)
-          : NaN;
+        typeof body?.expires_at === "string" ? parseMs(body.expires_at) : NaN;
       if (
         typeof body?.token !== "string" ||
         body.token === "" ||

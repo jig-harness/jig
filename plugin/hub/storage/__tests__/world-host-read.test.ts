@@ -2,9 +2,11 @@ import { expect, test } from "bun:test";
 import { ok } from "../../../shared/outcome.ts";
 import { fakePorts } from "../../core/__tests__/fake-ports.ts";
 import type { Authorized } from "../../core/host-operations.ts";
+import { DIRECTORY_PARTITION } from "../../core/partitions.ts";
 import type { UnitContext } from "../../core/unit.ts";
 import { hostWorldReader } from "../../core/world-host-read.ts";
 import type { worldReader } from "../../core/world-reader.ts";
+import { writeWorld } from "../../core/world-operations.ts";
 import { openHubSqlite } from "../../process/sqlite.ts";
 import { createStorage } from "../storage.ts";
 
@@ -182,6 +184,63 @@ test("a Linear target supplied by id cannot disclose another team's issue", asyn
   }
 });
 
+test("a stale Linear issue can move into the host's queue on read-through", async () => {
+  const { ports, context, close } = fixture();
+  try {
+    const at = ports.clock.now();
+    const prior = await ports.storage.run(
+      context,
+      DIRECTORY_PARTITION,
+      writeWorld,
+      {
+        writes: [
+          {
+            target: "linear:issue",
+            kind: "linear",
+            placement: { scope: "OPS", departed: false, version: at - 1 },
+            facts: [
+              { fact: "title", value: "former OPS issue", version: at - 1 },
+            ],
+          },
+        ],
+        read: { at: at - 1, swept: false },
+        now: at - 1,
+        applied: [],
+      },
+    );
+    expect(prior.ok).toBe(true);
+    const read = hostWorldReader(
+      ports,
+      upstream(async () =>
+        ok({
+          writes: [
+            {
+              target: "linear:issue",
+              kind: "linear",
+              placement: { scope: "ENG", departed: false, version: at },
+              facts: [{ fact: "title", value: "moved to ENG", version: at }],
+            },
+          ],
+          notModified: false,
+        }),
+      ),
+    );
+    const response = await read(context, host("a"), {
+      targets: [{ kind: "linear", id: "issue", queue: "ENG" }],
+      notOlderThan: at,
+    });
+    expect(
+      response.ok && JSON.parse(response.value.body).targets[0],
+    ).toMatchObject({
+      scope: "ENG",
+      confirmedAt: at,
+      facts: { title: { value: "moved to ENG" } },
+    });
+  } finally {
+    close();
+  }
+});
+
 test("the queue's watermark and member list come from the full paged inventory", async () => {
   const { ports, context, close } = fixture();
   try {
@@ -244,6 +303,7 @@ test("an upstream budget hold gives the enrolled host the reset time", async () 
     });
     expect(answer.ok && JSON.parse(answer.value.body)).toEqual({
       targets: [null],
+      failures: [{ index: 0, code: "rate-limited", resetAt: until }],
       resetAt: until,
     });
   } finally {

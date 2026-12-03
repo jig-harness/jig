@@ -152,7 +152,7 @@ function worldRepositories(
         .all<{ partition: string }>(
           dueAt === undefined
             ? sql`select partition from world_targets where partition like 'repo:%'
-          union select partition from webhook_deliveries where partition like 'repo:%'
+          union select lower(partition) as partition from webhook_deliveries where partition like 'repo:%'
           order by partition`
             : sql`select distinct partition from world_targets
           where partition like 'repo:%' and read_due_at <= ${dueAt} order by partition`,
