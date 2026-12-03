@@ -306,7 +306,11 @@ On Linux and macOS, the machine file defaults to [`runtime: process`](CONFIGURAT
 to run without Orca; set `runtime: orca` to keep using Orca. Before an upgrade
 uses that default, let pending Orca launches finish under `runtime: orca`, or
 clear only records that `jig dispatch` identifies as no longer live. The dispatcher opens plain Git
-worktrees and starts headless runs through the host's service manager. Each run receives an
+worktrees and starts headless runs through the host's service manager. If a
+new checkout's path is occupied, Jig removes the old checkout only when it
+verifies the checkout is idle, has no local changes or ignored content, and
+its commit is already in the remote base branch's history. Otherwise the
+dashboard shows a need with the path and the reason it was kept. Each run receives an
 allowlisted environment for its account. A pickup hands its first drive
 back to the dispatcher, which admits it when the pickup has ended. With
 `dispatch.labels.only_labeled` enabled, the pull request needs a dispatch

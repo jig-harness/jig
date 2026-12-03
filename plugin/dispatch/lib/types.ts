@@ -555,8 +555,10 @@ export interface PrOpenMove {
   detail?: string;
 }
 
-/** A checkout the runtime does not list that holds a launch's branch and is in use: where it is, the branch, and what keeps it busy. */
+/** A branch holder or occupied workspace path that blocks an open. */
 export interface BusyHolder {
+  /** The checkout path is occupied and could not be verified for removal. */
+  collision?: boolean;
   path: string;
   branch: string;
   reasons: string[];
