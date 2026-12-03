@@ -404,6 +404,12 @@ changes are marked **Breaking** and say what a consumer changes.
 - M0's skill-invocation fallback gate recognizes generated-file exemption banners
   within the first 5 lines after a leading frontmatter block of any length.
 
+## [0.354.0] - 2026-12-03
+
+### Added
+
+- The steward can propose releasing a clean pickup claim after an immediate startup or transient tool failure with the existing `settle` remit. Add `retry-followup` to the host's `steward.remit` to allow a bounded extra follow-up after a transient failure. The dispatcher checks current evidence before applying either proposal and frames a need at attended autonomy.
+
 ## [0.353.2] - 2026-12-03
 
 ### Fixed
@@ -12626,7 +12632,8 @@ warns.**
 - First packaged release of the `resolve-review-comments` skill, installed per
   worktree from a pinned release.
 
-[Unreleased]: https://github.com/jig-harness/jig/compare/v0.353.2...HEAD
+[Unreleased]: https://github.com/jig-harness/jig/compare/v0.354.0...HEAD
+[0.354.0]: https://github.com/jig-harness/jig/compare/v0.353.2...v0.354.0
 [0.353.2]: https://github.com/jig-harness/jig/compare/v0.353.1...v0.353.2
 [0.353.1]: https://github.com/jig-harness/jig/compare/v0.353.0...v0.353.1
 [0.353.0]: https://github.com/jig-harness/jig/compare/v0.352.1...v0.353.0
