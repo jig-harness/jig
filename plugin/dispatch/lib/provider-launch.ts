@@ -65,6 +65,7 @@ import { giveBackLaunch } from "./provider-spend.ts";
 import {
   claimAccountDirectory,
   materializeProviderPinFiles,
+  mirrorHostFiles,
 } from "./provider-transcripts.ts";
 import { materializeProviderSkills } from "./provider-skills.ts";
 import { forgetEscapedForms } from "./transcript-copy.ts";
@@ -192,6 +193,12 @@ async function resolveLaunchCredential(
     return failed(
       "changed",
       `${record.account}'s provider pin files could not be written`,
+    );
+  const hostFiles = environment?.hostFiles?.(process.env) ?? null;
+  if (hostFiles !== null && !mirrorHostFiles(account.configDir, hostFiles))
+    return failed(
+      "changed",
+      `${record.account}'s copies of the host files its harness reads could not be written`,
     );
   if (environment?.skillsDirectory !== undefined) {
     const skills = materializeProviderSkills(

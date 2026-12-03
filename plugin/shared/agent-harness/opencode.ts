@@ -57,6 +57,7 @@ import { isAbsolute, join } from "node:path";
 import { swallow } from "../errors.ts";
 import { resolved, tokenFingerprint, unresolved } from "./account-identity.ts";
 import {
+  isOpenCodeSession,
   openCodeSessionIn,
   openCodeStop,
   openCodeUsage,
@@ -209,6 +210,24 @@ function hostAnchors(host: HostEnvironment): Record<string, string> {
       anchors.GIT_CONFIG_GLOBAL = xdgGit;
   }
   return anchors;
+}
+
+/**
+ * Git's default ignore and attributes files, which Git reads beneath
+ * `$XDG_CONFIG_HOME/git` when `core.excludesFile` and `core.attributesFile`
+ * name none: copied from the host's XDG configuration directory into the
+ * account's, so the pass's Git honours them without the launch exposing the
+ * rest of the host's XDG configuration or overriding a host that names its
+ * own files.
+ */
+function hostFiles(host: HostEnvironment): Record<string, string> {
+  const config = hostXdg(host, "XDG_CONFIG_HOME");
+  return Object.fromEntries(
+    ["ignore", "attributes"].map((name) => [
+      join("config", "git", name),
+      join(config, "git", name),
+    ]),
+  );
 }
 
 /**
@@ -404,6 +423,12 @@ const environment: HarnessEnvironment = {
   providerPin,
   providerPinFiles,
   skillsDirectory: "config/opencode/skills",
+  hostFiles,
+  // A private server, never the host's background service, deletes the session and its child sessions.
+  sessionRemoval: (session) =>
+    isOpenCodeSession(session)
+      ? ["opencode", "session", "delete", "--standalone", session]
+      : null,
   credentialVariables: CREDENTIALS,
   isSessionMarker,
   sessionMarkers: () => ({ OPENCODE: "1" }),

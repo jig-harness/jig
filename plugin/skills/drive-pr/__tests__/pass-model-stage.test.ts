@@ -150,6 +150,32 @@ describe("an OpenCode pass at the rearm stage", () => {
     });
   });
 
+  it("with no --pass-model and no model of its own, launches with -m from routing.models.opencode", () => {
+    const overlay = () => ({
+      routing: {
+        models: {
+          opencode: {
+            simple: "melious/small",
+            standard: "melious/kimi-k3#high",
+            complex: "melious/large",
+          },
+        },
+      },
+    });
+    expect(
+      effectivePassAt(argv, undefined, "rearm", "melious", overlay),
+    ).toEqual({
+      argv: [
+        ...argv.slice(0, 2),
+        "-m",
+        "melious/kimi-k3#high",
+        ...argv.slice(2),
+      ],
+      model: "melious/kimi-k3#high",
+      source: "routing.models.opencode.standard",
+    });
+  });
+
   it("names a malformed stage model instead of treating it as another provider", () => {
     const overlay = () => ({
       routing: {
