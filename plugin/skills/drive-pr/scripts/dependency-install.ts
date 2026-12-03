@@ -236,6 +236,54 @@ function matchingManagers(
   }
 }
 
+function javascriptInput(name: string): boolean {
+  return (
+    name === "package.json" ||
+    (knownLockfile(name) && !Object.hasOwn(otherManagers, name))
+  );
+}
+
+function candidatesForInput(
+  root: string,
+  path: string,
+  tracked: Set<string>,
+  managersIn: (dir: string) => Candidate[],
+  workspaceLockfileIn: (dir: string) => string | undefined,
+): { dir: string; candidates: Candidate[] } | null {
+  const name = posix.basename(path);
+  if (!javascriptInput(name)) return matchingManagers(managersIn, path);
+
+  const owner = workspaceOwner(
+    root,
+    posix.dirname(path),
+    tracked,
+    workspaceLockfileIn,
+  );
+  if (owner === null) return matchingManagers(managersIn, path);
+  return {
+    dir: owner,
+    candidates: managersIn(owner).filter(
+      (candidate) => candidate.manifests === JS_MANIFESTS,
+    ),
+  };
+}
+
+function cachedManagers(
+  root: string,
+  locks: Map<string, Set<string>>,
+): (dir: string) => Candidate[] {
+  const available = new Map<string, Candidate[]>();
+  return (dir) => {
+    const known = available.get(dir);
+    if (known !== undefined) return known;
+    const names = locks.get(dir);
+    const candidates =
+      names === undefined ? [] : managersAt(join(root, dir), names);
+    available.set(dir, candidates);
+    return candidates;
+  };
+}
+
 async function installCandidates(
   root: string,
   changed: string[],
@@ -249,44 +297,20 @@ async function installCandidates(
   const tracked = pathList(await gitOutput(root, ["ls-files", "-z", "--"]));
   const locks = trackedLockfiles(tracked);
   const trackedSet = new Set(tracked);
-  const available = new Map<string, Candidate[]>();
-  const managersIn = (dir: string): Candidate[] => {
-    const known = available.get(dir);
-    if (known !== undefined) return known;
-    const names = locks.get(dir);
-    const candidates =
-      names === undefined ? [] : managersAt(join(root, dir), names);
-    available.set(dir, candidates);
-    return candidates;
-  };
+  const managersIn = cachedManagers(root, locks);
   const workspaceLockfileIn = (dir: string): string | undefined =>
     managersIn(dir).find((candidate) => candidate.manifests === JS_MANIFESTS)
       ?.lockfile;
 
-  // A declared workspace owns its members; otherwise use the nearest
-  // applicable lockfile for each changed dependency input.
+  // A workspace owns its members; otherwise use the nearest lockfile.
   for (const path of changedInputs) {
-    const name = posix.basename(path);
-    const jsInput =
-      name === "package.json" ||
-      (knownLockfile(name) && !Object.hasOwn(otherManagers, name));
-    const owner = jsInput
-      ? workspaceOwner(
-          root,
-          posix.dirname(path),
-          trackedSet,
-          workspaceLockfileIn,
-        )
-      : null;
-    const match =
-      owner === null
-        ? matchingManagers(managersIn, path)
-        : {
-            dir: owner,
-            candidates: managersIn(owner).filter(
-              (candidate) => candidate.manifests === JS_MANIFESTS,
-            ),
-          };
+    const match = candidatesForInput(
+      root,
+      path,
+      trackedSet,
+      managersIn,
+      workspaceLockfileIn,
+    );
     if (match === null) continue;
     const selected = installs.get(match.dir) ?? [];
     installs.set(match.dir, [...new Set([...selected, ...match.candidates])]);
