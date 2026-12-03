@@ -9,14 +9,15 @@ import {
 } from "../lib/runtime/process-environment.ts";
 import { world } from "./fixtures.ts";
 
-it("keeps the Orca default on Windows and refuses explicit process configuration there", () => {
+/** The machine file's default and explicit `runtime: process`, as `platform` reads them. */
+function runtimesOn(platform: NodeJS.Platform): unknown {
   const config = resolve(import.meta.dir, "../lib/machine-config.ts");
   const child = Bun.spawnSync([
     process.execPath,
     "--eval",
     `
       import { parseMachineConfigText } from ${JSON.stringify(config)};
-      Object.defineProperty(process, "platform", { value: "win32" });
+      Object.defineProperty(process, "platform", { value: ${JSON.stringify(platform)} });
       console.log(JSON.stringify([
         parseMachineConfigText("", "machine"),
         parseMachineConfigText("runtime: process", "machine"),
@@ -24,11 +25,22 @@ it("keeps the Orca default on Windows and refuses explicit process configuration
     `,
   ]);
   expectSpawnExit(child, 0);
-  expect(JSON.parse(child.stdout.toString())).toMatchObject([
+  return JSON.parse(child.stdout.toString());
+}
+
+it("keeps the Orca default on Windows and accepts explicit process configuration there", () => {
+  expect(runtimesOn("win32")).toMatchObject([
+    { ok: true, value: { runtime: "orca" } },
+    { ok: true, value: { runtime: "process" } },
+  ]);
+});
+
+it("refuses explicit process configuration on a platform without the runtime", () => {
+  expect(runtimesOn("freebsd")).toMatchObject([
     { ok: true, value: { runtime: "orca" } },
     {
       ok: false,
-      failure: { reason: expect.stringContaining("Linux and macOS") },
+      failure: { reason: expect.stringContaining("Linux, macOS and Windows") },
     },
   ]);
 });

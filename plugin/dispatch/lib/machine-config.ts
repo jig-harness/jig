@@ -512,13 +512,14 @@ function machineRepositories(
 }> {
   const repos = repositories(top.repositories);
   if (!repos.ok) return repos;
-  const supportsProcess = ["linux", "darwin"].includes(process.platform);
-  const runtime = top.runtime ?? (supportsProcess ? "process" : "orca");
+  const defaultsToProcess = ["linux", "darwin"].includes(process.platform);
+  const supportsProcess = defaultsToProcess || process.platform === "win32";
+  const runtime = top.runtime ?? (defaultsToProcess ? "process" : "orca");
   if (runtime !== "orca" && runtime !== "process")
     return invalid(`${where}: runtime must be orca or process`);
   if (runtime === "process" && !supportsProcess)
     return invalid(
-      `${where}: runtime: process is supported on Linux and macOS only`,
+      `${where}: runtime: process is supported on Linux, macOS and Windows only`,
     );
   const settings = processSettings(top.process);
   if (!settings.ok) return settings;

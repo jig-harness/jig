@@ -2822,7 +2822,8 @@ make, use the entry's term instead.
 - **Process runtime** — a *session runtime* that runs a *headless pass* as
   a plain managed process in a git worktree Jig opens itself, with no
   terminal and no desktop app, through the host's service manager. It runs
-  by default on Linux and macOS; on native Windows it is refused. A host
+  by default on Linux and macOS; on x64 Windows a host chooses it with
+  `runtime: process`. A host
   chooses Orca with `runtime: orca` in its *machine dispatch file*
   ([configuration](plugin/CONFIGURATION.md#the-machines-dispatch-file)). Its design is in
   [design/dispatched-sessions.md](design/dispatched-sessions.md#the-process-runtime).

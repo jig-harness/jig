@@ -263,7 +263,22 @@ describe("the helper", () => {
     expect(WINDOWS_CWD_SCRIPT).not.toContain("CreateFile");
   });
 
-  // The helper runs only on Windows; this holds the order of its two reads.
+  // The helper runs only on Windows; these hold the order of its reads.
+  // A starter Windows denies the probe gives no start time through a handle,
+  // and a process that only reuses its id must not pass for it.
+  test("compares the starter's creation time, read after the owners, before opening it", () => {
+    const owners = WINDOWS_CWD_SCRIPT.indexOf("owners = Listed()");
+    expect(WINDOWS_CWD_SCRIPT.indexOf("born = Born()")).toBeGreaterThan(owners);
+    const judged = WINDOWS_CWD_SCRIPT.slice(
+      WINDOWS_CWD_SCRIPT.indexOf("static bool StartedByAnother"),
+    );
+    const compared = judged.indexOf("born.TryGetValue(pid, out since)");
+    expect(compared).toBeGreaterThan(-1);
+    expect(judged.indexOf("IntPtr starter = OpenProcess")).toBeGreaterThan(
+      compared,
+    );
+  });
+
   test("lists the processes before their owners", () => {
     const processes = WINDOWS_CWD_SCRIPT.indexOf("= Process.GetProcesses()");
     expect(processes).toBeGreaterThan(-1);

@@ -27,10 +27,11 @@
  *   and that denies the memory read is skipped: Windows runs one in every
  *   logged-on session above its user's integrity, so it would otherwise block
  *   every scan. One this user's process started, or whose starter has ended
- *   or cannot be told, may have been started in a tree and blocks. A starter
- *   whose id another user's process has since taken is not told apart where
- *   Windows withholds that process's start time. Only that program: any other
- *   process above the probe's integrity may be one a person works in.
+ *   or cannot be told, may have been started in a tree and blocks. A younger
+ *   process that only reuses the starter's id is not the starter: creation
+ *   times come from the system's process list, which gives them without
+ *   opening a process. Only that program: any other process above the probe's
+ *   integrity may be one a person works in.
  * - Any other process of this user whose directory cannot be read (an
  *   elevated one whose token the probe may read but whose memory it may not
  *   is the usual case) or cannot be resolved to its final name makes the
@@ -83,6 +84,7 @@ using System.Text;
 public static class JigCwd {
   const uint QueryLimited = 0x1000, VmRead = 0x0010, DupHandle = 0x0040, TokenQuery = 0x0008;
   const int AccessDenied = 5, InvalidParameter = 87, StillActive = 259;
+  const int LengthMismatch = unchecked((int)0xC0000004);
 
   [DllImport("kernel32.dll", SetLastError = true)]
   static extern IntPtr OpenProcess(uint access, bool inherit, int pid);
@@ -116,6 +118,8 @@ public static class JigCwd {
   static extern bool QueryFullProcessImageNameW(IntPtr process, int flags, StringBuilder path, ref int size);
   [DllImport("ntdll.dll")]
   static extern int NtQueryInformationProcess(IntPtr process, int infoClass, byte[] info, int length, out int returned);
+  [DllImport("ntdll.dll")]
+  static extern int NtQuerySystemInformation(int infoClass, IntPtr info, int length, out int returned);
 
   static bool Alive(IntPtr process) {
     int code;
@@ -176,6 +180,32 @@ public static class JigCwd {
     } finally {
       WTSFreeMemoryExW(1, info, count);
     }
+  }
+
+  // When each listed process was created, from the system's process list at
+  // the x64 offsets, which opens no process; null when it cannot be read.
+  static Dictionary<int, long> Born() {
+    for (int size = 1 << 20; size <= 1 << 26; size *= 2) {
+      IntPtr info = Marshal.AllocHGlobal(size);
+      try {
+        int returned;
+        int status = NtQuerySystemInformation(5, info, size, out returned);
+        if (status == LengthMismatch) continue;
+        if (status != 0) return null;
+        Dictionary<int, long> born = new Dictionary<int, long>();
+        long at = info.ToInt64();
+        while (true) {
+          IntPtr entry = new IntPtr(at);
+          born[(int)Marshal.ReadInt64(entry, 0x50)] = Marshal.ReadInt64(entry, 0x20);
+          int next = Marshal.ReadInt32(entry);
+          if (next == 0) return born;
+          at += next;
+        }
+      } finally {
+        Marshal.FreeHGlobal(info);
+      }
+    }
+    return null;
   }
 
   // What a process Windows denies the probe is: this user's, which blocks,
@@ -256,19 +286,22 @@ public static class JigCwd {
 
   // Whether another user's process, still running and older than this one,
   // started it, as a system service does. Anything unread answers no.
-  static bool StartedByAnother(IntPtr process, string self, Dictionary<int, string> owners) {
+  static bool StartedByAnother(IntPtr process, string self, Dictionary<int, string> owners, Dictionary<int, long> born) {
     byte[] basic = new byte[48];
     int returned, error;
     if (NtQueryInformationProcess(process, 0, basic, 48, out returned) != 0) return false;
     int pid = (int)BitConverter.ToInt64(basic, 40);
     if (pid == 0) return false;
+    long child, since, parent, exited, kernel, user;
+    // A process listed under the starter's id after the owners were, and no
+    // younger than this one, has held that id all along: it is the starter.
+    if (!GetProcessTimes(process, out child, out exited, out kernel, out user)) return false;
+    if (born == null || !born.TryGetValue(pid, out since) || since > child) return false;
     IntPtr starter = OpenProcess(QueryLimited, false, pid);
     if (starter == IntPtr.Zero) return Marshal.GetLastWin32Error() == AccessDenied && Denied(pid, self, owners) == "other";
     try {
-      long child, parent, exited, kernel, user;
       if (!Alive(starter)) return false;
-      // A younger process under the starter's id only reuses it.
-      if (!GetProcessTimes(process, out child, out exited, out kernel, out user)) return false;
+      // The id may have been taken again since the list was read.
       if (!GetProcessTimes(starter, out parent, out exited, out kernel, out user) || parent > child) return false;
       string owner = Owner(starter, out error);
       if (owner == null) return error == AccessDenied && Denied(pid, self, owners) == "other";
@@ -278,7 +311,7 @@ public static class JigCwd {
     }
   }
 
-  static string Probe(int pid, string self, Dictionary<int, string> owners) {
+  static string Probe(int pid, string self, Dictionary<int, string> owners, Dictionary<int, long> born) {
     IntPtr process = OpenProcess(QueryLimited, false, pid);
     if (process == IntPtr.Zero) {
       int error = Marshal.GetLastWin32Error();
@@ -289,7 +322,7 @@ public static class JigCwd {
     bool shielded;
     try {
       if (!Alive(process)) return "gone";
-      shielded = Protected(process) || (TextInput(process) && StartedByAnother(process, self, owners));
+      shielded = Protected(process) || (TextInput(process) && StartedByAnother(process, self, owners, born));
       int error;
       owner = Owner(process, out error);
       if (owner == null) {
@@ -333,6 +366,7 @@ public static class JigCwd {
     // in the second has ended, never one started in between.
     Process[] processes = Process.GetProcesses();
     Dictionary<int, string> owners = Listed();
+    Dictionary<int, long> born = Born();
     string self = WindowsIdentity.GetCurrent().User.Value;
     StringBuilder output = new StringBuilder();
     output.Append("jig-cwd\t").Append(self).Append('\n');
@@ -342,7 +376,7 @@ public static class JigCwd {
       each.Dispose();
       // The idle process is the kernel's, not a process anyone works in.
       if (pid == 0) continue;
-      output.Append(pid).Append('\t').Append(Probe(pid, self, owners)).Append('\n');
+      output.Append(pid).Append('\t').Append(Probe(pid, self, owners, born)).Append('\n');
       count++;
     }
     output.Append("end\t").Append(count).Append('\n');

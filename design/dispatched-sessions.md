@@ -272,7 +272,7 @@ transcript's copy.
 A host selects it in its machine file:
 
 ```yaml
-runtime: process    # default on Linux and macOS; set orca for Orca workspaces
+runtime: process    # default on Linux and macOS, chosen on x64 Windows; orca keeps Orca workspaces
 process:
   path: /home/me/.local/bin:/usr/local/bin:/usr/bin:/bin   # the runs' PATH
   env_keep: []      # further variables a run keeps, by name
@@ -355,16 +355,19 @@ in the tick changes but the new `endRun`. The implementation is
    its owner, and a protected process, or Windows' own text input process
    (`ctfmon.exe` in the system directory, which runs above its user's
    integrity in every logged-on session) as another user's running process
-   started it, that denies its own user the memory read. It resolves a
+   started it, that denies its own user the memory read. The starter must be
+   no younger than the process by the system's process list, which gives
+   creation times without opening a process. It resolves a
    directory from the handle the process holds on it, never by opening its
    name. A process whose owner it cannot read for another reason, a
    process of the same user whose directory it cannot read (an elevated one,
    from a probe without elevation), or a working directory it cannot
    resolve to a drive letter makes every worktree's answer unknown, as an incomplete
-   listing does everywhere. The machine file refuses `runtime: process` on
-   Windows; enabling it is a separate change that follows a passing run of
-   `.github/workflows/windows-process-runtime.yml` on a GitHub-hosted
-   Windows runner, as a standard local user the job creates: it checks that
+   listing does everywhere. On Windows the machine file
+   defaults to `orca` and accepts `runtime: process`.
+   `.github/workflows/windows-process-runtime.yml` verifies it on a
+   GitHub-hosted Windows runner, as a standard local user the job creates: it
+   checks that
    a process in a worktree, or in a directory under it, keeps the worktree
    from being reused, that a probe that cannot answer does too, and that a
    run started through Task Scheduler runs as that user, reports its exit and

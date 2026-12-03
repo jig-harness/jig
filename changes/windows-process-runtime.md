@@ -14,10 +14,11 @@ release: minor
   from its own user, Windows' own text input process (`ctfmon.exe`) as a
   system service starts it, and a process Windows denies it and names no
   owner for, are skipped. The probe runs on
-  x64 Windows only. The dispatcher's process runtime can start a
-  run as a Task Scheduler task of its own (in the `\Jig\` folder, as the
-  user the tick runs as, in that user's logged-on session) and removes the
-  task when the run is retired. `runtime: process` is still refused on Windows
-  in the machine file; enabling it is a separate change that follows a
-  passing native verification on a Windows runner
+  x64 Windows only.
+- A native Windows host can set `runtime: process` in its machine file; the
+  default there stays `orca`. The dispatcher then starts each run as a Task
+  Scheduler task of its own (in the `\Jig\` folder, as the user the tick
+  runs as, in that user's logged-on session) and removes the task when the
+  run is retired. Windows has no installed tick job, so the tick runs from a
+  person's own command
   ([design/dispatched-sessions.md](../design/dispatched-sessions.md#the-process-runtime)).

@@ -19,8 +19,8 @@
 # it through a task that starts in that session. That is the only right the
 # account gets beyond a standard user's: logging on through Remote Desktop.
 #
-# The process runtime is refused on Windows in the machine file; enabling it
-# is a separate change that follows a passing run of this verification.
+# The machine file accepts `runtime: process` on Windows on the strength of
+# this verification.
 #
 # It runs on a pull request that changes what it checks, and on demand.
 name: windows process runtime

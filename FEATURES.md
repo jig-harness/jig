@@ -176,7 +176,9 @@ Each host picks one in the file where it says what it dispatches, its
 [machine dispatch file](GLOSSARY.md). Orca is one. On Linux and macOS, the
 other is the [process runtime](GLOSSARY.md), the default there. It runs each
 session through the host's service manager in a plain Git worktree, with no
-workspace app. Hosts can choose Orca explicitly. Another runtime joins by implementing the same
+workspace app. Hosts can choose Orca explicitly. On x64 Windows, a host can
+choose the process runtime, which starts each session through Task
+Scheduler. Another runtime joins by implementing the same
 interface. In Orca, a [plugin](https://github.com/jig-harness/orca-plugin)
 shows the line in the status bar and opens a panel on the person's inbox,
 where they answer a park. It also refuses a launch into a worktree `jig gc`
