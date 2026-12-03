@@ -79,10 +79,14 @@ export const OPENCODE_MIN_VERSION = "2.4.4";
 
 /** Why an `opencode --version` result cannot enforce this harness's policy pins, if any. */
 export function openCodeVersionProblem(output: string): string | null {
-  const found = /\b(\d+)\.(\d+)\.(\d+)(?:[-+][0-9A-Za-z.-]+)?\b/.exec(output);
+  const found =
+    /\b(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?(?:\+[0-9A-Za-z.-]+)?\b/.exec(
+      output,
+    );
   if (found === null)
     return `could not read an OpenCode version (requires >= ${OPENCODE_MIN_VERSION})`;
-  const [, actualMajor = "", actualMinor = "", actualPatch = ""] = found;
+  const [, actualMajor = "", actualMinor = "", actualPatch = "", prerelease] =
+    found;
   const [minimumMajor = "", minimumMinor = "", minimumPatch = ""] =
     OPENCODE_MIN_VERSION.split(".");
   const actual = [
@@ -108,9 +112,10 @@ export function openCodeVersionProblem(output: string): string | null {
       actualMinorNumber < minimumMinorNumber) ||
     (actualMajorNumber === minimumMajorNumber &&
       actualMinorNumber === minimumMinorNumber &&
-      actualPatchNumber < minimumPatchNumber)
+      (actualPatchNumber < minimumPatchNumber ||
+        (actualPatchNumber === minimumPatchNumber && prerelease !== undefined)))
   )
-    return `OpenCode ${actual.join(".")} is below the required ${OPENCODE_MIN_VERSION}`;
+    return `OpenCode ${actual.join(".")}${prerelease === undefined ? "" : `-${prerelease}`} is below the required ${OPENCODE_MIN_VERSION}`;
   return null;
 }
 

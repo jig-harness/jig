@@ -65,6 +65,7 @@ describe("OpenCode's registration", () => {
 
   it("rejects an unparseable or older CLI version before a launch", () => {
     expect(openCodeVersionProblem("OpenCode 2.4.3")).toContain("below");
+    expect(openCodeVersionProblem("OpenCode 2.4.4-rc.1")).toContain("below");
     expect(openCodeVersionProblem("OpenCode 2.4.4")).toBeNull();
     expect(openCodeVersionProblem("OpenCode 2.5.0-canary")).toBeNull();
     expect(openCodeVersionProblem("unknown")).toContain("could not read");
