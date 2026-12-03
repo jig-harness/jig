@@ -963,7 +963,7 @@ make, use the entry's term instead.
   one.
 - **Label category** — a family of a *label taxonomy* whose labels share a
   prefix (`area:billing`, `area:search`) and of which an issue may carry
-  several. An open category accepts any name matching a pattern after the
+  several; a required category, at least one. An open category accepts any name matching a pattern after the
   prefix. A field-only category holds values the tracker keeps in a field
   it reads as labels but never writes (a Jira version field read as
   `fixversion:2.4`): they are set on that field after filing, never filed

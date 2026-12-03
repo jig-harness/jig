@@ -572,3 +572,21 @@ describe("followup.ts with repository arms", () => {
     }
   });
 });
+
+describe("followup.release_item_labels in the configuration", () => {
+  const read = (release_item_labels: unknown) =>
+    parseFollowupSettings({ followup: { release_item_labels } });
+
+  test("reads the labels, none when unset", () => {
+    const set = read(["area:release"]);
+    if (!set.ok) throw new Error(set.failure.reason);
+    expect(set.value.releaseItemLabels).toEqual(["area:release"]);
+    const unset = parseFollowupSettings({});
+    if (!unset.ok) throw new Error(unset.failure.reason);
+    expect(unset.value.releaseItemLabels).toEqual([]);
+  });
+
+  test.each([["area:release"], [[""]], [[1]]])("refuses %p", (value) => {
+    expect(read(value).ok).toBe(false);
+  });
+});

@@ -40,6 +40,9 @@ import {
   removeLaunchTranscripts,
   sweepProviderTranscripts,
 } from "../lib/provider-transcripts.ts";
+import { stampProvider } from "../lib/provider-launch.ts";
+import { stageCommand } from "../run.ts";
+import { record } from "./line-fixtures.ts";
 import { processEnvironment } from "../lib/runtime/process-environment.ts";
 import { closeStateDb } from "../lib/state.ts";
 
@@ -79,7 +82,7 @@ const GO = {
   kind: "provider",
   harness: "opencode",
   provider: "opencode-go",
-  base_url: "https://opencode.ai/zen/go/v1",
+  base_url: "https://opencode.ai/inference/go/openai/v1",
   credential: "op://Jig/opencode-go/credential",
   billing: "flat-rate",
 };
@@ -115,6 +118,41 @@ describe("an OpenCode provider account in the machine file", () => {
       });
       expect(providerHold(read)).toBeNull();
     }
+  });
+
+  it("loads an account's default model, with or without a variant", () => {
+    for (const [entry, model] of [
+      [MELIOUS, "melious/kimi-k3"],
+      [GO, "opencode-go/kimi-k3.1-pro#high"],
+    ] as const)
+      expect(account({ ...entry, model }).provider?.model).toBe(model);
+  });
+
+  it("rejects malformed or cross-provider default models at load time", () => {
+    for (const model of [
+      null,
+      "",
+      " ",
+      "melious /kimi-k3",
+      " melious/kimi-k3",
+      "kimi-k3",
+      "melious/",
+      "melious//kimi",
+      "melious/kimi-k3#",
+      "melious/kimi-k3#high#low",
+    ]) {
+      const read = parsed({ ...MELIOUS, model });
+      expect(read).toMatchObject({
+        ok: false,
+        failure: { reason: expect.stringContaining(".model") },
+      });
+    }
+    expect(parsed({ ...MELIOUS, model: "opencode-go/kimi-k3" })).toMatchObject({
+      ok: false,
+      failure: {
+        reason: expect.stringContaining("must match provider melious"),
+      },
+    });
   });
 
   it("names its base URL, on its provider's own host unless provider_hosts adds one", () => {
@@ -158,6 +196,60 @@ describe("an OpenCode provider account in the machine file", () => {
       expect(read.failure.reason).toContain(
         "opencode runs only under a provider account",
       );
+  });
+});
+
+describe("an OpenCode provider account's stage model", () => {
+  for (const [entry, model] of [
+    [MELIOUS, "melious/kimi-k3#high"],
+    [GO, "opencode-go/kimi-k3.1-pro"],
+  ] as const) {
+    it(`stamps the ${entry.provider} default in the dispatched rearm command`, () => {
+      const admitted = account({ ...entry, model });
+      const { record: launch } = record({
+        account: admitted.name,
+        vendor: admitted.vendor,
+        configDir: admitted.configDir,
+        // An existing routing choice for the other provider must not leak
+        // into the OpenCode command on this account.
+        model:
+          entry.provider === "melious"
+            ? "opencode-go/shared"
+            : "melious/shared",
+      });
+      stampProvider(launch, admitted);
+      const stage = stageCommand(launch);
+      const pass = stage.argv.slice(stage.argv.indexOf("--") + 1);
+      expect(pass.slice(0, 2)).toEqual(["opencode", "run"]);
+      expect(pass[pass.indexOf("-m") + 1]).toBe(model);
+      expect(stage.model).toBe(model);
+    });
+  }
+
+  it("uses a compatible headless route or replaces it with the account default", () => {
+    const admitted = account({ ...MELIOUS, model: "melious/default#high" });
+    for (const action of ["pickup", "followup", "steward"] as const) {
+      const { record: launch } = record({
+        action,
+        account: admitted.name,
+        vendor: admitted.vendor,
+        headless: true,
+        model: "opencode-go/other",
+        effort: "medium",
+      });
+      stampProvider(launch, admitted);
+      const fallback = stageCommand(launch);
+      expect(fallback.argv[fallback.argv.indexOf("-m") + 1]).toBe(
+        "melious/default#high",
+      );
+      expect(fallback.model).toBe("melious/default#high");
+      launch.model = "melious/route#low";
+      expect(stageCommand(launch).model).toBe("melious/route#low");
+      launch.model = "melious/route#";
+      expect(() => stageCommand(launch)).toThrow(
+        "must name a model on provider melious",
+      );
+    }
   });
 });
 

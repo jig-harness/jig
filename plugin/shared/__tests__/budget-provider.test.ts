@@ -125,6 +125,42 @@ test("each provider account's day totals against its cap, an unknown cost counte
   );
 });
 
+test("a partly priced pass of unknown cost counts what it reported beside its reservation", () => {
+  const path = join(temp(), "budget.sqlite");
+  paths.push(path);
+  const at = currentMs();
+  const row = {
+    launch: "part",
+    account: IDENTITY,
+    provider: "openrouter",
+    stage: "Rearm",
+    item: null,
+    repository: null,
+    reservedMicros: 2_000_000,
+  };
+  reservePass({ ...row, zone: "UTC", at }, path);
+  settlePass(
+    {
+      launch: "part",
+      costMicros: 10_000_000,
+      source: "unknown",
+      model: null,
+      inputTokens: null,
+      outputTokens: null,
+      zone: "UTC",
+      at,
+    },
+    row,
+    path,
+  );
+  expect(providerAccountSpend([ROUTER], at, path)[0]).toMatchObject({
+    usedMicros: 12_000_000,
+    spentMicros: 10_000_000,
+    unknown: 1,
+    stages: [{ stage: "Rearm", passes: 1, micros: 12_000_000 }],
+  });
+});
+
 test("jig budget lists the machine file's provider accounts with their day", () => {
   const root = temp();
   const jigHome = join(root, "jig");

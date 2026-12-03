@@ -175,7 +175,11 @@ import {
 } from "./lib/session.ts";
 import { failureText } from "./lib/text.ts";
 import { configuredPassArgs } from "../skills/drive-pr/scripts/lib/pass-args.ts";
-import { ROUTING_STAGE_ENV } from "../skills/drive-pr/scripts/lib/pass-model.ts";
+import {
+  effectivePassAt,
+  ROUTING_STAGE_ENV,
+  withHarnessModel,
+} from "../skills/drive-pr/scripts/lib/pass-model.ts";
 import { RESOLVED_PARKS_PR_ENV } from "../skills/drive-pr/scripts/lib/driver/rearm.ts";
 import {
   enterAfterStage,
@@ -200,6 +204,11 @@ const CLAIMED = 3;
 
 const BUNFIG = resolve(import.meta.dir, "bunfig.toml");
 
+interface StageCommand {
+  argv: string[];
+  model?: string | null;
+}
+
 /**
  * The drive command a record starts, under the same trusted startup as this
  * wrapper: the documented pass command of the record's vendor, under the
@@ -207,43 +216,56 @@ const BUNFIG = resolve(import.meta.dir, "bunfig.toml");
  * pass carries the extra words the record keeps; with none, `--pass-args ''`
  * keeps `drive.ts` from adding any it reads later.
  */
-function driveCommand(record: LaunchRecord, script: string): string[] {
+function driveCommand(record: LaunchRecord, script: string): StageCommand {
   const pr = String(record.pr);
   const deadline = record.passTimeoutSec;
   const settleTree =
     record.redrive?.uncleanTree === true ||
     (record.rearmLabel != null && record.facts.includes(", exit 12,"));
   const words = admissionWords(record);
-  const pass = passCommand(
+  const rawPass = passCommand(
     record.vendor,
     pr,
     record.codexBypass === true,
     words,
   );
+  const defaultModel = record.provider?.model;
+  const command =
+    defaultModel === undefined
+      ? rawPass
+      : withHarnessModel(rawPass, defaultModel);
+  const resolved =
+    harnessNamed(record.vendor)?.parseProviderModel !== undefined
+      ? effectivePassAt(command, undefined, "rearm", record.provider?.provider)
+      : { argv: command };
+  const pass = resolved.argv;
   const pinned = !readsLaunchArgs(record) && words.length === 0;
   if (settleTree)
     pass[pass.length - 1] +=
       "\nThe original tree holds uncommitted work. Inspect it: commit and push edits that belong to this change, or discard edits only when they are known disposable. Stop if ownership is unclear. Settle the existing tree before reporting convergence.";
-  return [
-    process.execPath,
-    "--no-env-file",
-    `--config=${BUNFIG}`,
-    script,
-    pr,
-    ...(record.action === "takeover" ? ["--take-over"] : []),
-    // A re-arm a person asked for (their request label): a drive stopped on
-    // its round budget is granted one more instead of stopping on its first
-    // check. The steward's and the tick's re-drives never renew it.
-    ...(record.rearmLabel != null ? ["--rearm-budget"] : []),
-    "--bots-only",
-    ...(settleTree ? ["--settle-worktree"] : []),
-    ...(pinned ? ["--pass-args", ""] : []),
-    ...(typeof deadline === "number"
-      ? ["--pass-timeout", String(deadline)]
-      : []),
-    "--",
-    ...pass,
-  ];
+  return {
+    ...resolved,
+    argv: [
+      process.execPath,
+      "--no-env-file",
+      `--config=${BUNFIG}`,
+      script,
+      pr,
+      ...(record.action === "takeover" ? ["--take-over"] : []),
+      // A re-arm a person asked for (their request label): a drive stopped on
+      // its round budget is granted one more instead of stopping on its first
+      // check. The steward's and the tick's re-drives never renew it.
+      ...(record.rearmLabel != null ? ["--rearm-budget"] : []),
+      "--bots-only",
+      ...(settleTree ? ["--settle-worktree"] : []),
+      ...(pinned ? ["--pass-args", ""] : []),
+      ...(typeof deadline === "number"
+        ? ["--pass-timeout", String(deadline)]
+        : []),
+      "--",
+      ...pass,
+    ],
+  };
 }
 
 /** Only a launch bound to a person's re-arm request can clear resolved parks. */
@@ -283,17 +305,27 @@ const USAGE_CHARS = 600;
  * working directory by now), or an interactive pickup an earlier release
  * recorded. Throws when the pass's permission settings do not read.
  */
-function stageArgv(record: LaunchRecord, stewardRuntime?: string): string[] {
-  // `drive.pass_args` is Claude Code's: a Codex pass never reads it, so a bad value cannot stop one.
-  const claudeWords = (): readonly string[] =>
-    readsLaunchArgs(record) ? configuredPassArgs().words : [];
-  if (record.action === "steward")
-    return stewardPassArgv(record, claudeWords(), stewardRuntime);
+export function stageCommand(
+  record: LaunchRecord,
+  stewardRuntime?: string,
+): StageCommand {
   if (isDrive(record)) return driveCommand(record, driveScript());
-  if (record.action === "followup")
-    return followupPassArgv(record, claudeWords());
-  if (!isInteractive(record)) return pickupPassArgv(record, claudeWords());
-  return sessionArgv(record);
+  if (isInteractive(record)) return { argv: sessionArgv(record) };
+  // Only a harness that reads the host's pass args at launch needs this read.
+  const words = readsLaunchArgs(record) ? configuredPassArgs().words : [];
+  const stage =
+    record.action === "steward" || record.action === "followup"
+      ? record.action
+      : "pickup";
+  const argv =
+    stage === "steward"
+      ? stewardPassArgv(record, words, stewardRuntime)
+      : stage === "followup"
+        ? followupPassArgv(record, words)
+        : pickupPassArgv(record, words);
+  return harnessNamed(record.vendor)?.parseProviderModel !== undefined
+    ? effectivePassAt(argv, undefined, stage, record.provider?.provider)
+    : { argv };
 }
 
 /** How the wrapper runs a record's stage: its own pass under its deadline, its last question kept; a drive with the end of its error output kept; anything else as it is. */
@@ -510,9 +542,9 @@ async function runStageIn(
       return 2;
     }
   }
-  let argv: string[];
+  let command: StageCommand;
   try {
-    argv = stageArgv(record, stewardRuntime);
+    command = stageCommand(record, stewardRuntime);
   } catch (error) {
     console.error(`jig dispatch run: ${failureText(error)}; not starting`);
     recordExit(id, { at: currentIso(), code: 2, signal: null });
@@ -521,7 +553,7 @@ async function runStageIn(
     return 2;
   }
   const ran = await runStage(
-    argv,
+    command.argv,
     record.workspace.path,
     // The tab's own command is this wrapper; the drive it runs is not. What
     // it starts is a session the line started, named by its launch record.
@@ -549,6 +581,7 @@ async function runStageIn(
       secrets: providerLaunch.stageSecrets(record),
     },
   );
+  if (command.model !== undefined) ran.model = command.model;
   return finishRun(id, record, providerLaunch.redactedRan(ran, record));
 }
 

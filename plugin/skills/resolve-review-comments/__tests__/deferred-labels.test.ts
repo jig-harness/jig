@@ -333,3 +333,105 @@ describe("the labels a deferred finding is filed with", () => {
     ).toEqual({ labels: ["pr-followup"] });
   });
 });
+
+describe("a required category", () => {
+  const areas: Taxonomy = {
+    ...taxonomy(false),
+    categories: [
+      {
+        id: "area",
+        prefix: "area:",
+        labels: ["area:ui", "area:server"],
+        open: null,
+        max: null,
+        recommended: false,
+        required: true,
+        notRequiredOn: ["epic"],
+        requires: [],
+        fieldOnly: false,
+      },
+    ],
+  };
+  const catalog: CatalogSource = {
+    catalog: parseCatalog({
+      areas: {
+        web: {
+          paths: ["web/**"],
+          tracker: { labels: ["Area:UI", "repo:web"] },
+        },
+        served: {
+          paths: ["web/served/**"],
+          tracker: { labels: ["area:server"] },
+        },
+        docs: { paths: ["docs/**"] },
+      },
+    }),
+  };
+  const labelsFor = (path: string, present: string[] = []) =>
+    entryLabels("pr-followup", { path }, areas, () => catalog, present);
+
+  test("takes every label of it the file's areas carry, as the taxonomy spells them", () => {
+    expect(labelsFor("web/served/a.ts")).toEqual({
+      labels: ["pr-followup", "area:ui", "area:server"],
+    });
+  });
+
+  test("is met by a label the entry already has", () => {
+    expect(labelsFor("docs/a.md", ["area:ui"])).toEqual({
+      labels: ["pr-followup", "area:ui"],
+    });
+  });
+
+  test("is not asked of a type its not_required_on lists", () => {
+    expect(
+      entryLabels(
+        "pr-followup",
+        { path: "docs/a.md" },
+        areas,
+        () => catalog,
+        [],
+        "epic",
+      ),
+    ).toEqual({ labels: ["pr-followup"] });
+  });
+
+  test("spells an open category's prefix as the taxonomy does", () => {
+    const open: Taxonomy = {
+      ...areas,
+      categories: areas.categories.map((c) => ({
+        ...c,
+        labels: [],
+        open: /^[A-Za-z]+$/,
+      })),
+    };
+    expect(
+      entryLabels("pr-followup", { path: "web/a.ts" }, open, () => catalog),
+    ).toEqual({ labels: ["pr-followup", "area:UI"] });
+  });
+
+  test("leaves the entry to a person where what a label requires is not carried", () => {
+    const requiring: Taxonomy = {
+      ...areas,
+      categories: areas.categories.map((c) => ({
+        ...c,
+        requires: ["frontend"],
+      })),
+    };
+    expect(
+      entryLabels(
+        "pr-followup",
+        { path: "web/a.ts" },
+        requiring,
+        () => catalog,
+      ),
+    ).toEqual({
+      why: "it lacks an area label: it requires 'frontend' beside it, which no area covering web/a.ts (web) carries",
+    });
+  });
+
+  test("leaves the entry to a person where no area carries one, naming it", () => {
+    expect(labelsFor("docs/a.md")).toEqual({
+      why: "it lacks an area label: no area covering docs/a.md (docs) carries one",
+    });
+  });
+});

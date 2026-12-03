@@ -1,0 +1,50 @@
+# Each issue, as it is opened (file-issue's `check-fields.ts check --issue`,
+# plugin/skills/file-issue/README.md, "The check at opening"): one that lacks
+# a type, a priority, a size or a label of a group or category the taxonomy
+# requires is moved to triage with a comment naming what it lacks. It covers
+# every way an issue is filed, the forge's own command and the issue forms
+# included, which the tracker scripts' filing check never sees. The weekly
+# sweep (issue-fields.yml) stays: it finds what lost a field later. An issue
+# created with a workflow's own token triggers no run.
+#
+# Anyone can open an issue, so the run takes only the issue's number from the
+# event, never its title or body, runs the default branch's code, and holds
+# the workflow's own token and no other secret. Its log and summary print the
+# key and what is missing. Nothing is installed.
+name: issue-opened
+on:
+  issues:
+    types: [opened]
+permissions:
+  contents: read
+concurrency:
+  group: issue-opened-${{ github.event.issue.number }}
+  cancel-in-progress: false
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    # Two minutes of settling, two writes and the setup.
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: jdx/mise-action@6612f0ef07ed2a736cd1e00a94a065522dd41195 # v5.2.5
+      - name: Check the issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          # The HTTPS transport reads GitHub's Retry-After, which `gh` does
+          # not report.
+          JIG_GITHUB_GRAPHQL_URL: https://api.github.com/graphql
+          ISSUE_NUMBER: ${{ github.event.issue.number }}
+        # A filing sets some fields just after it creates the issue, so an
+        # incomplete one is read again for two minutes before it is judged.
+        run: |
+          status=0
+          bun plugin/skills/file-issue/scripts/check-fields.ts check --issue "#$ISSUE_NUMBER" --settle 120 --yes > "$RUNNER_TEMP/check.txt" || status=$?
+          cat "$RUNNER_TEMP/check.txt"
+          { echo '```text'; cat "$RUNNER_TEMP/check.txt"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          exit "$status"

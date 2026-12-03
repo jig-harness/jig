@@ -308,7 +308,7 @@ export const DISPATCHER: RecordKind[] = [
     table: "provider_pass",
     version: 1,
     meaning:
-      "Each launch on a provider account: what it reserved against its account's daily spend cap when it was admitted, and what it cost when it ended (reported, priced from configuration, flat for a flat-rate plan, or unknown and counted at its reservation), on the account's date in the cap's time zone, with its stage, item, repository, model and tokens. Admission reads an account's day from it, and `jig budget` reports it; kept for 8 days.",
+      "Each launch on a provider account: what it reserved against its account's daily spend cap when it was admitted, and what it cost when it ended (reported, priced from configuration, flat for a flat-rate plan, or unknown and counted at its reservation, beside any cost some of its requests reported), on the account's date in the cap's time zone, with its stage, item, repository, model and tokens. Admission reads an account's day from it, and `jig budget` reports it; kept for 8 days.",
   },
   plain(
     "machine",
@@ -449,6 +449,16 @@ export const DISPATCHER: RecordKind[] = [
 ];
 
 export const MACHINE: RecordKind[] = [
+  {
+    name: "provider-skill-definition",
+    medium: "machine",
+    owner: "dispatch/lib/provider-skills.ts",
+    at: "<provider config_dir>/<skills directory>/<skill>/SKILL.md",
+    markers: ["jig-provider-skill"],
+    version: 0,
+    meaning:
+      "A skill definition copied from the installed plugin into a provider profile. The launch wrapper refreshes current definitions and removes obsolete copies carrying this marker.",
+  },
   {
     name: "hub-host-report-checkpoint",
     medium: "machine",

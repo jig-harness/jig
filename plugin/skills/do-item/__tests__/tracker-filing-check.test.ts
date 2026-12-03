@@ -119,7 +119,7 @@ describe("the filing check inside createIssue", () => {
       'refused: refused to file an issue with no priority: every issue is filed with its type, priority and size, so give "type", "priority" (1 to 4) and "size" in the issue tracker.ts create reads (an epic needs no size)',
     );
     expect(await refusal(issue({ labels: [] }, ["size"]))).toBe(
-      'refused: refused to file an issue with no size and no repo label: every issue is filed with its type, priority and size, so give "type", "priority" (1 to 4) and "size" in the issue tracker.ts create reads (an epic needs no size) and a label of each required group of the label taxonomy',
+      'refused: refused to file an issue with no size and no repo label: every issue is filed with its type, priority and size, so give "type", "priority" (1 to 4) and "size" in the issue tracker.ts create reads (an epic needs no size) and a label of each required group and category of the label taxonomy',
     );
     expect(filed).toEqual([]);
     expect(await t.createIssue(issue({}))).toEqual({
@@ -211,4 +211,27 @@ it("defers taxonomy refusal until filing and preserves reads", async () => {
   expect(await t.listLabels()).toEqual([]);
   expect(read).toBe(1);
   await expect(t.createIssue(issue({}))).rejects.toThrow("bad taxonomy");
+});
+
+it("asks a category by the labels the adapter files, not the draft's", () => {
+  const areas = lintTaxonomy({
+    version: 1,
+    types: [{ id: "bug" }, { id: "epic" }],
+    statuses: [{ id: "triage" }],
+    categories: [
+      {
+        id: "area",
+        prefix: "area:",
+        required: true,
+        not_required_on: ["epic"],
+        labels: [{ id: "web" }],
+      },
+    ],
+  }).taxonomy;
+  expect(
+    incompleteness(issue({ labels: ["epic"] }), facets, areas, {
+      labels: [],
+      nativeType: "Task",
+    }),
+  ).toEqual(["area"]);
 });

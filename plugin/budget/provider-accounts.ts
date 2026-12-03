@@ -3,8 +3,8 @@
  * its day's spend against its daily cap (in the cap's time zone), the passes
  * it paid for and its costliest stages, read from the budget record
  * (`shared/outbound/provider-budget.ts`). A pass still running counts at its
- * reservation, and one whose cost is unknown at the reservation it kept, as
- * admission counts them. A flat-rate account has no cap: its passes are
+ * reservation, and one whose cost is unknown at the reservation it kept plus
+ * any cost it did report, as admission counts them. A flat-rate account has no cap: its passes are
  * counted, not priced. An OpenCode Go account adds its usage windows as the
  * last launch's wrapper read them (`dispatch/lib/usage-windows.ts`): each
  * window's percent and reset, and the last read's failure.
@@ -64,11 +64,11 @@ export interface ProviderAccountSpend {
   usage: UsageReading | null;
 }
 
-/** What one row counts on its day: its known cost, else its reservation. */
+/** What one row counts on its day: its known cost, else its reservation; an unknown cost counts both its reservation and its reported part. */
 function counted(pass: ProviderPass): number {
-  return pass.source === "reserved" ||
-    pass.source === "unknown" ||
-    pass.costMicros === null
+  if (pass.source === "unknown")
+    return pass.reservedMicros + (pass.costMicros ?? 0);
+  return pass.source === "reserved" || pass.costMicros === null
     ? pass.reservedMicros
     : pass.costMicros;
 }
@@ -113,10 +113,7 @@ function accountSpend(
     zone,
     capMicros: cap === null ? null : microsOf(cap.daily),
     usedMicros: passes.reduce((sum, p) => sum + counted(p), 0),
-    spentMicros: ended.reduce(
-      (sum, p) => sum + (p.source === "unknown" ? 0 : (p.costMicros ?? 0)),
-      0,
-    ),
+    spentMicros: ended.reduce((sum, p) => sum + (p.costMicros ?? 0), 0),
     passes: ended.length,
     unknown: ended.filter((p) => p.source === "unknown").length,
     estimated: ended.filter((p) => p.source === "priced").length,

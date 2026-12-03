@@ -4,16 +4,24 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readFileSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { dirname, join, resolve } from "node:path";
+import { harnessNamed } from "../../shared/agent-harness/index.ts";
 import { type LaunchRecord, writeRecord } from "../lib/launches.ts";
 import type { MachineAccount } from "../lib/machine-config.ts";
 import { providerIdentity } from "../lib/provider-account.ts";
 import {
+  MANAGED_SKILL_MARKER,
+  materializeProviderSkills,
+} from "../lib/provider-skills.ts";
+import {
   claimAccountDirectory,
+  materializeProviderPinFiles,
   OWNED_MARKER,
   removeLaunchTranscripts,
   sweepProviderTranscripts,
@@ -198,5 +206,103 @@ describe("at a tick", () => {
       expect(existsSync(join(busy, path))).toBe(true);
       expect(existsSync(join(subscription.configDir, path))).toBe(true);
     }
+  });
+});
+
+describe("OpenCode's isolated skills", () => {
+  const skillDirectory = "config/opencode/skills";
+
+  it("installs current skill definitions in a claimed account and retains them and the policies during a sweep", async () => {
+    const root = temp();
+    const configDir = join(root, "profile");
+    const configured = account(configDir);
+    if (configured.provider === undefined)
+      throw new Error("expected a provider account");
+    const openCode: MachineAccount = {
+      ...configured,
+      vendor: "opencode",
+      provider: {
+        ...configured.provider,
+        harness: "opencode",
+      },
+    };
+    expect(claimAccountDirectory(configDir)).toBe(true);
+    const pins =
+      harnessNamed("opencode")?.environment.providerPinFiles("openrouter");
+    if (pins == null) throw new Error("expected OpenCode policies");
+    expect(materializeProviderPinFiles(configDir, pins)).toBe(true);
+    expect(materializeProviderSkills(configDir, skillDirectory).ok).toBe(true);
+
+    const skills = join(configDir, skillDirectory);
+    for (const name of [
+      "drive-pr",
+      "do-item",
+      "followup",
+      "steward",
+      "resolve-review-comments",
+      "resolve-conflicts",
+    ]) {
+      const definition = readFileSync(join(skills, name, "SKILL.md"), "utf8");
+      expect(definition).toStartWith(`---\nname: ${name}\n`);
+      expect(definition).toContain(
+        resolve(import.meta.dir, "../../skills", name),
+      );
+    }
+    const driveSkill = join(skills, "drive-pr/SKILL.md");
+    const original = readFileSync(driveSkill, "utf8");
+    writeFileSync(driveSkill, `stale${MANAGED_SKILL_MARKER}`);
+    expect(materializeProviderSkills(configDir, skillDirectory).ok).toBe(true);
+    expect(readFileSync(driveSkill, "utf8")).toBe(original);
+
+    const obsolete = join(skills, "retired/SKILL.md");
+    const personal = join(skills, "custom/SKILL.md");
+    mkdirSync(dirname(obsolete), { recursive: true });
+    mkdirSync(dirname(personal), { recursive: true });
+    writeFileSync(obsolete, `---\nname: retired\n---\n${MANAGED_SKILL_MARKER}`);
+    writeFileSync(personal, "---\nname: custom\n---\n");
+    expect(materializeProviderSkills(configDir, skillDirectory).ok).toBe(true);
+    expect(existsSync(obsolete)).toBe(false);
+    expect(existsSync(personal)).toBe(true);
+
+    const store = "data/opencode/opencode.db";
+    place(configDir, [store]);
+    expect(await sweepProviderTranscripts([openCode], root)).toEqual([
+      "router",
+    ]);
+    expect(existsSync(join(configDir, store))).toBe(false);
+    expect(readFileSync(driveSkill, "utf8")).toBe(original);
+    const pin = "config/opencode/opencode.json";
+    const policy = pins[pin];
+    if (policy === undefined)
+      throw new Error("expected global OpenCode policy");
+    expect(readFileSync(join(configDir, pin), "utf8")).toBe(policy);
+    expect(existsSync(join(configDir, ".agents/skills"))).toBe(false);
+  });
+
+  it("refuses to replace the operator's own definition under a Jig skill's name", () => {
+    const configDir = join(temp(), "profile");
+    expect(claimAccountDirectory(configDir)).toBe(true);
+    const own = join(configDir, skillDirectory, "drive-pr/SKILL.md");
+    mkdirSync(dirname(own), { recursive: true });
+    writeFileSync(own, "---\nname: drive-pr\n---\nmine\n");
+    expect(materializeProviderSkills(configDir, skillDirectory)).toMatchObject({
+      ok: false,
+      failure: { reason: expect.stringContaining("drive-pr/SKILL.md") },
+    });
+    expect(readFileSync(own, "utf8")).toBe("---\nname: drive-pr\n---\nmine\n");
+  });
+
+  it("refuses an unclaimed profile and a symlink out of a claimed profile", () => {
+    const root = temp();
+    const configDir = join(root, "profile");
+    expect(materializeProviderSkills(configDir, skillDirectory).ok).toBe(false);
+    expect(claimAccountDirectory(configDir)).toBe(true);
+    const external = join(root, ".agents/skills");
+    mkdirSync(external, { recursive: true });
+    const isolated = join(configDir, "config/opencode");
+    mkdirSync(isolated, { recursive: true });
+    symlinkSync(external, join(isolated, "skills"), "junction");
+    expect(materializeProviderSkills(configDir, skillDirectory).ok).toBe(false);
+    expect(existsSync(join(external, "drive-pr"))).toBe(false);
   });
 });

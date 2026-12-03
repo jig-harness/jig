@@ -146,6 +146,29 @@ describe("a pass's cost", () => {
     });
   });
 
+  test("where only some requests reported a cost, the price covers the other tokens alone", () => {
+    const usage = {
+      inputTokens: 1_400_000,
+      outputTokens: 40_000,
+      model: "m",
+      costUsd: null,
+      partlyReported: {
+        costUsd: 5,
+        unpricedInputTokens: 400_000,
+        unpricedOutputTokens: 40_000,
+      },
+    };
+    expect(
+      passCost(usage, "pay-per-token", [{ id: "m", price: PRICE }]),
+    ).toEqual({ costMicros: 6_800_000, source: "priced", estimated: true });
+    expect(passCost(usage, "pay-per-token", [{ id: "m" }])).toEqual({
+      costMicros: null,
+      source: "unknown",
+      estimated: false,
+      reportedMicros: 5_000_000,
+    });
+  });
+
   test("every pass has a ledger row under its provider, its account's hash and its stage", () => {
     const path = store();
     const at = parseMs("2026-11-29T10:15:00Z");
@@ -309,6 +332,37 @@ describe("the day's spend", () => {
       model: "m",
     });
     expect(launchPass("d", path)).toBeNull();
+  });
+
+  test("an unknown cost keeps the reservation beside what the pass did report", () => {
+    const path = store();
+    const at = parseMs("2026-11-29T10:00:00Z");
+    reservePass(
+      { ...reservation, launch: "part", reservedMicros: 2_000_000, at },
+      path,
+    );
+    settlePass(
+      {
+        launch: "part",
+        costMicros: 10_000_000,
+        source: "unknown",
+        model: "m",
+        inputTokens: 1,
+        outputTokens: 1,
+        zone: "UTC",
+        at,
+      },
+      { ...reservation, launch: "part", reservedMicros: 0 },
+      path,
+    );
+    const spend = daySpend(ACCOUNT, "2026-11-29", path);
+    expect(spend).toMatchObject({
+      spentMicros: 10_000_000,
+      retainedMicros: 2_000_000,
+      unknown: 1,
+    });
+    expect(usedMicros(spend)).toBe(12_000_000);
+    expect(meanPassCost(ACCOUNT, path)).toBeNull();
   });
 
   test("a pass counts on the day it ends, and a launch with no reservation still gets its row", () => {

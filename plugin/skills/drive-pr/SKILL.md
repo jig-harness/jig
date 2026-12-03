@@ -629,8 +629,12 @@ named as that setting's; one that names no model is reported as none), the
 prints carries it. A Codex pass (`codex …`) runs on its own `-m`, else the
 standard tier of `routing.models.codex` (by default `terra`), added after
 `exec` as the model the family names (`gpt-5.6-terra`); `drive.pass_model`
-is Claude Code's and is not read for it. `--pass-model` overrides either
-vendor's model; a Codex tier or family alias resolves through
+is Claude Code's and is not read for it. An OpenCode pass uses its own
+`-m` or `--model`, which a dispatched drive sets from its account default
+when one is configured. Otherwise the drive uses the first OpenCode
+standard-tier routing cell that matches the account's pinned provider,
+checking the stage before the all-stages table. `--pass-model` overrides a
+registered harness's model. A Codex tier or family alias resolves through
 `routing.models.codex` to its model. A drive the dispatcher starts runs as
 the `rearm` stage (`DRIVE_PR_ROUTING_STAGE`): each of those tiers resolves
 through the `rearm` row of `routing.stages` first, and with no
@@ -1560,8 +1564,7 @@ only on a host that set `drive.codex_bypass`, and the host's
 sandbox mode when present, or `inherited` only when neither it nor the bypass
 is present. An OpenCode session arms OpenCode's pass command, in the
 background and never in a tab (whose fresh shell would drop its provider
-account's pin), on the model OpenCode chooses unless `--pass-model` names
-one, with `--auto` only on a host that set `drive.codex_bypass`, and with
+account's pin). It uses the pass model precedence above, with `--auto` only on a host that set `drive.codex_bypass`, and with
 no extra words (`--pass-args`'s words are refused). In any other agent
 tool, do not arm:
 `arm-drive.ts` answers `print` with Claude Code's command, so print it, say

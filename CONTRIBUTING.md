@@ -190,9 +190,12 @@ as below), the issue as JSON on standard input with its `type`, `priority`
 and `size`. Both write through the tracker interface, which refuses an
 issue without a type, a priority or a size (an epic needs no size), naming
 what it lacks. An issue filed with `gh issue create` by hand skips that
-check: it reaches the pools as a labelling gap, and the weekly
-`issue-fields` workflow (`/jig:file-issue`'s sweep) moves it back to triage
-with a comment naming what it lacks. That workflow reads the stores with
+check: the `issue-opened` workflow reads it again for two minutes once its
+run has started, and moves one still lacking a facet or a required label to
+triage with a comment naming what it lacks, unless it is started, closed or
+already in triage. The weekly `issue-fields` workflow
+(`/jig:file-issue`'s sweep) catches one that loses a facet later. That
+workflow reads the stores with
 its own token, which a maintainer's local run does not stand for: after a
 change of where Jig keeps a facet, run it from main
 (`gh workflow run issue-fields.yml --ref main`) and read its log. A maintainer picks

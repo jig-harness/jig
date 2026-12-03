@@ -89,6 +89,7 @@ export async function settleReleaseHandoff({
       launch.slice("shared:".length),
       config,
       repo.path,
+      settings.value.releaseItemLabels,
     );
     const item = await ensureReleaseItem(
       tracker,
@@ -120,6 +121,7 @@ function releaseIssue(
   source: string,
   config: TrackerConfig,
   root: string,
+  labels: string[],
 ): NewIssue {
   const facets = facetsOf(config, root);
   const type = !usable(facets.type)
@@ -136,7 +138,7 @@ function releaseIssue(
     ...type,
     priority: 2,
     ...(usable(facets.size) ? { size: "small" } : {}),
-    labels: [],
+    labels,
   };
 }
 

@@ -50,14 +50,13 @@ per-run ceiling is not handed to the harness as its own limit, and a pass
 over it raises no need; Codex's provider refusals inside a drive's pass are
 not read by the drive; the low-quota forecast of a cap is not raised; and
 refusing a route whose model the account's `models` lacks is not enforced.
-OpenCode keeps its sessions in a database, not a transcript file per
-session, so its usage and refusals are read from the events a pass prints.
-A launch's end does not hand those events to the cost reading yet, so an
-OpenCode pass's cost is unknown; a drive does not read them, so a refusal
-inside an OpenCode drive's pass parks nothing; the usage windows of a
-flat-rate plan other than OpenCode Go are not read; a drive's OpenCode passes do not apply the `routing.models`
-row; and a session's content stays in the account's database until the
-idle sweep, not only until its launch ends.
+OpenCode keeps its sessions in a database. Jig reads usage and refusals
+from the events an OpenCode launch prints. A refusal read from a drive's
+events parks the account when the drive exits with a failure. Jig does not
+read the usage windows of a flat-rate plan other than OpenCode Go, and the
+session's content stays in the account's database until the idle sweep.
+An OpenCode pass's cost remains unknown, and a drive's OpenCode passes do
+not apply the `routing.models` row.
 
 ## How it works
 
@@ -94,6 +93,7 @@ unknown key in the file is.
 | `spend_cap.daily` | decimal US dollars, as a string | required for `pay-per-token` | The day's [spend cap](#the-spend-cap) |
 | `spend_cap.per_run` | decimal US dollars, as a string | none | The ceiling of one pass |
 | `spend_cap.timezone` | a time zone name such as `Europe/Amsterdam` | `UTC` | Where the day starts |
+| `model` | string | none | Optional model for dispatched passes. For OpenCode, use `<provider>/<model>` with an optional `#<variant>`, matching the account’s provider. |
 | `models` | list of `{id, price}` | none: any model the harness accepts | The models the account may run. Planned: a launch whose route names a model outside a given list is refused with that reason; today a pass on another model is priced only by its own entry and otherwise counts at its reservation. Where the provider reports no cost, `price.input` and `price.output` give what each costs in dollars per million tokens |
 | `config_dir` | absolute path | `~/.local/state/jig/harness/<name>` | The directory the harness runs with: its own state, and none of the host's configuration of that harness |
 | `max_per_account` | whole number | 2 | Slots, as today |
@@ -246,6 +246,23 @@ repository `CLAUDE.md` files where no `AGENTS.md` sits beside them), while
 `AGENTS.md` and skills stay read. A launch also removes `PWD`, which
 OpenCode would read in place of the worktree `current_dir()` it starts in.
 
+**OpenCode models and skills.** For a dispatched drive, an explicit
+`--pass-model` takes precedence over the pass command's own `-m` or
+`--model`. Jig can set the command's model from the account's `model`.
+Without one, the drive uses the standard model configured for the rearm
+stage or the repository when it matches the account's provider. Pickup,
+follow-up and steward launches can use the account model when their routing
+has no model for the selected provider. When OpenCode's usage events omit
+the model, the spend record keeps the model Jig passed to OpenCode.
+
+The wrapper refreshes the installed Jig skill definitions beneath
+`config/opencode/skills` in the claimed account directory before launch.
+OpenCode discovers names such as `drive-pr` there. The definitions point to
+the installed plugin for scripts and references. Refresh also removes
+retired Jig definitions. A definition under a Jig skill's
+name that Jig did not write stops the launch, and is left as it is. The
+account's skills and provider policy stay across idle session sweeps.
+
 **What the invariant does not cover.** It holds for the environment a launch
 starts with. Once the harness runs, it also reads the checkout's own
 settings: Claude Code's `.claude/settings.json` `env` block, or a trusted
@@ -394,7 +411,8 @@ subscription account has neither: its limit is the vendor's.
 - **What counts.** The day's spend, kept in the budget record, is the cost of
   every pass that ended that day with a reported cost, plus the reservations
   of the passes running now (on whichever day they were taken), plus the full reservation retained for a pass that
-  ended with no report or with an unknown cost. A pass counts on the day it
+  ended with no report or with an unknown cost, beside any cost some of its
+  requests reported. A pass counts on the day it
   ends. The [ledger](outbound-calls.md#model-providers)
   holds the same costs as hourly totals for reports, and each pass's own cost
   is on its launch record.
