@@ -9,6 +9,7 @@ release: patch
   the launch never started and ended as died otherwise. Before, the claim
   stayed open after the record was removed, so `jig ask` still named it as the
   drive's holder and `jig send … rearm` refused until a later `--apply` tick
-  ended it, or for good when no tick read that pull request. A claim the forge
-  does not let it settle is named, and the command exits `4`; this host's next
-  `--apply` tick that reads the pull request ends it.
+  ended it, or for good when no tick read that pull request. A record that
+  does not read is settled from its row's repository, stage and pull request.
+  A claim the forge does not let it settle is named, and the command exits
+  `4`; this host's next `--apply` tick that reads the pull request ends it.

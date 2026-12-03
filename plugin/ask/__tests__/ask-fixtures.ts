@@ -31,6 +31,13 @@ const fs = require("node:fs");
 const F = process.env.ASK_FAKE_DIR;
 const args = process.argv.slice(2);
 fs.appendFileSync(F + "/gh-calls.log", args.join(" ") + "\\n");
+// The login a write acts as: user.json's, as gh prints it with --jq .login, after the headers when --include asks for them.
+if (args[0] === "api" && args[1] === "user" && args[2] === "--jq" && args.includes("--include")) {
+  const file = F + "/api/user.json";
+  if (!fs.existsSync(file)) { process.stdout.write("HTTP/2.0 404 Not Found\\r\\n\\r\\n{}"); process.exit(1); }
+  process.stdout.write("HTTP/2.0 200 OK\\r\\n\\r\\n" + JSON.parse(fs.readFileSync(file, "utf8")).login + "\\n");
+  process.exit(0);
+}
 // A paged read is sent a page at a time with --include after its path, as the shared records' listing is.
 const paged = args[0] === "api" && args.length === 3 && args[2] === "--include";
 if (args[0] === "api" && (args[1] === "-i" || paged)) {

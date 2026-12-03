@@ -10,9 +10,11 @@
  * A launch that never started (pending, every attempt answered as not
  * started) withdraws its claims, as a claim that loses its attempt does; any
  * other ends them as died, as the tick ends the claim of a record that is
- * gone. A claim another host made is never touched, and a record whose stage
- * makes no shared claim (a pickup's is the tracker's, a steward pass's none)
- * settles nothing.
+ * gone. A record that does not read is settled from its row's own columns
+ * (repository, stage, pull request), as one that may have run. A claim
+ * another host made is never touched, and a record whose stage makes no
+ * shared claim (a pickup's is the tracker's, a steward pass's none) settles
+ * nothing.
  */
 import { currentIso } from "../../shared/time.ts";
 import {
@@ -24,10 +26,11 @@ import {
   type SharedStage,
 } from "../../shared/records/shared.ts";
 import { forgeShared } from "../../shared/records/shared-forge.ts";
-import { resolveLogin } from "../../skills/drive-pr/scripts/lib/state/ledger-forge.ts";
+import { readLogin } from "../../skills/drive-pr/scripts/lib/state/ledger-forge.ts";
 import { stateRoot } from "../receipts.ts";
-import { isDrive, type LaunchRecord, type LaunchState } from "./launches.ts";
-import { hostOf } from "./shared-launches.ts";
+import type { InspectedRow, LaunchRecord } from "./launches.ts";
+import { hostOf, ownRecordClaims, stageOf } from "./shared-launches.ts";
+import { stateDb } from "./state.ts";
 
 /** How long each forge call of the settle may take: a person waits on the command. */
 const CLEAR_CALL_SEC = 10;
@@ -54,36 +57,60 @@ export interface ClearedForge {
   host?: string;
 }
 
-/** The stage whose shared claim a record makes; `null` for one that makes none. */
-function stageOf(record: LaunchRecord): SharedStage | null {
-  if (isDrive(record)) return "drive";
-  return record.action === "followup" ? "followup" : null;
+/** What the settle needs of a cleared launch: its record, or its row's columns when the record does not read. */
+export interface ClearedLaunch {
+  id: string;
+  repo: string;
+  stage: SharedStage;
+  pr: number;
+  /** A follow-up's own marker, as its record names it. */
+  marker: number | null;
+  /** Whether it never started: pending, with every attempt answered as not started. */
+  unstarted: boolean;
 }
 
-/** Whether the cleared launch never started: pending, with every attempt answered as not started. */
-function neverStarted(
+/** The launch whose claims a cleared row settles, read before its removal; `null` when its stage makes no shared claim. */
+export function clearedLaunch(
+  id: string,
+  row: InspectedRow,
+  root = stateRoot(),
+): ClearedLaunch | null {
+  const { record } = row;
+  if (record !== null) return fromRecord(record, row.state.kind);
+  const cols = stateDb(root)
+    .query("SELECT repo, action, pr FROM launches WHERE id = ?")
+    .get(id) as { repo: string; action: string; pr: number | null } | null;
+  const stage =
+    cols === null
+      ? null
+      : stageOf({ action: cols.action as LaunchRecord["action"] });
+  if (cols === null || stage === null || cols.pr === null) return null;
+  return {
+    id,
+    repo: cols.repo,
+    stage,
+    pr: cols.pr,
+    marker: null,
+    unstarted: false,
+  };
+}
+
+function fromRecord(
   record: LaunchRecord,
-  state: LaunchState["kind"],
-): boolean {
-  return (
-    state === "pending" && record.attempts.every((a) => a.outcome === "failed")
-  );
-}
-
-/** This host's own open claims naming the record, a hostless follow-up marker of an older release included. */
-function ownOpen(
-  claims: ReadClaim[],
-  record: string,
-  host: string,
-  stage: SharedStage,
-): ReadClaim[] {
-  return claims.filter(
-    (c) =>
-      open(c) &&
-      c.says.value.record === record &&
-      (c.says.value.host === host ||
-        (stage === "followup" && c.says.value.host === null)),
-  );
+  state: InspectedRow["state"]["kind"],
+): ClearedLaunch | null {
+  const stage = stageOf(record);
+  if (stage === null || record.pr === null) return null;
+  return {
+    id: record.id,
+    repo: record.repo,
+    stage,
+    pr: Number(record.pr),
+    marker: record.action === "followup" ? record.marker : null,
+    unstarted:
+      state === "pending" &&
+      record.attempts.every((a) => a.outcome === "failed"),
+  };
 }
 
 /** One cleared launch's settle: where it writes, as which host, and what it did so far. */
@@ -95,60 +122,77 @@ interface Settle {
 }
 
 /**
- * Settle this host's own open claims of a launch record just cleared;
- * `null` when the record's stage makes no shared claim. Never throws: a read
- * or write the forge refuses is named in `unsettled`.
+ * Settle this host's own open claims of a launch just cleared. Never throws:
+ * a read or write the forge refuses is named in `unsettled`.
  */
 export async function settleClearedClaims(
-  record: LaunchRecord,
-  state: LaunchState["kind"],
+  launch: ClearedLaunch,
   root = stateRoot(),
   forge: ClearedForge = {},
-): Promise<ClearedClaims | null> {
-  const stage = stageOf(record);
-  if (stage === null || record.pr === null) return null;
-  const pr = Number(record.pr);
-  const s: Settle = {
-    records: forge.records ?? (await forgeRecords()),
-    host: forge.host ?? hostOf(root),
-    target: { repo: record.repo, pr },
-    done: { stage, pr, ended: [], released: [], unsettled: [] },
+): Promise<ClearedClaims> {
+  const { stage, pr } = launch;
+  const done: ClearedClaims = {
+    stage,
+    pr,
+    ended: [],
+    released: [],
+    unsettled: [],
   };
-  const read = await s.records.list(s.target, stage);
+  const records = forge.records ?? (await forgeRecords(done));
+  if (records === null) return done;
+  const s: Settle = {
+    records,
+    host: forge.host ?? hostOf(root),
+    target: { repo: launch.repo, pr },
+    done,
+  };
+  const read = await records.list(s.target, stage);
   if (!read.ok) {
-    s.done.unsettled.push(
+    done.unsettled.push(
       `PR #${pr}: its ${stage} claims could not be read: ${read.failure.reason}`,
     );
-    return s.done;
+    return done;
   }
   const listed = readable(read.value);
-  const mine = ownOpen(listed, record.id, s.host, stage);
-  if (!neverStarted(record, state)) {
-    for (const c of mine) await endClaim(s, c);
-    return s.done;
+  const mine = ownRecordClaims(read.value, launch.id, s.host, stage).filter(
+    open,
+  );
+  const marker = unlistedMarker(launch, listed);
+  if (launch.unstarted) {
+    const ids = mine.map((c) => c.id);
+    for (const id of marker === null ? ids : [...ids, marker])
+      await withdraw(s, id);
+    return done;
   }
-  const ids = mine.map((c) => c.id);
-  const marker = unlistedMarker(record, listed);
-  for (const id of marker === null ? ids : [...ids, marker])
-    await withdraw(s, id);
-  return s.done;
+  for (const c of mine) await endClaim(s, c);
+  if (marker !== null)
+    done.unsettled.push(
+      `PR #${pr}: marker comment ${marker} is not in the listing yet, so its end was not written`,
+    );
+  return done;
 }
 
-/** The shared records on the forge, as the login gh acts as. */
-async function forgeRecords(): Promise<SharedRecords> {
-  return forgeShared({
-    login: await resolveLogin(CLEAR_CALL_SEC),
-    timeoutSec: CLEAR_CALL_SEC,
-  });
+/** The shared records on the forge, as the login gh acts as; `null`, named in `unsettled`, when the login does not read. */
+async function forgeRecords(
+  done: ClearedClaims,
+): Promise<SharedRecords | null> {
+  const login = await readLogin(CLEAR_CALL_SEC);
+  if (!login.ok) {
+    done.unsettled.push(
+      `PR #${done.pr}: the forge login could not be read, so its claims were not read: ${login.failure.reason}`,
+    );
+    return null;
+  }
+  return forgeShared({ login: login.value, timeoutSec: CLEAR_CALL_SEC });
 }
 
 /** A follow-up's own marker the listing does not show (it can lag a marker just posted); `null` otherwise. */
 function unlistedMarker(
-  record: LaunchRecord,
+  launch: ClearedLaunch,
   listed: ReadClaim[],
 ): number | null {
-  if (record.action !== "followup" || record.marker === null) return null;
-  const marker = record.marker;
+  const { marker } = launch;
+  if (marker === null) return null;
   return listed.some((c) => c.id === marker) ? null : marker;
 }
 

@@ -12,7 +12,7 @@ import type {
 } from "../../shared/records/shared.ts";
 import type { ClearedForge } from "../lib/cleared-claims.ts";
 
-const HOST = "thishostdigest";
+export const HOST = "thishostdigest";
 
 export interface MemoryRecords {
   forge: Required<ClearedForge>;
@@ -21,6 +21,8 @@ export interface MemoryRecords {
   calls: string[];
   /** Refuse every end and release from now on. */
   refuseWrites(): void;
+  /** Refuse every listing from now on. */
+  refuseReads(): void;
 }
 
 /** A trusted claim that reads, open unless `over` gives it an end. */
@@ -60,10 +62,12 @@ export function claimOf(
 export function memoryRecords(claims: SharedClaim[] = []): MemoryRecords {
   const calls: string[] = [];
   let refusing = false;
+  let unread = false;
   const records: SharedRecords = {
     medium: "forge",
     async list(target, stage) {
       calls.push(`list ${stage} ${target.pr}`);
+      if (unread) return failed("unreadable", "the forge did not answer");
       return ok(claims.filter((c) => c.stage === stage));
     },
     async listRepository() {
@@ -75,13 +79,14 @@ export function memoryRecords(claims: SharedClaim[] = []): MemoryRecords {
     async check() {
       return failed("unreadable", "a memory record checks nothing");
     },
-    async end(_target, stage, own, end) {
+    async end(_target, stage, own, end, host) {
       calls.push(`end ${stage} ${own}`);
       if (refusing) return failed("not-written", "the forge did not answer");
       const c = claims.find((x) => x.id === own);
       if (c === undefined || !c.says.ok)
         return failed("not-own", `comment ${own} is no claim`);
-      c.says = { ok: true, value: { ...c.says.value, end } };
+      const named = host ?? c.says.value.host;
+      c.says = { ok: true, value: { ...c.says.value, end, host: named } };
       return ok(undefined);
     },
     async release(_target, own) {
@@ -102,6 +107,9 @@ export function memoryRecords(claims: SharedClaim[] = []): MemoryRecords {
     calls,
     refuseWrites: () => {
       refusing = true;
+    },
+    refuseReads: () => {
+      unread = true;
     },
   };
 }

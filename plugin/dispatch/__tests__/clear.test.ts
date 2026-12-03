@@ -14,6 +14,7 @@ import {
 import { closeStateDb, stateDb } from "../lib/state.ts";
 import {
   claimOf,
+  HOST,
   type MemoryRecords,
   memoryRecords,
 } from "./memory-shared-records.ts";
@@ -294,6 +295,7 @@ it("jig dispatch clear ends an unknown follow-up's marker, one an older release 
   });
   const c = shared.claims[0];
   expect(c?.says.ok && c.says.value.end?.state).toBe("died");
+  expect(c?.says.ok && c.says.value.host).toBe(HOST);
 });
 
 it("jig dispatch clear touches no shared record for a pickup or a steward pass", async () => {
@@ -344,4 +346,59 @@ it("jig dispatch clear names a never-started launch's claim the forge would not 
   const cleared = await run(dir, shared);
   expect(cleared.code).toBe(4);
   expect(cleared.err).toContain("claim comment 50 could not be withdrawn");
+});
+
+it("jig dispatch clear ends the claim of a record that does not read, from its row's columns", async () => {
+  const dir = root();
+  writeRecord(record(), dir);
+  stateDb(dir)
+    .query("UPDATE launches SET record = 'not json' WHERE id = ?")
+    .run(ID);
+  const shared = memoryRecords([claimOf(50, "drive", { record: ID })]);
+  const cleared = await run(dir, shared);
+  expect(cleared.code).toBe(0);
+  expect(cleared.out).toMatchObject({
+    state: "unreadable",
+    claims: { stage: "drive", pr: 7, ended: [50], released: [] },
+  });
+  expect(present(dir)).toBe(false);
+});
+
+it("jig dispatch clear ends a launch answered as started that never claimed its record, never withdrawing it", async () => {
+  const dir = root();
+  const sent = {
+    at: "2026-01-01T00:00:01.000Z",
+    outcome: "sent" as const,
+    detail: "x",
+  };
+  writeRecord(record({ workspace, attempts: [sent] }), dir);
+  const shared = memoryRecords([claimOf(50, "drive", { record: ID })]);
+  const cleared = await run(dir, shared);
+  expect(cleared.code).toBe(0);
+  expect(cleared.out).toMatchObject({
+    state: "pending",
+    claims: { ended: [50], released: [] },
+  });
+});
+
+it("jig dispatch clear names a started follow-up's marker the listing does not show yet", async () => {
+  const dir = root();
+  writeRecord(record({ action: "followup", marker: 80 }), dir);
+  claimElsewhere(dir);
+  const cleared = await run(dir, memoryRecords());
+  expect(cleared.code).toBe(4);
+  expect(present(dir)).toBe(false);
+  expect(cleared.err).toContain("marker comment 80 is not in the listing yet");
+});
+
+it("jig dispatch clear names the claims it could not read", async () => {
+  const dir = root();
+  writeRecord(record(), dir);
+  claimElsewhere(dir);
+  const shared = memoryRecords([claimOf(50, "drive", { record: ID })]);
+  shared.refuseReads();
+  const cleared = await run(dir, shared);
+  expect(cleared.code).toBe(4);
+  expect(present(dir)).toBe(false);
+  expect(cleared.err).toContain("its drive claims could not be read");
 });

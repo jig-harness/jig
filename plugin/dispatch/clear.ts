@@ -38,6 +38,8 @@ import { stateRoot, takeTickLock } from "./receipts.ts";
 import {
   type ClearedClaims,
   type ClearedForge,
+  type ClearedLaunch,
+  clearedLaunch,
   settleClearedClaims,
 } from "./lib/cleared-claims.ts";
 
@@ -72,14 +74,12 @@ export async function clearMain(
     console.error(`jig dispatch clear: ${id} is not a launch record id`);
     return 2;
   }
-  const row = await removeUnderLock(id, root);
-  if (typeof row === "number") return row;
+  const removed = await removeUnderLock(id, root);
+  if (typeof removed === "number") return removed;
+  const { row, launch } = removed;
   const state = row.record === null ? "unreadable" : row.state.kind;
-  // A record that does not read names no pull request: the tick ends its claim.
   const claims =
-    row.record === null
-      ? null
-      : await settleClearedClaims(row.record, row.state.kind, root, forge);
+    launch === null ? null : await settleClearedClaims(launch, root, forge);
   console.log(
     JSON.stringify({
       record: id,
@@ -91,11 +91,11 @@ export async function clearMain(
   return reportUnsettled(claims);
 }
 
-/** Remove the record under the tick lock; the row removed, or the exit code that refused it. */
+/** Remove the record under the tick lock; the row removed with the launch whose claims it settles, or the exit code that refused it. */
 async function removeUnderLock(
   id: string,
   root: string,
-): Promise<InspectedRow | number> {
+): Promise<{ row: InspectedRow; launch: ClearedLaunch | null } | number> {
   const lock = takeTickLock(root);
   if ("heldBy" in lock) {
     console.error(
@@ -115,6 +115,8 @@ async function removeUnderLock(
       console.error(`jig dispatch clear: ${refused}`);
       return 2;
     }
+    // Read before the removal: a record that does not read keeps its target in the row's columns.
+    const launch = clearedLaunch(id, row, root);
     if (!removeRecordIf(id, row, root)) {
       console.error(
         `jig dispatch clear: ${id} changed while it was read (a wrapper claimed it or it ended); try again`,
@@ -124,7 +126,7 @@ async function removeUnderLock(
     // A launch that never started gives its reservation back; one that may have run keeps it.
     if (row.record !== null && row.state.kind === "pending")
       giveBackLaunch(row.record);
-    return row;
+    return { row, launch };
   } finally {
     lock.release();
   }

@@ -448,7 +448,8 @@ the tick settles. Once the record is gone it settles this host's own
 shared claim of the launch on the pull request (a drive's launch claim, a
 follow-up's marker): a launch that never started withdraws it, any other
 ends it as died, so `jig ask` and `jig send … rearm` no longer read the
-launch as holding the drive. A claim the forge does not let it settle is
+launch as holding the drive; a record that does not read is settled from
+its row's repository, stage and pull request. A claim the forge does not let it settle is
 named, with exit `4`; this host's next `--apply` tick that reads the pull
 request ends it.
 
