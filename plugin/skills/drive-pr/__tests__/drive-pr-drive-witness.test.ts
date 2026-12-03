@@ -257,7 +257,9 @@ describe("drive.ts loop control", () => {
             DORMANT_ARM,
           ],
         },
-        15_000,
+        // Longer than the drive's first reads and its witness bound, and
+        // short enough to leave the drive room within the test's deadline.
+        5_000,
       );
       expectSpawnExit({ ...result, stdout: "" }, 8);
       expect(result.stderr).toContain(
