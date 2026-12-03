@@ -4,7 +4,13 @@
  * records and walls written straight into the child's state directory, and
  * polling for what the wrapper leaves behind.
  */
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  renameSync,
+  writeFileSync,
+} from "node:fs";
 import { join } from "node:path";
 import { dump } from "../../shared/yaml.ts";
 import {
@@ -78,6 +84,17 @@ export function machineFile(
       ...extra,
     }),
   );
+}
+
+/**
+ * End the running fake passes with `code`. The file appears with its content
+ * already in it: the fake polls for its existence and reads an empty file as
+ * exit 0.
+ */
+export function endPasses(w: World, code: number): void {
+  const staged = join(w.dir, "claude-exit.staged");
+  writeFileSync(staged, String(code));
+  renameSync(staged, join(w.dir, "claude-exit"));
 }
 
 /** A launch record as an earlier tick wrote it. */

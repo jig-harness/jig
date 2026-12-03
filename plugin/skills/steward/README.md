@@ -142,8 +142,10 @@ pass, and the receipt and the dashboard say which. A person can ask for a pass w
 ([the plugin README](../../README.md#telling-a-station-what-to-do)); the
 next tick starts it under the same budget and hold, or says which refused
 it. The host starts at most three steward passes an hour across its
-repositories, under account and host-load admission. It uses the complex tier's model of
-the admitted account's vendor and has a 15-minute deadline. It starts no
+repositories, under account and host-load admission. It runs on the standard tier's model
+for the admitted account's runtime (the `steward` row of `routing.stages`,
+else `routing.models`, else the runtime's default: `sonnet` on Claude Code,
+`gpt-5.6-terra` on Codex), and has a 15-minute deadline. It starts no
 interactive session. Digests and submitted records stay in the owner host's
 state database; other hosts see resulting launches through the usual claims.
 

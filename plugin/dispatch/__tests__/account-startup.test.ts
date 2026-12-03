@@ -24,6 +24,7 @@ import {
 import {
   account,
   dispatchState,
+  endPasses,
   exitWritten,
   machineFile,
   waitFor,
@@ -119,7 +120,7 @@ test("one sign-in episode releases a pickup, a follow-up and a steward pass", as
       id,
       "Failed to authenticate: OAuth session expired and could not be refreshed",
     );
-  writeFileSync(join(w.dir, "claude-exit"), "1");
+  endPasses(w, 1);
   await waitFor("the exits", () => ids.every((id) => exitWritten(w, id)));
   rmSync(join(w.dir, "claude-exit"));
   expect(wallOf("a", Date.now(), dispatchState(w))?.source).toContain(
@@ -166,7 +167,7 @@ test("a successful pass resets the count of consecutive unrecognised startup dea
     const id = String(launch?.record);
     await waitFor("the pass", () => claudeRuns(w).length === index + 1);
     transcript(w, id, "A vendor failure without a recognised sign-in phrase");
-    writeFileSync(join(w.dir, "claude-exit"), String(code));
+    endPasses(w, code);
     await waitFor("the exit", () => exitWritten(w, id));
     rmSync(join(w.dir, "claude-exit"));
     expect(wallOf("a", Date.now(), dispatchState(w))?.source ?? null).toBe(
@@ -199,7 +200,7 @@ test("keeps only a recognised vendor phrase from a sign-in failure", async () =>
     `Failed to authenticate: ${sentinel}
 `,
   );
-  writeFileSync(join(w.dir, "claude-exit"), "1");
+  endPasses(w, 1);
   await waitFor("the exit", () => exitWritten(w, id));
   await applyTick(w, false);
   const row = stateDb(dispatchState(w))

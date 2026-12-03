@@ -26,9 +26,11 @@
  *    earlier trusted marker wins, and this one is deleted and the record
  *    removed without starting anything; a read-back that fails, or that
  *    never lists the marker, starts nothing either;
- * 6. `launch` the pass under the record's token, on the model the
- *    `followup` row of `routing.stages` names for the account's runtime at
- *    the standard tier (`stage-model.ts`), else the agent's own.
+ * 6. `launch` the pass under the record's token, on the standard tier's
+ *    model for the account's runtime: the `followup` row of
+ *    `routing.stages`, else `routing.models`, else the runtime's default,
+ *    the host's layers under the repository's (`stage-model.ts`); the
+ *    agent's own model where none names one.
  *
  * Once the launch record ends, this host's next tick writes the follow-up's
  * answer onto the marker (`shared-launches.ts`), where another host reads
@@ -52,7 +54,7 @@ import { admittedVendor, codexLaunchFields, type Slots } from "../accounts.ts";
 import { holding } from "../holding.ts";
 import { failureSettings } from "../machine-config.ts";
 import { sessionIdFor } from "../session.ts";
-import { stageOwnModel } from "../stage-model.ts";
+import { stageModel } from "../stage-model.ts";
 import { readMarkers } from "../followup-marker.ts";
 import type { SharedContext } from "../shared-launches.ts";
 import {
@@ -129,11 +131,11 @@ export interface FollowupContext {
   shared: SharedContext;
   /** The runtime's closer of a subject's idle run tabs in one workspace, within the tick's time; absent where the runtime opens none (`followup-run-tabs.ts`). */
   closeTabs?: CloseTabs;
-  /** The repository's configuration as the tick read it, for the `followup` row of `routing.stages`; none keeps the agent's own model. */
+  /** The repository's configuration as the tick read it, for the standard tier's model (`stage-model.ts`); none keeps the agent's own model. */
   values?: Record<string, unknown>;
 }
 
-/** The tier a follow-up's pass runs on, through its stage's row. */
+/** The tier a follow-up's pass runs on, as a drive's pass does. */
 const FOLLOWUP_TIER = "standard";
 
 const targetOf = (repo: RepoTarget, pr: number): SharedTarget => ({
@@ -431,7 +433,7 @@ async function launchOne(
     { id, mark: named.mark },
     action,
   );
-  const model = stageOwnModel(
+  const model = stageModel(
     ctx.values,
     record.vendor,
     "followup",

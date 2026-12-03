@@ -561,7 +561,9 @@ export function sessionArgv(record: LaunchRecord): string[] {
 }
 
 /**
- * A follow-up pass's command line, for the account's vendor. Claude Code
+ * A follow-up pass's command line, for the account's vendor, on the model
+ * its record holds (the standard tier's, `stage-model.ts`, or the agent's
+ * own where it holds none). Claude Code
  * runs `claude -p` with the vendor session id the tick minted and the
  * host's `drive.pass_args` (`passArgs`) before `-p`, as a drive's pass
  * gets them; Codex runs `codex exec`, with its bypass only when the tick
@@ -611,7 +613,7 @@ export function pickupPassArgv(
   return headlessArgv(record, passArgs, pickupPassPrompt(record), false);
 }
 
-/** A steward runs on the admitted account's complex tier and submits records under its launch token. */
+/** A steward runs on the model its record holds (the standard tier's, `stage-model.ts`, or the agent's own) and submits records under its launch token. */
 export function stewardPassArgv(
   record: LaunchRecord,
   passArgs: readonly string[],
