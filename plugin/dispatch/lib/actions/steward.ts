@@ -239,7 +239,7 @@ export async function applySteward(
   const model = stageModel(opened.values, vendor, "steward", STEWARD_TIER);
   if (!model.ok) {
     report.launches.push(waits(action, model.failure.reason));
-    return;
+    return skip(model.failure.reason);
   }
   const record = stewardRecord(state, observation, {
     id,

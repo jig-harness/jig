@@ -41,16 +41,19 @@ function routingOf(layer: Record<string, unknown>): Record<string, unknown> {
   return Object.hasOwn(layer, "routing") ? { routing: layer.routing } : {};
 }
 
-/** The `JIG__` prefix of the variables that set `routing`. */
-const ROUTING_VARIABLES = "JIG__ROUTING";
+/** The complete, case-insensitive environment section that sets `routing`. */
+const ROUTING_VARIABLE_PREFIX = "JIG__ROUTING__";
 
 /** `env` with only the `JIG__ROUTING…` variables of the `JIG__` ones, so another section's variable never fails the routing read. */
 function routingEnvironment(env: Env): Env {
   return Object.fromEntries(
-    Object.entries(env).filter(
-      ([name]) =>
-        !name.startsWith("JIG__") || name.startsWith(ROUTING_VARIABLES),
-    ),
+    Object.entries(env).filter(([name]) => {
+      const normalized = name.toUpperCase();
+      return (
+        !normalized.startsWith("JIG__") ||
+        normalized.startsWith(ROUTING_VARIABLE_PREFIX)
+      );
+    }),
   );
 }
 

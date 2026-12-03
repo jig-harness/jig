@@ -148,6 +148,18 @@ describe("stageModel", () => {
     });
   });
 
+  it("reads case-insensitive routing environment names but excludes adjacent sections", () => {
+    const env = {
+      ...NO_HOST,
+      JIG__routing__models__codex__standard: "sol",
+      JIG__ROUTING_EXTRA: "[unclosed",
+    };
+    expect(stageModel({}, "codex", "followup", "standard", env)).toEqual({
+      ok: true,
+      value: runtimeModel("codex", "sol"),
+    });
+  });
+
   it("takes only routing from the host's layers, so another section's variable never fails it", () => {
     const host = hostWith(
       "review:\n  sticky_marker: host\nrouting:\n  models:\n    codex:\n      standard: sol\n",

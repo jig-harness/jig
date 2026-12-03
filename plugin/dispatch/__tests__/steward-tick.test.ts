@@ -136,6 +136,9 @@ describe("steward tick integration", () => {
     expect(held.repos[0]?.launches[0]?.detail).toContain(
       "routing.stages.steward.models is null",
     );
+    expect(held.repos[0]?.steward?.status).toContain(
+      "routing.stages.steward.models is null",
+    );
   }, 60_000);
   test("a new backlog member starts a pass in the same tick, and the hourly budget refuses a fourth", async () => {
     const w = fixture();
