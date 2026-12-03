@@ -120,6 +120,9 @@ function stalledFacts(
     : {
         kind: "stalled",
         item: action.target,
+        ...(typeof action.evidence.settleNeed === "string"
+          ? { settleNeed: action.evidence.settleNeed }
+          : {}),
         state: text(action.evidence, "state") ?? "a dispatch state",
         idleSince: text(action.evidence, "idleSince"),
         carriedBy: ctx.carriedBy(action.target),

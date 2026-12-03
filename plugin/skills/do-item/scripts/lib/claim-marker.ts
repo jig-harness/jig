@@ -137,10 +137,17 @@ export function claimMarkerBody(facts: ClaimMarkerFacts): string {
  * none, or one that does not read. What it names is data: nothing reads a
  * field of it as an act.
  */
-export function readClaimMarker(body: string): ClaimMarkerFacts | null {
+export function readClaimMarker(
+  body: string,
+  host?: string,
+): ClaimMarkerFacts | null {
   if (!body.includes(`<!-- ${CLAIM_DATA}`)) return null;
   const read = decodeMarker(body, CLAIM_DATA, CLAIM_MARKER_KIND);
-  if (!read.ok) return null;
+  if (
+    !read.ok ||
+    (host !== undefined && read.value.envelope.writer.host !== host)
+  )
+    return null;
   const { override, ...held } = read.value.payload as Record<string, unknown>;
   if (!matches(CLAIM_MARKER_PAYLOAD_SHAPE, held)) return null;
   const { attempt, session, branch, claimant } = held;
@@ -175,10 +182,17 @@ export function claimOutcomeBody(facts: ClaimOutcomeFacts): string {
 }
 
 /** The outcome a comment records; `null` when it holds none, or one that does not read. */
-export function readClaimOutcome(body: string): ClaimOutcomeFacts | null {
+export function readClaimOutcome(
+  body: string,
+  host?: string,
+): ClaimOutcomeFacts | null {
   if (!body.includes(`<!-- ${OUTCOME_DATA}`)) return null;
   const read = decodeMarker(body, OUTCOME_DATA, CLAIM_MARKER_KIND);
-  if (!read.ok) return null;
+  if (
+    !read.ok ||
+    (host !== undefined && read.value.envelope.writer.host !== host)
+  )
+    return null;
   if (!matches(CLAIM_OUTCOME_PAYLOAD_SHAPE, read.value.payload)) return null;
   const { attempt, outcome } = read.value.payload;
   return {

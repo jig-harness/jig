@@ -230,6 +230,64 @@
         "additionalProperties": false
       },
       {
+        "anyOf": [
+          {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "const": "settle"
+              },
+              "action": {
+                "const": "link"
+              },
+              "target": {
+                "type": "string",
+                "pattern": "^(?=[\\s\\S]*\\S)[\\s\\S]{1,4000}$",
+                "maxLength": 4000
+              },
+              "pr": {
+                "type": "string",
+                "pattern": "^PR #[1-9]\\d{0,3995}$",
+                "maxLength": 4000
+              },
+              "reason": {
+                "type": "string",
+                "pattern": "^(?=[\\s\\S]*\\S)[\\s\\S]{1,4000}$",
+                "maxLength": 4000
+              }
+            },
+            "required": ["kind", "action", "target", "pr", "reason"],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "const": "settle"
+              },
+              "action": {
+                "const": "release"
+              },
+              "target": {
+                "type": "string",
+                "pattern": "^(?=[\\s\\S]*\\S)[\\s\\S]{1,4000}$",
+                "maxLength": 4000
+              },
+              "pr": {
+                "const": null
+              },
+              "reason": {
+                "type": "string",
+                "pattern": "^(?=[\\s\\S]*\\S)[\\s\\S]{1,4000}$",
+                "maxLength": 4000
+              }
+            },
+            "required": ["kind", "action", "target", "pr", "reason"],
+            "additionalProperties": false
+          }
+        ]
+      },
+      {
         "type": "object",
         "properties": {
           "kind": {
