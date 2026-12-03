@@ -19,8 +19,14 @@ import {
   DIRECTORY_PARTITION,
   repositoryPartition,
 } from "../../core/partitions.ts";
-import type { StoragePort } from "../../core/storage.ts";
+import type { StorageOperation, StoragePort } from "../../core/storage.ts";
 import type { UnitContext } from "../../core/unit.ts";
+import {
+  issueTarget,
+  readWorldTargets,
+  takeDueRead,
+  writeWorld,
+} from "../../core/world-operations.ts";
 
 const P = repositoryPartition("acme/widgets");
 const T0 = 1_800_000_000_000;
@@ -38,6 +44,8 @@ const ISSUE_BODIES =
   "webhook_bodies USING INDEX webhook_bodies_issue (partition=? AND source=? AND issue=?)";
 const DELIVERY_KEY =
   "webhook_deliveries USING INDEX sqlite_autoindex_webhook_deliveries_1 (partition=? AND source=? AND delivery_id=?)";
+const DELIVERY_KEY_OF_BODY =
+  "webhook_bodies USING INDEX sqlite_autoindex_webhook_bodies_1 (partition=? AND source=? AND delivery_id=?)";
 const BODY_SIZES =
   "webhook_bodies USING INDEX webhook_bodies_size (partition=?)";
 
@@ -65,6 +73,54 @@ const ISSUE_DELIVERY = (
   place,
 });
 
+/** One issue's admissions, writes and held facts. */
+function issueCopy(storage: StoragePort) {
+  const target = issueTarget("issue-1");
+  const run = async <Input, Result>(
+    op: StorageOperation<Input, Result>,
+    input: Input,
+  ): Promise<Result> =>
+    value(await storage.run(context(), DIRECTORY_PARTITION, op, input));
+  return {
+    admit: (deliveryId: string, place: "served" | "elsewhere") =>
+      run(admitIssueDelivery, ISSUE_DELIVERY(deliveryId, "issue-1", place)),
+    write: (change: {
+      version?: number;
+      title?: string;
+      departed?: boolean;
+      placedAt?: number;
+      readAt?: number;
+    }) => {
+      const { version = 0, title, departed, placedAt = 0, readAt } = change;
+      return run(writeWorld, {
+        writes: [
+          {
+            target,
+            kind: "linear",
+            facts:
+              title === undefined
+                ? []
+                : [{ fact: "title", value: title, version }],
+            ...(departed === undefined
+              ? {}
+              : {
+                  placement: { departed, scope: "ENG", version: placedAt },
+                }),
+          },
+        ],
+        now: T0,
+        read: readAt === undefined ? null : { at: readAt, swept: false },
+        applied: [],
+      });
+    },
+    held: async () => (await run(readWorldTargets, { targets: [target] }))[0],
+    facts: async () =>
+      (await run(readWorldTargets, { targets: [target] }))[0]?.facts,
+    // Past the delay a mark sets before its read.
+    due: () => run(takeDueRead, { now: T0 + 60_000 }),
+  };
+}
+
 /** One sample per webhook operation; an upsert or insert by its key shows no plan. */
 export const WEBHOOK_SAMPLES: Record<string, readonly WebhookSample[]> = {
   takeWebhookSlot: [
@@ -88,7 +144,15 @@ export const WEBHOOK_SAMPLES: Record<string, readonly WebhookSample[]> = {
       partition: DIRECTORY_PARTITION,
       input: ISSUE_DELIVERY("l-1", "issue-1", "elsewhere"),
       searches: [
+        // Held by a kept body, or by the world view with no departure
+        // still to apply; then the purge.
         ISSUE_BODIES,
+        "world_targets USING INDEX sqlite_autoindex_world_targets_1 (partition=? AND target=?)",
+        ISSUE_BODIES,
+        // The departure erases the copy's fact rows.
+        "world_facts USING INDEX sqlite_autoindex_world_facts_1 (partition=? AND target=?)",
+        "world_facts USING INDEX sqlite_autoindex_world_facts_1 (partition=? AND target=?)",
+        DELIVERY_KEY,
         ISSUE_BODIES,
         DELIVERY_KEY,
         BODY_SIZES,
@@ -129,7 +193,10 @@ export const WEBHOOK_SAMPLES: Record<string, readonly WebhookSample[]> = {
   ],
 };
 
-/** The trimming samples of the webhook tables, each through its (partition, time) index. */
+/**
+ * The trimming samples of the webhook tables, each through its (partition,
+ * time) index; a delivery's trim also looks its body up.
+ */
 export const WEBHOOK_TRIM_SAMPLES: readonly WebhookSample[] = [
   ["webhook_deliveries", "received_at", "webhook_deliveries_received"],
   ["webhook_bodies", "applied_at", "webhook_bodies_applied"],
@@ -142,6 +209,10 @@ export const WEBHOOK_TRIM_SAMPLES: readonly WebhookSample[] = [
   searches: [
     `${table} USING INDEX ${index} (partition=? AND ${column}<?)`,
     `${table} USING INTEGER PRIMARY KEY (rowid=?)`,
+    ...(table === "webhook_deliveries" ? [DELIVERY_KEY_OF_BODY] : []),
+    ...(column === "received_at" && table === "webhook_bodies"
+      ? [DELIVERY_KEY]
+      : []),
   ],
 }));
 
@@ -309,6 +380,162 @@ export function webhookContract(store: () => { storage: StoragePort }): void {
       });
     });
 
+    test("an issue the world view holds is held with no body, until it departs", async () => {
+      const { storage } = store();
+      const admit = (
+        deliveryId: string,
+        issue: string,
+        place: "elsewhere" | "unnamed",
+      ) =>
+        storage
+          .run(
+            context(),
+            DIRECTORY_PARTITION,
+            admitIssueDelivery,
+            ISSUE_DELIVERY(deliveryId, issue, place),
+          )
+          .then(value);
+      const copy = async (issue: string, departed: boolean) =>
+        value(
+          await storage.run(context(), DIRECTORY_PARTITION, writeWorld, {
+            writes: [
+              {
+                target: issueTarget(issue),
+                kind: "linear",
+                facts: [],
+                placement: { departed, scope: "ENG", version: 1 },
+              },
+            ],
+            now: T0,
+            read: null,
+            applied: [],
+          }),
+        );
+      await copy("issue-1", false);
+      await copy("issue-2", false);
+      await copy("issue-3", true);
+      expect(await admit("w-1", "issue-1", "unnamed")).toMatchObject({
+        admission: "admitted",
+      });
+      expect(await admit("w-2", "issue-2", "elsewhere")).toMatchObject({
+        departure: true,
+      });
+      // Its departure is still to apply: the copy no longer holds it.
+      expect(await admit("w-3", "issue-2", "unnamed")).toEqual({
+        admission: "filtered",
+      });
+      expect(await admit("w-4", "issue-3", "elsewhere")).toEqual({
+        admission: "filtered",
+      });
+    });
+
+    test("an admitted departure clears the copied facts at once, and nothing older brings them back", async () => {
+      const { storage } = store();
+      const target = issueTarget("issue-1");
+      const write = async (version: number, title: string) =>
+        value(
+          await storage.run(context(), DIRECTORY_PARTITION, writeWorld, {
+            writes: [
+              {
+                target,
+                kind: "linear",
+                facts: [{ fact: "title", value: title, version }],
+              },
+            ],
+            now: T0,
+            read: null,
+            applied: [],
+          }),
+        );
+      const facts = async () =>
+        value(
+          await storage.run(context(), DIRECTORY_PARTITION, readWorldTargets, {
+            targets: [target],
+          }),
+        )[0]?.facts;
+      await write(T0 - 10, "copied");
+      value(
+        await storage.run(
+          context(),
+          DIRECTORY_PARTITION,
+          admitIssueDelivery,
+          ISSUE_DELIVERY("w-1", "issue-1", "elsewhere"),
+        ),
+      );
+      expect(await facts()).toEqual({});
+      await write(T0 - 5, "older than the departure");
+      expect(await facts()).toEqual({});
+    });
+
+    test("an admitted departure takes no content until a newer placement returns the issue", async () => {
+      const { admit, write, facts } = issueCopy(store().storage);
+      await write({ departed: false, placedAt: T0 - 20 });
+      await admit("w-1", "elsewhere");
+      // Later than the departure, but nothing says the issue is back.
+      await write({ version: T0 + 1, title: "after the departure" });
+      await write({
+        version: T0 + 1,
+        title: "read since",
+        readAt: T0 + 2,
+      });
+      expect(await facts()).toEqual({});
+      await write({ departed: false, placedAt: T0 + 2 });
+      await write({ version: T0 - 5, title: "older than the departure" });
+      expect(await facts()).toEqual({});
+      await write({ version: T0 + 3, title: "back" });
+      expect((await facts())?.title?.value).toBe("back");
+    });
+
+    test("a departure of an issue held only by a body keeps later-written older facts out", async () => {
+      const { admit, write, facts } = issueCopy(store().storage);
+      await admit("w-1", "served");
+      await admit("w-2", "elsewhere");
+      await write({ version: T0 - 5, title: "older than the departure" });
+      await write({ version: T0 + 1, title: "after the departure" });
+      expect(await facts()).toEqual({});
+      await write({ departed: false, placedAt: T0 + 1 });
+      await write({ version: T0 - 5, title: "older than the departure" });
+      expect(await facts()).toEqual({});
+      await write({ version: T0 + 1, title: "back" });
+      expect((await facts())?.title?.value).toBe("back");
+    });
+
+    test("a placement older than an admitted departure does not return the issue", async () => {
+      const { admit, write, facts, held, due } = issueCopy(store().storage);
+      await write({ departed: false, placedAt: T0 - 20 });
+      await admit("w-1", "elsewhere");
+      // Newer than the held placement, older than the departure.
+      expect(await write({ departed: false, placedAt: T0 - 10 })).toMatchObject(
+        { conflicts: [issueTarget("issue-1")] },
+      );
+      await write({ version: T0 + 1, title: "after the departure" });
+      expect(await held()).toMatchObject({ departed: true, facts: {} });
+      // Only a read can say where the issue is now.
+      expect(await due()).toMatchObject({ target: issueTarget("issue-1") });
+      // One begun before the departure cannot.
+      await write({ departed: false, placedAt: T0 - 10, readAt: T0 - 1 });
+      expect(await held()).toMatchObject({ departed: true });
+      await write({
+        departed: false,
+        placedAt: T0 - 10,
+        version: T0 - 10,
+        title: "read since",
+        readAt: T0 + 1,
+      });
+      expect(await held()).toMatchObject({ departed: false });
+      expect((await facts())?.title?.value).toBe("read since");
+    });
+
+    test("applying a departure keeps the time its admission set", async () => {
+      const { admit, write, facts } = issueCopy(store().storage);
+      await write({ version: T0 - 10, title: "copied" });
+      await admit("w-1", "elsewhere");
+      await write({ departed: true, placedAt: T0 - 20 });
+      await write({ departed: false, placedAt: T0 - 15 });
+      await write({ version: T0 - 5, title: "older than the departure" });
+      expect(await facts()).toEqual({});
+    });
+
     test("the redrive mark moves only forward", async () => {
       const { storage } = store();
       const read = () =>
@@ -343,8 +570,19 @@ export function webhookContract(store: () => { storage: StoragePort }): void {
           before: T0 + 1,
           limit: 10,
         });
-      // Never applied: its body stays.
+      // Never applied: its body stays, and its delivery's row with it.
       expect(value(await trim("webhook_bodies", "applied_at")).deleted).toBe(0);
+      expect(
+        value(await trim("webhook_deliveries", "received_at")).deleted,
+      ).toBe(0);
+      value(
+        await storage.run(context(), P, writeWorld, {
+          writes: [],
+          now: T0,
+          read: null,
+          applied: [DELIVERY],
+        }),
+      );
       expect(
         value(await trim("webhook_deliveries", "received_at")).deleted,
       ).toBe(1);
@@ -353,7 +591,7 @@ export function webhookContract(store: () => { storage: StoragePort }): void {
       ).toEqual({ admission: "admitted", reread: false });
     });
 
-    test("a body row that holds no body is trimmed by its arrival; one that holds a body is not", async () => {
+    test("a row that holds no body is trimmed by its arrival once nothing is owed", async () => {
       const { storage } = store();
       value(await storage.run(context(), P, admitDelivery, DELIVERY));
       // Over the budget: admitted by id, its row holding no body.
@@ -376,6 +614,16 @@ export function webhookContract(store: () => { storage: StoragePort }): void {
             limit: 10,
           })
           .then(value);
+      // The re-read marker is owed until it is applied.
+      expect(await trim()).toEqual({ deleted: 0 });
+      value(
+        await storage.run(context(), P, writeWorld, {
+          writes: [],
+          now: T0,
+          read: null,
+          applied: [{ ...DELIVERY, deliveryId: "d-2" }],
+        }),
+      );
       expect(await trim()).toEqual({ deleted: 1 });
       expect(await trim()).toEqual({ deleted: 0 });
     });

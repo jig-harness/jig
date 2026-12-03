@@ -10,7 +10,7 @@ import type { RecordKind } from "./registry-kind.ts";
 const SCHEMA = "hub/storage/schema.ts";
 const AT = "the hub's storage, every partition";
 /** The hub's schema version: the number of its migrations (`hub/storage/migrations/meta/_journal.json`). */
-export const HUB_SCHEMA = 5;
+export const HUB_SCHEMA = 6;
 
 /** A table of the hub's storage. */
 function hubTable(name: string, table: string, meaning: string): RecordKind {
@@ -100,5 +100,20 @@ export const HUB: RecordKind[] = [
     "hub-redrive-mark",
     "redrive_marks",
     "How far back the redrive job read the forge's delivery log: the newest delivery time a finished run reached, so the next run looks back only to it, less a margin. One row per source in the directory, moved only forward and never trimmed.",
+  ),
+  hubTable(
+    "hub-world-target",
+    "world_targets",
+    "One target of the hub's world view (a pull request, a repository's open pull requests, a tracker issue): whether it is open, has a drive, left every served queue, when it is due to be read, how many reads it had this minute, and when an authoritative read last confirmed it.",
+  ),
+  hubTable(
+    "hub-world-fact",
+    "world_facts",
+    "One fact of a world-view target (its state, head, labels, a check's conclusion, a review's verdict), with its source's version, when the copy last changed and when an authoritative read last confirmed it.",
+  ),
+  hubTable(
+    "hub-world-rate",
+    "world_rates",
+    "A count in a window taken by one conditional statement: a host's read-throughs in a minute. Kept a day.",
   ),
 ];
