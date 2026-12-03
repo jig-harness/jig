@@ -145,6 +145,31 @@ describe("steward boundaries", () => {
       ),
     ).toBe(false);
   });
+  test("facet records from a digest before backlog tracking remain applicable", () => {
+    const digest: StewardDigest = {
+      version: 1,
+      repo: "example/repo",
+      drives: [],
+      needs: [],
+      queue: [{ identifier: "#34", assignee: { id: "a" } } as never],
+      passes: [],
+      failures: [],
+      load: null,
+    };
+    expect(
+      recordBelongsToDigest(
+        {
+          kind: "facet",
+          target: "#34",
+          facet: "priority",
+          value: 2,
+          reason: "it blocks the release",
+        },
+        digest,
+      ),
+    ).toBe(true);
+  });
+
   test("settle is an explicit host opt-in and the remit rejects unknown or duplicate kinds", () => {
     const parse = (settings: string) =>
       parseMachineConfigText(`steward: ${settings}`, "dispatch.yaml");
@@ -204,7 +229,6 @@ describe("steward boundaries", () => {
       rmSync(root, { force: true, recursive: true });
     }
   });
-
   test("human stops, held work and registry parks cannot be rearmed", () => {
     const pr = {
       class: "needs-person",
