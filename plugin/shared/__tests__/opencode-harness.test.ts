@@ -68,6 +68,9 @@ describe("OpenCode's registration", () => {
     expect(openCodeVersionProblem("OpenCode 2.4.4-rc.1")).toContain("below");
     expect(openCodeVersionProblem("OpenCode 2.4.4")).toBeNull();
     expect(openCodeVersionProblem("OpenCode 2.5.0-canary")).toBeNull();
+    expect(openCodeVersionProblem("OpenCode 2.99.0")).toBeNull();
+    expect(openCodeVersionProblem("OpenCode 3.0.0")).toContain("2.x");
+    expect(openCodeVersionProblem("OpenCode 10.1.2")).toContain("2.x");
     expect(openCodeVersionProblem("unknown")).toContain("could not read");
   });
 
@@ -477,6 +480,69 @@ describe("OpenCode's printed events", () => {
     });
   });
 
+  it("holds a bounded part of an unfinished line and still reads the steps around it", () => {
+    const collector = openCodeUsageCollector();
+    collector.write(`${stepFinish(completeTokens(100, 4), 0.02)}\n`);
+    const long = event("text", {
+      part: { type: "text", text: "y".repeat(4 * 1024 * 1024) },
+    });
+    for (let at = 0; at < long.length; at += 64 * 1024)
+      collector.write(long.slice(at, at + 64 * 1024));
+    expect(collector.held()).toBeLessThanOrEqual(1024 * 1024);
+    collector.write(`\n${stepFinish(completeTokens(10, 6), 0.005)}\n`);
+    expect(collector.finish()).toEqual({
+      inputTokens: 110,
+      outputTokens: 10,
+      model: null,
+      costUsd: expect.closeTo(0.025, 10),
+    });
+  });
+
+  it("leaves usage unknown when an overlong line is a finished step", () => {
+    const collector = openCodeUsageCollector();
+    collector.write(`${stepFinish(completeTokens(1, 1), 0.5)}\n`);
+    const long = event("step_finish", {
+      part: { type: "step-finish", note: "z".repeat(2 * 1024 * 1024) },
+    });
+    collector.write(`${long}\n`);
+    expect(collector.finish()).toBeNull();
+  });
+
+  it("leaves usage unknown when an overlong event has a later type field", () => {
+    const collector = openCodeUsageCollector();
+    collector.write(`${stepFinish(completeTokens(1, 1), 0.5)}\n`);
+    collector.write(
+      `${event("text", { part: { text: "x".repeat(2 * 1024 * 1024) } }).slice(0, -1)},"type":"step_finish"}\n`,
+    );
+    expect(collector.finish()).toBeNull();
+  });
+
+  it("leaves usage unknown when a later type field crosses output chunks", () => {
+    const collector = openCodeUsageCollector();
+    collector.write(`${stepFinish(completeTokens(1, 1), 0.5)}\n`);
+    const long = `${event("text", { part: { text: "x".repeat(2 * 1024 * 1024) } }).slice(0, -1)},"ty`;
+    collector.write(long);
+    collector.write('pe":"step_finish"}\n');
+    expect(collector.finish()).toBeNull();
+  });
+
+  it("leaves usage unknown when the retained opening has duplicate type fields", () => {
+    const collector = openCodeUsageCollector();
+    collector.write(`${stepFinish(completeTokens(1, 1), 0.5)}\n`);
+    collector.write(
+      `{"type":"text","\\u0074ype":"step_finish","part":{"text":"${"x".repeat(2 * 1024 * 1024)}"}}\n`,
+    );
+    expect(collector.finish()).toBeNull();
+  });
+
+  it("bounds a candidate top-level key while skipping an oversized event", () => {
+    const collector = openCodeUsageCollector();
+    collector.write(`{"type":"text","${"x".repeat(2 * 1024 * 1024)}`);
+    expect(collector.held()).toBeLessThanOrEqual(256);
+    collector.write('":"ignored"}\n');
+    expect(collector.finish()).toBeNull();
+  });
+
   it("keeps a streamed provider refusal after diagnostic output exceeds retention", () => {
     const collector = openCodeUsageCollector();
     collector.write(
@@ -613,6 +679,28 @@ describe("the account an OpenCode pass bills", () => {
       });
       expect(identity.account).toMatch(/^api-key:[0-9a-f]{12}$/);
       expect(identity.account).not.toContain(value);
+    }
+  });
+
+  it("picks the first legacy login by provider name the same way on every host", () => {
+    const home = scratch();
+    try {
+      const account = join(home, "acct");
+      const accountData = join(account, "data", "opencode");
+      mkdirSync(accountData, { recursive: true });
+      writeFileSync(
+        join(accountData, "auth.json"),
+        JSON.stringify({
+          alpha: { type: "api", key: "lower-key" },
+          Beta: { type: "api", key: "upper-key" },
+        }),
+      );
+      const env = { HOME: home, [OPENCODE_HOME]: account };
+      expect(opencode.accountIdentity(env).account).toMatch(
+        /^Beta:api-key:[0-9a-f]{12}$/,
+      );
+    } finally {
+      rmSync(home, { recursive: true, force: true });
     }
   });
 

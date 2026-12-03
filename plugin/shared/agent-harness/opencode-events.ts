@@ -20,7 +20,11 @@
  * - The `sessionID` any event carries names the session.
  *
  * Nothing here keeps an event's free text: a pass's events can carry what
- * it read, the credential included.
+ * it read, the credential included. The streaming collector holds at most
+ * `LINE_CHARS` of an unfinished line: a longer line is skipped to its end,
+ * and when its opening names it a finished step or an error, or names no
+ * type, the pass's usage is unknown rather than read without it. A refusal
+ * an error event that long carries is not read.
  */
 import { swallow } from "../errors.ts";
 import { failed, ok, type Outcome } from "../outcome.ts";
@@ -112,6 +116,46 @@ function stepUsage(
   };
 }
 
+/** The most of one unfinished line the collector holds; a finished step or an error event is far shorter. */
+const LINE_CHARS = 1024 * 1024;
+/** How much of an overlong line's opening is kept to name its type. */
+const HEAD_CHARS = 256;
+
+/** Counts top-level `type` fields while an oversized JSON line is discarded. */
+function topLevelTypes() {
+  const scanner: TypeScanner = {
+    depth: 0,
+    expectingKey: false,
+    inString: false,
+    candidate: false,
+    string: "",
+    escaped: false,
+    count: 0,
+  };
+
+  return {
+    write(text: string) {
+      for (const character of text) {
+        if (scanner.inString) {
+          readTypeScannerString(scanner, character);
+          continue;
+        }
+        readTypeScannerStructure(scanner, character);
+      }
+    },
+    duplicated() {
+      return scanner.count > 1;
+    },
+  };
+}
+/** Whether an event line too long to hold could carry usage or a refusal; a line that is not JSON carries neither. */
+function overlongMatters(head: string): boolean {
+  const trimmed = head.trimStart();
+  if (trimmed === "") return true;
+  const type = /^\{\s*"type"\s*:\s*"([^"\\]*)"/.exec(trimmed)?.[1];
+  return type === undefined || type === "step_finish" || type === "error";
+}
+
 /** The sum of finished steps' usage. */
 function stepSum() {
   let input = 0;
@@ -166,7 +210,14 @@ export function openCodeUsageCollector() {
   const sum = stepSum();
   let readable = true;
   let remainder = "";
+  // The opening of an overlong line being skipped to its end; `null` when none is.
+  let skipping: string | null = null;
+  let skippedTypes: ReturnType<typeof topLevelTypes> | null = null;
   let refusal: ProviderRefusal | null = null;
+
+  const overlong = (head: string) => {
+    if (overlongMatters(head)) readable = false;
+  };
 
   const read = (line: string) => {
     if (unreadableEvent(line)) {
@@ -183,18 +234,158 @@ export function openCodeUsageCollector() {
 
   return {
     write(chunk: string) {
-      const lines = `${remainder}${chunk}`.split("\n");
+      const resume = finishSkippedLine(chunk, skipping, skippedTypes, overlong);
+      if (resume.unreadable) readable = false;
+      skipping = resume.skipping;
+      skippedTypes = resume.types;
+      if (resume.remaining === null) return;
+      const text = resume.remaining;
+      const lines = `${remainder}${text}`.split("\n");
       remainder = lines.pop() ?? "";
-      for (const line of lines) read(line);
+      for (const line of lines)
+        if (readCompletedLine(line, read, overlong)) readable = false;
+      if (remainder.length > LINE_CHARS) {
+        skipping = remainder.slice(0, HEAD_CHARS);
+        skippedTypes = topLevelTypes();
+        skippedTypes.write(remainder);
+        remainder = "";
+      }
+    },
+    /** How many characters of an unfinished line it holds. */
+    held(): number {
+      return remainder.length + (skipping?.length ?? 0);
     },
     finish(): HarnessUsage | null {
-      if (remainder !== "") read(remainder);
+      if (skipping !== null) {
+        if (skippedTypes?.duplicated()) readable = false;
+        else overlong(skipping);
+      } else if (remainder !== "") read(remainder);
+      skipping = null;
+      skippedTypes = null;
       return readable ? sum.total() : null;
     },
     refusal() {
       return refusal;
     },
   };
+}
+
+function readCompletedLine(
+  line: string,
+  read: (line: string) => void,
+  overlong: (head: string) => void,
+): boolean {
+  if (line.length <= LINE_CHARS) {
+    read(line);
+    return false;
+  }
+  const types = topLevelTypes();
+  types.write(line);
+  if (types.duplicated()) return true;
+  overlong(line.slice(0, HEAD_CHARS));
+  return false;
+}
+
+function finishSkippedLine(
+  chunk: string,
+  skipping: string | null,
+  types: ReturnType<typeof topLevelTypes> | null,
+  overlong: (head: string) => void,
+): {
+  remaining: string | null;
+  skipping: string | null;
+  types: ReturnType<typeof topLevelTypes> | null;
+  unreadable: boolean;
+} {
+  if (skipping === null)
+    return { remaining: chunk, skipping, types, unreadable: false };
+  const end = chunk.indexOf("\n");
+  types?.write(end === -1 ? chunk : chunk.slice(0, end));
+  if (end === -1)
+    return { remaining: null, skipping, types, unreadable: false };
+  if (types?.duplicated())
+    return {
+      remaining: chunk.slice(end + 1),
+      skipping: null,
+      types: null,
+      unreadable: true,
+    };
+  overlong(skipping);
+  return {
+    remaining: chunk.slice(end + 1),
+    skipping: null,
+    types: null,
+    unreadable: false,
+  };
+}
+
+/** The longest escaped spelling of a top-level key that the recognizer retains. */
+const KEY_CHARS = 32;
+
+function retainedKey(value: string, character: string): string {
+  return (value + character).slice(0, KEY_CHARS);
+}
+
+type TypeScanner = {
+  depth: number;
+  expectingKey: boolean;
+  inString: boolean;
+  candidate: boolean;
+  string: string;
+  escaped: boolean;
+  count: number;
+};
+
+function readTypeScannerString(scanner: TypeScanner, character: string): void {
+  if (scanner.candidate)
+    scanner.string = retainedKey(scanner.string, character);
+  if (scanner.escaped) {
+    scanner.escaped = false;
+    return;
+  }
+  if (character === "\\") {
+    scanner.escaped = true;
+    return;
+  }
+  if (character !== '"') return;
+  if (scanner.candidate) {
+    try {
+      if (JSON.parse(scanner.string) === "type") scanner.count++;
+    } catch {
+      // An incomplete or invalid field cannot prove a duplicate.
+    }
+  }
+  scanner.inString = false;
+  scanner.candidate = false;
+  scanner.string = "";
+}
+
+function readTypeScannerStructure(
+  scanner: TypeScanner,
+  character: string,
+): void {
+  if (character === "{") {
+    scanner.depth++;
+    if (scanner.depth === 1) scanner.expectingKey = true;
+    return;
+  }
+  if (character === "}") {
+    if (scanner.depth === 1) scanner.expectingKey = false;
+    scanner.depth--;
+    return;
+  }
+  if (character === "," && scanner.depth === 1) {
+    scanner.expectingKey = true;
+    return;
+  }
+  if (character === '"') startTypeScannerString(scanner, character);
+}
+
+function startTypeScannerString(scanner: TypeScanner, character: string): void {
+  scanner.inString = true;
+  scanner.candidate = scanner.depth === 1 && scanner.expectingKey;
+  scanner.string = scanner.candidate ? character : "";
+  scanner.expectingKey = false;
 }
 
 /** The session id the first event of `output` names; `null` when none names one. */

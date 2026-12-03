@@ -1,6 +1,14 @@
 import { expect, test } from "bun:test";
 import { QuestionTail } from "../lib/question-tail.ts";
 
+function questionFromOverlong(event: object): string {
+  const tail = new QuestionTail("Question:", 40);
+  const line = JSON.stringify(event);
+  tail.write(Buffer.from(`${line}\n`));
+  tail.end();
+  return tail.question;
+}
+
 test("keeps the last question, decoding a character split across chunks", () => {
   const tail = new QuestionTail("Question:", 20);
   const bytes = Buffer.from("noise\nQuestion: é?\nmore\n");
@@ -64,4 +72,67 @@ test("redacts a secret restored while decoding an OpenCode event", () => {
   );
   tail.end();
   expect(tail.question).toBe("Question: <redacted>");
+});
+
+test("reads a question from an OpenCode text event longer than the retained line", () => {
+  const tail = new QuestionTail("Question:", 40);
+  const line = JSON.stringify({
+    type: "text",
+    sessionID: "ses_0123456789abcdef",
+    part: {
+      type: "text",
+      text: `Done.\nQuestion: merge "now"?\n${"detail ".repeat(20_000)}`,
+    },
+  });
+  expect(line.length).toBeGreaterThan(64 * 1024);
+  tail.write(Buffer.from(`${line}\n`));
+  tail.end();
+  expect(tail.question).toBe('Question: merge "now"?');
+});
+
+test("reads a question from the retained prefix of an overlong text value", () => {
+  const event = {
+    type: "text",
+    part: { text: `Question: continue?\n${"detail ".repeat(20_000)}` },
+  };
+  expect(JSON.stringify(event).length).toBeGreaterThan(64 * 1024);
+  expect(questionFromOverlong(event)).toBe("Question: continue?");
+});
+
+test("reads a question from an overlong text event whose type is not first", () => {
+  expect(
+    questionFromOverlong({
+      sessionID: "ses_0123456789abcdef",
+      type: "text",
+      part: { text: `Question: continue?\n${"detail ".repeat(20_000)}` },
+    }),
+  ).toBe("Question: continue?");
+});
+
+test("does not mistake nested metadata text for event text", () => {
+  expect(
+    questionFromOverlong({
+      type: "text",
+      metadata: { text: "Question: wrong?" },
+      part: { text: `Question: correct?\n${"detail ".repeat(20_000)}` },
+    }),
+  ).toBe("Question: correct?");
+});
+
+test("does not read a question from an overlong event that is not text", () => {
+  expect(
+    questionFromOverlong({
+      type: "tool_use",
+      part: { text: `Question: from a tool?\n${"x".repeat(70_000)}` },
+    }),
+  ).toBe("");
+});
+
+test("leaves out the line an overlong OpenCode text event is cut in", () => {
+  expect(
+    questionFromOverlong({
+      type: "text",
+      part: { text: `Question: first?\nQuestion: ${"y".repeat(70_000)}` },
+    }),
+  ).toBe("Question: first?");
 });
