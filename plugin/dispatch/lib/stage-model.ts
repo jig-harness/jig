@@ -1,13 +1,26 @@
 /**
- * The model a headless pass of a launch stage runs on, from that stage's own
- * row of `routing.stages`: the cell for the admitted account's runtime and
- * the stage's tier, given as the model the runtime takes for it. A stage
- * whose row sets no such cell leaves the pass on the agent's own model: the
- * all-stages `routing.models` row is not read here, so a repository that
- * sets no stage row keeps its passes on the model each account's agent
- * chooses. A routing section that does not read is a failure, which the
- * launch reports while the pass runs on the agent's own model.
+ * The model a headless pass of a launch stage runs on, for the admitted
+ * account's runtime at the stage's tier: the first of the stage's own cell
+ * of `routing.stages`, the all-stages `routing.models` cell and the
+ * runtime's default (`sonnet` on Claude Code and `terra` on Codex at the
+ * standard tier), each given as the model the runtime takes for it. A
+ * runtime with no cell anywhere leaves the pass on the agent's own model.
+ *
+ * The routing section is the repository's, as its default branch holds it,
+ * laid over the host's user file and under the dispatcher's own
+ * `JIG__ROUTING__…` variables (`stageRouting`), so a host sets a stage's
+ * model for every repository it dispatches and a repository overrides it.
+ * Only `routing` is read from the host's layers: every other field the tick
+ * reads still comes from the default branch alone. A routing section that
+ * does not read is a failure, which the caller reports.
  */
+import {
+  environmentLayer,
+  mergeLayers,
+  readConfigFile,
+  userConfigPath,
+  userLayerEnabled,
+} from "../../shared/config-layers.ts";
 import {
   type HarnessName,
   harnessOrDefault,
@@ -20,27 +33,58 @@ import {
   type Tier,
 } from "../../skills/do-item/scripts/lib/routing.ts";
 
+/** The environment the host's layers are read from. */
+type Env = Record<string, string | undefined>;
+
+/** The `routing` key of `layer` alone, as a layer to merge; empty when it sets none. */
+function routingOf(layer: Record<string, unknown>): Record<string, unknown> {
+  return Object.hasOwn(layer, "routing") ? { routing: layer.routing } : {};
+}
+
 /**
- * The model of `stage`'s own cell for `vendor`'s runtime at `tier`, `null`
- * where the row sets none; `unreadable`, naming the field, when the routing
- * section does not read.
+ * The routing section a stage's pass reads: the host's user file, the
+ * repository's default-branch `values` over it, and the `JIG__` variables
+ * of `env` over both, merged as the configuration layers merge, `routing`
+ * alone taken from each. Throws, naming the file or variable, when a host
+ * layer does not read.
  */
-export function stageOwnModel(
+export function stageRouting(
+  values: Record<string, unknown>,
+  env: Env = process.env,
+): Record<string, unknown> {
+  const layers: Record<string, unknown>[] = [];
+  if (userLayerEnabled(env)) {
+    const user = readConfigFile(userConfigPath(env));
+    if (user !== null) layers.push(user);
+  }
+  layers.push(values);
+  const environment = environmentLayer(env);
+  if (environment !== null) layers.push(environment.values);
+  return layers.reduce<Record<string, unknown>>(
+    (merged, layer) => mergeLayers(merged, routingOf(layer)),
+    {},
+  );
+}
+
+/**
+ * The model `stage`'s pass runs on for `vendor`'s runtime at `tier`, `null`
+ * where no layer and no default names one, or where no configuration was
+ * read (`values` undefined); `unreadable`, naming the field, file or
+ * variable, when the routing section does not read.
+ */
+export function stageModel(
   values: Record<string, unknown> | undefined,
   vendor: HarnessName,
   stage: Stage,
   tier: Tier,
+  env: Env = process.env,
 ): Outcome<string | null, "unreadable"> {
   if (values === undefined) return ok(null);
   const runtime = harnessOrDefault(vendor).runtime;
   const read = attempt("unreadable", "the routing section does not read", () =>
-    routingModelCell(values, runtime, tier, stage),
+    routingModelCell(stageRouting(values, env), runtime, tier, stage),
   );
   if (!read.ok) return read;
   const cell = read.value;
-  return ok(
-    cell === undefined || !cell.stage
-      ? null
-      : runtimeModel(runtime, cell.model),
-  );
+  return ok(cell === undefined ? null : runtimeModel(runtime, cell.model));
 }

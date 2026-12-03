@@ -73,7 +73,7 @@ async function tick(w: World) {
   return JSON.parse(r.stdout) as TickReceipt;
 }
 describe("steward tick integration", () => {
-  test("owner schedules a complex-model pass under a 15 minute deadline, and an unchanged backlog never schedules another", async () => {
+  test("owner schedules a standard-tier pass under a 15 minute deadline, and an unchanged backlog never schedules another", async () => {
     const w = fixture();
     const first = await tick(w);
     expect(first.repos[0]?.launches).toMatchObject([
@@ -87,7 +87,7 @@ describe("steward tick integration", () => {
     expect(JSON.parse(row.record)).toMatchObject({
       action: "steward",
       passTimeoutSec: 900,
-      model: "opus",
+      model: "sonnet",
       headless: true,
     });
     // End the stored reservation so this assertion exercises the judged backlog, not the live-slot guard.
@@ -106,6 +106,36 @@ describe("steward tick integration", () => {
     expect(db.query("SELECT COUNT(*) AS n FROM steward_runs").get()).toEqual({
       n: 1,
     });
+  }, 60_000);
+  test("a repository's steward stage cell chooses its model, and a routing section that does not read holds the launch with the reason", async () => {
+    const base =
+      "issue_tracker:\n  adapter: github\ndispatch:\n  identity: factory-bot\n";
+    const w = fixture();
+    w.setConfig(
+      `${base}routing:\n  stages:\n    steward:\n      models:\n        claude-code:\n          standard: opus\n`,
+    );
+    const staged = await tick(w);
+    expect(staged.repos[0]?.launches).toMatchObject([
+      { action: "steward", outcome: "launched" },
+    ]);
+    const row = stateDb(dispatchState(w))
+      .query("SELECT record FROM launches WHERE action = 'steward'")
+      .get() as { record: string };
+    expect(JSON.parse(row.record)).toMatchObject({ model: "opus" });
+    writeFileSync(join(w.dir, "claude-exit"), "");
+    w.close();
+
+    const broken = fixture();
+    broken.setConfig(
+      `${base}routing:\n  stages:\n    steward:\n      models: null\n`,
+    );
+    const held = await tick(broken);
+    expect(held.repos[0]?.launches).toMatchObject([
+      { action: "steward", outcome: "waits" },
+    ]);
+    expect(held.repos[0]?.launches[0]?.detail).toContain(
+      "routing.stages.steward.models is null",
+    );
   }, 60_000);
   test("a new backlog member starts a pass in the same tick, and the hourly budget refuses a fourth", async () => {
     const w = fixture();

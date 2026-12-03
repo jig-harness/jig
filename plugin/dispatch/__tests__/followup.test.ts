@@ -159,12 +159,14 @@ describe("jig dispatch --apply follows up a merge", () => {
     expect(prompt).toContain(`dispatch result ${id} ${record.token} done`);
   });
 
-  it("runs the pass on the followup stage's standard model where the repository's routing.stages row sets one, and on the agent's own otherwise", async () => {
+  it("runs the pass on the followup stage's standard model where the repository's routing.stages row sets one, and on the runtime's standard default otherwise", async () => {
     const { w } = fixture();
     const unstaged = await launchedFollowup(w);
-    expect(unstaged.record.model).toBeNull();
+    expect(unstaged.record.model).toBe("sonnet");
     await waitFor("the pass", () => claudeRuns(w).length === 1);
-    expect(claudeRuns(w)[0]?.argv).not.toContain("--model");
+    const defaulted = claudeRuns(w)[0]?.argv ?? [];
+    expect(defaulted.filter((a) => a === "--model")).toHaveLength(1);
+    expect(defaulted[defaulted.indexOf("--model") + 1]).toBe("sonnet");
     current = null;
     writeFileSync(join(w.dir, "claude-exit"), "");
     w.close();
