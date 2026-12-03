@@ -38,7 +38,10 @@ export function withProcessOwnerLock<T>(
   body: () => Promise<T>,
   waitMs?: number,
 ): Promise<{ value: T } | null> {
-  return withFileLock("worktrees", body, {
+  // `fileLockPath` normalizes keys relative to the process cwd.  A clone-wide
+  // publication lock must instead identify this clone regardless of where an
+  // opener was launched from.
+  return withFileLock(resolve(repository), body, {
     root: repoIdentity(host, repository),
     name: "jig-owner-publication",
     ...(waitMs === undefined ? {} : { waitMs }),

@@ -1,8 +1,17 @@
 import { afterAll, expect, test } from "bun:test";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts";
+import {
+  expectSpawnExit,
+  expectSpawnExited,
+} from "../../../lib/test-helpers/expect-spawn-exit.ts";
 
 import { openProcessWorktree } from "../process-worktree.ts";
 import { fakeContext } from "./fake-context.ts";
@@ -28,6 +37,56 @@ test("an invalid launch is refused before any command or publication", async () 
     failure: { code: "invalid-launch" },
   });
   expect(published).toBe(false);
+});
+
+test("process owner publication serializes openers from different working directories", async () => {
+  const root = mkdtempSync(join(tmpdir(), "process-worktree-lock-"));
+  roots.push(root);
+  const repository = join(root, "repo");
+  const first = join(root, "first");
+  const second = join(root, "second");
+  const ready = join(root, "ready");
+  const release = join(root, "release");
+  mkdirSync(repository);
+  mkdirSync(first);
+  mkdirSync(second);
+  expectSpawnExit(Bun.spawnSync(["git", "-C", repository, "init"]), 0);
+  const owner = resolve(import.meta.dir, "..", "process-worktree-owner.ts");
+  const runner = resolve(import.meta.dir, "..", "orca-workspace", "runner.ts");
+  const holder = Bun.spawn(
+    [
+      process.execPath,
+      "--no-env-file",
+      "-e",
+      `import { writeFileSync, existsSync } from "node:fs";
+       import { withProcessOwnerLock } from ${JSON.stringify(owner)};
+       import { localContext } from ${JSON.stringify(runner)};
+       const result = await withProcessOwnerLock(localContext(), ${JSON.stringify(repository)}, async () => {
+         writeFileSync(${JSON.stringify(ready)}, "ready");
+         while (!existsSync(${JSON.stringify(release)})) await Bun.sleep(10);
+       });
+       if (result === null) process.exit(1);`,
+    ],
+    { cwd: first, stdout: "pipe", stderr: "pipe" },
+  );
+  const deadline = Date.now() + 5_000;
+  while (!existsSync(ready) && Date.now() < deadline) Bun.sleepSync(10);
+  expect(existsSync(ready)).toBe(true);
+  const contender = Bun.spawnSync(
+    [
+      process.execPath,
+      "--no-env-file",
+      "-e",
+      `import { withProcessOwnerLock } from ${JSON.stringify(owner)};
+       import { localContext } from ${JSON.stringify(runner)};
+       const result = await withProcessOwnerLock(localContext(), ${JSON.stringify(repository)}, async () => undefined, 0);
+       process.exit(result === null ? 0 : 1);`,
+    ],
+    { cwd: second, stdout: "pipe", stderr: "pipe" },
+  );
+  writeFileSync(release, "release");
+  expectSpawnExit(contender, 0);
+  await expectSpawnExited(holder, 0);
 });
 
 const roots: string[] = [];
