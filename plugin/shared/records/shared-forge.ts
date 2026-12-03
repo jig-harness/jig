@@ -522,8 +522,8 @@ export function forgeShared(opts: ForgeSharedOptions): SharedRecords {
     },
     check,
     end,
-    async release(target, own) {
-      const r = await withdraw({ repo: target.repo }, own, deadline);
+    async release(target, own, within) {
+      const r = await withdraw({ repo: target.repo }, own, within ?? deadline);
       note("release", named(target), r.ok);
       return r.ok
         ? ok(undefined)

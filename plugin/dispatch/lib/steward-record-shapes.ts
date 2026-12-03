@@ -126,6 +126,10 @@ export const STEWARD_RECORD_SHAPES = {
       pr: s.literal(null),
     }),
   ]),
+  "retry-followup": record("retry-followup", {
+    target: PR_TARGET_SHAPE,
+    record: STEWARD_TEXT_SHAPE,
+  }),
   cause: record("cause", {
     record: STEWARD_TEXT_SHAPE,
     cause: s.enum(Object.keys(STEWARD_CAUSE_VALUES) as Cause[]),

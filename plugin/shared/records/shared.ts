@@ -243,6 +243,8 @@ export interface SharedRecords {
   release(
     target: SharedTarget,
     own: number,
+    /** This call's own deadline, where the records' is not the caller's. */
+    within?: { timeoutSec: number },
   ): Promise<Outcome<void, "not-released" | "not-found">>;
   /** What is left of the medium's budget. */
   budget(): Promise<Outcome<SharedBudget, "unreadable">>;

@@ -62,17 +62,28 @@ export function stewardRecurrences(
       WHERE repo = ? AND json_extract(value, '$.kind') = 'redrive'
         AND effect = 'redrive-cap' AND effect_at_ms > ? AND effect_at_ms <= ?`)
     .get(repo, nowMs - 7 * 86_400_000, nowMs) as { n: number };
-  return cap.n === 0
-    ? recoveries
-    : [
-        ...recoveries,
-        {
-          repo,
-          stage: "steward",
-          class: "redrive-weekly-cap",
-          rows: cap.n,
-          nights: [],
-          capped: cappedRedrives(db, repo, nowMs),
-        },
-      ];
+  const retries = db
+    .query(`SELECT COUNT(*) AS n FROM steward_records
+      WHERE repo = ? AND json_extract(value, '$.kind') = 'retry-followup'
+        AND effect = 'retry-followup-cap' AND effect_at_ms > ? AND effect_at_ms <= ?`)
+    .get(repo, nowMs - 7 * 86_400_000, nowMs) as { n: number };
+  const recurring: StewardRecurrence[] = recoveries;
+  if (cap.n > 0)
+    recurring.push({
+      repo,
+      stage: "steward",
+      class: "redrive-weekly-cap",
+      rows: cap.n,
+      nights: [],
+      capped: cappedRedrives(db, repo, nowMs),
+    });
+  if (retries.n > 0)
+    recurring.push({
+      repo,
+      stage: "steward",
+      class: "retry-followup-weekly-cap",
+      rows: retries.n,
+      nights: [],
+    });
+  return recurring;
 }

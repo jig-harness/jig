@@ -21,6 +21,7 @@ import {
 } from "./steward.ts";
 import { causeMembers } from "./steward-causes.ts";
 import { missingFacets } from "./steward-facets.ts";
+import { recoverablePickupStop } from "./steward-recovery-failure.ts";
 import type { StewardReleaseEvidence } from "./steward-release-evidence.ts";
 import { stewardReranRun } from "./steward-rerun.ts";
 import { resumeSource } from "./steward-resume.ts";
@@ -47,6 +48,8 @@ export interface BacklogInput {
   /** The hold labels a facet is never filled under. */
   labels: { hitl?: string; manualOps?: string };
   station: StationContext;
+  /** The record kinds the host's remit adds. */
+  remit?: readonly string[];
   /** The members earlier passes judged, so the runs without a report the digest lists are ones no pass saw. */
   judged?: ReadonlySet<string>;
   /** The dispatcher's state directory, where the runs' transcript copies are. */
@@ -81,7 +84,10 @@ export function needFacts(action: Action): string {
     e.generation ?? null,
     e.idleSince ?? null,
     e.marker ?? null,
-    ...(action.cause === "stalled" ? [e.claimUpdatedAt ?? null] : []),
+    ...(action.cause === "stalled" ||
+    (action.cause === "pickup-ended" && e.claimUpdatedAt !== undefined)
+      ? [e.claimUpdatedAt ?? null]
+      : []),
   ]);
 }
 
@@ -117,6 +123,37 @@ function idle(input: BacklogInput, target: string): boolean {
   return !input.running.some((r) => r.target === target);
 }
 
+function stoppedMember(
+  input: BacklogInput,
+  action: NeedAction,
+  facts: string,
+): BacklogMember | null {
+  const { cause, target } = action;
+  if (!idle(input, target)) return null;
+  const recovery = (kind: string) =>
+    input.remit?.includes(kind) === true ? { recovery: true as const } : {};
+  switch (cause) {
+    case "stalled":
+      return { kind: cause, target, facts };
+    case "pickup-ended":
+      return recoverablePickupStop(input.slug, input.records, action)
+        ? { kind: cause, target, facts, ...recovery("settle") }
+        : null;
+    case "followup-failed": {
+      const record = text(action, "record");
+      return {
+        kind: cause,
+        target,
+        facts,
+        ...(record === null ? {} : { record }),
+        ...recovery("retry-followup"),
+      };
+    }
+    default:
+      return null;
+  }
+}
+
 function needMembers(
   input: BacklogInput,
 ): Pick<Backlog, "needs" | "framed"> & { members: BacklogMember[] } {
@@ -126,11 +163,8 @@ function needMembers(
   for (const action of input.actions) {
     if (!isNeed(action)) continue;
     const facts = needFacts(action);
-    if (
-      (action.cause === "stalled" || action.cause === "followup-failed") &&
-      idle(input, action.target)
-    )
-      members.push({ kind: action.cause, target: action.target, facts });
+    const stopped = stoppedMember(input, action, facts);
+    if (stopped !== null) members.push(stopped);
     const framing = framingOf(action, input);
     if (framing !== null) {
       framed.push(framing);

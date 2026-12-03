@@ -10,13 +10,14 @@ import {
   reportFramed,
   reportQuestion,
 } from "./report-needs.ts";
-import { endedHow } from "./actions/pickup-hold.ts";
+import { endedHow, pickupClaimed } from "./actions/pickup-hold.ts";
 import { endedQuestion } from "./pickup-host-fault.ts";
 import { namedMembers } from "./batch-question.ts";
 import { unwrittenResult } from "./session-startup.ts";
 import type { ReadRecord } from "./launches.ts";
 import type { PickupInput } from "./plan-pickups.ts";
-import type { Action, WantedItem } from "./types.ts";
+import { recoverablePickupFailure } from "./steward-recovery-failure.ts";
+import type { Action, ClaimedItem, WantedItem } from "./types.ts";
 
 /**
  * The need an item raises when its latest pickup ended without a question
@@ -55,6 +56,32 @@ export function endedNeed(
     // The pass's ended row in the outcome log already holds how it ended.
     launched: true,
   };
+}
+
+/** A claimed pickup eligible for a steward proposal once ordinary recovery has stopped. */
+export function recoverableClaimNeed(
+  slug: string,
+  item: ClaimedItem,
+  latest: ReadRecord | undefined,
+  note: string | null,
+): Action | null {
+  if (
+    latest === undefined ||
+    latest.record.repo !== slug ||
+    !pickupClaimed(latest.record, item.key) ||
+    !recoverablePickupFailure(latest)
+  )
+    return null;
+  const need = endedNeed(
+    slug,
+    item,
+    latest,
+    note ??
+      "the pickup stopped on an account startup or transient tool failure",
+  );
+  if (item.updatedAt !== undefined)
+    need.evidence.claimUpdatedAt = item.updatedAt;
+  return need;
 }
 
 /**

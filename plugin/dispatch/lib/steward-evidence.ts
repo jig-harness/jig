@@ -18,6 +18,11 @@ import {
   type PullRequestChecks,
 } from "./steward-evidence-forge.ts";
 import { DURABLE_OUTPUT_LIMIT, durableSummary } from "./pass-output.ts";
+import { latestPickupFor } from "./pickup-host-fault.ts";
+import {
+  recoverablePickupFailure,
+  transientToolFailure,
+} from "./steward-recovery-failure.ts";
 
 export interface StewardTargetEvidence {
   target: string;
@@ -34,6 +39,15 @@ export interface StewardTargetEvidence {
   lastPassUnavailable?: string;
   pullRequests: EvidenceRead<LinkedPullRequest[]>;
   checks: EvidenceRead<PullRequestChecks[]>;
+  recovery?: {
+    record: string;
+    failure: "startup" | "transient-tool";
+    merged?: {
+      at: string;
+      labels?: string[];
+      trustedMarkers: number[] | null;
+    };
+  };
 }
 export interface StewardEvidenceReaders {
   git(path: string, room: EvidenceRoom): Promise<EvidenceRead<TreeEvidence>>;
@@ -275,6 +289,63 @@ async function targetEvidence(
     ...lastPass(target, context.records),
     pullRequests: prs,
     checks,
+    ...recoveryEvidence(target, context),
+  };
+}
+
+function recoveryEvidence(
+  target: string,
+  { records, observation }: EvidenceContext,
+): Pick<StewardTargetEvidence, "recovery"> {
+  // The same selection as the backlog and the apply guards.
+  const number = /^PR #(\d+)$/.exec(target)?.[1];
+  const latest =
+    number === undefined
+      ? latestPickupFor(target, records)
+      : records.find(
+          ({ record }) =>
+            record.action === "followup" && record.pr === Number(number),
+        );
+  if (latest === undefined) return {};
+  if (latest.record.action === "pickup") return pickupRecovery(latest);
+  return followupRecovery(latest, observation);
+}
+
+function pickupRecovery(
+  latest: ReadRecord,
+): Pick<StewardTargetEvidence, "recovery"> {
+  if (!recoverablePickupFailure(latest)) return {};
+  const failure =
+    latest.state.kind === "ended" && latest.state.exit.startup !== undefined
+      ? "startup"
+      : "transient-tool";
+  return { recovery: { record: latest.record.id, failure } };
+}
+
+function followupRecovery(
+  latest: ReadRecord,
+  observation: RepoObservation,
+): Pick<StewardTargetEvidence, "recovery"> {
+  if (latest.record.action !== "followup" || !transientToolFailure(latest))
+    return {};
+  const pr = observation.forge.merged.find(
+    (candidate) => candidate.number === latest.record.pr,
+  );
+  if (pr === undefined) return {};
+  return {
+    recovery: {
+      record: latest.record.id,
+      failure: "transient-tool",
+      merged: {
+        at: pr.mergedAt,
+        ...(pr.labels === undefined ? {} : { labels: pr.labels }),
+        trustedMarkers: Array.isArray(pr.markers)
+          ? pr.markers
+              .filter((marker) => marker.trusted)
+              .map((marker) => marker.id)
+          : null,
+      },
+    },
   };
 }
 
