@@ -2560,7 +2560,7 @@ enforced at admission and as a pass ends
 |-----|-------------------|
 | `accounts[].name`, `accounts[].max_per_account`, `accounts[].stages` | As for a subscription account |
 | `accounts[].kind` | Required: `provider` |
-| `accounts[].harness` | Required; the program its passes run in: `claude-code`, `codex` or `opencode` (OpenCode `>= 2.4.4`). An `opencode` launch is held to the account's provider and base URL: before the stage starts, the wrapper writes global `policies` into `$XDG_CONFIG_HOME/opencode/opencode.json` (denying all providers except the account's own and denying all plugins, outranking any repository `opencode.json`), sets native V2 settings in `OPENCODE_CONFIG_CONTENT` (`providers.<provider>.settings.baseURL`, `share: "disabled"`, `update: "disable"`), removes every `OPENCODE_…` variable the host sets but the account's own key, keeps OpenCode's state in the XDG base directories beneath `config_dir` (`config`, `data`, `state`, `cache`), so its warm dependency cache stays across passes and the host's own OpenCode login is never read, and sets `OPENCODE_DISABLE_CLAUDE_CODE_PROMPT=1` so the host's `~/.claude/CLAUDE.md` never leaks to the provider (in OpenCode 2.x this skips all `CLAUDE.md` files, including repository `CLAUDE.md`, while `AGENTS.md` and skills stay read). The launch points `gh`, `mise` and, where the host keeps its global Git configuration only in its XDG file, `git` back at the host's own; Git's default ignore and attributes files under the host's XDG directory are not read in the pass. A session's content stays in the account's OpenCode database until the account is idle and its sessions are swept. An `opencode` pass is admitted only on a host that opted in to unattended runs ([a host's opt-in](#a-hosts-opt-in-to-bypass)), which adds `--auto` to its command, and it takes no host pass words. A pickup's implementer route reads the `opencode` row of [`routing.models`](#routing), each model written in OpenCode's naming as `<provider>/<model>` (`melious/glm-5.3`) and naming the account's own provider, since the pin enables no other; a drive's passes do not read it yet and run on the model OpenCode chooses for the pinned provider |
+| `accounts[].harness` | Required; the program its passes run in: `claude-code`, `codex` or `opencode` (OpenCode `>= 2.4.4`). An `opencode` launch is held to the account's provider and base URL: before the stage starts, the wrapper writes global `policies` into `$XDG_CONFIG_HOME/opencode/opencode.json` (denying all providers except the account's own and denying all plugins, outranking any repository `opencode.json`), sets native V2 settings in `OPENCODE_CONFIG_CONTENT` (`providers.<provider>.settings.baseURL`, `share: "disabled"`, `update: "disable"`), removes every `OPENCODE_…` variable the host sets but the account's own key, keeps OpenCode's state in the XDG base directories beneath `config_dir` (`config`, `data`, `state`, `cache`), so its warm dependency cache stays across passes and the host's own OpenCode login is never read, and sets `OPENCODE_DISABLE_CLAUDE_CODE_PROMPT=1` so the host's `~/.claude/CLAUDE.md` never leaks to the provider (in OpenCode 2.x this skips all `CLAUDE.md` files, including repository `CLAUDE.md`, while `AGENTS.md` and skills stay read). The launch points `gh`, `mise` and, where the host keeps its global Git configuration only in its XDG file, `git` back at the host's own; Git's default ignore and attributes files under the host's XDG directory are not read in the pass. A session's content stays in the account's OpenCode database until the account is idle and its sessions are swept. An `opencode` pass is admitted only on a host that opted in to unattended runs ([a host's opt-in](#a-hosts-opt-in-to-bypass)), which adds `--auto` to its command, and it takes no host pass words. |
 | `accounts[].provider` | Required; the provider it bills, in lowercase letters, digits and dashes, spelled as a repository's [`dispatch.allowed_providers`](#dispatch) spells it (`openrouter`, `gemini`, `anthropic`) |
 | `accounts[].base_url` | Required unless the provider is the harness's own default (`anthropic` on `claude-code`, `openai` on `codex`), whose program default is used; always required on `opencode` (`https://api.melious.ai/v1` for Melious, for example). Where the harness sends its requests, as the URL parser normalizes it (a path keeps its final slash and only the root path's is dropped), written plainly: a path with a `.` or `..` segment, a backslash, a space or a control character is refused, and so the whole machine file fails to load. An `https://` URL (plain `http://` only on a loopback address) with no user name, password, query or fragment, a path with no percent escape (`%`) and no credential-shaped value, on a host the provider's own API answers on (`api.anthropic.com` for `anthropic`, `api.openai.com` for `openai`, `openrouter.ai` for `openrouter`, `generativelanguage.googleapis.com` for `gemini`, `api.melious.ai` for `melious`, `opencode.ai` for `opencode-go`) or one `provider_hosts` names for the provider |
 | `accounts[].credential` | Required; a **credential reference**, never the credential: a scheme, `://` and a path with no whitespace (`op://Vault/item/field`), in which nothing reads as a credential. A key written here is refused when the file loads, and the reason withholds it |
@@ -2568,7 +2568,28 @@ enforced at admission and as a pass ends
 | `accounts[].spend_cap.daily` | Required for `pay-per-token`; the day's spend cap in US dollars, written as a quoted decimal string (`"20.00"`), more than zero |
 | `accounts[].spend_cap.per_run` | None; the ceiling of one pass, in the same form |
 | `accounts[].spend_cap.timezone` | `UTC`; the time zone name (`Europe/Amsterdam`) whose midnight starts the cap's day |
+| `accounts[].model` | Optional model for dispatched passes. For OpenCode, write `<provider>/<model>` with an optional `#<variant>`. The provider prefix must match `accounts[].provider`. |
 | `accounts[].models` | None, any model the harness accepts; the models the account may run (refusing a route that names a model outside the list is not enforced yet), a list of `{id, price}`, where `price` is optional (an entry with only `id` loads) and, when given, carries both `price.input` and `price.output`, what each costs in US dollars per million tokens, as quoted decimal strings, where the provider reports no cost |
+
+For OpenCode drives, an explicit `--pass-model` wins, followed by the
+pass command's own model. The dispatcher can set that model from
+`accounts[].model`. Without a command model, the standard OpenCode cell in
+`routing.stages.rearm.models` or `routing.models` applies when it names the
+admitted provider. For pickup, follow-up and steward stages, the account
+model supplies a fallback when routing has no model for that provider; a
+malformed route model stops the launch. When usage omits the model, Jig
+records the resolved launch model with the pass's spend and prices it only
+by that model's `models` entry, whose `id` may be written with or without
+the provider prefix and variant.
+
+The OpenCode launch refreshes Jig's skill definitions under
+`$XDG_CONFIG_HOME/opencode/skills` in the claimed `config_dir`. OpenCode
+discovers skills by names such as `drive-pr`. Their scripts and references
+come from the installed plugin. Refresh removes retired Jig definitions. A
+definition under a Jig skill's name that Jig did not write stops the launch,
+and is left as it is.
+Idle session cleanup leaves those skills
+and the account's global provider and plugin policies in place.
 
 At each launch on a provider account the launch's wrapper resolves its
 credential through `credential_command`, once; the dispatcher's tick never
@@ -2645,8 +2666,8 @@ it, else the mean cost of its last 20 passes with a known cost, else one
 tenth of `spend_cap.daily`. The day runs from midnight to midnight in
 `spend_cap.timezone` and counts the known costs of the passes that ended
 that day, the reservations of the passes still running, and the whole
-reservation of each pass whose cost is unknown; a remaining cap of zero or
-less covers nothing. A launch the cap does not cover is not started: it
+reservation of each pass whose cost is unknown (beside any cost some of its
+requests reported); a remaining cap of zero or less covers nothing. A launch the cap does not cover is not started: it
 waits as `rate-limited` until the next midnight, and its item's reason
 names the amount the day used, the cap and the reservation. A pass that
 costs more than its reservation finishes, and the next launch is judged on
@@ -2657,8 +2678,12 @@ report (the pass's own session and a drive's per-round passes, under the
 account's `config_dir`) and costs it: the cost the provider reported where
 the transcript carries one, else what `models[].price` gives the input and
 output tokens (400,000 input and 40,000 output tokens at `"3.00"` and
-`"15.00"` are $1.80), marked as an estimate, else unknown, which the day
-counts at the reservation. The price counts cached input as input, so it
+`"15.00"` are $1.80), marked as an estimate (where only some requests report
+a cost, their costs are kept and the price covers the others' tokens), else
+unknown, which the day
+counts at the reservation. An OpenCode pass started on no model chooses its
+own, so where its usage names none no entry prices it, a list of one
+included. The price counts cached input as input, so it
 does not undercount it. The pass's row in the budget record
 (`provider_pass` in `~/.local/state/jig/tracker/budget.sqlite`) keeps its
 stage, item, repository, model, tokens and cost, and the

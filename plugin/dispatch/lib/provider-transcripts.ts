@@ -41,6 +41,7 @@ import {
   lstatSync,
   mkdirSync,
   readdirSync,
+  readFileSync,
   renameSync,
   rmSync,
   writeFileSync,
@@ -90,8 +91,8 @@ export function claimAccountDirectory(configDir: string): boolean {
   }
 }
 
-/** Resolve `rel` strictly beneath `root`, refusing escapes, symlinks and directories. */
-function safePinTarget(root: string, rel: string): string | null {
+/** Resolve `rel` strictly beneath `root`, refusing escapes and symlinks. */
+function safeProfilePath(root: string, rel: string): string | null {
   const parts = rel.split(/[\\/]/);
   if (
     rel === "" ||
@@ -109,7 +110,14 @@ function safePinTarget(root: string, rel: string): string | null {
     if (lstatSync(cursor, { throwIfNoEntry: false })?.isSymbolicLink())
       return null;
   }
-  return lstatSync(target, { throwIfNoEntry: false })?.isDirectory()
+  return target;
+}
+
+/** A file path beneath the profile, with the same containment checks. */
+function safePinTarget(root: string, rel: string): string | null {
+  const target = safeProfilePath(root, rel);
+  return target === null ||
+    lstatSync(target, { throwIfNoEntry: false })?.isDirectory()
     ? null
     : target;
 }
@@ -152,6 +160,62 @@ export function materializeProviderPinFiles(
     return true;
   } catch (error) {
     swallow(error, "a provider account's pin files could not be written");
+    return false;
+  }
+}
+
+/**
+ * The first of `files` that exists beneath the profile without Jig's `marker`:
+ * the operator's own, which a refresh must not replace. `null` when none does.
+ * Throws when an existing file cannot be read.
+ */
+export function operatorProfileFile(
+  configDir: string,
+  files: readonly string[],
+  marker: string,
+): string | null {
+  const root = resolve(configDir);
+  return (
+    files.find((rel) => {
+      const path = safePinTarget(root, rel);
+      return (
+        path !== null &&
+        lstatSync(path, { throwIfNoEntry: false })?.isFile() === true &&
+        !readFileSync(path, "utf8").includes(marker)
+      );
+    }) ?? null
+  );
+}
+
+/**
+ * Remove only obsolete skill definitions marked as managed by Jig. Other
+ * files in the harness's skill directory belong to the profile's operator.
+ */
+export function pruneProviderSkills(
+  configDir: string,
+  directory: string,
+  current: ReadonlySet<string>,
+  marker: string,
+): boolean {
+  if (!owned(configDir)) return false;
+  const root = resolve(configDir);
+  try {
+    const target = safeProfilePath(root, directory);
+    if (target === null) return false;
+    for (const entry of readdirSync(target, { withFileTypes: true })) {
+      if (!entry.isDirectory() || current.has(entry.name)) continue;
+      const path = safePinTarget(root, join(directory, entry.name, "SKILL.md"));
+      if (
+        path === null ||
+        !lstatSync(path, { throwIfNoEntry: false })?.isFile()
+      )
+        continue;
+      if (readFileSync(path, "utf8").includes(marker))
+        rmSync(path, { force: true });
+    }
+    return true;
+  } catch (error) {
+    swallow(error, "obsolete provider skill definitions could not be removed");
     return false;
   }
 }

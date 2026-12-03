@@ -8,6 +8,7 @@ import { describe, expect, it } from "bun:test";
 import { runtimeModel } from "../../../shared/model-families.ts";
 import {
   configuredCodexModel,
+  effectivePassAt,
   configuredPassModel,
   passStage,
   ROUTING_STAGE_ENV,
@@ -124,5 +125,70 @@ describe("a Claude Code pass at the rearm stage", () => {
       source:
         "--pass-model: the standard tier, routing.stages.rearm.models.codex.standard (sol)",
     });
+  });
+});
+
+describe("an OpenCode pass at the rearm stage", () => {
+  const argv = ["opencode", "run", "--prompt", "review"];
+
+  it("reports the command's own model and lets an explicit override replace it", () => {
+    const own = [
+      ...argv.slice(0, 2),
+      "-m",
+      "melious/kimi-k3#high",
+      ...argv.slice(2),
+    ];
+    expect(effectivePassAt(own, undefined, "rearm", "melious")).toMatchObject({
+      argv: own,
+      model: "melious/kimi-k3#high",
+    });
+    expect(
+      effectivePassAt(own, "melious/other", "rearm", "melious"),
+    ).toMatchObject({
+      argv: [...argv.slice(0, 2), "-m", "melious/other", ...argv.slice(2)],
+      model: "melious/other",
+    });
+  });
+
+  it("names a malformed stage model instead of treating it as another provider", () => {
+    const overlay = () => ({
+      routing: {
+        stages: {
+          rearm: {
+            models: { opencode: { standard: "model-without-provider" } },
+          },
+        },
+      },
+    });
+    expect(() =>
+      effectivePassAt(argv, undefined, "rearm", "melious", overlay),
+    ).toThrow(
+      "routing.stages.rearm.models.opencode.standard must name a provider-qualified model",
+    );
+  });
+
+  it("tries the compatible all-stages cell when the stage cell targets another provider", () => {
+    const overlay = () => ({
+      routing: {
+        models: {
+          opencode: {
+            simple: "melious/global",
+            standard: "melious/global",
+            complex: "melious/global",
+          },
+        },
+        stages: {
+          rearm: { models: { opencode: { standard: "opencode-go/stage" } } },
+        },
+      },
+    });
+    for (const [provider, model] of [
+      ["melious", "melious/global"],
+      ["opencode-go", "opencode-go/stage"],
+      ["openrouter", null],
+    ] as const)
+      expect(
+        effectivePassAt(argv, undefined, "rearm", provider, overlay).model,
+      ).toBe(model);
   });
 });

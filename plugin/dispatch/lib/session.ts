@@ -18,6 +18,7 @@
  * the same user.
  */
 import { resolve } from "node:path";
+import type { AgentHarness } from "../../shared/agent-harness/port.ts";
 import { shellQuote } from "../../shared/cli.ts";
 import {
   type HarnessName,
@@ -578,6 +579,29 @@ export function followupPassArgv(
   return headlessArgv(record, passArgs, followupPrompt(record), true);
 }
 
+/** Model and effort of an admitted headless route. The account's default stands in for an absent route model or one on another provider; a malformed one stays on the command, where the pass's model resolution refuses it. */
+function headlessRoute(
+  record: LaunchRecord,
+  routed: boolean,
+  parseProviderModel: AgentHarness["parseProviderModel"],
+): { model: string | null; effort: string | null } {
+  const account = record.provider;
+  if (account !== undefined && parseProviderModel !== undefined) {
+    const model = record.model;
+    // Keep an OpenCode model's explicit variant. A route's separate effort
+    // may only add a variant when the chosen model has none of its own.
+    const route = model === null ? null : parseProviderModel(model);
+    if (route?.provider === account.provider)
+      return { model, effort: route.hasVariant ? null : record.effort };
+    const malformed = route === null ? model : null;
+    return { model: malformed ?? account.model ?? null, effort: null };
+  }
+  return {
+    model: account?.model ?? (routed ? record.model : null),
+    effort: routed ? record.effort : null,
+  };
+}
+
 /** A headless pass's command line on `prompt`, with the record's route words only when `routed`. */
 function headlessArgv(
   record: LaunchRecord,
@@ -588,8 +612,7 @@ function headlessArgv(
   const harness = harnessOrDefault(record.vendor);
   return harness.passCommand({
     prompt,
-    model: routed ? record.model : null,
-    effort: routed ? record.effort : null,
+    ...headlessRoute(record, routed, harness.parseProviderModel),
     sessionId: record.sessionId ?? null,
     bypass: harness.capabilities.bypassOptIn && record.codexBypass === true,
     hostArgs: {
@@ -602,9 +625,9 @@ function headlessArgv(
 
 /**
  * A pickup pass's command line, for the account's vendor, built as a
- * follow-up's pass is (`followupPassArgv`) on the pickup's prompt, with no
- * model or effort: the pass keeps the agent's own, and only the
- * implementer `do-item` delegates to takes the route.
+ * follow-up's pass is (`followupPassArgv`) on the pickup's prompt. The route
+ * normally applies only to the implementer delegated by `do-item`. An
+ * OpenCode provider account can use a compatible route or its own default.
  */
 export function pickupPassArgv(
   record: LaunchRecord,
