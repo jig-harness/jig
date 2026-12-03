@@ -185,11 +185,12 @@ function settleCost(
 /** The provider's refusal a failed pass printed; a drive normally reads its own transcript, while OpenCode supplies the event stream to its wrapper. */
 function ownPassRefusal(
   record: LaunchRecord,
-  ran: Pick<Ran, "code" | "output" | "errors">,
+  ran: Pick<Ran, "code" | "output" | "errors" | "refusal">,
   nowMs: number,
 ) {
   if (ran.code === null || ran.code === 0) return null;
   if (isDrive(record) && record.vendor !== "opencode") return null;
+  if (ran.refusal !== undefined) return ran.refusal;
   return classifyProviderRefusal(
     `${ran.output ?? ""}\n${ran.errors ?? ""}`,
     nowMs,
@@ -207,7 +208,7 @@ function parkOnRefusal(
   record: LaunchRecord,
   account: MachineAccount | undefined,
   machine: MachineConfig | null,
-  ran: Pick<Ran, "code" | "output" | "errors">,
+  ran: Pick<Ran, "code" | "output" | "errors" | "refusal">,
   at: { nowMs: number; root: string },
 ): RefusalEnd {
   const refusal = ownPassRefusal(record, ran, at.nowMs);
@@ -230,7 +231,7 @@ function parkOnRefusal(
  */
 export function settleProviderEnd(
   record: LaunchRecord,
-  ran: Pick<Ran, "code" | "output" | "errors" | "head" | "usage">,
+  ran: Pick<Ran, "code" | "output" | "errors" | "head" | "usage" | "refusal">,
   options: {
     readMachine?: () => ReturnType<typeof readMachineConfig>;
     root?: string;

@@ -38,6 +38,10 @@ function stepFinish(
   return event("step_finish", { part: { type: "step-finish", tokens, cost } });
 }
 
+function completeTokens(input: number, output: number) {
+  return { input, output, reasoning: 0, cache: { read: 0, write: 0 } };
+}
+
 function errorEvent(name: string, data: Record<string, unknown>): string {
   return event("error", { error: { name, data } });
 }
@@ -291,8 +295,8 @@ describe("OpenCode's printed events", () => {
 
   it("accumulates complete events across output chunks without retaining them", () => {
     const collector = openCodeUsageCollector();
-    const first = stepFinish({ input: 100, output: 4 }, 0.02);
-    const second = stepFinish({ input: 10, output: 6 }, 0.005);
+    const first = stepFinish(completeTokens(100, 4), 0.02);
+    const second = stepFinish(completeTokens(10, 6), 0.005);
     collector.write(`${first}\n${second.slice(0, 20)}`);
     collector.write(`${second.slice(20)}\n`);
     expect(collector.finish()).toEqual({
@@ -303,27 +307,44 @@ describe("OpenCode's printed events", () => {
     });
   });
 
-  it("leave the cost unknown when a step's tokens do not read", () => {
+  it("leaves usage unknown when a step's tokens do not read", () => {
     const usage = opencode.usage(
       [
-        stepFinish({ input: 1, output: 1 }, 0.5),
+        stepFinish(completeTokens(1, 1), 0.5),
         event("step_finish", { part: { type: "step-finish", cost: 0.5 } }),
       ].join("\n"),
     );
-    expect(usage).toMatchObject({ ok: true, value: { costUsd: null } });
+    expect(usage).toMatchObject({
+      ok: false,
+      failure: { code: "not-supplied" },
+    });
   });
 
-  it("leave the cost unknown when a step carries none, and the usage unknown with no step", () => {
+  it("leaves usage unknown when a step carries incomplete values or no step", () => {
     const usage = opencode.usage(
-      [
-        stepFinish({ input: 1, output: 1 }),
-        stepFinish({ input: 1 }, null),
-      ].join("\n"),
+      [stepFinish(completeTokens(1, 1)), stepFinish({ input: 1 }, null)].join(
+        "\n",
+      ),
     );
-    expect(usage).toMatchObject({ ok: true, value: { costUsd: null } });
+    expect(usage).toMatchObject({
+      ok: false,
+      failure: { code: "not-supplied" },
+    });
     expect(opencode.usage(event("text", {}))).toMatchObject({
       ok: false,
       failure: { code: "not-supplied" },
+    });
+  });
+
+  it("keeps a streamed provider refusal after diagnostic output exceeds retention", () => {
+    const collector = openCodeUsageCollector();
+    collector.write(
+      `${errorEvent("APIError", { statusCode: 429, message: "slow down" })}\n`,
+    );
+    collector.write(`${"x".repeat(8193)}\n`);
+    expect(collector.refusal()).toMatchObject({
+      class: "rate-limited",
+      status: 429,
     });
   });
 

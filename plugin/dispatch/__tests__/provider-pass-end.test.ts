@@ -166,7 +166,12 @@ function openCodeEvent(type: "step_finish" | "error"): string {
       sessionID: "ses_abcdefgh",
       part: {
         cost: 1.25,
-        tokens: { input: 100, output: 20, reasoning: 5, cache: { read: 5 } },
+        tokens: {
+          input: 100,
+          output: 20,
+          reasoning: 5,
+          cache: { read: 5, write: 0 },
+        },
       },
     });
   return JSON.stringify({
@@ -302,6 +307,26 @@ describe("a provider's refusal of a pass", () => {
     const settled = settleProviderEnd(
       { ...launchOn(metered, "rearm"), vendor: "opencode" },
       { code: 1, output: openCodeEvent("error") },
+      { readMachine: machine(metered), root },
+    );
+    expect(settled).toEqual({ refused: true, parked: true });
+  });
+
+  it("parks an OpenCode drive from a streamed refusal after its output tail moved on", () => {
+    const metered = account("opencode-streamed-refusal", "pay-per-token");
+    const root = temp("provider-end-state-");
+    const settled = settleProviderEnd(
+      { ...launchOn(metered, "rearm"), vendor: "opencode" },
+      {
+        code: 1,
+        output: "x".repeat(8192),
+        refusal: {
+          class: "rate-limited",
+          status: 429,
+          resetAtMs: null,
+          evidence: "the provider answered 429 (rate-limited)",
+        },
+      },
       { readMachine: machine(metered), root },
     );
     expect(settled).toEqual({ refused: true, parked: true });

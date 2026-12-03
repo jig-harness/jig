@@ -3,6 +3,7 @@ import { spawn, type ChildProcess } from "node:child_process";
 import type { Readable } from "node:stream";
 import type { Outcome } from "../../shared/outcome.ts";
 import type { PassUsage } from "../../shared/outbound/provider-cost.ts";
+import type { ProviderRefusal } from "../../shared/outbound/provider-refusal.ts";
 import { swallow } from "../../shared/errors.ts";
 import {
   captureIdentity,
@@ -51,6 +52,8 @@ export interface Ran {
   pid?: number;
   /** Usage accumulated from the complete streamed output, never from its retained tail. */
   usage?: PassUsage | null;
+  /** Provider refusal accumulated from the complete streamed output, never from its retained tail. */
+  refusal?: ProviderRefusal | null;
 }
 
 /** How the wrapper runs a stage: whether it keeps its last question, or only the end of its error output, and the deadline it enforces itself (seconds, `0` for none). */
@@ -63,6 +66,7 @@ export interface RunOptions {
   usageCollector?: {
     write(chunk: string): void;
     finish(): PassUsage | null;
+    refusal?(): ProviderRefusal | null;
   };
   owner?: {
     id: string;
@@ -309,6 +313,9 @@ export function runStage(
         ...(options.usageCollector === undefined
           ? {}
           : { usage: options.usageCollector.finish() }),
+        ...(options.usageCollector?.refusal === undefined
+          ? {}
+          : { refusal: options.usageCollector.refusal() }),
         ...(options.keepOutput && tail.question !== ""
           ? { said: tail.question }
           : {}),

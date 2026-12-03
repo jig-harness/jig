@@ -19,7 +19,11 @@
  * it read, the credential included.
  */
 import { failed, ok, type Outcome } from "../outcome.ts";
-import { classifyProviderRefusal } from "../outbound/provider-refusal.ts";
+import {
+  classifyProviderRefusal,
+  type ProviderRefusal,
+} from "../outbound/provider-refusal.ts";
+import { currentMs } from "../time.ts";
 import type { HarnessUsage, NotSupplied, StopClass } from "./port.ts";
 
 type Event = Record<string, unknown>;
@@ -49,10 +53,38 @@ function events(text: string): Event[] {
   return out;
 }
 
-function count(value: unknown): number {
-  return typeof value === "number" && Number.isFinite(value) && value > 0
+function count(value: unknown): number | null {
+  return typeof value === "number" && Number.isFinite(value) && value >= 0
     ? value
-    : 0;
+    : null;
+}
+
+/** Complete token data for one finished step, or `null` when it cannot price the whole pass safely. */
+function stepUsage(
+  part: Event | null,
+): { input: number; output: number; cost: number } | null {
+  const tokens = mapping(part?.tokens);
+  const cache = mapping(tokens?.cache);
+  const values = [
+    count(tokens?.input),
+    count(tokens?.output),
+    count(tokens?.reasoning),
+    count(cache?.read),
+    count(cache?.write),
+  ];
+  if (
+    part === null ||
+    values.some((value) => value === null) ||
+    typeof part.cost !== "number" ||
+    !Number.isFinite(part.cost)
+  )
+    return null;
+  return {
+    input:
+      (values[0] as number) + (values[3] as number) + (values[4] as number),
+    output: (values[1] as number) + (values[2] as number),
+    cost: Math.max(0, part.cost),
+  };
 }
 
 /** Accumulates finished-step usage without retaining an OpenCode event stream. */
@@ -63,23 +95,24 @@ export function openCodeUsageCollector() {
   let costed = true;
   let steps = 0;
   let remainder = "";
+  let refusal: ProviderRefusal | null = null;
 
   const read = (line: string) => {
     const event = events(line)[0];
+    if (event?.type === "error") {
+      refusal = classifyProviderRefusal(line, currentMs()) ?? refusal;
+      return;
+    }
     if (event?.type !== "step_finish") return;
-    const part = mapping(event.part);
-    const tokens = mapping(part?.tokens);
     steps++;
-    if (part === null || tokens === null) {
+    const usage = stepUsage(mapping(event.part));
+    if (usage === null) {
       costed = false;
       return;
     }
-    const cache = mapping(tokens.cache);
-    input += count(tokens.input) + count(cache?.read) + count(cache?.write);
-    output += count(tokens.output) + count(tokens.reasoning);
-    if (typeof part.cost === "number" && Number.isFinite(part.cost))
-      cost += Math.max(0, part.cost);
-    else costed = false;
+    input += usage.input;
+    output += usage.output;
+    cost += usage.cost;
   };
 
   return {
@@ -90,7 +123,7 @@ export function openCodeUsageCollector() {
     },
     finish(): HarnessUsage | null {
       if (remainder !== "") read(remainder);
-      return steps === 0
+      return steps === 0 || !costed
         ? null
         : {
             inputTokens: input,
@@ -98,6 +131,9 @@ export function openCodeUsageCollector() {
             model: null,
             costUsd: costed ? cost : null,
           };
+    },
+    refusal() {
+      return refusal;
     },
   };
 }
@@ -122,29 +158,28 @@ export function openCodeUsage(
   let steps = 0;
   for (const event of events(text)) {
     if (event.type !== "step_finish") continue;
-    const part = mapping(event.part);
-    const tokens = mapping(part?.tokens);
     steps++;
-    // A step whose tokens do not read leaves the pass's cost unknown, never undercounted.
-    if (part === null || tokens === null) {
+    const usage = stepUsage(mapping(event.part));
+    // A step whose usage does not read leaves the pass usage unknown, never partial.
+    if (usage === null) {
       costed = false;
       continue;
     }
-    const cache = mapping(tokens.cache);
-    input += count(tokens.input) + count(cache?.read) + count(cache?.write);
-    output += count(tokens.output) + count(tokens.reasoning);
-    if (typeof part.cost === "number" && Number.isFinite(part.cost))
-      cost += Math.max(0, part.cost);
-    else costed = false;
+    input += usage.input;
+    output += usage.output;
+    cost += usage.cost;
   }
-  // No step read: the usage is unknown, never zero.
-  if (steps === 0)
-    return failed("not-supplied", "the pass printed no finished step");
+  // Incomplete step data is unknown, never a partial estimate.
+  if (steps === 0 || !costed)
+    return failed(
+      "not-supplied",
+      "the pass printed incomplete finished-step usage",
+    );
   return ok({
     inputTokens: input,
     outputTokens: output,
     model: null,
-    costUsd: costed ? cost : null,
+    costUsd: cost,
   });
 }
 
