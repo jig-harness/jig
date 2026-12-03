@@ -27,6 +27,7 @@ import {
   takeWebhookSlot,
 } from "../core/webhook-operations.ts";
 import type { StorageOperation } from "../core/storage.ts";
+import { issueTarget } from "../core/world-operations.ts";
 import type { HubDatabase, Implementation } from "./operations.ts";
 import {
   admittedDeliveries,
@@ -34,7 +35,9 @@ import {
   webhookBodies,
   webhookDeliveries,
   webhookRates,
+  worldTargets,
 } from "./schema.ts";
+import { forgetContent } from "./world-write.ts";
 
 /** The most delivery ids one read of the admitted index takes. */
 const MOST_IDS = 1_000;
@@ -209,7 +212,20 @@ const admitIssueDeliveryImpl = implement(
       eq(webhookBodies.source, source),
       eq(webhookBodies.issue, issue),
     );
-    // The hub holds an issue while it keeps a body for it.
+    // The hub holds an issue while it keeps a body for it, or its world view
+    // holds it: not departed, with no departure still to apply.
+    const copied = db
+      .select({ target: worldTargets.target })
+      .from(worldTargets)
+      .where(
+        and(
+          eq(worldTargets.partition, partition),
+          eq(worldTargets.target, issueTarget(issue)),
+          eq(worldTargets.departed, 0),
+          sql`not exists (select 1 from ${webhookBodies} inner join ${webhookDeliveries} on ${bodyOfDelivery} where ${ofIssue} and ${webhookBodies.appliedAt} is null and ${webhookDeliveries.departure} = 1)`,
+        ),
+      )
+      .prepare();
     const holds = db
       .select({ id: webhookBodies.deliveryId })
       .from(webhookBodies)
@@ -221,12 +237,26 @@ const admitIssueDeliveryImpl = implement(
       .set({ body: null, size: 0 })
       .where(ofIssue)
       .prepare();
+    const forget = forgetContent(
+      db,
+      partition,
+      issueTarget(issue),
+      input.receivedAt,
+    );
     const staying = admissionStatements(db, partition, input, issue, false);
     const leaving = admissionStatements(db, partition, input, issue, true);
     return ok({
-      statements: [holds, purge, ...listed(staying), ...listed(leaving)],
+      statements: [
+        holds,
+        copied,
+        purge,
+        ...forget.statements,
+        ...listed(staying),
+        ...listed(leaving),
+      ],
       run: () => {
-        if (place !== "served" && holds.all().length === 0)
+        const held = () => holds.all().length > 0 || copied.all().length > 0;
+        if (place !== "served" && !held())
           return { admission: "filtered" } as const;
         const departure = place === "elsewhere";
         const admitted = runAdmission(
@@ -234,9 +264,12 @@ const admitIssueDeliveryImpl = implement(
           input.bodyBudget,
           departure,
         );
-        // Only a newly admitted departure can clear the current body. A
+        // Only a newly admitted departure can clear what is held now. A
         // duplicate or replayed old departure must not erase a later body.
-        if (departure && admitted.admission === "admitted") purge.run();
+        if (departure && admitted.admission === "admitted") {
+          purge.run();
+          forget.run();
+        }
         return { ...admitted, departure };
       },
     });
@@ -359,15 +392,27 @@ export const WEBHOOK_IMPLEMENTATIONS = [
 ] as unknown as Implementation<unknown, unknown>[];
 
 /**
+ * Whether a body row still owes its apply: not applied, and holding a body,
+ * a re-read mark or a departure. One whose body was cleared owes nothing.
+ */
+const owed = sql`(${webhookBodies.appliedAt} is null and (${webhookBodies.body} is not null or ${webhookBodies.reread} = 1 or ${webhookDeliveries.departure} = 1))`;
+
+const bodyOfDelivery = sql`${webhookBodies.partition} = ${webhookDeliveries.partition} and ${webhookBodies.source} = ${webhookDeliveries.source} and ${webhookBodies.deliveryId} = ${webhookDeliveries.deliveryId}`;
+
+/**
  * The webhook tables a retention rule may trim, the time columns of each,
  * and, for a column that trims only some rows, which: `webhook_bodies` by
- * `received_at` trims only the rows that hold no body.
+ * `received_at` trims only the rows that hold no body and owe nothing.
  */
 export const WEBHOOK_TRIMMABLE = {
   webhook_deliveries: {
     table: webhookDeliveries,
     partition: webhookDeliveries.partition,
     columns: { received_at: webhookDeliveries.receivedAt },
+    // Applying what is owed needs its delivery's event, so the row stays.
+    only: {
+      received_at: sql`not exists (select 1 from ${webhookBodies} where ${bodyOfDelivery} and ${owed})`,
+    },
   },
   webhook_bodies: {
     table: webhookBodies,
@@ -376,7 +421,9 @@ export const WEBHOOK_TRIMMABLE = {
       applied_at: webhookBodies.appliedAt,
       received_at: webhookBodies.receivedAt,
     },
-    only: { received_at: isNull(webhookBodies.body) },
+    only: {
+      received_at: sql`${webhookBodies.body} is null and not exists (select 1 from ${webhookDeliveries} where ${bodyOfDelivery} and ${owed})`,
+    },
   },
   admitted_deliveries: {
     table: admittedDeliveries,

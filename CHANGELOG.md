@@ -404,6 +404,17 @@ changes are marked **Breaking** and say what a consumer changes.
 - M0's skill-invocation fallback gate recognizes generated-file exemption banners
   within the first 5 lines after a leading frontmatter block of any length.
 
+## [0.358.0] - 2026-12-03
+
+### Added
+
+- The hub's storage holds the tables of its world view (one copy of pull
+  requests and tracker issues, each fact with its source's version) and the
+  operations that write and read them. Nothing applies deliveries to the copy
+  or serves it yet. A hub applies the new migration when it starts.
+- The hub deletes the copy of closed work 7 days after it closed, and keeps
+  the record of a webhook delivery until it is applied.
+
 ## [0.357.0] - 2026-12-03
 
 ### Added
@@ -12731,7 +12742,8 @@ warns.**
 - First packaged release of the `resolve-review-comments` skill, installed per
   worktree from a pinned release.
 
-[Unreleased]: https://github.com/jig-harness/jig/compare/v0.357.0...HEAD
+[Unreleased]: https://github.com/jig-harness/jig/compare/v0.358.0...HEAD
+[0.358.0]: https://github.com/jig-harness/jig/compare/v0.357.0...v0.358.0
 [0.357.0]: https://github.com/jig-harness/jig/compare/v0.356.0...v0.357.0
 [0.356.0]: https://github.com/jig-harness/jig/compare/v0.355.0...v0.356.0
 [0.355.0]: https://github.com/jig-harness/jig/compare/v0.354.1...v0.355.0
