@@ -19,7 +19,7 @@ import {
 } from "./steward-redrive.ts";
 import { applyStewardCause } from "./steward-causes.ts";
 import { applyRerunRecord } from "./steward-rerun-apply.ts";
-import { applyStewardFacet } from "./steward-facets.ts";
+import { applyStewardFacet, reconcileStewardFacet } from "./steward-facets.ts";
 import { projectStewardNeed } from "./steward-needs.ts";
 import { resumeSteward } from "./steward-resume.ts";
 import {
@@ -84,6 +84,7 @@ async function replayResumes(
 
 function availableRecord(state: ApplyState, kept: KeptStewardRecord): boolean {
   if (!kept.applied) return true;
+  if (kept.value.kind === "facet" && kept.effect === null) return true;
   if (
     (kept.value.kind !== "rearm" && kept.value.kind !== "redrive") ||
     kept.effect !== null
@@ -125,8 +126,25 @@ async function applyFacet(
   digest: StewardDigest,
 ): Promise<void> {
   const tracker = observation.tracked.tracker;
-  if (tracker === null || !claimStewardRecord(kept.id, state.root)) return;
+  if (tracker === null) return;
   const labels = parseTrackerLabels(observation.opened.values);
+  if (kept.applied) {
+    const recovered = await reconcileStewardFacet(tracker, record);
+    if (!recovered.ok) {
+      observation.opened.report.unplaced.push({
+        record: "tracker",
+        target: record.target,
+        reason: recovered.failure.reason,
+      });
+      return;
+    }
+    if (recovered.value !== null) {
+      markStewardEffect(kept.id, recovered.value, state.root);
+      return;
+    }
+    releaseStewardRecord(kept.id, state.root);
+  }
+  if (!claimStewardRecord(kept.id, state.root)) return;
   const done = await applyStewardFacet(tracker, record, digest.queue, {
     hitl: labels.hitl,
     manualOps: labels.manualOps,

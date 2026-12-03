@@ -10,6 +10,7 @@ import { stewardBacklog, type BacklogInput } from "../lib/steward-backlog.ts";
 import { DEFAULT_PARK_CLASSES } from "../../shared/autonomy.ts";
 import { closeStateDb } from "../lib/state.ts";
 import {
+  claimStewardRecord,
   keepStewardRun,
   recordBelongsToDigest,
   stewardRecords,
@@ -242,3 +243,66 @@ test.each(["refused", "skipped", "applied"] as const)(
     }
   },
 );
+
+test("reconciles a facet write that completed before its claimed record was settled", async () => {
+  const root = mkdtempSync(join(tmpdir(), "steward-facet-reconcile-"));
+  try {
+    const repo = "example-org/facets";
+    const f = fixture();
+    const input: BacklogInput = {
+      slug: repo,
+      queue: [issue()],
+      actions: [],
+      drives: [],
+      held: new Set(),
+      running: [],
+      records: [],
+      labels: {},
+      parkClasses: DEFAULT_PARK_CLASSES,
+      station: { slug: repo, carriedBy: () => null, itemsOnForge: true },
+    };
+    const digest: StewardDigest = {
+      version: 1,
+      repo,
+      queue: [issue()],
+      backlog: stewardBacklog(input).members,
+      drives: [],
+      passes: [],
+      needs: [],
+      failures: [],
+      load: null,
+    };
+    keepStewardRun("source", digest, Date.now(), root);
+    expect(submitStewardRecords("source", [record], root).ok).toBe(true);
+    const kept = stewardRecords(repo, root)[0];
+    expect(kept).toBeDefined();
+    if (!kept) return;
+    expect(claimStewardRecord(kept.id, root)).toBe(true);
+    f.current().priority = 2;
+    const state = {
+      root,
+      records: [],
+      machine: { steward: { enabled: true } },
+    } as unknown as Parameters<typeof applyStewardRecords>[0];
+    const observation = {
+      opened: {
+        repo: { slug: repo },
+        owner: true,
+        stages: new Set(["steward"]),
+        values: {},
+        report: { unplaced: [] },
+      },
+      tracked: { tracker: f.tracker },
+    } as unknown as Parameters<typeof applyStewardRecords>[1];
+    await applyStewardRecords(state, observation);
+    expect(stewardRecords(repo, root)[0]).toMatchObject({
+      applied: true,
+      effect: "applied",
+    });
+    expect(f.writes).toEqual([]);
+    expect(f.comments).toEqual([]);
+  } finally {
+    closeStateDb(root);
+    rmSync(root, { recursive: true, force: true });
+  }
+});

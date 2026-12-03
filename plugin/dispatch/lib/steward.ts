@@ -182,12 +182,13 @@ export function recordBelongsToDigest(
       return digest.passes.some((pass) => pass.record === record.record);
     case "facet":
       return (
-        digest.backlog?.some(
-          (member) =>
-            member.kind === "facet" &&
-            member.target === record.target &&
-            member.facts.split(",").includes(record.facet),
-        ) === true &&
+        (digest.backlog === undefined ||
+          digest.backlog.some(
+            (member) =>
+              member.kind === "facet" &&
+              member.target === record.target &&
+              member.facts.split(",").includes(record.facet),
+          )) &&
         digest.queue.some(
           (issue) =>
             issue.identifier === record.target && issue.assignee !== null,
