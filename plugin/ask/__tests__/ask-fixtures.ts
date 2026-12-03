@@ -2,7 +2,8 @@
  * A world for `jig ask` and `jig send`: a fake `gh` that answers the
  * conditional reads (`gh api -i <path>`) from JSON files named after the
  * path, records each call, and logs the writes `jig send` makes (a label
- * edit, a comment posted) without making them, a checkout whose remote
+ * edit, a comment posted) without making them, rewrites or removes a claim
+ * comment in its listing as `jig dispatch clear` settles it, a checkout whose remote
  * names the test repository, an empty home of
  * its own, and helpers that write the dispatcher's records into that home the
  * way a tick would. `jig ask` runs as a child with that home, so nothing it
@@ -30,8 +31,10 @@ const fs = require("node:fs");
 const F = process.env.ASK_FAKE_DIR;
 const args = process.argv.slice(2);
 fs.appendFileSync(F + "/gh-calls.log", args.join(" ") + "\\n");
-if (args[0] === "api" && args[1] === "-i") {
-  const path = args[args.length - 1];
+// A paged read is sent a page at a time with --include after its path, as the shared records' listing is.
+const paged = args[0] === "api" && args.length === 3 && args[2] === "--include";
+if (args[0] === "api" && (args[1] === "-i" || paged)) {
+  const path = paged ? args[1] : args[args.length - 1];
   const [base, query] = path.split("?");
   const file = F + "/api/" + base.replace(/\\//g, "_") + ".json";
   if (fs.existsSync(F + "/api-fail")) { process.stdout.write("HTTP/2.0 502 Bad Gateway\\r\\n\\r\\n{}"); process.exit(1); }
@@ -47,6 +50,24 @@ if (args[0] === "api" && args[1] === "-i") {
     body = body.slice((page - 1) * per, page * per);
   }
   process.stdout.write("HTTP/2.0 200 OK\\r\\nEtag: \\"x\\"\\r\\n\\r\\n" + JSON.stringify(body));
+  process.exit(0);
+}
+// A claim comment rewritten (PATCH) or withdrawn (DELETE) in the comments file that holds it; comment-write-fail refuses both.
+const method = args[0] === "api" && args.includes("-X") ? args[args.indexOf("-X") + 1] : null;
+if (method === "PATCH" || method === "DELETE") {
+  const path = args[args.indexOf("-X") + 2];
+  const id = Number((path.match(/issues\\/comments\\/(\\d+)$/) || [])[1]);
+  if (fs.existsSync(F + "/comment-write-fail")) { process.stderr.write("gh: HTTP 502: Bad Gateway\\n"); process.exit(1); }
+  fs.appendFileSync(F + "/gh-writes.log", JSON.stringify(args) + "\\n");
+  const files = fs.readdirSync(F + "/api").filter((n) => /_issues_\\d+_comments\\.json$/.test(n)).map((n) => F + "/api/" + n);
+  const file = files.find((f) => JSON.parse(fs.readFileSync(f, "utf8")).some((c) => c.id === id));
+  if (file === undefined) { process.stdout.write("HTTP/2.0 404 Not Found\\r\\n\\r\\n{}"); process.stderr.write("gh: Not Found (HTTP 404)\\n"); process.exit(1); }
+  const comments = JSON.parse(fs.readFileSync(file, "utf8"));
+  const i = comments.findIndex((c) => c.id === id);
+  if (method === "DELETE") { comments.splice(i, 1); fs.writeFileSync(file, JSON.stringify(comments)); process.stdout.write("HTTP/2.0 204 No Content\\r\\n\\r\\n"); process.exit(0); }
+  comments[i] = { ...comments[i], body: JSON.parse(fs.readFileSync(0, "utf8")).body };
+  fs.writeFileSync(file, JSON.stringify(comments));
+  process.stdout.write(JSON.stringify(comments[i]));
   process.exit(0);
 }
 // The Ready predicate's board query: board.json's answer, failing when no test wrote one.

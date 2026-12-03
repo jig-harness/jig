@@ -4,8 +4,19 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { captureIdentity } from "../../shared/liveness.ts";
 import { clearMain } from "../clear.ts";
-import { type LaunchRecord, recordExit, writeRecord } from "../lib/launches.ts";
+import { CLEARED_REASON } from "../lib/cleared-claims.ts";
+import {
+  claimRecord,
+  type LaunchRecord,
+  recordExit,
+  writeRecord,
+} from "../lib/launches.ts";
 import { closeStateDb, stateDb } from "../lib/state.ts";
+import {
+  claimOf,
+  type MemoryRecords,
+  memoryRecords,
+} from "./memory-shared-records.ts";
 
 const dirs: string[] = [];
 afterEach(() => {
@@ -16,6 +27,7 @@ afterEach(() => {
 });
 
 const ID = "20260101T000000Z-aaaaaaaa";
+const workspace = { id: "w", path: "/w" };
 
 function root(): string {
   const dir = mkdtempSync(join(tmpdir(), "jig-dispatch-clear-"));
@@ -52,15 +64,60 @@ function record(over: Partial<LaunchRecord> = {}): LaunchRecord {
   };
 }
 
-async function clear(dir: string): Promise<number> {
-  const err = spyOn(console, "error").mockImplementation(() => undefined);
-  const out = spyOn(console, "log").mockImplementation(() => undefined);
+interface Cleared {
+  code: number;
+  /** What it printed on standard output, as JSON; `null` when it printed nothing. */
+  out: Record<string, unknown> | null;
+  err: string;
+}
+
+async function run(
+  dir: string,
+  shared: MemoryRecords = memoryRecords(),
+): Promise<Cleared> {
+  const errs: string[] = [];
+  const outs: string[] = [];
+  const err = spyOn(console, "error").mockImplementation((m: string) => {
+    errs.push(m);
+  });
+  const out = spyOn(console, "log").mockImplementation((m: string) => {
+    outs.push(m);
+  });
   try {
-    return await clearMain(ID, dir);
+    const code = await clearMain(ID, dir, shared.forge);
+    const printed = outs.at(-1);
+    return {
+      code,
+      out:
+        printed === undefined
+          ? null
+          : (JSON.parse(printed) as Record<string, unknown>),
+      err: errs.join("\n"),
+    };
   } finally {
     err.mockRestore();
     out.mockRestore();
   }
+}
+
+async function clear(dir: string): Promise<number> {
+  return (await run(dir)).code;
+}
+
+/** Claim the record for a process on a host this machine cannot see, so its state reads unknown. */
+function claimElsewhere(dir: string): void {
+  claimRecord(
+    ID,
+    {
+      hostId: "another-host-id",
+      host: "another-host",
+      bootId: "another-boot",
+      pid: 4242,
+      start: "Mon Nov  2 10:00:00 2026",
+      claimedAt: "2026-01-01T00:00:00.000Z",
+    },
+    dir,
+  );
 }
 
 function present(dir: string): boolean {
@@ -82,7 +139,6 @@ describe("jig dispatch clear", () => {
     expect(present(dir)).toBe(true);
   });
 
-  const workspace = { id: "w", path: "/w" };
   const failed = {
     at: "2026-01-01T00:00:01.000Z",
     outcome: "failed" as const,
@@ -148,5 +204,151 @@ describe("jig dispatch clear", () => {
       .run(ID);
     expect(await clear(dir)).toBe(0);
     expect(present(dir)).toBe(false);
+  });
+});
+
+describe("jig dispatch clear of a launch's shared claims", () => {
+  const spent = [
+    { at: "2026-01-01T00:00:01.000Z", outcome: "failed" as const, detail: "x" },
+    { at: "2026-01-01T00:00:02.000Z", outcome: "failed" as const, detail: "x" },
+  ];
+
+  it("ends this host's open launch claim of an unknown drive, and no other", async () => {
+    const dir = root();
+    writeRecord(record(), dir);
+    claimElsewhere(dir);
+    const shared = memoryRecords([
+      claimOf(50, "drive", { record: ID }),
+      claimOf(51, "drive", { record: ID, host: "anotherhost" }),
+      claimOf(52, "drive", { record: "20260101T000000Z-bbbbbbbb" }),
+    ]);
+    const cleared = await run(dir, shared);
+    expect(cleared.code).toBe(0);
+    expect(present(dir)).toBe(false);
+    expect(cleared.out).toMatchObject({
+      record: ID,
+      cleared: true,
+      state: "unknown",
+      claims: {
+        stage: "drive",
+        pr: 7,
+        ended: [50],
+        released: [],
+        unsettled: [],
+      },
+    });
+    expect(shared.calls).toEqual(["list drive 7", "end drive 50"]);
+    const ends = shared.claims.map((c) =>
+      c.says.ok ? c.says.value.end : null,
+    );
+    expect(ends[0]).toMatchObject({ state: "died", reason: CLEARED_REASON });
+    expect(ends.slice(1)).toEqual([null, null]);
+  });
+
+  it("succeeds for a drive whose launch claim was never posted", async () => {
+    const dir = root();
+    writeRecord(record(), dir);
+    claimElsewhere(dir);
+    const shared = memoryRecords();
+    const cleared = await run(dir, shared);
+    expect(cleared.code).toBe(0);
+    expect(cleared.out).toMatchObject({
+      claims: { ended: [], released: [], unsettled: [] },
+    });
+    expect(present(dir)).toBe(false);
+  });
+
+  it("withdraws a never-started follow-up's marker, its recorded one included when the listing lags", async () => {
+    const dir = root();
+    writeRecord(
+      record({ action: "followup", workspace, attempts: spent, marker: 61 }),
+      dir,
+    );
+    const shared = memoryRecords([
+      claimOf(60, "followup", { record: ID, attempt: 1 }),
+    ]);
+    const cleared = await run(dir, shared);
+    expect(cleared.code).toBe(0);
+    expect(cleared.out).toMatchObject({
+      state: "pending",
+      claims: {
+        stage: "followup",
+        ended: [],
+        released: [60, 61],
+        unsettled: [],
+      },
+    });
+    expect(shared.calls).toEqual([
+      "list followup 7",
+      "release 60",
+      "release 61",
+    ]);
+    expect(shared.claims).toEqual([]);
+  });
+
+  it("ends an unknown follow-up's marker, one an older release wrote without its host included", async () => {
+    const dir = root();
+    writeRecord(record({ action: "followup", marker: 70 }), dir);
+    claimElsewhere(dir);
+    const shared = memoryRecords([
+      claimOf(70, "followup", { record: ID, host: null }),
+    ]);
+    const cleared = await run(dir, shared);
+    expect(cleared.code).toBe(0);
+    expect(cleared.out).toMatchObject({
+      claims: { stage: "followup", ended: [70], released: [] },
+    });
+    const c = shared.claims[0];
+    expect(c?.says.ok && c.says.value.end?.state).toBe("died");
+  });
+
+  it("touches no shared record for a pickup or a steward pass", async () => {
+    for (const action of ["pickup", "steward"] as const) {
+      const dir = root();
+      writeRecord(
+        record({ action, pr: null, item: action === "pickup" ? "#5" : null }),
+        dir,
+      );
+      const shared = memoryRecords();
+      const cleared = await run(dir, shared);
+      expect(cleared.code).toBe(0);
+      expect(cleared.out).toEqual({
+        record: ID,
+        cleared: true,
+        state: "pending",
+      });
+      expect(shared.calls).toEqual([]);
+      expect(present(dir)).toBe(false);
+    }
+  });
+
+  it("clears the record but names the claim the forge would not end, with exit 4", async () => {
+    const dir = root();
+    writeRecord(record(), dir);
+    claimElsewhere(dir);
+    const shared = memoryRecords([claimOf(50, "drive", { record: ID })]);
+    shared.refuseWrites();
+    const cleared = await run(dir, shared);
+    expect(cleared.code).toBe(4);
+    expect(present(dir)).toBe(false);
+    expect(cleared.out).toMatchObject({
+      cleared: true,
+      claims: {
+        ended: [],
+        unsettled: [expect.stringContaining("claim comment 50")],
+      },
+    });
+    expect(cleared.err).toContain("claim comment 50 could not be written");
+    expect(cleared.err).toContain("next --apply tick");
+  });
+
+  it("names a never-started launch's claim the forge would not withdraw", async () => {
+    const dir = root();
+    writeRecord(record({ workspace, attempts: spent }), dir);
+    const shared = memoryRecords([claimOf(50, "drive", { record: ID })]);
+    shared.refuseWrites();
+    const cleared = await run(dir, shared);
+    expect(cleared.code).toBe(4);
+    expect(cleared.err).toContain("claim comment 50 could not be withdrawn");
   });
 });

@@ -346,10 +346,12 @@ describe("jig dispatch clear", () => {
 
     const cleared = await w.dispatch(["clear", unknown]);
     expectSpawnExit(cleared, 0);
+    // Its launch claim was never posted: nothing on the forge to settle.
     expect(JSON.parse(cleared.stdout)).toEqual({
       record: unknown,
       cleared: true,
       state: "unknown",
+      claims: { stage: "drive", pr: 7, ended: [], released: [], unsettled: [] },
     });
     const refused = await w.dispatch(["clear", running]);
     expectSpawnExit(refused, 2);

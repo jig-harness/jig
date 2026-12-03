@@ -14,8 +14,16 @@
  * Only those records clear: an ended or died one, and a pending one whose
  * launch can still be retried, are the tick's to settle.
  *
+ * Once the record is gone, and the tick lock released, this host's own
+ * shared claim of it (a drive's launch claim, a follow-up's marker) is
+ * settled on the forge (`lib/cleared-claims.ts`), so a reader of the pull
+ * request no longer reads the launch as held. A claim the forge does not let
+ * it settle is named, with the exit below; this host's next `--apply` tick
+ * that reads the pull request ends it.
+ *
  * Exit codes: 0 cleared; 2 usage, no such record, a record that may not be
- * cleared or that changed while it was read; 3 a tick holds the lock.
+ * cleared or that changed while it was read; 3 a tick holds the lock; 4
+ * cleared, but a shared claim of it is left without its end.
  */
 import {
   inspectRow,
@@ -27,9 +35,16 @@ import { existingStateDb } from "./lib/state.ts";
 import { retryable } from "./lib/stuck-launches.ts";
 import { giveBackLaunch } from "./lib/provider-spend.ts";
 import { stateRoot, takeTickLock } from "./receipts.ts";
+import {
+  type ClearedClaims,
+  type ClearedForge,
+  settleClearedClaims,
+} from "./lib/cleared-claims.ts";
 
 /** A tick holds the lock: try again once it is done. */
 const LOCK_HELD = 3;
+/** The record is cleared, but a shared claim of it is left without its end. */
+const CLAIM_UNSETTLED = 4;
 
 /** Why a row may not be cleared; `null` when a person may clear it. */
 function refusal(id: string, row: InspectedRow): string | null {
@@ -51,11 +66,36 @@ function refusal(id: string, row: InspectedRow): string | null {
 export async function clearMain(
   id: string,
   root = stateRoot(),
+  forge: ClearedForge = {},
 ): Promise<number> {
   if (!isRecordId(id)) {
     console.error(`jig dispatch clear: ${id} is not a launch record id`);
     return 2;
   }
+  const row = await removeUnderLock(id, root);
+  if (typeof row === "number") return row;
+  const state = row.record === null ? "unreadable" : row.state.kind;
+  // A record that does not read names no pull request: the tick ends its claim.
+  const claims =
+    row.record === null
+      ? null
+      : await settleClearedClaims(row.record, row.state.kind, root, forge);
+  console.log(
+    JSON.stringify({
+      record: id,
+      cleared: true,
+      state,
+      ...(claims === null ? {} : { claims }),
+    }),
+  );
+  return reportUnsettled(claims);
+}
+
+/** Remove the record under the tick lock; the row removed, or the exit code that refused it. */
+async function removeUnderLock(
+  id: string,
+  root: string,
+): Promise<InspectedRow | number> {
   const lock = takeTickLock(root);
   if ("heldBy" in lock) {
     console.error(
@@ -84,10 +124,19 @@ export async function clearMain(
     // A launch that never started gives its reservation back; one that may have run keeps it.
     if (row.record !== null && row.state.kind === "pending")
       giveBackLaunch(row.record);
-    const state = row.record === null ? "unreadable" : row.state.kind;
-    console.log(JSON.stringify({ record: id, cleared: true, state }));
-    return 0;
+    return row;
   } finally {
     lock.release();
   }
+}
+
+/** Name each claim left without its end; the exit code. */
+function reportUnsettled(claims: ClearedClaims | null): number {
+  if (claims === null || claims.unsettled.length === 0) return 0;
+  for (const why of claims.unsettled)
+    console.error(`jig dispatch clear: ${why}`);
+  console.error(
+    `jig dispatch clear: the record is cleared, but PR #${claims.pr} still reads its launch as held until this host's next --apply tick that reads it ends the claim`,
+  );
+  return CLAIM_UNSETTLED;
 }
