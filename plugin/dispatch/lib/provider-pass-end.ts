@@ -89,16 +89,22 @@ function costOf(
   root: string,
 ): { usage: PassUsage | null; cost: PassCost } {
   const provider = account?.provider;
+  // An OpenCode stream collector deliberately returns null when even one
+  // completed step lacks complete usage. That is an unknown cost, not an
+  // invitation to re-parse the bounded diagnostic tail, which may contain
+  // only a later complete step and would therefore undercount the pass.
   let usage =
-    ran.usage ??
-    launchUsage(
-      record,
-      launchSessions(record, printedSession(record, ran), root),
-    );
+    ran.usage !== undefined
+      ? ran.usage
+      : launchUsage(
+          record,
+          launchSessions(record, printedSession(record, ran), root),
+        );
   // OpenCode does not write a transcript file. Its JSON event stream is the
   // authoritative per-pass usage record, retained by the stage wrapper.
   if (
     usage === null &&
+    ran.usage === undefined &&
     record.vendor === "opencode" &&
     ran.output !== undefined
   ) {

@@ -280,6 +280,26 @@ describe("a provider pass's cost", () => {
     });
   });
 
+  it("keeps OpenCode cost unknown when stream collection found incomplete usage", () => {
+    const metered = account("opencode-incomplete-stream", "pay-per-token");
+    const record = { ...launchOn(metered), vendor: "opencode" };
+    settleProviderEnd(
+      record,
+      {
+        code: 0,
+        output: openCodeEvent("step_finish"),
+        usage: null,
+      },
+      { readMachine: machine(metered), root: temp("provider-end-state-") },
+    );
+    expect(launchPass(record.id)).toMatchObject({
+      source: "unknown",
+      costMicros: null,
+      inputTokens: null,
+      outputTokens: null,
+    });
+  });
+
   it("is recorded as flat on a flat-rate plan, priced per token never", () => {
     const flat = account("plan", "flat-rate");
     transcript(flat);
