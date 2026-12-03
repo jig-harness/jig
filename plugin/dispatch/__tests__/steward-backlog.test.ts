@@ -6,10 +6,11 @@
  */
 import { DEFAULT_PARK_CLASSES } from "../../shared/autonomy.ts";
 import { afterAll, describe, expect, test } from "bun:test";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { applySteward, startKept } from "../lib/actions/steward.ts";
+import { runDir } from "../lib/transcript-copy.ts";
 import type { ReadRecord } from "../lib/launches.ts";
 import type { StationContext } from "../lib/line-station.ts";
 import { closeStateDb, stateDb } from "../lib/state.ts";
@@ -157,13 +158,20 @@ async function apply(
   root: string,
   actions: Action[],
   records: ReadRecord[] = [],
+  slug = REPO,
 ): Promise<{ reads: number; seen: ApplyArgs[1] }> {
   let reads = 0;
   const seen = observation(actions);
-  await applySteward(stateAt(root, records), seen, STATION, async () => {
-    reads++;
-    return { ok: false, failure: { code: "unread", reason: "stopped here" } };
-  });
+  seen.opened.repo.slug = slug;
+  await applySteward(
+    stateAt(root, records),
+    seen,
+    { ...STATION, slug },
+    async () => {
+      reads++;
+      return { ok: false, failure: { code: "unread", reason: "stopped here" } };
+    },
+  );
   return { reads, seen };
 }
 
@@ -231,6 +239,53 @@ describe("the steward's trigger", () => {
       status: "the host's hourly steward budget is spent",
       trigger: "budget",
     });
+  });
+
+  test("historical cause batches leave hourly capacity for another repository", async () => {
+    const root = freshRoot();
+    const records = Array.from({ length: 16 }, (_, index) => {
+      const id = `20261114T101301Z-${index.toString(16).padStart(8, "0")}`;
+      const pass = endedPass(id, "#20");
+      const at = "2026-11-14T10:14:00.000Z";
+      pass.record.endedAt = at;
+      const dir = runDir(root, id);
+      mkdirSync(dir, { recursive: true });
+      writeFileSync(
+        join(dir, "copy.json"),
+        JSON.stringify({
+          version: 1,
+          record: id,
+          at,
+          session: null,
+          transcript: null,
+          cut: false,
+        }),
+      );
+      return pass;
+    });
+    const first = {
+      ...digest(REPO),
+      backlog: stewardBacklog({
+        ...input([]),
+        root,
+        records,
+      }).members,
+    };
+    expect(first.backlog).toHaveLength(5);
+    expect((await apply(root, [], records)).reads).toBe(1);
+    keepStewardRun("recent", first, Date.now() - MINUTE, root);
+    submitted("recent", root);
+    const catchUp = await apply(root, [], records);
+    expect(catchUp.reads).toBe(0);
+    expect(catchUp.seen.opened.report.steward?.status).toContain("historical");
+    expect((await apply(root, [stalled("#21", "a")], records)).reads).toBe(1);
+    const other = await apply(
+      root,
+      [stalled("#22", "b")],
+      records,
+      "example-org/other",
+    );
+    expect(other.reads).toBe(1);
   });
 
   test("an uncached queued item missing a facet makes the backlog due", async () => {

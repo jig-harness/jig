@@ -17,6 +17,33 @@ interface FacetRecord {
 }
 type FacetTracker = Pick<Tracker, "poolIssue" | "postComment" | "updateIssue">;
 
+/** The durable outcome an interrupted facet write can prove from the tracker. */
+export async function reconcileStewardFacet(
+  tracker: Pick<Tracker, "poolIssue">,
+  record: FacetRecord,
+): Promise<Outcome<"applied" | "skipped" | null>> {
+  const patch = facetPatch(record);
+  if (patch === null)
+    return failed("invalid", "the steward facet or assigned target is invalid");
+  const signal = AbortSignal.timeout(60_000);
+  try {
+    const current = await tracker.poolIssue(record.target, signal);
+    if (current === null) return ok("skipped");
+    const actual =
+      record.facet === "priority" ? current.priority : current[record.facet];
+    if (actual === record.value) return ok("applied");
+    if (record.facet === "priority" ? actual !== 0 : actual !== null)
+      return ok("skipped");
+    return ok(null);
+  } catch (cause) {
+    return failed(
+      "tracker",
+      `the steward could not reconcile the missing facet: ${cause instanceof Error ? cause.message : String(cause)}`,
+      cause,
+    );
+  }
+}
+
 /**
  * Record intent before the mutation, then re-read at the write boundary.
  * A changed assignment, a partial read or a nonempty unmapped store refuses
