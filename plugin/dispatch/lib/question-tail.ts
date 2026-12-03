@@ -6,6 +6,9 @@
 import { StringDecoder } from "node:string_decoder";
 import { swallow } from "../../shared/errors.ts";
 
+/** Enough for a complete OpenCode event without retaining an unbounded line. */
+const EVENT_CHARS = 64 * 1024;
+
 export class QuestionTail {
   private readonly decoder = new StringDecoder("utf8");
   private line = "";
@@ -37,7 +40,7 @@ export class QuestionTail {
   private take(text: string): void {
     text.split("\n").forEach((part, i) => {
       if (i > 0) this.endLine();
-      const room = this.prefix.length + this.chars - this.line.length;
+      const room = EVENT_CHARS - this.line.length;
       if (room > 0) this.line += part.slice(0, room);
     });
   }
@@ -45,9 +48,11 @@ export class QuestionTail {
   private endLine(): void {
     const text = this.line.trim();
     const decoded = openCodeText(text);
-    const question = decoded ?? text;
-    if (question.startsWith(this.prefix) && question !== this.prefix)
-      this.last = question;
+    for (const question of (decoded ?? text).split("\n")) {
+      const trimmed = question.trim();
+      if (trimmed.startsWith(this.prefix) && trimmed !== this.prefix)
+        this.last = trimmed.slice(0, this.prefix.length + this.chars);
+    }
     this.line = "";
   }
 }

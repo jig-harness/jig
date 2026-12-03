@@ -36,3 +36,20 @@ test("reads a question from an OpenCode text event", () => {
   tail.end();
   expect(tail.question).toBe("Question: continue?");
 });
+
+test("reads the last question from a complete, long OpenCode text event", () => {
+  const tail = new QuestionTail("Question:", 20);
+  tail.write(
+    Buffer.from(
+      JSON.stringify({
+        type: "text",
+        metadata: "x".repeat(200),
+        part: {
+          text: `Explanation\nQuestion: first?\nQuestion: ${"continue ".repeat(10)}?`,
+        },
+      }) + "\n",
+    ),
+  );
+  tail.end();
+  expect(tail.question).toBe("Question: continue continue c");
+});
