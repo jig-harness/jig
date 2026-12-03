@@ -86,6 +86,36 @@ describe("time buckets", () => {
     expect(progress?.facts.stalled).toBe(true);
   });
 
+  it("work that stops just after a bucket boundary is a finding once the threshold passes, not a bucket later", () => {
+    const db = freshDb();
+    // T0 is an hour into a bucket: the item is first seen then.
+    reviewProgress(db, reviewInput(T0, [URGENT]), { trigger: "scheduled" });
+    // Half an hour into the next bucket: a new bucket, but not yet stalled.
+    const early = reviewProgress(
+      db,
+      reviewInput(T0 + THRESHOLD - 30 * 60_000, [URGENT]),
+      {
+        trigger: "scheduled",
+      },
+    );
+    expect(early.status).toBe("reviewed");
+    // Same bucket, the threshold now passed: the stall is new input, not a reuse.
+    const late = reviewProgress(
+      db,
+      reviewInput(T0 + THRESHOLD + HOUR, [URGENT]),
+      {
+        trigger: "scheduled",
+      },
+    );
+    expect(late.status).toBe("reviewed");
+    if (late.status !== "reviewed") return;
+    expect(
+      late.report.proposals
+        .filter((p) => p.kind === "urgent")
+        .map((p) => p.targets),
+    ).toEqual([["W-1"]]);
+  });
+
   it("a planned wait is shown as waiting, never as stalled", () => {
     const db = freshDb();
     const held = snapshotItem("W-1", {

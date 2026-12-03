@@ -12,9 +12,10 @@
  * reviews in a row observed.
  *
  * The hash covers the priorities revision, the tracker snapshot, the ranking
- * output, the line's records (launches, needs), the outcome log's last row
- * and a time bucket: `floor(now / no-movement threshold)`, so crossing the
- * threshold changes the hash even when no item changed.
+ * output, the line's records (launches, needs), the outcome log's last row,
+ * the items that have not moved for the no-movement threshold, and a time
+ * bucket (`floor(now / no-movement threshold)`): an item crossing the
+ * threshold changes the hash when it crosses, even when no item changed.
  */
 import { hashOf } from "../../shared/priorities/hash.ts";
 import type { SnapshotItem } from "../../shared/priorities/snapshot.ts";
@@ -300,6 +301,7 @@ export function inputHash(input: DigestInput): string {
     repo: input.repo,
     policy: input.policy,
     bucket: timeBucket(input.nowMs, input.policy),
+    stalled: stalledKeys(input),
     priorities: [input.priorities.revision, input.priorities.complete],
     tracker: {
       complete: input.tracker.complete,
@@ -313,6 +315,23 @@ export function inputHash(input: DigestInput): string {
     needs: [input.needs.complete, input.needs.rows],
     epics: input.epics === null ? null : { ...input.epics, readAt: undefined },
   });
+}
+
+/**
+ * The items that could move and have not for the no-movement threshold,
+ * from the movement the previous review carried: an item crossing the
+ * threshold changes the hash when it crosses, not at the next bucket.
+ */
+function stalledKeys(input: DigestInput): string[] {
+  return input.tracker.items
+    .map((i) => digestItem(i, input))
+    .filter(
+      (i) =>
+        i.waiting === null &&
+        input.nowMs - i.movedMs >= input.policy.noMovementMs,
+    )
+    .map((i) => i.key)
+    .sort();
 }
 
 /** What the next review carries forward from this one: each item's stage and since when. */
