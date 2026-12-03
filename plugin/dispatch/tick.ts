@@ -598,7 +598,7 @@ async function actAll(
     options.machine?.priorities?.enforce === true,
   );
   // The progress review proposes from what the ranking read; it changes no plan.
-  reviewPrepared(context.priorities, options.machine, context.nowMs);
+  await reviewPrepared(context.priorities, options.machine, context.nowMs);
   // Apply declared holds after ranking; the pickup stage then orders remaining attempts by overlap.
   for (const { observation } of context.overlaps ?? []) {
     holdSerialPickups(observation, allRecords(context), context.nowMs);

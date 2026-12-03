@@ -45,6 +45,7 @@ import { type CarrierInput, carrierInput } from "./carried-pr.ts";
 import { branchPattern } from "./section.ts";
 import type { PrLinkText } from "./work-links.ts";
 import { preparePriorities } from "./tick-priorities.ts";
+import { epicsSourceOf } from "./progress-review-epics.ts";
 import { rearmLockNeeds } from "./rearm-lock-needs.ts";
 
 /** Put the steward's recorded queue order on the tracked pickups, where this host owns the repository. */
@@ -144,6 +145,7 @@ function preparePrioritiesOf(
     trackerComplete: tracked.claimed !== null && tracked.partial !== true,
     nowMs: context.nowMs,
     enforce: context.options.machine?.priorities?.enforce === true,
+    epics: epicsSourceOf(opened.values, tracked.tracker),
     ...deadlineField(context),
   });
   if (prepared !== null) {

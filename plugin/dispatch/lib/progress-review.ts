@@ -101,16 +101,10 @@ export function reviewProgress(
 ): ReviewStatus {
   const now = input.nowMs;
   const clock = options.clock ?? (() => now);
-  const last = lastRun(db, input.repo);
-  if (
-    options.trigger === "scheduled" &&
-    last !== null &&
-    now - last.startedAtMs < (options.everyMs ?? 0)
-  )
-    return {
-      status: "not-due",
-      reason: `the last review was at ${isoFromMs(last.startedAtMs)}; the next is due ${isoFromMs(last.startedAtMs + (options.everyMs ?? 0))}`,
-    };
+  if (options.trigger === "scheduled") {
+    const notDue = notDueYet(db, input.repo, now, options.everyMs ?? 0);
+    if (notDue !== null) return notDue;
+  }
   const prior = lastReviewed(db, input.repo);
   const full: DigestInput = {
     ...input,
@@ -127,11 +121,8 @@ export function reviewProgress(
   const hash = inputHash(full);
   if (prior !== null && prior.inputHash === hash && options.fresh !== true)
     return reuse(db, prior, input.repo, hash, now, options.trigger);
-  if (startsSince(db, now - 3_600_000) >= PROGRESS_REVIEW_STARTS_PER_HOUR)
-    return {
-      status: "budget",
-      reason: `the host started ${PROGRESS_REVIEW_STARTS_PER_HOUR} reviews in the last hour; the review stays due for the next tick`,
-    };
+  const spent = budgetSpent(db, now);
+  if (spent !== null) return spent;
   const digest = buildDigest(full);
   const findings = mechanicalFindings(digest, hash, now);
   const late = clock() - now > PROGRESS_REVIEW_DEADLINE_MS;
@@ -170,6 +161,48 @@ export function reviewProgress(
   return late
     ? { status: "failed", run: id, report }
     : { status: "reviewed", run: id, report };
+}
+
+/** Why a scheduled review is not due: `every` has not passed since the repository's last run; `null` when it is due. */
+function notDueYet(
+  db: Database,
+  repo: string,
+  now: number,
+  everyMs: number,
+): Extract<ReviewStatus, { status: "not-due" }> | null {
+  const last = lastRun(db, repo);
+  if (last === null || now - last.startedAtMs >= everyMs) return null;
+  return {
+    status: "not-due",
+    reason: `the last review was at ${isoFromMs(last.startedAtMs)}; the next is due ${isoFromMs(last.startedAtMs + everyMs)}`,
+  };
+}
+
+/** Why no review may start now: the host's starts in the rolling hour are spent; `null` when one may. */
+function budgetSpent(
+  db: Database,
+  now: number,
+): Extract<ReviewStatus, { status: "budget" }> | null {
+  if (startsSince(db, now - 3_600_000) < PROGRESS_REVIEW_STARTS_PER_HOUR)
+    return null;
+  return {
+    status: "budget",
+    reason: `the host started ${PROGRESS_REVIEW_STARTS_PER_HOUR} reviews in the last hour; the review stays due for the next tick`,
+  };
+}
+
+/**
+ * Whether a scheduled review of `repo` may run now: due, and the hour's
+ * starts not spent. The status that holds it back, or `null`. The tick
+ * reads what a review costs to read (the epics) only past this gate.
+ */
+export function scheduledGate(
+  db: Database,
+  repo: string,
+  now: number,
+  everyMs: number,
+): ReviewStatus | null {
+  return notDueYet(db, repo, now, everyMs) ?? budgetSpent(db, now);
 }
 
 /** Record the reuse of `prior`'s output for an unchanged input, and return it marked reused. */

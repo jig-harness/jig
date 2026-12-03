@@ -67,6 +67,7 @@ import {
   membersOf,
 } from "./priorities-order.ts";
 import type { HostRanking } from "./host-order.ts";
+import type { EpicsSource } from "./progress-review-epics.ts";
 import { failureText } from "./text.ts";
 import type { RepoReport, Unplaced, WantedItem } from "./types.ts";
 
@@ -112,6 +113,8 @@ export interface PrioritiesTickInput {
   stateRoot?: string;
   /** Whether the host's `priorities.enforce` orders the pickups by the ranking. */
   enforce?: boolean;
+  /** Where a scheduled progress review reads the repository's epics (`progress-review-epics.ts`); absent where there is no tracker. */
+  epics?: EpicsSource | null;
 }
 
 /** One repository's inputs to the tick's ranking, read after its plan. */
@@ -127,6 +130,7 @@ export interface PreparedPriorities {
   /** The individual priorities file's part of the report; absent when there is no file. */
   local?: LocalPrioritiesPart;
   stateRoot?: string;
+  epics?: EpicsSource | null;
 }
 
 /** Read one repository's ranking inputs; the prepared inputs, or `null` with why on its report. */
@@ -162,6 +166,7 @@ export function preparePriorities(
       allocationBlocked: effective.blocked,
       ...(part === null ? {} : { local: part }),
       ...(input.stateRoot === undefined ? {} : { stateRoot: input.stateRoot }),
+      epics: input.epics ?? null,
     };
   } catch (error) {
     report.priorities = failedPart(error, input.enforce === true);

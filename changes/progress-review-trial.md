@@ -15,7 +15,10 @@ release: minor
   progress when they exceed twice those closed in the trailing 28 days,
   never below 3. An unchanged input reuses the last review's output. The
   review proposes only: it never picks, starts, answers, re-ranks, files,
-  changes a priority or changes configuration
+  changes a priority or changes configuration. A review that is due and
+  within the hour's cap reads the epics in progress and those closed in the
+  trailing 28 days through the tracker; a failed read is partial and makes
+  no epics-in-flight finding
   ([CONFIGURATION.md](../plugin/CONFIGURATION.md#the-machines-dispatch-file)).
 - `priorities.ts review` runs the same review on demand, says when it reused
   an unchanged input's output, reviews again with `--fresh` within the same

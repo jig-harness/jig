@@ -24,12 +24,24 @@ afterEach(() => {
   }
 });
 
-/** A fresh state database in a temporary directory. */
-export function freshDb(): Database {
+/** A fresh state directory, removed after the test. */
+export function freshRoot(): string {
   const dir = mkdtempSync(join(tmpdir(), "jig-progress-review-"));
   dirs.push(dir);
-  return stateDb(dir);
+  return dir;
 }
+
+/** A fresh state database in a temporary directory. */
+export function freshDb(): Database {
+  return stateDb(freshRoot());
+}
+
+/** The review enabled, every 6 hours, with the default policy. */
+export const DEFAULT_PROGRESS_REVIEW_FOR_TESTS = {
+  enabled: true,
+  everyMs: 6 * 3_600_000,
+  policy: DEFAULT_REVIEW_POLICY,
+};
 
 export function snapshotItem(
   key: string,

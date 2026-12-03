@@ -51,6 +51,8 @@ export interface EpicsReading {
   closed28: string[];
   readAt: string;
   complete: boolean;
+  /** Why a reading that failed is partial: the closed failure class of its call. */
+  failure?: string;
 }
 
 /** One need the line holds open: what waits on a person, by cause. */
@@ -253,6 +255,9 @@ function sourcesOf(input: DigestInput): ReviewSource[] {
           name: "epics",
           complete: input.epics.complete,
           readAt: input.epics.readAt,
+          ...(input.epics.failure === undefined
+            ? {}
+            : { note: `the epics reading failed: ${input.epics.failure}` }),
         },
     input.previous === null
       ? {

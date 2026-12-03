@@ -5,9 +5,9 @@
  * holds: the tracker snapshot and the priorities record the ranking read,
  * the ranking it kept, and the line's own records in the state database
  * (launches, the outcome log's last row, open needs). It sends no outside
- * call. The epics closed in the trailing 28 days are not in the tick's
- * reading, so a scheduled review names that source as missing and makes no
- * epics-in-flight finding; the priorities skill's `review --epics` does.
+ * call for them. Past its gate (due, the hour's starts not spent) it reads
+ * the epics in progress and closed in the trailing 28 days through the
+ * tracker port (`progress-review-epics.ts`).
  */
 import type { Database } from "bun:sqlite";
 import { currentIso } from "../../shared/time.ts";
@@ -17,8 +17,11 @@ import type { DigestInput, DigestNeed } from "./progress-review-digest.ts";
 import {
   reviewProgress,
   type ReviewStatus,
+  scheduledGate,
   urgentLine,
 } from "./progress-review.ts";
+import { readEpics } from "./progress-review-epics.ts";
+import { lastReviewed } from "./progress-review-store.ts";
 import { stateDb } from "./state.ts";
 import { failureText } from "./text.ts";
 import type { PreparedPriorities } from "./tick-priorities.ts";
@@ -104,24 +107,20 @@ function preparedInput(
 
 /**
  * Run each prepared repository's scheduled review when the host enables
- * it, putting its part on the repository's report. A failure is the
- * repository's part, never the tick's.
+ * it, putting its part on the repository's report. The epics are read only
+ * for a review past its gate (due, the hour's starts not spent). A failure
+ * is the repository's part, never the tick's.
  */
-export function reviewPrepared(
+export async function reviewPrepared(
   prepared: readonly PreparedPriorities[] | undefined,
   machine: { progressReview?: ProgressReviewSettings } | null | undefined,
   nowMs: number,
-): void {
+): Promise<void> {
   const settings = machine?.progressReview;
   if (settings?.enabled !== true || prepared === undefined) return;
   for (const p of prepared) {
     try {
-      const db = stateDb(p.stateRoot);
-      const status = reviewProgress(db, preparedInput(db, p, settings, nowMs), {
-        trigger: "scheduled",
-        everyMs: settings.everyMs,
-      });
-      p.report.progressReview = partOf(status);
+      p.report.progressReview = partOf(await reviewOne(p, settings, nowMs));
     } catch (error) {
       p.report.progressReview = {
         status: "failed-to-run",
@@ -129,6 +128,24 @@ export function reviewPrepared(
       };
     }
   }
+}
+
+/** One repository's scheduled review: past its gate, read the epics, then review. */
+async function reviewOne(
+  p: PreparedPriorities,
+  settings: ProgressReviewSettings,
+  nowMs: number,
+): Promise<ReviewStatus> {
+  const db = stateDb(p.stateRoot);
+  const held = scheduledGate(db, p.slug, nowMs, settings.everyMs);
+  if (held !== null) return held;
+  const previous = lastReviewed(db, p.slug)?.digest?.epics;
+  const epics = await readEpics(p.epics, nowMs, previous);
+  return reviewProgress(
+    db,
+    { ...preparedInput(db, p, settings, nowMs), epics: epics.reading },
+    { trigger: "scheduled", everyMs: settings.everyMs },
+  );
 }
 
 function partOf(status: ReviewStatus): ProgressReviewPart {
