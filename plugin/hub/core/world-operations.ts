@@ -85,8 +85,11 @@ export interface DeliveryKey {
  * full, and otherwise marks the target; it stamps the target swept when
  * `read.swept` is set. Each flag and the placement move by their own
  * version, under the same rule. A departed target holds no facts until a
- * newer placement brings it back, and then takes none as old as the
- * departure. `changed` lists, per target, the facts whose value moved.
+ * placement brings it back: one newer than the held one that is also, from
+ * a delivery, newer than the time the departure erased up to, or, from a
+ * read, read by one begun no earlier than that time. A newer placement the
+ * departure still bounds marks the target. It then takes no fact as old as
+ * the departure. `changed` lists, per target, the facts whose value moved.
  */
 export const writeWorld = operation<
   {

@@ -24,6 +24,7 @@ import type { UnitContext } from "../../core/unit.ts";
 import {
   issueTarget,
   readWorldTargets,
+  takeDueRead,
   writeWorld,
 } from "../../core/world-operations.ts";
 
@@ -112,8 +113,11 @@ function issueCopy(storage: StoragePort) {
         applied: [],
       });
     },
+    held: async () => (await run(readWorldTargets, { targets: [target] }))[0],
     facts: async () =>
       (await run(readWorldTargets, { targets: [target] }))[0]?.facts,
+    // Past the delay a mark sets before its read.
+    due: () => run(takeDueRead, { now: T0 + 60_000 }),
   };
 }
 
@@ -475,7 +479,7 @@ export function webhookContract(store: () => { storage: StoragePort }): void {
         readAt: T0 + 2,
       });
       expect(await facts()).toEqual({});
-      await write({ departed: false, placedAt: T0 - 10 });
+      await write({ departed: false, placedAt: T0 + 2 });
       await write({ version: T0 - 5, title: "older than the departure" });
       expect(await facts()).toEqual({});
       await write({ version: T0 + 3, title: "back" });
@@ -489,11 +493,37 @@ export function webhookContract(store: () => { storage: StoragePort }): void {
       await write({ version: T0 - 5, title: "older than the departure" });
       await write({ version: T0 + 1, title: "after the departure" });
       expect(await facts()).toEqual({});
-      await write({ departed: false, placedAt: T0 - 10 });
+      await write({ departed: false, placedAt: T0 + 1 });
       await write({ version: T0 - 5, title: "older than the departure" });
       expect(await facts()).toEqual({});
       await write({ version: T0 + 1, title: "back" });
       expect((await facts())?.title?.value).toBe("back");
+    });
+
+    test("a placement older than an admitted departure does not return the issue", async () => {
+      const { admit, write, facts, held, due } = issueCopy(store().storage);
+      await write({ departed: false, placedAt: T0 - 20 });
+      await admit("w-1", "elsewhere");
+      // Newer than the held placement, older than the departure.
+      expect(await write({ departed: false, placedAt: T0 - 10 })).toMatchObject(
+        { conflicts: [issueTarget("issue-1")] },
+      );
+      await write({ version: T0 + 1, title: "after the departure" });
+      expect(await held()).toMatchObject({ departed: true, facts: {} });
+      // Only a read can say where the issue is now.
+      expect(await due()).toMatchObject({ target: issueTarget("issue-1") });
+      // One begun before the departure cannot.
+      await write({ departed: false, placedAt: T0 - 10, readAt: T0 - 1 });
+      expect(await held()).toMatchObject({ departed: true });
+      await write({
+        departed: false,
+        placedAt: T0 - 10,
+        version: T0 - 10,
+        title: "read since",
+        readAt: T0 + 1,
+      });
+      expect(await held()).toMatchObject({ departed: false });
+      expect((await facts())?.title?.value).toBe("read since");
     });
 
     test("applying a departure keeps the time its admission set", async () => {

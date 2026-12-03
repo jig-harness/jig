@@ -7,7 +7,8 @@
  * and its newest one when a read brings it back. What a read listed in full,
  * and what a departure erased, are kept as listing rows
  * (`LISTED` + the prefix), so a fact under one is judged against that time
- * whether or not the copy ever held it.
+ * whether or not the copy ever held it. The time a departure erased up to
+ * bounds the return of its issue too.
  */
 import { failed, ok } from "../../shared/outcome.ts";
 import {
@@ -74,21 +75,64 @@ type TargetSet = {
     | SQL;
 };
 
+/**
+ * Whether a placement that returns an issue may undo its departure: only a
+ * delivery newer than the time the departure erased up to, or a read begun
+ * no earlier than that, as for a fact under a departure's listing row.
+ */
+function returnBound(
+  partition: string,
+  target: string,
+  { departed, version }: NonNullable<TargetWrite["placement"]>,
+  readAt: number | null,
+) {
+  if (departed) return undefined;
+  const erasedAt = sql`coalesce((select ${worldFacts.droppedAt} from ${worldFacts} where ${worldFacts.partition} = ${partition} and ${worldFacts.target} = ${target} and ${worldFacts.fact} = ${LISTED}), 0)`;
+  return or(
+    eq(worldTargets.departed, 0),
+    readAt === null
+      ? sql`${erasedAt} < ${version}`
+      : sql`${erasedAt} <= ${readAt}`,
+  );
+}
+
+/**
+ * Whether the departure bounds out a return newer than the held placement:
+ * only a read begun since can then say where the issue is.
+ */
+function boundOut(
+  held: { departed: number; placementVersion: number },
+  placement: TargetWrite["placement"],
+  readAt: number | null,
+): boolean {
+  if (held.departed !== 1 || placement?.departed !== false) return false;
+  return readAt === null
+    ? placement.version > held.placementVersion
+    : placement.version >= held.placementVersion;
+}
+
 /** The updates of a write's flags and placement, each gated by its own version. */
 function flagStatements(
   db: HubDatabase,
   partition: string,
   write: TargetWrite,
-  read: boolean,
+  readAt: number | null,
 ) {
   const { open, driveLabel, placement } = write;
   // A delivery moves only what is older than it; a read also what is level.
-  const notNewer = read ? lte : lt;
-  const update = (set: TargetSet, column: SQLiteColumn, version: number) =>
+  const notNewer = readAt === null ? lt : lte;
+  const update = (
+    set: TargetSet,
+    column: SQLiteColumn,
+    version: number,
+    only?: SQL,
+  ) =>
     db
       .update(worldTargets)
       .set(set)
-      .where(and(ofTarget(partition, write.target), notNewer(column, version)))
+      .where(
+        and(ofTarget(partition, write.target), notNewer(column, version), only),
+      )
       .returning({ target: worldTargets.target })
       .prepare();
   const updates = [];
@@ -127,6 +171,8 @@ function flagStatements(
         },
         worldTargets.placementVersion,
         placement.version,
+        // Only a return is bounded; a departure moves by its version alone.
+        returnBound(partition, write.target, placement, readAt),
       ),
     );
   return updates;
@@ -268,7 +314,7 @@ const newTarget = (
  * Departs an issue's target for a departure admitted at `at` and not yet
  * applied, leaving what an applied one leaves: departed, with no facts,
  * erased as of `at`. Its placement keeps the version held, which is its
- * source's, so any newer placement brings the issue back. An issue the copy
+ * source's; the time erased up to is what bounds a return. An issue the copy
  * holds no target of gets one, so a write that comes later is judged against
  * the departure too, and a sweep begun before `at` spares it.
  */
@@ -350,9 +396,12 @@ function targetStatements(
       .values(newTarget(partition, target, write.kind, now))
       .onConflictDoNothing()
       .prepare(),
-    flags: flagStatements(db, partition, write, read !== null),
+    flags: flagStatements(db, partition, write, read?.at ?? null),
     placed: db
-      .select({ departed: worldTargets.departed })
+      .select({
+        departed: worldTargets.departed,
+        placementVersion: worldTargets.placementVersion,
+      })
       .from(worldTargets)
       .where(ofTarget(partition, target))
       .prepare(),
@@ -558,12 +607,26 @@ function runTarget(
 ): { changed: string[]; conflict: boolean } {
   statements.ensure.run();
   const flagged = statements.flags.map((flag) => flag.all().length > 0);
+  const placed = statements.placed.all()[0];
   const result =
-    statements.placed.all()[0]?.departed === 1
+    placed?.departed === 1
       ? eraseFacts(statements)
       : placeFacts(statements, write, readAt);
-  settleTarget(statements, write, readAt, result, flagged.includes(true));
-  return { changed: result.changed, conflict: result.conflict };
+  const unplaced =
+    placed !== undefined && boundOut(placed, write.placement, readAt);
+  settleTarget(
+    statements,
+    write,
+    readAt,
+    {
+      ...result,
+      conflict: result.conflict || unplaced,
+      // A read the departure bounds out confirms nothing.
+      stale: result.stale || (unplaced && readAt !== null),
+    },
+    flagged.includes(true),
+  );
+  return { changed: result.changed, conflict: result.conflict || unplaced };
 }
 
 /** Stamps and marks a target as its facts' write came out. */

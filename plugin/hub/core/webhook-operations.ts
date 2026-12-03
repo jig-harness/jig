@@ -78,7 +78,9 @@ export type IssuePlace = "served" | "elsewhere" | "unnamed";
  *   holds no facts until a placement newer than the one held brings it
  *   back, and then a fact only with a version after the departure's
  *   `receivedAt` and after every version cleared, or by a read begun since.
- *   That time never moves back.
+ *   The returning placement is bounded by that same time: a delivery's
+ *   needs a version after it, a read must have begun since. That time never
+ *   moves back.
  * - `unnamed` and held: admitted with its body, since naming no queue says
  *   nothing of a move.
  */

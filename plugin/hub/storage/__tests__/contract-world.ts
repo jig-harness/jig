@@ -68,6 +68,8 @@ export const WORLD_SAMPLES: Record<string, readonly WorldSample[]> = {
       // Three flags, the placement read, three stamps, the mark and the
       // placement a departure's listing row takes.
       ...times(9, TARGET_KEY),
+      // The time a departure bounds the placement's return by.
+      "world_facts USING INDEX sqlite_autoindex_world_facts_1 (partition=? AND target=? AND fact=?)",
       // The newest erased, the purge, the held facts and the replacement's
       // delete.
       FACTS_KEY,
