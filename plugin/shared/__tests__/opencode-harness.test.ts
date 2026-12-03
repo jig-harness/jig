@@ -510,6 +510,15 @@ describe("OpenCode's printed events", () => {
     expect(collector.finish()).toBeNull();
   });
 
+  it("leaves usage unknown when a later type field crosses output chunks", () => {
+    const collector = openCodeUsageCollector();
+    collector.write(`${stepFinish(completeTokens(1, 1), 0.5)}\n`);
+    const long = `${event("text", { part: { text: "x".repeat(2 * 1024 * 1024) } })},"ty`;
+    collector.write(long);
+    collector.write('pe":"step_finish"}\n');
+    expect(collector.finish()).toBeNull();
+  });
+
   it("keeps a streamed provider refusal after diagnostic output exceeds retention", () => {
     const collector = openCodeUsageCollector();
     collector.write(
