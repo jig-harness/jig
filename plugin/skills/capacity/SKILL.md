@@ -80,7 +80,10 @@ the user gives one, the page estimates it for an account whose program
 records a weekly quota reading (Codex): the tokens the account spent since
 that window opened, over the share of the window the reading says is used.
 It leaves the estimate unknown when the reading is stale, when the window
-opened before the report's data, or when under 5% is used.
+opened before the report's data, or when under 5% is used. The estimate
+counts this host's sessions only, so it is low for an account used on other
+machines too, and it is shown as "at least" when some of the account's
+spend could not be counted.
 
 ## Refreshing prices and terms
 

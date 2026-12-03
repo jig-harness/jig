@@ -49,14 +49,14 @@ collector is a function another program can import:
 | Safety ceiling, wall, manual 0 | the tick receipts' account weights: the share of ticks whose reason said the account was at its safety ceiling, walled, or weighted 0 |
 | Startup fault | the state database's account startup rows: a sign-in or startup-breaker fault and the quick deaths since the account last worked |
 | Quota reading | the newest reading the account's program recorded in its own session files (Codex records its rate limits there), and a wall the dispatcher recorded that still stands |
-| Spend in the quota window | the account's tokens from when the reading's weekly window opened (its reset less a week) to the reading; unknown when the window has closed since, opened before the report's window, or there is no weekly reading |
+| Spend in the quota window | the account's tokens from when the reading's weekly window opened (its reset less a week) to the reading; unknown when the window has closed since, opened before the report's window, or there is no weekly reading. Marked incomplete, a floor, when a session in a shared store that no launch names spent in that window, or the account's session files did not all read. It counts this host's sessions only |
 | [Token anatomy](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md), models | each session file the account's [agent harness](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md) lists, read through its `telemetry` operation ([ADR-0026](https://github.com/jig-harness/jig/blob/main/docs/adr/ADR-0026-the-agent-harness-is-an-interface.md)) |
 | [Coupling ratios](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md), concurrency | the launch records: each stage's launches per pickup, and how many launches ran at once, sampled every 5 minutes |
 | `ai-review` | the review-usage exports given |
 
 A session's tokens go to the stage of the launch that names it (a pickup's
 or follow-up's own session, a drive's round passes, with their subagents,
-and a Codex subagent's rollout, which names the session it was started
+and a Codex subagent's rollout (the session file Codex writes), which names the session it was started
 from); a session on a dispatch account that no launch names is
 `interactive`. Where
 several accounts' directories share one session store, a session counts
@@ -135,7 +135,10 @@ the tests run.
 - **Starting mix**: each account on the plan the catalog names for it.
   Where neither the catalog nor the user gives a plan's weekly tokens, an
   account with a weekly quota reading gets an estimate: its spend in that
-  window over the share the reading says is used, unknown under 5%.
+  window over the share the reading says is used, unknown under 5%. The
+  share covers the account's use everywhere and the spend only this host's,
+  so for an account used on other machines the estimate is low. An estimate
+  from an incomplete spend is shown as "at least".
 - **Guardrails**: the monthly cost against a budget, a plan's seat limit
   per person and the terms its vendor states, an account holding most of a
   tier's capacity, and the catalog's [traps](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md) for a model on a plan.

@@ -15,6 +15,7 @@
 import { Database } from "bun:sqlite";
 import { modelLabel } from "../../shared/agent-harness/token-anatomy.ts";
 import { attempt, failed, ok, type Outcome } from "../../shared/outcome.ts";
+import { keyShaped } from "../../shared/agent-harness/token-anatomy.ts";
 import { REVIEW_TIERS, SOURCE_SHAPE } from "../../shared/capacity/snapshot.ts";
 import { isoFromMs, parseMs } from "../../shared/time.ts";
 import type { CapacityWindow, ReviewRow } from "./capacity-core.ts";
@@ -173,7 +174,9 @@ function read(
   if (!marker.ok) return marker;
   const named = marker.value.get("source");
   const source =
-    named !== undefined && SOURCE_SHAPE.test(named) ? named : fallback;
+    named !== undefined && SOURCE_SHAPE.test(named) && !keyShaped(named)
+      ? named
+      : fallback;
   // A time in the export's ISO form is selected by the window as text; one
   // in no such form is read too, so it is counted as left out, not missed.
   const rows = db

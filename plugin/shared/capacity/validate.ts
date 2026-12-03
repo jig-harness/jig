@@ -77,6 +77,12 @@ function model(value: unknown, at: string): void {
   if (keyShaped(value as string)) fail(at);
 }
 
+/** A name that is neither an address nor a credential. */
+function plainName(value: unknown, at: string): void {
+  shaped(value, SOURCE_SHAPE, at);
+  if (keyShaped(value as string)) fail(at);
+}
+
 function oneOf(value: unknown, values: readonly unknown[], at: string): void {
   if (!values.includes(value)) fail(at);
 }
@@ -98,7 +104,7 @@ function quotaReading(value: unknown, at: string): void {
   if (value === null) return;
   const q = obj(value, at, ["observedAt", "plan", "windows"]);
   shaped(q.observedAt, ISO_SHAPE, `${at}.observedAt`);
-  shapedOrNull(q.plan, NAME_SHAPE, `${at}.plan`);
+  if (q.plan !== null) plainName(q.plan, `${at}.plan`);
   list(q.windows, `${at}.windows`).forEach((w, i) => {
     const here = `${at}.windows[${i}]`;
     const window = obj(w, here, [
@@ -107,7 +113,7 @@ function quotaReading(value: unknown, at: string): void {
       "windowMinutes",
       "resetsAt",
     ]);
-    shaped(window.name, NAME_SHAPE, `${here}.name`);
+    plainName(window.name, `${here}.name`);
     count(window.usedPercent, `${here}.usedPercent`);
     countOrNull(window.windowMinutes, `${here}.windowMinutes`);
     shapedOrNull(window.resetsAt, ISO_SHAPE, `${here}.resetsAt`);
@@ -127,8 +133,9 @@ function wall(value: unknown, at: string): void {
 
 function spent(value: unknown, at: string): void {
   if (value === null) return;
-  const s = obj(value, at, ["window", "openedAt", "tokens"]);
-  shaped(s.window, NAME_SHAPE, `${at}.window`);
+  const s = obj(value, at, ["window", "openedAt", "tokens", "complete"]);
+  plainName(s.window, `${at}.window`);
+  oneOf(s.complete, [true, false], `${at}.complete`);
   shaped(s.openedAt, ISO_SHAPE, `${at}.openedAt`);
   count(s.tokens, `${at}.tokens`);
 }
@@ -300,7 +307,7 @@ function snapshot(value: unknown): CapacitySnapshot {
   list(s.reviewSources, "reviewSources").forEach((r, i) => {
     const at = `reviewSources[${i}]`;
     const source = obj(r, at, ["source", "reviews", "rowsLeftOut"]);
-    shaped(source.source, SOURCE_SHAPE, `${at}.source`);
+    plainName(source.source, `${at}.source`);
     count(source.reviews, `${at}.reviews`);
     count(source.rowsLeftOut, `${at}.rowsLeftOut`);
   });

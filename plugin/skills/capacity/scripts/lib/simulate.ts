@@ -118,6 +118,8 @@ export interface MixLine {
   count: number;
   /** Overrides the plan's weekly tokens for this line. */
   weeklyTokens?: number | null;
+  /** `weeklyTokens` is only a floor. */
+  atLeast?: boolean;
 }
 
 export interface Scenario {
@@ -167,8 +169,10 @@ export interface SimResult {
   bottleneck: Bottleneck | null;
   /** The lines of unknown capacity that could raise `maxSustainable`, which is then a lower bound; none when it holds whatever they serve. */
   unsized: string[];
-  /** The tiers whose deficit a line of unknown capacity could reduce: their deficit is an upper bound. */
+  /** The tiers whose deficit a line of unknown capacity could reduce: their deficit is an upper bound, and what is served a lower one. */
   openTiers: SimTier[];
+  /** The tiers a line of unknown capacity covers: what is left for them is at least what is shown. */
+  roomTiers: SimTier[];
   monthlyCost: number | null;
   warnings: Warning[];
   /** What the report could not read, which the results leave out (`snapshotGaps`). */
@@ -252,6 +256,8 @@ interface Line {
   tiers: SimTier[];
   /** Weekly tokens for the whole line; `Infinity` for a per-token plan; `null` unknown. */
   capacity: number | null;
+  /** Whether `capacity` is only a floor. */
+  atLeast: boolean;
   catalog: CatalogPlan | null;
 }
 
@@ -280,6 +286,10 @@ export function linesOf(catalog: Catalog, mix: readonly MixLine[]): Line[] {
       count: m.count,
       tiers: plan === null ? [...SIM_TIERS] : plan.tiers,
       capacity,
+      atLeast:
+        m.atLeast === true &&
+        capacity !== null &&
+        capacity !== Number.POSITIVE_INFINITY,
       catalog: plan,
     };
   });
@@ -363,14 +373,19 @@ function shortAt(
   );
 }
 
+/** Whether the line may serve more than its figure says: unknown or only a floor, and with accounts to serve it. */
+function openEnded(line: Line): boolean {
+  return line.count > 0 && (line.capacity === null || line.atLeast);
+}
+
 /**
- * The lines as they would serve if each of unknown capacity had all it was
- * asked for. The capacity stays finite, so such a line keeps its place
- * before the per-token ones.
+ * The lines as they would serve if each open-ended one had all it was asked
+ * for. The capacity stays finite, so such a line keeps its place before the
+ * per-token ones.
  */
 function sizedWithoutLimit(lines: readonly Line[]): Line[] {
   return lines.map((l) =>
-    l.capacity === null ? { ...l, capacity: Number.MAX_SAFE_INTEGER } : l,
+    openEnded(l) ? { ...l, capacity: Number.MAX_SAFE_INTEGER } : l,
   );
 }
 
@@ -661,6 +676,8 @@ export function simulate(
   ];
   const cost = costs(lineResults, scenario);
   const unknownCapacity = lines.filter((l) => l.capacity === null);
+  const floors = lines.filter((l) => l.count > 0 && l.atLeast);
+  const unbounded = lines.filter(openEnded);
   const unlimited = sizedWithoutLimit(lines);
   const open = allocate(unlimited, byTier).tiers;
   const gaps = snapshotGaps(snapshot);
@@ -676,6 +693,12 @@ export function simulate(
       text: `Weekly tokens unknown for ${unknownCapacity.map((l) => l.label).join(", ")}: they serve nothing here until a number is entered.`,
       sources: [],
     });
+  if (floors.length > 0)
+    warnings.push({
+      kind: "unknown",
+      text: `Weekly tokens of ${floors.map((l) => l.label).join(", ")} are at least what is shown: part of that account's spend could not be counted.`,
+      sources: [],
+    });
   return {
     multiplier: scenario.devMultiplier,
     tiers,
@@ -684,8 +707,9 @@ export function simulate(
     bottleneck: bottleneck(demand, lines, max),
     unsized:
       maxSustainable(demand, unlimited) > max
-        ? unknownCapacity.map((l) => l.label)
+        ? unbounded.map((l) => l.label)
         : [],
+    roomTiers: SIM_TIERS.filter((t) => unbounded.some((l) => covers(l, t))),
     openTiers: tiers
       .filter((t, i) => t.deficit > (open[i]?.deficit ?? t.deficit))
       .map((t) => t.tier),
@@ -694,7 +718,7 @@ export function simulate(
     gaps,
     complete:
       gaps.length === 0 &&
-      unknownCapacity.length === 0 &&
+      unbounded.length === 0 &&
       lineResults.every((r) => r.monthlyCost !== null),
   };
 }
@@ -761,8 +785,14 @@ export function startingMix(
       count: 1,
     };
     // An estimate stands in only where neither the catalog nor the user gave weekly tokens.
-    if (known === undefined || known.weeklyTokens === null)
+    if (known === undefined || known.weeklyTokens === null) {
       line.weeklyTokens = estimatedWeeklyTokens(account);
+      if (
+        line.weeklyTokens !== null &&
+        account.quota.spentInWindow?.complete === false
+      )
+        line.atLeast = true;
+    }
     mix.push(line);
   }
   return mix;

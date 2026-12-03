@@ -152,7 +152,7 @@ export function collectCapacity(
   );
   if (!ticks.ok) return ticks;
   const listed = listSessionFiles(accounts, names, window, unread);
-  const sessions = readSessions(listed.files, window, unread);
+  const sessions = readSessions(listed.files, window, unread, listed.partial);
   const gaps = listed.gaps;
   const walls = attempt("unreadable", "the account walls did not read", () =>
     wallsOf(accounts, names, root, nowMs),
@@ -167,6 +167,7 @@ export function collectCapacity(
         name,
         harness: NAME_SHAPE.test(a.vendor) ? a.vendor : "unknown",
         gap: gaps.get(name) ?? null,
+        partial: listed.partial.has(name),
       };
     }),
     launches: state.value.launches,

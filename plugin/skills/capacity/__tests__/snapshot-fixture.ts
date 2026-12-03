@@ -77,6 +77,7 @@ export function weekSnapshot(): CapacitySnapshot {
             window: "primary",
             openedAt: "2026-11-26T00:00:00.000Z",
             tokens: 700,
+            complete: true,
           },
           spendGap: null,
         },

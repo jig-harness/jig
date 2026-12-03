@@ -97,9 +97,12 @@ function addFiles(
   name: string,
   reader: Reader,
   unread: UnreadLog,
+  partial: Set<string>,
 ): void {
-  for (const { path, cause } of listing.unread)
+  for (const { path, cause } of listing.unread) {
     unread.add("sessionFiles", path, cause);
+    partial.add(name);
+  }
   for (const file of listing.files) {
     const real = attempt("unreadable", "its real path did not read", () =>
       realpathSync(file.path),
@@ -107,8 +110,10 @@ function addFiles(
     if (!real.ok) {
       const code = (real.failure.cause as NodeJS.ErrnoException | undefined)
         ?.code;
-      if (code !== "ENOENT")
+      if (code !== "ENOENT") {
         unread.add("sessionFiles", file.path, real.failure.reason);
+        partial.add(name);
+      }
       continue;
     }
     const entry = files.get(real.value) ?? {
@@ -127,7 +132,13 @@ export function listSessionFiles(
   names: ReadonlyMap<string, string>,
   window: CapacityWindow,
   unread: UnreadLog,
-): { files: Map<string, ListedFile>; gaps: Map<string, TelemetryGap | null> } {
+): {
+  files: Map<string, ListedFile>;
+  gaps: Map<string, TelemetryGap | null>;
+  /** The accounts with a session file or directory that did not read. */
+  partial: Set<string>;
+} {
+  const partial = new Set<string>();
   const files = new Map<string, ListedFile>();
   const gaps = new Map<string, TelemetryGap | null>();
   for (const account of accounts) {
@@ -138,9 +149,9 @@ export function listSessionFiles(
       continue;
     }
     gaps.set(name, listed.listing.truncated ? "truncated" : null);
-    addFiles(files, listed.listing, name, listed.reader, unread);
+    addFiles(files, listed.listing, name, listed.reader, unread, partial);
   }
-  return { files, gaps };
+  return { files, gaps, partial };
 }
 
 function newer(
@@ -168,11 +179,12 @@ function merged(a: SessionTelemetry, b: SessionTelemetry): SessionTelemetry {
   };
 }
 
-/** Every listed file read once, into the session it counts toward: its parent's, when it names one. */
+/** Every listed file read once, into the session it counts toward: its parent's, when it names one. A file that does not read marks its accounts in `partial`. */
 export function readSessions(
   files: ReadonlyMap<string, ListedFile>,
   window: CapacityWindow,
   unread: UnreadLog,
+  partial: Set<string>,
 ): SessionFacts[] {
   const bySession = new Map<string, SessionFacts>();
   for (const [path, file] of files) {
@@ -180,6 +192,7 @@ export function readSessions(
     const read = forEachLine(path, (line) => reader.line(line));
     if (!read.ok) {
       unread.add("sessionFiles", path, read.failure.reason);
+      for (const account of file.accounts) partial.add(account);
       continue;
     }
     const result = reader.result();

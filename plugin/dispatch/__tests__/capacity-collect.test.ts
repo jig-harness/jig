@@ -652,6 +652,25 @@ describe("the capacity collector", () => {
     });
   });
 
+  it("never takes a key-shaped source name from an export", () => {
+    const w = world();
+    const path = reviewDb(
+      join(w.home, "keyed.db"),
+      [["ok", isoFromMs(NOW - HOUR), "base", "m", 1, 0, 0, 1, 0]],
+      [
+        ["schema", "jig-review-usage"],
+        ["version", "1"],
+        ["source", "AKIAIOSFODNN7EXAMPLE"],
+      ],
+    );
+    const read = collect(w, [path]);
+    expect(read.ok && read.value.reviewSources[0]?.source).toBe("review-1");
+    if (!read.ok) return;
+    (read.value.reviewSources[0] as { source: string }).source =
+      "AKIAIOSFODNN7EXAMPLE";
+    expect(validateSnapshot(read.value).ok).toBe(false);
+  });
+
   it("counts a Codex subagent's tokens toward the launch of the session it was started from", () => {
     const w = world();
     write(

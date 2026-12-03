@@ -35,8 +35,8 @@ const UNKNOWN_MODEL = "unknown";
 /** The label of a model name that does not have a model identifier's shape. */
 const UNRECOGNISED_MODEL = "unrecognised";
 
-/** A model identifier as a vendor writes one: letters, digits and `._:/+-`, starting with a letter or digit. */
-const MODEL_ID = /^[A-Za-z0-9][A-Za-z0-9._:/+-]{0,95}$/;
+/** A model identifier as a vendor writes one: letters, digits and `._:/+-`, starting with a letter or digit, with a provider's `@<date>` version where it writes one. */
+const MODEL_ID = /^[A-Za-z0-9][A-Za-z0-9._:/+-]{0,95}(@\d{8})?$/;
 
 /**
  * The shapes of credentials a model identifier must not have: a secret key

@@ -233,6 +233,7 @@ describe("an account's spend in its weekly quota window", () => {
     nowMs: NOW,
   };
   const minute = (ms: number) => ms / 60_000;
+  const whole = (tokens: number) => ({ tokens, complete: true });
 
   it("counts the tokens from the window's opening to the reading, not the report's average", () => {
     // The window opened six hours before the reading; the account spent 900 before it and 100 since.
@@ -264,6 +265,7 @@ describe("an account's spend in its weekly quota window", () => {
         window: "primary",
         openedAt: isoFromMs(opened),
         tokens: 100,
+        complete: true,
       },
       spendGap: null,
     });
@@ -272,7 +274,7 @@ describe("an account's spend in its weekly quota window", () => {
 
   it("is unknown for a stale reading, a window that opened before the data, or no weekly window", () => {
     const spend = (r: ReturnType<typeof reading>) =>
-      windowSpend(r, { window: WINDOW, nowMs: NOW }, () => 1);
+      windowSpend(r, { window: WINDOW, nowMs: NOW }, () => whole(1));
     expect(spend(reading(NOW - HOUR, NOW - 2 * HOUR)).spendGap).toBe("stale");
     expect(spend(reading(NOW + 4 * DAY, NOW - HOUR)).spendGap).toBe(
       "before-data",
@@ -281,16 +283,72 @@ describe("an account's spend in its weekly quota window", () => {
       "no-window",
     );
     expect(
-      windowSpend(null, { window: WINDOW, nowMs: NOW }, () => 1).spendGap,
+      windowSpend(null, { window: WINDOW, nowMs: NOW }, () => whole(1))
+        .spendGap,
     ).toBe("no-reading");
     expect(spend(reading(NOW + 6.5 * DAY, NOW - HOUR))).toEqual({
       spentInWindow: {
         window: "primary",
         openedAt: isoFromMs(NOW - 0.5 * DAY),
         tokens: 1,
+        complete: true,
       },
       spendGap: null,
     });
+  });
+});
+
+describe("a spend that could not be counted whole", () => {
+  const opened = NOW - 6 * HOUR;
+  const wide = { sinceMs: NOW - 14 * DAY, untilMs: NOW };
+  const reading = {
+    observedAt: isoFromMs(NOW - HOUR),
+    plan: null,
+    windows: [
+      {
+        name: "primary",
+        usedPercent: 50,
+        windowMinutes: 10_080,
+        resetsAt: isoFromMs(opened + 7 * DAY),
+      },
+    ],
+  };
+  const spent = (tokens: number, quota: SessionTelemetry["quota"] = null) =>
+    telemetry({}, quota, new Map([[(opened + HOUR) / 60_000, tokens]]));
+  const launched: SessionFacts = {
+    session: "mine",
+    foundUnder: ["alpha", "beta"],
+    telemetry: spent(100, reading),
+  };
+  const of = (fields: Partial<CapacityFacts>) =>
+    buildCapacitySnapshot(
+      facts({
+        window: wide,
+        launches: [launch({ sessions: ["mine"] })],
+        sessions: [launched],
+        ...fields,
+      }),
+    ).accounts[0]?.quota.spentInWindow;
+
+  it("says so when a session in a shared store that no launch names spent in the window", () => {
+    expect(of({})?.complete).toBe(true);
+    const unnamed: SessionFacts = {
+      session: "someone's",
+      foundUnder: ["alpha", "beta"],
+      telemetry: spent(900),
+    };
+    expect(of({ sessions: [launched, unnamed] })).toMatchObject({
+      tokens: 100,
+      complete: false,
+    });
+  });
+
+  it("says so when the account's session files did not all read", () => {
+    for (const account of [
+      { name: "alpha", harness: "claude", gap: "truncated" as const },
+      { name: "alpha", harness: "claude", gap: null, partial: true },
+    ])
+      expect(of({ accounts: [account] })?.complete).toBe(false);
   });
 });
 

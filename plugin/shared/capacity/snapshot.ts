@@ -130,8 +130,15 @@ export interface AccountTelemetry {
      * The tokens its sessions spent from when the reading's weekly window
      * opened to when the reading was taken: what the reading's used share
      * stands for. `null` when that cannot be known (`spendGap`).
+     * `complete` is false when some of that spend could not be counted
+     * toward it, so `tokens` is a floor.
      */
-    spentInWindow: { window: string; openedAt: string; tokens: number } | null;
+    spentInWindow: {
+      window: string;
+      openedAt: string;
+      tokens: number;
+      complete: boolean;
+    } | null;
     spendGap: SpendGap | null;
   };
   /** Why its sessions were not read; `null` when they were. */
@@ -213,6 +220,6 @@ export const NAME_SHAPE = /^[A-Za-z0-9][A-Za-z0-9._@+:-]{0,127}$/;
 /** A review export's source name: no `@`, so no address can reach a report as one. */
 export const SOURCE_SHAPE = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$/;
 /** A model identifier, or `unknown` / `unrecognised` (`token-anatomy.ts`). */
-export const MODEL_SHAPE = /^[A-Za-z0-9][A-Za-z0-9._:/+-]{0,95}$/;
+export const MODEL_SHAPE = /^[A-Za-z0-9][A-Za-z0-9._:/+-]{0,95}(@\d{8})?$/;
 /** A moment, ISO 8601 UTC to the millisecond. */
 export const ISO_SHAPE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,3})?Z$/;

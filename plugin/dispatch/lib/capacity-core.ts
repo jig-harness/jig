@@ -113,7 +113,13 @@ export interface CapacityFacts {
   window: CapacityWindow;
   /** When the report is made. */
   nowMs: number;
-  accounts: { name: string; harness: string; gap: TelemetryGap | null }[];
+  accounts: {
+    name: string;
+    harness: string;
+    gap: TelemetryGap | null;
+    /** Whether a session file or directory of it did not read. */
+    partial?: boolean;
+  }[];
   launches: LaunchFacts[];
   ticks: TickWeights[];
   startup: Map<string, AccountTelemetry["startup"]>;
@@ -214,22 +220,49 @@ function attribute(facts: CapacityFacts): AttributedSession[] {
   });
 }
 
-/** The tokens `account`'s sessions spent in `[fromMs, toMs]`, a minute at a time. */
+/** A session's tokens in `[fromMs, toMs]`, a minute at a time. */
+function tokensBetween(
+  telemetry: SessionTelemetry,
+  fromMs: number,
+  toMs: number,
+): number {
+  let tokens = 0;
+  for (const [minute, n] of telemetry.byMinute) {
+    const at = minute * MINUTE_MS;
+    if (at >= fromMs && at <= toMs) tokens += n;
+  }
+  return tokens;
+}
+
+interface Spend {
+  tokens: number;
+  /** False when some of the account's spend may not be in `tokens`. */
+  complete: boolean;
+}
+
+/**
+ * What `account`'s sessions spent in `[fromMs, toMs]`. A session in a store
+ * it shares that no launch names may be its own, so such spend leaves the
+ * count incomplete.
+ */
 function spentBetween(
   sessions: readonly AttributedSession[],
   account: string,
   fromMs: number,
   toMs: number,
-): number {
-  let tokens = 0;
+): Spend {
+  const spend: Spend = { tokens: 0, complete: true };
   for (const s of sessions) {
-    if (s.account !== account) continue;
-    for (const [minute, n] of s.telemetry.byMinute) {
-      const at = minute * MINUTE_MS;
-      if (at >= fromMs && at <= toMs) tokens += n;
-    }
+    if (s.account === account)
+      spend.tokens += tokensBetween(s.telemetry, fromMs, toMs);
+    else if (
+      s.account === null &&
+      s.foundUnder.includes(account) &&
+      tokensBetween(s.telemetry, fromMs, toMs) > 0
+    )
+      spend.complete = false;
   }
-  return tokens;
+  return spend;
 }
 
 /**
@@ -241,7 +274,7 @@ function spentBetween(
 export function windowSpend(
   reading: QuotaReading | null,
   facts: Pick<CapacityFacts, "window" | "nowMs">,
-  spent: (fromMs: number, toMs: number) => number,
+  spent: (fromMs: number, toMs: number) => Spend,
 ): Pick<AccountTelemetry["quota"], "spentInWindow" | "spendGap"> {
   const unknown = (spendGap: SpendGap) => ({ spentInWindow: null, spendGap });
   if (reading === null) return unknown("no-reading");
@@ -258,7 +291,7 @@ export function windowSpend(
     spentInWindow: {
       window: weekly.name,
       openedAt: isoFromMs(openedMs),
-      tokens: spent(openedMs, observedMs),
+      ...spent(openedMs, observedMs),
     },
     spendGap: null,
   };
@@ -290,9 +323,11 @@ function accountsOf(
       quota: {
         reading,
         wall: facts.walls.get(account.name) ?? null,
-        ...windowSpend(reading, facts, (from, to) =>
-          spentBetween(sessions, account.name, from, to),
-        ),
+        ...windowSpend(reading, facts, (from, to) => {
+          const spend = spentBetween(sessions, account.name, from, to);
+          const readWhole = account.gap === null && account.partial !== true;
+          return { ...spend, complete: spend.complete && readWhole };
+        }),
       },
       telemetryGap: account.gap,
     };

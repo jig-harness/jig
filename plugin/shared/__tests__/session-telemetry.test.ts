@@ -324,6 +324,11 @@ describe("model labels", () => {
       "claude-sonnet-5-5-20261001",
     );
     expect(modelLabel("gpt-6.2-sol")).toBe("gpt-6.2-sol");
+    // A provider's dated form; an address is still not a model.
+    expect(modelLabel("vertex/claude-sonnet-5-5@20261001")).toBe(
+      "vertex/claude-sonnet-5-5@20261001",
+    );
+    expect(modelLabel("someone@example.com")).toBe("unrecognised");
   });
 });
 

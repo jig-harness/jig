@@ -29,7 +29,7 @@ function anatomy(a: TokenAnatomy): string {
 function spend(a: AccountTelemetry): string {
   const spent = a.quota.spentInWindow;
   if (spent !== null)
-    return `; ${tokens(spent.tokens)} spent since its ${spent.window} window opened`;
+    return `; ${spent.complete ? "" : "at least "}${tokens(spent.tokens)} spent since its ${spent.window} window opened`;
   return a.quota.spendGap === null || a.quota.spendGap === "no-reading"
     ? ""
     : `; spend in its window unknown (${a.quota.spendGap})`;
@@ -49,7 +49,9 @@ function accountLine(a: AccountTelemetry): string {
   const fault =
     a.startup?.problem == null ? "" : `, startup fault ${a.startup.problem}`;
   const gap =
-    a.telemetryGap === null ? "" : `, tokens unread (${a.telemetryGap})`;
+    a.telemetryGap === null
+      ? ""
+      : `, tokens ${a.telemetryGap === "truncated" ? "partly " : ""}unread (${a.telemetryGap})`;
   return `  ${a.name} (${a.harness}): ${a.launches} launches, ${a.agentHoursPerDay} agent-hours/day, ceiling ${pct(a.safetyCeilingPct)}, wall ${pct(a.wallHitPct)}, manual 0 ${pct(a.manualZeroPct)} of ${a.ticks} ticks; quota ${quota(a)}${fault}${gap}`;
 }
 

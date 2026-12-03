@@ -331,6 +331,50 @@ describe("a plan whose weekly tokens are unknown", () => {
   });
 });
 
+describe("weekly tokens that are only a floor", () => {
+  const floor = () => {
+    const snapshot = weekSnapshot();
+    const quota = snapshot.accounts[0]?.quota;
+    if (!quota?.spentInWindow) throw new Error("fixture");
+    quota.spentInWindow.complete = false;
+    return snapshot;
+  };
+
+  it("keeps the estimate and marks the line a floor, never a firm capacity", () => {
+    const [line] = startingMix(floor(), testCatalog());
+    expect(line).toEqual({
+      plan: "account:alpha",
+      count: 1,
+      weeklyTokens: 1_400,
+      atLeast: true,
+    });
+    const result = simulate(
+      floor(),
+      testCatalog(),
+      scenario({
+        mix: [{ plan: "flat-all", count: 1, weeklyTokens: 300, atLeast: true }],
+      }),
+    );
+    expect(result.unsized).toEqual(["Vendor flat-all"]);
+    expect(result.openTiers.length).toBeGreaterThan(0);
+    expect(result.roomTiers).toContain("frontier");
+    expect(result.complete).toBe(false);
+    expect(result.warnings.map((w) => w.text).join(" ")).toContain("at least");
+  });
+
+  it("asks nothing of a line with no accounts", () => {
+    const result = run({
+      mix: [
+        { plan: "flat-mid", count: 1 },
+        { plan: "flat-unknown", count: 0 },
+      ],
+    });
+    expect(result.unsized).toEqual([]);
+    expect(result.openTiers).toEqual([]);
+    expect(result.roomTiers).toEqual([]);
+  });
+});
+
 describe("a report that did not read whole", () => {
   it("says what it left out and marks the results partial", () => {
     const snapshot = weekSnapshot();

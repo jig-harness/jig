@@ -353,10 +353,12 @@ function renderScenario() {
     var shown = m.weeklyTokens !== undefined ? m.weeklyTokens : (plan ? plan.weeklyTokens : null);
     if (shown !== null && shown !== undefined) weekly.value = String(shown);
     if (perToken) weekly.disabled = true;
-    weekly.addEventListener("change", function () { m.weeklyTokens = numberOrNull(weekly.value); renderScenario(); });
+    weekly.addEventListener("change", function () { m.weeklyTokens = numberOrNull(weekly.value); delete m.atLeast; renderScenario(); });
     var remove = el("button", { type: "button", text: "Remove", "aria-label": "Remove " + line.label });
     remove.addEventListener("click", function () { scenario.mix.splice(i, 1); renderScenario(); });
-    mix.appendChild(row([line.label, count, weekly, fmt(line.capacity === null && perToken ? Infinity : line.capacity), fmt(line.used), money(line.monthlyCost, line.currency || scenario.budgetCurrency), remove]));
+    var serves = fmt(line.capacity === null && perToken ? Infinity : line.capacity);
+    if (m.atLeast && line.capacity !== null) serves = "at least " + serves;
+    mix.appendChild(row([line.label, count, weekly, serves, fmt(line.used), money(line.monthlyCost, line.currency || scenario.budgetCurrency), remove]));
   });
   var headline = clear(document.getElementById("headline"));
   var maxText = result.maxSustainable >= MAX_MULTIPLIER ? "≥ " + MAX_MULTIPLIER + "×" : result.maxSustainable.toFixed(2) + "×";
@@ -379,7 +381,9 @@ function renderScenario() {
   tiers.appendChild(row(["Tier", "Demand a week", "Served", "Deficit", "Capacity left"], true));
   result.tiers.forEach(function (t) {
     var deficit = el("span", { class: t.deficit > 0 ? "deficit" : "ok", text: t.deficit > 0 ? (result.openTiers.indexOf(t.tier) >= 0 ? "up to " : "") + fmt(t.deficit) : "none" });
-    tiers.appendChild(row([t.tier, fmt(t.demand), fmt(t.served), deficit, t.surplus === null ? "no cap" : fmt(t.surplus)]));
+    var served = (result.openTiers.indexOf(t.tier) >= 0 ? "at least " : "") + fmt(t.served);
+    var left = t.surplus === null ? "no cap" : (result.roomTiers.indexOf(t.tier) >= 0 ? "at least " : "") + fmt(t.surplus);
+    tiers.appendChild(row([t.tier, fmt(t.demand), served, deficit, left]));
   });
   var warnings = clear(document.getElementById("warnings"));
   if (result.warnings.length === 0) warnings.appendChild(el("li", { text: "None." }));
