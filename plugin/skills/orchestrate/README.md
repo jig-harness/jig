@@ -27,6 +27,19 @@ committed. Claude Code and Codex read it alike. It holds:
 Reports and notebook entries link directly to issues and pull requests in
 other repositories using full Markdown URL links.
 
+While started work runs, each check on it does two more things. First,
+some stops need nobody's judgment to clear: a drive that stopped on a
+passing failure, a claim no session holds any more, a follow-up that failed
+without asking anyone anything. If you give the session a standing grant for such
+recoveries, it sends them through [operator](../operator/SKILL.md) without
+asking each time, notes each one in the journal and tells you at your next
+return. Scope, architecture, merges, changes of policy and questions the
+repository reserves for a person stay yours, grant or not. Second, it
+compares the sessions running with the slots the accounts offer. When far
+fewer run than could while work is waiting, it finds out why (an item held
+quietly, missing facts, a blocked wave, an empty queue) and tells you,
+rather than leave the capacity idle until you ask.
+
 A session started with `/jig:orchestrate <topic>` reads `state.md` first and
 picks up from it alone. It rewrites the state and adds to the journal at
 each natural pause. When the session has run long, it suggests at a quiet
