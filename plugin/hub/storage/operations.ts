@@ -66,6 +66,11 @@ import {
   WEBHOOK_IMPLEMENTATIONS,
   WEBHOOK_TRIMMABLE,
 } from "./webhook-operations.ts";
+import {
+  trimClosedWork,
+  WORLD_IMPLEMENTATIONS,
+  WORLD_TRIMMABLE,
+} from "./world-operations.ts";
 
 export type { HubDatabase, Implementation };
 
@@ -506,6 +511,7 @@ const TRIMMABLE: Readonly<
     columns: { deadline_at: inFlightReads.deadlineAt },
   },
   ...WEBHOOK_TRIMMABLE,
+  ...WORLD_TRIMMABLE,
 };
 
 /** Expire payloads while retaining revision comparisons in the active incarnation. */
@@ -605,6 +611,8 @@ const trimExpiredImpl = implement(
       return trimReportBodies(db, partition, before, limit);
     if (table === "hub_reports" && column === "retired_at")
       return trimRetiredReports(db, partition, before, limit);
+    if (table === "world_targets" && column === "closed_at")
+      return trimClosedWork(db, partition, before, limit);
     const target = trimTarget(table, column);
     if (target === null)
       return refuse(
@@ -654,6 +662,7 @@ export const IMPLEMENTATIONS: ReadonlyMap<
       ...enrollmentOperations(),
       ...reportOperations(),
       ...WEBHOOK_IMPLEMENTATIONS,
+      ...WORLD_IMPLEMENTATIONS,
     ] as unknown as Implementation<unknown, unknown>[]
   ).map((implementation) => [implementation.op.name, implementation]),
 );

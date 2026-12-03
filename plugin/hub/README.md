@@ -216,7 +216,7 @@ fails:
    issue at all (a project, a cycle, a document) is acknowledged and
    dropped, since the hub keeps issues only. One about an issue outside
    every served team is dropped too, unless the hub already holds that
-   issue (keeps a delivery's body for it): then the issue has moved out,
+   issue (a delivery's body kept for it, or its copy in the world view): then the issue has moved out,
    and the delivery is kept as its departure while everything the hub
    held of the issue's content is cleared. A delivery that names no team, such as a
    comment on an issue the hub does not hold yet, is dropped too, since
