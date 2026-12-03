@@ -97,7 +97,9 @@ export type SpendGap =
   /** The window the reading belongs to has closed since. */
   | "stale"
   /** The window opened before the report's window, so part of its spend was not read. */
-  | "before-data";
+  | "before-data"
+  /** Its program's sessions are not read, so nothing says what it spent. */
+  | "no-sessions";
 
 /** The quota window an account's spend is measured in. */
 export const SPEND_WINDOW_MINUTES = 7 * 24 * 60;

@@ -119,6 +119,8 @@ export interface CapacityFacts {
     gap: TelemetryGap | null;
     /** Whether a session file or directory of it did not read. */
     partial?: boolean;
+    /** The usage windows its provider reported, where this host keeps them. */
+    usage?: QuotaReading | null;
   }[];
   launches: LaunchFacts[];
   ticks: TickWeights[];
@@ -310,7 +312,19 @@ function accountsOf(
     for (const s of sessions)
       if (s.account === account.name)
         addAnatomy(tokens, sessionTokens(s.telemetry));
-    const reading = newestQuota(sessions, account.name);
+    const reading = account.usage ?? newestQuota(sessions, account.name);
+    const sessionsRead = account.gap === null || account.gap === "truncated";
+    const measured: Pick<
+      AccountTelemetry["quota"],
+      "spentInWindow" | "spendGap"
+    > =
+      reading !== null && !sessionsRead
+        ? { spentInWindow: null, spendGap: "no-sessions" }
+        : windowSpend(reading, facts, (from, to) => {
+            const spend = spentBetween(sessions, account.name, from, to);
+            const readWhole = account.gap === null && account.partial !== true;
+            return { ...spend, complete: spend.complete && readWhole };
+          });
     return {
       name: account.name,
       harness: account.harness,
@@ -323,11 +337,7 @@ function accountsOf(
       quota: {
         reading,
         wall: facts.walls.get(account.name) ?? null,
-        ...windowSpend(reading, facts, (from, to) => {
-          const spend = spentBetween(sessions, account.name, from, to);
-          const readWhole = account.gap === null && account.partial !== true;
-          return { ...spend, complete: spend.complete && readWhole };
-        }),
+        ...measured,
       },
       telemetryGap: account.gap,
     };

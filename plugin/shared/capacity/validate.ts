@@ -147,7 +147,7 @@ function quota(value: unknown, at: string): void {
   spent(q.spentInWindow, `${at}.spentInWindow`);
   oneOf(
     q.spendGap,
-    ["no-reading", "no-window", "stale", "before-data", null],
+    ["no-reading", "no-window", "stale", "before-data", "no-sessions", null],
     `${at}.spendGap`,
   );
 }

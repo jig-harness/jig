@@ -9,6 +9,7 @@
  */
 import { Database } from "bun:sqlite";
 import { afterEach, describe, expect, it } from "bun:test";
+import { createHash } from "node:crypto";
 import {
   existsSync,
   mkdirSync,
@@ -491,6 +492,65 @@ describe("the capacity collector", () => {
       telemetryGap: "not-supplied",
       launches: 0,
     });
+  });
+
+  it("carries the usage windows the dispatcher kept for a provider account, and no weekly estimate without its sessions", () => {
+    const w = world();
+    const machine = machineOf(w);
+    if (machine === null) throw new Error("no machine file");
+    const identity = "provider:opencode-go:fingerprint";
+    const go = {
+      ...machine.accounts[0],
+      name: "go",
+      vendor: "opencode",
+      identity,
+      configDir: join(w.home, "go"),
+      provider: { provider: "opencode-go" },
+    } as unknown as (typeof machine.accounts)[number];
+    const hash = createHash("sha256").update(identity).digest("hex");
+    mkdirSync(join(w.root, "usage-windows"), { recursive: true });
+    const window = (percent: number, hours: number) => ({
+      status: "ok",
+      percent,
+      resetsAt: isoFromMs(NOW + hours * HOUR),
+    });
+    writeFileSync(
+      join(w.root, "usage-windows", `${hash.slice(0, 16)}.json`),
+      JSON.stringify({
+        account: "go",
+        identity,
+        askedAt: isoFromMs(NOW - HOUR),
+        readAt: isoFromMs(NOW - HOUR),
+        windows: {
+          rolling: window(20, 3),
+          weekly: window(30, 150),
+          monthly: window(40, 400),
+        },
+        failure: null,
+      }),
+    );
+    const read = collectCapacity({
+      days: 14,
+      root: w.root,
+      nowMs: NOW,
+      machine: { ...machine, accounts: [...machine.accounts, go] },
+    });
+    if (!read.ok) throw new Error(read.failure.reason);
+    const quota = read.value.accounts[2]?.quota;
+    expect(quota?.reading?.observedAt).toBe(isoFromMs(NOW - HOUR));
+    expect(
+      quota?.reading?.windows.map((x) => [
+        x.name,
+        x.usedPercent,
+        x.windowMinutes,
+      ]),
+    ).toEqual([
+      ["rolling", 20, 300],
+      ["weekly", 30, 10_080],
+      ["monthly", 40, null],
+    ]);
+    expect(quota?.spentInWindow).toBeNull();
+    expect(quota?.spendGap).toBe("no-sessions");
   });
 
   it("joins every review-usage export given as the ai-review stage, a review counted once", () => {

@@ -768,6 +768,8 @@ export function estimatedWeeklyTokens(
     (w) => w.name === spent.window,
   );
   if (window === undefined || window.usedPercent < MIN_USED_PCT) return null;
+  // A share used with nothing spent here was spent elsewhere: no figure of zero.
+  if (spent.tokens === 0) return null;
   return Math.round(spent.tokens / (window.usedPercent / 100));
 }
 

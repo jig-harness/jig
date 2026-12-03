@@ -262,6 +262,15 @@ describe("the starting mix", () => {
       }),
     ).toBe(1_400);
     expect(estimatedWeeklyTokens(beta)).toBeNull();
+    // Nothing spent here, whatever share the reading says is used: no estimate of zero.
+    const spent = alpha.quota.spentInWindow;
+    if (spent === null) throw new Error("fixture");
+    expect(
+      estimatedWeeklyTokens({
+        ...alpha,
+        quota: { ...alpha.quota, spentInWindow: { ...spent, tokens: 0 } },
+      }),
+    ).toBeNull();
     const stale = {
       ...alpha,
       quota: {

@@ -16,7 +16,9 @@ import type {
   CapacitySnapshot,
   StandingWall,
 } from "../../shared/capacity/snapshot.ts";
+import type { QuotaReading } from "../../shared/agent-harness/port.ts";
 import { NAME_SHAPE } from "../../shared/capacity/snapshot.ts";
+import { USAGE_WINDOWS } from "../../shared/outbound/opencode-go-usage.ts";
 import { validateSnapshot } from "../../shared/capacity/validate.ts";
 import { attempt, failed, ok, type Outcome } from "../../shared/outcome.ts";
 import { currentMs, isoFromMs, parseMs } from "../../shared/time.ts";
@@ -35,6 +37,7 @@ import {
   readMachineConfig,
 } from "./machine-config.ts";
 import { readReviewUsage } from "./review-usage-db.ts";
+import { readUsageReading } from "./usage-windows.ts";
 import { accountWall } from "./walls.ts";
 
 const DAY_MS = 86_400_000;
@@ -82,6 +85,35 @@ function wallsOf(
     });
   }
   return walls;
+}
+
+/** The length of each of a provider's usage windows, in minutes; a month has no fixed one. */
+const USAGE_WINDOW_MINUTES = { rolling: 300, weekly: 10_080, monthly: null };
+
+/** The usage windows the dispatcher last read and kept for each account whose provider reports them; no request is sent. */
+function usageOf(
+  accounts: readonly MachineAccount[],
+  names: ReadonlyMap<string, string>,
+  root: string,
+): Map<string, QuotaReading> {
+  const readings = new Map<string, QuotaReading>();
+  for (const account of accounts) {
+    const kept = readUsageReading(account, root);
+    if (kept === null || kept.readAt === null || kept.windows === null)
+      continue;
+    const windows = kept.windows;
+    readings.set(names.get(account.name) as string, {
+      observedAt: isoFromMs(parseMs(kept.readAt)),
+      plan: null,
+      windows: USAGE_WINDOWS.map((name) => ({
+        name,
+        usedPercent: Math.max(0, windows[name].percent),
+        windowMinutes: USAGE_WINDOW_MINUTES[name],
+        resetsAt: windows[name].resetsAt,
+      })),
+    });
+  }
+  return readings;
 }
 
 /** Every review export's rows; the first that is refused stops the report. */
@@ -158,6 +190,10 @@ export function collectCapacity(
     wallsOf(accounts, names, root, nowMs),
   );
   if (!walls.ok) return walls;
+  const usage = attempt("unreadable", "the usage windows did not read", () =>
+    usageOf(accounts, names, root),
+  );
+  if (!usage.ok) return usage;
   const snapshot = buildCapacitySnapshot({
     window,
     nowMs,
@@ -168,6 +204,7 @@ export function collectCapacity(
         harness: NAME_SHAPE.test(a.vendor) ? a.vendor : "unknown",
         gap: gaps.get(name) ?? null,
         partial: listed.partial.has(name),
+        usage: usage.value.get(name) ?? null,
       };
     }),
     launches: state.value.launches,

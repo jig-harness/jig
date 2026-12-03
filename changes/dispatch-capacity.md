@@ -9,7 +9,8 @@ release: minor
   agent-hours over a window, as the `capacity-snapshot/v1` report: per
   account its launches, agent-hours a day, the share of ticks at its safety
   ceiling, walled or weighted 0, its startup fault and the quota its program
-  last recorded; per stage (`pickup`, `rearm`, `followup`, `steward`,
+  last recorded (for an OpenCode Go account, the usage windows the dispatcher
+  last kept); per stage (`pickup`, `rearm`, `followup`, `steward`,
   `takeover`, `interactive`, and an external reviewer's `ai-review` by tier)
   its tokens split into uncached, cache-written, cache-read, output and
   reasoning, its cache hit and its models; the re-arms, follow-ups and
