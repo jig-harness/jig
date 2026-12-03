@@ -20,6 +20,7 @@ import {
   OPENCODE_HOME,
   opencode,
 } from "../agent-harness/opencode.ts";
+import type { StopClass } from "../agent-harness/port.ts";
 import { classifyProviderRefusal } from "../outbound/provider-refusal.ts";
 
 const SESSION = "ses_dc68efecbffe0jmSZXOPTbnzx5";
@@ -306,7 +307,7 @@ describe("OpenCode's printed events", () => {
     expect(stop(0, "")).toEqual({ ok: true, value: "ok" });
     expect(stop(null, "")).toEqual({ ok: true, value: "timeout" });
     expect(stop(1, "something broke")).toEqual({ ok: true, value: "failure" });
-    const cases: Array<[string, string]> = [
+    const cases: Array<[string, StopClass]> = [
       [
         errorEvent("APIError", { statusCode: 429, message: "slow down" }),
         "rate-limited",

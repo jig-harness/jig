@@ -324,6 +324,7 @@ describe("an OpenCode account's directory", () => {
     place(configDir, [...own, ...other, ...SHARED, ...WARM]);
     const eu = account(MELIOUS, configDir);
     const launch = providerLaunchOf(eu);
+    if (launch === undefined) throw new Error("not a provider account");
     expect(
       removeLaunchTranscripts(
         { provider: launch, vendor: eu.vendor, configDir },
