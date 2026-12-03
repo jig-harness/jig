@@ -22,8 +22,9 @@
  * pull request ends an open claim of the launch that reads and names this
  * host. A claim that does not read, or a follow-up marker naming no host
  * whose record is gone and whose outcome record does not name it, is a
- * person's to settle. A drive that never started stays as a cancelled record
- * until its claims are settled.
+ * person's to settle. A drive that never started stays as a cancelled record,
+ * the only evidence that its launch never executed, which this command never
+ * removes: the tick prunes it.
  *
  * Exit codes: 0 cleared; 2 usage, no such record, a record that may not be
  * cleared or that changed while it was read; 3 a tick holds the lock; 4
@@ -45,8 +46,9 @@ import {
   type ClearedLaunch,
   cancelCleared,
   clearedLaunch,
-  keptUntilSettled,
+  keptCancelled,
   settleClearedClaims,
+  settleWithdrawn,
 } from "./lib/cleared-claims.ts";
 
 /** A tick holds the lock: try again once it is done. */
@@ -86,7 +88,8 @@ export async function clearMain(
   const state = row.record === null ? "unreadable" : row.state.kind;
   const claims =
     launch === null ? null : await settleClearedClaims(launch, root, forge);
-  const kept = keptUntilSettled(launch) && !dropSettled(id, row, claims, root);
+  const kept = keptCancelled(launch);
+  if (kept) settleWithdrawn(id, claims, root);
   console.log(
     JSON.stringify({
       record: id,
@@ -101,18 +104,6 @@ export async function clearMain(
       `jig dispatch clear: PR #${claims.pr} lists no drive claim of this launch: none was posted, or the listing lags and this host's next --apply tick that reads it ends the claim`,
     );
   return reportUnsettled(claims, kept);
-}
-
-/** Remove a cancelled record once its claims are settled; whether it was. */
-function dropSettled(
-  id: string,
-  row: InspectedRow,
-  claims: ClearedClaims | null,
-  root: string,
-): boolean {
-  if (claims === null || claims.unsettled.length > 0) return false;
-  removeRecordIf(id, { claim: row.claim, exit: row.exit }, root);
-  return true;
 }
 
 /** Remove the record under the tick lock; the row removed with the launch whose claims it settles, or the exit code that refused it. */
@@ -141,7 +132,7 @@ async function removeUnderLock(
     }
     // Read before the removal: a record that does not read keeps its target in the row's columns.
     const launch = clearedLaunch(id, row, root);
-    const gone = keptUntilSettled(launch)
+    const gone = keptCancelled(launch)
       ? cancelCleared(id, row, root)
       : removeRecordIf(id, row, root);
     if (!gone) {

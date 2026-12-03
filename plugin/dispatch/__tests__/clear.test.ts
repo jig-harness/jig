@@ -10,6 +10,7 @@ import {
   type LaunchRecord,
   readLaunches,
   recordExit,
+  settledEnds,
   writeRecord,
 } from "../lib/launches.ts";
 import { endOfRecord } from "../lib/shared-launch-ends.ts";
@@ -129,6 +130,13 @@ function present(dir: string): boolean {
   );
 }
 
+/** Whether the record is kept as the evidence that its launch never executed. */
+async function cancelledUnrun(dir: string): Promise<boolean> {
+  const [kept] = (await readLaunches(dir)).records;
+  const end = kept && endOfRecord(kept, "2026-01-02T00:00:00.000Z");
+  return end?.state === "died" && end.executed === false;
+}
+
 describe("jig dispatch clear", () => {
   it("keeps an ended record, which the tick settles", async () => {
     const dir = root();
@@ -166,7 +174,7 @@ describe("jig dispatch clear", () => {
     const dir = root();
     writeRecord(record({ workspace, attempts: [failed, failed] }), dir);
     expect(await clear(dir)).toBe(0);
-    expect(present(dir)).toBe(false);
+    expect(await cancelledUnrun(dir)).toBe(true);
   });
 
   it("clears a pending record whose last attempt was sent but never claimed", async () => {
@@ -183,7 +191,7 @@ describe("jig dispatch clear", () => {
     const dir = root();
     writeRecord(record(), dir);
     expect(await clear(dir)).toBe(0);
-    expect(present(dir)).toBe(false);
+    expect(await cancelledUnrun(dir)).toBe(true);
   });
 
   it("refuses an unreadable record whose claim is alive", async () => {
@@ -428,4 +436,31 @@ it("jig dispatch clear names the claims it could not read", async () => {
   expect(cleared.code).toBe(4);
   expect(present(dir)).toBe(false);
   expect(cleared.err).toContain("its drive claims could not be read");
+});
+
+it("jig dispatch clear keeps a never-started drive cancelled and unsettled when its listing shows no claim", async () => {
+  const dir = root();
+  writeRecord(record({ workspace, attempts: spent }), dir);
+  const cleared = await run(dir);
+  expect(cleared.code).toBe(0);
+  expect(cleared.out).toMatchObject({
+    kept: "cancelled",
+    claims: { released: [], unobserved: true },
+  });
+  expect(await cancelledUnrun(dir)).toBe(true);
+  expect(settledEnds(dir).has(ID)).toBe(false);
+});
+
+it("jig dispatch clear keeps a never-started drive cancelled for the retention once it withdrew its listed claim", async () => {
+  const dir = root();
+  writeRecord(record({ workspace, attempts: spent }), dir);
+  const shared = memoryRecords([claimOf(50, "drive", { record: ID })]);
+  const cleared = await run(dir, shared);
+  expect(cleared.code).toBe(0);
+  expect(cleared.out).toMatchObject({
+    kept: "cancelled",
+    claims: { released: [50], unsettled: [] },
+  });
+  expect(await cancelledUnrun(dir)).toBe(true);
+  expect(settledEnds(dir).has(ID)).toBe(true);
 });

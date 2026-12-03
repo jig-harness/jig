@@ -17,10 +17,13 @@
  * nothing. A trusted claim that does not read may be this launch's, so it is
  * named as unsettled.
  *
- * A drive that never started is first marked cancelled and kept
- * (`cancelCleared`) until its claims are settled: should the forge refuse,
- * the tick writes their end as never executed, which spends none of the
- * drive's recovery allowance.
+ * A drive that never started is marked cancelled and kept (`cancelCleared`),
+ * never removed here: a listing can lag behind a posted claim, so none proves
+ * that no claim of the launch is left. A claim the tick finds beside the kept
+ * record ends as never executed, which spends none of the drive's recovery
+ * allowance. Once a listed claim was withdrawn and none is left unsettled,
+ * the record owes no end (`settleWithdrawn`) and the tick prunes it after its
+ * retention; until then the tick keeps it.
  */
 import { inTransaction } from "../../shared/records/db.ts";
 import { currentIso } from "../../shared/time.ts";
@@ -40,6 +43,7 @@ import { stateRoot } from "../receipts.ts";
 import {
   type InspectedRow,
   type LaunchRecord,
+  settleEnds,
   writeRecord,
 } from "./launches.ts";
 import { hostOf, ownRecordClaims, stageOf } from "./shared-launches.ts";
@@ -110,8 +114,8 @@ export function clearedLaunch(
   };
 }
 
-/** Whether a cleared launch's record is kept, cancelled, until its claims are settled: a drive's that never started. */
-export function keptUntilSettled(launch: ClearedLaunch | null): boolean {
+/** Whether a cleared launch's record is kept, cancelled, as evidence that it never executed: a drive's that never started. */
+export function keptCancelled(launch: ClearedLaunch | null): boolean {
   return launch !== null && launch.stage === "drive" && launch.unstarted;
 }
 
@@ -137,6 +141,16 @@ export function cancelCleared(
     writeRecord({ ...record, cancelledAt: currentIso() }, root);
     return true;
   });
+}
+
+/** Let a kept record be pruned after its retention once a claim of it was withdrawn and none is left unsettled. */
+export function settleWithdrawn(
+  id: string,
+  claims: ClearedClaims | null,
+  root = stateRoot(),
+): void {
+  if (claims === null || claims.unsettled.length > 0) return;
+  if (claims.released.length > 0) settleEnds([id], currentIso(), root);
 }
 
 function fromRecord(

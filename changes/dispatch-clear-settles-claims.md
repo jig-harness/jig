@@ -15,5 +15,5 @@ release: patch
   named, and the command exits `4`; this host's next `--apply` tick that
   reads the pull request ends an open one that reads and names this host,
   and any other is a person's to settle. A drive that never started stays as
-  a cancelled record until its claims are settled, so the refusal spends
-  none of its recovery allowance.
+  a cancelled record, so a claim the forge refused to withdraw, or listed
+  late, ends as never executed and spends none of its recovery allowance.
