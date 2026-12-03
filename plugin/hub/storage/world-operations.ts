@@ -12,11 +12,14 @@ import {
   eq,
   inArray,
   isNotNull,
+  gt,
+  gte,
   isNull,
   lt,
   lte,
   or,
   type SQL,
+  type SQLiteColumn,
   sql,
 } from "../../shared/vendor/drizzle.mjs";
 import type { JsonValue } from "../core/operations.ts";
@@ -57,6 +60,8 @@ const READS_A_MINUTE = 3;
 const MINUTE_MS = 60_000;
 /** The most targets, or facts of one target, one operation takes. */
 const MOST = 500;
+/** The most prefixes one target's read lists in full. */
+const MOST_PREFIXES = 20;
 
 const isTime = (value: unknown): value is number => Number.isSafeInteger(value);
 const refuse = (op: string, reason: string) =>
@@ -76,6 +81,87 @@ function dueOnMark(now: number): SQL {
 const ofTarget = (partition: string, target: string) =>
   and(eq(worldTargets.partition, partition), eq(worldTargets.target, target));
 
+/** The updates of a write's flags and placement, each gated by its own version. */
+function flagStatements(
+  db: HubDatabase,
+  partition: string,
+  write: TargetWrite,
+  read: boolean,
+) {
+  const { open, driveLabel, placement } = write;
+  // A delivery moves only what is older than it; a read also what is level.
+  const notNewer = read ? lte : lt;
+  const where = (column: SQLiteColumn, version: number) =>
+    and(ofTarget(partition, write.target), notNewer(column, version));
+  const updates = [];
+  if (open !== undefined)
+    updates.push(
+      db
+        .update(worldTargets)
+        .set({ open: open.value ? 1 : 0, openVersion: open.version })
+        .where(where(worldTargets.openVersion, open.version))
+        .prepare(),
+    );
+  if (driveLabel !== undefined)
+    updates.push(
+      db
+        .update(worldTargets)
+        .set({
+          driveLabel: driveLabel.value ? 1 : 0,
+          driveLabelVersion: driveLabel.version,
+        })
+        .where(where(worldTargets.driveLabelVersion, driveLabel.version))
+        .prepare(),
+    );
+  if (placement !== undefined)
+    updates.push(
+      db
+        .update(worldTargets)
+        .set({
+          departed: placement.departed ? 1 : 0,
+          placementVersion: placement.version,
+          ...(placement.scope === null ? {} : { scope: placement.scope }),
+        })
+        .where(where(worldTargets.placementVersion, placement.version))
+        .prepare(),
+    );
+  return updates;
+}
+
+/** The delete of the facts a read no longer lists under the prefixes it lists in full. */
+function dropStatement(
+  db: HubDatabase,
+  partition: string,
+  write: TargetWrite,
+  readAt: number,
+) {
+  const prefixes = (write.replaces ?? []).map(
+    (prefix) =>
+      sql`substr(${worldFacts.fact}, 1, ${prefix.length}) = ${prefix}`,
+  );
+  if (prefixes.length === 0) return null;
+  const kept = write.facts.map((fact) => fact.fact);
+  return db
+    .delete(worldFacts)
+    .where(
+      and(
+        eq(worldFacts.partition, partition),
+        eq(worldFacts.target, write.target),
+        // What the copy wrote since the read began, the read cannot unlist.
+        lt(worldFacts.copiedAt, readAt),
+        or(...prefixes),
+        kept.length === 0
+          ? undefined
+          : sql`${worldFacts.fact} not in (${sql.join(
+              kept.map((name) => sql`${name}`),
+              sql`, `,
+            )})`,
+      ),
+    )
+    .returning({ fact: worldFacts.fact })
+    .prepare();
+}
+
 /** The statements of one target's write. */
 function targetStatements(
   db: HubDatabase,
@@ -89,50 +175,64 @@ function targetStatements(
     eq(worldFacts.partition, partition),
     eq(worldFacts.target, target),
   );
-  const put = (fact: FactWrite) =>
-    db
+  const put = (fact: FactWrite) => {
+    const values = {
+      value: stored(fact.value),
+      version: fact.version,
+      copiedAt: now,
+    };
+    const confirmed = read === null ? {} : { confirmedAt: read.at };
+    return db
       .insert(worldFacts)
       .values({
         partition,
         target,
         fact: fact.fact,
-        value: stored(fact.value),
-        version: fact.version,
-        copiedAt: now,
-        confirmedAt: read?.at ?? null,
+        ...values,
+        ...confirmed,
       })
       .onConflictDoUpdate({
         target: [worldFacts.partition, worldFacts.target, worldFacts.fact],
-        set: {
-          value: stored(fact.value),
-          version: fact.version,
-          copiedAt: now,
-          ...(read === null ? {} : { confirmedAt: read.at }),
-        },
+        set: { ...values, ...confirmed },
       })
       .prepare();
-  const kept = write.facts.map((fact) => fact.fact);
-  const replaced = (write.replaces ?? []).map(
-    (prefix) =>
-      sql`(substr(${worldFacts.fact}, 1, ${prefix.length}) = ${prefix}${
-        kept.length === 0
-          ? sql``
-          : sql` and ${worldFacts.fact} not in (${sql.join(
-              kept.map((name) => sql`${name}`),
-              sql`, `,
-            )})`
-      })`,
-  );
-  const settled = {
-    ...(write.open === undefined ? {} : { open: write.open ? 1 : 0 }),
-    ...(write.driveLabel === undefined
-      ? {}
-      : { driveLabel: write.driveLabel ? 1 : 0 }),
-    ...(write.departed === undefined
-      ? {}
-      : { departed: write.departed ? 1 : 0 }),
   };
+  const stamp = (set: Partial<typeof worldTargets.$inferInsert>) =>
+    db
+      .update(worldTargets)
+      .set(set)
+      .where(ofTarget(partition, target))
+      .prepare();
   return {
+    ensure: db
+      .insert(worldTargets)
+      .values({
+        partition,
+        target,
+        kind: write.kind,
+        open: 1,
+        openVersion: 0,
+        driveLabel: 0,
+        driveLabelVersion: 0,
+        departed: 0,
+        placementVersion: 0,
+        readMinuteAt: 0,
+        readsInMinute: 0,
+        copiedAt: now,
+      })
+      .onConflictDoNothing()
+      .prepare(),
+    flags: flagStatements(db, partition, write, read !== null),
+    placed: db
+      .select({ departed: worldTargets.departed })
+      .from(worldTargets)
+      .where(ofTarget(partition, target))
+      .prepare(),
+    purge: db
+      .delete(worldFacts)
+      .where(facts)
+      .returning({ fact: worldFacts.fact })
+      .prepare(),
     held: db
       .select({
         fact: worldFacts.fact,
@@ -142,58 +242,11 @@ function targetStatements(
       .from(worldFacts)
       .where(facts)
       .prepare(),
-    ensure: db
-      .insert(worldTargets)
-      .values({
-        partition,
-        target,
-        kind: write.kind,
-        scope: write.scope ?? null,
-        open: write.open === false ? 0 : 1,
-        driveLabel: write.driveLabel === true ? 1 : 0,
-        departed: write.departed === true ? 1 : 0,
-        readMinuteAt: 0,
-        readsInMinute: 0,
-        copiedAt: now,
-      })
-      .onConflictDoNothing()
-      .prepare(),
     puts: write.facts.map(put),
-    confirm:
-      read === null
-        ? null
-        : db
-            .update(worldFacts)
-            .set({ confirmedAt: read.at })
-            .where(and(facts, inArray(worldFacts.fact, ["", ...kept])))
-            .prepare(),
-    drop:
-      replaced.length === 0
-        ? null
-        : db
-            .delete(worldFacts)
-            .where(and(facts, or(...replaced)))
-            .returning({ fact: worldFacts.fact })
-            .prepare(),
-    settle: db
-      .update(worldTargets)
-      .set({
-        ...settled,
-        ...(write.scope == null ? {} : { scope: write.scope }),
-        ...(read === null
-          ? {}
-          : {
-              confirmedAt: read.at,
-              ...(read.swept ? { sweptAt: read.at } : {}),
-            }),
-      })
-      .where(ofTarget(partition, target))
-      .prepare(),
-    copied: db
-      .update(worldTargets)
-      .set({ copiedAt: now })
-      .where(ofTarget(partition, target))
-      .prepare(),
+    drop: read === null ? null : dropStatement(db, partition, write, read.at),
+    confirmed: read === null ? null : stamp({ confirmedAt: read.at }),
+    swept: read?.swept ? stamp({ sweptAt: read.at }) : null,
+    copied: stamp({ copiedAt: now }),
     mark: db
       .update(worldTargets)
       .set({
@@ -202,49 +255,78 @@ function targetStatements(
       })
       .where(ofTarget(partition, target))
       .prepare(),
-    hasSettled: Object.keys(settled).length > 0 || write.scope != null,
   };
 }
 
 type TargetStatements = ReturnType<typeof targetStatements>;
 
-/** Runs one target's write: which facts moved, and whether it met a conflict. */
-function runTarget(
+/**
+ * Puts each fact the write may place over the held one: which values moved,
+ * whether a delivery met another value at its version, and whether the copy
+ * holds a fact newer than the write's.
+ */
+function putFacts(
   statements: TargetStatements,
   write: TargetWrite,
-  read: { at: number } | null,
-): { changed: string[]; conflict: boolean } {
-  statements.ensure.run();
+  read: boolean,
+) {
   const held = new Map(
     statements.held.all().map((row) => [row.fact, row] as const),
   );
   const changed: string[] = [];
   let conflict = false;
+  let stale = false;
   write.facts.forEach((fact, at) => {
     const was = held.get(fact.fact);
-    const value = stored(fact.value);
-    const moves = was === undefined || was.value !== value;
-    // A delivery applies only what is newer than the fact held; a read
-    // applies all but what is newer than itself.
-    const newer =
-      was === undefined ||
-      (read === null
-        ? fact.version > was.version
-        : fact.version >= was.version);
-    if (read === null && was !== undefined && fact.version === was.version)
+    const moves = was === undefined || was.value !== stored(fact.value);
+    if (was !== undefined && fact.version < was.version) {
+      stale = true;
+      return;
+    }
+    if (!read && was !== undefined && fact.version === was.version) {
       conflict ||= moves;
-    if (!newer || (!moves && read === null)) return;
+      return;
+    }
     if (moves) changed.push(fact.fact);
     statements.puts[at]?.run();
   });
-  statements.confirm?.run();
-  for (const row of statements.drop?.all() ?? []) changed.push(row.fact);
-  if (read !== null || changed.length > 0) {
-    if (statements.hasSettled || read !== null) statements.settle.run();
-    if (changed.length > 0) statements.copied.run();
-  }
-  if (write.mark === true || conflict) statements.mark.run();
+  return { changed, conflict, stale };
+}
+
+/** Runs one target's write: which facts moved, and whether it met a conflict. */
+function runTarget(
+  statements: TargetStatements,
+  write: TargetWrite,
+): { changed: string[]; conflict: boolean } {
+  const read = statements.confirmed !== null;
+  statements.ensure.run();
+  for (const flag of statements.flags) flag.run();
+  const departed = statements.placed.all()[0]?.departed === 1;
+  const placed = departed
+    ? {
+        changed: statements.purge.all().map((row) => row.fact),
+        conflict: false,
+        stale: false,
+      }
+    : putFacts(statements, write, read);
+  const { changed, conflict, stale } = placed;
+  if (!departed)
+    for (const row of statements.drop?.all() ?? []) changed.push(row.fact);
+  if (!stale) statements.confirmed?.run();
+  statements.swept?.run();
+  if (changed.length > 0) statements.copied.run();
+  if (write.mark === true || conflict || (read && stale)) statements.mark.run();
   return { changed, conflict };
+}
+
+/** Why a target's write is refused, or null when it is within bounds. */
+function unbounded(write: TargetWrite): string | null {
+  if (write.facts.length > MOST) return `at most ${MOST} facts of one target`;
+  if ((write.replaces?.length ?? 0) > MOST_PREFIXES)
+    return `at most ${MOST_PREFIXES} replaced prefixes of one target`;
+  if (new Set(write.facts.map((fact) => fact.fact)).size < write.facts.length)
+    return "a target's write names each fact once";
+  return null;
 }
 
 const writeWorldImpl = implement(
@@ -260,6 +342,10 @@ const writeWorldImpl = implement(
         writeWorld.name,
         `at most ${MOST} writes and ${MOST} deliveries`,
       );
+    for (const write of writes) {
+      const reason = unbounded(write);
+      if (reason !== null) return refuse(writeWorld.name, reason);
+    }
     const prepared = writes.map((write) =>
       targetStatements(db, partition, write, now, read),
     );
@@ -279,16 +365,21 @@ const writeWorldImpl = implement(
     );
     return ok({
       statements: [
-        ...prepared.flatMap((s) => [
-          s.held,
-          s.ensure,
-          ...s.puts,
-          ...(s.confirm === null ? [] : [s.confirm]),
-          ...(s.drop === null ? [] : [s.drop]),
-          s.settle,
-          s.copied,
-          s.mark,
-        ]),
+        ...prepared.flatMap((s) =>
+          [
+            s.ensure,
+            ...s.flags,
+            s.placed,
+            s.purge,
+            s.held,
+            ...s.puts,
+            s.drop,
+            s.confirmed,
+            s.swept,
+            s.copied,
+            s.mark,
+          ].filter((statement) => statement !== null),
+        ),
         ...applies,
       ],
       run: () => {
@@ -296,7 +387,7 @@ const writeWorldImpl = implement(
         const conflicts: string[] = [];
         prepared.forEach((statements, at) => {
           const write = writes[at] as TargetWrite;
-          const result = runTarget(statements, write, read);
+          const result = runTarget(statements, write);
           if (result.changed.length > 0)
             changed.push({ target: write.target, facts: result.changed });
           if (result.conflict) conflicts.push(write.target);
@@ -377,43 +468,34 @@ const markByHeadImpl = implement(markByHead, (db, partition, { head, now }) => {
   });
 });
 
-/** The most due targets one take passes over to the next minute before it gives up. */
-const MOST_DEFERRED = 50;
-
 const takeDueReadImpl = implement(takeDueRead, (db, partition, { now }) => {
   if (!isTime(now)) return refuse(takeDueRead.name, "now is no time");
   const minute = minuteOf(now);
-  const spent = sql`${worldTargets.readMinuteAt} = ${minute} and ${worldTargets.readsInMinute} >= ${READS_A_MINUTE}`;
+  // A target whose minute is spent is not a candidate, so it never hides one
+  // that is.
   const take = db
     .update(worldTargets)
     .set({
-      readDueAt: sql`case when ${spent} then ${minute + MINUTE_MS} else null end`,
-      markedAt: sql`case when ${spent} then ${worldTargets.markedAt} else null end`,
-      readsInMinute: sql`case when ${worldTargets.readMinuteAt} = ${minute} then min(${worldTargets.readsInMinute} + 1, ${READS_A_MINUTE}) else 1 end`,
+      readDueAt: null,
+      markedAt: null,
+      readsInMinute: sql`case when ${worldTargets.readMinuteAt} = ${minute} then ${worldTargets.readsInMinute} + 1 else 1 end`,
       readMinuteAt: minute,
     })
     .where(
       and(
         eq(worldTargets.partition, partition),
-        sql`${worldTargets.target} = (select ${worldTargets.target} from ${worldTargets} where ${worldTargets.partition} = ${partition} and ${worldTargets.readDueAt} <= ${now} order by ${worldTargets.readDueAt}, ${worldTargets.target} limit 1)`,
+        sql`${worldTargets.target} = (select ${worldTargets.target} from ${worldTargets} where ${worldTargets.partition} = ${partition} and ${worldTargets.readDueAt} <= ${now} and not (${worldTargets.readMinuteAt} = ${minute} and ${worldTargets.readsInMinute} >= ${READS_A_MINUTE}) order by ${worldTargets.readDueAt}, ${worldTargets.target} limit 1)`,
       ),
     )
-    .returning({
-      target: worldTargets.target,
-      kind: worldTargets.kind,
-      due: worldTargets.readDueAt,
-    })
+    .returning({ target: worldTargets.target, kind: worldTargets.kind })
     .prepare();
   return ok({
     statements: [take],
     run: () => {
-      for (let pass = 0; pass < MOST_DEFERRED; pass++) {
-        const row = take.all()[0];
-        if (row === undefined) return null;
-        if (row.due === null)
-          return { target: row.target, kind: row.kind as TargetKind };
-      }
-      return null;
+      const row = take.all()[0];
+      return row === undefined
+        ? null
+        : { target: row.target, kind: row.kind as TargetKind };
     },
   });
 });
@@ -472,9 +554,12 @@ const noteDriveReportsImpl = implement(
           target,
           kind: "pull",
           open: 1,
+          openVersion: 0,
           driveLabel: 0,
+          driveLabelVersion: 0,
           reportedAt: at,
           departed: 0,
+          placementVersion: 0,
           readMinuteAt: 0,
           readsInMinute: 0,
           copiedAt: at,
@@ -499,28 +584,46 @@ const noteDriveReportsImpl = implement(
 
 const readDriveReportsImpl = implement(
   readDriveReports,
-  (db, partition, { since }) => {
+  (db, partition, { since, after, limit }) => {
     if (!isTime(since))
       return refuse(readDriveReports.name, "since is no time");
+    if (!Number.isSafeInteger(limit) || limit < 1 || limit > MOST)
+      return refuse(readDriveReports.name, `limit must be 1 to ${MOST}`);
+    const row = sql<number>`rowid`;
     const read = db
-      .select({ repository: hubReports.repository, key: hubReports.key })
+      .select({
+        repository: hubReports.repository,
+        key: hubReports.key,
+        at: hubReports.reportedAt,
+        row,
+      })
       .from(hubReports)
       .where(
         and(
           eq(hubReports.partition, partition),
           eq(hubReports.kind, "drive-ledger"),
           isNotNull(hubReports.body),
-          sql`${hubReports.reportedAt} >= ${since}`,
+          gte(hubReports.reportedAt, Math.max(since, after?.at ?? since)),
+          after === null
+            ? undefined
+            : or(gt(hubReports.reportedAt, after.at), gt(row, after.row)),
         ),
       )
+      .orderBy(hubReports.reportedAt, row)
+      .limit(limit)
       .prepare();
     return ok({
       statements: [read],
-      run: () =>
-        read
-          .all()
-          .map((row) => ({ repository: row.repository, pull: Number(row.key) }))
-          .filter((row) => Number.isSafeInteger(row.pull) && row.pull > 0),
+      run: () => {
+        const rows = read.all();
+        const last = rows.length < limit ? undefined : rows.at(-1);
+        return {
+          drives: rows
+            .map(({ repository, key }) => ({ repository, pull: Number(key) }))
+            .filter(({ pull }) => Number.isSafeInteger(pull) && pull > 0),
+          next: last === undefined ? null : { at: last.at, row: last.row },
+        };
+      },
     });
   },
 );
@@ -665,5 +768,3 @@ export const WORLD_TRIMMABLE = {
     columns: { window_at: worldRates.windowAt },
   },
 } as const;
-
-export { lte };

@@ -22,26 +22,41 @@ export interface FactWrite {
   readonly version: number;
 }
 
+/** A flag of a target, with the version its source gave it. */
+export interface Flag {
+  readonly value: boolean;
+  readonly version: number;
+}
+
+/** Where a tracker issue is, with the version its source gave that. */
+export interface Placement {
+  /** The issue left every served queue: its content is cleared. */
+  readonly departed: boolean;
+  /** The issue's team key; null keeps the one held. */
+  readonly scope: string | null;
+  readonly version: number;
+}
+
 /** What one delivery or read says of one target. */
 export interface TargetWrite {
   readonly target: string;
   readonly kind: TargetKind;
-  /** A tracker issue's team key; null for a forge target. */
-  readonly scope?: string | null;
+  /** Each fact at most once, at most 500. */
   readonly facts: readonly FactWrite[];
   /**
    * For an authoritative read: the prefixes of the facts the read lists in
-   * full (`check:`), so a held fact under one the read no longer lists goes.
+   * full (`check:`), so a held fact under one the read no longer lists goes,
+   * unless the copy wrote it since the read began. At most 20.
    */
   readonly replaces?: readonly string[];
   /** Whether the target is open, when this write says. */
-  readonly open?: boolean;
+  readonly open?: Flag;
   /** Whether the target carries the `drive` label, when this write says. */
-  readonly driveLabel?: boolean;
+  readonly driveLabel?: Flag;
   /** Marks the target to be read: once, 10 s after the first mark, at most 3 times a minute. */
   readonly mark?: boolean;
-  /** A tracker issue that left every served queue, its content cleared. */
-  readonly departed?: boolean;
+  /** Where a tracker issue is, when this write says. */
+  readonly placement?: Placement;
 }
 
 /** One delivery's body row, applied or not. */
@@ -52,13 +67,17 @@ export interface DeliveryKey {
 
 /**
  * Writes targets' facts in one transaction, then marks `applied` bodies
- * applied. A delivery (`read` null) changes a fact only when its version
- * is newer than the held one, and never its confirmation time; one at the
- * held version with another value cannot be placed, and marks its target
- * to be read. An authoritative read (`read.at`) changes a fact unless the
- * held one is newer, and confirms every fact it names, and its target, at
- * `read.at`; it also stamps the target swept when `read.swept` is set.
- * `changed` lists, per target, the facts whose value moved.
+ * applied. A delivery (`read` null) writes a fact only when its version
+ * is newer than the held one, keeping that version even when the value did
+ * not move, and never its confirmation time; one at the held version with
+ * another value cannot be placed, and marks its target to be read. An
+ * authoritative read, begun at `read.at`, writes a fact unless the held
+ * one is newer, and confirms each fact it writes at `read.at`. It confirms
+ * its target only when no held fact is newer than its own, and otherwise
+ * marks the target; it stamps the target swept when `read.swept` is set.
+ * Each flag and the placement move by their own version, under the same
+ * rule. A departed target holds no facts until a newer placement brings it
+ * back. `changed` lists, per target, the facts whose value moved.
  */
 export const writeWorld = operation<
   {
@@ -103,9 +122,9 @@ export const markByHead = operation<
 
 /**
  * Takes the earliest marked target due by `now` whose minute has a read
- * left: clears its mark and counts the read; a due target whose minute
- * has none left is moved to the next minute and passed. Null when none is
- * due.
+ * left: clears its mark and counts the read. A due target whose minute
+ * has none left stays marked for a later one. Null when no due target has
+ * a read left.
  */
 export const takeDueRead = operation<
   { readonly now: number },
@@ -143,10 +162,30 @@ export const noteDriveReports = operation<
   { readonly noted: number }
 >("noteDriveReports", "change");
 
-/** The drives a host reported since `since`, from its report records. */
+/** Where a listing of drive reports stopped: the last report's time and row. */
+export interface ReportCursor {
+  readonly at: number;
+  readonly row: number;
+}
+
+/**
+ * At most `limit` of the drives a host reported since `since`, from its
+ * report records, oldest first, after `after`; `next` is where the
+ * following page starts, null on the last.
+ */
 export const readDriveReports = operation<
-  { readonly since: number },
-  { readonly repository: string; readonly pull: number }[]
+  {
+    readonly since: number;
+    readonly after: ReportCursor | null;
+    readonly limit: number;
+  },
+  {
+    readonly drives: readonly {
+      readonly repository: string;
+      readonly pull: number;
+    }[];
+    readonly next: ReportCursor | null;
+  }
 >("readDriveReports", "read");
 
 /**

@@ -187,6 +187,9 @@ export const hubReports = sqliteTable(
     index("hub_reports_time")
       .on(t.partition, t.reportedAt)
       .where(isNotNull(t.body)),
+    index("hub_reports_kind_time")
+      .on(t.partition, t.kind, t.reportedAt)
+      .where(isNotNull(t.body)),
   ],
 );
 
@@ -335,7 +338,9 @@ export const redriveMarks = sqliteTable(
  * tracker issue (`linear:<id>`, its team in `scope`) in the directory.
  * `open` and `drive_label` come from its facts; `reported_at` is when a
  * host last reported a drive for it; `departed` says a tracker issue left
- * every served queue, its content cleared. A target marked to be read is
+ * every served queue, its content cleared. `open`, `drive_label` and the
+ * placement (`departed` and `scope`) each keep the version their source
+ * gave them (0 before any). A target marked to be read is
  * read once at `read_due_at`, at most 3 times in the minute starting
  * `read_minute_at`. `confirmed_at` is when an authoritative read last
  * confirmed it, `swept_at` when the sweep last read it.
@@ -348,9 +353,12 @@ export const worldTargets = sqliteTable(
     kind: text("kind").notNull(),
     scope: text("scope"),
     open: integer("open").notNull(),
+    openVersion: integer("open_version").notNull(),
     driveLabel: integer("drive_label").notNull(),
+    driveLabelVersion: integer("drive_label_version").notNull(),
     reportedAt: integer("reported_at"),
     departed: integer("departed").notNull(),
+    placementVersion: integer("placement_version").notNull(),
     markedAt: integer("marked_at"),
     readDueAt: integer("read_due_at"),
     readMinuteAt: integer("read_minute_at").notNull(),
@@ -376,7 +384,7 @@ export const worldTargets = sqliteTable(
 /**
  * One fact of a target: its value as JSON (null once cleared), the
  * version its source gave it (an update time, epoch milliseconds), when
- * the hub's copy last changed, and when an authoritative read last
+ * the hub's copy of it was last written, and when an authoritative read last
  * confirmed it; an applied delivery moves the copy, never the
  * confirmation.
  */

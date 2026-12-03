@@ -51,6 +51,8 @@ export const RETENTION = {
   inFlightReadAfterDeadline: DAY_MS,
   /** A source's per-second delivery count, after its second. */
   webhookRate: 60 * 1000,
+  /** A world-view windowed count, after its window began. */
+  worldRate: DAY_MS,
 } as const;
 
 /** One table's retention: its rows are deleted `keepMs` after the time in `column`. */
@@ -127,6 +129,11 @@ const RETENTION_RULES: readonly RetentionRule[] = [
     table: "webhook_rates",
     column: "second_at",
     keepMs: RETENTION.webhookRate,
+  },
+  {
+    table: "world_rates",
+    column: "window_at",
+    keepMs: RETENTION.worldRate,
   },
 ];
 

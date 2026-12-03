@@ -24,9 +24,12 @@ CREATE TABLE `world_targets` (
 	`kind` text NOT NULL,
 	`scope` text,
 	`open` integer NOT NULL,
+	`open_version` integer NOT NULL,
 	`drive_label` integer NOT NULL,
+	`drive_label_version` integer NOT NULL,
 	`reported_at` integer,
 	`departed` integer NOT NULL,
+	`placement_version` integer NOT NULL,
 	`marked_at` integer,
 	`read_due_at` integer,
 	`read_minute_at` integer NOT NULL,
@@ -38,4 +41,5 @@ CREATE TABLE `world_targets` (
 );
 --> statement-breakpoint
 CREATE INDEX `world_targets_due` ON `world_targets` (`partition`,`read_due_at`) WHERE "world_targets"."read_due_at" is not null;--> statement-breakpoint
-CREATE INDEX `world_targets_scope` ON `world_targets` (`partition`,`kind`,`scope`,`swept_at`);
+CREATE INDEX `world_targets_scope` ON `world_targets` (`partition`,`kind`,`scope`,`swept_at`);--> statement-breakpoint
+CREATE INDEX `hub_reports_kind_time` ON `hub_reports` (`partition`,`kind`,`reported_at`) WHERE "hub_reports"."body" is not null;

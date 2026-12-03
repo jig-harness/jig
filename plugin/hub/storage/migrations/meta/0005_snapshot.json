@@ -1,7 +1,7 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "bf457bc8-822e-41ba-881c-f3403b457041",
+  "id": "2e024654-3555-4387-b3ab-b2b7239b25a2",
   "prevId": "54dc0f16-a3a3-4190-97c5-b46f66fd3b98",
   "tables": {
     "admitted_deliveries": {
@@ -525,6 +525,12 @@
         "hub_reports_time": {
           "name": "hub_reports_time",
           "columns": ["partition", "reported_at"],
+          "isUnique": false,
+          "where": "\"hub_reports\".\"body\" is not null"
+        },
+        "hub_reports_kind_time": {
+          "name": "hub_reports_kind_time",
+          "columns": ["partition", "kind", "reported_at"],
           "isUnique": false,
           "where": "\"hub_reports\".\"body\" is not null"
         }
@@ -1141,8 +1147,22 @@
           "notNull": true,
           "autoincrement": false
         },
+        "open_version": {
+          "name": "open_version",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
         "drive_label": {
           "name": "drive_label",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "drive_label_version": {
+          "name": "drive_label_version",
           "type": "integer",
           "primaryKey": false,
           "notNull": true,
@@ -1157,6 +1177,13 @@
         },
         "departed": {
           "name": "departed",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "placement_version": {
+          "name": "placement_version",
           "type": "integer",
           "primaryKey": false,
           "notNull": true,

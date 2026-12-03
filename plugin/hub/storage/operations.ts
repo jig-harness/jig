@@ -66,6 +66,7 @@ import {
   WEBHOOK_IMPLEMENTATIONS,
   WEBHOOK_TRIMMABLE,
 } from "./webhook-operations.ts";
+import { WORLD_IMPLEMENTATIONS, WORLD_TRIMMABLE } from "./world-operations.ts";
 
 export type { HubDatabase, Implementation };
 
@@ -506,6 +507,7 @@ const TRIMMABLE: Readonly<
     columns: { deadline_at: inFlightReads.deadlineAt },
   },
   ...WEBHOOK_TRIMMABLE,
+  ...WORLD_TRIMMABLE,
 };
 
 /** Expire payloads while retaining revision comparisons in the active incarnation. */
@@ -654,6 +656,7 @@ export const IMPLEMENTATIONS: ReadonlyMap<
       ...enrollmentOperations(),
       ...reportOperations(),
       ...WEBHOOK_IMPLEMENTATIONS,
+      ...WORLD_IMPLEMENTATIONS,
     ] as unknown as Implementation<unknown, unknown>[]
   ).map((implementation) => [implementation.op.name, implementation]),
 );
