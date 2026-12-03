@@ -20,7 +20,7 @@ const DISPATCH_DIR = "~/.local/state/jig/dispatch/";
 /** The dispatcher's database schema version (`dispatch/lib/state.ts`'s `SCHEMA_VERSION`). */
 const DISPATCH_DB = 59;
 /** The drive's database schema version (`skills/drive-pr/scripts/lib/state/db.ts`'s `DRIVE_DB_VERSION`). */
-const DRIVE_DB = 10;
+const DRIVE_DB = 11;
 const REFLECT = "skills/reflect/scripts/";
 
 /** A file in a drive's per-clone state directory, of one state family. */
@@ -157,6 +157,12 @@ export const DRIVE_STATE: RecordKind[] = [
     `${DRIVE}lib/cancelled-recovery-state.ts`,
     "cancelled_ci_label_rerun",
     "A pull request's re-runs of cancellations a label write caused, and of failures in a run the converged label's write started, one per workflow run and attempt, requested outside the head's one re-run: the claim keeps a re-arm or a second caller from requesting the same attempt again.",
+  ),
+  driveTable(
+    "drive-backlog-verification",
+    `${STATE}backlog-verification-claims.ts`,
+    "backlog_verification",
+    "The heads of a pull request that have had their one carried-backlog verification pass, so a re-arm does not dispatch another.",
   ),
   driveTable(
     "review-round-counter",
