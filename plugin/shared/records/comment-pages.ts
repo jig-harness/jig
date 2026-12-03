@@ -197,7 +197,7 @@ export function commentPages(
     if (maxPages !== undefined)
       return failed(
         "unreadable",
-        `more than ${maxPages} pages of issue comments`,
+        `the issue comments fill ${maxPages} pages, so the listing could not be shown complete`,
       );
     const left = allowanceLeft(deadline, began);
     if (left !== null && left <= 0) return passed();

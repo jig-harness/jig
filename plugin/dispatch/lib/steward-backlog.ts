@@ -48,6 +48,8 @@ export interface BacklogInput {
   /** The hold labels a facet is never filled under. */
   labels: { hitl?: string; manualOps?: string };
   station: StationContext;
+  /** The record kinds the host's remit adds. */
+  remit?: readonly string[];
   /** The members earlier passes judged, so the runs without a report the digest lists are ones no pass saw. */
   judged?: ReadonlySet<string>;
   /** The dispatcher's state directory, where the runs' transcript copies are. */
@@ -128,12 +130,14 @@ function stoppedMember(
 ): BacklogMember | null {
   const { cause, target } = action;
   if (!idle(input, target)) return null;
+  const recovery = (kind: string) =>
+    input.remit?.includes(kind) === true ? { recovery: true as const } : {};
   switch (cause) {
     case "stalled":
       return { kind: cause, target, facts };
     case "pickup-ended":
       return recoverablePickupStop(input.slug, input.records, action)
-        ? { kind: cause, target, facts }
+        ? { kind: cause, target, facts, ...recovery("settle") }
         : null;
     case "followup-failed": {
       const record = text(action, "record");
@@ -142,6 +146,7 @@ function stoppedMember(
         target,
         facts,
         ...(record === null ? {} : { record }),
+        ...recovery("retry-followup"),
       };
     }
     default:

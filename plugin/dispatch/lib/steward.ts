@@ -53,6 +53,8 @@ export interface BacklogMember {
   facts: string;
   /** Launch named by the current failed follow-up. */
   record?: string;
+  /** The host's remit names the recovery record this stop takes. */
+  recovery?: true;
 }
 
 /** A need that already arrives framed, and who framed it: context for the steward, never a target for its `need` record. */
@@ -237,7 +239,13 @@ export function stewardBudgetSpent(
 }
 
 export function memberKey(member: BacklogMember): string {
-  return JSON.stringify([member.kind, member.target, member.facts]);
+  // Enabling a recovery offers again the stops a pass judged without it.
+  return JSON.stringify([
+    member.kind,
+    member.target,
+    member.facts,
+    ...(member.recovery === true ? ["recovery"] : []),
+  ]);
 }
 
 /** The trigger's hash: the judgment backlog's members alone, whatever else the line did. */

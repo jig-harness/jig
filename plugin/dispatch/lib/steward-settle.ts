@@ -9,10 +9,7 @@ import {
   readClaimOutcome,
 } from "../../skills/do-item/scripts/lib/claim-marker.ts";
 import { claimSettingsOf } from "../../skills/do-item/scripts/lib/claim-settings.ts";
-import {
-  bodyLinker,
-  hasPullAssociation,
-} from "../../skills/do-item/scripts/lib/linked-pr.ts";
+import { bodyLinker } from "../../skills/do-item/scripts/lib/linked-pr.ts";
 import type {
   CanonicalState,
   CommentFact,
@@ -36,6 +33,11 @@ import { heldTo, type TickBound } from "./sources/bounded.ts";
 import { releaseRecord, startState } from "./station-ports.ts";
 import { matchingSettlement } from "./steward-settle-match.ts";
 import {
+  claimPullFault,
+  freshPullFault,
+  releaseLinkFault,
+} from "./steward-settle-pulls.ts";
+import {
   safeTrees,
   type SettlementTreeReaders,
 } from "./steward-settle-trees.ts";
@@ -51,7 +53,6 @@ import { failureText } from "./text.ts";
 import { readSessions, type RepoObservation } from "./tick-observe.ts";
 import { lowBudget } from "./tick-reads.ts";
 import type { Action } from "./types.ts";
-import { workLinks } from "./work-links.ts";
 type Settle = Extract<StewardRecord, { kind: "settle" }>;
 type Rejected = "refused" | "merged" | "unreadable";
 type Checked<T> = Outcome<T, Rejected>;
@@ -76,6 +77,8 @@ interface Move {
   checks: string;
   association?: string;
   release?: string[];
+  /** Evidence read again as the last check before the state move. */
+  confirm?: () => Promise<Checked<null>>;
 }
 interface SettleReaders extends SettlementTreeReaders {
   forge: typeof ghJson;
@@ -207,32 +210,6 @@ async function link(
     checks: `${record.pr} (${url}) was open from the same repository, was opened by a trusted author and carried the configured issue link.`,
     association: url,
   });
-}
-function releaseLinkFault(o: RepoObservation, key: string): string | null {
-  const { linkTexts, openReadable } = o.forge;
-  const { keys, branchPattern } = o.join;
-  if (!openReadable || linkTexts === undefined || keys === null)
-    return "the open pull requests and their issue links did not read in full";
-  const links = workLinks(linkTexts, {
-    keys,
-    branchPattern,
-    repository: o.opened.repo.slug,
-    issueRepository: o.tracked.issueRepository,
-  });
-  const prs = links.prsOf(key);
-  if (prs === null)
-    return `whether an open pull request carries ${key} is unknown`;
-  const referenced = linkTexts.find((pr) =>
-    bodyLinker(key, {
-      repository: o.opened.repo.slug,
-      keySource: keys.source,
-      trackerRepository: o.tracked.issueRepository ?? undefined,
-    })(pr.body),
-  );
-  const number = prs[0]?.number ?? referenced?.number;
-  return number === undefined
-    ? null
-    : `open pull request #${number} carries ${key}`;
 }
 function latestClaimMarker(comments: readonly CommentFact[], issue: Issue) {
   const author = normalize(issue.assignee);
@@ -379,7 +356,7 @@ async function release(
   const to = releaseDestination(o, tracker, issue);
   if (to === null)
     return refuse("the repository does not name a usable pickup start state");
-  const noPr = releaseLinkFault(o, issue.identifier);
+  const noPr = releaseLinkFault(o, issue.identifier, o.forge.linkTexts);
   if (noPr !== null) return refuse(noPr);
   // The digest retains a target-specific forge search. The ordinary open-PR
   // listing cannot see a handoff PR that was not linked by its body.
@@ -400,35 +377,29 @@ async function release(
     (signal) => tracker.issueComments(issue.identifier, signal),
     bound,
   );
-  const associated = o.forge.linkTexts?.find((pr) =>
-    comments.some(
-      (c) =>
-        (c.trusted || c.self === true) &&
-        hasPullAssociation(c.body, o.opened.repo.slug, pr.number),
-    ),
-  );
-  if (associated !== undefined)
-    return refuse(
-      `open pull request #${associated.number} carries ${issue.identifier}`,
-    );
+  const noAssociation = claimPullFault(o, issue.identifier, o.forge.linkTexts, {
+    comments,
+    branches: new Set(),
+  });
+  if (noAssociation !== null) return refuse(noAssociation);
   const branch = claimBranch(o, issue, launches, comments);
   if (!branch.ok) return branch;
-  const matchingBranch = o.forge.linkTexts?.find(
-    (pr) =>
-      pr.headRefName === branch.value ||
-      launches.some(
-        ({ record }) => record.workspace?.branch === pr.headRefName,
-      ),
+  const claim = {
+    comments,
+    branches: new Set(
+      [
+        branch.value,
+        ...launches.map(({ record }) => record.workspace?.branch),
+      ].filter((name) => typeof name === "string"),
+    ),
+  };
+  const noBranchPull = claimPullFault(
+    o,
+    issue.identifier,
+    o.forge.linkTexts,
+    claim,
   );
-  if (matchingBranch !== undefined)
-    return refuse(
-      `open pull request #${matchingBranch.number} carries ${issue.identifier}`,
-    );
-  const checkProcesses =
-    digest.backlog?.some(
-      (member) =>
-        member.kind === "pickup-ended" && member.target === issue.identifier,
-    ) === true;
+  if (noBranchPull !== null) return refuse(noBranchPull);
   const clean = await safeTrees(
     sessions,
     launches,
@@ -436,12 +407,14 @@ async function release(
     branch.value,
     bound,
     read,
-    checkProcesses,
   );
   if (!clean.ok) return clean;
   return ok({
     to,
-    checks: `The claim came from this host. No session${checkProcesses ? " or process" : ""} held its work, no open pull request carried it, and its tree held no unpushed commit or uncommitted changes.`,
+    checks:
+      "The claim came from this host. No session or process held its work, no open pull request carried it, and its tree held no unpushed commit or uncommitted changes.",
+    confirm: () =>
+      freshPullFault(o, issue.identifier, claim, readForge(o, bound, read)),
     release: launches
       .filter(({ state }) => state.kind === "ended")
       .map(({ record }) => record.id),
@@ -649,6 +622,8 @@ async function checkedMove(
     "a session started while the tick checked the settlement",
   );
   if (!freshSessions.ok) return freshSessions;
+  const confirmed = await move.value.confirm?.();
+  if (confirmed !== undefined && !confirmed.ok) return confirmed;
   return ok({ move: move.value, issue: issue.value, to: to.value });
 }
 interface Settlement {

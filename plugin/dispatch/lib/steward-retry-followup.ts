@@ -29,6 +29,7 @@ import { takeStewardForgeReads } from "./steward-evidence.ts";
 import { transientToolFailure } from "./steward-recovery-failure.ts";
 import { stewardRemitAllows } from "./steward-redrive.ts";
 import { readSessions, type RepoObservation } from "./tick-observe.ts";
+import type { Action } from "./types.ts";
 
 type Retry = Extract<StewardRecord, { kind: "retry-followup" }>;
 type Checked<T> = Outcome<T, "unreadable" | "refused">;
@@ -386,13 +387,38 @@ async function audit(context: Context): Promise<Checked<void>> {
     : failed("unreadable", "the tick has no time to post the retry audit");
 }
 
+/** Close a reservation whose delete is known not to have happened, which frees its allowance. */
+function abandon(context: Context, held: string): void {
+  replaceStewardEffect(context.kept.id, held, "refused", context.state.root);
+}
+
+/** Report a failed guard; a refusal, unlike an unread answer, ends a pending reservation. */
+function settle(
+  context: Context,
+  failure: { code: string; reason: string },
+  held: string | null,
+): null {
+  report(context, failure.reason);
+  if (failure.code === "refused" && held !== null) abandon(context, held);
+  return null;
+}
+
+/** Record the delete intent immediately before the delete, so only an attempted one reads as uncertain. */
 async function release(context: Context, marker: number): Promise<boolean> {
   const { observation, state, kept, repo, pr } = context;
-  if (timeoutSec(context) < 1) {
+  const seconds = timeoutSec(context);
+  if (seconds < 1) {
     report(context, "the pending marker release waits for the next tick");
     return false;
   }
-  const released = await observation.ctx.records.release({ repo, pr }, marker);
+  if (
+    releasing(kept.effect) === null &&
+    !replaceStewardEffect(kept.id, AUDIT, releaseEffect(marker), state.root)
+  )
+    return false;
+  const released = await observation.ctx.records.release({ repo, pr }, marker, {
+    timeoutSec: seconds,
+  });
   if (!released.ok && released.failure.code !== "not-found") {
     report(context, released.failure.reason);
     return false;
@@ -430,25 +456,21 @@ async function auditAndRefresh(
     report(context, announced.failure.reason);
     return false;
   }
-  const { kept, state } = context;
-  if (!replaceStewardEffect(kept.id, AUDIT, releaseEffect(marker), state.root))
-    return false;
   const stillFree = await freeToRetry(context);
   if (!stillFree.ok) {
-    report(context, stillFree.failure.reason);
+    settle(context, stillFree.failure, AUDIT);
     return false;
   }
-  const freshMarker = await sourceMarker(context);
-  return freshMarker === marker;
+  return (await sourceMarker(context, AUDIT)) === marker;
 }
 
-async function sourceMarker(context: Context): Promise<number | null> {
+/** `held` is the pending effect a refusal ends, `null` while nothing is reserved. */
+async function sourceMarker(
+  context: Context,
+  held: string | null,
+): Promise<number | null> {
   const marker = await failedMarker(context);
-  if (!marker.ok) {
-    report(context, marker.failure.reason);
-    return null;
-  }
-  return marker.value;
+  return marker.ok ? marker.value : settle(context, marker.failure, held);
 }
 
 /** Read the marker first on replay so a completed deletion can be recognized after a newer pass starts. */
@@ -456,19 +478,17 @@ async function currentFailedMarker(
   context: Context,
   pending: number | null,
 ): Promise<number | null> {
-  const marker = pending ?? (await sourceMarker(context));
+  const { kept, state } = context;
+  const held = kept.applied && kept.effect !== NEED ? kept.effect : null;
+  const marker = pending ?? (await sourceMarker(context, held));
   if (marker === null) return null;
   const claim = await stillFailed(context, marker, pending !== null);
-  if (!claim.ok) {
-    report(context, claim.failure.reason);
-    return null;
-  }
-  const { kept, state } = context;
+  if (!claim.ok) return settle(context, claim.failure, held);
   if (claim.value === "gone") {
     replaceStewardEffect(kept.id, releaseEffect(marker), RELEASED, state.root);
     return null;
   }
-  return pending === null || (await sourceMarker(context)) === pending
+  return pending === null || (await sourceMarker(context, held)) === pending
     ? marker
     : null;
 }
@@ -483,10 +503,53 @@ async function completeRetry(
     return false;
   const claim = await stillFailed(context, marker, false);
   if (!claim.ok) {
-    report(context, claim.failure.reason);
+    settle(
+      context,
+      claim.failure,
+      pending === null ? AUDIT : context.kept.effect,
+    );
     return false;
   }
   return release(context, marker);
+}
+
+/** Take the reads a check of this record may send from the tick's allowance. */
+function takeReads(context: Context, pending: number | null): boolean {
+  const listings = context.kept.effect === AUDIT ? 3 : 2;
+  const reads =
+    pending !== null ? 1 + 2 * COMMENT_PAGES : 2 + listings * COMMENT_PAGES;
+  if (takeStewardForgeReads(context.observation, reads)) return true;
+  report(context, "the tick has no forge-read allowance for the proposal");
+  return false;
+}
+
+/** Leave the authorization to a person; an audited reservation ends there. */
+function leaveToPerson(context: Context, action: Action): void {
+  const { kept, state } = context;
+  if (kept.effect === AUDIT)
+    replaceStewardEffect(kept.id, AUDIT, NEED, state.root);
+  else takeStewardRecord(kept.id, NEED, state.root);
+  action.evidence.retryFollowupNeed = true;
+}
+
+async function applyToNeed(
+  context: Context,
+  action: Action,
+  allowed: boolean,
+  marker: number,
+  pending: number | null,
+): Promise<void> {
+  const { kept, observation } = context;
+  const free = await freeToRetry(context);
+  if (!free.ok) {
+    settle(context, free.failure, kept.applied ? kept.effect : null);
+    return;
+  }
+  if (!allowed) return leaveToPerson(context, action);
+  if (await completeRetry(context, marker, pending)) {
+    const actions = observation.opened.report.actions;
+    actions.splice(actions.indexOf(action), 1);
+  }
 }
 
 async function checkAndApply(
@@ -494,31 +557,17 @@ async function checkAndApply(
   digest: StewardDigest,
   allowed: boolean,
 ): Promise<void> {
-  const { kept, state, observation } = context;
   const action = matchingAction(context, digest);
-  const pending = releasing(kept.effect);
-  if (action === undefined && pending === null) return;
-  const reads =
-    pending !== null
-      ? 1 + 2 * COMMENT_PAGES
-      : 2 + (kept.effect === AUDIT ? 3 : 2) * COMMENT_PAGES;
-  if (!takeStewardForgeReads(observation, reads)) {
-    report(context, "the tick has no forge-read allowance for the proposal");
-    return;
-  }
+  const pending = releasing(context.kept.effect);
+  const audited = context.kept.effect === AUDIT;
+  if (action === undefined && pending === null && !audited) return;
+  if (!takeReads(context, pending)) return;
   const marker = await currentFailedMarker(context, pending);
-  if (marker === null || action === undefined) return;
-  const free = await freeToRetry(context);
-  if (!free.ok) return report(context, free.failure.reason);
-  if (!allowed) {
-    takeStewardRecord(kept.id, NEED, state.root);
-    action.evidence.retryFollowupNeed = true;
-    return;
-  }
-  if (await completeRetry(context, marker, pending)) {
-    const actions = observation.opened.report.actions;
-    actions.splice(actions.indexOf(action), 1);
-  }
+  if (marker === null) return;
+  if (action !== undefined)
+    return applyToNeed(context, action, allowed, marker, pending);
+  // An audited proposal whose need is gone deleted nothing.
+  if (audited) abandon(context, AUDIT);
 }
 
 /** Authorize a later ordinary follow-up only after the tick verifies the failed claim. */

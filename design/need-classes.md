@@ -496,7 +496,7 @@ applies them under its own guards
 ([ADR-0018](../docs/adr/ADR-0018-the-steward-proposes-within-a-remit-the-host-widens.md)).
 Its default remit stays the record kinds
 [the steward records chapter](../plugin/protocol/steward-records.md) lists:
-`rearm`, `resume`, `need`, `facet`, `order` and `cause`. A host may widen it with three record kinds. Each guard is read by
+`rearm`, `resume`, `need`, `facet`, `order` and `cause`. A host may widen it with further record kinds. Each guard is read by
 the tick from the forge, the tracker and its own records, never from the
 steward's digest or its words:
 
@@ -551,7 +551,7 @@ do is what the tick would do anyway on the same facts.
 | `dispatch.followup_routine` | repository | `[local-leftover, person-owed, drafted-items]` | What a follow-up may file unattended in that repository's tracker |
 | `changelog.release.rerun_failed_gates` | repository | `1` | Release policy is the repository's |
 | `changelog.release.tagged_by` | repository | `workflow` | Who tags a release is the repository's release procedure |
-| `steward.remit` | host, capped by each repository's `autonomy.max_level` | `[rearm, resume, need, facet, order, cause]` | The host opts in to `settle`, `redrive`, `rerun-checks` and `retry-followup`. In a repository whose `max_level` is `attended`, the tick turns such a record into a framed need |
+| `steward.remit` | host, capped by each repository's `autonomy.max_level` | `[]` | The record kinds added to the steward's default remit: the host opts in to `settle`, `redrive`, `rerun-checks` and `retry-followup`. In a repository whose `max_level` is `attended`, the tick turns such a record into a framed need |
 | `failures.rerun_died` | host | `1` | A host fault is the host's to retry |
 | `failures.group` | host | `cause` (`scope` keeps one need per scope) | One need per host fault |
 | `preflight` | host | `[tracker]` | Credentials belong to an account on a machine |

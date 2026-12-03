@@ -1,5 +1,6 @@
 import type { holderOf } from "../../gc/kinds/worktree-git.ts";
 import { failed, ok, type Outcome } from "../../shared/outcome.ts";
+import { currentMs } from "../../shared/time.ts";
 import type { boundedGit } from "./bounded-git.ts";
 import { holding } from "./holding.ts";
 import type { ReadRecord } from "./launches.ts";
@@ -60,7 +61,6 @@ export async function safeTrees(
   branch: string | null,
   bound: TickBound,
   read: SettlementTreeReaders,
-  checkProcesses: boolean,
 ): Promise<Checked<null>> {
   const paths = new Set(
     launches.flatMap(({ record }) =>
@@ -74,8 +74,12 @@ export async function safeTrees(
   const held = holding(sessions, (workspace) => paths.has(workspace.path));
   if (held.kind !== "free")
     return refuse("a session holds the claim's work or could not be ruled out");
-  for (const path of checkProcesses ? paths : []) {
-    const holder = await heldTo(() => read.holder(path), bound);
+  for (const path of paths) {
+    const seconds = Math.max(
+      1,
+      Math.ceil((bound.deadline - currentMs()) / 1000),
+    );
+    const holder = await heldTo(() => read.holder(path, seconds), bound);
     if (holder.held === null)
       return failed(
         "unreadable",

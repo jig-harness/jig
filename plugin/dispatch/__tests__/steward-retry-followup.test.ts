@@ -4,7 +4,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { failed, ok } from "../../shared/outcome.ts";
-import { frameStationDecision } from "../../shared/decisions/station.ts";
+import { stationDecision } from "../lib/line-station.ts";
 import { currentMs } from "../../shared/time.ts";
 import type { SharedClaim } from "../../shared/records/shared.ts";
 import type { ApplyState } from "../lib/actions/launch.ts";
@@ -46,6 +46,7 @@ interface Scenario {
   diagnosedBySteward?: boolean;
   outsideRemit?: boolean;
   uncertainDelete?: boolean;
+  auditFails?: boolean;
 }
 
 function fixture(scenario: Scenario = {}, sharedRoot?: string, pr = 7) {
@@ -208,6 +209,8 @@ function fixture(scenario: Scenario = {}, sharedRoot?: string, pr = 7) {
         })),
       ),
     comment: async (_repo: string, _pr: number, body: string) => {
+      if (scenario.auditFails)
+        return failed("refused", "the audit comment timed out");
       comments.push(body);
       return ok(undefined);
     },
@@ -338,19 +341,14 @@ describe("steward retry of a failed follow-up", () => {
       const f = fixture(scenario);
       await f.run(f.submit().id);
       expect(f.action.evidence.retryFollowupNeed).toBe(true);
-      const framed = frameStationDecision({
-        kind: "followup-failed",
-        pr: f.pr,
-        record: RECORD,
-        marker: 19,
-        question: null,
-        retryFollowupNeed: true,
-      });
-      expect(framed.decision.call.question).toMatch(/one retry/);
-      expect(framed.decision.call.options.map((option) => option.id)).toEqual([
-        "rerun",
-        "hold",
-      ]);
+      const framed = stationDecision(
+        { ...f.action, cause: "followup-failed" },
+        { slug: REPO, carriedBy: () => [], itemsOnForge: true },
+      );
+      expect(framed?.decision?.call.question).toMatch(/one retry/);
+      expect(framed?.decision?.call.options.map((option) => option.id)).toEqual(
+        ["rerun", "hold"],
+      );
       expect(f.deleted).toEqual([]);
       expect(f.comments).toEqual([]);
     },
@@ -382,9 +380,31 @@ describe("steward retry of a failed follow-up", () => {
   it("reconciles an accepted deletion whose response was lost without another write", async () => {
     const f = fixture({ uncertainDelete: true });
     const kept = f.submit();
+    const effect = () =>
+      stewardRecords(REPO, f.root).find((row) => row.id === kept.id)?.effect;
     await f.run(kept.id);
+    expect(effect()).toBe("retry-followup-release:19");
     await f.run(kept.id);
+    expect(effect()).toBe("retry-followup-released");
     expect(f.deleted).toEqual([19]);
     expect(f.comments).toHaveLength(1);
   });
+
+  it.each(["held", "need-gone"])(
+    "frees the allowance of an audited proposal that deleted nothing: %s",
+    async (how) => {
+      const scenario: Scenario = { auditFails: true };
+      const f = fixture(scenario);
+      const kept = f.submit();
+      const effect = () =>
+        stewardRecords(REPO, f.root).find((row) => row.id === kept.id)?.effect;
+      await f.run(kept.id);
+      expect(effect()).toBe("retry-followup-audit");
+      if (how === "held") scenario.held = true;
+      else f.actions.splice(0);
+      await f.run(kept.id);
+      expect(effect()).toBe("refused");
+      expect(f.deleted).toEqual([]);
+    },
+  );
 });

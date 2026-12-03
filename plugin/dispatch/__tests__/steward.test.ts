@@ -7,6 +7,7 @@ import {
   rearmableBySteward,
   stewardBudgetSpent,
   type BacklogMember,
+  memberKey,
 } from "../lib/steward.ts";
 import {
   keepStewardRun,
@@ -255,6 +256,15 @@ describe("steward boundaries", () => {
       closeStateDb(root);
       rmSync(root, { force: true, recursive: true });
     }
+  });
+
+  test("enabling a recovery makes a judged stop a new member", () => {
+    const stop: BacklogMember = {
+      kind: "followup-failed",
+      target: "PR #7",
+      facts: "failed launch",
+    };
+    expect(memberKey({ ...stop, recovery: true })).not.toBe(memberKey(stop));
   });
 
   test("human stops, held work and registry parks cannot be rearmed", () => {

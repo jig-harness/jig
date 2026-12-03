@@ -169,12 +169,17 @@ it("refuses a partial bounded listing without falling back to plain pagination",
         body: JSON.stringify(Array(100).fill({ id: 1 })),
       };
     },
-    plain: async () => ok([]),
+    plain: async () => {
+      throw new Error("a bounded listing never falls back");
+    },
   });
   const result = await list(TARGET, { timeoutSec: 30 }, 2);
   expect(result).toMatchObject({
     ok: false,
-    failure: { reason: "more than 2 pages of issue comments" },
+    failure: {
+      reason:
+        "the issue comments fill 2 pages, so the listing could not be shown complete",
+    },
   });
   expect(asked).toEqual([
     "repos/acme/app/issues/7/comments?per_page=100&page=1",

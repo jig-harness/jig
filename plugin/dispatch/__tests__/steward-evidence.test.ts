@@ -195,6 +195,18 @@ describe("the steward's target evidence", () => {
           },
         },
       },
+      {
+        // A newer pass of another stage does not hide the failed follow-up.
+        record: {
+          id: "drive",
+          repo: "acme/repo",
+          pr: 8,
+          action: "drive",
+          createdAt: "2026-01-03",
+        },
+        state: { kind: "ended", exit: {} },
+        result: null,
+      },
     ] as unknown as ReadRecord[];
     const observation = {
       opened: {

@@ -326,7 +326,7 @@ function followupFailed(
       "followup",
       `Should PR #${f.pr}'s follow-up get one retry after a transient tool failure?`,
       "rerun",
-      "The owner tick verified that the transient failure left an eligible claim, and policy requires your authorization for the additional pass.",
+      "The owner tick verified that the transient failure left an eligible claim, and policy requires your authorization for the additional pass. Rerun is your own override: it checks the stage, the hold, the marker and the sessions, not the followed-up label, the failed launch or the retry allowance.",
       `${pass} after a transient tool failure.${claim}`,
       ["rerun", "hold"],
     );

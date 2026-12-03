@@ -18,6 +18,7 @@ import {
   type PullRequestChecks,
 } from "./steward-evidence-forge.ts";
 import { DURABLE_OUTPUT_LIMIT, durableSummary } from "./pass-output.ts";
+import { latestPickupFor } from "./pickup-host-fault.ts";
 import {
   recoverablePickupFailure,
   transientToolFailure,
@@ -296,7 +297,15 @@ function recoveryEvidence(
   target: string,
   { records, observation }: EvidenceContext,
 ): Pick<StewardTargetEvidence, "recovery"> {
-  const latest = records.find((run) => targetOf(run.record) === target);
+  // The same selection as the backlog and the apply guards.
+  const number = /^PR #(\d+)$/.exec(target)?.[1];
+  const latest =
+    number === undefined
+      ? latestPickupFor(target, records)
+      : records.find(
+          ({ record }) =>
+            record.action === "followup" && record.pr === Number(number),
+        );
   if (latest === undefined) return {};
   const record = latest.record.id;
   if (latest.record.action === "pickup" && recoverablePickupFailure(latest)) {
