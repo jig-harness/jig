@@ -41,8 +41,9 @@ export function withProcessOwnerLock<T>(
   // `fileLockPath` normalizes keys relative to the process cwd.  A clone-wide
   // publication lock must instead identify this clone regardless of where an
   // opener was launched from.
-  return withFileLock(resolve(repository), body, {
-    root: repoIdentity(host, repository),
+  const identity = repoIdentity(host, repository);
+  return withFileLock(identity, body, {
+    root: identity,
     name: "jig-owner-publication",
     ...(waitMs === undefined ? {} : { waitMs }),
   });

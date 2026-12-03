@@ -43,14 +43,39 @@ test("process owner publication serializes openers from different working direct
   const root = mkdtempSync(join(tmpdir(), "process-worktree-lock-"));
   roots.push(root);
   const repository = join(root, "repo");
-  const first = join(root, "first");
-  const second = join(root, "second");
+  const linked = join(root, "linked");
   const ready = join(root, "ready");
   const release = join(root, "release");
   mkdirSync(repository);
-  mkdirSync(first);
-  mkdirSync(second);
   expectSpawnExit(Bun.spawnSync(["git", "-C", repository, "init"]), 0);
+  expectSpawnExit(
+    Bun.spawnSync([
+      "git",
+      "-C",
+      repository,
+      "-c",
+      "user.name=test",
+      "-c",
+      "user.email=test@example.invalid",
+      "commit",
+      "--allow-empty",
+      "-m",
+      "initial",
+    ]),
+    0,
+  );
+  expectSpawnExit(
+    Bun.spawnSync([
+      "git",
+      "-C",
+      repository,
+      "worktree",
+      "add",
+      "--detach",
+      linked,
+    ]),
+    0,
+  );
   const owner = resolve(import.meta.dir, "..", "process-worktree-owner.ts");
   const runner = resolve(import.meta.dir, "..", "orca-workspace", "runner.ts");
   const holder = Bun.spawn(
@@ -67,7 +92,7 @@ test("process owner publication serializes openers from different working direct
        });
        if (result === null) process.exit(1);`,
     ],
-    { cwd: first, stdout: "pipe", stderr: "pipe" },
+    { cwd: repository, stdout: "pipe", stderr: "pipe" },
   );
   const deadline = Date.now() + 5_000;
   while (!existsSync(ready) && Date.now() < deadline) Bun.sleepSync(10);
@@ -82,7 +107,7 @@ test("process owner publication serializes openers from different working direct
        const result = await withProcessOwnerLock(localContext(), ${JSON.stringify(repository)}, async () => undefined, 0);
        process.exit(result === null ? 0 : 1);`,
     ],
-    { cwd: second, stdout: "pipe", stderr: "pipe" },
+    { cwd: linked, stdout: "pipe", stderr: "pipe" },
   );
   writeFileSync(release, "release");
   expectSpawnExit(contender, 0);
