@@ -347,6 +347,18 @@ function accountIdentity(env: HostEnvironment): AccountIdentity {
   }
 }
 
+/** The provider in an OpenCode model argument, or null for a malformed argument. */
+function parseModel(value: string) {
+  const match =
+    /^([a-z][a-z0-9-]*)\/[A-Za-z0-9._:+-]+(?:\/[A-Za-z0-9._:+-]+)*(?:#([A-Za-z0-9._:+-]+))?$/u.exec(
+      value,
+    );
+  const provider = match?.[1];
+  return match?.[0] === value && provider !== undefined
+    ? { provider, hasVariant: match[2] !== undefined }
+    : null;
+}
+
 function model(value: string): string[] {
   return ["-m", value];
 }
@@ -387,6 +399,7 @@ const environment: HarnessEnvironment = {
   launchUnset: ["PWD"],
   providerPin,
   providerPinFiles,
+  skillsDirectory: "config/opencode/skills",
   credentialVariables: CREDENTIALS,
   isSessionMarker,
   sessionMarkers: () => ({ OPENCODE: "1" }),
@@ -463,10 +476,12 @@ export const opencode: AgentHarness = {
     "--session",
     session,
   ],
-  skillPrompt: namedSkillPrompt,
+  skillPrompt: (invocation) =>
+    namedSkillPrompt(invocation.replace(/^\/jig:/, "/")),
   model,
   effort,
   modelFlags: ["--model", "-m"],
+  parseProviderModel: parseModel,
   withModel: (argv, value) => {
     const at = routeAt(argv);
     return [...argv.slice(0, at), ...model(value), ...argv.slice(at)];

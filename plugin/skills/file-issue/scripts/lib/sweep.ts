@@ -121,7 +121,10 @@ export interface SweepReport {
 }
 
 /** The marker naming what an issue lacks and the retired labels it carries. */
-export function sweepMarker(issue: IncompleteIssue): string {
+export function sweepMarker(issue: {
+  missing: readonly string[];
+  retired: readonly string[];
+}): string {
   const missing = issue.missing.length === 0 ? "-" : issue.missing.join(",");
   const retired =
     issue.retired.length === 0
@@ -150,7 +153,7 @@ export function sweepComment(issue: IncompleteIssue, move = true): string {
  * or `null`. A failure that stops only filing some issue types (its
  * `fails`) leaves the sweep's changes to existing issues alone.
  */
-function storeProblems(stores: FacetStores): string | null {
+export function storeProblems(stores: FacetStores): string | null {
   const problems: string[] = [];
   for (const f of stores.facets) {
     if (f.problem !== undefined)

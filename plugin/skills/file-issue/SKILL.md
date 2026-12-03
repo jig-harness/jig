@@ -97,8 +97,8 @@ labels, since the tracker keeps each where the repository's configuration
 says (labels, its own issue type, or a field) and refuses a facet's label
 among `labels` or `addLabels`. Priority is `1` (urgent), `2` (high), `3`
 (medium) or `4` (low); `0` (none) is for a correction only. Every filing is
-checked inside the tracker for its applicable facets and required group
-labels. An epic needs no size. On Jira, omit a facet kept in a custom field
+checked inside the tracker for its applicable facets and the labels of
+required groups and categories. An epic needs no size. On Jira, omit a facet kept in a custom field
 when the selected issue type’s create screen lacks that field. Supplying it
 produces a refusal naming the field and issue type. The weekly sweep reports
 how many issues it passed over for each facet absent from both screens.
@@ -354,6 +354,8 @@ Then complete the issue, in both cases:
   **priority**, given as the issue's facets rather than labels;
 - one label of every other **required group** (a repository), and at most
   one of any group;
+- at least one label of every **required category** (an area), except on an
+  issue its `not_required_on` exempts;
 - a label of every **recommended category** that fits, within its `max`;
 - the **flags** whose condition holds, scoped as rule 3 says, with what
   each `requires` beside it;
@@ -646,6 +648,13 @@ comments on) at most 50 a run and lists at most 20 pages of 100. Listing pages s
 a minute; the page limit bounds the report, not tracker issue reads. The
 next run takes what remains. Offer to settle a
 listed issue with [Plan](#plan-an-existing-issue).
+
+To check one issue, including that it carries a label of every required
+group and category, add `--issue "<KEY>"` to `check` (and
+`--settle <seconds>` for one just filed, and `--yes` to write). It takes
+neither `--position` nor `--retired-from`, and does not look for retired
+labels. It exits `1` on a store problem even without `--yes`, a failed read
+or a refused write, and `2` on a usage error.
 
 Exit `0`: it ran (read every line: what it lists is the result, and a
 report without `--yes` may still name a store problem). Exit `1`: a store

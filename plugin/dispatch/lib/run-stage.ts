@@ -52,6 +52,8 @@ export interface Ran {
   pid?: number;
   /** Usage accumulated from the complete streamed output, never from its retained tail. */
   usage?: PassUsage | null;
+  /** Model resolved for the command, when the harness omits it from usage. */
+  model?: string | null;
   /** Provider refusal accumulated from the complete streamed output, never from its retained tail. */
   refusal?: ProviderRefusal | null;
 }
