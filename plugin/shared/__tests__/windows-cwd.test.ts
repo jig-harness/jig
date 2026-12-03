@@ -254,3 +254,14 @@ test("detachedCarriers asks nothing on Windows, which keeps no environment to re
     ),
   ).toEqual(new Set());
 });
+
+describe("the helper", () => {
+  // The helper runs only on Windows; this holds the order of its two reads.
+  test("lists the processes before their owners", () => {
+    const processes = WINDOWS_CWD_SCRIPT.indexOf("= Process.GetProcesses()");
+    expect(processes).toBeGreaterThan(-1);
+    expect(WINDOWS_CWD_SCRIPT.indexOf("owners = Listed()")).toBeGreaterThan(
+      processes,
+    );
+  });
+});

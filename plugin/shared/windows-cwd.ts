@@ -34,8 +34,11 @@
  * names. Only a directory on a local drive is opened to read it: the string
  * comes from another process's memory, and opening a share would send the
  * probe's credentials to it. A directory on a share, on a drive this logon
- * session does not map, or that fails to open leaves the scan blocked. A
- * symbolic link on a local drive that points at a share is still followed.
+ * session does not map, or that fails to open leaves the scan blocked.
+ * Before opening it, each component is checked without following it: a
+ * junction is followed only to a local drive or volume, and a symbolic link,
+ * or another reparse point that names a different path, leaves the scan
+ * blocked, since it could lead to a share.
  *
  * It runs only on x64 Windows: it reads the process parameters block at the
  * x64 and WOW64 offsets, and refuses to answer on another architecture.
@@ -84,6 +87,10 @@ public static class JigCwd {
   static extern IntPtr GetCurrentProcess();
   [DllImport("kernel32.dll", CharSet = CharSet.Unicode)]
   static extern uint GetDriveTypeW(string root);
+  [DllImport("kernel32.dll", CharSet = CharSet.Unicode)]
+  static extern uint GetFileAttributesW(string name);
+  [DllImport("kernel32.dll", SetLastError = true)]
+  static extern bool DeviceIoControl(IntPtr file, uint code, IntPtr input, int inputSize, byte[] output, int outputSize, out int returned, IntPtr overlapped);
   [DllImport("wtsapi32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
   static extern bool WTSEnumerateProcessesExW(IntPtr server, ref int level, int session, out IntPtr info, out int count);
   [DllImport("wtsapi32.dll")]
@@ -207,14 +214,58 @@ public static class JigCwd {
     return Text(process, BitConverter.ToUInt16(text, 0), BitConverter.ToInt64(text, 8));
   }
 
+  // A reparse point's own data, read without following it; null when it
+  // cannot be read.
+  static byte[] Reparse(string path) {
+    IntPtr file = CreateFileW(path, 0, 7, IntPtr.Zero, 3, 0x02200000, IntPtr.Zero);
+    if (file == new IntPtr(-1)) return null;
+    try {
+      byte[] data = new byte[16384];
+      int returned;
+      return DeviceIoControl(file, 0x000900A8, IntPtr.Zero, 0, data, data.Length, out returned, IntPtr.Zero) ? data : null;
+    } finally {
+      CloseHandle(file);
+    }
+  }
+
+  // Whether opening the directory stays on this machine. Components are
+  // checked from the root down, so none is reached through an unchecked one.
+  static bool StaysLocal(string directory, int links) {
+    if (directory.Length < 3 || !char.IsLetter(directory[0]) || directory[1] != ':' || directory[2] != '\\') return false;
+    // Removable, fixed and RAM disks; never a network drive or an unmapped one.
+    uint type = GetDriveTypeW(directory.Substring(0, 3));
+    if (type != 2 && type != 3 && type != 6) return false;
+    string[] parts = directory.Substring(3).Split(new char[] { '\\' }, StringSplitOptions.RemoveEmptyEntries);
+    string path = directory.Substring(0, 2);
+    for (int i = 0; i < parts.Length; i++) {
+      path = path + "\\" + parts[i];
+      uint attributes = GetFileAttributesW(path);
+      if (attributes == 0xFFFFFFFF) return false;
+      if ((attributes & 0x400) == 0) continue;
+      byte[] data = Reparse(path);
+      if (data == null) return false;
+      uint tag = BitConverter.ToUInt32(data, 0);
+      // Not a name for another path (a cloud file's placeholder, say).
+      if ((tag & 0x20000000) == 0) continue;
+      // Only a junction's target is followed; a symbolic link is refused.
+      if (tag != 0xA0000003) return false;
+      string target = Encoding.Unicode.GetString(data, 16 + BitConverter.ToUInt16(data, 8), BitConverter.ToUInt16(data, 10));
+      if (!target.StartsWith("\\??\\", StringComparison.Ordinal)) return false;
+      target = target.Substring(4);
+      // A volume mounted in a folder.
+      if (target.StartsWith("Volume{", StringComparison.OrdinalIgnoreCase)) continue;
+      if (links == 0) return false;
+      string rest = string.Join("\\", parts, i + 1, parts.Length - i - 1);
+      return StaysLocal(target.TrimEnd('\\') + "\\" + rest, links - 1);
+    }
+    return true;
+  }
+
   // The directory's final name: junctions, substituted drives and short
   // names resolved. Null for anything but a local drive's directory, which
   // alone is opened, and when it cannot be resolved.
   static string Final(string directory) {
-    if (directory.Length < 3 || !char.IsLetter(directory[0]) || directory[1] != ':' || directory[2] != '\\') return null;
-    // Removable, fixed and RAM disks; never a network drive or an unmapped one.
-    uint type = GetDriveTypeW(directory.Substring(0, 3));
-    if (type != 2 && type != 3 && type != 6) return null;
+    if (!StaysLocal(directory, 16)) return null;
     IntPtr file = CreateFileW(directory, 0, 7, IntPtr.Zero, 3, 0x02000000, IntPtr.Zero);
     if (file == new IntPtr(-1)) return null;
     try {
@@ -274,12 +325,15 @@ public static class JigCwd {
       Console.Error.WriteLine("the working-directory probe runs on x64 Windows only");
       return 3;
     }
+    // The processes first, their owners after: one in the first list and not
+    // in the second has ended, never one started in between.
+    Process[] processes = Process.GetProcesses();
     Dictionary<int, string> owners = Listed();
     string self = WindowsIdentity.GetCurrent().User.Value;
     StringBuilder output = new StringBuilder();
     output.Append("jig-cwd\t").Append(self).Append('\n');
     int count = 0;
-    foreach (Process each in Process.GetProcesses()) {
+    foreach (Process each in processes) {
       int pid = each.Id;
       each.Dispose();
       // The idle process is the kernel's, not a process anyone works in.
@@ -295,11 +349,20 @@ public static class JigCwd {
 }
 `;
 
+/**
+ * The helper without its comment lines and indentation, which would push the
+ * encoded command line past Windows' limit.
+ */
+const COMPACT_HELPER = HELPER.replace(/^\s*(?:\/\/.*)?\n/gm, "").replace(
+  /^ +/gm,
+  "",
+);
+
 /** The PowerShell script that compiles the helper and runs it once. */
 export const WINDOWS_CWD_SCRIPT = `$ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 Add-Type -TypeDefinition @'
-${HELPER.trim()}
+${COMPACT_HELPER.trim()}
 '@
 exit [JigCwd]::Run()
 `;

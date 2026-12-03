@@ -69,14 +69,17 @@ jobs:
         run: bun install --frozen-lockfile --ignore-scripts
       # The test account cannot read the runner account's profile, where the
       # checkout's runtime is installed, so the checkout and the Bun binary
-      # are copied to a directory the test account owns.
+      # are copied to a directory the test account owns. `.git` stays behind:
+      # in a source checkout Jig refuses state under the operator's home, and
+      # on Windows it cannot tell that home from the isolated one a test
+      # gives its child process.
       - name: Copy the checkout and Bun where the test account can run them
         shell: powershell
         run: |
           $ErrorActionPreference = 'Stop'
           $root = $env:VERIFY_ROOT
           New-Item -ItemType Directory -Force -Path "$root\bun bin" | Out-Null
-          robocopy $env:GITHUB_WORKSPACE "$root\repo" /E /NFL /NDL /NJH /NJS /NP /R:1 /W:1 | Out-Null
+          robocopy $env:GITHUB_WORKSPACE "$root\repo" /E /XD "$env:GITHUB_WORKSPACE\.git" /NFL /NDL /NJH /NJS /NP /R:1 /W:1 | Out-Null
           if ($LASTEXITCODE -ge 8) { throw "robocopy failed with exit $LASTEXITCODE" }
           $bun = (& bun -e "console.log(process.execPath)").Trim()
           Copy-Item -LiteralPath $bun -Destination "$root\bun bin\bun.exe"

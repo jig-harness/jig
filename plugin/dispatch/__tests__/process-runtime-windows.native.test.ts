@@ -89,6 +89,19 @@ function pidsIn(tree: string, run: ProbeRun = probe): string[] | string {
   return "pids" in answer ? answer.pids : answer.unknown;
 }
 
+/** The pids in the tree, naming the program of a process the probe blocks on. */
+function seenIn(tree: string): string[] | string {
+  const answer = pidsIn(tree);
+  if (Array.isArray(answer)) return answer;
+  const pid = /process (\d+)/.exec(answer)?.[1];
+  if (pid === undefined) return answer;
+  const named = Bun.spawnSync(
+    ["tasklist.exe", "/v", "/fo", "csv", "/nh", "/fi", `PID eq ${pid}`],
+    { stdout: "pipe", stderr: "pipe", windowsHide: true },
+  );
+  return `${answer}: ${named.stdout.toString().trim()}`;
+}
+
 let root = "";
 let repo = "";
 let tree = "";
@@ -234,7 +247,7 @@ describe("worktree occupancy on native Windows", () => {
       const side = shell(sibling);
       const shells = [top, deep, side];
       try {
-        const seen = await until(() => {
+        await until(() => {
           const pids = pidsIn(tree);
           return (
             Array.isArray(pids) &&
@@ -242,8 +255,7 @@ describe("worktree occupancy on native Windows", () => {
             pids.includes(String(deep.pid))
           );
         }, 60_000);
-        expect(seen).toBe(true);
-        expect(pidsIn(tree)).toEqual(
+        expect(seenIn(tree)).toEqual(
           expect.arrayContaining([String(top.pid), String(deep.pid)]),
         );
         expect(pidsIn(tree)).not.toContain(String(side.pid));
@@ -401,12 +413,11 @@ console.log(JSON.stringify(await submitProcessRun(id, argv, 120_000, [])));
         const running = taskInfo(job);
         expect(running?.State).toBe("Running");
         expect(running?.LogonType).toBe("Interactive");
-        expect(
-          await until(() => {
-            const pids = pidsIn(tree);
-            return Array.isArray(pids) && pids.includes(String(recorded.pid));
-          }, 60_000),
-        ).toBe(true);
+        await until(() => {
+          const pids = pidsIn(tree);
+          return Array.isArray(pids) && pids.includes(String(recorded.pid));
+        }, 60_000);
+        expect(seenIn(tree)).toContain(String(recorded.pid));
         expect(treeSessions(false).count).toBeGreaterThanOrEqual(1);
 
         writeFileSync(release, "");
