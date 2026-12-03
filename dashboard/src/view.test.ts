@@ -690,7 +690,7 @@ describe("an account", () => {
               name: "monthly",
               status: "rate-limited",
               percent: 100,
-              resetsAt: new Date(Date.UTC(2026, 10, 20, 16, 45)).toISOString(),
+              resetsAt: "2026-11-20T16:45:00.000Z",
             },
           ],
           failure: null,
@@ -722,6 +722,28 @@ describe("an account", () => {
     );
     expect(view.usage).toBe(
       "Usage windows not read yet; the last read failed 4 min ago (unreachable: OpenCode Go's usage endpoint could not be reached), and the launch went ahead",
+    );
+  });
+
+  it("says a refused key holds the account, never that the launch went ahead", () => {
+    const view = accountView(
+      {
+        ...ACCOUNT,
+        usage: {
+          readAt: null,
+          windows: [],
+          failure: {
+            at: iso(16, 43),
+            code: "unauthorized",
+            reason:
+              "OpenCode Go's usage endpoint answered HTTP 401 (AuthError)",
+          },
+        },
+      },
+      CLOCK,
+    );
+    expect(view.usage).toBe(
+      "Usage windows not read yet; the last read failed 4 min ago (unauthorized: OpenCode Go's usage endpoint answered HTTP 401 (AuthError)), and the account is held until its key is accepted",
     );
   });
 

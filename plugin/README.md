@@ -1391,12 +1391,12 @@ stages' results into these outcome classes:
 | --- | --- |
 | converged | a drive converged; a pickup or follow-up recorded success |
 | merged | a drive's pull request merged while it ran |
-| quota wall | a usage limit, or a session that ended with no result while its wall stood |
+| quota wall | a usage limit, or a session that ended with no result while its wall stood, or a launch its wrapper refused before the stage because a usage window of its account is spent |
 | parked for a person | a drive parked, or a pickup or follow-up stopped on a question or parked on the decision it framed |
 | arm pending | a follow-up that recorded a wait on an arm still pending |
 | stalled | a drive stalled, reached its round limit or was replaced by a takeover |
 | died | a process gone without an exit; a session that ended with no result |
-| refused | a stage's own refusal or a stop it was given |
+| refused | a stage's own refusal or a stop it was given, or a launch its wrapper refused before the stage (its credential refused or not resolved, or its account no longer the one admitted) |
 | gates failed | a failed gate or continuous integration check, or a failed session whose closing report names failed gates |
 | read failed | a stage could not read the state it needs to continue safely |
 | tool failed | a drive recorded a failed tool or driver step, with its step and reason |

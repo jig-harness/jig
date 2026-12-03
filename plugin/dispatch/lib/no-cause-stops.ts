@@ -14,7 +14,8 @@ import {
   winners,
 } from "../../shared/records/shared.ts";
 import type { ReadRecord } from "./launches.ts";
-import { cancelledBeforeExecution, isDrive } from "./launches.ts";
+import { neverRan } from "./cancellation.ts";
+import { isDrive } from "./launches.ts";
 import type { DriveClaims } from "./shared-launches.ts";
 import type { Outcome } from "../../shared/outcome.ts";
 import type { LaunchRecord } from "./launches.ts";
@@ -99,9 +100,7 @@ function attemptsOf(
   claims: DriveClaims,
 ): Map<string, { facts: string; at: string }> {
   const attempts = new Map<string, { facts: string; at: string }>();
-  const cancelled = new Set(
-    records.filter(cancelledBeforeExecution).map((r) => r.record.id),
-  );
+  const cancelled = new Set(records.filter(neverRan).map((r) => r.record.id));
   const shared = claims.get(pr.number);
   const won = shared?.ok ? winners(shared.value) : [];
   const winningIds = new Set(won.map((c) => c.id));
@@ -201,11 +200,7 @@ export function localRecoverySpent(
 ): string | null {
   const attempts = new Map<string, { facts: string; at: string }>();
   for (const r of records)
-    if (
-      r.record.repo === repo &&
-      r.record.pr === pr &&
-      !cancelledBeforeExecution(r)
-    )
+    if (r.record.repo === repo && r.record.pr === pr && !neverRan(r))
       attempts.set(r.record.id, {
         facts: r.record.facts,
         at: r.record.createdAt,

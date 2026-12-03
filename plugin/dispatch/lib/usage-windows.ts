@@ -14,8 +14,9 @@
  *   the dispatch state's `usage-windows/`, named by a hash of the account's
  *   identity and holding no key, and no request is sent for the account
  *   again within `USAGE_TTL_MS` of the last: a launch in that time decides
- *   on the kept reading. So an account costs at most one request every five
- *   minutes, however many launches it takes.
+ *   on the kept reading. So an account costs about one request every five
+ *   minutes, however many launches it takes; launches that start together
+ *   on an expired reading may each send one, since nothing locks the read.
  * - **A spent window** (`rate-limited`, or at 100% or more) parks the
  *   account: the wrapper writes its wall (`walls.ts`) until the latest reset
  *   of the windows that are spent, the launch starts nothing and gives its
@@ -32,7 +33,7 @@ import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { createHash } from "node:crypto";
 import { isMapping } from "../../shared/config-layers.ts";
-import { swallow } from "../../shared/errors.ts";
+import { errnoCode, swallow } from "../../shared/errors.ts";
 import { failed, ok, type Outcome } from "../../shared/outcome.ts";
 import type { BudgetGovernor } from "../../shared/outbound/budget.ts";
 import {
@@ -41,6 +42,7 @@ import {
 } from "../../shared/outbound/failure.ts";
 import {
   cappedUntil,
+  farReset,
   parseUsage,
   readUsage,
   USAGE_PROVIDER,
@@ -183,6 +185,7 @@ function parkSpent(
     .map((name) => `${name} ${windows[name].percent}%`)
     .join(", ");
   const source = `the OpenCode Go plan's usage window${capped.windows.length === 1 ? " is" : "s are"} spent (${spent}): retried at ${resetAt}`;
+  let unrecorded = "";
   try {
     writeWall(
       {
@@ -198,8 +201,9 @@ function parkSpent(
     );
   } catch (error) {
     swallow(error, `the park of ${account.name} could not be recorded`);
+    unrecorded = `; its park could not be recorded (${errnoCode(error) ?? "an unknown error"}), so this launch starts nothing and the next one reads the kept windows again`;
   }
-  options.say(`jig dispatch run: ${account.name}: ${source}`);
+  options.say(`jig dispatch run: ${account.name}: ${source}${unrecorded}`);
   return failed("rate-limited", source);
 }
 
@@ -220,12 +224,26 @@ interface GateAt {
   say: (line: string) => void;
 }
 
-/** Keep what a read found and park the account when a window is spent. */
+/** Keep what a read found and park the account when a window is spent; a reset past `LONGEST_RESET_MS` is an answer that does not read. */
 function settleRead(
   account: UsageAccount,
+  kept: UsageReading | null,
   windows: UsageWindows,
-  at: GateAt,
+  options: { wallBackoffMs: number; at: GateAt },
 ): Outcome<void, GateCode> {
+  const { at } = options;
+  const far = farReset(windows, at.nowMs);
+  if (far !== null)
+    return settleFailure(
+      account,
+      kept,
+      {
+        code: "invalid",
+        reason: `OpenCode Go's usage endpoint answered a ${far} window that resets at ${windows[far].resetsAt}, more than 32 days ahead, which no window of the plan does`,
+      },
+      options.wallBackoffMs,
+      at,
+    );
   const iso = isoFromMs(at.nowMs);
   keepReading(
     {
@@ -273,12 +291,20 @@ function settleFailure(
   return ok(undefined);
 }
 
-/** Decide on a reading kept from the last `USAGE_TTL_MS`: its windows, or, when it failed, let the launch go ahead. */
+/** Decide on a reading kept from the last `USAGE_TTL_MS` as on the read itself: its windows, a refused key held again, any other failure letting the launch go ahead. */
 function decideKept(
   account: UsageAccount,
   kept: UsageReading,
+  wallBackoffMs: number,
   at: GateAt,
 ): Outcome<void, GateCode> {
+  if (kept.failure?.code === "unauthorized") {
+    holdForCredential(account, kept.failure.reason, wallBackoffMs, at.root);
+    at.say(
+      `jig dispatch run: ${account.name}: ${kept.failure.reason} (read at ${kept.failure.at}); the account is held`,
+    );
+    return failed("unauthorized", kept.failure.reason);
+  }
   return kept.failure === null && kept.windows !== null
     ? parkSpent(account, kept.windows, at.nowMs, at)
     : ok(undefined);
@@ -309,7 +335,8 @@ export async function usageGate(
     say: options.say ?? sayToLog,
   };
   const kept = readUsageReading(account, at.root);
-  if (fresh(kept, at.nowMs)) return decideKept(account, kept, at);
+  if (fresh(kept, at.nowMs))
+    return decideKept(account, kept, options.wallBackoffMs, at);
   const read = await readUsage({
     baseUrl,
     identity: account.identity,
@@ -319,7 +346,10 @@ export async function usageGate(
     governor: options.governor,
   });
   return read.ok
-    ? settleRead(account, read.value, at)
+    ? settleRead(account, kept, read.value, {
+        wallBackoffMs: options.wallBackoffMs,
+        at,
+      })
     : settleFailure(account, kept, read.failure, options.wallBackoffMs, at);
 }
 

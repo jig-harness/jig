@@ -28,7 +28,6 @@
  * is never quoted; a reason names at most its status and its error type.
  */
 import { isMapping } from "../config-layers.ts";
-import { swallow } from "../errors.ts";
 import { attempt, failed, ok, type Outcome } from "../outcome.ts";
 import { isoFromMs, parseMs } from "../time.ts";
 import type { BudgetGovernor } from "./budget.ts";
@@ -129,37 +128,84 @@ export function cappedUntil(
   };
 }
 
-/** An answer's body, read up to `LONGEST_BODY` bytes; `null` when it is longer or does not read. */
-async function bodyText(response: Response): Promise<string | null> {
+/**
+ * The furthest ahead a window's reset is believed: the longest month and a
+ * day. No window of the plan resets later, so a reset beyond it is an answer
+ * that does not read, and it never parks an account for longer.
+ */
+export const LONGEST_RESET_MS = 32 * 24 * 3_600_000;
+
+/** The first window whose reset lies more than `LONGEST_RESET_MS` after `nowMs`; `null` when none does. */
+export function farReset(
+  windows: UsageWindows,
+  nowMs: number,
+): UsageWindowName | null {
+  return (
+    USAGE_WINDOWS.find(
+      (name) => parseMs(windows[name].resetsAt) > nowMs + LONGEST_RESET_MS,
+    ) ?? null
+  );
+}
+
+/** An answer's body, read up to `LONGEST_BODY` bytes, or why it was not. */
+type Body =
+  | { ok: true; text: string }
+  | { ok: false; failure: OutboundFailure };
+
+/** The class of a body whose reading failed: the deadline or the caller's stop ended it, or the connection broke; either way no answer arrived whole. */
+function cutOff(error: unknown): OutboundFailure {
+  const name = error instanceof Error ? error.name : "";
+  return outboundFailure(
+    "unreachable",
+    name === "TimeoutError" || name === "AbortError"
+      ? `${DESTINATION} did not finish its answer within the deadline`
+      : `${DESTINATION}'s answer was cut off before it ended`,
+  );
+}
+
+/** An answer's body, read up to `LONGEST_BODY` bytes: a longer one is `invalid`, one that stops arriving `unreachable`. */
+async function bodyText(response: Response): Promise<Body> {
   const reader = response.body?.getReader();
-  if (reader === undefined) return "";
+  if (reader === undefined) return { ok: true, text: "" };
   const decoder = new TextDecoder();
   let text = "";
   let size = 0;
   try {
     for (;;) {
       const { done, value } = await reader.read();
-      if (done) return text + decoder.decode();
+      if (done) return { ok: true, text: text + decoder.decode() };
       size += value.byteLength;
       if (size > LONGEST_BODY) {
         reader.cancel().catch(() => undefined);
-        return null;
+        return {
+          ok: false,
+          failure: outboundFailure(
+            "invalid",
+            `${DESTINATION} answered with a body over ${LONGEST_BODY / 1024} KiB, more than usage windows take`,
+          ),
+        };
       }
       text += decoder.decode(value, { stream: true });
     }
   } catch (error) {
-    swallow(error, `${DESTINATION}'s answer could not be read`);
-    return null;
+    return { ok: false, failure: cutOff(error) };
   }
 }
 
-/** The JSON a text holds; `undefined` when it holds none. */
-function jsonOf(text: string | null): unknown {
-  if (text === null) return undefined;
+/** The JSON a body holds; `invalid` when it is not JSON. */
+function jsonOf(text: string): HttpResult<unknown> {
   const parsed = attempt("invalid", "the answer's body", () =>
     JSON.parse(text),
   );
-  return parsed.ok ? (parsed.value as unknown) : undefined;
+  return parsed.ok
+    ? { ok: true, value: parsed.value as unknown }
+    : {
+        ok: false,
+        failure: outboundFailure(
+          "invalid",
+          `${DESTINATION} answered with a body that is not JSON`,
+        ),
+      };
 }
 
 /** The error type an answer names (`{ error: { type } }`), when it is a plain word; `null` otherwise. */
@@ -195,16 +241,27 @@ function keyRefused(status: number, body: unknown): OutboundFailure | null {
   );
 }
 
-/** What an answer comes to: the windows, or the failure's class. */
+/** A success's windows: its body read whole, as JSON, in their shape. */
+async function successAnswer(
+  response: Response,
+): Promise<HttpResult<UsageWindows>> {
+  const text = await bodyText(response);
+  if (!text.ok) return text;
+  const body = jsonOf(text.text);
+  return body.ok ? windowsAnswer(body.value) : body;
+}
+
+/** What an answer comes to: the windows, or the failure's class. A failure's status decides its class; its body is read only for the error type it names. */
 async function readAnswer(
   response: Response,
   tookMs: number,
 ): Promise<HttpResult<UsageWindows>> {
-  const body = jsonOf(await bodyText(response));
   const { status } = response;
-  if (status >= 200 && status < 300) return windowsAnswer(body);
+  if (status >= 200 && status < 300) return successAnswer(response);
+  const text = await bodyText(response);
+  const body = text.ok ? jsonOf(text.text) : null;
   const failure =
-    keyRefused(status, body) ??
+    keyRefused(status, body?.ok === true ? body.value : undefined) ??
     answerFailure({ destination: DESTINATION }, response, tookMs) ??
     outboundFailure("invalid", `${DESTINATION} answered ${status}`);
   return { ok: false, failure };

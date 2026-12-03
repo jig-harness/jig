@@ -653,8 +653,11 @@ the governed HTTP transport, `plugin/dispatch/lib/usage-windows.ts`): a
 10 seconds. It costs one request, recorded in the ledger under
 `model-provider:opencode-go`, operation `UsageRead`, keyed by a hash of the
 account's identity. What it found is kept for 5 minutes, a failure as well,
-and no launch on the account asks again in that time, so an account costs at
-most one request every 5 minutes (288 a day) and an idle one none. The
+and a launch on the account in that time decides on it, so an account costs
+about one request every 5 minutes (some 288 a day) and an idle one none;
+nothing locks the read, so launches that start together after a reading
+expires may each send one. A reset more than 32 days ahead is an answer
+that does not read, so no answer parks an account longer. The
 endpoint's own rate limit is not published; its 429 holds the address for
 the account in the budget record until its `Retry-After`, or a minute doubled
 for each in a row up to fifteen. A spent window (`rate-limited`, or 100% or

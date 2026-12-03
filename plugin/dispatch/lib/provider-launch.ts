@@ -33,6 +33,8 @@ import { failed, ok, type Outcome } from "../../shared/outcome.ts";
 import { currentIso } from "../../shared/time.ts";
 import { passEnvironment, providerPassEnvironment } from "./accounts.ts";
 import { type LaunchRecord, recordExit } from "./launches.ts";
+import type { WrapperRefusal } from "./cancellation.ts";
+import type { StartupFailure } from "./session-startup.ts";
 import {
   type MachineAccount,
   type MachineConfig,
@@ -64,7 +66,7 @@ import {
 } from "./provider-transcripts.ts";
 import { forgetEscapedForms } from "./transcript-copy.ts";
 import type { Ran } from "./run-stage.ts";
-import { usageGate } from "./usage-windows.ts";
+import { type UsageGateOptions, usageGate } from "./usage-windows.ts";
 
 /** The record's part of a provider account's launch; `undefined` for a subscription account. */
 function providerRecordOf(
@@ -93,7 +95,10 @@ export function stampProvider(
 
 type Readable = () => Outcome<MachineConfig | null, MachineConfigCode>;
 
-type LaunchCode = "unauthorized" | "unreachable" | "changed" | "rate-limited";
+type LaunchCode = WrapperRefusal;
+
+/** What the usage read before a launch is handed besides the account: a test's `fetch` and budget record. */
+export type UsageDeps = Pick<UsageGateOptions, "fetchImpl" | "governor">;
 
 type ProviderLaunchRecord = LaunchRecord & {
   provider: NonNullable<LaunchRecord["provider"]>;
@@ -125,6 +130,7 @@ function admittedAccount(
 async function resolveLaunchCredential(
   record: ProviderLaunchRecord,
   machine: MachineConfig | null,
+  usage: UsageDeps,
 ): Promise<Outcome<void, LaunchCode>> {
   const account =
     machine === null ? undefined : admittedAccount(record, machine);
@@ -167,6 +173,7 @@ async function resolveLaunchCredential(
     );
   // A plan whose usage windows are read is parked here when one is spent.
   return usageGate(account, value.value, {
+    ...usage,
     wallBackoffMs: machine.wallBackoffMs,
   });
 }
@@ -178,6 +185,7 @@ async function resolveLaunchCredential(
 async function openOnMachine(
   record: LaunchRecord,
   readMachine: Readable,
+  usage: UsageDeps,
 ): Promise<Outcome<void, LaunchCode>> {
   const machine = readMachine();
   const admittedWithheld = record.credentialEnv;
@@ -220,31 +228,47 @@ async function openOnMachine(
   openLaunch(record.id, withheld);
   const provider = record.provider;
   if (provider === undefined) return ok(undefined);
-  return resolveLaunchCredential({ ...record, provider }, machine.value);
+  return resolveLaunchCredential({ ...record, provider }, machine.value, usage);
 }
+
+/** The startup failure a refusal is, where it is the account's: a spent window is its quota, a refused key its sign-in. */
+const STARTUP_OF_REFUSAL: Partial<Record<LaunchCode, StartupFailure>> = {
+  "rate-limited": "quota",
+  unauthorized: "sign-in",
+};
 
 /**
  * In the wrapper: read the machine file and, for a provider account's
- * launch, resolve its credential; when either fails, record the exit
- * (nothing started) and settle the launch's claim with `settle`. Whether
- * the stage may start.
+ * launch, resolve its credential and read its usage windows; when any of it
+ * fails, record the exit (nothing started) and settle the launch's claim
+ * with `settle`. Whether the stage may start.
+ *
+ * The exit is the wrapper's, marked `beforeStage` with the refusal's class
+ * (`wrapperRefused`), and, where the account refused it, the startup failure
+ * that says so: no stage ran, so no reader takes its code for a drive's exit
+ * (`refusedBeforeStage`), and the work is launched again once the account's
+ * park or hold lets it.
  */
 export async function launchCredential(
   record: LaunchRecord,
   settle: () => Promise<void>,
   readMachine: Readable = () => readMachineConfig(),
+  usage: UsageDeps = {},
 ): Promise<boolean> {
-  const opened = await openOnMachine(record, readMachine);
+  const opened = await openOnMachine(record, readMachine, usage);
   if (opened.ok) return true;
   closeLaunch();
   console.error(
     `jig dispatch run: ${opened.failure.code}: ${opened.failure.reason}; nothing started`,
   );
+  const startup = STARTUP_OF_REFUSAL[opened.failure.code];
   recordExit(record.id, {
     at: currentIso(),
     code: 2,
     signal: null,
     beforeStage: true,
+    wrapperRefused: opened.failure.code,
+    ...(startup === undefined ? {} : { startup }),
   });
   // Nothing started: the day's room it reserved goes back.
   giveBackLaunch(record);

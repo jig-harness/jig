@@ -54,8 +54,8 @@ import { pendingRearm } from "../rearm-state.ts";
 import { isRecovery, RECOVERY_FACTS, sameFacts } from "../recovery-facts.ts";
 import { DRIVER_REFUSAL_EXITS } from "../../../skills/drive-pr/scripts/lib/status/terminal-states.ts";
 import { testLockNote } from "../test-lock-waits.ts";
+import { neverRan, refusedBeforeStage } from "../cancellation.ts";
 import {
-  cancelledBeforeExecution,
   holds,
   isDrive,
   type LaunchExit,
@@ -161,8 +161,14 @@ function standingRefusal(pr: DrivenPr, mine: ReadRecord[]): DriveHold | null {
 }
 
 export function driveHold(pr: DrivenPr, records: ReadRecord[]): DriveHold {
+  // A launch its wrapper refused before the stage ran no drive: its account's park answers it.
   const mine = records
-    .filter((r) => isDrive(r.record) && r.record.pr === pr.number)
+    .filter(
+      (r) =>
+        isDrive(r.record) &&
+        r.record.pr === pr.number &&
+        !refusedBeforeStage(r),
+    )
     .sort((a, b) => a.record.createdAt.localeCompare(b.record.createdAt));
   if (pr.class === "silent") return silentHold(pr, mine);
   const holding = mine.find((r) => holds(r.state) && !wedgedOwner(pr, r));
@@ -396,13 +402,13 @@ export function settleSilentTakeovers(
     );
     if (attributed.kind !== "none") return pr;
     const facts = factsOf(pr);
-    // A takeover cancelled before it ran never acted on the ledger.
+    // A takeover cancelled, or refused by its wrapper, before it ran never acted on the ledger.
     const mine = records.filter(
       (r) =>
         isDrive(r.record) &&
         r.record.pr === pr.number &&
         r.record.action === "takeover" &&
-        !cancelledBeforeExecution(r),
+        !neverRan(r),
     );
     if (mine.some((r) => holds(r.state))) return pr;
     const earlier = mine.findLast((r) => sameFacts(r.record.facts, facts));
@@ -429,10 +435,7 @@ export function drivesOf(
 ): ReadRecord[] {
   return records
     .filter(
-      (r) =>
-        isDrive(r.record) &&
-        r.record.pr === pr.number &&
-        !cancelledBeforeExecution(r),
+      (r) => isDrive(r.record) && r.record.pr === pr.number && !neverRan(r),
     )
     .sort((a, b) => a.record.createdAt.localeCompare(b.record.createdAt));
 }

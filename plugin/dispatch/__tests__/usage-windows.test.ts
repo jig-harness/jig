@@ -12,6 +12,7 @@ import {
   readFileSync,
   rmSync,
   statSync,
+  writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -24,7 +25,7 @@ import {
   withLedgerPath,
   withLedgerWriter,
 } from "../../shared/outbound/ledger.ts";
-import { isoFromMs } from "../../shared/time.ts";
+import { currentMs, isoFromMs, parseMs } from "../../shared/time.ts";
 import { admitRearm, type LaunchKind, slotTable } from "../lib/accounts.ts";
 import type { MachineAccount } from "../lib/machine-config.ts";
 import {
@@ -170,7 +171,7 @@ describe("an OpenCode Go account whose windows are all ok", () => {
   it("launches, keeps the reading without the key, and records one request", async () => {
     const root = temp();
     const acct = account(root);
-    const now = Date.now();
+    const now = currentMs();
     const { outcome, rows } = await gate(
       root,
       acct,
@@ -198,7 +199,7 @@ describe("a spent window", () => {
       it(`(${name}, ${JSON.stringify(spent)}) parks the account until that window's exact reset, and admission refuses it`, async () => {
         const root = temp();
         const acct = account(root);
-        const now = Date.now();
+        const now = currentMs();
         const body = { usage: windows(now, { [name]: spent }) };
         const reset = body.usage[name].resetsAt;
         const said: string[] = [];
@@ -222,14 +223,14 @@ describe("a spent window", () => {
         });
         expect(table[0]?.wall?.resetAt).toBe(reset);
         // Once the window resets the wall lifts and the account is admitted again.
-        const after = slotTable([acct], [], Date.parse(reset) + 1, root);
+        const after = slotTable([acct], [], parseMs(reset) + 1, root);
         expect(after[0]?.wall).toBeNull();
       });
 
   it("parks until the latest reset when several are spent", async () => {
     const root = temp();
     const acct = account(root);
-    const now = Date.now();
+    const now = currentMs();
     const body = {
       usage: windows(now, {
         rolling: { status: "rate-limited" },
@@ -257,7 +258,7 @@ describe("a refused key", () => {
     it(`(HTTP ${status}${type === null ? "" : ` ${type}`}) is unauthorized: the account is held as a refused credential is`, async () => {
       const root = temp();
       const acct = account(root);
-      const now = Date.now();
+      const now = currentMs();
       const { outcome } = await gate(
         root,
         acct,
@@ -289,7 +290,7 @@ describe("a read that fails for any other reason", () => {
       answering(() =>
         json({
           usage: {
-            ...windows(Date.now()),
+            ...windows(currentMs()),
             rolling: { status: "ok", percent: 1, resetsAt: "soon" },
           },
         }),
@@ -299,7 +300,7 @@ describe("a read that fails for any other reason", () => {
     it(`(${name}) lets the launch go ahead, parks nothing, and keeps the failure where a person sees it`, async () => {
       const root = temp();
       const acct = account(root);
-      const now = Date.now();
+      const now = currentMs();
       const { outcome, said } = await gate(root, acct, fetchImpl, now);
       expect(outcome).toEqual({ ok: true, value: undefined });
       expect(accountWall(acct, now, root)).toBeNull();
@@ -317,7 +318,7 @@ describe("the reading's reuse", () => {
   it("sends no second request within USAGE_TTL_MS, and one after it", async () => {
     const root = temp();
     const acct = account(root);
-    const now = Date.now();
+    const now = currentMs();
     const count = { sent: 0 };
     const rows: CallRecord[] = [];
     const fetchImpl = answering(() => json({ usage: windows(now) }), count);
@@ -332,7 +333,7 @@ describe("the reading's reuse", () => {
   it("does not ask again within USAGE_TTL_MS after a failed read either", async () => {
     const root = temp();
     const acct = account(root);
-    const now = Date.now();
+    const now = currentMs();
     const count = { sent: 0 };
     const fetchImpl = answering(() => json({}, 503), count);
     await gate(root, acct, fetchImpl, now);
@@ -344,7 +345,7 @@ describe("the reading's reuse", () => {
   it("parks again from a kept reading whose window is still spent", async () => {
     const root = temp();
     const acct = account(root);
-    const now = Date.now();
+    const now = currentMs();
     const count = { sent: 0 };
     const body = { usage: windows(now, { rolling: { percent: 100 } }) };
     await gate(
@@ -368,6 +369,104 @@ describe("the reading's reuse", () => {
   });
 });
 
+describe("a kept refusal of the key", () => {
+  it("refuses a launch within USAGE_TTL_MS as the read did, without asking again", async () => {
+    const root = temp();
+    const acct = account(root);
+    const now = currentMs();
+    const count = { sent: 0 };
+    const fetchImpl = answering(
+      () => json({ type: "error", error: { type: "AuthError" } }, 401),
+      count,
+    );
+    await gate(root, acct, fetchImpl, now);
+    rmSync(join(root, "walls"), { recursive: true, force: true });
+    const said: string[] = [];
+    const again = await gate(root, acct, fetchImpl, now + 1000, { said });
+    expect(count.sent).toBe(1);
+    expect(again.outcome.ok).toBe(false);
+    if (!again.outcome.ok)
+      expect(again.outcome.failure.code).toBe("unauthorized");
+    expect(accountWall(acct, now + 1000, root)?.source).toContain(
+      "unauthorized",
+    );
+    expect(said.join("\n")).toContain("the account is held");
+  });
+});
+
+describe("a reset more than 32 days ahead", () => {
+  it("is an answer that does not read: nothing is parked and the launch goes ahead", async () => {
+    const root = temp();
+    const acct = account(root);
+    const now = currentMs();
+    const body = {
+      usage: windows(now, {
+        monthly: {
+          status: "rate-limited",
+          resetsAt: isoFromMs(now + 40 * 24 * HOUR),
+        },
+      }),
+    };
+    const said: string[] = [];
+    const { outcome } = await gate(
+      root,
+      acct,
+      answering(() => json(body)),
+      now,
+      {
+        said,
+      },
+    );
+    expect(outcome).toEqual({ ok: true, value: undefined });
+    expect(accountWall(acct, now, root)).toBeNull();
+    expect(readUsageReading(acct, root)?.failure).toMatchObject({
+      code: "invalid",
+    });
+    expect(said.join("\n")).toContain("more than 32 days ahead");
+  });
+
+  it("at 32 days still parks, until that reset", async () => {
+    const root = temp();
+    const acct = account(root);
+    const now = currentMs();
+    const reset = isoFromMs(now + 31 * 24 * HOUR);
+    const body = {
+      usage: windows(now, {
+        monthly: { status: "rate-limited", resetsAt: reset },
+      }),
+    };
+    await gate(
+      root,
+      acct,
+      answering(() => json(body)),
+      now,
+    );
+    expect(accountWall(acct, now, root)?.resetAt).toBe(reset);
+  });
+});
+
+describe("a park that cannot be recorded", () => {
+  it("still refuses the launch, and its log line says the park was not recorded", async () => {
+    const root = temp();
+    const acct = account(root);
+    // A file where the walls directory goes: no wall can be written.
+    writeFileSync(join(root, "walls"), "");
+    const now = currentMs();
+    const said: string[] = [];
+    const { outcome } = await gate(
+      root,
+      acct,
+      answering(() =>
+        json({ usage: windows(now, { rolling: { percent: 100 } }) }),
+      ),
+      now,
+      { said },
+    );
+    expect(outcome.ok).toBe(false);
+    expect(said.join("\n")).toContain("its park could not be recorded");
+  });
+});
+
 describe("another provider's account", () => {
   it("is not read", async () => {
     const root = temp();
@@ -377,7 +476,7 @@ describe("another provider's account", () => {
       root,
       acct,
       answering(() => json({}), count),
-      Date.now(),
+      currentMs(),
     );
     expect(outcome.ok).toBe(true);
     expect(count.sent).toBe(0);
@@ -390,7 +489,7 @@ describe("the key", () => {
     const root = temp();
     const acct = account(root);
     const ledger = join(root, "ledger.sqlite");
-    const now = Date.now();
+    const now = currentMs();
     const said: string[] = [];
     let written = 0;
     for (const answer of [
@@ -423,7 +522,7 @@ describe("what a reader is shown", () => {
   it("names each window's percent and reset, and when it was read", async () => {
     const root = temp();
     const acct = account(root);
-    const now = Date.now();
+    const now = currentMs();
     const body = { usage: windows(now, { weekly: { percent: 100 } }) };
     await gate(
       root,

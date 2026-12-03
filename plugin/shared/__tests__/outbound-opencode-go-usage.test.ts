@@ -9,17 +9,20 @@ import { budgetGovernor, memoryBudgetStore } from "../outbound/budget.ts";
 import { type CallRecord, withLedgerWriter } from "../outbound/ledger.ts";
 import {
   cappedUntil,
+  farReset,
+  LONGEST_RESET_MS,
   parseUsage,
   readUsage,
   usageUrl,
   type UsageWindows,
 } from "../outbound/opencode-go-usage.ts";
-import { isoFromMs } from "../time.ts";
+import { isoFromMs, parseMs } from "../time.ts";
 
 const KEY = "sk-go-0123456789abcdef-secret";
 const IDENTITY = "provider:opencode-go:0123456789ab";
 const BASE = "https://opencode.ai/zen/go/v1";
-const NOW = Date.UTC(2026, 11, 3, 12, 0, 0);
+const NOW = parseMs("2026-12-03T12:00:00Z");
+const HOUR = 3_600_000;
 
 function windowsBody(
   over: Partial<Record<string, unknown>> = {},
@@ -260,6 +263,75 @@ describe("a usage read", () => {
         failure: { code: "invalid" },
       });
     });
+});
+
+describe("a usage answer's body", () => {
+  it("that is not JSON is invalid, and says so", async () => {
+    const { outcome } = await read(
+      answering(() => new Response("<html>", { status: 200 })),
+    );
+    if (outcome.ok) throw new Error("expected a failure");
+    expect(outcome.failure.code).toBe("invalid");
+    expect(outcome.failure.reason).toContain("not JSON");
+  });
+
+  it("over 64 KiB is invalid, read no further", async () => {
+    const { outcome } = await read(
+      answering(() => new Response("x".repeat(65 * 1024), { status: 200 })),
+    );
+    if (outcome.ok) throw new Error("expected a failure");
+    expect(outcome.failure.code).toBe("invalid");
+    expect(outcome.failure.reason).toContain("over 64 KiB");
+  });
+
+  for (const [name, error, says] of [
+    ["the connection breaks", new TypeError("socket closed"), "cut off"],
+    [
+      "the deadline fires",
+      new DOMException("timed out", "TimeoutError"),
+      "within the deadline",
+    ],
+  ] as const)
+    it(`cut off while it arrives (${name}) is unreachable, not a form that does not read`, async () => {
+      const body = new ReadableStream<Uint8Array>({
+        start(controller) {
+          controller.enqueue(new TextEncoder().encode('{"usage": {'));
+          controller.error(error);
+        },
+      });
+      const { outcome } = await read(
+        answering(() => new Response(body, { status: 200 })),
+      );
+      if (outcome.ok) throw new Error("expected a failure");
+      expect(outcome.failure.code).toBe("unreachable");
+      expect(outcome.failure.reason).toContain(says);
+    });
+});
+
+describe("a reset too far ahead to believe", () => {
+  it("is any window's reset more than LONGEST_RESET_MS after the read", () => {
+    const at = (ms: number) => ({
+      status: "ok",
+      percent: 1,
+      resetsAt: isoFromMs(NOW + ms),
+    });
+    expect(
+      farReset(
+        { rolling: at(HOUR), weekly: at(HOUR), monthly: at(LONGEST_RESET_MS) },
+        NOW,
+      ),
+    ).toBeNull();
+    expect(
+      farReset(
+        {
+          rolling: at(HOUR),
+          weekly: at(HOUR),
+          monthly: at(LONGEST_RESET_MS + 1),
+        },
+        NOW,
+      ),
+    ).toBe("monthly");
+  });
 });
 
 describe("parsing usage", () => {

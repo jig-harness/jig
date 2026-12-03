@@ -1,5 +1,5 @@
 /** Which launch records pruning keeps as the only evidence of what was already done. */
-import { cancelledBeforeExecution } from "./cancellation.ts";
+import { neverRan } from "./cancellation.ts";
 import { DRIVE_EXIT } from "../../skills/drive-pr/scripts/lib/status/terminal-states.ts";
 import type { ReadRecord } from "./launches.ts";
 import {
@@ -16,7 +16,7 @@ const isDrive = (action: string): boolean =>
 
 function latestDrives(records: ReadRecord[]): ReadRecord[] {
   return latestBy(records, (r) =>
-    isDrive(r.record.action) && !cancelledBeforeExecution(r)
+    isDrive(r.record.action) && !neverRan(r)
       ? `${r.record.repo}#${String(r.record.pr)}`
       : null,
   );
@@ -130,7 +130,7 @@ export function latestRepeatedEnds(records: ReadRecord[]): Set<string> {
   const cap = Math.max(NOT_SETTLED_ENDS_KEPT, FAILED_TAKEOVERS);
   const byPr = new Map<string, ReadRecord[]>();
   for (const r of records) {
-    if (!isDrive(r.record.action) || cancelledBeforeExecution(r)) continue;
+    if (!isDrive(r.record.action) || neverRan(r)) continue;
     const key = `${r.record.repo}#${String(r.record.pr)}`;
     byPr.set(key, [...(byPr.get(key) ?? []), r]);
   }

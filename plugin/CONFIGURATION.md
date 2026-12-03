@@ -2689,9 +2689,13 @@ its week and its month) are read before each launch on it, in the launch's
 wrapper once the credential resolves, from the base URL's origin and
 `/zen/go/v1/usage`: one request with a deadline of 10 seconds, recorded in
 the cost ledger under `model-provider:opencode-go` (operation `UsageRead`),
-and reused, with no request sent, for 5 minutes. A window that is spent
-(`rate-limited`, or at 100% or more) parks the account until its reset, the
-latest one when several are spent, and the launch starts nothing. A 401 or
+and reused for 5 minutes, so an account costs about one request every 5
+minutes (launches that start together after a reading expires may each send
+one). A window that is spent (`rate-limited`, or at 100% or more) parks the
+account until its reset, the latest one when several are spent, and the
+launch starts nothing; the drive or item is launched again once the park
+lifts, without a person. A reset more than 32 days ahead is read as an
+answer that does not read. A 401 or
 403 (or an `AuthError` or `EntitlementError`) holds the account as a 401
 does above. Any other failure parks nothing and the launch goes ahead.
 `jig budget` and the dispatch dashboard show each window's percent and reset

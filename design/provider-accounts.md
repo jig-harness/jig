@@ -446,24 +446,34 @@ a pass meets the provider's 429 partway through.
   the dispatch state's `usage-windows/`, named by a hash of the identity and
   holding no key, and the endpoint is not asked again for the account within
   5 minutes of the last request: a launch in that time decides on the kept
-  reading. An account therefore costs at most one request every 5 minutes,
-  288 a day, however many launches it takes; an idle account costs none.
-  OpenCode does not publish the endpoint's own rate limit.
+  reading. An account therefore costs about one request every 5 minutes,
+  some 288 a day, however many launches it takes, and an idle account costs
+  none. Nothing locks the read, so launches on the account that start
+  together after a reading expires may each send one. OpenCode does not
+  publish the endpoint's own rate limit.
 - **A spent window parks the account.** A window that is `rate-limited`, or
   at 100% or more, parks the account until its reset, through the account's
   wall, which admission already reads. With several spent, the park lasts
   until the latest of their resets, since each must reset before a pass can
   run. The launch that found it starts nothing and gives its reservation
   back, and no other launch is admitted on the account until the wall lifts;
-  an account of the same provider keeps launching.
+  an account of the same provider keeps launching. Its exit is the
+  wrapper's, marked as refused before the stage with the account's quota as
+  its startup failure, so no reader takes it for a drive's or a session's
+  exit: the drive or the item is launched again once the account admits it,
+  and no person is asked. A refused key is recorded the same way, with the
+  account's sign-in as its startup failure. A reset is believed at most 32
+  days ahead, so no answer parks an account for longer.
 - **A refused key is held.** A 401 or 403, or an answer whose error is an
   `AuthError` or an `EntitlementError`, is `unauthorized`: the account is held
   for `wall_backoff` with its one sign-in need, as for a credential reference
-  that does not resolve.
+  that does not resolve. A launch within 5 minutes of that answer is refused
+  the same way, from the kept reading.
 - **Any other failure lets the launch go ahead.** No answer within the
   deadline, a server fault, an answer that does not read (a window missing, a
-  percent that is not a number, a reset that is not a time) or the
-  endpoint's own 429 parks nothing: the launch starts as it would without the
+  percent that is not a number, a reset that is not a time or one more than
+  32 days ahead, which no window of the plan has) or the endpoint's own 429
+  parks nothing: the launch starts as it would without the
   read, the wrapper's log says why, and the failure is kept beside the
   reading. A failure is also reused for 5 minutes, so an endpoint that does
   not answer is not asked by every launch.

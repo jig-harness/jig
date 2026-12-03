@@ -703,11 +703,20 @@ function usageText(
             return `${w.name} ${w.percent}%${spent ? ", spent" : ""}, resets ${stamp(parseMs(w.resetsAt), today, timeZone)}`;
           })
           .join("; ")}`;
-  const failure =
-    usage.failure === null
-      ? ""
-      : `; the last read failed ${ago(parseMs(usage.failure.at), nowMs)} ago (${usage.failure.code}: ${usage.failure.reason}), and the launch went ahead`;
-  return `${read}${failure}`;
+  return `${read}${usageFailureText(usage.failure, nowMs)}`;
+}
+
+/** The last usage read's failure: a refused key holds the account, any other failure let the launch go ahead. */
+function usageFailureText(
+  failure: LineUsage["failure"],
+  nowMs: number,
+): string {
+  if (failure === null) return "";
+  const what =
+    failure.code === "unauthorized"
+      ? "the account is held until its key is accepted"
+      : "the launch went ahead";
+  return `; the last read failed ${ago(parseMs(failure.at), nowMs)} ago (${failure.code}: ${failure.reason}), and ${what}`;
 }
 
 /** An account's row: how full it is and why it takes nothing, if it does not. */
