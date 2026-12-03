@@ -160,6 +160,17 @@ describe("stageModel", () => {
     });
   });
 
+  it("reads the variable that sets the whole routing section", () => {
+    const env = {
+      ...NO_HOST,
+      JIG__ROUTING: "{models: {codex: {standard: sol}}}",
+    };
+    expect(stageModel({}, "codex", "followup", "standard", env)).toEqual({
+      ok: true,
+      value: runtimeModel("codex", "sol"),
+    });
+  });
+
   it("takes only routing from the host's layers, so another section's variable never fails it", () => {
     const host = hostWith(
       "review:\n  sticky_marker: host\nrouting:\n  models:\n    codex:\n      standard: sol\n",

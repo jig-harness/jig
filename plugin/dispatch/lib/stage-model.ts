@@ -8,7 +8,7 @@
  *
  * The routing section is the repository's, as its default branch holds it,
  * laid over the host's user file and under the dispatcher's own
- * `JIG__ROUTING__…` variables (`stageRouting`), so a host sets a stage's
+ * `JIG__ROUTING` and `JIG__ROUTING__…` variables (`stageRouting`), so a host sets a stage's
  * model for every repository it dispatches and a repository overrides it.
  * Only `routing` is read from the host's layers: every other field the tick
  * reads still comes from the default branch alone. A routing section that
@@ -41,17 +41,18 @@ function routingOf(layer: Record<string, unknown>): Record<string, unknown> {
   return Object.hasOwn(layer, "routing") ? { routing: layer.routing } : {};
 }
 
-/** The complete, case-insensitive environment section that sets `routing`. */
-const ROUTING_VARIABLE_PREFIX = "JIG__ROUTING__";
+/** The variable that sets `routing` whole, and its fields after `__`. */
+const ROUTING_VARIABLE = "JIG__ROUTING";
 
-/** `env` with only the `JIG__ROUTING…` variables of the `JIG__` ones, so another section's variable never fails the routing read. */
+/** `env` with only the `routing` variables, in any letter case, of the `JIG__` ones, so another section's variable never fails the routing read. */
 function routingEnvironment(env: Env): Env {
   return Object.fromEntries(
     Object.entries(env).filter(([name]) => {
       const normalized = name.toUpperCase();
       return (
         !normalized.startsWith("JIG__") ||
-        normalized.startsWith(ROUTING_VARIABLE_PREFIX)
+        normalized === ROUTING_VARIABLE ||
+        normalized.startsWith(`${ROUTING_VARIABLE}__`)
       );
     }),
   );
@@ -59,7 +60,7 @@ function routingEnvironment(env: Env): Env {
 
 /**
  * The routing section a stage's pass reads: the host's user file, the
- * repository's default-branch `values` over it, and the `JIG__ROUTING…`
+ * repository's default-branch `values` over it, and the `routing`
  * variables of `env` over both, merged as the configuration layers merge,
  * `routing` alone taken from each; `unreadable`, naming the file or
  * variable, when a host layer does not read.
