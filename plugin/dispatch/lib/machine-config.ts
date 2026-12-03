@@ -71,6 +71,8 @@
  *   enforce: false          # the gauges' lines and reservations: load-config.ts
  * priorities:
  *   enforce: false          # pickups start in the ranking's order: priorities-config.ts
+ * progress_review:
+ *   enabled: false          # the progress review trial: progress-review-config.ts
  * ```
  *
  * An unknown key anywhere is refused, so a misspelt dial never reads as its
@@ -147,6 +149,10 @@ import {
   type PrioritiesSettings,
   prioritiesSettings,
 } from "./priorities-config.ts";
+import {
+  type ProgressReviewSettings,
+  progressReviewSettings,
+} from "./progress-review-config.ts";
 
 import {
   processSettings,
@@ -267,6 +273,8 @@ export interface MachineConfig {
   load: LoadSettings;
   /** Whether pickups start in the declared-priorities ranking's order (`priorities`); off when absent. */
   priorities?: PrioritiesSettings;
+  /** Whether the owner host runs the progress review, how often, and its review policy (`progress_review`); off when absent. */
+  progressReview?: ProgressReviewSettings;
   /** The share of each rate-limit window, a tracker's or the forge's, the tick's own calls may use (`outbound_share`, or its older name `tracker_share`); `DEFAULT_DISPATCHER_SHARE` when absent. */
   outboundShare?: number;
   /** The checks the tick runs on each account before a stage that needs them (`preflight`); `[tracker]` when absent. */
@@ -322,6 +330,7 @@ const TOP_KEYS = [
   "local_loop",
   "load",
   "priorities",
+  "progress_review",
   "outbound_share",
   "tracker_share",
   "preflight",
@@ -602,6 +611,7 @@ function hostPolicies(
     | "load"
     | "steward"
     | "priorities"
+    | "progressReview"
     | "outboundShare"
     | "preflight"
     | "notSettled"
@@ -615,6 +625,8 @@ function hostPolicies(
   if (!steward.ok) return steward;
   const priorities = prioritiesSettings(top.priorities);
   if (!priorities.ok) return priorities;
+  const review = progressReviewSettings(top.progress_review);
+  if (!review.ok) return review;
   const tracker = trackerSettings(top);
   if (!tracker.ok) return tracker;
   const redrive = redriveSettings(top);
@@ -628,6 +640,7 @@ function hostPolicies(
     load: host.value,
     steward: steward.value,
     priorities: priorities.value,
+    progressReview: review.value,
   });
 }
 

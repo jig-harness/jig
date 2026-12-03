@@ -404,6 +404,46 @@ changes are marked **Breaking** and say what a consumer changes.
 - M0's skill-invocation fallback gate recognizes generated-file exemption banners
   within the first 5 lines after a leading frontmatter block of any length.
 
+## [0.355.0] - 2026-12-03
+
+### Added
+
+- The progress review, as a trial behind the host's opt-in: with
+  `progress_review.enabled` in the machine file, the owner host's tick
+  reviews each owned repository after its priorities ranking, from what the
+  tick already read, and keeps its findings in the dispatcher's state
+  database. Every report lists all known Urgent issues and says the reading
+  was incomplete, since the tick reads the pickup queue and its ancestors; Urgent work and epics with no movement past the host's
+  no-movement threshold are findings only when the readings behind them
+  are complete; and the epics-in-flight measure recommends fewer epics in
+  progress when they exceed twice those closed in the trailing 28 days,
+  never below 3. An unchanged input reuses the last review's output. The
+  review proposes only: it never picks, starts, answers, re-ranks, files,
+  changes a priority or changes configuration. A review that is due and
+  within the hour's cap reads the epics in progress and those closed in the
+  trailing 28 days through the tracker; a failed read is partial and makes
+  no epics-in-flight finding
+  ([CONFIGURATION.md](plugin/CONFIGURATION.md#the-machines-dispatch-file)).
+- `priorities.ts review` runs the same review on demand, says when it reused
+  an unchanged input's output, reviews again with `--fresh` within the same
+  hourly cap, and takes a pass's judgment findings and file drafts with
+  `--submit`, each checked against the closed finding kinds and the review
+  it was made from.
+- The records registry names the review's tables: `progress_review_run`,
+  `progress_review_finding` and `file_draft`.
+
+## [0.354.1] - 2026-12-03
+
+### Fixed
+
+- After a base merge, refresh JavaScript workspace members from the enclosing workspace root so a nested lockfile cannot trigger a standalone install that fails to resolve workspace or catalog dependencies. Independent nested projects still use their own lockfiles.
+
+## [0.354.0] - 2026-12-03
+
+### Added
+
+- The steward can propose releasing a clean pickup claim after an immediate startup or transient tool failure with the existing `settle` remit. Add `retry-followup` to the host's `steward.remit` to allow a bounded extra follow-up after a transient failure. The dispatcher checks current evidence before applying either proposal and frames a need at attended autonomy.
+
 ## [0.353.2] - 2026-12-03
 
 ### Fixed
@@ -12626,7 +12666,10 @@ warns.**
 - First packaged release of the `resolve-review-comments` skill, installed per
   worktree from a pinned release.
 
-[Unreleased]: https://github.com/jig-harness/jig/compare/v0.353.2...HEAD
+[Unreleased]: https://github.com/jig-harness/jig/compare/v0.355.0...HEAD
+[0.355.0]: https://github.com/jig-harness/jig/compare/v0.354.1...v0.355.0
+[0.354.1]: https://github.com/jig-harness/jig/compare/v0.354.0...v0.354.1
+[0.354.0]: https://github.com/jig-harness/jig/compare/v0.353.2...v0.354.0
 [0.353.2]: https://github.com/jig-harness/jig/compare/v0.353.1...v0.353.2
 [0.353.1]: https://github.com/jig-harness/jig/compare/v0.353.0...v0.353.1
 [0.353.0]: https://github.com/jig-harness/jig/compare/v0.352.1...v0.353.0

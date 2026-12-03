@@ -46,7 +46,8 @@ it, are in [the steward records chapter](../../protocol/steward-records.md).
 | `need` | `target`, `act`, `ask` | A need in the digest's `needs` (one with no framing) stays a person's: frame one sentence asking for the action. A target in `framed` already carries its decision; leave it, a record for it is refused |
 | `facet` | `target`, `facet`, `value` | The digest backlog offers a `facet` member for the issue key in `target` and lists the proposed facet in that member's `facts`. Explain the value from the work's evidence. |
 | `order` | `targets` | These items are tied: in the digest's queue, equal on every ranking key (priority, unblocking, epic order, size and the exact creation time, so two items filed seconds apart are not tied). The digest's queue shows priority, size and creation time; the tick also checks unblocking and epic order, which it does not show. `targets` lists their issue keys in the desired order. Propose none the digest's `refused` list names with the same targets |
-| `settle` | `action`, `target`, `pr` | When `remit` includes `settle`, name a stalled pickup in the judgment backlog. Use `link` with `PR #N` from its pull request evidence or `release` with null when its claim appears stale. The tick checks current evidence and keeps the reason on the host |
+| `settle` | `action`, `target`, `pr` | When `remit` includes `settle`, name a stalled pickup in the judgment backlog. Use `link` with `PR #N` from its pull request evidence or `release` with null when its claim appears stale. For a `pickup-ended` member, propose only `release` after an immediate startup or transient tool failure. The tick verifies this host made the current claim, no live holder or linked open pull request exists, and the worktree is clean with zero unpushed commits |
+| `retry-followup` | `target`, `record` | When `remit` includes `retry-followup`, name a `followup-failed` member as `PR #N` and copy its launch record ID. Propose it for an explicit transient forge, CLI or network failure after routine recovery stops. The tick checks the failed run and its marker, confirms the PR is merged and has no hold, completion or live follow-up, and allows one extra attempt per PR |
 | `cause` | `record`, `cause`, `summary` | A run ended without a closing report: `record` is its launch id in `unreported`; say why it fell short and what it had got to, from its excerpt and output |
 
 The tick refuses an `order` whose targets are not all in the queue it wants,
@@ -67,6 +68,13 @@ tick records it as the run's closing report, `by: steward`.
 for a spent recovery budget and say what the evidence could not settle.
 A question with no recommended option stays a need, with a one-sentence ask.
 Use only the digest's own targets and record ids. Submit at most 100 records.
+
+The tick keeps `settle` and `retry-followup` reasons on the host. An
+`attended` repository autonomy ceiling turns a proposal into a framed need
+for a person.
+For a failed pickup or follow-up, use the target's `recovery` evidence to
+identify the failure and launch. Check the workspace and linked pull requests
+for a release, and the merge, labels and claim marker for a retry.
 
 A `priority` value is an integer: 1 urgent, 2 high, 3 medium or 4 low.
 For `type` and `size`, use a canonical value from the repository's label

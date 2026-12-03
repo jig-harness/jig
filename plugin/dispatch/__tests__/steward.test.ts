@@ -7,6 +7,7 @@ import {
   rearmableBySteward,
   stewardBudgetSpent,
   type BacklogMember,
+  memberKey,
 } from "../lib/steward.ts";
 import {
   keepStewardRun,
@@ -228,6 +229,66 @@ describe("steward boundaries", () => {
       closeStateDb(root);
       rmSync(root, { force: true, recursive: true });
     }
+  });
+  test("follow-up retry submission binds both the pull request and launch to the enabled digest", () => {
+    const root = mkdtempSync(join(tmpdir(), "steward-followup-submit-"));
+    try {
+      const digest: StewardDigest = {
+        version: 1,
+        repo: "example/repo",
+        drives: [],
+        queue: [],
+        needs: [],
+        passes: [],
+        failures: [],
+        load: null,
+        backlog: [
+          {
+            kind: "followup-failed",
+            target: "PR #7",
+            facts: "failed launch",
+            record: "failed-run",
+          },
+        ],
+      };
+      const retry = {
+        kind: "retry-followup",
+        target: "PR #7",
+        record: "failed-run",
+        reason: "a timeout",
+      };
+      keepStewardRun("disabled", digest, 0, root);
+      keepStewardRun(
+        "enabled",
+        { ...digest, remit: ["retry-followup"] },
+        0,
+        root,
+      );
+      expect(submitStewardRecords("disabled", [retry], root).ok).toBe(false);
+      for (const invalid of [
+        { ...retry, target: "PR #8" },
+        { ...retry, record: "earlier-run" },
+        { ...retry, marker: 19 },
+      ])
+        expect(submitStewardRecords("enabled", [invalid], root).ok).toBe(false);
+      expect(stewardRecords(digest.repo, root)).toEqual([]);
+      expect(submitStewardRecords("enabled", [retry], root)).toEqual({
+        ok: true,
+        value: "submitted",
+      });
+    } finally {
+      closeStateDb(root);
+      rmSync(root, { force: true, recursive: true });
+    }
+  });
+
+  test("enabling a recovery makes a judged stop a new member", () => {
+    const stop: BacklogMember = {
+      kind: "followup-failed",
+      target: "PR #7",
+      facts: "failed launch",
+    };
+    expect(memberKey({ ...stop, recovery: true })).not.toBe(memberKey(stop));
   });
   test("human stops, held work and registry parks cannot be rearmed", () => {
     const pr = {

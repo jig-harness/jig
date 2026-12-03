@@ -24,6 +24,10 @@ import { projectStewardNeed } from "./steward-needs.ts";
 import { resumeSteward } from "./steward-resume.ts";
 import { applyStewardSettle, replaySettle } from "./steward-settle.ts";
 import {
+  applyStewardRetryFollowup,
+  replayRetryFollowup,
+} from "./steward-retry-followup.ts";
+import {
   claimStewardRecord,
   markStewardEffect,
   readStewardDigest,
@@ -513,6 +517,7 @@ function availableForApply(
   return (
     kept.value.kind === "need" ||
     replaySettle(kept) ||
+    replayRetryFollowup(kept) ||
     availableRecord(state, kept)
   );
 }
@@ -531,6 +536,7 @@ async function applyRecord({
     kept.value.kind === "resume" ||
     kept.value.kind === "facet" ||
     kept.value.kind === "settle" ||
+    kept.value.kind === "retry-followup" ||
     kept.value.kind === "cause"
   )
     return applyOrdinaryRecord({
@@ -574,6 +580,8 @@ async function applyOrdinaryRecord({
       return applyFacet(state, observation, kept, kept.value, digest);
     case "settle":
       return applyStewardSettle(state, observation, kept, kept.value, digest);
+    case "retry-followup":
+      return applyStewardRetryFollowup(state, observation, kept, digest);
     case "cause":
       return applyStewardCause(state, observation, kept, kept.value);
     default:

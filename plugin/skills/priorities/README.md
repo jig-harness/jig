@@ -33,6 +33,15 @@ shortlist those give beside what it actually started.
   file, which never goes into a pull request.
 - **Asks work-batch** which issues may be batched, through its eligibility
   mode, instead of keeping its own rules.
+- **Reviews progress** on demand, the same review the owner host's tick
+  runs on a schedule when its machine file enables `progress_review` (a
+  trial, off by default): every known Urgent issue, or a mark that the
+  reading was incomplete; Urgent work and epics with no movement past the
+  host's threshold, judged only from complete readings; and a
+  recommendation to finish epics before opening more when the epics in
+  progress exceed twice those closed in the last 28 days (never below 3).
+  An unchanged input reuses the last output and says so. It proposes
+  findings and file drafts; it never files, re-ranks or starts anything.
 
 It never starts work and never edits a tracker's Priority field. The
 dispatcher reports the shortlist beside what it started, and starts its

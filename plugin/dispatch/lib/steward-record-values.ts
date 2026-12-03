@@ -45,7 +45,7 @@ export const STEWARD_COMMON_FIELDS = {
   reason: {
     type: "string",
     meaning:
-      "Why the steward proposes the record, in its own words. A settle reason stays in the host's state database. Other records may carry it beside a framed need's ask, on a facet's proposal comment, or on a re-arm's receipt. The steward writes it after reading untrusted evidence, so a program never acts on it.",
+      "Why the steward proposes the record, in its own words. Settle and retry-followup reasons stay in the host's state database. Other records may carry it beside a framed need's ask, on a facet's proposal comment, or on a re-arm's receipt. The steward writes it after reading untrusted evidence, so a program never acts on it.",
   },
 } as const satisfies Readonly<Record<string, StewardField>>;
 
@@ -167,7 +167,7 @@ export const STEWARD_RECORD_KINDS = {
   },
   settle: {
     meaning:
-      "Propose linking a stalled pickup to an open pull request or releasing a stale claim. The tick checks the host remit, repository autonomy and current evidence before changing tracker state. The reason is kept on the host.",
+      "Propose linking a stalled pickup to an open pull request or releasing a stale claim. A pickup-ended claim can be released after a verified startup or transient tool failure. The tick checks the host remit, repository autonomy and current evidence before changing tracker state. The reason is kept on the host.",
     fields: {
       action: {
         type: "string",
@@ -176,12 +176,26 @@ export const STEWARD_RECORD_KINDS = {
       target: {
         type: "string",
         meaning:
-          "The item key of a stalled pickup in the digest's judgment backlog.",
+          "The item key of a stalled pickup, or for release only, a pickup-ended claim in the digest's judgment backlog.",
       },
       pr: {
         type: "string or null",
         meaning:
           "For a link, a pull request in the target's digest evidence, as `PR #<number>`. For a release, null.",
+      },
+    },
+  },
+  "retry-followup": {
+    meaning:
+      "Propose one extra follow-up for a merged pull request after routine recovery stops. The tick checks the host remit and repository autonomy, the ended launch's transient tool failure, the current claim marker, merge and label state, live holders and retry budget before releasing the marker. It keeps the reason on the host.",
+    fields: {
+      target: {
+        type: "string",
+        meaning: "The failed follow-up in the digest, as `PR #<number>`.",
+      },
+      record: {
+        type: "string",
+        meaning: "The failed follow-up's launch record from the digest.",
       },
     },
   },

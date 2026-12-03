@@ -1,7 +1,7 @@
 ---
 name: priorities
-description: "Change what a repository or host declares as its priorities: validate a priorities/v1 record, prepare a record change as a pull request plan or a host weights or individual priorities file change as a local diff, and show how the dispatcher's shortlist would move. Never starts work or edits tracker Priority. Not for starting work (use do-item) or commanding stations (use operator)."
-argument-hint: "[validate | weights | shortlist | the change you want]"
+description: "Change what a repository or host declares as its priorities: validate a priorities/v1 record, prepare a record change as a pull request plan or a host weights or individual priorities file change as a local diff, show how the dispatcher's shortlist would move, or run the progress review (review mode). Never starts work or edits tracker Priority. Not for starting work (use do-item) or commanding stations (use operator)."
+argument-hint: "[validate | weights | shortlist | review | the change you want]"
 disable-model-invocation: true
 ---
 
@@ -119,3 +119,55 @@ It passes the issues in `issues.json` (a JSON array in pool form, as
 `/jig:work-batch` documents) to work-batch's eligibility mode and prints
 its verdicts. Report them; hand any
 batch to `/jig:work-batch`.
+
+## Review progress
+
+The progress review reads a mechanical digest of the repository's work and
+proposes findings; the tick or a person acts on them. It is a trial: the
+owner host's tick runs it on a schedule only where the machine file sets
+`progress_review.enabled`
+([CONFIGURATION.md](../../CONFIGURATION.md#the-machines-dispatch-file)), and
+this mode runs the same review on demand:
+
+```sh
+bun --no-env-file --config="<skill-dir>/../../dispatch/bunfig.toml" "<skill-dir>/scripts/priorities.ts" review [--repo owner/name] [--fresh] [--epics <epics.json>] [--json]
+```
+
+It reads the dispatcher's newest ranking on this host (the tracker snapshot
+the tick read) and the line's records, and sends no outside call. Its report
+names each input as complete or partial with when it was read, lists every
+known Urgent issue (marked `Urgent: reading incomplete`: the snapshot is the
+pickup queue and its ancestors, so it never proves the repository has no
+other), and the findings it computed: `urgent` for
+Urgent work with no movement past the host's no-movement threshold,
+`progress` for each epic, and `epics-in-flight` when `--epics` names a
+complete reading (`{"inProgress": [...], "closed28": [...], "readAt":
+"...", "complete": true}`, gathered through the tracker skills) whose epics
+in progress exceed the host's threshold. Partial data never supports a
+finding that something did not happen. An unchanged input reuses the last
+review's output and says so; `--fresh` reviews again, within the host's cap
+of reviews in a rolling hour. Exit 0 for a review made or reused, 1 when
+none ran (no ranking yet, the hour's cap spent, the deadline passed).
+
+Read the digest (`--json` prints it beside the report, as `digest`; `null` when the review failed or did not run) and propose the judgment findings it supports:
+`repeated-hold` (a hold class that recurs, its remedy and an existing issue
+or a file draft), `idle-capacity`, `scope-growth` and `decision-owed`, each
+with the facts [the design](https://github.com/jig-harness/jig/blob/main/design/priorities-and-overview.md#progress-review-proposals-after-mechanical-facts)
+lists. Write them to a JSON file, `{"inputRevision": "...", "findings":
+[...], "drafts": [...], "covers": [...]}`, the file and each finding naming
+the review's `inputHash` as its `inputRevision`, and submit it. `covers` lists the judgment kinds you judged
+whole: an open finding of a covered kind that the submission no longer
+makes is resolved, and only when the review's tracker, launch and needs
+inputs were complete. Submitting a finding of a kind does not cover it; a
+kind `covers` leaves out stays as it is:
+
+```sh
+bun --no-env-file --config="<skill-dir>/../../dispatch/bunfig.toml" "<skill-dir>/scripts/priorities.ts" review --submit <findings.json> [--repo owner/name]
+```
+
+It refuses the whole submission when a finding is not one of the closed
+kinds or lacks a fact, is a kind the review computes itself, the file or a
+finding was made from an earlier input, a finding names a target the review
+did not read or links a draft proposed for another finding, or a draft lacks
+its taxonomy, priority, duplicate and scope checks, or one of them did not pass. A draft is a record, not
+an issue: never file it, change a priority or start work from a finding.

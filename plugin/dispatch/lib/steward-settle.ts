@@ -1,4 +1,5 @@
 /** The steward proposes a settlement. The tick checks ownership and reads the evidence it acts on. */
+import { holderOf } from "../../gc/kinds/worktree-git.ts";
 import { isRecord } from "../../shared/guards.ts";
 import { failed, ok, type Outcome } from "../../shared/outcome.ts";
 import { localWriter } from "../../shared/records/writer.ts";
@@ -8,10 +9,7 @@ import {
   readClaimOutcome,
 } from "../../skills/do-item/scripts/lib/claim-marker.ts";
 import { claimSettingsOf } from "../../skills/do-item/scripts/lib/claim-settings.ts";
-import {
-  bodyLinker,
-  hasPullAssociation,
-} from "../../skills/do-item/scripts/lib/linked-pr.ts";
+import { bodyLinker } from "../../skills/do-item/scripts/lib/linked-pr.ts";
 import type {
   CanonicalState,
   CommentFact,
@@ -22,7 +20,7 @@ import { parseTrackerLabels } from "../../shared/tracker-labels.ts";
 import { timeLeftMs, type ApplyState } from "./actions/launch.ts";
 import { pickupClaimed } from "./actions/pickup-hold.ts";
 import { boundedGit } from "./bounded-git.ts";
-import { ghJson } from "./forge.ts";
+import { ghJson, openPullRequests } from "./forge.ts";
 import { holding } from "./holding.ts";
 import { holdsItem, pickupItems } from "./launch-pickups.ts";
 import type { ReadRecord } from "./launches.ts";
@@ -33,7 +31,16 @@ import { readFailureOf } from "./read-failures.ts";
 import type { SessionsReport } from "./runtime/port.ts";
 import { heldTo, type TickBound } from "./sources/bounded.ts";
 import { releaseRecord, startState } from "./station-ports.ts";
-import { needFacts } from "./steward-backlog.ts";
+import { matchingSettlement } from "./steward-settle-match.ts";
+import {
+  claimPullFault,
+  freshPullFault,
+  releaseLinkFault,
+} from "./steward-settle-pulls.ts";
+import {
+  safeTrees,
+  type SettlementTreeReaders,
+} from "./steward-settle-trees.ts";
 import {
   takeStewardRecord,
   stewardRecords,
@@ -46,7 +53,6 @@ import { failureText } from "./text.ts";
 import { readSessions, type RepoObservation } from "./tick-observe.ts";
 import { lowBudget } from "./tick-reads.ts";
 import type { Action } from "./types.ts";
-import { workLinks } from "./work-links.ts";
 type Settle = Extract<StewardRecord, { kind: "settle" }>;
 type Rejected = "refused" | "merged" | "unreadable";
 type Checked<T> = Outcome<T, Rejected>;
@@ -71,18 +77,21 @@ interface Move {
   checks: string;
   association?: string;
   release?: string[];
+  /** Evidence read again as the last check before the state move. */
+  confirm?: () => Promise<Checked<null>>;
 }
-interface SettleReaders {
+interface SettleReaders extends SettlementTreeReaders {
   forge: typeof ghJson;
-  tree: typeof readPickupTree;
+  openPulls: typeof openPullRequests;
   sessions: typeof readSessions;
-  branch: typeof boundedGit;
 }
 const readers: SettleReaders = {
   forge: ghJson,
+  openPulls: openPullRequests,
   tree: readPickupTree,
   sessions: readSessions,
   branch: boundedGit,
+  holder: holderOf,
 };
 function repoOf(p: unknown): string | undefined {
   return isRecord(p) && isRecord(p.repo) && typeof p.repo.full_name === "string"
@@ -101,6 +110,22 @@ function readForge(o: RepoObservation, bound: TickBound, read: SettleReaders) {
           repo.path,
           Math.max(1, Math.ceil((bound.deadline - currentMs()) / 1000)),
           repo.slug,
+        ),
+      bound,
+    );
+}
+function readOpenPulls(
+  o: RepoObservation,
+  bound: TickBound,
+  read: SettleReaders,
+) {
+  return () =>
+    heldTo(
+      () =>
+        read.openPulls(
+          o.opened.repo.slug,
+          { labels: true, closingReferences: true },
+          Math.max(1, Math.ceil((bound.deadline - currentMs()) / 1000)),
         ),
       bound,
     );
@@ -204,32 +229,6 @@ async function link(
     association: url,
   });
 }
-function releaseLinkFault(o: RepoObservation, key: string): string | null {
-  const { linkTexts, openReadable } = o.forge;
-  const { keys, branchPattern } = o.join;
-  if (!openReadable || linkTexts === undefined || keys === null)
-    return "the open pull requests and their issue links did not read in full";
-  const links = workLinks(linkTexts, {
-    keys,
-    branchPattern,
-    repository: o.opened.repo.slug,
-    issueRepository: o.tracked.issueRepository,
-  });
-  const prs = links.prsOf(key);
-  if (prs === null)
-    return `whether an open pull request carries ${key} is unknown`;
-  const referenced = linkTexts.find((pr) =>
-    bodyLinker(key, {
-      repository: o.opened.repo.slug,
-      keySource: keys.source,
-      trackerRepository: o.tracked.issueRepository ?? undefined,
-    })(pr.body),
-  );
-  const number = prs[0]?.number ?? referenced?.number;
-  return number === undefined
-    ? null
-    : `open pull request #${number} carries ${key}`;
-}
 function latestClaimMarker(comments: readonly CommentFact[], issue: Issue) {
   const author = normalize(issue.assignee);
   if (!author) return null;
@@ -277,23 +276,6 @@ function claimLaunches(
       holdsItem(record, key),
   );
 }
-function cleanTrees(
-  paths: Set<string>,
-  bound: TickBound,
-  read: SettleReaders,
-): string | null {
-  if (paths.size === 0) return "the claim's working tree could not be found";
-  for (const path of paths) {
-    // A settlement releases a claim, so unlike ordinary relaunch recovery it
-    // must account for untracked work too.
-    const tree = read.tree(path, bound.deadline, true);
-    if (tree.kind === "unread")
-      return `the claim's tree did not read: ${tree.why}`;
-    if (tree.unpushed > 0) return "the claim's tree has unpushed commits";
-    if (tree.uncommitted > 0) return "the claim's tree has uncommitted changes";
-  }
-  return null;
-}
 function releaseDestination(
   o: RepoObservation,
   tracker: Tracker,
@@ -324,6 +306,22 @@ function launchAttests(
     updatedAt <= parseMs(latest.state.exit.at)
   );
 }
+/** A recovery relaunch kept the claim of its source. Follow that chain back to the original claim. */
+function originalClaim(
+  latest: ReadRecord | undefined,
+  launches: readonly ReadRecord[],
+): ReadRecord | undefined {
+  let current = latest;
+  while (current?.record.relaunchOf !== undefined) {
+    const { relaunchOf, createdAt } = current.record;
+    current = launches.find(
+      ({ record }) =>
+        record.id === relaunchOf &&
+        parseMs(record.createdAt) < parseMs(createdAt),
+    );
+  }
+  return current;
+}
 function claimBranch(
   o: RepoObservation,
   issue: Issue,
@@ -333,20 +331,25 @@ function claimBranch(
   const latest = launches.toSorted((a, b) =>
     b.record.createdAt.localeCompare(a.record.createdAt),
   )[0];
+  const claim = originalClaim(latest, launches);
   const marker = latestClaimMarker(comments, issue);
   const updatedAt =
     issue.updatedAt === undefined ? Number.NaN : parseMs(issue.updatedAt);
   if (
     marker !== null &&
     !marker.local &&
-    (latest === undefined || marker.at >= parseMs(latest.record.createdAt))
+    (claim === undefined || marker.at >= parseMs(claim.record.createdAt))
   )
     return refuse("a more recent claim marker names another host");
   if (
-    latest !== undefined &&
-    launchAttests(latest, issue, o.opened.section.identity, updatedAt)
+    claim !== undefined &&
+    launchAttests(claim, issue, o.opened.section.identity, updatedAt)
   )
-    return ok(latest.record.workspace?.branch ?? null);
+    return ok(
+      latest?.record.workspace?.branch ??
+        claim.record.workspace?.branch ??
+        null,
+    );
   if (
     marker?.local === true &&
     marker.branch !== null &&
@@ -357,54 +360,6 @@ function claimBranch(
   return refuse(
     "the current claim could not be tied to a launch or marker from this host",
   );
-}
-function checkClaimBranch(
-  paths: ReadonlySet<string>,
-  branch: string,
-  bound: TickBound,
-  read: SettleReaders,
-): Checked<null> {
-  let failure: string | undefined;
-  for (const path of paths) {
-    const current = read.branch(
-      path,
-      ["branch", "--show-current"],
-      bound.deadline,
-    );
-    if (!current.ok) failure ??= current.why;
-    else if (current.stdout.trim() === branch) return ok(null);
-  }
-  return failure === undefined
-    ? refuse("the recorded claim branch is not checked out")
-    : failed("unreadable", `the claim branch did not read: ${failure}`);
-}
-function safeTrees(
-  sessions: Extract<SessionsReport, { ok: true }>,
-  launches: ReadRecord[],
-  key: string,
-  branch: string | null,
-  bound: TickBound,
-  read: SettleReaders,
-): Checked<null> {
-  const paths = new Set(
-    launches.flatMap(({ record }) =>
-      record.workspace === null ? [] : [record.workspace.path],
-    ),
-  );
-  for (const workspace of sessions.workspaces) {
-    if (workspace.items.includes(key) || workspace.branch === branch)
-      paths.add(workspace.path);
-  }
-  const held = holding(sessions, (workspace) => paths.has(workspace.path));
-  if (held.kind !== "free")
-    return refuse("a session holds the claim's work or could not be ruled out");
-  if (branch !== null) {
-    const checked = checkClaimBranch(paths, branch, bound, read);
-    if (!checked.ok) return checked;
-  }
-  const treeFault = cleanTrees(paths, bound, read);
-  if (treeFault !== null) return refuse(treeFault);
-  return ok(null);
 }
 async function release(
   state: ApplyState,
@@ -419,7 +374,7 @@ async function release(
   const to = releaseDestination(o, tracker, issue);
   if (to === null)
     return refuse("the repository does not name a usable pickup start state");
-  const noPr = releaseLinkFault(o, issue.identifier);
+  const noPr = releaseLinkFault(o, issue.identifier, o.forge.linkTexts);
   if (noPr !== null) return refuse(noPr);
   // The digest retains a target-specific forge search. The ordinary open-PR
   // listing cannot see a handoff PR that was not linked by its body.
@@ -440,20 +395,30 @@ async function release(
     (signal) => tracker.issueComments(issue.identifier, signal),
     bound,
   );
-  const associated = o.forge.linkTexts?.find((pr) =>
-    comments.some(
-      (c) =>
-        (c.trusted || c.self === true) &&
-        hasPullAssociation(c.body, o.opened.repo.slug, pr.number),
-    ),
-  );
-  if (associated !== undefined)
-    return refuse(
-      `open pull request #${associated.number} carries ${issue.identifier}`,
-    );
+  const noAssociation = claimPullFault(o, issue.identifier, o.forge.linkTexts, {
+    comments,
+    branches: new Set(),
+  });
+  if (noAssociation !== null) return refuse(noAssociation);
   const branch = claimBranch(o, issue, launches, comments);
   if (!branch.ok) return branch;
-  const clean = safeTrees(
+  const claim = {
+    comments,
+    branches: new Set(
+      [
+        branch.value,
+        ...launches.map(({ record }) => record.workspace?.branch),
+      ].filter((name) => typeof name === "string"),
+    ),
+  };
+  const noBranchPull = claimPullFault(
+    o,
+    issue.identifier,
+    o.forge.linkTexts,
+    claim,
+  );
+  if (noBranchPull !== null) return refuse(noBranchPull);
+  const clean = await safeTrees(
     sessions,
     launches,
     issue.identifier,
@@ -465,37 +430,18 @@ async function release(
   return ok({
     to,
     checks:
-      "The claim came from this host. No session held its work, no open pull request carried it, and its tree held no unpushed commit or uncommitted changes.",
+      "The claim came from this host. No session or process held its work, no open pull request carried it, and its tree held no unpushed commit or uncommitted changes.",
+    confirm: () =>
+      freshPullFault(o, issue.identifier, claim, readOpenPulls(o, bound, read)),
     release: launches
       .filter(({ state }) => state.kind === "ended")
       .map(({ record }) => record.id),
   });
 }
-function stall(actions: readonly Action[], target: string): Action | undefined {
-  return actions.find(
-    (a) => a.stage === "notify" && a.cause === "stalled" && a.target === target,
-  );
-}
 function projectNeed(action: Action, reason: string): void {
   action.evidence.settleNeed = reason;
   if (!action.reason.includes(reason))
     action.reason += ` Settlement needs a person. ${reason}`;
-}
-function matchesStall(
-  o: RepoObservation,
-  digest: StewardDigest,
-  key: string,
-): Action | undefined {
-  const current = stall(o.opened.report.actions, key);
-  return current !== undefined &&
-    digest.backlog?.some(
-      (member) =>
-        member.kind === "stalled" &&
-        member.target === key &&
-        member.facts === needFacts(current),
-    )
-    ? current
-    : undefined;
 }
 function report(o: RepoObservation, record: Settle, reason: string): void {
   o.opened.report.unplaced.push({
@@ -645,6 +591,32 @@ function destination(t: Tracker, m: Move, i: Issue): Checked<string> {
       )
     : ok(to);
 }
+/** The claim, its holders and the move's own evidence, read again before the write. */
+async function stillSettles(
+  state: ApplyState,
+  o: RepoObservation,
+  target: string,
+  tracker: Tracker,
+  bound: TickBound,
+  read: SettleReaders,
+  issue: Issue,
+  move: Move,
+): Promise<Checked<null>> {
+  const fresh = await checkedClaim(state, o, tracker, target, bound);
+  if (!fresh.ok) return fresh;
+  if (!sameIssue(issue, fresh.value))
+    return refuse("the item changed while the tick checked the settlement");
+  const sessions = await freeSessions(
+    state,
+    o,
+    target,
+    bound,
+    read,
+    "a session started while the tick checked the settlement",
+  );
+  if (!sessions.ok) return sessions;
+  return (await move.confirm?.()) ?? ok(null);
+}
 async function checkedMove(
   state: ApplyState,
   o: RepoObservation,
@@ -681,19 +653,17 @@ async function checkedMove(
   if (!move.ok) return move;
   const to = destination(tracker, move.value, issue.value);
   if (!to.ok) return to;
-  const fresh = await checkedClaim(state, o, tracker, record.target, bound);
-  if (!fresh.ok) return fresh;
-  if (!sameIssue(issue.value, fresh.value))
-    return refuse("the item changed while the tick checked the settlement");
-  const freshSessions = await freeSessions(
+  const still = await stillSettles(
     state,
     o,
     record.target,
+    tracker,
     bound,
     read,
-    "a session started while the tick checked the settlement",
+    issue.value,
+    move.value,
   );
-  if (!freshSessions.ok) return freshSessions;
+  if (!still.ok) return still;
   return ok({ move: move.value, issue: issue.value, to: to.value });
 }
 interface Settlement {
@@ -856,7 +826,7 @@ export async function applyStewardSettle(
           bound,
         };
   if (context !== null && !(await reconcile(context))) return;
-  const action = matchesStall(o, digest, record.target);
+  const action = matchingSettlement(state, o, digest, record);
   if (action === undefined || policyNeedsPerson(state, o, kept, record, action))
     return;
   if (context !== null) await applyMove(context, action, digest, read);

@@ -92,6 +92,9 @@ function followupFailedFacts(action: NeedAction): StationFacts | null {
     : {
         kind: "followup-failed",
         pr,
+        ...(evidence.retryFollowupNeed === true
+          ? { retryFollowupNeed: true }
+          : {}),
         record: text(evidence, "record"),
         marker: count(evidence, "marker"),
         question: text(evidence, "question"),
@@ -147,6 +150,9 @@ function pickupEndedFacts(
     : {
         kind: "pickup-ended",
         item: action.target,
+        ...(typeof action.evidence.settleNeed === "string"
+          ? { settleNeed: action.evidence.settleNeed }
+          : {}),
         record,
         ended: text(action.evidence, "ended"),
         carriedBy: ctx.carriedBy(action.target),

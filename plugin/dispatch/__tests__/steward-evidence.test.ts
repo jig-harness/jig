@@ -164,6 +164,86 @@ describe("the steward's target evidence", () => {
     expect(evidence[0]?.checks.ok).toBe(false);
   });
 
+  test("retains startup and follow-up retry evidence when optional reads run out", async () => {
+    const records = [
+      {
+        record: {
+          id: "pickup",
+          repo: "acme/repo",
+          item: "#7",
+          action: "pickup",
+          createdAt: "2026-01-01",
+        },
+        state: { kind: "ended", exit: { startup: "quota" } },
+        result: null,
+      },
+      {
+        record: {
+          id: "followup",
+          repo: "acme/repo",
+          pr: 8,
+          action: "followup",
+          createdAt: "2026-01-02",
+        },
+        state: { kind: "ended", exit: {} },
+        result: "failed",
+        report: {
+          by: "agent",
+          report: {
+            cause: "tool-failed",
+            concluded: "The forge request timed out.",
+          },
+        },
+      },
+      {
+        // A newer pass of another stage does not hide the failed follow-up.
+        record: {
+          id: "drive",
+          repo: "acme/repo",
+          pr: 8,
+          action: "drive",
+          createdAt: "2026-01-03",
+        },
+        state: { kind: "ended", exit: {} },
+        result: null,
+      },
+    ] as unknown as ReadRecord[];
+    const observation = {
+      opened: {
+        repo: { slug: "acme/repo" },
+        report: { actions: [] },
+      },
+      drives: [],
+      forge: {
+        merged: [
+          {
+            number: 8,
+            mergedAt: "2026-01-02",
+            labels: [],
+            markers: [
+              { id: 12, trusted: false },
+              { id: 13, trusted: true },
+            ],
+          },
+        ],
+      },
+    } as unknown as RepoObservation;
+    const evidence = await collectStewardEvidence(
+      records,
+      observation,
+      [],
+      () => 0,
+    );
+    expect(evidence.map(({ recovery }) => recovery)).toEqual([
+      {
+        record: "followup",
+        failure: "transient-tool",
+        merged: { at: "2026-01-02", labels: [], trustedMarkers: [13] },
+      },
+      { record: "pickup", failure: "startup" },
+    ]);
+  });
+
   test.each([
     ["low starting budget", 20, 0],
     ["proposal verification spent the available budget", 505, 5],

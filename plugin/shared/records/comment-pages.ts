@@ -147,15 +147,16 @@ async function readPage(
   return parsePage(read, page);
 }
 
-/** Every page of `target`'s listing; `null` when it runs past `MAX_PAGES`. */
+/** Every page of `target`'s listing, or `null` when it runs past the page ceiling. */
 async function walkPages(
   deps: PageReads,
   target: PagedListing,
   deadline: Deadline,
   began: number,
+  maxPages = MAX_PAGES,
 ): Promise<Outcome<unknown[], "unreadable"> | null> {
   const comments: unknown[] = [];
-  for (let page = 1; page <= MAX_PAGES; page++) {
+  for (let page = 1; page <= maxPages; page++) {
     const listed = await readPage(deps, target, page, deadline, began);
     if (!listed.ok) return listed;
     comments.push(...listed.value);
@@ -175,10 +176,14 @@ export function commentPages(
   return async (
     target: { repo: string; number: number },
     deadline: Deadline = {},
+    maxPages?: number,
   ): Promise<Outcome<unknown[], "unreadable">> => {
     // A `{owner}/{repo}` placeholder names the checkout, which the page cache's
     // named scope does not resolve; the plain read does.
-    if (deps.ghCacheDir() === null || target.repo.includes("{"))
+    if (
+      maxPages === undefined &&
+      (deps.ghCacheDir() === null || target.repo.includes("{"))
+    )
       return deps.plain(target, deadline);
     const began = currentMs();
     const walked = await walkPages(
@@ -186,8 +191,14 @@ export function commentPages(
       { ...target, resource: "issues" },
       deadline,
       began,
+      maxPages,
     );
     if (walked !== null) return walked;
+    if (maxPages !== undefined)
+      return failed(
+        "unreadable",
+        `the issue comments fill ${maxPages} pages, so the listing could not be shown complete`,
+      );
     const left = allowanceLeft(deadline, began);
     if (left !== null && left <= 0) return passed();
     return deps.plain(
