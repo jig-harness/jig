@@ -257,6 +257,24 @@
       "dispatch/lib/allocation-store.ts",
       "allocation_ranking",
       "A repository's newest report-only ranking: the ranker's input and output and each item's lane and owners, replaced by each tick. The claim path charges a claimed item with the lane it read here, and the priorities skill re-ranks its input to show a shortlist diff."
+    ],
+    [
+      "dispatch-progress-review-run",
+      "dispatch/lib/progress-review-store.ts",
+      "progress_review_run",
+      "One progress review, scheduled by the owner host's tick or run on demand by the priorities skill: its input hash, the digest it read with each source marked complete or partial, and its report (which inputs were complete, its proposals and its failure class). A review of an unchanged input is recorded as a reuse of the earlier output. Runs older than 30 days are removed, except each repository's newest review."
+    ],
+    [
+      "dispatch-progress-review-finding",
+      "dispatch/lib/progress-review-store.ts",
+      "progress_review_finding",
+      "One progress-review finding per repository and fingerprint (kind, scope and targets), from a closed list of kinds, with its input revision, observed interval, structured facts, evidence references and the no-movement threshold it was made under. A later review that makes it again updates the row; one whose whole readings no longer make it resolves it, keeping when and by which run. Resolved findings older than 30 days are removed."
+    ],
+    [
+      "dispatch-file-draft",
+      "dispatch/lib/progress-review-store.ts",
+      "file_draft",
+      "A fix a repeated-hold finding proposes, written only as a checked record carrying its taxonomy, priority, duplicate and scope checks with their evidence and age. It is not an issue and reserves no tracker key; nothing in the review files it. Drafts older than 30 days are removed."
     ]
   ],
   "plainMachine": [

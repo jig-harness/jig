@@ -156,6 +156,7 @@ import { launchedMeanwhile } from "./lib/tick-plan.ts";
 import { planProjectedOverlap } from "./lib/overlap-plan.ts";
 import { holdSerialPickups } from "./lib/serial-pickups.ts";
 import { rankPriorities } from "./lib/tick-priorities.ts";
+import { reviewPrepared } from "./lib/progress-review-tick.ts";
 import type { RepoReport } from "./lib/types.ts";
 import type { ScheduledUpgrade } from "../runtime/upgrade-record.ts";
 import { ExitError } from "../shared/cli.ts";
@@ -595,6 +596,12 @@ async function actAll(
     context.nowMs,
     complete,
     options.machine?.priorities?.enforce === true,
+  );
+  // The progress review proposes from what the ranking read; it changes no plan.
+  reviewPrepared(
+    context.priorities ?? [],
+    options.machine?.progressReview,
+    context.nowMs,
   );
   // Apply declared holds after ranking; the pickup stage then orders remaining attempts by overlap.
   for (const { observation } of context.overlaps ?? []) {

@@ -1,0 +1,145 @@
+/**
+ * The tick's scheduled progress review (`progress-review.ts`), on the host
+ * that owns the repository and only when the machine file enables
+ * `progress_review`. It runs after the ranking, from what the tick already
+ * holds: the tracker snapshot and the priorities record the ranking read,
+ * the ranking it kept, and the line's own records in the state database
+ * (launches, the outcome log's last row, open needs). It sends no outside
+ * call. The epics closed in the trailing 28 days are not in the tick's
+ * reading, so a scheduled review names that source as missing and makes no
+ * epics-in-flight finding; the priorities skill's `review --epics` does.
+ */
+import type { Database } from "bun:sqlite";
+import { currentIso } from "../../shared/time.ts";
+import { latestRanking } from "./allocation-store.ts";
+import type { ProgressReviewSettings } from "./progress-review-config.ts";
+import type { DigestInput, DigestNeed } from "./progress-review-digest.ts";
+import {
+  reviewProgress,
+  type ReviewStatus,
+  urgentLine,
+} from "./progress-review.ts";
+import { stateDb } from "./state.ts";
+import { failureText } from "./text.ts";
+import type { PreparedPriorities } from "./tick-priorities.ts";
+
+/** The progress review's part of a repository's report. */
+export interface ProgressReviewPart {
+  status: ReviewStatus["status"] | "failed-to-run";
+  reason?: string;
+  run?: string;
+  urgent?: string;
+  proposals?: number;
+}
+
+/** The line's records the review reads for `repo` (its slug and checkout path), from the state database. */
+export function lineInputs(
+  db: Database,
+  repo: { slug: string; path?: string },
+): Pick<DigestInput, "launches" | "outcomeLog" | "needs"> {
+  const readAt = currentIso();
+  const keys = [repo.slug, repo.path ?? repo.slug];
+  const launches = db
+    .query<{ item: string; at: string }, [string, string]>(
+      "SELECT item, MAX(created_at) AS at FROM launches WHERE repo IN (?, ?) AND item IS NOT NULL GROUP BY item",
+    )
+    .all(keys[0] as string, keys[1] as string);
+  const last = db
+    .query<{ seq: number | null }, [string, string]>(
+      "SELECT MAX(seq) AS seq FROM log WHERE repo IN (?, ?)",
+    )
+    .get(keys[0] as string, keys[1] as string);
+  const needs = db
+    .query<DigestNeed, [string, string]>(
+      "SELECT target, cause, opened_at AS since FROM need_open WHERE repo IN (?, ?) AND absent_at IS NULL ORDER BY target, cause",
+    )
+    .all(keys[0] as string, keys[1] as string);
+  return {
+    launches: {
+      complete: true,
+      readAt,
+      lastByItem: Object.fromEntries(launches.map((l) => [l.item, l.at])),
+    },
+    outcomeLog: { complete: true, readAt, lastSeq: last?.seq ?? null },
+    needs: { complete: true, readAt, rows: needs },
+  };
+}
+
+/** The review's input for one prepared repository: the tick's snapshot and record read, the kept ranking, the line's records. */
+export function preparedInput(
+  db: Database,
+  p: PreparedPriorities,
+  settings: ProgressReviewSettings,
+  nowMs: number,
+): Omit<DigestInput, "previous"> {
+  const ranking = latestRanking(db, p.slug);
+  return {
+    repo: p.slug,
+    nowMs,
+    policy: settings.policy,
+    tracker: {
+      items: p.snapshot.items,
+      readAt: p.snapshot.readAt,
+      complete: p.trackerComplete,
+    },
+    priorities: {
+      revision: p.read.record?.revision ?? null,
+      complete: p.read.complete,
+      readAt: p.snapshot.readAt,
+    },
+    ranking: {
+      inputHash: ranking?.inputHash ?? null,
+      readAt: ranking === null ? null : currentIso(),
+      objectives: Object.fromEntries(
+        Object.entries(ranking?.classes ?? {}).map(([k, c]) => [
+          k,
+          c.objective,
+        ]),
+      ),
+    },
+    ...lineInputs(db, { slug: p.slug, path: p.report.path }),
+    epics: null,
+  };
+}
+
+/**
+ * Run each prepared repository's scheduled review when the host enables
+ * it, putting its part on the repository's report. A failure is the
+ * repository's part, never the tick's.
+ */
+export function reviewPrepared(
+  prepared: readonly PreparedPriorities[],
+  settings: ProgressReviewSettings | undefined,
+  nowMs: number,
+): void {
+  if (settings?.enabled !== true) return;
+  for (const p of prepared) {
+    try {
+      const db = stateDb(p.stateRoot);
+      const status = reviewProgress(db, preparedInput(db, p, settings, nowMs), {
+        trigger: "scheduled",
+        everyMs: settings.everyMs,
+      });
+      p.report.progressReview = partOf(status);
+    } catch (error) {
+      p.report.progressReview = {
+        status: "failed-to-run",
+        reason: `the progress review failed: ${failureText(error)}`,
+      };
+    }
+  }
+}
+
+function partOf(status: ReviewStatus): ProgressReviewPart {
+  if (status.status === "not-due" || status.status === "budget")
+    return { status: status.status, reason: status.reason };
+  return {
+    status: status.status,
+    run: status.run,
+    urgent: urgentLine(status.report.urgent),
+    proposals: status.report.proposals.length,
+    ...(status.report.failureClass === null
+      ? {}
+      : { reason: `failure class ${status.report.failureClass}` }),
+  };
+}
