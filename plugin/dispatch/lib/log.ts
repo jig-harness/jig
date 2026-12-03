@@ -532,7 +532,10 @@ export function classifyEnded(
   facts: EndFacts,
 ): { class: OutcomeClass; reason: string; probeStopped?: true } {
   if (r.state.kind === "ended" && r.state.exit.wrapperRefused !== undefined)
-    return refusedBeforeStageClass(r.state.exit.wrapperRefused);
+    return refusedBeforeStageClass(
+      r.state.exit.wrapperRefused,
+      r.state.exit.wallUnrecorded === true,
+    );
   return isDrive(r.record)
     ? driveEndedClass(r, facts)
     : sessionClass(r, endedAt);
@@ -561,20 +564,26 @@ function driveEndedClass(
 }
 
 /** A launch its wrapper refused before the stage: the account's park or hold, never a drive's exit. */
-function refusedBeforeStageClass(why: WrapperRefusal): {
-  class: OutcomeClass;
-  reason: string;
-} {
-  return why === "rate-limited"
-    ? {
-        class: "quota wall",
-        reason:
-          "refused before its stage: a usage window of the account is spent, and the account is parked until it resets",
-      }
-    : {
-        class: "refused",
-        reason: `refused before its stage (${why}); nothing ran`,
-      };
+function refusedBeforeStageClass(
+  why: WrapperRefusal,
+  wallUnrecorded: boolean,
+): { class: OutcomeClass; reason: string } {
+  const unrecorded = wallUnrecorded
+    ? ", which could not be recorded: no launch is admitted on the account until a person clears this record"
+    : "";
+  if (why === "rate-limited")
+    return {
+      class: "quota wall",
+      reason: wallUnrecorded
+        ? `refused before its stage: a usage window of the account is spent, and its park${unrecorded}`
+        : "refused before its stage: a usage window of the account is spent, and the account is parked until it resets",
+    };
+  const held =
+    why === "unauthorized" ? `; the account is held${unrecorded}` : "";
+  return {
+    class: "refused",
+    reason: `refused before its stage (${why}); nothing ran${held}`,
+  };
 }
 
 /** Whether a record has ended, as the log counts an end: an exit, or a process gone without one. */

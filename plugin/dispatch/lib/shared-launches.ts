@@ -294,13 +294,14 @@ function armedOrRedriven(
   pr: DrivenPr,
   claims: ReadClaim[],
 ): ForeignHold | null {
-  const theirs = claims.filter(
-    (c) =>
-      !(
-        c.says.value.end?.state === "ended" &&
-        endedOnLimit(c.says.value.end.exit)
-      ),
-  );
+  // A launch that never executed (cancelled, or refused by its wrapper on a parked account) armed and re-drove nothing.
+  const theirs = claims.filter((c) => {
+    const end = c.says.value.end;
+    return !(
+      (end?.state === "ended" && endedOnLimit(end.exit)) ||
+      (end?.state === "died" && end.executed === false)
+    );
+  });
   if (pr.class === "unarmed") {
     const facts = factsOf(pr);
     const armed = theirs.findLast((c) => c.says.value.facts === facts);

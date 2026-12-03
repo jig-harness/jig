@@ -5,7 +5,7 @@
  * (`usage-launch.test.ts`). Prints what happened as one JSON line.
  *
  * argv: the credential command's script, the workspace, the account's
- * configuration directory.
+ * configuration directory, and `unrecorded` to make the park unwritable.
  */
 import {
   budgetGovernor,
@@ -22,12 +22,16 @@ import {
   newRecordId,
   type ReadRecord,
   readEnded,
+  unrecordedWalls,
   writeRecord,
 } from "../lib/launches.ts";
 import { parseMachineConfigText } from "../lib/machine-config.ts";
 import { launchCredential, stampProvider } from "../lib/provider-launch.ts";
 import { reserveLaunch } from "../lib/provider-spend.ts";
 import { accountWall } from "../lib/walls.ts";
+import { stateRoot } from "../receipts.ts";
+import { mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 
 /** What the child prints. */
 export interface UsageLaunchResult {
@@ -45,14 +49,21 @@ export interface UsageLaunchResult {
   walledAfter: boolean;
   /** The usage requests the wrapper sent. */
   sent: number;
+  /** Whether admission closes the account on this launch's unrecorded wall. */
+  closedUnrecorded: boolean;
+  /** Whether the launch's exit says its park could not be recorded. */
+  exitUnrecorded: boolean;
 }
 
 async function main(): Promise<void> {
-  const [credentialScript, workspace, configDir] = process.argv.slice(2) as [
-    string,
-    string,
-    string,
-  ];
+  const [credentialScript, workspace, configDir, mode] = process.argv.slice(
+    2,
+  ) as [string, string, string, string | undefined];
+  // A file where the walls directory goes: no park can be written.
+  if (mode === "unrecorded") {
+    mkdirSync(stateRoot(), { recursive: true });
+    writeFileSync(join(stateRoot(), "walls"), "");
+  }
   const parsed = parseMachineConfigText(
     dump({
       credential_command: [process.execPath, credentialScript],
@@ -131,18 +142,25 @@ async function main(): Promise<void> {
     () => ok(machine),
     { fetchImpl, governor: budgetGovernor(memoryBudgetStore()) },
   );
+  // The unwritable park's stand-in goes, so the walls read again as none written.
+  if (mode === "unrecorded") rmSync(join(stateRoot(), "walls"));
+  const ended = readEnded(record.id);
   const result: UsageLaunchResult = {
     reset,
     reservedBefore,
     started,
     settled,
-    ended: readEnded(record.id),
+    ended,
     reservedAfter: dayPasses(account.identity, day).length,
     wallResetAt: accountWall(account, now)?.resetAt ?? null,
     walledBefore: slotTable([account], [], now)[0]?.wall !== null,
     walledAfter:
       slotTable([account], [], now + 2 * 3_600_000 + 1)[0]?.wall !== null,
     sent,
+    closedUnrecorded:
+      ended !== null &&
+      slotTable([account], [ended], now)[0]?.wallUnrecorded === true,
+    exitUnrecorded: unrecordedWalls([record.id]).includes(record.id),
   };
   console.log(JSON.stringify(result));
 }

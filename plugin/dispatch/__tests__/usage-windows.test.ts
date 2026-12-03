@@ -463,7 +463,28 @@ describe("a park that cannot be recorded", () => {
       { said },
     );
     expect(outcome.ok).toBe(false);
+    if (!outcome.ok) expect(outcome.failure.wallUnrecorded).toBe(true);
     expect(said.join("\n")).toContain("its park could not be recorded");
+  });
+
+  it("marks a refused key's hold that cannot be written", async () => {
+    const root = temp();
+    const acct = account(root);
+    writeFileSync(join(root, "walls"), "");
+    const { outcome } = await gate(
+      root,
+      acct,
+      answering(() =>
+        json({ type: "error", error: { type: "AuthError" } }, 401),
+      ),
+      currentMs(),
+    );
+    expect(outcome.ok).toBe(false);
+    if (!outcome.ok)
+      expect(outcome.failure).toMatchObject({
+        code: "unauthorized",
+        wallUnrecorded: true,
+      });
   });
 });
 

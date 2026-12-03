@@ -1,5 +1,5 @@
 /** Which launch records pruning keeps as the only evidence of what was already done. */
-import { neverRan } from "./cancellation.ts";
+import { neverRan, refusedBeforeStage } from "./cancellation.ts";
 import { DRIVE_EXIT } from "../../skills/drive-pr/scripts/lib/status/terminal-states.ts";
 import type { ReadRecord } from "./launches.ts";
 import {
@@ -14,7 +14,8 @@ import { prHeadOf } from "./recovery-facts.ts";
 const isDrive = (action: string): boolean =>
   action === "rearm" || action === "takeover";
 
-function latestDrives(records: ReadRecord[]): ReadRecord[] {
+/** Each pull request's latest drive record, by repository and number, passing over a launch that never ran (`neverRan`). */
+export function latestDrives(records: ReadRecord[]): ReadRecord[] {
   return latestBy(records, (r) =>
     isDrive(r.record.action) && !neverRan(r)
       ? `${r.record.repo}#${String(r.record.pr)}`
@@ -85,7 +86,8 @@ export function latestUsageRefusals(records: ReadRecord[]): Set<string> {
     latest,
     (r) =>
       r.state.kind === "ended" &&
-      r.state.exit.code === DRIVE_EXIT.UNSUPPORTED_CLI,
+      r.state.exit.code === DRIVE_EXIT.UNSUPPORTED_CLI &&
+      !refusedBeforeStage(r),
   );
 }
 

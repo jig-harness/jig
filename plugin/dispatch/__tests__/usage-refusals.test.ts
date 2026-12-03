@@ -285,13 +285,8 @@ describe("a drive launch its wrapper refused before the stage", () => {
     heads,
   };
 
-  for (const why of [
-    "rate-limited",
-    "unauthorized",
-    "unreachable",
-    "changed",
-  ] as const)
-    it(`(${why}) is not drive.ts's usage error: no person is asked, and the drive is launched again once the account admits it`, () => {
+  for (const why of ["rate-limited", "unauthorized"] as const)
+    it(`(${why}, the account parked or held) is not drive.ts's usage error: no person is asked, and the drive is launched again once the account admits it`, () => {
       const refused = refusedByWrapper(why);
       const [settled] = settleOwnDrives([drive], [refused], new Map(), "h");
       expect(settled?.class).toBe("re-armable");
@@ -307,6 +302,40 @@ describe("a drive launch its wrapper refused before the stage", () => {
       );
       expect(placed.reason).toContain("refused before its stage");
     });
+
+  for (const why of ["unreachable", "changed"] as const)
+    it(`(${why}, nothing held) counts as the re-arm at these heads, bounded as a failed re-arm is, and is never drive.ts's usage error`, () => {
+      const refused = refusedByWrapper(why);
+      const [settled] = settleOwnDrives([drive], [refused], new Map(), "h");
+      expect(settled?.class).toBe("needs-person");
+      expect(settled?.evidence.usageRefusal).toBeUndefined();
+      expect(settled?.why).not.toContain("usage error");
+      expect([...latestUsageRefusals([refused])]).toEqual([]);
+      const placed = classifyEnded(refused, "2026-01-01T03:00:01.000Z", {
+        takenOver: false,
+        merged: null,
+      });
+      expect(placed).toMatchObject({ class: "refused" });
+    });
+
+  it("says in the outcome log when the park could not be recorded", () => {
+    const refused = refusedByWrapper("rate-limited");
+    if (refused.state.kind !== "ended") throw new Error("expected an end");
+    const unrecorded: ReadRecord = {
+      ...refused,
+      state: {
+        ...refused.state,
+        exit: { ...refused.state.exit, wallUnrecorded: true },
+      },
+    };
+    const placed = classifyEnded(unrecorded, "2026-01-01T03:00:01.000Z", {
+      takenOver: false,
+      merged: null,
+    });
+    expect(placed.class).toBe("quota wall");
+    expect(placed.reason).toContain("could not be recorded");
+    expect(placed.reason).not.toContain("parked until it resets");
+  });
 
   it("leaves the drive's earlier history as it read before the refusal", () => {
     const earlier = ended(

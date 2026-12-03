@@ -33,8 +33,8 @@ import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { createHash } from "node:crypto";
 import { isMapping } from "../../shared/config-layers.ts";
-import { errnoCode, swallow } from "../../shared/errors.ts";
-import { failed, ok, type Outcome } from "../../shared/outcome.ts";
+import { swallow } from "../../shared/errors.ts";
+import { ok } from "../../shared/outcome.ts";
 import type { BudgetGovernor } from "../../shared/outbound/budget.ts";
 import {
   FAILURE_CLASSES,
@@ -54,7 +54,11 @@ import { currentMs, isoFromMs, parseMs } from "../../shared/time.ts";
 import { stateRoot } from "../receipts.ts";
 import type { LineUsage } from "./dashboard-contract.ts";
 import type { MachineAccount } from "./machine-config.ts";
-import { holdForCredential } from "./provider-credential.ts";
+import {
+  type HeldFailure,
+  heldRefusal,
+  holdForCredential,
+} from "./provider-credential.ts";
 import { writeWall } from "./walls.ts";
 
 /**
@@ -171,13 +175,22 @@ export interface UsageGateOptions {
 
 type GateCode = "rate-limited" | "unauthorized";
 
+/** What the gate answers: the launch goes ahead, or a refusal that parks or holds the account, marked when its wall could not be written. */
+export type GateOutcome =
+  | { ok: true; value: undefined }
+  | { ok: false; failure: HeldFailure<GateCode> };
+
+/** What a wrapper's log adds when a park or hold could not be written: the launch's exit says so, which closes the account until a person clears it. */
+const UNRECORDED =
+  "; its park could not be recorded, so no launch is admitted on the account until a person clears this launch's record";
+
 /** Park `account` until the latest reset of its spent windows: the launch starts nothing. */
 function parkSpent(
   account: UsageAccount,
   windows: UsageWindows,
   nowMs: number,
   options: { root: string; say: (line: string) => void },
-): Outcome<void, GateCode> {
+): GateOutcome {
   const capped = cappedUntil(windows, nowMs);
   if (capped === null) return ok(undefined);
   const resetAt = isoFromMs(capped.resetAtMs);
@@ -185,7 +198,7 @@ function parkSpent(
     .map((name) => `${name} ${windows[name].percent}%`)
     .join(", ");
   const source = `the OpenCode Go plan's usage window${capped.windows.length === 1 ? " is" : "s are"} spent (${spent}): retried at ${resetAt}`;
-  let unrecorded = "";
+  let recorded = true;
   try {
     writeWall(
       {
@@ -201,10 +214,12 @@ function parkSpent(
     );
   } catch (error) {
     swallow(error, `the park of ${account.name} could not be recorded`);
-    unrecorded = `; its park could not be recorded (${errnoCode(error) ?? "an unknown error"}), so this launch starts nothing and the next one reads the kept windows again`;
+    recorded = false;
   }
-  options.say(`jig dispatch run: ${account.name}: ${source}${unrecorded}`);
-  return failed("rate-limited", source);
+  options.say(
+    `jig dispatch run: ${account.name}: ${source}${recorded ? "" : UNRECORDED}`,
+  );
+  return heldRefusal("rate-limited", source, recorded);
 }
 
 /** Whether the kept reading is recent enough to decide on without asking again. */
@@ -230,7 +245,7 @@ function settleRead(
   kept: UsageReading | null,
   windows: UsageWindows,
   options: { wallBackoffMs: number; at: GateAt },
-): Outcome<void, GateCode> {
+): GateOutcome {
   const { at } = options;
   const far = farReset(windows, at.nowMs);
   if (far !== null)
@@ -266,7 +281,7 @@ function settleFailure(
   failure: { code: FailureClass; reason: string },
   wallBackoffMs: number,
   at: GateAt,
-): Outcome<void, GateCode> {
+): GateOutcome {
   const iso = isoFromMs(at.nowMs);
   const { code, reason } = failure;
   keepReading(
@@ -280,15 +295,33 @@ function settleFailure(
     },
     at.root,
   );
-  if (code === "unauthorized") {
-    holdForCredential(account, reason, wallBackoffMs, at.root);
-    at.say(`jig dispatch run: ${account.name}: ${reason}; the account is held`);
-    return failed("unauthorized", reason);
-  }
+  if (code === "unauthorized")
+    return holdKey(account, reason, { wallBackoffMs, at });
   at.say(
     `jig dispatch run: ${account.name}: its usage windows were not read (${code}: ${reason}); the launch goes ahead`,
   );
   return ok(undefined);
+}
+
+/** Hold `account` for its refused key, as a refused credential is held. */
+function holdKey(
+  account: UsageAccount,
+  reason: string,
+  options: { wallBackoffMs: number; at: GateAt; readAt?: string },
+): GateOutcome {
+  const { at } = options;
+  const recorded = holdForCredential(
+    account,
+    reason,
+    options.wallBackoffMs,
+    at.root,
+  );
+  const when =
+    options.readAt === undefined ? "" : ` (read at ${options.readAt})`;
+  at.say(
+    `jig dispatch run: ${account.name}: ${reason}${when}; the account is held${recorded ? "" : UNRECORDED}`,
+  );
+  return heldRefusal("unauthorized", reason, recorded);
 }
 
 /** Decide on a reading kept from the last `USAGE_TTL_MS` as on the read itself: its windows, a refused key held again, any other failure letting the launch go ahead. */
@@ -297,14 +330,13 @@ function decideKept(
   kept: UsageReading,
   wallBackoffMs: number,
   at: GateAt,
-): Outcome<void, GateCode> {
-  if (kept.failure?.code === "unauthorized") {
-    holdForCredential(account, kept.failure.reason, wallBackoffMs, at.root);
-    at.say(
-      `jig dispatch run: ${account.name}: ${kept.failure.reason} (read at ${kept.failure.at}); the account is held`,
-    );
-    return failed("unauthorized", kept.failure.reason);
-  }
+): GateOutcome {
+  if (kept.failure?.code === "unauthorized")
+    return holdKey(account, kept.failure.reason, {
+      wallBackoffMs,
+      at,
+      readAt: kept.failure.at,
+    });
   return kept.failure === null && kept.windows !== null
     ? parkSpent(account, kept.windows, at.nowMs, at)
     : ok(undefined);
@@ -326,7 +358,7 @@ export async function usageGate(
   account: UsageAccount,
   credential: string,
   options: UsageGateOptions,
-): Promise<Outcome<void, GateCode>> {
+): Promise<GateOutcome> {
   const baseUrl = account.provider?.baseUrl ?? null;
   if (baseUrl === null || !readsWindows(account)) return ok(undefined);
   const at: GateAt = {

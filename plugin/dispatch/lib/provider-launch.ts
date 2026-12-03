@@ -43,6 +43,8 @@ import {
 } from "./machine-config.ts";
 import {
   credentialResolved,
+  type HeldFailure,
+  heldRefusal,
   holdForCredential,
   resolveCredential,
 } from "./provider-credential.ts";
@@ -97,6 +99,11 @@ type Readable = () => Outcome<MachineConfig | null, MachineConfigCode>;
 
 type LaunchCode = WrapperRefusal;
 
+/** Whether the stage may start, or why not, marked when the account's park or hold could not be written. */
+type LaunchOutcome =
+  | { ok: true; value: undefined }
+  | { ok: false; failure: HeldFailure<LaunchCode> };
+
 /** What the usage read before a launch is handed besides the account: a test's `fetch` and budget record. */
 export type UsageDeps = Pick<UsageGateOptions, "fetchImpl" | "governor">;
 
@@ -122,6 +129,22 @@ function admittedAccount(
   return same ? account : undefined;
 }
 
+/** A credential that did not resolve: a refused one holds the account, marked when its hold could not be written. */
+function unresolved(
+  account: MachineAccount,
+  failure: { code: "unauthorized" | "unreachable"; reason: string },
+  wallBackoffMs: number,
+): LaunchOutcome {
+  const { code, reason } = failure;
+  return code === "unauthorized"
+    ? heldRefusal(
+        code,
+        reason,
+        holdForCredential(account, reason, wallBackoffMs),
+      )
+    : { ok: false, failure: { code, reason } };
+}
+
 /**
  * Resolve a provider launch's credential from the machine file `machine`
  * the wrapper read, before its stage starts. A refused credential holds the
@@ -131,7 +154,7 @@ async function resolveLaunchCredential(
   record: ProviderLaunchRecord,
   machine: MachineConfig | null,
   usage: UsageDeps,
-): Promise<Outcome<void, LaunchCode>> {
+): Promise<LaunchOutcome> {
   const account =
     machine === null ? undefined : admittedAccount(record, machine);
   if (machine === null || account?.provider === undefined)
@@ -144,11 +167,8 @@ async function resolveLaunchCredential(
     account.provider.credential,
     credentialEnvOf(machine),
   );
-  if (!value.ok) {
-    if (value.failure.code === "unauthorized")
-      holdForCredential(account, value.failure.reason, machine.wallBackoffMs);
-    return value;
-  }
+  if (!value.ok)
+    return unresolved(account, value.failure, machine.wallBackoffMs);
   credentialResolved(account);
   holdCredential(record.id, value.value);
   // Before the first stage writes a session there: only a directory Jig marks has its sessions removed.
@@ -186,7 +206,7 @@ async function openOnMachine(
   record: LaunchRecord,
   readMachine: Readable,
   usage: UsageDeps,
-): Promise<Outcome<void, LaunchCode>> {
+): Promise<LaunchOutcome> {
   const machine = readMachine();
   const admittedWithheld = record.credentialEnv;
   const withheld =
@@ -246,8 +266,10 @@ const STARTUP_OF_REFUSAL: Partial<Record<LaunchCode, StartupFailure>> = {
  * The exit is the wrapper's, marked `beforeStage` with the refusal's class
  * (`wrapperRefused`), and, where the account refused it, the startup failure
  * that says so: no stage ran, so no reader takes its code for a drive's exit
- * (`refusedBeforeStage`), and the work is launched again once the account's
- * park or hold lets it.
+ * (`refusedBeforeStage`). A refusal that parks or holds the account spends no
+ * attempt (`parkedBeforeStage`) and the work is launched again once the park
+ * or hold lets it; one whose park or hold could not be written is marked
+ * `wallUnrecorded`, which keeps the account closed until a person clears it.
  */
 export async function launchCredential(
   record: LaunchRecord,
@@ -269,6 +291,9 @@ export async function launchCredential(
     beforeStage: true,
     wrapperRefused: opened.failure.code,
     ...(startup === undefined ? {} : { startup }),
+    ...(opened.failure.wallUnrecorded === true
+      ? { wallUnrecorded: true as const }
+      : {}),
   });
   // Nothing started: the day's room it reserved goes back.
   giveBackLaunch(record);

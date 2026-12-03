@@ -460,10 +460,17 @@ a pass meets the provider's 429 partway through.
   an account of the same provider keeps launching. Its exit is the
   wrapper's, marked as refused before the stage with the account's quota as
   its startup failure, so no reader takes it for a drive's or a session's
-  exit: the drive or the item is launched again once the account admits it,
-  and no person is asked. A refused key is recorded the same way, with the
-  account's sign-in as its startup failure. A reset is believed at most 32
-  days ahead, so no answer parks an account for longer.
+  exit: it spends no attempt, its claim tells other hosts it never
+  executed, the drive or the item is launched again once the account admits
+  it, and no person is asked. A refused key is recorded the same way, with
+  the account's sign-in as its startup failure. A refusal that holds nothing
+  (the credential command did not answer in time, or the account is no
+  longer the one admitted) is never read as a drive's exit either, but it
+  counts as an attempt, so one that repeats every tick stops at the drive's
+  attempt limits. A park or hold that cannot be written marks the exit as on
+  an unrecorded wall, which keeps the account closed until a person clears
+  the record. A reset is believed at most 32 days ahead, so no answer parks
+  an account for longer.
 - **A refused key is held.** A 401 or 403, or an answer whose error is an
   `AuthError` or an `EntitlementError`, is `unauthorized`: the account is held
   for `wall_backoff` with its one sign-in need, as for a credential reference

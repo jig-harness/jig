@@ -98,3 +98,43 @@ it.skipIf(process.platform === "win32")(
     expect([...latestUsageRefusals([ended])]).toEqual([]);
   },
 );
+
+it.skipIf(process.platform === "win32")(
+  "marks the exit wallUnrecorded when the park cannot be written, which closes the account until a person clears it",
+  () => {
+    const home = temp("usage-launch-unrecorded-");
+    const scripts = temp("usage-launch-scripts-");
+    const workspace = join(home, "workspace");
+    mkdirSync(workspace);
+    const credential = join(scripts, "credential.ts");
+    writeFileSync(
+      credential,
+      `process.stdout.write(${JSON.stringify("sk-go-usage-launch-key\n")});\n`,
+    );
+    const child = Bun.spawnSync(
+      [
+        process.execPath,
+        resolve(import.meta.dir, "usage-launch-child.ts"),
+        credential,
+        workspace,
+        join(home, "accounts", "go"),
+        "unrecorded",
+      ],
+      { env: { ...process.env, HOME: home }, stderr: "pipe" },
+    );
+    expectSpawnExit(child, 0);
+    const out: UsageLaunchResult = JSON.parse(
+      child.stdout.toString().trim().split("\n").at(-1) ?? "",
+    );
+    expect(out.started).toBe(false);
+    // The exit says its wall could not be recorded, so the record holds the account until a person clears it.
+    expect(out.exitUnrecorded).toBe(true);
+    expect(out.ended?.state).toMatchObject({
+      kind: "unknown",
+      wallUnrecorded: true,
+    });
+    expect(out.wallResetAt).toBeNull();
+    expect(out.closedUnrecorded).toBe(true);
+    expect(child.stderr.toString()).toContain("its park could not be recorded");
+  },
+);

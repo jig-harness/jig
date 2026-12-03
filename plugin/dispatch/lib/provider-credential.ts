@@ -27,7 +27,12 @@
  */
 import { isMaskable, rememberSecret } from "../../shared/credentials.ts";
 import { swallow } from "../../shared/errors.ts";
-import { failed, ok, type Outcome } from "../../shared/outcome.ts";
+import {
+  type Failure,
+  failed,
+  ok,
+  type Outcome,
+} from "../../shared/outcome.ts";
 import { run } from "../../shared/proc.ts";
 import { currentMs, isoFromMs } from "../../shared/time.ts";
 import { stateRoot } from "../receipts.ts";
@@ -303,15 +308,17 @@ export async function resolveCredential(
  * Hold `account` after its credential was refused: a wall for
  * `wallBackoffMs` with the reason, and the account's one startup problem,
  * which the line shows as one host need until a resolution succeeds.
+ * Whether the wall was written.
  */
 export function holdForCredential(
   account: Pick<MachineAccount, "name" | "vendor" | "configDir">,
   reason: string,
   wallBackoffMs: number,
   root = stateRoot(),
-): void {
+): boolean {
+  const now = currentMs();
+  let written = true;
   try {
-    const now = currentMs();
     writeWall(
       {
         account: account.name,
@@ -322,10 +329,38 @@ export function holdForCredential(
       },
       root,
     );
-    recordAccountStartupProblem(account, "sign-in", isoFromMs(now), root);
   } catch (error) {
     swallow(error, "the refused credential's hold could not be recorded");
+    written = false;
   }
+  try {
+    recordAccountStartupProblem(account, "sign-in", isoFromMs(now), root);
+  } catch (error) {
+    swallow(
+      error,
+      "the refused credential's sign-in need could not be recorded",
+    );
+  }
+  return written;
+}
+
+/** A refusal of a launch that parks or holds its account, with `wallUnrecorded` when its wall could not be written. */
+export type HeldFailure<Code extends string> = Failure<Code> & {
+  wallUnrecorded?: true;
+};
+
+/** A refusal under `code`, its wall written (`recorded`) or not. */
+export function heldRefusal<Code extends string>(
+  code: Code,
+  reason: string,
+  recorded: boolean,
+): { ok: false; failure: HeldFailure<Code> } {
+  return {
+    ok: false,
+    failure: recorded
+      ? { code, reason }
+      : { code, reason, wallUnrecorded: true },
+  };
 }
 
 /** Lift the need a refused credential raised, once it resolves again. */

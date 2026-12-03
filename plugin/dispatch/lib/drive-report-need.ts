@@ -14,6 +14,7 @@
  */
 import { asQuestion } from "../../skills/drive-pr/scripts/lib/driver/closing-report.ts";
 import { parseMs } from "../../shared/time.ts";
+import { refusedBeforeStage } from "./cancellation.ts";
 import { isDrive, type ReadRecord } from "./launches.ts";
 import { reportEvidence } from "./report-needs.ts";
 import type { ParkedItem } from "../../skills/drive-pr/scripts/lib/state/park-frame.ts";
@@ -34,8 +35,14 @@ export function stoppingLaunch(
   pr: DrivenPr,
   launches: readonly ReadRecord[],
 ): ReadRecord | null {
+  // A launch its wrapper refused before the stage ran nothing and wrote no report.
   const latest = launches
-    .filter((r) => isDrive(r.record) && r.record.pr === pr.number)
+    .filter(
+      (r) =>
+        isDrive(r.record) &&
+        r.record.pr === pr.number &&
+        !refusedBeforeStage(r),
+    )
     .sort((a, b) => a.record.createdAt.localeCompare(b.record.createdAt))
     .at(-1);
   if (

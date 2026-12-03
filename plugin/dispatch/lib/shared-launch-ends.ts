@@ -1,6 +1,7 @@
 /** The launch's outcome as other hosts may read it on the forge. */
 import type { ReportCause, ReportWriter } from "../../shared/closing-report.ts";
 import type { LaunchEnd } from "../../shared/records/shared.ts";
+import { parkedBeforeStage } from "./cancellation.ts";
 import { outcomeOf } from "./followup-outcomes.ts";
 import {
   cancelledBeforeExecution,
@@ -26,6 +27,14 @@ export function endOfRecord(
       state: "died",
       at: r.record.cancelledAt ?? nowIso,
       reason: "its reservation was cancelled before execution",
+      executed: false,
+    };
+  // Refused by its wrapper because its account is parked or held: nothing ran and nothing was spent.
+  if (parkedBeforeStage(r) && r.state.kind === "ended")
+    return {
+      state: "died",
+      at: r.state.exit.at,
+      reason: `refused by its wrapper before its stage (${r.state.exit.wrapperRefused}): its account is parked or held`,
       executed: false,
     };
   // Other hosts must retain the reservation until the request label is removed.

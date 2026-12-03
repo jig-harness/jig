@@ -101,8 +101,8 @@ export { UNARMED_FACTS } from "./launch-keep.ts";
 import {
   idsOf,
   latestArms,
-  latestBy,
   latestDriveRefusals,
+  latestDrives,
 } from "./launch-keep.ts";
 import { latestPickups } from "./launch-pickups.ts";
 import { removeUnwritten, unwrittenOf } from "./unwritten-result.ts";
@@ -800,10 +800,8 @@ export function holds(state: LaunchState): boolean {
  * a second driver: the stage's answer for as long as the ledger facts hold.
  */
 function latestRefusals(records: ReadRecord[]): Set<string> {
-  // Pull request numbers repeat across repositories: key by both.
-  const latest = latestBy(records, ({ record: r }) =>
-    isDrive(r) ? `${r.repo}#${String(r.pr)}` : null,
-  );
+  // Keyed by repository and pull request, passing over a launch that never ran, as `latestDrives` reads them.
+  const latest = latestDrives(records);
   return idsOf(
     latest,
     ({ state }) =>

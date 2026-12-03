@@ -54,7 +54,11 @@ import { pendingRearm } from "../rearm-state.ts";
 import { isRecovery, RECOVERY_FACTS, sameFacts } from "../recovery-facts.ts";
 import { DRIVER_REFUSAL_EXITS } from "../../../skills/drive-pr/scripts/lib/status/terminal-states.ts";
 import { testLockNote } from "../test-lock-waits.ts";
-import { neverRan, refusedBeforeStage } from "../cancellation.ts";
+import {
+  neverRan,
+  parkedBeforeStage,
+  refusedBeforeStage,
+} from "../cancellation.ts";
 import {
   holds,
   isDrive,
@@ -161,13 +165,11 @@ function standingRefusal(pr: DrivenPr, mine: ReadRecord[]): DriveHold | null {
 }
 
 export function driveHold(pr: DrivenPr, records: ReadRecord[]): DriveHold {
-  // A launch its wrapper refused before the stage ran no drive: its account's park answers it.
+  // A launch its wrapper refused because its account is parked or held ran no drive: the park answers it.
   const mine = records
     .filter(
       (r) =>
-        isDrive(r.record) &&
-        r.record.pr === pr.number &&
-        !refusedBeforeStage(r),
+        isDrive(r.record) && r.record.pr === pr.number && !parkedBeforeStage(r),
     )
     .sort((a, b) => a.record.createdAt.localeCompare(b.record.createdAt));
   if (pr.class === "silent") return silentHold(pr, mine);
@@ -455,6 +457,8 @@ function usageRefusal(
     latest === undefined ||
     s?.kind !== "ended" ||
     s.exit.code !== DRIVE_EXIT.UNSUPPORTED_CLI ||
+    // A wrapper's refusal before the stage exits 2 too, and is never the drive's usage error.
+    refusedBeforeStage(latest) ||
     mine.some((r) => holds(r.state)) ||
     !sameFacts(latest.record.facts, factsOf(pr))
   )
