@@ -106,6 +106,7 @@ import type { NotSettledSettings } from "./not-settled-config.ts";
 import { notSettledSettings } from "./not-settled-config.ts";
 import { type PreflightProbe, preflightSetting } from "./preflight-config.ts";
 import { redriveMax } from "./redrive-config.ts";
+import { type StewardSettings, stewardSettings } from "./steward-config.ts";
 import type { HolderPolicy } from "../../shared/orca-workspace/holder.ts";
 import { HOLDER_KEYS, holderSettings } from "./holder-config.ts";
 import {
@@ -113,7 +114,6 @@ import {
   serveDefaults,
   servedPeople,
 } from "./serve-config.ts";
-import { type StewardSettings, stewardSettings } from "./steward-config.ts";
 import { isoFromMs, parseMs } from "../../shared/time.ts";
 import { duration } from "./duration.ts";
 import {

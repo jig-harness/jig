@@ -650,7 +650,9 @@ export async function settleOwnClaims(
 const AT_EXIT_CALL_SEC = 10;
 
 /** The stage whose claim a launch record makes: a drive's launch claim or a follow-up's marker; a pickup's is the tracker's. */
-function stageOf(record: LaunchRecord): SharedStage | null {
+export function stageOf(
+  record: Pick<LaunchRecord, "action">,
+): SharedStage | null {
   if (isDrive(record)) return "drive";
   return record.action === "followup" ? "followup" : null;
 }
@@ -772,7 +774,7 @@ async function writeRecordEnds(
 }
 
 /** Match readable claims to this host's record, including legacy hostless follow-ups. */
-function ownRecordClaims(
+export function ownRecordClaims(
   claims: SharedClaim[],
   record: string,
   host: string,

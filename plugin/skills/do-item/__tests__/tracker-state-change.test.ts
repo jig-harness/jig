@@ -110,6 +110,18 @@ describe("GitHub adapter: ready-pool reads", () => {
     await expect(read.unassigned([])).rejects.toThrow("at least one state");
   });
 
+  it("exposes conflicting workflow labels without changing how the displayed state is picked", async () => {
+    const read = async (labels: string[]) =>
+      on(labels, timeline([])).t.getIssue("#5");
+    expect(await read(["Backlog", "In Progress", "bug"])).toMatchObject({
+      state: { name: "In Progress", type: "started" },
+      conflictingWorkflowLabels: true,
+    });
+    expect(
+      (await read(["In Progress", "bug"]))?.conflictingWorkflowLabels,
+    ).toBeUndefined();
+  });
+
   it("names who labelled the issue into its state, trusted only with write access", async () => {
     const events = timeline([
       labelled("Backlog", "earlier", "2026-10-01T00:00:00Z"),

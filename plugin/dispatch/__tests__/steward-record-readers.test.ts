@@ -65,6 +65,14 @@ const ORDER = {
   targets: ["#34", "#35"],
   reason: "the smaller one unblocks the other",
 };
+const LINK = {
+  kind: "settle",
+  action: "link",
+  target: "#34",
+  pr: "PR #12",
+  reason: "the pull request links the item",
+};
+const RELEASE = { ...LINK, action: "release", pr: null };
 const CAUSE = {
   kind: "cause",
   record: "20261101T000000Z-0123abcd",
@@ -83,6 +91,8 @@ describe("the steward records reader accepts", () => {
       TYPE,
       { ...TYPE, facet: "size", value: "S" },
       ORDER,
+      LINK,
+      RELEASE,
       CAUSE,
     ])
       expect(one(record)).toBe("reads");
@@ -168,7 +178,7 @@ describe("the steward records reader refuses", () => {
     for (const record of [
       { kind: "constructor", reason: "invalid kind" },
       { kind: "send", text: "continue", reason: "free text" },
-      { kind: "settle", target: "#34", reason: "not in the remit" },
+      { ...LINK, class: "arbitrary" },
       { reason: "no kind" },
       { ...REARM, model: "a model" },
       { ...RESUME, target: "PR #12" },

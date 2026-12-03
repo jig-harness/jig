@@ -992,7 +992,7 @@ export DRIVE_PR_STUB_GH_NESTED=1
   [[ "$needs_value" -eq 0 ]] || { echo 'gh: missing flag value' >&2; exit 2; }
   if [[ "$requires_json" -eq 1 ]]; then
     case "$command:$json_fields" in
-      'pr checks:name,bucket,state'|'repo view:owner,name'|'repo view:owner,name,url'|\
+      'pr checks:name,bucket,state'|'repo view:owner,name'|'repo view:owner,name,url'|'repo view:nameWithOwner,defaultBranchRef'|\
       'pr view:number'|'pr view:state'|'pr view:headRefOid'|'pr view:mergeable'|\
       'pr view:baseRefName'|'pr view:baseRefName,url'|'pr view:state,isDraft'|\
       'pr view:labels'|'pr view:state,headRefOid,labels'|\
@@ -1031,7 +1031,7 @@ export DRIVE_PR_STUB_GH_NESTED=1
         # A selector is a pull request URL or a branch, which gh resolves to
         # the number; only the fixture's pull request (999) resolves.
         [[ "$has_positional" -eq 0 || "$selector" == 'feature-branch' || "$selector" =~ /pull/999$ ]] || { echo "gh: no pull request found for: $selector" >&2; exit 1; } ;;
-      'repo view:owner,name'|'repo view:owner,name,url')
+      'repo view:owner,name'|'repo view:owner,name,url'|'repo view:nameWithOwner,defaultBranchRef')
         [[ "$has_positional" -eq 0 ]] || { echo "gh: unexpected selector: $selector" >&2; exit 2; } ;;
       'run view:'|'run view:headSha,status,attempt'|'run rerun:')
         [[ "$has_positional" -eq 1 && "$selector" =~ ^[0-9]+$ ]] || { echo "gh: expected a run id, got: $selector" >&2; exit 2; } ;;
