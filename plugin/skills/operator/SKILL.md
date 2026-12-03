@@ -406,11 +406,13 @@ fields named here from its `value.line`. The recoveries:
   usage limit, a tool or environment failure): ask the drive first, and go
   on only when its answer names such a cause and the line's `queue` holds an
   entry with that `repo` and `pr` whose `source` is `re-armable` and whose
-  `group` is `starts` or `reported`. A missing need is not evidence: a failed
-  read leaves one out too. The entry counts only when the repository's own
-  entry in `repos` has `refused` null and a `readAt` later than the drive's
-  ledger was last written: the line's own tick can be newer than a repository
-  it did not read;
+  `group` is `starts` or `reported`. That entry does not say that nothing
+  waits on a person, since the line lists its needs apart from its queue: no
+  entry in the line's `needs` may have that `repo` and `pr`. Neither reading
+  counts unless the repository's own entry in `repos` has `refused` null, an
+  empty `failedReads` and a `readAt` later than the drive's ledger was last
+  written: a failed read leaves a need out too, and the line's own tick can be
+  newer than a repository it did not read;
 - **Release the claim** chosen on a stale claim's need
   (`--choose 'Release the claim'` on its `pickup` address);
 - **Run it again** chosen on a failed follow-up's need

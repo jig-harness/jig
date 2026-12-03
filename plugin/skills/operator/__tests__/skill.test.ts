@@ -358,8 +358,13 @@ describe("its rules for sending", () => {
       "`queue` holds an entry with that `repo` and `pr` whose `source` is `re-armable`",
     );
     expect(text).toContain("`group` is `starts` or `reported`");
-    expect(text).toContain("A missing need is not evidence");
-    expect(text).toContain("`refused` null and a `readAt` later than");
+    expect(text).toContain(
+      "no entry in the line's `needs` may have that `repo` and `pr`",
+    );
+    expect(text).toContain(
+      "`refused` null, an empty `failedReads` and a `readAt` later than",
+    );
+    expect(text).toContain("a failed read leaves a need out too");
     expect(text).toContain("has `answer.framedBy` `dispatcher`");
     expect(text).toContain("the `digest` the dry run shows");
     expect(text).toContain("A `rearm` is a label command");
