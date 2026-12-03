@@ -121,3 +121,82 @@ test("only the harness's own error forms are read: another tool's 401 is no refu
     classifyProviderRefusal("some output\nAPI Error: 429 {}\nmore", AT),
   ).toMatchObject({ class: "rate-limited" });
 });
+
+describe("OpenCode 2.x error events", () => {
+  test("classify v2.4.4 flat provider.auth, provider.quota and provider.rate-limit JSONL events", () => {
+    expect(
+      classifyProviderRefusal(
+        '{"type":"error","timestamp":1796306749772,"sessionID":"ses_dc3c6382affePD0n8RQSPNZgwA","error":{"type":"provider.auth","message":"Invalid API key","status":401,"response":{"body":"{\\"error\\":{\\"message\\":\\"Invalid API key\\"}}"}}}',
+        AT,
+      ),
+    ).toEqual({
+      class: "unauthorized",
+      status: 401,
+      resetAtMs: null,
+      evidence: "the provider answered 401 (unauthorized)",
+    });
+
+    expect(
+      classifyProviderRefusal(
+        '{"type":"error","timestamp":1796306750514,"sessionID":"ses_dc3c63541ffe7ZSRbIWylWAbfA","error":{"type":"provider.quota","message":"Insufficient credits","status":402,"response":{"body":"{\\"error\\":{\\"message\\":\\"Insufficient credits\\"}}"}}}',
+        AT,
+      ),
+    ).toEqual({
+      class: "too-costly",
+      status: 402,
+      resetAtMs: null,
+      evidence: "the provider answered 402 (too-costly)",
+    });
+
+    expect(
+      classifyProviderRefusal(
+        '{"type":"error","timestamp":1796306807601,"sessionID":"ses_dc3c55771ffeScm12Op7cvbGQC","error":{"type":"provider.quota","message":"You exceeded your current quota","status":429,"response":{"body":"{\\"error\\":{\\"code\\":\\"insufficient_quota\\",\\"message\\":\\"You exceeded your current quota\\"}}"}}}',
+        AT,
+      ),
+    ).toEqual({
+      class: "too-costly",
+      status: 429,
+      resetAtMs: null,
+      evidence: "the provider answered 429 (too-costly)",
+    });
+
+    expect(
+      classifyProviderRefusal(
+        '{"type":"error","timestamp":1796306804700,"sessionID":"ses_dc3c576e9ffeedcx0UYQP22u1n","error":{"type":"provider.rate-limit","message":"Rate limit exceeded, try again in 20s","status":429,"response":{"body":"{\\"error\\":{\\"message\\":\\"Rate limit exceeded, try again in 20s\\"}}"},"retryAfterMs":0}}',
+        AT,
+      ),
+    ).toEqual({
+      class: "rate-limited",
+      status: 429,
+      resetAtMs: AT + 20_000,
+      evidence: "the provider answered 429 (rate-limited), try again in 20s",
+    });
+
+    expect(
+      classifyProviderRefusal(
+        '{"type":"error","timestamp":1796306804700,"sessionID":"ses_dc3c576e9ffeedcx0UYQP22u1n","error":{"type":"provider.rate-limit","message":"Rate limit exceeded","status":429,"retryAfterMs":45000}}',
+        AT,
+      ),
+    ).toEqual({
+      class: "rate-limited",
+      status: 429,
+      resetAtMs: AT + 45_000,
+      evidence: "the provider answered 429 (rate-limited), retry after 45s",
+    });
+  });
+
+  test("treat provider.no-route and provider.internal 500 as non-refusal failures", () => {
+    expect(
+      classifyProviderRefusal(
+        '{"type":"error","timestamp":1796306815983,"sessionID":"ses_dc3c536ceffej896VeDDeELtF8","error":{"type":"provider.no-route","message":"Model unavailable: anthropic/claude-sonnet-4-5"}}',
+        AT,
+      ),
+    ).toBeNull();
+    expect(
+      classifyProviderRefusal(
+        '{"type":"error","timestamp":1796306808654,"sessionID":"ses_dc3c5521affe5qAW9k529KdQ9T","error":{"type":"provider.internal","message":"Internal error","status":500,"response":{"body":"{\\"error\\":{\\"message\\":\\"Internal error\\"}}"}}}',
+        AT,
+      ),
+    ).toBeNull();
+  });
+});

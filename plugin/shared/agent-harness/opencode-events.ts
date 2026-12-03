@@ -10,7 +10,9 @@
  *   and cache-written input together and its output the output and
  *   reasoning together, so a price that does not separate cached input or
  *   reasoning prices it conservatively, as Claude Code's reading does. A
- *   cost is taken only where every step carries one.
+ *   step with positive tokens and `cost === 0` is treated as unpriced
+ *   (`costUsd: null`), so unpriced models never silently record `$0.00`
+ *   spend; a cost is taken only where every step carries one.
  * - **`error`**: the pass stopped on an error, a provider's refusal among
  *   them; `shared/outbound/provider-refusal.ts` reads that event's class.
  * - The `sessionID` any event carries names the session.
@@ -72,11 +74,9 @@ function count(value: unknown): number | null {
     : null;
 }
 
-/** Complete token data for one finished step, or `null` when it cannot price the whole pass safely. */
-function stepUsage(
-  part: Event | null,
-): { input: number; output: number; cost: number } | null {
-  const tokens = mapping(part?.tokens);
+/** Summed input and output tokens for one step, or `null` when any token field is missing or invalid. */
+function stepTokens(part: Event): { input: number; output: number } | null {
+  const tokens = mapping(part.tokens);
   const cache = mapping(tokens?.cache);
   const values = [
     count(tokens?.input),
@@ -85,18 +85,28 @@ function stepUsage(
     count(cache?.read),
     count(cache?.write),
   ];
-  if (
-    part === null ||
-    values.some((value) => value === null) ||
-    typeof part.cost !== "number" ||
-    !Number.isFinite(part.cost)
-  )
-    return null;
+  if (values.some((value) => value === null)) return null;
+  const [input, output, reasoning, read, write] = values as [
+    number,
+    number,
+    number,
+    number,
+    number,
+  ];
+  return { input: input + read + write, output: output + reasoning };
+}
+
+/** Complete token data for one finished step, or `null` when it cannot be read safely; `cost` is `null` when tokens were used with `cost === 0` (an unpriced model). */
+function stepUsage(
+  part: Event | null,
+): { input: number; output: number; cost: number | null } | null {
+  if (part === null) return null;
+  const cost = count(part.cost);
+  const tokens = cost === null ? null : stepTokens(part);
+  if (tokens === null || cost === null) return null;
   return {
-    input:
-      (values[0] as number) + (values[3] as number) + (values[4] as number),
-    output: (values[1] as number) + (values[2] as number),
-    cost: Math.max(0, part.cost),
+    ...tokens,
+    cost: cost === 0 && tokens.input + tokens.output > 0 ? null : cost,
   };
 }
 
@@ -105,7 +115,8 @@ export function openCodeUsageCollector() {
   let input = 0;
   let output = 0;
   let cost = 0;
-  let costed = true;
+  let complete = true;
+  let priced = true;
   let readable = true;
   let steps = 0;
   let remainder = "";
@@ -125,12 +136,13 @@ export function openCodeUsageCollector() {
     steps++;
     const usage = stepUsage(mapping(event.part));
     if (usage === null) {
-      costed = false;
+      complete = false;
       return;
     }
     input += usage.input;
     output += usage.output;
-    cost += usage.cost;
+    if (usage.cost === null) priced = false;
+    else cost += usage.cost;
   };
 
   return {
@@ -141,13 +153,13 @@ export function openCodeUsageCollector() {
     },
     finish(): HarnessUsage | null {
       if (remainder !== "") read(remainder);
-      return steps === 0 || !costed || !readable
+      return steps === 0 || !complete || !readable
         ? null
         : {
             inputTokens: input,
             outputTokens: output,
             model: null,
-            costUsd: costed ? cost : null,
+            costUsd: priced ? cost : null,
           };
     },
     refusal() {
@@ -172,7 +184,8 @@ export function openCodeUsage(
   let input = 0;
   let output = 0;
   let cost = 0;
-  let costed = true;
+  let complete = true;
+  let priced = true;
   let steps = 0;
   if (text.split("\n").some(unreadableEvent))
     return failed(
@@ -185,15 +198,16 @@ export function openCodeUsage(
     const usage = stepUsage(mapping(event.part));
     // A step whose usage does not read leaves the pass usage unknown, never partial.
     if (usage === null) {
-      costed = false;
+      complete = false;
       continue;
     }
     input += usage.input;
     output += usage.output;
-    cost += usage.cost;
+    if (usage.cost === null) priced = false;
+    else cost += usage.cost;
   }
   // Incomplete step data is unknown, never a partial estimate.
-  if (steps === 0 || !costed)
+  if (steps === 0 || !complete)
     return failed(
       "not-supplied",
       "the pass printed incomplete finished-step usage",
@@ -202,7 +216,7 @@ export function openCodeUsage(
     inputTokens: input,
     outputTokens: output,
     model: null,
-    costUsd: cost,
+    costUsd: priced ? cost : null,
   });
 }
 

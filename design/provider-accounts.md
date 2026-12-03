@@ -195,17 +195,30 @@ launch never reaches one. A new pair is a new row, with the test that proves
 its harness authenticates that way.
 
 <a id="the-provider-pin"></a>**The provider pin.** A harness that is a
-vendor's own program reaches that vendor; OpenCode reaches any provider its
-catalog or a configuration file names, and a checkout's `opencode.json` can
-add a provider or send one to another endpoint. So an OpenCode launch also
-carries `OPENCODE_CONFIG_CONTENT`, the inline configuration that outranks
-every file: it enables the account's provider alone (`enabled_providers`),
-sends it to the account's base URL, and turns off session sharing and
-self-update. No other provider's login, a Claude or Google consumer sign-in
-among them, is used, and every pass runs `--pure`, without external
-plugins. Every other `OPENCODE_…` variable the host sets (its configuration
-file, directory, inline configuration or logins) is removed with OpenCode's
-session markers, so the pin is the only configuration a launch adds.
+vendor's own program reaches that vendor; OpenCode 2.x (`>= 2.4.4`) reaches
+any provider its catalog or a configuration file names, and a checkout's
+`opencode.json` can add a provider or send one to another endpoint. In
+OpenCode 2.x, `policies` evaluate earliest-loaded-wins (`global` before a
+repository's `opencode.json` before `OPENCODE_CONFIG_CONTENT`), while
+regular settings evaluate last-wins. So an OpenCode launch splits its pin
+across both layers:
+
+1. Before the stage starts, the wrapper atomically materializes global
+   `policies` in `$XDG_CONFIG_HOME/opencode/opencode.json` (`provider.use`
+   deny `*` then allow `<provider>`, and `plugin.use` deny `*`), outranking
+   any repository `opencode.json` so no other provider (including Claude or
+   Google consumer sign-ins) and no plugin can run.
+2. The launch environment carries native V2 settings in
+   `OPENCODE_CONFIG_CONTENT` (`providers.<provider>.settings.baseURL`,
+   `share: "disabled"`, `update: "disable"`), outranking any repository
+   endpoint override.
+
+Every pass runs with `--standalone --archived` so it spawns a private
+server honoring that launch's environment and pin rather than attaching to
+a shared background service. Every other `OPENCODE_…` variable the host
+sets (its configuration file, directory, inline configuration or logins) is
+removed with OpenCode's session markers, so the pin is the only
+configuration a launch adds.
 
 **Where OpenCode keeps its state.** OpenCode reads its configuration,
 logins, sessions and caches from the XDG base directories, so a launch puts
@@ -213,19 +226,22 @@ each (`XDG_CONFIG_HOME`, `XDG_DATA_HOME`, `XDG_STATE_HOME`,
 `XDG_CACHE_HOME`) beneath the account's `config_dir`, as `config`, `data`,
 `state` and `cache`. The account's settings and its warm dependency cache
 stay across passes, which spares each pass the install a cold start runs,
-and the host's own OpenCode directories are never read. The pass's other
-programs read their XDG directories there too, so the launch points `gh`
-(`GH_CONFIG_DIR`), `mise` (`MISE_CONFIG_DIR`, `MISE_DATA_DIR`,
-`MISE_STATE_DIR`, `MISE_CACHE_DIR`) and, where the host keeps its global
-Git configuration only in its XDG file, `git` (`GIT_CONFIG_GLOBAL`) back at
-the host's; Git's default ignore and attributes files under the host's XDG
-directory are not read in the pass. The host's Claude Code instructions
-(`~/.claude/CLAUDE.md`), which OpenCode would otherwise put in every prompt
-and so send to the provider, are kept out
-(`OPENCODE_DISABLE_CLAUDE_CODE_PROMPT`); the skills it finds stay listed. A
-launch also removes `PWD`, which OpenCode would read as its
-directory in place of the worktree it starts in, and names that directory
-with `--dir`.
+and the host's own OpenCode directories are never read. OpenCode 2.x stores
+saved logins in SQLite (`opencode.db`) rather than `auth.json`, so
+environment-variable credentials (`OPENCODE_API_KEY`, `MELIOUS_API_KEY`,
+`OPENROUTER_API_KEY`) are the canonical V2 mechanism, with `auth.json` kept
+only as a legacy pre-migration fallback. The pass's other programs read
+their XDG directories there too, so the launch points `gh` (`GH_CONFIG_DIR`),
+`mise` (`MISE_CONFIG_DIR`, `MISE_DATA_DIR`, `MISE_STATE_DIR`,
+`MISE_CACHE_DIR`) and, where the host keeps its global Git configuration
+only in its XDG file, `git` (`GIT_CONFIG_GLOBAL`) back at the host's; Git's
+default ignore and attributes files under the host's XDG directory are not
+read in the pass. `OPENCODE_DISABLE_CLAUDE_CODE_PROMPT=1` is set so the
+host's `~/.claude/CLAUDE.md` (still read via `global.home`) never leaks to
+the provider; in OpenCode 2.x this skips all `CLAUDE.md` files (including
+repository `CLAUDE.md` files where no `AGENTS.md` sits beside them), while
+`AGENTS.md` and skills stay read. A launch also removes `PWD`, which
+OpenCode would read in place of the worktree `current_dir()` it starts in.
 
 **What the invariant does not cover.** It holds for the environment a launch
 starts with. Once the harness runs, it also reads the checkout's own
@@ -526,9 +542,10 @@ the providers and models, Melious and OpenCode Go among them, so no account
 needs a translating endpoint. Running Claude Code against a provider's
 Anthropic-compatible endpoint instead depends on that translation reporting
 cache reads and token counts the way Anthropic's API does; one that reports
-no cache reads bills every pass's whole context again. OpenCode also runs
-subagents and reads `SKILL.md` skills, and its pass command takes the
-directory, the output form, the model's variant and auto-approval as options.
+no cache reads bills every pass's whole context again. OpenCode 2.x (`>= 2.4.4`) also runs subagents and reads `SKILL.md` skills,
+and its headless pass command runs standalone and archived (`--standalone
+--archived --format json --title <title>`), with model variants folded into
+`-m <provider>/<model>#<variant>` and auto-approval (`--auto`) as options.
 
 OpenRouter and the Gemini API are provider accounts.
 The rest are plans whose vendor sells a login or a key: a plan's key makes a

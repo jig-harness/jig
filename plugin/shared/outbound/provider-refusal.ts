@@ -16,13 +16,15 @@
  *   (`Retry-After`, `try again in 20s`, `resets at <time>`), bounded at 8
  *   days, else none: the caller then chooses the wait (`provider-park.ts`).
  * - **401 is `unauthorized`**: the credential is missing, expired or refused.
- * - **OpenCode's event** is read by its `statusCode`. One that carries no
- *   status is read by its error's name, then its message: a
- *   `ProviderAuthError` as a 401, an `EntitlementError` (the plan does not
- *   cover the request) as a 402, and a provider's error whose message says
- *   a usage allowance is spent (`quota`, `allowance`, `usage limit`), which
- *   its window's reset clears, as a 429. An `UnknownError`, one OpenCode
- *   could not lay at a provider's door, is never read from its message.
+ * - **OpenCode 2.x's event** carries a flat `error` object
+ *   (`error.{type, status, message, response.body, retryAfterMs}`). It is read
+ *   by its HTTP `status` first, else by its `type`: `provider.auth` as a 401,
+ *   `provider.quota` as a 402, `provider.rate-limit` as a 429, and any other
+ *   provider error (`provider.*` except `provider.no-route` and
+ *   `provider.internal`) whose message names an entitlement (402) or usage
+ *   allowance (`quota`, `allowance`, `usage limit`, 429). Non-provider errors
+ *   (`unknown`, local IO) and `provider.no-route` are never read as account
+ *   refusals.
  *
  * Anything else is no refusal of these, and the caller treats the stop as it
  * would without this reading. The evidence it keeps is the status, the class
@@ -71,14 +73,21 @@ const SPENT =
 /** An error that says the plan does not cover the request: waiting does not clear it. */
 const ENTITLEMENT = /entitlement/i;
 
-/** OpenCode's error for a provider credential it does not have or the provider refused. */
-const PROVIDER_AUTH = /^ProviderAuthError$/;
-
-/** OpenCode's error for a failure it could not lay at a provider's door. */
-const UNKNOWN = /^UnknownError$/;
-
 /** An error that says a usage window's allowance is spent: its reset clears it. */
 const ALLOWANCE_SPENT = /\bquota\b|\ballowance\b|usage limit/i;
+
+/** OpenCode 2.x provider error types that map directly to refusal HTTP statuses when no `status` is carried. */
+const OPENCODE_STATUS_OF_TYPE: Readonly<Record<string, number>> = {
+  "provider.auth": 401,
+  "provider.quota": 402,
+  "provider.rate-limit": 429,
+};
+
+/** OpenCode 2.x provider error types that are routing or server failures, never account refusals. */
+const OPENCODE_NON_REFUSAL_TYPES = new Set([
+  "provider.no-route",
+  "provider.internal",
+]);
 
 /** A mapping's own field, or `undefined`. */
 function field(value: unknown, key: string): unknown {
@@ -87,35 +96,42 @@ function field(value: unknown, key: string): unknown {
     : undefined;
 }
 
-/** The parts of an OpenCode error event a reading uses: its name, message, answer body and `retry-after` header, one per line. */
+/** The parts of an OpenCode 2.x error event a reading uses: its type, message, response body, and retry delay (`retryAfterMs` or `retry-after` header), one per line. */
 function eventDetail(error: unknown): string {
-  const data = field(error, "data");
-  const retry = field(field(data, "responseHeaders"), "retry-after");
+  const response = field(error, "response");
+  const retryMs = field(error, "retryAfterMs");
+  const retryHeader = field(field(response, "headers"), "retry-after");
+  const retry =
+    typeof retryMs === "number" && Number.isFinite(retryMs) && retryMs > 0
+      ? `retry-after: ${retryMs / 1000}`
+      : typeof retryHeader === "string"
+        ? `retry-after: ${retryHeader}`
+        : undefined;
   return [
-    field(error, "name"),
-    field(data, "message"),
-    field(data, "responseBody"),
-    typeof retry === "string" ? `retry-after: ${retry}` : undefined,
+    field(error, "type"),
+    field(error, "message"),
+    field(response, "body"),
+    retry,
   ]
     .filter((part): part is string => typeof part === "string")
     .join("\n");
 }
 
-/** The status an OpenCode error event reports: its `statusCode`, else what its name and message say; `null` when it reports none of these. */
+/** The status an OpenCode 2.x error event reports: its `status`, else what its `type` and message say; `null` when it reports none of these. */
 function eventStatus(error: unknown): number | null {
-  const data = field(error, "data");
-  const code = field(data, "statusCode");
+  const code = field(error, "status");
   if (typeof code === "number")
     return CLASS_OF_STATUS[code] === undefined ? null : code;
-  const name = String(field(error, "name") ?? "");
-  if (PROVIDER_AUTH.test(name)) return 401;
-  if (ENTITLEMENT.test(name)) return 402;
-  const message = field(data, "message");
-  return !UNKNOWN.test(name) &&
-    typeof message === "string" &&
-    ALLOWANCE_SPENT.test(message)
-    ? 429
-    : null;
+  const type = field(error, "type");
+  if (typeof type !== "string") return null;
+  if (Object.hasOwn(OPENCODE_STATUS_OF_TYPE, type))
+    return OPENCODE_STATUS_OF_TYPE[type] ?? null;
+  if (!type.startsWith("provider.") || OPENCODE_NON_REFUSAL_TYPES.has(type))
+    return null;
+  const message = field(error, "message");
+  if (typeof message !== "string") return null;
+  if (ENTITLEMENT.test(message)) return 402;
+  return ALLOWANCE_SPENT.test(message) ? 429 : null;
 }
 
 /** The last OpenCode error event in `text` that reports a refusal: its status and the detail the class and the reset are read from. */

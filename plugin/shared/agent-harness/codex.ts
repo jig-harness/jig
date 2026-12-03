@@ -233,6 +233,7 @@ const environment: HarnessEnvironment = {
   accountVariables: (configDir) => ({ CODEX_HOME: configDir }),
   launchUnset: [],
   providerPin: () => null,
+  providerPinFiles: () => null,
   credentialVariables: ["OPENAI_API_KEY"],
   isSessionMarker: (variable) => variable.startsWith("CODEX_"),
   sessionMarkers: (configDir) => ({ CODEX_HOME: configDir }),

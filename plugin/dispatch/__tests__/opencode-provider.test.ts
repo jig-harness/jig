@@ -9,6 +9,7 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readFileSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
@@ -35,6 +36,7 @@ import {
 import type { AllowList } from "../lib/provider-allow.ts";
 import {
   claimAccountDirectory,
+  materializeProviderPinFiles,
   removeLaunchTranscripts,
   sweepProviderTranscripts,
 } from "../lib/provider-transcripts.ts";
@@ -171,7 +173,8 @@ const HOST = {
   OPENROUTER_API_KEY: "host-openrouter",
   ANTHROPIC_API_KEY: "host-anthropic",
   OPENCODE_CONFIG: "/home/me/redirect.json",
-  OPENCODE_CONFIG_CONTENT: '{"enabled_providers":["anthropic"]}',
+  OPENCODE_CONFIG_CONTENT:
+    '{"policies":[{"action":"provider.use","resource":"anthropic","effect":"allow"}]}',
   OPENCODE_AUTH_CONTENT: '{"anthropic":{"type":"oauth"}}',
   XDG_DATA_HOME: "/home/me/.local/share",
 };
@@ -198,10 +201,13 @@ describe("an OpenCode provider account's launch", () => {
     expect(env.OPENCODE_CONFIG).toBeUndefined();
     expect(env.OPENCODE_AUTH_CONTENT).toBeUndefined();
     const config = JSON.parse(env[OPENCODE_CONFIG_CONTENT] ?? "{}");
-    expect(config.enabled_providers).toEqual(["melious"]);
-    expect(config.provider.melious.options.baseURL).toBe(
-      "https://api.melious.ai/v1",
-    );
+    expect(config).toEqual({
+      providers: {
+        melious: { settings: { baseURL: "https://api.melious.ai/v1" } },
+      },
+      share: "disabled",
+      update: "disable",
+    });
   });
 
   it("keeps its state beneath the account's directory and drops the host's PWD", () => {
@@ -223,9 +229,13 @@ describe("an OpenCode provider account's launch", () => {
     expect(processed.XDG_DATA_HOME).toBe("/accounts/eu/data");
     expect(processed.PWD).toBeUndefined();
     expect(processed.MELIOUS_API_KEY).toBeUndefined();
-    expect(
-      JSON.parse(processed[OPENCODE_CONFIG_CONTENT] ?? "{}").enabled_providers,
-    ).toEqual(["melious"]);
+    expect(JSON.parse(processed[OPENCODE_CONFIG_CONTENT] ?? "{}")).toEqual({
+      providers: {
+        melious: { settings: { baseURL: "https://api.melious.ai/v1" } },
+      },
+      share: "disabled",
+      update: "disable",
+    });
   });
 
   it("withholds a credential-command variable even where the host anchors restore it", () => {
@@ -237,17 +247,76 @@ describe("an OpenCode provider account's launch", () => {
     expect(built.GH_CONFIG_DIR).toBeUndefined();
   });
 
-  it("is the only launch that carries an OpenCode key: a subscription's strips both", () => {
+  it("is the only launch that carries an OpenCode key: a subscription's strips all three", () => {
     const claude = { vendor: "claude", configDir: "/home/me/.claude-work" };
     for (const built of [
       passEnvironment(HOST, claude, []),
-      processEnvironment(HOST, { envKeep: ["MELIOUS_API_KEY"] }, claude),
+      processEnvironment(
+        HOST,
+        { envKeep: ["MELIOUS_API_KEY", "OPENROUTER_API_KEY"] },
+        claude,
+      ),
     ]) {
       expect(built.OPENCODE_API_KEY).toBeUndefined();
       expect(built.MELIOUS_API_KEY).toBeUndefined();
       expect(built.Melious_Api_Key).toBeUndefined();
+      expect(built.OPENROUTER_API_KEY).toBeUndefined();
       expect(built.OPENCODE_CONFIG_CONTENT).toBeUndefined();
     }
+  });
+
+  it("materializes global V2 policies under XDG_CONFIG_HOME/opencode/opencode.json inside a claimed directory", () => {
+    const root = temp();
+    const configDir = join(root, "acct");
+    const policyRel = join("config", "opencode", "opencode.json");
+    const policies = {
+      policies: [
+        { action: "provider.use", resource: "*", effect: "deny" },
+        { action: "provider.use", resource: "melious", effect: "allow" },
+        { action: "plugin.use", resource: "*", effect: "deny" },
+      ],
+    };
+    // Refuses an unowned directory before claimAccountDirectory marks it.
+    expect(
+      materializeProviderPinFiles(configDir, {
+        [policyRel]: JSON.stringify(policies),
+      }),
+    ).toBe(false);
+    expect(claimAccountDirectory(configDir)).toBe(true);
+    expect(
+      materializeProviderPinFiles(configDir, {
+        [policyRel]: JSON.stringify(policies),
+      }),
+    ).toBe(true);
+    const file = join(configDir, policyRel);
+    expect(JSON.parse(readFileSync(file, "utf8"))).toEqual(policies);
+    // Overwrites stale policies atomically on subsequent launches.
+    const nextPolicies = {
+      policies: [
+        { action: "provider.use", resource: "*", effect: "deny" },
+        { action: "provider.use", resource: "opencode-go", effect: "allow" },
+        { action: "plugin.use", resource: "*", effect: "deny" },
+      ],
+    };
+    expect(
+      materializeProviderPinFiles(configDir, {
+        [policyRel]: JSON.stringify(nextPolicies),
+      }),
+    ).toBe(true);
+    expect(JSON.parse(readFileSync(file, "utf8"))).toEqual(nextPolicies);
+    // Refuses paths that escape the account's directory or collide with a directory.
+    expect(
+      materializeProviderPinFiles(configDir, { "../escape.json": "{}" }),
+    ).toBe(false);
+    expect(existsSync(join(root, "escape.json"))).toBe(false);
+    mkdirSync(join(configDir, "config", "opencode", "dir-target"), {
+      recursive: true,
+    });
+    expect(
+      materializeProviderPinFiles(configDir, {
+        [join("config", "opencode", "dir-target")]: "{}",
+      }),
+    ).toBe(false);
   });
 });
 

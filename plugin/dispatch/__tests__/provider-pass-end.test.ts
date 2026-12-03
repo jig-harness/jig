@@ -176,7 +176,8 @@ function openCodeEvent(type: "step_finish" | "error"): string {
     });
   return JSON.stringify({
     type,
-    error: { name: "ProviderAuthError", data: { message: "unauthorized" } },
+    sessionID: "ses_abcdefgh",
+    error: { type: "provider.auth", status: 401, message: "Invalid API key" },
   });
 }
 
@@ -253,6 +254,40 @@ describe("a provider pass's cost", () => {
       source: "reported",
       inputTokens: 105,
       outputTokens: 25,
+    });
+  });
+
+  it("does not record $0.00 reported spend when OpenCode reports cost === 0 with positive tokens", () => {
+    const metered = account("opencode-unpriced", "pay-per-token");
+    if (metered.provider === undefined) throw new Error("expected provider");
+    const noPrices: MachineAccount = {
+      ...metered,
+      provider: { ...metered.provider, models: null },
+    };
+    const record = { ...launchOn(noPrices), vendor: "opencode" };
+    const zeroCost = JSON.stringify({
+      type: "step_finish",
+      sessionID: "ses_abcdefgh",
+      part: {
+        cost: 0,
+        tokens: {
+          input: 1_000,
+          output: 200,
+          reasoning: 0,
+          cache: { read: 0, write: 0 },
+        },
+      },
+    });
+    settleProviderEnd(
+      record,
+      { code: 0, output: zeroCost },
+      { readMachine: machine(noPrices), root: temp("provider-end-state-") },
+    );
+    expect(launchPass(record.id)).toMatchObject({
+      source: "unknown",
+      costMicros: null,
+      inputTokens: 1_000,
+      outputTokens: 200,
     });
   });
 

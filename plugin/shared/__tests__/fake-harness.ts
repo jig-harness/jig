@@ -69,6 +69,7 @@ export const fakeHarness: AgentHarness = {
     accountVariables: (configDir) => ({ [FAKE_DIRECTORY_VARIABLE]: configDir }),
     launchUnset: [],
     providerPin: () => null,
+    providerPinFiles: () => null,
     credentialVariables: [FAKE_CREDENTIAL],
     isSessionMarker: (variable) => variable === FAKE_MARKER,
     sessionMarkers: () => ({ [FAKE_MARKER]: "1" }),

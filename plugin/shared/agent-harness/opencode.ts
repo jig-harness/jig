@@ -1,44 +1,54 @@
 /**
- * OpenCode behind the agent-harness interface (`port.ts`): the first
- * harness that is not a vendor's own program, an opt-in trial
+ * OpenCode 2.x (`>= 2.4.4`) behind the agent-harness interface (`port.ts`):
+ * the first harness that is not a vendor's own program, an opt-in trial
  * (ADR-0026, design/provider-accounts.md).
  *
- * A headless pass is `opencode run --pure --dir <dir> --format json`: no
- * external plugins, the directory it works in named (the one it starts in
- * unless the request names another; a launch removes `PWD`, which OpenCode
- * would otherwise read as its directory and so refuse the worktree's files
- * as outside it), its events printed one JSON object per line, then the
- * model (`-m <provider>/<model>`, OpenCode's own naming) and effort
- * (`--variant`), `--auto` only on a host that opted in to unattended runs,
- * then the prompt. It runs a skill the prompt names. It prints its session
- * id in every event (`opencode-events.ts`), so a pass names none, and a
- * person resumes one with `--session <id>`.
+ * A headless pass is `opencode run --standalone --archived --format json
+ * --title <title>`: a private stdin-lease server honoring this launch's
+ * environment and pin (never attaching to a shared background service),
+ * archived out of interactive session lists, its events printed one JSON
+ * object per line, then the model (`-m <provider>/<model>[#<variant>]`,
+ * folding effort into OpenCode 2.x's `#variant` suffix), `--auto` only on a
+ * host that opted in to unattended runs, then the prompt. Every caller sets
+ * the subprocess working directory to the worktree and a launch removes
+ * `PWD`, which OpenCode would otherwise read in place of `current_dir()`. It
+ * runs a skill the prompt names, prints its session id in every event
+ * (`opencode-events.ts`), and resumes interactively with `--standalone
+ * --session <id>` (or starts interactive sessions via `opencode mini
+ * --standalone`).
  *
  * OpenCode keeps its state in the XDG base directories, so a launch puts
  * each beneath the account's directory (`config`, `data`, `state`,
- * `cache`): the account's login, settings, sessions and its warm dependency
- * cache stay its own across passes, and the host's (`~/.local/share/opencode`
- * and the rest) are never read. The pass's other programs read their XDG
+ * `cache`): the account's settings, sessions and its warm dependency cache
+ * stay its own across passes, and the host's (`~/.local/share/opencode` and
+ * the rest) are never read. The pass's other programs read their XDG
  * directories there too, so a launch points `gh`, `git` and `mise` back at
  * the host's own. OpenCode reads no single directory variable; a launch
  * names the account's directory in `JIG_OPENCODE_HOME`.
  *
  * OpenCode reaches many providers, with logins of its own, so it runs only
- * under a provider account, never a subscription's, and its launch pins
- * the account's provider (`providerPin`): `OPENCODE_CONFIG_CONTENT`, which
- * outranks every configuration file a repository or the host holds, enables
- * that provider alone and sends it to the account's base URL, so no login a
- * repository's `opencode.json` or a plugin adds (Claude's or Google's
- * consumer sign-in among them, which ADR-0026 bars from any third-party
- * harness) and no endpoint it names is used. Every `OPENCODE_…` variable
- * but its credentials is its own session's marker or the host's override of
- * its configuration, and no launch inherits one.
+ * under a provider account, never a subscription's. In OpenCode 2.x,
+ * `policies` evaluate earliest-loaded-wins (`global` before repository
+ * `opencode.json` before `OPENCODE_CONFIG_CONTENT`), while regular settings
+ * evaluate last-wins. A launch therefore materializes global `policies` in
+ * `$XDG_CONFIG_HOME/opencode/opencode.json` (`providerPinFiles`: deny `*`
+ * then allow `<provider>` for `provider.use`, and deny `*` for `plugin.use`)
+ * and carries native V2 settings in `OPENCODE_CONFIG_CONTENT` (`providerPin`:
+ * `providers.<provider>.settings.baseURL`, `share: "disabled"`, `update:
+ * "disable"`), so no hostile repository `opencode.json` or plugin can enable
+ * another provider (including Claude or Google consumer sign-ins, which
+ * ADR-0026 bars from any third-party harness) or redirect its endpoint.
+ * Every `OPENCODE_…` variable but its credentials is its own session's
+ * marker or the host's override of its configuration, and no launch inherits
+ * one.
  *
- * Its sessions live in one SQLite database under the data directory, as
- * rows no file is named after: a launch's end removes only the entries that
- * carry its session ids (snapshots, stored diffs), and the database, with
- * every session's content, goes at the idle sweep of the account. No
- * transcript file per session exists, so `transcript` finds none and a
+ * Its sessions and saved logins live in one SQLite database under the data
+ * directory (`opencode.db`), as rows no file is named after: a launch's end
+ * removes only the entries that carry its session ids (snapshots, stored
+ * diffs), and the database, with every session's content, goes at the idle
+ * sweep of the account. Environment-variable credentials are canonical in
+ * OpenCode 2.x; `auth.json` is kept only as a legacy pre-migration fallback.
+ * No transcript file per session exists, so `transcript` finds none and a
  * pass's cost is read from what it printed, where a caller holds it.
  */
 import { existsSync, readFileSync } from "node:fs";
@@ -51,7 +61,7 @@ import {
   openCodeStop,
   openCodeUsage,
 } from "./opencode-events.ts";
-import { namedSkillPrompt, routeWords } from "./route-words.ts";
+import { namedSkillPrompt } from "./route-words.ts";
 import type {
   AccountIdentity,
   AgentHarness,
@@ -64,17 +74,27 @@ import type {
 
 const NAME = "opencode";
 
+/** The minimum OpenCode 2.x CLI version Jig targets. */
+export const OPENCODE_MIN_VERSION = "2.4.4";
+
 /** The variable a launch names the account's directory in. */
 export const OPENCODE_HOME = "JIG_OPENCODE_HOME";
 
-/** The variable OpenCode reads inline configuration from, above every file. */
+/** The variable OpenCode reads inline configuration from, evaluated last-wins for settings. */
 export const OPENCODE_CONFIG_CONTENT = "OPENCODE_CONFIG_CONTENT";
 
 /** The words that let a headless pass run without asking for each permission. */
 export const OPENCODE_AUTO = "--auto";
 
-/** The credential variables OpenCode reads for its providers, which no launch inherits. */
-const CREDENTIALS = ["OPENCODE_API_KEY", "MELIOUS_API_KEY"] as const;
+/** The credential variables OpenCode reads for its routed providers, which no launch inherits. */
+const CREDENTIALS = [
+  "OPENCODE_API_KEY",
+  "MELIOUS_API_KEY",
+  "OPENROUTER_API_KEY",
+] as const;
+
+const DEFAULT_TITLE = "jig pass";
+const MAX_TITLE = 80;
 
 /** The XDG base directories and where each lives beneath the account's directory, and beneath a home when the host names none. */
 const XDG = [
@@ -148,9 +168,11 @@ function hostAnchors(host: HostEnvironment): Record<string, string> {
 
 /**
  * The variables a launch on `configDir` sets: its name, the XDG directories
- * beneath it, the host's anchors, and the switch that keeps the host's
- * Claude Code instructions (`~/.claude/CLAUDE.md`) out of the pass's prompt,
- * and so away from the provider. Skills it finds stay listed.
+ * beneath it, the host's anchors, and `OPENCODE_DISABLE_CLAUDE_CODE_PROMPT=1`.
+ * In OpenCode 2.x that flag skips all `CLAUDE.md` files (including repository
+ * `CLAUDE.md` files when no `AGENTS.md` sits beside them), which is kept so
+ * the host's `~/.claude/CLAUDE.md` (still read via `global.home`) never leaks
+ * to the provider; `AGENTS.md` and skills stay read.
  */
 function accountVariables(
   configDir: string,
@@ -166,22 +188,42 @@ function accountVariables(
 }
 
 /**
- * The inline configuration that holds a launch to `provider`: it alone
- * enabled, sent to `baseUrl`, and no session shared or program updated.
+ * Native OpenCode 2.x inline settings (`OPENCODE_CONFIG_CONTENT`, evaluated
+ * last-wins so they outrank any repository `opencode.json`): the account's
+ * endpoint, with session sharing and self-update turned off. Provider and
+ * plugin access are enforced by `providerPinFiles` in the global layer.
  */
 function providerPin(
   provider: string,
   baseUrl: string | null,
 ): Record<string, string> {
   const config = {
-    enabled_providers: [provider],
-    provider: {
-      [provider]: { options: baseUrl === null ? {} : { baseURL: baseUrl } },
+    providers: {
+      [provider]: { settings: baseUrl === null ? {} : { baseURL: baseUrl } },
     },
     share: "disabled",
-    autoupdate: false,
+    update: "disable",
   };
   return { [OPENCODE_CONFIG_CONTENT]: JSON.stringify(config) };
+}
+
+/**
+ * Global OpenCode 2.x policy file (`$XDG_CONFIG_HOME/opencode/opencode.json`),
+ * loaded ahead of any repository `opencode.json` so earliest-loaded-wins
+ * `policies` hold the pass to `provider` alone and deny every plugin.
+ */
+function providerPinFiles(provider: string): Record<string, string> {
+  const doc = {
+    policies: [
+      { action: "provider.use", resource: "*", effect: "deny" },
+      { action: "provider.use", resource: provider, effect: "allow" },
+      { action: "plugin.use", resource: "*", effect: "deny" },
+    ],
+  };
+  return {
+    [join("config", "opencode", "opencode.json")]:
+      `${JSON.stringify(doc, null, 2)}\n`,
+  };
 }
 
 /** Whether `variable` is OpenCode's own (`OPENCODE`, `OPENCODE_…`) and not a credential: a session's marker, or the host's override of its configuration. */
@@ -215,7 +257,7 @@ function loginSecret(login: unknown): { kind: string; secret: string } | null {
     : null;
 }
 
-/** The first login `auth.json` holds, by provider name: a key's fingerprint, or an OAuth login's refresh token's. */
+/** The first login legacy `auth.json` holds, by provider name: a key's fingerprint, or an OAuth login's refresh token's. */
 function authIdentity(path: string, parsed: unknown): AccountIdentity {
   if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed))
     return unresolved(NAME, PROVENANCE, `${path} is not a mapping`);
@@ -235,8 +277,11 @@ function authIdentity(path: string, parsed: unknown): AccountIdentity {
 }
 
 /**
- * The account a pass bills: a provider key in the environment wins, by its
- * fingerprint; else the first login in the account's `auth.json`.
+ * The account a pass bills: OpenCode 2.x stores saved logins in SQLite
+ * (`opencode.db`) rather than `auth.json`, so environment-variable keys
+ * (`OPENCODE_API_KEY`, `MELIOUS_API_KEY`, `OPENROUTER_API_KEY`) are the
+ * canonical V2 credential mechanism and win by fingerprint; `auth.json` is
+ * kept only as a legacy pre-migration fallback.
  */
 function accountIdentity(env: HostEnvironment): AccountIdentity {
   for (const name of CREDENTIALS) {
@@ -264,8 +309,32 @@ function model(value: string): string[] {
   return ["-m", value];
 }
 
-function effort(value: string): string[] {
-  return ["--variant", value];
+/** OpenCode 2.x has no standalone effort flag; `passCommand` folds effort into `-m <provider/model#variant>`. */
+function effort(_value: string): string[] {
+  return [];
+}
+
+/** The model option for `opencode run`, folding `effort` into OpenCode 2.x's `#variant` suffix when `model` is set. */
+function passModelWords(request: {
+  model?: string | null;
+  effort?: string | null;
+}): string[] {
+  if (request.model == null) return [];
+  if (request.effort == null) return model(request.model);
+  const base = request.model.split("#")[0] ?? request.model;
+  return model(`${base}#${request.effort}`);
+}
+
+/** A short non-empty single-line title for `opencode run --title`, guarded against flag-like leading dashes. */
+function passTitle(prompt: string): string {
+  const single = prompt.replace(/\s+/g, " ").trim();
+  const safe =
+    single === ""
+      ? DEFAULT_TITLE
+      : single.startsWith("-")
+        ? `jig: ${single}`
+        : single;
+  return safe.length > MAX_TITLE ? `${safe.slice(0, MAX_TITLE - 1)}…` : safe;
 }
 
 const DATA = join("data", "opencode");
@@ -275,6 +344,7 @@ const environment: HarnessEnvironment = {
   accountVariables,
   launchUnset: ["PWD"],
   providerPin,
+  providerPinFiles,
   credentialVariables: CREDENTIALS,
   isSessionMarker,
   sessionMarkers: () => ({ OPENCODE: "1" }),
@@ -306,9 +376,9 @@ const capabilities: HarnessCapabilities = {
   classifyStop: true,
 };
 
-/** Where a pass's words go: after `run`, else after the program. */
+/** Where a model option goes: after `run` or `mini`, else after the program. */
 function routeAt(argv: readonly string[]): number {
-  return argv[1] === "run" ? 2 : 1;
+  return argv[1] === "run" || argv[1] === "mini" ? 2 : 1;
 }
 
 export const opencode: AgentHarness = {
@@ -321,29 +391,36 @@ export const opencode: AgentHarness = {
     label: "OpenCode",
     program: "opencode",
     runtime: "opencode",
-    versions: null,
+    versions: { minimum: OPENCODE_MIN_VERSION },
   }),
   passCommand: (request: PassRequest) => [
     "opencode",
     "run",
-    "--pure",
-    "--dir",
-    request.cwd ?? ".",
+    "--standalone",
+    "--archived",
     "--format",
     "json",
-    ...routeWords(request, model, effort),
+    "--title",
+    passTitle(request.prompt),
+    ...passModelWords(request),
     ...(request.bypass === true ? [OPENCODE_AUTO] : []),
     ...(request.hostArgs ?? []),
     request.prompt,
   ],
   interactiveCommand: (request: InteractiveRequest) => [
     "opencode",
+    "mini",
+    "--standalone",
     ...(request.model == null ? [] : model(request.model)),
-    "--pure",
     "--prompt",
     request.prompt,
   ],
-  resumeCommand: (session) => ["opencode", "--pure", "--session", session],
+  resumeCommand: (session) => [
+    "opencode",
+    "--standalone",
+    "--session",
+    session,
+  ],
   skillPrompt: namedSkillPrompt,
   model,
   effort,

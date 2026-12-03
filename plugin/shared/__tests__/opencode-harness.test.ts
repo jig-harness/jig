@@ -18,6 +18,7 @@ import {
   OPENCODE_AUTO,
   OPENCODE_CONFIG_CONTENT,
   OPENCODE_HOME,
+  OPENCODE_MIN_VERSION,
   opencode,
 } from "../agent-harness/opencode.ts";
 import { openCodeUsageCollector } from "../agent-harness/opencode-events.ts";
@@ -42,8 +43,8 @@ function completeTokens(input: number, output: number) {
   return { input, output, reasoning: 0, cache: { read: 0, write: 0 } };
 }
 
-function errorEvent(name: string, data: Record<string, unknown>): string {
-  return event("error", { error: { name, data } });
+function errorEvent(fields: Record<string, unknown>): string {
+  return event("error", { error: fields });
 }
 
 function scratch(): string {
@@ -51,10 +52,14 @@ function scratch(): string {
 }
 
 describe("OpenCode's registration", () => {
-  it("is registered third, found by its name, program and runtime", () => {
+  it("is registered third, found by its name, program and runtime, with a 2.4.4 version floor", () => {
     expect(harnesses()[2]).toBe(opencode);
     expect(harnessFor("opencode")).toBe(opencode);
     expect(harnessOfProgram("/usr/local/bin/opencode")).toBe(opencode);
+    expect(opencode.identify().versions).toEqual({
+      minimum: OPENCODE_MIN_VERSION,
+    });
+    expect(OPENCODE_MIN_VERSION).toBe("2.4.4");
   });
 
   it("declares what it has", () => {
@@ -74,7 +79,7 @@ describe("OpenCode's registration", () => {
 });
 
 describe("OpenCode's commands", () => {
-  it("runs a pass in a named directory, printing JSON events, on a provider's model", () => {
+  it("runs a standalone archived headless pass printing JSON events on a provider's model", () => {
     expect(
       opencode.passCommand({
         prompt: "p",
@@ -84,47 +89,81 @@ describe("OpenCode's commands", () => {
     ).toEqual([
       "opencode",
       "run",
-      "--pure",
-      "--dir",
-      "/work/tree",
+      "--standalone",
+      "--archived",
       "--format",
       "json",
+      "--title",
+      "p",
       "-m",
       "melious/glm-5.3",
       "p",
     ]);
   });
 
-  it("adds the effort as a variant and auto-approval only on the host's opt-in", () => {
+  it("folds effort into -m provider/model#variant and adds --auto only on the host's opt-in", () => {
     const argv = opencode.passCommand({
-      prompt: "p",
-      model: "opencode-go/glm-5.3",
-      effort: "high",
+      prompt: "do the round\nwith details",
+      model: "melious/deepseek-v4.1-flash-1017",
+      effort: "low",
       bypass: true,
       sessionId: "00000000-0000-4000-8000-000000000000",
     });
     expect(argv).toEqual([
       "opencode",
       "run",
-      "--pure",
-      "--dir",
-      ".",
+      "--standalone",
+      "--archived",
       "--format",
       "json",
+      "--title",
+      "do the round with details",
       "-m",
-      "opencode-go/glm-5.3",
-      "--variant",
-      "high",
+      "melious/deepseek-v4.1-flash-1017#low",
       OPENCODE_AUTO,
-      "p",
+      "do the round\nwith details",
     ]);
     expect(opencode.passCommand({ prompt: "p" })).not.toContain(OPENCODE_AUTO);
+    // An existing variant suffix on model is replaced cleanly rather than doubled.
+    expect(
+      opencode.passCommand({
+        prompt: "-leading-dash",
+        model: "melious/deepseek-v4.1-flash-1017#medium",
+        effort: "high",
+      }),
+    ).toEqual([
+      "opencode",
+      "run",
+      "--standalone",
+      "--archived",
+      "--format",
+      "json",
+      "--title",
+      "jig: -leading-dash",
+      "-m",
+      "melious/deepseek-v4.1-flash-1017#high",
+      "-leading-dash",
+    ]);
+    // Empty/whitespace prompt still gets a non-empty title.
+    expect(opencode.passCommand({ prompt: "   " })).toEqual([
+      "opencode",
+      "run",
+      "--standalone",
+      "--archived",
+      "--format",
+      "json",
+      "--title",
+      "jig pass",
+      "   ",
+    ]);
+    // No standalone effort flag exists in OpenCode 2.x.
+    expect(opencode.effort("high")).toEqual([]);
   });
 
-  it("resumes and attaches with --session, and names a skill in its prompt", () => {
+  it("resumes with --standalone --session, runs interactive via mini, and names a skill in its prompt", () => {
     expect(opencode.resumeCommand(SESSION)).toEqual([
       "opencode",
-      "--pure",
+      "--standalone",
       "--session",
       SESSION,
     ]);
@@ -132,9 +171,17 @@ describe("OpenCode's commands", () => {
       opencode.interactiveCommand({ prompt: "go", model: "melious/kimi-k3" }),
     ).toEqual([
       "opencode",
+      "mini",
+      "--standalone",
       "-m",
       "melious/kimi-k3",
-      "--pure",
+      "--prompt",
+      "go",
+    ]);
+    expect(opencode.interactiveCommand({ prompt: "go" })).toEqual([
+      "opencode",
+      "mini",
+      "--standalone",
       "--prompt",
       "go",
     ]);
@@ -143,10 +190,25 @@ describe("OpenCode's commands", () => {
     );
   });
 
-  it("places a model after run, once", () => {
+  it("places a model after run or mini, once", () => {
     expect(
-      opencode.withModel(["opencode", "run", "--pure", "p"], "m/x", null),
-    ).toEqual(["opencode", "run", "-m", "m/x", "--pure", "p"]);
+      opencode.withModel(["opencode", "run", "--standalone", "p"], "m/x", null),
+    ).toEqual(["opencode", "run", "-m", "m/x", "--standalone", "p"]);
+    expect(
+      opencode.withModel(
+        ["opencode", "mini", "--standalone", "--prompt", "p"],
+        "m/x",
+        null,
+      ),
+    ).toEqual([
+      "opencode",
+      "mini",
+      "-m",
+      "m/x",
+      "--standalone",
+      "--prompt",
+      "p",
+    ]);
   });
 });
 
@@ -157,7 +219,8 @@ describe("an OpenCode launch's environment", () => {
     XDG_CONFIG_HOME: "/home/me/.config",
     XDG_DATA_HOME: "/home/me/.local/share",
     OPENCODE_CONFIG: "/home/me/redirect.json",
-    OPENCODE_CONFIG_CONTENT: '{"enabled_providers":["anthropic"]}',
+    OPENCODE_CONFIG_CONTENT:
+      '{"policies":[{"action":"provider.use","resource":"anthropic","effect":"allow"}]}',
     OPENCODE_AUTH_CONTENT: "{}",
   };
 
@@ -234,22 +297,33 @@ describe("an OpenCode launch's environment", () => {
     expect(environment.credentialVariables).toEqual([
       "OPENCODE_API_KEY",
       "MELIOUS_API_KEY",
+      "OPENROUTER_API_KEY",
     ]);
   });
 
-  it("pins a provider account's launch to its provider and endpoint", () => {
+  it("pins a provider account's launch with V2 settings in OPENCODE_CONFIG_CONTENT and global policies in XDG_CONFIG_HOME", () => {
     const pin = opencode.environment.providerPin(
       "melious",
       "https://api.melious.ai/v1",
     );
     const config = JSON.parse(pin?.[OPENCODE_CONFIG_CONTENT] ?? "{}");
     expect(config).toEqual({
-      enabled_providers: ["melious"],
-      provider: {
-        melious: { options: { baseURL: "https://api.melious.ai/v1" } },
+      providers: {
+        melious: { settings: { baseURL: "https://api.melious.ai/v1" } },
       },
       share: "disabled",
-      autoupdate: false,
+      update: "disable",
+    });
+    const files = opencode.environment.providerPinFiles("melious");
+    expect(files).not.toBeNull();
+    const globalPath = join("config", "opencode", "opencode.json");
+    expect(Object.keys(files ?? {})).toEqual([globalPath]);
+    expect(JSON.parse(files?.[globalPath] ?? "{}")).toEqual({
+      policies: [
+        { action: "provider.use", resource: "*", effect: "deny" },
+        { action: "provider.use", resource: "melious", effect: "allow" },
+        { action: "plugin.use", resource: "*", effect: "deny" },
+      ],
     });
   });
 });
@@ -344,10 +418,53 @@ describe("OpenCode's printed events", () => {
     ).toMatchObject({ failure: { code: "not-supplied" } });
   });
 
+  it("treats cost === 0 with positive tokens as unpriced rather than recording $0.00 spend", () => {
+    const unpriced = [
+      stepFinish(completeTokens(500, 120), 0),
+      stepFinish(completeTokens(200, 80), 0),
+    ].join("\n");
+    expect(opencode.usage(unpriced)).toEqual({
+      ok: true,
+      value: {
+        inputTokens: 700,
+        outputTokens: 200,
+        model: null,
+        costUsd: null,
+      },
+    });
+    const collector = openCodeUsageCollector();
+    collector.write(`${unpriced}\n`);
+    expect(collector.finish()).toEqual({
+      inputTokens: 700,
+      outputTokens: 200,
+      model: null,
+      costUsd: null,
+    });
+    // A mix of priced and unpriced steps leaves costUsd null rather than partial.
+    const mixed = [
+      stepFinish(completeTokens(100, 50), 0.02),
+      stepFinish(completeTokens(300, 40), 0),
+    ].join("\n");
+    expect(opencode.usage(mixed)).toEqual({
+      ok: true,
+      value: {
+        inputTokens: 400,
+        outputTokens: 90,
+        model: null,
+        costUsd: null,
+      },
+    });
+    // Zero tokens with zero cost stays $0.00.
+    expect(opencode.usage(stepFinish(completeTokens(0, 0), 0))).toEqual({
+      ok: true,
+      value: { inputTokens: 0, outputTokens: 0, model: null, costUsd: 0 },
+    });
+  });
+
   it("keeps a streamed provider refusal after diagnostic output exceeds retention", () => {
     const collector = openCodeUsageCollector();
     collector.write(
-      `${errorEvent("APIError", { statusCode: 429, message: "slow down" })}\n`,
+      `${errorEvent({ type: "provider.rate-limit", status: 429, message: "slow down" })}\n`,
     );
     collector.write(`${"x".repeat(8193)}\n`);
     expect(collector.refusal()).toMatchObject({
@@ -356,7 +473,7 @@ describe("OpenCode's printed events", () => {
     });
   });
 
-  it("classify a stop by its exit and the provider's refusal its error event reports", () => {
+  it("classify a stop by its exit and the provider's refusal its V2 error event reports", () => {
     const stop = (code: number | null, output: string) =>
       opencode.classifyStop(code, output);
     expect(stop(0, "")).toEqual({ ok: true, value: "ok" });
@@ -364,44 +481,79 @@ describe("OpenCode's printed events", () => {
     expect(stop(1, "something broke")).toEqual({ ok: true, value: "failure" });
     const cases: Array<[string, StopClass]> = [
       [
-        errorEvent("APIError", { statusCode: 429, message: "slow down" }),
+        errorEvent({
+          type: "provider.rate-limit",
+          status: 429,
+          message: "slow down",
+        }),
         "rate-limited",
       ],
       [
-        errorEvent("APIError", { statusCode: 402, message: "pay" }),
+        errorEvent({
+          type: "provider.quota",
+          status: 402,
+          message: "Insufficient credits",
+          response: { body: '{"error":{"message":"Insufficient credits"}}' },
+        }),
         "too-costly",
       ],
       [
-        errorEvent("APIError", {
-          statusCode: 401,
-          message: "Invalid API key format",
+        errorEvent({
+          type: "provider.auth",
+          status: 401,
+          message: "Invalid API key",
+          response: { body: '{"error":{"message":"Invalid API key"}}' },
         }),
         "auth",
       ],
       [
-        errorEvent("EntitlementError", { message: "plan does not include it" }),
+        errorEvent({
+          type: "provider.quota",
+          message: "Plan does not cover this model",
+        }),
         "too-costly",
       ],
       [
-        errorEvent("APIError", { message: "Monthly usage limit reached" }),
+        errorEvent({
+          type: "provider.rate-limit",
+          message: "Monthly usage limit reached",
+        }),
         "rate-limited",
       ],
-      [errorEvent("ProviderAuthError", { message: "no key" }), "auth"],
       [
-        errorEvent("UnknownError", { message: "EDQUOT: disk quota exceeded" }),
+        errorEvent({ type: "provider.auth", message: "Missing API key" }),
+        "auth",
+      ],
+      [
+        errorEvent({
+          type: "provider.no-route",
+          message: "Model unavailable: anthropic/claude-sonnet-4-5",
+        }),
         "failure",
       ],
       [
-        errorEvent("APIError", {
-          statusCode: 500,
+        errorEvent({
+          type: "unknown",
+          message: "EDQUOT: disk quota exceeded",
+        }),
+        "failure",
+      ],
+      [
+        errorEvent({
+          type: "provider.internal",
+          status: 500,
           message: "quota service unavailable",
         }),
         "failure",
       ],
       [
-        errorEvent("APIError", {
-          statusCode: 429,
-          responseBody: '{"error":{"code":"insufficient_quota"}}',
+        errorEvent({
+          type: "provider.quota",
+          status: 429,
+          message: "You exceeded your current quota",
+          response: {
+            body: '{"error":{"code":"insufficient_quota","message":"You exceeded your current quota"}}',
+          },
         }),
         "too-costly",
       ],
@@ -410,12 +562,13 @@ describe("OpenCode's printed events", () => {
       expect(stop(1, output)).toEqual({ ok: true, value: expected });
   });
 
-  it("give the shared reader the reset an error event's retry-after header names", () => {
+  it("give the shared reader the reset a V2 error event's retryAfterMs names", () => {
     const refusal = classifyProviderRefusal(
-      errorEvent("APIError", {
-        statusCode: 429,
+      errorEvent({
+        type: "provider.rate-limit",
+        status: 429,
         message: "request req-7f3a was limited",
-        responseHeaders: { "retry-after": "30" },
+        retryAfterMs: 30_000,
       }),
       1_000,
     );
@@ -432,10 +585,19 @@ describe("OpenCode's printed events", () => {
 
 describe("the account an OpenCode pass bills", () => {
   it("is a provider key in the environment, by its fingerprint", () => {
-    const identity = opencode.accountIdentity({ MELIOUS_API_KEY: "mk-1" });
-    expect(identity).toMatchObject({ vendor: "opencode", reason: null });
-    expect(identity.account).toMatch(/^api-key:[0-9a-f]{12}$/);
-    expect(identity.account).not.toContain("mk-1");
+    for (const [variable, value] of [
+      ["MELIOUS_API_KEY", "mk-1"],
+      ["OPENROUTER_API_KEY", "or-1"],
+    ] as const) {
+      const identity = opencode.accountIdentity({ [variable]: value });
+      expect(identity).toMatchObject({
+        vendor: "opencode",
+        provenance: variable,
+        reason: null,
+      });
+      expect(identity.account).toMatch(/^api-key:[0-9a-f]{12}$/);
+      expect(identity.account).not.toContain(value);
+    }
   });
 
   it("is the account's own login, never the host's", () => {

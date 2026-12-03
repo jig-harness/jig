@@ -97,14 +97,21 @@ export interface HarnessEnvironment {
   /**
    * The variables that hold a provider account's launch to its provider,
    * beyond the routing table's credential and base URL: for a harness that
-   * reaches many providers, the configuration that enables `provider` alone
-   * and sends it to `baseUrl`. `null` for a harness the routing table's
-   * variables hold.
+   * reaches many providers, the inline configuration that sends `provider`
+   * to `baseUrl`. `null` for a harness the routing table's variables hold.
    */
   providerPin(
     provider: string,
     baseUrl: string | null,
   ): Record<string, string> | null;
+  /**
+   * Configuration files under `configDir` (relative paths to file contents)
+   * materialized before a provider account's launch starts, where the harness
+   * evaluates global policy files ahead of a repository's configuration
+   * (OpenCode 2.x `$XDG_CONFIG_HOME/opencode/opencode.json`). `null` for a
+   * harness that needs no on-disk pin file.
+   */
+  providerPinFiles(provider: string): Readonly<Record<string, string>> | null;
   /** The credential variables a launch on any account removes. */
   credentialVariables: readonly string[];
   /** Whether `name` is a variable the harness sets in its own sessions, removed so a launched session detects its own agent. */

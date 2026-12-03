@@ -53,6 +53,7 @@ function previousPassEnvironment(
     "CLAUDE_CODE_OAUTH_TOKEN",
     "ANTHROPIC_API_KEY",
     "OPENAI_API_KEY",
+    "OPENROUTER_API_KEY",
   ])
     delete env[name];
   for (const name of Object.keys(env))
@@ -131,9 +132,8 @@ describe("a launch's environment", () => {
       [],
     );
     expect(subscription).toEqual(previousPassEnvironment(HOST, SUBSCRIPTION));
-    // A subscription account's pass reaches its vendor's own endpoint: no host endpoint, token, header or cloud switch reaches it.
+    // A subscription account's pass reaches its vendor's own endpoint: no host endpoint, token, header, cloud switch or registered harness credential reaches it.
     expect(providerKeys(subscription)).toEqual({
-      OPENROUTER_API_KEY: "host-openrouter",
       GEMINI_API_KEY: "host-gemini",
       GOOGLE_API_KEY: "host-google",
     });

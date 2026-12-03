@@ -2652,10 +2652,13 @@ make, use the entry's term instead.
   each beneath its *provider account*'s directory
   ([design/provider-accounts.md](design/provider-accounts.md#the-provider-pin)).
 - **Provider pin** — what a launch of an *agent harness* that reaches many
-  providers (OpenCode) carries beside its *provider account*'s credential:
-  the inline configuration, above every configuration file a repository or
-  the host holds, that enables the account's provider alone and sends it to
-  the account's base URL, so no other login or endpoint is used in the pass
+  providers (OpenCode 2.x) carries beside its *provider account*'s
+  credential: global policy rules materialized in the account's
+  `$XDG_CONFIG_HOME/opencode/opencode.json` (which load ahead of a
+  repository's `opencode.json` to allow the account's provider alone and
+  deny plugins) together with inline `OPENCODE_CONFIG_CONTENT` settings
+  that hold the provider to the account's base URL, so no other login,
+  plugin or endpoint is used in the pass
   ([design/provider-accounts.md](design/provider-accounts.md#the-provider-pin)).
 - **Agent harness** — the program that runs an AI model as an agent: it
   reads the prompt, calls the tools, edits files and ends with a result.
