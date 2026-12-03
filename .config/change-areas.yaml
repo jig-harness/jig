@@ -844,14 +844,14 @@ areas:
     title: "The process runtime's native Windows verification"
     category: infra
     paths:
-      - "plugin/shared/process-cwd.ts"
-      - "plugin/shared/windows-cwd.ts"
-      - "plugin/shared/idle-holder.ts"
-      - "plugin/dispatch/lib/runtime/process.ts"
-      - "plugin/dispatch/lib/runtime/process-launch.ts"
-      - "plugin/dispatch/lib/runtime/process-service.ts"
-      - "plugin/dispatch/lib/runtime/process-task-scheduler.ts"
-      - "plugin/dispatch/__tests__/process-runtime-windows.native.test.ts"
+      - "plugin/shared/**"
+      - "plugin/dispatch/**"
+      - "lib/test-helpers/**"
+      - "scripts/test.ts"
+      - "mise.toml"
+      - "bunfig.toml"
+      - "package.json"
+      - "bun.lock"
       - ".github/workflows/windows-process-runtime.yml"
     workspace: []
     impliedBy: []

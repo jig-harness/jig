@@ -15,22 +15,30 @@
  *   processes to that user, and withholds other users', the system's and
  *   the services' from a probe without elevation. This is the Windows form
  *   of the Linux rule that skips another user's processes and those holding
- *   privileges their owner lacks.
+ *   privileges their owner lacks. A denied process is still asked after in
+ *   the session list, which names an owner without opening the process: one
+ *   it names as this user's makes the scan blocked.
  * - A process of this user whose directory cannot be read (an elevated one
  *   whose token the probe may read but whose memory it may not is the usual
- *   case) makes the scan blocked: it could be in any tree.
+ *   case) or cannot be resolved to its final name makes the scan blocked: it
+ *   could be in any tree.
  * - A process whose ownership cannot be told for another reason (an error
  *   other than "denied" or "ended") blocks the scan too.
  * - A helper that fails to compile or run, runs past its deadline, or prints
  *   a listing without its header or its closing count is no answer.
  *
  * What it does not see: a process of this user that Windows will not let the
- * probe open at all, an elevated process whose token is closed to a probe
- * without elevation among them, reads as another user's and is skipped; so do
- * processes in another user's session. A directory is compared by its final
- * name, the one Windows gives after resolving junctions, substituted drives
- * and short names; when that name cannot be read (the directory was removed
- * under the process) the name the process holds is compared as it is.
+ * probe open and whose owner the session list does not name reads as another
+ * user's and is skipped. A directory is compared by its final name, the one
+ * Windows gives after resolving junctions, substituted drives and short
+ * names. Only a directory on a local drive is opened to read it: the string
+ * comes from another process's memory, and opening a share would send the
+ * probe's credentials to it. A directory on a share, on a drive this logon
+ * session does not map, or that fails to open leaves the scan blocked. A
+ * symbolic link on a local drive that points at a share is still followed.
+ *
+ * It runs only on x64 Windows: it reads the process parameters block at the
+ * x64 and WOW64 offsets, and refuses to answer on another architecture.
  *
  * Paths compare as Windows compares them: without regard to case, with `\`
  * and `/` both separators, a trailing separator ignored and the `\\?\` prefix
@@ -51,6 +59,7 @@ import type { RunResult } from "./orca-workspace/runner.ts";
  */
 const HELPER = String.raw`
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Runtime.InteropServices;
@@ -69,6 +78,16 @@ public static class JigCwd {
   static extern bool GetExitCodeProcess(IntPtr process, out int code);
   [DllImport("kernel32.dll", SetLastError = true)]
   static extern bool IsWow64Process(IntPtr process, out bool wow64);
+  [DllImport("kernel32.dll", SetLastError = true)]
+  static extern bool IsWow64Process2(IntPtr process, out ushort processMachine, out ushort nativeMachine);
+  [DllImport("kernel32.dll")]
+  static extern IntPtr GetCurrentProcess();
+  [DllImport("kernel32.dll", CharSet = CharSet.Unicode)]
+  static extern uint GetDriveTypeW(string root);
+  [DllImport("wtsapi32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+  static extern bool WTSEnumerateProcessesExW(IntPtr server, ref int level, int session, out IntPtr info, out int count);
+  [DllImport("wtsapi32.dll")]
+  static extern bool WTSFreeMemoryExW(int typeClass, IntPtr memory, int count);
   [DllImport("kernel32.dll", SetLastError = true)]
   static extern bool ReadProcessMemory(IntPtr process, IntPtr address, byte[] buffer, IntPtr size, out IntPtr read);
   [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
@@ -116,6 +135,41 @@ public static class JigCwd {
     }
   }
 
+  [StructLayout(LayoutKind.Sequential)]
+  struct ProcessInfo {
+    public int SessionId, ProcessId;
+    public IntPtr Name, UserSid;
+    public int Threads, Handles, Pagefile, PeakPagefile, WorkingSet, PeakWorkingSet;
+    public long UserTime, KernelTime;
+  }
+
+  // The owners the session list names, which it does without opening any
+  // process; null when the list cannot be read.
+  static Dictionary<int, string> Listed() {
+    int level = 1, count;
+    IntPtr info;
+    if (!WTSEnumerateProcessesExW(IntPtr.Zero, ref level, -2, out info, out count)) return null;
+    try {
+      Dictionary<int, string> owners = new Dictionary<int, string>();
+      int size = Marshal.SizeOf(typeof(ProcessInfo));
+      for (int i = 0; i < count; i++) {
+        ProcessInfo each = (ProcessInfo)Marshal.PtrToStructure(new IntPtr(info.ToInt64() + (long)i * size), typeof(ProcessInfo));
+        if (each.UserSid != IntPtr.Zero) owners[each.ProcessId] = new SecurityIdentifier(each.UserSid).Value;
+      }
+      return owners;
+    } finally {
+      WTSFreeMemoryExW(1, info, count);
+    }
+  }
+
+  // What a process Windows denies the probe is: this user's, which blocks,
+  // or another's.
+  static string Denied(int pid, string self, Dictionary<int, string> owners) {
+    string owner;
+    if (owners == null) return "error\towners unlisted";
+    return owners.TryGetValue(pid, out owner) && owner == self ? "unreadable\tdenied" : "other";
+  }
+
   static byte[] Read(IntPtr process, long address, int size) {
     byte[] buffer = new byte[size];
     IntPtr read;
@@ -154,25 +208,30 @@ public static class JigCwd {
   }
 
   // The directory's final name: junctions, substituted drives and short
-  // names resolved. The name as held when the directory cannot be opened.
+  // names resolved. Null for anything but a local drive's directory, which
+  // alone is opened, and when it cannot be resolved.
   static string Final(string directory) {
+    if (directory.Length < 3 || !char.IsLetter(directory[0]) || directory[1] != ':' || directory[2] != '\\') return null;
+    // Removable, fixed and RAM disks; never a network drive or an unmapped one.
+    uint type = GetDriveTypeW(directory.Substring(0, 3));
+    if (type != 2 && type != 3 && type != 6) return null;
     IntPtr file = CreateFileW(directory, 0, 7, IntPtr.Zero, 3, 0x02000000, IntPtr.Zero);
-    if (file == new IntPtr(-1)) return directory;
+    if (file == new IntPtr(-1)) return null;
     try {
       StringBuilder path = new StringBuilder(32768);
       int length = GetFinalPathNameByHandleW(file, path, path.Capacity, 0);
-      return length > 0 && length < path.Capacity ? path.ToString() : directory;
+      return length > 0 && length < path.Capacity ? path.ToString() : null;
     } finally {
       CloseHandle(file);
     }
   }
 
-  static string Probe(int pid, string self) {
+  static string Probe(int pid, string self, Dictionary<int, string> owners) {
     IntPtr process = OpenProcess(QueryLimited, false, pid);
     if (process == IntPtr.Zero) {
       int error = Marshal.GetLastWin32Error();
       if (error == InvalidParameter) return "gone";
-      return error == AccessDenied ? "other" : "error\topen " + error;
+      return error == AccessDenied ? Denied(pid, self, owners) : "error\topen " + error;
     }
     string owner;
     try {
@@ -180,7 +239,7 @@ public static class JigCwd {
       int error;
       owner = Owner(process, out error);
       if (owner == null) {
-        if (error == AccessDenied) return "other";
+        if (error == AccessDenied) return Denied(pid, self, owners);
         return Alive(process) ? "error\towner " + error : "gone";
       }
     } finally {
@@ -194,7 +253,11 @@ public static class JigCwd {
     }
     try {
       string directory = Directory(process);
-      if (directory != null) return "dir\t" + Final(directory);
+      if (directory != null) {
+        string name = Final(directory);
+        if (name != null) return "dir\t" + name;
+        return Alive(process) ? "unreadable\tfinal name" : "gone";
+      }
       return Alive(process) ? "unreadable\tmemory" : "gone";
     } finally {
       CloseHandle(process);
@@ -206,6 +269,12 @@ public static class JigCwd {
       Console.Error.WriteLine("the working-directory probe needs a 64-bit PowerShell");
       return 3;
     }
+    ushort emulated, native;
+    if (!IsWow64Process2(GetCurrentProcess(), out emulated, out native) || native != 0x8664) {
+      Console.Error.WriteLine("the working-directory probe runs on x64 Windows only");
+      return 3;
+    }
+    Dictionary<int, string> owners = Listed();
     string self = WindowsIdentity.GetCurrent().User.Value;
     StringBuilder output = new StringBuilder();
     output.Append("jig-cwd\t").Append(self).Append('\n');
@@ -215,7 +284,7 @@ public static class JigCwd {
       each.Dispose();
       // The idle process is the kernel's, not a process anyone works in.
       if (pid == 0) continue;
-      output.Append(pid).Append('\t').Append(Probe(pid, self)).Append('\n');
+      output.Append(pid).Append('\t').Append(Probe(pid, self, owners)).Append('\n');
       count++;
     }
     output.Append("end\t").Append(count).Append('\n');
@@ -299,6 +368,9 @@ function failed(listed: RunResult): string {
 
 const ROW = /^(\d+)\t(dir|gone|other|unreadable|error)(?:\t(.*))?$/;
 
+/** A directory as the helper prints one: on a drive, `\\?\` or not. */
+const ABSOLUTE = /^(?:\\\\\?\\)?[A-Za-z]:\\/;
+
 /** Why one row keeps the scan from answering for any tree, or `null`. */
 function rowBlocks(pid: string, state: string, detail: string): string | null {
   if (state === "unreadable")
@@ -321,30 +393,51 @@ export function readWindowsCwdListing(listed: RunResult): WindowsCwdListing {
   const rows = lines.slice(1, -1);
   if (end === null || lines.length < 2 || Number(end[1]) !== rows.length)
     return { unknown: "the Windows process listing was cut short" };
+  return readRows(rows);
+}
+
+/** One row read, or why the whole listing is no answer. */
+function readRow(
+  line: string,
+): { pid: string; state: string; detail: string } | { unknown: string } {
+  const row = ROW.exec(line);
+  if (row === null)
+    return {
+      unknown: `the Windows process listing has a line it cannot read: ${line.slice(0, DIAGNOSTIC_CHARS)}`,
+    };
+  const [, pid, state, detail = ""] = row as unknown as [
+    string,
+    string,
+    string,
+    string | undefined,
+  ];
+  if (state === "dir" && !ABSOLUTE.test(detail))
+    return {
+      unknown: `the Windows process listing gave process ${pid} no absolute directory`,
+    };
+  return { pid, state, detail };
+}
+
+/** A whole listing's rows, each process named once. */
+function readRows(rows: string[]): WindowsCwdListing {
   const entries: WindowsCwdEntry[] = [];
+  const seen = new Set<string>();
   let blocked: string | null = null;
   for (const line of rows) {
-    const row = ROW.exec(line);
-    if (row === null)
+    const row = readRow(line);
+    if ("unknown" in row) return row;
+    const { pid, state, detail } = row;
+    if (seen.has(pid))
       return {
-        unknown: `the Windows process listing has a line it cannot read: ${line.slice(0, DIAGNOSTIC_CHARS)}`,
+        unknown: `the Windows process listing names process ${pid} twice`,
       };
-    const [, pid, state, detail = ""] = row as unknown as [
-      string,
-      string,
-      string,
-      string | undefined,
-    ];
-    if (state === "dir") {
-      if (detail === "")
-        return {
-          unknown: `the Windows process listing gave process ${pid} an empty directory`,
-        };
-      entries.push({ pid, path: detail });
-      continue;
-    }
-    blocked ??= rowBlocks(pid, state, detail);
+    seen.add(pid);
+    if (state === "dir") entries.push({ pid, path: detail });
+    else blocked ??= rowBlocks(pid, state, detail);
   }
+  // The listing's own PowerShell is always a process with a directory.
+  if (entries.length === 0)
+    return { unknown: "the Windows process listing has no directory at all" };
   return { entries, blocked };
 }
 
@@ -355,7 +448,11 @@ export function windowsPathKey(path: string): string {
   else if (p.startsWith("\\\\?\\")) p = p.slice(4);
   const unc = p.startsWith("\\\\");
   p = p.replace(/\\+/g, "\\").replace(/\\$/, "");
-  return (unc ? `\\${p}` : p).toUpperCase();
+  // One code unit for one, as Windows folds case: `ß` never becomes `SS`.
+  return (unc ? `\\${p}` : p).replace(/./g, (c) => {
+    const upper = c.toUpperCase();
+    return upper.length === c.length ? upper : c;
+  });
 }
 
 /** Whether the Windows directory `cwd` is `top` or under it. */

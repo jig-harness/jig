@@ -38,6 +38,7 @@ import {
 } from "./process-service.ts";
 import {
   currentUserSid,
+  scheduledTaskResult,
   writeScheduledTask,
 } from "./process-task-scheduler.ts";
 
@@ -96,6 +97,20 @@ async function detached(
 }
 
 /**
+ * What to say of a wrapper that left no startup log. Task Scheduler keeps no
+ * standard error, only the task's last result, which retiring the task
+ * discards, so it is read here.
+ */
+async function silentStartup(id: string): Promise<string> {
+  if (process.platform !== "win32")
+    return "the run's startup log or the service manager's journal has the wrapper's own diagnostic";
+  const result = await scheduledTaskResult(processJobName(id), 15);
+  return result === null
+    ? "Task Scheduler keeps no standard error, and the task's last result did not read"
+    : `Task Scheduler keeps no standard error; the task's last result is ${result}`;
+}
+
+/**
  * Register the run's Task Scheduler task and start it, each step within
  * what is left of `timeoutMs`. The run's environment reaches it through its
  * request alone: the task starts with the user's own environment, never the
@@ -122,19 +137,22 @@ async function scheduledRun(
       ok: false,
       detail: stepFailure("service submission", task.failure.reason),
     };
-  const created = await submitServiceCommand(
-    task.value.create,
-    id,
-    Math.max(1, until - currentMs()),
-    omit,
-  );
-  if (!created.ok) return created;
-  return submitServiceCommand(
-    task.value.start,
-    id,
-    Math.max(1, until - currentMs()),
-    omit,
-  );
+  let receipt: RuntimeReceipt = { ok: false, detail: "" };
+  // No change to Task Scheduler starts once the deadline has passed.
+  for (const command of [task.value.create, task.value.start]) {
+    const left = until - currentMs();
+    if (left <= 0)
+      return {
+        ok: false,
+        detail: stepFailure(
+          "service submission",
+          "the launch deadline passed before the task was started",
+        ),
+      };
+    receipt = await submitServiceCommand(command, id, left, omit);
+    if (!receipt.ok) break;
+  }
+  return receipt;
 }
 
 /** Start the run as the host's service manager keeps runs: a Task Scheduler task on Windows, else what `detectScheduler` finds. */
@@ -276,18 +294,17 @@ export async function launchProcess(
       const submitted = await submitProcessRun(record.id, argv, left, omit);
       if (!submitted.ok) return submitted;
       step = "wrapper startup";
-      return (await request.value.accepted)
-        ? submitted
-        : {
-            ok: false,
-            lost: true,
-            detail: stepFailure(
-              step,
-              "the service manager acknowledged the run but the wrapper did not accept its request",
-              readProcessStartupLog(record.id, omit) ||
-                "the run's startup log or the service manager's journal has the wrapper's own diagnostic",
-            ),
-          };
+      if (await request.value.accepted) return submitted;
+      return {
+        ok: false,
+        lost: true,
+        detail: stepFailure(
+          step,
+          "the service manager acknowledged the run but the wrapper did not accept its request",
+          readProcessStartupLog(record.id, omit) ||
+            (await silentStartup(record.id)),
+        ),
+      };
     } finally {
       request.value.close();
     }

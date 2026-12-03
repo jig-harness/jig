@@ -84,9 +84,11 @@ describe("readWindowsCwdListing", () => {
   });
 
   test("a process whose ownership cannot be told blocks the scan", () => {
-    const read = readWindowsCwdListing(listing("810\terror\topen 31"));
+    const read = readWindowsCwdListing(
+      listing("600\tdir\tC:\\a", "810\terror\topen 31"),
+    );
     expect(read).toEqual({
-      entries: [],
+      entries: [{ pid: "600", path: "C:\\a" }],
       blocked: "whether process 810 is this user's cannot be told (open 31)",
     });
   });
@@ -103,7 +105,11 @@ describe("readWindowsCwdListing", () => {
       [ok(`jig-cwd\t${SELF}\n600\tdir\tC:\\a\n`), /cut short/],
       [ok(`jig-cwd\t${SELF}\n600\tdir\tC:\\a\nend\t2\n`), /cut short/],
       [ok(`jig-cwd\t${SELF}\n600\tsomething\nend\t1\n`), /cannot read: 600/],
-      [ok(`jig-cwd\t${SELF}\n600\tdir\nend\t1\n`), /empty directory/],
+      [ok(`jig-cwd\t${SELF}\n600\tdir\nend\t1\n`), /no absolute directory/],
+      [listing("600\tdir\trelative\\dir"), /no absolute directory/],
+      [listing("600\tdir\tC:\\a", "600\tgone"), /names process 600 twice/],
+      [listing(), /no directory at all/],
+      [listing("4\tother"), /no directory at all/],
     ];
     for (const [answer, reason] of answers) {
       const read = readWindowsCwdListing(answer);
@@ -127,6 +133,7 @@ describe("Windows paths", () => {
     expect(
       insideWindows("\\\\?\\C:\\Work\\Tree\\sub\\deep", "C:\\work\\tree"),
     ).toBe(true);
+    expect(insideWindows("C:\\straße", "C:\\strasse")).toBe(false);
     expect(insideWindows("C:\\work\\tree2", "C:\\work\\tree")).toBe(false);
     expect(insideWindows("C:\\work", "C:\\work\\tree")).toBe(false);
     expect(insideWindows("D:\\work\\tree", "C:\\work\\tree")).toBe(false);

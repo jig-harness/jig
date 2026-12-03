@@ -232,6 +232,27 @@ export function taskPresenceCommand(job: string): string[] {
   ];
 }
 
+/** The task's last result as Task Scheduler reports it, or `null`. */
+export async function scheduledTaskResult(
+  job: string,
+  timeoutSec: number,
+): Promise<string | null> {
+  if (!SAFE_NAME.test(job)) return null;
+  const read = await run(
+    [
+      windowsPowerShell(),
+      "-NoLogo",
+      "-NoProfile",
+      "-NonInteractive",
+      "-Command",
+      `(Get-ScheduledTaskInfo -TaskPath '${TASK_FOLDER}' -TaskName '${job}' -ErrorAction Stop).LastTaskResult`,
+    ],
+    { timeoutSec },
+  );
+  const said = read.stdout.trim();
+  return read.code === 0 && !read.timedOut && /^\d+$/.test(said) ? said : null;
+}
+
 /**
  * Remove a completed run's task. A task Task Scheduler no longer holds is
  * already retired; the check reads that from the lookup's exit status, and
@@ -241,12 +262,18 @@ export async function retireScheduledTask(
   job: string,
   timeoutSec: number,
   omit: readonly string[] = [],
+  signal?: AbortSignal,
 ): Promise<string | null> {
   if (!SAFE_NAME.test(job))
     return stepFailure(
       "job retirement",
       `the job name ${job} is not a task name`,
     );
+  const stopped = stepFailure(
+    "job retirement",
+    "retiring the scheduled task was stopped",
+  );
+  if (signal?.aborted) return stopped;
   const deadline = currentMs() + timeoutSec * 1000;
   const removed = await run(
     [
@@ -268,6 +295,7 @@ export async function retireScheduledTask(
       "the completed scheduled task could not be removed and its absence could not be confirmed before the deadline",
       said,
     );
+  if (signal?.aborted) return stopped;
   const probe = await run(taskPresenceCommand(job), {
     timeoutSec: Math.max(0.001, remainingMs / 1000),
   });

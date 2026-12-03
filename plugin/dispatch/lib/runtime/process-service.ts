@@ -57,7 +57,7 @@ export async function submitServiceCommand(
 ): Promise<RuntimeReceipt> {
   const done = await run(command, {
     cwd: import.meta.dir,
-    timeoutSec: Math.max(1, Math.ceil(timeoutMs / 1000)),
+    timeoutSec: Math.max(0.001, timeoutMs / 1000),
     stderr: "pipe",
   });
   if (done.timedOut)
@@ -136,12 +136,14 @@ export async function retireProcessJob(
   id: string,
   timeoutSec: number,
   omit: readonly string[] = [],
+  signal?: AbortSignal,
 ): Promise<string | null> {
   if (process.platform === "win32") {
     const problem = await retireScheduledTask(
       processJobName(id),
       timeoutSec,
       omit,
+      signal,
     );
     if (problem !== null) return problem;
     rmSync(join(processRunDirectory(id), "run.xml"), { force: true });

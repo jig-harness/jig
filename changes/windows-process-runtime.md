@@ -7,11 +7,14 @@ release: minor
 - On native Windows, Jig can now tell which of the user's processes work in a
   worktree: a small helper Windows PowerShell compiles reads each process's
   current directory, compares paths as Windows does (without regard to case,
-  either separator), and answers "cannot tell" when a process of the same
-  user cannot be read, so the idle-holder check never takes a tree a
-  process may still be using. The dispatcher's process runtime can start a
+  either separator), and answers "cannot tell" when a process it knows to
+  be the same user's cannot be read, or works in a directory it will not
+  or cannot resolve (a network share among them). A process Windows denies
+  it and names no owner for is skipped as another user's. The probe runs on
+  x64 Windows only. The dispatcher's process runtime can start a
   run as a Task Scheduler task of its own (in the `\Jig\` folder, as the
   user the tick runs as, in that user's logged-on session) and removes the
-  task when the run is retired. `runtime: process` stays refused on Windows
-  in the machine file until this has passed its native verification on a
-  Windows runner ([design/dispatched-sessions.md](../design/dispatched-sessions.md#the-process-runtime)).
+  task when the run is retired. `runtime: process` is still refused on Windows
+  in the machine file; enabling it is a separate change that follows a
+  passing native verification on a Windows runner
+  ([design/dispatched-sessions.md](../design/dispatched-sessions.md#the-process-runtime)).

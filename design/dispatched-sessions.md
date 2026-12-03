@@ -351,17 +351,19 @@ in the tick changes but the new `endRun`. The implementation is
    Windows from each process's own record of its current directory, read by
    a small helper Windows PowerShell compiles
    (`plugin/shared/windows-cwd.ts`). On Windows the probe skips a process
-   Windows denies it or that another user owns. A process whose owner it
-   cannot read for another reason, or a process of the same user whose
-   directory it cannot read (an elevated one, from a probe without
-   elevation), makes every worktree's answer unknown, as an incomplete
+   another user owns, or that Windows denies it without naming this user as
+   its owner. A process whose owner it cannot read for another reason, a
+   process of the same user whose directory it cannot read (an elevated one,
+   from a probe without elevation), or a working directory it will not or
+   cannot resolve makes every worktree's answer unknown, as an incomplete
    listing does everywhere. The machine file refuses `runtime: process` on
-   Windows until `.github/workflows/windows-process-runtime.yml` has passed
-   on a GitHub-hosted Windows runner, as a standard local user the job
-   creates: it checks that a process in a worktree, or in a directory under
-   it, keeps the worktree from being reused, that a probe that cannot answer
-   does too, and that a run started through Task Scheduler runs as that
-   user, reports its exit and leaves its worktree free once retired.
+   Windows; enabling it is a separate change that follows a passing run of
+   `.github/workflows/windows-process-runtime.yml` on a GitHub-hosted
+   Windows runner, as a standard local user the job creates: it checks that
+   a process in a worktree, or in a directory under it, keeps the worktree
+   from being reused, that a probe that cannot answer does too, and that a
+   run started through Task Scheduler runs as that user, reports its exit and
+   leaves its worktree free once retired.
 
    Its working directory is the worktree and its standard input is closed.
    The wrapper reads its pass's output through a pipe it owns, passes it to

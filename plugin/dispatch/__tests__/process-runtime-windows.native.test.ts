@@ -121,7 +121,11 @@ beforeAll(() => {
   for (const dir of [repo, sibling, home]) mkdirSync(dir, { recursive: true });
   git("init", "-q", "-b", "main");
   git("commit", "-q", "--allow-empty", "-m", "fixture");
+  const origin = join(root, "origin.git");
+  git("init", "-q", "--bare", origin);
+  git("remote", "add", "origin", origin);
   git("worktree", "add", "-q", "-b", "item", tree);
+  git("push", "-q", "origin", "main", "item");
   mkdirSync(join(tree, "sub"));
 });
 
@@ -203,15 +207,20 @@ console.log(JSON.stringify({ count: found.unverifiableTerminals, reason: found.u
   return listed as { count: number; reason?: string };
 }
 
-/** Why the idle-holder check refuses the tree, run through `runner`. */
-function holderReasons(runner: Runner = localRunner): string[] {
+/** The idle-holder check's verdict on the tree, run through `runner`. */
+function holder(runner: Runner = localRunner) {
   const ctx: Context = { ...localContext(() => undefined), run: runner };
-  const verdict = holderVerdict(ctx, {
+  return holderVerdict(ctx, {
     path: tree,
     branch: "item",
     remote: "origin",
     drivers: () => [],
   });
+}
+
+/** Why the idle-holder check refuses the tree. */
+function holderReasons(runner: Runner = localRunner): string[] {
+  const verdict = holder(runner);
   expect(verdict.idle).toBe(false);
   return verdict.idle ? [] : verdict.reasons;
 }
@@ -265,9 +274,7 @@ describe("worktree occupancy on native Windows", () => {
         }, 60_000),
       ).toBe(true);
       expect(pidsIn(tree)).toEqual([]);
-      expect(
-        holderReasons().some((r) => /working directory in it/.test(r)),
-      ).toBe(false);
+      expect(holder()).toMatchObject({ idle: true });
       expect(treeSessions(false)).toEqual({ count: 0 });
     },
     TEST_MS,
@@ -459,11 +466,13 @@ console.log(JSON.stringify({ problem: await retireProcessJob(process.argv[2], 60
     TEST_MS,
   );
 
-  native(
+  // Skipped, never passed, when no account is named: the workflow refuses a skip.
+  it.skipIf(
+    process.platform !== "win32" || !process.env.JIG_WINDOWS_VERIFY_USER,
+  )(
     "runs as the standard user the verification names, never an administrator",
     () => {
-      const user = process.env.JIG_WINDOWS_VERIFY_USER;
-      if (user === undefined || user === "") return;
+      const user = process.env.JIG_WINDOWS_VERIFY_USER as string;
       expect(whoami().trim().toLowerCase()).toEndWith(
         `\\${user.toLowerCase()}`,
       );

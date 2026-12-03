@@ -112,6 +112,22 @@ describe("ending what an ended run left", () => {
     ]);
   });
 
+  it("asks again for what the runtime could not remove", async () => {
+    const { w, root } = fixture();
+    const r = died(w, root);
+    const fake = fakeEndRun({
+      ok: false,
+      retry: true,
+      detail: "the task could not be removed",
+    });
+    for (let tick = 0; tick < 2; tick++)
+      expect(await endRuns([r], fake.endRun, NOW, root)).toMatchObject([
+        { outcome: "left" },
+      ]);
+    expect(readRecord("died-run", root)?.runEndedAt).toBeUndefined();
+    expect(fake.calls).toHaveLength(2);
+  });
+
   it("asks the runtime once for a run whose wrapper died, and records that it asked", async () => {
     const { w, root } = fixture();
     const r = died(w, root);

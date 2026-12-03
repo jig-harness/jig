@@ -19,8 +19,8 @@
 # it through a task that starts in that session. That is the only right the
 # account gets beyond a standard user's: logging on through Remote Desktop.
 #
-# The process runtime stays refused on Windows in the machine file until
-# this verification has passed.
+# The process runtime is refused on Windows in the machine file; enabling it
+# is a separate change that follows a passing run of this verification.
 #
 # It runs on a pull request that changes what it checks, and on demand.
 name: windows process runtime
@@ -28,14 +28,14 @@ name: windows process runtime
 on:
   pull_request:
     paths:
-      - plugin/shared/process-cwd.ts
-      - plugin/shared/windows-cwd.ts
-      - plugin/shared/idle-holder.ts
-      - plugin/dispatch/lib/runtime/process.ts
-      - plugin/dispatch/lib/runtime/process-launch.ts
-      - plugin/dispatch/lib/runtime/process-service.ts
-      - plugin/dispatch/lib/runtime/process-task-scheduler.ts
-      - plugin/dispatch/__tests__/process-runtime-windows.native.test.ts
+      - plugin/shared/**
+      - plugin/dispatch/**
+      - lib/test-helpers/**
+      - scripts/test.ts
+      - mise.toml
+      - bunfig.toml
+      - package.json
+      - bun.lock
       - .github/workflows/windows-process-runtime.yml
   workflow_dispatch:
 
@@ -75,11 +75,11 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           $root = $env:VERIFY_ROOT
-          New-Item -ItemType Directory -Force -Path "$root\bin" | Out-Null
+          New-Item -ItemType Directory -Force -Path "$root\bun bin" | Out-Null
           robocopy $env:GITHUB_WORKSPACE "$root\repo" /E /NFL /NDL /NJH /NJS /NP /R:1 /W:1 | Out-Null
           if ($LASTEXITCODE -ge 8) { throw "robocopy failed with exit $LASTEXITCODE" }
           $bun = (& bun -e "console.log(process.execPath)").Trim()
-          Copy-Item -LiteralPath $bun -Destination "$root\bin\bun.exe"
+          Copy-Item -LiteralPath $bun -Destination "$root\bun bin\bun.exe"
           $global:LASTEXITCODE = 0
       # The password is made here, masked, and never leaves this step.
       - name: Run the native tests as a standard local user in a session of its own
@@ -130,9 +130,9 @@ jobs:
           @echo off
           set CI=true
           set JIG_WINDOWS_VERIFY_USER=$user
-          set PATH=$root\bin;%PATH%
+          set PATH=$root\bun bin;%PATH%
           cd /d $root\repo
-          bun run test --timeout 240000 ./plugin/dispatch/__tests__/process-runtime-windows.native.test.ts > "$root\native-output.txt" 2>&1
+          bun test --timeout 240000 --reporter=junit --reporter-outfile="$root\native-junit.xml" ./plugin/dispatch/__tests__/process-runtime-windows.native.test.ts > "$root\native-output.txt" 2>&1
           >"$root\native-exit.txt" echo %ERRORLEVEL%
           "@
           Set-Content -Path "$root\run-native.cmd" -Value $script -Encoding ASCII
@@ -153,13 +153,27 @@ jobs:
           $ErrorActionPreference = 'Stop'
           $root = $env:VERIFY_ROOT
           $output = Get-Content -Raw -Path "$root\native-output.txt"
+          # The test account wrote this text: no line of it is a workflow command.
+          $stop = [guid]::NewGuid().ToString('N')
+          Write-Output "::stop-commands::$stop"
           Write-Output $output
+          Write-Output "::$stop::"
           $code = [int]((Get-Content -Raw -Path "$root\native-exit.txt").Trim())
-          $pass = if ($output -match '(?m)^\s*(\d+) pass') { [int]$Matches[1] } else { 0 }
-          $skip = if ($output -match '(?m)^\s*(\d+) skip') { [int]$Matches[1] } else { 0 }
-          $fail = if ($output -match '(?m)^\s*(\d+) fail') { [int]$Matches[1] } else { -1 }
-          if ($code -ne 0 -or $fail -ne 0) { throw "the native tests failed (exit $code, $fail failed)" }
-          if ($pass -lt 4 -or $skip -ne 0) { throw "the native tests did not all run ($pass passed, $skip skipped)" }
+          if ($code -ne 0) { throw "the native tests failed (exit $code)" }
+          # Each required case by name, run and passed.
+          [xml]$report = Get-Content -Raw -Encoding UTF8 -Path "$root\native-junit.xml"
+          $cases = @($report.SelectNodes('//testcase'))
+          $required = @(
+            'a shell in the worktree or under it holds it',
+            'a probe that cannot answer refuses the tree',
+            'starts as this user with the task',
+            'runs as the standard user the verification names'
+          )
+          foreach ($name in $required) {
+            $found = @($cases | Where-Object { $_.name.StartsWith($name) })
+            if ($found.Count -ne 1) { throw "the required case '$name' is not in the report" }
+            if ($found[0].SelectSingleNode('failure|error|skipped')) { throw "the required case '$name' did not pass" }
+          }
       - name: Keep the test output
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
