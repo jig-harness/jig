@@ -272,7 +272,7 @@ transcript's copy.
 A host selects it in its machine file:
 
 ```yaml
-runtime: process    # default on Linux and macOS; set orca for Orca workspaces
+runtime: process    # default on Linux and macOS, chosen on x64 Windows; orca keeps Orca workspaces
 process:
   path: /home/me/.local/bin:/usr/local/bin:/usr/bin:/bin   # the runs' PATH
   env_keep: []      # further variables a run keeps, by name
@@ -329,11 +329,49 @@ in the tick changes but the new `endRun`. The implementation is
      wrapper and everything it starts;
    - launchd: a job of its own per run, labelled with the record;
    - cron, which ends nothing when its command exits: a new session and
-     process group (`setsid`).
+     process group (`setsid`);
+   - Task Scheduler, on native Windows: a task of its own per run
+     (`\Jig\jig-run-<record>`), defined by a task file in the run's private
+     directory, with no trigger and no run-time limit, started once on
+     demand and deleted when the run is retired. It runs as the user the
+     tick runs as, named by its security identifier, with the interactive
+     token logon type: the run gets that user's logged-on session, with its
+     network credentials and the protected stores (Windows Credential
+     Manager) git and the forge's command line usually keep their
+     credentials in. Windows has no installed tick job, so the tick runs
+     from a person's own command in that session, and a run ends when its
+     user logs off. The `S4U` logon type would run with nobody logged on,
+     but needs the "Log on as a batch job" right, reaches no network
+     credentials and cannot open those stores. Task Scheduler expands
+     `%NAME%` in a task's command line, so a run whose command line holds
+     `%` is refused.
 
-   The first release supports Linux and macOS. Native Windows support
-   requires verified detection of processes using a worktree before Jig
-   can safely reuse it.
+   Which processes work in a worktree is read on Linux from `/proc`, on
+   macOS from `lsof` (`plugin/shared/process-cwd.ts`), and on native
+   Windows from each process's own record of its current directory, read by
+   a small helper Windows PowerShell compiles
+   (`plugin/shared/windows-cwd.ts`). On Windows the probe skips a process
+   another user owns, or that Windows denies it without naming this user as
+   its owner, and a protected process, or Windows' own text input process
+   (`ctfmon.exe` in the system directory, which runs above its user's
+   integrity in every logged-on session) as another user's running process
+   started it, that denies its own user the memory read. The starter must be
+   no younger than the process by the system's process list, which gives
+   creation times without opening a process. It resolves a
+   directory from the handle the process holds on it, never by opening its
+   name. A process whose owner it cannot read for another reason, a
+   process of the same user whose directory it cannot read (an elevated one,
+   from a probe without elevation), or a working directory it cannot
+   resolve to a drive letter makes every worktree's answer unknown, as an incomplete
+   listing does everywhere. On Windows the machine file
+   defaults to `orca` and accepts `runtime: process`.
+   `.github/workflows/windows-process-runtime.yml` verifies it on a
+   GitHub-hosted Windows runner, as a standard local user the job creates: it
+   checks that
+   a process in a worktree, or in a directory under it, keeps the worktree
+   from being reused, that a probe that cannot answer does too, and that a
+   run started through Task Scheduler runs as that user, reports its exit and
+   leaves its worktree free once retired.
 
    Its working directory is the worktree and its standard input is closed.
    The wrapper reads its pass's output through a pipe it owns, passes it to

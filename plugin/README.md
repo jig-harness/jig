@@ -303,7 +303,9 @@ taxonomy from the host's checkout, so a taxonomy change reaches the tick
 only once the dispatch hosts have it too.
 
 On Linux and macOS, the machine file defaults to [`runtime: process`](CONFIGURATION.md#the-machines-dispatch-file)
-to run without Orca; set `runtime: orca` to keep using Orca. Before an upgrade
+to run without Orca; set `runtime: orca` to keep using Orca. On x64
+Windows, where the default stays `orca`, a host can set `runtime: process`
+and run the tick from the logged-on user's own shell. Before an upgrade
 uses that default, let pending Orca launches finish under `runtime: orca`, or
 clear only records that `jig dispatch` identifies as no longer live. The dispatcher opens plain Git
 worktrees and starts headless runs through the host's service manager. If a

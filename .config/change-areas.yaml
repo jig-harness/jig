@@ -838,6 +838,29 @@ areas:
       profile: deep
     reviewRisk: high
 
+  # What .github/workflows/windows-process-runtime.yml watches: the files
+  # whose behaviour on native Windows it verifies, as a standard user on a
+  # GitHub-hosted runner. Each also belongs to its broader area.
+  windows-process-runtime:
+    title: "The process runtime's native Windows verification"
+    category: infra
+    paths:
+      - "plugin/shared/**"
+      - "plugin/dispatch/**"
+      - "lib/test-helpers/**"
+      - "scripts/test.ts"
+      - "mise.toml"
+      - "bunfig.toml"
+      - "package.json"
+      - "bun.lock"
+      - ".github/workflows/windows-process-runtime.yml"
+    workspace: []
+    impliedBy: []
+    deployTier: none
+    validation:
+      profile: area
+      ownTests: "bun run test ./plugin/dispatch/"
+
   scanner-policy:
     title: "What the code scanners analyse and skip"
     category: infra

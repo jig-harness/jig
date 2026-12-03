@@ -442,6 +442,8 @@ export function processRuntime(
       const cleanup = await retireProcessJob(
         run.id,
         Math.max(1, Math.ceil((timeoutMs ?? machine.runtimeTimeoutMs) / 1000)),
+        [],
+        signal,
       );
       return cleanup === null
         ? {
@@ -449,7 +451,7 @@ export function processRuntime(
             nothingLeft: true,
             detail: "no recorded run process is alive",
           }
-        : { ok: false, detail: cleanup };
+        : { ok: false, retry: true, detail: cleanup };
     },
   };
 }

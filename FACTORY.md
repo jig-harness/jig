@@ -114,7 +114,7 @@ is the [process runtime](GLOSSARY.md), and a person follows its runs, or
 takes one over, from any shell. On either, the dispatcher starts pickups and
 follow-ups as non-interactive agent runs, or [headless passes](GLOSSARY.md),
 on the account it chose. The process runtime is the default on Linux and
-macOS. A host that uses Orca sets `runtime: orca` in its machine dispatch
+macOS, and a host on x64 Windows can choose it. A host that uses Orca sets `runtime: orca` in its machine dispatch
 file. Another runtime, Herdr among them, joins as a further
 implementation of the same interface once it can list a host's accounts. An
 interactive pickup session on Orca waits until the runtime can bind it to an

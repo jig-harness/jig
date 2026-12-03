@@ -107,12 +107,12 @@ describe("parseCwdListing lsof control characters", () => {
 describe("cwdHolders", () => {
   test("answers from a clean listing", () => {
     const { run } = runner(result(0, "/proc/1\t/\n/proc/2\t/w/holder/a\n"));
-    expect(cwdHolders(run, TOP)).toEqual({ pids: ["2"] });
+    expect(cwdHolders(run, TOP, "linux")).toEqual({ pids: ["2"] });
   });
 
   test("is no answer when lsof gave only part of a name, as `/ -- work/holder`", () => {
     const { run } = runner(result(0, "p7\nfcwd\nn/ -- work/holder\n"));
-    expect(cwdHolders(run, TOP)).toEqual({
+    expect(cwdHolders(run, TOP, "linux")).toEqual({
       unknown:
         "lsof gave only part of a working directory's name (/ -- work/holder)",
     });
@@ -126,21 +126,21 @@ describe("cwdHolders", () => {
         "find: '/proc/77': No such file or directory\nfind: '/proc/78/cwd': No such file or directory\n",
       ),
     );
-    expect(cwdHolders(run, TOP)).toEqual({ pids: [] });
+    expect(cwdHolders(run, TOP, "linux")).toEqual({ pids: [] });
   });
 
   test("accepts a process that exits while find visits its task directory", () => {
     const { run } = runner(
       result(1, "/proc/1\t/\n", "find: '/proc/77/task': No such process\n"),
     );
-    expect(cwdHolders(run, TOP)).toEqual({ pids: [] });
+    expect(cwdHolders(run, TOP, "linux")).toEqual({ pids: [] });
     const denied = runner(
       result(1, "/proc/1\t/\n", "find: '/proc/77/cwd': Permission denied\n"),
       {
         "77": result(1, "", "cat: /proc/77/status: No such process"),
       },
     );
-    expect(cwdHolders(denied.run, TOP)).toEqual({ pids: [] });
+    expect(cwdHolders(denied.run, TOP, "linux")).toEqual({ pids: [] });
   });
 
   test("accepts a denied process that holds privileges its owner lacks, or ended since", () => {
@@ -148,12 +148,12 @@ describe("cwdHolders", () => {
       result(1, "/proc/1\t/\n", "find: '/proc/42/cwd': Permission denied\n"),
       { "42": statusFile("0000000800000000") },
     );
-    expect(cwdHolders(run, TOP)).toEqual({ pids: [] });
+    expect(cwdHolders(run, TOP, "linux")).toEqual({ pids: [] });
     expect(calls).toContainEqual(["cat", "/proc/42/status"]);
     const gone = runner(
       result(1, "/proc/1\t/\n", "find: '/proc/43/cwd': Permission denied\n"),
     );
-    expect(cwdHolders(gone.run, TOP)).toEqual({ pids: [] });
+    expect(cwdHolders(gone.run, TOP, "linux")).toEqual({ pids: [] });
   });
 
   test("is no answer when an ordinary process's directory cannot be read", () => {
@@ -161,13 +161,13 @@ describe("cwdHolders", () => {
       result(1, "/proc/1\t/\n", "find: '/proc/42/cwd': Permission denied\n"),
       { "42": statusFile("0000000000000000") },
     );
-    expect(cwdHolders(denied.run, TOP)).toEqual({
+    expect(cwdHolders(denied.run, TOP, "linux")).toEqual({
       unknown: "process 42's working directory cannot be read",
     });
     const blank = runner(result(0, "/proc/1\t/\n/proc/9\t\n"), {
       "9": result(1, "", "cat: /proc/9/status: Permission denied"),
     });
-    expect(cwdHolders(blank.run, TOP)).toEqual({
+    expect(cwdHolders(blank.run, TOP, "linux")).toEqual({
       unknown: "process 9's working directory and status cannot be read",
     });
   });
@@ -182,11 +182,11 @@ describe("cwdHolders", () => {
         result(1, "/proc/1\t/\n", "find: '/proc/42/cwd': Permission denied\n"),
         { "42": statusFile(NO_CAPS, nstgid) },
       );
-      expect(cwdHolders(denied.run, TOP)).toEqual({ pids: [] });
+      expect(cwdHolders(denied.run, TOP, "linux")).toEqual({ pids: [] });
       const blank = runner(result(0, "/proc/1\t/\n/proc/42\t\n"), {
         "42": statusFile(NO_CAPS, nstgid),
       });
-      expect(cwdHolders(blank.run, TOP)).toEqual({ pids: [] });
+      expect(cwdHolders(blank.run, TOP, "linux")).toEqual({ pids: [] });
     },
   );
 
@@ -203,11 +203,11 @@ describe("cwdHolders", () => {
         result(1, "/proc/1\t/\n", "find: '/proc/42/cwd': Permission denied\n"),
         { "42": statusFile(NO_CAPS, nstgid) },
       );
-      expect(cwdHolders(denied.run, TOP)).toEqual(unknown);
+      expect(cwdHolders(denied.run, TOP, "linux")).toEqual(unknown);
       const blank = runner(result(0, "/proc/1\t/\n/proc/42\t\n"), {
         "42": statusFile(NO_CAPS, nstgid),
       });
-      expect(cwdHolders(blank.run, TOP)).toEqual(unknown);
+      expect(cwdHolders(blank.run, TOP, "linux")).toEqual(unknown);
     },
   );
 
@@ -397,9 +397,13 @@ describe("scanCwds and holdersIn", () => {
     "gives every tree the answer its own probe gave: %s",
     async (_name, listing, statuses) => {
       const { run } = runner(listing, statuses);
-      const scan = await scanCwds(async (argv, cwd) => run(argv, cwd));
+      const scan = await scanCwds(
+        async (argv, cwd) => run(argv, cwd),
+        {},
+        "linux",
+      );
       for (const tree of trees)
-        expect(holdersIn(scan, tree)).toEqual(cwdHolders(run, tree));
+        expect(holdersIn(scan, tree)).toEqual(cwdHolders(run, tree, "linux"));
     },
   );
 
@@ -427,7 +431,11 @@ describe("scanCwds and holdersIn", () => {
         result(0, "/proc/1\t/\n/proc/2\t/w/holder\n/proc/42\t\n"),
       ]) {
         const { run } = runner(listing, { "42": statusFile(NO_CAPS, nstgid) });
-        const scan = await scanCwds(async (argv, cwd) => run(argv, cwd));
+        const scan = await scanCwds(
+          async (argv, cwd) => run(argv, cwd),
+          {},
+          "linux",
+        );
         expect(holdersIn(scan, TOP)).toEqual(answer);
       }
     },
@@ -470,9 +478,13 @@ describe("scanCwds and holdersIn", () => {
       "42": statusFile(NO_CAPS, "42\t1"),
       self: result(0, "Name:\tcat\nNStgid:\t90\t9\n"),
     });
-    const answer = cwdHolders(run, TOP);
+    const answer = cwdHolders(run, TOP, "linux");
     expect(answer).toHaveProperty("unknown");
-    const scan = await scanCwds(async (argv, cwd) => run(argv, cwd));
+    const scan = await scanCwds(
+      async (argv, cwd) => run(argv, cwd),
+      {},
+      "linux",
+    );
     expect(holdersIn(scan, TOP)).toHaveProperty("unknown");
   });
 
@@ -519,7 +531,7 @@ describe("scanCwds and holdersIn", () => {
       { "42": statusFile("0000000800000000") },
     );
     const probe: AsyncProbeRun = async (argv, cwd) => run(argv, cwd);
-    const scan = await scanCwds(probe);
+    const scan = await scanCwds(probe, {}, "linux");
     const answers = Array.from({ length: 50 }, (_, i) =>
       holdersIn(scan, `/w/t${i}`),
     );
