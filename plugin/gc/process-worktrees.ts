@@ -4,7 +4,10 @@ import { isMapping } from "../shared/config-layers.ts";
 import { isAlive, type ProcessIdentity } from "../shared/liveness.ts";
 import { parseMs } from "../shared/time.ts";
 import { attempt, failed, ok, type Outcome } from "../shared/outcome.ts";
-import { readWorktreeOwner } from "../shared/process-worktree-owner.ts";
+import {
+  readWorktreeOwner,
+  type ProcessWorktreeOwner,
+} from "../shared/process-worktree-owner.ts";
 import { asClaim } from "../dispatch/lib/launch-supervision.ts";
 import {
   isLaunchRecord,
@@ -148,28 +151,47 @@ function processesOfLaunches(
 export async function processWorktreeIdle(
   path: string,
   repository: string,
-  identity: WorktreeIdentity,
+  identity: Pick<WorktreeIdentity, "admin" | "name">,
+  allowUnowned = false,
 ): Promise<Outcome<void>> {
   const read = readWorktreeOwner(identity.admin);
   if (!read.ok) return read;
   const owner = read.value;
-  if (owner === null)
+  if (owner === null && !allowUnowned)
     return failed(
       "owner-missing",
       "the process worktree's owner record is missing",
     );
-  if (
-    resolve(owner.repository) !== resolve(repository) ||
-    (identity.name !== "HEAD" && owner.branch !== identity.name)
-  )
+  if (owner !== null && !ownerMatches(owner, repository, identity.name))
     return failed(
       "owner-mismatch",
       "the process worktree's owner names another repository or branch",
     );
+  return recordedProcessesIdle(path, repository, owner);
+}
+
+function ownerMatches(
+  owner: ProcessWorktreeOwner,
+  repository: string,
+  branch: string,
+): boolean {
+  return (
+    resolve(owner.repository) === resolve(repository) &&
+    (branch === "HEAD" || owner.branch === branch)
+  );
+}
+
+async function recordedProcessesIdle(
+  path: string,
+  repository: string,
+  owner: ProcessWorktreeOwner | null,
+): Promise<Outcome<void>> {
   const opened = readOnlyStateDb();
   if (!opened.ok) return opened;
   if (opened.value === null)
-    return failed("launch-missing", "the launch database is missing");
+    return owner === null
+      ? ok(undefined)
+      : failed("launch-missing", "the launch database is missing");
   const db = opened.value.db;
   try {
     const rows = db
@@ -186,10 +208,10 @@ export async function processWorktreeIdle(
       launches.value,
       path,
       repository,
-      owner.launches,
+      owner?.launches ?? [],
     );
     return processes.ok
-      ? deadProcesses([...owner.processes, ...processes.value])
+      ? deadProcesses([...(owner?.processes ?? []), ...processes.value])
       : processes;
   } catch (error) {
     return failed(

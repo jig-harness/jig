@@ -512,8 +512,11 @@ function otherBranch(git: Git, branch: string): string | null {
 }
 
 /** Why git reports changes there, or `null`. */
-function changes(git: Git): Reason | null {
-  const status = git([...CHANGES_STATUS_ARGS]);
+function changes(git: Git, includeIgnored = false): Reason | null {
+  const status = git([
+    ...CHANGES_STATUS_ARGS,
+    ...(includeIgnored ? ["--ignored=matching"] : []),
+  ]);
   if (status.status !== 0)
     return other(`git status cannot read it: ${output(status)}`);
   return status.stdout === ""
@@ -643,4 +646,52 @@ export function holderVerdict(ctx: Context, check: HolderCheck): HolderVerdict {
         head: tree.head,
         timedOut: timedOut(),
       };
+}
+
+/** Removal requires exact ancestry and checks ignored content too. */
+export function removalVeto(
+  ctx: Context,
+  path: string,
+  commonDir: string,
+  base: string,
+  drivers: TreeDrivers,
+): string | null {
+  const { run } = prober(ctx);
+  const git: Git = (args) =>
+    run([
+      "git",
+      "--no-replace-objects",
+      "-c",
+      "core.fsmonitor=false",
+      "-C",
+      path,
+      ...args,
+    ]);
+  const tree = locate(git);
+  if ("unreadable" in tree) return tree.unreadable;
+  if (
+    tree.top !== path ||
+    tree.commonDir !== commonDir ||
+    tree.admin === commonDir
+  )
+    return "it is not a linked worktree of this repository";
+  const merged = git(["merge-base", "--is-ancestor", tree.head, base]);
+  if (merged.status !== 0)
+    return merged.status === 1
+      ? `its HEAD is not an ancestor of ${base}`
+      : `its ancestry against ${base} could not be verified: ${output(merged)}`;
+  const veto = changes(git, true) ?? hiddenChanges(git);
+  if (veto !== null) return veto.text;
+  const reasons = [
+    unfinished(run, tree.admin),
+    ...driven(drivers, { path, commonDir }),
+    ...working(run, path),
+  ].filter((reason) => reason !== null);
+  if (reasons.length > 0) return reasons.join("; ");
+  const current = locate(git);
+  return "unreadable" in current ||
+    current.admin !== tree.admin ||
+    current.head !== tree.head
+    ? "the worktree identity changed during verification"
+    : null;
 }

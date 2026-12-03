@@ -3,16 +3,25 @@ import { createHash } from "node:crypto";
 import { mkdirSync, realpathSync } from "node:fs";
 import { join } from "node:path";
 import { sharedGcLock } from "./gc-lock.ts";
-import { withFileLock } from "./file-lock.ts";
 import { failed, ok, type Outcome } from "./outcome.ts";
 import { OrcaError } from "./orca-workspace/envelope.ts";
-import { assertLinkedWorktree, findGitWorktree } from "./orca-workspace/git.ts";
+import {
+  assertBranchName,
+  assertLinkedWorktree,
+  findGitWorktree,
+  samePath,
+} from "./orca-workspace/git.ts";
 import { gitDirOf } from "./orca-workspace/hooks.ts";
 import {
   type DetachedHolder,
   releaseHiddenHolder,
 } from "./orca-workspace/holder.ts";
 import type { OpenPort } from "./orca-workspace/port.ts";
+import {
+  clearProcessWorktreePath,
+  type ProtectCollision,
+  worktreeCollision,
+} from "./process-worktree-collision.ts";
 import { output } from "./orca-workspace/runner.ts";
 import {
   openWorkspace,
@@ -23,6 +32,7 @@ import {
   processWorktreeRoot,
   readWorktreeOwner,
   writeWorktreeOwner,
+  withProcessOwnerLock,
 } from "./process-worktree-owner.ts";
 
 export interface ProcessWorktreeOptions extends WorkspaceOpenOptions {
@@ -30,8 +40,86 @@ export interface ProcessWorktreeOptions extends WorkspaceOpenOptions {
   launch: string;
   home?: string;
   reserve?: (worktree: WorkspaceCheckout) => Outcome<void>;
+  protectCollision?: ProtectCollision;
+  collisionBase?: () => string | undefined;
+  retireCollision?: (path: string) => Outcome<void>;
   /** Told the moment an idle checkout is detached, so a later failure of the open still reports it. */
   onDetached?: (holder: DetachedHolder) => void;
+}
+
+function ownedCheckout(
+  port: Pick<OpenPort, "host">,
+  repository: string,
+  path: string,
+  branch: string,
+): WorkspaceCheckout | null {
+  assertLinkedWorktree(port.host, path, `reattach to ${branch}`);
+  const owner = readWorktreeOwner(gitDirOf(port, path));
+  if (!owner.ok)
+    throw new OrcaError(owner.failure.reason, {
+      cause: owner.failure.cause ?? owner.failure,
+    });
+  if (owner.value === null) return null;
+  if (owner.value.repository !== repository || owner.value.branch !== branch)
+    throw new OrcaError(
+      `the owner of ${path} names another repository or branch`,
+    );
+  return { id: path, path, branch };
+}
+
+function findOwnedCheckout(
+  port: Pick<OpenPort, "host">,
+  repository: string,
+  existing: string | null,
+  branch: string,
+  atDestination: boolean,
+): Outcome<WorkspaceCheckout | null> {
+  if (existing === null) return ok(null);
+  try {
+    return ok(ownedCheckout(port, repository, existing, branch));
+  } catch (error) {
+    if (!atDestination) throw error;
+    return worktreeCollision(
+      existing,
+      error instanceof Error ? error.message : String(error),
+      error,
+    );
+  }
+}
+
+function prepareCheckout(
+  port: Pick<OpenPort, "host">,
+  repository: string,
+  options: ProcessWorktreeOptions,
+  worktree: WorkspaceCheckout,
+): void {
+  const admin = gitDirOf(port, worktree.path);
+  const previous = readWorktreeOwner(admin);
+  if (!previous.ok)
+    throw new OrcaError(previous.failure.reason, {
+      cause: previous.failure.cause ?? previous.failure,
+    });
+  const owner = previous.value ?? {
+    version: 1 as const,
+    runtime: "process" as const,
+    repository,
+    branch: options.branch,
+    launches: [],
+    processes: [],
+  };
+  const reserved = options.reserve?.(worktree);
+  if (reserved !== undefined && !reserved.ok)
+    throw new OrcaError(reserved.failure.reason, {
+      cause: reserved.failure.cause,
+    });
+  const written = writeWorktreeOwner(admin, {
+    ...owner,
+    launches: [...new Set([...owner.launches, options.launch])],
+  });
+  if (!written.ok)
+    throw new OrcaError(written.failure.reason, {
+      cause: written.failure.cause ?? written.failure,
+    });
 }
 
 /** Publication is part of admission, so a stalled publisher must cooperate. */
@@ -69,32 +157,48 @@ export async function openProcessWorktree(
     release = sharedGcLock("worktrees");
     const repository = realpathSync(options.repository);
     const root = processWorktreeRoot(repository, options.home);
-    const locked = await withFileLock(
-      `${repository}\0${options.branch}`,
+    const locked = await withProcessOwnerLock(
+      port.host,
+      repository,
       async () => {
         let detached: DetachedHolder | undefined;
+        const branch = options.branch;
+        assertBranchName(port.host, branch);
+        const digest = createHash("sha256")
+          .update(branch)
+          .digest("hex")
+          .slice(0, 12);
+        const name = `${branch.replace(/[^a-zA-Z0-9._-]/g, "-").slice(0, 80)}-${digest}`;
+        const destination = join(root, name);
+        const existing = findGitWorktree(port.host, repository, branch);
+        const existingAtDestination =
+          existing !== null && samePath(existing, destination);
+        const found = findOwnedCheckout(
+          port,
+          repository,
+          existing,
+          branch,
+          existingAtDestination,
+        );
+        if (!found.ok) return found;
+        const retained = found.value;
+        // An owned checkout reattaches. Otherwise clear the destination before
+        // releasing a branch held by another opener.
+        if (retained === null) {
+          const cleared = await clearProcessWorktreePath(
+            port,
+            repository,
+            destination,
+            options.collisionBase ?? (() => options.base),
+            options.protectCollision,
+            options.retireCollision,
+          );
+          if (!cleared.ok) return cleared;
+        }
         const opened = openWorkspace(port, repository, options, {
-          existing: (branch) => {
-            const path = findGitWorktree(port.host, repository, branch);
-            if (path === null) return null;
-            assertLinkedWorktree(port.host, path, `reattach to ${branch}`);
-            const owner = readWorktreeOwner(gitDirOf(port, path));
-            if (!owner.ok)
-              throw new OrcaError(owner.failure.reason, {
-                cause: owner.failure.cause ?? owner.failure,
-              });
-            if (owner.value !== null) {
-              if (
-                owner.value.repository !== repository ||
-                owner.value.branch !== branch
-              )
-                throw new OrcaError(
-                  `the owner of ${path} names another repository or branch`,
-                );
-              return { id: path, path, branch };
-            }
-            // A checkout made by another opener is detached only with its full
-            // idle proof. No reader means refusal, never an assumed idle tree.
+          existing: () => {
+            if (retained !== null) return retained;
+            if (existing === null || existingAtDestination) return null;
             detached = releaseHiddenHolder(
               {
                 ...port,
@@ -104,49 +208,17 @@ export async function openProcessWorktree(
               },
               repository,
               branch,
-              path,
+              existing,
               repository,
               (left) => options.onDetached?.(left),
             );
             return null;
           },
-          prepare: (worktree) => {
-            const admin = gitDirOf(port, worktree.path);
-            const previous = readWorktreeOwner(admin);
-            if (!previous.ok)
-              throw new OrcaError(previous.failure.reason, {
-                cause: previous.failure.cause ?? previous.failure,
-              });
-            const owner = previous.value ?? {
-              version: 1 as const,
-              runtime: "process" as const,
-              repository,
-              branch: options.branch,
-              launches: [],
-              processes: [],
-            };
-            const reserved = options.reserve?.(worktree);
-            if (reserved !== undefined && !reserved.ok)
-              throw new OrcaError(reserved.failure.reason, {
-                cause: reserved.failure.cause,
-              });
-            const written = writeWorktreeOwner(admin, {
-              ...owner,
-              launches: [...new Set([...owner.launches, options.launch])],
-            });
-            if (!written.ok)
-              throw new OrcaError(written.failure.reason, {
-                cause: written.failure.cause ?? written.failure,
-              });
-          },
+          prepare: (worktree) =>
+            prepareCheckout(port, repository, options, worktree),
           create: (branch, from, start) => {
             mkdirSync(root, { recursive: true, mode: 0o700 });
-            const digest = createHash("sha256")
-              .update(branch)
-              .digest("hex")
-              .slice(0, 12);
-            const name = `${branch.replace(/[^a-zA-Z0-9._-]/g, "-").slice(0, 80)}-${digest}`;
-            const path = join(root, name);
+            const path = destination;
             const done = port.host.run([
               "git",
               "-C",
@@ -182,7 +254,6 @@ export async function openProcessWorktree(
             ? ok(detached === undefined ? opened : { ...opened, detached })
             : published;
       },
-      { root, name: "owner-publication" },
     );
     return locked === null
       ? failed(
