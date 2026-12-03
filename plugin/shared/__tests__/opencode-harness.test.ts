@@ -19,6 +19,7 @@ import {
   OPENCODE_CONFIG_CONTENT,
   OPENCODE_HOME,
   OPENCODE_MIN_VERSION,
+  openCodeVersionProblem,
   opencode,
 } from "../agent-harness/opencode.ts";
 import { openCodeUsageCollector } from "../agent-harness/opencode-events.ts";
@@ -60,6 +61,13 @@ describe("OpenCode's registration", () => {
       minimum: OPENCODE_MIN_VERSION,
     });
     expect(OPENCODE_MIN_VERSION).toBe("2.4.4");
+  });
+
+  it("rejects an unparseable or older CLI version before a launch", () => {
+    expect(openCodeVersionProblem("OpenCode 2.4.3")).toContain("below");
+    expect(openCodeVersionProblem("OpenCode 2.4.4")).toBeNull();
+    expect(openCodeVersionProblem("OpenCode 2.5.0-canary")).toBeNull();
+    expect(openCodeVersionProblem("unknown")).toContain("could not read");
   });
 
   it("declares what it has", () => {

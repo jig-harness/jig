@@ -77,6 +77,43 @@ const NAME = "opencode";
 /** The minimum OpenCode 2.x CLI version Jig targets. */
 export const OPENCODE_MIN_VERSION = "2.4.4";
 
+/** Why an `opencode --version` result cannot enforce this harness's policy pins, if any. */
+export function openCodeVersionProblem(output: string): string | null {
+  const found = /\b(\d+)\.(\d+)\.(\d+)(?:[-+][0-9A-Za-z.-]+)?\b/.exec(output);
+  if (found === null)
+    return `could not read an OpenCode version (requires >= ${OPENCODE_MIN_VERSION})`;
+  const [, actualMajor = "", actualMinor = "", actualPatch = ""] = found;
+  const [minimumMajor = "", minimumMinor = "", minimumPatch = ""] =
+    OPENCODE_MIN_VERSION.split(".");
+  const actual = [
+    Number(actualMajor),
+    Number(actualMinor),
+    Number(actualPatch),
+  ];
+  const minimum = [
+    Number(minimumMajor),
+    Number(minimumMinor),
+    Number(minimumPatch),
+  ];
+  const [actualMajorNumber = 0, actualMinorNumber = 0, actualPatchNumber = 0] =
+    actual;
+  const [
+    minimumMajorNumber = 0,
+    minimumMinorNumber = 0,
+    minimumPatchNumber = 0,
+  ] = minimum;
+  if (
+    actualMajorNumber < minimumMajorNumber ||
+    (actualMajorNumber === minimumMajorNumber &&
+      actualMinorNumber < minimumMinorNumber) ||
+    (actualMajorNumber === minimumMajorNumber &&
+      actualMinorNumber === minimumMinorNumber &&
+      actualPatchNumber < minimumPatchNumber)
+  )
+    return `OpenCode ${actual.join(".")} is below the required ${OPENCODE_MIN_VERSION}`;
+  return null;
+}
+
 /** The variable a launch names the account's directory in. */
 export const OPENCODE_HOME = "JIG_OPENCODE_HOME";
 

@@ -119,6 +119,8 @@
  * so nothing started.
  */
 import { openCodeUsageCollector } from "../shared/agent-harness/opencode-events.ts";
+import { openCodeVersionProblem } from "../shared/agent-harness/opencode.ts";
+import { run } from "../shared/proc.ts";
 import { runStage, type Ran, type RunOptions } from "./lib/run-stage.ts";
 import { ownPass, startupOf, startupOutputOf } from "./lib/pass-startup.ts";
 import { driverCleanupUncertain } from "./lib/stage-cleanup.ts";
@@ -490,6 +492,24 @@ async function runStageIn(
   stewardRuntime?: string,
 ): Promise<number> {
   if (record.workspace === null) return 2;
+  if (record.vendor === "opencode") {
+    const version = await run(["opencode", "--version"], {
+      cwd: record.workspace.path,
+      env: providerLaunch.stageEnvironment(process.env, record),
+      timeoutSec: 10,
+    });
+    const problem =
+      version.code === 0 && !version.timedOut
+        ? openCodeVersionProblem(version.stdout)
+        : "could not verify the required OpenCode version";
+    if (problem !== null) {
+      console.error(`jig dispatch run: ${problem}; not starting`);
+      recordExit(id, { at: currentIso(), code: 2, signal: null });
+      giveBackLaunch(record);
+      await endSharedClaim(id);
+      return 2;
+    }
+  }
   let argv: string[];
   try {
     argv = stageArgv(record, stewardRuntime);
