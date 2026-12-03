@@ -927,6 +927,9 @@ function stalledPickup(
         ? { finishedSessions: held.evidence }
         : {}),
       ...(pr.read.kind === "open" ? { pullRequest: pr.read.pr.url } : {}),
+      ...(item.updatedAt === undefined
+        ? {}
+        : { claimUpdatedAt: item.updatedAt }),
     },
     cause: "stalled",
     notice: pickupNotice(

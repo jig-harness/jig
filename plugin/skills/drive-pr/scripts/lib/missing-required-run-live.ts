@@ -8,9 +8,12 @@
  * GraphQL points. The check runs are read after the workflow runs, so a job
  * a finished workflow run created is in them.
  */
+import { defaultBranchLabels } from "../../../../dispatch/lib/label-config.ts";
+import { commandLabel } from "../../../../shared/pr-labels/projection.ts";
 import type { ParkedDecision } from "../../../../shared/decisions/park.ts";
 import { currentMs } from "../../../../shared/time.ts";
 import { testPacing } from "./cli.ts";
+import type { CiPolicy } from "./ci-policy.ts";
 import type { CheckRunLite } from "./ci-hold.ts";
 import { readCheckRuns, readPrSnapshot } from "./ci-hold-state.ts";
 import {
@@ -26,7 +29,7 @@ import {
 } from "./missing-required-run.ts";
 import { git, gitCallTimeoutSeconds } from "./proc.ts";
 import { clearParkedFinding, parkFinding } from "./state/park-finding.ts";
-import { commitStatusesFor } from "./status/evidence.ts";
+import { readCommitStatuses } from "./status/evidence.ts";
 import { readWorkflowRuns } from "./status/workflow-runs.ts";
 
 /** Where a repository keeps its GitHub Actions workflows. */
@@ -97,6 +100,132 @@ async function workflowFiles(
   return { files, complete };
 }
 
+/** Park after review when no workflow was created for the exact head. */
+export async function parkZeroWorkflowRuns(
+  pr: string,
+  head: string,
+  policy: CiPolicy,
+  observedAt: number,
+): Promise<"parked" | "grace" | "none"> {
+  const { requiredChecks: required, holdLabel } = policy;
+  const missing = await readZeroRunChecks(head, required, observedAt);
+  if (typeof missing === "string") return missing;
+  // The hold label is the one the dispatcher applies: its default branch's
+  // `dispatch.labels`, whatever this pull request's own configuration says.
+  const labels = await defaultBranchLabels(process.cwd());
+  if (!labels.ok) return zeroRunUnread(labels.failure.reason);
+  const live = await readPrSnapshot(
+    pr,
+    holdLabel,
+    commandLabel(labels.value.config, "hold"),
+  );
+  if (!live.ok) return zeroRunUnread(live.failure.reason);
+  if (
+    live.value.state !== "OPEN" ||
+    live.value.head !== head ||
+    live.value.held
+  )
+    return "none";
+
+  const decision = zeroRunDecision(head, missing);
+  await parkFinding(pr, MISSING_RUN_PARK_KEY, decision);
+  console.error(decision.call.question);
+  return "parked";
+}
+
+/** A fresh listing that confirms missing checks, or why the caller should keep polling. */
+async function readZeroRunChecks(
+  head: string,
+  required: readonly string[],
+  observedAt: number,
+): Promise<string[] | "grace" | "none"> {
+  if (required.length === 0) return "none";
+  const initial = await readCheckRuns(head);
+  if (!initial.ok) return zeroRunUnread(initial.failure.reason);
+  if (requiredWithoutAnyRun(initial.value, [], required, head).length === 0)
+    return "none";
+  const [statuses, workflowRuns] = await Promise.all([
+    readCommitStatuses("{owner}", "{repo}", head),
+    readWorkflowRuns("{owner}", "{repo}", head),
+  ]);
+  if (!statuses.ok)
+    return zeroRunUnread(
+      `commit statuses did not read (${statuses.failure.code}: ${statuses.failure.reason})`,
+    );
+  if (!workflowRuns.ok) return zeroRunUnread(workflowRuns.failure.reason);
+  if (workflowRuns.value.length > 0) return "none";
+  const graceMs = testPacing(
+    "DRIVE_PR_MISSING_RUN_GRACE_MS",
+    MISSING_RUN_GRACE_MS,
+    0,
+  );
+  if (
+    requiredWithoutAnyRun(initial.value, statuses.value, required, head)
+      .length === 0
+  )
+    return "none";
+  // The grace runs from when this drive first saw the head waiting: a start
+  // time on the head may belong to an earlier event on the same commit.
+  if (currentMs() - observedAt < graceMs) return "grace";
+  // Read jobs after workflows so a newly registered required check wins.
+  const checks = await readCheckRuns(head);
+  if (!checks.ok) return zeroRunUnread(checks.failure.reason);
+  const missing = requiredWithoutAnyRun(
+    checks.value,
+    statuses.value,
+    required,
+    head,
+  );
+  if (missing.length === 0) return "none";
+  // A workflow created since the first listing may have no job yet.
+  const latest = await readWorkflowRuns("{owner}", "{repo}", head);
+  if (!latest.ok) return zeroRunUnread(latest.failure.reason);
+  return latest.value.length > 0 ? "none" : missing;
+}
+
+function zeroRunUnread(reason: string): "none" {
+  console.error(`cannot confirm zero workflow runs: ${reason}`);
+  return "none";
+}
+
+function zeroRunDecision(
+  head: string,
+  missing: readonly string[],
+): ParkedDecision {
+  return {
+    schema: "parked-decision/v1",
+    class: "human-decision",
+    call: {
+      id: "a",
+      question: `Head ${head.slice(0, 12)} has zero workflow runs and is missing required checks. How should CI be started?`,
+      options: [
+        {
+          id: "trigger",
+          name: "Trigger CI with a fresh push",
+          summary:
+            "After the forge recovers, from a clean checkout of the pull request branch run `git commit --allow-empty -m 'chore: retrigger CI' && git push` to send a fresh push event.",
+          pay: ["A new head needs review and passing checks."],
+        },
+        {
+          id: "wait",
+          name: "Investigate the trigger",
+          summary:
+            "Inspect the forge or workflow triggers, then start CI using the repository’s supported trigger.",
+          pay: ["The pull request waits for a new CI trigger."],
+        },
+      ],
+      recommended: "trigger",
+      why: "A fresh push can start CI when the forge dropped the original event.",
+    },
+    steps: [
+      `Missing required checks: ${missing.slice(0, NAMED_CHECKS).join(", ")}${missing.length > NAMED_CHECKS ? ` and ${missing.length - NAMED_CHECKS} more` : ""}.`,
+      "Leave the decision unanswered during investigation. Once CI has been triggered, answer it and re-arm the drive.",
+    ],
+    alreadyDone:
+      "The drive waited out the grace period and confirmed the exact pull request head still has no workflow runs.",
+  };
+}
+
 /** The decision a person makes for checks that never ran on `head`. */
 export function missingRunDecision(
   head: string,
@@ -153,12 +282,12 @@ type ReadOutcome =
 
 /** Which of the head's reads failed, for the line that says the drive waits; `null` when all read. */
 function unreadReason(
-  statuses: unknown,
+  statuses: ReadOutcome,
   workflowRuns: ReadOutcome,
   checkRuns: ReadOutcome,
 ): string | null {
-  if (statuses === null)
-    return "its commit statuses cannot be read (the status read keeps no cause)";
+  if (!statuses.ok)
+    return `its commit statuses cannot be read (${statuses.failure.code}: ${statuses.failure.reason})`;
   if (!workflowRuns.ok)
     return `its workflow runs cannot be read (${workflowRuns.failure.code}: ${workflowRuns.failure.reason})`;
   if (!checkRuns.ok)
@@ -208,7 +337,7 @@ export async function stopOnMissingRequiredRun(
     return "none";
   }
   const [statuses, workflowRuns] = await Promise.all([
-    commitStatusesFor("{owner}", "{repo}", head),
+    readCommitStatuses("{owner}", "{repo}", head),
     readWorkflowRuns("{owner}", "{repo}", head),
   ]);
   const checkRuns = await readCheckRuns(head);
@@ -219,7 +348,7 @@ export async function stopOnMissingRequiredRun(
     );
     return "wait";
   }
-  if (statuses === null || !workflowRuns.ok || !checkRuns.ok) return "wait";
+  if (!statuses.ok || !workflowRuns.ok || !checkRuns.ok) return "wait";
   const graceMs = testPacing(
     "DRIVE_PR_MISSING_RUN_GRACE_MS",
     MISSING_RUN_GRACE_MS,
@@ -227,7 +356,7 @@ export async function stopOnMissingRequiredRun(
   );
   const verdict = missingRequiredRuns({
     runs: checkRuns.value,
-    statuses,
+    statuses: statuses.value,
     workflowRuns: workflowRuns.value,
     required,
     head,

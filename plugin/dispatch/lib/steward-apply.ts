@@ -22,6 +22,7 @@ import { applyRerunRecord } from "./steward-rerun-apply.ts";
 import { applyStewardFacet, reconcileStewardFacet } from "./steward-facets.ts";
 import { projectStewardNeed } from "./steward-needs.ts";
 import { resumeSteward } from "./steward-resume.ts";
+import { applyStewardSettle, replaySettle } from "./steward-settle.ts";
 import {
   claimStewardRecord,
   markStewardEffect,
@@ -51,6 +52,15 @@ type Facet = Extract<StewardRecord, { kind: "facet" }>;
 type ReadCheckHistory = (
   pr: number,
 ) => ReturnType<typeof pullRequestChecks> | null;
+type ApplyRecordInput = {
+  state: ApplyState;
+  observation: RepoObservation;
+  kept: KeptStewardRecord;
+  records: KeptStewardRecord[];
+  serialUndecided: string | null;
+  readHistory: ReadCheckHistory;
+  digest: StewardDigest;
+};
 
 async function replayResumes(
   state: ApplyState,
@@ -465,7 +475,7 @@ async function applyOne(
 ): Promise<void> {
   if (kept.value.kind === "order") return;
   if (kept.effect === "refused") return;
-  if (kept.value.kind !== "need" && !availableRecord(state, kept)) return;
+  if (!availableForApply(state, kept)) return;
   const digest = readStewardDigest(kept.run, state.root);
   if (!digest.ok) {
     observation.opened.report.unplaced.push({
@@ -481,6 +491,71 @@ async function applyOne(
   }
   if (kept.value.kind === "need")
     return applyNeed(state, observation, kept, kept.value, digest.value);
+  return applyRecord({
+    state,
+    observation,
+    kept,
+    records,
+    serialUndecided,
+    readHistory,
+    digest: digest.value,
+  });
+}
+
+function availableForApply(
+  state: ApplyState,
+  kept: KeptStewardRecord,
+): boolean {
+  return (
+    kept.value.kind === "need" ||
+    replaySettle(kept) ||
+    availableRecord(state, kept)
+  );
+}
+
+async function applyRecord({
+  state,
+  observation,
+  kept,
+  records,
+  serialUndecided,
+  readHistory,
+  digest,
+}: ApplyRecordInput): Promise<void> {
+  if (kept.value.kind === "need" || kept.value.kind === "order") return;
+  if (
+    kept.value.kind === "resume" ||
+    kept.value.kind === "facet" ||
+    kept.value.kind === "settle" ||
+    kept.value.kind === "cause"
+  )
+    return applyOrdinaryRecord({
+      state,
+      observation,
+      kept,
+      serialUndecided,
+      digest,
+    });
+  return applyRecoveryRecord({
+    state,
+    observation,
+    kept,
+    records,
+    readHistory,
+    digest,
+  });
+}
+
+async function applyOrdinaryRecord({
+  state,
+  observation,
+  kept,
+  serialUndecided,
+  digest,
+}: Pick<
+  ApplyRecordInput,
+  "state" | "observation" | "kept" | "serialUndecided" | "digest"
+>): Promise<void> {
   switch (kept.value.kind) {
     case "resume":
       return resumeSteward(
@@ -492,25 +567,37 @@ async function applyOne(
         serialUndecided,
       );
     case "facet":
-      return applyFacet(state, observation, kept, kept.value, digest.value);
+      return applyFacet(state, observation, kept, kept.value, digest);
+    case "settle":
+      return applyStewardSettle(state, observation, kept, kept.value, digest);
     case "cause":
       return applyStewardCause(state, observation, kept, kept.value);
+    default:
+      return;
+  }
+}
+
+async function applyRecoveryRecord({
+  state,
+  observation,
+  kept,
+  records,
+  readHistory,
+  digest,
+}: Pick<
+  ApplyRecordInput,
+  "state" | "observation" | "kept" | "records" | "readHistory" | "digest"
+>): Promise<void> {
+  switch (kept.value.kind) {
     case "rearm":
-      return applyRearm(
-        state,
-        observation,
-        kept,
-        kept.value,
-        digest.value,
-        records,
-      );
+      return applyRearm(state, observation, kept, kept.value, digest, records);
     case "redrive":
       return applyRedrive(
         state,
         observation,
         kept,
         kept.value,
-        digest.value,
+        digest,
         readHistory,
       );
     case "rerun-checks":
@@ -521,6 +608,8 @@ async function applyOne(
         kept.value,
         readHistory,
       );
+    default:
+      return;
   }
 }
 

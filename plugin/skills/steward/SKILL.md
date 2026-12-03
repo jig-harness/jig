@@ -46,6 +46,7 @@ it, are in [the steward records chapter](../../protocol/steward-records.md).
 | `need` | `target`, `act`, `ask` | A need in the digest's `needs` (one with no framing) stays a person's: frame one sentence asking for the action. A target in `framed` already carries its decision; leave it, a record for it is refused |
 | `facet` | `target`, `facet`, `value` | The digest backlog offers a `facet` member for the issue key in `target` and lists the proposed facet in that member's `facts`. Explain the value from the work's evidence. |
 | `order` | `targets` | These items are tied: in the digest's queue, equal on every ranking key (priority, unblocking, epic order, size and the exact creation time, so two items filed seconds apart are not tied). The digest's queue shows priority, size and creation time; the tick also checks unblocking and epic order, which it does not show. `targets` lists their issue keys in the desired order. Propose none the digest's `refused` list names with the same targets |
+| `settle` | `action`, `target`, `pr` | When `remit` includes `settle`, name a stalled pickup in the judgment backlog. Use `link` with `PR #N` from its pull request evidence or `release` with null when its claim appears stale. The tick checks current evidence and keeps the reason on the host |
 | `cause` | `record`, `cause`, `summary` | A run ended without a closing report: `record` is its launch id in `unreported`; say why it fell short and what it had got to, from its excerpt and output |
 
 The tick refuses an `order` whose targets are not all in the queue it wants,

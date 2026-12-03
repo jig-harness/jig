@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { parseMachineConfigText } from "../lib/machine-config.ts";
 import {
   backlogHash,
   checkedRecords,
@@ -167,6 +168,66 @@ describe("steward boundaries", () => {
         digest,
       ),
     ).toBe(true);
+  });
+
+  test("settle is an explicit host opt-in and the remit rejects unknown or duplicate kinds", () => {
+    const parse = (settings: string) =>
+      parseMachineConfigText(`steward: ${settings}`, "dispatch.yaml");
+    expect(parse("{ enabled: true }")).toMatchObject({
+      ok: true,
+      value: { steward: { enabled: true } },
+    });
+    expect(parse("{ enabled: true, remit: [settle] }")).toMatchObject({
+      ok: true,
+      value: { steward: { enabled: true, remit: ["settle"] } },
+    });
+    for (const remit of ["settle", "[arbitrary]", "[settle, settle]"])
+      expect(parse(`{ enabled: true, remit: ${remit} }`).ok).toBe(false);
+  });
+
+  test("settle submission is limited to the host remit and the digest's own stalled items and pull requests", () => {
+    const root = mkdtempSync(join(tmpdir(), "steward-settle-submit-"));
+    try {
+      const digest: StewardDigest = {
+        version: 1,
+        repo: "example/repo",
+        drives: [],
+        queue: [],
+        needs: [],
+        passes: [],
+        failures: [],
+        load: null,
+        backlog: [{ kind: "stalled", target: "#7", facts: "claim" }],
+      };
+      const release = {
+        kind: "settle",
+        action: "release",
+        target: "#7",
+        pr: null,
+        reason: "a stale claim",
+      };
+      keepStewardRun("disabled", digest, 0, root);
+      keepStewardRun("enabled", { ...digest, remit: ["settle"] }, 0, root);
+      expect(submitStewardRecords("disabled", [release], root).ok).toBe(false);
+      for (const invalid of [
+        { ...release, instructions: "arbitrary text" },
+        { ...release, action: "arbitrary" },
+        { ...release, kind: "arbitrary" },
+        { ...release, target: "#8" },
+        { ...release, action: "link", pr: "PR #9" },
+        { ...release, pr: "PR #9" },
+      ]) {
+        expect(submitStewardRecords("enabled", [invalid], root).ok).toBe(false);
+      }
+      expect(stewardRecords(digest.repo, root)).toEqual([]);
+      expect(submitStewardRecords("enabled", [release], root)).toEqual({
+        ok: true,
+        value: "submitted",
+      });
+    } finally {
+      closeStateDb(root);
+      rmSync(root, { force: true, recursive: true });
+    }
   });
   test("human stops, held work and registry parks cannot be rearmed", () => {
     const pr = {
