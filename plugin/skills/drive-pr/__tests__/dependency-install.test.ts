@@ -210,13 +210,31 @@ it.skipIf(
   },
 );
 
-it("routes a changed nested lockfile to its workspace root", () => {
-  const cwd = workspaceFixture("packages:\n  - './tools//*/'\n");
-  const before = baseChange(cwd, "tools/subpkg/bun.lock", "new lock");
-  expectInstalls(cwd, before, [
-    { command: "bun -e 0 -- pnpm", cwd: ".", exitCode: 0 },
-  ]);
-});
+for (const [description, workspace, setup, path, contents] of [
+  [
+    "routes a changed nested lockfile to its workspace root",
+    "packages:\n  - './tools//*/'\n",
+    undefined,
+    "tools/subpkg/bun.lock",
+    "new lock",
+  ],
+  [
+    "includes the directory named before a pnpm globstar",
+    "packages:\n  - 'tools/**'\n",
+    (cwd: string) =>
+      addWorkspacePackage(cwd, "tools", "workspace package at globstar root"),
+    "tools/package.json",
+    '{"name":"tools"}',
+  ],
+] as const)
+  it(description, () => {
+    const cwd = workspaceFixture(workspace);
+    setup?.(cwd);
+    const before = baseChange(cwd, path, contents);
+    expectInstalls(cwd, before, [
+      { command: "bun -e 0 -- pnpm", cwd: ".", exitCode: 0 },
+    ]);
+  });
 
 it("keeps a hidden package independent under a pnpm wildcard", () => {
   const cwd = workspaceFixture("packages:\n  - 'tools/*'\n");
@@ -224,15 +242,6 @@ it("keeps a hidden package independent under a pnpm wildcard", () => {
   const before = baseChange(cwd, "tools/.hidden/bun.lock", "new lock");
   expectInstalls(cwd, before, [
     { command: "bun -e 0 -- bun", cwd: "tools/.hidden", exitCode: 0 },
-  ]);
-});
-
-it("includes the directory named before a pnpm globstar", () => {
-  const cwd = workspaceFixture("packages:\n  - 'tools/**'\n");
-  addWorkspacePackage(cwd, "tools", "workspace package at globstar root");
-  const before = baseChange(cwd, "tools/package.json", '{"name":"tools"}');
-  expectInstalls(cwd, before, [
-    { command: "bun -e 0 -- pnpm", cwd: ".", exitCode: 0 },
   ]);
 });
 
