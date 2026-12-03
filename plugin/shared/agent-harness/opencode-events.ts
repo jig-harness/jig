@@ -12,7 +12,9 @@
  *   reasoning prices it conservatively, as Claude Code's reading does. A
  *   step with positive tokens and `cost === 0` is treated as unpriced
  *   (`costUsd: null`), so unpriced models never silently record `$0.00`
- *   spend; a cost is taken only where every step carries one.
+ *   spend. The cost is the pass's only where every step carries one; where
+ *   only some do, their sum is kept apart from the other steps' tokens, so a
+ *   price covers those tokens alone.
  * - **`error`**: the pass stopped on an error, a provider's refusal among
  *   them; `shared/outbound/provider-refusal.ts` reads that event's class.
  * - The `sessionID` any event carries names the session.
@@ -154,15 +156,59 @@ function overlongMatters(head: string): boolean {
   return type === undefined || type === "step_finish" || type === "error";
 }
 
-/** Accumulates finished-step usage without retaining an OpenCode event stream. */
-export function openCodeUsageCollector() {
+/** The sum of finished steps' usage. */
+function stepSum() {
   let input = 0;
   let output = 0;
   let cost = 0;
+  let unpricedInput = 0;
+  let unpricedOutput = 0;
   let complete = true;
-  let priced = true;
-  let readable = true;
   let steps = 0;
+  let pricedSteps = 0;
+
+  return {
+    add(part: Event | null) {
+      steps++;
+      const usage = stepUsage(part);
+      // A step whose usage does not read leaves the pass usage unknown, never partial.
+      if (usage === null) {
+        complete = false;
+        return;
+      }
+      input += usage.input;
+      output += usage.output;
+      if (usage.cost === null) {
+        unpricedInput += usage.input;
+        unpricedOutput += usage.output;
+        return;
+      }
+      pricedSteps++;
+      cost += usage.cost;
+    },
+    /** `null` when no step finished or any step's usage did not read. */
+    total(): HarnessUsage | null {
+      if (steps === 0 || !complete) return null;
+      const whole = { inputTokens: input, outputTokens: output, model: null };
+      if (pricedSteps === steps) return { ...whole, costUsd: cost };
+      if (pricedSteps === 0) return { ...whole, costUsd: null };
+      return {
+        ...whole,
+        costUsd: null,
+        partlyReported: {
+          costUsd: cost,
+          unpricedInputTokens: unpricedInput,
+          unpricedOutputTokens: unpricedOutput,
+        },
+      };
+    },
+  };
+}
+
+/** Accumulates finished-step usage without retaining an OpenCode event stream. */
+export function openCodeUsageCollector() {
+  const sum = stepSum();
+  let readable = true;
   let remainder = "";
   // The opening of an overlong line being skipped to its end; `null` when none is.
   let skipping: string | null = null;
@@ -183,17 +229,7 @@ export function openCodeUsageCollector() {
       refusal = classifyProviderRefusal(line, currentMs()) ?? refusal;
       return;
     }
-    if (event?.type !== "step_finish") return;
-    steps++;
-    const usage = stepUsage(mapping(event.part));
-    if (usage === null) {
-      complete = false;
-      return;
-    }
-    input += usage.input;
-    output += usage.output;
-    if (usage.cost === null) priced = false;
-    else cost += usage.cost;
+    if (event?.type === "step_finish") sum.add(mapping(event.part));
   };
 
   return {
@@ -226,14 +262,7 @@ export function openCodeUsageCollector() {
       } else if (remainder !== "") read(remainder);
       skipping = null;
       skippedTypes = null;
-      return steps === 0 || !complete || !readable
-        ? null
-        : {
-            inputTokens: input,
-            outputTokens: output,
-            model: null,
-            costUsd: priced ? cost : null,
-          };
+      return readable ? sum.total() : null;
     },
     refusal() {
       return refusal;
@@ -372,43 +401,19 @@ export function openCodeSessionIn(output: string | undefined): string | null {
 export function openCodeUsage(
   text: string,
 ): Outcome<HarnessUsage, NotSupplied> {
-  let input = 0;
-  let output = 0;
-  let cost = 0;
-  let complete = true;
-  let priced = true;
-  let steps = 0;
   if (text.split("\n").some(unreadableEvent))
     return failed(
       "not-supplied",
       "the pass printed unreadable JSON event usage",
     );
-  for (const event of events(text)) {
-    if (event.type !== "step_finish") continue;
-    steps++;
-    const usage = stepUsage(mapping(event.part));
-    // A step whose usage does not read leaves the pass usage unknown, never partial.
-    if (usage === null) {
-      complete = false;
-      continue;
-    }
-    input += usage.input;
-    output += usage.output;
-    if (usage.cost === null) priced = false;
-    else cost += usage.cost;
-  }
+  const sum = stepSum();
+  for (const event of events(text))
+    if (event.type === "step_finish") sum.add(mapping(event.part));
+  const total = sum.total();
   // Incomplete step data is unknown, never a partial estimate.
-  if (steps === 0 || !complete)
-    return failed(
-      "not-supplied",
-      "the pass printed incomplete finished-step usage",
-    );
-  return ok({
-    inputTokens: input,
-    outputTokens: output,
-    model: null,
-    costUsd: priced ? cost : null,
-  });
+  return total === null
+    ? failed("not-supplied", "the pass printed incomplete finished-step usage")
+    : ok(total);
 }
 
 const CLASS_OF_REFUSAL = {

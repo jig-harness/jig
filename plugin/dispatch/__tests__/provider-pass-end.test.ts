@@ -298,6 +298,7 @@ describe("a provider pass's cost", () => {
       record,
       {
         code: 0,
+        model: "openrouter/some-model",
         output: openCodeEvent("step_finish"),
         usage: {
           inputTokens: 210,
@@ -310,6 +311,7 @@ describe("a provider pass's cost", () => {
     );
     expect(launchPass(record.id)).toMatchObject({
       costMicros: 2_500_000,
+      model: "openrouter/some-model",
       inputTokens: 210,
       outputTokens: 50,
     });
@@ -333,6 +335,44 @@ describe("a provider pass's cost", () => {
       inputTokens: null,
       outputTokens: null,
     });
+  });
+
+  it("keeps what a partly priced pass reported beside its reservation when no price covers the rest", () => {
+    const metered = account("opencode-partly", "pay-per-token");
+    if (metered.provider === undefined) throw new Error("expected provider");
+    const noPrices: MachineAccount = {
+      ...metered,
+      provider: { ...metered.provider, models: null },
+    };
+    const record = { ...launchOn(noPrices), vendor: "opencode" };
+    settleProviderEnd(
+      record,
+      {
+        code: 0,
+        usage: {
+          inputTokens: 210,
+          outputTokens: 50,
+          model: null,
+          costUsd: null,
+          partlyReported: {
+            costUsd: 10,
+            unpricedInputTokens: 105,
+            unpricedOutputTokens: 25,
+          },
+        },
+      },
+      { readMachine: machine(noPrices), root: temp("provider-end-state-") },
+    );
+    expect(launchPass(record.id)).toMatchObject({
+      source: "unknown",
+      costMicros: 10_000_000,
+      reservedMicros: 2_000_000,
+    });
+    expect(spendOf(noPrices, currentMs())).toMatchObject({
+      usedMicros: 12_000_000,
+      unknown: 1,
+    });
+    expect(ledgerReport({}).rows[0]).toMatchObject({ unknownCost: 1, cost: 0 });
   });
 
   it("keeps an OpenCode reservation when a failed pass may have unfinished usage", () => {
@@ -377,6 +417,60 @@ describe("a provider pass's cost", () => {
       cost: 0,
     });
   });
+});
+
+describe("pricing a pass whose usage names no model", () => {
+  const usage = {
+    inputTokens: 1_000_000,
+    outputTokens: 0,
+    model: null,
+    costUsd: null,
+  };
+  for (const [name, model, expected] of [
+    [
+      "prices the started model by its entry, past its prefix and variant",
+      "openrouter/some-model#high",
+      { source: "priced", costMicros: 3_000_000 },
+    ],
+    [
+      "never prices a model the list lacks by the list's one entry",
+      "openrouter/other-model",
+      { source: "unknown", costMicros: null },
+    ],
+  ] as const)
+    it(name, () => {
+      const metered = account(`priced-${expected.source}`, "pay-per-token");
+      const record = { ...launchOn(metered), vendor: "opencode" };
+      settleProviderEnd(
+        record,
+        { code: 0, usage, model },
+        { readMachine: machine(metered), root: temp("provider-end-state-") },
+      );
+      expect(launchPass(record.id)).toMatchObject({ ...expected, model });
+    });
+
+  for (const [name, vendor, expected] of [
+    [
+      "never prices an OpenCode pass started on no model by the list's one entry",
+      "opencode",
+      { source: "unknown", costMicros: null },
+    ],
+    [
+      "prices a Claude Code pass that names no model by the list's one entry",
+      "claude",
+      { source: "priced", costMicros: 3_000_000 },
+    ],
+  ] as const)
+    it(name, () => {
+      const metered = account(`unnamed-${vendor}`, "pay-per-token");
+      const record = { ...launchOn(metered), vendor };
+      settleProviderEnd(
+        record,
+        { code: 0, usage, model: null },
+        { readMachine: machine(metered), root: temp("provider-end-state-") },
+      );
+      expect(launchPass(record.id)).toMatchObject({ ...expected, model: null });
+    });
 });
 
 describe("a provider's refusal of a pass", () => {

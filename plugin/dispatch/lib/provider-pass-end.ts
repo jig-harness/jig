@@ -44,6 +44,7 @@ import {
   type MachineConfig,
   readMachineConfig,
 } from "./machine-config.ts";
+import type { ProviderAccount } from "./provider-account.ts";
 import { parkForRefusal, parkZone } from "./provider-park.ts";
 import { launchItem, spendOf } from "./provider-spend.ts";
 import { launchSessions, launchUsage } from "./provider-usage.ts";
@@ -81,11 +82,47 @@ type ProviderRecord = LaunchRecord & {
   provider: NonNullable<LaunchRecord["provider"]>;
 };
 
+/**
+ * `usage` as the account's price list reads it: where the usage names no model,
+ * under the model the pass was started on, matched to a `models[].id` written
+ * in full, without its variant, or without its provider prefix. A model the
+ * list lacks keeps its own name, so no other entry prices it.
+ */
+function pricedUsage(
+  usage: PassUsage | null,
+  resolved: string | null | undefined,
+  provider: ProviderAccount | undefined,
+): PassUsage | null {
+  if (usage === null || usage.model !== null || resolved == null) return usage;
+  const base = resolved.split("#")[0] ?? resolved;
+  const prefix = `${provider?.provider ?? ""}/`;
+  const bare = base.startsWith(prefix) ? base.slice(prefix.length) : base;
+  const listed = [resolved, base, bare].find((name) =>
+    provider?.models?.some((entry) => entry.id === name),
+  );
+  return { ...usage, model: listed ?? resolved };
+}
+
+/**
+ * The price list that can price `usage`: none where it names no model and the
+ * harness routes among providers' models, since a launch that named none left
+ * the program to choose, and the list's one entry says nothing of its choice.
+ */
+function priceList(
+  vendor: string,
+  usage: PassUsage | null,
+  provider: ProviderAccount | undefined,
+) {
+  if (usage?.model === null && harnessNamed(vendor)?.parseProviderModel)
+    return null;
+  return provider?.models ?? null;
+}
+
 /** What the launch cost, from its sessions' usage and the account's billing and models. */
 function costOf(
   record: ProviderRecord,
   account: MachineAccount | undefined,
-  ran: Pick<Ran, "code" | "head" | "output" | "usage">,
+  ran: Pick<Ran, "code" | "head" | "output" | "usage" | "model">,
   root: string,
 ): { usage: PassUsage | null; cost: PassCost } {
   const provider = account?.provider;
@@ -116,7 +153,9 @@ function costOf(
     usage = read?.ok === true ? read.value : null;
   }
   const billing = provider?.billing ?? "pay-per-token";
-  return { usage, cost: passCost(usage, billing, provider?.models ?? null) };
+  const priced = pricedUsage(usage, ran.model, provider);
+  const models = priceList(record.vendor, priced, provider);
+  return { usage, cost: passCost(priced, billing, models) };
 }
 
 /** The row a launch that reserved nothing is recorded under, reserving what a launch on its account reserves now. */
@@ -145,14 +184,10 @@ function sayOverCeiling(
 ): void {
   const perRun = account?.provider?.spendCap?.perRun ?? null;
   const ceiling = perRun === null ? null : microsOf(perRun);
-  if (
-    ceiling === null ||
-    cost.costMicros === null ||
-    cost.costMicros <= ceiling
-  )
-    return;
+  const known = cost.costMicros ?? cost.reportedMicros ?? null;
+  if (ceiling === null || known === null || known <= ceiling) return;
   console.error(
-    `jig dispatch run: the pass on ${record.account} cost ${dollarsText(cost.costMicros)}, past its per-run ceiling of ${dollarsText(ceiling)}`,
+    `jig dispatch run: the pass on ${record.account} cost ${cost.costMicros === null ? "at least " : ""}${dollarsText(known)}, past its per-run ceiling of ${dollarsText(ceiling)}`,
   );
 }
 
@@ -160,7 +195,7 @@ function sayOverCeiling(
 function settleCost(
   record: ProviderRecord,
   account: MachineAccount | undefined,
-  ran: Pick<Ran, "code" | "head" | "output" | "usage">,
+  ran: Pick<Ran, "code" | "head" | "output" | "usage" | "model">,
   at: { nowMs: number; root: string },
 ): void {
   const { nowMs } = at;
@@ -168,9 +203,9 @@ function settleCost(
   settlePass(
     {
       launch: record.id,
-      costMicros: cost.costMicros,
+      costMicros: cost.costMicros ?? cost.reportedMicros ?? null,
       source: cost.source,
-      model: usage?.model ?? null,
+      model: usage?.model ?? ran.model ?? null,
       inputTokens: usage?.inputTokens ?? null,
       outputTokens: usage?.outputTokens ?? null,
       zone: parkZone(account),
@@ -240,7 +275,10 @@ function parkOnRefusal(
  */
 export function settleProviderEnd(
   record: LaunchRecord,
-  ran: Pick<Ran, "code" | "output" | "errors" | "head" | "usage" | "refusal">,
+  ran: Pick<
+    Ran,
+    "code" | "output" | "errors" | "head" | "usage" | "refusal" | "model"
+  >,
   options: {
     readMachine?: () => ReturnType<typeof readMachineConfig>;
     root?: string;

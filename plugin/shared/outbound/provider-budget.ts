@@ -14,7 +14,8 @@
  * - **The end** replaces the reservation with the cost the harness reported,
  *   or the cost the configured price gives its tokens, on the day the pass
  *   ended. A pass whose cost is unknown keeps its whole reservation for that
- *   day, as does one whose end was never recorded: neither is counted as free.
+ *   day, beside whatever cost some of its requests reported, as does one whose
+ *   end was never recorded: neither is counted as free.
  * - **The day's spend** is everything the account's rows count on its date in
  *   the cap's time zone, and every reservation still running, whichever day
  *   it was taken on; a week of days is kept.
@@ -66,7 +67,7 @@ export interface ProviderPass {
   /** The account's date the row counts on, in its cap's time zone. */
   day: string;
   reservedMicros: number;
-  /** The pass's cost; `null` while it runs and when it is unknown. */
+  /** The pass's cost; `null` while it runs. Of an unknown cost, the part some requests reported, else `null`. */
   costMicros: number | null;
   source: CostSource;
   inputTokens: number | null;
@@ -78,7 +79,7 @@ export interface ProviderPass {
 /** What one day's rows of an account count. */
 export interface DaySpend {
   day: string;
-  /** The known costs of the passes that ended that day. */
+  /** The known costs of the passes that ended that day, the reported parts of unknown ones included. */
   spentMicros: number;
   /** The reservations of the passes still running. */
   runningMicros: number;
@@ -261,7 +262,7 @@ export function givePassBack(launch: string, path = currentLedgerPath()): void {
 /** What a pass's end replaces its reservation with. */
 export interface PassEnd {
   launch: string;
-  /** The known cost; `null` when it is unknown, which keeps the reservation. */
+  /** The known cost; an `unknown` source keeps the reservation, and this is the reported part, else `null`. */
   costMicros: number | null;
   source: Exclude<CostSource, "reserved">;
   model: string | null;
@@ -345,7 +346,7 @@ function daySpendOf(db: Database, account: string, day: string): DaySpend {
   const row = db
     .query(
       `SELECT
-       COALESCE(SUM(CASE WHEN day = ? AND source NOT IN ('reserved', 'unknown') THEN COALESCE(cost, 0) END), 0) AS spent,
+       COALESCE(SUM(CASE WHEN day = ? AND source <> 'reserved' THEN COALESCE(cost, 0) END), 0) AS spent,
        COALESCE(SUM(CASE WHEN source = 'reserved' THEN reserved END), 0) AS running,
        COALESCE(SUM(CASE WHEN day = ? AND source = 'unknown' THEN reserved END), 0) AS retained,
        COALESCE(SUM(CASE WHEN day = ? AND source <> 'reserved' THEN 1 END), 0) AS passes,

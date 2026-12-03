@@ -305,7 +305,9 @@ practice:
   with a comment naming what it lacks, and lists the started ones. Its move
   (`check-fields.ts move`) carries a repository's facets from one store to
   another, labels to the tracker's own fields or back, with a record that
-  undoes it.
+  undoes it. Run on each new issue (`check --issue`), the same check also
+  asks for a label of every group and category the taxonomy requires, so an
+  incomplete issue is caught when it is opened rather than a week later.
 - [`resolve-review-comments`](../../plugin/skills/resolve-review-comments/SKILL.md)
   batches deferred review findings into backlog issues on every tracker,
   linked to the originating issue and its epic, never parented to them,

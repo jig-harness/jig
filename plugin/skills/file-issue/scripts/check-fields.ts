@@ -9,6 +9,7 @@
  *
  * Usage:
  *     bun check-fields.ts [check] [--yes] [--json] [--position <file>]
+ *     bun check-fields.ts check --issue <key> [--settle <seconds>] [--yes] [--json]
  *     bun check-fields.ts move --target <file> --record <file> [--json]
  *     bun check-fields.ts move --record <file> [--copy | --retire] [--yes] [--json]
  *     bun check-fields.ts move --restore <file> [--yes] [--json]
@@ -22,6 +23,11 @@
  * keeps the read's position in that file, so each run resumes where the last
  * one left off and a population past the read cap is reached in turn. It
  * prints issue keys, never a title or a body.
+ *
+ * `check --issue` checks that one issue, as when it is opened (not for retired
+ * facet labels): its facets and
+ * a label of each group and category the taxonomy requires. With `--settle`
+ * an incomplete issue is read again for that long before it is judged.
  *
  * `move` previews by default and writes nothing without `--yes`. The preview
  * (`--target` with the `issue_tracker.facets` section the repository will
@@ -52,6 +58,7 @@ import {
   facetsOf,
   trackerConfigFrom,
 } from "../../do-item/scripts/lib/tracker/config.ts";
+import { readTaxonomy } from "../../do-item/scripts/lib/tracker/facets/complete.ts";
 import { TrackerConfigError } from "../../do-item/scripts/lib/tracker/config-error.ts";
 import { openTracker } from "../../do-item/scripts/lib/tracker/index.ts";
 import type { Facet } from "../../do-item/scripts/lib/tracker/port.ts";
@@ -72,6 +79,12 @@ import {
   writeMoveRecord,
 } from "./lib/move-record.ts";
 import { moveProblem } from "./lib/move-safety.ts";
+import {
+  openCheck,
+  openCheckExit,
+  openCheckLines,
+  openCheckWriter,
+} from "./lib/open-check.ts";
 import { failureLine, pacedWriter } from "./lib/pace.ts";
 import {
   readTarget,
@@ -88,6 +101,7 @@ import { currentIso } from "../../../shared/time.ts";
 
 const USAGE = `usage:
   check-fields.ts [check] [--yes] [--json] [--retired-from <file>] [--position <file>]
+  check-fields.ts check --issue <key> [--settle <seconds>] [--yes] [--json]
   check-fields.ts move --target <file> --record <file> [--json]
   check-fields.ts move --record <file> [--copy | --retire] [--yes] [--json]
   check-fields.ts move --restore <file> [--yes] [--json]`;
@@ -176,11 +190,15 @@ async function check(argv: string[]): Promise<number> {
       json: { type: "boolean" },
       "retired-from": { type: "string" },
       position: { type: "string" },
+      issue: { type: "string" },
+      settle: { type: "string" },
     },
     strict: true,
   });
   const overlay = readOverlay();
   const settings = sweepSettings(overlay);
+  const one = oneIssue(values);
+  if (one !== null) return checkOne(values, one, overlay, settings.move);
   if (values.position === undefined || settings.move)
     return checkRun(values, overlay, settings, values.position);
   // Two runs sharing a position file would overwrite each other's progress.
@@ -216,6 +234,48 @@ async function check(argv: string[]): Promise<number> {
       "another run holds this read position; wait for it to finish",
     );
   return locked.value;
+}
+
+/** The longest `--settle` accepted, in seconds. */
+const SETTLE_MAX_SEC = 600;
+
+/** The `--issue` to check alone, or `null` for the sweep; refuses options of the other. */
+function oneIssue(values: {
+  issue?: string;
+  settle?: string;
+  position?: string;
+  "retired-from"?: string;
+}): { key: string; settleMs: number } | null {
+  if (values.issue === undefined) {
+    if (values.settle !== undefined) return usage("--settle needs --issue");
+    return null;
+  }
+  if (values.position !== undefined || values["retired-from"] !== undefined)
+    return usage("--issue takes neither --position nor --retired-from");
+  const settle = values.settle ?? "0";
+  if (!/^\d+$/.test(settle) || Number(settle) > SETTLE_MAX_SEC)
+    return usage(`--settle takes whole seconds, at most ${SETTLE_MAX_SEC}`);
+  return { key: values.issue, settleMs: Number(settle) * 1000 };
+}
+
+async function checkOne(
+  values: { yes?: boolean; json?: boolean },
+  one: { key: string; settleMs: number },
+  overlay: ReturnType<typeof readOverlay>,
+  move: boolean,
+): Promise<number> {
+  const config = trackerConfigFrom(overlay);
+  const root = consumerRoot();
+  const report = await openCheck(openTracker(config, root), {
+    ...one,
+    apply: values.yes === true,
+    move,
+    taxonomy: readTaxonomy(root, config.taxonomy),
+    epicLabel: config.labels.epic,
+    writer: openCheckWriter(one.settleMs),
+  });
+  print(values.json === true, report, openCheckLines(report));
+  return openCheckExit(report);
 }
 
 async function checkRun(

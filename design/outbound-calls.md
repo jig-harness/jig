@@ -614,10 +614,16 @@ real cost replaces it where the provider reports one. It is not an upper bound
 on the total: a charge that is not per token, such as a provider's paid search
 or map grounding, is outside it, so an account's configuration lists a model
 with such a charge only when the pass turns the feature off, and a pass that
-bills one anyway is recorded at the cost the provider reports. A model
+bills one anyway is recorded at the cost the provider reports. Where only
+some of a pass's requests report a cost, those costs are kept and the price
+covers the other requests' tokens alone. A model
 with neither a reported cost nor a price is recorded with an unknown cost and
-the account's day counts it at the reservation; the dispatcher shows the
-account as `cost unknown` so a person adds the price.
+the account's day counts it at the reservation; where some of its requests did
+report a cost, the budget record keeps it and the day counts it beside the
+reservation, while the hourly row counts the pass as one of unknown cost. An
+OpenCode pass started on no model chooses its own, so where its usage names
+none no entry prices it, a list of one included. The
+dispatcher shows the account as `cost unknown` so a person adds the price.
 
 **A caller whose calls all fail.** The ledger records every caller, but the
 tick's receipt and the failure ledger speak only of the tick's own calls and

@@ -3,7 +3,7 @@
  * a new issue carries a type, a priority (1 to 4) and a size, for each facet
  * the repository has, with no size asked of an epic (one carrying the epic
  * label, or filed as an issue type `issue_tracker.labels.epic_types` lists),
- * and a label of every other required group of its label taxonomy
+ * and a label of every other required group and category of its label taxonomy
  * (file-issue's label check), the size group's requirement being met by the
  * size facet wherever it is kept.
  *
@@ -19,8 +19,8 @@ import {
   type Taxonomy,
 } from "../../../../../file-issue/scripts/lib/taxonomy.ts";
 import {
-  groupRequired,
-  missingGroups,
+  familyRequired,
+  missingRequired,
   SIZE_GROUP,
 } from "../../../../../file-issue/scripts/lib/validate.ts";
 import {
@@ -35,8 +35,8 @@ import { canonical } from "./values.ts";
 
 /**
  * What a new issue lacks: `type`, `priority` and `size` for the facets the
- * repository has, then the id of each other required taxonomy group it
- * carries no label of.
+ * repository has, then the id of each other required taxonomy group or
+ * category it carries no label of.
  */
 export function incompleteness(
   issue: NewIssue,
@@ -61,17 +61,23 @@ export function incompleteness(
     if (typeId !== "") present.add(typeId);
     return present;
   };
-  // The size is judged on the labels the adapter filed, the groups on those asked for.
+  // What is asked of the issue (the size, and each `not_required_on`) is judged
+  // on the labels the adapter files; what it carries, on those asked for.
   const sizeGroup = taxonomy?.groups.find((g) => g.id === SIZE_GROUP);
   const sizeSpared =
     epic ||
     (sizeGroup !== undefined &&
-      !groupRequired(sizeGroup, presentFrom(filed?.labels ?? issue.labels)));
+      !familyRequired(sizeGroup, presentFrom(filed?.labels ?? issue.labels)));
   if (usable(facets.size) && !sizeSpared && (issue.size ?? "").trim() === "")
     missing.push("size");
   if (taxonomy !== null)
     missing.push(
-      ...missingGroups([...presentFrom(issue.labels)], taxonomy, [SIZE_GROUP]),
+      ...missingRequired(
+        [...presentFrom(issue.labels)],
+        taxonomy,
+        [SIZE_GROUP],
+        [...presentFrom(filed?.labels ?? issue.labels)],
+      ),
     );
   return missing;
 }
@@ -127,7 +133,7 @@ export function incompleteRefusal(missing: string[]): string {
       ? `"type", "priority" (1 to 4) and "size" in the issue tracker.ts create reads (an epic needs no size)`
       : "",
     groups.length > 0
-      ? "a label of each required group of the label taxonomy"
+      ? "a label of each required group and category of the label taxonomy"
       : "",
   ].filter((s) => s !== "");
   return `refused to file an issue with ${listed(named)}: every issue is filed with its type, priority and size, so give ${listed(how)}`;

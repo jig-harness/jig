@@ -198,7 +198,7 @@ describe("OpenCode's commands", () => {
       "go",
     ]);
     expect(opencode.skillPrompt("/jig:do-item 7")).toBe(
-      "Use the jig:do-item skill: /jig:do-item 7",
+      "Use the do-item skill: /do-item 7",
     );
   });
 
@@ -452,20 +452,27 @@ describe("OpenCode's printed events", () => {
       model: null,
       costUsd: null,
     });
-    // A mix of priced and unpriced steps leaves costUsd null rather than partial.
+    // A mix of priced and unpriced steps leaves costUsd null rather than partial,
+    // keeping what was reported apart from the tokens still to be priced.
     const mixed = [
       stepFinish(completeTokens(100, 50), 0.02),
       stepFinish(completeTokens(300, 40), 0),
     ].join("\n");
-    expect(opencode.usage(mixed)).toEqual({
-      ok: true,
-      value: {
-        inputTokens: 400,
-        outputTokens: 90,
-        model: null,
-        costUsd: null,
+    const split = {
+      inputTokens: 400,
+      outputTokens: 90,
+      model: null,
+      costUsd: null,
+      partlyReported: {
+        costUsd: 0.02,
+        unpricedInputTokens: 300,
+        unpricedOutputTokens: 40,
       },
-    });
+    };
+    expect(opencode.usage(mixed)).toEqual({ ok: true, value: split });
+    const mixedCollector = openCodeUsageCollector();
+    mixedCollector.write(`${mixed}\n`);
+    expect(mixedCollector.finish()).toEqual(split);
     // Zero tokens with zero cost stays $0.00.
     expect(opencode.usage(stepFinish(completeTokens(0, 0), 0))).toEqual({
       ok: true,

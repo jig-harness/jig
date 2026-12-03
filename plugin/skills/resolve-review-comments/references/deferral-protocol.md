@@ -261,15 +261,16 @@ one when none exists, with the
 records, the highest priority its findings' severities map to (`unknown` as
 medium), their union of categories, and the size, else `small`. The issue's
 description carries every finding's severity and category. Where the repository's label taxonomy requires a group
-beyond the size (a `repo` group, say), it adds that group's label from the
-change-area catalog (`drive.change_areas_catalog`): the tracker labels of the
-areas whose own globs match the file the review thread is on, never the
-areas they imply, and only when those areas carry exactly one label of the
-group, compared ignoring case. It never guesses one: a summary finding (on
-no file), a file no area covers, or areas carrying none of the group's labels
-or more than one, leaves the entry in the section for a person to file
-through `/jig:file-issue`, the run's output naming the group it lacks, and
-the other entries are filed. It replaces each entry with its issue's link.
+beyond the size (a `repo` group, say) or a category (an `area`), it adds the
+labels from the change-area catalog (`drive.change_areas_catalog`): the
+tracker labels of the areas whose own globs match the file the review thread
+is on, never the areas they imply, compared ignoring case. A group takes a
+label only when those areas carry exactly one of its labels; a category takes
+each of its labels they carry. It never guesses one: a summary finding (on
+no file), a file no area covers, areas carrying none of the labels, or two of
+one group, leaves the entry in the section for a person to file
+through `/jig:file-issue`, the run's output naming the group or category it
+lacks, and the other entries are filed. It replaces each entry with its issue's link.
 Run it from
 the repository's own post-merge step, or on a pull request closed without
 merging:
@@ -326,7 +327,7 @@ is why batches are keyed per PR *and* Type (see above).
 Through the tracker interface (`file-deferred.ts`) the type, the priority
 and the size are the issue's facets, written wherever the tracker keeps
 each (`issue_tracker.facets`), so the script names no type, size or priority
-label itself. The other required groups' labels come from the change-area
+label itself. Other required groups' and categories' labels come from the change-area
 catalog, as [Deferral without a tracker](#deferral-without-a-tracker) says.
 
 ### Links and backlog
