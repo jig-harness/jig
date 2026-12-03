@@ -360,8 +360,11 @@ function renderScenario() {
   });
   var headline = clear(document.getElementById("headline"));
   var maxText = result.maxSustainable >= MAX_MULTIPLIER ? "≥ " + MAX_MULTIPLIER + "×" : result.maxSustainable.toFixed(2) + "×";
+  var bounded = result.unsized.length > 0;
+  if (bounded) maxText = result.maxSustainable > 0 ? "at least " + maxText : "unknown";
   var b = result.bottleneck;
-  var bottleneckText = b === null ? "none up to " + MAX_MULTIPLIER + "×"
+  var bottleneckText = bounded ? "unknown until weekly tokens are entered for " + result.unsized.join(", ")
+    : b === null ? "none up to " + MAX_MULTIPLIER + "×"
     : b.pool.length === 0 ? "no plan covers the " + b.tier + " tier (most from " + b.stage + ")"
     : b.pool.join(", ") + " run out, filled mostly by " + b.tier + " work, most from " + b.stage;
   [["Max sustainable dev multiplier", maxText],
@@ -375,7 +378,7 @@ function renderScenario() {
   var tiers = clear(document.getElementById("tiers"));
   tiers.appendChild(row(["Tier", "Demand a week", "Served", "Deficit", "Capacity left"], true));
   result.tiers.forEach(function (t) {
-    var deficit = el("span", { class: t.deficit > 0 ? "deficit" : "ok", text: t.deficit > 0 ? fmt(t.deficit) : "none" });
+    var deficit = el("span", { class: t.deficit > 0 ? "deficit" : "ok", text: t.deficit > 0 ? (result.openTiers.indexOf(t.tier) >= 0 ? "up to " : "") + fmt(t.deficit) : "none" });
     tiers.appendChild(row([t.tier, fmt(t.demand), fmt(t.served), deficit, t.surplus === null ? "no cap" : fmt(t.surplus)]));
   });
   var warnings = clear(document.getElementById("warnings"));

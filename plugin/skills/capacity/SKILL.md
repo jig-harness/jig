@@ -107,6 +107,10 @@ price from memory.
   the plans whose capacity runs out just above it, the tier of the work
   that fills most of them and the stage bringing most of that work; where
   no plan runs out, the tier no plan covers.
+- **Unknown capacity**: a plan with no weekly tokens serves nothing in the
+  figures. Where it could raise the multiplier, the page says "at least"
+  (or "unknown"), names the plan instead of a bottleneck, and marks a
+  deficit it could reduce "up to". Quote them that way.
 - **Incomplete**: when the report could not read everything (receipts,
   launch records, session files, review rows, launches without a session
   read, an account's tokens), the page lists it and marks the results

@@ -300,6 +300,37 @@ describe("the starting mix", () => {
   });
 });
 
+describe("a plan whose weekly tokens are unknown", () => {
+  it("marks the multiplier a lower bound and the deficits open where that plan could serve them", () => {
+    const result = run({
+      mix: [
+        { plan: "flat-mid", count: 1 },
+        { plan: "flat-unknown", count: 1 },
+      ],
+    });
+    // The known plan alone serves no frontier work at all.
+    expect(result.maxSustainable).toBe(0);
+    expect(result.openTiers).toEqual(["frontier", "mechanical"]);
+    expect(result.unsized).toEqual(["Vendor flat-unknown"]);
+  });
+
+  it("states a shortfall as it is where the unknown plan could not serve it", () => {
+    const catalog = testCatalog();
+    const unknown = catalog.plans.find((p) => p.id === "flat-unknown");
+    if (unknown === undefined) throw new Error("fixture");
+    unknown.tiers = ["mid"];
+    const result = simulate(
+      weekSnapshot(),
+      catalog,
+      scenario({ mix: [{ plan: "flat-unknown", count: 1 }] }),
+    );
+    // Frontier is short whatever the unknown plan serves.
+    expect(result.maxSustainable).toBe(0);
+    expect(result.unsized).toEqual([]);
+    expect(result.openTiers).toEqual(["mid", "unclassified"]);
+  });
+});
+
 describe("a report that did not read whole", () => {
   it("says what it left out and marks the results partial", () => {
     const snapshot = weekSnapshot();

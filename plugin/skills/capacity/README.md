@@ -128,7 +128,10 @@ the tests run.
   it; the page shows each tier's surplus or deficit, the largest
   multiplier the mix sustains, in hundredths, and the bottleneck above it:
   the plans whose capacity runs out, the tier of the work filling most of
-  them and the stage bringing most of that work.
+  them and the stage bringing most of that work. Where a plan of unknown
+  weekly tokens could raise the multiplier, it is shown as a lower bound,
+  the bottleneck as unknown, and a deficit that plan could reduce as an
+  upper bound.
 - **Starting mix**: each account on the plan the catalog names for it.
   Where neither the catalog nor the user gives a plan's weekly tokens, an
   account with a weekly quota reading gets an estimate: its spend in that

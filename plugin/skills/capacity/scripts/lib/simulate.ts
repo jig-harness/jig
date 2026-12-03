@@ -165,6 +165,10 @@ export interface SimResult {
   maxSustainable: number;
   /** What runs out first above `maxSustainable`; `null` when nothing does. */
   bottleneck: Bottleneck | null;
+  /** The lines of unknown capacity that could raise `maxSustainable`, which is then a lower bound; none when it holds whatever they serve. */
+  unsized: string[];
+  /** The tiers whose deficit a line of unknown capacity could reduce: their deficit is an upper bound. */
+  openTiers: SimTier[];
   monthlyCost: number | null;
   warnings: Warning[];
   /** What the report could not read, which the results leave out (`snapshotGaps`). */
@@ -356,6 +360,17 @@ function shortAt(
 ): boolean {
   return short(
     allocate(lines, sumTiers(demandAt(demand, hundredths / 100))).tiers,
+  );
+}
+
+/**
+ * The lines as they would serve if each of unknown capacity had all it was
+ * asked for. The capacity stays finite, so such a line keeps its place
+ * before the per-token ones.
+ */
+function sizedWithoutLimit(lines: readonly Line[]): Line[] {
+  return lines.map((l) =>
+    l.capacity === null ? { ...l, capacity: Number.MAX_SAFE_INTEGER } : l,
   );
 }
 
@@ -625,10 +640,8 @@ export function simulate(
 ): SimResult {
   const demand = weeklyDemand(snapshot);
   const lines = linesOf(catalog, scenario.mix);
-  const { tiers, used } = allocate(
-    lines,
-    sumTiers(demandAt(demand, scenario.devMultiplier)),
-  );
+  const byTier = sumTiers(demandAt(demand, scenario.devMultiplier));
+  const { tiers, used } = allocate(lines, byTier);
   const shares = anatomyShares(snapshot);
   const lineResults: LineResult[] = lines.map((l) => {
     const cost = lineCost(l, used.get(l) ?? 0, shares);
@@ -648,6 +661,8 @@ export function simulate(
   ];
   const cost = costs(lineResults, scenario);
   const unknownCapacity = lines.filter((l) => l.capacity === null);
+  const unlimited = sizedWithoutLimit(lines);
+  const open = allocate(unlimited, byTier).tiers;
   const gaps = snapshotGaps(snapshot);
   const warnings = [
     ...cost.warnings,
@@ -667,6 +682,13 @@ export function simulate(
     lines: lineResults,
     maxSustainable: max,
     bottleneck: bottleneck(demand, lines, max),
+    unsized:
+      maxSustainable(demand, unlimited) > max
+        ? unknownCapacity.map((l) => l.label)
+        : [],
+    openTiers: tiers
+      .filter((t, i) => t.deficit > (open[i]?.deficit ?? t.deficit))
+      .map((t) => t.tier),
     monthlyCost: cost.total,
     warnings,
     gaps,
