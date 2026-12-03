@@ -30,6 +30,8 @@ import {
   forgetStewardRun,
   judgedResumes,
   keepStewardRun,
+  memberKey,
+  STEWARD_BUDGET_WINDOW_MS,
   STEWARD_DEADLINE_SEC,
   stewardBudgetSpent,
   stewardRuns,
@@ -141,20 +143,35 @@ export async function applySteward(
   const found = await backlogOf(state, observation, station, judged);
   if (!found.ok) return skip(found.failure.reason);
   const backlog = found.value.backlog;
+  const refusals = unshownRefusals(
+    repo.slug,
+    observation.tracked.pickups,
+    undefined,
+    state.root,
+    refusedRearms(observation, state.root),
+  );
   const trigger = triggerWithRefusals(
     stewardTrigger(backlog.members, judged),
-    unshownRefusals(
-      repo.slug,
-      observation.tracked.pickups,
-      undefined,
-      state.root,
-      refusedRearms(observation, state.root),
-    ),
+    refusals,
   );
   if (trigger.kind !== "due" && request === null) {
     report.steward = notStarted(trigger);
     return;
   }
+  if (
+    request === null &&
+    refusals === 0 &&
+    !backlog.members.some(
+      (m) => m.kind !== "cause" && !judged.has(memberKey(m)),
+    ) &&
+    countedRuns(
+      currentRecords ?? state.records,
+      stewardRuns(repo.slug, state.root),
+    ).some((run) => run.at > currentMs() - STEWARD_BUDGET_WINDOW_MS)
+  )
+    return skip(
+      "historical cause catch-up waits an hour after this repository's last steward pass",
+    );
   const counts = countsOf(trigger);
   const read = await readDigest(
     state,

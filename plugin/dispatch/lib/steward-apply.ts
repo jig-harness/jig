@@ -131,7 +131,9 @@ async function applyFacet(
     hitl: labels.hitl,
     manualOps: labels.manualOps,
   });
-  if (!done.ok) {
+  if (done.ok) {
+    markStewardEffect(kept.id, done.value, state.root);
+  } else {
     releaseStewardRecord(kept.id, state.root);
     observation.opened.report.unplaced.push({
       record: "tracker",
@@ -409,6 +411,17 @@ function refuseOutsideDigest(
       rearmFacts(pr, pr ? observation.held.has(pr.number) : false),
       REARM_OUTSIDE_DIGEST,
     );
+    return;
+  }
+  if (kept.value.kind === "facet") {
+    const { target, facet } = kept.value;
+    const reason = `${facet} on ${target} was not offered as a writable facet in the steward digest`;
+    if (refuseStewardRecord(kept.id, { reason, facts: facet }, state.root))
+      observation.opened.report.unplaced.push({
+        record: "runtime",
+        target: `steward record ${kept.id}`,
+        reason,
+      });
     return;
   }
   if (claimStewardRecord(kept.id, state.root))
