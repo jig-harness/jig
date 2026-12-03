@@ -96,6 +96,8 @@ export interface GitHubModel {
   stateOf(issue: StateInput): CanonicalState;
   /** The port's view of that state. */
   issueState(issue: StateInput): IssueState;
+  /** An open issue in labels mode carries several distinct configured state labels. */
+  conflictingWorkflowLabels(issue: StateInput): boolean;
   /** 0 = none, then 1 (urgent) to 4 (low). */
   priorityOf(labels: string[]): number;
   /** The issue's labels without its state and priority labels. */
@@ -186,6 +188,13 @@ export function gitHubModel(
       const s = stateOf(issue);
       return { name: states[s] ?? "", type: STATE_TYPES[s] };
     },
+    conflictingWorkflowLabels: ({ open, labels }) =>
+      open &&
+      new Set(
+        labels
+          .filter((name) => stateLabels.some((label) => same(label, name)))
+          .map((label) => label.toLowerCase()),
+      ).size > 1,
     priorityOf: (labels) => {
       for (const [i, p] of PRIORITY_NAMES.entries())
         if (

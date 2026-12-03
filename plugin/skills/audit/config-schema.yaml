@@ -60,6 +60,12 @@ version: 1
 # Fields of the separate dispatcher machine file. These are never read
 # from the repository configuration above.
 machine_fields:
+  steward.remit:
+    type: list
+    items: { type: enum, values: [settle, redrive] }
+    default: []
+    read_by: [dispatch]
+    since: next
   failures.startup_threshold:
     type: integer
     min: 1
@@ -85,13 +91,6 @@ machine_fields:
       optional: [format]
     read_by: [dispatch]
     since: 0.296.0
-  steward.remit:
-    type: list
-    items: { type: enum, values: [rearm, redrive, rerun-checks, resume, need, facet, order, cause] }
-    default: [rearm, resume, need, facet, order, cause]
-    read_by: [dispatch]
-    since: 0.345.0
-
 strict:
   - gc
   - changelog

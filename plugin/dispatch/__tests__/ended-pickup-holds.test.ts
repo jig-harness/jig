@@ -510,6 +510,24 @@ describe("a batch pickup that ended after claiming one member", () => {
     ]);
   });
 
+  it("can release only the settled member without releasing named siblings", () => {
+    const dir = root();
+    const read = questionedBatch("Should #924 change its scope?");
+    read.record.claimedItems = ["#923", "#924", "#925"];
+    persist(read, dir);
+    const inputs = {
+      repo: { slug: SLUG },
+      root: dir,
+    } as unknown as Parameters<typeof releaseRecord>[0];
+
+    expect(
+      releaseRecord(inputs, "#924", read.record.id, false, false),
+    ).toBeNull();
+    expect(readEnded(read.record.id, dir)?.record.releasedItems).toEqual([
+      "#924",
+    ]);
+  });
+
   it("holds claimed siblings quietly until the named member's question is answered", () => {
     const dir = root();
     const members = ["#923", "#924", "#925"];

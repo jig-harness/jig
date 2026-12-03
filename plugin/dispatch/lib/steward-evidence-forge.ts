@@ -1,6 +1,7 @@
 /** Bounded forge evidence for the steward; it never authorizes an effect. */
 import { isRecord } from "../../shared/guards.ts";
 import { failed, ok } from "../../shared/outcome.ts";
+import { bodyLinker } from "../../skills/do-item/scripts/lib/linked-pr.ts";
 import { ghJson } from "./forge.ts";
 import type { ReadRecord } from "./launches.ts";
 import type { RepoObservation } from "./tick-observe.ts";
@@ -71,6 +72,185 @@ async function json(
   );
 }
 
+interface ParsedLinkedPr extends LinkedPullRequest {
+  body: string;
+  closing: ReadonlyArray<{ number: number; repository: string }> | null;
+}
+
+function parseLinkedPr(
+  p: unknown,
+  target: string,
+  observation: RepoObservation,
+  records: ReadRecord[],
+): EvidenceRead<ParsedLinkedPr | null> {
+  if (
+    !isRecord(p) ||
+    !Number.isInteger(p.number) ||
+    typeof p.url !== "string" ||
+    typeof p.state !== "string" ||
+    typeof p.headRefName !== "string" ||
+    typeof p.body !== "string" ||
+    typeof p.createdAt !== "string"
+  )
+    return failed(
+      "unreadable",
+      "the item's pull request listing has unreadable fields",
+    );
+  if (p.state !== "OPEN" && p.state !== "MERGED") return ok(null);
+  const closing = closingReferences(p.closingIssuesReferences);
+  if (closing === undefined)
+    return failed(
+      "unreadable",
+      "the pull request's closing references did not read",
+    );
+  const { repo } = observation.opened;
+  const number = Number(p.number);
+  const launch =
+    records.find(
+      (r) =>
+        r.record.repo === repo.slug &&
+        r.record.action === "pickup" &&
+        r.record.item === target &&
+        observation.sessions?.ok === true &&
+        observation.sessions.workspaces.some(
+          (w) =>
+            w.path === r.record.workspace?.path &&
+            w.branch === p.headRefName &&
+            w.prs.includes(number),
+        ) &&
+        parseMs(p.createdAt as string) >= parseMs(r.record.createdAt) &&
+        r.next !== null &&
+        r.next !== undefined &&
+        "address" in r.next &&
+        r.next.address === `drive@${repo.slug}#${number}`,
+    )?.record.id ?? null;
+  return ok({
+    number,
+    url: p.url,
+    state: p.state,
+    headRefName: p.headRefName,
+    createdAt: p.createdAt,
+    body: p.body,
+    closing,
+    launch,
+    launchProvenance: launch === null ? "unknown" : "inferred",
+  });
+}
+
+function handoffPrNumbers(
+  records: ReadRecord[],
+  slug: string,
+  target: string,
+): Set<number> {
+  const drivePattern = new RegExp(`^drive@${escapeRegExp(slug)}#([1-9]\\d*)$`);
+  return new Set(
+    records
+      .flatMap((r) => {
+        if (r.record.repo !== slug || r.record.item !== target) return [];
+        const next = r.next;
+        if (next === null || next === undefined || !("address" in next))
+          return [];
+        const number = drivePattern.exec(next.address)?.[1];
+        return number === undefined ? [] : [number];
+      })
+      .map(Number),
+  );
+}
+
+function appendLinkedPr(
+  prs: ParsedLinkedPr[],
+  p: unknown,
+  target: string,
+  observation: RepoObservation,
+  records: ReadRecord[],
+): EvidenceRead<null> {
+  const parsed = parseLinkedPr(p, target, observation, records);
+  if (!parsed.ok) return parsed;
+  if (parsed.value !== null) prs.push(parsed.value);
+  return ok(null);
+}
+
+async function readHandoffCandidates(
+  prs: ParsedLinkedPr[],
+  handoffNumbers: ReadonlySet<number>,
+  target: string,
+  observation: RepoObservation,
+  records: ReadRecord[],
+  room: EvidenceRoom,
+  readJson: EvidenceJson,
+  takeForgeReads: TakeForgeReads,
+): Promise<EvidenceRead<null>> {
+  const { repo } = observation.opened;
+  const candidatesToRead = [...handoffNumbers].filter(
+    (number) => !prs.some((pr) => pr.number === number),
+  );
+  for (const number of candidatesToRead) {
+    if (!takeForgeReads(1))
+      return failed(
+        "unreadable",
+        "the tick budget has no room for another steward evidence read",
+      );
+    const candidate = await readJson(
+      [
+        "pr",
+        "view",
+        String(number),
+        "--repo",
+        repo.slug,
+        "--json",
+        "number,url,state,headRefName,body,createdAt,closingIssuesReferences",
+      ],
+      observation,
+      room,
+    );
+    if (!candidate.ok) return candidate;
+    const appended = appendLinkedPr(
+      prs,
+      candidate.value,
+      target,
+      observation,
+      records,
+    );
+    if (!appended.ok) return appended;
+  }
+  return ok(null);
+}
+
+function filterLinkedPrs(
+  prs: ParsedLinkedPr[],
+  target: string,
+  keys: NonNullable<NonNullable<RepoObservation["join"]>["keys"]>,
+  branchPattern: NonNullable<RepoObservation["join"]>["branchPattern"],
+  observation: RepoObservation,
+  handoffNumbers: ReadonlySet<number>,
+): LinkedPullRequest[] {
+  const { repo } = observation.opened;
+  const links = workLinks(prs, {
+    keys,
+    branchPattern,
+    repository: repo.slug,
+    issueRepository: observation.tracked.issueRepository,
+  });
+  const direct = bodyLinker(target, {
+    repository: repo.slug,
+    keySource: keys.source,
+    trackerRepository: observation.tracked.issueRepository ?? undefined,
+  });
+  const matchMentioned =
+    !keys.sharesPullRequestNumbers ||
+    observation.tracked.issueRepository?.toLowerCase() ===
+      repo.slug.toLowerCase();
+  return prs
+    .filter(
+      (p) =>
+        links.itemsOf(p.number)?.includes(target) ||
+        direct(p.body) ||
+        handoffNumbers.has(p.number) ||
+        (matchMentioned && mentionedKeys(p.body, keys).includes(target)),
+    )
+    .map(({ body: _body, ...p }) => p);
+}
+
 export async function linkedPullRequests(
   target: string,
   observation: RepoObservation,
@@ -80,8 +260,10 @@ export async function linkedPullRequests(
   takeForgeReads: TakeForgeReads = () => true,
 ): Promise<EvidenceRead<LinkedPullRequest[]>> {
   const { repo } = observation.opened;
-  const keys = observation.join?.keys;
-  if (!keys) return failed("unreadable", "the issue key rules did not read");
+  const join = observation.join;
+  const keys = join?.keys;
+  if (!join || !keys)
+    return failed("unreadable", "the issue key rules did not read");
   if (!takeForgeReads(1))
     return failed(
       "unreadable",
@@ -111,132 +293,34 @@ export async function linkedPullRequests(
       "unreadable",
       "the item's pull requests did not read in full (limit 50)",
     );
-  const prs: Array<
-    LinkedPullRequest & {
-      body: string;
-      closing: ReadonlyArray<{ number: number; repository: string }> | null;
-    }
-  > = [];
-  const append = (p: unknown): EvidenceRead<null> => {
-    if (
-      !isRecord(p) ||
-      !Number.isInteger(p.number) ||
-      typeof p.url !== "string" ||
-      typeof p.state !== "string" ||
-      typeof p.headRefName !== "string" ||
-      typeof p.body !== "string" ||
-      typeof p.createdAt !== "string"
-    )
-      return failed(
-        "unreadable",
-        "the item's pull request listing has unreadable fields",
-      );
-    if (p.state !== "OPEN" && p.state !== "MERGED") return ok(null);
-    const closing = closingReferences(p.closingIssuesReferences);
-    if (closing === undefined)
-      return failed(
-        "unreadable",
-        "the pull request's closing references did not read",
-      );
-    const number = Number(p.number);
-    const launch =
-      records.find(
-        (r) =>
-          r.record.repo === repo.slug &&
-          r.record.action === "pickup" &&
-          r.record.item === target &&
-          observation.sessions?.ok === true &&
-          observation.sessions.workspaces.some(
-            (w) =>
-              w.path === r.record.workspace?.path &&
-              w.branch === p.headRefName &&
-              w.prs.includes(number),
-          ) &&
-          parseMs(p.createdAt as string) >= parseMs(r.record.createdAt) &&
-          r.next !== null &&
-          r.next !== undefined &&
-          "address" in r.next &&
-          r.next.address === `drive@${repo.slug}#${number}`,
-      )?.record.id ?? null;
-    prs.push({
-      number,
-      url: p.url,
-      state: p.state,
-      headRefName: p.headRefName,
-      createdAt: p.createdAt,
-      body: p.body,
-      closing,
-      launch,
-      launchProvenance: launch === null ? "unknown" : "inferred",
-    });
-    return ok(null);
-  };
+  const prs: ParsedLinkedPr[] = [];
   for (const p of read.value) {
-    const appended = append(p);
+    const appended = appendLinkedPr(prs, p, target, observation, records);
     if (!appended.ok) return appended;
   }
   // A body search cannot discover a pickup whose branch or recorded handoff
   // carries the item key. Add those bounded, already-known PR candidates.
-  const handoffNumbers = new Set(
-    records
-      .flatMap((r) => {
-        if (r.record.repo !== repo.slug || r.record.item !== target) return [];
-        const next = r.next;
-        if (next === null || next === undefined || !("address" in next))
-          return [];
-        const number = new RegExp(
-          `^drive@${escapeRegExp(repo.slug)}#([1-9]\\d*)$`,
-        ).exec(next.address)?.[1];
-        return number === undefined ? [] : [number];
-      })
-      .map(Number),
+  const handoffNumbers = handoffPrNumbers(records, repo.slug, target);
+  const extra = await readHandoffCandidates(
+    prs,
+    handoffNumbers,
+    target,
+    observation,
+    records,
+    room,
+    readJson,
+    takeForgeReads,
   );
-  const candidatesToRead = new Set(
-    [...handoffNumbers].filter(
-      (number) => !prs.some((pr) => pr.number === number),
-    ),
-  );
-  for (const number of candidatesToRead) {
-    if (!takeForgeReads(1))
-      return failed(
-        "unreadable",
-        "the tick budget has no room for another steward evidence read",
-      );
-    const candidate = await readJson(
-      [
-        "pr",
-        "view",
-        String(number),
-        "--repo",
-        repo.slug,
-        "--json",
-        "number,url,state,headRefName,body,createdAt,closingIssuesReferences",
-      ],
-      observation,
-      room,
-    );
-    if (!candidate.ok) return candidate;
-    const appended = append(candidate.value);
-    if (!appended.ok) return appended;
-  }
-  const links = workLinks(prs, {
-    keys,
-    branchPattern: observation.join.branchPattern,
-    repository: repo.slug,
-    issueRepository: observation.tracked.issueRepository,
-  });
+  if (!extra.ok) return extra;
   return ok(
-    prs
-      .filter(
-        (p) =>
-          links.itemsOf(p.number)?.includes(target) ||
-          handoffNumbers.has(p.number) ||
-          ((!keys.sharesPullRequestNumbers ||
-            observation.tracked.issueRepository?.toLowerCase() ===
-              repo.slug.toLowerCase()) &&
-            mentionedKeys(p.body, keys).includes(target)),
-      )
-      .map(({ body: _body, ...p }) => p),
+    filterLinkedPrs(
+      prs,
+      target,
+      keys,
+      join.branchPattern,
+      observation,
+      handoffNumbers,
+    ),
   );
 }
 
