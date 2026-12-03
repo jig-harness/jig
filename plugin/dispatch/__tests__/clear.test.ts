@@ -8,9 +8,11 @@ import { CLEARED_REASON } from "../lib/cleared-claims.ts";
 import {
   claimRecord,
   type LaunchRecord,
+  readLaunches,
   recordExit,
   writeRecord,
 } from "../lib/launches.ts";
+import { endOfRecord } from "../lib/shared-launch-ends.ts";
 import { closeStateDb, stateDb } from "../lib/state.ts";
 import {
   claimOf,
@@ -252,8 +254,9 @@ it("jig dispatch clear succeeds for a drive whose launch claim was never posted"
   const cleared = await run(dir, shared);
   expect(cleared.code).toBe(0);
   expect(cleared.out).toMatchObject({
-    claims: { ended: [], released: [], unsettled: [] },
+    claims: { ended: [], released: [], unsettled: [], unobserved: true },
   });
+  expect(cleared.err).toContain("lists no drive claim of this launch");
   expect(present(dir)).toBe(false);
 });
 
@@ -338,14 +341,38 @@ it("jig dispatch clear removes the record but names the claim the forge would no
   expect(cleared.err).toContain("next --apply tick");
 });
 
-it("jig dispatch clear names a never-started launch's claim the forge would not withdraw", async () => {
+it("jig dispatch clear keeps a never-started drive cancelled while the forge will not withdraw its claim", async () => {
   const dir = root();
   writeRecord(record({ workspace, attempts: spent }), dir);
   const shared = memoryRecords([claimOf(50, "drive", { record: ID })]);
   shared.refuseWrites();
   const cleared = await run(dir, shared);
   expect(cleared.code).toBe(4);
+  expect(cleared.out).toMatchObject({ cleared: true, kept: "cancelled" });
   expect(cleared.err).toContain("claim comment 50 could not be withdrawn");
+  const [kept] = (await readLaunches(dir)).records;
+  expect(kept && endOfRecord(kept, "2026-01-02T00:00:00.000Z")).toMatchObject({
+    state: "died",
+    executed: false,
+  });
+});
+
+it("jig dispatch clear names a trusted claim that does not read, while ending the ones that do", async () => {
+  const dir = root();
+  writeRecord(record(), dir);
+  claimElsewhere(dir);
+  const bad = {
+    ...claimOf(55, "drive", {}),
+    says: {
+      ok: false as const,
+      failure: { code: "unreadable" as const, reason: "not a claim" },
+    },
+  };
+  const shared = memoryRecords([claimOf(50, "drive", { record: ID }), bad]);
+  const cleared = await run(dir, shared);
+  expect(cleared.code).toBe(4);
+  expect(cleared.out).toMatchObject({ claims: { ended: [50] } });
+  expect(cleared.err).toContain("comment 55 by maintainer) does not read");
 });
 
 it("jig dispatch clear ends the claim of a record that does not read, from its row's columns", async () => {

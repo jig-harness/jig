@@ -14,21 +14,34 @@
  * (repository, stage, pull request), as one that may have run. A claim
  * another host made is never touched, and a record whose stage makes no
  * shared claim (a pickup's is the tracker's, a steward pass's none) settles
- * nothing.
+ * nothing. A trusted claim that does not read may be this launch's, so it is
+ * named as unsettled.
+ *
+ * A drive that never started is first marked cancelled and kept
+ * (`cancelCleared`) until its claims are settled: should the forge refuse,
+ * the tick writes their end as never executed, which spends none of the
+ * drive's recovery allowance.
  */
+import { inTransaction } from "../../shared/records/db.ts";
 import { currentIso } from "../../shared/time.ts";
 import {
   type LaunchEnd,
   open,
   readable,
   type ReadClaim,
+  type SharedClaim,
   type SharedRecords,
   type SharedStage,
+  unreadable,
 } from "../../shared/records/shared.ts";
 import { forgeShared } from "../../shared/records/shared-forge.ts";
 import { readLogin } from "../../skills/drive-pr/scripts/lib/state/ledger-forge.ts";
 import { stateRoot } from "../receipts.ts";
-import type { InspectedRow, LaunchRecord } from "./launches.ts";
+import {
+  type InspectedRow,
+  type LaunchRecord,
+  writeRecord,
+} from "./launches.ts";
 import { hostOf, ownRecordClaims, stageOf } from "./shared-launches.ts";
 import { stateDb } from "./state.ts";
 
@@ -47,8 +60,10 @@ export interface ClearedClaims {
   ended: number[];
   /** Claims withdrawn, a launch that never started. */
   released: number[];
-  /** Why a claim was left without its end: this host's next tick that reads the pull request ends it. */
+  /** Why a claim was left without its end, or may have been. */
   unsettled: string[];
+  /** A drive's listing shows no claim of this launch: none was posted, or the listing lags behind one. */
+  unobserved?: true;
 }
 
 /** Where the settle reads and writes the shared records, and as which host. */
@@ -93,6 +108,35 @@ export function clearedLaunch(
     marker: null,
     unstarted: false,
   };
+}
+
+/** Whether a cleared launch's record is kept, cancelled, until its claims are settled: a drive's that never started. */
+export function keptUntilSettled(launch: ClearedLaunch | null): boolean {
+  return launch !== null && launch.stage === "drive" && launch.unstarted;
+}
+
+/**
+ * Mark a pending row's record cancelled, which gives back its stage and slot
+ * and stops any wrapper claiming it, while the row still has the claim and
+ * exit `seen` read; `false` when it no longer does.
+ */
+export function cancelCleared(
+  id: string,
+  seen: InspectedRow,
+  root = stateRoot(),
+): boolean {
+  const { record } = seen;
+  if (record === null) return false;
+  const db = stateDb(root);
+  return inTransaction(db, () => {
+    const now = db
+      .query("SELECT claim, exit FROM launches WHERE id = ?")
+      .get(id) as { claim: string | null; exit: string | null } | null;
+    if (now === null || now.claim !== seen.claim || now.exit !== seen.exit)
+      return false;
+    writeRecord({ ...record, cancelledAt: currentIso() }, root);
+    return true;
+  });
 }
 
 function fromRecord(
@@ -153,23 +197,43 @@ export async function settleClearedClaims(
     );
     return done;
   }
-  const listed = readable(read.value);
-  const mine = ownRecordClaims(read.value, launch.id, s.host, stage).filter(
-    open,
-  );
-  const marker = unlistedMarker(launch, listed);
+  await settleListed(s, launch, read.value);
+  nameUnreadable(done, read.value);
+  return done;
+}
+
+/** Withdraw or end this launch's claims as the listing shows them. */
+async function settleListed(
+  s: Settle,
+  launch: ClearedLaunch,
+  claims: SharedClaim[],
+): Promise<void> {
+  const own = ownRecordClaims(claims, launch.id, s.host, launch.stage);
+  if (launch.stage === "drive" && own.length === 0) s.done.unobserved = true;
+  const mine = own.filter(open);
+  const marker = unlistedMarker(launch, readable(claims));
   if (launch.unstarted) {
     const ids = mine.map((c) => c.id);
     for (const id of marker === null ? ids : [...ids, marker])
       await withdraw(s, id);
-    return done;
+    return;
   }
   for (const c of mine) await endClaim(s, c);
-  if (marker !== null)
-    done.unsettled.push(
-      `PR #${pr}: marker comment ${marker} is not in the listing yet, so its end was not written`,
+  // A marker listed but unreadable is named with the other unreadable claims.
+  if (marker !== null && !unreadable(claims).some((c) => c.id === marker))
+    s.done.unsettled.push(
+      `PR #${launch.pr}: marker comment ${marker} is not in the listing yet, so its end was not written`,
     );
-  return done;
+}
+
+/** Name each trusted claim that does not read and was not withdrawn: it may be this launch's, still open. */
+function nameUnreadable(done: ClearedClaims, claims: SharedClaim[]): void {
+  for (const bad of unreadable(claims)) {
+    if (done.released.includes(bad.id)) continue;
+    done.unsettled.push(
+      `PR #${done.pr}: a trusted ${done.stage} claim (comment ${bad.id} by ${bad.login}) does not read, so whether it is this launch's is not known; a person settles it`,
+    );
+  }
 }
 
 /** The shared records on the forge, as the login gh acts as; `null`, named in `unsettled`, when the login does not read. */

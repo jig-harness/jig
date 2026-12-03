@@ -11,5 +11,9 @@ release: patch
   drive's holder and `jig send … rearm` refused until a later `--apply` tick
   ended it, or for good when no tick read that pull request. A record that
   does not read is settled from its row's repository, stage and pull request.
-  A claim the forge does not let it settle is named, and the command exits
-  `4`; this host's next `--apply` tick that reads the pull request ends it.
+  A claim it cannot settle, a trusted one that does not read included, is
+  named, and the command exits `4`; this host's next `--apply` tick that
+  reads the pull request ends an open one that reads and names this host,
+  and any other is a person's to settle. A drive that never started stays as
+  a cancelled record until its claims are settled, so the refusal spends
+  none of its recovery allowance.

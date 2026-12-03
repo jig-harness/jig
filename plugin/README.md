@@ -449,9 +449,15 @@ shared claim of the launch on the pull request (a drive's launch claim, a
 follow-up's marker): a launch that never started withdraws it, any other
 ends it as died, so `jig ask` and `jig send … rearm` no longer read the
 launch as holding the drive; a record that does not read is settled from
-its row's repository, stage and pull request. A claim the forge does not let it settle is
+its row's repository, stage and pull request. A claim it cannot settle is
 named, with exit `4`; this host's next `--apply` tick that reads the pull
-request ends it.
+request ends an open claim of the launch that reads and names this host. A
+trusted claim that does not read, or a follow-up marker naming no host (an
+earlier form) whose record is gone and whose outcome record does not name
+it, is a person's to settle. A drive that never started stays as a
+cancelled record, holding nothing, until its claims are settled, so its end
+says it never executed. A drive whose listing shows no claim of the launch
+clears with a note, since the listing can lag.
 
 A drive the tick would act on waits while such a record, or another host's
 launch claim with no end, holds it, and `jig ask` names that hold as what it

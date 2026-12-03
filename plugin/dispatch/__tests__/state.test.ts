@@ -351,7 +351,14 @@ describe("jig dispatch clear", () => {
       record: unknown,
       cleared: true,
       state: "unknown",
-      claims: { stage: "drive", pr: 7, ended: [], released: [], unsettled: [] },
+      claims: {
+        stage: "drive",
+        pr: 7,
+        ended: [],
+        released: [],
+        unsettled: [],
+        unobserved: true,
+      },
     });
     const refused = await w.dispatch(["clear", running]);
     expectSpawnExit(refused, 2);
