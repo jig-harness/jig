@@ -152,9 +152,12 @@ Read the digest (`--json`) and propose the judgment findings it supports:
 `repeated-hold` (a hold class that recurs, its remedy and an existing issue
 or a file draft), `idle-capacity`, `scope-growth` and `decision-owed`, each
 with the facts [the design](https://github.com/jig-harness/jig/blob/main/design/priorities-and-overview.md#progress-review-proposals-after-mechanical-facts)
-lists. Write them to a JSON file, `{"findings": [...], "drafts": [...]}`,
-each finding naming the review's `inputHash` as its `inputRevision`, and
-submit it:
+lists. Write them to a JSON file, `{"findings": [...], "drafts": [...],
+"covers": [...]}`, each finding naming the review's `inputHash` as its
+`inputRevision`, and submit it. `covers` lists the judgment kinds you judged
+whole: an open finding of a covered kind (or of a kind you submit) that the
+submission no longer makes is resolved, and only when the review's tracker,
+launch and needs inputs were complete; a kind you leave out stays as it is:
 
 ```sh
 bun --no-env-file --config="<skill-dir>/../../dispatch/bunfig.toml" "<skill-dir>/scripts/priorities.ts" review --submit <findings.json> [--repo owner/name]

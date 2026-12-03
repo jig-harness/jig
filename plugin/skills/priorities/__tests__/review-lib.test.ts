@@ -12,6 +12,14 @@ import { closeStateDb, stateDb } from "../../../dispatch/lib/state.ts";
 import { rank } from "../../../shared/priorities/ranker.ts";
 import { input, item } from "../../../shared/__tests__/priorities-fixtures.ts";
 import { reviewCommand, reviewOnDemand } from "../scripts/lib/review.ts";
+import type { Database } from "bun:sqlite";
+import { reviewProgress } from "../../../dispatch/lib/progress-review.ts";
+import { findingsOf } from "../../../dispatch/lib/progress-review-store.ts";
+import {
+  reviewInput,
+  snapshotItem,
+  T0,
+} from "../../../dispatch/__tests__/progress-review-fixtures.ts";
 
 const dirs: string[] = [];
 afterEach(() => {
@@ -128,5 +136,82 @@ describe("review on demand, in process", () => {
     expect(refused.out).toContain(
       "file draft draft-1 is neither submitted nor kept",
     );
+  });
+});
+
+describe("what a submission resolves", () => {
+  const owed = (hash: string, decision: string) => ({
+    kind: "decision-owed",
+    scope: "acme/widgets",
+    targets: ["#101"],
+    evidence: ["item:#101"],
+    inputRevision: hash,
+    noMovementMs: DEFAULT_REVIEW_POLICY.noMovementMs,
+    facts: {
+      decision,
+      ownerRole: "maintainer",
+      ageMs: 1,
+      blocked: ["#101"],
+      options: ["a", "b"],
+    },
+  });
+
+  /** Review `repo` with every reading whole (or the tracker partial), and return the input hash. */
+  function reviewed(db: Database, trackerComplete: boolean): string {
+    const input = reviewInput(T0, [
+      snapshotItem("#101", { priority: 1 }),
+      snapshotItem("#102"),
+    ]);
+    input.tracker = { ...input.tracker, complete: trackerComplete };
+    const run = reviewProgress(db, input, {
+      trigger: "on-demand",
+      fresh: true,
+    });
+    if (run.status !== "reviewed") return "";
+    return run.report.inputHash;
+  }
+
+  function submitted(db: Database, dir: string, value: unknown): number {
+    const file = join(dir, `submission-${Math.random()}.json`);
+    writeFileSync(file, JSON.stringify(value));
+    return captured(() =>
+      reviewCommand(db, "acme/widgets", new Map([["submit", file]])),
+    ).code;
+  }
+
+  const open = (db: Database) =>
+    findingsOf(db, "acme/widgets").filter((f) => f.kind === "decision-owed");
+
+  test("a submission from partial readings resolves nothing", () => {
+    const { db, dir } = seeded();
+    const whole = reviewed(db, true);
+    expect(submitted(db, dir, { findings: [owed(whole, "d-1")] })).toBe(0);
+    const partial = reviewed(db, false);
+    expect(
+      submitted(db, dir, {
+        findings: [],
+        covers: ["decision-owed"],
+      }),
+    ).toBe(0);
+    expect(partial).not.toBe(whole);
+    expect(open(db)).toHaveLength(1);
+  });
+
+  test("from whole readings it resolves only the kinds it covers", () => {
+    const { db, dir } = seeded();
+    const hash = reviewed(db, true);
+    expect(submitted(db, dir, { findings: [owed(hash, "d-1")] })).toBe(0);
+    expect(submitted(db, dir, { findings: [] })).toBe(0);
+    expect(open(db)).toHaveLength(1);
+    expect(
+      submitted(db, dir, { findings: [], covers: ["decision-owed"] }),
+    ).toBe(0);
+    expect(open(db)).toHaveLength(0);
+  });
+
+  test("covers names judgment kinds only", () => {
+    const { db, dir } = seeded();
+    reviewed(db, true);
+    expect(submitted(db, dir, { findings: [], covers: ["urgent"] })).toBe(1);
   });
 });

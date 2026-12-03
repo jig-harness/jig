@@ -23,10 +23,11 @@ import {
   DEFAULT_REVIEW_POLICY,
   type ReviewPolicy,
 } from "../../../../dispatch/lib/progress-review-config.ts";
-import type {
-  DigestInput,
-  EpicsReading,
-  ReviewDigest,
+import {
+  type DigestInput,
+  type EpicsReading,
+  type ReviewDigest,
+  sourcesComplete,
 } from "../../../../dispatch/lib/progress-review-digest.ts";
 import {
   checkFinding,
@@ -269,6 +270,7 @@ export function submitReview(db: Database, repo: string, file: string): number {
     return 1;
   }
   const nowMs = currentMs();
+  const digest = last.digest;
   inTransaction(db, () => {
     for (const d of checked.value.drafts) keepDraft(db, repo, d, nowMs);
     keepFindings(
@@ -276,7 +278,7 @@ export function submitReview(db: Database, repo: string, file: string): number {
       repo,
       { id: last.id, atMs: nowMs },
       checked.value.findings,
-      JUDGMENT_KINDS,
+      resolvable(digest, read.value.covers, checked.value.findings),
     );
   });
   console.log(
@@ -285,9 +287,25 @@ export function submitReview(db: Database, repo: string, file: string): number {
   return 0;
 }
 
+/**
+ * The judgment kinds a submission may resolve: those it covers or makes a
+ * finding of, and none unless the review's tracker, launch and needs
+ * readings were whole, so a partial reading never says a finding went away.
+ */
+function resolvable(
+  digest: ReviewDigest,
+  covers: readonly string[],
+  findings: readonly Finding[],
+): string[] {
+  if (!sourcesComplete(digest, ["tracker", "launches", "needs"])) return [];
+  return [...new Set([...covers, ...findings.map((f) => f.kind)])];
+}
+
 interface Submission {
   findings: unknown[];
   drafts: unknown[];
+  /** The judgment kinds the pass judged whole: an open finding of one it no longer makes is resolved. */
+  covers: string[];
 }
 
 function readSubmission(file: string): Outcome<Submission, "invalid"> {
@@ -301,7 +319,16 @@ function readSubmission(file: string): Outcome<Submission, "invalid"> {
     );
   const drafts = v.drafts ?? [];
   if (!Array.isArray(drafts)) return failed("invalid", "drafts must be a list");
-  return ok({ findings: v.findings, drafts });
+  const covers = v.covers ?? [];
+  if (
+    !isStrings(covers) ||
+    covers.some((k) => !JUDGMENT_KINDS.includes(k as never))
+  )
+    return failed(
+      "invalid",
+      `covers must list judgment kinds (${JUDGMENT_KINDS.join(", ")})`,
+    );
+  return ok({ findings: v.findings, drafts, covers });
 }
 
 function checkSubmission(
