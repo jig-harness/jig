@@ -404,6 +404,14 @@ changes are marked **Breaking** and say what a consumer changes.
 - M0's skill-invocation fallback gate recognizes generated-file exemption banners
   within the first 5 lines after a leading frontmatter block of any length.
 
+## [0.352.1] - 2026-12-03
+
+### Fixed
+
+- When final CI has zero workflow runs after the grace period and a required check is missing, the drive parks with a fresh-push recovery command.
+- The grace counts from when the drive began waiting on the head, an unrelated pending check no longer delays the park, and the pull request is checked for the default branch's dispatch hold label first.
+- A commit-status read that fails while a required check has no run now says how it failed.
+
 ## [0.352.0] - 2026-12-03
 
 ### Added
@@ -12587,7 +12595,8 @@ warns.**
 - First packaged release of the `resolve-review-comments` skill, installed per
   worktree from a pinned release.
 
-[Unreleased]: https://github.com/jig-harness/jig/compare/v0.352.0...HEAD
+[Unreleased]: https://github.com/jig-harness/jig/compare/v0.352.1...HEAD
+[0.352.1]: https://github.com/jig-harness/jig/compare/v0.352.0...v0.352.1
 [0.352.0]: https://github.com/jig-harness/jig/compare/v0.351.1...v0.352.0
 [0.351.1]: https://github.com/jig-harness/jig/compare/v0.351.0...v0.351.1
 [0.351.0]: https://github.com/jig-harness/jig/compare/v0.350.2...v0.351.0
