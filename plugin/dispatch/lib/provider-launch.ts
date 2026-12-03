@@ -14,7 +14,9 @@
  * the account the record names with that identity in the file it read and
  * resolves its credential, once per launch (`provider-credential.ts`); the
  * tick never runs the credential command. A refusal holds the account and
- * starts nothing. A headless stage runs under a separate supervisor, so the
+ * starts nothing. With the credential resolved, an OpenCode Go account's
+ * usage windows are read (`usage-windows.ts`): a spent one parks the account
+ * and starts nothing. A headless stage runs under a separate supervisor, so the
  * wrapper hands the value to it in the supervisor's own environment
  * (`CREDENTIAL_HANDOFF`), and the withheld names beside it
  * (`WITHHELD_HANDOFF`), which the supervisor removes from its environment as
@@ -62,6 +64,7 @@ import {
 } from "./provider-transcripts.ts";
 import { forgetEscapedForms } from "./transcript-copy.ts";
 import type { Ran } from "./run-stage.ts";
+import { usageGate } from "./usage-windows.ts";
 
 /** The record's part of a provider account's launch; `undefined` for a subscription account. */
 function providerRecordOf(
@@ -90,7 +93,7 @@ export function stampProvider(
 
 type Readable = () => Outcome<MachineConfig | null, MachineConfigCode>;
 
-type LaunchCode = "unauthorized" | "unreachable" | "changed";
+type LaunchCode = "unauthorized" | "unreachable" | "changed" | "rate-limited";
 
 type ProviderLaunchRecord = LaunchRecord & {
   provider: NonNullable<LaunchRecord["provider"]>;
@@ -162,7 +165,10 @@ async function resolveLaunchCredential(
       "changed",
       `${record.account}'s provider pin files could not be written`,
     );
-  return ok(undefined);
+  // A plan whose usage windows are read is parked here when one is spent.
+  return usageGate(account, value.value, {
+    wallBackoffMs: machine.wallBackoffMs,
+  });
 }
 
 /**

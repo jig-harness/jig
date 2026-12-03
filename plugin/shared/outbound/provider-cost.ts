@@ -108,7 +108,7 @@ export interface PassLedgerEntry {
 }
 
 /** The system a provider's passes are kept under in the ledger. */
-function providerSystem(provider: string): string {
+export function providerSystem(provider: string): string {
   return `model-provider:${provider}`;
 }
 

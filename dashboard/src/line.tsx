@@ -184,6 +184,9 @@ export function LinePanel({
                 {account.wall === null ? null : (
                   <div className="wallLine m">{account.wall}</div>
                 )}
+                {account.usage === null ? null : (
+                  <div className="m sm">{account.usage}</div>
+                )}
                 {mine.length === 0 ? null : (
                   <div className="slots">
                     {mine.map((slot) => (

@@ -666,6 +666,65 @@ describe("an account", () => {
     ).toBe("serves only pickup, followup");
   });
 
+  it("names each usage window's percent and reset for a plan that reports them", () => {
+    const view = accountView(
+      {
+        ...ACCOUNT,
+        vendor: "opencode",
+        usage: {
+          readAt: iso(16, 40),
+          windows: [
+            {
+              name: "rolling",
+              status: "ok",
+              percent: 42,
+              resetsAt: iso(18, 45),
+            },
+            {
+              name: "weekly",
+              status: "ok",
+              percent: 61.5,
+              resetsAt: iso(23, 45),
+            },
+            {
+              name: "monthly",
+              status: "rate-limited",
+              percent: 100,
+              resetsAt: new Date(Date.UTC(2026, 10, 20, 16, 45)).toISOString(),
+            },
+          ],
+          failure: null,
+        },
+      },
+      CLOCK,
+    );
+    expect(view.usage).toBe(
+      "Usage read 7 min ago: rolling 42%, resets 18:45; weekly 61.5%, resets 23:45; monthly 100%, spent, resets Nov 20 16:45",
+    );
+    expect(accountView(ACCOUNT, CLOCK).usage).toBeNull();
+  });
+
+  it("says when the last usage read failed and the launch went ahead", () => {
+    const view = accountView(
+      {
+        ...ACCOUNT,
+        usage: {
+          readAt: null,
+          windows: [],
+          failure: {
+            at: iso(16, 43),
+            code: "unreachable",
+            reason: "OpenCode Go's usage endpoint could not be reached",
+          },
+        },
+      },
+      CLOCK,
+    );
+    expect(view.usage).toBe(
+      "Usage windows not read yet; the last read failed 4 min ago (unreachable: OpenCode Go's usage endpoint could not be reached), and the launch went ahead",
+    );
+  });
+
   it("is at cap when every slot is held", () => {
     const view = accountView({ ...ACCOUNT, held: 2 }, CLOCK);
     expect(view.state).toBe("at cap");

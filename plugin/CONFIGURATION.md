@@ -2684,6 +2684,20 @@ the same provider keeps launching:
 A flat-rate account's window refusal is its wall in the same way: a 429
 with a named reset holds it until that reset.
 
+An `opencode-go` account's usage windows (the plan's rolling five hours,
+its week and its month) are read before each launch on it, in the launch's
+wrapper once the credential resolves, from the base URL's origin and
+`/zen/go/v1/usage`: one request with a deadline of 10 seconds, recorded in
+the cost ledger under `model-provider:opencode-go` (operation `UsageRead`),
+and reused, with no request sent, for 5 minutes. A window that is spent
+(`rate-limited`, or at 100% or more) parks the account until its reset, the
+latest one when several are spent, and the launch starts nothing. A 401 or
+403 (or an `AuthError` or `EntitlementError`) holds the account as a 401
+does above. Any other failure parks nothing and the launch goes ahead.
+`jig budget` and the dispatch dashboard show each window's percent and reset
+and the last read's failure. The reading is kept under the dispatch state's
+`usage-windows/`, without the key. No setting turns it on or off.
+
 ### Account identities
 
 An account's identity is what the dispatcher compares a launch's account

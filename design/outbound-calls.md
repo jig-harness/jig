@@ -532,10 +532,11 @@ unlike the forge and the trackers in one way that shapes everything below.
 ([ADR-0026](../docs/adr/ADR-0026-the-agent-harness-is-an-interface.md))
 sends them, many to a pass, from inside a session Jig started. What Jig
 governs is the *launch*: whether a pass may start on a provider account, what
-it may spend, and what it cost. The one request Jig sends itself is the
-[offline measurement](provider-accounts.md#measuring-a-fast-decision-model)'s
-call to a provider, and that call goes through a transport built from the
-library like any other.
+it may spend, and what it cost. Jig sends two requests to a provider itself:
+the [offline measurement](provider-accounts.md#measuring-a-fast-decision-model)'s
+call, and the read of an OpenCode Go account's
+[usage windows](provider-accounts.md#usage-windows) before a launch. Each goes
+through a transport built from the library like any other.
 
 **What a provider limits.** The limits differ by provider and by the account's
 plan, so a profile models them and holds none of their numbers.
@@ -643,6 +644,25 @@ provider account: the day's spend against the cap, the passes it paid for and
 the costliest stages. A cap the last hours' spending would pass before the
 day ends raises the same low-quota [need](../GLOSSARY.md#need-class) the other systems
 raise, naming the stages that spend it.
+
+**A plan's usage windows, read before a launch.** An OpenCode Go account's
+launch reads the plan's rolling, weekly and monthly windows in its wrapper,
+once its key resolves (`plugin/shared/outbound/opencode-go-usage.ts` over
+the governed HTTP transport, `plugin/dispatch/lib/usage-windows.ts`): a
+`GET` of the base URL's origin and `/zen/go/v1/usage`, with a deadline of
+10 seconds. It costs one request, recorded in the ledger under
+`model-provider:opencode-go`, operation `UsageRead`, keyed by a hash of the
+account's identity. What it found is kept for 5 minutes, a failure as well,
+and no launch on the account asks again in that time, so an account costs at
+most one request every 5 minutes (288 a day) and an idle one none. The
+endpoint's own rate limit is not published; its 429 holds the address for
+the account in the budget record until its `Retry-After`, or a minute doubled
+for each in a row up to fifteen. A spent window (`rate-limited`, or 100% or
+more) parks the account until the latest reset of the spent windows; a 401,
+a 403, an `AuthError` or an `EntitlementError` is `unauthorized` and holds the
+account as a refused credential does; any other failure parks nothing and
+the launch goes ahead, the failure kept where `jig budget` and the dashboard
+show it.
 
 **What a reader sees of an account.** A pass whose account is parked or
 over its cap does not start, and the dispatcher's reading shows the account's

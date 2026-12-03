@@ -4,6 +4,7 @@
  */
 import type {
   LineAccount,
+  LineUsage,
   LineLinks,
   LineRepo,
   LineSession,
@@ -663,6 +664,8 @@ export interface AccountView {
   wall: string | null;
   walled: boolean;
   free: boolean;
+  /** Its usage windows as last read, for a plan that reports them; `null` for any other account. */
+  usage: string | null;
 }
 
 /** The configured weight and the weight available for new launches now. */
@@ -681,6 +684,30 @@ function accountWeightText(
         ? a.weight.reason.split("; ").slice(1).join("; ") || a.weight.reason
         : a.weight.reason;
   return `weight ${configured ?? "unreadable"}, effective ${effective}; ${reason}`;
+}
+
+/** A plan's usage windows in one line: each window's percent and reset, and the last read's failure. */
+function usageText(
+  usage: LineUsage | undefined,
+  clockNow: Clock,
+): string | null {
+  if (usage === undefined) return null;
+  const { nowMs, timeZone } = clockNow;
+  const today = hostDay(nowMs, timeZone);
+  const read =
+    usage.readAt === null || usage.windows.length === 0
+      ? "Usage windows not read yet"
+      : `Usage read ${ago(parseMs(usage.readAt), nowMs)} ago: ${usage.windows
+          .map((w) => {
+            const spent = w.status === "rate-limited" || w.percent >= 100;
+            return `${w.name} ${w.percent}%${spent ? ", spent" : ""}, resets ${stamp(parseMs(w.resetsAt), today, timeZone)}`;
+          })
+          .join("; ")}`;
+  const failure =
+    usage.failure === null
+      ? ""
+      : `; the last read failed ${ago(parseMs(usage.failure.at), nowMs)} ago (${usage.failure.code}: ${usage.failure.reason}), and the launch went ahead`;
+  return `${read}${failure}`;
 }
 
 /** An account's row: how full it is and why it takes nothing, if it does not. */
@@ -726,6 +753,7 @@ export function accountView(a: LineAccount, clockNow: Clock): AccountView {
       !a.wallUnrecorded &&
       a.notAdmitted === null &&
       !atCap,
+    usage: usageText(a.usage, clockNow),
   };
 }
 

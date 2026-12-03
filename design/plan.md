@@ -727,7 +727,8 @@ the remaining call sites that name a harness, moving behind the interface as
 the `harness-type` ratchet counter falls; an offline measurement of a fast
 model against the steward's recorded decisions; the trial of OpenCode, the
 opt-in third harness, on one stage (pi the alternative), with an OpenCode
-pass's cost and a flat-rate plan's usage windows read; per-stage profiles;
+pass's cost read, and the usage windows of a flat-rate plan other than
+OpenCode Go; per-stage profiles;
 and the default-harness ruling from the trial.
 
 Done when, on a dispatch host over a week: drive-pr passes run on a

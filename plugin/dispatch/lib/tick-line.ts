@@ -22,6 +22,7 @@ import type {
   LineDriver,
   LineNeed,
   LineSnapshot,
+  LineUsage,
 } from "./dashboard-contract.ts";
 import {
   answersFrom,
@@ -65,7 +66,9 @@ import { keepTrackerPart } from "./line-keyless.ts";
 import { keylessRepos, keylessSystems } from "./no-credential.ts";
 import { exportLog } from "./log-export.ts";
 import { raisedProbes } from "./probe-intervals.ts";
-import type { MachineConfig } from "./machine-config.ts";
+import type { MachineAccount, MachineConfig } from "./machine-config.ts";
+import { lineUsage } from "./usage-windows.ts";
+import { swallow } from "../../shared/errors.ts";
 import type { SessionsReport } from "./runtime/port.ts";
 import { inTransaction, stateDb } from "./state.ts";
 import { insertRow } from "./log.ts";
@@ -215,7 +218,21 @@ function accountsOf(
     wallUnrecorded: slots.wallUnrecorded,
     notAdmitted:
       refused.find((r) => r.account === slots.account.name)?.reason ?? null,
+    ...usagePart(slots.account),
   }));
+}
+
+/** An account's usage windows as last read, for a plan whose windows are read; nothing otherwise. */
+function usagePart(
+  account: MachineAccount,
+): { usage: LineUsage } | Record<never, never> {
+  try {
+    const usage = lineUsage(account);
+    return usage === null ? {} : { usage };
+  } catch (error) {
+    swallow(error, `the usage windows of ${account.name} were not read`);
+    return {};
+  }
 }
 
 /** The line's drivers, or why they could not be read; nothing for a tick that did not read them. */

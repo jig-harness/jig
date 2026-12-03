@@ -26,6 +26,11 @@
  *   `server-fault` is not asked again in the run, and the next run probes it
  *   once first; a request that hold refuses is marked `unsent` too.
  *
+ * `readHttp` sends a read the same way, for a system whose answer the caller
+ * parses (a provider's usage windows): its hold and its ledger row are keyed
+ * by a value the caller names that stands for the credential without being
+ * it, and the caller's reader classifies the answer.
+ *
  * A webhook answer's body is not read. The address never appears in a reason, a
  * ledger row or a hold. A reason names the destination by `destination`, a
  * label the caller chooses that holds no secret. Only `https:` addresses are
@@ -51,7 +56,7 @@ import {
   retryAfterMs,
 } from "./failure.ts";
 import { guarded } from "./hold.ts";
-import { defaultLedgerPath, recordCall } from "./ledger.ts";
+import { currentLedgerPath, recordCall } from "./ledger.ts";
 
 /** One request. */
 export interface HttpRequest {
@@ -63,17 +68,18 @@ export interface HttpRequest {
   url: string;
   /** A name for the destination that holds no secret, for reasons and the hold. */
   destination: string;
-  method?: "POST" | "PUT";
+  method?: "POST" | "PUT" | "GET";
   headers?: Record<string, string>;
-  body: string;
+  /** What is posted; none for a read. */
+  body?: string;
   /** The longest the request may take. */
   timeoutMs: number;
   /** Ends the request when it aborts. */
-  signal?: AbortSignal;
+  signal?: AbortSignal | undefined;
   /** The platform's `fetch`, unless a test hands another. */
-  fetchImpl?: typeof fetch;
+  fetchImpl?: typeof fetch | undefined;
   /** The budget record the destination's hold is kept in; the machine's, beside the ledger, unless a test hands another. */
-  governor?: BudgetGovernor;
+  governor?: BudgetGovernor | undefined;
 }
 
 /** What answered a request that succeeded. */
@@ -91,7 +97,7 @@ interface HttpExchange<T> {
   budgetAddress: string;
 }
 
-type HttpResult<T> =
+export type HttpResult<T> =
   | { ok: true; value: T }
   | { ok: false; failure: OutboundFailure; unsent?: true };
 
@@ -107,9 +113,9 @@ const UNNAMED_WAIT = { floorMs: 60_000, capMs: 15 * 60_000 };
 
 const governors = new Map<string, BudgetGovernor>();
 
-/** The machine's budget record, in the database the ledger writes. */
+/** The machine's budget record, in the database the ledger writes (a test's isolated one, `withLedgerPath`). */
 function machineGovernor(): BudgetGovernor {
-  const path = defaultLedgerPath();
+  const path = currentLedgerPath();
   let governor = governors.get(path);
   if (governor === undefined) {
     governor = budgetGovernor(sqliteBudgetStore(path));
@@ -174,9 +180,9 @@ function discard(response: Response): void {
   response.body?.cancel().catch(() => undefined);
 }
 
-/** The class and reason of an answer that is not a success. */
-function answerFailure(
-  request: HttpRequest,
+/** The class and reason of an answer that is not a success; `null` for a success. */
+export function answerFailure(
+  request: Pick<HttpRequest, "destination">,
   response: Response,
   tookMs: number,
   acceptRetryAfter = true,
@@ -284,6 +290,17 @@ function observeHold(
   return until === null ? failure : { ...failure, until };
 }
 
+/** What `fetch` is handed: the method (a post unless named), the headers and the body, never following a redirect. */
+function requestInit(request: HttpRequest, signal: AbortSignal): RequestInit {
+  return {
+    method: request.method ?? "POST",
+    headers: request.headers ?? {},
+    body: request.body ?? null,
+    redirect: "manual",
+    signal,
+  };
+}
+
 /** Send once, never throwing: the answer, or the failure's class. */
 async function sendOnce<T>(
   request: HttpRequest,
@@ -304,13 +321,10 @@ async function sendOnce<T>(
   const began = currentMs();
   let failure: OutboundFailure | null = null;
   try {
-    const response = await (request.fetchImpl ?? fetch)(request.url, {
-      method: request.method ?? "POST",
-      headers: request.headers ?? {},
-      body: request.body,
-      redirect: "manual",
-      signal,
-    });
+    const response = await (request.fetchImpl ?? fetch)(
+      request.url,
+      requestInit(request, signal),
+    );
     const tookMs = currentMs() - began;
     const answer = await exchange.read(response, tookMs);
     failure = observeHold(
@@ -365,6 +379,25 @@ export async function sendHttp(request: HttpRequest): Promise<HttpOutcome> {
         : { ok: false, failure };
     },
   });
+}
+
+/**
+ * Read once from `request.url` (a `GET` unless the request names another
+ * method), within its deadline, recorded in the ledger and held in the
+ * budget record under `budgetAddress`, a value that names the credential the
+ * request carries without being it (an account's identity). `read` turns the
+ * answer into the caller's value or one of the closed classes; it may use
+ * `answerFailure` for the statuses it does not read itself. Never throws.
+ */
+export function readHttp<T>(
+  request: HttpRequest,
+  budgetAddress: string,
+  read: (response: Response, tookMs: number) => Promise<HttpResult<T>>,
+): Promise<HttpResult<T>> {
+  return exchangeHttp(
+    { ...request, method: request.method ?? "GET" },
+    { address: httpAddress, budgetAddress, read },
+  );
 }
 
 /** An operator-configured service origin. TLS protects every non-loopback request. */
