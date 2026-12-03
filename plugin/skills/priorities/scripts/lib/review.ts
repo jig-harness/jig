@@ -93,7 +93,15 @@ export function reviewOnDemand(
     trigger: "on-demand",
     fresh: opts.fresh,
   });
-  if (opts.json) console.log(JSON.stringify(status, null, 2));
+  if (opts.json)
+    console.log(
+      JSON.stringify(
+        // The digest the output was made from: this review's, or the reused one's.
+        { ...status, digest: lastReviewed(db, repo)?.digest ?? null },
+        null,
+        2,
+      ),
+    );
   else for (const line of statusLines(repo, status)) console.log(line);
   return status.status === "reviewed" || status.status === "reused" ? 0 : 1;
 }

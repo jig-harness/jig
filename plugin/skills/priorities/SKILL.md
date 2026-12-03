@@ -148,7 +148,7 @@ review's output and says so; `--fresh` reviews again, within the host's cap
 of reviews in a rolling hour. Exit 0 for a review made or reused, 1 when
 none ran (no ranking yet, the hour's cap spent, the deadline passed).
 
-Read the digest (`--json`) and propose the judgment findings it supports:
+Read the digest (`--json` prints it beside the report, as `digest`) and propose the judgment findings it supports:
 `repeated-hold` (a hold class that recurs, its remedy and an existing issue
 or a file draft), `idle-capacity`, `scope-growth` and `decision-owed`, each
 with the facts [the design](https://github.com/jig-harness/jig/blob/main/design/priorities-and-overview.md#progress-review-proposals-after-mechanical-facts)
@@ -166,5 +166,5 @@ bun --no-env-file --config="<skill-dir>/../../dispatch/bunfig.toml" "<skill-dir>
 It refuses the whole submission when a finding is not one of the closed
 kinds or lacks a fact, is a kind the review computes itself, was made from
 an earlier input, names a target the review did not read, or a draft lacks
-its taxonomy, priority, duplicate and scope checks. A draft is a record, not
+its taxonomy, priority, duplicate and scope checks, or one of them did not pass. A draft is a record, not
 an issue: never file it, change a priority or start work from a finding.

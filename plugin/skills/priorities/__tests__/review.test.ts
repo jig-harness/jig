@@ -84,6 +84,11 @@ function json(
     reusedFrom: string | null;
     urgent: { issues: Array<{ key: string }> };
   };
+  digest?: {
+    items: Array<{ key: string }>;
+    needs: unknown[];
+    capacity: unknown;
+  } | null;
 } {
   const result = run(home, [...args, "--json"]);
   expectSpawnExit(result, 0, "review");
@@ -142,6 +147,12 @@ describe("a pass's submission", () => {
   test("keeps a checked judgment finding made from the last review", () => {
     const home = seededHome();
     const review = json(home, ["--repo", "acme/widgets"]);
+    // The pass reads the digest the review was made from in the same output.
+    expect(review.digest?.items.map((i) => i.key)).toEqual(["#101", "#102"]);
+    expect(review.digest?.needs).toEqual([]);
+    const reused = json(home, ["--repo", "acme/widgets"]);
+    expect(reused.status).toBe("reused");
+    expect(reused.digest?.items.map((i) => i.key)).toEqual(["#101", "#102"]);
     const hash = review.report?.inputHash ?? "";
     const kept = submit(home, { findings: [owed(hash)] });
     expectSpawnExit(kept, 0, "submission");

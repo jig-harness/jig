@@ -274,7 +274,7 @@
       "dispatch-file-draft",
       "dispatch/lib/progress-review-store.ts",
       "file_draft",
-      "A fix a repeated-hold finding proposes, written only as a checked record carrying its taxonomy, priority, duplicate and scope checks with their evidence and age. It is not an issue and reserves no tracker key; nothing in the review files it. Drafts older than 30 days are removed."
+      "A fix a repeated-hold finding proposes, keyed by its repository and id and written only as a checked record carrying its taxonomy, priority, duplicate and scope checks, each passed, with their evidence and age. It is not an issue and reserves no tracker key; nothing in the review files it. Drafts older than 30 days are removed."
     ]
   ],
   "plainMachine": [

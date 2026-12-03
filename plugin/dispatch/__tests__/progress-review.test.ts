@@ -23,7 +23,12 @@ import {
   reviewProgress,
   urgentLine,
 } from "../lib/progress-review.ts";
-import { findingsOf, lastRun } from "../lib/progress-review-store.ts";
+import {
+  checkDraft,
+  findingsOf,
+  keepDraft,
+  lastRun,
+} from "../lib/progress-review-store.ts";
 import { isoFromMs } from "../../shared/time.ts";
 import {
   freshDb,
@@ -585,5 +590,45 @@ describe("the records registry", () => {
       expect(records).toContain(`\`${table}\``);
       expect(header).toContain(` * | \`${table}\` |`);
     }
+  });
+});
+
+describe("file drafts", () => {
+  const checks = (passed: boolean) =>
+    Object.fromEntries(
+      ["taxonomy", "priority", "duplicate", "scope"].map((c) => [
+        c,
+        { passed, evidence: `${c} checked`, checkedAt: isoFromMs(T0) },
+      ]),
+    );
+  const draft = (passed = true) => ({
+    id: "draft-1",
+    finding: "f",
+    title: "t",
+    body: "b",
+    labels: [],
+    checks: checks(passed),
+  });
+
+  it("holds a draft as checked only when every filing check passed", () => {
+    expect(checkDraft(draft(true)).ok).toBe(true);
+    expect(checkDraft(draft(false)).ok).toBe(false);
+  });
+
+  it("keeps one repository's draft apart from another's of the same id", () => {
+    const db = freshDb();
+    const checked = checkDraft(draft());
+    if (!checked.ok) return;
+    keepDraft(db, "acme/widgets", checked.value, T0);
+    keepDraft(db, "acme/gadgets", { ...checked.value, title: "other" }, T0);
+    const rows = db
+      .query<{ repo: string; title: string }, []>(
+        "SELECT repo, title FROM file_draft ORDER BY repo",
+      )
+      .all();
+    expect(rows).toEqual([
+      { repo: "acme/gadgets", title: "other" },
+      { repo: "acme/widgets", title: "t" },
+    ]);
   });
 });

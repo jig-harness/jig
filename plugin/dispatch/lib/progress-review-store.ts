@@ -63,7 +63,7 @@ export const PROGRESS_REVIEW_TABLES_SQL = `
     PRIMARY KEY (repo, fingerprint)
   );
   CREATE TABLE file_draft (
-    id TEXT PRIMARY KEY,
+    id TEXT NOT NULL,
     repo TEXT NOT NULL,
     finding TEXT NOT NULL,
     title TEXT NOT NULL,
@@ -71,7 +71,8 @@ export const PROGRESS_REVIEW_TABLES_SQL = `
     labels TEXT NOT NULL,
     checks TEXT NOT NULL,
     created_at_ms INTEGER NOT NULL,
-    updated_at_ms INTEGER NOT NULL
+    updated_at_ms INTEGER NOT NULL,
+    PRIMARY KEY (repo, id)
   );
 `;
 
@@ -337,18 +338,18 @@ function listLength(value: unknown): number {
   return Array.isArray(value) ? value.length : -1;
 }
 
-/** Whether one filing check carries whether it passed, its evidence and when. */
+/** Whether one filing check passed, with its evidence and when: a draft whose check failed is not a checked draft. */
 function checkHeld(value: unknown): boolean {
   return (
     isRecord(value) &&
-    typeof value.passed === "boolean" &&
+    value.passed === true &&
     typeof value.evidence === "string" &&
     value.evidence !== "" &&
     typeof value.checkedAt === "string"
   );
 }
 
-/** Keep a checked draft for `repo`, replacing an earlier one of the same id. */
+/** Keep a checked draft for `repo`, replacing that repository's earlier one of the same id. */
 export function keepDraft(
   db: Database,
   repo: string,
@@ -358,7 +359,7 @@ export function keepDraft(
   db.query(
     `INSERT INTO file_draft (id, repo, finding, title, body, labels, checks, created_at_ms, updated_at_ms)
      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-     ON CONFLICT (id) DO UPDATE SET finding = excluded.finding, title = excluded.title, body = excluded.body,
+     ON CONFLICT (repo, id) DO UPDATE SET finding = excluded.finding, title = excluded.title, body = excluded.body,
        labels = excluded.labels, checks = excluded.checks, updated_at_ms = excluded.updated_at_ms`,
   ).run(
     draft.id,
