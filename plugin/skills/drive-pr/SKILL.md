@@ -3208,7 +3208,9 @@ For an open merge with every conflict staged, use the same command without
 `--before`, as [resolve-conflicts Step 6](../resolve-conflicts/SKILL.md#step-6-validate)
 does. The command compares the merged tree with the branch tip before the
 merge and runs the frozen install in each affected directory with a
-recognized lockfile. Keep its JSON outcome for the round report.
+recognized lockfile. For a JavaScript package declared as a workspace member,
+use the enclosing workspace's install even if the package has its own
+lockfile. Keep the command's JSON outcome for the round report.
 
 If the install fails, stop before validation or push. Name the directory,
 command and diagnostic in the round report. Report a detection or
