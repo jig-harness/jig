@@ -156,6 +156,7 @@ import { launchedMeanwhile } from "./lib/tick-plan.ts";
 import { planProjectedOverlap } from "./lib/overlap-plan.ts";
 import { holdSerialPickups } from "./lib/serial-pickups.ts";
 import { rankPriorities } from "./lib/tick-priorities.ts";
+import { reviewAfterAct } from "./lib/progress-review-tick.ts";
 import type { RepoReport } from "./lib/types.ts";
 import type { ScheduledUpgrade } from "../runtime/upgrade-record.ts";
 import { ExitError } from "../shared/cli.ts";
@@ -887,14 +888,17 @@ async function lockedTick(
 ): Promise<TickResult> {
   const acted: Acted = {};
   const result = await underLocks(options, timer, tick, runId, acted);
-  if (acted.started !== undefined && acted.observe !== undefined)
+  if (acted.started !== undefined && acted.observe !== undefined) {
+    // The progress review proposes from what the ranking read and changes no plan.
+    await reviewAfterAct(acted.started.receipt, acted.started.context);
     await afterAct(acted.started, acted.observe, runId);
+  }
   return result;
 }
 
 /**
  * The work after the act phase, once its receipt is written and its locks
- * are given up, so nothing here delays a launch: the daily
+ * are given up, so nothing here delays a launch: after the progress review, the daily
  * refresh of the acted-on repositories' conflict rates. A defect here stops
  * this work only; the tick's receipt and exit stand.
  */
