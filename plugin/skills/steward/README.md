@@ -91,6 +91,28 @@ The tick checks the current releasing commit and tag before requesting it,
 uses the same once-per-run guard as for pull requests, and posts the fixed
 comment on the release's tracker item.
 
+With `settle` in the host remit, the steward can propose releasing a claim
+after an immediate startup failure or a transient tool failure. The tick
+checks that this host made the current claim, that no live holder or linked
+open pull request exists, and that the worktree is clean with zero unpushed
+commits. A fixed tracker comment records what the tick checked and how to
+reverse the release. Every release, a stalled claim's included, needs the
+process-holder check: a host that cannot inspect process holders keeps the
+claim in place.
+
+With `retry-followup` in the host remit, the steward can propose one extra
+follow-up per merged pull request after routine recovery stops on a transient
+forge, CLI or network failure. The tick checks the failed run and its marker,
+hold and completion labels, and live sessions. The owner host allows three
+extra follow-ups per repository in a rolling week. A proposal refused because
+that allowance is spent records a reflection finding, where reflection is
+enabled. The tick posts a fixed audit comment
+before releasing the failed claim marker. A comment listing that fills the
+read ceiling leaves the marker in place. Both proposals need an unattended
+or wide repository autonomy ceiling to apply.
+At attended autonomy, the tick frames a need for a person. The steward's
+proposal reasons stay in the host's database.
+
 ## Enable it
 
 In the owner host's `~/.jig/dispatch.yaml`, enable `steward.enabled` and add

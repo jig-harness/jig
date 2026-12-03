@@ -145,6 +145,7 @@ export function forgettingWrites(
       after(target, records.claim(target, draft, rule)),
     end: (target, stage, own, ended, host) =>
       after(target, records.end(target, stage, own, ended, host)),
-    release: (target, own) => after(target, records.release(target, own)),
+    release: (target, own, within) =>
+      after(target, records.release(target, own, within)),
   };
 }

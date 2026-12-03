@@ -35,6 +35,7 @@ export const STEWARD_RESUME =
 /** What kind of judgment a member of the judgment backlog waits on. */
 export type BacklogKind =
   | "stalled"
+  | "pickup-ended"
   | "followup-failed"
   | "rearm"
   | "redrive"
@@ -50,6 +51,10 @@ export interface BacklogMember {
   /** `PR #7`, an item key, or for a resume or a cause the ended launch's id. */
   target: string;
   facts: string;
+  /** Launch named by the current failed follow-up. */
+  record?: string;
+  /** The host's remit names the recovery record this stop takes. */
+  recovery?: true;
 }
 
 /** A need that already arrives framed, and who framed it: context for the steward, never a target for its `need` record. */
@@ -135,92 +140,124 @@ export type SubmitStewardResult =
   | "missing-run";
 
 /** A steward can act only on evidence included in its own signed-off digest. */
+type Membership = {
+  [K in StewardRecord["kind"]]: (
+    record: Extract<StewardRecord, { kind: K }>,
+    digest: StewardDigest,
+  ) => boolean;
+};
+
+/** Whether the digest a pass was handed holds what its record acts on. */
+const MEMBERSHIP: Membership = {
+  rearm: (record, digest) => {
+    return digest.drives.some(
+      (drive) => `PR #${drive.number}` === record.target,
+    );
+  },
+  redrive: (record, digest) => {
+    return digest.drives.some(
+      (drive) =>
+        `PR #${drive.number}` === record.target &&
+        drive.stewardRedrive !== undefined &&
+        (digest.backlog === undefined ||
+          digest.backlog.some(
+            (member) =>
+              member.kind === "redrive" && member.target === record.target,
+          )),
+    );
+  },
+  "rerun-checks": (record, digest) => {
+    const inBacklog = digest.backlog?.some(
+      (member) =>
+        member.kind === "rerun-checks" && member.target === record.target,
+    );
+    if (record.target.startsWith("Release "))
+      return (
+        inBacklog === true &&
+        digest.releases?.some(
+          (release) =>
+            release.target === record.target &&
+            release.checkRuns.ok &&
+            release.checkRuns.value.runs.includes(Number(record.run)),
+        ) === true
+      );
+    return (
+      inBacklog !== false &&
+      digest.drives.some(
+        (drive) =>
+          `PR #${drive.number}` === record.target && drive.class === "done",
+      )
+    );
+  },
+  need: (record, digest) => {
+    return digest.needs.some((need) => need.target === record.target);
+  },
+  resume: (record, digest) => {
+    return digest.passes.some((pass) => pass.record === record.record);
+  },
+  facet: (record, digest) => {
+    return (
+      (digest.backlog === undefined ||
+        digest.backlog.some(
+          (member) =>
+            member.kind === "facet" &&
+            member.target === record.target &&
+            member.facts.split(",").includes(record.facet),
+        )) &&
+      digest.queue.some(
+        (issue) =>
+          issue.identifier === record.target && issue.assignee !== null,
+      )
+    );
+  },
+  order: (record, digest) => {
+    return record.targets.every((target) =>
+      digest.queue.some((issue) => issue.identifier === target),
+    );
+  },
+  settle: (record, digest) => {
+    return (
+      (digest.backlog ?? []).some(
+        (member) =>
+          member.target === record.target &&
+          (member.kind === "stalled" ||
+            (record.action === "release" && member.kind === "pickup-ended")),
+      ) &&
+      (record.action === "release" ||
+        (digest.targets ?? []).some(
+          (target) =>
+            target.target === record.target &&
+            target.pullRequests.ok &&
+            target.pullRequests.value.some(
+              (pr) => `PR #${pr.number}` === record.pr,
+            ),
+        ))
+    );
+  },
+  "retry-followup": (record, digest) => {
+    return (digest.backlog ?? []).some(
+      (member) =>
+        member.kind === "followup-failed" &&
+        member.target === record.target &&
+        member.record === record.record,
+    );
+  },
+  cause: (record, digest) => {
+    return (digest.unreported ?? []).some(
+      (run) => run.record === record.record,
+    );
+  },
+};
+
 export function recordBelongsToDigest(
   record: StewardRecord,
   digest: StewardDigest,
 ): boolean {
-  switch (record.kind) {
-    case "rearm":
-      return digest.drives.some(
-        (drive) => `PR #${drive.number}` === record.target,
-      );
-    case "redrive":
-      return digest.drives.some(
-        (drive) =>
-          `PR #${drive.number}` === record.target &&
-          drive.stewardRedrive !== undefined &&
-          (digest.backlog === undefined ||
-            digest.backlog.some(
-              (member) =>
-                member.kind === "redrive" && member.target === record.target,
-            )),
-      );
-    case "rerun-checks": {
-      const inBacklog = digest.backlog?.some(
-        (member) =>
-          member.kind === "rerun-checks" && member.target === record.target,
-      );
-      if (record.target.startsWith("Release "))
-        return (
-          inBacklog === true &&
-          digest.releases?.some(
-            (release) =>
-              release.target === record.target &&
-              release.checkRuns.ok &&
-              release.checkRuns.value.runs.includes(Number(record.run)),
-          ) === true
-        );
-      return (
-        inBacklog !== false &&
-        digest.drives.some(
-          (drive) =>
-            `PR #${drive.number}` === record.target && drive.class === "done",
-        )
-      );
-    }
-    case "need":
-      return digest.needs.some((need) => need.target === record.target);
-    case "resume":
-      return digest.passes.some((pass) => pass.record === record.record);
-    case "facet":
-      return (
-        (digest.backlog === undefined ||
-          digest.backlog.some(
-            (member) =>
-              member.kind === "facet" &&
-              member.target === record.target &&
-              member.facts.split(",").includes(record.facet),
-          )) &&
-        digest.queue.some(
-          (issue) =>
-            issue.identifier === record.target && issue.assignee !== null,
-        )
-      );
-    case "order":
-      return record.targets.every((target) =>
-        digest.queue.some((issue) => issue.identifier === target),
-      );
-    case "settle":
-      return (
-        (digest.backlog ?? []).some(
-          (member) =>
-            member.kind === "stalled" && member.target === record.target,
-        ) &&
-        (record.action === "release" ||
-          (digest.targets ?? []).some(
-            (target) =>
-              target.target === record.target &&
-              target.pullRequests.ok &&
-              target.pullRequests.value.some(
-                (pr) => `PR #${pr.number}` === record.pr,
-              ),
-          ))
-      );
-    case "cause":
-      return (digest.unreported ?? []).some(
-        (run) => run.record === record.record,
-      );
-  }
+  const belongs = MEMBERSHIP[record.kind] as (
+    record: StewardRecord,
+    digest: StewardDigest,
+  ) => boolean;
+  return belongs(record, digest);
 }
 
 /** The steward passes the host starts in a rolling hour, across its repositories. */
@@ -239,7 +276,13 @@ export function stewardBudgetSpent(
 }
 
 export function memberKey(member: BacklogMember): string {
-  return JSON.stringify([member.kind, member.target, member.facts]);
+  // Enabling a recovery offers again the stops a pass judged without it.
+  return JSON.stringify([
+    member.kind,
+    member.target,
+    member.facts,
+    ...(member.recovery === true ? ["recovery"] : []),
+  ]);
 }
 
 /** The trigger's hash: the judgment backlog's members alone, whatever else the line did. */
@@ -517,15 +560,15 @@ export function submitStewardRecords(
         if (row.submitted) return "already-submitted" as const;
         const kept = keptDigest(row.digest);
         for (const record of checked.value) {
-          if (record.kind !== "settle") continue;
-          if (!kept?.remit?.includes("settle"))
+          if (record.kind !== "settle" && record.kind !== "retry-followup")
+            continue;
+          if (!kept?.remit?.includes(record.kind))
             return {
-              refusal: "the host did not enable settle for this steward run",
+              refusal: `the host did not enable ${record.kind} for this steward run`,
             };
           if (!recordBelongsToDigest(record, kept))
             return {
-              refusal:
-                "the settle record names a target outside its own digest",
+              refusal: `the ${record.kind} record names a target outside its own digest`,
             };
         }
         const refused = kept?.refused ?? [];

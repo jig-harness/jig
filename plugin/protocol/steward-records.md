@@ -91,7 +91,8 @@ The registry's kind the host keeps the submitted records as:
 | `need` | Frame a need that arrived with no framing and stays a person's: the act it asks for and a one-sentence ask. The tick shows them on the need while its cause and question are unchanged; a need that arrived framed is never framed again, and a record for one is refused. |
 | `facet` | Fill a missing priority, type or size of an assigned issue in the queue. The tick posts the proposal and its reason on the issue, reads the issue again, and writes the value only while the facet is still empty and the issue still assigned as the digest read it. |
 | `order` | Order issues of the queue its own rules leave tied: equal on priority, unblocking, epic order, size and the exact creation time. The tick takes the record when every target is wanted and tied, exchanges their places while they stay so, and never moves an issue past one the rules rank apart; otherwise it refuses the record for good with its reason, and the next digest lists the refusal while the targets read as they did. |
-| `settle` | Propose linking a stalled pickup to an open pull request or releasing a stale claim. The tick checks the host remit, repository autonomy and current evidence before changing tracker state. The reason is kept on the host. |
+| `settle` | Propose linking a stalled pickup to an open pull request or releasing a stale claim. A pickup-ended claim can be released after a verified startup or transient tool failure. The tick checks the host remit, repository autonomy and current evidence before changing tracker state. The reason is kept on the host. |
+| `retry-followup` | Propose one extra follow-up for a merged pull request after routine recovery stops. The tick checks the host remit and repository autonomy, the ended launch's transient tool failure, the current claim marker, merge and label state, live holders and retry budget before releasing the marker. It keeps the reason on the host. |
 | `cause` | Say why a pickup's or a follow-up's run that ended without a closing report fell short, read from the excerpt of its transcript. The tick records it as the run's closing report, written by the steward, only while the run holds none; otherwise it refuses the record. |
 
 <!-- /protocol:generated -->
@@ -106,7 +107,7 @@ them, every one required, and no other.
 | Kind | Field | Type | Meaning |
 | --- | --- | --- | --- |
 | every kind | `kind` | string | Which of the record kinds it is. A record of a kind not listed, or with a field its kind does not have, is refused with the whole submission. |
-| every kind | `reason` | string | Why the steward proposes the record, in its own words. A settle reason stays in the host's state database. Other records may carry it beside a framed need's ask, on a facet's proposal comment, or on a re-arm's receipt. The steward writes it after reading untrusted evidence, so a program never acts on it. |
+| every kind | `reason` | string | Why the steward proposes the record, in its own words. Settle and retry-followup reasons stay in the host's state database. Other records may carry it beside a framed need's ask, on a facet's proposal comment, or on a re-arm's receipt. The steward writes it after reading untrusted evidence, so a program never acts on it. |
 | `rearm` | `target` | string | The stopped drive's pull request, as `PR #<number>`: one of the drives in the pass's digest. |
 | `rearm` | `facts` | string | The drive's facts as the digest gives them (`evidence.stewardFacts`), copied exactly: the tick compares them with the drive's facts when it applies the record. |
 | `rearm` | `class` | string | The recurring cause the steward read, in its own words. Three applied re-arms of one class in a repository within a week propose a reflection finding for a rule that settles it without judgment. |
@@ -123,8 +124,10 @@ them, every one required, and no other.
 | `facet` | `value` | integer or string | The value proposed: for a priority, its number from 1 (urgent) to 4 (low); for a type or a size, a canonical value of the repository's label taxonomy and facet configuration, which the tracker checks in the facet's configured store. |
 | `order` | `targets` | string[] | The tied issues' keys in the order proposed, each in the digest's queue and none twice. |
 | `settle` | `action` | string | Which change to propose, either `link` or `release`. |
-| `settle` | `target` | string | The item key of a stalled pickup in the digest's judgment backlog. |
+| `settle` | `target` | string | The item key of a stalled pickup, or for release only, a pickup-ended claim in the digest's judgment backlog. |
 | `settle` | `pr` | string or null | For a link, a pull request in the target's digest evidence, as `PR #<number>`. For a release, null. |
+| `retry-followup` | `target` | string | The failed follow-up in the digest, as `PR #<number>`. |
+| `retry-followup` | `record` | string | The failed follow-up's launch record from the digest. |
 | `cause` | `record` | string | The launch record of the run: one of the runs the digest lists as ended without a report (`unreported`). |
 | `cause` | `cause` | string | Why the run fell short: one of the causes listed below. |
 | `cause` | `summary` | string | What the run had done and where it stopped, with no secret, personal data or quoted output; it becomes the closing report's `concluded`. |

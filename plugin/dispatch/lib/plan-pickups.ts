@@ -58,6 +58,7 @@ import {
   batchQuestionForSibling,
   endedNeed,
   questionAsked,
+  recoverableClaimNeed,
 } from "./plan-pickup-questions.ts";
 import {
   conditionalRecords,
@@ -903,14 +904,14 @@ function stalledPickup(
     treeNote,
   ].filter((n): n is string => n !== null);
   const note = notes.length === 0 ? null : notes.join("; ");
-  const latest = input.launches
-    .filter(
-      (r) =>
-        r.record.action === "pickup" &&
-        (r.record.item === item.key ||
-          r.record.batchItems?.some((i) => i.key === item.key)),
-    )
-    .sort((a, b) => b.record.createdAt.localeCompare(a.record.createdAt))[0];
+  const ended = recoverableClaimNeed(
+    input.slug,
+    item,
+    latestPickupFor(item.key, input.launches),
+    note,
+  );
+  if (ended !== null) return ended;
+  const latest = pickupsOf(item.key, input.launches).at(-1);
   const wait =
     latest?.record.testLockWait === undefined ? "" : `; ${endedHow(latest)}`;
   const reason = `stalled pickup: in ${item.state} with no running session for ${minutes(idle)} (dispatch.stalled_after ${minutes(input.section.stalledAfterMs)}); a person settles it${note === null ? "" : `; ${note}`}${wait}`;

@@ -221,7 +221,8 @@ export function pickupHold(
   // A pass the tracker's rate limit stopped waits for the reset, then starts again.
   if (!lockWait && latest.result === "waits" && latest.waitsUntil !== undefined)
     return waitsHold(latest, latest.waitsUntil, nowMs);
-  if (stoppedOnWall(latest)) return { kind: "none" };
+  if (stoppedOnWall(latest) && !wasClaimed(latest.record, item))
+    return { kind: "none" };
   if (restartsAfterHostFault(latest, mine, item)) return { kind: "none" };
   return stoppedHold(latest, item, updatedAt, assignee);
 }

@@ -655,6 +655,7 @@ function backlogInput(
     labels: { hitl: labels.hitl, manualOps: labels.manualOps },
     station,
     judged,
+    remit: state.machine.steward?.remit ?? [],
     ...(state.root === undefined ? {} : { root: state.root }),
   };
 }
