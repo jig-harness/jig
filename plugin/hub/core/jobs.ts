@@ -61,6 +61,10 @@ export interface JobSpec {
 export interface StepResult<Progress extends JsonValue> {
   readonly progress: Progress;
   readonly done: boolean;
+  /** Release the lease after saving a partial chunk. */
+  readonly yield?: boolean;
+  /** Retain a completion checkpoint for the next scheduled run. */
+  readonly retainProgress?: boolean;
 }
 
 /**
@@ -113,6 +117,7 @@ export function runJob<Progress extends JsonValue, Code extends string>(
         job,
         holder,
         now,
+        ...(result.retainProgress ? { progress: result.progress } : {}),
       });
       if (!finished.ok) return finished;
       return finished.value.finished ? ok({ ran: true, steps }) : lost();
@@ -123,9 +128,14 @@ export function runJob<Progress extends JsonValue, Code extends string>(
       now,
       leaseMs,
       progress: result.progress,
+      ...(result.yield ? { release: true } : {}),
     });
     if (!saved.ok) return saved;
-    return saved.value.saved ? null : lost();
+    return saved.value.saved
+      ? result.yield
+        ? ok({ ran: true, steps })
+        : null
+      : lost();
   };
   return runUnit<JobRunAnswer, Code | JobFailureCode>(
     ports,

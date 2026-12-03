@@ -20,10 +20,12 @@ import {
   isNotNull,
   isNull,
   primaryKey,
+  sql,
   sqliteTable,
   text,
   uniqueIndex,
 } from "../../shared/vendor/drizzle.mjs";
+import type { GitHubReadHint } from "../core/webhook-operations.ts";
 
 /**
  * One read of a target at a time: the unit reading `target` through, and
@@ -226,6 +228,8 @@ export const webhookDeliveries = sqliteTable(
     bodyHash: text("body_hash").notNull(),
     issue: text("issue"),
     departure: integer("departure").notNull(),
+    hint: text("hint", { mode: "json" }).$type<GitHubReadHint>(),
+    sourceVersion: integer("source_version"),
   },
   (table) => [
     primaryKey({ columns: [table.partition, table.source, table.deliveryId] }),
@@ -411,6 +415,9 @@ export const worldFacts = sqliteTable(
   },
   (table) => [
     primaryKey({ columns: [table.partition, table.target, table.fact] }),
+    index("world_facts_by_head")
+      .on(table.partition, table.value)
+      .where(sql`${table.fact} = 'head'`),
   ],
 );
 

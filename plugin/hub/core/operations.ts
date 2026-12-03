@@ -109,13 +109,14 @@ export const saveJobProgress = operation<
     now: number;
     leaseMs: number;
     progress: JsonValue;
+    release?: boolean;
   },
   { saved: boolean }
 >("saveJobProgress", "change");
 
 /** Ends `holder`'s run of `job`: clears its progress and lease and records when it finished. */
 export const finishJob = operation<
-  { job: string; holder: string; now: number },
+  { job: string; holder: string; now: number; progress?: JsonValue },
   { finished: boolean }
 >("finishJob", "change");
 

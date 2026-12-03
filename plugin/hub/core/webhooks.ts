@@ -48,7 +48,6 @@ import type { Field } from "./observability.ts";
 import { DIRECTORY_PARTITION } from "./partitions.ts";
 import type { HubPorts } from "./ports.ts";
 import { codedResponse } from "./routes.ts";
-import type { JobHandler } from "./scheduling.ts";
 import type { HubRequest, HubResponse, RequestHandler } from "./serving.ts";
 import type { UnitContext } from "./unit.ts";
 import {
@@ -63,7 +62,9 @@ import {
 } from "./webhook-operations.ts";
 import {
   githubPartition,
+  githubReadHint,
   linearEvent,
+  linearPlacementVersion,
   linearSubject,
   linearTimestamp,
   type Payload,
@@ -82,8 +83,7 @@ const LINEAR_TIMESTAMP_SKEW_MS = 60_000;
 
 /**
  * The job that applies admitted deliveries to the world view. It is
- * registered and asked to run after each admission; its run applies
- * nothing yet, since the world view it would apply to has no tables.
+ * registered and asked to run after each admission.
  */
 export const APPLY_JOB = "webhooks:apply";
 
@@ -377,12 +377,16 @@ async function admitGithub(
     return ok(acknowledged(200, "ping", deliveryId));
   }
   const partition = githubPartition(payload);
-  const admitted = await ports.storage.run(
-    context,
-    partition,
-    admitDelivery,
-    await deliveryInput(intake, request, { text, deliveryId }, "github", event),
-  );
+  const admitted = await ports.storage.run(context, partition, admitDelivery, {
+    ...(await deliveryInput(
+      intake,
+      request,
+      { text, deliveryId },
+      "github",
+      event,
+    )),
+    hint: githubReadHint(payload, event),
+  });
   if (!admitted.ok)
     return unavailable(ports, context, "github", admitted.failure);
   const { admission, reread } = admitted.value;
@@ -465,16 +469,21 @@ async function admitLinear(
     "linear",
     linearEvent(verified.payload),
   );
-  // The queue filter (step 5) is decided in the transaction that writes
-  // it, so two deliveries for one issue never both act on a stale reading
-  // of whether the hub holds it. Deliveries arriving out of order (one
-  // sent before a move out arriving after it) are not told apart here:
-  // the reconciliation sweep corrects what that leaves.
+  const sourceVersion = linearPlacementVersion(verified.payload);
+  const removed =
+    verified.payload.type === "Issue" && verified.payload.action === "remove";
+  // The admission transaction decides whether the hub holds the issue
+  // and orders a departure against both copied and queued placements.
   const decided = await ports.storage.run(
     context,
     DIRECTORY_PARTITION,
     admitIssueDelivery,
-    { ...input, issue, place: placeOf(intake, team) },
+    {
+      ...input,
+      issue,
+      place: removed ? "elsewhere" : placeOf(intake, team),
+      ...(sourceVersion === undefined ? {} : { sourceVersion }),
+    },
   );
   if (!decided.ok)
     return unavailable(ports, context, "linear", decided.failure);
@@ -537,9 +546,4 @@ export function webhookRoutes(
       intakeHandler(ports, intake, source),
     ]),
   );
-}
-
-/** The apply job's handler: its run applies nothing, as `APPLY_JOB` says. */
-export function applyHandler(): JobHandler {
-  return async () => ok(undefined);
 }

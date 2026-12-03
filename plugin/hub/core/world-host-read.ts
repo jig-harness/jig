@@ -1,0 +1,340 @@
+import { ok, type Outcome } from "../../shared/outcome.ts";
+import {
+  FAILURE_CLASSES,
+  type FailureClass,
+  type OutboundFailure,
+} from "../../shared/outbound/failure.ts";
+import { hostJson } from "./host-enrollment.ts";
+import type { Authorized } from "./host-operations.ts";
+import { asObject } from "./host-wire.ts";
+import { readInFlightRead } from "./operations.ts";
+import {
+  DIRECTORY_PARTITION,
+  hostPartition,
+  parsePartition,
+  repositoryPartition,
+} from "./partitions.ts";
+import type { HubPorts } from "./ports.ts";
+import { codedResponse } from "./routes.ts";
+import type { HubResponse } from "./serving.ts";
+import type { UnitContext } from "./unit.ts";
+import { linearIssueId } from "./world-facts.ts";
+import {
+  issueTarget,
+  queueTarget,
+  readWorldTargets,
+  takeWorldRate,
+  type HeldTarget,
+  type TargetKind,
+} from "./world-operations.ts";
+import { withWorldReadLease } from "./world-read-lease.ts";
+import { persistWorldRead } from "./world-read-write.ts";
+import type { WorldReader } from "./world-reader.ts";
+import { ACTIVE_REPORT_MS, drift } from "./world-refresh.ts";
+import { stepWorldInventory } from "./world-inventory.ts";
+
+const MINUTE_MS = 60_000;
+const READS_PER_MINUTE = 30;
+const MAX_TARGETS = 50;
+const POLL_MS = 25;
+
+interface ReadTarget {
+  readonly partition: string;
+  readonly target: string;
+  readonly kind: TargetKind;
+  readonly queue?: string;
+  readonly inventory?: true;
+}
+
+type ReadPorts = Pick<HubPorts, "clock" | "storage" | "observability">;
+
+function linearTargetOf(input: Record<string, unknown>): ReadTarget | null {
+  const { id, queue } = input;
+  const identifier = /^[a-zA-Z0-9_-]{1,128}$/u;
+  if (typeof queue !== "string" || !identifier.test(queue)) return null;
+  const team = queue.toUpperCase();
+  const base = {
+    partition: DIRECTORY_PARTITION,
+    kind: "linear" as const,
+    queue: team,
+  };
+  if (input.kind === "queue")
+    return { ...base, target: queueTarget(team), inventory: true };
+  const canonical = linearIssueId(id);
+  return canonical === null
+    ? null
+    : { ...base, target: issueTarget(canonical) };
+}
+
+function targetOf(value: unknown): ReadTarget | null {
+  const input = asObject(value);
+  if (!input) return null;
+  if (input.kind === "linear" || input.kind === "queue")
+    return linearTargetOf(input);
+  if (typeof input.repository !== "string") return null;
+  const partition = repositoryPartition(input.repository.toLowerCase());
+  if (!parsePartition(partition).ok) return null;
+  if (input.kind === "repo") return { partition, target: "repo", kind: "repo" };
+  const pull = input.pull;
+  return input.kind === "pull" &&
+    typeof pull === "number" &&
+    Number.isSafeInteger(pull) &&
+    pull > 0
+    ? { partition, target: `pull:${pull}`, kind: "pull" }
+    : null;
+}
+
+function allowed(target: ReadTarget, auth: Authorized): boolean {
+  const partition = parsePartition(target.partition);
+  if (!partition.ok) return false;
+  return partition.value.kind === "repository"
+    ? auth.scope.repositories.includes(partition.value.repository)
+    : auth.scope.queues.some((queue) => queue.toUpperCase() === target.queue);
+}
+
+function visible(
+  target: ReadTarget,
+  held: HeldTarget | undefined,
+): HeldTarget | null {
+  if (!held) return null;
+  if (target.kind !== "linear") return held;
+  return !held.departed && held.scope === target.queue ? held : null;
+}
+
+interface ReadStatus {
+  readonly failure?: FailureClass;
+  readonly resetAt?: number;
+}
+
+interface ReadResult extends ReadStatus {
+  readonly copy: HeldTarget | null;
+}
+
+function refreshFailed({
+  code,
+  until,
+}: Pick<OutboundFailure, "code" | "until">): ReadStatus {
+  return {
+    failure: code,
+    ...(code === "rate-limited" && until !== undefined
+      ? { resetAt: until }
+      : {}),
+  };
+}
+
+function readResponse(
+  results: readonly Outcome<ReadResult>[],
+): Outcome<HubResponse> {
+  const targets: Array<HeldTarget | null> = [];
+  const resets: number[] = [];
+  const failures: { index: number; code: FailureClass; resetAt?: number }[] =
+    [];
+  for (const result of results) {
+    if (!result.ok) return result;
+    const { copy, failure, resetAt } = result.value;
+    if (failure !== undefined)
+      failures.push({
+        index: targets.length,
+        code: failure,
+        ...(resetAt === undefined ? {} : { resetAt }),
+      });
+    targets.push(copy);
+    if (resetAt !== undefined) resets.push(resetAt);
+  }
+  return ok(
+    hostJson({
+      targets,
+      ...(failures.length === 0 ? {} : { failures }),
+      ...(resets.length === 0 ? {} : { resetAt: Math.max(...resets) }),
+    }),
+  );
+}
+
+async function readQueue(
+  ports: ReadPorts,
+  reader: WorldReader,
+  context: UnitContext,
+  team: string,
+): Promise<Outcome<ReadStatus>> {
+  for (;;) {
+    const page = await stepWorldInventory(ports, reader, context, team);
+    if (!page.ok) {
+      const code = FAILURE_CLASSES.find(
+        (candidate) => candidate === page.failure.code,
+      );
+      if (code === undefined) return page;
+      const { failure } = page;
+      const until =
+        "until" in failure && typeof failure.until === "number"
+          ? failure.until
+          : undefined;
+      return ok(
+        refreshFailed(until === undefined ? { code } : { code, until }),
+      );
+    }
+    if (page.value.done) return ok({});
+  }
+}
+
+export function hostWorldReader(ports: ReadPorts, reader: WorldReader) {
+  async function one(
+    context: UnitContext,
+    host: string,
+    target: ReadTarget,
+    notOlderThan: number,
+  ): Promise<Outcome<ReadResult>> {
+    const { partition } = target;
+    const load = (unit: UnitContext) =>
+      ports.storage.run(unit, partition, readWorldTargets, {
+        targets: [target.target],
+        activeSince: Math.max(0, ports.clock.now() - ACTIVE_REPORT_MS),
+      });
+    const copied = (held: HeldTarget | undefined) => ({
+      copy: visible(target, held),
+    });
+    const currentCopy = async (
+      unit: UnitContext,
+      status: ReadStatus = {},
+    ): Promise<Outcome<ReadResult>> => {
+      const current = await load(unit);
+      return current.ok
+        ? ok({ ...copied(current.value[0]), ...status })
+        : current;
+    };
+    const fresh = (held: HeldTarget | undefined) =>
+      held?.confirmedAt != null && held.confirmedAt >= notOlderThan;
+    const first = await load(context);
+    if (!first.ok) return first;
+    const held = first.value[0];
+    if (fresh(held)) return ok(copied(held));
+
+    const attempt = await withWorldReadLease(
+      ports,
+      context,
+      partition,
+      target.target,
+      async (unit) => {
+        const current = await load(unit);
+        if (!current.ok) return current;
+        const latest = current.value[0];
+        if (fresh(latest)) return ok<ReadResult>(copied(latest));
+
+        const at = ports.clock.now();
+        const count = await ports.storage.run(
+          unit,
+          hostPartition(host),
+          takeWorldRate,
+          {
+            key: "read-through",
+            windowAt: Math.floor(at / MINUTE_MS) * MINUTE_MS,
+            cap: READS_PER_MINUTE,
+          },
+        );
+        if (!count.ok) return count;
+        if (!count.value.taken)
+          return ok<ReadResult>({
+            ...copied(latest),
+            ...refreshFailed({ code: "rate-limited" }),
+          });
+        if (target.inventory && target.queue !== undefined) {
+          const inventory = await readQueue(ports, reader, unit, target.queue);
+          if (!inventory.ok) return inventory;
+          return currentCopy(unit, inventory.value);
+        }
+        const answer = await reader.read(unit, {
+          partition,
+          target: target.target,
+          kind: target.kind,
+          active: latest?.active ?? false,
+          ...(latest === undefined ? {} : { held: latest }),
+        });
+        if (!answer.ok) return currentCopy(unit, refreshFailed(answer.failure));
+        const saved = await persistWorldRead(
+          ports,
+          unit,
+          partition,
+          target.target,
+          answer.value.writes,
+          { at, swept: false },
+        );
+        if (!saved.ok) return saved;
+        drift(ports, unit, partition, saved.value.changed.length);
+        return currentCopy(unit);
+      },
+    );
+    if (!attempt.ok) return attempt;
+    if (attempt.value.taken) return ok(attempt.value.value);
+
+    // A competing request or job already owns the read. Observe its result
+    // without spending this host's allowance or reissuing the upstream read.
+    while (
+      !context.signal.aborted &&
+      ports.clock.now() + POLL_MS < context.deadlineAt
+    ) {
+      const owners = await ports.storage.run(
+        context,
+        partition,
+        readInFlightRead,
+        { target: target.target },
+      );
+      if (!owners.ok) return owners;
+      if (owners.value === null || owners.value.deadlineAt <= ports.clock.now())
+        break;
+      await new Promise<void>((resume) => setTimeout(resume, POLL_MS));
+    }
+    const current = await currentCopy(context);
+    if (!current.ok) return current;
+    return fresh(current.value.copy ?? undefined)
+      ? current
+      : ok({ ...current.value, ...refreshFailed({ code: "unreachable" }) });
+  }
+
+  return async (
+    context: UnitContext,
+    auth: Authorized,
+    body: Record<string, unknown>,
+  ): Promise<Outcome<HubResponse>> => {
+    const { targets, notOlderThan } = body;
+    if (
+      !Array.isArray(targets) ||
+      targets.length > MAX_TARGETS ||
+      typeof notOlderThan !== "number" ||
+      !Number.isSafeInteger(notOlderThan) ||
+      notOlderThan < 0
+    ) {
+      return ok(
+        codedResponse(
+          400,
+          "invalid-read",
+          "read requires up to 50 targets and a confirmation time in epoch milliseconds",
+        ),
+      );
+    }
+    const parsed: ReadTarget[] = [];
+    for (const input of targets) {
+      const target = targetOf(input);
+      if (!target)
+        return ok(
+          codedResponse(
+            400,
+            "invalid-target",
+            "read targets must name a repository, pull request, Linear queue or Linear issue",
+          ),
+        );
+      if (!allowed(target, auth))
+        return ok(
+          codedResponse(
+            403,
+            "outside-scope",
+            "a requested target is outside the approved scope",
+          ),
+        );
+      parsed.push(target);
+    }
+    return readResponse(
+      await Promise.all(
+        parsed.map((target) => one(context, auth.host, target, notOlderThan)),
+      ),
+    );
+  };
+}

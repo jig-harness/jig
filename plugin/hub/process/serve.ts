@@ -20,6 +20,8 @@ import { attempt, failed, ok, type Outcome } from "../../shared/outcome.ts";
 import { currentIso } from "../../shared/time.ts";
 import { loadIdentity } from "../core/host-enrollment.ts";
 import { hostRoutes } from "../core/host-routes.ts";
+import { hostWorldReader } from "../core/world-host-read.ts";
+import { worldReader } from "../core/world-reader.ts";
 import { hubVersion } from "../host/version.ts";
 import { BACKUP_EVERY_MS, BACKUP_JOB, DATABASE_FILE } from "./backup.ts";
 import type { ObservabilityPort } from "../core/observability.ts";
@@ -33,7 +35,8 @@ import {
 import { REDRIVE_JOB, scheduleRedrive } from "../core/redrive.ts";
 import { TRIM_JOB, scheduleTrimming } from "../core/trimming.ts";
 import type { WebhookSource } from "../core/webhook-operations.ts";
-import { webhookRoutes } from "../core/webhooks.ts";
+import { APPLY_JOB, webhookRoutes } from "../core/webhooks.ts";
+import { scheduleWorldJobs } from "../core/world-scheduling.ts";
 import { runUnit, type UnitContext } from "../core/unit.ts";
 import { createStorage } from "../storage/storage.ts";
 import { JOB_NAMES } from "./jobs.ts";
@@ -191,6 +194,14 @@ async function armHubJobs(
 ): Promise<Outcome<void>> {
   const armed = await scheduling.start(context);
   if (!armed.ok) return armed;
+  const world = await scheduleWorldJobs(ports, context, names);
+  if (!world.ok) return world;
+  if (names.includes(APPLY_JOB)) {
+    const apply = await ports.scheduling.schedule(context, APPLY_JOB, {
+      everyMs: 10_000,
+    });
+    if (!apply.ok) return apply;
+  }
   if (names.includes(REDRIVE_JOB)) {
     const redrive = await scheduleRedrive(ports, context);
     if (!redrive.ok) return redrive;
@@ -225,9 +236,17 @@ export async function startHub(
   const sqlite = opened.value;
   const jobs = options.jobs ?? { module: HUB_JOBS, names: JOB_NAMES };
   const app = settings.webhookSources.github?.app ?? null;
-  const runner = workerRunner(file, jobs.module, {
+  const linear = settings.webhookSources.linear;
+  const outboundSetup = {
     app,
     uid: options.identity.uid,
+    ...(linear?.tokenFile === undefined
+      ? {}
+      : { linearTokenFile: linear.tokenFile }),
+  };
+  const runner = workerRunner(file, jobs.module, {
+    ...outboundSetup,
+    linearQueues: linear?.queues ?? [],
   });
   const observability = options.observability ?? processObservability();
   const base = {
@@ -259,8 +278,7 @@ export async function startHub(
   const ports: HubPorts = {
     ...base,
     outbound: outboundPort({
-      app,
-      uid: options.identity.uid,
+      ...outboundSetup,
       database: file,
     }),
     scheduling,
@@ -293,6 +311,10 @@ export async function startHub(
       ports,
       identity: identity.value,
       releaseAt: version.ok ? version.value.releaseAt : 0,
+      readWorld: hostWorldReader(
+        ports,
+        worldReader(ports, settings.webhookSources.linear?.queues ?? []),
+      ),
     }),
   };
   return listen(ports, {

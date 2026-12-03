@@ -9,20 +9,63 @@
  * hands the worker one of its own.
  */
 import { Defect, failed, ok, type Outcome } from "../../shared/outcome.ts";
+import {
+  APPLY_PARTITION_BATCH,
+  applyHandler,
+} from "../core/apply-deliveries.ts";
 import { DIRECTORY_PARTITION } from "../core/partitions.ts";
 import type { HubPorts } from "../core/ports.ts";
 import type { JobHandler } from "../core/scheduling.ts";
 import { REDRIVE_JOB, redriveHandler } from "../core/redrive.ts";
+import { markedHandler, MARKED_JOB } from "../core/world-marked.ts";
+import { worldReader } from "../core/world-reader.ts";
+import {
+  ACTIVE_JOB,
+  reconciliationHandler,
+  SWEEP_JOB,
+} from "../core/world-scheduling.ts";
+import type { UnitContext } from "../core/unit.ts";
 import { TRIM_JOB, trimmingHandler } from "../core/trimming.ts";
-import { APPLY_JOB, applyHandler } from "../core/webhooks.ts";
+import { APPLY_JOB } from "../core/webhooks.ts";
 import { sql } from "../../shared/vendor/drizzle.mjs";
 import { BACKUP_JOB, backupEnrollment } from "./backup.ts";
 import type { HubSqlite } from "./sqlite.ts";
+
+/** A bounded page of the partitions with admitted bodies left to apply. */
+function applyPartitions(
+  sqlite: HubSqlite,
+  context: UnitContext,
+  after: string,
+): Outcome<string[]> {
+  if (context.signal.aborted)
+    return failed("aborted", "apply partition listing stopped");
+  try {
+    const partitions = sqlite.db
+      .all<{ partition: string }>(
+        sql`select distinct partition from webhook_bodies where partition > ${after} and applied_at is null order by partition limit ${APPLY_PARTITION_BATCH}`,
+      )
+      .map((row) => row.partition);
+    return ok(partitions);
+  } catch (thrown) {
+    if (sqlite.classify(thrown) === "unavailable")
+      return failed(
+        "unavailable",
+        "cannot list partitions with unapplied webhook bodies",
+        thrown,
+      );
+    throw new Defect("listing partitions with unapplied webhook bodies threw", {
+      cause: thrown,
+    });
+  }
+}
 
 /** What the worker knows of the hub's setup beyond its ports. */
 export interface JobSetup {
   /** Whether a GitHub App is configured, which the redrive reads its delivery log as. */
   readonly githubApp: boolean;
+  readonly linearQueues?: readonly string[];
+  /** Whether inventory reads can sign in as the Linear application. */
+  readonly linearRead?: boolean;
 }
 
 /** What a module of jobs gives the worker and the scheduler. */
@@ -76,6 +119,9 @@ export const JOB_NAMES: readonly string[] = [
   BACKUP_JOB,
   APPLY_JOB,
   REDRIVE_JOB,
+  MARKED_JOB,
+  ACTIVE_JOB,
+  SWEEP_JOB,
 ];
 
 /**
@@ -92,6 +138,40 @@ const PARTITIONED = [
   "webhook_bodies",
 ];
 
+/** Repositories learned from webhook intake or from an existing world view. */
+function worldRepositories(
+  sqlite: HubSqlite,
+  context: UnitContext,
+  dueAt?: number,
+): Outcome<string[]> {
+  if (context.signal.aborted)
+    return failed("aborted", "partition listing stopped");
+  try {
+    return ok(
+      sqlite.db
+        .all<{ partition: string }>(
+          dueAt === undefined
+            ? sql`select partition from world_targets where partition like 'repo:%'
+          union select lower(partition) as partition from webhook_deliveries where partition like 'repo:%'
+          order by partition`
+            : sql`select distinct partition from world_targets
+          where partition like 'repo:%' and read_due_at <= ${dueAt} order by partition`,
+        )
+        .map(({ partition }) => partition.slice("repo:".length)),
+    );
+  } catch (thrown) {
+    if (sqlite.classify(thrown) === "unavailable")
+      return failed(
+        "unavailable",
+        "cannot list world-view repositories",
+        thrown,
+      );
+    throw new Defect("listing world-view repositories threw", {
+      cause: thrown,
+    });
+  }
+}
+
 /**
  * The jobs the worker runs. The process store discovers partitions for
  * trimming from the tables `PARTITIONED` names; a partition created after
@@ -103,7 +183,24 @@ export function jobHandlers(
   setup?: JobSetup,
 ): ReadonlyMap<string, JobHandler> {
   const jobSetup = setup ?? { githubApp: false };
+  const queues = jobSetup.linearQueues ?? [];
+  const reader = worldReader(ports, queues);
+  const repositories = (context: UnitContext) =>
+    worldRepositories(sqlite, context);
+  const world = {
+    github: jobSetup.githubApp,
+    queues: jobSetup.linearRead ? queues : [],
+    repositories,
+  };
   return new Map<string, JobHandler>([
+    [
+      MARKED_JOB,
+      markedHandler(ports, reader, (context) =>
+        worldRepositories(sqlite, context, ports.clock.now()),
+      ),
+    ],
+    [ACTIVE_JOB, reconciliationHandler(ports, reader, world, true)],
+    [SWEEP_JOB, reconciliationHandler(ports, reader, world, false)],
     [
       BACKUP_JOB,
       async (context) => {
@@ -112,7 +209,12 @@ export function jobHandlers(
         return backedUp.ok ? ok(undefined) : backedUp;
       },
     ],
-    [APPLY_JOB, applyHandler()],
+    [
+      APPLY_JOB,
+      applyHandler(ports, (context, after) =>
+        applyPartitions(sqlite, context, after),
+      ),
+    ],
     [REDRIVE_JOB, redriveHandler(ports, { configured: jobSetup.githubApp })],
     [
       TRIM_JOB,
