@@ -13,7 +13,9 @@
  * names none. A group is filled only when those areas carry exactly one of its
  * labels: none, or two that disagree, is no certainty, and nothing is guessed.
  * Labels are compared ignoring case, and the taxonomy's spelling is filed.
- * The size group is the size facet's, as the filing check reads it.
+ * The size group is the size facet's, as the filing check reads it. A
+ * required category is filled with each of its labels those areas carry,
+ * since an issue may carry several.
  */
 import { listed } from "../../../do-item/scripts/lib/tracker/facets/complete.ts";
 import {
@@ -22,9 +24,14 @@ import {
   loadCatalogFile,
 } from "../../../drive-pr/scripts/lib/change-areas-catalog.ts";
 import { changeAreasCatalogPath } from "../../../drive-pr/scripts/lib/overlay.ts";
-import type { Taxonomy } from "../../../file-issue/scripts/lib/taxonomy.ts";
+import type {
+  LabelCategory,
+  LabelGroup,
+  Taxonomy,
+} from "../../../file-issue/scripts/lib/taxonomy.ts";
 import {
-  missingGroups,
+  inCategory,
+  missingRequired,
   SIZE_GROUP,
 } from "../../../file-issue/scripts/lib/validate.ts";
 
@@ -33,14 +40,14 @@ export type CatalogSource =
   | { catalog: ChangeAreaCatalog }
   | { catalog: null; why: string };
 
-/** The required groups, the size group aside, an issue carrying only `label` has no label of. */
+/** The required groups and categories, the size group aside, an issue carrying only `label` has no label of. */
 export function unfilledGroups(
   label: string,
   taxonomy: Taxonomy | null,
 ): string[] {
   return taxonomy === null
     ? []
-    : missingGroups([label], taxonomy, [SIZE_GROUP]);
+    : missingRequired([label], taxonomy, [SIZE_GROUP]);
 }
 
 /** The file a finding is on, or why it is on none. */
@@ -59,12 +66,12 @@ export function entryLabels(
   taxonomy: Taxonomy | null,
   catalog: () => CatalogSource,
   present: string[] = [],
+  type?: string,
 ): { labels: string[] } | { why: string } {
   const initial = [...new Set([label, ...present])];
-  const missing =
-    taxonomy === null ? [] : missingGroups(initial, taxonomy, [SIZE_GROUP]);
+  const missing = taxonomy === null ? [] : lackedBy(initial, taxonomy, type);
   if (taxonomy === null || missing.length === 0) return { labels: initial };
-  const lacks = `it lacks a ${listed(missing)} label`;
+  const lacks = `it lacks ${article(missing[0])} ${listed(missing)} label`;
   if ("none" in file)
     return {
       why: `${lacks}, which is derived only from the file a review thread is on: ${file.none}`,
@@ -84,21 +91,106 @@ export function entryLabels(
   );
   const labels = initial;
   for (const id of missing) {
+    // A group takes exactly one label; a category takes each one the areas carry.
     const group = taxonomy.groups.find((g) => g.id === id);
-    const found = (group?.labels ?? []).filter((l) =>
-      projected.has(l.toLowerCase()),
-    );
-    if (found.length !== 1)
+    const category = taxonomy.categories.find((c) => c.id === id);
+    const found = carried(group, category, areas, source.catalog, projected);
+    const lacking = `it lacks ${article(id)} ${id} label`;
+    if (found.length === 0)
       return {
-        why:
-          found.length === 0
-            ? `it lacks a ${id} label: no area covering ${path} (${listed(areas)}) carries one`
-            : `it lacks a ${id} label: the areas covering ${path} carry more than one (${listed(found)})`,
+        why: `${lacking}: no area covering ${path} (${listed(areas)}) carries one`,
       };
-    labels.push(found[0] as string);
+    if (group && found.length > 1)
+      return {
+        why: `${lacking}: the areas covering ${path} carry more than one (${listed(found)})`,
+      };
+    labels.push(...found);
+    const unmet = addRequired(labels, category, projected);
+    if (unmet !== undefined)
+      return {
+        why: `${lacking}: it requires '${unmet}' beside it, which no area covering ${path} (${listed(areas)}) carries`,
+      };
   }
   return { labels };
 }
+
+/**
+ * Add to `labels` what `category`'s labels require beside them, where the
+ * areas carry it (`projected`); the first they do not carry, if any.
+ */
+function addRequired(
+  labels: string[],
+  category: LabelCategory | undefined,
+  projected: ReadonlySet<string>,
+): string | undefined {
+  for (const needed of category?.requires ?? []) {
+    if (labels.includes(needed)) continue;
+    if (!projected.has(needed.toLowerCase())) return needed;
+    labels.push(needed);
+  }
+  return undefined;
+}
+
+/**
+ * The required groups and categories, the size group aside, an issue carrying
+ * `labels` has no label of; `type`, which is filed as a facet and not as a
+ * label, can lift one by `not_required_on`.
+ */
+export function lackedBy(
+  labels: string[],
+  taxonomy: Taxonomy,
+  type?: string,
+): string[] {
+  return missingRequired(
+    labels,
+    taxonomy,
+    [SIZE_GROUP],
+    type === undefined ? labels : [...labels, type],
+  );
+}
+
+const article = (id: string | undefined): string =>
+  /^[aeiou]/i.test(id ?? "") ? "an" : "a";
+
+/** The labels of the group, or else of the category, that the areas carry. */
+function carried(
+  group: LabelGroup | undefined,
+  category: LabelCategory | undefined,
+  areas: string[],
+  catalog: ChangeAreaCatalog,
+  projected: ReadonlySet<string>,
+): string[] {
+  return group
+    ? group.labels.filter((l) => projected.has(l.toLowerCase()))
+    : projectedOf(category, areas, catalog);
+}
+
+/**
+ * The labels of `category` that `areas` carry, spelt as the taxonomy lists
+ * them; an open category's other labels take its prefix's spelling.
+ */
+function projectedOf(
+  category: LabelCategory | undefined,
+  areas: string[],
+  catalog: ChangeAreaCatalog,
+): string[] {
+  if (category === undefined) return [];
+  const spelt = areas
+    .flatMap((a) => catalog.get(a)?.trackerLabels ?? [])
+    .map(
+      (l) =>
+        category.labels.find((c) => c.toLowerCase() === l.toLowerCase()) ??
+        respelt(l, category.prefix),
+    )
+    .filter((l) => inCategory(l, category));
+  return [...new Set(spelt)];
+}
+
+/** `label` with `prefix` as the taxonomy spells it, where it begins with it. */
+const respelt = (label: string, prefix: string): string =>
+  label.toLowerCase().startsWith(prefix.toLowerCase())
+    ? prefix + label.slice(prefix.length)
+    : label;
 
 /** The consumer's change-area catalog (`drive.change_areas_catalog`), or why none is read. */
 export function configuredCatalog(): CatalogSource {

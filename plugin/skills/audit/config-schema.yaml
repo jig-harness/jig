@@ -1720,6 +1720,12 @@ fields:
     nullable: true
     read_by: [followup]
     since: 0.259.0
+  followup.release_item_labels:
+    type: list
+    items: string
+    nullable: true
+    read_by: [dispatch]
+    since: next
   followup.arms:
     type: list
     items:

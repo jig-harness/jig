@@ -1,7 +1,8 @@
 /**
  * The repository's `followup` section: `off`, the core arms it turns off,
- * `authority`, the acts it moves to a stricter level, and `arms`, its own
- * arms (`repo-arms.ts`). Read through the
+ * `authority`, the acts it moves to a stricter level, `arms`, its own
+ * arms (`repo-arms.ts`), and `release_item_labels`, the labels of the item
+ * filed for a release that owes its tag. Read through the
  * shared configuration reader, from the integration branch's committed
  * file when the clone has it, so a pull request's own change to the section
  * does not decide how its preview is followed up; the working tree's
@@ -28,13 +29,15 @@ import {
 } from "./authority.ts";
 
 /** The keys the section may hold. */
-const KEYS = ["off", "authority", "arms"];
+const KEYS = ["off", "authority", "arms", "release_item_labels"];
 
 export interface FollowupSettings {
   off: ArmId[];
   authority: Partial<Record<ActId, Level>>;
   /** The repository's own arms (`followup.arms`), checked. */
   arms: RepoArm[];
+  /** The labels the release tracker item is filed with. */
+  releaseItemLabels: string[];
 }
 
 type Invalid = Outcome<never, "config-invalid">;
@@ -122,13 +125,30 @@ function readLevel(
     : invalid(values, "followup.authority", problem);
 }
 
+function readLabels(
+  values: Record<string, unknown>,
+  raw: unknown,
+): Outcome<string[], "config-invalid"> {
+  if (raw === undefined || raw === null) return ok([]);
+  if (
+    !Array.isArray(raw) ||
+    !raw.every((l): l is string => typeof l === "string" && l.trim() !== "")
+  )
+    return invalid(
+      values,
+      "followup.release_item_labels",
+      "followup.release_item_labels must be a list of label names",
+    );
+  return ok(raw);
+}
+
 /** The `followup` section of merged configuration `values`, checked. */
 export function parseFollowupSettings(
   values: Record<string, unknown>,
 ): Outcome<FollowupSettings, "config-invalid"> {
   const section = values.followup;
   if (section === undefined || section === null)
-    return ok({ off: [], authority: {}, arms: [] });
+    return ok({ off: [], authority: {}, arms: [], releaseItemLabels: [] });
   if (!isMapping(section))
     return invalid(values, "followup", "followup must be a mapping");
   for (const key of Object.keys(section))
@@ -144,7 +164,14 @@ export function parseFollowupSettings(
   if (!authority.ok) return authority;
   const arms = parseRepoArms(values, section.arms);
   if (!arms.ok) return arms;
-  return ok({ off: off.value, authority: authority.value, arms: arms.value });
+  const labels = readLabels(values, section.release_item_labels);
+  if (!labels.ok) return labels;
+  return ok({
+    off: off.value,
+    authority: authority.value,
+    arms: arms.value,
+    releaseItemLabels: labels.value,
+  });
 }
 
 /** How to read a file at a revision: its text, `null` when the revision has no such file, `undefined` when the revision cannot be read. */

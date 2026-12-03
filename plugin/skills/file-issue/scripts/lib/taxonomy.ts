@@ -25,11 +25,14 @@
  *               expression matched against the whole slug), or both; it
  *               may set `max` and `recommended` (warnings) and `requires`
  *               (labels that must all be present whenever one of its labels is).
+ *               A category that is `required` needs at least one of its labels
+ *               on every issue, except one carrying a flag or type its
+ *               `not_required_on` lists, as a group does
  *               A category with `field_only: true` holds values the tracker
  *               keeps in a field it reads as labels (a Jira field behind
  *               `issue_tracker.jira.field_labels`), which are set on that
  *               field after filing and never written as labels: it may not
- *               be `recommended`, and no `requires` or `requires_category`
+ *               be `recommended` or `required`, and no `requires` or `requires_category`
  *               may name it or its labels, since a filing never carries them
  *
  * Every entry may also carry `notes`, and `color`: the colour its label shows
@@ -82,6 +85,8 @@ const ENTRY_KEYS: Record<string, string[]> = {
     "open",
     "max",
     "recommended",
+    "required",
+    "not_required_on",
     "requires",
     "field_only",
   ],
@@ -110,6 +115,10 @@ export interface LabelCategory {
   open: RegExp | null;
   max: number | null;
   recommended: boolean;
+  /** Every issue carries at least one of its labels. */
+  required: boolean;
+  /** Flags and types whose issues need no label of a required category. */
+  notRequiredOn: string[];
   requires: string[];
   /**
    * Its values live in a tracker field the adapter reads as labels and
@@ -311,9 +320,12 @@ function readFlag({ id, entry }: Entry, problems: string[]): LabelFlag {
   };
 }
 
-/** A group: its own fields and its labels' ids. */
-function readGroup({ id, entry }: Entry, problems: string[]): LabelGroup {
-  const what = `group '${id}'`;
+/** `required:` and `not_required_on:`, as a group or a category declares them. */
+function requirementFields(
+  what: string,
+  entry: Record<string, unknown>,
+  problems: string[],
+): { required: boolean; notRequiredOn: string[] } {
   const required = flagField(problems, what, entry, "required");
   const notRequiredOn = textValues(entry.not_required_on);
   if (notRequiredOn === undefined)
@@ -324,6 +336,13 @@ function readGroup({ id, entry }: Entry, problems: string[]): LabelGroup {
     problems.push(
       `${what} has 'not_required_on:' but is not 'required: true', so there is no requirement to lift`,
     );
+  return { required, notRequiredOn: notRequiredOn ?? [] };
+}
+
+/** A group: its own fields and its labels' ids. */
+function readGroup({ id, entry }: Entry, problems: string[]): LabelGroup {
+  const what = `group '${id}'`;
+  const { required, notRequiredOn } = requirementFields(what, entry, problems);
   let labels: string[] = [];
   if (!Array.isArray(entry.labels) || entry.labels.length === 0)
     problems.push(`${what} declares no 'labels:' (must be a non-empty list)`);
@@ -332,7 +351,7 @@ function readGroup({ id, entry }: Entry, problems: string[]): LabelGroup {
     problems.push(...read.problems);
     labels = read.entries.map((e) => e.id);
   }
-  return { id, required, notRequiredOn: notRequiredOn ?? [], labels };
+  return { id, required, notRequiredOn, labels };
 }
 
 /** A category's closed labels, by full name. */
@@ -391,6 +410,19 @@ function maxField(what: string, value: unknown, problems: string[]) {
   return null;
 }
 
+/** What a field-only category may not also be: a filing never carries its labels. */
+function fieldOnlyConflicts(
+  what: string,
+  rules: Record<"recommended" | "required", boolean>,
+): string[] {
+  return (["recommended", "required"] as const)
+    .filter((rule) => rules[rule])
+    .map(
+      (rule) =>
+        `${what} is 'field_only: true' and '${rule}: true' (its values are set on the tracker field after filing, so a filing never carries one)`,
+    );
+}
+
 /** A category: its prefix, its closed labels by full name, and its rules. */
 function readCategory(read: Entry, problems: string[]): LabelCategory {
   const { id, entry } = read;
@@ -408,9 +440,13 @@ function readCategory(read: Entry, problems: string[]): LabelCategory {
     );
   const recommended = flagField(problems, what, entry, "recommended");
   const fieldOnly = flagField(problems, what, entry, "field_only");
-  if (fieldOnly && recommended)
+  const requirement = requirementFields(what, entry, problems);
+  if (fieldOnly)
     problems.push(
-      `${what} is 'field_only: true' and 'recommended: true' (its values are set on the tracker field after filing, so a filing never carries one)`,
+      ...fieldOnlyConflicts(what, {
+        recommended,
+        required: requirement.required,
+      }),
     );
   return {
     id,
@@ -419,6 +455,7 @@ function readCategory(read: Entry, problems: string[]): LabelCategory {
     open,
     max: maxField(what, entry.max, problems),
     recommended,
+    ...requirement,
     requires: texts(problems, what, entry, "requires"),
     fieldOnly,
   };
@@ -563,6 +600,22 @@ function referenceProblems(
   ];
 }
 
+/** Each `not_required_on` id that names neither a flag nor a type. */
+function liftProblems(
+  kind: "group" | "category",
+  families: Array<{ id: string; notRequiredOn: string[] }>,
+  liftIds: ReadonlySet<string>,
+): string[] {
+  return families.flatMap((family) =>
+    family.notRequiredOn
+      .filter((id) => !liftIds.has(id))
+      .map(
+        (id) =>
+          `${kind} '${family.id}' is not required on '${id}', which is neither a flag nor a type of this taxonomy`,
+      ),
+  );
+}
+
 /** Every problem in a parsed taxonomy, and the taxonomy when there are none. */
 export function lintTaxonomy(doc: unknown): TaxonomyLint {
   const count: Record<string, number> = {};
@@ -622,12 +675,10 @@ export function lintTaxonomy(doc: unknown): TaxonomyLint {
   // A group's requirement is lifted on a flag or on a type: an epic kept as
   // an issue type has no flag to lift it on.
   const liftIds = new Set([...ids("flags"), ...ids("types")]);
-  for (const g of groups)
-    for (const id of g.notRequiredOn)
-      if (!liftIds.has(id))
-        problems.push(
-          `group '${g.id}' is not required on '${id}', which is neither a flag nor a type of this taxonomy`,
-        );
+  problems.push(
+    ...liftProblems("group", groups, liftIds),
+    ...liftProblems("category", categories, liftIds),
+  );
   return {
     count,
     problems,

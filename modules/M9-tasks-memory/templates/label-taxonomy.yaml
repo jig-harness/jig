@@ -73,6 +73,11 @@
 #                `[a-z]+` accepts `flaky` and refuses `Foo bar`
 #   max          optional positive integer; more labels than this warn
 #   recommended  optional, default false; true: an issue with none warns
+#   required     optional, default false; true: every issue carries at least
+#                one of its labels. A tool older than the key refuses the
+#                file, so add it once every machine that files reads it
+#   not_required_on  optional, with `required: true`; flag or type ids whose
+#                issues need none
 #   requires     optional; label names that must all be present whenever a
 #                label of this category is (a facet and its umbrella)
 #   field_only   optional, default false; true: the category's values live in
@@ -80,9 +85,9 @@
 #                The label validator knows its labels, warns that each is set
 #                on the field after filing, and leaves them out of the labels
 #                an issue is filed with. A field-only category is never
-#                `recommended`, and no `requires` or `requires_category` may
-#                name it or its labels. See the module's mappings.md for
-#                tracker-specific examples.
+#                `recommended` or `required`, and no `requires` or
+#                `requires_category` may name it or its labels. See the
+#                module's mappings.md for tracker-specific examples.
 #
 # Labels carry durable classification only, never mutable operational state.
 # "This item will need a step a person performs outside the code" is a flag:

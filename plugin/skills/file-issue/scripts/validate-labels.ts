@@ -402,10 +402,10 @@ export function placementMayChangeInvalidity(
 ): boolean {
   const epic = parseTrackerLabels(readConfig()).epic;
   return (
-    taxonomy.groups.some(
-      (group) =>
-        initial.missing.includes(group.id) &&
-        group.notRequiredOn.includes(epic),
+    [...taxonomy.groups, ...taxonomy.categories].some(
+      (family) =>
+        initial.missing.includes(family.id) &&
+        family.notRequiredOn.includes(epic),
     ) ||
     taxonomy.categories.some(
       (category) =>

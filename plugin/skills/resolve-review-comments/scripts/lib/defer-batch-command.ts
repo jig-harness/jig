@@ -14,14 +14,10 @@ import {
 } from "../../../do-item/scripts/lib/tracker/config.ts";
 import { readTaxonomy } from "../../../do-item/scripts/lib/tracker/facets/complete.ts";
 import { openTracker } from "../../../do-item/scripts/lib/tracker/index.ts";
-import {
-  missingGroups,
-  SIZE_GROUP,
-  validateLabels,
-} from "../../../file-issue/scripts/lib/validate.ts";
+import { validateLabels } from "../../../file-issue/scripts/lib/validate.ts";
 import { entryFacets, identityLine, textLine } from "../file-deferred.ts";
 import { recordedError, recordedShapeError } from "../defer-in-pr.ts";
-import { configuredCatalog, entryLabels } from "./deferred-labels.ts";
+import { configuredCatalog, entryLabels, lackedBy } from "./deferred-labels.ts";
 import { deferredEntries, withDeferredEntry } from "./deferred-section.ts";
 import { fileDriveDeferral } from "./drive-deferral.ts";
 import { ghPrBodyForge } from "./pr-body.ts";
@@ -144,6 +140,7 @@ async function filingLabels(
   review: Review,
   origin: { labels: string[] } | null,
   forge: ReturnType<typeof ghPrBodyForge>,
+  type: string,
 ): Promise<string[]> {
   const prefixes = review.taxonomy?.context_prefixes ?? [
     "agent:",
@@ -170,10 +167,7 @@ async function filingLabels(
       ...(repoLabel && labelDeclared ? [repoLabel] : []),
     ]),
   ];
-  if (
-    taxonomy === null ||
-    missingGroups(labels, taxonomy, [SIZE_GROUP]).length === 0
-  )
+  if (taxonomy === null || lackedBy(labels, taxonomy, type).length === 0)
     return labels;
   const path = a["thread-url"]
     ? (await forge.threadPaths(a.pr)).get(a.source)
@@ -184,6 +178,7 @@ async function filingLabels(
     taxonomy,
     configuredCatalog,
     labels,
+    type,
   );
   if ("why" in derived) throw new JigError("deferral", derived.why);
   return [...new Set([...labels, ...derived.labels])];
@@ -256,7 +251,14 @@ async function fileBatch(
     category: a.category,
     priority: facets.priority ?? 3,
     size: facets.size,
-    labels: await filingLabels(a, config, review, origin, forge),
+    labels: await filingLabels(
+      a,
+      config,
+      review,
+      origin,
+      forge,
+      facets.type ?? a.type,
+    ),
     ...(taxonomy === null
       ? {}
       : {
