@@ -68,7 +68,9 @@ export const WORLD_SAMPLES: Record<string, readonly WorldSample[]> = {
       // Three flags, the placement read, three stamps, the mark and the
       // placement a departure's listing row takes.
       ...times(9, TARGET_KEY),
-      // The purge, the held facts and the replacement's delete.
+      // The newest erased, the purge, the held facts and the replacement's
+      // delete.
+      FACTS_KEY,
       FACTS_KEY,
       FACTS_KEY,
       "world_facts USING INDEX sqlite_autoindex_world_facts_1 (partition=? AND target=?)",

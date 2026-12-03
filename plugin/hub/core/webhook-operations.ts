@@ -76,6 +76,8 @@ export type IssuePlace = "served" | "elsewhere" | "unnamed";
  *   kept for the issue and every fact the world view holds of it is
  *   cleared. A fact comes back only with a version after the departure's
  *   `receivedAt` and after every version cleared, or by a read begun since.
+ *   That time never moves back, and holds for an issue the world view had
+ *   no target of.
  * - `unnamed` and held: admitted with its body, since naming no queue says
  *   nothing of a move.
  */

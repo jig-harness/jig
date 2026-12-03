@@ -19,7 +19,7 @@ import {
   DIRECTORY_PARTITION,
   repositoryPartition,
 } from "../../core/partitions.ts";
-import type { StoragePort } from "../../core/storage.ts";
+import type { StorageOperation, StoragePort } from "../../core/storage.ts";
 import type { UnitContext } from "../../core/unit.ts";
 import {
   issueTarget,
@@ -72,6 +72,50 @@ const ISSUE_DELIVERY = (
   place,
 });
 
+/** One issue's admissions, writes and held facts. */
+function issueCopy(storage: StoragePort) {
+  const target = issueTarget("issue-1");
+  const run = async <Input, Result>(
+    op: StorageOperation<Input, Result>,
+    input: Input,
+  ): Promise<Result> =>
+    value(await storage.run(context(), DIRECTORY_PARTITION, op, input));
+  return {
+    admit: (deliveryId: string, place: "served" | "elsewhere") =>
+      run(admitIssueDelivery, ISSUE_DELIVERY(deliveryId, "issue-1", place)),
+    write: (change: {
+      version?: number;
+      title?: string;
+      departed?: boolean;
+      placedAt?: number;
+    }) => {
+      const { version = 0, title, departed, placedAt = 0 } = change;
+      return run(writeWorld, {
+        writes: [
+          {
+            target,
+            kind: "linear",
+            facts:
+              title === undefined
+                ? []
+                : [{ fact: "title", value: title, version }],
+            ...(departed === undefined
+              ? {}
+              : {
+                  placement: { departed, scope: "ENG", version: placedAt },
+                }),
+          },
+        ],
+        now: T0,
+        read: null,
+        applied: [],
+      });
+    },
+    facts: async () =>
+      (await run(readWorldTargets, { targets: [target] }))[0]?.facts,
+  };
+}
+
 /** One sample per webhook operation; an upsert or insert by its key shows no plan. */
 export const WEBHOOK_SAMPLES: Record<string, readonly WebhookSample[]> = {
   takeWebhookSlot: [
@@ -100,8 +144,7 @@ export const WEBHOOK_SAMPLES: Record<string, readonly WebhookSample[]> = {
         ISSUE_BODIES,
         "world_targets USING INDEX sqlite_autoindex_world_targets_1 (partition=? AND target=?)",
         ISSUE_BODIES,
-        // The departure forgets the copy: is there one, then its fact rows.
-        "world_targets USING INDEX sqlite_autoindex_world_targets_1 (partition=? AND target=?)",
+        // The departure erases the copy's fact rows.
         "world_facts USING INDEX sqlite_autoindex_world_facts_1 (partition=? AND target=?)",
         "world_facts USING INDEX sqlite_autoindex_world_facts_1 (partition=? AND target=?)",
         DELIVERY_KEY,
@@ -419,6 +462,26 @@ export function webhookContract(store: () => { storage: StoragePort }): void {
       expect(await facts()).toEqual({});
       await write(T0 + 1, "back");
       expect((await facts())?.title?.value).toBe("back");
+    });
+
+    test("a departure of an issue held only by a body keeps later-written older facts out", async () => {
+      const { admit, write, facts } = issueCopy(store().storage);
+      await admit("w-1", "served");
+      await admit("w-2", "elsewhere");
+      await write({ version: T0 - 5, title: "older than the departure" });
+      expect(await facts()).toEqual({});
+      await write({ version: T0 + 1, title: "back" });
+      expect((await facts())?.title?.value).toBe("back");
+    });
+
+    test("applying a departure keeps the time its admission set", async () => {
+      const { admit, write, facts } = issueCopy(store().storage);
+      await write({ version: T0 - 10, title: "copied" });
+      await admit("w-1", "elsewhere");
+      await write({ departed: true, placedAt: T0 - 20 });
+      await write({ departed: false, placedAt: T0 - 15 });
+      await write({ version: T0 - 5, title: "older than the departure" });
+      expect(await facts()).toEqual({});
     });
 
     test("the redrive mark moves only forward", async () => {

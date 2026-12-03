@@ -24,6 +24,7 @@ import {
 import type { JsonValue } from "../core/operations.ts";
 import {
   type FactWrite,
+  type TargetKind,
   type TargetWrite,
   writeWorld,
 } from "../core/world-operations.ts";
@@ -207,11 +208,67 @@ function listingStatement(
 }
 
 /**
- * Forgets what the copy holds of `target`'s content, for a departure admitted
- * at `at` and not yet applied: every fact row goes, and one listing row keeps
- * the time nothing held before may come back from, which is `at` or the newest
- * version or drop among them, whichever is later. A target the copy does not
- * hold is left alone.
+ * Removes every fact row of `target`, keeping one listing row at the latest
+ * of `atLeast` and every version or drop among them: nothing held before then
+ * may come back. That time never moves back. Run `erased` before `purge`.
+ */
+function erasure(
+  db: HubDatabase,
+  partition: string,
+  target: string,
+  atLeast: number | SQL<number>,
+  now: number,
+) {
+  const newest = sql<number>`(select max(max(${worldFacts.version}, coalesce(${worldFacts.droppedAt}, 0))) from ${worldFacts} where ${worldFacts.partition} = ${partition} and ${worldFacts.target} = ${target})`;
+  return {
+    erased: listingStatement(
+      db,
+      partition,
+      target,
+      "",
+      sql<number>`max(${atLeast}, coalesce(${newest}, 0))`,
+      now,
+    ),
+    purge: db
+      .delete(worldFacts)
+      .where(
+        and(
+          eq(worldFacts.partition, partition),
+          eq(worldFacts.target, target),
+          sql`${worldFacts.fact} <> ${LISTED}`,
+        ),
+      )
+      .returning({ fact: worldFacts.fact, droppedAt: worldFacts.droppedAt })
+      .prepare(),
+  };
+}
+
+/** A target as the copy first holds it. */
+const newTarget = (
+  partition: string,
+  target: string,
+  kind: TargetKind,
+  copiedAt: number,
+) => ({
+  partition,
+  target,
+  kind,
+  open: 1,
+  openVersion: 0,
+  driveLabel: 0,
+  driveLabelVersion: 0,
+  departed: 0,
+  placementVersion: 0,
+  readMinuteAt: 0,
+  readsInMinute: 0,
+  copiedAt,
+});
+
+/**
+ * Forgets what the copy holds of an issue's content, for a departure admitted
+ * at `at` and not yet applied: its facts are erased as of `at`. An issue the
+ * copy holds no target of gets one, so a write that comes later is judged
+ * against that time too, and a sweep begun before `at` spares it.
  */
 export function forgetContent(
   db: HubDatabase,
@@ -219,33 +276,21 @@ export function forgetContent(
   target: string,
   at: number,
 ) {
-  const facts = and(
-    eq(worldFacts.partition, partition),
-    eq(worldFacts.target, target),
-  );
-  const held = db
-    .select({ target: worldTargets.target })
-    .from(worldTargets)
-    .where(ofTarget(partition, target))
+  const stamped = db
+    .insert(worldTargets)
+    .values(newTarget(partition, target, "linear", at))
+    .onConflictDoUpdate({
+      target: [worldTargets.partition, worldTargets.target],
+      set: { copiedAt: sql`max(${worldTargets.copiedAt}, ${at})` },
+    })
     .prepare();
-  const erased = listingStatement(
-    db,
-    partition,
-    target,
-    "",
-    sql<number>`max(${at}, coalesce((select max(max(${worldFacts.version}, coalesce(${worldFacts.droppedAt}, 0))) from ${worldFacts} where ${worldFacts.partition} = ${partition} and ${worldFacts.target} = ${target}), 0))`,
-    at,
-  );
-  const purge = db
-    .delete(worldFacts)
-    .where(and(facts, sql`${worldFacts.fact} <> ${LISTED}`))
-    .prepare();
+  const { erased, purge } = erasure(db, partition, target, at, at);
   return {
-    statements: [held, erased, purge],
+    statements: [stamped, erased, purge],
     run: () => {
-      if (held.all().length === 0) return;
+      stamped.run();
       erased.run();
-      purge.run();
+      purge.all();
     },
   };
 }
@@ -300,20 +345,7 @@ function targetStatements(
   return {
     ensure: db
       .insert(worldTargets)
-      .values({
-        partition,
-        target,
-        kind: write.kind,
-        open: 1,
-        openVersion: 0,
-        driveLabel: 0,
-        driveLabelVersion: 0,
-        departed: 0,
-        placementVersion: 0,
-        readMinuteAt: 0,
-        readsInMinute: 0,
-        copiedAt: now,
-      })
+      .values(newTarget(partition, target, write.kind, now))
       .onConflictDoNothing()
       .prepare(),
     flags: flagStatements(db, partition, write, read !== null),
@@ -321,11 +353,6 @@ function targetStatements(
       .select({ departed: worldTargets.departed })
       .from(worldTargets)
       .where(ofTarget(partition, target))
-      .prepare(),
-    purge: db
-      .delete(worldFacts)
-      .where(facts)
-      .returning({ fact: worldFacts.fact, droppedAt: worldFacts.droppedAt })
       .prepare(),
     held: db
       .select({
@@ -339,11 +366,10 @@ function targetStatements(
       .where(facts)
       .prepare(),
     // A departure erases every fact held as of its placement.
-    erased: listingStatement(
+    ...erasure(
       db,
       partition,
       target,
-      "",
       sql<number>`(select ${worldTargets.placementVersion} from ${worldTargets} where ${worldTargets.partition} = ${partition} and ${worldTargets.target} = ${target})`,
       now,
     ),
@@ -514,11 +540,11 @@ function placeFacts(
 
 /** Removes a departed target's facts, keeping when it erased them. */
 function eraseFacts(statements: TargetStatements) {
+  statements.erased.run();
   const changed = statements.purge
     .all()
     .filter((row) => row.droppedAt === null)
     .map((row) => row.fact);
-  statements.erased.run();
   return { changed, written: false, conflict: false, stale: false };
 }
 
@@ -612,8 +638,8 @@ export const writeWorldImpl = implement(
             s.ensure,
             ...s.flags,
             s.placed,
-            s.purge,
             s.erased,
+            s.purge,
             s.held,
             ...s.puts,
             s.drop,
