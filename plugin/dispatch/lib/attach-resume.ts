@@ -41,6 +41,12 @@ export function resumeLine(facts: ResumeFacts): string {
   const session = resumeSession(facts);
   if (session === null)
     return `The ${harness.label} session recorded no id, so it cannot be resumed; its worktree is ${tree}`;
+  // An OpenCode provider launch is pinned with a credential resolved only for
+  // its supervised launch.  A printed command cannot safely reconstruct that
+  // environment, so do not accidentally resume it with a person's endpoint
+  // or login.
+  if (record.vendor === "opencode")
+    return `The OpenCode session cannot be resumed from a printed command because its provider-pinned launch environment is not available; its worktree is ${tree}`;
   const cd = `cd ${shellQuote(tree)}`;
   const resume = harness.resumeCommand(session).map(shellQuote).join(" ");
   const vars = Object.entries(

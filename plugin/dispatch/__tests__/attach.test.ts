@@ -771,6 +771,12 @@ describe("the resume line", () => {
       "The Codex session recorded no id, so it cannot be resumed; its worktree is /w",
     );
   });
+
+  it("refuses to print an OpenCode provider resume without its pinned environment", () => {
+    expect(
+      resumeLine(facts({ vendor: "opencode", sessionId: "ses_12345678" })),
+    ).toContain("provider-pinned launch environment is not available");
+  });
 });
 
 describe("a run's target address", () => {

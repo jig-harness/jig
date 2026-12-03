@@ -85,14 +85,25 @@ type ProviderRecord = LaunchRecord & {
 function costOf(
   record: ProviderRecord,
   account: MachineAccount | undefined,
-  ran: Pick<Ran, "head">,
+  ran: Pick<Ran, "head" | "output">,
   root: string,
 ): { usage: PassUsage | null; cost: PassCost } {
   const provider = account?.provider;
-  const usage = launchUsage(
+  let usage = launchUsage(
     record,
     launchSessions(record, printedSession(record, ran), root),
   );
+  // OpenCode does not write a transcript file. Its JSON event stream is the
+  // authoritative per-pass usage record, retained by the stage wrapper.
+  if (
+    usage === null &&
+    record.vendor === "opencode" &&
+    ran.output !== undefined
+  ) {
+    const harness = harnessNamed(record.vendor);
+    const read = harness?.usage(ran.output);
+    usage = read?.ok === true ? read.value : null;
+  }
   const billing = provider?.billing ?? "pay-per-token";
   return { usage, cost: passCost(usage, billing, provider?.models ?? null) };
 }
@@ -138,7 +149,7 @@ function sayOverCeiling(
 function settleCost(
   record: ProviderRecord,
   account: MachineAccount | undefined,
-  ran: Pick<Ran, "head">,
+  ran: Pick<Ran, "head" | "output">,
   at: { nowMs: number; root: string },
 ): void {
   const { nowMs } = at;
@@ -169,13 +180,14 @@ function settleCost(
   sayOverCeiling(record, account, cost);
 }
 
-/** The provider's refusal a failed pass of the wrapper's own printed; `null` for a drive, a pass that succeeded, or no refusal. */
+/** The provider's refusal a failed pass printed; a drive normally reads its own transcript, while OpenCode supplies the event stream to its wrapper. */
 function ownPassRefusal(
   record: LaunchRecord,
   ran: Pick<Ran, "code" | "output" | "errors">,
   nowMs: number,
 ) {
-  if (isDrive(record) || ran.code === null || ran.code === 0) return null;
+  if (ran.code === null || ran.code === 0) return null;
+  if (isDrive(record) && record.vendor !== "opencode") return null;
   return classifyProviderRefusal(
     `${ran.output ?? ""}\n${ran.errors ?? ""}`,
     nowMs,

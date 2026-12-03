@@ -24,3 +24,15 @@ test("ignores a bare prefix", () => {
   tail.end();
   expect(tail.question).toBe("");
 });
+
+test("reads a question from an OpenCode text event", () => {
+  const tail = new QuestionTail("Question:", 80);
+  tail.write(
+    Buffer.from(
+      JSON.stringify({ type: "text", part: { text: "Question: continue?" } }) +
+        "\n",
+    ),
+  );
+  tail.end();
+  expect(tail.question).toBe("Question: continue?");
+});

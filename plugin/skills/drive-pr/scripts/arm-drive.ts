@@ -444,13 +444,17 @@ async function recordTab(
   for (const line of closed) console.error(`arm-drive.ts: ${line}`);
 }
 
-/** Only the dispatcher's recorded process pickup hands its drive back. */
+/** Only the dispatcher's recorded pickup hands its drive back. */
 function pickupRuntime(env: ArmInputs["env"]): boolean | string {
   const id = launchOf(env);
   if (id === null || !isRecordId(id)) return false;
   const found = readLaunch(id);
   if (!found.ok) return found.failure.reason;
-  return found.value?.action === "pickup" && found.value.runtime === "process";
+  // A drive started beneath a supervised pickup is otherwise in that
+  // pickup's process group and is killed when the pickup exits.  Hand every
+  // dispatcher pickup (including OpenCode) to the dispatcher's separately
+  // supervised drive runtime instead.
+  return found.value?.action === "pickup";
 }
 
 async function main(): Promise<number> {
