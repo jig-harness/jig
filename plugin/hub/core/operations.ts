@@ -130,7 +130,7 @@ export const readJob = operation<{ job: string }, JobLease | null>(
  * (a time) is before `before`, oldest first; the trimming job calls it
  * until it deletes fewer than `limit`. A table or column no retention rule
  * may trim is refused. `webhook_bodies` by `received_at` deletes only the
- * rows that hold no body.
+ * rows that hold no body and owe no apply.
  */
 export const trimExpired = operation<
   { table: string; column: string; before: number; limit: number },

@@ -48,6 +48,12 @@ import {
   WEBHOOK_TRIM_SAMPLES,
   webhookContract,
 } from "./contract-webhooks.ts";
+import {
+  WORLD_SAMPLES,
+  WORLD_TRIM_SAMPLES,
+  worldContract,
+} from "./contract-world.ts";
+import * as worldOperations from "../../core/world-operations.ts";
 
 /** One opened store: its storage, and how a worker thread opens it again. */
 export interface StorageHarness {
@@ -240,14 +246,20 @@ const SAMPLES: Record<string, readonly Sample[]> = {
       ],
     },
     ...WEBHOOK_TRIM_SAMPLES,
+    ...WORLD_TRIM_SAMPLES,
   ],
   ...WEBHOOK_SAMPLES,
+  ...WORLD_SAMPLES,
 };
 
 /** Every storage operation `core/operations.ts` declares. */
 function declaredOperations(): StorageOperation<unknown, unknown>[] {
   return (
-    Object.values({ ...operations, ...hostOperations }) as unknown[]
+    Object.values({
+      ...operations,
+      ...hostOperations,
+      ...worldOperations,
+    }) as unknown[]
   ).filter(
     (value): value is StorageOperation<unknown, unknown> =>
       typeof value === "object" &&
@@ -282,6 +294,7 @@ export function storageContract(
     };
 
     webhookContract(store);
+    worldContract(store);
 
     describe("the operations it holds", () => {
       test("every operation the core declares, and a sample of each", () => {
