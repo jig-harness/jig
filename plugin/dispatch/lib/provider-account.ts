@@ -48,6 +48,8 @@
 import { createHash } from "node:crypto";
 import { homedir } from "node:os";
 import { join } from "node:path";
+import { harnessNamed } from "../../shared/agent-harness/index.ts";
+import { MODEL_TOKEN_PATTERN } from "../../skills/do-item/scripts/lib/routing-fields.ts";
 import { isMapping } from "../../shared/config-layers.ts";
 import { maskCredentialShapes } from "../../shared/credentials.ts";
 import { ok } from "../../shared/outcome.ts";
@@ -150,6 +152,8 @@ export interface ProviderAccount {
   billing: Billing;
   /** Decimal US dollars as strings; `null` for a flat-rate plan. */
   spendCap: { daily: string; perRun: string | null; timezone: string } | null;
+  /** The account's default model, where configured. */
+  model?: string;
   /** The models it may run; `null` for any model the harness accepts. */
   models: ProviderModel[] | null;
 }
@@ -217,6 +221,7 @@ const PROVIDER_KEYS = [
   "credential",
   "billing",
   "spend_cap",
+  "model",
   "models",
   "config_dir",
   "max_per_account",
@@ -534,6 +539,37 @@ function model(entry: unknown, at: string): Checked<ProviderModel> {
   );
 }
 
+function defaultModel(
+  value: unknown,
+  where: string,
+  harness: Harness,
+  provider: string,
+): Checked<string | undefined> {
+  if (value === undefined) return ok(undefined);
+  const field = `${where}.model`;
+  if (
+    typeof value !== "string" ||
+    value.trim() !== value ||
+    !MODEL_TOKEN_PATTERN.test(value)
+  )
+    return invalid(`${field} must be a non-empty model identifier`);
+  const parseProviderModel = harnessNamed(
+    HARNESS_VENDOR[harness],
+  )?.parseProviderModel;
+  if (parseProviderModel !== undefined) {
+    const named = parseProviderModel(value);
+    if (named === null)
+      return invalid(
+        `${field} must be <provider>/<model> with an optional #<variant>`,
+      );
+    if (named.provider !== provider)
+      return invalid(
+        `${field}'s provider prefix must match provider ${provider}`,
+      );
+  }
+  return ok(value);
+}
+
 function models(
   value: unknown,
   where: string,
@@ -598,6 +634,13 @@ function providerFields(
   if (!billed.ok) return billed;
   const cap = spendCap(value.spend_cap, where, billed.value);
   if (!cap.ok) return cap;
+  const chosen = defaultModel(
+    value.model,
+    where,
+    program.value,
+    provider.value,
+  );
+  if (!chosen.ok) return chosen;
   const allowed = models(value.models, where);
   if (!allowed.ok) return allowed;
   return ok({
@@ -607,6 +650,7 @@ function providerFields(
     credential: reference.value,
     billing: billed.value,
     spendCap: cap.value,
+    ...(chosen.value === undefined ? {} : { model: chosen.value }),
     models: allowed.value,
   });
 }

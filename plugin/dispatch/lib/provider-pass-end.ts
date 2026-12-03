@@ -160,7 +160,7 @@ function sayOverCeiling(
 function settleCost(
   record: ProviderRecord,
   account: MachineAccount | undefined,
-  ran: Pick<Ran, "code" | "head" | "output" | "usage">,
+  ran: Pick<Ran, "code" | "head" | "output" | "usage" | "model">,
   at: { nowMs: number; root: string },
 ): void {
   const { nowMs } = at;
@@ -170,7 +170,7 @@ function settleCost(
       launch: record.id,
       costMicros: cost.costMicros,
       source: cost.source,
-      model: usage?.model ?? null,
+      model: usage?.model ?? ran.model ?? null,
       inputTokens: usage?.inputTokens ?? null,
       outputTokens: usage?.outputTokens ?? null,
       zone: parkZone(account),
@@ -240,7 +240,10 @@ function parkOnRefusal(
  */
 export function settleProviderEnd(
   record: LaunchRecord,
-  ran: Pick<Ran, "code" | "output" | "errors" | "head" | "usage" | "refusal">,
+  ran: Pick<
+    Ran,
+    "code" | "output" | "errors" | "head" | "usage" | "refusal" | "model"
+  >,
   options: {
     readMachine?: () => ReturnType<typeof readMachineConfig>;
     root?: string;

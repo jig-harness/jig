@@ -1542,8 +1542,8 @@ implementation. Skip this check for issues about the repository's own code.
       on the standard tier of `routing.models.codex`, overridden by `--pass-model`, with its bypass
       only on a host that set `drive.codex_bypass` and the host's
       `drive.codex_pass_args` before its prompt), or OpenCode's
-      (`opencode run … --format json … "Use the jig:drive-pr skill: …"`, on
-      the model OpenCode chooses unless `--pass-model` names one, with
+      (`opencode run … --format json … "Use the drive-pr skill: …"`, with
+      the model selected by drive-pr and
       `--auto` only on a host that set `drive.codex_bypass`). A Codex session
       that cannot open a tab gets `spawn`; an OpenCode session never gets a
       tab, since its fresh shell would drop the provider account's pin, and

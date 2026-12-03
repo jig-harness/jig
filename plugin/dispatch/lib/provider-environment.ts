@@ -224,7 +224,10 @@ export interface ProviderLaunch {
 }
 
 /** What a provider account's launch record carries. */
-export type ProviderRecord = ProviderLaunch;
+export type ProviderRecord = ProviderLaunch & {
+  /** The account's default model at admission, when configured. */
+  model?: string;
+};
 
 /**
  * Remove the routing namespace and every other provider's key from `env`

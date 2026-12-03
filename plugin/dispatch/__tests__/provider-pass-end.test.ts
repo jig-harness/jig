@@ -298,6 +298,7 @@ describe("a provider pass's cost", () => {
       record,
       {
         code: 0,
+        model: "openrouter/some-model",
         output: openCodeEvent("step_finish"),
         usage: {
           inputTokens: 210,
@@ -310,6 +311,7 @@ describe("a provider pass's cost", () => {
     );
     expect(launchPass(record.id)).toMatchObject({
       costMicros: 2_500_000,
+      model: "openrouter/some-model",
       inputTokens: 210,
       outputTokens: 50,
     });

@@ -60,6 +60,7 @@ import {
   claimAccountDirectory,
   materializeProviderPinFiles,
 } from "./provider-transcripts.ts";
+import { materializeProviderSkills } from "./provider-skills.ts";
 import { forgetEscapedForms } from "./transcript-copy.ts";
 import type { Ran } from "./run-stage.ts";
 
@@ -75,6 +76,7 @@ function providerRecordOf(
         harness: provider.harness,
         baseUrl: provider.baseUrl,
         identity: account.identity,
+        ...(provider.model === undefined ? {} : { model: provider.model }),
       };
 }
 
@@ -110,6 +112,7 @@ function admittedAccount(
     provider.harness === record.provider.harness &&
     provider.baseUrl === record.provider.baseUrl &&
     provider.provider === record.provider.provider &&
+    provider.model === record.provider.model &&
     account.configDir === record.configDir;
   return same ? account : undefined;
 }
@@ -150,10 +153,9 @@ async function resolveLaunchCredential(
     );
   // Materialize global provider-pin files (e.g. OpenCode 2.x XDG_CONFIG_HOME policies)
   // before the stage starts; fail closed if any cannot be written.
+  const environment = harnessNamed(account.vendor)?.environment;
   const pinFiles =
-    harnessNamed(account.vendor)?.environment.providerPinFiles(
-      account.provider.provider,
-    ) ?? null;
+    environment?.providerPinFiles(account.provider.provider) ?? null;
   if (
     pinFiles !== null &&
     !materializeProviderPinFiles(account.configDir, pinFiles)
@@ -162,6 +164,14 @@ async function resolveLaunchCredential(
       "changed",
       `${record.account}'s provider pin files could not be written`,
     );
+  if (environment?.skillsDirectory !== undefined) {
+    const skills = materializeProviderSkills(
+      account.configDir,
+      environment.skillsDirectory,
+    );
+    if (!skills.ok)
+      return failed("changed", `${record.account}: ${skills.failure.reason}`);
+  }
   return ok(undefined);
 }
 

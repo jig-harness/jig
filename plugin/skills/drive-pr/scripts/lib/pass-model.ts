@@ -28,6 +28,10 @@
  * `--pass-model` differ: the setting is Claude Code's, while the flag
  * overrides either vendor and resolves tiers through that vendor's row.
  *
+ * An OpenCode pass keeps its own model (including the dispatched account's
+ * default), else it uses a standard-tier routing cell compatible with the
+ * pinned provider. An explicit `--pass-model` overrides the pass command.
+ *
  * A drive the dispatcher starts runs as the `rearm` stage
  * (`ROUTING_STAGE_ENV`): each tier above resolves through that stage's row
  * of `routing.stages` where it sets the cell, and with no `drive.pass_model`
@@ -55,7 +59,15 @@ import {
   defaultHarness,
   harnessOfProgram,
 } from "../../../../shared/agent-harness/index.ts";
-import { passVendor } from "./identity.ts";
+import type {
+  AgentHarness,
+  ProviderModelRoute,
+} from "../../../../shared/agent-harness/port.ts";
+import {
+  passVendor,
+  PROVIDER_IDENTITY,
+  PROVIDER_IDENTITY_VARIABLE,
+} from "./identity.ts";
 import {
   DEFAULT_PASS_MODEL,
   PASS_MODEL_PATTERN,
@@ -414,26 +426,88 @@ function codexPass(
       };
 }
 
-/** A pass of a registered harness other than the built-in two: `--pass-model` in its own form, else its own choice. */
+interface ProviderPassContext {
+  stage?: Stage | undefined;
+  provider?: string | undefined;
+  overlay?: () => Record<string, unknown>;
+}
+
+/** The account's pinned provider when this drive was launched under one. */
+function pinnedProvider(): string | undefined {
+  const identity = process.env[PROVIDER_IDENTITY_VARIABLE] ?? "";
+  return PROVIDER_IDENTITY.test(identity) ? identity.split(":")[1] : undefined;
+}
+
+/** The first standard-tier cell compatible with the account's provider. */
+function configuredProviderModel(
+  runtime: string,
+  parseProviderModel: (model: string) => ProviderModelRoute | null,
+  context: ProviderPassContext,
+): PassModel | null {
+  const values = (context.overlay ?? readOptionalOverlay)();
+  for (const stage of [context.stage, undefined]) {
+    const cell = routingModelCell(values, runtime, PASS_TIER, stage);
+    if (cell === undefined) continue;
+    const model = parseProviderModel(cell.model);
+    if (model === null)
+      throw new RoutingError(
+        `${cell.field} must name a provider-qualified model for ${runtime}`,
+      );
+    if (context.provider === undefined || model.provider === context.provider)
+      return { model: cell.model, source: cell.field };
+  }
+  return null;
+}
+
+/** Resolve a registered harness's explicit, command or configured model in order. */
+function registeredModel(
+  harness: AgentHarness,
+  own: string | undefined,
+  flag: string | undefined,
+  resolve: (value: string, where: string, runtime?: string) => PassModel,
+  context: ProviderPassContext,
+): PassModel | null {
+  if (flag !== undefined) return resolve(flag, "--pass-model", harness.runtime);
+  const parse = harness.parseProviderModel;
+  if (parse === undefined) return null;
+  if (own !== undefined)
+    return { model: own, source: "the pass command's own model" };
+  return configuredProviderModel(harness.runtime, parse, context);
+}
+
+/** A pass of a registered harness: the explicit override, then a provider-qualified command option or routing cell. */
 function registeredPass(
   argv: readonly string[],
   flag: string | undefined,
   resolve: (value: string, where: string, runtime?: string) => PassModel,
+  context: ProviderPassContext,
 ): EffectivePass {
   const other = harnessOfProgram(argv[0]);
-  if (flag === undefined || other === null)
+  const own = modelOption(argv);
+  const chosen =
+    other === null
+      ? null
+      : registeredModel(other, own?.value, flag, resolve, context);
+  if (other === null || chosen === null)
     return {
       argv: [...argv],
       model: null,
       source: `chosen by the pass command (${basename(argv[0] ?? "")})`,
     };
-  const chosen = resolve(flag, "--pass-model", other.runtime);
+  const parseProviderModel = other.parseProviderModel;
+  if (
+    parseProviderModel !== undefined &&
+    context.provider !== undefined &&
+    parseProviderModel(chosen.model)?.provider !== context.provider
+  )
+    throw new PassModelUsageError(
+      `${chosen.source} must name a model on provider ${context.provider}`,
+    );
   return {
-    argv: other.withModel(
-      withoutModel(argv),
-      chosen.model,
-      modelOption(argv)?.index ?? null,
-    ),
+    argv:
+      flag === undefined && own !== null
+        ? [...argv]
+        : other.withModel(withoutModel(argv), chosen.model, own?.index ?? null),
     ...chosen,
   };
 }
@@ -452,6 +526,7 @@ export function effectivePass(
     where,
     runtime = PASS_RUNTIME,
   ) => resolveModelValue(value, where, readOptionalOverlay, runtime),
+  context: ProviderPassContext = { provider: pinnedProvider() },
 ): EffectivePass {
   const first = argv[0];
   if (first === undefined)
@@ -466,7 +541,7 @@ export function effectivePass(
     const chosen = resolve(flag, "--pass-model", CODEX_RUNTIME);
     return { argv: withCodexModel(argv, chosen.model), ...chosen };
   }
-  if (vendor !== "claude") return registeredPass(argv, flag, resolve);
+  if (vendor !== "claude") return registeredPass(argv, flag, resolve, context);
   const own = modelOption(argv);
   if (flag !== undefined) {
     const chosen = resolve(flag, "--pass-model");
@@ -498,13 +573,16 @@ export function effectivePassAt(
   argv: readonly string[],
   flag: string | undefined,
   stage: Stage | undefined,
+  provider = pinnedProvider(),
+  overlay = readOptionalOverlay,
 ): EffectivePass {
   return effectivePass(
     argv,
     flag,
-    () => configuredPassModel(stage),
-    () => configuredCodexModel(readOptionalOverlay, stage),
+    () => configuredPassModel(stage, overlay),
+    () => configuredCodexModel(overlay, stage),
     (value, where, runtime = PASS_RUNTIME) =>
-      resolveModelValue(value, where, readOptionalOverlay, runtime, stage),
+      resolveModelValue(value, where, overlay, runtime, stage),
+    { stage, provider, overlay },
   );
 }

@@ -195,7 +195,7 @@ describe("OpenCode's commands", () => {
       "go",
     ]);
     expect(opencode.skillPrompt("/jig:do-item 7")).toBe(
-      "Use the jig:do-item skill: /jig:do-item 7",
+      "Use the do-item skill: /do-item 7",
     );
   });
 

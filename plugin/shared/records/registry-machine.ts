@@ -450,6 +450,16 @@ export const DISPATCHER: RecordKind[] = [
 
 export const MACHINE: RecordKind[] = [
   {
+    name: "provider-skill-definition",
+    medium: "machine",
+    owner: "dispatch/lib/provider-skills.ts",
+    at: "<provider config_dir>/<skills directory>/<skill>/SKILL.md",
+    markers: ["jig-provider-skill"],
+    version: 0,
+    meaning:
+      "A skill definition copied from the installed plugin into a provider profile. The launch wrapper refreshes current definitions and removes obsolete copies carrying this marker.",
+  },
+  {
     name: "hub-host-report-checkpoint",
     medium: "machine",
     owner: "hub/host/report.ts",

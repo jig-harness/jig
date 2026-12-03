@@ -112,6 +112,8 @@ export interface HarnessEnvironment {
    * harness that needs no on-disk pin file.
    */
   providerPinFiles(provider: string): Readonly<Record<string, string>> | null;
+  /** A provider profile's skill discovery directory, relative to configDir. */
+  skillsDirectory?: string;
   /** The credential variables a launch on any account removes. */
   credentialVariables: readonly string[];
   /** Whether `name` is a variable the harness sets in its own sessions, removed so a launched session detects its own agent. */
@@ -209,6 +211,11 @@ export type StopClass =
   | "timeout"
   | "auth";
 
+export interface ProviderModelRoute {
+  provider: string;
+  hasVariant: boolean;
+}
+
 export interface AgentHarness {
   readonly name: HarnessName;
   readonly label: string;
@@ -230,6 +237,9 @@ export interface AgentHarness {
   effort(effort: string): string[];
   /** The option words a pass command names its model with. */
   readonly modelFlags: readonly string[];
+  /** If the model syntax names a provider, its provider or null for a malformed model. */
+  parseProviderModel?(model: string): ProviderModelRoute | null;
+
   /** `argv` (its model option already removed) with `model` put where this harness takes it; `firstAt` is where the removed option was. */
   withModel(
     argv: readonly string[],
