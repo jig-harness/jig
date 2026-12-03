@@ -35,7 +35,8 @@ import {
   trustedUser,
 } from "./linear-comments.ts";
 import { batch } from "../../../../../shared/outbound/batch.ts";
-import { pager } from "./graphql.ts";
+import { childrenUnless, pager } from "./graphql.ts";
+import { isStartedIssue } from "./linear-started.ts";
 import {
   assignedOperations,
   OPEN,
@@ -932,13 +933,13 @@ export function linearTracker(opts: LinearTrackerOptions): Tracker {
         { filter },
         (d) => d.issues,
         what,
+        query.signal,
       );
       return nodes.map(parseIssueFact);
     },
 
-    async startedIssueActivity(label, signal) {
-      // The census pages every epic and every child; a caller's deadline stops
-      // it before the next request, not after the whole population.
+    async startedIssueActivity(label, signal, childless) {
+      // A caller's deadline stops the census before its next request.
       const guarded: LinearTransport = async (q, v) => {
         if (signal?.aborted === true)
           throw new Error("the collector deadline passed");
@@ -960,22 +961,19 @@ export function linearTracker(opts: LinearTrackerOptions): Tracker {
       );
       const out: StartedIssueActivity[] = [];
       for (const raw of epics) {
-        if (
-          !isRecord(raw) ||
-          typeof raw.id !== "string" ||
-          typeof raw.identifier !== "string" ||
-          !isRecord(raw.state) ||
-          raw.state.type !== "started" ||
-          typeof raw.startedAt !== "string" ||
-          !Number.isFinite(parseMs(raw.startedAt))
-        )
+        if (!isStartedIssue(raw))
           throw new ShapeError(`Unreadable started '${label}' issue`);
-        const children = await pageAll(
-          guarded,
-          ACTIVITY_QUERY,
-          { includeArchived: true, filter: { parent: { id: { eq: raw.id } } } },
-          (d) => d.issues,
-          `children of ${raw.identifier}`,
+        const children = await childrenUnless(childless, () =>
+          pageAll(
+            guarded,
+            ACTIVITY_QUERY,
+            {
+              includeArchived: true,
+              filter: { parent: { id: { eq: raw.id } } },
+            },
+            (d) => d.issues,
+            `children of ${raw.identifier}`,
+          ),
         );
         const epic = raw.identifier;
         out.push({

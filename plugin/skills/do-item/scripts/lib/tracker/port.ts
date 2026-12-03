@@ -745,11 +745,13 @@ export interface Tracker
     label?: string;
     createdIn?: WindowSpec;
     completedIn?: WindowSpec;
+    signal?: AbortSignal;
   }): Promise<IssueFact[]>;
-  /** Every started issue of a label, with each child's last update. */
+  /** Every started issue of a label, with each child's last update (`childless`: none read). */
   startedIssueActivity(
     label: string,
     signal?: AbortSignal,
+    childless?: boolean,
   ): Promise<StartedIssueActivity[]>;
   /** Comments containing `text`, on this team's issues of a label, created in a window. */
   commentsContaining(query: {
