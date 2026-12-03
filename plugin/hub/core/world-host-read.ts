@@ -231,7 +231,11 @@ export function hostWorldReader(ports: ReadPorts, reader: WorldReader) {
           },
         );
         if (!count.ok) return count;
-        if (!count.value.taken) return ok<ReadResult>(copied(latest));
+        if (!count.value.taken)
+          return ok<ReadResult>({
+            ...copied(latest),
+            ...refreshFailed({ code: "rate-limited" }),
+          });
         if (target.inventory && target.queue !== undefined) {
           const inventory = await readQueue(ports, reader, unit, target.queue);
           if (!inventory.ok) return inventory;
@@ -278,7 +282,11 @@ export function hostWorldReader(ports: ReadPorts, reader: WorldReader) {
         break;
       await new Promise<void>((resume) => setTimeout(resume, POLL_MS));
     }
-    return currentCopy(context);
+    const current = await currentCopy(context);
+    if (!current.ok) return current;
+    return fresh(current.value.copy ?? undefined)
+      ? current
+      : ok({ ...current.value, ...refreshFailed({ code: "unreachable" }) });
   }
 
   return async (

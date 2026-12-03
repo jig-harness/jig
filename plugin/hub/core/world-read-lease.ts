@@ -1,4 +1,4 @@
-import { ok, type Outcome } from "../../shared/outcome.ts";
+import { failed, ok, type Outcome } from "../../shared/outcome.ts";
 import { releaseInFlightRead, takeInFlightRead } from "./operations.ts";
 import type { HubPorts } from "./ports.ts";
 import type { StorageFailureCode } from "./storage.ts";
@@ -42,7 +42,14 @@ export async function withWorldReadLease<T, Code extends string>(
       releaseInFlightRead,
       { target, holder },
     );
-    if (!answer.ok) return answer;
+    if (!answer.ok)
+      return released.ok
+        ? answer
+        : failed(
+            answer.failure.code,
+            `${answer.failure.reason}; also failed to release the read lease: ${released.failure.reason}`,
+            { primary: answer.failure.cause, release: released.failure },
+          );
     return released.ok ? ok({ taken: true, value: answer.value }) : released;
   } finally {
     clearTimeout(timer);

@@ -421,15 +421,12 @@ export function worldReader(
       version: labels.version,
     };
     const replaces = ["check:", "status:", "review:"];
-    // Compare with the last completed thread read. REST validators are kept
-    // even if the subsequent GraphQL read failed, or another caller used them.
+    // Active pull requests re-read thread state independently of REST
+    // validators: resolving a thread does not necessarily alter a REST resource.
     const fingerprint = input.active
       ? restFingerprint([answer.body, family.items])
       : null;
-    if (
-      fingerprint !== null &&
-      fingerprint !== input.held?.facts.threadInventory?.value
-    ) {
+    if (fingerprint !== null) {
       const threads = await readThreads(context, repository, number);
       if (!threads.ok) return threads;
       for (const thread of threads.value) keepNewest(facts, thread);

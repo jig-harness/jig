@@ -69,7 +69,7 @@ test("a repository read publishes its open inventory and seeds each pull target"
   ]);
 });
 
-test("revalidates every REST resource and reads threads only for an active pull with new REST observations", async () => {
+test("revalidates every REST resource and reads threads on every active pull refresh", async () => {
   const calls: OutboundRequest[] = [];
   let reviewState = "APPROVED";
   const reader = worldReader(
@@ -139,12 +139,12 @@ test("revalidates every REST resource and reads threads only for an active pull 
   calls.length = 0;
   await reader.read(context, { ...input, active: true, held });
   expect(calls.filter((request) => request.path === "/graphql")).toHaveLength(
-    0,
+    1,
   );
   reviewState = "CHANGES_REQUESTED";
   await reader.read(context, { ...input, active: true, held });
   expect(calls.filter((request) => request.path === "/graphql")).toHaveLength(
-    1,
+    2,
   );
 });
 

@@ -65,7 +65,13 @@ export function labelFact(
   if (!Array.isArray(labels)) return null;
   const names = labels.map((label: unknown) => record(label)?.name);
   return names.every((name) => typeof name === "string")
-    ? { fact: "labels", value: [...new Set(names)].sort(), version }
+    ? {
+        fact: "labels",
+        value: [...new Set(names)].sort((left, right) =>
+          left.localeCompare(right),
+        ),
+        version,
+      }
     : null;
 }
 

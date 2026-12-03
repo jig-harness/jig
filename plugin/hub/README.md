@@ -249,7 +249,7 @@ and 24 hours after. Each repository, and the directory that takes Linear's
 deliveries, holds at most 100 MiB of bodies: a delivery whose body would
 pass that is admitted by its id alone and counted as `admitted-reread`:
 it is marked for the hub to read what it is about from the forge or the
-tracker when deliveries are applied, which a later release brings.
+tracker when deliveries are applied.
 
 The hub writes nothing on GitHub or Linear. The one request it sends that
 is not a read is asking GitHub to deliver one of the App's own webhooks

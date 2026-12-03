@@ -1,4 +1,8 @@
 import { ok, type Outcome } from "../../shared/outcome.ts";
+import {
+  FAILURE_CLASSES,
+  clearsByWaiting,
+} from "../../shared/outbound/failure.ts";
 import { runJob } from "./jobs.ts";
 import { DIRECTORY_PARTITION, repositoryPartition } from "./partitions.ts";
 import type { JobHandler } from "./scheduling.ts";
@@ -80,7 +84,12 @@ export function markedHandler(
             code: read.failure.code,
             fields: { partition, target },
           });
-          return ok({ progress, done: false });
+          const code = FAILURE_CLASSES.find(
+            (candidate) => candidate === read.failure.code,
+          );
+          return code !== undefined && clearsByWaiting(code)
+            ? ok({ progress, done: false })
+            : read;
         }
         if (!read.value) return ok({ progress, done: false });
         const completed = await ports.storage.run(

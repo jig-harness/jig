@@ -466,6 +466,7 @@ const readWorldTargetsImpl = implement(
               ),
             )
             .orderBy(worldTargets.target)
+            .limit(500)
             .prepare();
     return ok({
       statements: members === null ? [rows, facts] : [rows, facts, members],

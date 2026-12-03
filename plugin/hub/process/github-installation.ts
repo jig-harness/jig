@@ -21,6 +21,7 @@ const AUTH_TIMEOUT_MS = 10_000;
 const MAX_HELD = 2_000;
 const MAX_BODY_BYTES = 2 * 1024 * 1024;
 const MAX_HELD_CHARS = 32 * 1024 * 1024;
+const MAX_INSTALLATIONS = 2_000;
 const EXPIRY_MARGIN_MS = 60_000;
 
 interface InstallationsOptions {
@@ -49,6 +50,13 @@ export function githubInstallations(options: InstallationsOptions) {
   const minting = new Map<number, Promise<unknown>>();
   const validators = new Map<string, ValidatedBody>();
   let heldChars = 0;
+  function trimCache<Key, Value>(cache: Map<Key, Value>): void {
+    while (cache.size >= MAX_INSTALLATIONS) {
+      const oldest = cache.keys().next().value;
+      if (oldest === undefined) return;
+      cache.delete(oldest);
+    }
+  }
   function forget(key: string): void {
     heldChars -= validators.get(key)?.body.length ?? 0;
     validators.delete(key);
@@ -139,6 +147,7 @@ export function githubInstallations(options: InstallationsOptions) {
             "GitHub's installation answer lacks an id",
           ),
         };
+      trimCache(installationByRepo);
       installationByRepo.set(repository, {
         id,
         until: options.now() + EXPIRY_MARGIN_MS,
@@ -166,7 +175,9 @@ export function githubInstallations(options: InstallationsOptions) {
       if (!minted.ok) return minted;
       const body = object(minted.value.body);
       const until =
-        typeof body?.expires_at === "string" ? parseMs(body.expires_at) : NaN;
+        typeof body?.expires_at === "string"
+          ? parseMs(body.expires_at)
+          : Number.NaN;
       if (
         typeof body?.token !== "string" ||
         body.token === "" ||
@@ -181,6 +192,7 @@ export function githubInstallations(options: InstallationsOptions) {
           ),
         };
       const token = { token: body.token, until };
+      trimCache(tokenByInstallation);
       tokenByInstallation.set(id, token);
       return ok(token);
     });

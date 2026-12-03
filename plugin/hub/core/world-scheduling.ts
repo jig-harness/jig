@@ -138,7 +138,7 @@ async function startWalk(
             ...known.value,
             ...live.flatMap((host) => host.repositories),
           ]),
-        ].sort()
+        ].sort((left, right) => left.localeCompare(right))
       : [],
   };
   return ok({
