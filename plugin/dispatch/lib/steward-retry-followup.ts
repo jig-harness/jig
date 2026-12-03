@@ -162,14 +162,20 @@ function matchingAction(context: Context, digest: StewardDigest) {
   );
 }
 
-/** Read the latest launch again, including reservations the plan might have missed. */
-async function failedMarker(context: Context): Promise<Checked<number>> {
-  const { state, repo, pr, proposal, read } = context;
+function stillOwed({ state, repo, pr }: Context): Checked<void> {
   const kept = readOutcomes(repo, state.root).get(pr);
   if (kept?.outcome === "done")
     return refuse("the recorded follow-up outcome is done");
-  if (kept?.unreadable !== undefined)
-    return failed("unreadable", "the stored follow-up outcome did not read");
+  return kept?.unreadable === undefined
+    ? ok(undefined)
+    : failed("unreadable", "the stored follow-up outcome did not read");
+}
+
+/** Read the latest launch again, including reservations the plan might have missed. */
+async function failedMarker(context: Context): Promise<Checked<number>> {
+  const { state, repo, pr, proposal, read } = context;
+  const open = stillOwed(context);
+  if (!open.ok) return open;
   const { records, unreadable } = await read.launches(state.root);
   if (unreadable.length > 0)
     return failed("unreadable", "the launch records did not all read");
@@ -268,6 +274,14 @@ async function readClaims(
     : comments;
 }
 
+function soleTrusted<T extends { id: number; trusted: boolean }>(
+  claims: readonly T[],
+  marker: number,
+): T | null {
+  const [claim, ...others] = claims.filter((c) => c.trusted);
+  return claim?.id === marker && others.length === 0 ? claim : null;
+}
+
 /** The failed marker must be the sole trusted claim, bound to this host and the exact pass. */
 async function stillFailed(
   context: Context,
@@ -284,11 +298,10 @@ async function stillFailed(
     );
   const claims = await read.claims(repo, pr, ctx.login, seconds);
   if (!claims.ok) return claims;
-  const trusted = claims.value.filter((claim) => claim.trusted);
   if (expectedReleased && !claims.value.some((claim) => claim.id === marker))
     return ok("gone");
-  const [claim] = trusted;
-  if (trusted.length !== 1 || claim?.id !== marker)
+  const claim = soleTrusted(claims.value, marker);
+  if (claim === null)
     return refuse("the failed marker is no longer the sole trusted claim");
   if (!claim.says.ok) return claim.says;
   return failedClaim(claim.says.value, ctx.host, proposal.record)

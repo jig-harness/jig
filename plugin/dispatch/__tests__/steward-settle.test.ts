@@ -69,6 +69,8 @@ interface Scenario {
   retainedOpen?: boolean;
   /** A pull request on the claim's branch that opened after the observation. */
   openedSince?: boolean;
+  /** Linked only through the forge's closing references. */
+  linkedSince?: boolean;
   remit?: string[];
 }
 function fixture(record: (typeof RECORDS)[number], scenario: Scenario = {}) {
@@ -282,12 +284,6 @@ function fixture(record: (typeof RECORDS)[number], scenario: Scenario = {}) {
   } as unknown as RepoObservation;
   const reads: NonNullable<Parameters<typeof applyStewardSettle>[5]> = {
     forge: async ([, path]) => {
-      if (path?.includes("pulls?state=open"))
-        return ok(
-          scenario.openedSince
-            ? [{ number: 9, head: { ref: "feature" }, body: null }]
-            : [],
-        );
       return ok(
         path?.endsWith("/permission")
           ? { permission: scenario.permission ?? "write" }
@@ -301,6 +297,27 @@ function fixture(record: (typeof RECORDS)[number], scenario: Scenario = {}) {
               base: { repo: { full_name: REPO } },
             },
       );
+    },
+    openPulls: async (_slug, asked) => {
+      expect(asked?.closingReferences).toBe(true);
+      const pull = {
+        number: 9,
+        url: URL,
+        title: "",
+        body: "",
+        closingIssuesReferences: [],
+      };
+      if (scenario.openedSince)
+        return ok([{ ...pull, headRefName: "feature" }]);
+      if (scenario.linkedSince)
+        return ok([
+          {
+            ...pull,
+            headRefName: "other",
+            closingIssuesReferences: [{ number: 7, repository: REPO }],
+          },
+        ]);
+      return ok([]);
     },
     tree: () => ({
       kind: "read",
@@ -451,6 +468,7 @@ describe("the tick checks a steward settlement", () => {
 
   it.each<[Scenario, string]>([
     [{ openedSince: true }, "open pull request #9"],
+    [{ linkedSince: true }, "open pull request #9"],
     [{ liveProcess: true }, "a process has the claim's working tree open"],
   ])("refuses a stalled release on %p", async (scenario, reason) => {
     const f = fixture(RECORDS[1], scenario);

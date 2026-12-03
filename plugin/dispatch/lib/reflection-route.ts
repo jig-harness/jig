@@ -214,14 +214,11 @@ function cappedText(r: StewardRecurrence): string {
   return ` The proposals refused: ${named}${more > 0 ? `; and ${more} more` : ""}.`;
 }
 
-/** What a finding about one recurring class says. */
-function findingText(
-  db: Database,
+/** What a finding about a spent steward allowance says; null for any other class. */
+function capFinding(
   r: StewardRecurrence,
   nowMs: number,
-  timeZone: string,
-  week: string,
-): Pick<FindingEvent, "title" | "description" | "suggested_fix"> {
+): Pick<FindingEvent, "title" | "description" | "suggested_fix"> | null {
   if (r.stage === "steward" && r.class === "redrive-weekly-cap")
     return {
       title: `The steward reached the weekly flake re-drive cap on ${r.repo}`,
@@ -236,6 +233,19 @@ function findingText(
       suggested_fix:
         "Review the underlying tool failures and propose a deterministic recovery rule that preserves the per-pull-request retry allowance and human holds.",
     };
+  return null;
+}
+
+/** What a finding about one recurring class says. */
+function findingText(
+  db: Database,
+  r: StewardRecurrence,
+  nowMs: number,
+  timeZone: string,
+  week: string,
+): Pick<FindingEvent, "title" | "description" | "suggested_fix"> {
+  const cap = capFinding(r, nowMs);
+  if (cap !== null) return cap;
   if (r.stage === "steward")
     return {
       title: `The steward re-armed ${r.class} ${r.rows} times in a week on ${r.repo}`,

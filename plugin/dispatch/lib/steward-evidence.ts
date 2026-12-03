@@ -307,14 +307,25 @@ function recoveryEvidence(
             record.action === "followup" && record.pr === Number(number),
         );
   if (latest === undefined) return {};
-  const record = latest.record.id;
-  if (latest.record.action === "pickup" && recoverablePickupFailure(latest)) {
-    const failure =
-      latest.state.kind === "ended" && latest.state.exit.startup !== undefined
-        ? "startup"
-        : "transient-tool";
-    return { recovery: { record, failure } };
-  }
+  if (latest.record.action === "pickup") return pickupRecovery(latest);
+  return followupRecovery(latest, observation);
+}
+
+function pickupRecovery(
+  latest: ReadRecord,
+): Pick<StewardTargetEvidence, "recovery"> {
+  if (!recoverablePickupFailure(latest)) return {};
+  const failure =
+    latest.state.kind === "ended" && latest.state.exit.startup !== undefined
+      ? "startup"
+      : "transient-tool";
+  return { recovery: { record: latest.record.id, failure } };
+}
+
+function followupRecovery(
+  latest: ReadRecord,
+  observation: RepoObservation,
+): Pick<StewardTargetEvidence, "recovery"> {
   if (latest.record.action !== "followup" || !transientToolFailure(latest))
     return {};
   const pr = observation.forge.merged.find(
@@ -323,7 +334,7 @@ function recoveryEvidence(
   if (pr === undefined) return {};
   return {
     recovery: {
-      record,
+      record: latest.record.id,
       failure: "transient-tool",
       merged: {
         at: pr.mergedAt,

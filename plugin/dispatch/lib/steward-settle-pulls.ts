@@ -1,18 +1,16 @@
 /** Whether an open pull request carries the item a release would hand back. */
-import { isRecord } from "../../shared/guards.ts";
 import { failed, ok, type Outcome } from "../../shared/outcome.ts";
 import {
   bodyLinker,
   hasPullAssociation,
 } from "../../skills/do-item/scripts/lib/linked-pr.ts";
 import type { CommentFact } from "../../skills/do-item/scripts/lib/tracker/port.ts";
-import type { ghJson } from "./forge.ts";
+import type { ListedPr } from "./forge.ts";
 import type { RepoObservation } from "./tick-observe.ts";
 import { lowBudget } from "./tick-reads.ts";
 import { type PrLinkText, workLinks } from "./work-links.ts";
 
 type Checked<T> = Outcome<T, "refused" | "unreadable">;
-type ForgeAnswer = Awaited<ReturnType<typeof ghJson>>;
 const refuse = (why: string) => failed("refused", why);
 
 export function releaseLinkFault(
@@ -69,45 +67,30 @@ export function claimPullFault(
     ? null
     : `open pull request #${carrying.number} carries ${key}`;
 }
-function listedPull(pr: unknown): PrLinkText | null {
-  if (
-    !isRecord(pr) ||
-    typeof pr.number !== "number" ||
-    !isRecord(pr.head) ||
-    typeof pr.head.ref !== "string"
-  )
-    return null;
-  return {
-    number: pr.number,
-    url: typeof pr.html_url === "string" ? pr.html_url : "",
-    headRefName: pr.head.ref,
-    body: typeof pr.body === "string" ? pr.body : "",
-    closing: [],
-  };
-}
-/** The observation's listing ages while the tick checks; any pull request opened since is among the latest updated. */
+/**
+ * Every open pull request is read again with the forge's closing references:
+ * linking one to the item need not change its branch, body or update time.
+ */
 export async function freshPullFault(
   o: RepoObservation,
   key: string,
   claim: ClaimEvidence,
-  forge: (path: string, what: string) => Promise<ForgeAnswer>,
+  openPulls: () => Promise<Outcome<ListedPr[], "unreadable">>,
 ): Promise<Checked<null>> {
   if (o.forgeBudget !== undefined && lowBudget(o.forgeBudget))
     return failed(
       "unreadable",
       "the forge budget is too low to read the open pull requests again",
     );
-  const listed = await forge(
-    "pulls?state=open&sort=updated&direction=desc&per_page=100",
-    "the open pull requests before the release",
-  );
+  const listed = await openPulls();
   if (!listed.ok) return listed;
-  const pulls = Array.isArray(listed.value)
-    ? listed.value.map(listedPull)
-    : [null];
-  const current = pulls.filter((pr) => pr !== null);
-  if (current.length !== pulls.length)
-    return failed("unreadable", "the open pull requests did not read");
+  const current = listed.value.map((pr) => ({
+    number: pr.number,
+    url: pr.url,
+    headRefName: pr.headRefName,
+    body: pr.body ?? "",
+    closing: pr.closingIssuesReferences ?? null,
+  }));
   const fault =
     releaseLinkFault(o, key, current) ?? claimPullFault(o, key, current, claim);
   return fault === null ? ok(null) : refuse(fault);

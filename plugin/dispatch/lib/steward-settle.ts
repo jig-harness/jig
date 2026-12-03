@@ -20,7 +20,7 @@ import { parseTrackerLabels } from "../../shared/tracker-labels.ts";
 import { timeLeftMs, type ApplyState } from "./actions/launch.ts";
 import { pickupClaimed } from "./actions/pickup-hold.ts";
 import { boundedGit } from "./bounded-git.ts";
-import { ghJson } from "./forge.ts";
+import { ghJson, openPullRequests } from "./forge.ts";
 import { holding } from "./holding.ts";
 import { holdsItem, pickupItems } from "./launch-pickups.ts";
 import type { ReadRecord } from "./launches.ts";
@@ -82,10 +82,12 @@ interface Move {
 }
 interface SettleReaders extends SettlementTreeReaders {
   forge: typeof ghJson;
+  openPulls: typeof openPullRequests;
   sessions: typeof readSessions;
 }
 const readers: SettleReaders = {
   forge: ghJson,
+  openPulls: openPullRequests,
   tree: readPickupTree,
   sessions: readSessions,
   branch: boundedGit,
@@ -108,6 +110,22 @@ function readForge(o: RepoObservation, bound: TickBound, read: SettleReaders) {
           repo.path,
           Math.max(1, Math.ceil((bound.deadline - currentMs()) / 1000)),
           repo.slug,
+        ),
+      bound,
+    );
+}
+function readOpenPulls(
+  o: RepoObservation,
+  bound: TickBound,
+  read: SettleReaders,
+) {
+  return () =>
+    heldTo(
+      () =>
+        read.openPulls(
+          o.opened.repo.slug,
+          { labels: true, closingReferences: true },
+          Math.max(1, Math.ceil((bound.deadline - currentMs()) / 1000)),
         ),
       bound,
     );
@@ -414,7 +432,7 @@ async function release(
     checks:
       "The claim came from this host. No session or process held its work, no open pull request carried it, and its tree held no unpushed commit or uncommitted changes.",
     confirm: () =>
-      freshPullFault(o, issue.identifier, claim, readForge(o, bound, read)),
+      freshPullFault(o, issue.identifier, claim, readOpenPulls(o, bound, read)),
     release: launches
       .filter(({ state }) => state.kind === "ended")
       .map(({ record }) => record.id),
@@ -573,6 +591,32 @@ function destination(t: Tracker, m: Move, i: Issue): Checked<string> {
       )
     : ok(to);
 }
+/** The claim, its holders and the move's own evidence, read again before the write. */
+async function stillSettles(
+  state: ApplyState,
+  o: RepoObservation,
+  target: string,
+  tracker: Tracker,
+  bound: TickBound,
+  read: SettleReaders,
+  issue: Issue,
+  move: Move,
+): Promise<Checked<null>> {
+  const fresh = await checkedClaim(state, o, tracker, target, bound);
+  if (!fresh.ok) return fresh;
+  if (!sameIssue(issue, fresh.value))
+    return refuse("the item changed while the tick checked the settlement");
+  const sessions = await freeSessions(
+    state,
+    o,
+    target,
+    bound,
+    read,
+    "a session started while the tick checked the settlement",
+  );
+  if (!sessions.ok) return sessions;
+  return (await move.confirm?.()) ?? ok(null);
+}
 async function checkedMove(
   state: ApplyState,
   o: RepoObservation,
@@ -609,21 +653,17 @@ async function checkedMove(
   if (!move.ok) return move;
   const to = destination(tracker, move.value, issue.value);
   if (!to.ok) return to;
-  const fresh = await checkedClaim(state, o, tracker, record.target, bound);
-  if (!fresh.ok) return fresh;
-  if (!sameIssue(issue.value, fresh.value))
-    return refuse("the item changed while the tick checked the settlement");
-  const freshSessions = await freeSessions(
+  const still = await stillSettles(
     state,
     o,
     record.target,
+    tracker,
     bound,
     read,
-    "a session started while the tick checked the settlement",
+    issue.value,
+    move.value,
   );
-  if (!freshSessions.ok) return freshSessions;
-  const confirmed = await move.value.confirm?.();
-  if (confirmed !== undefined && !confirmed.ok) return confirmed;
+  if (!still.ok) return still;
   return ok({ move: move.value, issue: issue.value, to: to.value });
 }
 interface Settlement {
