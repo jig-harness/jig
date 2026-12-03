@@ -85,7 +85,7 @@ type ProviderRecord = LaunchRecord & {
 function costOf(
   record: ProviderRecord,
   account: MachineAccount | undefined,
-  ran: Pick<Ran, "head" | "output" | "usage">,
+  ran: Pick<Ran, "code" | "head" | "output" | "usage">,
   root: string,
 ): { usage: PassUsage | null; cost: PassCost } {
   const provider = account?.provider;
@@ -94,16 +94,19 @@ function costOf(
   // invitation to re-parse the bounded diagnostic tail, which may contain
   // only a later complete step and would therefore undercount the pass.
   let usage =
-    ran.usage !== undefined
-      ? ran.usage
-      : launchUsage(
-          record,
-          launchSessions(record, printedSession(record, ran), root),
-        );
+    record.vendor === "opencode" && ran.code !== 0
+      ? null
+      : ran.usage !== undefined
+        ? ran.usage
+        : launchUsage(
+            record,
+            launchSessions(record, printedSession(record, ran), root),
+          );
   // OpenCode does not write a transcript file. Its JSON event stream is the
   // authoritative per-pass usage record, retained by the stage wrapper.
   if (
     usage === null &&
+    ran.code === 0 &&
     ran.usage === undefined &&
     record.vendor === "opencode" &&
     ran.output !== undefined
@@ -157,7 +160,7 @@ function sayOverCeiling(
 function settleCost(
   record: ProviderRecord,
   account: MachineAccount | undefined,
-  ran: Pick<Ran, "head" | "output" | "usage">,
+  ran: Pick<Ran, "code" | "head" | "output" | "usage">,
   at: { nowMs: number; root: string },
 ): void {
   const { nowMs } = at;

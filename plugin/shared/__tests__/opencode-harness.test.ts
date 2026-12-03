@@ -279,7 +279,6 @@ describe("OpenCode's printed events", () => {
         { input: 10, output: 6, reasoning: 0, cache: { read: 2000, write: 0 } },
         0.005,
       ),
-      "{torn",
     ].join("\n");
     const usage = opencode.usage(text);
     expect(usage).toEqual({
@@ -334,6 +333,15 @@ describe("OpenCode's printed events", () => {
       ok: false,
       failure: { code: "not-supplied" },
     });
+  });
+
+  it("leaves usage unknown when a JSON event is unreadable", () => {
+    const collector = openCodeUsageCollector();
+    collector.write(`${stepFinish(completeTokens(1, 1))}\n{redacted}\n`);
+    expect(collector.finish()).toBeNull();
+    expect(
+      opencode.usage(`${stepFinish(completeTokens(1, 1))}\n{redacted}`),
+    ).toMatchObject({ failure: { code: "not-supplied" } });
   });
 
   it("keeps a streamed provider refusal after diagnostic output exceeds retention", () => {

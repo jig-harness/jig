@@ -300,6 +300,30 @@ describe("a provider pass's cost", () => {
     });
   });
 
+  it("keeps an OpenCode reservation when a failed pass may have unfinished usage", () => {
+    const metered = account("opencode-interrupted", "pay-per-token");
+    const record = { ...launchOn(metered), vendor: "opencode" };
+    settleProviderEnd(
+      record,
+      {
+        code: 1,
+        output: openCodeEvent("step_finish"),
+        usage: {
+          inputTokens: 105,
+          outputTokens: 25,
+          model: null,
+          costUsd: 1.25,
+        },
+      },
+      { readMachine: machine(metered), root: temp("provider-end-state-") },
+    );
+    expect(launchPass(record.id)).toMatchObject({
+      source: "unknown",
+      costMicros: null,
+      reservedMicros: 2_000_000,
+    });
+  });
+
   it("is recorded as flat on a flat-rate plan, priced per token never", () => {
     const flat = account("plan", "flat-rate");
     transcript(flat);

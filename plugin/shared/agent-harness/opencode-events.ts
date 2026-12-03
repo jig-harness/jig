@@ -37,7 +37,7 @@ function mapping(value: unknown): Event | null {
     : null;
 }
 
-/** The events in `text`, one per line; a line that is not one (a torn last line, a log line) is skipped. */
+/** The events in `text`, one per line; non-JSON log lines are skipped. */
 function events(text: string): Event[] {
   const out: Event[] = [];
   for (const raw of text.split("\n")) {
@@ -51,6 +51,17 @@ function events(text: string): Event[] {
     }
   }
   return out;
+}
+
+/** Whether a line that claims to be JSON could not be read as an event. */
+function unreadableEvent(line: string): boolean {
+  const trimmed = line.trim();
+  if (!trimmed.startsWith("{")) return false;
+  try {
+    return mapping(JSON.parse(trimmed)) === null;
+  } catch {
+    return true;
+  }
 }
 
 function count(value: unknown): number | null {
@@ -93,11 +104,16 @@ export function openCodeUsageCollector() {
   let output = 0;
   let cost = 0;
   let costed = true;
+  let readable = true;
   let steps = 0;
   let remainder = "";
   let refusal: ProviderRefusal | null = null;
 
   const read = (line: string) => {
+    if (unreadableEvent(line)) {
+      readable = false;
+      return;
+    }
     const event = events(line)[0];
     if (event?.type === "error") {
       refusal = classifyProviderRefusal(line, currentMs()) ?? refusal;
@@ -123,7 +139,7 @@ export function openCodeUsageCollector() {
     },
     finish(): HarnessUsage | null {
       if (remainder !== "") read(remainder);
-      return steps === 0 || !costed
+      return steps === 0 || !costed || !readable
         ? null
         : {
             inputTokens: input,
@@ -156,6 +172,11 @@ export function openCodeUsage(
   let cost = 0;
   let costed = true;
   let steps = 0;
+  if (text.split("\n").some(unreadableEvent))
+    return failed(
+      "not-supplied",
+      "the pass printed unreadable JSON event usage",
+    );
   for (const event of events(text)) {
     if (event.type !== "step_finish") continue;
     steps++;
