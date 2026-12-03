@@ -66,6 +66,55 @@ function fixture() {
   };
 }
 
+async function tickFacet(
+  root: string,
+  observed: PoolIssue,
+  f: ReturnType<typeof fixture>,
+) {
+  const repo = "example-org/facets";
+  const input: BacklogInput = {
+    slug: repo,
+    queue: [observed],
+    actions: [],
+    drives: [],
+    held: new Set(),
+    running: [],
+    records: [],
+    labels: {},
+    parkClasses: DEFAULT_PARK_CLASSES,
+    station: { slug: repo, carriedBy: () => null, itemsOnForge: true },
+  };
+  const digest: StewardDigest = {
+    version: 1,
+    repo,
+    queue: [observed],
+    backlog: stewardBacklog(input).members,
+    drives: [],
+    passes: [],
+    needs: [],
+    failures: [],
+    load: null,
+  };
+  keepStewardRun("source", digest, Date.now(), root);
+  expect(submitStewardRecords("source", [record], root).ok).toBe(true);
+  const state = {
+    root,
+    records: [],
+    machine: { steward: { enabled: true } },
+  } as unknown as Parameters<typeof applyStewardRecords>[0];
+  const observation = {
+    opened: {
+      repo: { slug: repo },
+      owner: true,
+      stages: new Set(["steward"]),
+      values: {},
+      report: { unplaced: [] },
+    },
+    tracked: { tracker: f.tracker },
+  } as unknown as Parameters<typeof applyStewardRecords>[1];
+  return { digest, input, repo, state, observation };
+}
+
 test("fills an empty facet and records the steward's reason", async () => {
   const f = fixture();
   expect(await applyStewardFacet(f.tracker, record, [issue()])).toEqual({
@@ -171,51 +220,15 @@ test.each(["refused", "skipped", "applied"] as const)(
   async (effect) => {
     const root = mkdtempSync(join(tmpdir(), "steward-facet-"));
     try {
-      const repo = "example-org/facets";
       const observed = issue();
       const f = fixture();
       if (effect === "refused") observed.assignee = null;
       if (effect !== "applied") f.current().assignee = null;
-      const input: BacklogInput = {
-        slug: repo,
-        queue: [observed],
-        actions: [],
-        drives: [],
-        held: new Set(),
-        running: [],
-        records: [],
-        labels: {},
-        parkClasses: DEFAULT_PARK_CLASSES,
-        station: { slug: repo, carriedBy: () => null, itemsOnForge: true },
-      };
-      const digest: StewardDigest = {
-        version: 1,
-        repo,
-        queue: [observed],
-        backlog: stewardBacklog(input).members,
-        drives: [],
-        passes: [],
-        needs: [],
-        failures: [],
-        load: null,
-      };
-      keepStewardRun("source", digest, Date.now(), root);
-      expect(submitStewardRecords("source", [record], root).ok).toBe(true);
-      const state = {
+      const { digest, input, observation, repo, state } = await tickFacet(
         root,
-        records: [],
-        machine: { steward: { enabled: true } },
-      } as unknown as Parameters<typeof applyStewardRecords>[0];
-      const observation = {
-        opened: {
-          repo: { slug: repo },
-          owner: true,
-          stages: new Set(["steward"]),
-          values: {},
-          report: { unplaced: [] },
-        },
-        tracked: { tracker: f.tracker },
-      } as unknown as Parameters<typeof applyStewardRecords>[1];
+        observed,
+        f,
+      );
       await applyStewardRecords(state, observation);
       expect(stewardRecords(repo, root)[0]).toMatchObject({
         applied: true,
@@ -247,53 +260,13 @@ test.each(["refused", "skipped", "applied"] as const)(
 test("reconciles a facet write that completed before its claimed record was settled", async () => {
   const root = mkdtempSync(join(tmpdir(), "steward-facet-reconcile-"));
   try {
-    const repo = "example-org/facets";
     const f = fixture();
-    const input: BacklogInput = {
-      slug: repo,
-      queue: [issue()],
-      actions: [],
-      drives: [],
-      held: new Set(),
-      running: [],
-      records: [],
-      labels: {},
-      parkClasses: DEFAULT_PARK_CLASSES,
-      station: { slug: repo, carriedBy: () => null, itemsOnForge: true },
-    };
-    const digest: StewardDigest = {
-      version: 1,
-      repo,
-      queue: [issue()],
-      backlog: stewardBacklog(input).members,
-      drives: [],
-      passes: [],
-      needs: [],
-      failures: [],
-      load: null,
-    };
-    keepStewardRun("source", digest, Date.now(), root);
-    expect(submitStewardRecords("source", [record], root).ok).toBe(true);
+    const { observation, repo, state } = await tickFacet(root, issue(), f);
     const kept = stewardRecords(repo, root)[0];
     expect(kept).toBeDefined();
     if (!kept) return;
     expect(claimStewardRecord(kept.id, root)).toBe(true);
     f.current().priority = 2;
-    const state = {
-      root,
-      records: [],
-      machine: { steward: { enabled: true } },
-    } as unknown as Parameters<typeof applyStewardRecords>[0];
-    const observation = {
-      opened: {
-        repo: { slug: repo },
-        owner: true,
-        stages: new Set(["steward"]),
-        values: {},
-        report: { unplaced: [] },
-      },
-      tracked: { tracker: f.tracker },
-    } as unknown as Parameters<typeof applyStewardRecords>[1];
     await applyStewardRecords(state, observation);
     expect(stewardRecords(repo, root)[0]).toMatchObject({
       applied: true,
