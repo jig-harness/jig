@@ -18,6 +18,7 @@
  * Nothing here keeps an event's free text: a pass's events can carry what
  * it read, the credential included.
  */
+import { swallow } from "../errors.ts";
 import { failed, ok, type Outcome } from "../outcome.ts";
 import {
   classifyProviderRefusal,
@@ -59,7 +60,8 @@ function unreadableEvent(line: string): boolean {
   if (!trimmed.startsWith("{")) return false;
   try {
     return mapping(JSON.parse(trimmed)) === null;
-  } catch {
+  } catch (error) {
+    swallow(error, "an OpenCode event line did not read as JSON");
     return true;
   }
 }
