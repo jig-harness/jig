@@ -13,9 +13,11 @@
  * reaches the report but a model identifier (`modelLabel`).
  */
 import { Database } from "bun:sqlite";
-import { modelLabel } from "../../shared/agent-harness/token-anatomy.ts";
+import {
+  modelLabel,
+  keyShaped,
+} from "../../shared/agent-harness/token-anatomy.ts";
 import { attempt, failed, ok, type Outcome } from "../../shared/outcome.ts";
-import { keyShaped } from "../../shared/agent-harness/token-anatomy.ts";
 import { REVIEW_TIERS, SOURCE_SHAPE } from "../../shared/capacity/snapshot.ts";
 import { isoFromMs, parseMs } from "../../shared/time.ts";
 import type { CapacityWindow, ReviewRow } from "./capacity-core.ts";

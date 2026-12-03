@@ -90,22 +90,35 @@ function wallsOf(
 /** The length of each of a provider's usage windows, in minutes; a month has no fixed one. */
 const USAGE_WINDOW_MINUTES = { rolling: 300, weekly: 10_080, monthly: null };
 
-/** The usage windows the dispatcher last read and kept for each account whose provider reports them; no request is sent. */
+/**
+ * The usage windows the dispatcher last read and kept for each account whose
+ * provider reports them; no request is sent. The dispatcher keeps a reading
+ * until the next, so one taken before the report's window or with no
+ * readable time is left out, and so is a window that has reset since.
+ */
 function usageOf(
   accounts: readonly MachineAccount[],
   names: ReadonlyMap<string, string>,
   root: string,
+  window: CapacityWindow,
+  nowMs: number,
 ): Map<string, QuotaReading> {
   const readings = new Map<string, QuotaReading>();
   for (const account of accounts) {
     const kept = readUsageReading(account, root);
     if (kept === null || kept.readAt === null || kept.windows === null)
       continue;
+    const readMs = parseMs(kept.readAt);
+    if (!Number.isFinite(readMs) || readMs < window.sinceMs) continue;
     const windows = kept.windows;
+    const standing = USAGE_WINDOWS.filter(
+      (name) => parseMs(windows[name].resetsAt) > nowMs,
+    );
+    if (standing.length === 0) continue;
     readings.set(names.get(account.name) as string, {
-      observedAt: isoFromMs(parseMs(kept.readAt)),
+      observedAt: isoFromMs(readMs),
       plan: null,
-      windows: USAGE_WINDOWS.map((name) => ({
+      windows: standing.map((name) => ({
         name,
         usedPercent: Math.max(0, windows[name].percent),
         windowMinutes: USAGE_WINDOW_MINUTES[name],
@@ -191,7 +204,7 @@ export function collectCapacity(
   );
   if (!walls.ok) return walls;
   const usage = attempt("unreadable", "the usage windows did not read", () =>
-    usageOf(accounts, names, root),
+    usageOf(accounts, names, root, window, nowMs),
   );
   if (!usage.ok) return usage;
   const snapshot = buildCapacitySnapshot({

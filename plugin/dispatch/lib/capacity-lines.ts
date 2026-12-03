@@ -42,7 +42,11 @@ function quota(a: AccountTelemetry): string {
       `${w.name} ${w.usedPercent}%${w.windowMinutes === null ? "" : ` of ${w.windowMinutes} min`}`,
     );
   if (a.quota.wall !== null) parts.push(`walled until ${a.quota.wall.resetAt}`);
-  return (parts.length === 0 ? "no reading" : parts.join(", ")) + spend(a);
+  const read = a.quota.reading;
+  const asOf = read === null ? "" : ` as of ${read.observedAt}`;
+  return (
+    (parts.length === 0 ? "no reading" : parts.join(", ")) + asOf + spend(a)
+  );
 }
 
 function accountLine(a: AccountTelemetry): string {

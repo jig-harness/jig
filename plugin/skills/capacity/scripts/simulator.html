@@ -163,7 +163,7 @@
   </section>
   <section>
     <h2>Scenario</h2>
-    <p class="note">Scale development (pickup) throughput: the tokens of pickups and of the work they bring (re-arms, follow-ups, takeovers, reviews) are multiplied by it; steward and interactive work stay as measured. Each tier's demand is served by the plans that cover it.</p>
+    <p class="note">Scale development (pickup) throughput: the tokens of pickups and of the work they bring (re-arms, follow-ups, takeovers, reviews) are multiplied by it; steward and interactive work stay as measured. Each tier's demand is served by the plans that cover it. A weekly figure the page filled in is an estimate from this machine's own sessions: an account also used elsewhere has more.</p>
     <div class="controls">
       <label><span>Development throughput <output id="multOut"></output></span>
         <input type="range" id="mult" min="0.75" max="2.5" step="0.05" value="1">
@@ -365,7 +365,7 @@ function renderScenario() {
   var bounded = result.unsized.length > 0;
   if (bounded) maxText = result.maxSustainable > 0 ? "at least " + maxText : "unknown";
   var b = result.bottleneck;
-  var bottleneckText = bounded ? "unknown until weekly tokens are entered for " + result.unsized.join(", ")
+  var bottleneckText = bounded ? "unknown until the whole weekly tokens are known for " + result.unsized.join(", ")
     : b === null ? "none up to " + MAX_MULTIPLIER + "×"
     : b.pool.length === 0 ? "no plan covers the " + b.tier + " tier (most from " + b.stage + ")"
     : b.pool.join(", ") + " run out, filled mostly by " + b.tier + " work, most from " + b.stage;

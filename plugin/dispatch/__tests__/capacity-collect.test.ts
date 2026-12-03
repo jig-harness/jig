@@ -141,6 +141,28 @@ function receipt(
   );
 }
 
+/** The usage windows the dispatcher keeps for a provider account's identity. */
+function writeUsageReading(
+  w: World,
+  identity: string,
+  readAt: string,
+  windows: Record<string, unknown>,
+): void {
+  const hash = createHash("sha256").update(identity).digest("hex");
+  mkdirSync(join(w.root, "usage-windows"), { recursive: true });
+  writeFileSync(
+    join(w.root, "usage-windows", `${hash.slice(0, 16)}.json`),
+    JSON.stringify({
+      account: "go",
+      identity,
+      askedAt: readAt,
+      readAt,
+      windows,
+      failure: null,
+    }),
+  );
+}
+
 /** A host with two Claude Code accounts' worth of work on one, a Codex account and an OpenCode account. */
 function world(): World {
   const home = mkdtempSync(join(tmpdir(), "capacity-"));
@@ -507,28 +529,16 @@ describe("the capacity collector", () => {
       configDir: join(w.home, "go"),
       provider: { provider: "opencode-go" },
     } as unknown as (typeof machine.accounts)[number];
-    const hash = createHash("sha256").update(identity).digest("hex");
-    mkdirSync(join(w.root, "usage-windows"), { recursive: true });
     const window = (percent: number, hours: number) => ({
       status: "ok",
       percent,
       resetsAt: isoFromMs(NOW + hours * HOUR),
     });
-    writeFileSync(
-      join(w.root, "usage-windows", `${hash.slice(0, 16)}.json`),
-      JSON.stringify({
-        account: "go",
-        identity,
-        askedAt: isoFromMs(NOW - HOUR),
-        readAt: isoFromMs(NOW - HOUR),
-        windows: {
-          rolling: window(20, 3),
-          weekly: window(30, 150),
-          monthly: window(40, 400),
-        },
-        failure: null,
-      }),
-    );
+    writeUsageReading(w, identity, isoFromMs(NOW - HOUR), {
+      rolling: window(20, 3),
+      weekly: window(30, 150),
+      monthly: window(40, 400),
+    });
     const read = collectCapacity({
       days: 14,
       root: w.root,
@@ -551,6 +561,44 @@ describe("the capacity collector", () => {
     ]);
     expect(quota?.spentInWindow).toBeNull();
     expect(quota?.spendGap).toBe("no-sessions");
+  });
+
+  it("takes no kept usage window that has reset, predates the report or has no readable time", () => {
+    const w = world();
+    const machine = machineOf(w);
+    if (machine === null) throw new Error("no machine file");
+    const identity = "provider:opencode-go:fingerprint";
+    const go = {
+      ...machine.accounts[0],
+      name: "go",
+      vendor: "opencode",
+      identity,
+      configDir: join(w.home, "go"),
+      provider: { provider: "opencode-go" },
+    } as unknown as (typeof machine.accounts)[number];
+    const reading = (readAt: string, resets: number[]) => {
+      const [rolling, weekly, monthly] = resets.map((hours) => ({
+        status: "ok",
+        percent: 100,
+        resetsAt: isoFromMs(NOW + hours * HOUR),
+      }));
+      writeUsageReading(w, identity, readAt, { rolling, weekly, monthly });
+      const read = collectCapacity({
+        days: 14,
+        root: w.root,
+        nowMs: NOW,
+        machine: { ...machine, accounts: [...machine.accounts, go] },
+      });
+      if (!read.ok) throw new Error(read.failure.reason);
+      return read.value.accounts[2]?.quota.reading ?? null;
+    };
+    expect(reading("garbage", [3, 50, 400])).toBeNull();
+    expect(reading("", [3, 50, 400])).toBeNull();
+    expect(reading(isoFromMs(NOW - 20 * DAY), [3, 50, 400])).toBeNull();
+    expect(reading(isoFromMs(NOW - HOUR), [-3, -2, -1])).toBeNull();
+    expect(
+      reading(isoFromMs(NOW - HOUR), [-3, 50, 400])?.windows.map((x) => x.name),
+    ).toEqual(["weekly", "monthly"]);
   });
 
   it("joins every review-usage export given as the ai-review stage, a review counted once", () => {
