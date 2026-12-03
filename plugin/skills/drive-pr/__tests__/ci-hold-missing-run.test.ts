@@ -376,6 +376,18 @@ describe("ci-hold.ts ensure on a required check that never ran", () => {
     expect(parked[0]?.decision?.call.recommended).toBe("repair");
   });
 
+  it("says how the commit statuses failed to read while it waits", async () => {
+    const r = await finishRound({
+      fixture: { threads: [], statusesUnreadable: true },
+      seedState: async ({ fixtureDir }) => withTests(fixtureDir, false),
+    });
+    expectSpawnExit(r, 4);
+    expect(r.stderr).toMatch(
+      /its commit statuses cannot be read \([a-z-]+: gh api commit status exited \d+: /,
+    );
+    expect(parkedIn(r.stateDir)).toEqual([]);
+  });
+
   it("names the workflow unknown when no workflow file identifies it", async () => {
     const r = await finishRound({
       fixture: { threads: [] },

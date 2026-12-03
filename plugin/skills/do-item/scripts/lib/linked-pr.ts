@@ -141,9 +141,11 @@ export function linksIssue(
   body: string,
   key: string,
   keySource: string,
+  verb: "closes" | "refs" | "either" = "either",
 ): boolean {
+  const keyword = verb === "either" ? "(?:closes|refs)" : verb;
   const re = new RegExp(
-    `(?:^|\\|)[ \\t]*(?:closes|refs)[ \\t]+(${keySource})`,
+    `(?:^|\\|)[ \\t]*${keyword}[ \\t]+(${keySource})`,
     "gim",
   );
   return evidenceLines(body).some((line) =>
@@ -299,6 +301,7 @@ export function bodyLinker(
     repository: string;
     keySource: string;
     trackerRepository?: string | undefined;
+    verb?: "closes" | "refs";
   },
 ): (body: string) => boolean {
   const { repository, trackerRepository } = opts;
@@ -315,8 +318,9 @@ export function bodyLinker(
   const qualifiedKey = `${repository}${key}`;
   const qualifiedSource = `${escapeRe(repository)}#[1-9]\\d*(?!\\w)`;
   return (body) =>
-    linksIssue(body, linkKey, keySource) ||
-    (sameRepoNumber && linksIssue(body, qualifiedKey, qualifiedSource));
+    linksIssue(body, linkKey, keySource, opts.verb) ||
+    (sameRepoNumber &&
+      linksIssue(body, qualifiedKey, qualifiedSource, opts.verb));
 }
 
 /** The sentence that says why an item's linked pull requests reduce to `state`. */
