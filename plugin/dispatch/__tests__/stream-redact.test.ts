@@ -85,4 +85,14 @@ describe("a stage's streamed output", () => {
 
     expect(pieces.join("")).toBe("<redacted>");
   });
+
+  it("does not split a complete self-overlapping secret across emitted and held text", () => {
+    const stream = new StageStream(["abababab"]);
+    const pieces = [
+      stream.take(Buffer.from("ababababa")).forward,
+      stream.finish().forward,
+    ];
+
+    expect(pieces.join("")).toBe("<redacted>a");
+  });
 });

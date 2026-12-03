@@ -26,12 +26,31 @@ function heldLength(text: string, secrets: readonly string[]): number {
     const first = secret.charCodeAt(0);
     const from = Math.max(0, text.length - secret.length + 1);
     for (let i = from; i < text.length - longest; i++)
-      if (text.charCodeAt(i) === first && secret.startsWith(text.slice(i))) {
+      if (
+        text.charCodeAt(i) === first &&
+        text.length - i < secret.length &&
+        secret.startsWith(text.slice(i)) &&
+        !splitsCompleteSecret(text, i, secrets)
+      ) {
         longest = text.length - i;
         break;
       }
   }
   return longest;
+}
+
+/** Whether emitting before `start` would split a complete secret the same chunk already contains. */
+function splitsCompleteSecret(
+  text: string,
+  start: number,
+  secrets: readonly string[],
+): boolean {
+  for (const secret of secrets)
+    for (let found = text.indexOf(secret); found >= 0; ) {
+      if (found < start && start < found + secret.length) return true;
+      found = text.indexOf(secret, found + 1);
+    }
+  return false;
 }
 
 /** Exact secrets replaced in text that arrives in pieces. */
