@@ -11,6 +11,10 @@ tick checks and applies them using the dispatcher's launch guards. It can propos
 resume for a routine question with a recommended option, a missing priority,
 type or size, and the order of items tied under the queue's rules. Each
 missing-facet proposal records the steward and its reason on the issue.
+The digest's backlog lists which facets the steward can fill. The queue also
+includes unassigned items for context. The tick records a refusal for a
+facet the digest did not offer, a skip when the issue is no longer writable,
+and an applied outcome when the tracker update succeeds.
 It frames the act and ask for a need that remains a person's and arrived
 with no framing; a need its pass, its drive or the tick already framed as a
 decision is left as it is.
@@ -87,6 +91,28 @@ The tick checks the current releasing commit and tag before requesting it,
 uses the same once-per-run guard as for pull requests, and posts the fixed
 comment on the release's tracker item.
 
+With `settle` in the host remit, the steward can propose releasing a claim
+after an immediate startup failure or a transient tool failure. The tick
+checks that this host made the current claim, that no live holder or linked
+open pull request exists, and that the worktree is clean with zero unpushed
+commits. A fixed tracker comment records what the tick checked and how to
+reverse the release. Every release, a stalled claim's included, needs the
+process-holder check: a host that cannot inspect process holders keeps the
+claim in place.
+
+With `retry-followup` in the host remit, the steward can propose one extra
+follow-up per merged pull request after routine recovery stops on a transient
+forge, CLI or network failure. The tick checks the failed run and its marker,
+hold and completion labels, and live sessions. The owner host allows three
+extra follow-ups per repository in a rolling week. A proposal refused because
+that allowance is spent records a reflection finding, where reflection is
+enabled. The tick posts a fixed audit comment
+before releasing the failed claim marker. A comment listing that fills the
+read ceiling leaves the marker in place. Both proposals need an unattended
+or wide repository autonomy ceiling to apply.
+At attended autonomy, the tick frames a need for a person. The steward's
+proposal reasons stay in the host's database.
+
 ## Enable it
 
 In the owner host's `~/.jig/dispatch.yaml`, enable `steward.enabled` and add
@@ -133,3 +159,10 @@ started by the tick, with its launch-bound token, rather than by hand.
 The [agent contract](SKILL.md) lists its record shapes and commands; the
 [configuration reference](../../CONFIGURATION.md#the-machines-dispatch-file)
 documents the host's settings.
+
+
+When historical runs without closing reports are the only work awaiting
+judgment, the repository waits an hour after its last steward pass. That
+leaves room in the host's shared budget for other repositories. New work
+that needs other judgments and requested passes still use the host's
+ordinary admission rules.

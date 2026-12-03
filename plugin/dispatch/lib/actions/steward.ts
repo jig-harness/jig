@@ -30,6 +30,8 @@ import {
   forgetStewardRun,
   judgedResumes,
   keepStewardRun,
+  memberKey,
+  STEWARD_BUDGET_WINDOW_MS,
   STEWARD_DEADLINE_SEC,
   stewardBudgetSpent,
   stewardRuns,
@@ -104,6 +106,23 @@ function triggerReason(
     : `${trigger.unjudged} of the judgment backlog's ${trigger.members} members, or refused records, wait on the steward's judgment`;
 }
 
+/** Pace automatic cause-only catch-up so it cannot drain the host budget. */
+function causeCatchUpWaits(
+  state: ApplyState,
+  repo: string,
+  backlog: Backlog,
+  judged: ReadonlySet<string>,
+): boolean {
+  if (
+    backlog.members.some((m) => m.kind !== "cause" && !judged.has(memberKey(m)))
+  )
+    return false;
+  const cutoff = currentMs() - STEWARD_BUDGET_WINDOW_MS;
+  return countedRuns(state.records, stewardRuns(repo, state.root)).some(
+    (run) => run.at > cutoff,
+  );
+}
+
 /**
  * Start the steward when the judgment backlog holds a member no earlier pass
  * saw, or a person requested a pass (`steward-requests.ts`): at once, within
@@ -141,20 +160,29 @@ export async function applySteward(
   const found = await backlogOf(state, observation, station, judged);
   if (!found.ok) return skip(found.failure.reason);
   const backlog = found.value.backlog;
+  const refusals = unshownRefusals(
+    repo.slug,
+    observation.tracked.pickups,
+    undefined,
+    state.root,
+    refusedRearms(observation, state.root),
+  );
   const trigger = triggerWithRefusals(
     stewardTrigger(backlog.members, judged),
-    unshownRefusals(
-      repo.slug,
-      observation.tracked.pickups,
-      undefined,
-      state.root,
-      refusedRearms(observation, state.root),
-    ),
+    refusals,
   );
   if (trigger.kind !== "due" && request === null) {
     report.steward = notStarted(trigger);
     return;
   }
+  if (
+    request === null &&
+    refusals === 0 &&
+    causeCatchUpWaits(state, repo.slug, backlog, judged)
+  )
+    return skip(
+      "historical cause catch-up waits an hour after this repository's last steward pass",
+    );
   const counts = countsOf(trigger);
   const read = await readDigest(
     state,
@@ -627,6 +655,7 @@ function backlogInput(
     labels: { hitl: labels.hitl, manualOps: labels.manualOps },
     station,
     judged,
+    remit: state.machine.steward?.remit ?? [],
     ...(state.root === undefined ? {} : { root: state.root }),
   };
 }

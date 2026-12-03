@@ -50,6 +50,8 @@ function ended(
     said?: string;
     unwritten?: string;
     cause?: ClosingReport["cause"];
+    concluded?: string;
+    startup?: "breaker";
     at?: string;
   } = {},
 ): ReadRecord {
@@ -78,6 +80,7 @@ function ended(
         signal: null,
         said,
         context: said,
+        ...(how.startup === undefined ? {} : { startup: how.startup }),
       },
       process: null,
     },
@@ -89,7 +92,7 @@ function ended(
           report: {
             report: {
               schema: "closing-report/v1",
-              concluded: "stopped",
+              concluded: how.concluded ?? "stopped",
               suggested_next: { step: "retry", owner: "line" },
               cause: how.cause,
             } as ClosingReport,
@@ -147,6 +150,7 @@ function plan(
     claimed?: boolean;
     tree?: () => PickupTree;
     rerunsHeld?: string | null;
+    idleMs?: number;
   } = {},
 ) {
   const claimed = options.claimed ?? true;
@@ -163,7 +167,7 @@ function plan(
     sessions: { ok: true, source: "fake", workspaces: [open] },
     launches,
     // Idle for a minute only: a host fault does not wait for stalled_after.
-    idleSince: new Map([["#12", NOW - 60_000]]),
+    idleSince: new Map([["#12", NOW - (options.idleMs ?? 60_000)]]),
     nowMs: NOW,
     trees: options.tree ?? unpushedAt(HEAD),
     rerunsHeld: options.rerunsHeld ?? null,
@@ -590,4 +594,26 @@ describe("a host-fault relaunch's prompt", () => {
       "start no work the tree does not already hold",
     );
   });
+});
+
+describe("the pickup-ended need for a claimed pickup", () => {
+  it.each<NonNullable<Parameters<typeof ended>[1]>>([
+    { result: null, startup: "breaker" },
+    { cause: "tool-failed", concluded: "The tracker request timed out." },
+  ])(
+    "surfaces a recoverable failure after ordinary recovery stops (%p)",
+    (how) => {
+      const first = ended({}, how);
+      const stopped = relaunched(how);
+      const records = [first, stopped];
+      const p = plan(records, { tree: clean, idleMs: HOUR });
+      expect(relaunches(p)).toEqual([]);
+      expect(needs(p)).toEqual([
+        expect.objectContaining({
+          cause: "pickup-ended",
+          evidence: expect.objectContaining({ record: stopped.record.id }),
+        }),
+      ]);
+    },
+  );
 });

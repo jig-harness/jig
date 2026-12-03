@@ -631,6 +631,7 @@ areas:
           - "plugin/protocol/schemas/steward-facet.json"
           - "plugin/protocol/schemas/steward-order.json"
           - "plugin/protocol/schemas/steward-settle.json"
+          - "plugin/protocol/schemas/steward-retry-followup.json"
           - "plugin/protocol/schemas/steward-cause.json"
           - "plugin/protocol/schemas/steward-submission.json"
         source:

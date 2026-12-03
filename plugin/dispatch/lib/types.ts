@@ -885,6 +885,8 @@ export interface RepoReport {
   priorities?:
     | import("./tick-priorities.ts").PrioritiesReport
     | { failed: string };
+  /** The scheduled progress review's part, on the owner host when the machine file enables `progress_review` (`progress-review-tick.ts`). */
+  progressReview?: import("./progress-review-tick.ts").ProgressReviewPart;
   /** Targets that need nothing from the tick, by class: a pull request's ledger class, a pickup's, or a follow-up's. */
   quiet: Array<{
     target: string;

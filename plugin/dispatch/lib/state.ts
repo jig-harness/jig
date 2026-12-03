@@ -32,6 +32,9 @@
  * | `allocation_week` | completed week | the week, written once by the next week's first tick and never rewritten |
  * | `allocation_lane_epoch` | weighted lane's ready or empty transition | an increasing sequence; the newest is the epochs' revision |
  * | `allocation_ranking` | repository | the newest ranking, replaced by each tick |
+ * | `progress_review_run` | progress review started, scheduled or on demand | its id: its input hash, digest and report, reviewed, reused or failed; older than 30 days removed, except each repository's newest review |
+ * | `progress_review_finding` | repository and finding fingerprint (kind, scope, targets) | updated by each review that makes it again; resolved, with the run and time, by one whose whole readings no longer make it, earlier resolutions kept when it is made again |
+ * | `file_draft` | repository and fix a repeated-hold finding proposes | the repository and the draft's id: written only as a checked record whose filing checks all passed; it is no issue and reserves no tracker key |
  * | `failures` | action, repository or tick scope that failed in a row | its failures in a row, the first and last failure's time, the last reason and the next try; removed by a success or once its action leaves the plan |
  *
  * The receipts, the account walls (which the drive's quota adapters write
@@ -87,6 +90,7 @@ import {
 } from "../../shared/records/db.ts";
 import { stateRoot } from "../receipts.ts";
 import { ALLOCATION_TABLES_SQL } from "./allocation-store.ts";
+import { PROGRESS_REVIEW_TABLES_SQL } from "./progress-review-store.ts";
 import { ExitError } from "../../shared/cli.ts";
 import { USAGE_EXIT } from "../../shared/command-line.ts";
 import { Defect, JigError } from "../../shared/errors.ts";
@@ -697,6 +701,11 @@ export const MIGRATIONS: readonly Migration[] = [
   {
     additive: true,
     sql: "CREATE TABLE pr_unread (repo TEXT PRIMARY KEY, since INTEGER NOT NULL);",
+  },
+  {
+    // The progress review's records (`progress-review-store.ts`): each review run, each finding by fingerprint, and each file draft a repeated-hold finding proposes.
+    additive: true,
+    sql: PROGRESS_REVIEW_TABLES_SQL,
   },
 ];
 

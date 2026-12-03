@@ -19,10 +19,14 @@ import {
 } from "./steward-redrive.ts";
 import { applyStewardCause } from "./steward-causes.ts";
 import { applyRerunRecord } from "./steward-rerun-apply.ts";
-import { applyStewardFacet } from "./steward-facets.ts";
+import { applyStewardFacet, reconcileStewardFacet } from "./steward-facets.ts";
 import { projectStewardNeed } from "./steward-needs.ts";
 import { resumeSteward } from "./steward-resume.ts";
 import { applyStewardSettle, replaySettle } from "./steward-settle.ts";
+import {
+  applyStewardRetryFollowup,
+  replayRetryFollowup,
+} from "./steward-retry-followup.ts";
 import {
   claimStewardRecord,
   markStewardEffect,
@@ -94,6 +98,7 @@ async function replayResumes(
 
 function availableRecord(state: ApplyState, kept: KeptStewardRecord): boolean {
   if (!kept.applied) return true;
+  if (kept.value.kind === "facet" && kept.effect === null) return true;
   if (
     (kept.value.kind !== "rearm" && kept.value.kind !== "redrive") ||
     kept.effect !== null
@@ -135,13 +140,32 @@ async function applyFacet(
   digest: StewardDigest,
 ): Promise<void> {
   const tracker = observation.tracked.tracker;
-  if (tracker === null || !claimStewardRecord(kept.id, state.root)) return;
+  if (tracker === null) return;
   const labels = parseTrackerLabels(observation.opened.values);
+  if (kept.applied) {
+    const recovered = await reconcileStewardFacet(tracker, record);
+    if (!recovered.ok) {
+      observation.opened.report.unplaced.push({
+        record: "tracker",
+        target: record.target,
+        reason: recovered.failure.reason,
+      });
+      return;
+    }
+    if (recovered.value !== null) {
+      markStewardEffect(kept.id, recovered.value, state.root);
+      return;
+    }
+    releaseStewardRecord(kept.id, state.root);
+  }
+  if (!claimStewardRecord(kept.id, state.root)) return;
   const done = await applyStewardFacet(tracker, record, digest.queue, {
     hitl: labels.hitl,
     manualOps: labels.manualOps,
   });
-  if (!done.ok) {
+  if (done.ok) {
+    markStewardEffect(kept.id, done.value, state.root);
+  } else {
     releaseStewardRecord(kept.id, state.root);
     observation.opened.report.unplaced.push({
       record: "tracker",
@@ -421,6 +445,17 @@ function refuseOutsideDigest(
     );
     return;
   }
+  if (kept.value.kind === "facet") {
+    const { target, facet } = kept.value;
+    const reason = `${facet} on ${target} was not offered as a writable facet in the steward digest`;
+    if (refuseStewardRecord(kept.id, { reason, facts: facet }, state.root))
+      observation.opened.report.unplaced.push({
+        record: "runtime",
+        target: `steward record ${kept.id}`,
+        reason,
+      });
+    return;
+  }
   if (claimStewardRecord(kept.id, state.root))
     markStewardEffect(
       kept.id,
@@ -447,6 +482,10 @@ async function applyOne(
   if (!availableForApply(state, kept)) return;
   const digest = readStewardDigest(kept.run, state.root);
   if (!digest.ok) {
+    // A previously claimed record may be recovering an interrupted external
+    // write. Keep that witness for the next readable digest rather than
+    // projecting the same unreadable source as a fresh runtime failure.
+    if (kept.applied) return;
     observation.opened.report.unplaced.push({
       record: "runtime",
       target: `steward run ${kept.run}`,
@@ -478,6 +517,7 @@ function availableForApply(
   return (
     kept.value.kind === "need" ||
     replaySettle(kept) ||
+    replayRetryFollowup(kept) ||
     availableRecord(state, kept)
   );
 }
@@ -496,6 +536,7 @@ async function applyRecord({
     kept.value.kind === "resume" ||
     kept.value.kind === "facet" ||
     kept.value.kind === "settle" ||
+    kept.value.kind === "retry-followup" ||
     kept.value.kind === "cause"
   )
     return applyOrdinaryRecord({
@@ -539,6 +580,8 @@ async function applyOrdinaryRecord({
       return applyFacet(state, observation, kept, kept.value, digest);
     case "settle":
       return applyStewardSettle(state, observation, kept, kept.value, digest);
+    case "retry-followup":
+      return applyStewardRetryFollowup(state, observation, kept, digest);
     case "cause":
       return applyStewardCause(state, observation, kept, kept.value);
     default:

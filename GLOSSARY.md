@@ -3543,10 +3543,12 @@ make, use the entry's term instead.
   the *peripheral floor*, are derived from the charges; a replayed claim
   charges nothing more.
   See [computed ranking](design/priorities-and-overview.md#computed-ranking-proposes-a-shortlist).
-- **Progress review** — the proposed scheduled or on-demand pass that reads
-  declared objectives, tracker progress and the line's records, and proposes
-  findings and systematic fixes across items. It never picks, starts,
-  answers, re-ranks or files; the steward keeps individual stopped items.
+- **Progress review** — the scheduled or on-demand review that reads a
+  mechanical digest of declared objectives, tracker progress and the line's
+  records, and proposes findings and systematic fixes across items: a trial
+  the host turns on with `progress_review` in its machine file, which the
+  `priorities` skill also runs on demand. It never picks, starts, answers,
+  re-ranks or files; the steward keeps individual stopped items.
   See [the design](design/priorities-and-overview.md#progress-review-proposals-after-mechanical-facts).
 - <a id="need-class"></a>**Need class** — a *need* is one thing the *dispatcher* hands a person,
   shown on the dashboard's What needs you. Its class is the kind of wait it
