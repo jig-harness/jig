@@ -149,6 +149,9 @@ export const WEBHOOK_TRIM_SAMPLES: readonly WebhookSample[] = [
     `${table} USING INDEX ${index} (partition=? AND ${column}<?)`,
     `${table} USING INTEGER PRIMARY KEY (rowid=?)`,
     ...(table === "webhook_deliveries" ? [DELIVERY_KEY_OF_BODY] : []),
+    ...(column === "received_at" && table === "webhook_bodies"
+      ? [DELIVERY_KEY]
+      : []),
   ],
 }));
 
@@ -371,7 +374,7 @@ export function webhookContract(store: () => { storage: StoragePort }): void {
       ).toEqual({ admission: "admitted", reread: false });
     });
 
-    test("a body row that holds no body is trimmed by its arrival; one that holds a body is not", async () => {
+    test("a row that holds no body is trimmed by its arrival once nothing is owed", async () => {
       const { storage } = store();
       value(await storage.run(context(), P, admitDelivery, DELIVERY));
       // Over the budget: admitted by id, its row holding no body.
@@ -394,6 +397,16 @@ export function webhookContract(store: () => { storage: StoragePort }): void {
             limit: 10,
           })
           .then(value);
+      // The re-read marker is owed until it is applied.
+      expect(await trim()).toEqual({ deleted: 0 });
+      value(
+        await storage.run(context(), P, writeWorld, {
+          writes: [],
+          now: T0,
+          read: null,
+          applied: [{ ...DELIVERY, deliveryId: "d-2" }],
+        }),
+      );
       expect(await trim()).toEqual({ deleted: 1 });
       expect(await trim()).toEqual({ deleted: 0 });
     });

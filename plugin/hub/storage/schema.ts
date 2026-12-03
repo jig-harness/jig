@@ -239,10 +239,11 @@ export const webhookDeliveries = sqliteTable(
 );
 
 /**
- * An admitted delivery's body, until it is applied and 24 hours after;
- * a body never applied stays, and its delivery's row with it. A row that holds no body (a departure, a
- * re-read marker, a cleared body) goes with its delivery's row, 7 days
- * after its arrival, read through `webhook_bodies_bodiless`. `size` is the body's length in bytes, 0
+ * An admitted delivery's body, until it is applied and 24 hours after. A
+ * body, a re-read marker or a departure not yet applied stays, and its
+ * delivery's row with it. A cleared body owes nothing and goes with its
+ * delivery's row, 7 days after its arrival, read through
+ * `webhook_bodies_bodiless`. `size` is the body's length in bytes, 0
  * when none is kept, so a partition's held bodies are summed from an
  * index. A delivery whose body would take its partition past its budget
  * keeps none and is marked for an authoritative re-read (`reread` 1). A

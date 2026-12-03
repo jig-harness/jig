@@ -113,9 +113,9 @@ const RETENTION_RULES: readonly RetentionRule[] = [
     column: "applied_at",
     keepMs: RETENTION.deliveryBodyAfterApplied,
   },
-  // A body row that holds no body (a departure, a re-read marker, a
-  // cleared body) goes with its delivery's row; one that holds a body is
-  // trimmed only by the rule above.
+  // A row that holds no body and owes no apply (a cleared body) goes with
+  // its delivery's row; a body, a re-read marker and a departure not yet
+  // applied stay.
   {
     table: "webhook_bodies",
     column: "received_at",

@@ -65,8 +65,9 @@ export const WORLD_SAMPLES: Record<string, readonly WorldSample[]> = {
       applied: [{ source: "github", deliveryId: "d" }],
     },
     [
-      // Three flags, the placement read, three stamps and the mark.
-      ...times(8, TARGET_KEY),
+      // Three flags, the placement read, three stamps, the mark and the
+      // placement a departure's listing row takes.
+      ...times(9, TARGET_KEY),
       // The purge, the held facts and the replacement's delete.
       FACTS_KEY,
       FACTS_KEY,
@@ -300,6 +301,98 @@ export function worldContract(
       ).toEqual({ removed: ["linear:gone"] });
     });
 
+    test("each later read that still omits a dropped fact holds it gone", async () => {
+      const { write, held } = opened();
+      await write({ facts: [fact("check:a", "ok", 1)] });
+      const omitted = { facts: [], replaces: ["check:"] };
+      await write(omitted, { now: T0 + 110, readAt: T0 + 100 });
+      await write(omitted, { now: T0 + 210, readAt: T0 + 200 });
+      expect(
+        await write({ facts: [fact("check:a", "late", T0 + 150)] }),
+      ).toEqual({ changed: [], conflicts: ["pull:1"] });
+      expect((await held())?.facts).toEqual({});
+    });
+
+    test("a fact first seen after a read omitted it is judged against that read", async () => {
+      const { write, held } = opened();
+      await write(
+        { facts: [], replaces: ["check:"] },
+        { now: T0 + 30, readAt: T0 + 10 },
+      );
+      expect(await write({ facts: [fact("check:a", "late", 2)] })).toEqual({
+        changed: [],
+        conflicts: ["pull:1"],
+      });
+      await write(
+        { facts: [fact("check:a", "older", 2)] },
+        { now: T0 + 40, readAt: T0 + 5 },
+      );
+      expect((await held())?.facts).toEqual({});
+      await write({ facts: [fact("check:a", "new", T0 + 20)] });
+      expect((await held())?.facts["check:a"]?.value).toBe("new");
+    });
+
+    test("a read that brings a dropped fact back keeps its newest version", async () => {
+      const { write, held } = opened();
+      await write({ facts: [fact("check:a", "ok", 100)] });
+      await write(
+        { facts: [], replaces: ["check:"] },
+        { now: T0 + 30, readAt: T0 + 10 },
+      );
+      const listed = { facts: [fact("check:a", "back", 50)] };
+      await write(listed, { now: T0 + 50, readAt: T0 + 40 });
+      await write({ facts: [fact("check:a", "between", 75)] });
+      expect((await held())?.facts["check:a"]).toMatchObject({
+        value: "back",
+        version: 100,
+      });
+      // The same value read again confirms it, whatever its version says.
+      await write(listed, { now: T0 + 70, readAt: T0 + 60 });
+      expect((await held())?.confirmedAt).toBe(T0 + 60);
+    });
+
+    test("a sweep keeps an issue any accepted write reached since it began", async () => {
+      const { write, run } = opened();
+      const issue = (target: string) => ({
+        target,
+        kind: "linear" as const,
+        placement: { departed: false, scope: "ENG", version: 1 },
+        facts: [fact("title", "t", 1)],
+      });
+      for (const name of ["gone", "version", "flag", "marked"])
+        await write(issue(`linear:${name}`));
+      const later = { now: T0 + 20 };
+      const only = (name: string) => ({
+        target: `linear:${name}`,
+        kind: "linear" as const,
+      });
+      await write(
+        { ...only("version"), facts: [fact("title", "t", 2)] },
+        later,
+      );
+      await write(
+        { ...only("flag"), open: { value: true, version: 2 } },
+        later,
+      );
+      await write({ ...only("marked"), mark: true }, later);
+      expect(
+        await run(removeUnswept, { scope: "ENG", before: T0 + 10 }),
+      ).toEqual({ removed: ["linear:gone"] });
+    });
+
+    test("a delivery older than a departure stays out after the issue returns", async () => {
+      const { write, held } = opened();
+      const placed = (departed: boolean, version: number) => ({
+        departed,
+        scope: "ENG",
+        version,
+      });
+      await write({ placement: placed(true, 3) });
+      await write({ placement: placed(false, 4) });
+      await write({ facts: [fact("title", "erased", 2)] });
+      expect((await held())?.facts).toEqual({});
+    });
+
     test("closed work is trimmed from its closing, and reopened work is not", async () => {
       const { write, held, run } = opened();
       const trim = (before: number) =>
@@ -324,26 +417,31 @@ export function worldContract(
       );
     });
 
-    test("an unapplied body outlives its delivery's retention", async () => {
+    test("an unapplied delivery, with a body or a re-read mark, outlives retention", async () => {
       const { run } = opened();
-      await run(admitDelivery, {
-        source: "github",
-        deliveryId: "kept",
-        event: "check_run",
-        bodyHash: "h",
-        body: "{}",
-        bodyBudget: 1_000,
-        receivedAt: T0,
-      });
-      expect(
-        await run(trimExpired, {
-          table: "webhook_deliveries",
-          column: "received_at",
-          before: T0 + 1,
-          limit: 10,
-        }),
-      ).toEqual({ deleted: 0 });
-      expect(await run(readUnapplied, { limit: 1 })).toHaveLength(1);
+      for (const [deliveryId, bodyBudget] of [
+        ["kept", 1_000],
+        ["reread", 0],
+      ] as const)
+        await run(admitDelivery, {
+          source: "github",
+          deliveryId,
+          event: "check_run",
+          bodyHash: deliveryId,
+          body: "{}",
+          bodyBudget,
+          receivedAt: T0,
+        });
+      for (const table of ["webhook_deliveries", "webhook_bodies"])
+        expect(
+          await run(trimExpired, {
+            table,
+            column: "received_at",
+            before: T0 + 1,
+            limit: 10,
+          }),
+        ).toEqual({ deleted: 0 });
+      expect(await run(readUnapplied, { limit: 10 })).toHaveLength(2);
     });
 
     test("a departure clears the facts, and only a newer placement brings them back", async () => {

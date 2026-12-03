@@ -70,16 +70,20 @@ export interface DeliveryKey {
  * applied. A delivery (`read` null) writes a fact only when its version
  * is newer than the held one, keeping that version even when the value did
  * not move, and never its confirmation time; one at the held version with
- * another value cannot be placed, and marks its target to be read. A fact a
- * read dropped takes a delivery only with a version after that read began;
- * one between the dropped version and then cannot be placed either. An
- * authoritative read, begun at `read.at`, writes a fact unless the held
- * one is newer, and confirms each fact it writes at `read.at`. It confirms
- * its target only when no held fact is newer than its own, or written since
- * it began under a prefix it lists in full, and otherwise marks the target; it stamps the target swept when `read.swept` is set.
- * Each flag and the placement move by their own version, under the same
- * rule. A departed target holds no facts until a newer placement brings it
- * back. `changed` lists, per target, the facts whose value moved.
+ * another value cannot be placed, and marks its target to be read. An
+ * authoritative read, begun at `read.at`, writes a fact unless the held one
+ * is newer and says something else, and confirms each fact it writes at
+ * `read.at`. A fact a read dropped, or one never held under a prefix a read
+ * listed in full, takes a delivery only with a version after that read
+ * began, and a read only if it began no earlier; a delivery that cannot be
+ * ordered there marks the target. A restored fact keeps the newest version
+ * it was ever given. A read confirms its target only when no held fact is
+ * newer than its own, or written since it began under a prefix it lists in
+ * full, and otherwise marks the target; it stamps the target swept when
+ * `read.swept` is set. Each flag and the placement move by their own
+ * version, under the same rule. A departed target holds no facts until a
+ * newer placement brings it back, and then takes none as old as the
+ * departure. `changed` lists, per target, the facts whose value moved.
  */
 export const writeWorld = operation<
   {
@@ -192,8 +196,8 @@ export const readDriveReports = operation<
 
 /**
  * Removes the tracker issues of team `scope` the sweep did not read since
- * `before`, with their facts, keeping any written or placed since then;
- * `removed` lists them.
+ * `before`, with their facts, keeping any a write reached since then or
+ * whose read is still owed; `removed` lists them.
  */
 export const removeUnswept = operation<
   { readonly scope: string; readonly before: number },

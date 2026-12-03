@@ -359,18 +359,26 @@ export const WEBHOOK_IMPLEMENTATIONS = [
 ] as unknown as Implementation<unknown, unknown>[];
 
 /**
+ * Whether a body row still owes its apply: not applied, and holding a body,
+ * a re-read mark or a departure. One whose body was cleared owes nothing.
+ */
+const owed = sql`(${webhookBodies.appliedAt} is null and (${webhookBodies.body} is not null or ${webhookBodies.reread} = 1 or ${webhookDeliveries.departure} = 1))`;
+
+const bodyOfDelivery = sql`${webhookBodies.partition} = ${webhookDeliveries.partition} and ${webhookBodies.source} = ${webhookDeliveries.source} and ${webhookBodies.deliveryId} = ${webhookDeliveries.deliveryId}`;
+
+/**
  * The webhook tables a retention rule may trim, the time columns of each,
  * and, for a column that trims only some rows, which: `webhook_bodies` by
- * `received_at` trims only the rows that hold no body.
+ * `received_at` trims only the rows that hold no body and owe nothing.
  */
 export const WEBHOOK_TRIMMABLE = {
   webhook_deliveries: {
     table: webhookDeliveries,
     partition: webhookDeliveries.partition,
     columns: { received_at: webhookDeliveries.receivedAt },
-    // Applying a body needs its delivery's event, so the row stays with it.
+    // Applying what is owed needs its delivery's event, so the row stays.
     only: {
-      received_at: sql`not exists (select 1 from ${webhookBodies} where ${webhookBodies.partition} = ${webhookDeliveries.partition} and ${webhookBodies.source} = ${webhookDeliveries.source} and ${webhookBodies.deliveryId} = ${webhookDeliveries.deliveryId} and ${webhookBodies.appliedAt} is null and ${webhookBodies.body} is not null)`,
+      received_at: sql`not exists (select 1 from ${webhookBodies} where ${bodyOfDelivery} and ${owed})`,
     },
   },
   webhook_bodies: {
@@ -380,7 +388,9 @@ export const WEBHOOK_TRIMMABLE = {
       applied_at: webhookBodies.appliedAt,
       received_at: webhookBodies.receivedAt,
     },
-    only: { received_at: isNull(webhookBodies.body) },
+    only: {
+      received_at: sql`${webhookBodies.body} is null and not exists (select 1 from ${webhookDeliveries} where ${bodyOfDelivery} and ${owed})`,
+    },
   },
   admitted_deliveries: {
     table: admittedDeliveries,

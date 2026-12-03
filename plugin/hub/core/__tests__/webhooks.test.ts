@@ -351,7 +351,8 @@ describe("Linear", () => {
       ["l-1", null],
       ["l-2", null],
     ]);
-    // Holding no body, the rows go 7 days after their arrival.
+    // The cleared body goes 7 days after its arrival; the departure, not
+    // yet applied, stays.
     harness.ports.advance(8 * 24 * 60 * 60 * 1000);
     expect(
       await trim(
@@ -363,7 +364,9 @@ describe("Linear", () => {
         { job: TRIM_JOB, dueAt: 0 },
       ),
     ).toEqual(ok(undefined));
-    expect(harness.rows("webhook_bodies")).toEqual([]);
+    expect(
+      harness.rows("webhook_bodies").map((row) => row.delivery_id),
+    ).toEqual(["l-2"]);
   });
 
   test("a delivery about no issue is dropped and counted as filtered", async () => {
