@@ -265,10 +265,12 @@ const newTarget = (
 });
 
 /**
- * Forgets what the copy holds of an issue's content, for a departure admitted
- * at `at` and not yet applied: its facts are erased as of `at`. An issue the
- * copy holds no target of gets one, so a write that comes later is judged
- * against that time too, and a sweep begun before `at` spares it.
+ * Departs an issue's target for a departure admitted at `at` and not yet
+ * applied, leaving what an applied one leaves: departed, with no facts,
+ * erased as of `at`. Its placement keeps the version held, which is its
+ * source's, so any newer placement brings the issue back. An issue the copy
+ * holds no target of gets one, so a write that comes later is judged against
+ * the departure too, and a sweep begun before `at` spares it.
  */
 export function forgetContent(
   db: HubDatabase,
@@ -278,10 +280,10 @@ export function forgetContent(
 ) {
   const stamped = db
     .insert(worldTargets)
-    .values(newTarget(partition, target, "linear", at))
+    .values({ ...newTarget(partition, target, "linear", at), departed: 1 })
     .onConflictDoUpdate({
       target: [worldTargets.partition, worldTargets.target],
-      set: { copiedAt: sql`max(${worldTargets.copiedAt}, ${at})` },
+      set: { departed: 1, copiedAt: sql`max(${worldTargets.copiedAt}, ${at})` },
     })
     .prepare();
   const { erased, purge } = erasure(db, partition, target, at, at);

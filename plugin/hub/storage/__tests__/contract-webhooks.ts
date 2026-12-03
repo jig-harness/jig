@@ -88,8 +88,9 @@ function issueCopy(storage: StoragePort) {
       title?: string;
       departed?: boolean;
       placedAt?: number;
+      readAt?: number;
     }) => {
-      const { version = 0, title, departed, placedAt = 0 } = change;
+      const { version = 0, title, departed, placedAt = 0, readAt } = change;
       return run(writeWorld, {
         writes: [
           {
@@ -107,7 +108,7 @@ function issueCopy(storage: StoragePort) {
           },
         ],
         now: T0,
-        read: null,
+        read: readAt === undefined ? null : { at: readAt, swept: false },
         applied: [],
       });
     },
@@ -460,7 +461,24 @@ export function webhookContract(store: () => { storage: StoragePort }): void {
       expect(await facts()).toEqual({});
       await write(T0 - 5, "older than the departure");
       expect(await facts()).toEqual({});
-      await write(T0 + 1, "back");
+    });
+
+    test("an admitted departure takes no content until a newer placement returns the issue", async () => {
+      const { admit, write, facts } = issueCopy(store().storage);
+      await write({ departed: false, placedAt: T0 - 20 });
+      await admit("w-1", "elsewhere");
+      // Later than the departure, but nothing says the issue is back.
+      await write({ version: T0 + 1, title: "after the departure" });
+      await write({
+        version: T0 + 1,
+        title: "read since",
+        readAt: T0 + 2,
+      });
+      expect(await facts()).toEqual({});
+      await write({ departed: false, placedAt: T0 - 10 });
+      await write({ version: T0 - 5, title: "older than the departure" });
+      expect(await facts()).toEqual({});
+      await write({ version: T0 + 3, title: "back" });
       expect((await facts())?.title?.value).toBe("back");
     });
 
@@ -468,6 +486,10 @@ export function webhookContract(store: () => { storage: StoragePort }): void {
       const { admit, write, facts } = issueCopy(store().storage);
       await admit("w-1", "served");
       await admit("w-2", "elsewhere");
+      await write({ version: T0 - 5, title: "older than the departure" });
+      await write({ version: T0 + 1, title: "after the departure" });
+      expect(await facts()).toEqual({});
+      await write({ departed: false, placedAt: T0 - 10 });
       await write({ version: T0 - 5, title: "older than the departure" });
       expect(await facts()).toEqual({});
       await write({ version: T0 + 1, title: "back" });

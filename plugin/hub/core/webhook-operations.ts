@@ -72,12 +72,13 @@ export type IssuePlace = "served" | "elsewhere" | "unnamed";
  *   or holds its world-view target, not departed and with no departure
  *   still to apply.
  * - `elsewhere` and held: the issue left every served queue, so the
- *   delivery is admitted as its departure with no body, and every body
- *   kept for the issue and every fact the world view holds of it is
- *   cleared. A fact comes back only with a version after the departure's
+ *   delivery is admitted as its departure with no body, every body kept
+ *   for the issue and every fact the world view holds of it is cleared,
+ *   and its target is departed, whether or not the world view had one. It
+ *   holds no facts until a placement newer than the one held brings it
+ *   back, and then a fact only with a version after the departure's
  *   `receivedAt` and after every version cleared, or by a read begun since.
- *   That time never moves back, and holds for an issue the world view had
- *   no target of.
+ *   That time never moves back.
  * - `unnamed` and held: admitted with its body, since naming no queue says
  *   nothing of a move.
  */
