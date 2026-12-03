@@ -3778,6 +3778,21 @@ make, use the entry's term instead.
   asset, vendored), its language, and its *module* (the unit of the
   repository it belongs to, from the *workspace manifests*). Unrelated to
   the change-area catalog's areas.
+- **Token anatomy** — a model request's tokens split by what each bills
+  as: uncached input, input written to the prompt cache, input read back
+  from it, output, and reasoning (thinking) tokens. `jig dispatch capacity`
+  reports each stage's and account's tokens this way, so the cache's share
+  and a reasoning model's cost can be seen
+  ([capacity](plugin/skills/capacity/README.md)).
+- **Coupling ratio** — how many launches of a downstream stage (a drive's
+  re-arm, a follow-up, a takeover, an external review) the dispatcher made
+  for each pickup over a window. The capacity simulator scales those
+  stages by it when development throughput is scaled.
+- **Review-usage export** — a SQLite file in the `jig-review-usage`
+  schema Jig defines, which an external AI reviewer writes so its reviews'
+  tokens, models and tiers join the capacity report as the `ai-review`
+  stage ([its schema](plugin/skills/capacity/references/review-usage-schema.md)).
+  Jig reads no reviewer's own database.
 - **Classify command** — a command a repository supplies to the code-stats
   skill (`code_stats.classify_command`) when globs cannot describe its
   layout: it reads the tracked paths and prints, per file, the area, kind,

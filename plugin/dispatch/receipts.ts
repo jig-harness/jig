@@ -243,6 +243,20 @@ export function receiptPaths(root = stateRoot()): string[] {
     );
 }
 
+/** The paths of the receipts kept for `fromMs`'s day and every day after it, oldest first: the receipts are kept by day, so an older day's are not listed. */
+export function receiptPathsSince(
+  fromMs: number,
+  root = stateRoot(),
+): string[] {
+  const fromDay = isoOf(Temporal.Instant.fromEpochMilliseconds(fromMs)).slice(
+    0,
+    10,
+  );
+  return receiptPaths(root).filter(
+    (path) => basename(dirname(path)) >= fromDay,
+  );
+}
+
 /** Whether a repository entry's `followupSince` is absent or a parseable time. */
 function validFollowupSince(value: unknown): boolean {
   return (

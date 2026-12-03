@@ -181,6 +181,7 @@ areas:
       - gc
       - dispatch
       - code-stats
+      - capacity
       - resolve-conflicts
       - work-batch
       - plugin
@@ -202,6 +203,17 @@ areas:
     validation:
       profile: area
       ownTests: "bun run test ./plugin/skills/changelog/ ./plugin/shared/__tests__/"
+
+  capacity:
+    title: "capacity skill: the dispatch capacity simulator"
+    category: skill
+    paths: ["plugin/skills/capacity/**"]
+    workspace: []
+    impliedBy: [dispatch, plugin-shared, shared-lib, toolchain]
+    deployTier: plugin
+    validation:
+      profile: area
+      ownTests: "bun run test ./plugin/skills/capacity/ ./plugin/shared/__tests__/"
 
   code-stats:
     title: "code-stats skill"

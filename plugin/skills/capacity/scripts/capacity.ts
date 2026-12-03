@@ -1,0 +1,168 @@
+#!/usr/bin/env bun
+/**
+ * `/jig:capacity`'s entry: collect this host's `capacity-snapshot/v1`
+ * report with the same collector `jig dispatch capacity` runs (or read one
+ * saved from `jig dispatch capacity --json`), read the plan catalog, and
+ * write the offline scenario simulator page.
+ *
+ *   bun capacity.ts [--days N] [--ai-review-db PATH]... [--snapshot FILE]
+ *                   [--catalog FILE] [--currency CUR] [--out FILE]
+ *
+ * It reads only this machine, changes nothing outside the page it writes,
+ * and sends nothing. Exit 0 with the page's path on standard output, 1 when
+ * the report or the catalog could not be read (the message says why), 2 on
+ * a command line it cannot act on.
+ */
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
+import { parseArgs } from "node:util";
+import { validateSnapshot } from "../../../shared/capacity/validate.ts";
+import { jigHome } from "../../../shared/config-layers.ts";
+import { consumerRoot } from "../../../shared/consumer.ts";
+import { collectCapacity } from "../../../dispatch/lib/capacity-collect.ts";
+import { loadCatalog } from "./lib/catalog.ts";
+import { renderSimulator } from "./lib/render.ts";
+
+const USAGE = `capacity: write the dispatch capacity simulator page.
+
+Usage:
+  bun capacity.ts [--days N] [--ai-review-db PATH]... [--snapshot FILE]
+                  [--catalog FILE] [--currency CUR] [--out FILE]
+
+  --days N            Days the report covers, ending now (default 14)
+  --ai-review-db PATH A review-usage export to join; repeat for more
+  --snapshot FILE     Render a saved capacity-snapshot/v1 report instead
+  --catalog FILE      The machine's catalog file
+                      (default: ~/.jig/capacity-plans.yaml, when it exists)
+  --currency CUR      The budget's currency (default USD)
+  --out FILE          The page (default: .context/capacity/capacity.html)`;
+
+/** The machine's own catalog file, beside its other Jig files. */
+function machineCatalogPath(): string {
+  return join(jigHome(), "capacity-plans.yaml");
+}
+
+interface Options {
+  days: number;
+  reviewDatabases: string[];
+  snapshot: string | null;
+  catalog: string;
+  currency: string;
+  out: string;
+}
+
+type Values = Record<string, string | string[] | boolean | undefined>;
+
+/** The parsed flags, or the usage error's message. */
+function flags(argv: readonly string[]): Values | string {
+  try {
+    return parseArgs({
+      args: [...argv],
+      strict: true,
+      allowPositionals: false,
+      options: {
+        days: { type: "string" },
+        "ai-review-db": { type: "string", multiple: true },
+        snapshot: { type: "string" },
+        catalog: { type: "string" },
+        currency: { type: "string" },
+        out: { type: "string" },
+        help: { type: "boolean", short: "h" },
+      },
+    }).values as Values;
+  } catch (error) {
+    return error instanceof Error ? error.message : String(error);
+  }
+}
+
+/** `value` resolved as a path, else `fallback`. */
+function pathOr<T>(value: Values[string], fallback: T): string | T {
+  return typeof value === "string" ? resolve(value) : fallback;
+}
+
+/** Why the days or currency given cannot be used; `null` when they can. */
+function refusal(days: string, currency: string): string | null {
+  if (!/^[0-9]{1,3}$/.test(days) || Number(days) < 1 || Number(days) > 366)
+    return `--days needs a whole number from 1 to 366, not ${days}`;
+  return /^[A-Z]{3}$/.test(currency)
+    ? null
+    : `--currency needs a three-letter code such as USD, not ${currency}`;
+}
+
+/** The options, or the usage error's message (the usage itself for `--help`). */
+function parseOptions(argv: readonly string[]): Options | string {
+  const v = flags(argv);
+  if (typeof v === "string") return v;
+  if (v.help === true) return USAGE;
+  const days = String(v.days ?? "14");
+  const currency = String(v.currency ?? "USD");
+  const refused = refusal(days, currency);
+  if (refused !== null) return refused;
+  const databases = (v["ai-review-db"] as string[] | undefined) ?? [];
+  return {
+    days: Number(days),
+    reviewDatabases: databases.map((p) => resolve(p)),
+    snapshot: pathOr(v.snapshot, null),
+    catalog: pathOr(v.catalog, machineCatalogPath()),
+    currency,
+    out: pathOr(
+      v.out,
+      join(consumerRoot(), ".context", "capacity", "capacity.html"),
+    ),
+  };
+}
+
+function readSnapshot(options: Options) {
+  if (options.snapshot === null)
+    return collectCapacity({
+      days: options.days,
+      reviewDatabases: options.reviewDatabases,
+    });
+  let value: unknown;
+  try {
+    value = JSON.parse(readFileSync(options.snapshot, "utf8"));
+  } catch (error) {
+    return {
+      ok: false as const,
+      failure: {
+        reason: `${options.snapshot} does not read as JSON: ${error instanceof Error ? error.message : String(error)}`,
+      },
+    };
+  }
+  const valid = validateSnapshot(value);
+  return valid.ok
+    ? valid
+    : {
+        ok: false as const,
+        failure: { reason: `${options.snapshot}: ${valid.failure.reason}` },
+      };
+}
+
+/** Write the page; the exit code. */
+export function main(argv: readonly string[]): number {
+  const options = parseOptions(argv);
+  if (typeof options === "string") {
+    const help = options === USAGE;
+    (help ? console.log : console.error)(options);
+    return help ? 0 : 2;
+  }
+  const snapshot = readSnapshot(options);
+  if (!snapshot.ok) {
+    console.error(`capacity: ${snapshot.failure.reason}`);
+    return 1;
+  }
+  const catalog = loadCatalog(options.catalog);
+  if (!catalog.ok) {
+    console.error(`capacity: ${catalog.failure.reason}`);
+    return 1;
+  }
+  mkdirSync(dirname(options.out), { recursive: true });
+  writeFileSync(
+    options.out,
+    renderSimulator(snapshot.value, catalog.value, options.currency),
+  );
+  console.log(options.out);
+  return 0;
+}
+
+if (import.meta.main) process.exitCode = main(process.argv.slice(2));

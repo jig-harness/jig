@@ -74,7 +74,7 @@ import { markerMain } from "./marker.ts";
 import { probeMain } from "./probe-command.ts";
 import { localMain } from "./local-command.ts";
 import { local, localIntervalValue, probe } from "./cli-loops.ts";
-import { sweeps, sweepsMain } from "./sweeps-command.ts";
+import { reportMain, reports } from "./cli-reports.ts";
 import { readReceipt, receiptPaths, type TickReceipt } from "./receipts.ts";
 import { upgradeLine } from "../runtime/upgrade-record.ts";
 import {
@@ -516,7 +516,7 @@ const dispatch = (wholeMinutes: boolean) =>
         line,
         clear,
         attach,
-        or(or(probe, local), sweeps),
+        or(or(probe, local), reports),
         tick,
       ),
       {
@@ -865,21 +865,15 @@ function runAction(args: RunAction): number | Promise<number> {
   return attachMain(args.record, { takeOver: args.takeOver });
 }
 
-type LoopAction = Extract<Subcommand, { action: "probe" | "local" | "sweeps" }>;
+type LoopAction = Extract<Subcommand, { action: "probe" | "local" }>;
 
-const LOOP_ACTIONS: ReadonlySet<string> = new Set(["probe", "local", "sweeps"]);
+const LOOP_ACTIONS: ReadonlySet<string> = new Set(["probe", "local"]);
 
 function isLoopAction(args: Subcommand): args is LoopAction {
   return LOOP_ACTIONS.has(args.action);
 }
 
 function loopMain(args: LoopAction): number | Promise<number> {
-  if (args.action === "sweeps")
-    return sweepsMain({
-      json: args.json,
-      ...(args.days === undefined ? {} : { days: args.days }),
-      ...(args.threshold === undefined ? {} : { threshold: args.threshold }),
-    });
   const options = { apply: args.apply, json: args.json };
   return args.action === "probe"
     ? probeMain(
@@ -923,6 +917,8 @@ function subcommandMain(
   }
   if (isRunAction(args)) return runAction(args);
   if (isLoopAction(args)) return loopMain(args);
+  if (args.action === "sweeps" || args.action === "capacity")
+    return reportMain(args);
   if (args.action === "dashboard") return dashboardAction(args, script);
   if (isRepositoryAction(args)) return repositoryAction(args);
   return installAction(args, script);

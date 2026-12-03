@@ -73,8 +73,8 @@ function readWallFile(path: string): Wall | null {
   }
 }
 
-/** The walls of one directory still ahead of `nowMs`; the ones whose reset has passed are removed. */
-function liveWalls(dir: string, nowMs: number): Wall[] {
+/** The walls of one directory still ahead of `nowMs`; the ones whose reset has passed are removed, unless `prune` is false. */
+function liveWalls(dir: string, nowMs: number, prune = true): Wall[] {
   let names: string[];
   try {
     names = readdirSync(dir).filter((n) => n.endsWith(".json"));
@@ -86,9 +86,8 @@ function liveWalls(dir: string, nowMs: number): Wall[] {
   for (const name of names) {
     const wall = readWallFile(join(dir, name));
     if (wall === null) continue;
-    if (parseMs(wall.resetAt) <= nowMs)
-      rmSync(join(dir, name), { force: true });
-    else live.push(wall);
+    if (parseMs(wall.resetAt) > nowMs) live.push(wall);
+    else if (prune) rmSync(join(dir, name), { force: true });
   }
   return live;
 }
@@ -118,11 +117,14 @@ export function wallOf(
  * The wall in effect on a listed account: a wall written with the account's
  * vendor and configuration directory belongs to it under whatever name it was
  * written, and one written without them to the account of that name.
+ * A reader that must change nothing passes `prune: false`, which leaves the
+ * files whose reset has passed in place.
  */
 export function accountWall(
   account: { name: string; vendor: string; configDir: string },
   nowMs: number,
   root = stateRoot(),
+  prune = true,
 ): Wall | null {
   let dirs: string[];
   try {
@@ -133,7 +135,7 @@ export function accountWall(
   }
   const mine: Wall[] = [];
   for (const dir of dirs)
-    for (const wall of liveWalls(join(root, "walls", dir), nowMs)) {
+    for (const wall of liveWalls(join(root, "walls", dir), nowMs, prune)) {
       const stamped =
         typeof wall.vendor === "string" && typeof wall.configDir === "string";
       if (
