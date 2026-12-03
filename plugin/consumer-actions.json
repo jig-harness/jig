@@ -2,7 +2,7 @@
   "$comment": "Derived from the changelog's released sections by the changelog skill (consumer-actions-record.ts); the release step rewrites it, so never edit it by hand.",
   "schema": 1,
   "latestRelease": {
-    "version": "0.360.1",
+    "version": "0.361.0",
     "date": "2026-12-03"
   },
   "releases": [
@@ -586,6 +586,20 @@
           "levels": ["configuration"],
           "description": "`followup.release_item_labels` names the labels the dispatcher files a release tracker item with ([configuration](plugin/CONFIGURATION.md)).",
           "instruction": "Set it only once every machine that runs the dispatcher or follow-ups has this version, since an older one refuses the key.",
+          "hints": []
+        }
+      ],
+      "retracts": []
+    },
+    {
+      "version": "0.361.0",
+      "actions": [
+        {
+          "id": "0.361.0#9731eeeb",
+          "strength": "advised",
+          "levels": ["machine"],
+          "description": "The hub applies GitHub and Linear deliveries to its retained copy, checks active pull requests every ten minutes, and runs an hourly reconciliation sweep. Enrolled hosts can request the copy and its last confirmation time. Concurrent stale reads of the same target share one refresh.",
+          "instruction": "To enable Linear reconciliation on a hub that receives Linear webhooks, configure its application's read-only OAuth access token in `webhooks.linear.token_file`. [Hub setup](plugin/hub/README.md#the-linear-application).",
           "hints": []
         }
       ],

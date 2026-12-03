@@ -404,6 +404,13 @@ changes are marked **Breaking** and say what a consumer changes.
 - M0's skill-invocation fallback gate recognizes generated-file exemption banners
   within the first 5 lines after a leading frontmatter block of any length.
 
+## [0.361.0] - 2026-12-03
+
+### Added
+
+- The hub applies GitHub and Linear deliveries to its retained copy, checks active pull requests every ten minutes, and runs an hourly reconciliation sweep. Enrolled hosts can request the copy and its last confirmation time. Concurrent stale reads of the same target share one refresh.
+  **Consumer action:** advised at machine. To enable Linear reconciliation on a hub that receives Linear webhooks, configure its application's read-only OAuth access token in `webhooks.linear.token_file`. [Hub setup](plugin/hub/README.md#the-linear-application).
+
 ## [0.360.1] - 2026-12-03
 
 ### Fixed
@@ -12818,7 +12825,8 @@ warns.**
 - First packaged release of the `resolve-review-comments` skill, installed per
   worktree from a pinned release.
 
-[Unreleased]: https://github.com/jig-harness/jig/compare/v0.360.1...HEAD
+[Unreleased]: https://github.com/jig-harness/jig/compare/v0.361.0...HEAD
+[0.361.0]: https://github.com/jig-harness/jig/compare/v0.360.1...v0.361.0
 [0.360.1]: https://github.com/jig-harness/jig/compare/v0.360.0...v0.360.1
 [0.360.0]: https://github.com/jig-harness/jig/compare/v0.359.0...v0.360.0
 [0.359.0]: https://github.com/jig-harness/jig/compare/v0.358.0...v0.359.0
