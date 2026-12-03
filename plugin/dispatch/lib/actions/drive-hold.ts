@@ -298,7 +298,11 @@ function redrivesOf(pr: DrivenPr, mine: ReadRecord[]): ReadRecord[] {
 /** How many times this machine re-drove a stale ledger for the change it shows now; a launch the forge's limit stopped spent none. */
 export function ownRedrives(pr: DrivenPr, records: ReadRecord[]): number {
   const mine = records.filter(
-    (r) => isDrive(r.record) && r.record.pr === pr.number && !stoppedOnLimit(r),
+    (r) =>
+      isDrive(r.record) &&
+      r.record.pr === pr.number &&
+      !stoppedOnLimit(r) &&
+      !parkedBeforeStage(r),
   );
   return redrivesOf(pr, mine).length;
 }

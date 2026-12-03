@@ -56,6 +56,9 @@ export interface UsageWindow {
 
 export type UsageWindows = Record<UsageWindowName, UsageWindow>;
 
+/** The only status values the usage endpoint documents for a window. */
+const USAGE_STATUSES = new Set(["ok", "rate-limited"]);
+
 /** The most of an answer's body that is read. */
 const LONGEST_BODY = 64 * 1024;
 
@@ -77,7 +80,7 @@ export function usageUrl(baseUrl: string): string {
 function windowOf(value: unknown): UsageWindow | null {
   if (!isMapping(value)) return null;
   const { status, percent, resetsAt } = value;
-  if (typeof status !== "string" || status === "") return null;
+  if (typeof status !== "string" || !USAGE_STATUSES.has(status)) return null;
   if (typeof percent !== "number" || !Number.isFinite(percent)) return null;
   if (typeof resetsAt !== "string") return null;
   const resetMs = parseMs(resetsAt);

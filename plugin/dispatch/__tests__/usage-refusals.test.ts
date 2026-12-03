@@ -6,7 +6,11 @@
  */
 import { describe, expect, it } from "bun:test";
 import { DRIVE_EXIT } from "../../skills/drive-pr/scripts/lib/status/terminal-states.ts";
-import { driveHold, settleUsageRefusals } from "../lib/actions/drive-hold.ts";
+import {
+  driveHold,
+  ownRedrives,
+  settleUsageRefusals,
+} from "../lib/actions/drive-hold.ts";
 import { latestUsageRefusals } from "../lib/launch-keep.ts";
 import { settleOwnDrives } from "../lib/tick-shared.ts";
 import type { LaunchClaim, LaunchRecord, ReadRecord } from "../lib/launches.ts";
@@ -302,6 +306,17 @@ describe("a drive launch its wrapper refused before the stage", () => {
       );
       expect(placed.reason).toContain("refused before its stage");
     });
+
+  it("does not spend a stale drive's re-drive allowance before a parked account runs the stage", () => {
+    const refused = refusedByWrapper("rate-limited");
+    refused.record.redrive = { cause: "stalled", change: "head p1" };
+    const stale: DrivenPr = {
+      ...drive,
+      class: "stale",
+      stale: { cause: "stalled", change: "head p1" },
+    };
+    expect(ownRedrives(stale, [refused])).toBe(0);
+  });
 
   for (const why of ["unreachable", "changed"] as const)
     it(`(${why}, nothing held) counts as the re-arm at these heads, bounded as a failed re-arm is, and is never drive.ts's usage error`, () => {

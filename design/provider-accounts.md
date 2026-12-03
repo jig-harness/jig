@@ -490,7 +490,9 @@ a pass meets the provider's 429 partway through.
   account's row. A window spent shows as the account's wall, with its reset.
 - **What it does not catch.** A reading is up to 5 minutes old, and a pass
   that runs for hours can spend a window after its launch was admitted: the
-  provider's 429 then parks the account as any refusal does.
+  provider's 429 then ends that pass. A later dispatch launch reads and parks
+  the account before it starts; an OpenCode drive pass does not read a
+  provider refusal itself, so it has no earlier park backstop.
 
 ### The open model vocabulary
 

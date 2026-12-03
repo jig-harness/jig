@@ -335,10 +335,21 @@ describe("a reset too far ahead to believe", () => {
 });
 
 describe("parsing usage", () => {
-  it("refuses a status that is not a string and a percent that is not finite", () => {
+  it("refuses a status outside the endpoint's vocabulary and a percent that is not finite", () => {
     expect(
       parseUsage(
         windowsBody({ rolling: { status: 1, percent: 1, resetsAt: "2026" } }),
+      ).ok,
+    ).toBe(false);
+    expect(
+      parseUsage(
+        windowsBody({
+          rolling: {
+            status: "credential-leak",
+            percent: 1,
+            resetsAt: "2026-12-03",
+          },
+        }),
       ).ok,
     ).toBe(false);
     expect(
