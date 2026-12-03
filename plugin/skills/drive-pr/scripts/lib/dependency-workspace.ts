@@ -29,37 +29,45 @@ function trackedFile(
   }
 }
 
-function patterns(
+function stringPatterns(value: unknown, path: string, field: string): string[] {
+  if (
+    !Array.isArray(value) ||
+    !value.every((entry) => typeof entry === "string")
+  )
+    throw new JigError(
+      "config-invalid",
+      `${path} ${field} must be an array of strings`,
+    );
+  return value;
+}
+
+function pnpmPatterns(
   root: string,
   dir: string,
   tracked: Set<string>,
-  lockfile: string,
 ): string[] {
-  const packagePath = posix.join(dir, "package.json");
-  const workspacePath = posix.join(dir, "pnpm-workspace.yaml");
-  if (lockfile === "pnpm-lock.yaml") {
-    const content = trackedFile(root, workspacePath, tracked);
-    if (content === null) return [];
-    let workspace: unknown;
-    try {
-      workspace = load(content);
-    } catch (error) {
-      throw new JigError("config-invalid", `cannot parse ${workspacePath}`, {
-        cause: error,
-      });
-    }
-    if (!isMapping(workspace) || workspace.packages === undefined) return [];
-    if (
-      !Array.isArray(workspace.packages) ||
-      !workspace.packages.every((entry) => typeof entry === "string")
-    )
-      throw new JigError(
-        "config-invalid",
-        `${workspacePath} packages must be an array of strings`,
-      );
-    return workspace.packages;
+  const path = posix.join(dir, "pnpm-workspace.yaml");
+  const content = trackedFile(root, path, tracked);
+  if (content === null) return [];
+  let workspace: unknown;
+  try {
+    workspace = load(content);
+  } catch (error) {
+    throw new JigError("config-invalid", `cannot parse ${path}`, {
+      cause: error,
+    });
   }
-  const content = trackedFile(root, packagePath, tracked);
+  if (!isMapping(workspace) || workspace.packages === undefined) return [];
+  return stringPatterns(workspace.packages, path, "packages");
+}
+
+function packagePatterns(
+  root: string,
+  dir: string,
+  tracked: Set<string>,
+): string[] {
+  const path = posix.join(dir, "package.json");
+  const content = trackedFile(root, path, tracked);
   if (content === null) return [];
   let manifest: unknown;
   try {
@@ -67,9 +75,7 @@ function patterns(
   } catch (error) {
     throw new JigError(
       "config-invalid",
-      `cannot parse ${packagePath}: ${
-        error instanceof Error ? error.message : String(error)
-      }`,
+      `cannot parse ${path}: ${error instanceof Error ? error.message : String(error)}`,
       { cause: error },
     );
   }
@@ -79,16 +85,20 @@ function patterns(
     : isMapping(manifest.workspaces)
       ? manifest.workspaces.packages
       : undefined;
-  if (workspaces === undefined) return [];
-  if (
-    !Array.isArray(workspaces) ||
-    !workspaces.every((p) => typeof p === "string")
-  )
-    throw new JigError(
-      "config-invalid",
-      `${packagePath} workspaces must be an array of strings`,
-    );
-  return workspaces;
+  return workspaces === undefined
+    ? []
+    : stringPatterns(workspaces, path, "workspaces");
+}
+
+function patterns(
+  root: string,
+  dir: string,
+  tracked: Set<string>,
+  lockfile: string,
+): string[] {
+  return lockfile === "pnpm-lock.yaml"
+    ? pnpmPatterns(root, dir, tracked)
+    : packagePatterns(root, dir, tracked);
 }
 
 function matchesMember(
