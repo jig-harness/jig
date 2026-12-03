@@ -31,6 +31,7 @@ import { launchUsage } from "../lib/provider-usage.ts";
 import { closeStateDb } from "../lib/state.ts";
 import { accountWall } from "../lib/walls.ts";
 import { type World, world } from "./fixtures.ts";
+import { memoryRecords } from "./memory-shared-records.ts";
 import { earlierRecord, exitWritten } from "./launch-fixtures.ts";
 
 const RUN_TS = resolve(import.meta.dir, "../run.ts");
@@ -192,7 +193,7 @@ it("a person's clear of a pending provider launch gives its reservation back", a
   console.error = () => undefined;
   console.log = () => undefined;
   try {
-    expect(await clearMain(id, root)).toBe(0);
+    expect(await clearMain(id, root, memoryRecords().forge)).toBe(0);
   } finally {
     [console.error, console.log] = quiet as [
       typeof console.error,

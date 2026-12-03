@@ -444,7 +444,23 @@ file's `unclaimed_after`, which the tick notifies as needing a person), or one t
 and whose claim is not alive. It refuses a running record, readable or
 not (stop its session first), and, among the records that read, an ended
 or died one and a pending one whose launch can still be retried: those
-the tick settles.
+the tick settles. Once the record is gone it settles this host's own
+shared claim of the launch on the pull request (a drive's launch claim, a
+follow-up's marker): a launch that never started withdraws it, any other
+ends it as died, so `jig ask` and `jig send … rearm` no longer read the
+launch as holding the drive; a record that does not read is settled from
+its row's repository, stage and pull request. A claim it cannot settle is
+named, with exit `4`; this host's next `--apply` tick that reads the pull
+request ends an open claim of the launch that reads and names this host. A
+trusted claim that does not read, or a follow-up marker naming no host (an
+earlier form) whose record is gone and whose outcome record does not name
+it, is a person's to settle. A drive that never started stays as a
+cancelled record, holding nothing, since a listing can lag behind a posted
+claim: a claim the tick finds beside it ends as never executed. Once a
+listed claim was withdrawn and none is left unsettled, the tick prunes the
+record after its retention; otherwise it keeps it until it has ended the
+launch's claims. A drive whose listing shows no claim of the launch clears
+with a note, since the listing can lag.
 
 A drive the tick would act on waits while such a record, or another host's
 launch claim with no end, holds it, and `jig ask` names that hold as what it
