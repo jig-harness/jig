@@ -36,12 +36,17 @@ export const skipLongDriveFixture = skipsOnWindows(
   "the multi-round or long-CI driver fixture exceeds 30 seconds on native Windows",
 );
 
-/** Wait for actual pass readiness; the budget includes native fixture startup. */
+/**
+ * Wait for actual pass readiness; the budget includes fixture startup, which
+ * takes around 10 s on a loaded runner. The POSIX budget stays under the
+ * suite's 30 s test timeout, so a pass that never starts fails on the
+ * assertion.
+ */
 export async function awaitFixtureMarker(marker: string): Promise<boolean> {
   const budgetMs = Number(
     byPlatform(
       "native Windows must launch the CLI and Git Bash fixture chain before a pass can announce itself",
-      { windows: "60000", posix: "10000" },
+      { windows: "60000", posix: "25000" },
     ),
   );
   const deadline = Date.now() + budgetMs;

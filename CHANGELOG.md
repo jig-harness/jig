@@ -404,6 +404,51 @@ changes are marked **Breaking** and say what a consumer changes.
 - M0's skill-invocation fallback gate recognizes generated-file exemption banners
   within the first 5 lines after a leading frontmatter block of any length.
 
+## [0.353.0] - 2026-12-03
+
+### Added
+
+- Allow an owner host to opt in to steward settlement with `steward.remit: [settle]`. Jig can link a stalled pickup to a verified open pull request or release a stale claim after checking current tracker, forge, and workspace evidence. Each applied change leaves a tracker comment with the checks and reversal.
+
+## [0.352.1] - 2026-12-03
+
+### Fixed
+
+- When final CI has zero workflow runs after the grace period and a required check is missing, the drive parks with a fresh-push recovery command.
+- The grace counts from when the drive began waiting on the head, an unrelated pending check no longer delays the park, and the pull request is checked for the default branch's dispatch hold label first.
+- A commit-status read that fails while a required check has no run now says how it failed.
+
+## [0.352.0] - 2026-12-03
+
+### Added
+
+- `/jig:orchestrate` separates mechanical recoveries from a person's
+  decisions. Under a person's standing grant, its coordinating session
+  re-arms a drive stopped for a transient cause, releases a stale claim or
+  runs a follow-up that failed without asking anything again through `/jig:operator`,
+  journals each one and reports it at the person's next return. Scope,
+  architecture, merges, policy and registry-class questions stay with the
+  person. `/jig:operator` accepts such a brief for those three recoveries
+  only, and sends only what the quoted grant's words cover. It reads the
+  dispatcher's line (`jig dispatch line --json`) for what the send rests on.
+  It releases a claim or runs a follow-up again only when a decision the
+  dispatcher framed recommends that very option, and re-arms a drive only
+  when the line, having read all of its repository's records since the drive
+  stopped, queues that pull request as re-armable and lists no need for it; a
+  pickup or follow-up that stopped on a question, or a drive that handed its
+  work to a person, stays the person's.
+- `/jig:orchestrate` watches for idle capacity: when far fewer sessions run
+  than the accounts' slots allow while work is waiting, a read-only check
+  finds out why (a silent hold, a missing facet, a blocked wave, an empty
+  ready pool) and reports it.
+
+### Fixed
+
+- The dispatcher still watches a pickup it claimed for a served person when
+  a relaunch stops before claiming. Released claims let the person's later
+  work stay quiet.
+- When a stale worktree blocks a dispatcher launch, Jig replaces it if it can verify that the checkout is clean, idle, and fully merged into the remote base. If those checks fail, the dispatcher shows a need with the path and the reason it was kept.
+
 ## [0.351.1] - 2026-12-02
 
 ### Fixed
@@ -12556,7 +12601,10 @@ warns.**
 - First packaged release of the `resolve-review-comments` skill, installed per
   worktree from a pinned release.
 
-[Unreleased]: https://github.com/jig-harness/jig/compare/v0.351.1...HEAD
+[Unreleased]: https://github.com/jig-harness/jig/compare/v0.353.0...HEAD
+[0.353.0]: https://github.com/jig-harness/jig/compare/v0.352.1...v0.353.0
+[0.352.1]: https://github.com/jig-harness/jig/compare/v0.352.0...v0.352.1
+[0.352.0]: https://github.com/jig-harness/jig/compare/v0.351.1...v0.352.0
 [0.351.1]: https://github.com/jig-harness/jig/compare/v0.351.0...v0.351.1
 [0.351.0]: https://github.com/jig-harness/jig/compare/v0.350.2...v0.351.0
 [0.350.2]: https://github.com/jig-harness/jig/compare/v0.350.1...v0.350.2

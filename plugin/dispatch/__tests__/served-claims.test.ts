@@ -36,6 +36,7 @@ function endedPickup(item: string, claimed = true): ReadRecord {
   return {
     record: {
       id: "2026-11-11T06-00-00-000Z-test",
+      createdAt: "2026-11-11T06:00:00Z",
       action: "pickup",
       repo: SLUG,
       item,
@@ -70,6 +71,143 @@ describe("claimed items read for a served person", () => {
         [{ key: "#7", title: "task", state: "In Progress", served: true }],
         [endedPickup("#7")],
       ),
+    );
+    expect(plan.actions).toEqual([
+      expect.objectContaining({ target: "#7", cause: "stalled" }),
+    ]);
+  });
+
+  it.each(["sets a startup breaker", "ends with a failed result"])(
+    "reports a stall when a later unclaiming relaunch %s",
+    (stop) => {
+      const original = endedPickup("#7");
+      const relaunch = endedPickup("#7", false);
+      Object.assign(relaunch.record, {
+        id: "2026-11-11T07-00-00-000Z-test",
+        createdAt: "2026-11-11T07:00:00Z",
+        relaunchOf: original.record.id,
+      });
+      if (stop === "sets a startup breaker") {
+        relaunch.result = null;
+        relaunch.record.released = true;
+      }
+      relaunch.state = {
+        kind: "ended",
+        exit: {
+          at: "2026-11-11T07:00:01Z",
+          code: 1,
+          signal: null,
+          ...(stop === "sets a startup breaker" ? { startup: "breaker" } : {}),
+        },
+        process: null,
+      };
+
+      const plan = planPickups(
+        input(
+          [{ key: "#7", title: "task", state: "In Progress", served: true }],
+          [original, relaunch],
+        ),
+      );
+      expect(plan.actions).toEqual([
+        expect.objectContaining({ target: "#7", cause: "stalled" }),
+      ]);
+    },
+  );
+
+  it("reports a stall when a startup-broken relaunch retains its source claim", () => {
+    const original = endedPickup("#7");
+    // `relaunchRecord` spreads its source, so a startup release retains this
+    // claim even though it has not ended the original claim cycle.
+    const relaunch = endedPickup("#7");
+    Object.assign(relaunch.record, {
+      id: "2026-11-11T07-00-00-000Z-test",
+      createdAt: "2026-11-11T07:00:00Z",
+      relaunchOf: original.record.id,
+      released: true,
+    });
+    relaunch.result = null;
+    relaunch.state = {
+      kind: "ended",
+      exit: {
+        at: "2026-11-11T07:00:01Z",
+        code: 1,
+        signal: null,
+        startup: "breaker",
+      },
+      process: null,
+    };
+
+    const plan = planPickups(
+      input(
+        [{ key: "#7", title: "task", state: "In Progress", served: true }],
+        [original, relaunch],
+      ),
+    );
+    expect(plan.actions).toEqual([
+      expect.objectContaining({ target: "#7", cause: "stalled" }),
+    ]);
+  });
+
+  it.each(["whole pickup", "batch member"])(
+    "leaves a person-started item quiet after release of its %s",
+    (release) => {
+      const record = endedPickup("#7");
+      if (release === "whole pickup") record.record.released = true;
+      else {
+        record.record.batchItems = [
+          { key: "#7", person: "alex" },
+          { key: "#8", person: "alex" },
+        ];
+        record.record.releasedItems = ["#7"];
+      }
+      const plan = planPickups(
+        input(
+          [{ key: "#7", title: "task", state: "In Progress", served: true }],
+          [record],
+        ),
+      );
+      expect(plan.actions).toEqual([]);
+      expect(plan.quiet).toContainEqual(
+        expect.objectContaining({ target: "#7", class: "claimed-by-person" }),
+      );
+    },
+  );
+
+  it.each(["whole pickup", "batch member"])(
+    "does not revive an older claim after a later %s release",
+    (release) => {
+      const original = endedPickup("#7");
+      const newer = endedPickup("#7");
+      Object.assign(newer.record, {
+        createdAt: "2026-11-11T07:00:00Z",
+        ...(release === "whole pickup"
+          ? { released: true }
+          : { releasedItems: ["#7"] }),
+      });
+      const plan = planPickups(
+        input(
+          [{ key: "#7", title: "task", state: "In Progress", served: true }],
+          [original, newer],
+        ),
+      );
+      expect(plan.actions).toEqual([]);
+      expect(plan.quiet).toContainEqual(
+        expect.objectContaining({ target: "#7", class: "claimed-by-person" }),
+      );
+    },
+  );
+
+  it("reports a stall for a served item with a claim marker", () => {
+    const plan = planPickups(
+      input([
+        {
+          key: "#7",
+          title: "task",
+          state: "In Progress",
+          served: true,
+          claimMarker: "found",
+        },
+      ]),
     );
     expect(plan.actions).toEqual([
       expect.objectContaining({ target: "#7", cause: "stalled" }),

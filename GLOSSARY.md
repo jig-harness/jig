@@ -678,6 +678,16 @@ make, use the entry's term instead.
   the topic's current state, rewritten whole at every change, and a dated
   journal that is only ever added to. A fresh session given only the topic
   resumes from the state, so a handover needs no agent's private memory.
+- **Standing grant** — a person's leave, given once in a *topic
+  coordination*, for its coordinating session to send *mechanical
+  recoveries* through `/jig:operator` without asking each time. It is
+  recorded in the *orchestration notebook*, covers only the recoveries it
+  names, and never covers a decision the person keeps.
+- **Mechanical recovery** — a recovery that puts stopped work back where it
+  already stood, decides nothing about what the work contains, and whose
+  safety the line checks itself: re-arming a drive stopped for a transient
+  cause, releasing a stale claim, running again a follow-up that failed
+  without asking a person anything.
 
 - **Cause fingerprint** — a stable identity for one cause of a scheduled
   failure, built from the check or prerequisite, its scope and a normalized

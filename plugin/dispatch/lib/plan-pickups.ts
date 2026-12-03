@@ -79,6 +79,7 @@ import {
   pickupHold,
 } from "./actions/pickup-hold.ts";
 import { type Holding, holding, liveAgents } from "./holding.ts";
+import { holdsItem } from "./launch-pickups.ts";
 import type { ReadRecord } from "./launches.ts";
 import { type Carriage, readCarriage } from "./carried-pr.ts";
 import { pickupNotice, withUnreported } from "./notices.ts";
@@ -89,6 +90,7 @@ import {
   type HostFault,
   hostFault,
   latestPickupFor,
+  pickupsOf,
 } from "./pickup-host-fault.ts";
 import { hostFaultNeed, restartedNote } from "./host-fault-need.ts";
 import { wholeBatchQuestion } from "./batch-question.ts";
@@ -504,21 +506,38 @@ function heldAfterHostFault(
  */
 function outsideScope(
   item: ClaimedItem,
-  section: DispatchSection,
+  input: PickupInput,
   pickup: PickupHold,
-  endedUnclaimed: boolean,
 ): string | null {
   if (item.served === true)
-    return pickup.kind === "none" || endedUnclaimed
-      ? `in ${item.state}, started by its served person: no pickup of this machine claimed it`
-      : null;
+    return item.claimMarker === "found" || servedPickupClaimed(item, input)
+      ? null
+      : `in ${item.state}, started by its served person: no pickup of this machine claimed it`;
   if (
-    section.stalledScope === "claimed" &&
+    input.section.stalledScope === "claimed" &&
     item.claimMarker === undefined &&
     pickup.kind === "none"
   )
     return `in ${item.state}, claimed outside dispatch: no launch record of this machine and no claim marker took it (dispatch.stalled_scope claimed)`;
   return null;
+}
+
+/** A member release ends the claim cycle. A startup stop can release its launch without releasing the item. */
+function servedPickupClaimed(item: ClaimedItem, input: PickupInput): boolean {
+  const history = pickupsOf(item.key, input.launches);
+  for (const { record } of history.reverse()) {
+    if (record.repo !== input.slug) continue;
+    if (
+      record.releasedItems?.includes(item.key) ||
+      (record.released &&
+        record.relaunchOf === undefined &&
+        pickupClaimed(record, item.key))
+    )
+      return false;
+    if (holdsItem(record, item.key) && pickupClaimed(record, item.key))
+      return true;
+  }
+  return false;
 }
 
 /** The carriage of an item a driven pull request may carry: none for one already in pr_open, which keeps its existing handling whichever pull request links it. */
@@ -629,12 +648,7 @@ function planClaimed(
     input.nowMs,
     true,
   );
-  // A rate-limit wait holds an ended pickup, which claims nothing by waiting.
-  const endedUnclaimed =
-    (pickup.kind === "ended" ||
-      (pickup.kind === "held" && pickup.record.result === "waits")) &&
-    !pickupClaimed(pickup.record.record, item.key);
-  const why = outsideScope(item, input.section, pickup, endedUnclaimed);
+  const why = outsideScope(item, input, pickup);
   if (why !== null) {
     plan.quiet.push({ target: item.key, class: "claimed-by-person", why });
     return;
@@ -913,6 +927,9 @@ function stalledPickup(
         ? { finishedSessions: held.evidence }
         : {}),
       ...(pr.read.kind === "open" ? { pullRequest: pr.read.pr.url } : {}),
+      ...(item.updatedAt === undefined
+        ? {}
+        : { claimUpdatedAt: item.updatedAt }),
     },
     cause: "stalled",
     notice: pickupNotice(

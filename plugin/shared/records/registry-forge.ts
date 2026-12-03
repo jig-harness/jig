@@ -312,6 +312,16 @@ export const TRACKER: RecordKind[] = [
       "The token a claim posts on an item before it writes the item, naming the claim's attempt, its session, its branch and the claimant, so another tool sees which session holds the item, and of two hosts claiming it at once the earliest marker wins; a claim a person started ahead of the item's open blockers adds an override naming their reason, the person and each blocker's key and state, which never decides who holds the item; beside it, each attempt records once how it ended (claimed, released or unresolved), and a marker whose attempt recorded released or unresolved holds nothing.",
   },
   {
+    name: "tracker-steward-settle",
+    medium: "tracker",
+    owner: "dispatch/lib/steward-settle.ts",
+    at: "an audit comment on an item the tick settled",
+    markers: ["jig-steward-settle"],
+    version: 0,
+    meaning:
+      "Identifies the audit of a steward settlement so the tick can verify a trusted comment after a lost response. The comment records the change, the checks and how to reverse it.",
+  },
+  {
     name: "tracker-related",
     medium: "tracker",
     owner: "skills/do-item/scripts/lib/tracker/github/related-migration.ts",

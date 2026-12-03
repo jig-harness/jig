@@ -421,6 +421,19 @@
     },
     {
       "kind": "active",
+      "name": "tracker-steward-settle",
+      "part": "marker",
+      "marker": "jig-steward-settle",
+      "fieldType": null,
+      "fieldRequired": null,
+      "medium": "tracker",
+      "version": 0,
+      "key": null,
+      "writtenBy": "Jig",
+      "meaning": "Identifies the audit of a steward settlement so the tick can verify a trusted comment after a lost response. The comment records the change, the checks and how to reverse it."
+    },
+    {
+      "kind": "active",
       "name": "tracker-related",
       "part": "marker",
       "marker": "jig:related",

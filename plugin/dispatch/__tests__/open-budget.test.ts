@@ -222,3 +222,31 @@ it("admits the launch when its settlement bound fits after the identity check", 
     setSystemTime();
   }
 });
+
+it("surfaces an unsafe path collision as a dispatcher need", async () => {
+  const s = state("process");
+  s.runtime.openWorkspace = async () => ({
+    ok: false,
+    detail: "cannot prune /tmp/stale: uncommitted changes",
+    busyHolder: {
+      path: "/tmp/stale",
+      branch: "feature/7",
+      reasons: ["uncommitted changes"],
+      collision: true,
+    },
+  });
+  const result = (await opened(s)) as {
+    outcome: import("../lib/types.ts").LaunchOutcome;
+  };
+  const { holderActions } = await import("../lib/holder-notices.ts");
+  expect(holderActions(repo.slug, [result.outcome])).toMatchObject([
+    {
+      cause: "busy-holder",
+      reason: expect.stringContaining("/tmp/stale"),
+      evidence: { busy: "uncommitted changes" },
+      notice: expect.objectContaining({
+        text: expect.stringContaining("occupies"),
+      }),
+    },
+  ]);
+});
