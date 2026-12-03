@@ -55,6 +55,53 @@ function count(value: unknown): number {
     : 0;
 }
 
+/** Accumulates finished-step usage without retaining an OpenCode event stream. */
+export function openCodeUsageCollector() {
+  let input = 0;
+  let output = 0;
+  let cost = 0;
+  let costed = true;
+  let steps = 0;
+  let remainder = "";
+
+  const read = (line: string) => {
+    const event = events(line)[0];
+    if (event?.type !== "step_finish") return;
+    const part = mapping(event.part);
+    const tokens = mapping(part?.tokens);
+    steps++;
+    if (part === null || tokens === null) {
+      costed = false;
+      return;
+    }
+    const cache = mapping(tokens.cache);
+    input += count(tokens.input) + count(cache?.read) + count(cache?.write);
+    output += count(tokens.output) + count(tokens.reasoning);
+    if (typeof part.cost === "number" && Number.isFinite(part.cost))
+      cost += Math.max(0, part.cost);
+    else costed = false;
+  };
+
+  return {
+    write(chunk: string) {
+      const lines = `${remainder}${chunk}`.split("\n");
+      remainder = lines.pop() ?? "";
+      for (const line of lines) read(line);
+    },
+    finish(): HarnessUsage | null {
+      if (remainder !== "") read(remainder);
+      return steps === 0
+        ? null
+        : {
+            inputTokens: input,
+            outputTokens: output,
+            model: null,
+            costUsd: costed ? cost : null,
+          };
+    },
+  };
+}
+
 /** The session id the first event of `output` names; `null` when none names one. */
 export function openCodeSessionIn(output: string | undefined): string | null {
   for (const event of events(output ?? "")) {

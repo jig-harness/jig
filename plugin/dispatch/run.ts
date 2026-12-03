@@ -118,6 +118,7 @@
  * whose permission settings do not read; 3 the record was already claimed,
  * so nothing started.
  */
+import { openCodeUsageCollector } from "../shared/agent-harness/opencode-events.ts";
 import { runStage, type Ran, type RunOptions } from "./lib/run-stage.ts";
 import { ownPass, startupOf, startupOutputOf } from "./lib/pass-startup.ts";
 import { driverCleanupUncertain } from "./lib/stage-cleanup.ts";
@@ -521,6 +522,9 @@ async function runStageIn(
     },
     {
       ...runOptions(record),
+      ...(record.vendor === "opencode"
+        ? { usageCollector: openCodeUsageCollector() }
+        : {}),
       ...(owner === undefined ? {} : { owner }),
       secrets: providerLaunch.stageSecrets(record),
     },

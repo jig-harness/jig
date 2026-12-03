@@ -85,14 +85,16 @@ type ProviderRecord = LaunchRecord & {
 function costOf(
   record: ProviderRecord,
   account: MachineAccount | undefined,
-  ran: Pick<Ran, "head" | "output">,
+  ran: Pick<Ran, "head" | "output" | "usage">,
   root: string,
 ): { usage: PassUsage | null; cost: PassCost } {
   const provider = account?.provider;
-  let usage = launchUsage(
-    record,
-    launchSessions(record, printedSession(record, ran), root),
-  );
+  let usage =
+    ran.usage ??
+    launchUsage(
+      record,
+      launchSessions(record, printedSession(record, ran), root),
+    );
   // OpenCode does not write a transcript file. Its JSON event stream is the
   // authoritative per-pass usage record, retained by the stage wrapper.
   if (
@@ -149,7 +151,7 @@ function sayOverCeiling(
 function settleCost(
   record: ProviderRecord,
   account: MachineAccount | undefined,
-  ran: Pick<Ran, "head" | "output">,
+  ran: Pick<Ran, "head" | "output" | "usage">,
   at: { nowMs: number; root: string },
 ): void {
   const { nowMs } = at;
@@ -228,7 +230,7 @@ function parkOnRefusal(
  */
 export function settleProviderEnd(
   record: LaunchRecord,
-  ran: Pick<Ran, "code" | "output" | "errors" | "head">,
+  ran: Pick<Ran, "code" | "output" | "errors" | "head" | "usage">,
   options: {
     readMachine?: () => ReturnType<typeof readMachineConfig>;
     root?: string;

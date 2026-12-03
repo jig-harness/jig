@@ -20,6 +20,7 @@ import {
   OPENCODE_HOME,
   opencode,
 } from "../agent-harness/opencode.ts";
+import { openCodeUsageCollector } from "../agent-harness/opencode-events.ts";
 import type { StopClass } from "../agent-harness/port.ts";
 import { classifyProviderRefusal } from "../outbound/provider-refusal.ts";
 
@@ -285,6 +286,20 @@ describe("OpenCode's printed events", () => {
         model: null,
         costUsd: expect.closeTo(0.025, 10),
       },
+    });
+  });
+
+  it("accumulates complete events across output chunks without retaining them", () => {
+    const collector = openCodeUsageCollector();
+    const first = stepFinish({ input: 100, output: 4 }, 0.02);
+    const second = stepFinish({ input: 10, output: 6 }, 0.005);
+    collector.write(`${first}\n${second.slice(0, 20)}`);
+    collector.write(`${second.slice(20)}\n`);
+    expect(collector.finish()).toEqual({
+      inputTokens: 110,
+      outputTokens: 10,
+      model: null,
+      costUsd: expect.closeTo(0.025, 10),
     });
   });
 

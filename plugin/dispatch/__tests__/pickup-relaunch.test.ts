@@ -436,9 +436,12 @@ describe("a relaunch's workspace branch", () => {
     ).toContain("branch moved from 12-task to moved");
   });
 
-  it("lets a relaunched process pickup that ends done with a drive@ handoff ask for its pull request's first drive", () => {
+  it("lets a relaunched Orca pickup that ends done with a drive@ handoff ask for its pull request's first drive", () => {
     const done: ReadRecord = {
-      record: relaunchedRecord(),
+      record: (() => {
+        const { runtime: _runtime, ...orcaRecord } = relaunchedRecord();
+        return orcaRecord;
+      })(),
       state: {
         kind: "ended",
         exit: { at: "2026-11-18T07:30:00Z", code: 0, signal: null },
