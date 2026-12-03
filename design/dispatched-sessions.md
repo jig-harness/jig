@@ -354,9 +354,10 @@ in the tick changes but the new `endRun`. The implementation is
    another user owns, or that Windows denies it without naming this user as
    its owner, and a protected process, or Windows' own text input process
    (`ctfmon.exe` in the system directory, which runs above its user's
-   integrity in every logged-on session), that denies its own user the
-   memory read. It resolves a directory from the handle the process holds on it,
-   never by opening its name. A process whose owner it cannot read for another reason, a
+   integrity in every logged-on session) as another user's running process
+   started it, that denies its own user the memory read. It resolves a
+   directory from the handle the process holds on it, never by opening its
+   name. A process whose owner it cannot read for another reason, a
    process of the same user whose directory it cannot read (an elevated one,
    from a probe without elevation), or a working directory it cannot
    resolve to a drive letter makes every worktree's answer unknown, as an incomplete

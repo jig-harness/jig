@@ -11,8 +11,9 @@ release: minor
   be the same user's cannot be read, or works in a directory it cannot
   resolve to a drive letter (a network share among them). The helper opens
   no directory by name. A protected system process that keeps its memory
-  from its own user, and a process Windows denies it and names no owner
-  for, are skipped. The probe runs on
+  from its own user, Windows' own text input process (`ctfmon.exe`) as a
+  system service starts it, and a process Windows denies it and names no
+  owner for, are skipped. The probe runs on
   x64 Windows only. The dispatcher's process runtime can start a
   run as a Task Scheduler task of its own (in the `\Jig\` folder, as the
   user the tick runs as, in that user's logged-on session) and removes the

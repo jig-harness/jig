@@ -23,10 +23,14 @@
  *   protected, and its owner lacks the privilege to read it, which is the
  *   Linux rule for a process holding privileges its owner lacks.
  * - Windows' own text input process (`ctfmon.exe` in the system directory)
- *   that denies the memory read is skipped: Windows runs one in every
+ *   that another user's running process started, as a system service does,
+ *   and that denies the memory read is skipped: Windows runs one in every
  *   logged-on session above its user's integrity, so it would otherwise block
- *   every scan. Only that program: any other process above the probe's
- *   integrity may be one a person works in.
+ *   every scan. One this user's process started, or whose starter has ended
+ *   or cannot be told, may have been started in a tree and blocks. A starter
+ *   whose id another user's process has since taken is not told apart where
+ *   Windows withholds that process's start time. Only that program: any other
+ *   process above the probe's integrity may be one a person works in.
  * - Any other process of this user whose directory cannot be read (an
  *   elevated one whose token the probe may read but whose memory it may not
  *   is the usual case) or cannot be resolved to its final name makes the
@@ -86,6 +90,8 @@ public static class JigCwd {
   static extern bool CloseHandle(IntPtr handle);
   [DllImport("kernel32.dll", SetLastError = true)]
   static extern bool GetExitCodeProcess(IntPtr process, out int code);
+  [DllImport("kernel32.dll", SetLastError = true)]
+  static extern bool GetProcessTimes(IntPtr process, out long created, out long exited, out long kernel, out long user);
   [DllImport("kernel32.dll", SetLastError = true)]
   static extern bool IsWow64Process(IntPtr process, out bool wow64);
   [DllImport("kernel32.dll", SetLastError = true)]
@@ -248,6 +254,30 @@ public static class JigCwd {
       string.Equals(path.ToString(), Path.Combine(Environment.SystemDirectory, "ctfmon.exe"), StringComparison.OrdinalIgnoreCase);
   }
 
+  // Whether another user's process, still running and older than this one,
+  // started it, as a system service does. Anything unread answers no.
+  static bool StartedByAnother(IntPtr process, string self, Dictionary<int, string> owners) {
+    byte[] basic = new byte[48];
+    int returned, error;
+    if (NtQueryInformationProcess(process, 0, basic, 48, out returned) != 0) return false;
+    int pid = (int)BitConverter.ToInt64(basic, 40);
+    if (pid == 0) return false;
+    IntPtr starter = OpenProcess(QueryLimited, false, pid);
+    if (starter == IntPtr.Zero) return Marshal.GetLastWin32Error() == AccessDenied && Denied(pid, self, owners) == "other";
+    try {
+      long child, parent, exited, kernel, user;
+      if (!Alive(starter)) return false;
+      // A younger process under the starter's id only reuses it.
+      if (!GetProcessTimes(process, out child, out exited, out kernel, out user)) return false;
+      if (!GetProcessTimes(starter, out parent, out exited, out kernel, out user) || parent > child) return false;
+      string owner = Owner(starter, out error);
+      if (owner == null) return error == AccessDenied && Denied(pid, self, owners) == "other";
+      return owner != self;
+    } finally {
+      CloseHandle(starter);
+    }
+  }
+
   static string Probe(int pid, string self, Dictionary<int, string> owners) {
     IntPtr process = OpenProcess(QueryLimited, false, pid);
     if (process == IntPtr.Zero) {
@@ -259,7 +289,7 @@ public static class JigCwd {
     bool shielded;
     try {
       if (!Alive(process)) return "gone";
-      shielded = Protected(process) || TextInput(process);
+      shielded = Protected(process) || (TextInput(process) && StartedByAnother(process, self, owners));
       int error;
       owner = Owner(process, out error);
       if (owner == null) {

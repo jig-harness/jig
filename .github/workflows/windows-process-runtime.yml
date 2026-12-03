@@ -150,6 +150,9 @@ jobs:
             $info = Get-ScheduledTask -TaskPath '\JigVerify\' -TaskName $env:VERIFY_TASK | Get-ScheduledTaskInfo
             throw "the native tests did not finish (task result $($info.LastTaskResult))"
           }
+          # `query user` exits nonzero even when it lists the session, and the
+          # step would end with that status.
+          $global:LASTEXITCODE = 0
       - name: Read the result
         shell: powershell
         run: |
