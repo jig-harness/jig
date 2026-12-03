@@ -6,7 +6,8 @@
  * account's configured price (`models[].price`, dollars per million input
  * and output tokens) gives the tokens the pass reported, marked as an
  * estimate; else unknown, which the account's day counts at the pass's
- * reservation. A flat-rate plan's pass is not priced per token: its row says
+ * reservation. Where only some requests reported a cost, those costs stand and
+ * the price covers the other requests' tokens alone. A flat-rate plan's pass is not priced per token: its row says
  * so in its unit.
  *
  * The ledger row is the shape every system's is: the system
@@ -26,8 +27,14 @@ export interface PassUsage {
   inputTokens: number;
   outputTokens: number;
   model: string | null;
-  /** The cost the program or the provider reported, US dollars; `null` when none was. */
+  /** The cost of the whole usage the program or the provider reported, US dollars; `null` when none was. */
   costUsd: number | null;
+  /** The cost some requests reported, US dollars, and the tokens of those that reported none. */
+  partlyReported?: {
+    costUsd: number;
+    unpricedInputTokens: number;
+    unpricedOutputTokens: number;
+  };
 }
 
 /** A pass's cost and where it came from. */
@@ -69,16 +76,25 @@ export function passCost(
       estimated: false,
     };
   const price = priceOf(usage.model, models);
-  const priced =
-    price === null
-      ? null
-      : pricedMicros(
-          { input: usage.inputTokens, output: usage.outputTokens },
-          price,
-        );
+  const priced = price === null ? null : estimateMicros(usage, price);
   return priced === null
     ? { costMicros: null, source: "unknown", estimated: false }
     : { costMicros: priced, source: "priced", estimated: true };
+}
+
+/** What `price` gives the tokens no cost was reported for, added to the costs that were; `null` when the price does not read. */
+function estimateMicros(usage: PassUsage, price: TokenPrice): number | null {
+  const part = usage.partlyReported;
+  const priced = pricedMicros(
+    {
+      input: part?.unpricedInputTokens ?? usage.inputTokens,
+      output: part?.unpricedOutputTokens ?? usage.outputTokens,
+    },
+    price,
+  );
+  return priced === null
+    ? null
+    : priced + Math.round((part?.costUsd ?? 0) * MICROS_PER_DOLLAR);
 }
 
 /** The ledger's operation for a launch's action: the stage that ran. */

@@ -146,6 +146,28 @@ describe("a pass's cost", () => {
     });
   });
 
+  test("where only some requests reported a cost, the price covers the other tokens alone", () => {
+    const usage = {
+      inputTokens: 1_400_000,
+      outputTokens: 40_000,
+      model: "m",
+      costUsd: null,
+      partlyReported: {
+        costUsd: 5,
+        unpricedInputTokens: 400_000,
+        unpricedOutputTokens: 40_000,
+      },
+    };
+    expect(
+      passCost(usage, "pay-per-token", [{ id: "m", price: PRICE }]),
+    ).toEqual({ costMicros: 6_800_000, source: "priced", estimated: true });
+    expect(passCost(usage, "pay-per-token", [{ id: "m" }])).toEqual({
+      costMicros: null,
+      source: "unknown",
+      estimated: false,
+    });
+  });
+
   test("every pass has a ledger row under its provider, its account's hash and its stage", () => {
     const path = store();
     const at = parseMs("2026-11-29T10:15:00Z");

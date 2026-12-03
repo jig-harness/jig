@@ -2677,7 +2677,9 @@ report (the pass's own session and a drive's per-round passes, under the
 account's `config_dir`) and costs it: the cost the provider reported where
 the transcript carries one, else what `models[].price` gives the input and
 output tokens (400,000 input and 40,000 output tokens at `"3.00"` and
-`"15.00"` are $1.80), marked as an estimate, else unknown, which the day
+`"15.00"` are $1.80), marked as an estimate (where only some requests report
+a cost, their costs are kept and the price covers the others' tokens), else
+unknown, which the day
 counts at the reservation. The price counts cached input as input, so it
 does not undercount it. The pass's row in the budget record
 (`provider_pass` in `~/.local/state/jig/tracker/budget.sqlite`) keeps its

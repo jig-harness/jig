@@ -194,8 +194,17 @@ export interface HarnessUsage {
   inputTokens: number;
   outputTokens: number;
   model: string | null;
-  /** The cost in US dollars, `null` when the harness reports none. */
+  /** The cost of the whole usage in US dollars, `null` when the harness reports none. */
   costUsd: number | null;
+  /** Where `costUsd` is `null` because only some of the requests reported a cost. */
+  partlyReported?: PartlyReported;
+}
+
+/** The cost some requests reported, US dollars, and the tokens of those that reported none. */
+export interface PartlyReported {
+  costUsd: number;
+  unpricedInputTokens: number;
+  unpricedOutputTokens: number;
 }
 
 /**

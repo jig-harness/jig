@@ -614,7 +614,9 @@ real cost replaces it where the provider reports one. It is not an upper bound
 on the total: a charge that is not per token, such as a provider's paid search
 or map grounding, is outside it, so an account's configuration lists a model
 with such a charge only when the pass turns the feature off, and a pass that
-bills one anyway is recorded at the cost the provider reports. A model
+bills one anyway is recorded at the cost the provider reports. Where only
+some of a pass's requests report a cost, those costs are kept and the price
+covers the other requests' tokens alone. A model
 with neither a reported cost nor a price is recorded with an unknown cost and
 the account's day counts it at the reservation; the dispatcher shows the
 account as `cost unknown` so a person adds the price.
