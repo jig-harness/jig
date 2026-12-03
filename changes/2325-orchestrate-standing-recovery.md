@@ -15,9 +15,9 @@ release: minor
   dispatcher's line (`jig dispatch line --json`) for what the send rests on.
   It releases a claim or runs a follow-up again only when a decision the
   dispatcher framed recommends that very option, and re-arms a drive only
-  when the line has read its repository since the drive stopped and holds no
-  need of its pull request; a pickup or follow-up that stopped on a question,
-  or a drive that handed its work to a person, stays the person's.
+  when the line, having read its repository since the drive stopped, queues
+  that pull request as re-armable; a pickup or follow-up that stopped on a
+  question, or a drive that handed its work to a person, stays the person's.
 - `/jig:orchestrate` watches for idle capacity: when far fewer sessions run
   than the accounts' slots allow while work is waiting, a read-only check
   finds out why (a silent hold, a missing facet, a blocked wave, an empty

@@ -355,8 +355,10 @@ describe("its rules for sending", () => {
     expect(text).toContain("recommended by the decision it shows");
     expect(text).toContain("`jig dispatch line --json`");
     expect(text).toContain(
-      "holds no need in `needs` with that `repo` and `pr`",
+      "`queue` holds an entry with that `repo` and `pr` whose `source` is `re-armable`",
     );
+    expect(text).toContain("`group` is `starts` or `reported`");
+    expect(text).toContain("A missing need is not evidence");
     expect(text).toContain("`refused` null and a `readAt` later than");
     expect(text).toContain("has `answer.framedBy` `dispatcher`");
     expect(text).toContain("the `digest` the dry run shows");

@@ -404,12 +404,13 @@ fields named here from its `value.line`. The recoveries:
 
 - `rearm` of a drive that stopped for a transient cause (a deadline, a
   usage limit, a tool or environment failure): ask the drive first, and go
-  on only when its answer names such a cause and the line holds no need in
-  `needs` with that `repo` and `pr`, since a drive that raised one handed its
-  work to a person. The absence counts only when the repository's own entry
-  in `repos` has `refused` null and a `readAt` later than the drive's ledger
-  was last written: the line's own tick can be newer than a repository it did
-  not read;
+  on only when its answer names such a cause and the line's `queue` holds an
+  entry with that `repo` and `pr` whose `source` is `re-armable` and whose
+  `group` is `starts` or `reported`. A missing need is not evidence: a failed
+  read leaves one out too. The entry counts only when the repository's own
+  entry in `repos` has `refused` null and a `readAt` later than the drive's
+  ledger was last written: the line's own tick can be newer than a repository
+  it did not read;
 - **Release the claim** chosen on a stale claim's need
   (`--choose 'Release the claim'` on its `pickup` address);
 - **Run it again** chosen on a failed follow-up's need
