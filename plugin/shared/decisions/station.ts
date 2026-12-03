@@ -209,6 +209,7 @@ export type StationFacts =
   | {
       kind: "stalled";
       item: string;
+      settleNeed?: string;
       state: string;
       /** When the item last moved, which tells this stall from a later one in the same state; `null` when the need names none. */
       idleSince?: string | null;
@@ -369,6 +370,8 @@ function carriage(carriedBy: readonly number[] | null): {
 function stalled(
   f: Extract<StationFacts, { kind: "stalled" }>,
 ): StationDecision {
+  // A settlement needing a person does not erase independently observed PR
+  // evidence. Show both facts in the attended framing.
   const { carried, free } = carriage(f.carriedBy);
   return decision(
     "pickup",
@@ -377,7 +380,7 @@ function stalled(
     free
       ? "No session holds the item and no pull request carries its work, so starting it afresh is the way it moves again."
       : "A pull request may already carry the item's work, so a person checks it before the item starts again.",
-    `The item is in ${f.state}${f.idleSince == null ? "" : ` since ${f.idleSince}`} with no running session. ${carried}`,
+    `The item is in ${f.state}${f.idleSince == null ? "" : ` since ${f.idleSince}`} with no running session. ${[f.settleNeed, carried].filter(Boolean).join(" ")}`,
   );
 }
 

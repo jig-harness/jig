@@ -26,13 +26,21 @@ export function treeText(tree: Extract<PickupTree, { kind: "read" }>): string {
 }
 
 /** Read the tree at `path`, each git call bounded by what is left of `deadlineMs` (epoch milliseconds). */
-export function readPickupTree(path: string, deadlineMs?: number): PickupTree {
+export function readPickupTree(
+  path: string,
+  deadlineMs?: number,
+  strict = false,
+): PickupTree {
   const git = (args: string[]) => boundedGit(path, args, deadlineMs, true);
   const head = git(["rev-parse", "--verify", "HEAD"]);
   if (!head.ok) return { kind: "unread", why: head.why };
   const ahead = git(["rev-list", "--count", "HEAD", "--not", "--remotes"]);
   if (!ahead.ok) return { kind: "unread", why: ahead.why };
-  const status = git(["status", "--porcelain", "--untracked-files=no"]);
+  const status = git([
+    "status",
+    "--porcelain",
+    strict ? "--untracked-files=all" : "--untracked-files=no",
+  ]);
   if (!status.ok) return { kind: "unread", why: status.why };
   const unpushed = Number.parseInt(ahead.stdout.trim(), 10);
   if (!Number.isSafeInteger(unpushed))

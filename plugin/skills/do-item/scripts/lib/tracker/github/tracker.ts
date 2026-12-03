@@ -690,6 +690,7 @@ export function gitHubTracker(client: Client): Tracker {
         summaryOf(parseIssue(n, ctx), model),
       );
       const labels = wholeLabels(issue);
+      const workflow = { ...issue, labels };
       return {
         id: issue.id,
         identifier: issue.key,
@@ -697,7 +698,10 @@ export function gitHubTracker(client: Client): Tracker {
         description: issue.body,
         url: issue.url,
         updatedAt: issue.updatedAt,
-        state: model.issueState({ ...issue, labels }),
+        state: model.issueState(workflow),
+        ...(model.conflictingWorkflowLabels(workflow)
+          ? { conflictingWorkflowLabels: true }
+          : {}),
         labels: model.visibleLabels(issue.labels),
         ...(await client.facets.read(issue, raw, labels)),
         nativeType: nativeTypeOf(raw.issueType, `issue ${key}`),
