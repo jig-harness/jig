@@ -44,11 +44,12 @@ import {
 } from "../../../../dispatch/lib/progress-review.ts";
 import {
   checkDraft,
+  draftFinding,
   type FileDraft,
-  hasDraft,
   keepDraft,
   keepFindings,
   lastReviewed,
+  scheduledTrackerWhole,
 } from "../../../../dispatch/lib/progress-review-store.ts";
 import { lineInputs } from "../../../../dispatch/lib/progress-review-tick.ts";
 import { inTransaction } from "../../../../dispatch/lib/state.ts";
@@ -143,7 +144,9 @@ function onDemandInput(
     tracker: {
       items: ranking.input.snapshot.items,
       readAt: ranking.input.snapshot.readAt,
-      complete: trackerWhole(db, repo, ranking.inputHash),
+      // The ranking alone does not say its reading was whole: a scheduled review of it does.
+      complete: scheduledTrackerWhole(db, repo, ranking.inputHash),
+      population: "pickups",
     },
     priorities: {
       revision: ranking.input.records[0]?.revision ?? null,
@@ -173,18 +176,6 @@ function hostPolicy(): Outcome<ReviewPolicy, string> {
   const machine = readMachineConfig();
   if (!machine.ok) return machine;
   return ok(machine.value?.progressReview?.policy ?? DEFAULT_REVIEW_POLICY);
-}
-
-/**
- * Whether the tracker reading behind ranking `hash` was whole: a scheduled
- * review of the same ranking recorded it. The ranking alone does not say,
- * so without such a review the reading counts as partial.
- */
-function trackerWhole(db: Database, repo: string, hash: string): boolean {
-  const last = lastReviewed(db, repo);
-  const digest: ReviewDigest | null = last?.digest ?? null;
-  if (digest === null || digest.ranking !== hash) return false;
-  return digest.sources.find((s) => s.name === "tracker")?.complete === true;
 }
 
 /** The epics reading a caller gathered: `{inProgress, closed28, readAt, complete}`. */
@@ -263,10 +254,11 @@ const JUDGMENT_KINDS = FINDING_KINDS.filter(
 );
 
 /**
- * Keep a pass's judgment findings and drafts for `repo`: every finding must
- * check against the closed schema, be a judgment kind, name the last
- * review's input hash and only targets that review read; every draft must
- * carry its filing checks. All or nothing. The exit code.
+ * Keep a pass's judgment findings and drafts for `repo`: the submission and
+ * every finding must name the last review's input hash; every finding must
+ * check against the closed schema, be a judgment kind and name only targets
+ * that review read; every draft must carry its filing checks and be linked
+ * only by the finding it names. All or nothing. The exit code.
  */
 export function submitReview(db: Database, repo: string, file: string): number {
   const read = readSubmission(file);
@@ -274,38 +266,46 @@ export function submitReview(db: Database, repo: string, file: string): number {
     console.log(read.failure.reason);
     return 1;
   }
+  // One transaction, so no review lands between the checks and the writes.
+  const kept = inTransaction(db, () => keepSubmission(db, repo, read.value));
+  console.log(kept.ok ? kept.value : kept.failure.reason);
+  return kept.ok ? 0 : 1;
+}
+
+/** Check a submission against the repository's last review and keep it: what was kept, or why it is refused. */
+function keepSubmission(
+  db: Database,
+  repo: string,
+  submission: Submission,
+): Outcome<string, "invalid"> {
   const last = lastReviewed(db, repo);
-  if (last === null || last.digest === null) {
-    console.log(`no progress review of ${repo} to submit findings against`);
-    return 1;
-  }
+  if (last === null || last.digest === null)
+    return failed(
+      "invalid",
+      `no progress review of ${repo} to submit findings against`,
+    );
   const checked = checkSubmission(
     db,
     repo,
-    read.value,
+    submission,
     last.inputHash,
     last.digest,
   );
-  if (!checked.ok) {
-    console.log(`submission refused: ${checked.failure.reason}`);
-    return 1;
-  }
+  if (!checked.ok)
+    return failed("invalid", `submission refused: ${checked.failure.reason}`);
   const nowMs = currentMs();
-  const digest = last.digest;
-  inTransaction(db, () => {
-    for (const d of checked.value.drafts) keepDraft(db, repo, d, nowMs);
-    keepFindings(
-      db,
-      repo,
-      { id: last.id, atMs: nowMs },
-      checked.value.findings,
-      resolvable(digest, read.value.covers),
-    );
-  });
-  console.log(
-    `kept ${checked.value.findings.length} finding(s) and ${checked.value.drafts.length} file draft(s) for ${repo} against review ${last.id}`,
+  const { findings, drafts } = checked.value;
+  for (const d of drafts) keepDraft(db, repo, d, nowMs);
+  keepFindings(
+    db,
+    repo,
+    { id: last.id, atMs: nowMs },
+    findings,
+    resolvable(last.digest, submission.covers),
   );
-  return 0;
+  return ok(
+    `kept ${findings.length} finding(s) and ${drafts.length} file draft(s) for ${repo} against review ${last.id}`,
+  );
 }
 
 /**
@@ -320,6 +320,8 @@ function resolvable(digest: ReviewDigest, covers: readonly string[]): string[] {
 }
 
 interface Submission {
+  /** The input hash of the review the pass judged. */
+  inputRevision: string;
   findings: unknown[];
   drafts: unknown[];
   /** The judgment kinds the pass judged whole: an open finding of one it no longer makes is resolved. */
@@ -330,23 +332,37 @@ function readSubmission(file: string): Outcome<Submission, "invalid"> {
   const value = readJson(file);
   if (!value.ok) return value;
   const v = value.value;
-  if (!isRecord(v) || !Array.isArray(v.findings))
-    return failed(
-      "invalid",
-      `${file} must hold findings (a list) and may hold drafts`,
-    );
-  const drafts = v.drafts ?? [];
-  if (!Array.isArray(drafts)) return failed("invalid", "drafts must be a list");
-  const covers = v.covers ?? [];
   if (
-    !isStrings(covers) ||
-    covers.some((k) => !JUDGMENT_KINDS.includes(k as never))
+    !isRecord(v) ||
+    !Array.isArray(v.findings) ||
+    typeof v.inputRevision !== "string"
   )
     return failed(
       "invalid",
-      `covers must list judgment kinds (${JUDGMENT_KINDS.join(", ")})`,
+      `${file} must hold inputRevision (the reviewed input hash) and findings (a list), and may hold drafts`,
     );
-  return ok({ findings: v.findings, drafts, covers });
+  const drafts = v.drafts ?? [];
+  if (!Array.isArray(drafts)) return failed("invalid", "drafts must be a list");
+  const covers = coversOf(v.covers ?? []);
+  if (!covers.ok) return covers;
+  return ok({
+    inputRevision: v.inputRevision,
+    findings: v.findings,
+    drafts,
+    covers: covers.value,
+  });
+}
+
+function coversOf(value: unknown): Outcome<string[], "invalid"> {
+  if (
+    isStrings(value) &&
+    value.every((k) => JUDGMENT_KINDS.includes(k as never))
+  )
+    return ok(value);
+  return failed(
+    "invalid",
+    `covers must list judgment kinds (${JUDGMENT_KINDS.join(", ")})`,
+  );
 }
 
 function checkSubmission(
@@ -356,6 +372,12 @@ function checkSubmission(
   revision: string,
   digest: ReviewDigest,
 ): Outcome<{ findings: Finding[]; drafts: FileDraft[] }, "invalid"> {
+  // An empty submission resolves findings too, so it names its review itself.
+  if (submission.inputRevision !== revision)
+    return failed(
+      "invalid",
+      `made from input ${submission.inputRevision}, not the last review's ${revision}: read the digest again`,
+    );
   const drafts = checkAll(submission.drafts, checkDraft);
   if (!drafts.ok) return drafts;
   const known = new Set([
@@ -363,10 +385,11 @@ function checkSubmission(
     ...digest.needs.map((n) => n.target),
     ...(digest.epics?.inProgress ?? []),
   ]);
-  const draftKept = (id: string) =>
-    drafts.value.some((d) => d.id === id) || hasDraft(db, repo, id);
+  const draftOf = (id: string) =>
+    drafts.value.find((d) => d.id === id)?.finding ??
+    draftFinding(db, repo, id);
   const findings = checkAll(submission.findings, (f) =>
-    checkJudgment(f, { revision, known, draftKept }),
+    checkJudgment(f, { revision, known, draftOf }),
   );
   if (!findings.ok) return findings;
   const orphan = drafts.value.find(
@@ -394,14 +417,18 @@ function checkAll<T>(
   return ok(out);
 }
 
-/** One judgment finding: the closed schema, a pass's kind, the last review's input, targets it read, a kept draft. */
+/** What a judgment finding is checked against: the review it was made from and the drafts. */
+interface Against {
+  revision: string;
+  known: ReadonlySet<string>;
+  /** The fingerprint of the finding a draft proposes a fix for; `null` for no such draft. */
+  draftOf: (id: string) => string | null;
+}
+
+/** One judgment finding: the closed schema, a pass's kind, the last review's input, targets it read, its own draft. */
 function checkJudgment(
   value: unknown,
-  against: {
-    revision: string;
-    known: ReadonlySet<string>;
-    draftKept: (id: string) => boolean;
-  },
+  against: Against,
 ): Outcome<Finding, "invalid"> {
   const finding = checkFinding(value);
   if (!finding.ok) return finding;
@@ -409,14 +436,7 @@ function checkJudgment(
   return problem === null ? finding : failed("invalid", problem);
 }
 
-function judgmentProblem(
-  f: Finding,
-  against: {
-    revision: string;
-    known: ReadonlySet<string>;
-    draftKept: (id: string) => boolean;
-  },
-): string | null {
+function judgmentProblem(f: Finding, against: Against): string | null {
   if (MECHANICAL_KINDS.includes(f.kind))
     return `a ${f.kind} finding is the review's own, not a pass's`;
   if (f.inputRevision !== against.revision)
@@ -424,8 +444,17 @@ function judgmentProblem(
   const unknown = f.targets.filter((t) => !against.known.has(t));
   if (unknown.length > 0)
     return `targets the review did not read: ${unknown.join(", ")}`;
+  return draftProblem(f, against.draftOf);
+}
+
+/** Why the draft a finding links is not its own: unknown, or proposed for another finding. */
+function draftProblem(f: Finding, draftOf: Against["draftOf"]): string | null {
   const draft = f.facts.draft;
-  return typeof draft === "string" && !against.draftKept(draft)
-    ? `file draft ${draft} is neither submitted nor kept`
-    : null;
+  if (typeof draft !== "string") return null;
+  const proposed = draftOf(draft);
+  if (proposed === null)
+    return `file draft ${draft} is neither submitted nor kept`;
+  return proposed === fingerprint(f)
+    ? null
+    : `file draft ${draft} proposes a fix for another finding`;
 }

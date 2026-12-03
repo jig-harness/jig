@@ -268,7 +268,7 @@
       "dispatch-progress-review-finding",
       "dispatch/lib/progress-review-store.ts",
       "progress_review_finding",
-      "One progress-review finding per repository and fingerprint (kind, scope and targets), from a closed list of kinds, with its input revision, observed interval, structured facts, evidence references and the no-movement threshold it was made under. A later review that makes it again updates the row; one whose whole readings no longer make it resolves it, keeping when and by which run. Resolved findings older than 30 days are removed."
+      "One progress-review finding per repository and fingerprint (kind, scope and targets), from a closed list of kinds, with its input revision, observed interval, structured facts, evidence references and the no-movement threshold it was made under. A later review that makes it again updates the row; one whose whole readings no longer make it resolves it, keeping when and by which run, and a finding made again keeps its earlier resolutions. Resolved findings and earlier resolutions older than 30 days are removed."
     ],
     [
       "dispatch-file-draft",

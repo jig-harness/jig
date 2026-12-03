@@ -24,7 +24,7 @@ import { parseTrackerLabels } from "../../shared/tracker-labels.ts";
 import { isoFromMs, parseMs } from "../../shared/time.ts";
 import { failureText } from "./text.ts";
 import type { Tracker } from "../../skills/do-item/scripts/lib/tracker/port.ts";
-import type { EpicsReading } from "./progress-review-digest.ts";
+import { byCodeUnit, type EpicsReading } from "./progress-review-digest.ts";
 
 /** How long the whole epics reading may take. */
 const EPICS_DEADLINE_MS = 30_000;
@@ -94,11 +94,11 @@ export async function readEpics(
   const [started, closed] = answered.value;
   return {
     reading: {
-      inProgress: started.map((e) => e.epic).sort(),
+      inProgress: started.map((e) => e.epic).sort(byCodeUnit),
       closed28: closed
         .filter((f) => inWindow(f.completedAt, sinceMs, nowMs))
         .map((f) => f.id)
-        .sort(),
+        .sort(byCodeUnit),
       readAt: isoFromMs(nowMs),
       complete: true,
     },
@@ -135,12 +135,16 @@ async function askTracker(
   try {
     const value = await Promise.race([
       Promise.all([
-        source.tracker.startedIssueActivity(source.label, controller.signal),
-        // `issuesInWindow` takes no signal: at the deadline its request is not
-        // cut off, but the review stops waiting for it and reads it as partial.
+        // Only the epics' keys are counted, so no epic's children are read.
+        source.tracker.startedIssueActivity(
+          source.label,
+          controller.signal,
+          true,
+        ),
         source.tracker.issuesInWindow({
           label: source.label,
           completedIn: { sinceMs, untilMs },
+          signal: controller.signal,
         }),
       ]),
       deadline,

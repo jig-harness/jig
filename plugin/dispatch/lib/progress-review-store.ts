@@ -10,13 +10,15 @@
  *   fingerprint (kind, scope, targets). A later review that makes the same
  *   finding updates the row (its facts, input revision and last sighting);
  *   one that no longer makes it, from complete readings, resolves it, and
- *   the row keeps when and by which run.
+ *   the row keeps when and by which run. One made again after that reopens
+ *   the row, which keeps the earlier resolution in its history.
  * - `file_draft`: a fix a `repeated-hold` finding proposes, prepared
  *   through the filing checks and written only as a validated record. It is
  *   not an issue and reserves no tracker key; nothing here files it.
  *
  * Runs older than 30 days are removed, except each repository's newest
- * successful one; resolved findings and drafts older than 30 days too.
+ * successful one; resolved findings, earlier resolutions and drafts older
+ * than 30 days too.
  */
 import type { Database } from "bun:sqlite";
 import { isRecord } from "../../shared/guards.ts";
@@ -60,6 +62,7 @@ export const PROGRESS_REVIEW_TABLES_SQL = `
     run TEXT NOT NULL,
     resolved_at_ms INTEGER,
     resolved_by TEXT,
+    resolutions TEXT NOT NULL DEFAULT '[]',
     PRIMARY KEY (repo, fingerprint)
   );
   CREATE TABLE file_draft (
@@ -145,7 +148,7 @@ function digestOf(value: unknown): ReviewDigest | null {
   return value as unknown as ReviewDigest;
 }
 
-/** The stages a review carried forward; entries of another shape are dropped. */
+/** The items a review carried forward; entries of another shape are dropped. */
 function carriedOf(value: unknown): PreviousReview["items"] {
   const out: PreviousReview["items"] = {};
   for (const [key, v] of Object.entries(recordOf(value)))
@@ -154,7 +157,14 @@ function carriedOf(value: unknown): PreviousReview["items"] {
       typeof v.stage === "string" &&
       typeof v.sinceMs === "number"
     )
-      out[key] = { stage: v.stage, sinceMs: v.sinceMs };
+      out[key] = {
+        stage: v.stage,
+        sinceMs: v.sinceMs,
+        ...(typeof v.waiting === "boolean" ? { waiting: v.waiting } : {}),
+        ...(typeof v.movableSinceMs === "number"
+          ? { movableSinceMs: v.movableSinceMs }
+          : {}),
+      };
   return out;
 }
 
@@ -197,6 +207,26 @@ export function lastReviewed(db: Database, repo: string): ReviewRun | null {
   return row === null ? null : runOf(row);
 }
 
+/**
+ * Whether a scheduled review of the ranking `ranking` read the tracker whole:
+ * `false` when none computed one. An on-demand review is no evidence: it only
+ * repeats what a scheduled one recorded.
+ */
+export function scheduledTrackerWhole(
+  db: Database,
+  repo: string,
+  ranking: string,
+): boolean {
+  const row = db
+    .query<RunRow, [string, string]>(
+      `SELECT * FROM progress_review_run WHERE repo = ? AND trigger = 'scheduled' AND digest IS NOT NULL
+         AND json_extract(digest, '$.ranking') = ? ORDER BY started_at_ms DESC, rowid DESC LIMIT 1`,
+    )
+    .get(repo, ranking);
+  const digest = row === null ? null : runOf(row).digest;
+  return digest?.sources.find((s) => s.name === "tracker")?.complete === true;
+}
+
 /** How many reviews (not reuses) started on the host since `sinceMs`: the rolling hour's starts. */
 export function startsSince(db: Database, sinceMs: number): number {
   return (
@@ -230,6 +260,8 @@ export function keepFindings(
        ON CONFLICT (repo, fingerprint) DO UPDATE SET input_revision = excluded.input_revision,
          last_seen_ms = excluded.last_seen_ms, no_movement_ms = excluded.no_movement_ms,
          facts = excluded.facts, evidence = excluded.evidence, run = excluded.run,
+         resolutions = CASE WHEN resolved_at_ms IS NULL THEN resolutions ELSE json_insert(resolutions, '$[#]',
+           json_object('firstSeenMs', first_seen_ms, 'lastSeenMs', last_seen_ms, 'resolvedAtMs', resolved_at_ms, 'resolvedBy', resolved_by)) END,
          first_seen_ms = CASE WHEN resolved_at_ms IS NULL THEN first_seen_ms ELSE excluded.first_seen_ms END,
          resolved_at_ms = NULL, resolved_by = NULL`,
     ).run(
@@ -268,6 +300,21 @@ export interface StoredFinding extends Finding {
   run: string;
   resolvedAtMs: number | null;
   resolvedBy: string | null;
+  /** Its earlier resolutions, oldest first: it was made again after each. */
+  resolutions: Resolution[];
+}
+
+/** One interval a finding was open for and the run that resolved it. */
+export interface Resolution {
+  firstSeenMs: number;
+  lastSeenMs: number;
+  resolvedAtMs: number;
+  resolvedBy: string;
+}
+
+/** The row's resolution history; the store wrote it. */
+function resolutionsOf(value: unknown): Resolution[] {
+  return Array.isArray(value) ? (value as Resolution[]) : [];
 }
 
 /** The repository's findings, open ones only unless `all`. */
@@ -295,6 +342,7 @@ export function findingsOf(
       run: r.run as string,
       resolvedAtMs: r.resolved_at_ms as number | null,
       resolvedBy: r.resolved_by as string | null,
+      resolutions: resolutionsOf(parsed(r.resolutions as string)),
     }));
 }
 
@@ -374,14 +422,18 @@ export function keepDraft(
   );
 }
 
-/** Whether `repo` holds a draft of that id. */
-export function hasDraft(db: Database, repo: string, id: string): boolean {
+/** The fingerprint of the finding `repo`'s draft of that id proposes a fix for; `null` when it holds none. */
+export function draftFinding(
+  db: Database,
+  repo: string,
+  id: string,
+): string | null {
   return (
     db
-      .query<{ n: number }, [string, string]>(
-        "SELECT COUNT(*) AS n FROM file_draft WHERE repo = ? AND id = ?",
+      .query<{ finding: string }, [string, string]>(
+        "SELECT finding FROM file_draft WHERE repo = ? AND id = ?",
       )
-      .get(repo, id)?.n === 1
+      .get(repo, id)?.finding ?? null
   );
 }
 
@@ -395,6 +447,11 @@ export function pruneReviews(db: Database, nowMs: number): void {
   ).run(before);
   db.query(
     "DELETE FROM progress_review_finding WHERE resolved_at_ms IS NOT NULL AND resolved_at_ms < ?",
+  ).run(before);
+  db.query(
+    `UPDATE progress_review_finding SET resolutions = (
+       SELECT json_group_array(json(value)) FROM json_each(resolutions) WHERE json_extract(value, '$.resolvedAtMs') >= ?1)
+     WHERE EXISTS (SELECT 1 FROM json_each(resolutions) WHERE json_extract(value, '$.resolvedAtMs') < ?1)`,
   ).run(before);
   db.query("DELETE FROM file_draft WHERE updated_at_ms < ?").run(before);
 }

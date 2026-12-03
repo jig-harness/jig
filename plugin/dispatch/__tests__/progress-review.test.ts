@@ -452,13 +452,10 @@ describe("the stage", () => {
 });
 
 describe("the tick's order", () => {
-  it("reviews once the launches are applied and the repositories' locks released", () => {
+  it("reviews once the act phase has given up the act lock", () => {
     const tick = readFileSync(join(import.meta.dir, "../tick.ts"), "utf8");
-    const review = tick.indexOf("await reviewPrepared(");
-    expect(review).toBeGreaterThan(tick.indexOf("await applyInTurns("));
-    expect(review).toBeGreaterThan(
-      tick.indexOf("releaseRepositoryLocks(locks);"),
-    );
+    const review = tick.indexOf("await reviewAfterAct(");
+    expect(review).toBeGreaterThan(tick.indexOf("await underLocks("));
   });
 });
 

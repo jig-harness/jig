@@ -77,7 +77,7 @@ export function reviewInput(
     repo: "acme/widgets",
     nowMs,
     policy: DEFAULT_REVIEW_POLICY,
-    tracker: { items, readAt, complete: true },
+    tracker: { items, readAt, complete: true, population: "repository" },
     priorities: { revision: 1, complete: true, readAt },
     ranking: { inputHash: "rank-1", readAt },
     launches: { complete: true, readAt, lastByItem: {} },

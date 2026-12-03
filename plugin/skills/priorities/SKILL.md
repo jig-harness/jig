@@ -136,8 +136,9 @@ bun --no-env-file --config="<skill-dir>/../../dispatch/bunfig.toml" "<skill-dir>
 It reads the dispatcher's newest ranking on this host (the tracker snapshot
 the tick read) and the line's records, and sends no outside call. Its report
 names each input as complete or partial with when it was read, lists every
-known Urgent issue (`Urgent: none` only when the reading proves it, else
-`Urgent: reading incomplete`), and the findings it computed: `urgent` for
+known Urgent issue (marked `Urgent: reading incomplete`: the snapshot is the
+pickup queue and its ancestors, so it never proves the repository has no
+other), and the findings it computed: `urgent` for
 Urgent work with no movement past the host's no-movement threshold,
 `progress` for each epic, and `epics-in-flight` when `--epics` names a
 complete reading (`{"inProgress": [...], "closed28": [...], "readAt":
@@ -152,9 +153,9 @@ Read the digest (`--json` prints it beside the report, as `digest`; `null` when 
 `repeated-hold` (a hold class that recurs, its remedy and an existing issue
 or a file draft), `idle-capacity`, `scope-growth` and `decision-owed`, each
 with the facts [the design](https://github.com/jig-harness/jig/blob/main/design/priorities-and-overview.md#progress-review-proposals-after-mechanical-facts)
-lists. Write them to a JSON file, `{"findings": [...], "drafts": [...],
-"covers": [...]}`, each finding naming the review's `inputHash` as its
-`inputRevision`, and submit it. `covers` lists the judgment kinds you judged
+lists. Write them to a JSON file, `{"inputRevision": "...", "findings":
+[...], "drafts": [...], "covers": [...]}`, the file and each finding naming
+the review's `inputHash` as its `inputRevision`, and submit it. `covers` lists the judgment kinds you judged
 whole: an open finding of a covered kind that the submission no longer
 makes is resolved, and only when the review's tracker, launch and needs
 inputs were complete. Submitting a finding of a kind does not cover it; a
@@ -165,7 +166,8 @@ bun --no-env-file --config="<skill-dir>/../../dispatch/bunfig.toml" "<skill-dir>
 ```
 
 It refuses the whole submission when a finding is not one of the closed
-kinds or lacks a fact, is a kind the review computes itself, was made from
-an earlier input, names a target the review did not read, or a draft lacks
+kinds or lacks a fact, is a kind the review computes itself, the file or a
+finding was made from an earlier input, a finding names a target the review
+did not read or links a draft proposed for another finding, or a draft lacks
 its taxonomy, priority, duplicate and scope checks, or one of them did not pass. A draft is a record, not
 an issue: never file it, change a priority or start work from a finding.

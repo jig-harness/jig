@@ -8,8 +8,8 @@ release: minor
   `progress_review.enabled` in the machine file, the owner host's tick
   reviews each owned repository after its priorities ranking, from what the
   tick already read, and keeps its findings in the dispatcher's state
-  database. Every report lists all known Urgent issues, or says the reading
-  was incomplete; Urgent work and epics with no movement past the host's
+  database. Every report lists all known Urgent issues and says the reading
+  was incomplete, since the tick reads the pickup queue and its ancestors; Urgent work and epics with no movement past the host's
   no-movement threshold are findings only when the readings behind them
   are complete; and the epics-in-flight measure recommends fewer epics in
   progress when they exceed twice those closed in the trailing 28 days,

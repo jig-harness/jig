@@ -63,12 +63,23 @@ export interface DigestNeed {
   since: string;
 }
 
-/** What one earlier successful review left for the next: each item's stage and since when. */
+/** What a review carries forward about one item. */
+export interface CarriedItem {
+  stage: string;
+  /** Since when the item has been in that stage. */
+  sinceMs: number;
+  /** Whether it waited (a start guard, hold or blocker) at that review. */
+  waiting?: boolean;
+  /** When a review first saw its latest planned wait over; absent when none ended. */
+  movableSinceMs?: number;
+}
+
+/** What one earlier successful review left for the next: each item as it carried it. */
 export interface PreviousReview {
   runId: string;
   inputHash: string;
   atMs: number;
-  items: Record<string, { stage: string; sinceMs: number }>;
+  items: Record<string, CarriedItem>;
 }
 
 /** What the digest is built from: data the tick (or the priorities skill) already holds. */
@@ -76,7 +87,16 @@ export interface DigestInput {
   repo: string;
   nowMs: number;
   policy: ReviewPolicy;
-  tracker: { items: SnapshotItem[]; readAt: string; complete: boolean };
+  tracker: {
+    items: SnapshotItem[];
+    readAt: string;
+    complete: boolean;
+    /**
+     * What the items were read from: every open issue of the repository, or
+     * the pickup queue and its ancestors, which proves no Urgent set.
+     */
+    population: "repository" | "pickups";
+  };
   priorities: { revision: number | null; complete: boolean; readAt: string };
   ranking: {
     inputHash: string | null;
@@ -110,11 +130,13 @@ export interface DigestItem {
   waiting: string | null;
   /** Its last movement: a stage change or a launch, as epoch milliseconds. */
   movedMs: number;
+  /** Since when it could have moved: its last movement, or the end of a later planned wait. */
+  movableMs: number;
 }
 
 /** Every known Urgent issue, or that the reading was incomplete. */
 export interface UrgentReading {
-  /** Whether the snapshot proves the set: the tracker read whole and every item's priority read. */
+  /** Whether the snapshot proves the set: the whole repository read and every item's priority read. */
   complete: boolean;
   issues: Array<{
     key: string;
@@ -146,6 +168,7 @@ export function buildDigest(input: DigestInput): ReviewDigest {
   const items = input.tracker.items.map((i) => digestItem(i, input));
   const urgentComplete =
     input.tracker.complete &&
+    input.tracker.population === "repository" &&
     input.tracker.items.every((i) => !i.gaps.includes("priority"));
   return {
     schema: DIGEST_SCHEMA,
@@ -195,8 +218,11 @@ function digestItem(item: SnapshotItem, input: DigestInput): DigestItem {
     before !== undefined && before.stage === stage
       ? before.sinceMs
       : input.nowMs;
-  const launched = input.launches.lastByItem[item.key];
-  const launchedMs = launched === undefined ? null : parseMs(launched);
+  const movedMs = movedSince(
+    stageSince,
+    input.launches.lastByItem[item.key],
+    input.nowMs,
+  );
   return {
     key: item.key,
     title: item.title,
@@ -206,11 +232,34 @@ function digestItem(item: SnapshotItem, input: DigestInput): DigestItem {
     parent: item.parent,
     objective: input.ranking.objectives?.[item.key] ?? null,
     waiting: item.excluded,
-    movedMs:
-      launchedMs === null || Number.isNaN(launchedMs)
-        ? stageSince
-        : Math.max(stageSince, Math.min(launchedMs, input.nowMs)),
+    movedMs,
+    movableMs: Math.max(
+      movedMs,
+      waitEndedMs(before, item.excluded, input.nowMs) ?? 0,
+    ),
   };
+}
+
+/** The item's last movement: its stage's start, or a later launch for it. */
+function movedSince(
+  stageSince: number,
+  launched: string | undefined,
+  nowMs: number,
+): number {
+  const launchedMs = launched === undefined ? Number.NaN : parseMs(launched);
+  return Number.isNaN(launchedMs)
+    ? stageSince
+    : Math.max(stageSince, Math.min(launchedMs, nowMs));
+}
+
+/** When the item's latest planned wait was first seen over: now for one that just ended. */
+function waitEndedMs(
+  before: CarriedItem | undefined,
+  waiting: string | null,
+  nowMs: number,
+): number | undefined {
+  if (before?.waiting === true && waiting === null) return nowMs;
+  return before?.movableSinceMs;
 }
 
 function sourcesOf(input: DigestInput): ReviewSource[] {
@@ -219,6 +268,11 @@ function sourcesOf(input: DigestInput): ReviewSource[] {
       name: "tracker",
       complete: input.tracker.complete,
       readAt: input.tracker.readAt,
+      ...(input.tracker.population === "repository"
+        ? {}
+        : {
+            note: "read from the pickup queue and its ancestors: an Urgent issue outside it is not read",
+          }),
     },
     {
       name: "priorities",
@@ -305,9 +359,11 @@ export function inputHash(input: DigestInput): string {
     priorities: [input.priorities.revision, input.priorities.complete],
     tracker: {
       complete: input.tracker.complete,
+      population: input.tracker.population,
+      // An Urgent issue's title is in the report, so renaming one is a new input.
       items: input.tracker.items
-        .map((i) => ({ ...i, title: undefined }))
-        .sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0)),
+        .map((i) => (i.priority === 1 ? i : { ...i, title: undefined }))
+        .sort((a, b) => byCodeUnit(a.key, b.key)),
     },
     ranking: input.ranking.inputHash,
     launches: [input.launches.complete, input.launches.lastByItem],
@@ -328,13 +384,19 @@ function stalledKeys(input: DigestInput): string[] {
     .filter(
       (i) =>
         i.waiting === null &&
-        input.nowMs - i.movedMs >= input.policy.noMovementMs,
+        input.nowMs - i.movableMs >= input.policy.noMovementMs,
     )
     .map((i) => i.key)
-    .sort();
+    .sort(byCodeUnit);
 }
 
-/** What the next review carries forward from this one: each item's stage and since when. */
+/** The order of two strings by code unit: the same on every host, whatever its locale. */
+export function byCodeUnit(a: string, b: string): number {
+  if (a === b) return 0;
+  return a < b ? -1 : 1;
+}
+
+/** What the next review carries forward from this one: each item's stage and wait, and since when. */
 export function carriedItems(
   digest: ReviewDigest,
   previous: PreviousReview | null,
@@ -343,12 +405,15 @@ export function carriedItems(
   const out: PreviousReview["items"] = {};
   for (const i of digest.items) {
     const before = previous?.items[i.key];
+    const ended = waitEndedMs(before, i.waiting, nowMs);
     out[i.key] = {
       stage: i.stage,
       sinceMs:
         before !== undefined && before.stage === i.stage
           ? before.sinceMs
           : nowMs,
+      waiting: i.waiting !== null,
+      ...(ended === undefined ? {} : { movableSinceMs: ended }),
     };
   }
   return out;

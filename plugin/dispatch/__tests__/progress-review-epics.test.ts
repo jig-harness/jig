@@ -82,6 +82,29 @@ function fakeSource(
 }
 
 describe("reading the epics", () => {
+  it("asks for no epic's children and cancels both reads at the deadline", async () => {
+    const asked: { childless?: boolean | undefined; signals: AbortSignal[] } = {
+      signals: [],
+    };
+    const hung = (signal?: AbortSignal) => {
+      if (signal !== undefined) asked.signals.push(signal);
+      return new Promise<never>(() => undefined);
+    };
+    const source: EpicsSource = {
+      label: "epic",
+      tracker: {
+        startedIssueActivity: (_label, signal, childless) => {
+          asked.childless = childless;
+          return hung(signal);
+        },
+        issuesInWindow: (query) => hung(query.signal),
+      },
+    };
+    await readEpics(source, T0, null, 5);
+    expect(asked.childless).toBe(true);
+    expect(asked.signals.map((s) => s.aborted)).toEqual([true, true]);
+  });
+
   it("a whole read lists the epics in progress and those closed in the window", async () => {
     const source = fakeSource(["E-2", "E-1"], [closedAt("C-1", T0 - HOUR)]);
     const read = await readEpics(source, T0, null);

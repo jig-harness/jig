@@ -17,7 +17,11 @@ import {
   PROGRESS_REVIEW_STARTS_PER_HOUR,
   reviewProgress,
 } from "../../../dispatch/lib/progress-review.ts";
-import { findingsOf } from "../../../dispatch/lib/progress-review-store.ts";
+import { fingerprint } from "../../../dispatch/lib/progress-review-findings.ts";
+import {
+  findingsOf,
+  scheduledTrackerWhole,
+} from "../../../dispatch/lib/progress-review-store.ts";
 import {
   reviewInput,
   snapshotItem,
@@ -112,6 +116,7 @@ describe("review on demand, in process", () => {
     writeFileSync(
       file,
       JSON.stringify({
+        inputRevision: hash,
         findings: [
           {
             kind: "repeated-hold",
@@ -139,6 +144,27 @@ describe("review on demand, in process", () => {
     expect(refused.out).toContain(
       "file draft draft-1 is neither submitted nor kept",
     );
+  });
+});
+
+describe("the evidence of a whole tracker reading", () => {
+  test("is the scheduled review of that ranking, whatever was reviewed on demand since", () => {
+    const { db } = seeded();
+    const input = (hash: string, complete: boolean, at: number) => {
+      const out = reviewInput(at, [snapshotItem("#101")]);
+      out.ranking = { ...out.ranking, inputHash: hash };
+      out.tracker = { ...out.tracker, complete };
+      return out;
+    };
+    reviewProgress(db, input("rank-1", true, T0), { trigger: "scheduled" });
+    reviewProgress(db, input("rank-2", false, T0 + 1), {
+      trigger: "on-demand",
+    });
+    reviewProgress(db, input("rank-1", false, T0 + 2), {
+      trigger: "on-demand",
+    });
+    expect(scheduledTrackerWhole(db, "acme/widgets", "rank-1")).toBe(true);
+    expect(scheduledTrackerWhole(db, "acme/widgets", "rank-2")).toBe(false);
   });
 });
 
@@ -209,10 +235,16 @@ describe("what a submission resolves", () => {
   test("a submission from partial readings resolves nothing", () => {
     const { db, dir } = seeded();
     const whole = reviewed(db, true);
-    expect(submitted(db, dir, { findings: [owed(whole, "d-1")] })).toBe(0);
+    expect(
+      submitted(db, dir, {
+        inputRevision: whole,
+        findings: [owed(whole, "d-1")],
+      }),
+    ).toBe(0);
     const partial = reviewed(db, false);
     expect(
       submitted(db, dir, {
+        inputRevision: partial,
         findings: [],
         covers: ["decision-owed"],
       }),
@@ -224,31 +256,100 @@ describe("what a submission resolves", () => {
   test("from whole readings it resolves only the kinds it covers", () => {
     const { db, dir } = seeded();
     const hash = reviewed(db, true);
-    expect(submitted(db, dir, { findings: [owed(hash, "d-1")] })).toBe(0);
-    expect(submitted(db, dir, { findings: [] })).toBe(0);
+    const send = (value: object) =>
+      submitted(db, dir, { inputRevision: hash, ...value });
+    expect(send({ findings: [owed(hash, "d-1")] })).toBe(0);
+    expect(send({ findings: [] })).toBe(0);
     expect(open(db)).toHaveLength(1);
-    expect(
-      submitted(db, dir, { findings: [], covers: ["decision-owed"] }),
-    ).toBe(0);
+    expect(send({ findings: [], covers: ["decision-owed"] })).toBe(0);
     expect(open(db)).toHaveLength(0);
   });
 
   test("submitting a finding of a kind does not cover that kind", () => {
     const { db, dir } = seeded();
     const hash = reviewed(db, true);
-    expect(submitted(db, dir, { findings: [owed(hash, "d-1")] })).toBe(0);
+    const send = (value: object) =>
+      submitted(db, dir, { inputRevision: hash, ...value });
+    expect(send({ findings: [owed(hash, "d-1")] })).toBe(0);
     const second = { ...owed(hash, "d-2"), targets: ["#102"] };
-    expect(submitted(db, dir, { findings: [second] })).toBe(0);
+    expect(send({ findings: [second] })).toBe(0);
     expect(open(db)).toHaveLength(2);
-    expect(
-      submitted(db, dir, { findings: [second], covers: ["decision-owed"] }),
-    ).toBe(0);
+    expect(send({ findings: [second], covers: ["decision-owed"] })).toBe(0);
     expect(open(db).map((f) => f.targets)).toEqual([["#102"]]);
   });
 
   test("covers names judgment kinds only", () => {
     const { db, dir } = seeded();
-    reviewed(db, true);
-    expect(submitted(db, dir, { findings: [], covers: ["urgent"] })).toBe(1);
+    const hash = reviewed(db, true);
+    expect(
+      submitted(db, dir, {
+        inputRevision: hash,
+        findings: [],
+        covers: ["urgent"],
+      }),
+    ).toBe(1);
+  });
+
+  test("an empty submission made from an earlier review resolves nothing", () => {
+    const { db, dir } = seeded();
+    const first = reviewed(db, true);
+    expect(
+      submitted(db, dir, {
+        inputRevision: first,
+        findings: [owed(first, "d-1")],
+      }),
+    ).toBe(0);
+    const input = reviewInput(T0 + 1, [snapshotItem("#101")]);
+    reviewProgress(db, input, { trigger: "on-demand" });
+    expect(
+      submitted(db, dir, {
+        inputRevision: first,
+        findings: [],
+        covers: ["decision-owed"],
+      }),
+    ).toBe(1);
+    expect(open(db)).toHaveLength(1);
+  });
+
+  test("a finding links no draft proposed for another finding", () => {
+    const { db, dir } = seeded();
+    const hash = reviewed(db, true);
+    const hold = (holdClass: string, target: string, draft: string) => ({
+      kind: "repeated-hold",
+      scope: "acme/widgets",
+      targets: [target],
+      evidence: [`item:${target}`],
+      inputRevision: hash,
+      noMovementMs: DEFAULT_REVIEW_POLICY.noMovementMs,
+      facts: {
+        holdClass,
+        occurrences: 3,
+        interval: {},
+        remedy: "split the lock",
+        issue: null,
+        draft,
+      },
+    });
+    const passed = { passed: true, evidence: "e", checkedAt: "2026-11-18" };
+    const own = hold("lock", "#101", "draft-1");
+    const draft = {
+      id: "draft-1",
+      finding: fingerprint(own as never),
+      title: "t",
+      body: "b",
+      labels: [],
+      checks: {
+        taxonomy: passed,
+        priority: passed,
+        duplicate: passed,
+        scope: passed,
+      },
+    };
+    const send = (value: object) =>
+      submitted(db, dir, { inputRevision: hash, ...value });
+    expect(send({ findings: [own], drafts: [draft] })).toBe(0);
+    const other = hold("lock", "#102", "draft-1");
+    expect(send({ findings: [other] })).toBe(1);
+    expect(send({ findings: [own] })).toBe(0);
   });
 });

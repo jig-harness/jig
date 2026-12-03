@@ -160,7 +160,10 @@ describe("a pass's submission", () => {
     expect(reused.status).toBe("reused");
     expect(reused.digest?.items.map((i) => i.key)).toEqual(["#101", "#102"]);
     const hash = review.report?.inputHash ?? "";
-    const kept = submit(home, { findings: [owed(hash)] });
+    const kept = submit(home, {
+      inputRevision: hash,
+      findings: [owed(hash)],
+    });
     expectSpawnExit(kept, 0, "submission");
     expect(kept.out).toContain("kept 1 finding(s) and 0 file draft(s)");
   });
@@ -168,13 +171,20 @@ describe("a pass's submission", () => {
   test("refuses a stale input, an unread target, a mechanical kind and an unchecked draft", () => {
     const home = seededHome();
     const hash = json(home, ["--repo", "acme/widgets"]).report?.inputHash ?? "";
-    const stale = submit(home, { findings: [owed("not-the-hash")] });
+    const stale = submit(home, {
+      inputRevision: hash,
+      findings: [owed("not-the-hash")],
+    });
     expectSpawnExit(stale, 1, "stale");
     expect(stale.out).toContain("read the digest again");
-    const unread = submit(home, { findings: [owed(hash, ["#999"])] });
+    const unread = submit(home, {
+      inputRevision: hash,
+      findings: [owed(hash, ["#999"])],
+    });
     expectSpawnExit(unread, 1, "unread target");
     expect(unread.out).toContain("targets the review did not read: #999");
     const mechanical = submit(home, {
+      inputRevision: hash,
       findings: [
         {
           ...owed(hash),
@@ -186,6 +196,7 @@ describe("a pass's submission", () => {
     expectSpawnExit(mechanical, 1, "mechanical");
     expect(mechanical.out).toContain("the review's own");
     const draft = submit(home, {
+      inputRevision: hash,
       findings: [],
       drafts: [
         {

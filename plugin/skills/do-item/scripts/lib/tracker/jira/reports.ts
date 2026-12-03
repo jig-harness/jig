@@ -16,6 +16,7 @@
  * defines are not: an epic's accounting needs every type its label carries.
  */
 
+import { childrenUnless } from "../graphql.ts";
 import type {
   CanonicalState,
   FoundComment,
@@ -413,7 +414,9 @@ export function reportOperations(
           ? null
           : await client.timeZone();
       const clauses: string[] =
-        query.label === undefined ? await scope() : [await label(query.label)];
+        query.label === undefined
+          ? await scope(query.signal)
+          : [await label(query.label, query.signal)];
       if (query.createdIn !== undefined && zone !== null)
         clauses.push(widened("created", query.createdIn, zone));
       if (query.completedIn !== undefined && zone !== null)
@@ -424,6 +427,7 @@ export function reportOperations(
       const read = await client.search(
         inProject(project, ...clauses),
         `issues of ${project} in the window`,
+        query.signal,
       );
       return facts(
         read.filter(
@@ -434,7 +438,7 @@ export function reportOperations(
       );
     },
 
-    async startedIssueActivity(l, signal) {
+    async startedIssueActivity(l, signal, childless) {
       const epics = await client.search(
         inProject(
           project,
@@ -449,7 +453,9 @@ export function reportOperations(
         if (signal?.aborted === true)
           throw new JiraApiError("the collector deadline passed");
         if (stateType(epic) !== "started") continue;
-        const kids = await client.children(epic.key, false, signal);
+        const kids = await childrenUnless(childless, () =>
+          client.children(epic.key, false, signal),
+        );
         out.push({
           epic: epic.key,
           startedAt: epic.categoryChangedAt ?? epic.updatedAt,

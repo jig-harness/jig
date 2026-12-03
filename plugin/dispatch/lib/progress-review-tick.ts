@@ -21,6 +21,7 @@ import {
   urgentLine,
 } from "./progress-review.ts";
 import { readEpics } from "./progress-review-epics.ts";
+import { amendReceipt, takeReviewLock, type TickReceipt } from "../receipts.ts";
 import { lastReviewed } from "./progress-review-store.ts";
 import { stateDb } from "./state.ts";
 import { failureText } from "./text.ts";
@@ -28,7 +29,7 @@ import type { PreparedPriorities } from "./tick-priorities.ts";
 
 /** The progress review's part of a repository's report. */
 export interface ProgressReviewPart {
-  status: ReviewStatus["status"] | "failed-to-run";
+  status: ReviewStatus["status"] | "failed-to-run" | "held";
   reason?: string;
   run?: string;
   urgent?: string;
@@ -75,7 +76,10 @@ function preparedInput(
   settings: ProgressReviewSettings,
   nowMs: number,
 ): Omit<DigestInput, "previous"> {
-  const ranking = latestRanking(db, p.slug);
+  const kept = latestRanking(db, p.slug);
+  // A tick that ran meanwhile may have kept a newer ranking, which is not this snapshot's.
+  const ranking =
+    kept?.input.snapshot.readAt === p.snapshot.readAt ? kept : null;
   return {
     repo: p.slug,
     nowMs,
@@ -84,6 +88,7 @@ function preparedInput(
       items: p.snapshot.items,
       readAt: p.snapshot.readAt,
       complete: p.trackerComplete,
+      population: "pickups",
     },
     priorities: {
       revision: p.read.record?.revision ?? null,
@@ -106,19 +111,63 @@ function preparedInput(
 }
 
 /**
+ * The scheduled reviews of a tick whose receipt is written and whose locks
+ * are given up, so a slow reading holds back no tick's launches; the
+ * receipt is written again with their parts.
+ */
+export async function reviewAfterAct(
+  receipt: TickReceipt,
+  context: {
+    priorities?: readonly PreparedPriorities[];
+    options: { machine?: { progressReview?: ProgressReviewSettings } | null };
+    nowMs: number;
+  },
+): Promise<void> {
+  if (receipt.defect !== undefined) return;
+  const { priorities, options, nowMs } = context;
+  if (await reviewPrepared(priorities, options.machine, nowMs))
+    amendReceipt(receipt);
+}
+
+/**
  * Run each prepared repository's scheduled review when the host enables
- * it, putting its part on the repository's report. The epics are read only
- * for a review past its gate (due, the hour's starts not spent). A failure
- * is the repository's part, never the tick's.
+ * it, putting its part on the repository's report; whether any part was
+ * put. One process at a time reviews on a host. The epics are read only for
+ * a review past its gate (due, the hour's starts not spent). A failure is
+ * the repository's part, never the tick's.
  */
 export async function reviewPrepared(
   prepared: readonly PreparedPriorities[] | undefined,
   machine: { progressReview?: ProgressReviewSettings } | null | undefined,
   nowMs: number,
   clock: () => number = currentMs,
-): Promise<void> {
+): Promise<boolean> {
   const settings = machine?.progressReview;
-  if (settings?.enabled !== true || prepared === undefined) return;
+  const first = prepared?.[0];
+  if (settings?.enabled !== true || first === undefined) return false;
+  const lock = takeReviewLock(first.stateRoot);
+  if ("heldBy" in lock) {
+    for (const p of prepared ?? [])
+      p.report.progressReview = {
+        status: "held",
+        reason: `another process is reviewing: ${lock.heldBy}`,
+      };
+    return true;
+  }
+  try {
+    await reviewEach(prepared ?? [], settings, nowMs, clock);
+  } finally {
+    lock.release();
+  }
+  return true;
+}
+
+async function reviewEach(
+  prepared: readonly PreparedPriorities[],
+  settings: ProgressReviewSettings,
+  nowMs: number,
+  clock: () => number,
+): Promise<void> {
   for (const p of prepared) {
     try {
       p.report.progressReview = partOf(

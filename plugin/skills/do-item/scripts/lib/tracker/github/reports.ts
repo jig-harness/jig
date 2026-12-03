@@ -14,6 +14,7 @@
  * reported late rather than early.
  */
 
+import { childrenUnless } from "../graphql.ts";
 import type {
   CanonicalState,
   CommentFact,
@@ -401,8 +402,8 @@ export function reportOperations(client: Client, readers: Readers): ReportOps {
       };
       const read =
         query.label === undefined
-          ? await client.list(listing, ANCESTORS)
-          : await labelled(query.label, listing, ANCESTORS);
+          ? await client.list(listing, ANCESTORS, query.signal)
+          : await labelled(query.label, listing, ANCESTORS, query.signal);
       return read
         .filter(
           ({ issue }) =>
@@ -412,7 +413,7 @@ export function reportOperations(client: Client, readers: Readers): ReportOps {
         .map(({ issue, raw }) => fact(issue, raw));
     },
 
-    async startedIssueActivity(label, signal) {
+    async startedIssueActivity(label, signal, childless) {
       const epics = await labelled(
         label,
         { states: ["OPEN"] },
@@ -426,7 +427,9 @@ export function reportOperations(client: Client, readers: Readers): ReportOps {
         const labels = wholeLabels(issue);
         if (STATE_TYPES[model.stateOf({ ...issue, labels })] !== "started")
           continue;
-        const kids = await readers.children(issue.key, "", signal);
+        const kids = await childrenUnless(childless, () =>
+          readers.children(issue.key, "", signal),
+        );
         out.push({
           epic: issue.key,
           startedAt: startedAt(issue, raw),

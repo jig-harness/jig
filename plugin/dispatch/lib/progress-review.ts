@@ -92,9 +92,18 @@ export interface ReviewOptions {
 
 /**
  * Run one review of `input.repo`. `input.previous` is filled here from the
- * repository's last successful review.
+ * repository's last successful review. Its gates and its writes are one
+ * write transaction, so two processes never both pass the hour's cap.
  */
 export function reviewProgress(
+  db: Database,
+  input: Omit<DigestInput, "previous">,
+  options: ReviewOptions,
+): ReviewStatus {
+  return inTransaction(db, () => reviewLocked(db, input, options));
+}
+
+function reviewLocked(
   db: Database,
   input: Omit<DigestInput, "previous">,
   options: ReviewOptions,
@@ -107,18 +116,7 @@ export function reviewProgress(
     if (notDue !== null) return notDue;
   }
   const prior = lastReviewed(db, input.repo);
-  const full: DigestInput = {
-    ...input,
-    previous:
-      prior === null || prior.carried === null
-        ? null
-        : {
-            runId: prior.id,
-            inputHash: prior.inputHash,
-            atMs: prior.startedAtMs,
-            items: prior.carried,
-          },
-  };
+  const full: DigestInput = { ...input, previous: previousOf(prior) };
   const hash = inputHash(full);
   if (prior !== null && prior.inputHash === hash && options.fresh !== true)
     return reuse(db, prior, input.repo, hash, now, options.trigger);
@@ -135,33 +133,44 @@ export function reviewProgress(
     null,
   );
   const id = newRecordId();
-  inTransaction(db, () => {
-    writeRun(db, {
-      id,
-      repo: input.repo,
-      trigger: options.trigger,
-      startedAtMs: now,
-      endedAtMs: clock(),
-      inputHash: hash,
-      outcome: late ? "failed" : "reviewed",
-      reusedFrom: null,
-      digest,
-      carried: late ? null : carriedItems(digest, full.previous, now),
-      report: report as unknown as Record<string, unknown>,
-    });
-    if (!late)
-      keepFindings(
-        db,
-        input.repo,
-        { id, atMs: now },
-        findings,
-        resolvable(digest),
-      );
-    pruneReviews(db, now);
+  writeRun(db, {
+    id,
+    repo: input.repo,
+    trigger: options.trigger,
+    startedAtMs: now,
+    endedAtMs: clock(),
+    inputHash: hash,
+    outcome: late ? "failed" : "reviewed",
+    reusedFrom: null,
+    digest,
+    carried: late ? null : carriedItems(digest, full.previous, now),
+    report: report as unknown as Record<string, unknown>,
   });
+  if (!late)
+    keepFindings(
+      db,
+      input.repo,
+      { id, atMs: now },
+      findings,
+      resolvable(digest),
+    );
+  pruneReviews(db, now);
   return late
     ? { status: "failed", run: id, report }
     : { status: "reviewed", run: id, report };
+}
+
+/** What the last successful review left for the next; `null` when there is none. */
+function previousOf(
+  prior: ReturnType<typeof lastReviewed>,
+): DigestInput["previous"] {
+  if (prior === null || prior.carried === null) return null;
+  return {
+    runId: prior.id,
+    inputHash: prior.inputHash,
+    atMs: prior.startedAtMs,
+    items: prior.carried,
+  };
 }
 
 /** Why a scheduled review is not due: `every` has not passed since the repository's last run; `null` when it is due. */
@@ -233,6 +242,8 @@ function reuse(
     carried: null,
     report: report as unknown as Record<string, unknown>,
   });
+  // Reuses add rows too: a repository that only ever reuses still keeps the retention.
+  pruneReviews(db, now);
   return { status: "reused", run: id, report };
 }
 

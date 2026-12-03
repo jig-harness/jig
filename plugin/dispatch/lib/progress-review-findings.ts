@@ -15,6 +15,7 @@ import { hashOf } from "../../shared/priorities/hash.ts";
 import { isoFromMs } from "../../shared/time.ts";
 import type { ReviewPolicy } from "./progress-review-config.ts";
 import {
+  byCodeUnit,
   type DigestItem,
   type ReviewDigest,
   sourcesComplete,
@@ -119,7 +120,7 @@ export function checkFinding(value: unknown): Outcome<Finding, "invalid"> {
   return ok({
     kind,
     scope: value.scope as string,
-    targets: [...(value.targets as string[])].sort(),
+    targets: [...(value.targets as string[])].sort(byCodeUnit),
     facts,
     evidence: value.evidence as string[],
     inputRevision: value.inputRevision as string,
@@ -171,7 +172,7 @@ export function fingerprint(
   return hashOf({
     kind: finding.kind,
     scope: finding.scope,
-    targets: [...finding.targets].sort(),
+    targets: [...finding.targets].sort(byCodeUnit),
   });
 }
 
@@ -209,7 +210,9 @@ function stalled(
   nowMs: number,
   thresholdMs: number,
 ): boolean {
-  return whole && item.waiting === null && nowMs - item.movedMs >= thresholdMs;
+  return (
+    whole && item.waiting === null && nowMs - item.movableMs >= thresholdMs
+  );
 }
 
 function urgentFindings(
@@ -247,7 +250,7 @@ function progressFindings(
     if (i.parent !== null && i.stage !== "ancestor")
       byEpic.set(i.parent, [...(byEpic.get(i.parent) ?? []), i]);
   return [...byEpic.entries()]
-    .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+    .sort(([a], [b]) => byCodeUnit(a, b))
     .map(([epic, children]) =>
       epicProgress(digest, epic, children, { whole, nowMs, base }),
     );
@@ -275,7 +278,7 @@ function epicProgress(
       epic,
       // The approved plan's child set, completed and canceled work are not in the tick's snapshot: unread, not none.
       planned: null,
-      current: children.map((c) => c.key).sort(),
+      current: children.map((c) => c.key).sort(byCodeUnit),
       stages,
       completed: null,
       canceled: null,
@@ -287,7 +290,7 @@ function epicProgress(
         movable.length > 0 &&
         movable.every((c) => stalled(c, whole, nowMs, base.noMovementMs)),
     },
-    evidence: children.map((c) => `item:${c.key}`).sort(),
+    evidence: children.map((c) => `item:${c.key}`).sort(byCodeUnit),
   };
 }
 
@@ -319,12 +322,12 @@ function epicsFindings(digest: ReviewDigest, base: Base): Finding[] {
       scope: digest.repo,
       targets: [],
       facts: {
-        inProgress: [...epics.inProgress].sort(),
-        closed28: [...epics.closed28].sort(),
+        inProgress: [...epics.inProgress].sort(byCodeUnit),
+        closed28: [...epics.closed28].sort(byCodeUnit),
         threshold,
         readAt: epics.readAt,
       },
-      evidence: [...epics.inProgress].sort().map((k) => `item:${k}`),
+      evidence: [...epics.inProgress].sort(byCodeUnit).map((k) => `item:${k}`),
     },
   ];
 }
