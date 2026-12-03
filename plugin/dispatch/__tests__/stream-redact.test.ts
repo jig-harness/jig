@@ -72,4 +72,17 @@ describe("a stage's streamed output", () => {
     expect(forwarded).not.toContain(secret);
     expect(forwarded).not.toContain(JSON.stringify(secret).slice(1, -1));
   });
+
+  it("does not redact a raw prefix before a longer serialized secret completes", () => {
+    const secret = "token-xx\\";
+    const serialized = JSON.stringify(secret).slice(1, -1);
+    const stream = new StageStream([secret]);
+    const pieces = [
+      stream.take(Buffer.from(serialized.slice(0, -1))).forward,
+      stream.take(Buffer.from(serialized.slice(-1))).forward,
+      stream.finish().forward,
+    ];
+
+    expect(pieces.join("")).toBe("<redacted>");
+  });
 });

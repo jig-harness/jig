@@ -40,24 +40,28 @@ class StreamRedactor {
   private readonly secrets: readonly string[];
 
   constructor(secrets: readonly string[]) {
-    this.secrets = [...new Set(secrets.flatMap(serializedForms))].filter(
-      (secret) => secret !== "",
-    );
+    this.secrets = [...new Set(secrets.flatMap(serializedForms))]
+      .filter((secret) => secret !== "")
+      .sort((a, b) => b.length - a.length);
   }
 
   /** The text safe to let go now, of what has arrived with `text`. */
   push(text: string): string {
-    const joined = redactExact(this.pending + text, STREAM_MARK, this.secrets);
+    const joined = this.pending + text;
     const held = heldLength(joined, this.secrets);
     this.pending = joined.slice(joined.length - held);
-    return joined.slice(0, joined.length - held);
+    return redactExact(
+      joined.slice(0, joined.length - held),
+      STREAM_MARK,
+      this.secrets,
+    );
   }
 
   /** What is held back, once the stream has ended: no secret can complete it any more. */
   end(): string {
     const rest = this.pending;
     this.pending = "";
-    return rest;
+    return redactExact(rest, STREAM_MARK, this.secrets);
   }
 }
 
