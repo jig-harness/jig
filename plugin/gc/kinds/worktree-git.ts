@@ -460,9 +460,12 @@ export function holderReading(
   );
 }
 
-export async function holderOf(path: string): Promise<HolderReading> {
+export async function holderOf(
+  path: string,
+  timeoutSec = 30,
+): Promise<HolderReading> {
   const result = await run(["lsof", "-nP", "-F", "pfn", "+D", path], {
-    timeoutSec: 30,
+    timeoutSec: Math.min(30, timeoutSec),
     env: gitEnvironment(),
   });
   return holderReading(

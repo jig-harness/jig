@@ -1,6 +1,22 @@
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { expect, test } from "bun:test";
 import type { PoolIssue } from "../../skills/do-item/scripts/lib/tracker/port.ts";
 import { applyStewardFacet } from "../lib/steward-facets.ts";
+
+import { applyStewardRecords } from "../lib/steward-apply.ts";
+import { stewardBacklog, type BacklogInput } from "../lib/steward-backlog.ts";
+import { DEFAULT_PARK_CLASSES } from "../../shared/autonomy.ts";
+import { closeStateDb } from "../lib/state.ts";
+import {
+  claimStewardRecord,
+  keepStewardRun,
+  recordBelongsToDigest,
+  stewardRecords,
+  submitStewardRecords,
+  type StewardDigest,
+} from "../lib/steward.ts";
 
 const issue = (): PoolIssue => ({
   identifier: "#12",
@@ -22,7 +38,7 @@ const record = {
   kind: "facet" as const,
   target: "#12",
   facet: "priority" as const,
-  value: 2,
+  value: 2 as const,
   reason: "Unblocks the reporting work",
 };
 
@@ -48,6 +64,55 @@ function fixture() {
       current = next;
     },
   };
+}
+
+async function tickFacet(
+  root: string,
+  observed: PoolIssue,
+  f: ReturnType<typeof fixture>,
+) {
+  const repo = "example-org/facets";
+  const input: BacklogInput = {
+    slug: repo,
+    queue: [observed],
+    actions: [],
+    drives: [],
+    held: new Set(),
+    running: [],
+    records: [],
+    labels: {},
+    parkClasses: DEFAULT_PARK_CLASSES,
+    station: { slug: repo, carriedBy: () => null, itemsOnForge: true },
+  };
+  const digest: StewardDigest = {
+    version: 1,
+    repo,
+    queue: [observed],
+    backlog: stewardBacklog(input).members,
+    drives: [],
+    passes: [],
+    needs: [],
+    failures: [],
+    load: null,
+  };
+  keepStewardRun("source", digest, Date.now(), root);
+  expect(submitStewardRecords("source", [record], root).ok).toBe(true);
+  const state = {
+    root,
+    records: [],
+    machine: { steward: { enabled: true } },
+  } as unknown as Parameters<typeof applyStewardRecords>[0];
+  const observation = {
+    opened: {
+      repo: { slug: repo },
+      owner: true,
+      stages: new Set(["steward"]),
+      values: {},
+      report: { unplaced: [] },
+    },
+    tracked: { tracker: f.tracker },
+  } as unknown as Parameters<typeof applyStewardRecords>[1];
+  return { digest, input, repo, state, observation };
 }
 
 test("fills an empty facet and records the steward's reason", async () => {
@@ -147,5 +212,70 @@ test("respects configured human holds and fills type and size through their face
     expect(f.writes).toEqual([
       { [facet]: facet === "type" ? "feature" : "small" },
     ]);
+  }
+});
+
+test.each(["refused", "skipped", "applied"] as const)(
+  "the tick records a facet as %s",
+  async (effect) => {
+    const root = mkdtempSync(join(tmpdir(), "steward-facet-"));
+    try {
+      const observed = issue();
+      const f = fixture();
+      if (effect === "refused") observed.assignee = null;
+      if (effect !== "applied") f.current().assignee = null;
+      const { digest, input, observation, repo, state } = await tickFacet(
+        root,
+        observed,
+        f,
+      );
+      await applyStewardRecords(state, observation);
+      expect(stewardRecords(repo, root)[0]).toMatchObject({
+        applied: true,
+        effect,
+      });
+      if (effect === "refused")
+        expect(stewardRecords(repo, root)[0]?.refusal?.reason).toContain(
+          "not offered",
+        );
+      expect(f.writes).toEqual(effect === "applied" ? [{ priority: 2 }] : []);
+      expect(f.comments).toHaveLength(effect === "applied" ? 1 : 0);
+      if (effect !== "applied") {
+        const next = { ...input, queue: [f.current()] };
+        expect(
+          recordBelongsToDigest(record, {
+            ...digest,
+            queue: [f.current()],
+            backlog: stewardBacklog(next).members,
+          }),
+        ).toBe(false);
+      }
+    } finally {
+      closeStateDb(root);
+      rmSync(root, { recursive: true, force: true });
+    }
+  },
+);
+
+test("reconciles a facet write that completed before its claimed record was settled", async () => {
+  const root = mkdtempSync(join(tmpdir(), "steward-facet-reconcile-"));
+  try {
+    const f = fixture();
+    const { observation, repo, state } = await tickFacet(root, issue(), f);
+    const kept = stewardRecords(repo, root)[0];
+    expect(kept).toBeDefined();
+    if (!kept) return;
+    expect(claimStewardRecord(kept.id, root)).toBe(true);
+    f.current().priority = 2;
+    await applyStewardRecords(state, observation);
+    expect(stewardRecords(repo, root)[0]).toMatchObject({
+      applied: true,
+      effect: "applied",
+    });
+    expect(f.writes).toEqual([]);
+    expect(f.comments).toEqual([]);
+  } finally {
+    closeStateDb(root);
+    rmSync(root, { recursive: true, force: true });
   }
 });

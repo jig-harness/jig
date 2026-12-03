@@ -436,7 +436,7 @@ const clear = command(
   }),
   {
     brief: message`Remove a launch record only a person can settle.`,
-    description: message`Removes a launch record that is unknown, pending or unreadable, which holds its stage and its account's slot until it is cleared; refuses one whose session is running.`,
+    description: message`Removes a launch record that is unknown, pending or unreadable, which holds its stage and its account's slot until it is cleared; refuses one whose session is running. It then settles this host's own shared claim of the launch on the forge (a drive's launch claim, a follow-up's marker): withdrawn for a launch that never started, ended as died otherwise. Exit 4: the record is cleared, but a claim is not confirmed settled; this host's next --apply tick that reads the pull request ends an open one that reads and names this host, and any other is a person's to settle. A drive that never started always stays as a cancelled record, which the tick prunes.`,
   },
 );
 

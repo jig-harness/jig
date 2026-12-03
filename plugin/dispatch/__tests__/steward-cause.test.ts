@@ -325,21 +325,18 @@ function unreportedWorld(root: string): ReadRecord[] {
 }
 
 describe("runs without a report in the steward's backlog and digest", () => {
-  it("lists the latest examined pickups and follow-ups no pass judged, at most the limit, with their excerpts", () => {
+  it("lists the oldest examined pickups and follow-ups no pass judged, at most the limit, with their excerpts", () => {
     const root = scratch();
     const runs = unreportedWorld(root);
     const members = causeMembers(runs, SLUG, new Set(), root);
     expect(members).toHaveLength(UNREPORTED_LIMIT);
     expect(members.map((m) => m.target)).toEqual(
-      runs
-        .slice(1, UNREPORTED_LIMIT + 1)
-        .map((r) => r.record.id)
-        .reverse(),
+      runs.slice(0, UNREPORTED_LIMIT).map((r) => r.record.id),
     );
     const judged = new Set([JSON.stringify(["cause", members[0]?.target, ""])]);
     expect(
       causeMembers(runs, SLUG, judged, root).map((m) => m.target),
-    ).toContain(String(runs[0]?.record.id));
+    ).toContain(String(runs[UNREPORTED_LIMIT]?.record.id));
     const [entry] = unreportedRuns(runs, members, root);
     expect(entry).toMatchObject({
       action: "followup",

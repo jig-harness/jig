@@ -157,6 +157,36 @@ it("reads the plain paged listing where no cache is kept", async () => {
   expect(await list(TARGET)).toEqual(ok([{ id: 1 }]));
 });
 
+it("refuses a partial bounded listing without falling back to plain pagination", async () => {
+  const asked: string[] = [];
+  const list = commentPages({
+    ghCacheDir: () => null,
+    ghConditionalGet: async (path) => {
+      asked.push(path);
+      return {
+        ok: true,
+        changed: true,
+        body: JSON.stringify(Array(100).fill({ id: 1 })),
+      };
+    },
+    plain: async () => {
+      throw new Error("a bounded listing never falls back");
+    },
+  });
+  const result = await list(TARGET, { timeoutSec: 30 }, 2);
+  expect(result).toMatchObject({
+    ok: false,
+    failure: {
+      reason:
+        "the issue comments fill 2 pages, so the listing could not be shown complete",
+    },
+  });
+  expect(asked).toEqual([
+    "repos/acme/app/issues/7/comments?per_page=100&page=1",
+    "repos/acme/app/issues/7/comments?per_page=100&page=2",
+  ]);
+});
+
 it("reads a {owner}/{repo} placeholder target with the plain read", async () => {
   const list = commentPages({
     ghCacheDir: () => "/cache",

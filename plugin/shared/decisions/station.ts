@@ -192,6 +192,8 @@ export type StationFacts =
   | {
       kind: "followup-failed";
       pr: number;
+      /** A guarded retry that host or repository policy leaves to a person. */
+      retryFollowupNeed?: true;
       /** The launch record of the pass that failed; `null` when no record names it. */
       record: string | null;
       /** The marker comment that claims the follow-up; `null` when none is known. */
@@ -225,6 +227,7 @@ export type StationFacts =
   | {
       kind: "pickup-ended";
       item: string;
+      settleNeed?: string;
       record: string;
       /** How its pass ended, as the record says; `null` when the need names none. */
       ended: string | null;
@@ -318,6 +321,15 @@ function followupFailed(
     f.marker === null
       ? ""
       : ` Marker comment ${f.marker} claims the follow-up.`;
+  if (f.retryFollowupNeed === true)
+    return decision(
+      "followup",
+      `Should PR #${f.pr}'s follow-up get one retry after a transient tool failure?`,
+      "rerun",
+      "The owner tick verified that the transient failure left an eligible claim, and policy requires your authorization for the additional pass. Rerun is your own override: it checks the stage, the hold, the marker and the sessions, not the followed-up label, the failed launch or the retry allowance.",
+      `${pass} after a transient tool failure.${claim}`,
+      ["rerun", "hold"],
+    );
   return f.question === null
     ? decision(
         "followup",
@@ -407,7 +419,7 @@ function pickupEnded(
     free
       ? "Its pass asked nothing and no pull request carries its work, so a new pickup is the way it moves again."
       : "A pull request may already carry the item's work, so a person checks it before the item starts again.",
-    `Its pass under launch record ${f.record} ended${f.ended === null ? "" : ` (${f.ended})`} and left it waiting in a dispatch state, where no rule starts it again. ${carried}`,
+    `Its pass under launch record ${f.record} ended${f.ended === null ? "" : ` (${f.ended})`} and left it waiting in a dispatch state, where no rule starts it again. ${carried}${f.settleNeed === undefined ? "" : ` ${f.settleNeed}`}`,
   );
 }
 
