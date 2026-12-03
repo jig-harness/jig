@@ -12,7 +12,10 @@ import type { MachineAccount } from "../../dispatch/lib/machine-config.ts";
 import { providerIdentity } from "../../dispatch/lib/provider-account.ts";
 import { closeDatabase } from "../records/db.ts";
 import { reservePass, settlePass } from "../outbound/provider-budget.ts";
-import { currentMs } from "../time.ts";
+import { budgetGovernor, memoryBudgetStore } from "../outbound/budget.ts";
+import { withLedgerWriter } from "../outbound/ledger.ts";
+import { usageGate } from "../../dispatch/lib/usage-windows.ts";
+import { currentMs, isoFromMs } from "../time.ts";
 import { dump } from "../yaml.ts";
 
 const roots: string[] = [];
@@ -202,4 +205,131 @@ test("jig budget lists the machine file's provider accounts with their day", () 
       passes: 1,
     }),
   ]);
+});
+
+const GO_CREDENTIAL = "op://Jig/opencode-go/credential";
+const GO_BASE = "https://opencode.ai/zen/go/v1";
+const GO: MachineAccount = {
+  name: "go",
+  vendor: "opencode",
+  configDir: "/accounts/go",
+  identity: providerIdentity("opencode-go", GO_CREDENTIAL, GO_BASE),
+  maxPerAccount: 2,
+  provider: {
+    harness: "opencode",
+    provider: "opencode-go",
+    baseUrl: GO_BASE,
+    credential: GO_CREDENTIAL,
+    billing: "flat-rate",
+    spendCap: null,
+    models: null,
+  },
+};
+
+/** Read the go account's windows once, as a launch's wrapper does, into the dispatch state at `root`. */
+async function readWindows(root: string, nowMs: number): Promise<string[]> {
+  const at = (hours: number) => isoFromMs(nowMs + hours * 3_600_000);
+  const resets = [at(2), at(30), at(300)];
+  await withLedgerWriter(
+    () => undefined,
+    () =>
+      usageGate(GO, "sk-go-budget-test-key", {
+        wallBackoffMs: 3_600_000,
+        nowMs,
+        root,
+        say: () => undefined,
+        governor: budgetGovernor(memoryBudgetStore()),
+        fetchImpl: (async () =>
+          new Response(
+            JSON.stringify({
+              usage: {
+                rolling: { status: "ok", percent: 42, resetsAt: resets[0] },
+                weekly: { status: "ok", percent: 61.5, resetsAt: resets[1] },
+                monthly: {
+                  status: "rate-limited",
+                  percent: 100,
+                  resetsAt: resets[2],
+                },
+              },
+            }),
+          )) as unknown as typeof fetch,
+      }),
+  );
+  return resets;
+}
+
+test("an OpenCode Go account's line names each usage window's percent and reset", async () => {
+  const root = temp();
+  const path = join(root, "budget.sqlite");
+  paths.push(path);
+  const now = currentMs();
+  const [rolling, weekly, monthly] = await readWindows(root, now);
+  const [row] = providerAccountSpend([GO], now, path, root);
+  expect(row?.usage).toMatchObject({
+    readAt: isoFromMs(now),
+    windows: {
+      rolling: { percent: 42, resetsAt: rolling },
+      weekly: { percent: 61.5, resetsAt: weekly },
+      monthly: { status: "rate-limited", percent: 100, resetsAt: monthly },
+    },
+    failure: null,
+  });
+  const line = providerLine(row as NonNullable<typeof row>);
+  expect(line).toContain(
+    `usage read ${isoFromMs(now)}: rolling 42% (resets ${rolling}), weekly 61.5% (resets ${weekly}), monthly 100% (spent, resets ${monthly})`,
+  );
+});
+
+test("jig budget --json carries an OpenCode Go account's usage windows", async () => {
+  const root = temp();
+  const home = join(root, "home");
+  const jigHome = join(root, "jig");
+  mkdirSync(jigHome, { recursive: true });
+  writeFileSync(
+    join(jigHome, "dispatch.yaml"),
+    dump({
+      credential_command: ["op", "read", "--no-newline"],
+      repositories: [],
+      accounts: [
+        {
+          name: "go",
+          kind: "provider",
+          harness: "opencode",
+          provider: "opencode-go",
+          base_url: GO_BASE,
+          credential: GO_CREDENTIAL,
+          billing: "flat-rate",
+          config_dir: "/accounts/go",
+        },
+      ],
+    }),
+  );
+  const [rolling] = await readWindows(
+    join(home, ".local", "state", "jig", "dispatch"),
+    currentMs(),
+  );
+  const path = join(root, "budget.sqlite");
+  paths.push(path);
+  const jig = resolve(import.meta.dir, "../../jig.ts");
+  const ledger = resolve(import.meta.dir, "../outbound/ledger.ts");
+  const script = `import {main} from ${JSON.stringify(jig)}; import {withLedgerPath} from ${JSON.stringify(ledger)}; process.exit(await withLedgerPath(${JSON.stringify(path)},()=>main(["budget","--json"])));`;
+  const result = Bun.spawnSync([process.execPath, "--eval", script], {
+    env: { ...process.env, JIG_HOME: jigHome, HOME: home },
+    stdout: "pipe",
+    stderr: "pipe",
+  });
+  expectSpawnExit(result, 0);
+  const answer = JSON.parse(result.stdout.toString());
+  expect(answer.providerAccounts).toEqual([
+    expect.objectContaining({
+      account: "go",
+      provider: "opencode-go",
+      usage: expect.objectContaining({
+        windows: expect.objectContaining({
+          rolling: { status: "ok", percent: 42, resetsAt: rolling },
+        }),
+      }),
+    }),
+  ]);
+  expect(result.stdout.toString()).not.toContain("sk-go-budget-test-key");
 });

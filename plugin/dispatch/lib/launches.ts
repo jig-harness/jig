@@ -101,8 +101,8 @@ export { UNARMED_FACTS } from "./launch-keep.ts";
 import {
   idsOf,
   latestArms,
-  latestBy,
   latestDriveRefusals,
+  latestDrives,
 } from "./launch-keep.ts";
 import { latestPickups } from "./launch-pickups.ts";
 import { removeUnwritten, unwrittenOf } from "./unwritten-result.ts";
@@ -309,10 +309,10 @@ export interface LaunchExit {
   context?: string;
   startup?: startups.StartupFailure;
   signInPhrase?: startups.SignInPhrase; // only the recognised phrase
-  beforeStage?: true; // process owner publication refused before spawning a stage
+  beforeStage?: true; // no stage was spawned: its owner was not published, or its wrapper refused it
+  wrapperRefused?: import("./cancellation.ts").WrapperRefusal; // why the wrapper refused it before its stage
   at: string;
-  /** The stage's exit code; `null` when it ended on a signal. */
-  code: number | null;
+  code: number | null; // the stage's exit code; `null` when it ended on a signal
   signal: string | null;
   wallUnrecorded?: true; // the stage ended on the account's wall, which the wrapper could not record
   /** For a follow-up pass that ended without recording done: the last `Question:` line of its output, the question it stopped on. */
@@ -800,10 +800,8 @@ export function holds(state: LaunchState): boolean {
  * a second driver: the stage's answer for as long as the ledger facts hold.
  */
 function latestRefusals(records: ReadRecord[]): Set<string> {
-  // Pull request numbers repeat across repositories: key by both.
-  const latest = latestBy(records, ({ record: r }) =>
-    isDrive(r) ? `${r.repo}#${String(r.pr)}` : null,
-  );
+  // Keyed by repository and pull request, passing over a launch that never ran, as `latestDrives` reads them.
+  const latest = latestDrives(records);
   return idsOf(
     latest,
     ({ state }) =>

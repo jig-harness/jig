@@ -38,7 +38,10 @@ for the harness and provider pairs the routing table names
 as configured and not admitted. The spend
 cap's admission, each pass's cost on the budget record and the ledger, and
 the 402, 429 and 401 policies are built (`plugin/dispatch/lib/provider-spend.ts`,
-`provider-pass-end.ts`, `provider-park.ts`, `plugin/shared/outbound/provider-*.ts`).
+`provider-pass-end.ts`, `provider-park.ts`, `plugin/shared/outbound/provider-*.ts`),
+and so is the read of an OpenCode Go account's [usage windows](#usage-windows)
+before each launch (`plugin/dispatch/lib/usage-windows.ts`,
+`plugin/shared/outbound/opencode-go-usage.ts`).
 The rest is not built yet: the allow list's reach over the measurement's replays
 and the repository need when no allowed account exists, redirect
 refusal (see [the routing environment](#the-routing-environment)) and a
@@ -50,8 +53,10 @@ refusing a route whose model the account's `models` lacks is not enforced.
 OpenCode keeps its sessions in a database. Jig reads usage and refusals
 from the events an OpenCode launch prints. A refusal read from a drive's
 events parks the account when the drive exits with a failure. Jig does not
-read OpenCode's account usage windows, and the session's content stays in
-the account's database until the idle sweep.
+read the usage windows of a flat-rate plan other than OpenCode Go, and the
+session's content stays in the account's database until the idle sweep.
+An OpenCode pass's cost remains unknown, and a drive's OpenCode passes do
+not apply the `routing.models` row.
 
 ## How it works
 
@@ -315,6 +320,8 @@ The contract of the command:
   the wrapper starts nothing, gives the launch's reservation back and holds
   the account, so later ticks pass over it. The value is never written to a
   launch record, a receipt, the ledger, an error message or a command line.
+  The wrapper uses it for one more request only: an OpenCode Go account's
+  [usage windows](#usage-windows), read before the stage starts.
 - Each process remembers the secrets it masks within the launch's scope
   ([`plugin/shared/credentials.ts`](../plugin/shared/credentials.ts)): what a
   launch remembered, its credential and what a failed command printed, is
@@ -431,6 +438,79 @@ subscription account has neither: its limit is the vendor's.
 - **A unit.** The ledger records a provider account's cost in micro-dollars
   (millionths of a US dollar) and the cap is compared in the same unit, so
   neither a float nor a currency string sits in a row.
+
+### Usage windows
+
+A flat-rate plan has no cap of Jig's: the vendor bounds it in **usage
+windows**, each a share of the plan's allowance that refills when the window
+resets. An OpenCode Go plan has three at once: a rolling window of five hours
+(a fifth of the month's allowance), a weekly one (half of it) and the monthly
+one. Without reading them, the dispatcher learns a window is spent only when
+a pass meets the provider's 429 partway through.
+
+- **Where it is read.** OpenCode's usage endpoint answers each window as a
+  status (`rate-limited` once it is spent), a percent used and the time it
+  resets. Its address is the account's `base_url` origin and
+  `/zen/go/v1/usage`, the path OpenCode's own client reads, so it is on the
+  host the account's base URL is already held to; the key goes as a bearer
+  token. Only the launch's wrapper holds the key, so the read runs there,
+  after the credential resolves and before the stage starts, and the tick
+  still never runs the credential command.
+- **What it costs.** One request, through the governed transport: a
+  deadline of 10 seconds, one ledger row under `model-provider:opencode-go`
+  with the operation `UsageRead`, keyed by a hash of the account's identity,
+  and the endpoint's own 429 held in the budget record until its
+  `Retry-After`. What a read found, the windows or the failure, is kept under
+  the dispatch state's `usage-windows/`, named by a hash of the identity and
+  holding no key, and the endpoint is not asked again for the account within
+  5 minutes of the last request: a launch in that time decides on the kept
+  reading. An account therefore costs about one request every 5 minutes,
+  some 288 a day, however many launches it takes, and an idle account costs
+  none. Nothing locks the read, so launches on the account that start
+  together after a reading expires may each send one. OpenCode does not
+  publish the endpoint's own rate limit.
+- **A spent window parks the account.** A window that is `rate-limited`, or
+  at 100% or more, parks the account until its reset, through the account's
+  wall, which admission already reads. With several spent, the park lasts
+  until the latest of their resets, since each must reset before a pass can
+  run. The launch that found it starts nothing and gives its reservation
+  back, and no other launch is admitted on the account until the wall lifts;
+  an account of the same provider keeps launching. Its exit is the
+  wrapper's, marked as refused before the stage with the account's quota as
+  its startup failure, so no reader takes it for a drive's or a session's
+  exit: it spends no attempt, its claim tells other hosts it never
+  executed, the drive or the item is launched again once the account admits
+  it, and no person is asked. A refused key is recorded the same way, with
+  the account's sign-in as its startup failure. A refusal that holds nothing
+  (the credential command did not answer in time, or the account is no
+  longer the one admitted) is never read as a drive's exit either, but it
+  counts as an attempt, so one that repeats every tick stops at the drive's
+  attempt limits. A park or hold that cannot be written marks the exit as on
+  an unrecorded wall, which keeps the account closed until a person clears
+  the record. A reset is believed at most 32 days ahead, so no answer parks
+  an account for longer.
+- **A refused key is held.** A 401 or 403, or an answer whose error is an
+  `AuthError` or an `EntitlementError`, is `unauthorized`: the account is held
+  for `wall_backoff` with its one sign-in need, as for a credential reference
+  that does not resolve. A launch within 5 minutes of that answer is refused
+  the same way, from the kept reading.
+- **Any other failure lets the launch go ahead.** No answer within the
+  deadline, a server fault, an answer that does not read (a window missing, a
+  percent that is not a number, a reset that is not a time or one more than
+  32 days ahead, which no window of the plan has) or the endpoint's own 429
+  parks nothing: the launch starts as it would without the
+  read, the wrapper's log says why, and the failure is kept beside the
+  reading. A failure is also reused for 5 minutes, so an endpoint that does
+  not answer is not asked by every launch.
+- **What a reader sees.** `jig budget` adds the account's windows to its
+  line (each window's percent and reset, when they were read, and the last
+  read's failure), and the dispatch dashboard shows the same under the
+  account's row. A window spent shows as the account's wall, with its reset.
+- **What it does not catch.** A reading is up to 5 minutes old, and a pass
+  that runs for hours can spend a window after its launch was admitted: the
+  provider's 429 then ends that pass. A later dispatch launch reads and parks
+  the account before it starts; an OpenCode drive pass does not read a
+  provider refusal itself, so it has no earlier park backstop.
 
 ### The open model vocabulary
 
@@ -679,7 +759,8 @@ The sub-issues of the epic, one pull request each. The first wave:
 - **The measurement**: the replay, the report and its verdict.
 
 Then OpenCode as the opt-in third harness on one stage, pi the alternative.
-Later: reading an OpenCode pass's cost and a flat-rate plan's usage windows;
+Later: reading an OpenCode pass's cost and the usage windows of flat-rate
+plans other than OpenCode Go;
 per-stage profiles; and the ruling on a default harness from the trial.
 
 ## Left out

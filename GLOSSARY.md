@@ -2688,6 +2688,13 @@ make, use the entry's term instead.
   over its reservation is not stopped
   ([plugin/CONFIGURATION.md](plugin/CONFIGURATION.md#the-spend-cap-a-passs-cost-and-a-providers-refusal),
   [design/provider-accounts.md](design/provider-accounts.md)).
+- **Usage window** — a span of time over which a flat-rate plan's vendor
+  bounds its use, refilled whole when the window resets: an OpenCode Go plan
+  has a rolling window of five hours, a weekly and a monthly one, each a share
+  of the month's allowance. Before a launch on an OpenCode Go *provider
+  account*, the *dispatcher* reads how much of each is used, and parks the
+  account until the reset of any that is spent
+  ([design/provider-accounts.md](design/provider-accounts.md#usage-windows)).
 - **Harness profile** — the configuration a stage's *agent harness* runs
   with, kept apart from the host's own configuration of that harness: its
   instructions, system-prompt text, skills and the extensions it may load.

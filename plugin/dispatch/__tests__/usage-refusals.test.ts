@@ -6,10 +6,16 @@
  */
 import { describe, expect, it } from "bun:test";
 import { DRIVE_EXIT } from "../../skills/drive-pr/scripts/lib/status/terminal-states.ts";
-import { driveHold, settleUsageRefusals } from "../lib/actions/drive-hold.ts";
+import {
+  driveHold,
+  ownRedrives,
+  settleUsageRefusals,
+} from "../lib/actions/drive-hold.ts";
 import { latestUsageRefusals } from "../lib/launch-keep.ts";
 import { settleOwnDrives } from "../lib/tick-shared.ts";
 import type { LaunchClaim, LaunchRecord, ReadRecord } from "../lib/launches.ts";
+import type { WrapperRefusal } from "../lib/cancellation.ts";
+import { classifyEnded } from "../lib/log.ts";
 import type { DrivenPr } from "../lib/types.ts";
 
 const WHO: LaunchClaim = {
@@ -245,5 +251,121 @@ describe("pruning", () => {
       "2026-01-01T06:00:05.000Z",
     );
     expect([...latestUsageRefusals([refused, superseding])]).toEqual([]);
+  });
+});
+
+describe("a drive launch its wrapper refused before the stage", () => {
+  const heads = { pr: "p1", branch: "b1" };
+  function refusedByWrapper(why: WrapperRefusal): ReadRecord {
+    const r = record("20260101T030000Z-iiiiiiii", {
+      createdAt: "2026-01-01T03:00:00.000Z",
+      facts: "generation 1, exit 8, heartbeat x",
+      heads: "PR head p1, branch head b1",
+    });
+    return {
+      record: r,
+      state: {
+        kind: "ended",
+        exit: {
+          at: "2026-01-01T03:00:01.000Z",
+          code: 2,
+          signal: null,
+          beforeStage: true,
+          wrapperRefused: why,
+          ...(why === "rate-limited"
+            ? { startup: "quota" as const }
+            : why === "unauthorized"
+              ? { startup: "sign-in" as const }
+              : {}),
+        },
+        process: { ...WHO, claimedAt: r.createdAt },
+      },
+      result: null,
+    };
+  }
+  const drive: DrivenPr = {
+    ...silent({ exit: 8 }),
+    class: "re-armable",
+    heads,
+  };
+
+  for (const why of ["rate-limited", "unauthorized"] as const)
+    it(`(${why}, the account parked or held) is not drive.ts's usage error: no person is asked, and the drive is launched again once the account admits it`, () => {
+      const refused = refusedByWrapper(why);
+      const [settled] = settleOwnDrives([drive], [refused], new Map(), "h");
+      expect(settled?.class).toBe("re-armable");
+      expect(settled?.evidence.usageRefusal).toBeUndefined();
+      expect(driveHold(drive, [refused]).kind).toBe("none");
+      expect([...latestUsageRefusals([refused])]).toEqual([]);
+      const placed = classifyEnded(refused, "2026-01-01T03:00:01.000Z", {
+        takenOver: false,
+        merged: null,
+      });
+      expect(placed.class).toBe(
+        why === "rate-limited" ? "quota wall" : "refused",
+      );
+      expect(placed.reason).toContain("refused before its stage");
+    });
+
+  it("does not spend a stale drive's re-drive allowance before a parked account runs the stage", () => {
+    const refused = refusedByWrapper("rate-limited");
+    refused.record.redrive = { cause: "stalled", change: "head p1" };
+    const stale: DrivenPr = {
+      ...drive,
+      class: "stale",
+      stale: { cause: "stalled", change: "head p1" },
+    };
+    expect(ownRedrives(stale, [refused])).toBe(0);
+  });
+
+  for (const why of ["unreachable", "changed"] as const)
+    it(`(${why}, nothing held) counts as the re-arm at these heads, bounded as a failed re-arm is, and is never drive.ts's usage error`, () => {
+      const refused = refusedByWrapper(why);
+      const [settled] = settleOwnDrives([drive], [refused], new Map(), "h");
+      expect(settled?.class).toBe("needs-person");
+      expect(settled?.evidence.usageRefusal).toBeUndefined();
+      expect(settled?.why).not.toContain("usage error");
+      expect([...latestUsageRefusals([refused])]).toEqual([]);
+      const placed = classifyEnded(refused, "2026-01-01T03:00:01.000Z", {
+        takenOver: false,
+        merged: null,
+      });
+      expect(placed).toMatchObject({ class: "refused" });
+    });
+
+  it("says in the outcome log when the park could not be recorded", () => {
+    const refused = refusedByWrapper("rate-limited");
+    if (refused.state.kind !== "ended") throw new Error("expected an end");
+    const unrecorded: ReadRecord = {
+      ...refused,
+      state: {
+        ...refused.state,
+        exit: { ...refused.state.exit, wallUnrecorded: true },
+      },
+    };
+    const placed = classifyEnded(unrecorded, "2026-01-01T03:00:01.000Z", {
+      takenOver: false,
+      merged: null,
+    });
+    expect(placed.class).toBe("quota wall");
+    expect(placed.reason).toContain("could not be recorded");
+    expect(placed.reason).not.toContain("parked until it resets");
+  });
+
+  it("leaves the drive's earlier history as it read before the refusal", () => {
+    const earlier = ended(
+      record("20260101T020000Z-jjjjjjjj", {
+        createdAt: "2026-01-01T02:00:00.000Z",
+        facts: "generation 1, exit 8, heartbeat x",
+      }),
+      DRIVE_EXIT.UNSUPPORTED_CLI,
+      "2026-01-01T02:00:05.000Z",
+      MESSAGE,
+    );
+    const [settled] = settleUsageRefusals(
+      [drive],
+      [earlier, refusedByWrapper("rate-limited")],
+    );
+    expect(settled?.evidence.usageRefusal).toBe("20260101T020000Z-jjjjjjjj");
   });
 });

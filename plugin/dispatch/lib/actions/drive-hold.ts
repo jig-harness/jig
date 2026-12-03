@@ -55,7 +55,11 @@ import { isRecovery, RECOVERY_FACTS, sameFacts } from "../recovery-facts.ts";
 import { DRIVER_REFUSAL_EXITS } from "../../../skills/drive-pr/scripts/lib/status/terminal-states.ts";
 import { testLockNote } from "../test-lock-waits.ts";
 import {
-  cancelledBeforeExecution,
+  neverRan,
+  parkedBeforeStage,
+  refusedBeforeStage,
+} from "../cancellation.ts";
+import {
   holds,
   isDrive,
   type LaunchExit,
@@ -161,8 +165,12 @@ function standingRefusal(pr: DrivenPr, mine: ReadRecord[]): DriveHold | null {
 }
 
 export function driveHold(pr: DrivenPr, records: ReadRecord[]): DriveHold {
+  // A launch its wrapper refused because its account is parked or held ran no drive: the park answers it.
   const mine = records
-    .filter((r) => isDrive(r.record) && r.record.pr === pr.number)
+    .filter(
+      (r) =>
+        isDrive(r.record) && r.record.pr === pr.number && !parkedBeforeStage(r),
+    )
     .sort((a, b) => a.record.createdAt.localeCompare(b.record.createdAt));
   if (pr.class === "silent") return silentHold(pr, mine);
   const holding = mine.find((r) => holds(r.state) && !wedgedOwner(pr, r));
@@ -290,7 +298,11 @@ function redrivesOf(pr: DrivenPr, mine: ReadRecord[]): ReadRecord[] {
 /** How many times this machine re-drove a stale ledger for the change it shows now; a launch the forge's limit stopped spent none. */
 export function ownRedrives(pr: DrivenPr, records: ReadRecord[]): number {
   const mine = records.filter(
-    (r) => isDrive(r.record) && r.record.pr === pr.number && !stoppedOnLimit(r),
+    (r) =>
+      isDrive(r.record) &&
+      r.record.pr === pr.number &&
+      !stoppedOnLimit(r) &&
+      !parkedBeforeStage(r),
   );
   return redrivesOf(pr, mine).length;
 }
@@ -396,13 +408,13 @@ export function settleSilentTakeovers(
     );
     if (attributed.kind !== "none") return pr;
     const facts = factsOf(pr);
-    // A takeover cancelled before it ran never acted on the ledger.
+    // A takeover cancelled, or refused by its wrapper, before it ran never acted on the ledger.
     const mine = records.filter(
       (r) =>
         isDrive(r.record) &&
         r.record.pr === pr.number &&
         r.record.action === "takeover" &&
-        !cancelledBeforeExecution(r),
+        !neverRan(r),
     );
     if (mine.some((r) => holds(r.state))) return pr;
     const earlier = mine.findLast((r) => sameFacts(r.record.facts, facts));
@@ -429,10 +441,7 @@ export function drivesOf(
 ): ReadRecord[] {
   return records
     .filter(
-      (r) =>
-        isDrive(r.record) &&
-        r.record.pr === pr.number &&
-        !cancelledBeforeExecution(r),
+      (r) => isDrive(r.record) && r.record.pr === pr.number && !neverRan(r),
     )
     .sort((a, b) => a.record.createdAt.localeCompare(b.record.createdAt));
 }
@@ -452,6 +461,8 @@ function usageRefusal(
     latest === undefined ||
     s?.kind !== "ended" ||
     s.exit.code !== DRIVE_EXIT.UNSUPPORTED_CLI ||
+    // A wrapper's refusal before the stage exits 2 too, and is never the drive's usage error.
+    refusedBeforeStage(latest) ||
     mine.some((r) => holds(r.state)) ||
     !sameFacts(latest.record.facts, factsOf(pr))
   )
