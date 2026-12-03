@@ -590,10 +590,11 @@ function headlessArgv(
     effort: routed ? record.effort : null,
     sessionId: record.sessionId ?? null,
     bypass: harness.capabilities.bypassOptIn && record.codexBypass === true,
-    hostArgs:
-      harness.capabilities.hostArgsAt === "admission"
-        ? (record.codexPassArgs ?? [])
-        : passArgs,
+    hostArgs: {
+      admission: record.codexPassArgs ?? [],
+      launch: passArgs,
+      never: [],
+    }[harness.capabilities.hostArgsAt],
   });
 }
 

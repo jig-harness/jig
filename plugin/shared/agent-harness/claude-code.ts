@@ -134,6 +134,10 @@ function route(request: {
 
 const environment: HarnessEnvironment = {
   directoryVariable: "CLAUDE_CONFIG_DIR",
+  accountVariables: (configDir) => ({ CLAUDE_CONFIG_DIR: configDir }),
+  launchUnset: [],
+  providerPin: () => null,
+  providerPinFiles: () => null,
   credentialVariables: ["CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_API_KEY"],
   isSessionMarker: (variable) => variable === "CLAUDECODE",
   sessionMarkers: () => ({ CLAUDECODE: "1" }),
@@ -153,6 +157,7 @@ const capabilities: HarnessCapabilities = {
   turnCap: true,
   bypassOptIn: false,
   hostArgsAt: "launch",
+  subscriptionLogin: true,
   signInProbe: true,
   backgroundTasks: true,
   subagents: true,

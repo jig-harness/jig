@@ -24,6 +24,7 @@
  * output is redacted for it before the exit is recorded. Closing the launch
  * (`endLaunch`) forgets it.
  */
+import { harnessNamed } from "../../shared/agent-harness/index.ts";
 import { redactExact } from "../../shared/credentials.ts";
 import { Defect } from "../../shared/errors.ts";
 import { failed, ok, type Outcome } from "../../shared/outcome.ts";
@@ -55,7 +56,10 @@ import {
   openLaunch,
 } from "./provider-held.ts";
 import { giveBackLaunch } from "./provider-spend.ts";
-import { claimAccountDirectory } from "./provider-transcripts.ts";
+import {
+  claimAccountDirectory,
+  materializeProviderPinFiles,
+} from "./provider-transcripts.ts";
 import { forgetEscapedForms } from "./transcript-copy.ts";
 import type { Ran } from "./run-stage.ts";
 
@@ -143,6 +147,20 @@ async function resolveLaunchCredential(
     return failed(
       "changed",
       `${record.account}'s provider directory cannot be claimed as Jig-owned`,
+    );
+  // Materialize global provider-pin files (e.g. OpenCode 2.x XDG_CONFIG_HOME policies)
+  // before the stage starts; fail closed if any cannot be written.
+  const pinFiles =
+    harnessNamed(account.vendor)?.environment.providerPinFiles(
+      account.provider.provider,
+    ) ?? null;
+  if (
+    pinFiles !== null &&
+    !materializeProviderPinFiles(account.configDir, pinFiles)
+  )
+    return failed(
+      "changed",
+      `${record.account}'s provider pin files could not be written`,
     );
   return ok(undefined);
 }

@@ -21,17 +21,43 @@ const STREAM_MARK = "<redacted>";
 
 /** How long an end of `text` is that begins one of `secrets` (a proper beginning: a whole secret is replaced, never held). */
 function heldLength(text: string, secrets: readonly string[]): number {
+  const completeEnds = completeEndsBefore(text, secrets);
   let longest = 0;
   for (const secret of secrets) {
     const first = secret.charCodeAt(0);
     const from = Math.max(0, text.length - secret.length + 1);
     for (let i = from; i < text.length - longest; i++)
-      if (text.charCodeAt(i) === first && secret.startsWith(text.slice(i))) {
+      if (
+        text.charCodeAt(i) === first &&
+        text.length - i < secret.length &&
+        secret.startsWith(text.slice(i)) &&
+        (completeEnds[i] ?? 0) <= i
+      ) {
         longest = text.length - i;
         break;
       }
   }
   return longest;
+}
+
+/** The furthest end of a complete secret that started before each text offset. */
+function completeEndsBefore(
+  text: string,
+  secrets: readonly string[],
+): Int32Array {
+  const endsAt = new Int32Array(text.length);
+  for (const secret of secrets)
+    for (let found = text.indexOf(secret); found >= 0; ) {
+      endsAt[found] = Math.max(endsAt[found] ?? 0, found + secret.length);
+      found = text.indexOf(secret, found + 1);
+    }
+  const before = new Int32Array(text.length);
+  let furthest = 0;
+  for (let i = 0; i < text.length; i++) {
+    before[i] = furthest;
+    furthest = Math.max(furthest, endsAt[i] ?? 0);
+  }
+  return before;
 }
 
 /** Exact secrets replaced in text that arrives in pieces. */
@@ -40,23 +66,35 @@ class StreamRedactor {
   private readonly secrets: readonly string[];
 
   constructor(secrets: readonly string[]) {
-    this.secrets = secrets.filter((secret) => secret !== "");
+    this.secrets = [...new Set(secrets.flatMap(serializedForms))]
+      .filter((secret) => secret !== "")
+      .sort((a, b) => b.length - a.length);
   }
 
   /** The text safe to let go now, of what has arrived with `text`. */
   push(text: string): string {
-    const joined = redactExact(this.pending + text, STREAM_MARK, this.secrets);
+    const joined = this.pending + text;
     const held = heldLength(joined, this.secrets);
     this.pending = joined.slice(joined.length - held);
-    return joined.slice(0, joined.length - held);
+    return redactExact(
+      joined.slice(0, joined.length - held),
+      STREAM_MARK,
+      this.secrets,
+    );
   }
 
   /** What is held back, once the stream has ended: no secret can complete it any more. */
   end(): string {
     const rest = this.pending;
     this.pending = "";
-    return rest;
+    return redactExact(rest, STREAM_MARK, this.secrets);
   }
+}
+
+/** Exact forms a secret can take in streamed text or in a JSON event. */
+function serializedForms(secret: string): string[] {
+  const encoded = JSON.stringify(secret).slice(1, -1);
+  return encoded === secret ? [secret] : [secret, encoded];
 }
 
 /** One piped stream of a stage: decoded, and with the stage's secrets replaced where it has any. */

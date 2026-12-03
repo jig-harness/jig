@@ -64,7 +64,7 @@ import {
 } from "./overlay.ts";
 
 /** The runtime whose row of `routing.models` a pass's tier resolves through. */
-const PASS_RUNTIME = "claude-code";
+export const PASS_RUNTIME = "claude-code";
 
 /** The runtime row, and its tier, a Codex pass's model comes from. */
 const CODEX_RUNTIME = "codex";

@@ -106,6 +106,7 @@ import {
   configuredCodexModel,
   configuredPassModel,
   PassModelUsageError,
+  PASS_RUNTIME,
   resolveModelValue,
 } from "./lib/pass-model.ts";
 import { git, gitIdentityEnv, run, tsArgv } from "./lib/proc.ts";
@@ -240,8 +241,7 @@ function fallbackModel(vendor: HarnessName): ArmModel {
       }
     : {
         model: null,
-        source:
-          "Codex's own configuration, since the configured model could not be read",
+        source: `${harnessFor(vendor).label}'s own choice, since the configured model could not be read`,
       };
 }
 
@@ -343,6 +343,13 @@ function passModel(flag: string | undefined, vendor: HarnessName): ArmModel {
     return flag === undefined
       ? configuredCodexModel()
       : resolveModelValue(flag, "--pass-model", undefined, "codex");
+  const harness = harnessFor(vendor);
+  if (harness.runtime !== PASS_RUNTIME) {
+    // drive.pass_model is Claude Code's: any other harness runs on --pass-model, else on the model it chooses.
+    return flag === undefined
+      ? { model: null, source: `${harness.label}'s own choice` }
+      : resolveModelValue(flag, "--pass-model", undefined, harness.runtime);
+  }
   return flag === undefined
     ? configuredPassModel()
     : resolveModelValue(flag, "--pass-model");
@@ -358,6 +365,13 @@ function extraPassArgs(
   vendor: HarnessName,
 ): PassArgs {
   if (vendor === "claude") return chosenPassArgs(flag);
+  if (harnessFor(vendor).capabilities.hostArgsAt === "never") {
+    if (flag !== undefined && parsePassArgsFlag(flag).length > 0)
+      throw new PassArgsUsageError(
+        `--pass-args applies to a Claude Code pass command; a ${harnessFor(vendor).label} pass takes no extra words`,
+      );
+    return { words: [], source: "none: the harness takes no extra pass words" };
+  }
   if (flag === undefined) return configuredCodexPassArgs();
   if (parsePassArgsFlag(flag).length > 0)
     throw new PassArgsUsageError(
@@ -430,13 +444,17 @@ async function recordTab(
   for (const line of closed) console.error(`arm-drive.ts: ${line}`);
 }
 
-/** Only the dispatcher's recorded process pickup hands its drive back. */
+/** Only the dispatcher's recorded pickup hands its drive back. */
 function pickupRuntime(env: ArmInputs["env"]): boolean | string {
   const id = launchOf(env);
   if (id === null || !isRecordId(id)) return false;
   const found = readLaunch(id);
   if (!found.ok) return found.failure.reason;
-  return found.value?.action === "pickup" && found.value.runtime === "process";
+  // A drive started beneath a supervised pickup is otherwise in that
+  // pickup's process group and is killed when the pickup exits.  Hand every
+  // dispatcher pickup (including OpenCode) to the dispatcher's separately
+  // supervised drive runtime instead.
+  return found.value?.action === "pickup";
 }
 
 async function main(): Promise<number> {

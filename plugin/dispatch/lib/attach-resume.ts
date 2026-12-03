@@ -1,7 +1,9 @@
 /**
  * The command that resumes a taken-over run's vendor session in its
  * worktree, bound to the account's configuration directory it ran under:
- * `claude --resume <id>` for Claude Code, `codex resume <id>` for Codex.
+ * `claude --resume <id>` for Claude Code, `codex resume <id>` for Codex,
+ * `opencode --standalone --session <id>` for OpenCode, each after the variables a launch
+ * on that directory sets (`accountVariables`).
  * The session id is a drive's last pass's (`round-sessions.ts`), else the
  * one the Codex pass printed at its start (the exit's `session`), else the
  * one the tick minted for the session. A run with no id gets a line saying
@@ -39,7 +41,18 @@ export function resumeLine(facts: ResumeFacts): string {
   const session = resumeSession(facts);
   if (session === null)
     return `The ${harness.label} session recorded no id, so it cannot be resumed; its worktree is ${tree}`;
+  // An OpenCode provider launch is pinned with a credential resolved only for
+  // its supervised launch.  A printed command cannot safely reconstruct that
+  // environment, so do not accidentally resume it with a person's endpoint
+  // or login.
+  if (record.vendor === "opencode")
+    return `The OpenCode session cannot be resumed from a printed command because its provider-pinned launch environment is not available; its worktree is ${tree}`;
   const cd = `cd ${shellQuote(tree)}`;
   const resume = harness.resumeCommand(session).map(shellQuote).join(" ");
-  return `${cd} && ${harness.environment.directoryVariable}=${shellQuote(record.configDir)} ${resume}`;
+  const vars = Object.entries(
+    harness.environment.accountVariables(record.configDir, process.env),
+  )
+    .map(([name, value]) => `${name}=${shellQuote(value)}`)
+    .join(" ");
+  return `${cd} && ${vars} ${resume}`;
 }

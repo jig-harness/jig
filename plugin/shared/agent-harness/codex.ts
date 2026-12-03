@@ -19,7 +19,7 @@ import { swallow } from "../errors.ts";
 import { failed } from "../outcome.ts";
 import { isoFromMs } from "../time.ts";
 import { resolved, tokenFingerprint, unresolved } from "./account-identity.ts";
-import { routeWords } from "./route-words.ts";
+import { namedSkillPrompt, routeWords } from "./route-words.ts";
 import { codexUsage } from "./transcript-usage.ts";
 import type {
   AccountIdentity,
@@ -230,6 +230,10 @@ function route(request: {
 
 const environment: HarnessEnvironment = {
   directoryVariable: "CODEX_HOME",
+  accountVariables: (configDir) => ({ CODEX_HOME: configDir }),
+  launchUnset: [],
+  providerPin: () => null,
+  providerPinFiles: () => null,
   credentialVariables: ["OPENAI_API_KEY"],
   isSessionMarker: (variable) => variable.startsWith("CODEX_"),
   sessionMarkers: (configDir) => ({ CODEX_HOME: configDir }),
@@ -241,6 +245,7 @@ const capabilities: HarnessCapabilities = {
   turnCap: false,
   bypassOptIn: true,
   hostArgsAt: "admission",
+  subscriptionLogin: true,
   signInProbe: false,
   backgroundTasks: false,
   subagents: true,
@@ -284,10 +289,7 @@ export const codex: AgentHarness = {
     request.prompt,
   ],
   resumeCommand: (session) => ["codex", "resume", session],
-  skillPrompt: (invocation) => {
-    const skill = /^\/(\S+)/.exec(invocation)?.[1] ?? invocation;
-    return `Use the ${skill} skill: ${invocation}`;
-  },
+  skillPrompt: namedSkillPrompt,
   model,
   effort,
   modelFlags: ["--model", "-m"],
