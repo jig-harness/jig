@@ -206,6 +206,20 @@ export function writeReceipt(receipt: TickReceipt, root = stateRoot()): string {
   return path;
 }
 
+/**
+ * Write a published receipt again with what the tick added after it, keeping
+ * the time it was published at.
+ */
+export function amendReceipt(receipt: TickReceipt, root = stateRoot()): void {
+  const path = join(
+    receiptsRoot(root),
+    receipt.startedAt.slice(0, 10),
+    `${receipt.runId}.json`,
+  );
+  const { atime, mtime } = statSync(path);
+  utimesSync(writeReceipt(receipt, root), atime, mtime);
+}
+
 /** Every receipt's path, oldest first. */
 export function receiptPaths(root = stateRoot()): string[] {
   let days: string[];
@@ -792,6 +806,15 @@ export function takeRatesLock(slug: string, root = stateRoot()): Lock {
   return takeLockAt(
     join(root, "conflict-rates", `${digest.slice(0, 16)}.lock`),
   );
+}
+
+/**
+ * The progress review's lock, taken after the act phase: one process reviews
+ * on a host at a time, holding no lock a tick's observe or act phase waits
+ * for.
+ */
+export function takeReviewLock(root = stateRoot()): Lock {
+  return takeLockAt(join(root, "progress-review.lock"));
 }
 
 function takeObserveKey(key: string, root: string): Lock {
