@@ -37,6 +37,7 @@ import {
   webhookRates,
   worldTargets,
 } from "./schema.ts";
+import { forgetContent } from "./world-write.ts";
 
 /** The most delivery ids one read of the admitted index takes. */
 const MOST_IDS = 1_000;
@@ -236,6 +237,12 @@ const admitIssueDeliveryImpl = implement(
       .set({ body: null, size: 0 })
       .where(ofIssue)
       .prepare();
+    const forget = forgetContent(
+      db,
+      partition,
+      issueTarget(issue),
+      input.receivedAt,
+    );
     const staying = admissionStatements(db, partition, input, issue, false);
     const leaving = admissionStatements(db, partition, input, issue, true);
     return ok({
@@ -243,6 +250,7 @@ const admitIssueDeliveryImpl = implement(
         holds,
         copied,
         purge,
+        ...forget.statements,
         ...listed(staying),
         ...listed(leaving),
       ],
@@ -256,9 +264,12 @@ const admitIssueDeliveryImpl = implement(
           input.bodyBudget,
           departure,
         );
-        // Only a newly admitted departure can clear the current body. A
+        // Only a newly admitted departure can clear what is held now. A
         // duplicate or replayed old departure must not erase a later body.
-        if (departure && admitted.admission === "admitted") purge.run();
+        if (departure && admitted.admission === "admitted") {
+          purge.run();
+          forget.run();
+        }
         return { ...admitted, departure };
       },
     });

@@ -206,6 +206,50 @@ function listingStatement(
     .prepare();
 }
 
+/**
+ * Forgets what the copy holds of `target`'s content, for a departure admitted
+ * at `at` and not yet applied: every fact row goes, and one listing row keeps
+ * the time nothing held before may come back from, which is `at` or the newest
+ * version or drop among them, whichever is later. A target the copy does not
+ * hold is left alone.
+ */
+export function forgetContent(
+  db: HubDatabase,
+  partition: string,
+  target: string,
+  at: number,
+) {
+  const facts = and(
+    eq(worldFacts.partition, partition),
+    eq(worldFacts.target, target),
+  );
+  const held = db
+    .select({ target: worldTargets.target })
+    .from(worldTargets)
+    .where(ofTarget(partition, target))
+    .prepare();
+  const erased = listingStatement(
+    db,
+    partition,
+    target,
+    "",
+    sql<number>`max(${at}, coalesce((select max(max(${worldFacts.version}, coalesce(${worldFacts.droppedAt}, 0))) from ${worldFacts} where ${worldFacts.partition} = ${partition} and ${worldFacts.target} = ${target}), 0))`,
+    at,
+  );
+  const purge = db
+    .delete(worldFacts)
+    .where(and(facts, sql`${worldFacts.fact} <> ${LISTED}`))
+    .prepare();
+  return {
+    statements: [held, erased, purge],
+    run: () => {
+      if (held.all().length === 0) return;
+      erased.run();
+      purge.run();
+    },
+  };
+}
+
 /** The statements of one target's write. */
 function targetStatements(
   db: HubDatabase,

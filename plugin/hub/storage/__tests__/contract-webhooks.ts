@@ -21,7 +21,11 @@ import {
 } from "../../core/partitions.ts";
 import type { StoragePort } from "../../core/storage.ts";
 import type { UnitContext } from "../../core/unit.ts";
-import { issueTarget, writeWorld } from "../../core/world-operations.ts";
+import {
+  issueTarget,
+  readWorldTargets,
+  writeWorld,
+} from "../../core/world-operations.ts";
 
 const P = repositoryPartition("acme/widgets");
 const T0 = 1_800_000_000_000;
@@ -96,6 +100,10 @@ export const WEBHOOK_SAMPLES: Record<string, readonly WebhookSample[]> = {
         ISSUE_BODIES,
         "world_targets USING INDEX sqlite_autoindex_world_targets_1 (partition=? AND target=?)",
         ISSUE_BODIES,
+        // The departure forgets the copy: is there one, then its fact rows.
+        "world_targets USING INDEX sqlite_autoindex_world_targets_1 (partition=? AND target=?)",
+        "world_facts USING INDEX sqlite_autoindex_world_facts_1 (partition=? AND target=?)",
+        "world_facts USING INDEX sqlite_autoindex_world_facts_1 (partition=? AND target=?)",
         DELIVERY_KEY,
         ISSUE_BODIES,
         DELIVERY_KEY,
@@ -371,6 +379,46 @@ export function webhookContract(store: () => { storage: StoragePort }): void {
       expect(await admit("w-4", "issue-3", "elsewhere")).toEqual({
         admission: "filtered",
       });
+    });
+
+    test("an admitted departure clears the copied facts at once, and nothing older brings them back", async () => {
+      const { storage } = store();
+      const target = issueTarget("issue-1");
+      const write = async (version: number, title: string) =>
+        value(
+          await storage.run(context(), DIRECTORY_PARTITION, writeWorld, {
+            writes: [
+              {
+                target,
+                kind: "linear",
+                facts: [{ fact: "title", value: title, version }],
+              },
+            ],
+            now: T0,
+            read: null,
+            applied: [],
+          }),
+        );
+      const facts = async () =>
+        value(
+          await storage.run(context(), DIRECTORY_PARTITION, readWorldTargets, {
+            targets: [target],
+          }),
+        )[0]?.facts;
+      await write(T0 - 10, "copied");
+      value(
+        await storage.run(
+          context(),
+          DIRECTORY_PARTITION,
+          admitIssueDelivery,
+          ISSUE_DELIVERY("w-1", "issue-1", "elsewhere"),
+        ),
+      );
+      expect(await facts()).toEqual({});
+      await write(T0 - 5, "older than the departure");
+      expect(await facts()).toEqual({});
+      await write(T0 + 1, "back");
+      expect((await facts())?.title?.value).toBe("back");
     });
 
     test("the redrive mark moves only forward", async () => {

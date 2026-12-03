@@ -73,7 +73,9 @@ export type IssuePlace = "served" | "elsewhere" | "unnamed";
  *   still to apply.
  * - `elsewhere` and held: the issue left every served queue, so the
  *   delivery is admitted as its departure with no body, and every body
- *   kept for the issue is cleared.
+ *   kept for the issue and every fact the world view holds of it is
+ *   cleared. A fact comes back only with a version after the departure's
+ *   `receivedAt` and after every version cleared, or by a read begun since.
  * - `unnamed` and held: admitted with its body, since naming no queue says
  *   nothing of a move.
  */

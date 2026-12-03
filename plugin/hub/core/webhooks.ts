@@ -27,7 +27,7 @@
  *    delivery for an issue outside every served queue is dropped the same
  *    way, unless the hub holds that issue (a body kept for it, or its copy
  *    in the world view): then it is admitted as the issue's departure, and
- *    the bodies kept for the issue are cleared. A delivery that names no
+ *    the bodies kept and the facts copied for the issue are cleared. A delivery that names no
  *    team, such as a comment, is filtered too unless the hub holds its
  *    issue: the hub admits nothing
  *    it cannot place in a served queue, and the reconciliation sweep
