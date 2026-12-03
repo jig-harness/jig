@@ -529,7 +529,9 @@ function servedPickupClaimed(item: ClaimedItem, input: PickupInput): boolean {
     if (record.repo !== input.slug) continue;
     if (
       record.releasedItems?.includes(item.key) ||
-      (record.released && pickupClaimed(record, item.key))
+      (record.released &&
+        record.relaunchOf === undefined &&
+        pickupClaimed(record, item.key))
     )
       return false;
     if (holdsItem(record, item.key) && pickupClaimed(record, item.key))

@@ -114,6 +114,40 @@ describe("claimed items read for a served person", () => {
     },
   );
 
+  it("reports a stall when a startup-broken relaunch retains its source claim", () => {
+    const original = endedPickup("#7");
+    // `relaunchRecord` spreads its source, so a startup release retains this
+    // claim even though it has not ended the original claim cycle.
+    const relaunch = endedPickup("#7");
+    Object.assign(relaunch.record, {
+      id: "2026-11-11T07-00-00-000Z-test",
+      createdAt: "2026-11-11T07:00:00Z",
+      relaunchOf: original.record.id,
+      released: true,
+    });
+    relaunch.result = null;
+    relaunch.state = {
+      kind: "ended",
+      exit: {
+        at: "2026-11-11T07:00:01Z",
+        code: 1,
+        signal: null,
+        startup: "breaker",
+      },
+      process: null,
+    };
+
+    const plan = planPickups(
+      input(
+        [{ key: "#7", title: "task", state: "In Progress", served: true }],
+        [original, relaunch],
+      ),
+    );
+    expect(plan.actions).toEqual([
+      expect.objectContaining({ target: "#7", cause: "stalled" }),
+    ]);
+  });
+
   it.each(["whole pickup", "batch member"])(
     "leaves a person-started item quiet after release of its %s",
     (release) => {
