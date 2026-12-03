@@ -1190,8 +1190,7 @@ model.
     on Claude Code, `gpt-5.6-terra` on Codex). A runtime with none of these
     (a harness whose runtime has no default row and no configured cell)
     keeps the agent's own model. The model is chosen when the follow-up
-    record is created and stored in it, so a retry replays that model, and
-    a record created before a change keeps the model it was created with.
+    record is created and stored in it, so a retry replays the stored model.
   - `steward`: the steward runs on the standard tier, chosen as a
     follow-up's is, and likewise keeps the agent's own model where no cell
     names one. A repository or host that wants another model for it sets
@@ -1203,9 +1202,11 @@ model.
     dispatcher's own `JIG__ROUTING__…` variables, so a host sets these
     stages' models for every repository it dispatches and a repository's
     cell overrides the host's. No other field is read from the host's
-    layers. A routing section that does not read leaves a follow-up on the
-    agent's own model, with the reason on its launch, and holds the
-    steward's launch with the reason.
+    layers, and no `JIG__` variable outside `routing`. A routing section
+    that does not read, the host's user file included, leaves a follow-up
+    on the agent's own model, with the reason on its launch, and holds the
+    steward's launch with the reason, in every repository the host
+    dispatches when the fault is the host's.
 
 Loading `routing.models` and `routing.stages` refuses, for a runtime with a
 list, a model outside it whose tier neither `routing.model_tiers` nor `routing.family_tiers` declares. It

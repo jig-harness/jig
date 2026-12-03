@@ -148,12 +148,18 @@ describe("stageModel", () => {
     });
   });
 
-  it("takes only routing from the host's layers", () => {
+  it("takes only routing from the host's layers, so another section's variable never fails it", () => {
     const host = hostWith(
       "review:\n  sticky_marker: host\nrouting:\n  models:\n    codex:\n      standard: sol\n",
     );
-    expect(stageRouting({ dispatch: { identity: "bot" } }, host)).toEqual({
-      routing: { models: { codex: { standard: "sol" } } },
+    expect(
+      stageRouting(
+        { dispatch: { identity: "bot" } },
+        { ...host, JIG__REVIEW__BOTS: "[unclosed" },
+      ),
+    ).toEqual({
+      ok: true,
+      value: { routing: { models: { codex: { standard: "sol" } } } },
     });
   });
 

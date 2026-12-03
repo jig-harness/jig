@@ -41,29 +41,44 @@ function routingOf(layer: Record<string, unknown>): Record<string, unknown> {
   return Object.hasOwn(layer, "routing") ? { routing: layer.routing } : {};
 }
 
+/** The `JIG__` prefix of the variables that set `routing`. */
+const ROUTING_VARIABLES = "JIG__ROUTING";
+
+/** `env` with only the `JIG__ROUTING…` variables of the `JIG__` ones, so another section's variable never fails the routing read. */
+function routingEnvironment(env: Env): Env {
+  return Object.fromEntries(
+    Object.entries(env).filter(
+      ([name]) =>
+        !name.startsWith("JIG__") || name.startsWith(ROUTING_VARIABLES),
+    ),
+  );
+}
+
 /**
  * The routing section a stage's pass reads: the host's user file, the
- * repository's default-branch `values` over it, and the `JIG__` variables
- * of `env` over both, merged as the configuration layers merge, `routing`
- * alone taken from each. Throws, naming the file or variable, when a host
- * layer does not read.
+ * repository's default-branch `values` over it, and the `JIG__ROUTING…`
+ * variables of `env` over both, merged as the configuration layers merge,
+ * `routing` alone taken from each; `unreadable`, naming the file or
+ * variable, when a host layer does not read.
  */
 export function stageRouting(
   values: Record<string, unknown>,
   env: Env = process.env,
-): Record<string, unknown> {
-  const layers: Record<string, unknown>[] = [];
-  if (userLayerEnabled(env)) {
-    const user = readConfigFile(userConfigPath(env));
-    if (user !== null) layers.push(user);
-  }
-  layers.push(values);
-  const environment = environmentLayer(env);
-  if (environment !== null) layers.push(environment.values);
-  return layers.reduce<Record<string, unknown>>(
-    (merged, layer) => mergeLayers(merged, routingOf(layer)),
-    {},
-  );
+): Outcome<Record<string, unknown>, "unreadable"> {
+  return attempt("unreadable", "the host's routing does not read", () => {
+    const layers: Record<string, unknown>[] = [];
+    if (userLayerEnabled(env)) {
+      const user = readConfigFile(userConfigPath(env));
+      if (user !== null) layers.push(user);
+    }
+    layers.push(values);
+    const environment = environmentLayer(routingEnvironment(env));
+    if (environment !== null) layers.push(environment.values);
+    return layers.reduce<Record<string, unknown>>(
+      (merged, layer) => mergeLayers(merged, routingOf(layer)),
+      {},
+    );
+  });
 }
 
 /**
@@ -81,8 +96,10 @@ export function stageModel(
 ): Outcome<string | null, "unreadable"> {
   if (values === undefined) return ok(null);
   const runtime = harnessOrDefault(vendor).runtime;
+  const routing = stageRouting(values, env);
+  if (!routing.ok) return routing;
   const read = attempt("unreadable", "the routing section does not read", () =>
-    routingModelCell(stageRouting(values, env), runtime, tier, stage),
+    routingModelCell(routing.value, runtime, tier, stage),
   );
   if (!read.ok) return read;
   const cell = read.value;
