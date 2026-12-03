@@ -22,6 +22,11 @@
  *   antimalware helper, say) is skipped: only a signed system component runs
  *   protected, and its owner lacks the privilege to read it, which is the
  *   Linux rule for a process holding privileges its owner lacks.
+ * - Windows' own text input process (`ctfmon.exe` in the system directory)
+ *   that denies the memory read is skipped: Windows runs one in every
+ *   logged-on session above its user's integrity, so it would otherwise block
+ *   every scan. Only that program: any other process above the probe's
+ *   integrity may be one a person works in.
  * - Any other process of this user whose directory cannot be read (an
  *   elevated one whose token the probe may read but whose memory it may not
  *   is the usual case) or cannot be resolved to its final name makes the
@@ -101,6 +106,8 @@ public static class JigCwd {
   static extern bool OpenProcessToken(IntPtr process, uint access, out IntPtr token);
   [DllImport("advapi32.dll", SetLastError = true)]
   static extern bool GetTokenInformation(IntPtr token, int infoClass, IntPtr info, int length, out int returned);
+  [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+  static extern bool QueryFullProcessImageNameW(IntPtr process, int flags, StringBuilder path, ref int size);
   [DllImport("ntdll.dll")]
   static extern int NtQueryInformationProcess(IntPtr process, int infoClass, byte[] info, int length, out int returned);
 
@@ -232,6 +239,15 @@ public static class JigCwd {
     return NtQueryInformationProcess(process, 61, level, 1, out returned) == 0 && level[0] != 0;
   }
 
+  // Whether the process runs Windows' own text input program, by the full
+  // path of its image.
+  static bool TextInput(IntPtr process) {
+    StringBuilder path = new StringBuilder(32768);
+    int size = path.Capacity;
+    return QueryFullProcessImageNameW(process, 0, path, ref size) &&
+      string.Equals(path.ToString(), Path.Combine(Environment.SystemDirectory, "ctfmon.exe"), StringComparison.OrdinalIgnoreCase);
+  }
+
   static string Probe(int pid, string self, Dictionary<int, string> owners) {
     IntPtr process = OpenProcess(QueryLimited, false, pid);
     if (process == IntPtr.Zero) {
@@ -243,7 +259,7 @@ public static class JigCwd {
     bool shielded;
     try {
       if (!Alive(process)) return "gone";
-      shielded = Protected(process);
+      shielded = Protected(process) || TextInput(process);
       int error;
       owner = Owner(process, out error);
       if (owner == null) {
@@ -311,7 +327,7 @@ public static class JigCwd {
  * The helper without its comment lines and indentation, which would push the
  * encoded command line past Windows' limit.
  */
-const COMPACT_HELPER = HELPER.replace(/^\s*(?:\/\/.*)?\n/gm, "").replace(
+const COMPACT_HELPER = HELPER.replace(/^[ \t]*(?:\/\/.*)?\n/gm, "").replace(
   /^ +/gm,
   "",
 );
