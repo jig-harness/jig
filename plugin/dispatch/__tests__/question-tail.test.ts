@@ -65,3 +65,30 @@ test("redacts a secret restored while decoding an OpenCode event", () => {
   tail.end();
   expect(tail.question).toBe("Question: <redacted>");
 });
+
+test("reads a question from an OpenCode text event longer than the retained line", () => {
+  const tail = new QuestionTail("Question:", 40);
+  const line = JSON.stringify({
+    type: "text",
+    sessionID: "ses_0123456789abcdef",
+    part: {
+      type: "text",
+      text: `Done.\nQuestion: merge "now"?\n${"detail ".repeat(20_000)}`,
+    },
+  });
+  expect(line.length).toBeGreaterThan(64 * 1024);
+  tail.write(Buffer.from(`${line}\n`));
+  tail.end();
+  expect(tail.question).toBe('Question: merge "now"?');
+});
+
+test("does not read a question from an overlong event that is not text", () => {
+  const tail = new QuestionTail("Question:", 40);
+  const line = JSON.stringify({
+    type: "tool_use",
+    part: { text: `Question: from a tool?\n${"x".repeat(70_000)}` },
+  });
+  tail.write(Buffer.from(`${line}\n`));
+  tail.end();
+  expect(tail.question).toBe("");
+});

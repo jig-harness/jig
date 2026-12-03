@@ -18,7 +18,10 @@
  * - The `sessionID` any event carries names the session.
  *
  * Nothing here keeps an event's free text: a pass's events can carry what
- * it read, the credential included.
+ * it read, the credential included. The streaming collector holds at most
+ * `LINE_CHARS` of an unfinished line: a longer line is skipped to its end,
+ * and when its opening names it a finished step or an error, or names no
+ * type, the pass's usage is unknown rather than read without it.
  */
 import { swallow } from "../errors.ts";
 import { failed, ok, type Outcome } from "../outcome.ts";
@@ -110,6 +113,21 @@ function stepUsage(
   };
 }
 
+/** The most of one unfinished line the collector holds; a finished step or an error event is far shorter. */
+const LINE_CHARS = 1024 * 1024;
+/** How much of an overlong line's opening is kept to name its type. */
+const HEAD_CHARS = 256;
+/** The event type an event's opening names, when `type` is its first field. */
+const LEADING_TYPE = /^\{\s*"type"\s*:\s*"([^"\\]*)"/;
+
+/** Whether an event line too long to hold could carry usage or a refusal; a line that is not JSON carries neither. */
+function overlongMatters(head: string): boolean {
+  const trimmed = head.trimStart();
+  if (!trimmed.startsWith("{")) return false;
+  const type = LEADING_TYPE.exec(trimmed)?.[1];
+  return type === undefined || type === "step_finish" || type === "error";
+}
+
 /** Accumulates finished-step usage without retaining an OpenCode event stream. */
 export function openCodeUsageCollector() {
   let input = 0;
@@ -120,7 +138,13 @@ export function openCodeUsageCollector() {
   let readable = true;
   let steps = 0;
   let remainder = "";
+  // The opening of an overlong line being skipped to its end; `null` when none is.
+  let skipping: string | null = null;
   let refusal: ProviderRefusal | null = null;
+
+  const overlong = (head: string) => {
+    if (overlongMatters(head)) readable = false;
+  };
 
   const read = (line: string) => {
     if (unreadableEvent(line)) {
@@ -147,12 +171,32 @@ export function openCodeUsageCollector() {
 
   return {
     write(chunk: string) {
-      const lines = `${remainder}${chunk}`.split("\n");
+      let text = chunk;
+      if (skipping !== null) {
+        const end = text.indexOf("\n");
+        if (end === -1) return;
+        overlong(skipping);
+        skipping = null;
+        text = text.slice(end + 1);
+      }
+      const lines = `${remainder}${text}`.split("\n");
       remainder = lines.pop() ?? "";
-      for (const line of lines) read(line);
+      for (const line of lines)
+        if (line.length > LINE_CHARS) overlong(line.slice(0, HEAD_CHARS));
+        else read(line);
+      if (remainder.length > LINE_CHARS) {
+        skipping = remainder.slice(0, HEAD_CHARS);
+        remainder = "";
+      }
+    },
+    /** How many characters of an unfinished line it holds. */
+    held(): number {
+      return remainder.length + (skipping?.length ?? 0);
     },
     finish(): HarnessUsage | null {
-      if (remainder !== "") read(remainder);
+      if (skipping !== null) overlong(skipping);
+      else if (remainder !== "") read(remainder);
+      skipping = null;
       return steps === 0 || !complete || !readable
         ? null
         : {

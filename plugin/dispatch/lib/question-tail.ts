@@ -1,7 +1,9 @@
 /**
  * The last `Question:` line of a pass's output, the only part of it that is
  * kept. A multi-byte character can be split across chunks; the decoder holds
- * its first bytes until the rest arrive.
+ * its first bytes until the rest arrive. A line is held to `EVENT_CHARS`: an
+ * OpenCode text event longer than that is read from the part of its text
+ * the held opening carries.
  */
 import { StringDecoder } from "node:string_decoder";
 import { redactExact } from "../../shared/credentials.ts";
@@ -13,6 +15,8 @@ const EVENT_CHARS = 64 * 1024;
 export class QuestionTail {
   private readonly decoder = new StringDecoder("utf8");
   private line = "";
+  /** Whether the line being read was longer than `EVENT_CHARS`. */
+  private cut = false;
   private last = "";
 
   private readonly prefix: string;
@@ -44,20 +48,72 @@ export class QuestionTail {
     text.split("\n").forEach((part, i) => {
       if (i > 0) this.endLine();
       const room = EVENT_CHARS - this.line.length;
+      if (part.length > room) this.cut = true;
       if (room > 0) this.line += part.slice(0, room);
     });
   }
 
   private endLine(): void {
     const text = this.line.trim();
-    const decoded = openCodeText(text);
+    const decoded = this.cut ? openCodeTextOpening(text) : openCodeText(text);
     for (const question of (decoded ?? text).split("\n")) {
       const trimmed = redactExact(question.trim(), "<redacted>", this.secrets);
       if (trimmed.startsWith(this.prefix) && trimmed !== this.prefix)
         this.last = trimmed.slice(0, this.prefix.length + this.chars);
     }
     this.line = "";
+    this.cut = false;
   }
+}
+
+/** An OpenCode text event's opening, when `type` is its first field. */
+const TEXT_EVENT = /^\{\s*"type"\s*:\s*"text"\s*[,}]/;
+/** Where the event's text string starts. */
+const TEXT_FIELD = /"text"\s*:\s*"/;
+const ESCAPES: Record<string, string> = {
+  '"': '"',
+  "\\": "\\",
+  "/": "/",
+  b: "\b",
+  f: "\f",
+  n: "\n",
+  r: "\r",
+  t: "\t",
+};
+
+/**
+ * The part of a text event's text that `opening`, the first characters of
+ * an event too long to hold, carries; `null` when the opening is not a text
+ * event's or names no text.
+ */
+function openCodeTextOpening(opening: string): string | null {
+  if (!TEXT_EVENT.test(opening)) return null;
+  const field = TEXT_FIELD.exec(opening);
+  if (field === null) return null;
+  let text = "";
+  let at = field.index + field[0].length;
+  while (at < opening.length) {
+    const char = opening.charAt(at);
+    if (char === '"') break;
+    if (char !== "\\") {
+      text += char;
+      at++;
+      continue;
+    }
+    const marker = opening.charAt(at + 1);
+    if (marker === "u") {
+      const hex = opening.slice(at + 2, at + 6);
+      if (!/^[0-9A-Fa-f]{4}$/.test(hex)) break;
+      text += String.fromCharCode(Number.parseInt(hex, 16));
+      at += 6;
+      continue;
+    }
+    const decoded = ESCAPES[marker];
+    if (decoded === undefined) break;
+    text += decoded;
+    at += 2;
+  }
+  return text;
 }
 
 /** The text carried by one OpenCode JSON event, if this is a text event. */
