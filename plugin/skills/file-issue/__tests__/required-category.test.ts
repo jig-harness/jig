@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { lintTaxonomyText, type Taxonomy } from "../scripts/lib/taxonomy.ts";
-import { validateLabels } from "../scripts/lib/validate.ts";
+import { missingRequired, validateLabels } from "../scripts/lib/validate.ts";
 import { placementMayChangeInvalidity } from "../scripts/validate-labels.ts";
 
 describe("a required category", () => {
@@ -27,15 +27,20 @@ describe("a required category", () => {
       "no label of required category 'area' (labels beginning 'area:')",
     );
     expect(result.missing).toContain("area");
-    expect(
-      validateLabels(["area:web"], required, { ...facets, type: "feature" })
-        .missing,
-    ).not.toContain("area");
+    const met = validateLabels(["area:web"], required, {
+      ...facets,
+      type: "feature",
+    });
+    expect(met.missing).not.toContain("area");
+    expect(met.errors.join("\n")).not.toContain("required category");
+    expect(met.valid).toBe(true);
   });
 
   test("is not asked of a type its not_required_on lists", () => {
     const result = validateLabels([], required, { ...facets, type: "epic" });
     expect(result.missing).not.toContain("area");
+    expect(result.errors.join("\n")).not.toContain("required category");
+    expect(result.valid).toBe(true);
   });
 
   test("refuses a rule that cannot be met or lifts nothing", () => {
@@ -51,6 +56,20 @@ describe("a required category", () => {
       "category 'area' is 'field_only: true' and 'required: true' (its values are set on the tracker field after filing, so a filing never carries one)",
     ]);
   });
+});
+
+test("a required category takes no empty slug and is not skipped as a group", () => {
+  const sized = lintTaxonomyText(
+    [
+      "version: 1",
+      "types: [{ id: feature }]",
+      "statuses: [{ id: todo }]",
+      "categories:",
+      '  - { id: size, prefix: "size:", required: true, open: "[a-z]*" }',
+    ].join("\n"),
+  ).taxonomy as Taxonomy;
+  expect(missingRequired(["size:"], sized, ["size"])).toEqual(["size"]);
+  expect(missingRequired(["size:big"], sized, ["size"])).toEqual([]);
 });
 
 test("placement as an epic can lift a required category", () => {

@@ -4,6 +4,7 @@ import {
   openCheck,
   type OpenCheckOptions,
   openCheckLines,
+  openCheckWriter,
   openComment,
 } from "../scripts/lib/open-check.ts";
 import { pacedWriter } from "../scripts/lib/pace.ts";
@@ -32,6 +33,10 @@ function setup(labels: string[], state?: "triage" | "started" | "completed") {
   // A closed issue's state type, as the adapters report it.
   if (state !== undefined) repo.get("#1").state = state as "closed";
   const { tracker } = repo.view(LABEL_SECTION);
+  // The check's own comments read as its credential's.
+  const list = tracker.listComments.bind(tracker);
+  tracker.listComments = async (key) =>
+    (await list(key)).map((c) => ({ ...c, self: true }));
   const clock = fakeClock();
   const check = (over: Partial<OpenCheckOptions> = {}) =>
     openCheck(tracker, {
@@ -96,10 +101,16 @@ describe("the check at opening", () => {
   });
 
   it("judges an issue still incomplete once the settle time has passed", async () => {
-    const { clock, check } = setup([]);
-    const start = clock.now();
+    const { repo, clock, check } = setup([]);
+    const writesAtSleep: number[] = [];
+    const sleep = clock.sleep.bind(clock);
+    clock.sleep = async (ms, signal) => {
+      writesAtSleep.push(repo.writes.length);
+      await sleep(ms, signal);
+    };
     expect((await check({ settleMs: 40_000 })).outcome).toBe("moved");
-    expect(clock.now() - start).toBeGreaterThanOrEqual(40_000);
+    expect(clock.slept).toEqual([15_000, 15_000, 10_000]);
+    expect(writesAtSleep).toEqual([0, 0, 0]);
   });
 
   it.each(["triage", "started", "completed"] as const)(
@@ -118,6 +129,29 @@ describe("the check at opening", () => {
     expect((await check({ move: false })).outcome).toBe("commented");
     expect((await check({ move: false })).outcome).toBe("marked");
     expect(repo.writes.map((w) => w.kind)).toEqual(["comment"]);
+  });
+
+  it("posts its notice though an outsider wrote the marker", async () => {
+    const { repo, tracker, check } = setup(noArea);
+    tracker.listComments = async () => [
+      { body: openComment(["area"], false), authorAssociation: "NONE" },
+    ];
+    expect((await check({ move: false })).outcome).toBe("commented");
+    expect(repo.writes.map((w) => w.kind)).toEqual(["comment"]);
+  });
+
+  it("stops rather than wait out a long Retry-After", async () => {
+    const clock = fakeClock();
+    const refused = Object.assign(new Error("slow down"), {
+      unavailable: true,
+      retryAfterSec: 120,
+    });
+    await expect(
+      openCheckWriter(0, clock).write("comment on #1", () =>
+        Promise.reject(refused),
+      ),
+    ).rejects.toThrow("comment on #1");
+    expect(clock.slept).toEqual([]);
   });
 
   it("writes nothing without --yes", async () => {

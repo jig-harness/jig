@@ -382,6 +382,53 @@ describe("a required category", () => {
     });
   });
 
+  test("is not asked of a type its not_required_on lists", () => {
+    expect(
+      entryLabels(
+        "pr-followup",
+        { path: "docs/a.md" },
+        areas,
+        () => catalog,
+        [],
+        "epic",
+      ),
+    ).toEqual({ labels: ["pr-followup"] });
+  });
+
+  test("spells an open category's prefix as the taxonomy does", () => {
+    const open: Taxonomy = {
+      ...areas,
+      categories: areas.categories.map((c) => ({
+        ...c,
+        labels: [],
+        open: /^[A-Za-z]+$/,
+      })),
+    };
+    expect(
+      entryLabels("pr-followup", { path: "web/a.ts" }, open, () => catalog),
+    ).toEqual({ labels: ["pr-followup", "area:UI"] });
+  });
+
+  test("leaves the entry to a person where what a label requires is not carried", () => {
+    const requiring: Taxonomy = {
+      ...areas,
+      categories: areas.categories.map((c) => ({
+        ...c,
+        requires: ["frontend"],
+      })),
+    };
+    expect(
+      entryLabels(
+        "pr-followup",
+        { path: "web/a.ts" },
+        requiring,
+        () => catalog,
+      ),
+    ).toEqual({
+      why: "it lacks an area label: it requires 'frontend' beside it, which no area covering web/a.ts (web) carries",
+    });
+  });
+
   test("leaves the entry to a person where no area carries one, naming it", () => {
     expect(labelsFor("docs/a.md")).toEqual({
       why: "it lacks an area label: no area covering docs/a.md (docs) carries one",

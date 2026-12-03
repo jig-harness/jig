@@ -61,7 +61,8 @@ export function incompleteness(
     if (typeId !== "") present.add(typeId);
     return present;
   };
-  // The size is judged on the labels the adapter filed, the groups on those asked for.
+  // What is asked of the issue (the size, and each `not_required_on`) is judged
+  // on the labels the adapter files; what it carries, on those asked for.
   const sizeGroup = taxonomy?.groups.find((g) => g.id === SIZE_GROUP);
   const sizeSpared =
     epic ||
@@ -71,9 +72,12 @@ export function incompleteness(
     missing.push("size");
   if (taxonomy !== null)
     missing.push(
-      ...missingRequired([...presentFrom(issue.labels)], taxonomy, [
-        SIZE_GROUP,
-      ]),
+      ...missingRequired(
+        [...presentFrom(issue.labels)],
+        taxonomy,
+        [SIZE_GROUP],
+        [...presentFrom(filed?.labels ?? issue.labels)],
+      ),
     );
   return missing;
 }

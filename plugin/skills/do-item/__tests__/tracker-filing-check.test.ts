@@ -212,3 +212,26 @@ it("defers taxonomy refusal until filing and preserves reads", async () => {
   expect(read).toBe(1);
   await expect(t.createIssue(issue({}))).rejects.toThrow("bad taxonomy");
 });
+
+it("asks a category by the labels the adapter files, not the draft's", () => {
+  const areas = lintTaxonomy({
+    version: 1,
+    types: [{ id: "bug" }, { id: "epic" }],
+    statuses: [{ id: "triage" }],
+    categories: [
+      {
+        id: "area",
+        prefix: "area:",
+        required: true,
+        not_required_on: ["epic"],
+        labels: [{ id: "web" }],
+      },
+    ],
+  }).taxonomy;
+  expect(
+    incompleteness(issue({ labels: ["epic"] }), facets, areas, {
+      labels: [],
+      nativeType: "Task",
+    }),
+  ).toEqual(["area"]);
+});

@@ -650,8 +650,11 @@ next run takes what remains. Offer to settle a
 listed issue with [Plan](#plan-an-existing-issue).
 
 To check one issue, including that it carries a label of every required
-group and category, add `--issue "<KEY>"` (and `--settle <seconds>` for one
-just filed).
+group and category, add `--issue "<KEY>"` to `check` (and
+`--settle <seconds>` for one just filed, and `--yes` to write). It takes
+neither `--position` nor `--retired-from`, and does not look for retired
+labels. It exits `1` on a store problem even without `--yes`, a failed read
+or a refused write, and `2` on a usage error.
 
 Exit `0`: it ran (read every line: what it lists is the result, and a
 report without `--yes` may still name a store problem). Exit `1`: a store

@@ -295,7 +295,8 @@ bun <plugin>/skills/file-issue/scripts/check-fields.ts check --issue "<KEY>"    
 bun <plugin>/skills/file-issue/scripts/check-fields.ts check --issue "<KEY>" --settle 120 --yes   # and move it to triage
 ```
 
-It reads that one issue and asks the sweep's question of it, and also
+It reads that one issue and asks whether it has each facet the sweep asks
+for (retired facet labels stay the sweep's to find), and also
 whether it carries a label of every group and category the taxonomy
 requires, so it catches an issue filed around the tracker scripts' filing
 check at once. `--settle <seconds>` (at most 600) reads an incomplete issue
@@ -309,7 +310,7 @@ alone. It prints the key and what is missing, never a title or a body. Exit
 a usage error.
 
 Run it from whatever the tracker calls on a new issue. On GitHub Issues
-that is a workflow on `issues: [opened]` with
+that is a workflow on `issues: { types: [opened] }` with
 `permissions: { contents: read, issues: write }`, passing the issue's number
 through `env:` and never its title or body into a command; an issue created
 with a workflow's own token starts no workflow. It judges an issue once, so

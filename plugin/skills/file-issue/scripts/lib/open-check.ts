@@ -1,7 +1,8 @@
 /**
  * The check of one issue as it is opened (plugin/skills/file-issue/README.md,
  * "The check at opening"): the sweep's question asked of one issue at once,
- * whatever route filed it, and also of its labels: a label of every group and
+ * whatever route filed it, about its facets (not retired facet labels, which
+ * stay the sweep's), and also of its labels: a label of every group and
  * category the taxonomy requires.
  *
  * A filing may set an issue's fields just after creating it, so an incomplete
@@ -11,6 +12,8 @@
  * issue is reported and left alone, as is one already in triage or closed.
  */
 
+import { TRUSTED_ASSOCIATIONS } from "../../../../shared/trusted-authors.ts";
+import { currentMs } from "../../../../shared/time.ts";
 import { familyRequired, missingRequired, SIZE_GROUP } from "./validate.ts";
 import type { Taxonomy } from "./taxonomy.ts";
 import {
@@ -20,10 +23,36 @@ import {
   type Tracker,
   TrackerRequestError,
 } from "../../../do-item/scripts/lib/tracker/port.ts";
-import { type Clock, SYSTEM_CLOCK, type Writer, WriteRefused } from "./pace.ts";
+import {
+  type Clock,
+  pacedWriter,
+  SYSTEM_CLOCK,
+  WRITE_LIMITS,
+  type Writer,
+  WriteRefused,
+} from "./pace.ts";
 import { storeProblems, sweepMarker } from "./sweep.ts";
 
 export const OPEN_CHECK_POLL_MS = 15_000;
+/** The time a check has beyond its settle time, to read and to write. */
+const OPEN_CHECK_GRACE_MS = 240_000;
+/** The longest `Retry-After` the check waits out. */
+const OPEN_CHECK_MAX_WAIT_SEC = 60;
+
+/**
+ * The writer of one issue's check: it ends within `settleMs` and the grace,
+ * so the job running it can still report a refusal before its own timeout.
+ */
+export function openCheckWriter(
+  settleMs: number,
+  clock: Clock = SYSTEM_CLOCK,
+): Writer {
+  return pacedWriter(
+    clock,
+    { ...WRITE_LIMITS, maxWaitSec: OPEN_CHECK_MAX_WAIT_SEC },
+    { deadline: currentMs() + settleMs + OPEN_CHECK_GRACE_MS },
+  );
+}
 
 export interface OpenCheckOptions {
   key: string;
@@ -167,7 +196,7 @@ const lack = (name: string): string =>
 export function openComment(missing: string[], move: boolean): string {
   const marker = sweepMarker({ missing, retired: [] });
   const found = move
-    ? "The issue-fields check moved this issue to triage."
+    ? "The issue-fields check found this issue incomplete."
     : "The issue-fields check found this issue incomplete and left it where it is.";
   const next = move ? " Then it can move on." : "";
   return `${marker}\n${found} It has ${missing.map(lack).join(", ")}. Whoever triages it gives it each one.${next}`;
@@ -201,7 +230,13 @@ async function act(
 ): Promise<OpenOutcome> {
   const marker = sweepMarker({ missing, retired: [] });
   const comments = await tracker.listComments(opts.key, opts.writer.signal);
-  const posted = comments.some((c) => c.body.includes(marker));
+  // Anyone can write the marker: only a comment of this credential, or of an
+  // author with write access, is proof that the notice was posted.
+  const posted = comments.some(
+    (c) =>
+      c.body.startsWith(marker) &&
+      (c.self === true || TRUSTED_ASSOCIATIONS.has(c.authorAssociation ?? "")),
+  );
   if (!posted)
     await writeIfUnchanged(tracker, kept, missing, opts, "comment on", (s) =>
       tracker.postComment(opts.key, openComment(missing, opts.move), s),

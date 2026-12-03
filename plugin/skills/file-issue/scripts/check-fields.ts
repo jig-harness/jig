@@ -24,7 +24,8 @@
  * one left off and a population past the read cap is reached in turn. It
  * prints issue keys, never a title or a body.
  *
- * `check --issue` checks that one issue, as when it is opened: its facets and
+ * `check --issue` checks that one issue, as when it is opened (not for retired
+ * facet labels): its facets and
  * a label of each group and category the taxonomy requires. With `--settle`
  * an incomplete issue is read again for that long before it is judged.
  *
@@ -78,7 +79,12 @@ import {
   writeMoveRecord,
 } from "./lib/move-record.ts";
 import { moveProblem } from "./lib/move-safety.ts";
-import { openCheck, openCheckExit, openCheckLines } from "./lib/open-check.ts";
+import {
+  openCheck,
+  openCheckExit,
+  openCheckLines,
+  openCheckWriter,
+} from "./lib/open-check.ts";
 import { failureLine, pacedWriter } from "./lib/pace.ts";
 import {
   readTarget,
@@ -266,7 +272,7 @@ async function checkOne(
     move,
     taxonomy: readTaxonomy(root, config.taxonomy),
     epicLabel: config.labels.epic,
-    writer: pacedWriter(),
+    writer: openCheckWriter(one.settleMs),
   });
   print(values.json === true, report, openCheckLines(report));
   return openCheckExit(report);

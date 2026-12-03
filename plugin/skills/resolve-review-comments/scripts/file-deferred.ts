@@ -612,7 +612,14 @@ function planner(
             }
           : { path };
     }
-    const labels = entryLabels(opts.label, file, taxonomy, readCatalog);
+    const labels = entryLabels(
+      opts.label,
+      file,
+      taxonomy,
+      readCatalog,
+      [],
+      facets.type ?? entry.type,
+    );
     if ("why" in labels) return labels;
     return {
       facets,

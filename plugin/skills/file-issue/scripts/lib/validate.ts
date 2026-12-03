@@ -177,31 +177,40 @@ export function familyRequired(
 /** Whether `label` is one of `category`'s: listed, or matching its `open:` pattern. */
 export function inCategory(label: string, category: LabelCategory): boolean {
   if (category.labels.includes(label)) return true;
+  const slug = label.slice(category.prefix.length);
   return (
     category.open !== null &&
     label.startsWith(category.prefix) &&
-    category.open.test(label.slice(category.prefix.length))
+    slug !== "" &&
+    category.open.test(slug)
   );
 }
 
-/** The required groups and categories, other than `skip`, an issue carrying `labels` has no label of. */
+/**
+ * The required groups, other than `skipGroups`, and categories an issue
+ * carrying `labels` has no label of. Whether a family is asked of the issue
+ * (`not_required_on`) is read from `askedOf`, by default the same labels.
+ */
 export function missingRequired(
   labels: ReadonlyArray<string>,
   taxonomy: Taxonomy,
-  skip: ReadonlyArray<string> = [],
+  skipGroups: ReadonlyArray<string> = [],
+  askedOf: ReadonlyArray<string> = labels,
 ): string[] {
   const present = new Set(labels);
+  const context = new Set(askedOf);
   const lacked = (
     family: LabelGroup | LabelCategory,
     carried: boolean,
-  ): boolean =>
-    !skip.includes(family.id) && familyRequired(family, present) && !carried;
+  ): boolean => familyRequired(family, context) && !carried;
   return [
-    ...taxonomy.groups.filter((g) =>
-      lacked(
-        g,
-        g.labels.some((l) => present.has(l)),
-      ),
+    ...taxonomy.groups.filter(
+      (g) =>
+        !skipGroups.includes(g.id) &&
+        lacked(
+          g,
+          g.labels.some((l) => present.has(l)),
+        ),
     ),
     ...taxonomy.categories.filter((c) =>
       lacked(
