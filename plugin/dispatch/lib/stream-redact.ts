@@ -21,6 +21,7 @@ const STREAM_MARK = "<redacted>";
 
 /** How long an end of `text` is that begins one of `secrets` (a proper beginning: a whole secret is replaced, never held). */
 function heldLength(text: string, secrets: readonly string[]): number {
+  const completeEnds = completeEndsBefore(text, secrets);
   let longest = 0;
   for (const secret of secrets) {
     const first = secret.charCodeAt(0);
@@ -30,7 +31,7 @@ function heldLength(text: string, secrets: readonly string[]): number {
         text.charCodeAt(i) === first &&
         text.length - i < secret.length &&
         secret.startsWith(text.slice(i)) &&
-        !splitsCompleteSecret(text, i, secrets)
+        (completeEnds[i] ?? 0) <= i
       ) {
         longest = text.length - i;
         break;
@@ -39,18 +40,24 @@ function heldLength(text: string, secrets: readonly string[]): number {
   return longest;
 }
 
-/** Whether emitting before `start` would split a complete secret the same chunk already contains. */
-function splitsCompleteSecret(
+/** The furthest end of a complete secret that started before each text offset. */
+function completeEndsBefore(
   text: string,
-  start: number,
   secrets: readonly string[],
-): boolean {
+): Int32Array {
+  const endsAt = new Int32Array(text.length);
   for (const secret of secrets)
     for (let found = text.indexOf(secret); found >= 0; ) {
-      if (found < start && start < found + secret.length) return true;
+      endsAt[found] = Math.max(endsAt[found] ?? 0, found + secret.length);
       found = text.indexOf(secret, found + 1);
     }
-  return false;
+  const before = new Int32Array(text.length);
+  let furthest = 0;
+  for (let i = 0; i < text.length; i++) {
+    before[i] = furthest;
+    furthest = Math.max(furthest, endsAt[i] ?? 0);
+  }
+  return before;
 }
 
 /** Exact secrets replaced in text that arrives in pieces. */

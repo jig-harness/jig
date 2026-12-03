@@ -95,4 +95,12 @@ describe("a stage's streamed output", () => {
 
     expect(pieces.join("")).toBe("<redacted>a");
   });
+
+  it("redacts a long self-overlapping secret", () => {
+    const secret = "a".repeat(1024);
+    const stream = new StageStream([secret]);
+    const text = stream.take(Buffer.from("a".repeat(64 * 1024))).forward;
+
+    expect(text).toBe("<redacted>");
+  });
 });
