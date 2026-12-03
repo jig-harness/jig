@@ -2665,8 +2665,8 @@ it, else the mean cost of its last 20 passes with a known cost, else one
 tenth of `spend_cap.daily`. The day runs from midnight to midnight in
 `spend_cap.timezone` and counts the known costs of the passes that ended
 that day, the reservations of the passes still running, and the whole
-reservation of each pass whose cost is unknown; a remaining cap of zero or
-less covers nothing. A launch the cap does not cover is not started: it
+reservation of each pass whose cost is unknown (beside any cost some of its
+requests reported); a remaining cap of zero or less covers nothing. A launch the cap does not cover is not started: it
 waits as `rate-limited` until the next midnight, and its item's reason
 names the amount the day used, the cap and the reservation. A pass that
 costs more than its reservation finishes, and the next launch is judged on

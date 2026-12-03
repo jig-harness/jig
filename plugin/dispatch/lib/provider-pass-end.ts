@@ -168,14 +168,10 @@ function sayOverCeiling(
 ): void {
   const perRun = account?.provider?.spendCap?.perRun ?? null;
   const ceiling = perRun === null ? null : microsOf(perRun);
-  if (
-    ceiling === null ||
-    cost.costMicros === null ||
-    cost.costMicros <= ceiling
-  )
-    return;
+  const known = cost.costMicros ?? cost.reportedMicros ?? null;
+  if (ceiling === null || known === null || known <= ceiling) return;
   console.error(
-    `jig dispatch run: the pass on ${record.account} cost ${dollarsText(cost.costMicros)}, past its per-run ceiling of ${dollarsText(ceiling)}`,
+    `jig dispatch run: the pass on ${record.account} cost ${cost.costMicros === null ? "at least " : ""}${dollarsText(known)}, past its per-run ceiling of ${dollarsText(ceiling)}`,
   );
 }
 
@@ -191,7 +187,7 @@ function settleCost(
   settlePass(
     {
       launch: record.id,
-      costMicros: cost.costMicros,
+      costMicros: cost.costMicros ?? cost.reportedMicros ?? null,
       source: cost.source,
       model: usage?.model ?? ran.model ?? null,
       inputTokens: usage?.inputTokens ?? null,

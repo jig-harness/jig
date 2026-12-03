@@ -618,8 +618,10 @@ bills one anyway is recorded at the cost the provider reports. Where only
 some of a pass's requests report a cost, those costs are kept and the price
 covers the other requests' tokens alone. A model
 with neither a reported cost nor a price is recorded with an unknown cost and
-the account's day counts it at the reservation; the dispatcher shows the
-account as `cost unknown` so a person adds the price.
+the account's day counts it at the reservation; where some of its requests did
+report a cost, the budget record keeps it and the day counts it beside the
+reservation, while the hourly row counts the pass as one of unknown cost. The
+dispatcher shows the account as `cost unknown` so a person adds the price.
 
 **A caller whose calls all fail.** The ledger records every caller, but the
 tick's receipt and the failure ledger speak only of the tick's own calls and

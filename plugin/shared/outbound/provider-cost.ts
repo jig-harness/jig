@@ -7,8 +7,9 @@
  * and output tokens) gives the tokens the pass reported, marked as an
  * estimate; else unknown, which the account's day counts at the pass's
  * reservation. Where only some requests reported a cost, those costs stand and
- * the price covers the other requests' tokens alone. A flat-rate plan's pass is not priced per token: its row says
- * so in its unit.
+ * the price covers the other requests' tokens alone; with no price, the cost is
+ * unknown and the day counts what was reported beside the reservation. A
+ * flat-rate plan's pass is not priced per token: its row says so in its unit.
  *
  * The ledger row is the shape every system's is: the system
  * `model-provider:<provider>`, the credential a hash of the account's
@@ -44,6 +45,8 @@ export interface PassCost {
   source: "reported" | "priced" | "flat" | "unknown";
   /** Priced from configuration rather than reported. */
   estimated: boolean;
+  /** Of an unknown cost, what the requests that reported one came to, micro-dollars. */
+  reportedMicros?: number;
 }
 
 /** The price `models` gives `model`: its own entry, else the one entry the list prices when it lists only one model and the transcript named no model. */
@@ -78,8 +81,25 @@ export function passCost(
   const price = priceOf(usage.model, models);
   const priced = price === null ? null : estimateMicros(usage, price);
   return priced === null
-    ? { costMicros: null, source: "unknown", estimated: false }
+    ? unknownCost(usage)
     : { costMicros: priced, source: "priced", estimated: true };
+}
+
+/** An unknown cost, keeping what some of the pass's requests reported. */
+function unknownCost(usage: PassUsage): PassCost {
+  const unknown: PassCost = {
+    costMicros: null,
+    source: "unknown",
+    estimated: false,
+  };
+  const part = usage.partlyReported;
+  return part === undefined
+    ? unknown
+    : { ...unknown, reportedMicros: reportedMicrosOf(part.costUsd) };
+}
+
+function reportedMicrosOf(costUsd: number): number {
+  return Math.max(0, Math.round(costUsd * MICROS_PER_DOLLAR));
 }
 
 /** What `price` gives the tokens no cost was reported for, added to the costs that were; `null` when the price does not read. */

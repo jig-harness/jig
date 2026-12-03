@@ -165,6 +165,7 @@ describe("a pass's cost", () => {
       costMicros: null,
       source: "unknown",
       estimated: false,
+      reportedMicros: 5_000_000,
     });
   });
 
@@ -331,6 +332,37 @@ describe("the day's spend", () => {
       model: "m",
     });
     expect(launchPass("d", path)).toBeNull();
+  });
+
+  test("an unknown cost keeps the reservation beside what the pass did report", () => {
+    const path = store();
+    const at = parseMs("2026-11-29T10:00:00Z");
+    reservePass(
+      { ...reservation, launch: "part", reservedMicros: 2_000_000, at },
+      path,
+    );
+    settlePass(
+      {
+        launch: "part",
+        costMicros: 10_000_000,
+        source: "unknown",
+        model: "m",
+        inputTokens: 1,
+        outputTokens: 1,
+        zone: "UTC",
+        at,
+      },
+      { ...reservation, launch: "part", reservedMicros: 0 },
+      path,
+    );
+    const spend = daySpend(ACCOUNT, "2026-11-29", path);
+    expect(spend).toMatchObject({
+      spentMicros: 10_000_000,
+      retainedMicros: 2_000_000,
+      unknown: 1,
+    });
+    expect(usedMicros(spend)).toBe(12_000_000);
+    expect(meanPassCost(ACCOUNT, path)).toBeNull();
   });
 
   test("a pass counts on the day it ends, and a launch with no reservation still gets its row", () => {

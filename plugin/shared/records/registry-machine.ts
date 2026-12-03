@@ -308,7 +308,7 @@ export const DISPATCHER: RecordKind[] = [
     table: "provider_pass",
     version: 1,
     meaning:
-      "Each launch on a provider account: what it reserved against its account's daily spend cap when it was admitted, and what it cost when it ended (reported, priced from configuration, flat for a flat-rate plan, or unknown and counted at its reservation), on the account's date in the cap's time zone, with its stage, item, repository, model and tokens. Admission reads an account's day from it, and `jig budget` reports it; kept for 8 days.",
+      "Each launch on a provider account: what it reserved against its account's daily spend cap when it was admitted, and what it cost when it ended (reported, priced from configuration, flat for a flat-rate plan, or unknown and counted at its reservation, beside any cost some of its requests reported), on the account's date in the cap's time zone, with its stage, item, repository, model and tokens. Admission reads an account's day from it, and `jig budget` reports it; kept for 8 days.",
   },
   plain(
     "machine",

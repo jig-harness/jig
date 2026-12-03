@@ -404,7 +404,8 @@ subscription account has neither: its limit is the vendor's.
 - **What counts.** The day's spend, kept in the budget record, is the cost of
   every pass that ended that day with a reported cost, plus the reservations
   of the passes running now (on whichever day they were taken), plus the full reservation retained for a pass that
-  ended with no report or with an unknown cost. A pass counts on the day it
+  ended with no report or with an unknown cost, beside any cost some of its
+  requests reported. A pass counts on the day it
   ends. The [ledger](outbound-calls.md#model-providers)
   holds the same costs as hourly totals for reports, and each pass's own cost
   is on its launch record.

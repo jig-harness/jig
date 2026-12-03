@@ -337,6 +337,44 @@ describe("a provider pass's cost", () => {
     });
   });
 
+  it("keeps what a partly priced pass reported beside its reservation when no price covers the rest", () => {
+    const metered = account("opencode-partly", "pay-per-token");
+    if (metered.provider === undefined) throw new Error("expected provider");
+    const noPrices: MachineAccount = {
+      ...metered,
+      provider: { ...metered.provider, models: null },
+    };
+    const record = { ...launchOn(noPrices), vendor: "opencode" };
+    settleProviderEnd(
+      record,
+      {
+        code: 0,
+        usage: {
+          inputTokens: 210,
+          outputTokens: 50,
+          model: null,
+          costUsd: null,
+          partlyReported: {
+            costUsd: 10,
+            unpricedInputTokens: 105,
+            unpricedOutputTokens: 25,
+          },
+        },
+      },
+      { readMachine: machine(noPrices), root: temp("provider-end-state-") },
+    );
+    expect(launchPass(record.id)).toMatchObject({
+      source: "unknown",
+      costMicros: 10_000_000,
+      reservedMicros: 2_000_000,
+    });
+    expect(spendOf(noPrices, currentMs())).toMatchObject({
+      usedMicros: 12_000_000,
+      unknown: 1,
+    });
+    expect(ledgerReport({}).rows[0]).toMatchObject({ unknownCost: 1, cost: 0 });
+  });
+
   it("keeps an OpenCode reservation when a failed pass may have unfinished usage", () => {
     const metered = account("opencode-interrupted", "pay-per-token");
     const record = { ...launchOn(metered), vendor: "opencode" };
