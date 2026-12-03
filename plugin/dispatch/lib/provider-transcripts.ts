@@ -7,7 +7,10 @@
  * The original can hold anything the pass printed or read, the resolved
  * credential included, and only the process that holds the credential can
  * mask it. So a provider account's `config_dir` is Jig's own: it keeps no
- * session there beyond the launch that made it.
+ * session there beyond the launch that made it, except where the harness
+ * keeps every session in one store no entry of which is named after a
+ * session (Codex's `history.jsonl`, OpenCode's database), which stays until
+ * the account is idle.
  *
  * - **When the launch ends.** The process that holds the credential reads
  *   the launch's cost from its sessions' transcripts, keeps the redacted

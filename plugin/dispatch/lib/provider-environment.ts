@@ -33,6 +33,7 @@
  * trust, as its hooks are, and the repository's own reviewed files decide it.
  */
 import { SECRET_VARIABLES } from "../../shared/credentials.ts";
+import { Defect } from "../../shared/outcome.ts";
 import { claudeCode } from "../../shared/agent-harness/claude-code.ts";
 import { codex } from "../../shared/agent-harness/codex.ts";
 import { harnessOfProgram } from "../../shared/agent-harness/index.ts";
@@ -246,8 +247,14 @@ export function withProviderVariables(
   for (const name of route.emptied) env[name] = "";
   if (launch.baseUrl !== null && route.baseUrl !== null)
     env[route.baseUrl] = launch.baseUrl;
-  const pin = harnessOfProgram(HARNESS_VENDOR[launch.harness])?.environment;
-  Object.assign(env, pin?.providerPin(launch.provider, launch.baseUrl) ?? {});
+  const harness = harnessOfProgram(HARNESS_VENDOR[launch.harness]);
+  // The pin is what holds a many-provider harness to one: a launch never goes without it.
+  if (harness === null)
+    throw new Defect(`no agent harness runs the program of ${launch.harness}`);
+  Object.assign(
+    env,
+    harness.environment.providerPin(launch.provider, launch.baseUrl) ?? {},
+  );
   if (credential !== null) {
     env[route.credential] = credential;
     env[SECRET_VARIABLES] = route.credential;

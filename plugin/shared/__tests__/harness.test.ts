@@ -33,6 +33,12 @@ describe("detectHarness", () => {
       entrypoint: null,
       wrapper: "orca",
     });
+    expect(detectHarness({ OPENCODE: "1", OPENCODE_PID: "7" })).toEqual({
+      name: "opencode",
+      version: null,
+      entrypoint: null,
+      wrapper: null,
+    });
     expect(detectHarness({ ORCA_PANE_KEY: "t:p" })).toEqual({
       name: null,
       version: null,

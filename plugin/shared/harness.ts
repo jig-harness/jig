@@ -5,7 +5,7 @@
  */
 
 export interface Harness {
-  /** `claude-code`, `codex`, or `null` when only a wrapper is seen. */
+  /** `claude-code`, `codex`, `opencode`, or `null` when only a wrapper is seen. */
   name: string | null;
   version: string | null;
   entrypoint: string | null;
@@ -17,7 +17,8 @@ type Env = Record<string, string | undefined>;
 
 /**
  * The harness, from the variables it sets: Claude Code sets `CLAUDECODE` and
- * `CLAUDE_CODE_ENTRYPOINT`; Codex sets variables named `CODEX_…`; a wrapper
+ * `CLAUDE_CODE_ENTRYPOINT`; Codex sets variables named `CODEX_…`; OpenCode
+ * sets `OPENCODE=1` in its own process and so in every command it runs; a wrapper
  * that runs the harness adds its own (Herdr's `HERDR_ENV=1`, Conductor's
  * `CONDUCTOR_…`, Orca's `ORCA_…`). `null` when nothing identifies one.
  */
@@ -26,6 +27,7 @@ export function detectHarness(env: Env = process.env): Harness | null {
   let name: string | null = null;
   if (env.CLAUDECODE !== undefined) name = "claude-code";
   else if (names.some((key) => key.startsWith("CODEX_"))) name = "codex";
+  else if (env.OPENCODE === "1") name = "opencode";
   let wrapper: string | null = null;
   if (env.HERDR_ENV === "1") wrapper = "herdr";
   else if (names.some((key) => key.startsWith("CONDUCTOR_")))

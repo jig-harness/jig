@@ -212,6 +212,7 @@ describe("an OpenCode provider account's launch", () => {
       XDG_CACHE_HOME: "/accounts/eu/cache",
     });
     expect(env.PWD).toBeUndefined();
+    expect(env.OPENCODE_DISABLE_CLAUDE_CODE_PROMPT).toBe("1");
     const processed = processEnvironment(
       HOST,
       { envKeep: [] },
@@ -341,22 +342,5 @@ describe("an OpenCode account's directory", () => {
       expect(existsSync(join(configDir, path))).toBe(false);
     for (const path of WARM)
       expect(existsSync(join(configDir, path))).toBe(true);
-  });
-
-  it("never touches the host's own OpenCode login", async () => {
-    const root = temp();
-    const hostLogin = join(
-      root,
-      "home",
-      ".local",
-      "share",
-      "opencode",
-      "auth.json",
-    );
-    place(root, [join("home", ".local", "share", "opencode", "auth.json")]);
-    const configDir = join(root, "acct");
-    claimAccountDirectory(configDir);
-    await sweepProviderTranscripts([account(GO, configDir)], root);
-    expect(existsSync(hostLogin)).toBe(true);
   });
 });

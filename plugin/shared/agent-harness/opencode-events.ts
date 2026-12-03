@@ -77,9 +77,13 @@ export function openCodeUsage(
     if (event.type !== "step_finish") continue;
     const part = mapping(event.part);
     const tokens = mapping(part?.tokens);
-    if (part === null || tokens === null) continue;
-    const cache = mapping(tokens.cache);
     steps++;
+    // A step whose tokens do not read leaves the pass's cost unknown, never undercounted.
+    if (part === null || tokens === null) {
+      costed = false;
+      continue;
+    }
+    const cache = mapping(tokens.cache);
     input += count(tokens.input) + count(cache?.read) + count(cache?.write);
     output += count(tokens.output) + count(tokens.reasoning);
     if (typeof part.cost === "number" && Number.isFinite(part.cost))

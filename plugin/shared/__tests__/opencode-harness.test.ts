@@ -189,6 +189,7 @@ describe("an OpenCode launch's environment", () => {
         MISE_STATE_DIR: join(home, ".local", "state", "mise"),
         MISE_CACHE_DIR: join(home, ".cache", "mise"),
         GIT_CONFIG_GLOBAL: join(home, ".config", "git", "config"),
+        OPENCODE_DISABLE_CLAUDE_CODE_PROMPT: "1",
       });
       writeFileSync(join(home, ".gitconfig"), "[user]\n");
       const withHomeFile = opencode.environment.accountVariables("/a", {
@@ -287,6 +288,16 @@ describe("OpenCode's printed events", () => {
     });
   });
 
+  it("leave the cost unknown when a step's tokens do not read", () => {
+    const usage = opencode.usage(
+      [
+        stepFinish({ input: 1, output: 1 }, 0.5),
+        event("step_finish", { part: { type: "step-finish", cost: 0.5 } }),
+      ].join("\n"),
+    );
+    expect(usage).toMatchObject({ ok: true, value: { costUsd: null } });
+  });
+
   it("leave the cost unknown when a step carries none, and the usage unknown with no step", () => {
     const usage = opencode.usage(
       [
@@ -328,8 +339,20 @@ describe("OpenCode's printed events", () => {
         "too-costly",
       ],
       [
-        errorEvent("UnknownError", { message: "Monthly usage limit reached" }),
+        errorEvent("APIError", { message: "Monthly usage limit reached" }),
         "rate-limited",
+      ],
+      [errorEvent("ProviderAuthError", { message: "no key" }), "auth"],
+      [
+        errorEvent("UnknownError", { message: "EDQUOT: disk quota exceeded" }),
+        "failure",
+      ],
+      [
+        errorEvent("APIError", {
+          statusCode: 500,
+          message: "quota service unavailable",
+        }),
+        "failure",
       ],
       [
         errorEvent("APIError", {

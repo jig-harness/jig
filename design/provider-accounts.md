@@ -48,9 +48,13 @@ over it raises no need; Codex's provider refusals inside a drive's pass are
 not read by the drive; the low-quota forecast of a cap is not raised; and
 refusing a route whose model the account's `models` lacks is not enforced.
 OpenCode keeps its sessions in a database, not a transcript file per
-session, so its usage is read from the events a pass prints; a launch's end
-does not hand those events to the cost reading yet, so an OpenCode pass's
-cost is unknown and its account's usage windows are not read.
+session, so its usage and refusals are read from the events a pass prints.
+A launch's end does not hand those events to the cost reading yet, so an
+OpenCode pass's cost is unknown; a drive does not read them, so a refusal
+inside an OpenCode drive's pass parks nothing; its account's usage windows
+are not read; a drive's OpenCode passes do not apply the `routing.models`
+row; and a session's content stays in the account's database until the
+idle sweep, not only until its launch ends.
 
 ## How it works
 
@@ -205,7 +209,7 @@ session markers, so the pin is the only configuration a launch adds.
 
 **Where OpenCode keeps its state.** OpenCode reads its configuration,
 logins, sessions and caches from the XDG base directories, so a launch puts
-all four (`XDG_CONFIG_HOME`, `XDG_DATA_HOME`, `XDG_STATE_HOME`,
+each (`XDG_CONFIG_HOME`, `XDG_DATA_HOME`, `XDG_STATE_HOME`,
 `XDG_CACHE_HOME`) beneath the account's `config_dir`, as `config`, `data`,
 `state` and `cache`. The account's settings and its warm dependency cache
 stay across passes, which spares each pass the install a cold start runs,
@@ -214,7 +218,12 @@ programs read their XDG directories there too, so the launch points `gh`
 (`GH_CONFIG_DIR`), `mise` (`MISE_CONFIG_DIR`, `MISE_DATA_DIR`,
 `MISE_STATE_DIR`, `MISE_CACHE_DIR`) and, where the host keeps its global
 Git configuration only in its XDG file, `git` (`GIT_CONFIG_GLOBAL`) back at
-the host's. A launch also removes `PWD`, which OpenCode would read as its
+the host's; Git's default ignore and attributes files under the host's XDG
+directory are not read in the pass. The host's Claude Code instructions
+(`~/.claude/CLAUDE.md`), which OpenCode would otherwise put in every prompt
+and so send to the provider, are kept out
+(`OPENCODE_DISABLE_CLAUDE_CODE_PROMPT`); the skills it finds stay listed. A
+launch also removes `PWD`, which OpenCode would read as its
 directory in place of the worktree it starts in, and names that directory
 with `--dir`.
 
@@ -503,7 +512,7 @@ host's own configuration of that program. A profile has these parts:
 
 Claude Code and Codex keep their accounts' `config_dir` as the profile until
 their profiles are built, and a subscription account's login stays in it.
-OpenCode's profile is its four XDG directories beneath the account's
+OpenCode's profile is its XDG base directories beneath the account's
 `config_dir` and the [provider pin](#the-provider-pin).
 
 ### The harness trial

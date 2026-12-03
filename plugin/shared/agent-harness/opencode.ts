@@ -15,7 +15,7 @@
  * person resumes one with `--session <id>`.
  *
  * OpenCode keeps its state in the XDG base directories, so a launch puts
- * all four beneath the account's directory (`config`, `data`, `state`,
+ * each beneath the account's directory (`config`, `data`, `state`,
  * `cache`): the account's login, settings, sessions and its warm dependency
  * cache stay its own across passes, and the host's (`~/.local/share/opencode`
  * and the rest) are never read. The pass's other programs read their XDG
@@ -34,15 +34,17 @@
  * but its credentials is its own session's marker or the host's override of
  * its configuration, and no launch inherits one.
  *
- * Its sessions live in one SQLite database under the data directory, which
- * the idle sweep removes with the rest of the session stores; a launch's
- * end removes the entries that carry its session ids. No transcript file
- * per session exists, so `transcript` finds none and a launch's cost is
- * read from what the pass printed, where a caller holds it.
+ * Its sessions live in one SQLite database under the data directory, as
+ * rows no file is named after: a launch's end removes only the entries that
+ * carry its session ids (snapshots, stored diffs), and the database, with
+ * every session's content, goes at the idle sweep of the account. No
+ * transcript file per session exists, so `transcript` finds none and a
+ * pass's cost is read from what it printed, where a caller holds it.
  */
 import { existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { isAbsolute, join } from "node:path";
+import { swallow } from "../errors.ts";
 import { resolved, tokenFingerprint, unresolved } from "./account-identity.ts";
 import {
   openCodeSessionIn,
@@ -144,14 +146,23 @@ function hostAnchors(host: HostEnvironment): Record<string, string> {
   return anchors;
 }
 
-/** The variables a launch on `configDir` sets: its name, the XDG directories beneath it, and the host's anchors. */
+/**
+ * The variables a launch on `configDir` sets: its name, the XDG directories
+ * beneath it, the host's anchors, and the switch that keeps the host's
+ * Claude Code instructions (`~/.claude/CLAUDE.md`) out of the pass's prompt,
+ * and so away from the provider. Skills it finds stay listed.
+ */
 function accountVariables(
   configDir: string,
   host: HostEnvironment,
 ): Record<string, string> {
   const vars: Record<string, string> = { [OPENCODE_HOME]: configDir };
   for (const { variable, sub } of XDG) vars[variable] = join(configDir, sub);
-  return { ...vars, ...hostAnchors(host) };
+  return {
+    ...vars,
+    ...hostAnchors(host),
+    OPENCODE_DISABLE_CLAUDE_CODE_PROMPT: "1",
+  };
 }
 
 /**
@@ -235,12 +246,14 @@ function accountIdentity(env: HostEnvironment): AccountIdentity {
   let text: string;
   try {
     text = readFileSync(path, "utf8");
-  } catch {
+  } catch (error) {
+    swallow(error, "the account's OpenCode login could not be read");
     return unresolved(NAME, PROVENANCE, `${path} could not be read`);
   }
   try {
     return authIdentity(path, JSON.parse(text));
-  } catch {
+  } catch (error) {
+    swallow(error, "the account's OpenCode login does not read as JSON");
     return unresolved(NAME, PROVENANCE, `${path} did not parse as JSON`);
   }
 }

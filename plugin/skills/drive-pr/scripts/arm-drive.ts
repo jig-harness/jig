@@ -358,6 +358,13 @@ function extraPassArgs(
   vendor: HarnessName,
 ): PassArgs {
   if (vendor === "claude") return chosenPassArgs(flag);
+  if (harnessFor(vendor).capabilities.hostArgsAt === "never") {
+    if (flag !== undefined && parsePassArgsFlag(flag).length > 0)
+      throw new PassArgsUsageError(
+        `--pass-args applies to a Claude Code pass command; a ${harnessFor(vendor).label} pass takes no extra words`,
+      );
+    return { words: [], source: "none: the harness takes no extra pass words" };
+  }
   if (flag === undefined) return configuredCodexPassArgs();
   if (parsePassArgsFlag(flag).length > 0)
     throw new PassArgsUsageError(

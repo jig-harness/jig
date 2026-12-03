@@ -16,11 +16,13 @@
  *   (`Retry-After`, `try again in 20s`, `resets at <time>`), bounded at 8
  *   days, else none: the caller then chooses the wait (`provider-park.ts`).
  * - **401 is `unauthorized`**: the credential is missing, expired or refused.
- * - **OpenCode's event** is read by its `statusCode`. One without a status
- *   of these is read by its error's name and message: an `EntitlementError`
- *   (the plan does not cover the request) as a 402, and a spent usage
- *   allowance (`quota`, `allowance`, `usage limit`), which its window's
- *   reset clears, as a 429.
+ * - **OpenCode's event** is read by its `statusCode`. One that carries no
+ *   status is read by its error's name, then its message: a
+ *   `ProviderAuthError` as a 401, an `EntitlementError` (the plan does not
+ *   cover the request) as a 402, and a provider's error whose message says
+ *   a usage allowance is spent (`quota`, `allowance`, `usage limit`), which
+ *   its window's reset clears, as a 429. An `UnknownError`, one OpenCode
+ *   could not lay at a provider's door, is never read from its message.
  *
  * Anything else is no refusal of these, and the caller treats the stop as it
  * would without this reading. The evidence it keeps is the status, the class
@@ -69,6 +71,12 @@ const SPENT =
 /** An error that says the plan does not cover the request: waiting does not clear it. */
 const ENTITLEMENT = /entitlement/i;
 
+/** OpenCode's error for a provider credential it does not have or the provider refused. */
+const PROVIDER_AUTH = /^ProviderAuthError$/;
+
+/** OpenCode's error for a failure it could not lay at a provider's door. */
+const UNKNOWN = /^UnknownError$/;
+
 /** An error that says a usage window's allowance is spent: its reset clears it. */
 const ALLOWANCE_SPENT = /\bquota\b|\ballowance\b|usage limit/i;
 
@@ -93,13 +101,21 @@ function eventDetail(error: unknown): string {
     .join("\n");
 }
 
-/** The status an OpenCode error event reports, read from its `statusCode`, else its name and message; `null` when it reports none of these. */
-function eventStatus(error: unknown, detail: string): number | null {
-  const code = field(field(error, "data"), "statusCode");
-  if (typeof code === "number" && CLASS_OF_STATUS[code] !== undefined)
-    return code;
-  if (ENTITLEMENT.test(String(field(error, "name") ?? ""))) return 402;
-  return ALLOWANCE_SPENT.test(detail) ? 429 : null;
+/** The status an OpenCode error event reports: its `statusCode`, else what its name and message say; `null` when it reports none of these. */
+function eventStatus(error: unknown): number | null {
+  const data = field(error, "data");
+  const code = field(data, "statusCode");
+  if (typeof code === "number")
+    return CLASS_OF_STATUS[code] === undefined ? null : code;
+  const name = String(field(error, "name") ?? "");
+  if (PROVIDER_AUTH.test(name)) return 401;
+  if (ENTITLEMENT.test(name)) return 402;
+  const message = field(data, "message");
+  return !UNKNOWN.test(name) &&
+    typeof message === "string" &&
+    ALLOWANCE_SPENT.test(message)
+    ? 429
+    : null;
 }
 
 /** The last OpenCode error event in `text` that reports a refusal: its status and the detail the class and the reset are read from. */
@@ -119,7 +135,7 @@ function openCodeRefusal(
     if (field(event, "type") !== "error") continue;
     const error = field(event, "error");
     const detail = eventDetail(error);
-    const status = eventStatus(error, detail);
+    const status = eventStatus(error);
     if (status !== null) found = { status, detail };
   }
   return found;
