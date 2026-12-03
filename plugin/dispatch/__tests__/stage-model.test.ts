@@ -29,7 +29,7 @@ afterEach(() => {
 });
 
 /** An environment whose user file holds `yaml`. */
-function hostWith(yaml: string): Record<string, string> {
+function hostWith(yaml: string): { JIG_HOME: string } {
   const home = mkdtempSync(join(tmpdir(), "stage-model-"));
   homes.push(home);
   writeFileSync(join(home, "jig.yaml"), yaml);
