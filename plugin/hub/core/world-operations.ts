@@ -62,8 +62,8 @@ export interface TargetWrite {
   readonly driveLabel?: Flag;
   /** Marks the target to be read: once, 10 s after the first mark, at most 3 times a minute. */
   readonly mark?: boolean;
-  /** Repository discovery schedules details when it learns a pull's head changed. */
-  readonly markOnHeadChange?: boolean;
+  /** Schedule details when a pull's head moves, including its first discovery when requested. */
+  readonly markOnHeadChange?: "known" | "discovered";
   /** A check or status delivery applies only to its pull request's held head. */
   readonly forHead?: string;
   /** Where a tracker issue is, when this write says. */

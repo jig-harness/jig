@@ -18,6 +18,7 @@ import type { HubPorts } from "./ports.ts";
 import { codedResponse } from "./routes.ts";
 import type { HubResponse } from "./serving.ts";
 import type { UnitContext } from "./unit.ts";
+import { linearIssueId } from "./world-facts.ts";
 import {
   issueTarget,
   queueTarget,
@@ -59,9 +60,10 @@ function linearTargetOf(input: Record<string, unknown>): ReadTarget | null {
   };
   if (input.kind === "queue")
     return { ...base, target: queueTarget(team), inventory: true };
-  return typeof id === "string" && identifier.test(id)
-    ? { ...base, target: issueTarget(id) }
-    : null;
+  const canonical = linearIssueId(id);
+  return canonical === null
+    ? null
+    : { ...base, target: issueTarget(canonical) };
 }
 
 function targetOf(value: unknown): ReadTarget | null {

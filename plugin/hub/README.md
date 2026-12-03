@@ -39,7 +39,8 @@ and up to 50 entries in `targets`. Use `{kind: "repo", repository}` for
 a repository, `{kind: "pull", repository, pull}` for a pull request,
 `{kind: "queue", queue}` for a Linear team, and
 `{kind: "linear", id, queue}` for a Linear issue. Repository names use
-`owner/name`, `pull` is a number, and `queue` is a team key.
+`owner/name`, `pull` is a number, `queue` is a team key, and a Linear
+issue `id` is its universally unique identifier (UUID).
 
 The answer gives `targets` in the same order, with `null` for an
 unavailable copy. Each copy carries its last authoritative confirmation

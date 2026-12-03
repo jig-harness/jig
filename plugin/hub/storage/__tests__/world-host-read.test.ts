@@ -12,6 +12,8 @@ import { createStorage } from "../storage.ts";
 
 const REPO = "example/repository";
 const TARGET = { kind: "pull", repository: REPO, pull: 1 };
+const ISSUE_ID = "0f1f30f9-a264-448a-8bb4-d9bf9fad7a20";
+const ISSUE_TARGET = `linear:${ISSUE_ID}`;
 
 function host(id: string): Authorized {
   return {
@@ -151,7 +153,7 @@ test("a Linear target supplied by id cannot disclose another team's issue", asyn
         ok({
           writes: [
             {
-              target: "linear:issue",
+              target: ISSUE_TARGET,
               kind: "linear",
               placement: {
                 departed: false,
@@ -172,7 +174,7 @@ test("a Linear target supplied by id cannot disclose another team's issue", asyn
       ),
     );
     const input = {
-      targets: [{ kind: "linear", id: "issue", queue: "ENG" }],
+      targets: [{ kind: "linear", id: ISSUE_ID.toUpperCase(), queue: "ENG" }],
       notOlderThan: ports.clock.now(),
     };
     const answer = await read(context, host("a"), input);
@@ -195,7 +197,7 @@ test("a stale Linear issue can move into the host's queue on read-through", asyn
       {
         writes: [
           {
-            target: "linear:issue",
+            target: ISSUE_TARGET,
             kind: "linear",
             placement: { scope: "OPS", departed: false, version: at - 1 },
             facts: [
@@ -215,7 +217,7 @@ test("a stale Linear issue can move into the host's queue on read-through", asyn
         ok({
           writes: [
             {
-              target: "linear:issue",
+              target: ISSUE_TARGET,
               kind: "linear",
               placement: { scope: "ENG", departed: false, version: at },
               facts: [{ fact: "title", value: "moved to ENG", version: at }],
@@ -226,7 +228,7 @@ test("a stale Linear issue can move into the host's queue on read-through", asyn
       ),
     );
     const response = await read(context, host("a"), {
-      targets: [{ kind: "linear", id: "issue", queue: "ENG" }],
+      targets: [{ kind: "linear", id: ISSUE_ID.toUpperCase(), queue: "ENG" }],
       notOlderThan: at,
     });
     expect(
@@ -306,6 +308,25 @@ test("an upstream budget hold gives the enrolled host the reset time", async () 
       failures: [{ index: 0, code: "rate-limited", resetAt: until }],
       resetAt: until,
     });
+  } finally {
+    close();
+  }
+});
+
+test("human-readable Linear aliases cannot create a separate retained copy", async () => {
+  const { ports, context, close } = fixture();
+  try {
+    const read = hostWorldReader(
+      ports,
+      upstream(async () => {
+        throw new Error("an alias must be refused before an upstream call");
+      }),
+    );
+    const answer = await read(context, host("a"), {
+      targets: [{ kind: "linear", id: "ENG-17", queue: "ENG" }],
+      notOlderThan: ports.clock.now(),
+    });
+    expect(answer.ok && answer.value.status).toBe(400);
   } finally {
     close();
   }

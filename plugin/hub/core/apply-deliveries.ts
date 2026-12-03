@@ -128,7 +128,13 @@ function payloadPullWrite(
   if (payload === null || (event !== "pull_request" && event !== "issues"))
     return null;
   const write = pullWrite(target, payload.pull_request ?? payload.issue);
-  return write !== null && write.facts.length > 0 ? write : null;
+  return write !== null && write.facts.length > 0
+    ? {
+        ...write,
+        markOnHeadChange:
+          payload.action === "synchronize" ? "discovered" : "known",
+      }
+    : null;
 }
 
 function addressedPulls(

@@ -610,13 +610,26 @@ function placeFacts(
     statements.held.all().map((row) => [row.fact, row] as const),
   );
   const head = held.get("head")?.value;
-  if (
-    write.forHead !== undefined &&
-    head != null &&
-    head !== stored(write.forHead)
-  )
-    return { changed: [], written: false, conflict: false, stale: true };
+  if (write.forHead !== undefined && head !== stored(write.forHead)) {
+    // The PR timestamp can move without its head moving. A check run's
+    // identity binds it to a commit, while a status context can be reused.
+    const older = write.facts.every((fact) => {
+      const version = held.get(fact.fact)?.version;
+      return (
+        fact.fact.startsWith("check:") &&
+        version !== undefined &&
+        fact.version < version
+      );
+    });
+    return { changed: [], written: false, conflict: !older, stale: older };
+  }
   const put = putFacts(statements, held, write, readAt);
+  const watch = write.markOnHeadChange;
+  if (
+    (watch === "discovered" || (watch === "known" && head != null)) &&
+    put.changed.includes("head")
+  )
+    statements.mark.run();
   if (readAt === null) return put;
   const dropped = dropUnlisted(statements, held, write, readAt);
   return {
@@ -682,10 +695,7 @@ function settleTarget(
   // Any accepted write stamps the target, moved or not: the sweep spares it.
   if (flagged || written || changed.length > 0) statements.copied.run();
   const behind = stale && readAt !== null;
-  const headChanged =
-    write.markOnHeadChange === true && changed.includes("head");
-  if (write.mark === true || conflict || behind || headChanged)
-    statements.mark.run();
+  if (write.mark === true || conflict || behind) statements.mark.run();
 }
 
 /** Why a target's write is refused, or null when it is within bounds. */

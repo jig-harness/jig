@@ -7,6 +7,16 @@ import type { FactWrite, TargetWrite } from "./world-operations.ts";
 export const record = (value: unknown): Record<string, unknown> | null =>
   isRecord(value) ? value : null;
 
+/** Linear's issue UUID is stable across team moves and identifier changes. */
+export function linearIssueId(value: unknown): string | null {
+  return typeof value === "string" &&
+    /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(
+      value,
+    )
+    ? value.toLowerCase()
+    : null;
+}
+
 export function sourceVersion(value: unknown): number | null {
   if (typeof value !== "string") return null;
   const version = parseMs(value);
@@ -189,6 +199,8 @@ function linearDetails(
     )
       details[key] = field;
   }
+  const canonicalId = linearIssueId(issue.id);
+  if (canonicalId !== null) details.id = canonicalId;
   for (const field of ["state", "assignee"]) {
     const nested = issue[field];
     const id = record(nested)?.id;

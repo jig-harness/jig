@@ -1,10 +1,16 @@
 import { expect, test } from "bun:test";
 import { ok } from "../../../shared/outcome.ts";
-import type { OutboundRequest } from "../outbound.ts";
+import { outboundFailure } from "../../../shared/outbound/failure.ts";
+import type {
+  OutboundAnswer,
+  OutboundOutcome,
+  OutboundRequest,
+} from "../outbound.ts";
 import type { UnitContext } from "../unit.ts";
 import type { HeldTarget } from "../world-operations.ts";
 import { worldReader } from "../world-reader.ts";
 
+const linearId = "01234567-89ab-cdef-0123-456789abcdef";
 const now = 1_800_000_000_000;
 const at = new Date(now).toISOString();
 const head = "a".repeat(40);
@@ -156,7 +162,7 @@ test("Linear inventory pages use the full served queue and preserve source versi
                 pageInfo: { hasNextPage: true, endCursor: "next" },
                 nodes: [
                   {
-                    id: "123",
+                    id: linearId.toUpperCase(),
                     identifier: "ENG-1",
                     title: "Work",
                     updatedAt: at,
@@ -180,9 +186,15 @@ test("Linear inventory pages use the full served queue and preserve source versi
       next: "next",
       writes: [
         {
-          target: "linear:123",
+          target: `linear:${linearId}`,
           placement: { scope: "ENG", departed: false, version: now },
-          facts: [{ fact: "issue", value: { stateId: "todo" }, version: now }],
+          facts: [
+            {
+              fact: "issue",
+              value: { id: linearId, stateId: "todo" },
+              version: now,
+            },
+          ],
         },
       ],
     },
@@ -273,4 +285,75 @@ test("a malformed pull resource row refuses the read without replacing its held 
   expect(
     answer.value.writes[0]?.facts.some((fact) => fact.fact === "review:9"),
   ).toBe(false);
+});
+
+test("only the requested Linear UUID or an explicit absence can update the world copy", async () => {
+  const calls: OutboundRequest[] = [];
+  let answer: OutboundOutcome<OutboundAnswer> = {
+    ok: false,
+    failure: outboundFailure("not-found", "Linear endpoint was not found"),
+  };
+  const reader = worldReader(
+    {
+      clock: { now: () => now },
+      outbound: {
+        call: async (_context, request) => {
+          calls.push(request);
+          return answer;
+        },
+      },
+    },
+    ["ENG"],
+  );
+  const input = {
+    partition: "directory",
+    kind: "linear",
+    active: false,
+    target: `linear:${linearId}`,
+  } as const;
+  expect(
+    await reader.read(context, { ...input, target: "linear:ENG-17" }),
+  ).toMatchObject({
+    ok: false,
+    failure: { code: "invalid" },
+  });
+  expect(calls).toHaveLength(0);
+  expect(await reader.read(context, input)).toMatchObject({
+    ok: false,
+    failure: { code: "not-found" },
+  });
+  const successful = (issue: unknown) =>
+    ok({ body: { issue }, status: 200, notModified: false });
+  answer = successful({
+    id: "01234567-89ab-cdef-0123-456789abcdee",
+    updatedAt: at,
+    team: { key: "ENG" },
+  });
+  expect(await reader.read(context, input)).toMatchObject({
+    ok: false,
+    failure: { code: "invalid" },
+  });
+  answer = successful({
+    id: linearId.toUpperCase(),
+    updatedAt: at,
+    team: { key: "ENG" },
+  });
+  expect(await reader.read(context, input)).toMatchObject({
+    ok: true,
+    value: {
+      writes: [{ target: input.target, facts: [{ value: { id: linearId } }] }],
+    },
+  });
+  answer = ok({ body: {}, status: 200, notModified: false });
+  expect(await reader.read(context, input)).toMatchObject({
+    ok: false,
+    failure: { code: "invalid" },
+  });
+  answer = successful(null);
+  expect(await reader.read(context, input)).toMatchObject({
+    ok: true,
+    value: {
+      writes: [{ target: input.target, placement: { departed: true } }],
+    },
+  });
 });

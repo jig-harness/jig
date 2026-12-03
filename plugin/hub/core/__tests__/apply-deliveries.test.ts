@@ -17,6 +17,7 @@ import { type IntakeHarness, intakeHarness } from "./webhook-harness.ts";
 
 const REPO = repositoryPartition("acme/widgets");
 const HEAD = "a".repeat(40);
+const ISSUE = "72da581a-d860-4f71-801e-cb414c81e4fa";
 const iso = (at: number) => new Date(at).toISOString();
 let harness: IntakeHarness;
 afterEach(() => harness.close());
@@ -58,7 +59,7 @@ function issue(at: number, team: string) {
     type: "Issue",
     action: "update",
     data: {
-      id: "issue-1",
+      id: ISSUE.toUpperCase(),
       updatedAt: iso(at),
       team: { key: team },
       title: `Issue in ${team}`,
@@ -224,7 +225,7 @@ test("a stale in-queue Linear delivery cannot retain content or return a departe
     202,
   );
   expect(await apply()).toEqual(ok(undefined));
-  expect(await world(DIRECTORY_PARTITION, [issueTarget("issue-1")])).toEqual(
+  expect(await world(DIRECTORY_PARTITION, [issueTarget(ISSUE)])).toEqual(
     ok([expect.objectContaining({ departed: false })]),
   );
   ports.advance(2000);
@@ -236,7 +237,7 @@ test("a stale in-queue Linear delivery cannot retain content or return a departe
     (await harness.linear(issue(before + 1000, "ENG"), "stale")).body.outcome,
   ).toBe("filtered");
   expect(await apply()).toEqual(ok(undefined));
-  expect(await world(DIRECTORY_PARTITION, [issueTarget("issue-1")])).toEqual(
+  expect(await world(DIRECTORY_PARTITION, [issueTarget(ISSUE)])).toEqual(
     ok([expect.objectContaining({ departed: true, facts: {} })]),
   );
   expect(harness.rows("webhook_bodies").every((row) => row.body === null)).toBe(
@@ -356,4 +357,120 @@ test("repositories from new and legacy webhooks share the same lowercase world v
     ]),
   );
   expect(await world(legacy, ["pull:7"])).toEqual(ok([]));
+});
+
+test("checks for a head GitHub has not announced trigger a read again after synchronization", async () => {
+  harness = intakeHarness();
+  const { ports } = harness;
+  const at = ports.clock.now();
+  const { repository, pull_request: initial } = pull(at, true);
+  const event = { event: "pull_request" };
+  const submit = (body: unknown, id: string, type = event) =>
+    harness.github(body, id, type);
+  expect(
+    (await submit({ repository, pull_request: initial }, "initial")).status,
+  ).toBe(202);
+  expect(await apply()).toEqual(ok(undefined));
+  const next = "b".repeat(40);
+  expect(
+    (
+      await submit(
+        {
+          repository,
+          check_run: {
+            id: 8,
+            head_sha: next,
+            status: "completed",
+            conclusion: "success",
+            completed_at: iso(at),
+            pull_requests: [{ number: 7 }],
+          },
+        },
+        "early",
+        { event: "check_run" },
+      )
+    ).status,
+  ).toBe(202);
+  expect(await apply()).toEqual(ok(undefined));
+  const due = () =>
+    runUnit(ports, { name: "test-due", timeoutMs: 1000 }, (context) =>
+      ports.storage.run(context, REPO, takeDueRead, { now: ports.clock.now() }),
+    );
+  ports.advance(10_000);
+  expect(await due()).toEqual(ok({ target: "pull:7", kind: "pull" }));
+  expect(
+    (
+      await submit(
+        {
+          repository,
+          action: "synchronize",
+          pull_request: {
+            ...initial,
+            head: { sha: next },
+            updated_at: iso(ports.clock.now()),
+          },
+        },
+        "sync",
+      )
+    ).status,
+  ).toBe(202);
+  expect(await apply()).toEqual(ok(undefined));
+  ports.advance(10_000);
+  expect(await due()).toEqual(ok({ target: "pull:7", kind: "pull" }));
+});
+
+test("an associated check cannot supply facts for an undiscovered head", async () => {
+  harness = intakeHarness();
+  const { ports } = harness;
+  const at = ports.clock.now();
+  const { repository, pull_request: initial } = pull(at, true);
+  expect(
+    (
+      await harness.github(
+        {
+          repository,
+          check_run: {
+            id: 8,
+            head_sha: HEAD,
+            status: "completed",
+            conclusion: "failure",
+            completed_at: iso(at),
+            pull_requests: [{ number: 7 }],
+          },
+        },
+        "cold-check",
+        { event: "check_run" },
+      )
+    ).status,
+  ).toBe(202);
+  expect(await apply()).toEqual(ok(undefined));
+  const due = () =>
+    runUnit(ports, { name: "test-due", timeoutMs: 1000 }, (context) =>
+      ports.storage.run(context, REPO, takeDueRead, { now: ports.clock.now() }),
+    );
+  ports.advance(10_000);
+  expect(await due()).toEqual(ok({ target: "pull:7", kind: "pull" }));
+  const next = "c".repeat(40);
+  expect(
+    (
+      await harness.github(
+        {
+          repository,
+          action: "synchronize",
+          pull_request: {
+            ...initial,
+            head: { sha: next },
+            updated_at: iso(ports.clock.now()),
+          },
+        },
+        "sync",
+        { event: "pull_request" },
+      )
+    ).status,
+  ).toBe(202);
+  expect(await apply()).toEqual(ok(undefined));
+  const copied = await world(REPO, ["pull:7"]);
+  expect(copied.ok && copied.value[0]?.facts["check:8"]).toBeUndefined();
+  ports.advance(10_000);
+  expect(await due()).toEqual(ok({ target: "pull:7", kind: "pull" }));
 });

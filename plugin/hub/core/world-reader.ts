@@ -16,6 +16,7 @@ import {
   checkFact,
   labelFact,
   pendingReview,
+  linearIssueId,
   linearWrite,
   pullWrite,
   record,
@@ -479,7 +480,7 @@ export function worldReader(
       // A repository inventory discovers and updates pulls but does not confirm
       // their independent checks and review facts; their target reads do that.
       if (!openPulls.has(number))
-        writes.push({ ...write, markOnHeadChange: true });
+        writes.push({ ...write, markOnHeadChange: "discovered" });
       openPulls.add(number);
     }
     return ok({
@@ -505,8 +506,8 @@ export function worldReader(
     context: UnitContext,
     target: string,
   ): Promise<OutboundOutcome<WorldReadAnswer>> {
-    const id = /^linear:([A-Za-z0-9-]+)$/.exec(target)?.[1];
-    if (id === undefined)
+    const id = linearIssueId(target.slice("linear:".length));
+    if (id === null || target !== issueTarget(id))
       return invalid("the hub's Linear issue target is invalid");
     const version = ports.clock.now();
     const answer = await graphql(
@@ -517,8 +518,8 @@ export function worldReader(
       LINEAR_ISSUE,
       { id },
     );
-    if (!answer.ok && answer.failure.code !== "not-found") return answer;
-    const issue = answer.ok ? record(answer.value.body)?.issue : null;
+    if (!answer.ok) return answer;
+    const issue = record(answer.value.body)?.issue;
     if (issue === null) {
       return ok({
         writes: [
@@ -532,6 +533,10 @@ export function worldReader(
         notModified: false,
       });
     }
+    if (linearIssueId(record(issue)?.id) !== id)
+      return invalid(
+        "the hub's Linear issue answer does not match the requested issue",
+      );
     const write = linearWrite(target, issue, queues);
     return write === null
       ? invalid("the hub's Linear issue answer lacks its queue or version")
@@ -572,12 +577,14 @@ export function worldReader(
       const result = connection(record(answer.value.body)?.issues);
       if (!result.ok) return result;
       const writes: TargetWrite[] = [];
+      const seen = new Set<string>();
       for (const item of result.value.nodes) {
-        const id = record(item)?.id;
-        if (typeof id !== "string" || id === "")
+        const id = linearIssueId(record(item)?.id);
+        if (id === null || seen.has(id))
           return invalid(
-            "the hub's Linear inventory contains an issue without its id",
+            "the hub's Linear inventory contains an issue without a unique UUID",
           );
+        seen.add(id);
         const write = linearWrite(issueTarget(id), item, queues);
         if (write === null || write.placement?.scope !== team)
           return invalid(

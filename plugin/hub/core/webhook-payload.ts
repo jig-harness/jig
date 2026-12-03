@@ -11,6 +11,7 @@ import {
   repositoryPartition,
 } from "./partitions.ts";
 import type { GitHubReadHint } from "./webhook-operations.ts";
+import { linearIssueId } from "./world-facts.ts";
 
 /** A parsed JSON object's fields. */
 export type Payload = Readonly<Record<string, unknown>>;
@@ -136,12 +137,16 @@ function teamOf(issue: Payload | null): string | null {
 export function linearSubject(payload: Payload): LinearSubject {
   const data = record(payload.data);
   if (payload.type === "Issue")
-    return { issue: text(data?.id), team: teamOf(data) };
+    return { issue: webhookIssueId(data?.id), team: teamOf(data) };
   const issue = record(data?.issue);
   return {
-    issue: text(data?.issueId) ?? text(issue?.id),
+    issue: webhookIssueId(data?.issueId) ?? webhookIssueId(issue?.id),
     team: teamOf(issue),
   };
+}
+
+function webhookIssueId(value: unknown): string | null {
+  return linearIssueId(value) ?? text(value);
 }
 
 /** The delivery's own time, epoch milliseconds, as Linear writes it in `webhookTimestamp`. */

@@ -10,10 +10,33 @@ import { httpTransport } from "../../skills/do-item/scripts/lib/tracker/linear-t
 import type { OutboundPort } from "../core/outbound.ts";
 import { exposure } from "./settings.ts";
 
+function applicationToken(path: string, uid: number) {
+  const token = attempt(
+    "unauthorized",
+    "cannot read the hub's Linear application token",
+    () => {
+      const stat = lstatSync(path);
+      if (!stat.isFile() || exposure(stat, { uid }, 0o600) !== null) return "";
+      return readFileSync(path, "utf8").trim();
+    },
+  );
+  if (!token.ok || token.value === "" || /\s/.test(token.value))
+    return {
+      ok: false as const,
+      failure: outboundFailure(
+        "unauthorized",
+        "the hub's Linear application token file must hold one token and be readable by the hub user alone",
+        token.ok ? {} : { cause: token.failure.cause },
+      ),
+    };
+  return token;
+}
+
 export function linearAppOutbound(
   path: string | undefined,
   uid: number | undefined,
   ledger: string,
+  fetchImpl: typeof fetch = fetch,
 ): OutboundPort {
   const governor = budgetGovernorWith(sqliteBudgetStore(ledger), {
     share: () => 0.95,
@@ -55,27 +78,11 @@ export function linearAppOutbound(
             "no Linear GraphQL query and variables were given",
           ),
         };
-      const token = attempt(
-        "unauthorized",
-        "cannot read the hub's Linear application token",
-        () => {
-          const stat = lstatSync(path);
-          if (!stat.isFile() || exposure(stat, { uid }, 0o600) !== null)
-            return "";
-          return readFileSync(path, "utf8").trim();
-        },
-      );
-      if (!token.ok || token.value === "" || /\s/.test(token.value))
-        return {
-          ok: false,
-          failure: outboundFailure(
-            "unauthorized",
-            "the hub's Linear application token file must hold one token and be readable by the hub user alone",
-          ),
-        };
+      const token = applicationToken(path, uid);
+      if (!token.ok) return token;
       const transport = httpTransport(
         `Bearer ${token.value}`,
-        fetch,
+        fetchImpl,
         governor,
         {
           record: (event) =>
