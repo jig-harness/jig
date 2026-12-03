@@ -505,7 +505,7 @@ describe("OpenCode's printed events", () => {
     const collector = openCodeUsageCollector();
     collector.write(`${stepFinish(completeTokens(1, 1), 0.5)}\n`);
     collector.write(
-      `${event("text", { part: { text: "x".repeat(2 * 1024 * 1024) } })},"type":"step_finish"}\n`,
+      `${event("text", { part: { text: "x".repeat(2 * 1024 * 1024) } }).slice(0, -1)},"type":"step_finish"}\n`,
     );
     expect(collector.finish()).toBeNull();
   });
@@ -513,9 +513,18 @@ describe("OpenCode's printed events", () => {
   it("leaves usage unknown when a later type field crosses output chunks", () => {
     const collector = openCodeUsageCollector();
     collector.write(`${stepFinish(completeTokens(1, 1), 0.5)}\n`);
-    const long = `${event("text", { part: { text: "x".repeat(2 * 1024 * 1024) } })},"ty`;
+    const long = `${event("text", { part: { text: "x".repeat(2 * 1024 * 1024) } }).slice(0, -1)},"ty`;
     collector.write(long);
     collector.write('pe":"step_finish"}\n');
+    expect(collector.finish()).toBeNull();
+  });
+
+  it("leaves usage unknown when the retained opening has duplicate type fields", () => {
+    const collector = openCodeUsageCollector();
+    collector.write(`${stepFinish(completeTokens(1, 1), 0.5)}\n`);
+    collector.write(
+      `{"type":"text","\\u0074ype":"step_finish","part":{"text":"${"x".repeat(2 * 1024 * 1024)}"}}\n`,
+    );
     expect(collector.finish()).toBeNull();
   });
 

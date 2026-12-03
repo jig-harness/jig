@@ -118,18 +118,61 @@ function stepUsage(
 const LINE_CHARS = 1024 * 1024;
 /** How much of an overlong line's opening is kept to name its type. */
 const HEAD_CHARS = 256;
-/** Enough trailing text to recognise a `"type":` token split between output chunks. */
-const TYPE_TAIL_CHARS = 16;
-const TYPE_FIELD = /"type"\s*:/;
-/** Whether text contains a later type field, retaining only enough context for a split token. */
-function laterType(
-  text: string,
-  tail: string,
-): { found: boolean; tail: string } {
-  const combined = `${tail}${text}`;
+/** Counts top-level `type` fields while an oversized JSON line is discarded. */
+function topLevelTypes() {
+  let depth = 0;
+  let expectingKey = false;
+  let inString = false;
+  let candidate = false;
+  let string = "";
+  let escaped = false;
+  let count = 0;
+
   return {
-    found: TYPE_FIELD.test(combined),
-    tail: combined.slice(-TYPE_TAIL_CHARS),
+    write(text: string) {
+      for (const character of text) {
+        if (inString) {
+          if (candidate) string += character;
+          if (escaped) {
+            escaped = false;
+            continue;
+          }
+          if (character === "\\") {
+            escaped = true;
+            continue;
+          }
+          if (character !== '"') continue;
+          if (candidate) {
+            try {
+              if (JSON.parse(string) === "type") count++;
+            } catch {
+              // An incomplete or invalid field cannot prove a duplicate.
+            }
+          }
+          inString = false;
+          candidate = false;
+          string = "";
+          continue;
+        }
+        if (character === "{") {
+          depth++;
+          if (depth === 1) expectingKey = true;
+        } else if (character === "}") {
+          if (depth === 1) expectingKey = false;
+          depth--;
+        } else if (character === "," && depth === 1) {
+          expectingKey = true;
+        } else if (character === '"') {
+          inString = true;
+          candidate = depth === 1 && expectingKey;
+          string = candidate ? character : "";
+          expectingKey = false;
+        }
+      }
+    },
+    duplicated() {
+      return count > 1;
+    },
   };
 }
 /** Whether an event line too long to hold could carry usage or a refusal; a line that is not JSON carries neither. */
@@ -152,8 +195,7 @@ export function openCodeUsageCollector() {
   let remainder = "";
   // The opening of an overlong line being skipped to its end; `null` when none is.
   let skipping: string | null = null;
-  let skippedDuplicateType = false;
-  let skippedTypeTail = "";
+  let skippedTypes: ReturnType<typeof topLevelTypes> | null = null;
   let refusal: ProviderRefusal | null = null;
 
   const overlong = (head: string) => {
@@ -189,37 +231,28 @@ export function openCodeUsageCollector() {
       if (skipping !== null) {
         const end = text.indexOf("\n");
         const skipped = end === -1 ? text : text.slice(0, end);
-        const later = laterType(skipped, skippedTypeTail);
-        skippedTypeTail = later.tail;
-        if (later.found) skippedDuplicateType = true;
+        skippedTypes?.write(skipped);
         if (end === -1) return;
-        if (skippedDuplicateType) readable = false;
+        if (skippedTypes?.duplicated()) readable = false;
         else overlong(skipping);
         skipping = null;
-        skippedDuplicateType = false;
-        skippedTypeTail = "";
+        skippedTypes = null;
         text = text.slice(end + 1);
       }
       const lines = `${remainder}${text}`.split("\n");
       remainder = lines.pop() ?? "";
       for (const line of lines)
         if (line.length > LINE_CHARS) {
-          if (
-            laterType(
-              line.slice(HEAD_CHARS),
-              line.slice(HEAD_CHARS - TYPE_TAIL_CHARS),
-            ).found
-          )
-            readable = false;
+          const types = topLevelTypes();
+          types.write(line);
+          if (types.duplicated()) readable = false;
           else overlong(line.slice(0, HEAD_CHARS));
         } else read(line);
       if (remainder.length > LINE_CHARS) {
         skipping = remainder.slice(0, HEAD_CHARS);
-        // The delimiter may start immediately before this chunk crossed the
-        // retention bound, so retain its suffix rather than only the head.
-        skippedTypeTail = remainder.slice(-TYPE_TAIL_CHARS);
+        skippedTypes = topLevelTypes();
+        skippedTypes.write(remainder);
         remainder = "";
-        skippedDuplicateType = false;
       }
     },
     /** How many characters of an unfinished line it holds. */
@@ -228,11 +261,11 @@ export function openCodeUsageCollector() {
     },
     finish(): HarnessUsage | null {
       if (skipping !== null) {
-        if (skippedDuplicateType) readable = false;
+        if (skippedTypes?.duplicated()) readable = false;
         else overlong(skipping);
       } else if (remainder !== "") read(remainder);
       skipping = null;
-      skippedTypeTail = "";
+      skippedTypes = null;
       return steps === 0 || !complete || !readable
         ? null
         : {

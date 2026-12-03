@@ -9,6 +9,9 @@ release: patch
   skips a longer one to its end, leaving the pass's usage unknown only when
   that line is a finished step, an error or an event whose type it cannot
   name. **Consumer action:** none.
+- The OpenCode usage collector treats an oversized JSON event with duplicate
+  top-level event types as unreadable, including duplicate fields encoded in
+  its retained opening. **Consumer action:** none.
 - A `Question:` in an OpenCode text event longer than 64 KiB reaches the
   dispatcher: it is read from the part of the event's text the held opening
   carries, leaving out the line the cut falls in, where the event was
