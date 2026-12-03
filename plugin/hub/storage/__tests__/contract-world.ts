@@ -10,11 +10,13 @@ import { trimExpired } from "../../core/operations.ts";
 import { hostPartition, repositoryPartition } from "../../core/partitions.ts";
 import type { StorageOperation, StoragePort } from "../../core/storage.ts";
 import type { UnitContext } from "../../core/unit.ts";
+import { admitDelivery } from "../../core/webhook-operations.ts";
 import {
   noteDriveReports,
   readDriveReports,
   readUnapplied,
   readWorldTargets,
+  removeUnswept,
   takeDueRead,
   type TargetWrite,
   takeWorldRate,
@@ -107,14 +109,28 @@ export const WORLD_SAMPLES: Record<string, readonly WorldSample[]> = {
   takeWorldRate: sample({ key: "host", windowAt: T0, cap: 30 }, []),
 };
 
-/** The plan of a trim of the windowed counts. */
-export const WORLD_TRIM_SAMPLES: readonly WorldSample[] = sample(
-  { table: "world_rates", column: "window_at", before: T0, limit: 100 },
-  [
-    "world_rates USING INDEX world_rates_window (partition=? AND window_at<?)",
-    "world_rates USING INTEGER PRIMARY KEY (rowid=?)",
-  ],
-);
+/** The plans of a trim of the windowed counts and of closed work. */
+export const WORLD_TRIM_SAMPLES: readonly WorldSample[] = [
+  ...sample(
+    { table: "world_rates", column: "window_at", before: T0, limit: 100 },
+    [
+      "world_rates USING INDEX world_rates_window (partition=? AND window_at<?)",
+      "world_rates USING INTEGER PRIMARY KEY (rowid=?)",
+    ],
+  ),
+  ...sample(
+    { table: "world_targets", column: "closed_at", before: T0, limit: 100 },
+    [
+      FACTS_KEY,
+      TARGET_KEY,
+      // The expired targets, once for the facts and once for the targets.
+      ...times(
+        2,
+        "world_targets USING INDEX world_targets_closed (partition=? AND closed_at<?)",
+      ),
+    ],
+  ),
+];
 
 /** Registers the world view's behaviour tests against stores `store` gives. */
 export function worldContract(
@@ -222,6 +238,112 @@ export function worldContract(
         "check:kept",
         "check:new",
       ]);
+    });
+
+    test("a delayed delivery cannot bring back a fact a read dropped", async () => {
+      const { write, held, run } = opened();
+      await write({ facts: [fact("check:a", "ok", 1)] });
+      await write(
+        { facts: [], replaces: ["check:"] },
+        { now: T0 + 30, readAt: T0 + 10 },
+      );
+      await write({ facts: [fact("check:a", "ok", 1)] });
+      expect((await held())?.facts).toEqual({});
+      expect(await run(takeDueRead, { now: T0 + 20_000 })).toBeNull();
+      // Newer than the dropped version, but not than the read: only a read can say.
+      expect(await write({ facts: [fact("check:a", "no", 2)] })).toEqual({
+        changed: [],
+        conflicts: ["pull:1"],
+      });
+      await write({ facts: [fact("check:a", "again", T0 + 40)] });
+      expect((await held())?.facts["check:a"]?.value).toBe("again");
+    });
+
+    test("a later read brings back a dropped fact, and an earlier one does not", async () => {
+      const { write, held } = opened();
+      await write({ facts: [fact("check:a", "ok", 1)] });
+      await write(
+        { facts: [], replaces: ["check:"] },
+        { now: T0 + 30, readAt: T0 + 10 },
+      );
+      const listed = { facts: [fact("check:a", "ok", 1)] };
+      await write(listed, { now: T0 + 40, readAt: T0 + 5 });
+      expect((await held())?.facts).toEqual({});
+      await write(listed, { now: T0 + 60, readAt: T0 + 50 });
+      expect((await held())?.facts["check:a"]?.value).toBe("ok");
+    });
+
+    test("a read that missed a newer fact does not confirm its target", async () => {
+      const { write, held, run } = opened();
+      await write({ facts: [fact("check:new", "ok", 3)] }, { now: T0 + 20 });
+      await write(
+        { facts: [], replaces: ["check:"] },
+        { now: T0 + 30, readAt: T0 + 10 },
+      );
+      expect((await held())?.confirmedAt).toBeNull();
+      expect(await run(takeDueRead, { now: T0 + 20_000 })).not.toBeNull();
+    });
+
+    test("a sweep keeps an issue written or placed since it began", async () => {
+      const { write, run } = opened();
+      const issue = (target: string, scope: string, version: number) => ({
+        target,
+        kind: "linear" as const,
+        placement: { departed: false, scope, version },
+      });
+      await write(issue("linear:gone", "ENG", 1));
+      await write(issue("linear:moved", "OPS", 1));
+      await write(issue("linear:moved", "ENG", 2), { now: T0 + 20 });
+      await write(issue("linear:new", "ENG", 1), { now: T0 + 20 });
+      expect(
+        await run(removeUnswept, { scope: "ENG", before: T0 + 10 }),
+      ).toEqual({ removed: ["linear:gone"] });
+    });
+
+    test("closed work is trimmed from its closing, and reopened work is not", async () => {
+      const { write, held, run } = opened();
+      const trim = (before: number) =>
+        run(trimExpired, {
+          table: "world_targets",
+          column: "closed_at",
+          before,
+          limit: 10,
+        });
+      await write({
+        facts: [fact("state", "closed", 1)],
+        open: { value: false, version: T0 },
+      });
+      await write({ open: { value: false, version: T0 + 50 } });
+      await write({ target: "pull:2", open: { value: false, version: T0 } });
+      await write({ target: "pull:2", open: { value: true, version: T0 + 1 } });
+      expect(await trim(T0)).toEqual({ deleted: 0 });
+      expect(await trim(T0 + 1)).toEqual({ deleted: 1 });
+      expect(await held()).toBeUndefined();
+      expect(await run(readWorldTargets, { targets: ["pull:2"] })).toHaveLength(
+        1,
+      );
+    });
+
+    test("an unapplied body outlives its delivery's retention", async () => {
+      const { run } = opened();
+      await run(admitDelivery, {
+        source: "github",
+        deliveryId: "kept",
+        event: "check_run",
+        bodyHash: "h",
+        body: "{}",
+        bodyBudget: 1_000,
+        receivedAt: T0,
+      });
+      expect(
+        await run(trimExpired, {
+          table: "webhook_deliveries",
+          column: "received_at",
+          before: T0 + 1,
+          limit: 10,
+        }),
+      ).toEqual({ deleted: 0 });
+      expect(await run(readUnapplied, { limit: 1 })).toHaveLength(1);
     });
 
     test("a departure clears the facts, and only a newer placement brings them back", async () => {

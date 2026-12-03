@@ -98,7 +98,13 @@ function flagStatements(
     updates.push(
       db
         .update(worldTargets)
-        .set({ open: open.value ? 1 : 0, openVersion: open.version })
+        .set({
+          open: open.value ? 1 : 0,
+          openVersion: open.version,
+          closedAt: open.value
+            ? null
+            : sql`coalesce(${worldTargets.closedAt}, ${open.version})`,
+        })
         .where(where(worldTargets.openVersion, open.version))
         .prepare(),
     );
@@ -128,11 +134,16 @@ function flagStatements(
   return updates;
 }
 
-/** The delete of the facts a read no longer lists under the prefixes it lists in full. */
+/**
+ * Clears the facts a read no longer lists under the prefixes it lists in
+ * full, keeping each one's row and version as what a delayed delivery is
+ * compared with.
+ */
 function dropStatement(
   db: HubDatabase,
   partition: string,
   write: TargetWrite,
+  now: number,
   readAt: number,
 ) {
   const prefixes = (write.replaces ?? []).map(
@@ -142,11 +153,18 @@ function dropStatement(
   if (prefixes.length === 0) return null;
   const kept = write.facts.map((fact) => fact.fact);
   return db
-    .delete(worldFacts)
+    .update(worldFacts)
+    .set({
+      value: null,
+      droppedAt: readAt,
+      copiedAt: now,
+      confirmedAt: readAt,
+    })
     .where(
       and(
         eq(worldFacts.partition, partition),
         eq(worldFacts.target, write.target),
+        isNull(worldFacts.droppedAt),
         // What the copy wrote since the read began, the read cannot unlist.
         lt(worldFacts.copiedAt, readAt),
         or(...prefixes),
@@ -158,7 +176,6 @@ function dropStatement(
             )})`,
       ),
     )
-    .returning({ fact: worldFacts.fact })
     .prepare();
 }
 
@@ -180,6 +197,7 @@ function targetStatements(
       value: stored(fact.value),
       version: fact.version,
       copiedAt: now,
+      droppedAt: null,
     };
     const confirmed = read === null ? {} : { confirmedAt: read.at };
     return db
@@ -224,26 +242,33 @@ function targetStatements(
       .prepare(),
     flags: flagStatements(db, partition, write, read !== null),
     placed: db
-      .select({ departed: worldTargets.departed })
+      .select({
+        departed: worldTargets.departed,
+        scope: worldTargets.scope,
+        version: worldTargets.placementVersion,
+      })
       .from(worldTargets)
       .where(ofTarget(partition, target))
       .prepare(),
     purge: db
       .delete(worldFacts)
       .where(facts)
-      .returning({ fact: worldFacts.fact })
+      .returning({ fact: worldFacts.fact, droppedAt: worldFacts.droppedAt })
       .prepare(),
     held: db
       .select({
         fact: worldFacts.fact,
         value: worldFacts.value,
         version: worldFacts.version,
+        copiedAt: worldFacts.copiedAt,
+        droppedAt: worldFacts.droppedAt,
       })
       .from(worldFacts)
       .where(facts)
       .prepare(),
     puts: write.facts.map(put),
-    drop: read === null ? null : dropStatement(db, partition, write, read.at),
+    drop:
+      read === null ? null : dropStatement(db, partition, write, now, read.at),
     confirmed: read === null ? null : stamp({ confirmedAt: read.at }),
     swept: read?.swept ? stamp({ sweptAt: read.at }) : null,
     copied: stamp({ copiedAt: now }),
@@ -260,62 +285,132 @@ function targetStatements(
 
 type TargetStatements = ReturnType<typeof targetStatements>;
 
+type HeldRow = ReturnType<TargetStatements["held"]["all"]>[number];
+
+/**
+ * Why a write's fact may not go over the held one: the held one is newer
+ * (`stale`), or the two cannot be ordered and only a read can say
+ * (`unplaced`); `old` is a delivery there is nothing to learn from, and null
+ * lets the fact in. A dropped fact is held as of the read that dropped it: a
+ * later read brings it back, and a delivery only with a version after it.
+ */
+function refusal(
+  was: HeldRow,
+  fact: FactWrite,
+  readAt: number | null,
+): "stale" | "unplaced" | "old" | null {
+  if (was.droppedAt !== null) {
+    if (readAt !== null) return readAt < was.droppedAt ? "stale" : null;
+    if (fact.version > was.droppedAt) return null;
+    return fact.version > was.version ? "unplaced" : "old";
+  }
+  if (fact.version < was.version) return "stale";
+  if (readAt !== null || fact.version > was.version) return null;
+  return was.value === stored(fact.value) ? "old" : "unplaced";
+}
+
 /**
  * Puts each fact the write may place over the held one: which values moved,
- * whether a delivery met another value at its version, and whether the copy
- * holds a fact newer than the write's.
+ * whether a delivery met what it cannot be ordered against, and whether the
+ * copy holds a fact newer than the write's.
  */
 function putFacts(
   statements: TargetStatements,
+  held: ReadonlyMap<string, HeldRow>,
   write: TargetWrite,
-  read: boolean,
+  readAt: number | null,
 ) {
-  const held = new Map(
-    statements.held.all().map((row) => [row.fact, row] as const),
-  );
   const changed: string[] = [];
   let conflict = false;
   let stale = false;
   write.facts.forEach((fact, at) => {
     const was = held.get(fact.fact);
-    const moves = was === undefined || was.value !== stored(fact.value);
-    if (was !== undefined && fact.version < was.version) {
-      stale = true;
+    const refused = was === undefined ? null : refusal(was, fact, readAt);
+    if (refused !== null) {
+      stale ||= refused === "stale";
+      conflict ||= refused === "unplaced";
       return;
     }
-    if (!read && was !== undefined && fact.version === was.version) {
-      conflict ||= moves;
-      return;
-    }
-    if (moves) changed.push(fact.fact);
+    if (was === undefined || was.value !== stored(fact.value))
+      changed.push(fact.fact);
     statements.puts[at]?.run();
   });
   return { changed, conflict, stale };
+}
+
+/**
+ * Drops what a read no longer lists under the prefixes it lists in full:
+ * which values that cleared, and whether the copy holds a fact there,
+ * written since the read began, that the read never saw.
+ */
+function dropUnlisted(
+  statements: TargetStatements,
+  held: ReadonlyMap<string, HeldRow>,
+  write: TargetWrite,
+  readAt: number,
+) {
+  const named = new Set(write.facts.map((fact) => fact.fact));
+  const unlisted = [...held.values()].filter(
+    (row) =>
+      row.droppedAt === null &&
+      !named.has(row.fact) &&
+      (write.replaces ?? []).some((prefix) => row.fact.startsWith(prefix)),
+  );
+  statements.drop?.run();
+  return {
+    changed: unlisted
+      .filter((row) => row.copiedAt < readAt && row.value !== null)
+      .map((row) => row.fact),
+    stale: unlisted.some((row) => row.copiedAt >= readAt),
+  };
+}
+
+/** The facts of a target that did not depart: the puts, then a read's drops. */
+function placeFacts(
+  statements: TargetStatements,
+  write: TargetWrite,
+  readAt: number | null,
+) {
+  const held = new Map(
+    statements.held.all().map((row) => [row.fact, row] as const),
+  );
+  const put = putFacts(statements, held, write, readAt);
+  if (readAt === null) return put;
+  const dropped = dropUnlisted(statements, held, write, readAt);
+  return {
+    changed: [...put.changed, ...dropped.changed],
+    conflict: put.conflict,
+    stale: put.stale || dropped.stale,
+  };
 }
 
 /** Runs one target's write: which facts moved, and whether it met a conflict. */
 function runTarget(
   statements: TargetStatements,
   write: TargetWrite,
+  readAt: number | null,
 ): { changed: string[]; conflict: boolean } {
-  const read = statements.confirmed !== null;
   statements.ensure.run();
+  const was = statements.placed.all()[0];
   for (const flag of statements.flags) flag.run();
-  const departed = statements.placed.all()[0]?.departed === 1;
-  const placed = departed
-    ? {
-        changed: statements.purge.all().map((row) => row.fact),
-        conflict: false,
-        stale: false,
-      }
-    : putFacts(statements, write, read);
-  const { changed, conflict, stale } = placed;
-  if (!departed)
-    for (const row of statements.drop?.all() ?? []) changed.push(row.fact);
+  const now = statements.placed.all()[0];
+  const moved = was?.version !== now?.version || was?.scope !== now?.scope;
+  const { changed, conflict, stale } =
+    now?.departed === 1
+      ? {
+          changed: statements.purge
+            .all()
+            .filter((row) => row.droppedAt === null)
+            .map((row) => row.fact),
+          conflict: false,
+          stale: false,
+        }
+      : placeFacts(statements, write, readAt);
   if (!stale) statements.confirmed?.run();
   statements.swept?.run();
-  if (changed.length > 0) statements.copied.run();
-  if (write.mark === true || conflict || (read && stale)) statements.mark.run();
+  if (changed.length > 0 || moved) statements.copied.run();
+  if (write.mark === true || conflict || (readAt !== null && stale))
+    statements.mark.run();
   return { changed, conflict };
 }
 
@@ -387,7 +482,7 @@ const writeWorldImpl = implement(
         const conflicts: string[] = [];
         prepared.forEach((statements, at) => {
           const write = writes[at] as TargetWrite;
-          const result = runTarget(statements, write);
+          const result = runTarget(statements, write, read?.at ?? null);
           if (result.changed.length > 0)
             changed.push({ target: write.target, facts: result.changed });
           if (result.conflict) conflicts.push(write.target);
@@ -637,6 +732,8 @@ const removeUnsweptImpl = implement(
       eq(worldTargets.kind, "linear"),
       eq(worldTargets.scope, scope),
       or(isNull(worldTargets.sweptAt), lt(worldTargets.sweptAt, before)),
+      // One written or placed since the inventory began may be newer than it.
+      lt(worldTargets.copiedAt, before),
     );
     const facts = db
       .delete(worldFacts)
@@ -704,7 +801,7 @@ const readWorldTargetsImpl = implement(
           });
         for (const fact of facts.all()) {
           const target = held.get(fact.target);
-          if (target === undefined) continue;
+          if (target === undefined || fact.droppedAt !== null) continue;
           (target.facts as Record<string, unknown>)[fact.fact] = {
             value: fact.value === null ? null : JSON.parse(fact.value),
             version: fact.version,
@@ -745,6 +842,55 @@ const takeWorldRateImpl = implement(
     });
   },
 );
+
+/**
+ * Deletes at most `limit` targets whose work closed before `before`, oldest
+ * first, with their facts: `trimExpired` of `world_targets.closed_at`.
+ */
+export function trimClosedWork(
+  db: HubDatabase,
+  partition: string,
+  before: number,
+  limit: number,
+) {
+  const expired = db
+    .select({ target: worldTargets.target })
+    .from(worldTargets)
+    .where(
+      and(
+        eq(worldTargets.partition, partition),
+        lt(worldTargets.closedAt, before),
+      ),
+    )
+    .orderBy(worldTargets.closedAt, worldTargets.target)
+    .limit(limit);
+  const facts = db
+    .delete(worldFacts)
+    .where(
+      and(
+        eq(worldFacts.partition, partition),
+        inArray(worldFacts.target, expired),
+      ),
+    )
+    .prepare();
+  const targets = db
+    .delete(worldTargets)
+    .where(
+      and(
+        eq(worldTargets.partition, partition),
+        inArray(worldTargets.target, expired),
+      ),
+    )
+    .returning({ target: worldTargets.target })
+    .prepare();
+  return ok({
+    statements: [facts, targets],
+    run: () => {
+      facts.run();
+      return { deleted: targets.all().length };
+    },
+  });
+}
 
 /** The world view's implementations. */
 export const WORLD_IMPLEMENTATIONS = [

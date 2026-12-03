@@ -368,6 +368,10 @@ export const WEBHOOK_TRIMMABLE = {
     table: webhookDeliveries,
     partition: webhookDeliveries.partition,
     columns: { received_at: webhookDeliveries.receivedAt },
+    // Applying a body needs its delivery's event, so the row stays with it.
+    only: {
+      received_at: sql`not exists (select 1 from ${webhookBodies} where ${webhookBodies.partition} = ${webhookDeliveries.partition} and ${webhookBodies.source} = ${webhookDeliveries.source} and ${webhookBodies.deliveryId} = ${webhookDeliveries.deliveryId} and ${webhookBodies.appliedAt} is null and ${webhookBodies.body} is not null)`,
+    },
   },
   webhook_bodies: {
     table: webhookBodies,

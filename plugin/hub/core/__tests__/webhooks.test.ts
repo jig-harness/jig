@@ -339,8 +339,10 @@ describe("Linear", () => {
         { job: TRIM_JOB, dueAt: 0 },
       ),
     ).toEqual(ok(undefined));
-    // The delivery's row is trimmed; its body, never applied, stays.
-    expect(harness.rows("webhook_deliveries")).toEqual([]);
+    // Its body, never applied, stays, and the delivery's row with it.
+    expect(
+      harness.rows("webhook_deliveries").map((row) => row.delivery_id),
+    ).toEqual(["l-1"]);
     const moved = await harness.linear(issue("OPS", 3), "l-2");
     expect(moved.body.outcome).toBe("departure");
     expect(

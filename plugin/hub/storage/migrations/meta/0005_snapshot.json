@@ -1,7 +1,7 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "2e024654-3555-4387-b3ab-b2b7239b25a2",
+  "id": "82d3026b-05e1-4def-9ab2-54ff74c87276",
   "prevId": "54dc0f16-a3a3-4190-97c5-b46f66fd3b98",
   "tables": {
     "admitted_deliveries": {
@@ -1047,6 +1047,13 @@
           "primaryKey": false,
           "notNull": false,
           "autoincrement": false
+        },
+        "dropped_at": {
+          "name": "dropped_at",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
         }
       },
       "indexes": {},
@@ -1237,6 +1244,13 @@
           "primaryKey": false,
           "notNull": false,
           "autoincrement": false
+        },
+        "closed_at": {
+          "name": "closed_at",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
         }
       },
       "indexes": {
@@ -1250,6 +1264,12 @@
           "name": "world_targets_scope",
           "columns": ["partition", "kind", "scope", "swept_at"],
           "isUnique": false
+        },
+        "world_targets_closed": {
+          "name": "world_targets_closed",
+          "columns": ["partition", "closed_at"],
+          "isUnique": false,
+          "where": "\"world_targets\".\"closed_at\" is not null"
         }
       },
       "foreignKeys": {},

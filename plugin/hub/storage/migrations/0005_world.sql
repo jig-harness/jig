@@ -6,6 +6,7 @@ CREATE TABLE `world_facts` (
 	`version` integer NOT NULL,
 	`copied_at` integer NOT NULL,
 	`confirmed_at` integer,
+	`dropped_at` integer,
 	PRIMARY KEY(`partition`, `target`, `fact`)
 );
 --> statement-breakpoint
@@ -37,9 +38,11 @@ CREATE TABLE `world_targets` (
 	`copied_at` integer NOT NULL,
 	`confirmed_at` integer,
 	`swept_at` integer,
+	`closed_at` integer,
 	PRIMARY KEY(`partition`, `target`)
 );
 --> statement-breakpoint
 CREATE INDEX `world_targets_due` ON `world_targets` (`partition`,`read_due_at`) WHERE "world_targets"."read_due_at" is not null;--> statement-breakpoint
 CREATE INDEX `world_targets_scope` ON `world_targets` (`partition`,`kind`,`scope`,`swept_at`);--> statement-breakpoint
+CREATE INDEX `world_targets_closed` ON `world_targets` (`partition`,`closed_at`) WHERE "world_targets"."closed_at" is not null;--> statement-breakpoint
 CREATE INDEX `hub_reports_kind_time` ON `hub_reports` (`partition`,`kind`,`reported_at`) WHERE "hub_reports"."body" is not null;

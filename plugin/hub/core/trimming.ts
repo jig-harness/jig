@@ -100,6 +100,7 @@ const RETENTION_RULES: readonly RetentionRule[] = [
     keepMs: 7 * DAY_MS,
     partitionKind: "host",
   },
+  // The row of a delivery whose body is not applied yet stays with it.
   {
     table: "webhook_deliveries",
     column: "received_at",
@@ -129,6 +130,11 @@ const RETENTION_RULES: readonly RetentionRule[] = [
     table: "webhook_rates",
     column: "second_at",
     keepMs: RETENTION.webhookRate,
+  },
+  {
+    table: "world_targets",
+    column: "closed_at",
+    keepMs: RETENTION.closedWorkFacts,
   },
   {
     table: "world_rates",

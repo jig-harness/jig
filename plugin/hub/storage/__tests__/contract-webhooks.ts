@@ -21,6 +21,7 @@ import {
 } from "../../core/partitions.ts";
 import type { StoragePort } from "../../core/storage.ts";
 import type { UnitContext } from "../../core/unit.ts";
+import { writeWorld } from "../../core/world-operations.ts";
 
 const P = repositoryPartition("acme/widgets");
 const T0 = 1_800_000_000_000;
@@ -38,6 +39,8 @@ const ISSUE_BODIES =
   "webhook_bodies USING INDEX webhook_bodies_issue (partition=? AND source=? AND issue=?)";
 const DELIVERY_KEY =
   "webhook_deliveries USING INDEX sqlite_autoindex_webhook_deliveries_1 (partition=? AND source=? AND delivery_id=?)";
+const DELIVERY_KEY_OF_BODY =
+  "webhook_bodies USING INDEX sqlite_autoindex_webhook_bodies_1 (partition=? AND source=? AND delivery_id=?)";
 const BODY_SIZES =
   "webhook_bodies USING INDEX webhook_bodies_size (partition=?)";
 
@@ -129,7 +132,10 @@ export const WEBHOOK_SAMPLES: Record<string, readonly WebhookSample[]> = {
   ],
 };
 
-/** The trimming samples of the webhook tables, each through its (partition, time) index. */
+/**
+ * The trimming samples of the webhook tables, each through its (partition,
+ * time) index; a delivery's trim also looks its body up.
+ */
 export const WEBHOOK_TRIM_SAMPLES: readonly WebhookSample[] = [
   ["webhook_deliveries", "received_at", "webhook_deliveries_received"],
   ["webhook_bodies", "applied_at", "webhook_bodies_applied"],
@@ -142,6 +148,7 @@ export const WEBHOOK_TRIM_SAMPLES: readonly WebhookSample[] = [
   searches: [
     `${table} USING INDEX ${index} (partition=? AND ${column}<?)`,
     `${table} USING INTEGER PRIMARY KEY (rowid=?)`,
+    ...(table === "webhook_deliveries" ? [DELIVERY_KEY_OF_BODY] : []),
   ],
 }));
 
@@ -343,8 +350,19 @@ export function webhookContract(store: () => { storage: StoragePort }): void {
           before: T0 + 1,
           limit: 10,
         });
-      // Never applied: its body stays.
+      // Never applied: its body stays, and its delivery's row with it.
       expect(value(await trim("webhook_bodies", "applied_at")).deleted).toBe(0);
+      expect(
+        value(await trim("webhook_deliveries", "received_at")).deleted,
+      ).toBe(0);
+      value(
+        await storage.run(context(), P, writeWorld, {
+          writes: [],
+          now: T0,
+          read: null,
+          applied: [DELIVERY],
+        }),
+      );
       expect(
         value(await trim("webhook_deliveries", "received_at")).deleted,
       ).toBe(1);

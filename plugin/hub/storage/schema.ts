@@ -240,7 +240,7 @@ export const webhookDeliveries = sqliteTable(
 
 /**
  * An admitted delivery's body, until it is applied and 24 hours after;
- * a body never applied stays. A row that holds no body (a departure, a
+ * a body never applied stays, and its delivery's row with it. A row that holds no body (a departure, a
  * re-read marker, a cleared body) goes with its delivery's row, 7 days
  * after its arrival, read through `webhook_bodies_bodiless`. `size` is the body's length in bytes, 0
  * when none is kept, so a partition's held bodies are summed from an
@@ -343,7 +343,9 @@ export const redriveMarks = sqliteTable(
  * gave them (0 before any). A target marked to be read is
  * read once at `read_due_at`, at most 3 times in the minute starting
  * `read_minute_at`. `confirmed_at` is when an authoritative read last
- * confirmed it, `swept_at` when the sweep last read it.
+ * confirmed it, `swept_at` when the sweep last read it. `closed_at` is
+ * when the work closed (the version of the write that first said so; null
+ * while open), which closed work's retention runs from.
  */
 export const worldTargets = sqliteTable(
   "world_targets",
@@ -366,6 +368,7 @@ export const worldTargets = sqliteTable(
     copiedAt: integer("copied_at").notNull(),
     confirmedAt: integer("confirmed_at"),
     sweptAt: integer("swept_at"),
+    closedAt: integer("closed_at"),
   },
   (table) => [
     primaryKey({ columns: [table.partition, table.target] }),
@@ -378,6 +381,9 @@ export const worldTargets = sqliteTable(
       table.scope,
       table.sweptAt,
     ),
+    index("world_targets_closed")
+      .on(table.partition, table.closedAt)
+      .where(isNotNull(table.closedAt)),
   ],
 );
 
@@ -386,7 +392,9 @@ export const worldTargets = sqliteTable(
  * version its source gave it (an update time, epoch milliseconds), when
  * the hub's copy of it was last written, and when an authoritative read last
  * confirmed it; an applied delivery moves the copy, never the
- * confirmation.
+ * confirmation. A fact an authoritative read no longer lists keeps its row
+ * and version, its value cleared and `dropped_at` the time that read began,
+ * so a delayed delivery cannot bring it back.
  */
 export const worldFacts = sqliteTable(
   "world_facts",
@@ -398,6 +406,7 @@ export const worldFacts = sqliteTable(
     version: integer("version").notNull(),
     copiedAt: integer("copied_at").notNull(),
     confirmedAt: integer("confirmed_at"),
+    droppedAt: integer("dropped_at"),
   },
   (table) => [
     primaryKey({ columns: [table.partition, table.target, table.fact] }),
