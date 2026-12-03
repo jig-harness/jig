@@ -77,7 +77,7 @@ const NAME = "opencode";
 /** The minimum OpenCode 2.x CLI version Jig targets. */
 export const OPENCODE_MIN_VERSION = "2.4.4";
 
-/** Why an `opencode --version` result cannot enforce this harness's policy pins, if any. */
+/** Why an `opencode --version` result cannot enforce this harness's policy pins, if any: an unreadable version, one below the minimum, or another major release. */
 export function openCodeVersionProblem(output: string): string | null {
   const found =
     /\b(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?(?:\+[0-9A-Za-z.-]+)?\b/.exec(
@@ -116,6 +116,9 @@ export function openCodeVersionProblem(output: string): string | null {
         (actualPatchNumber === minimumPatchNumber && prerelease !== undefined)))
   )
     return `OpenCode ${actual.join(".")}${prerelease === undefined ? "" : `-${prerelease}`} is below the required ${OPENCODE_MIN_VERSION}`;
+  // The policy pins and inline settings are OpenCode 2.x's; another major may read them differently or not at all.
+  if (actualMajorNumber > minimumMajorNumber)
+    return `OpenCode ${actual.join(".")} is not a ${minimumMajorNumber}.x release, whose policy and configuration this harness pins (requires >= ${OPENCODE_MIN_VERSION}, < ${minimumMajorNumber + 1}.0.0)`;
   return null;
 }
 
@@ -304,8 +307,9 @@ function authIdentity(path: string, parsed: unknown): AccountIdentity {
   if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed))
     return unresolved(NAME, PROVENANCE, `${path} is not a mapping`);
   const logins = parsed as Record<string, unknown>;
+  // Code-unit order, not the locale's collation, so every host picks the same login.
   for (const provider of Object.keys(logins).sort((left, right) =>
-    left.localeCompare(right),
+    left < right ? -1 : left > right ? 1 : 0,
   )) {
     const login = loginSecret(logins[provider]);
     if (login !== null)
