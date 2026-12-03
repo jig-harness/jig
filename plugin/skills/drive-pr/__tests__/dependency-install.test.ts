@@ -114,6 +114,11 @@ function addWorkspacePackage(cwd: string, directory: string, message: string) {
   git(cwd, ["commit", "-qm", message]);
 }
 
+function expectInstalls(cwd: string, before: string, installs: unknown[]) {
+  git(cwd, ["merge", "-q", "--no-ff", "base"]);
+  expect(refresh(cwd, ["--before", before]).installs).toEqual(installs);
+}
+
 for (const rootLockChanges of [true, false])
   it(`attributes a pnpm workspace member to its root (root lock changed: ${rootLockChanges})`, () => {
     const cwd = workspaceFixture("packages:\n  - 'tools/*'\n");
@@ -128,8 +133,7 @@ for (const rootLockChanges of [true, false])
       git(cwd, ["commit", "-qam", "lock"]);
       git(cwd, ["switch", "-q", "topic"]);
     }
-    git(cwd, ["merge", "-q", "--no-ff", "base"]);
-    expect(refresh(cwd, ["--before", before]).installs).toEqual([
+    expectInstalls(cwd, before, [
       { command: "bun -e 0 -- pnpm", cwd: ".", exitCode: 0 },
     ]);
   });
@@ -146,8 +150,7 @@ for (const [workspace, manifest, expected] of [
       "tools/subpkg/package.json",
       '{"name":"changed"}',
     );
-    git(cwd, ["merge", "-q", "--no-ff", "base"]);
-    expect(refresh(cwd, ["--before", before]).installs).toEqual([
+    expectInstalls(cwd, before, [
       {
         command: expected === "." ? "bun -e 0 -- yarn" : "bun -e 0 -- bun",
         cwd: expected,
@@ -181,7 +184,6 @@ it.skipIf(
     );
     git(cwd, ["commit", "-qam", "refresh dependencies"]);
     git(cwd, ["switch", "-q", "topic"]);
-    git(cwd, ["merge", "-q", "--no-ff", "base"]);
     const bin = mkdtempSync(join(tmpdir(), "jig-install-bin-"));
     tempRoots.push(bin);
     for (const manager of ["pnpm", "bun"]) {
@@ -191,6 +193,7 @@ it.skipIf(
       );
       chmodSync(join(bin, manager), 0o755);
     }
+    git(cwd, ["merge", "-q", "--no-ff", "base"]);
     expect(
       refresh(cwd, ["--before", before], 0, {
         PATH: `${bin}:${env.PATH}`,
@@ -210,8 +213,7 @@ it.skipIf(
 it("routes a changed nested lockfile to its workspace root", () => {
   const cwd = workspaceFixture("packages:\n  - './tools//*/'\n");
   const before = baseChange(cwd, "tools/subpkg/bun.lock", "new lock");
-  git(cwd, ["merge", "-q", "--no-ff", "base"]);
-  expect(refresh(cwd, ["--before", before]).installs).toEqual([
+  expectInstalls(cwd, before, [
     { command: "bun -e 0 -- pnpm", cwd: ".", exitCode: 0 },
   ]);
 });
@@ -220,8 +222,7 @@ it("keeps a hidden package independent under a pnpm wildcard", () => {
   const cwd = workspaceFixture("packages:\n  - 'tools/*'\n");
   addWorkspacePackage(cwd, "tools/.hidden", "hidden package");
   const before = baseChange(cwd, "tools/.hidden/bun.lock", "new lock");
-  git(cwd, ["merge", "-q", "--no-ff", "base"]);
-  expect(refresh(cwd, ["--before", before]).installs).toEqual([
+  expectInstalls(cwd, before, [
     { command: "bun -e 0 -- bun", cwd: "tools/.hidden", exitCode: 0 },
   ]);
 });
@@ -230,8 +231,7 @@ it("includes the directory named before a pnpm globstar", () => {
   const cwd = workspaceFixture("packages:\n  - 'tools/**'\n");
   addWorkspacePackage(cwd, "tools", "workspace package at globstar root");
   const before = baseChange(cwd, "tools/package.json", '{"name":"tools"}');
-  git(cwd, ["merge", "-q", "--no-ff", "base"]);
-  expect(refresh(cwd, ["--before", before]).installs).toEqual([
+  expectInstalls(cwd, before, [
     { command: "bun -e 0 -- pnpm", cwd: ".", exitCode: 0 },
   ]);
 });
@@ -246,8 +246,7 @@ it("uses pnpm workspace declarations in preference to package.json", () => {
     "tools/subpkg/package.json",
     '{"name":"changed"}',
   );
-  git(cwd, ["merge", "-q", "--no-ff", "base"]);
-  expect(refresh(cwd, ["--before", before]).installs).toEqual([
+  expectInstalls(cwd, before, [
     { command: "bun -e 0 -- bun", cwd: "tools/subpkg", exitCode: 0 },
   ]);
 });
@@ -288,8 +287,7 @@ it("refreshes the enclosing workspace after a member manifest is deleted", () =>
   git(cwd, ["add", "-A"]);
   git(cwd, ["commit", "-qm", "remove workspace member manifest"]);
   git(cwd, ["switch", "-q", "topic"]);
-  git(cwd, ["merge", "-q", "--no-ff", "base"]);
-  expect(refresh(cwd, ["--before", before]).installs).toEqual([
+  expectInstalls(cwd, before, [
     { command: "bun -e 0 -- pnpm", cwd: ".", exitCode: 0 },
   ]);
 });
