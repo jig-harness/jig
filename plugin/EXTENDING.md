@@ -406,6 +406,24 @@ dismisses the alert when it declines the finding
 A tool that reports only through a check's annotations, or only in a summary
 comment, raises no thread, so the loop does not see its findings.
 
+### Sticky backlog re-detection
+
+The `ai-review-backlog` marker carries a base64-encoded JSON array of findings
+held out of inline review. Each entry can include `redetection` and
+`lastConfirmedSha`:
+
+| Field | Values |
+|---|---|
+| `redetection` | `re-detected` when the reviewer confirmed the finding in this review, or `carried-forward` when it forwarded the entry without confirming it |
+| `lastConfirmedSha` | The full 40-character lowercase hexadecimal commit SHA at which the reviewer last confirmed the finding. Omit it when that commit is unknown. |
+
+When re-detecting an entry, set both fields and use the exact reviewed commit.
+When carrying an entry forward, retain its last confirmed SHA. A re-detection
+attests to the current PR head when both the confirmation SHA and the summary's
+reviewed SHA equal that head.
+Older entries and unsupported or incomplete evidence remain unverified. Keep
+the finding's fingerprint stable as its evidence changes.
+
 ### Severity formats
 
 In late rounds the review loop can decline a finding it would otherwise fix

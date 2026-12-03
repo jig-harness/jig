@@ -33,6 +33,7 @@ export function holderActions(
       target: launch.target,
       stage: launch.action,
       path: holder.path,
+      ...(holder.collision ? { collision: true } : {}),
       branch: holder.branch,
       reasons: holder.reasons,
       url: pr === null ? null : pullUrl(slug, Number(pr[1])),
@@ -41,10 +42,14 @@ export function holderActions(
       stage: "notify",
       target: launch.target,
       record: "runtime",
-      reason: `the checkout at ${holder.path}, which the workspace runtime does not list, holds ${holder.branch} and is in use: ${holder.reasons.join("; ")}`,
+      reason: holder.collision
+        ? `the path ${holder.path} is occupied and could not be pruned: ${holder.reasons.join("; ")}`
+        : `the checkout at ${holder.path}, which the workspace runtime does not list, holds ${holder.branch} and is in use: ${holder.reasons.join("; ")}`,
       evidence: {
         stage: launch.action,
-        holder: holder.path,
+        ...(holder.collision
+          ? { collisionPath: holder.path }
+          : { holder: holder.path }),
         branch: holder.branch,
         busy: holder.reasons.join("; "),
       },
@@ -58,9 +63,12 @@ export function holderActions(
 /** The report line of a launch a busy holder refused: what it waits on, its reasons in the notice. */
 export function holderRefusal(holder: {
   path: string;
+  collision?: boolean;
   branch: string;
   reasons: string[];
 }): string {
+  if (holder.collision)
+    return `waits on a person: the path ${holder.path} is occupied and could not be pruned: ${holder.reasons.join("; ")}`;
   return `waits on a person: the checkout at ${holder.path}, which the workspace runtime does not list, holds ${holder.branch} and is in use: ${holder.reasons.join("; ")}; a notice to a person follows where notifications are enabled`;
 }
 

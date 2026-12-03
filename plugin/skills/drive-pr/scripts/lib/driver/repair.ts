@@ -33,6 +33,7 @@ import { isoOf } from "../../../../../shared/time.ts";
 
 export const DIAGNOSIS_REPORT_VARIABLE = "DRIVE_PR_CI_DIAGNOSIS_REPORT";
 export const DIAGNOSIS_HEAD_VARIABLE = "DRIVE_PR_CI_DIAGNOSIS_HEAD";
+export const BACKLOG_KEYS_VARIABLE = "DRIVE_PR_BACKLOG_VERIFY_KEYS";
 
 // `drive.ts` is itself very often launched from inside a live Claude Code
 // session (do-item's "Arm the drive" step spawns it in the background), and
@@ -64,6 +65,7 @@ export function passEnv(
   delete env.DRIVE_PR_ROUND_REPAIR_SKILL;
   delete env[DIAGNOSIS_REPORT_VARIABLE];
   delete env[DIAGNOSIS_HEAD_VARIABLE];
+  delete env[BACKLOG_KEYS_VARIABLE];
   // The same for the notice of a recovered stop: only the driver that
   // recovered it may say so, and only to the review pass it spawns next.
   delete env.DRIVE_PR_PASS_NOTICE;
@@ -92,6 +94,11 @@ function repairTaskEnv(
     env.DRIVE_PR_ROUND_FAILED_STATUSES = JSON.stringify(statuses);
   if (task.repairSkill !== undefined)
     env.DRIVE_PR_ROUND_REPAIR_SKILL = task.repairSkill;
+  if (task.task === "backlog-verify")
+    return {
+      ...env,
+      [BACKLOG_KEYS_VARIABLE]: task.backlogKeys?.join(" ") ?? "",
+    };
   if (task.task !== "ci-diagnose") return env;
   if (task.diagnosisReport !== undefined)
     env[DIAGNOSIS_REPORT_VARIABLE] = task.diagnosisReport;
@@ -112,6 +119,8 @@ export interface RepairCi {
   diagnosisReport?: string;
   /** The exact head the diagnosing pass may act on. */
   diagnosisHead?: string;
+  /** The fingerprints a backlog verification pass may answer. */
+  backlogKeys?: readonly string[];
 }
 
 /**
@@ -170,8 +179,9 @@ export async function runRepairPass(
   }) => Promise<"clear" | "resumed" | number>,
   // What a `ci-repair` pass is told beside its detail.
   ci: RepairCi = {},
+  deadlineSec: number | (() => number) = passTimeoutSeconds(),
+  stopBeforeSpawn?: () => Promise<number> | null,
 ): Promise<RepairDispatch> {
-  const deadlineSec = passTimeoutSeconds();
   // One more refresh, immediately before THIS spawn — not only at the PRIOR
   // pass's exit, below: the only other call in this function ran AFTER
   // `run()` returned, so the very FIRST repair pass of a drive got no
@@ -219,6 +229,13 @@ export async function runRepairPass(
     return { dispatched: false, resumed: false, code: mailboxBeforeSpawn };
   if (mailboxBeforeSpawn === "resumed")
     return { dispatched: false, resumed: true };
+  // Only a refusal awaits its recording. The admitted path spawns without
+  // yielding after the mailbox checkpoint.
+  const stop = stopBeforeSpawn?.();
+  if (stop != null)
+    return { dispatched: false, resumed: false, code: await stop };
+  const resolvedDeadlineSec =
+    typeof deadlineSec === "function" ? deadlineSec() : deadlineSec;
   const session = prepared?.correlation.sessionId ?? null;
   const res = await span("pass", { kind: "repair" }, () =>
     runRoundPass(
@@ -226,7 +243,7 @@ export async function runRepairPass(
       { pr, round, session },
       {
         env: prepared?.env ?? env,
-        ...(deadlineSec > 0 ? { timeoutSec: deadlineSec } : {}),
+        ...(resolvedDeadlineSec > 0 ? { timeoutSec: resolvedDeadlineSec } : {}),
       },
     ),
   );
@@ -237,7 +254,12 @@ export async function runRepairPass(
   const registrationsDone = await finishDriverPassRegistrations(locks);
   driverRuntime.activePass = null;
   if (!registrationsDone)
-    return { dispatched: true, code: 1, postPassMailboxExit: null };
+    return {
+      dispatched: true,
+      code: 1,
+      timedOut: false,
+      postPassMailboxExit: null,
+    };
   // Mirror the ordinary-pass path's PASS_DEADLINE handling: `run` resolving
   // once its own SIGKILL escalation FIRES is proof a signal was SENT, not
   // that the process group is actually GONE — a descendant in
@@ -266,7 +288,12 @@ export async function runRepairPass(
     // a descendant may still be running — this return must stay quick
     // rather than risk blocking on a pause wait against a tree in that
     // state.
-    return { dispatched: true, code: res.code, postPassMailboxExit: null };
+    return {
+      dispatched: true,
+      code: res.code,
+      timedOut: true,
+      postPassMailboxExit: null,
+    };
   }
   for (const lock of locks) touchLock(lock);
   // Mirror the ordinary-pass path's post-pass refresh, bounded retry
@@ -301,6 +328,7 @@ export async function runRepairPass(
   return {
     dispatched: true,
     code: res.code,
+    timedOut: res.timedOut,
     postPassMailboxExit:
       typeof mailboxAfterRepairPass === "number"
         ? mailboxAfterRepairPass
