@@ -10,6 +10,7 @@
  *   - no type, or more than one;
  *   - more than one label of a group, or none of a required group (unless
  *     the issue carries a flag the group's `not_required_on` lists);
+ *   - none of a required category, with the same exemption;
  *   - a category's or flag's `requires` unmet (a facet without its umbrella);
  *   - a flag's `requires_category` unmet (a flag without any of its facets).
  * Warnings (the label set may be written):
@@ -165,29 +166,50 @@ function typeErrors(parsed: ParsedLabels, taxonomy: Taxonomy): string[] {
   return errors;
 }
 
-/** Whether an issue carrying `present` must carry a label (or value) of `group`. */
-export function groupRequired(
-  group: LabelGroup,
+/** Whether an issue carrying `present` must carry a label (or value) of `family`, a group or a category. */
+export function familyRequired(
+  family: Pick<LabelGroup, "required" | "notRequiredOn">,
   present: ReadonlySet<string>,
 ): boolean {
-  return group.required && !group.notRequiredOn.some((f) => present.has(f));
+  return family.required && !family.notRequiredOn.some((f) => present.has(f));
 }
 
-/** The required groups, other than `skip`, an issue carrying `labels` has no label of. */
-export function missingGroups(
+/** Whether `label` is one of `category`'s: listed, or matching its `open:` pattern. */
+export function inCategory(label: string, category: LabelCategory): boolean {
+  if (category.labels.includes(label)) return true;
+  return (
+    category.open !== null &&
+    label.startsWith(category.prefix) &&
+    category.open.test(label.slice(category.prefix.length))
+  );
+}
+
+/** The required groups and categories, other than `skip`, an issue carrying `labels` has no label of. */
+export function missingRequired(
   labels: ReadonlyArray<string>,
   taxonomy: Taxonomy,
   skip: ReadonlyArray<string> = [],
 ): string[] {
   const present = new Set(labels);
-  return taxonomy.groups
-    .filter(
-      (g) =>
-        !skip.includes(g.id) &&
-        groupRequired(g, present) &&
-        !g.labels.some((l) => present.has(l)),
-    )
-    .map((g) => g.id);
+  const lacked = (
+    family: LabelGroup | LabelCategory,
+    carried: boolean,
+  ): boolean =>
+    !skip.includes(family.id) && familyRequired(family, present) && !carried;
+  return [
+    ...taxonomy.groups.filter((g) =>
+      lacked(
+        g,
+        g.labels.some((l) => present.has(l)),
+      ),
+    ),
+    ...taxonomy.categories.filter((c) =>
+      lacked(
+        c,
+        labels.some((l) => inCategory(l, c)),
+      ),
+    ),
+  ].map((f) => f.id);
 }
 
 /** At most one label of each group, and one of each required group. */
@@ -204,7 +226,7 @@ function groupErrors(
       return [
         `more than one label of group '${group.id}': ${found.join(", ")} (pick one)`,
       ];
-    if (found.length === 0 && groupRequired(group, present))
+    if (found.length === 0 && familyRequired(group, present))
       return [
         `no label of required group '${group.id}' (one of: ${group.labels.join(", ")})`,
       ];
@@ -258,7 +280,7 @@ function facetErrors(
     listFacet(found, "size", facets.size ?? null, {
       labels: of(parsed.groups, SIZE_GROUP),
       values: group.labels,
-      required: groupRequired(group, present) && !unavailable.includes("size"),
+      required: familyRequired(group, present) && !unavailable.includes("size"),
     });
   const priority = facets.priority ?? 0;
   if (priority === 0 && !unavailable.includes("priority")) {
@@ -293,7 +315,7 @@ function fieldOnlyLabels(parsed: ParsedLabels, categories: LabelCategory[]) {
   };
 }
 
-/** A category's `requires` beside its labels (errors), `max` and `recommended` (warnings). */
+/** A category's `requires` and `required` (errors), `max` and `recommended` (warnings). */
 function categoryChecks(
   category: LabelCategory,
   found: string[],
@@ -312,11 +334,31 @@ function categoryChecks(
     warnings.push(
       `${found.length} labels of category '${category.id}', more than its recommended ${category.max}`,
     );
-  if (category.recommended && found.length === 0)
-    warnings.push(
-      `no label of category '${category.id}' (labels beginning '${category.prefix}'); consider adding one`,
-    );
+  if (found.length === 0) {
+    const absent = absentCategory(category, present);
+    errors.push(...absent.errors);
+    warnings.push(...absent.warnings);
+  }
   return { errors, warnings };
+}
+
+/** A category the issue has no label of: an error where required, else a warning where recommended. */
+function absentCategory(
+  category: LabelCategory,
+  present: ReadonlySet<string>,
+): { errors: string[]; warnings: string[] } {
+  const named = `'${category.id}' (labels beginning '${category.prefix}')`;
+  if (familyRequired(category, present))
+    return {
+      errors: [`no label of required category ${named}`],
+      warnings: [],
+    };
+  return {
+    errors: [],
+    warnings: category.recommended
+      ? [`no label of category ${named}; consider adding one`]
+      : [],
+  };
 }
 
 /** Each present flag's `requires` and `requires_category`. */
@@ -399,7 +441,7 @@ export function validateLabels(
   }
   const skip = facets === undefined ? [] : [SIZE_GROUP];
   errors.push(...groupErrors(parsed, taxonomy, present, skip));
-  missing.push(...missingGroups([...present], taxonomy, skip));
+  missing.push(...missingRequired([...present], taxonomy, skip));
   for (const category of taxonomy.categories) {
     const checks = categoryChecks(
       category,

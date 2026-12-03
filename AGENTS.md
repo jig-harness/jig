@@ -131,6 +131,10 @@ How to apply each is in [CONTRIBUTING.md](CONTRIBUTING.md).
   resolved; a person merges, an agent never does. After the merge,
   [`/jig:followup`](plugin/skills/followup/SKILL.md) settles what the merge
   still owes, with Jig's own arms from `.config/jig.yaml` (`followup.arms`).
+- **File issues through `/jig:file-issue`** (or the tracker scripts it
+  uses, `tracker.ts create`), never `gh issue create`: only they check the
+  type, priority, size and labels before writing
+  ([CONTRIBUTING.md § Filing issues](CONTRIBUTING.md#filing-issues-from-this-repository-maintainers)).
 - **Never edit a derived file by hand**; regenerate it.
 - **Tests** are type-checked, change the home directory, working directory
   or environment only in a subprocess they spawn, wait by polling with a

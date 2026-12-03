@@ -15,7 +15,7 @@ import {
 import { readTaxonomy } from "../../../do-item/scripts/lib/tracker/facets/complete.ts";
 import { openTracker } from "../../../do-item/scripts/lib/tracker/index.ts";
 import {
-  missingGroups,
+  missingRequired,
   SIZE_GROUP,
   validateLabels,
 } from "../../../file-issue/scripts/lib/validate.ts";
@@ -172,7 +172,7 @@ async function filingLabels(
   ];
   if (
     taxonomy === null ||
-    missingGroups(labels, taxonomy, [SIZE_GROUP]).length === 0
+    missingRequired(labels, taxonomy, [SIZE_GROUP]).length === 0
   )
     return labels;
   const path = a["thread-url"]

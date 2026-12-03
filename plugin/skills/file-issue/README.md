@@ -119,13 +119,18 @@ A taxonomy is a closed vocabulary in families:
   recurring bug; the pattern must match the whole slug, so `[a-z]+`
   accepts `flaky` and refuses `Foo bar`), can warn above a number of labels or when none is
   present, and can require an umbrella label beside its own: a facet never
-  appears without the label it refines.
+  appears without the label it refines. A category marked `required: true`
+  needs at least one of its labels on every issue, except one carrying a flag
+  or type its `not_required_on` lists, so that an area is never left off. An
+  installed plugin refuses a taxonomy key it does not know, so mark a
+  category required only once every machine that files has a version that
+  reads it.
   A category marked `field_only: true` holds values the tracker keeps in a
   field it reads as labels but never writes, such as a Jira field behind
   `issue_tracker.jira.field_labels` that keeps no issue facet (Fix versions
   read as `fixversion:2.4`): its values are set on that field after
   filing, never filed as labels, so a field-only category is never
-  recommended and no `requires` names it or its labels.
+  recommended or required and no `requires` names it or its labels.
 
 ### The lint
 
@@ -164,7 +169,7 @@ bun <plugin>/skills/file-issue/scripts/validate-labels.ts --native-type Epic <la
 It rejects (exit `3`) an empty label or one with whitespace around its
 name, a label the taxonomy does not define, an open
 category's label whose slug does not match, no type or two, two labels of
-one group or none of a required group, a label whose `requires` is unmet
+one group or none of a required group or category, a label whose `requires` is unmet
 (a facet without its umbrella), and a flag without a label of a category
 it requires. Given the issue's own tracker type (`--native-type`, or the
 `nativeType` of the issue JSON it reads), an issue of a type
@@ -279,6 +284,36 @@ the token: through `gh`, a rate limit stops the run at once. Exit `0` means
 it ran (a report without `--yes` still names a store problem it found);
 `1` a store problem that kept it from reading anything or, with `--yes`,
 from moving anything, a failed read, or a refused write; `2` a usage error.
+
+## The check at opening
+
+The sweep is weekly, and asks only about facets. An issue can also be
+checked by itself, as it is opened:
+
+```bash
+bun <plugin>/skills/file-issue/scripts/check-fields.ts check --issue "<KEY>"                      # report only
+bun <plugin>/skills/file-issue/scripts/check-fields.ts check --issue "<KEY>" --settle 120 --yes   # and move it to triage
+```
+
+It reads that one issue and asks the sweep's question of it, and also
+whether it carries a label of every group and category the taxonomy
+requires, so it catches an issue filed around the tracker scripts' filing
+check at once. `--settle <seconds>` (at most 600) reads an incomplete issue
+again every 15 seconds for that long before judging it, since a filing may
+set a field just after creating the issue. With `--yes` an issue still
+incomplete and not started gets a comment naming what it lacks and moves to
+triage; with `file_issue.sweep.move: false` it gets the comment and stays. A
+started issue, one already in triage and a closed one are reported and left
+alone. It prints the key and what is missing, never a title or a body. Exit
+`0` means it ran; `1` a store problem, a failed read or a refused write; `2`
+a usage error.
+
+Run it from whatever the tracker calls on a new issue. On GitHub Issues
+that is a workflow on `issues: [opened]` with
+`permissions: { contents: read, issues: write }`, passing the issue's number
+through `env:` and never its title or body into a command; an issue created
+with a workflow's own token starts no workflow. It judges an issue once, so
+keep the weekly sweep for one that loses a field later.
 
 ## Moving to another store
 

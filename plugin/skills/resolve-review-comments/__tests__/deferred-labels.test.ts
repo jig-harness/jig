@@ -333,3 +333,58 @@ describe("the labels a deferred finding is filed with", () => {
     ).toEqual({ labels: ["pr-followup"] });
   });
 });
+
+describe("a required category", () => {
+  const areas: Taxonomy = {
+    ...taxonomy(false),
+    categories: [
+      {
+        id: "area",
+        prefix: "area:",
+        labels: ["area:ui", "area:server"],
+        open: null,
+        max: null,
+        recommended: false,
+        required: true,
+        notRequiredOn: ["epic"],
+        requires: [],
+        fieldOnly: false,
+      },
+    ],
+  };
+  const catalog: CatalogSource = {
+    catalog: parseCatalog({
+      areas: {
+        web: {
+          paths: ["web/**"],
+          tracker: { labels: ["Area:UI", "repo:web"] },
+        },
+        served: {
+          paths: ["web/served/**"],
+          tracker: { labels: ["area:server"] },
+        },
+        docs: { paths: ["docs/**"] },
+      },
+    }),
+  };
+  const labelsFor = (path: string, present: string[] = []) =>
+    entryLabels("pr-followup", { path }, areas, () => catalog, present);
+
+  test("takes every label of it the file's areas carry, as the taxonomy spells them", () => {
+    expect(labelsFor("web/served/a.ts")).toEqual({
+      labels: ["pr-followup", "area:ui", "area:server"],
+    });
+  });
+
+  test("is met by a label the entry already has", () => {
+    expect(labelsFor("docs/a.md", ["area:ui"])).toEqual({
+      labels: ["pr-followup", "area:ui"],
+    });
+  });
+
+  test("leaves the entry to a person where no area carries one, naming it", () => {
+    expect(labelsFor("docs/a.md")).toEqual({
+      why: "it lacks an area label: no area covering docs/a.md (docs) carries one",
+    });
+  });
+});
