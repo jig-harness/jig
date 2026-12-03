@@ -8,17 +8,23 @@
  * ask `work-batch`'s eligibility mode which issues may be batched.
  *
  * It never launches work, never writes the tracker and never edits a
- * tracker Priority: every subcommand only reads and prints.
+ * tracker Priority: every subcommand but `review` only reads and prints,
+ * and `review` writes only the progress review's own records in the
+ * dispatcher's state database (`lib/review.ts`).
  *
  * Usage:
  *     bun priorities.ts validate [--local] [--file <path>]
  *     bun priorities.ts weights [--file <path>]
  *     bun priorities.ts shortlist [--repo owner/name] [--record <path>] [--local | --local-file <path>] [--weights <path>] [--json]
  *     bun priorities.ts batchable --issues <file.json>
+ *     bun priorities.ts review [--repo owner/name] [--fresh] [--epics <file.json>] [--json]
+ *     bun priorities.ts review --submit <file.json> [--repo owner/name]
  *
  * Exit codes: 0 done (a valid record, an absent individual file, a shortlist
- * or a diff printed); 1 an invalid record, individual file or weights file,
- * or an unreadable state database;
+ * or a diff printed, a review made or reused, a submission kept); 1 an
+ * invalid record, individual file or weights file, an unreadable state
+ * database, a review not run (no ranking yet, the hour's budget spent, its
+ * deadline passed) or a refused submission;
  * 2 usage.
  */
 import { readFileSync } from "node:fs";
@@ -55,7 +61,8 @@ import {
 import { latestRanking } from "../../../dispatch/lib/allocation-store.ts";
 import { readRepositoryRecord } from "../../../dispatch/lib/priorities-read.ts";
 import { currentMs } from "../../../shared/time.ts";
-import { readOnlyStateDb } from "../../../dispatch/lib/state.ts";
+import { readOnlyStateDb, stateDb } from "../../../dispatch/lib/state.ts";
+import { reviewOnDemand, submitReview } from "./lib/review.ts";
 import { shortlistDiff, type ShortlistDiff } from "./lib/diff.ts";
 
 const USAGE = [
@@ -63,6 +70,8 @@ const USAGE = [
   "       priorities.ts weights [--file <path>]",
   "       priorities.ts shortlist [--repo owner/name] [--record <path>] [--local | --local-file <path>] [--weights <path>] [--json]",
   "       priorities.ts batchable --issues <file.json>",
+  "       priorities.ts review [--repo owner/name] [--fresh] [--epics <file.json>] [--json]",
+  "       priorities.ts review --submit <file.json> [--repo owner/name]",
 ].join("\n");
 
 function usage(message?: string): never {
@@ -476,6 +485,23 @@ async function batchable(args: string[]): Promise<number> {
   return await child.exited;
 }
 
+/** The progress review on demand, or a pass's submission to it. */
+function review(args: string[]): number {
+  const opts = options(args, ["repo", "epics", "submit"], ["fresh", "json"]);
+  const repo = opts.get("repo") ?? originRepo();
+  if (repo === null)
+    usage("no --repo given and no origin remote to derive it from");
+  const db = stateDb();
+  const submit = opts.get("submit");
+  if (submit !== undefined) return submitReview(db, repo, submit);
+  const epicsFile = opts.get("epics");
+  return reviewOnDemand(db, repo, {
+    fresh: opts.has("fresh"),
+    json: opts.has("json"),
+    ...(epicsFile === undefined ? {} : { epicsFile }),
+  });
+}
+
 async function main(): Promise<number> {
   const [command, ...rest] = process.argv.slice(2);
   switch (command) {
@@ -487,6 +513,8 @@ async function main(): Promise<number> {
       return shortlist(rest);
     case "batchable":
       return batchable(rest);
+    case "review":
+      return review(rest);
     default:
       return usage(
         command === undefined ? undefined : `unknown subcommand ${command}`,

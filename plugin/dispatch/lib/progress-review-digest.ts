@@ -127,6 +127,8 @@ export interface ReviewDigest {
   repo: string;
   readAt: string;
   policy: ReviewPolicy;
+  /** The input hash of the ranking the snapshot came from; `null` when there was none. */
+  ranking: string | null;
   sources: ReviewSource[];
   items: DigestItem[];
   urgent: UrgentReading;
@@ -147,6 +149,7 @@ export function buildDigest(input: DigestInput): ReviewDigest {
     repo: input.repo,
     readAt: isoFromMs(input.nowMs),
     policy: input.policy,
+    ranking: input.ranking.inputHash,
     sources: sourcesOf(input),
     items,
     urgent: {
