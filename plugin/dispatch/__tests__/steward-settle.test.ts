@@ -11,6 +11,7 @@ import type {
 } from "../../skills/do-item/scripts/lib/tracker/port.ts";
 import type { ApplyState } from "../lib/actions/launch.ts";
 import type { ReadRecord } from "../lib/launches.ts";
+import { stationDecision } from "../lib/line-station.ts";
 import { closeStateDb } from "../lib/state.ts";
 import { needFacts } from "../lib/steward-backlog.ts";
 import {
@@ -54,6 +55,12 @@ interface Scenario {
   autonomy?: string;
   merged?: boolean;
   unpushed?: number;
+  uncommitted?: number;
+  liveHolder?: boolean;
+  liveProcess?: boolean;
+  openOnClaimBranch?: boolean;
+  recoveryRelaunch?: boolean;
+  pickupEnded?: "startup" | "transient" | "permanent";
   commentFailsOnce?: boolean;
   transitionResponseLost?: boolean;
   conflictingWorkflowLabels?: boolean;
@@ -117,11 +124,12 @@ function fixture(record: (typeof RECORDS)[number], scenario: Scenario = {}) {
   >;
   const action: Action = {
     stage: "notify",
-    cause: "stalled",
+    cause: scenario.pickupEnded === undefined ? "stalled" : "pickup-ended",
     target: TARGET,
     record: "tracker",
     reason: "stalled",
     evidence: {
+      ...(scenario.pickupEnded === undefined ? {} : { record: "local-launch" }),
       state: "Working",
       idleSince: updatedAt,
       claimUpdatedAt: updatedAt,
@@ -138,7 +146,13 @@ function fixture(record: (typeof RECORDS)[number], scenario: Scenario = {}) {
     passes: [],
     failures: [],
     load: null,
-    backlog: [{ kind: "stalled", target: TARGET, facts: needFacts(action) }],
+    backlog: [
+      {
+        kind: scenario.pickupEnded === undefined ? "stalled" : "pickup-ended",
+        target: TARGET,
+        facts: needFacts(action),
+      },
+    ],
     targets: [
       {
         target: TARGET,
@@ -176,7 +190,30 @@ function fixture(record: (typeof RECORDS)[number], scenario: Scenario = {}) {
     },
     records: [
       {
-        state: { kind: "ended", exit: { at: "2026-01-01T10:30:00Z" } },
+        state: {
+          kind: "ended",
+          exit: {
+            at: "2026-01-01T10:30:00Z",
+            ...(scenario.pickupEnded === "startup"
+              ? { startup: "breaker" }
+              : {}),
+          },
+        },
+        result: scenario.pickupEnded === "startup" ? null : "failed",
+        report:
+          scenario.pickupEnded === "transient" ||
+          scenario.pickupEnded === "permanent"
+            ? {
+                by: "agent",
+                report: {
+                  cause: "tool-failed",
+                  concluded:
+                    scenario.pickupEnded === "transient"
+                      ? "The tracker request timed out."
+                      : "The tracker credential lacks permission.",
+                },
+              }
+            : null,
         record: {
           id: "local-launch",
           createdAt: "2026-01-01T09:00:00Z",
@@ -184,12 +221,29 @@ function fixture(record: (typeof RECORDS)[number], scenario: Scenario = {}) {
           action: "pickup",
           released: false,
           item: TARGET,
-          workspace: { path: root },
+          workspace: { path: root, branch: "feature" },
           claimedItems: [TARGET],
         },
       } as unknown as ReadRecord,
     ],
   } as unknown as ApplyState;
+  const initial = state.records[0];
+  if (scenario.recoveryRelaunch && initial?.state.kind === "ended") {
+    initial.record.id = "original-launch";
+    state.records.push({
+      ...initial,
+      record: {
+        ...initial.record,
+        id: "local-launch",
+        createdAt: "2026-01-01T10:31:00Z",
+        relaunchOf: initial.record.id,
+      },
+      state: {
+        ...initial.state,
+        exit: { ...initial.state.exit, at: "2026-01-01T11:00:00Z" },
+      },
+    });
+  }
   const observation = {
     tracked: {
       tracker,
@@ -197,7 +251,20 @@ function fixture(record: (typeof RECORDS)[number], scenario: Scenario = {}) {
       issueRepository: REPO,
       claimed: [{ key: TARGET, state: "Working", updatedAt }],
     },
-    forge: { openReadable: true, linkTexts: [] },
+    forge: {
+      openReadable: true,
+      linkTexts: scenario.openOnClaimBranch
+        ? [
+            {
+              number: 9,
+              url: URL,
+              headRefName: "feature",
+              body: "",
+              closing: [],
+            },
+          ]
+        : [],
+    },
     join: { keys, branchPattern: "{key_lower}-{slug}" },
     held: new Set<number>(),
     opened: {
@@ -230,10 +297,32 @@ function fixture(record: (typeof RECORDS)[number], scenario: Scenario = {}) {
       kind: "read",
       head: "abcdef",
       unpushed: scenario.unpushed ?? 0,
-      uncommitted: 0,
+      uncommitted: scenario.uncommitted ?? 0,
     }),
-    sessions: async () => ({ ok: true, source: "fixture", workspaces: [] }),
-    branch: () => ({ ok: true, stdout: "" }),
+    sessions: async () => ({
+      ok: true,
+      source: "fixture",
+      workspaces: scenario.liveHolder
+        ? [
+            {
+              id: "holding",
+              path: root,
+              branch: "feature",
+              items: [TARGET],
+              prs: [],
+              agents: [
+                { id: "agent", state: "working", agentType: null, since: null },
+              ],
+              unverifiableTerminals: 0,
+              comment: "",
+              unread: null,
+              name: "",
+            },
+          ]
+        : [],
+    }),
+    branch: () => ({ ok: true, stdout: "feature" }),
+    holder: async () => ({ held: scenario.liveProcess ?? false }),
   };
   keepStewardRun("run", digest, 0, root);
   expect(submitStewardRecords("run", [record], root).ok).toBe(true);
@@ -383,4 +472,74 @@ describe("the tick checks a steward settlement", () => {
     expect(f.writes).toEqual([]);
     expect(f.comments).toEqual([]);
   });
+});
+
+describe("the tick checks release of a pickup that ended", () => {
+  it.each(["startup", "transient"] as const)(
+    "releases a current local claim after %s failure",
+    async (pickupEnded) => {
+      const f = fixture(RECORDS[1], { pickupEnded });
+      await f.apply();
+      expect(f.writes).toEqual(["todo"]);
+      expect(f.comments).toHaveLength(1);
+      expect(f.comments[0]).toContain("The claim came from this host");
+      expect(f.comments[0]).toContain("To reverse");
+      expect(f.comments[0]).not.toContain(PRIVATE);
+    },
+  );
+
+  it("uses the original claim when the routine relaunch failed", async () => {
+    const f = fixture(RECORDS[1], {
+      pickupEnded: "transient",
+      recoveryRelaunch: true,
+    });
+    await f.apply();
+    expect(f.writes).toEqual(["todo"]);
+    expect(f.comments).toHaveLength(1);
+  });
+
+  it.each([
+    [{ uncommitted: 1 }, "uncommitted changes"],
+    [{ unpushed: 1 }, "unpushed commits"],
+    [{ liveHolder: true }, "session holds the work"],
+    [{ liveProcess: true }, "a process has the claim's working tree open"],
+    [{ openOnClaimBranch: true }, "open pull request #9"],
+    [{ retainedOpen: true }, "open pull request #9"],
+  ])(
+    "refuses a release with evidence of held work (%p)",
+    async (scenario, reason) => {
+      const f = fixture(RECORDS[1], { pickupEnded: "startup", ...scenario });
+      await f.apply();
+      expect(f.writes).toEqual([]);
+      expect(f.comments).toEqual([]);
+      expect(f.unplaced).toContainEqual(
+        expect.objectContaining({ reason: expect.stringContaining(reason) }),
+      );
+    },
+  );
+
+  it("keeps a non-transient tool failure for a person", async () => {
+    const f = fixture(RECORDS[1], { pickupEnded: "permanent" });
+    await f.apply();
+    expect(f.writes).toEqual([]);
+    expect(f.comments).toEqual([]);
+  });
+
+  it.each<Scenario>([{ autonomy: "attended" }, { remit: [] }])(
+    "keeps release as a framed need when policy does not allow it (%p)",
+    async (scenario) => {
+      const f = fixture(RECORDS[1], { pickupEnded: "startup", ...scenario });
+      await f.apply();
+      expect(f.writes).toEqual([]);
+      expect(f.comments).toEqual([]);
+      expect(f.action.evidence.settleNeed).toContain("a person");
+      expect(
+        stationDecision(
+          { ...f.action, cause: "pickup-ended" },
+          { slug: REPO, carriedBy: () => [], itemsOnForge: true },
+        )?.decision?.alreadyDone,
+      ).toContain(String(f.action.evidence.settleNeed));
+      expect(f.readRecord().kept.effect).toStartWith("settle-need:");
+    },
+  );
 });

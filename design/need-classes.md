@@ -503,7 +503,8 @@ steward's digest or its words:
 | Record | For | The tick applies it only when |
 | --- | --- | --- |
 | `settle` with `link` (the item, pull request `#N`) | a stalled pickup whose work is in a pull request no launch opened | the pull request is open, in the same repository, opened by a login the repository trusts (a writer, or one of `dispatch.adopt.authors`), and links the item in the repository's `pull_requests.issue_link` form; the tick moves the item to `pr_open`. A merged pull request is not settled this way: its need is framed with the link named, and an item is never moved to done |
-| `settle` with `release` (the item) | a stale claim | a launch record or claim marker of this host made the claim, no session holds the work, no open pull request carries the item and its tree holds no unpushed commit; the tick moves the item back to the state a pickup starts from |
+| `settle` with `release` (the item) | a stale claim, including a pickup that ended on an immediate startup or transient tool failure | a launch record or claim marker of this host made the claim, no session holds the work, no open pull request carries the item, and its tree is clean with zero unpushed commits. For ended pickups the tick verifies the latest launch's failure before moving the item back to the state a pickup starts from |
+| `retry-followup` (merged pull request and failed launch) | a transient tool failure after the follow-up's routine recovery stops | the tick verifies the latest local failure, current claim marker, merge and label state, and absence of live holders. It posts a fixed audit comment before releasing the marker. The owner host allows one extra attempt per pull request and three per repository in a rolling week |
 | `redrive` (the pull request, class `flake`) | a spent re-drive of a ledger from before CI diagnosis (exit `21`) | the forge shows the failing job passed on the base, or on another run of the same head; one per head, at most three a week per repository, on top of `dispatch.redrive.ci` and within the recovery budget. Reaching the weekly cap records a reflection finding proposing a rule |
 | `rerun-checks` (the run) | a failed run on a converged head or a releasing commit | the run's commit is the pull request's head or the releasing commit, and `shared/ci-infra.ts` or the job's history on the forge classifies the failure as passing; once per run |
 
@@ -550,7 +551,7 @@ do is what the tick would do anyway on the same facts.
 | `dispatch.followup_routine` | repository | `[local-leftover, person-owed, drafted-items]` | What a follow-up may file unattended in that repository's tracker |
 | `changelog.release.rerun_failed_gates` | repository | `1` | Release policy is the repository's |
 | `changelog.release.tagged_by` | repository | `workflow` | Who tags a release is the repository's release procedure |
-| `steward.remit` | host, capped by each repository's `autonomy.max_level` | `[rearm, resume, need, facet, order, cause]` | The host opts in to `settle`, `redrive` and `rerun-checks`; in a repository whose `max_level` is `attended`, the tick turns such a record into a framed need |
+| `steward.remit` | host, capped by each repository's `autonomy.max_level` | `[rearm, resume, need, facet, order, cause]` | The host opts in to `settle`, `redrive`, `rerun-checks` and `retry-followup`. In a repository whose `max_level` is `attended`, the tick turns such a record into a framed need |
 | `failures.rerun_died` | host | `1` | A host fault is the host's to retry |
 | `failures.group` | host | `cause` (`scope` keeps one need per scope) | One need per host fault |
 | `preflight` | host | `[tracker]` | Credentials belong to an account on a machine |

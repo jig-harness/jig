@@ -229,6 +229,13 @@ function findingText(
       suggested_fix:
         "Identify the recurring failure in the failed and passing CI histories. Propose a deterministic rule for that pattern within the per-head, recovery-budget and human-stop guards.",
     };
+  if (r.stage === "steward" && r.class === "retry-followup-weekly-cap")
+    return {
+      title: `The steward reached the weekly follow-up retry cap on ${r.repo}`,
+      description: `The owner host refused ${plural(r.rows, "extra follow-up retry")} in the rolling week ending ${isoFromMs(nowMs)} after the repository's retry allowance was spent.`,
+      suggested_fix:
+        "Review the underlying tool failures and propose a deterministic recovery rule that preserves the per-pull-request retry allowance and human holds.",
+    };
   if (r.stage === "steward")
     return {
       title: `The steward re-armed ${r.class} ${r.rows} times in a week on ${r.repo}`,

@@ -18,6 +18,10 @@ import {
   type PullRequestChecks,
 } from "./steward-evidence-forge.ts";
 import { DURABLE_OUTPUT_LIMIT, durableSummary } from "./pass-output.ts";
+import {
+  recoverablePickupFailure,
+  transientToolFailure,
+} from "./steward-recovery-failure.ts";
 
 export interface StewardTargetEvidence {
   target: string;
@@ -34,6 +38,15 @@ export interface StewardTargetEvidence {
   lastPassUnavailable?: string;
   pullRequests: EvidenceRead<LinkedPullRequest[]>;
   checks: EvidenceRead<PullRequestChecks[]>;
+  recovery?: {
+    record: string;
+    failure: "startup" | "transient-tool";
+    merged?: {
+      at: string;
+      labels?: string[];
+      trustedMarkers: number[] | null;
+    };
+  };
 }
 export interface StewardEvidenceReaders {
   git(path: string, room: EvidenceRoom): Promise<EvidenceRead<TreeEvidence>>;
@@ -275,6 +288,44 @@ async function targetEvidence(
     ...lastPass(target, context.records),
     pullRequests: prs,
     checks,
+    ...recoveryEvidence(target, context),
+  };
+}
+
+function recoveryEvidence(
+  target: string,
+  { records, observation }: EvidenceContext,
+): Pick<StewardTargetEvidence, "recovery"> {
+  const latest = records.find((run) => targetOf(run.record) === target);
+  if (latest === undefined) return {};
+  const record = latest.record.id;
+  if (latest.record.action === "pickup" && recoverablePickupFailure(latest)) {
+    const failure =
+      latest.state.kind === "ended" && latest.state.exit.startup !== undefined
+        ? "startup"
+        : "transient-tool";
+    return { recovery: { record, failure } };
+  }
+  if (latest.record.action !== "followup" || !transientToolFailure(latest))
+    return {};
+  const pr = observation.forge.merged.find(
+    (candidate) => candidate.number === latest.record.pr,
+  );
+  if (pr === undefined) return {};
+  return {
+    recovery: {
+      record,
+      failure: "transient-tool",
+      merged: {
+        at: pr.mergedAt,
+        ...(pr.labels === undefined ? {} : { labels: pr.labels }),
+        trustedMarkers: Array.isArray(pr.markers)
+          ? pr.markers
+              .filter((marker) => marker.trusted)
+              .map((marker) => marker.id)
+          : null,
+      },
+    },
   };
 }
 

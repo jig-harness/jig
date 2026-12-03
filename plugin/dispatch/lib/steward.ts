@@ -35,6 +35,7 @@ export const STEWARD_RESUME =
 /** What kind of judgment a member of the judgment backlog waits on. */
 export type BacklogKind =
   | "stalled"
+  | "pickup-ended"
   | "followup-failed"
   | "rearm"
   | "redrive"
@@ -50,6 +51,8 @@ export interface BacklogMember {
   /** `PR #7`, an item key, or for a resume or a cause the ended launch's id. */
   target: string;
   facts: string;
+  /** Launch named by the current failed follow-up. */
+  record?: string;
 }
 
 /** A need that already arrives framed, and who framed it: context for the steward, never a target for its `need` record. */
@@ -192,7 +195,9 @@ export function recordBelongsToDigest(
       return (
         (digest.backlog ?? []).some(
           (member) =>
-            member.kind === "stalled" && member.target === record.target,
+            member.target === record.target &&
+            (member.kind === "stalled" ||
+              (record.action === "release" && member.kind === "pickup-ended")),
         ) &&
         (record.action === "release" ||
           (digest.targets ?? []).some(
@@ -203,6 +208,13 @@ export function recordBelongsToDigest(
                 (pr) => `PR #${pr.number}` === record.pr,
               ),
           ))
+      );
+    case "retry-followup":
+      return (digest.backlog ?? []).some(
+        (member) =>
+          member.kind === "followup-failed" &&
+          member.target === record.target &&
+          member.record === record.record,
       );
     case "cause":
       return (digest.unreported ?? []).some(
@@ -503,15 +515,15 @@ export function submitStewardRecords(
         if (row.submitted) return "already-submitted" as const;
         const kept = keptDigest(row.digest);
         for (const record of checked.value) {
-          if (record.kind !== "settle") continue;
-          if (!kept?.remit?.includes("settle"))
+          if (record.kind !== "settle" && record.kind !== "retry-followup")
+            continue;
+          if (!kept?.remit?.includes(record.kind))
             return {
-              refusal: "the host did not enable settle for this steward run",
+              refusal: `the host did not enable ${record.kind} for this steward run`,
             };
           if (!recordBelongsToDigest(record, kept))
             return {
-              refusal:
-                "the settle record names a target outside its own digest",
+              refusal: `the ${record.kind} record names a target outside its own digest`,
             };
         }
         const refused = kept?.refused ?? [];
