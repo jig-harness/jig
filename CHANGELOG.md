@@ -404,6 +404,12 @@ changes are marked **Breaking** and say what a consumer changes.
 - M0's skill-invocation fallback gate recognizes generated-file exemption banners
   within the first 5 lines after a leading frontmatter block of any length.
 
+## [0.353.0] - 2026-12-03
+
+### Added
+
+- Allow an owner host to opt in to steward settlement with `steward.remit: [settle]`. Jig can link a stalled pickup to a verified open pull request or release a stale claim after checking current tracker, forge, and workspace evidence. Each applied change leaves a tracker comment with the checks and reversal.
+
 ## [0.352.1] - 2026-12-03
 
 ### Fixed
@@ -12595,7 +12601,8 @@ warns.**
 - First packaged release of the `resolve-review-comments` skill, installed per
   worktree from a pinned release.
 
-[Unreleased]: https://github.com/jig-harness/jig/compare/v0.352.1...HEAD
+[Unreleased]: https://github.com/jig-harness/jig/compare/v0.353.0...HEAD
+[0.353.0]: https://github.com/jig-harness/jig/compare/v0.352.1...v0.353.0
 [0.352.1]: https://github.com/jig-harness/jig/compare/v0.352.0...v0.352.1
 [0.352.0]: https://github.com/jig-harness/jig/compare/v0.351.1...v0.352.0
 [0.351.1]: https://github.com/jig-harness/jig/compare/v0.351.0...v0.351.1

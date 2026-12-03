@@ -65,7 +65,7 @@ machine_fields:
     items: { type: enum, values: [settle, redrive] }
     default: []
     read_by: [dispatch]
-    since: next
+    since: 0.353.0
   failures.startup_threshold:
     type: integer
     min: 1
