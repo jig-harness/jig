@@ -24,7 +24,7 @@ import type { Tracker } from "../../skills/do-item/scripts/lib/tracker/port.ts";
 import type { EpicsReading } from "./progress-review-digest.ts";
 
 /** How long the whole epics reading may take. */
-export const EPICS_DEADLINE_MS = 30_000;
+const EPICS_DEADLINE_MS = 30_000;
 /** How long a complete reading is reused instead of read again. */
 export const EPICS_REUSE_MS = 3_600_000;
 /** The trailing window epics closed in are counted over. */
