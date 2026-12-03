@@ -241,8 +241,7 @@ function fallbackModel(vendor: HarnessName): ArmModel {
       }
     : {
         model: null,
-        source:
-          "Codex's own configuration, since the configured model could not be read",
+        source: `${harnessFor(vendor).label}'s own choice, since the configured model could not be read`,
       };
 }
 
