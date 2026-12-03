@@ -40,7 +40,9 @@ class StreamRedactor {
   private readonly secrets: readonly string[];
 
   constructor(secrets: readonly string[]) {
-    this.secrets = secrets.filter((secret) => secret !== "");
+    this.secrets = [...new Set(secrets.flatMap(serializedForms))].filter(
+      (secret) => secret !== "",
+    );
   }
 
   /** The text safe to let go now, of what has arrived with `text`. */
@@ -57,6 +59,12 @@ class StreamRedactor {
     this.pending = "";
     return rest;
   }
+}
+
+/** Exact forms a secret can take in streamed text or in a JSON event. */
+function serializedForms(secret: string): string[] {
+  const encoded = JSON.stringify(secret).slice(1, -1);
+  return encoded === secret ? [secret] : [secret, encoded];
 }
 
 /** One piped stream of a stage: decoded, and with the stage's secrets replaced where it has any. */

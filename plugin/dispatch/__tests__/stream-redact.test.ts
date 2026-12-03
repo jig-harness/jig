@@ -53,4 +53,23 @@ describe("a stage's streamed output", () => {
     expect(stream.take(chunk).forward).toBe(chunk);
     expect(stream.redacts).toBe(false);
   });
+
+  it("redacts a secret's JSON-serialized form before forwarding it", () => {
+    const secret = 'token "quoted\\value"';
+    const encoded = JSON.stringify({
+      type: "text",
+      text: `Question: ${secret}`,
+    });
+    const stream = new StageStream([secret]);
+    const pieces = [
+      stream.take(Buffer.from(encoded.slice(0, 31))).forward,
+      stream.take(Buffer.from(encoded.slice(31))).forward,
+      stream.finish().forward,
+    ];
+
+    const forwarded = pieces.join("");
+    expect(forwarded).toContain("<redacted>");
+    expect(forwarded).not.toContain(secret);
+    expect(forwarded).not.toContain(JSON.stringify(secret).slice(1, -1));
+  });
 });
