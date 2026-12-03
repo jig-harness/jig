@@ -116,9 +116,13 @@ describe("reading the epics", () => {
     const read = await readEpics(fakeSource([], [], limited), T0, null);
     expect(read.reading?.complete).toBe(false);
     expect(read.failure).toBe("rate-limited");
-    expect(read.reading?.failure).toBe("rate-limited");
-    const other = await readEpics(fakeSource([], [], new Error("x")), T0, null);
-    expect(other.failure).toBe("server-fault");
+    expect(read.reading?.failure).toBe("rate-limited: slow down");
+  });
+
+  it("a defect is no partial reading: it propagates", async () => {
+    await expect(
+      readEpics(fakeSource([], [], new TypeError("a bug")), T0, null),
+    ).rejects.toThrow("a bug");
   });
 
   it("a read past its deadline is partial and unreachable", async () => {
@@ -205,7 +209,11 @@ describe("the scheduled review's epics", () => {
     const root = freshRoot();
     const p = prepared(
       root,
-      fakeSource(["E-1", "E-2", "E-3", "E-4"], [], new Error("down")),
+      fakeSource(
+        ["E-1", "E-2", "E-3", "E-4"],
+        [],
+        Object.assign(new Error("down"), { code: "unreachable" }),
+      ),
     );
     await reviewPrepared([p], enabled, T0);
     expect(p.report.progressReview?.status).toBe("reviewed");

@@ -9,9 +9,10 @@
  *
  * It is taken only once a scheduled review is due and the hour's starts are
  * not spent (`scheduledGate`), never on every tick, and an earlier complete
- * reading younger than `EPICS_REUSE_MS` is reused without sending. Any
- * failure marks the reading partial, with its failure class, so no
- * epics-in-flight finding comes from it.
+ * reading younger than `EPICS_REUSE_MS` is reused without sending. A
+ * transport failure or the deadline marks the reading partial, with its
+ * failure class and cause, so no epics-in-flight finding comes from it; any
+ * other error is a defect and propagates.
  */
 import { swallow } from "../../shared/errors.ts";
 import {
@@ -20,6 +21,7 @@ import {
 } from "../../shared/outbound/failure.ts";
 import { parseTrackerLabels } from "../../shared/tracker-labels.ts";
 import { isoFromMs, parseMs } from "../../shared/time.ts";
+import { failureText } from "./text.ts";
 import type { Tracker } from "../../skills/do-item/scripts/lib/tracker/port.ts";
 import type { EpicsReading } from "./progress-review-digest.ts";
 
@@ -72,51 +74,81 @@ export async function readEpics(
     return { reading: null, reused: false, failure: null };
   if (fresh(previous, nowMs))
     return { reading: previous ?? null, reused: true, failure: null };
-  const controller = new AbortController();
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const deadline = new Promise<never>((_, reject) => {
-    timer = setTimeout(() => {
-      controller.abort();
-      reject(new DeadlinePassed());
-    }, deadlineMs);
-  });
   const sinceMs = nowMs - EPICS_WINDOW_MS;
-  try {
-    const [started, closed] = await Promise.race([
-      Promise.all([
-        source.tracker.startedIssueActivity(source.label, controller.signal),
-        source.tracker.issuesInWindow({
-          label: source.label,
-          completedIn: { sinceMs, untilMs: nowMs },
-        }),
-      ]),
-      deadline,
-    ]);
-    return {
-      reading: {
-        inProgress: started.map((e) => e.epic).sort(),
-        closed28: closed
-          .filter((f) => inWindow(f.completedAt, sinceMs, nowMs))
-          .map((f) => f.id)
-          .sort(),
-        readAt: isoFromMs(nowMs),
-        complete: true,
-      },
-      reused: false,
-      failure: null,
-    };
-  } catch (error) {
+  const answered = await askTracker(source, sinceMs, nowMs, deadlineMs);
+  if ("failure" in answered) {
+    const reason = `${answered.failure}: ${failureText(answered.cause)}`;
     return {
       reading: {
         inProgress: [],
         closed28: [],
         readAt: isoFromMs(nowMs),
         complete: false,
-        failure: failureClassOf(error),
+        failure: reason,
       },
       reused: false,
-      failure: failureClassOf(error),
+      failure: answered.failure,
     };
+  }
+  const [started, closed] = answered.value;
+  return {
+    reading: {
+      inProgress: started.map((e) => e.epic).sort(),
+      closed28: closed
+        .filter((f) => inWindow(f.completedAt, sinceMs, nowMs))
+        .map((f) => f.id)
+        .sort(),
+      readAt: isoFromMs(nowMs),
+      complete: true,
+    },
+    reused: false,
+    failure: null,
+  };
+}
+
+type Answered = [
+  Awaited<ReturnType<Tracker["startedIssueActivity"]>>,
+  Awaited<ReturnType<Tracker["issuesInWindow"]>>,
+];
+
+/**
+ * The two tracker reads, under one deadline. A transport failure (an error
+ * carrying a closed failure class) or the deadline is answered with its
+ * class and cause; anything else is a defect and propagates to the
+ * repository's boundary.
+ */
+async function askTracker(
+  source: EpicsSource,
+  sinceMs: number,
+  untilMs: number,
+  deadlineMs: number,
+): Promise<{ value: Answered } | { failure: FailureClass; cause: unknown }> {
+  const controller = new AbortController();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const deadline = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => {
+      controller.abort();
+      reject(new DeadlinePassed("the epics reading passed its deadline"));
+    }, deadlineMs);
+  });
+  try {
+    const value = await Promise.race([
+      Promise.all([
+        source.tracker.startedIssueActivity(source.label, controller.signal),
+        // `issuesInWindow` takes no signal: at the deadline its request is not
+        // cut off, but the review stops waiting for it and reads it as partial.
+        source.tracker.issuesInWindow({
+          label: source.label,
+          completedIn: { sinceMs, untilMs },
+        }),
+      ]),
+      deadline,
+    ]);
+    return { value };
+  } catch (error) {
+    const failure = recognised(error);
+    if (failure === null) throw error;
+    return { failure, cause: error };
   } finally {
     clearTimeout(timer);
   }
@@ -145,8 +177,8 @@ function inWindow(
   return ms >= sinceMs && ms < untilMs;
 }
 
-/** The closed class a failed read falls in: the transport's own, else `unreachable` for a deadline, else `server-fault`. */
-function failureClassOf(error: unknown): FailureClass {
+/** The closed class of a transport failure or the deadline; `null` for anything else, which is a defect. */
+function recognised(error: unknown): FailureClass | null {
   if (error instanceof DeadlinePassed) return "unreachable";
   const code =
     typeof error === "object" && error !== null && "code" in error
@@ -154,5 +186,5 @@ function failureClassOf(error: unknown): FailureClass {
       : undefined;
   return (FAILURE_CLASSES as readonly unknown[]).includes(code)
     ? (code as FailureClass)
-    : "server-fault";
+    : null;
 }
