@@ -66,10 +66,6 @@ export class QuestionTail {
   }
 }
 
-/** An OpenCode text event's opening, when `type` is its first field. */
-const TEXT_EVENT = /^\{\s*"type"\s*:\s*"text"\s*[,}]/;
-/** Where the event's text string starts. */
-const TEXT_FIELD = /"text"\s*:\s*"/;
 const ESCAPES: Record<string, string> = {
   '"': '"',
   "\\": "\\",
@@ -88,33 +84,130 @@ const ESCAPES: Record<string, string> = {
  * out, so a question or a secret cut short is never read as whole.
  */
 function openCodeTextOpening(opening: string): string | null {
-  if (!TEXT_EVENT.test(opening)) return null;
-  const field = TEXT_FIELD.exec(opening);
-  if (field === null) return null;
-  let text = "";
-  let at = field.index + field[0].length;
-  while (at < opening.length) {
-    const char = opening.charAt(at);
-    if (char === '"') return text;
-    if (char !== "\\") {
-      text += char;
-      at++;
-      continue;
+  const parsed = openingTextFields(opening);
+  if (parsed?.type !== "text") return null;
+  const text = parsed.partText ?? parsed.text;
+  return text === undefined
+    ? null
+    : text.slice(0, Math.max(0, text.lastIndexOf("\n")));
+}
+
+/** Read the top-level fields that OpenCode permits without confusing nested metadata for event data. */
+function openingTextFields(
+  source: string,
+): { type?: string; text?: string; partText?: string } | null {
+  let at = skipSpace(source, 0);
+  if (source.charAt(at++) !== "{") return null;
+  const fields: { type?: string; text?: string; partText?: string } = {};
+  while (at < source.length) {
+    at = skipSpace(source, at);
+    if (source.charAt(at) === "}") return fields;
+    const key = readJsonString(source, at);
+    if (key === null) return fields;
+    at = skipSpace(source, key.at);
+    if (source.charAt(at++) !== ":") return null;
+    at = skipSpace(source, at);
+    if (key.value === "type" || key.value === "text") {
+      const value = readJsonString(source, at);
+      if (value === null) return fields;
+      if (key.value === "type") fields.type = value.value;
+      else fields.text = value.value;
+      at = value.at;
+    } else if (key.value === "part" && source.charAt(at) === "{") {
+      const part = openingPartText(source, at);
+      if (part === null) return fields;
+      if (part.text !== undefined) fields.partText = part.text;
+      at = part.at;
+    } else {
+      at = skipJsonValue(source, at);
     }
-    const marker = opening.charAt(at + 1);
-    if (marker === "u") {
-      const hex = opening.slice(at + 2, at + 6);
-      if (!/^[0-9A-Fa-f]{4}$/.test(hex)) break;
-      text += String.fromCharCode(Number.parseInt(hex, 16));
-      at += 6;
-      continue;
-    }
-    const decoded = ESCAPES[marker];
-    if (decoded === undefined) break;
-    text += decoded;
-    at += 2;
+    at = skipSpace(source, at);
+    if (source.charAt(at) === ",") at++;
+    else if (source.charAt(at) !== "}") return fields;
   }
-  return text.slice(0, Math.max(0, text.lastIndexOf("\n")));
+  return fields;
+}
+
+function openingPartText(
+  source: string,
+  at: number,
+): { at: number; text: string | undefined } | null {
+  at++;
+  let text: string | undefined;
+  while (at < source.length) {
+    at = skipSpace(source, at);
+    if (source.charAt(at) === "}") return { at: at + 1, text };
+    const key = readJsonString(source, at);
+    if (key === null) return { at, text };
+    at = skipSpace(source, key.at);
+    if (source.charAt(at++) !== ":") return null;
+    at = skipSpace(source, at);
+    if (key.value === "text") {
+      const value = readJsonString(source, at);
+      if (value === null) return { at, text };
+      text = value.value;
+      at = value.at;
+    } else at = skipJsonValue(source, at);
+    at = skipSpace(source, at);
+    if (source.charAt(at) === ",") at++;
+    else if (source.charAt(at) !== "}") return { at, text };
+  }
+  return { at, text };
+}
+
+function readJsonString(
+  source: string,
+  at: number,
+): { value: string; at: number } | null {
+  if (source.charAt(at++) !== '"') return null;
+  let value = "";
+  while (at < source.length) {
+    const char = source.charAt(at++);
+    if (char === '"') return { value, at };
+    if (char !== "\\") {
+      value += char;
+      continue;
+    }
+    const marker = source.charAt(at++);
+    if (marker === "u") {
+      const hex = source.slice(at, at + 4);
+      if (!/^[0-9A-Fa-f]{4}$/.test(hex)) return null;
+      value += String.fromCharCode(Number.parseInt(hex, 16));
+      at += 4;
+    } else {
+      const decoded = ESCAPES[marker];
+      if (decoded === undefined) return null;
+      value += decoded;
+    }
+  }
+  return { value, at };
+}
+
+function skipJsonValue(source: string, at: number): number {
+  const start = source.charAt(at);
+  if (start === '"') return readJsonString(source, at)?.at ?? source.length;
+  if (start !== "{" && start !== "[") {
+    while (at < source.length && !",}]".includes(source.charAt(at))) at++;
+    return at;
+  }
+  const close = start === "{" ? "}" : "]";
+  let depth = 0;
+  while (at < source.length) {
+    const char = source.charAt(at);
+    if (char === '"') {
+      at = readJsonString(source, at)?.at ?? source.length;
+      continue;
+    }
+    if (char === start) depth++;
+    if (char === close && --depth === 0) return at + 1;
+    at++;
+  }
+  return at;
+}
+
+function skipSpace(source: string, at: number): number {
+  while (/\s/.test(source.charAt(at))) at++;
+  return at;
 }
 
 /** The text carried by one OpenCode JSON event, if this is a text event. */

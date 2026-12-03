@@ -118,14 +118,11 @@ function stepUsage(
 const LINE_CHARS = 1024 * 1024;
 /** How much of an overlong line's opening is kept to name its type. */
 const HEAD_CHARS = 256;
-/** The event type an event's opening names, when `type` is its first field. */
-const LEADING_TYPE = /^\{\s*"type"\s*:\s*"([^"\\]*)"/;
-
 /** Whether an event line too long to hold could carry usage or a refusal; a line that is not JSON carries neither. */
 function overlongMatters(head: string): boolean {
   const trimmed = head.trimStart();
-  if (!trimmed.startsWith("{")) return false;
-  const type = LEADING_TYPE.exec(trimmed)?.[1];
+  if (trimmed === "") return true;
+  const type = /^\{\s*"type"\s*:\s*"([^"\\]*)"/.exec(trimmed)?.[1];
   return type === undefined || type === "step_finish" || type === "error";
 }
 
@@ -141,6 +138,7 @@ export function openCodeUsageCollector() {
   let remainder = "";
   // The opening of an overlong line being skipped to its end; `null` when none is.
   let skipping: string | null = null;
+  let skippedDuplicateType = false;
   let refusal: ProviderRefusal | null = null;
 
   const overlong = (head: string) => {
@@ -175,19 +173,26 @@ export function openCodeUsageCollector() {
       let text = chunk;
       if (skipping !== null) {
         const end = text.indexOf("\n");
+        const skipped = end === -1 ? text : text.slice(0, end);
+        if (/"type"\s*:/.test(skipped)) skippedDuplicateType = true;
         if (end === -1) return;
-        overlong(skipping);
+        if (skippedDuplicateType) readable = false;
+        else overlong(skipping);
         skipping = null;
+        skippedDuplicateType = false;
         text = text.slice(end + 1);
       }
       const lines = `${remainder}${text}`.split("\n");
       remainder = lines.pop() ?? "";
       for (const line of lines)
-        if (line.length > LINE_CHARS) overlong(line.slice(0, HEAD_CHARS));
-        else read(line);
+        if (line.length > LINE_CHARS) {
+          if (/"type"\s*:/.test(line.slice(HEAD_CHARS))) readable = false;
+          else overlong(line.slice(0, HEAD_CHARS));
+        } else read(line);
       if (remainder.length > LINE_CHARS) {
         skipping = remainder.slice(0, HEAD_CHARS);
         remainder = "";
+        skippedDuplicateType = false;
       }
     },
     /** How many characters of an unfinished line it holds. */
@@ -195,8 +200,10 @@ export function openCodeUsageCollector() {
       return remainder.length + (skipping?.length ?? 0);
     },
     finish(): HarnessUsage | null {
-      if (skipping !== null) overlong(skipping);
-      else if (remainder !== "") read(remainder);
+      if (skipping !== null) {
+        if (skippedDuplicateType) readable = false;
+        else overlong(skipping);
+      } else if (remainder !== "") read(remainder);
       skipping = null;
       return steps === 0 || !complete || !readable
         ? null

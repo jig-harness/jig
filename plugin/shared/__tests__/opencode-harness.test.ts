@@ -501,6 +501,15 @@ describe("OpenCode's printed events", () => {
     expect(collector.finish()).toBeNull();
   });
 
+  it("leaves usage unknown when an overlong event has a later type field", () => {
+    const collector = openCodeUsageCollector();
+    collector.write(`${stepFinish(completeTokens(1, 1), 0.5)}\n`);
+    collector.write(
+      `${event("text", { part: { text: "x".repeat(2 * 1024 * 1024) } })},"type":"step_finish"}\n`,
+    );
+    expect(collector.finish()).toBeNull();
+  });
+
   it("keeps a streamed provider refusal after diagnostic output exceeds retention", () => {
     const collector = openCodeUsageCollector();
     collector.write(

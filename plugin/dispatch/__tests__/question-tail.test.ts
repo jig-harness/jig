@@ -82,6 +82,30 @@ test("reads a question from an OpenCode text event longer than the retained line
   expect(tail.question).toBe('Question: merge "now"?');
 });
 
+test("reads a question from an overlong text event whose type is not first", () => {
+  const tail = new QuestionTail("Question:", 40);
+  const line = JSON.stringify({
+    sessionID: "ses_0123456789abcdef",
+    type: "text",
+    part: { text: `Question: continue?\n${"detail ".repeat(20_000)}` },
+  });
+  tail.write(Buffer.from(`${line}\n`));
+  tail.end();
+  expect(tail.question).toBe("Question: continue?");
+});
+
+test("does not mistake nested metadata text for event text", () => {
+  const tail = new QuestionTail("Question:", 40);
+  const line = JSON.stringify({
+    type: "text",
+    metadata: { text: "Question: wrong?" },
+    part: { text: `Question: correct?\n${"detail ".repeat(20_000)}` },
+  });
+  tail.write(Buffer.from(`${line}\n`));
+  tail.end();
+  expect(tail.question).toBe("Question: correct?");
+});
+
 test("does not read a question from an overlong event that is not text", () => {
   const tail = new QuestionTail("Question:", 40);
   const line = JSON.stringify({
