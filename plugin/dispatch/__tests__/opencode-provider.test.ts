@@ -228,6 +228,15 @@ describe("an OpenCode provider account's launch", () => {
     ).toEqual(["melious"]);
   });
 
+  it("withholds a credential-command variable even where the host anchors restore it", () => {
+    const built = passEnvironment(
+      { ...HOST, GH_CONFIG_DIR: "/home/me/secret-gh" },
+      { vendor: "opencode", configDir: "/accounts/eu" },
+      ["GH_CONFIG_DIR"],
+    );
+    expect(built.GH_CONFIG_DIR).toBeUndefined();
+  });
+
   it("is the only launch that carries an OpenCode key: a subscription's strips both", () => {
     const claude = { vendor: "claude", configDir: "/home/me/.claude-work" };
     for (const built of [

@@ -157,12 +157,15 @@ export function passEnvironment(
   withoutRouting(env);
   for (const name of Object.keys(env))
     if (isSessionMarker(name)) delete env[name];
-  return withAccountDirectory(
+  const scoped = withAccountDirectory(
     env,
     harnessOrDefault(account.vendor),
     account.configDir,
     base,
   );
+  // The harness may restore host anchors (`GH_CONFIG_DIR`…) from `base`; a name the credential command supplies never reaches the pass.
+  withoutVariables(scoped, [...withheld], []);
+  return scoped;
 }
 
 /**
