@@ -198,27 +198,16 @@ export function openCodeUsageCollector() {
 
   return {
     write(chunk: string) {
-      let text = chunk;
-      if (skipping !== null) {
-        const end = text.indexOf("\n");
-        const skipped = end === -1 ? text : text.slice(0, end);
-        skippedTypes?.write(skipped);
-        if (end === -1) return;
-        if (skippedTypes?.duplicated()) readable = false;
-        else overlong(skipping);
-        skipping = null;
-        skippedTypes = null;
-        text = text.slice(end + 1);
-      }
+      const resume = finishSkippedLine(chunk, skipping, skippedTypes, overlong);
+      if (resume.unreadable) readable = false;
+      skipping = resume.skipping;
+      skippedTypes = resume.types;
+      if (resume.remaining === null) return;
+      const text = resume.remaining;
       const lines = `${remainder}${text}`.split("\n");
       remainder = lines.pop() ?? "";
       for (const line of lines)
-        if (line.length > LINE_CHARS) {
-          const types = topLevelTypes();
-          types.write(line);
-          if (types.duplicated()) readable = false;
-          else overlong(line.slice(0, HEAD_CHARS));
-        } else read(line);
+        if (readCompletedLine(line, read, overlong)) readable = false;
       if (remainder.length > LINE_CHARS) {
         skipping = remainder.slice(0, HEAD_CHARS);
         skippedTypes = topLevelTypes();
@@ -249,6 +238,55 @@ export function openCodeUsageCollector() {
     refusal() {
       return refusal;
     },
+  };
+}
+
+function readCompletedLine(
+  line: string,
+  read: (line: string) => void,
+  overlong: (head: string) => void,
+): boolean {
+  if (line.length <= LINE_CHARS) {
+    read(line);
+    return false;
+  }
+  const types = topLevelTypes();
+  types.write(line);
+  if (types.duplicated()) return true;
+  overlong(line.slice(0, HEAD_CHARS));
+  return false;
+}
+
+function finishSkippedLine(
+  chunk: string,
+  skipping: string | null,
+  types: ReturnType<typeof topLevelTypes> | null,
+  overlong: (head: string) => void,
+): {
+  remaining: string | null;
+  skipping: string | null;
+  types: ReturnType<typeof topLevelTypes> | null;
+  unreadable: boolean;
+} {
+  if (skipping === null)
+    return { remaining: chunk, skipping, types, unreadable: false };
+  const end = chunk.indexOf("\n");
+  types?.write(end === -1 ? chunk : chunk.slice(0, end));
+  if (end === -1)
+    return { remaining: null, skipping, types, unreadable: false };
+  if (types?.duplicated())
+    return {
+      remaining: chunk.slice(end + 1),
+      skipping: null,
+      types: null,
+      unreadable: true,
+    };
+  overlong(skipping);
+  return {
+    remaining: chunk.slice(end + 1),
+    skipping: null,
+    types: null,
+    unreadable: false,
   };
 }
 

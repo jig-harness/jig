@@ -99,60 +99,80 @@ function openingTextFields(
   let at = skipSpace(source, 0);
   if (source.charAt(at++) !== "{") return null;
   const fields: { type?: string; text?: string; partText?: string } = {};
-  while (at < source.length) {
-    at = skipSpace(source, at);
-    if (source.charAt(at) === "}") return fields;
-    const key = readJsonString(source, at);
-    if (key === null) return fields;
-    at = skipSpace(source, key.at);
-    if (source.charAt(at++) !== ":") return null;
-    at = skipSpace(source, at);
-    if (key.value === "type" || key.value === "text") {
-      const value = readJsonString(source, at);
-      if (value === null) return fields;
-      if (key.value === "type") fields.type = value.value;
+  const object = readOpeningObject(source, at, (key, valueAt) => {
+    if (key === "type" || key === "text") {
+      const value = readJsonString(source, valueAt);
+      if (value === null) return null;
+      if (key === "type") fields.type = value.value;
       else fields.text = value.value;
-      at = value.at;
-    } else if (key.value === "part" && source.charAt(at) === "{") {
-      const part = openingPartText(source, at);
-      if (part === null) return fields;
-      if (part.text !== undefined) fields.partText = part.text;
-      at = part.at;
-    } else {
-      at = skipJsonValue(source, at);
+      return value.at;
     }
-    at = skipSpace(source, at);
-    if (source.charAt(at) === ",") at++;
-    else if (source.charAt(at) !== "}") return fields;
-  }
-  return fields;
+    if (key === "part" && source.charAt(valueAt) === "{") {
+      const part = openingPartText(source, valueAt);
+      if (part === null) return null;
+      if (part.text !== undefined) fields.partText = part.text;
+      return part.at;
+    }
+    return skipJsonValue(source, valueAt);
+  });
+  return object === null ? null : fields;
 }
 
 function openingPartText(
   source: string,
   at: number,
 ): { at: number; text: string | undefined } | null {
-  at++;
   let text: string | undefined;
+  const end = readOpeningObject(source, at + 1, (key, valueAt) => {
+    if (key !== "text") return skipJsonValue(source, valueAt);
+    const value = readJsonString(source, valueAt);
+    if (value === null) return null;
+    text = value.value;
+    return value.at;
+  });
+  return end === null ? null : { at: end, text };
+}
+
+function readOpeningObject(
+  source: string,
+  at: number,
+  readValue: (key: string, valueAt: number) => number | null,
+): number | null {
   while (at < source.length) {
-    at = skipSpace(source, at);
-    if (source.charAt(at) === "}") return { at: at + 1, text };
-    const key = readJsonString(source, at);
-    if (key === null) return { at, text };
-    at = skipSpace(source, key.at);
-    if (source.charAt(at++) !== ":") return null;
-    at = skipSpace(source, at);
-    if (key.value === "text") {
-      const value = readJsonString(source, at);
-      if (value === null) return { at, text };
-      text = value.value;
-      at = value.at;
-    } else at = skipJsonValue(source, at);
-    at = skipSpace(source, at);
-    if (source.charAt(at) === ",") at++;
-    else if (source.charAt(at) !== "}") return { at, text };
+    const field = openingObjectField(source, at);
+    if (field === null) return null;
+    if (field.end) return field.at;
+    const valueEnd = readValue(field.key, field.valueAt);
+    if (valueEnd === null) return null;
+    const next = afterOpeningObjectField(source, valueEnd);
+    if (next === null) return null;
+    at = next;
+    if (at >= source.length) return at;
   }
-  return { at, text };
+  return null;
+}
+
+function openingObjectField(
+  source: string,
+  at: number,
+):
+  | { at: number; end: true }
+  | { key: string; valueAt: number; end: false }
+  | null {
+  at = skipSpace(source, at);
+  if (source.charAt(at) === "}") return { at: at + 1, end: true };
+  const key = readJsonString(source, at);
+  if (key === null) return null;
+  at = skipSpace(source, key.at);
+  if (source.charAt(at++) !== ":") return null;
+  return { key: key.value, valueAt: skipSpace(source, at), end: false };
+}
+
+function afterOpeningObjectField(source: string, at: number): number | null {
+  at = skipSpace(source, at);
+  if (at >= source.length) return at;
+  if (source.charAt(at) === ",") return at + 1;
+  return source.charAt(at) === "}" ? at : null;
 }
 
 function readJsonString(
@@ -186,11 +206,21 @@ function readJsonString(
 function skipJsonValue(source: string, at: number): number {
   const start = source.charAt(at);
   if (start === '"') return readJsonString(source, at)?.at ?? source.length;
-  if (start !== "{" && start !== "[") {
-    while (at < source.length && !",}]".includes(source.charAt(at))) at++;
-    return at;
-  }
-  const close = start === "{" ? "}" : "]";
+  if (start !== "{" && start !== "[") return skipJsonPrimitive(source, at);
+  return skipJsonComposite(source, at, start, start === "{" ? "}" : "]");
+}
+
+function skipJsonPrimitive(source: string, at: number): number {
+  while (at < source.length && !",}]".includes(source.charAt(at))) at++;
+  return at;
+}
+
+function skipJsonComposite(
+  source: string,
+  at: number,
+  open: string,
+  close: string,
+): number {
   let depth = 0;
   while (at < source.length) {
     const char = source.charAt(at);
@@ -198,7 +228,7 @@ function skipJsonValue(source: string, at: number): number {
       at = readJsonString(source, at)?.at ?? source.length;
       continue;
     }
-    if (char === start) depth++;
+    if (char === open) depth++;
     if (char === close && --depth === 0) return at + 1;
     at++;
   }
