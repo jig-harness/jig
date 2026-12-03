@@ -19,7 +19,7 @@ import { swallow } from "../errors.ts";
 import { failed } from "../outcome.ts";
 import { isoFromMs } from "../time.ts";
 import { resolved, tokenFingerprint, unresolved } from "./account-identity.ts";
-import { routeWords } from "./route-words.ts";
+import { namedSkillPrompt, routeWords } from "./route-words.ts";
 import { codexUsage } from "./transcript-usage.ts";
 import type {
   AccountIdentity,
@@ -288,10 +288,7 @@ export const codex: AgentHarness = {
     request.prompt,
   ],
   resumeCommand: (session) => ["codex", "resume", session],
-  skillPrompt: (invocation) => {
-    const skill = /^\/(\S+)/.exec(invocation)?.[1] ?? invocation;
-    return `Use the ${skill} skill: ${invocation}`;
-  },
+  skillPrompt: namedSkillPrompt,
   model,
   effort,
   modelFlags: ["--model", "-m"],

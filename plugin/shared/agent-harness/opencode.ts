@@ -49,7 +49,7 @@ import {
   openCodeStop,
   openCodeUsage,
 } from "./opencode-events.ts";
-import { routeWords } from "./route-words.ts";
+import { namedSkillPrompt, routeWords } from "./route-words.ts";
 import type {
   AccountIdentity,
   AgentHarness,
@@ -193,20 +193,28 @@ function dataHome(env: HostEnvironment): string {
 
 const PROVENANCE = "XDG_DATA_HOME opencode auth.json";
 
+/** A login's kind and the secret its fingerprint is taken from: an OAuth login's refresh token, else its key; `null` for no login. */
+function loginSecret(login: unknown): { kind: string; secret: string } | null {
+  if (typeof login !== "object" || login === null) return null;
+  const entry = login as Record<string, unknown>;
+  const oauth = entry.type === "oauth";
+  const secret = oauth ? entry.refresh : (entry.key ?? entry.token);
+  return typeof secret === "string" && secret !== ""
+    ? { kind: oauth ? "oauth" : "api-key", secret }
+    : null;
+}
+
 /** The first login `auth.json` holds, by provider name: a key's fingerprint, or an OAuth login's refresh token's. */
 function authIdentity(path: string, parsed: unknown): AccountIdentity {
   if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed))
     return unresolved(NAME, PROVENANCE, `${path} is not a mapping`);
   const logins = parsed as Record<string, unknown>;
   for (const provider of Object.keys(logins).sort()) {
-    const login = logins[provider] as Record<string, unknown> | null;
-    if (typeof login !== "object" || login === null) continue;
-    const secret =
-      login.type === "oauth" ? login.refresh : (login.key ?? login.token);
-    if (typeof secret === "string" && secret !== "")
+    const login = loginSecret(logins[provider]);
+    if (login !== null)
       return resolved(
         NAME,
-        `${provider}:${login.type === "oauth" ? "oauth" : "api-key"}:${tokenFingerprint(secret)}`,
+        `${provider}:${login.kind}:${tokenFingerprint(login.secret)}`,
         PROVENANCE,
       );
   }
@@ -321,10 +329,7 @@ export const opencode: AgentHarness = {
     request.prompt,
   ],
   resumeCommand: (session) => ["opencode", "--pure", "--session", session],
-  skillPrompt: (invocation) => {
-    const skill = /^\/(\S+)/.exec(invocation)?.[1] ?? invocation;
-    return `Use the ${skill} skill: ${invocation}`;
-  },
+  skillPrompt: namedSkillPrompt,
   model,
   effort,
   modelFlags: ["--model", "-m"],
