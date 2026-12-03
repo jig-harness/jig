@@ -62,7 +62,7 @@ import { latestRanking } from "../../../dispatch/lib/allocation-store.ts";
 import { readRepositoryRecord } from "../../../dispatch/lib/priorities-read.ts";
 import { currentMs } from "../../../shared/time.ts";
 import { readOnlyStateDb, stateDb } from "../../../dispatch/lib/state.ts";
-import { reviewOnDemand, submitReview } from "./lib/review.ts";
+import { reviewCommand } from "./lib/review.ts";
 import { shortlistDiff, type ShortlistDiff } from "./lib/diff.ts";
 
 const USAGE = [
@@ -491,15 +491,7 @@ function review(args: string[]): number {
   const repo = opts.get("repo") ?? originRepo();
   if (repo === null)
     usage("no --repo given and no origin remote to derive it from");
-  const db = stateDb();
-  const submit = opts.get("submit");
-  if (submit !== undefined) return submitReview(db, repo, submit);
-  const epicsFile = opts.get("epics");
-  return reviewOnDemand(db, repo, {
-    fresh: opts.has("fresh"),
-    json: opts.has("json"),
-    ...(epicsFile === undefined ? {} : { epicsFile }),
-  });
+  return reviewCommand(stateDb(), repo, opts);
 }
 
 async function main(): Promise<number> {

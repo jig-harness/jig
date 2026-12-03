@@ -298,12 +298,7 @@ export function findingsOf(
 }
 
 /** The filing checks a draft must have passed, each with its evidence and when. */
-export const DRAFT_CHECKS = [
-  "taxonomy",
-  "priority",
-  "duplicate",
-  "scope",
-] as const;
+const DRAFT_CHECKS = ["taxonomy", "priority", "duplicate", "scope"] as const;
 
 export interface FileDraft {
   id: string;
@@ -321,32 +316,36 @@ export interface FileDraft {
 /** Check a draft record: the draft, or why it is refused. */
 export function checkDraft(value: unknown): Outcome<FileDraft, "invalid"> {
   if (!isRecord(value)) return failed("invalid", "a file draft is an object");
-  for (const k of ["id", "finding", "title", "body"] as const)
-    if (typeof value[k] !== "string" || value[k] === "")
-      return failed("invalid", `a file draft needs ${k}`);
-  if (
-    !Array.isArray(value.labels) ||
-    !value.labels.every((l) => typeof l === "string")
-  )
+  const missing = ["id", "finding", "title", "body"].find(
+    (k) => typeof value[k] !== "string" || value[k] === "",
+  );
+  if (missing !== undefined)
+    return failed("invalid", `a file draft needs ${missing}`);
+  if (stringsOf(value.labels).length !== listLength(value.labels))
     return failed("invalid", "a file draft's labels are a list of names");
-  const checks = value.checks;
-  if (!isRecord(checks))
-    return failed("invalid", "a file draft carries its checks");
-  for (const c of DRAFT_CHECKS) {
-    const one = checks[c];
-    if (
-      !isRecord(one) ||
-      typeof one.passed !== "boolean" ||
-      typeof one.evidence !== "string" ||
-      one.evidence === "" ||
-      typeof one.checkedAt !== "string"
-    )
-      return failed(
-        "invalid",
-        `a file draft carries the ${c} check with passed, evidence and checkedAt`,
-      );
-  }
+  const checks = recordOf(value.checks);
+  const unchecked = DRAFT_CHECKS.find((c) => !checkHeld(checks[c]));
+  if (unchecked !== undefined)
+    return failed(
+      "invalid",
+      `a file draft carries the ${unchecked} check with passed, evidence and checkedAt`,
+    );
   return ok(value as unknown as FileDraft);
+}
+
+function listLength(value: unknown): number {
+  return Array.isArray(value) ? value.length : -1;
+}
+
+/** Whether one filing check carries whether it passed, its evidence and when. */
+function checkHeld(value: unknown): boolean {
+  return (
+    isRecord(value) &&
+    typeof value.passed === "boolean" &&
+    typeof value.evidence === "string" &&
+    value.evidence !== "" &&
+    typeof value.checkedAt === "string"
+  );
 }
 
 /** Keep a checked draft for `repo`, replacing an earlier one of the same id. */

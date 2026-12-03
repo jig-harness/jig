@@ -66,7 +66,7 @@ export function lineInputs(
 }
 
 /** The review's input for one prepared repository: the tick's snapshot and record read, the kept ranking, the line's records. */
-export function preparedInput(
+function preparedInput(
   db: Database,
   p: PreparedPriorities,
   settings: ProgressReviewSettings,
@@ -108,11 +108,12 @@ export function preparedInput(
  * repository's part, never the tick's.
  */
 export function reviewPrepared(
-  prepared: readonly PreparedPriorities[],
-  settings: ProgressReviewSettings | undefined,
+  prepared: readonly PreparedPriorities[] | undefined,
+  machine: { progressReview?: ProgressReviewSettings } | null | undefined,
   nowMs: number,
 ): void {
-  if (settings?.enabled !== true) return;
+  const settings = machine?.progressReview;
+  if (settings?.enabled !== true || prepared === undefined) return;
   for (const p of prepared) {
     try {
       const db = stateDb(p.stateRoot);

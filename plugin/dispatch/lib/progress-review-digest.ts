@@ -24,7 +24,7 @@ import type { ReviewPolicy } from "./progress-review-config.ts";
 export const DIGEST_SCHEMA = "progress-review-digest/v1";
 
 /** The sources a digest reads, each named so a missing one is said. */
-export const REVIEW_SOURCES = [
+const REVIEW_SOURCES = [
   "tracker",
   "priorities",
   "ranking",
@@ -280,7 +280,7 @@ export function sourcesComplete(
 }
 
 /** The time bucket the hash carries: it advances each time the no-movement threshold is crossed. */
-export function timeBucket(nowMs: number, policy: ReviewPolicy): number {
+function timeBucket(nowMs: number, policy: ReviewPolicy): number {
   return Math.floor(nowMs / policy.noMovementMs);
 }
 

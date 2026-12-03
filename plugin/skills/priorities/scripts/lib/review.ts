@@ -24,6 +24,7 @@ import {
   type ReviewPolicy,
 } from "../../../../dispatch/lib/progress-review-config.ts";
 import type {
+  DigestInput,
   EpicsReading,
   ReviewDigest,
 } from "../../../../dispatch/lib/progress-review-digest.ts";
@@ -35,6 +36,7 @@ import {
   MECHANICAL_KINDS,
 } from "../../../../dispatch/lib/progress-review-findings.ts";
 import {
+  type ReviewReport,
   reviewProgress,
   type ReviewStatus,
   urgentLine,
@@ -50,62 +52,98 @@ import {
 import { lineInputs } from "../../../../dispatch/lib/progress-review-tick.ts";
 import { inTransaction } from "../../../../dispatch/lib/state.ts";
 
+/** The `review` subcommand's options. */
+export interface ReviewCommandOptions {
+  fresh: boolean;
+  json: boolean;
+  epicsFile?: string;
+  /** The host's review policy; read from its machine file when absent. */
+  policy?: ReviewPolicy;
+}
+
+/** `review --submit <file>`, or a review on demand: the exit code. */
+export function reviewCommand(
+  db: Database,
+  repo: string,
+  opts: ReadonlyMap<string, string>,
+): number {
+  const submit = opts.get("submit");
+  if (submit !== undefined) return submitReview(db, repo, submit);
+  const epicsFile = opts.get("epics");
+  return reviewOnDemand(db, repo, {
+    fresh: opts.has("fresh"),
+    json: opts.has("json"),
+    ...(epicsFile === undefined ? {} : { epicsFile }),
+  });
+}
+
 /** Run the review of `repo` on demand; the exit code. */
 export function reviewOnDemand(
   db: Database,
   repo: string,
-  opts: { fresh: boolean; json: boolean; epicsFile?: string },
+  opts: ReviewCommandOptions,
 ): number {
+  const read = onDemandInput(db, repo, opts);
+  if (!read.ok) {
+    console.log(read.failure.reason);
+    return 1;
+  }
+  const status = reviewProgress(db, read.value, {
+    trigger: "on-demand",
+    fresh: opts.fresh,
+  });
+  if (opts.json) console.log(JSON.stringify(status, null, 2));
+  else for (const line of statusLines(repo, status)) console.log(line);
+  return status.status === "reviewed" || status.status === "reused" ? 0 : 1;
+}
+
+/** The review's input from the newest ranking, the line's records, the host's policy and the epics file. */
+function onDemandInput(
+  db: Database,
+  repo: string,
+  opts: ReviewCommandOptions,
+): Outcome<Omit<DigestInput, "previous">, string> {
   const ranking = latestRanking(db, repo);
-  if (ranking === null) {
-    console.log(
+  if (ranking === null)
+    return failed(
+      "no-ranking",
       `no ranking of ${repo} in the dispatcher's state yet: the review reads the tracker snapshot the owner host's tick ranked`,
     );
-    return 1;
-  }
-  const epics = opts.epicsFile === undefined ? null : readEpics(opts.epicsFile);
-  if (epics !== null && !epics.ok) {
-    console.log(epics.failure.reason);
-    return 1;
-  }
-  const policy = hostPolicy();
-  if (!policy.ok) {
-    console.log(policy.failure.reason);
-    return 1;
-  }
-  const nowMs = currentMs();
+  const policy = opts.policy === undefined ? hostPolicy() : ok(opts.policy);
+  if (!policy.ok) return policy;
+  const epics = optionalEpics(opts.epicsFile);
+  if (!epics.ok) return epics;
   const readAt = currentIso();
-  const status = reviewProgress(
-    db,
-    {
-      repo,
-      nowMs,
-      policy: policy.value,
-      tracker: {
-        items: ranking.input.snapshot.items,
-        readAt: ranking.input.snapshot.readAt,
-        complete: trackerWhole(db, repo, ranking.inputHash),
-      },
-      priorities: {
-        revision: ranking.input.records[0]?.revision ?? null,
-        complete: ranking.input.allocationBlocked === null,
-        readAt,
-      },
-      ranking: {
-        inputHash: ranking.inputHash,
-        readAt,
-        objectives: Object.fromEntries(
-          Object.entries(ranking.classes).map(([k, c]) => [k, c.objective]),
-        ),
-      },
-      ...lineInputs(db, { slug: repo }),
-      epics: epics === null ? null : epics.value,
+  return ok({
+    repo,
+    nowMs: currentMs(),
+    policy: policy.value,
+    tracker: {
+      items: ranking.input.snapshot.items,
+      readAt: ranking.input.snapshot.readAt,
+      complete: trackerWhole(db, repo, ranking.inputHash),
     },
-    { trigger: "on-demand", fresh: opts.fresh },
-  );
-  if (opts.json) console.log(JSON.stringify(status, null, 2));
-  else printStatus(repo, status);
-  return status.status === "reviewed" || status.status === "reused" ? 0 : 1;
+    priorities: {
+      revision: ranking.input.records[0]?.revision ?? null,
+      complete: ranking.input.allocationBlocked === null,
+      readAt,
+    },
+    ranking: {
+      inputHash: ranking.inputHash,
+      readAt,
+      objectives: Object.fromEntries(
+        Object.entries(ranking.classes).map(([k, c]) => [k, c.objective]),
+      ),
+    },
+    ...lineInputs(db, { slug: repo }),
+    epics: epics.value,
+  });
+}
+
+function optionalEpics(
+  file: string | undefined,
+): Outcome<EpicsReading | null, "invalid"> {
+  return file === undefined ? ok(null) : readEpics(file);
 }
 
 /** The host's review policy from its machine file; the defaults where it has none. */
@@ -129,58 +167,73 @@ function trackerWhole(db: Database, repo: string, hash: string): boolean {
 
 /** The epics reading a caller gathered: `{inProgress, closed28, readAt, complete}`. */
 function readEpics(file: string): Outcome<EpicsReading, "invalid"> {
-  let value: unknown;
-  try {
-    value = JSON.parse(readFileSync(resolve(file), "utf8"));
-  } catch (error) {
-    return failed(
-      "invalid",
-      `${file} cannot be read: ${(error as Error).message}`,
-    );
-  }
-  const strings = (v: unknown) =>
-    Array.isArray(v) && v.every((s) => typeof s === "string");
-  if (
-    !isRecord(value) ||
-    !strings(value.inProgress) ||
-    !strings(value.closed28) ||
-    typeof value.readAt !== "string" ||
-    typeof value.complete !== "boolean"
-  )
+  const value = readJson(file);
+  if (!value.ok) return value;
+  if (!isEpicsReading(value.value))
     return failed(
       "invalid",
       `${file} must hold inProgress and closed28 (lists of keys), readAt and complete`,
     );
-  return ok({
-    inProgress: value.inProgress as string[],
-    closed28: value.closed28 as string[],
-    readAt: value.readAt,
-    complete: value.complete,
-  });
+  const { inProgress, closed28, readAt, complete } = value.value;
+  return ok({ inProgress, closed28, readAt, complete });
 }
 
-function printStatus(repo: string, status: ReviewStatus): void {
-  if (status.status === "not-due" || status.status === "budget") {
-    console.log(`progress review of ${repo} not run: ${status.reason}`);
-    return;
+function isEpicsReading(value: unknown): value is EpicsReading {
+  return (
+    isRecord(value) &&
+    isStrings(value.inProgress) &&
+    isStrings(value.closed28) &&
+    typeof value.readAt === "string" &&
+    typeof value.complete === "boolean"
+  );
+}
+
+function isStrings(value: unknown): value is string[] {
+  return Array.isArray(value) && value.every((s) => typeof s === "string");
+}
+
+/** A JSON file's value, or why it cannot be read. */
+function readJson(file: string): Outcome<unknown, "invalid"> {
+  try {
+    const value: unknown = JSON.parse(readFileSync(resolve(file), "utf8"));
+    return ok(value);
+  } catch (error) {
+    return failed(
+      "invalid",
+      `${file} cannot be read: ${(error as Error).message}`,
+      error,
+    );
   }
+}
+
+/** The review's report as lines for a person. */
+function statusLines(repo: string, status: ReviewStatus): string[] {
+  if (status.status === "not-due" || status.status === "budget")
+    return [`progress review of ${repo} not run: ${status.reason}`];
   const { report } = status;
-  console.log(
+  return [
     status.status === "reused"
       ? `progress review of ${repo}: reused the output of review ${report.reusedFrom}, whose input is unchanged (--fresh reviews again)`
       : `progress review of ${repo}: ${status.status}, run ${status.run}`,
-  );
-  console.log(`  ${urgentLine(report.urgent)}`);
-  for (const i of report.inputs)
-    console.log(
-      `  input ${i.name}: ${i.complete ? "complete" : "partial"}${i.readAt === null ? ", not read" : `, read ${i.readAt}`}${i.note === undefined ? "" : ` (${i.note})`}`,
-    );
-  for (const p of report.proposals)
-    console.log(
-      `  ${p.kind} ${p.scope}${p.targets.length === 0 ? "" : ` [${p.targets.join(", ")}]`} ${p.fingerprint}`,
-    );
-  if (report.failureClass !== null)
-    console.log(`  failure class: ${report.failureClass}`);
+    `  ${urgentLine(report.urgent)}`,
+    ...report.inputs.map(inputLine),
+    ...report.proposals.map(
+      (p) => `  ${p.kind} ${p.scope}${targetsText(p.targets)} ${p.fingerprint}`,
+    ),
+    ...(report.failureClass === null
+      ? []
+      : [`  failure class: ${report.failureClass}`]),
+  ];
+}
+
+function inputLine(i: ReviewReport["inputs"][number]): string {
+  const read = i.readAt === null ? ", not read" : `, read ${i.readAt}`;
+  const note = i.note === undefined ? "" : ` (${i.note})`;
+  return `  input ${i.name}: ${i.complete ? "complete" : "partial"}${read}${note}`;
+}
+
+function targetsText(targets: string[]): string {
+  return targets.length === 0 ? "" : ` [${targets.join(", ")}]`;
 }
 
 const JUDGMENT_KINDS = FINDING_KINDS.filter(
@@ -238,23 +291,17 @@ interface Submission {
 }
 
 function readSubmission(file: string): Outcome<Submission, "invalid"> {
-  let value: unknown;
-  try {
-    value = JSON.parse(readFileSync(resolve(file), "utf8"));
-  } catch (error) {
-    return failed(
-      "invalid",
-      `${file} cannot be read: ${(error as Error).message}`,
-    );
-  }
-  if (!isRecord(value) || !Array.isArray(value.findings))
+  const value = readJson(file);
+  if (!value.ok) return value;
+  const v = value.value;
+  if (!isRecord(v) || !Array.isArray(v.findings))
     return failed(
       "invalid",
       `${file} must hold findings (a list) and may hold drafts`,
     );
-  const drafts = value.drafts ?? [];
+  const drafts = v.drafts ?? [];
   if (!Array.isArray(drafts)) return failed("invalid", "drafts must be a list");
-  return ok({ findings: value.findings, drafts });
+  return ok({ findings: v.findings, drafts });
 }
 
 function checkSubmission(
@@ -264,52 +311,76 @@ function checkSubmission(
   revision: string,
   digest: ReviewDigest,
 ): Outcome<{ findings: Finding[]; drafts: FileDraft[] }, "invalid"> {
-  const drafts: FileDraft[] = [];
-  for (const d of submission.drafts) {
-    const draft = checkDraft(d);
-    if (!draft.ok) return draft;
-    drafts.push(draft.value);
-  }
+  const drafts = checkAll(submission.drafts, checkDraft);
+  if (!drafts.ok) return drafts;
   const known = new Set([
     ...digest.items.map((i) => i.key),
     ...digest.needs.map((n) => n.target),
     ...(digest.epics?.inProgress ?? []),
   ]);
-  const findings: Finding[] = [];
-  for (const f of submission.findings) {
-    const finding = checkFinding(f);
-    if (!finding.ok) return finding;
-    const one = finding.value;
-    if (MECHANICAL_KINDS.includes(one.kind))
-      return failed(
-        "invalid",
-        `a ${one.kind} finding is the review's own, not a pass's`,
-      );
-    if (one.inputRevision !== revision)
-      return failed(
-        "invalid",
-        `a ${one.kind} finding was made from input ${one.inputRevision}, not the last review's ${revision}: read the digest again`,
-      );
-    const unknown = one.targets.filter((t) => !known.has(t));
-    if (unknown.length > 0)
-      return failed(
-        "invalid",
-        `targets the review did not read: ${unknown.join(", ")}`,
-      );
-    const draft = one.facts.draft;
-    if (
-      typeof draft === "string" &&
-      !drafts.some((d) => d.id === draft) &&
-      !hasDraft(db, repo, draft)
-    )
-      return failed(
-        "invalid",
-        `file draft ${draft} is neither submitted nor kept`,
-      );
-    findings.push(one);
+  const draftKept = (id: string) =>
+    drafts.value.some((d) => d.id === id) || hasDraft(db, repo, id);
+  const findings = checkAll(submission.findings, (f) =>
+    checkJudgment(f, { revision, known, draftKept }),
+  );
+  if (!findings.ok) return findings;
+  const orphan = drafts.value.find(
+    (d) => !findings.value.some((f) => fingerprint(f) === d.finding),
+  );
+  if (orphan !== undefined)
+    return failed(
+      "invalid",
+      `file draft ${orphan.id} names no submitted finding`,
+    );
+  return ok({ findings: findings.value, drafts: drafts.value });
+}
+
+/** Every value checked, or the first refusal. */
+function checkAll<T>(
+  values: unknown[],
+  check: (v: unknown) => Outcome<T, "invalid">,
+): Outcome<T[], "invalid"> {
+  const out: T[] = [];
+  for (const v of values) {
+    const one = check(v);
+    if (!one.ok) return one;
+    out.push(one.value);
   }
-  for (const d of drafts)
-    if (!findings.some((f) => fingerprint(f) === d.finding))
-      return failed("invalid", `file draft ${d.id} names no submitted finding`);
-  return ok({ findings, drafts });
+  return ok(out);
+}
+
+/** One judgment finding: the closed schema, a pass's kind, the last review's input, targets it read, a kept draft. */
+function checkJudgment(
+  value: unknown,
+  against: {
+    revision: string;
+    known: ReadonlySet<string>;
+    draftKept: (id: string) => boolean;
+  },
+): Outcome<Finding, "invalid"> {
+  const finding = checkFinding(value);
+  if (!finding.ok) return finding;
+  const problem = judgmentProblem(finding.value, against);
+  return problem === null ? finding : failed("invalid", problem);
+}
+
+function judgmentProblem(
+  f: Finding,
+  against: {
+    revision: string;
+    known: ReadonlySet<string>;
+    draftKept: (id: string) => boolean;
+  },
+): string | null {
+  if (MECHANICAL_KINDS.includes(f.kind))
+    return `a ${f.kind} finding is the review's own, not a pass's`;
+  if (f.inputRevision !== against.revision)
+    return `a ${f.kind} finding was made from input ${f.inputRevision}, not the last review's ${against.revision}: read the digest again`;
+  const unknown = f.targets.filter((t) => !against.known.has(t));
+  if (unknown.length > 0)
+    return `targets the review did not read: ${unknown.join(", ")}`;
+  const draft = f.facts.draft;
+  return typeof draft === "string" && !against.draftKept(draft)
+    ? `file draft ${draft} is neither submitted nor kept`
+    : null;
 }

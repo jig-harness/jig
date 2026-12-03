@@ -110,45 +110,14 @@ const FACTS: Record<FindingKind, Record<string, Check>> = {
 /** Check one finding against the closed schema; the finding, or why it is refused. */
 export function checkFinding(value: unknown): Outcome<Finding, "invalid"> {
   if (!isRecord(value)) return failed("invalid", "a finding is an object");
-  const kind = value.kind;
-  if (
-    typeof kind !== "string" ||
-    !(FINDING_KINDS as readonly string[]).includes(kind)
-  )
-    return failed("invalid", `kind must be one of ${FINDING_KINDS.join(", ")}`);
-  if (!str(value.scope))
-    return failed("invalid", "scope must be a nonempty string");
-  if (!strs(value.targets))
-    return failed("invalid", "targets must list references");
-  if (!strs(value.evidence))
-    return failed("invalid", "evidence must list references");
-  if (!str(value.inputRevision))
-    return failed("invalid", "inputRevision must name the review's input hash");
-  if (!num(value.noMovementMs))
-    return failed(
-      "invalid",
-      "noMovementMs must record the no-movement threshold",
-    );
-  if (!isRecord(value.facts))
-    return failed("invalid", "facts must be an object");
-  const facts = value.facts;
-  const shape = FACTS[kind as FindingKind];
-  for (const [name, check] of Object.entries(shape))
-    if (!(name in facts) || !check(facts[name]))
-      return failed("invalid", `a ${kind} finding must carry ${name}`);
-  const extra = Object.keys(facts).filter((k) => !(k in shape));
-  if (extra.length > 0)
-    return failed(
-      "invalid",
-      `a ${kind} finding has unknown facts: ${extra.join(", ")}`,
-    );
-  if (kind === "repeated-hold" && facts.issue === null && facts.draft === null)
-    return failed(
-      "invalid",
-      "a repeated-hold finding links an existing issue or a file draft",
-    );
+  const head = headProblem(value);
+  if (head !== null) return failed("invalid", head);
+  const kind = value.kind as FindingKind;
+  const facts = value.facts as Record<string, unknown>;
+  const problem = factsProblem(kind, facts);
+  if (problem !== null) return failed("invalid", problem);
   return ok({
-    kind: kind as FindingKind,
+    kind,
     scope: value.scope as string,
     targets: [...(value.targets as string[])].sort(),
     facts,
@@ -156,6 +125,43 @@ export function checkFinding(value: unknown): Outcome<Finding, "invalid"> {
     inputRevision: value.inputRevision as string,
     noMovementMs: value.noMovementMs as number,
   });
+}
+
+/** What every finding carries beside its facts, each with the reason it is refused. */
+const HEAD: Array<[string, Check, string]> = [
+  [
+    "kind",
+    (v) => (FINDING_KINDS as readonly unknown[]).includes(v),
+    `kind must be one of ${FINDING_KINDS.join(", ")}`,
+  ],
+  ["scope", str, "scope must be a nonempty string"],
+  ["targets", strs, "targets must list references"],
+  ["evidence", strs, "evidence must list references"],
+  ["inputRevision", str, "inputRevision must name the review's input hash"],
+  ["noMovementMs", num, "noMovementMs must record the no-movement threshold"],
+  ["facts", map, "facts must be an object"],
+];
+
+function headProblem(value: Record<string, unknown>): string | null {
+  return HEAD.find(([name, check]) => !check(value[name]))?.[2] ?? null;
+}
+
+function factsProblem(
+  kind: FindingKind,
+  facts: Record<string, unknown>,
+): string | null {
+  const shape = FACTS[kind];
+  const missing = Object.entries(shape).find(
+    ([name, check]) => !(name in facts) || !check(facts[name]),
+  );
+  if (missing !== undefined)
+    return `a ${kind} finding must carry ${missing[0]}`;
+  const extra = Object.keys(facts).filter((k) => !(k in shape));
+  if (extra.length > 0)
+    return `a ${kind} finding has unknown facts: ${extra.join(", ")}`;
+  if (kind === "repeated-hold" && facts.issue === null && facts.draft === null)
+    return "a repeated-hold finding links an existing issue or a file draft";
+  return null;
 }
 
 /** A finding's stable identity: its kind, scope and targets. */
@@ -242,39 +248,57 @@ function progressFindings(
       byEpic.set(i.parent, [...(byEpic.get(i.parent) ?? []), i]);
   return [...byEpic.entries()]
     .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
-    .map(([epic, children]) => {
-      const stages: Record<string, number> = {};
-      for (const c of children) stages[c.stage] = (stages[c.stage] ?? 0) + 1;
-      const movable = children.filter((c) => c.waiting === null);
-      const waiting = children.filter((c) => c.waiting !== null);
-      return {
-        ...base,
-        kind: "progress" as const,
-        scope: epic,
-        targets: [epic],
-        facts: {
-          objective:
-            digest.items.find((i) => i.key === epic)?.objective ??
-            children.find((c) => c.objective !== null)?.objective ??
-            null,
-          epic,
-          // The approved plan's child set, completed and canceled work are not in the tick's snapshot: unread, not none.
-          planned: null,
-          current: children.map((c) => c.key).sort(),
-          stages,
-          completed: null,
-          canceled: null,
-          noMovement: {
-            movable: whole ? sinceLatest(movable, nowMs) : null,
-            waiting: whole ? sinceLatest(waiting, nowMs) : null,
-          },
-          stalled:
-            movable.length > 0 &&
-            movable.every((c) => stalled(c, whole, nowMs, base.noMovementMs)),
-        },
-        evidence: children.map((c) => `item:${c.key}`).sort(),
-      };
-    });
+    .map(([epic, children]) =>
+      epicProgress(digest, epic, children, { whole, nowMs, base }),
+    );
+}
+
+/** One epic's `progress` measure from the children the snapshot holds. */
+function epicProgress(
+  digest: ReviewDigest,
+  epic: string,
+  children: DigestItem[],
+  at: { whole: boolean; nowMs: number; base: Base },
+): Finding {
+  const { whole, nowMs, base } = at;
+  const stages: Record<string, number> = {};
+  for (const c of children) stages[c.stage] = (stages[c.stage] ?? 0) + 1;
+  const movable = children.filter((c) => c.waiting === null);
+  const waiting = children.filter((c) => c.waiting !== null);
+  return {
+    ...base,
+    kind: "progress",
+    scope: epic,
+    targets: [epic],
+    facts: {
+      objective: objectiveOf(digest, epic, children),
+      epic,
+      // The approved plan's child set, completed and canceled work are not in the tick's snapshot: unread, not none.
+      planned: null,
+      current: children.map((c) => c.key).sort(),
+      stages,
+      completed: null,
+      canceled: null,
+      noMovement: {
+        movable: whole ? sinceLatest(movable, nowMs) : null,
+        waiting: whole ? sinceLatest(waiting, nowMs) : null,
+      },
+      stalled:
+        movable.length > 0 &&
+        movable.every((c) => stalled(c, whole, nowMs, base.noMovementMs)),
+    },
+    evidence: children.map((c) => `item:${c.key}`).sort(),
+  };
+}
+
+/** The epic's objective as the ranking classed it, else its first classed child's. */
+function objectiveOf(
+  digest: ReviewDigest,
+  epic: string,
+  children: DigestItem[],
+): string | null {
+  const own = digest.items.find((i) => i.key === epic)?.objective ?? null;
+  return own ?? children.find((c) => c.objective !== null)?.objective ?? null;
 }
 
 /** How long since the latest movement among `items`; `null` when there are none. */

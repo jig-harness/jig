@@ -46,11 +46,11 @@ import {
 import { inTransaction } from "./state.ts";
 
 /** How long one review may take. */
-export const PROGRESS_REVIEW_DEADLINE_MS = 60_000;
+const PROGRESS_REVIEW_DEADLINE_MS = 60_000;
 /** How many reviews the host starts in a rolling hour, across its repositories. */
 export const PROGRESS_REVIEW_STARTS_PER_HOUR = 4;
 
-export const REPORT_SCHEMA = "progress-review-report/v1";
+const REPORT_SCHEMA = "progress-review-report/v1";
 
 /** The review's report: which inputs were complete, its proposals and its failure class. */
 export interface ReviewReport {
@@ -218,7 +218,7 @@ function resolvable(digest: ReviewDigest): string[] {
   return out;
 }
 
-export function reportOf(
+function reportOf(
   digest: ReviewDigest,
   hash: string,
   findings: readonly Finding[],

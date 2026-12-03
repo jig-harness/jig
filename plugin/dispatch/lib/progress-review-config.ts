@@ -46,7 +46,7 @@ export const DEFAULT_REVIEW_POLICY: ReviewPolicy = {
 
 const DEFAULT_EVERY_MS = 6 * 3_600_000;
 
-export const DEFAULT_PROGRESS_REVIEW: ProgressReviewSettings = {
+const DEFAULT_PROGRESS_REVIEW: ProgressReviewSettings = {
   enabled: false,
   everyMs: DEFAULT_EVERY_MS,
   policy: DEFAULT_REVIEW_POLICY,
@@ -61,10 +61,11 @@ export function progressReviewSettings(
   if (!known.ok) return known;
   const enabled = flag(value.enabled, "progress_review.enabled", false);
   if (!enabled.ok) return enabled;
-  const every =
-    value.every === undefined || value.every === null
-      ? ok(DEFAULT_EVERY_MS)
-      : duration(value.every, "progress_review.every");
+  const every = optionalDuration(
+    value.every,
+    "progress_review.every",
+    DEFAULT_EVERY_MS,
+  );
   if (!every.ok) return every;
   const policy = reviewPolicy(value.policy);
   if (!policy.ok) return policy;
@@ -85,10 +86,11 @@ function reviewPolicy(value: unknown): Checked<ReviewPolicy> {
     "progress_review.policy",
   );
   if (!known.ok) return known;
-  const noMovement =
-    value.no_movement === undefined || value.no_movement === null
-      ? ok(DEFAULT_REVIEW_POLICY.noMovementMs)
-      : duration(value.no_movement, "progress_review.policy.no_movement");
+  const noMovement = optionalDuration(
+    value.no_movement,
+    "progress_review.policy.no_movement",
+    DEFAULT_REVIEW_POLICY.noMovementMs,
+  );
   if (!noMovement.ok) return noMovement;
   const factor = count(
     value.epics_factor,
@@ -107,4 +109,14 @@ function reviewPolicy(value: unknown): Checked<ReviewPolicy> {
     epicsFactor: factor.value,
     epicsFloor: floor.value,
   });
+}
+
+function optionalDuration(
+  value: unknown,
+  where: string,
+  fallback: number,
+): Checked<number> {
+  return value === undefined || value === null
+    ? ok(fallback)
+    : duration(value, where);
 }
