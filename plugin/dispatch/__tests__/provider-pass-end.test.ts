@@ -448,6 +448,29 @@ describe("pricing a pass whose usage names no model", () => {
       );
       expect(launchPass(record.id)).toMatchObject({ ...expected, model });
     });
+
+  for (const [name, vendor, expected] of [
+    [
+      "never prices an OpenCode pass started on no model by the list's one entry",
+      "opencode",
+      { source: "unknown", costMicros: null },
+    ],
+    [
+      "prices a Claude Code pass that names no model by the list's one entry",
+      "claude",
+      { source: "priced", costMicros: 3_000_000 },
+    ],
+  ] as const)
+    it(name, () => {
+      const metered = account(`unnamed-${vendor}`, "pay-per-token");
+      const record = { ...launchOn(metered), vendor };
+      settleProviderEnd(
+        record,
+        { code: 0, usage, model: null },
+        { readMachine: machine(metered), root: temp("provider-end-state-") },
+      );
+      expect(launchPass(record.id)).toMatchObject({ ...expected, model: null });
+    });
 });
 
 describe("a provider's refusal of a pass", () => {

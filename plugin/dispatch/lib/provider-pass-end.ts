@@ -103,6 +103,21 @@ function pricedUsage(
   return { ...usage, model: listed ?? resolved };
 }
 
+/**
+ * The price list that can price `usage`: none where it names no model and the
+ * harness routes among providers' models, since a launch that named none left
+ * the program to choose, and the list's one entry says nothing of its choice.
+ */
+function priceList(
+  vendor: string,
+  usage: PassUsage | null,
+  provider: ProviderAccount | undefined,
+) {
+  if (usage?.model === null && harnessNamed(vendor)?.parseProviderModel)
+    return null;
+  return provider?.models ?? null;
+}
+
 /** What the launch cost, from its sessions' usage and the account's billing and models. */
 function costOf(
   record: ProviderRecord,
@@ -139,7 +154,8 @@ function costOf(
   }
   const billing = provider?.billing ?? "pay-per-token";
   const priced = pricedUsage(usage, ran.model, provider);
-  return { usage, cost: passCost(priced, billing, provider?.models ?? null) };
+  const models = priceList(record.vendor, priced, provider);
+  return { usage, cost: passCost(priced, billing, models) };
 }
 
 /** The row a launch that reserved nothing is recorded under, reserving what a launch on its account reserves now. */

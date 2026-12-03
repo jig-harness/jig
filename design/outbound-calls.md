@@ -620,7 +620,9 @@ covers the other requests' tokens alone. A model
 with neither a reported cost nor a price is recorded with an unknown cost and
 the account's day counts it at the reservation; where some of its requests did
 report a cost, the budget record keeps it and the day counts it beside the
-reservation, while the hourly row counts the pass as one of unknown cost. The
+reservation, while the hourly row counts the pass as one of unknown cost. An
+OpenCode pass started on no model chooses its own, so where its usage names
+none no entry prices it, a list of one included. The
 dispatcher shows the account as `cost unknown` so a person adds the price.
 
 **A caller whose calls all fail.** The ledger records every caller, but the

@@ -2680,7 +2680,9 @@ output tokens (400,000 input and 40,000 output tokens at `"3.00"` and
 `"15.00"` are $1.80), marked as an estimate (where only some requests report
 a cost, their costs are kept and the price covers the others' tokens), else
 unknown, which the day
-counts at the reservation. The price counts cached input as input, so it
+counts at the reservation. An OpenCode pass started on no model chooses its
+own, so where its usage names none no entry prices it, a list of one
+included. The price counts cached input as input, so it
 does not undercount it. The pass's row in the budget record
 (`provider_pass` in `~/.local/state/jig/tracker/budget.sqlite`) keeps its
 stage, item, repository, model, tokens and cost, and the
