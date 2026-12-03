@@ -1,7 +1,7 @@
 import { lstatSync, readFileSync, realpathSync } from "node:fs";
 import { join, posix, sep } from "node:path";
 import { isMapping } from "../../../../shared/config-layers.ts";
-import { JigError, swallow } from "../../../../shared/errors.ts";
+import { JigError } from "../../../../shared/errors.ts";
 import { load } from "../../../../shared/yaml.ts";
 
 function trackedFile(
@@ -17,9 +17,15 @@ function trackedFile(
     return readFileSync(absolute, "utf8");
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
-    throw new JigError("git-failed", `cannot read workspace input ${path}`, {
-      cause: error,
-    });
+    throw new JigError(
+      "git-failed",
+      `cannot read workspace input ${path}: ${
+        error instanceof Error ? error.message : String(error)
+      }`,
+      {
+        cause: error,
+      },
+    );
   }
 }
 
@@ -42,9 +48,16 @@ function patterns(
         cause: error,
       });
     }
-    return isMapping(workspace) && Array.isArray(workspace.packages)
-      ? workspace.packages.filter((p): p is string => typeof p === "string")
-      : [];
+    if (!isMapping(workspace) || workspace.packages === undefined) return [];
+    if (
+      !Array.isArray(workspace.packages) ||
+      !workspace.packages.every((entry) => typeof entry === "string")
+    )
+      throw new JigError(
+        "config-invalid",
+        `${workspacePath} packages must be an array of strings`,
+      );
+    return workspace.packages;
   }
   const content = trackedFile(root, packagePath, tracked);
   if (content === null) return [];
@@ -52,8 +65,13 @@ function patterns(
   try {
     manifest = JSON.parse(content);
   } catch (error) {
-    swallow(error, `ignoring ${packagePath} during workspace discovery`);
-    return [];
+    throw new JigError(
+      "config-invalid",
+      `cannot parse ${packagePath}: ${
+        error instanceof Error ? error.message : String(error)
+      }`,
+      { cause: error },
+    );
   }
   if (!isMapping(manifest)) return [];
   const workspaces = Array.isArray(manifest.workspaces)
@@ -61,9 +79,16 @@ function patterns(
     : isMapping(manifest.workspaces)
       ? manifest.workspaces.packages
       : undefined;
-  return Array.isArray(workspaces)
-    ? workspaces.filter((p): p is string => typeof p === "string")
-    : [];
+  if (workspaces === undefined) return [];
+  if (
+    !Array.isArray(workspaces) ||
+    !workspaces.every((p) => typeof p === "string")
+  )
+    throw new JigError(
+      "config-invalid",
+      `${packagePath} workspaces must be an array of strings`,
+    );
+  return workspaces;
 }
 
 function matchesMember(
@@ -96,8 +121,6 @@ export function workspaceOwner(
   tracked: Set<string>,
   lockfileIn: (dir: string) => string | undefined,
 ): string | null {
-  if (trackedFile(root, posix.join(member, "package.json"), tracked) === null)
-    return null;
   let dir = posix.dirname(member);
   while (dir !== member) {
     const lockfile = lockfileIn(dir);

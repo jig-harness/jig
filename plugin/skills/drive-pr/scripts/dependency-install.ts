@@ -18,7 +18,7 @@ import { readPolicySnapshot } from "../../../shared/autonomy.ts";
 import { isMapping } from "../../../shared/config-layers.ts";
 import { consumerRoot, layeredConfig } from "../../../shared/consumer.ts";
 import { detectPackageManager } from "../../../shared/detect/package-manager.ts";
-import { JigError, swallow } from "../../../shared/errors.ts";
+import { JigError } from "../../../shared/errors.ts";
 import { DEPENDENCY_INSTALL_TIMEOUT_SECONDS } from "../../../shared/repo-commands.ts";
 import { LOCKFILES } from "../../resolve-conflicts/scripts/lib/classify.ts";
 import { shellArgv } from "./lib/overlay.ts";
@@ -259,20 +259,9 @@ async function installCandidates(
     available.set(dir, candidates);
     return candidates;
   };
-  const workspaceLockfileIn = (dir: string): string | undefined => {
-    try {
-      return managersIn(dir).find(
-        (candidate) => candidate.manifests === JS_MANIFESTS,
-      )?.lockfile;
-    } catch (error) {
-      if (!(error instanceof JigError) || error.code !== "config-invalid")
-        throw error;
-      // An unreadable declaration on an unrelated ancestor should not block
-      // a nested project. The normal install lookup still validates its own root.
-      swallow(error, `ignoring ${dir} during workspace discovery`);
-      return undefined;
-    }
-  };
+  const workspaceLockfileIn = (dir: string): string | undefined =>
+    managersIn(dir).find((candidate) => candidate.manifests === JS_MANIFESTS)
+      ?.lockfile;
 
   // A declared workspace owns its members; otherwise use the nearest
   // applicable lockfile for each changed dependency input.

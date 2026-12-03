@@ -252,6 +252,48 @@ describe("dependency refresh before merge validation", () => {
     ]);
   });
 
+  it("rejects malformed workspace declarations instead of installing nested packages", () => {
+    const cwd = workspaceFixture("packages: tools/*\n");
+    const before = baseChange(
+      cwd,
+      "tools/subpkg/package.json",
+      '{"name":"changed"}',
+    );
+    git(cwd, ["merge", "-q", "--no-ff", "base"]);
+    expect(refresh(cwd, ["--before", before], 2)).toMatchObject({
+      outcome: "error",
+      reason: expect.stringContaining("packages must be an array of strings"),
+    });
+  });
+
+  it("reports JSON parser diagnostics for malformed workspace manifests", () => {
+    const cwd = workspaceFixture("", "{");
+    const before = baseChange(
+      cwd,
+      "tools/subpkg/package.json",
+      '{"name":"changed"}',
+    );
+    git(cwd, ["merge", "-q", "--no-ff", "base"]);
+    expect(refresh(cwd, ["--before", before], 2)).toMatchObject({
+      outcome: "error",
+      reason: expect.stringContaining("cannot parse package.json:"),
+    });
+  });
+
+  it("refreshes the enclosing workspace after a member manifest is deleted", () => {
+    const cwd = workspaceFixture("packages:\n  - 'tools/*'\n");
+    const before = git(cwd, ["rev-parse", "HEAD"]);
+    git(cwd, ["switch", "-qc", "base"]);
+    rmSync(join(cwd, "tools/subpkg/package.json"));
+    git(cwd, ["add", "-A"]);
+    git(cwd, ["commit", "-qm", "remove workspace member manifest"]);
+    git(cwd, ["switch", "-q", "topic"]);
+    git(cwd, ["merge", "-q", "--no-ff", "base"]);
+    expect(refresh(cwd, ["--before", before]).installs).toEqual([
+      { command: "bun -e 0 -- pnpm", cwd: ".", exitCode: 0 },
+    ]);
+  });
+
   it("installs the merged lockfile before a validation command reads it", () => {
     const cwd = fixture();
     const before = baseChange(cwd, "bun.lock", "new");
