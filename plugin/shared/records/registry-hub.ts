@@ -10,7 +10,7 @@ import type { RecordKind } from "./registry-kind.ts";
 const SCHEMA = "hub/storage/schema.ts";
 const AT = "the hub's storage, every partition";
 /** The hub's schema version: the number of its migrations (`hub/storage/migrations/meta/_journal.json`). */
-export const HUB_SCHEMA = 6;
+export const HUB_SCHEMA = 7;
 
 /** A table of the hub's storage. */
 function hubTable(name: string, table: string, meaning: string): RecordKind {
@@ -79,7 +79,7 @@ export const HUB: RecordKind[] = [
   hubTable(
     "hub-webhook-delivery",
     "webhook_deliveries",
-    "One admitted webhook delivery from the forge or the tracker: its source, delivery id, event, arrival time and a SHA-256 of its body, and for a tracker delivery the issue it is about and whether it says the issue left every served queue. A delivery whose id or body is already held is acknowledged and not admitted again. Kept 7 days from its arrival.",
+    "One admitted webhook delivery from the forge or the tracker: its source, delivery id, event, arrival time and a SHA-256 of its body. A forge delivery keeps its target hint for re-reading without a body. A tracker delivery keeps its issue, its source version when available, and whether it says the issue left every served queue. A delivery whose id or body is already held is acknowledged and not admitted again. Kept 7 days from its arrival.",
   ),
   hubTable(
     "hub-webhook-body",

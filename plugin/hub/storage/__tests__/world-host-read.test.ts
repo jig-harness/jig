@@ -1,0 +1,252 @@
+import { expect, test } from "bun:test";
+import { ok } from "../../../shared/outcome.ts";
+import { fakePorts } from "../../core/__tests__/fake-ports.ts";
+import type { Authorized } from "../../core/host-operations.ts";
+import type { UnitContext } from "../../core/unit.ts";
+import { hostWorldReader } from "../../core/world-host-read.ts";
+import type { worldReader } from "../../core/world-reader.ts";
+import { openHubSqlite } from "../../process/sqlite.ts";
+import { createStorage } from "../storage.ts";
+
+const REPO = "example/repository";
+const TARGET = { kind: "pull", repository: REPO, pull: 1 };
+
+function host(id: string): Authorized {
+  return {
+    host: id,
+    request: {
+      name: id,
+      user: "example",
+      machineId: id,
+      publicKey: "test",
+      releaseAt: 0,
+      version: "0.0.0",
+      repositories: [REPO],
+      queues: ["ENG"],
+    },
+    scope: { repositories: [REPO], queues: ["ENG"] },
+    kind: "host",
+    nextExpiresAt: null,
+    revokedAt: null,
+    enrolledAt: 0,
+    expiresAt: Number.MAX_SAFE_INTEGER,
+  };
+}
+
+function fixture() {
+  const sqlite = openHubSqlite(":memory:");
+  if (!sqlite.ok) throw new Error(sqlite.failure.reason);
+  const ports = fakePorts();
+  const context: UnitContext = {
+    unit: "host:read",
+    signal: new AbortController().signal,
+    deadlineAt: ports.clock.now() + 1_000,
+  };
+  return {
+    ports: { ...ports, storage: createStorage(sqlite.value.db, sqlite.value) },
+    context,
+    close: () => sqlite.value.close(),
+  };
+}
+
+function upstream(
+  read: ReturnType<typeof worldReader>["read"],
+): ReturnType<typeof worldReader> {
+  return {
+    read,
+    inventory: async () => ok({ writes: [], next: null }),
+  };
+}
+
+test("two hosts sharing a stale pull cause one authoritative read", async () => {
+  const { ports, context, close } = fixture();
+  try {
+    let count = 0;
+    const began = Promise.withResolvers<void>();
+    const finish = Promise.withResolvers<void>();
+    const read = hostWorldReader(
+      ports,
+      upstream(async () => {
+        count++;
+        began.resolve();
+        await finish.promise;
+        return ok({
+          writes: [
+            {
+              target: "pull:1",
+              kind: "pull",
+              facts: [
+                { fact: "head", value: "commit", version: ports.clock.now() },
+              ],
+            },
+          ],
+          notModified: false,
+        });
+      }),
+    );
+    const input = { targets: [TARGET], notOlderThan: ports.clock.now() };
+    const a = read(context, host("a"), input);
+    await began.promise;
+    const b = read(context, host("b"), input);
+    finish.resolve();
+    const [first, second] = await Promise.all([a, b]);
+    expect(count).toBe(1);
+    expect(first).toEqual(second);
+    expect(
+      first.ok && JSON.parse(first.value.body).targets[0].confirmedAt,
+    ).toBe(ports.clock.now());
+  } finally {
+    close();
+  }
+});
+
+test("a host's read-through allowance resets each minute and is scoped to the host", async () => {
+  const { ports, context, close } = fixture();
+  try {
+    let count = 0;
+    const read = hostWorldReader(
+      ports,
+      upstream(async () => {
+        count++;
+        return ok({ writes: [], notModified: false });
+      }),
+    );
+    const first = await read(context, host("a"), {
+      targets: Array.from({ length: 31 }, (_, index) => ({
+        ...TARGET,
+        pull: index + 1,
+      })),
+      notOlderThan: ports.clock.now(),
+    });
+    expect(first.ok).toBe(true);
+    expect(count).toBe(30);
+    await read(context, host("b"), {
+      targets: [TARGET],
+      notOlderThan: ports.clock.now(),
+    });
+    expect(count).toBe(31);
+    ports.advance(60_000);
+    await read(
+      { ...context, deadlineAt: ports.clock.now() + 1_000 },
+      host("a"),
+      {
+        targets: [TARGET],
+        notOlderThan: ports.clock.now(),
+      },
+    );
+    expect(count).toBe(32);
+  } finally {
+    close();
+  }
+});
+
+test("a Linear target supplied by id cannot disclose another team's issue", async () => {
+  const { ports, context, close } = fixture();
+  try {
+    const read = hostWorldReader(
+      ports,
+      upstream(async () =>
+        ok({
+          writes: [
+            {
+              target: "linear:issue",
+              kind: "linear",
+              placement: {
+                departed: false,
+                scope: "OPS",
+                version: ports.clock.now(),
+              },
+              facts: [
+                {
+                  fact: "title",
+                  value: "OPS issue",
+                  version: ports.clock.now(),
+                },
+              ],
+            },
+          ],
+          notModified: false,
+        }),
+      ),
+    );
+    const input = {
+      targets: [{ kind: "linear", id: "issue", queue: "ENG" }],
+      notOlderThan: ports.clock.now(),
+    };
+    const answer = await read(context, host("a"), input);
+    expect(answer.ok && JSON.parse(answer.value.body)).toEqual({
+      targets: [null],
+    });
+  } finally {
+    close();
+  }
+});
+
+test("the queue's watermark and member list come from the full paged inventory", async () => {
+  const { ports, context, close } = fixture();
+  try {
+    const cursors: Array<string | null> = [];
+    const read = hostWorldReader(ports, {
+      read: async () => {
+        throw new Error("a queue uses the inventory");
+      },
+      inventory: async (_context, team, cursor) => {
+        cursors.push(cursor);
+        return ok({
+          writes: [
+            {
+              target: cursor === null ? "linear:first" : "linear:second",
+              kind: "linear",
+              placement: {
+                scope: team,
+                departed: false,
+                version: ports.clock.now(),
+              },
+              facts: [],
+            },
+          ],
+          next: cursor === null ? "next" : null,
+        });
+      },
+    });
+    const input = {
+      targets: [{ kind: "queue", queue: "ENG" }],
+      notOlderThan: ports.clock.now(),
+    };
+    const response = await read(context, host("a"), input);
+    expect(
+      response.ok && JSON.parse(response.value.body).targets[0],
+    ).toMatchObject({
+      issues: ["linear:first", "linear:second"],
+      confirmedAt: ports.clock.now(),
+    });
+    expect(await read(context, host("a"), input)).toEqual(response);
+    expect(cursors).toEqual([null, "next"]);
+  } finally {
+    close();
+  }
+});
+
+test("an upstream budget hold gives the enrolled host the reset time", async () => {
+  const { ports, context, close } = fixture();
+  try {
+    const until = ports.clock.now() + 30_000;
+    const read = hostWorldReader(
+      ports,
+      upstream(async () => ({
+        ok: false,
+        failure: { code: "rate-limited", reason: "held", until },
+      })),
+    );
+    const answer = await read(context, host("a"), {
+      targets: [TARGET],
+      notOlderThan: ports.clock.now(),
+    });
+    expect(answer.ok && JSON.parse(answer.value.body)).toEqual({
+      targets: [null],
+      resetAt: until,
+    });
+  } finally {
+    close();
+  }
+});

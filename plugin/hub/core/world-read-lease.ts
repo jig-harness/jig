@@ -1,0 +1,50 @@
+import { ok, type Outcome } from "../../shared/outcome.ts";
+import { releaseInFlightRead, takeInFlightRead } from "./operations.ts";
+import type { HubPorts } from "./ports.ts";
+import type { StorageFailureCode } from "./storage.ts";
+import type { UnitContext } from "./unit.ts";
+
+type LeaseAnswer<T> =
+  | { readonly taken: false; readonly until: number }
+  | { readonly taken: true; readonly value: T };
+
+/** Coordinates a target's reads across the request listener and job worker. */
+export async function withWorldReadLease<T, Code extends string>(
+  ports: Pick<HubPorts, "clock" | "storage">,
+  context: UnitContext,
+  partition: string,
+  target: string,
+  read: (bounded: UnitContext) => Promise<Outcome<T, Code>>,
+): Promise<Outcome<LeaseAnswer<T>, Code | StorageFailureCode>> {
+  const holder = crypto.randomUUID();
+  const lease = await ports.storage.run(context, partition, takeInFlightRead, {
+    target,
+    holder,
+    now: ports.clock.now(),
+  });
+  if (!lease.ok) return lease;
+  if (!lease.value.taken) return ok({ taken: false, until: lease.value.until });
+  const deadlineAt = Math.min(context.deadlineAt, lease.value.until);
+  const localStop = new AbortController();
+  const timer = setTimeout(
+    () => localStop.abort(),
+    Math.max(0, deadlineAt - ports.clock.now()),
+  );
+  try {
+    const answer = await read({
+      ...context,
+      deadlineAt,
+      signal: AbortSignal.any([context.signal, localStop.signal]),
+    });
+    const released = await ports.storage.run(
+      context,
+      partition,
+      releaseInFlightRead,
+      { target, holder },
+    );
+    if (!answer.ok) return answer;
+    return released.ok ? ok({ taken: true, value: answer.value }) : released;
+  } finally {
+    clearTimeout(timer);
+  }
+}

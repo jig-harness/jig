@@ -9,6 +9,7 @@ import {
   parsePartition,
   repositoryPartition,
 } from "./partitions.ts";
+import type { GitHubReadHint } from "./webhook-operations.ts";
 
 /** A parsed JSON object's fields. */
 export type Payload = Readonly<Record<string, unknown>>;
@@ -41,6 +42,71 @@ export function githubPartition(payload: Payload): string {
   if (name === null) return DIRECTORY_PARTITION;
   const partition = repositoryPartition(name);
   return parsePartition(partition).ok ? partition : DIRECTORY_PARTITION;
+}
+
+/** Only this many pull numbers are needed to bound a GitHub delivery's routing hint. */
+const MOST_HINT_PULLS = 50;
+
+/** GitHub's positive pull request number, when present. */
+function pullNumber(value: unknown): number | null {
+  return typeof value === "number" && Number.isSafeInteger(value) && value > 0
+    ? value
+    : null;
+}
+
+/** A delivery's pull requests or head, without retaining its body. */
+export function githubReadHint(
+  payload: Payload,
+  event: string,
+): GitHubReadHint {
+  const check = record(payload.check_run) ?? record(payload.check_suite);
+  const head = text(check?.head_sha ?? payload.sha);
+  const number = pullNumber(directPullNumber(payload, event));
+  return {
+    pulls:
+      number === null
+        ? checkPullNumbers(check?.pull_requests, record(payload.repository)?.id)
+        : [number],
+    head: head !== null && /^[a-f0-9]{40,64}$/i.test(head) ? head : null,
+  };
+}
+
+function directPullNumber(payload: Payload, event: string): unknown {
+  const pull = record(payload.pull_request);
+  if (pull?.number != null) return pull.number;
+  if (event === "pull_request" && payload.number != null) return payload.number;
+  const issue = record(payload.issue);
+  return record(issue?.pull_request) === null ? undefined : issue?.number;
+}
+
+function checkPullNumbers(listed: unknown, repositoryId: unknown): number[] {
+  const pulls = new Set<number>();
+  if (!Array.isArray(listed)) return [];
+  for (const value of listed) {
+    const request = record(value);
+    const baseRepository = record(record(request?.base)?.repo);
+    if (repositoryId !== undefined && baseRepository?.id !== repositoryId)
+      continue;
+    const candidate = pullNumber(request?.number);
+    if (candidate !== null) pulls.add(candidate);
+    if (pulls.size > MOST_HINT_PULLS) return [];
+  }
+  return [...pulls];
+}
+
+/** A source timestamp safe for ordering issue placements. */
+export function linearPlacementVersion(payload: Payload): number | undefined {
+  if (payload.type !== "Issue") return undefined;
+  const data = record(payload.data);
+  const version =
+    payload.action === "remove"
+      ? text(payload.createdAt)
+      : text(data?.updatedAt ?? data?.createdAt);
+  const at = version === null ? Number.NaN : Date.parse(version);
+  if (Number.isSafeInteger(at)) return at;
+  return payload.action === "remove"
+    ? (linearTimestamp(payload) ?? undefined)
+    : undefined;
 }
 
 /** The issue a Linear delivery is about, by its own id, and its team's key when the payload says it. */

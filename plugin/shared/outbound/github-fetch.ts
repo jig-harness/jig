@@ -61,7 +61,13 @@ const MOST_PAGES = 100;
 /** Held bodies of conditional reads, by key and request, as `validatorCache` keeps them. */
 export interface HeldBodies {
   get(key: string, request: string): ValidatedBody | null;
-  set(key: string, request: string, etag: string, body: string): void;
+  set(
+    key: string,
+    request: string,
+    etag: string,
+    body: string,
+    link?: string,
+  ): void;
 }
 
 /** What the transport is given: how to send, as whom, and where its records go. */
@@ -526,6 +532,28 @@ export function githubFetchTransport(options: GitHubFetchOptions) {
     return { token };
   }
 
+  function revalidationHeaders(
+    sending: Sending,
+    received: Headers,
+    keep: ValidatedBody | null,
+    notModified: boolean,
+  ): Headers {
+    if (keep !== null && sending.method === "GET")
+      options.held?.set(
+        heldKey(sending.url),
+        sending.url,
+        keep.etag,
+        keep.body,
+        received.get("link") ?? undefined,
+      );
+    const link = sending.held?.link;
+    if (!notModified || link === undefined || received.has("link"))
+      return received;
+    const headers = new Headers(received);
+    headers.set("link", link);
+    return headers;
+  }
+
   /** What an answer GitHub gave comes to: observed into the budget, recorded, and kept for revalidation. */
   function settle(
     sending: Sending,
@@ -570,16 +598,15 @@ export function githubFetchTransport(options: GitHubFetchOptions) {
           `GitHub answered ${sending.route} with HTTP ${received.status}`,
         ),
       };
-    if (read.value.keep !== null && sending.method === "GET")
-      options.held?.set(
-        heldKey(sending.url),
-        sending.url,
-        read.value.keep.etag,
-        read.value.keep.body,
-      );
+    const headers = revalidationHeaders(
+      sending,
+      received.headers,
+      read.value.keep,
+      notModified,
+    );
     return ok({
       status: received.status,
-      headers: received.headers,
+      headers,
       body: read.value.body,
       notModified,
     });

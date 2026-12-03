@@ -34,12 +34,21 @@ export interface DeliveryInput {
   readonly receivedAt: number;
   readonly bodyHash: string;
   readonly body: string;
+  /** Bounded routing hint retained even when a GitHub body will not fit. */
+  readonly hint?: GitHubReadHint;
+  /** The source revision of a Linear issue placement, when supplied. */
+  readonly sourceVersion?: number;
   /**
    * The bytes of bodies the partition may hold: a delivery whose body
    * would take the partition past it is admitted by id with no body kept,
    * and marked for an authoritative re-read.
    */
   readonly bodyBudget: number;
+}
+
+export interface GitHubReadHint {
+  readonly pulls: readonly number[];
+  readonly head: string | null;
 }
 
 /** What admitting a delivery did, and whether its body was left for a re-read. */

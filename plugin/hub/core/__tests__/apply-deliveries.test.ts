@@ -1,0 +1,245 @@
+import { afterEach, expect, test } from "bun:test";
+import { ok } from "../../../shared/outcome.ts";
+import { applyHandler } from "../apply-deliveries.ts";
+import { DIRECTORY_PARTITION, repositoryPartition } from "../partitions.ts";
+import { runUnit } from "../unit.ts";
+import { APPLY_JOB } from "../webhooks.ts";
+import {
+  issueTarget,
+  readWorldTargets,
+  takeDueRead,
+  writeWorld,
+} from "../world-operations.ts";
+import { type IntakeHarness, intakeHarness } from "./webhook-harness.ts";
+
+const REPO = repositoryPartition("acme/widgets");
+const HEAD = "a".repeat(40);
+const iso = (at: number) => new Date(at).toISOString();
+let harness: IntakeHarness;
+afterEach(() => harness.close());
+
+function apply() {
+  const { ports } = harness;
+  const handler = applyHandler(ports, (_context, after) =>
+    ok([DIRECTORY_PARTITION, REPO].filter((name) => name > after)),
+  );
+  return runUnit(ports, { name: "test-apply", timeoutMs: 30_000 }, (context) =>
+    handler(context, { job: APPLY_JOB, dueAt: ports.clock.now() }),
+  );
+}
+
+function world(partition: string, targets: readonly string[]) {
+  const { ports } = harness;
+  return runUnit(ports, { name: "test-read", timeoutMs: 1000 }, (context) =>
+    ports.storage.run(context, partition, readWorldTargets, { targets }),
+  );
+}
+
+function pull(at: number, draft: boolean) {
+  return {
+    repository: { full_name: "acme/widgets" },
+    pull_request: {
+      number: 7,
+      updated_at: iso(at),
+      title: "Test",
+      head: { sha: HEAD },
+      draft,
+      labels: [{ name: "drive" }],
+      state: "open",
+    },
+  };
+}
+
+function issue(at: number, team: string) {
+  return {
+    type: "Issue",
+    action: "update",
+    data: {
+      id: "issue-1",
+      updatedAt: iso(at),
+      team: { key: team },
+      title: `Issue in ${team}`,
+    },
+  };
+}
+
+test("a delivery applies its versioned facts and leaves confirmation unchanged", async () => {
+  harness = intakeHarness();
+  const { ports } = harness;
+  const before = ports.clock.now();
+  const confirmed = await runUnit(
+    ports,
+    { name: "test-confirm", timeoutMs: 1000 },
+    (context) =>
+      ports.storage.run(context, REPO, writeWorld, {
+        now: before,
+        read: { at: before, swept: false },
+        applied: [],
+        writes: [
+          {
+            target: "pull:7",
+            kind: "pull",
+            facts: [{ fact: "draft", value: false, version: before }],
+          },
+        ],
+      }),
+  );
+  expect(confirmed.ok).toBe(true);
+  ports.advance(1000);
+  expect(
+    (
+      await harness.github(pull(ports.clock.now(), true), "new", {
+        event: "pull_request",
+      })
+    ).status,
+  ).toBe(202);
+  expect(
+    (
+      await harness.github(pull(before, false), "old", {
+        event: "pull_request",
+      })
+    ).status,
+  ).toBe(202);
+  expect(await apply()).toEqual(ok(undefined));
+  expect(await world(REPO, ["pull:7"])).toEqual(
+    ok([
+      expect.objectContaining({
+        confirmedAt: before,
+        facts: expect.objectContaining({
+          draft: expect.objectContaining({ value: true, confirmedAt: before }),
+          head: expect.objectContaining({ value: HEAD, confirmedAt: null }),
+        }),
+      }),
+    ]),
+  );
+  expect(harness.rows("webhook_bodies").map((row) => row.applied_at)).toEqual([
+    ports.clock.now(),
+    ports.clock.now(),
+  ]);
+});
+
+test("a check and status addressed by head apply without marking the pull", async () => {
+  harness = intakeHarness();
+  const { ports } = harness;
+  const at = ports.clock.now();
+  const { repository } = pull(at, true);
+  expect(
+    (await harness.github(pull(at, true), "pull", { event: "pull_request" }))
+      .status,
+  ).toBe(202);
+  expect(await apply()).toEqual(ok(undefined));
+  expect(
+    (
+      await harness.github(
+        {
+          repository,
+          action: "completed",
+          check_run: {
+            id: 8,
+            head_sha: HEAD,
+            status: "completed",
+            conclusion: "success",
+            completed_at: iso(at),
+          },
+        },
+        "check",
+        { event: "check_run" },
+      )
+    ).status,
+  ).toBe(202);
+  expect(
+    (
+      await harness.github(
+        {
+          repository,
+          sha: HEAD,
+          context: "ci",
+          state: "success",
+          updated_at: iso(at),
+        },
+        "status",
+        { event: "status" },
+      )
+    ).status,
+  ).toBe(202);
+  expect(await apply()).toEqual(ok(undefined));
+  expect(await world(REPO, ["pull:7"])).toEqual(
+    ok([
+      expect.objectContaining({
+        facts: expect.objectContaining({
+          "check:8": expect.objectContaining({
+            value: expect.objectContaining({
+              conclusion: "success",
+              head: HEAD,
+            }),
+          }),
+          "status:ci": expect.objectContaining({
+            value: { state: "success", head: HEAD },
+          }),
+        }),
+      }),
+    ]),
+  );
+  expect(
+    harness.rows("world_targets").every((row) => row.read_due_at === null),
+  ).toBe(true);
+});
+
+test("id-only check deliveries mark the same pull once after the first mark", async () => {
+  harness = intakeHarness([], undefined, 0);
+  const { ports } = harness;
+  const check = (id: number) => ({
+    repository: { full_name: "acme/widgets" },
+    check_suite: { id, head_sha: HEAD, pull_requests: [{ number: 7 }] },
+  });
+  const due = () =>
+    runUnit(ports, { name: "test-due", timeoutMs: 1000 }, (context) =>
+      ports.storage.run(context, REPO, takeDueRead, { now: ports.clock.now() }),
+    );
+  expect(
+    (await harness.github(check(1), "d1", { event: "check_suite" })).body
+      .outcome,
+  ).toBe("admitted-reread");
+  expect(await apply()).toEqual(ok(undefined));
+  ports.advance(9000);
+  expect(
+    (await harness.github(check(2), "d2", { event: "check_suite" })).body
+      .outcome,
+  ).toBe("admitted-reread");
+  expect(await apply()).toEqual(ok(undefined));
+  expect(await due()).toEqual(ok(null));
+  ports.advance(1000);
+  expect(await due()).toEqual(ok({ target: "pull:7", kind: "pull" }));
+  expect(await due()).toEqual(ok(null));
+});
+
+test("a stale in-queue Linear delivery cannot retain content or return a departed issue", async () => {
+  harness = intakeHarness();
+  const { ports } = harness;
+  const before = ports.clock.now();
+  expect((await harness.linear(issue(before, "ENG"), "initial")).status).toBe(
+    202,
+  );
+  expect(await apply()).toEqual(ok(undefined));
+  expect(await world(DIRECTORY_PARTITION, [issueTarget("issue-1")])).toEqual(
+    ok([expect.objectContaining({ departed: false })]),
+  );
+  ports.advance(2000);
+  expect(
+    (await harness.linear(issue(ports.clock.now(), "OUT"), "departure")).body
+      .outcome,
+  ).toBe("departure");
+  expect(
+    (await harness.linear(issue(before + 1000, "ENG"), "stale")).body.outcome,
+  ).toBe("filtered");
+  expect(await apply()).toEqual(ok(undefined));
+  expect(await world(DIRECTORY_PARTITION, [issueTarget("issue-1")])).toEqual(
+    ok([expect.objectContaining({ departed: true, facts: {} })]),
+  );
+  expect(harness.rows("webhook_bodies").every((row) => row.body === null)).toBe(
+    true,
+  );
+  expect(
+    harness.rows("webhook_bodies").every((row) => row.applied_at !== null),
+  ).toBe(true);
+});

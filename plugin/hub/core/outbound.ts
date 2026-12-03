@@ -31,6 +31,8 @@ export interface OutboundRequest {
   readonly path: string;
   /** The JSON body, for a write or a GraphQL query. */
   readonly body?: unknown;
+  /** Revalidate a REST read against its previously held answer. */
+  readonly conditional?: boolean;
 }
 
 /** A call's answer. */

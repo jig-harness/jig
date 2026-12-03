@@ -1,0 +1,548 @@
+/** Authoritative reads for the hub's copy, through the governed outbound port. */
+import { ok } from "../../shared/outcome.ts";
+import { outboundFailure } from "../../shared/outbound/failure.ts";
+import type { OutboundAnswer, OutboundOutcome } from "./outbound.ts";
+import { parsePartition } from "./partitions.ts";
+import type { HubPorts } from "./ports.ts";
+import type { UnitContext } from "./unit.ts";
+import {
+  issueTarget,
+  type FactWrite,
+  type HeldTarget,
+  type TargetKind,
+  type TargetWrite,
+} from "./world-operations.ts";
+import {
+  checkFact,
+  labelFact,
+  linearWrite,
+  pullWrite,
+  record,
+  reviewFact,
+  statusFact,
+} from "./world-facts.ts";
+
+export interface WorldReadTarget {
+  readonly partition: string;
+  readonly target: string;
+  readonly kind: TargetKind;
+  readonly active: boolean;
+  readonly held?: HeldTarget | null;
+}
+
+export interface WorldReadAnswer {
+  readonly writes: readonly TargetWrite[];
+  readonly notModified: boolean;
+}
+
+export interface WorldInventoryPage {
+  readonly writes: readonly TargetWrite[];
+  readonly next: string | null;
+}
+
+export interface WorldReader {
+  read(
+    context: UnitContext,
+    input: WorldReadTarget,
+  ): Promise<OutboundOutcome<WorldReadAnswer>>;
+  inventory(
+    context: UnitContext,
+    team: string,
+    after: string | null,
+  ): Promise<OutboundOutcome<WorldInventoryPage>>;
+}
+
+const MAX_PAGES = 100;
+const MAX_TARGET_FACTS = 500;
+const PAGE = 50;
+const LINEAR_FIELDS = `id identifier title updatedAt priority archivedAt state { id } assignee { id } team { key }`;
+const LINEAR_ISSUE = `query HubWorldIssue($id: String!) { issue(id: $id) { ${LINEAR_FIELDS} } }`;
+const LINEAR_INVENTORY = `query HubWorldInventory($team: String!, $after: String) {
+  issues(first: ${PAGE}, after: $after, includeArchived: true, orderBy: createdAt, filter: { team: { key: { eq: $team } } }) {
+    pageInfo { hasNextPage endCursor }
+    nodes { ${LINEAR_FIELDS} }
+  }
+}`;
+const THREADS = `query HubWorldThreads($owner: String!, $repo: String!, $number: Int!, $after: String) {
+  rateLimit { cost }
+  repository(owner: $owner, name: $repo) {
+    pullRequest(number: $number) {
+      reviewThreads(first: ${PAGE}, after: $after) {
+        pageInfo { hasNextPage endCursor }
+        nodes { id isResolved }
+      }
+    }
+  }
+}`;
+
+const invalid = (reason: string) => ({
+  ok: false as const,
+  failure: outboundFailure("invalid", reason),
+});
+const tooMany = (reason: string) => ({
+  ok: false as const,
+  failure: outboundFailure("too-costly", reason),
+});
+
+function connection(
+  value: unknown,
+): OutboundOutcome<{ nodes: unknown[]; next: string | null }> {
+  const page = record(value);
+  const info = record(page?.pageInfo);
+  if (!Array.isArray(page?.nodes) || typeof info?.hasNextPage !== "boolean")
+    return invalid(
+      "the hub's GraphQL answer lacks a connection or page information",
+    );
+  if (
+    info.hasNextPage &&
+    (typeof info.endCursor !== "string" || info.endCursor === "")
+  )
+    return invalid("the hub's GraphQL answer lacks its next cursor");
+  return ok({
+    nodes: page.nodes,
+    next: info.hasNextPage ? String(info.endCursor) : null,
+  });
+}
+
+/** Fingerprint the REST observations on which the last thread inventory was based. */
+function restFingerprint(resources: readonly unknown[]): string {
+  const serialized = JSON.stringify(resources);
+  let hash = 0x811c9dc5;
+  for (let index = 0; index < serialized.length; index++)
+    hash = Math.imul(hash ^ serialized.charCodeAt(index), 0x01000193);
+  return (hash >>> 0).toString(16);
+}
+
+type PullResource = "checks" | "labels" | "statuses" | "reviews" | "comments";
+
+interface PullReading {
+  readonly answer: OutboundAnswer;
+  readonly header: TargetWrite;
+  readonly head: string;
+  readonly family: {
+    readonly items: Record<PullResource, unknown[]>;
+    readonly notModified: boolean;
+  };
+}
+
+function keepNewest(
+  facts: Map<string, FactWrite>,
+  fact: FactWrite | null,
+): void {
+  if (fact === null) return;
+  const previous = facts.get(fact.fact);
+  if (previous === undefined || fact.version > previous.version)
+    facts.set(fact.fact, fact);
+}
+
+function pullResourceFacts(
+  header: TargetWrite,
+  resources: Record<PullResource, unknown[]>,
+  head: string,
+): Map<string, FactWrite> {
+  const facts = new Map(header.facts.map((fact) => [fact.fact, fact]));
+  for (const check of resources.checks) keepNewest(facts, checkFact(check));
+  for (const status of resources.statuses)
+    keepNewest(facts, statusFact(status, head));
+  for (const review of resources.reviews) keepNewest(facts, reviewFact(review));
+  return facts;
+}
+
+/** Construct a reader over the caller's ports and the configured Linear queues. */
+export function worldReader(
+  ports: Pick<HubPorts, "outbound" | "clock">,
+  queues: readonly string[],
+): WorldReader {
+  const graphql = (
+    context: UnitContext,
+    system: "github" | "linear",
+    operation: string,
+    repository: string | null,
+    query: string,
+    variables: Record<string, unknown>,
+  ) =>
+    ports.outbound.call(context, {
+      system,
+      operation,
+      repository,
+      read: true,
+      method: "POST",
+      path: "/graphql",
+      body: { query, variables },
+    });
+
+  const rest = (context: UnitContext, repository: string, path: string) =>
+    ports.outbound.call(context, {
+      system: "github",
+      operation: "hub.world.rest",
+      repository,
+      read: true,
+      method: "GET",
+      path,
+      conditional: true,
+    });
+
+  async function pages(
+    context: UnitContext,
+    repository: string,
+    first: string,
+    wrapper?: string,
+  ): Promise<OutboundOutcome<{ items: unknown[]; notModified: boolean }>> {
+    const items: unknown[] = [];
+    let path: string | null = first;
+    let notModified = true;
+    const visited = new Set<string>();
+    for (let page = 0; path !== null; page++) {
+      if (page >= MAX_PAGES)
+        return tooMany("the hub's REST read exceeded its page cap");
+      if (visited.has(path))
+        return invalid("the hub's REST pagination repeated a page");
+      visited.add(path);
+      const answer: OutboundOutcome<OutboundAnswer> = await rest(
+        context,
+        repository,
+        path,
+      );
+      if (!answer.ok) return answer;
+      const body =
+        wrapper === undefined
+          ? answer.value.body
+          : record(answer.value.body)?.[wrapper];
+      if (!Array.isArray(body))
+        return invalid("the hub's REST page lacks its list");
+      items.push(...body);
+      notModified &&= answer.value.notModified;
+      path = answer.value.next ?? null;
+    }
+    return ok({ items, notModified });
+  }
+
+  async function readThreads(
+    context: UnitContext,
+    repository: string,
+    number: number,
+  ): Promise<OutboundOutcome<FactWrite[]>> {
+    const [owner, repo] = repository.split("/");
+    const version = ports.clock.now();
+    const writes: FactWrite[] = [];
+    let after: string | null = null;
+    const visited = new Set<string>();
+    for (let page = 0; page < MAX_PAGES; page++) {
+      const answer = await graphql(
+        context,
+        "github",
+        "hub.world.threads",
+        repository,
+        THREADS,
+        {
+          owner,
+          repo,
+          number,
+          after,
+        },
+      );
+      if (!answer.ok) return answer;
+      const project = record(record(answer.value.body)?.repository);
+      const result = connection(record(project?.pullRequest)?.reviewThreads);
+      if (!result.ok) return result;
+      for (const value of result.value.nodes) {
+        const node = record(value);
+        if (
+          typeof node?.id !== "string" ||
+          typeof node.isResolved !== "boolean"
+        )
+          return invalid("the hub's thread page contains an unreadable thread");
+        writes.push({
+          fact: `thread:${node.id}`,
+          value: { resolved: node.isResolved },
+          version,
+        });
+      }
+      if (result.value.next === null) return ok(writes);
+      if (visited.has(result.value.next))
+        return invalid("the hub's thread pagination repeated a page");
+      visited.add(result.value.next);
+      after = result.value.next;
+    }
+    return tooMany("the hub's thread read exceeded its page cap");
+  }
+
+  async function pull(
+    context: UnitContext,
+    repository: string,
+    input: WorldReadTarget,
+  ): Promise<OutboundOutcome<WorldReadAnswer>> {
+    const number = Number(/^pull:(\d+)$/.exec(input.target)?.[1]);
+    if (!Number.isSafeInteger(number) || number < 1)
+      return invalid("the hub's pull request target is invalid");
+    const api = `/repos/${repository}`;
+    const route = `${api}/pulls/${number}`;
+    const answer = await rest(context, repository, route);
+    if (!answer.ok) return answer;
+    const header = pullWrite(input.target, answer.value.body);
+    const head = record(record(answer.value.body)?.head)?.sha;
+    if (
+      header === null ||
+      typeof head !== "string" ||
+      !/^[a-f0-9]{40,64}$/i.test(head)
+    )
+      return invalid("the hub's pull request answer lacks its head or version");
+
+    const family = await pullResources(
+      context,
+      repository,
+      number,
+      head,
+      input.active,
+    );
+    if (!family.ok) return family;
+    return pullFacts(context, repository, number, input, {
+      answer: answer.value,
+      header,
+      head,
+      family: family.value,
+    });
+  }
+
+  async function pullResources(
+    context: UnitContext,
+    repository: string,
+    number: number,
+    head: string,
+    active: boolean,
+  ) {
+    const api = `/repos/${repository}`;
+    const route = `${api}/pulls/${number}`;
+    const items = {
+      checks: [],
+      labels: [],
+      statuses: [],
+      reviews: [],
+      comments: [],
+    } as Record<PullResource, unknown[]>;
+    const requests: Array<{
+      key: PullResource;
+      path: string;
+      wrapper?: string;
+    }> = [
+      {
+        key: "checks",
+        path: `${api}/commits/${head}/check-runs?per_page=100&filter=all`,
+        wrapper: "check_runs",
+      },
+      { key: "labels", path: `${api}/issues/${number}/labels?per_page=100` },
+      { key: "statuses", path: `${api}/commits/${head}/statuses?per_page=100` },
+      { key: "reviews", path: `${route}/reviews?per_page=100` },
+    ];
+    if (active)
+      requests.push({
+        key: "comments",
+        path: `${route}/comments?per_page=100`,
+      });
+    let notModified = true;
+    for (const request of requests) {
+      const result = await pages(
+        context,
+        repository,
+        request.path,
+        request.wrapper,
+      );
+      if (!result.ok) return result;
+      items[request.key] = result.value.items;
+      notModified &&= result.value.notModified;
+    }
+    return ok({ items, notModified });
+  }
+
+  async function pullFacts(
+    context: UnitContext,
+    repository: string,
+    number: number,
+    input: WorldReadTarget,
+    reading: PullReading,
+  ): Promise<OutboundOutcome<WorldReadAnswer>> {
+    const { answer, header, head, family } = reading;
+    const labelVersion = header.open?.version;
+    const labels =
+      labelVersion === undefined
+        ? null
+        : labelFact(family.items.labels, labelVersion);
+    if (labels === null)
+      return invalid(
+        "the hub's pull request labels lack their names or version",
+      );
+    const facts = pullResourceFacts(header, family.items, head);
+    facts.set(labels.fact, labels);
+    const driveLabel = {
+      value: labels.value.includes("drive"),
+      version: labels.version,
+    };
+    const replaces = ["check:", "status:", "review:"];
+    // Compare with the last completed thread read. REST validators are kept
+    // even if the subsequent GraphQL read failed, or another caller used them.
+    const fingerprint = input.active
+      ? restFingerprint([answer.body, family.items])
+      : null;
+    if (
+      fingerprint !== null &&
+      fingerprint !== input.held?.facts.threadInventory?.value
+    ) {
+      const threads = await readThreads(context, repository, number);
+      if (!threads.ok) return threads;
+      for (const thread of threads.value) keepNewest(facts, thread);
+      facts.set("threadInventory", {
+        fact: "threadInventory",
+        value: fingerprint,
+        version: ports.clock.now(),
+      });
+      replaces.push("thread:");
+    }
+    if (facts.size > MAX_TARGET_FACTS)
+      return tooMany("the hub's pull request read exceeded its fact cap");
+    return ok({
+      writes: [{ ...header, driveLabel, facts: [...facts.values()], replaces }],
+      notModified: answer.notModified && family.notModified,
+    });
+  }
+
+  async function repo(
+    context: UnitContext,
+    repository: string,
+    target: string,
+  ): Promise<OutboundOutcome<WorldReadAnswer>> {
+    const answer = await pages(
+      context,
+      repository,
+      `/repos/${repository}/pulls?state=open&per_page=100`,
+    );
+    if (!answer.ok) return answer;
+    const version = ports.clock.now();
+    const writes: TargetWrite[] = [];
+    const openPulls = new Set<number>();
+    for (const item of answer.value.items) {
+      const number = record(item)?.number;
+      if (
+        typeof number !== "number" ||
+        !Number.isSafeInteger(number) ||
+        number < 1
+      )
+        return invalid(
+          "the hub's repository page contains a pull without its number",
+        );
+      const write = pullWrite(`pull:${number}`, item);
+      if (write === null)
+        return invalid(
+          "the hub's repository page contains a pull without its version",
+        );
+      // A repository inventory discovers and updates pulls but does not confirm
+      // their independent checks and review facts; their target reads do that.
+      if (!openPulls.has(number)) writes.push(write);
+      openPulls.add(number);
+    }
+    return ok({
+      writes: [
+        {
+          target,
+          kind: "repo",
+          facts: [
+            {
+              fact: "openPulls",
+              value: [...openPulls].sort((a, b) => a - b),
+              version,
+            },
+          ],
+        },
+        ...writes,
+      ],
+      notModified: answer.value.notModified,
+    });
+  }
+
+  async function linear(
+    context: UnitContext,
+    target: string,
+  ): Promise<OutboundOutcome<WorldReadAnswer>> {
+    const id = /^linear:([A-Za-z0-9-]+)$/.exec(target)?.[1];
+    if (id === undefined)
+      return invalid("the hub's Linear issue target is invalid");
+    const version = ports.clock.now();
+    const answer = await graphql(
+      context,
+      "linear",
+      "hub.world.issue",
+      null,
+      LINEAR_ISSUE,
+      { id },
+    );
+    if (!answer.ok && answer.failure.code !== "not-found") return answer;
+    const issue = answer.ok ? record(answer.value.body)?.issue : null;
+    if (issue === null) {
+      return ok({
+        writes: [
+          {
+            target,
+            kind: "linear",
+            facts: [],
+            placement: { scope: null, departed: true, version },
+          },
+        ],
+        notModified: false,
+      });
+    }
+    const write = linearWrite(target, issue, queues);
+    return write === null
+      ? invalid("the hub's Linear issue answer lacks its queue or version")
+      : ok({ writes: [write], notModified: false });
+  }
+
+  return {
+    read: (context, input) => {
+      const partition = parsePartition(input.partition);
+      if (
+        partition.ok &&
+        partition.value.kind === "directory" &&
+        input.kind === "linear"
+      )
+        return linear(context, input.target);
+      if (partition.ok && partition.value.kind === "repository") {
+        if (input.kind === "pull")
+          return pull(context, partition.value.repository, input);
+        if (input.kind === "repo")
+          return repo(context, partition.value.repository, input.target);
+      }
+      return Promise.resolve(
+        invalid("the hub's target is in the wrong partition"),
+      );
+    },
+    inventory: async (context, team, after) => {
+      if (!queues.includes(team))
+        return invalid("the hub does not serve this Linear queue");
+      const answer = await graphql(
+        context,
+        "linear",
+        "hub.world.inventory",
+        null,
+        LINEAR_INVENTORY,
+        { team, after },
+      );
+      if (!answer.ok) return answer;
+      const result = connection(record(answer.value.body)?.issues);
+      if (!result.ok) return result;
+      const writes: TargetWrite[] = [];
+      for (const item of result.value.nodes) {
+        const id = record(item)?.id;
+        if (typeof id !== "string" || id === "")
+          return invalid(
+            "the hub's Linear inventory contains an issue without its id",
+          );
+        const write = linearWrite(issueTarget(id), item, queues);
+        if (write === null || write.placement?.scope !== team)
+          return invalid(
+            "the hub's Linear inventory contains an issue outside its queue or without its version",
+          );
+        writes.push(write);
+      }
+      return ok({ writes, next: result.value.next });
+    },
+  };
+}

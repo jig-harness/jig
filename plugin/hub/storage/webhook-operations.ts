@@ -123,6 +123,8 @@ function admissionStatements(
         event: input.event,
         receivedAt: input.receivedAt,
         bodyHash: input.bodyHash,
+        hint: input.hint ?? null,
+        sourceVersion: input.sourceVersion ?? null,
         issue,
         departure: departure ? 1 : 0,
       })
@@ -171,6 +173,7 @@ function runAdmission(
   statements: AdmissionStatements,
   budget: number,
   departure: boolean,
+  mustRead = false,
 ): { admission: Admission; reread: boolean } {
   if (statements.admit.all().length === 0)
     return {
@@ -183,7 +186,7 @@ function runAdmission(
     return { admission: "admitted", reread: false };
   }
   const bytes = Number(statements.total.all()[0]?.bytes ?? 0);
-  if (bytes + statements.size <= budget) {
+  if (!mustRead && bytes + statements.size <= budget) {
     statements.keep.run();
     return { admission: "admitted", reread: false };
   }
@@ -229,12 +232,17 @@ const admitIssueDeliveryImpl = implement(
     const holds = db
       .select({ id: webhookBodies.deliveryId })
       .from(webhookBodies)
-      .where(and(ofIssue, isNotNull(webhookBodies.body)))
+      .where(
+        and(
+          ofIssue,
+          sql`(${isNotNull(webhookBodies.body)} or ${webhookBodies.reread} = 1)`,
+        ),
+      )
       .limit(1)
       .prepare();
     const purge = db
       .update(webhookBodies)
-      .set({ body: null, size: 0 })
+      .set({ body: null, size: 0, reread: 0 })
       .where(ofIssue)
       .prepare();
     const forget = forgetContent(
@@ -242,7 +250,43 @@ const admitIssueDeliveryImpl = implement(
       partition,
       issueTarget(issue),
       input.receivedAt,
+      input.sourceVersion,
     );
+    const placement =
+      input.sourceVersion === undefined
+        ? null
+        : db
+            .select({
+              version: worldTargets.placementVersion,
+              departed: worldTargets.departed,
+            })
+            .from(worldTargets)
+            .where(
+              and(
+                eq(worldTargets.partition, partition),
+                eq(worldTargets.target, issueTarget(issue)),
+              ),
+            )
+            .prepare();
+    const newestQueued =
+      input.sourceVersion === undefined || place !== "elsewhere"
+        ? null
+        : db
+            .select({ version: webhookDeliveries.sourceVersion })
+            .from(webhookBodies)
+            .innerJoin(webhookDeliveries, bodyOfDelivery)
+            .where(
+              and(
+                ofIssue,
+                isNull(webhookBodies.appliedAt),
+                eq(webhookDeliveries.departure, 0),
+                sql`(${webhookBodies.body} is not null or ${webhookBodies.reread} = 1)`,
+                sql`${webhookDeliveries.sourceVersion} >= ${input.sourceVersion}`,
+              ),
+            )
+            .orderBy(sql`${webhookDeliveries.sourceVersion} desc`)
+            .limit(1)
+            .prepare();
     const staying = admissionStatements(db, partition, input, issue, false);
     const leaving = admissionStatements(db, partition, input, issue, true);
     return ok({
@@ -250,6 +294,8 @@ const admitIssueDeliveryImpl = implement(
         holds,
         copied,
         purge,
+        ...(placement === null ? [] : [placement]),
+        ...(newestQueued === null ? [] : [newestQueued]),
         ...forget.statements,
         ...listed(staying),
         ...listed(leaving),
@@ -258,11 +304,24 @@ const admitIssueDeliveryImpl = implement(
         const held = () => holds.all().length > 0 || copied.all().length > 0;
         if (place !== "served" && !held())
           return { admission: "filtered" } as const;
-        const departure = place === "elsewhere";
+        const heldPlacement = placement?.get();
+        const mustOrder =
+          place === "elsewhere" || heldPlacement?.departed === 1;
+        const newest = Math.max(
+          heldPlacement?.version ?? 0,
+          newestQueued?.get()?.version ?? 0,
+        );
+        const revision = input.sourceVersion;
+        if (mustOrder && revision !== undefined && revision < newest)
+          return { admission: "filtered" } as const;
+        const mustRead =
+          mustOrder && revision !== undefined && revision === newest;
+        const departure = place === "elsewhere" && !mustRead;
         const admitted = runAdmission(
           departure ? leaving : staying,
           input.bodyBudget,
           departure,
+          mustRead,
         );
         // Only a newly admitted departure can clear what is held now. A
         // duplicate or replayed old departure must not erase a later body.

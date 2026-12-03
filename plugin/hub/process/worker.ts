@@ -50,6 +50,8 @@ else {
   const module = (await import(data.jobs)) as JobModule;
   const handlers = module.jobHandlers(ports, sqlite, {
     githubApp: data.app != null,
+    linearQueues: data.linearQueues ?? [],
+    linearRead: data.linearTokenFile !== undefined,
   });
   port.on("message", async (message: RunMessage) => {
     const handler = handlers.get(message.job);

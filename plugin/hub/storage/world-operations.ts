@@ -23,13 +23,12 @@ import {
 import {
   type HeldTarget,
   listTargets,
-  markByHead,
   noteDriveReports,
+  pullsByHead,
   readDriveReports,
   readUnapplied,
   readWorldTargets,
   removeUnswept,
-  takeDueRead,
   takeWorldRate,
   type TargetKind,
 } from "../core/world-operations.ts";
@@ -46,15 +45,13 @@ import {
   worldRates,
   worldTargets,
 } from "./schema.ts";
+import { isTime, LISTED, MOST, refuse, writeWorldImpl } from "./world-write.ts";
+
 import {
-  dueOnMark,
-  isTime,
-  minuteOf,
-  MOST,
-  READS_A_MINUTE,
-  refuse,
-  writeWorldImpl,
-} from "./world-write.ts";
+  completeDueReadImpl,
+  markByHeadImpl,
+  takeDueReadImpl,
+} from "./world-due.ts";
 
 const readUnappliedImpl = implement(
   readUnapplied,
@@ -71,6 +68,7 @@ const readUnappliedImpl = implement(
         reread: webhookBodies.reread,
         departure: webhookDeliveries.departure,
         issue: webhookBodies.issue,
+        hint: webhookDeliveries.hint,
       })
       .from(webhookBodies)
       .innerJoin(
@@ -102,64 +100,32 @@ const readUnappliedImpl = implement(
   },
 );
 
-const markByHeadImpl = implement(markByHead, (db, partition, { head, now }) => {
-  if (!isTime(now)) return refuse(markByHead.name, "now is no time");
-  const mark = db
-    .update(worldTargets)
-    .set({
-      readDueAt: dueOnMark(now),
-      markedAt: sql`coalesce(${worldTargets.markedAt}, ${now})`,
-    })
+const pullsByHeadImpl = implement(pullsByHead, (db, partition, { head }) => {
+  const read = db
+    .select({ target: worldFacts.target })
+    .from(worldFacts)
     .where(
       and(
-        eq(worldTargets.partition, partition),
-        eq(worldTargets.open, 1),
-        sql`${worldTargets.target} in (select ${worldFacts.target} from ${worldFacts} where ${worldFacts.partition} = ${partition} and ${worldFacts.fact} = 'head' and ${worldFacts.value} = ${JSON.stringify(head)})`,
+        eq(worldFacts.partition, partition),
+        sql`${worldFacts.fact} = 'head'`,
+        eq(worldFacts.value, JSON.stringify(head)),
       ),
     )
-    .returning({ target: worldTargets.target })
+    .limit(MOST)
     .prepare();
   return ok({
-    statements: [mark],
-    run: () => ({ marked: mark.all().map((row) => row.target) }),
-  });
-});
-
-const takeDueReadImpl = implement(takeDueRead, (db, partition, { now }) => {
-  if (!isTime(now)) return refuse(takeDueRead.name, "now is no time");
-  const minute = minuteOf(now);
-  // A target whose minute is spent is not a candidate, so it never hides one
-  // that is.
-  const take = db
-    .update(worldTargets)
-    .set({
-      readDueAt: null,
-      markedAt: null,
-      readsInMinute: sql`case when ${worldTargets.readMinuteAt} = ${minute} then ${worldTargets.readsInMinute} + 1 else 1 end`,
-      readMinuteAt: minute,
-    })
-    .where(
-      and(
-        eq(worldTargets.partition, partition),
-        sql`${worldTargets.target} = (select ${worldTargets.target} from ${worldTargets} where ${worldTargets.partition} = ${partition} and ${worldTargets.readDueAt} <= ${now} and not (${worldTargets.readMinuteAt} = ${minute} and ${worldTargets.readsInMinute} >= ${READS_A_MINUTE}) order by ${worldTargets.readDueAt}, ${worldTargets.target} limit 1)`,
-      ),
-    )
-    .returning({ target: worldTargets.target, kind: worldTargets.kind })
-    .prepare();
-  return ok({
-    statements: [take],
-    run: () => {
-      const row = take.all()[0];
-      return row === undefined
-        ? null
-        : { target: row.target, kind: row.kind as TargetKind };
-    },
+    statements: [read],
+    run: () => ({ targets: read.all().map((row) => row.target) }),
   });
 });
 
 const listTargetsImpl = implement(
   listTargets,
-  (db, partition, { kind, after, limit, openOnly, activeSince }) => {
+  (
+    db,
+    partition,
+    { kind, after, limit, openOnly, activeSince, activeOnly },
+  ) => {
     if (!Number.isSafeInteger(limit) || limit < 1 || limit > MOST)
       return refuse(listTargets.name, `limit must be 1 to ${MOST}`);
     const active = sql<number>`(${worldTargets.open} = 1 and (${worldTargets.driveLabel} = 1 or coalesce(${worldTargets.reportedAt}, 0) >= ${activeSince}))`;
@@ -177,6 +143,9 @@ const listTargetsImpl = implement(
           eq(worldTargets.kind, kind),
           sql`${worldTargets.target} > ${after}`,
           ...(openOnly ? [eq(worldTargets.open, 1)] : []),
+          ...(activeOnly === undefined
+            ? []
+            : [sql`${active} = ${activeOnly ? 1 : 0}`]),
         ),
       )
       .orderBy(worldTargets.target)
@@ -276,7 +245,11 @@ const readDriveReportsImpl = implement(
         const last = rows.length < limit ? undefined : rows.at(-1);
         return {
           drives: rows
-            .map(({ repository, key }) => ({ repository, pull: Number(key) }))
+            .map(({ repository, key, at }) => ({
+              repository,
+              pull: Number(key),
+              at,
+            }))
             .filter(({ pull }) => Number.isSafeInteger(pull) && pull > 0),
           next: last === undefined ? null : { at: last.at, row: last.row },
         };
@@ -293,29 +266,70 @@ const removeUnsweptImpl = implement(
       eq(worldTargets.partition, partition),
       eq(worldTargets.kind, "linear"),
       eq(worldTargets.scope, scope),
+      eq(worldTargets.departed, 0),
+      sql`${worldTargets.target} like 'linear:%'`,
       or(isNull(worldTargets.sweptAt), lt(worldTargets.sweptAt, before)),
       // One written or placed since the inventory began may be newer than it,
       // and one marked still owes its read.
       lt(worldTargets.copiedAt, before),
       isNull(worldTargets.readDueAt),
     );
+    const newest = sql<number>`(select max(max(${worldFacts.version}, coalesce(${worldFacts.droppedAt}, 0)))
+      from ${worldFacts} where ${worldFacts.partition} = ${worldTargets.partition}
+      and ${worldFacts.target} = ${worldTargets.target})`;
+    const tombstones = db
+      .insert(worldFacts)
+      .select(
+        db
+          .select({
+            partition: worldTargets.partition,
+            target: worldTargets.target,
+            fact: sql<string>`${LISTED}`.as("fact"),
+            value: sql<null>`null`.as("value"),
+            version: sql<number>`0`.as("version"),
+            copiedAt: sql<number>`${before}`.as("copied_at"),
+            confirmedAt: sql<number>`${before}`.as("confirmed_at"),
+            droppedAt: sql<number>`max(${before}, coalesce(${newest}, 0))`.as(
+              "dropped_at",
+            ),
+          })
+          .from(worldTargets)
+          .where(unswept),
+      )
+      .onConflictDoUpdate({
+        target: [worldFacts.partition, worldFacts.target, worldFacts.fact],
+        set: {
+          copiedAt: before,
+          confirmedAt: before,
+          droppedAt: sql`excluded.dropped_at`,
+        },
+      })
+      .prepare();
     const facts = db
       .delete(worldFacts)
       .where(
         and(
           eq(worldFacts.partition, partition),
+          sql`${worldFacts.fact} <> ${LISTED}`,
           sql`${worldFacts.target} in (select ${worldTargets.target} from ${worldTargets} where ${unswept})`,
         ),
       )
       .prepare();
     const targets = db
-      .delete(worldTargets)
+      .update(worldTargets)
+      .set({
+        departed: 1,
+        copiedAt: before,
+        confirmedAt: before,
+        sweptAt: before,
+      })
       .where(unswept)
       .returning({ target: worldTargets.target })
       .prepare();
     return ok({
-      statements: [facts, targets],
+      statements: [tombstones, facts, targets],
       run: () => {
+        tombstones.run();
         facts.run();
         return { removed: targets.all().map((row) => row.target) };
       },
@@ -323,9 +337,49 @@ const removeUnsweptImpl = implement(
   },
 );
 
+function queueMembers(
+  rows: readonly { target: string; scope: string | null }[],
+) {
+  const issues = new Map<string, string[]>();
+  for (const { target, scope } of rows) {
+    if (scope === null) continue;
+    const members = issues.get(scope) ?? [];
+    members.push(target);
+    issues.set(scope, members);
+  }
+  return issues;
+}
+
+function heldTarget(
+  row: typeof worldTargets.$inferSelect,
+  activeSince: number | undefined,
+  issues: ReadonlyMap<string, readonly string[]>,
+): HeldTarget {
+  const { target, scope } = row;
+  const open = row.open === 1;
+  const active =
+    activeSince !== undefined &&
+    open &&
+    (row.driveLabel === 1 || (row.reportedAt ?? -1) >= activeSince);
+  return {
+    target,
+    kind: row.kind as TargetKind,
+    ...(scope === null ? {} : { scope }),
+    ...(target.startsWith("queue:") && scope !== null
+      ? { issues: issues.get(scope) ?? [] }
+      : {}),
+    ...(activeSince === undefined ? {} : { active }),
+    open,
+    departed: row.departed === 1,
+    copiedAt: row.copiedAt,
+    confirmedAt: row.confirmedAt,
+    facts: {},
+  };
+}
+
 const readWorldTargetsImpl = implement(
   readWorldTargets,
-  (db, partition, { targets }) => {
+  (db, partition, { targets, activeSince }) => {
     if (targets.length > MOST)
       return refuse(readWorldTargets.name, `at most ${MOST} targets a read`);
     const names = ["", ...targets];
@@ -349,20 +403,37 @@ const readWorldTargetsImpl = implement(
         ),
       )
       .prepare();
+    const queues = targets.filter((target) => target.startsWith("queue:"));
+    const members =
+      queues.length === 0
+        ? null
+        : db
+            .select({
+              target: worldTargets.target,
+              scope: worldTargets.scope,
+            })
+            .from(worldTargets)
+            .where(
+              and(
+                eq(worldTargets.partition, partition),
+                eq(worldTargets.kind, "linear"),
+                eq(worldTargets.departed, 0),
+                inArray(
+                  worldTargets.scope,
+                  queues.map((queue) => queue.slice("queue:".length)),
+                ),
+                sql`${worldTargets.target} like 'linear:%'`,
+              ),
+            )
+            .orderBy(worldTargets.target)
+            .prepare();
     return ok({
-      statements: [rows, facts],
+      statements: members === null ? [rows, facts] : [rows, facts, members],
       run: () => {
+        const issues = queueMembers(members?.all() ?? []);
         const held = new Map<string, HeldTarget>();
         for (const row of rows.all())
-          held.set(row.target, {
-            target: row.target,
-            kind: row.kind as TargetKind,
-            open: row.open === 1,
-            departed: row.departed === 1,
-            copiedAt: row.copiedAt,
-            confirmedAt: row.confirmedAt,
-            facts: {},
-          });
+          held.set(row.target, heldTarget(row, activeSince, issues));
         for (const fact of facts.all()) {
           const target = held.get(fact.target);
           if (target === undefined || fact.droppedAt !== null) continue;
@@ -461,7 +532,9 @@ export const WORLD_IMPLEMENTATIONS = [
   writeWorldImpl,
   readUnappliedImpl,
   markByHeadImpl,
+  pullsByHeadImpl,
   takeDueReadImpl,
+  completeDueReadImpl,
   listTargetsImpl,
   noteDriveReportsImpl,
   readDriveReportsImpl,

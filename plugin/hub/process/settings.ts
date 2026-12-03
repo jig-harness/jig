@@ -20,6 +20,7 @@
  *     app: { id: 123456, private_key: ~/.jig/hub/secrets/github-app.pem }
  *   linear:                           # take the Linear application's
  *     queues: [ENG, OPS]              # the served teams, by key
+ *     token_file: ~/.jig/hub/secrets/linear-app-token
  * feed:
  *   socket: ~/.jig/hub-feed/feed.sock # or listen: 127.0.0.1:7463 with secret
  *   group: jig-front
@@ -89,7 +90,10 @@ export interface WebhookSources {
   /** GitHub deliveries; `app` is null when no App is set, which leaves the redrive off. */
   readonly github: { readonly app: GithubAppSettings | null } | null;
   /** Linear deliveries, for the served teams' issues. */
-  readonly linear: { readonly queues: readonly string[] } | null;
+  readonly linear: {
+    readonly queues: readonly string[];
+    readonly tokenFile?: string;
+  } | null;
 }
 
 export type SettingsFailureCode = "unreadable" | "invalid" | "exposed";
@@ -312,7 +316,7 @@ function linearSource(
   file: string,
 ): Checked<WebhookSources["linear"]> {
   if (!("linear" in webhooks)) return ok(null);
-  const linear = section(webhooks, "linear", ["queues"], file);
+  const linear = section(webhooks, "linear", ["queues", "token_file"], file);
   if (!linear.ok) return linear;
   const queues = linear.value.queues ?? [];
   if (
@@ -325,7 +329,15 @@ function linearSource(
       file,
       "webhooks.linear.queues must list the served Linear teams by key (ENG)",
     );
-  return ok({ queues: queues.map((key: string) => key.toUpperCase()) });
+  const token =
+    linear.value.token_file === undefined
+      ? ok(null)
+      : pathValue(linear.value.token_file, "webhooks.linear.token_file", file);
+  if (!token.ok) return token;
+  return ok({
+    queues: queues.map((key: string) => key.toUpperCase()),
+    ...(token.value === null ? {} : { tokenFile: token.value }),
+  });
 }
 
 /** A feed on loopback, with the secret the front adds. */

@@ -25,13 +25,26 @@ own paths:
 | Webhooks | `/webhooks/<source>`, and 404 to everything else | `webhooks.listen`; a [tunnel](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md) publishes this path and nothing else |
 | Feed | the page and the change feed | a Unix socket only the front's user may open, or loopback with a secret the [private-network front](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md) adds |
 
-Its background work (trimming old rows, backing up enrollments, the webhook
-[redrive](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md), and later
-the reconciliation sweep) runs as scheduled jobs. Each job's next run is kept
+Its background work (trimming old rows, backing up enrollments, applying
+webhooks, [redrive](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md),
+and reconciliation) runs as scheduled jobs. Each job's next run is kept
 in the database,
 so a restarted hub runs it when it was due, and every run happens in a
 worker thread with its own database connection: a long run never delays a
 webhook's acknowledgement or a host's call.
+
+An enrolled host can send `POST /v1/read` when `hello` advertises
+`read-v1`. The request includes `notOlderThan` in epoch milliseconds
+and up to 50 entries in `targets`. Use `{kind: "repo", repository}` for
+a repository, `{kind: "pull", repository, pull}` for a pull request,
+`{kind: "queue", queue}` for a Linear team, and
+`{kind: "linear", id, queue}` for a Linear issue. Repository names use
+`owner/name`, `pull` is a number, and `queue` is a team key.
+
+The answer gives `targets` in the same order, with `null` for an
+unavailable copy. Each copy carries its last authoritative confirmation
+time. When a credential's upstream budget stops a refresh, the answer
+includes `resetAt` in epoch milliseconds.
 
 ## Enrolling a dispatcher
 
@@ -295,7 +308,11 @@ webhook serves every served team, since Linear gives each webhook its own
 signing secret and the hub holds at most two per source, the second only
 while one replaces the other; the queue filter drops the deliveries of
 the teams the hub does not serve. List each served team's key in
-`webhooks.linear.queues`.
+`webhooks.linear.queues`. Put the application's read-only OAuth access
+token in a file under `~/.jig/hub/secrets`, owned by the hub user with
+mode 0600. Set `webhooks.linear.token_file` to that path. The hub reads the
+file for each API call, so replacing it there when the token is renewed
+takes effect without restarting the hub.
 
 Linear makes the webhook's signing secret itself. Copy it from the
 webhook's page and pipe it to the hub, as the hub's user, so it is never

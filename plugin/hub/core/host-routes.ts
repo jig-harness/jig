@@ -50,6 +50,11 @@ interface HostOptions {
   readonly ports: HostPorts;
   readonly identity: HostIdentity;
   readonly releaseAt: number;
+  readonly readWorld?: (
+    context: UnitContext,
+    auth: Authorized,
+    body: Record<string, unknown>,
+  ) => Answer;
 }
 
 interface AuthContext extends HostOptions {
@@ -69,6 +74,7 @@ async function hello({
   auth,
   bearer,
   body,
+  readWorld,
 }: AuthContext): Answer {
   const value = readHello(body);
   if (!value)
@@ -96,7 +102,7 @@ async function hello({
   if (!checkpoint.ok) return checkpoint;
   const result = {
     host: auth.host,
-    capabilities: ["report-v1"],
+    capabilities: ["report-v1", ...(readWorld ? ["read-v1"] : [])],
     repositories: value.repositories.filter((repo) =>
       auth.scope.repositories.includes(repo),
     ),
@@ -255,11 +261,20 @@ function wrapJoin(
 export function hostRoutes(
   options: HostOptions,
 ): ReadonlyMap<string, RequestHandler> {
-  return new Map([
+  const routes = new Map([
     ["join", wrapJoin(options, startJoin)],
     ["join-status", wrapJoin(options, pollJoin)],
     ["join-redeem", wrapJoin(options, useJoin)],
     ["hello", wrapHost(options, hello)],
     ["report", wrapHost(options, report)],
   ]);
+  const { readWorld } = options;
+  if (readWorld)
+    routes.set(
+      "read",
+      wrapHost(options, ({ context, auth, body }) =>
+        readWorld(context, auth, body),
+      ),
+    );
+  return routes;
 }

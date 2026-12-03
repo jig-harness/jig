@@ -1,0 +1,299 @@
+/**
+ * Apply admitted webhook bodies in their partition. A delivery's copy and
+ * its applied marker are one transaction. A target whose payload cannot
+ * supply the needed fact is marked for the reconciliation job.
+ */
+import { ok, type Outcome } from "../../shared/outcome.ts";
+import { runJob } from "./jobs.ts";
+import { DIRECTORY_PARTITION, parsePartition } from "./partitions.ts";
+import type { HubPorts } from "./ports.ts";
+import type { JobHandler } from "./scheduling.ts";
+import type { UnitContext } from "./unit.ts";
+import {
+  githubReadHint,
+  linearSubject,
+  type Payload,
+  parsePayload,
+} from "./webhook-payload.ts";
+import { APPLY_JOB } from "./webhooks.ts";
+import {
+  checkFact,
+  linearWrite,
+  pullWrite,
+  record,
+  reviewFact,
+  sourceVersion,
+  statusFact,
+} from "./world-facts.ts";
+import {
+  type FactWrite,
+  issueTarget,
+  markByHead,
+  pullsByHead,
+  readUnapplied,
+  type TargetWrite,
+  type UnappliedDelivery,
+  writeWorld,
+} from "./world-operations.ts";
+
+const BODY_BATCH = 16;
+const PARTITION_BATCH = 50;
+const JOB_TIMEOUT_MS = 30_000;
+
+type ListPartitions = (
+  context: UnitContext,
+  after: string,
+) => Outcome<readonly string[]>;
+
+const markPull = (target: string): TargetWrite => ({
+  target,
+  kind: "pull",
+  facts: [],
+  mark: true,
+});
+
+const pullUpdate = (
+  target: string,
+  fact: FactWrite,
+  head: string | null,
+): TargetWrite => ({
+  target,
+  kind: "pull",
+  facts: [fact],
+  ...(head === null ? {} : { forHead: head }),
+});
+
+function applyLinear(delivery: UnappliedDelivery): TargetWrite[] {
+  // Admission already purged the former content of a departed issue.
+  if (delivery.issue === null || delivery.departure) return [];
+  if (delivery.body === null && !delivery.reread) return [];
+  const target = issueTarget(delivery.issue);
+  const payload = delivery.body === null ? null : parsePayload(delivery.body);
+  const data = record(payload?.data);
+  const team = payload === null ? null : linearSubject(payload).team;
+  const write =
+    payload?.type === "Issue" && team !== null && data !== null
+      ? linearWrite(target, { ...data, team: { key: team } }, [team])
+      : null;
+  return [write ?? { target, kind: "linear", facts: [], mark: true }];
+}
+
+function threadFact(payload: Payload): FactWrite | null {
+  const thread = record(payload.thread);
+  const id = thread?.node_id;
+  const version = sourceVersion(thread?.updated_at);
+  if (typeof id !== "string" || id === "" || version === null) return null;
+  if (payload.action !== "resolved" && payload.action !== "unresolved")
+    return null;
+  return {
+    fact: `thread:${id}`,
+    value: { resolved: payload.action === "resolved" },
+    version,
+  };
+}
+
+function pullFact(event: string, payload: Payload): FactWrite | null {
+  switch (event) {
+    case "check_run":
+      return checkFact(payload.check_run);
+    case "status":
+      return statusFact(payload);
+    case "pull_request_review":
+      return reviewFact(payload.review);
+    case "pull_request_review_thread":
+      return threadFact(payload);
+    default:
+      return null;
+  }
+}
+
+/** Events about world facts when no supported payload fact can be placed. */
+const PULL_EVENTS = new Set([
+  "pull_request",
+  "pull_request_review",
+  "pull_request_review_comment",
+  "pull_request_review_thread",
+  "check_run",
+  "check_suite",
+  "status",
+]);
+
+const ISSUE_EVENTS = new Set(["issues", "issue_comment"]);
+
+function payloadPullWrite(
+  target: string,
+  event: string,
+  payload: Payload | null,
+): TargetWrite | null {
+  if (payload === null || (event !== "pull_request" && event !== "issues"))
+    return null;
+  const write = pullWrite(target, payload.pull_request ?? payload.issue);
+  return write !== null && write.facts.length > 0 ? write : null;
+}
+
+function addressedPulls(
+  pulls: readonly string[],
+  event: string,
+  payload: Payload | null,
+  fact: FactWrite | null,
+  head: string | null,
+): readonly TargetWrite[] {
+  const first = pulls[0];
+  if (first === undefined) return [];
+  const write = payloadPullWrite(first, event, payload);
+  if (write !== null) return [write];
+  return fact === null
+    ? pulls.map(markPull)
+    : pulls.map((target) => pullUpdate(target, fact, head));
+}
+
+/** Resolve a delivery addressed by commit; null asks for repository discovery. */
+async function addressedHead(
+  ports: HubPorts,
+  context: UnitContext,
+  partition: string,
+  head: string,
+  fact: FactWrite | null,
+  now: number,
+): Promise<Outcome<readonly TargetWrite[] | null>> {
+  if (fact === null) {
+    const marked = await ports.storage.run(context, partition, markByHead, {
+      head,
+      now,
+    });
+    return marked.ok ? ok(marked.value.marked.length > 0 ? [] : null) : marked;
+  }
+  const matched = await ports.storage.run(context, partition, pullsByHead, {
+    head,
+  });
+  if (!matched.ok) return matched;
+  const targets = matched.value.targets;
+  return ok(
+    targets.length > 0
+      ? targets.map((target) => pullUpdate(target, fact, head))
+      : null,
+  );
+}
+
+function deliveredPullFacts(delivery: UnappliedDelivery) {
+  const { event, body } = delivery;
+  const payload = body === null ? null : parsePayload(body);
+  const hint =
+    delivery.hint ?? (payload === null ? null : githubReadHint(payload, event));
+  return {
+    payload,
+    pulls: hint?.pulls.map((number) => `pull:${number}`) ?? [],
+    fact: payload === null ? null : pullFact(event, payload),
+    head: hint?.head ?? null,
+  };
+}
+
+async function applyGitHub(
+  ports: HubPorts,
+  context: UnitContext,
+  partition: string,
+  delivery: UnappliedDelivery,
+  now: number,
+): Promise<Outcome<readonly TargetWrite[]>> {
+  const { event, reread } = delivery;
+  const issueEvent = ISSUE_EVENTS.has(event);
+  if (!reread && !issueEvent && !PULL_EVENTS.has(event)) return ok([]);
+  const { payload, pulls, fact, head } = deliveredPullFacts(delivery);
+  if (pulls.length > 0)
+    return ok(addressedPulls(pulls, event, payload, fact, head));
+  if (issueEvent && !reread) return ok([]);
+  const location = parsePartition(partition);
+  if (!location.ok || location.value.kind !== "repository") return ok([]);
+  if (head !== null) {
+    const addressed = await addressedHead(
+      ports,
+      context,
+      partition,
+      head,
+      fact,
+      now,
+    );
+    if (!addressed.ok) return addressed;
+    if (addressed.value !== null) return ok(addressed.value);
+  }
+  // Existing id-only rows may have no routing hint. A repository refresh
+  // rediscovers the open pull requests even when their heads are unknown.
+  return ok([{ target: "repo", kind: "repo", facts: [], mark: true }]);
+}
+
+async function applyOne(
+  ports: HubPorts,
+  context: UnitContext,
+  partition: string,
+  delivery: UnappliedDelivery,
+): Promise<Outcome<void>> {
+  const now = ports.clock.now();
+  const writes =
+    delivery.source === "linear"
+      ? ok(applyLinear(delivery))
+      : await applyGitHub(ports, context, partition, delivery, now);
+  if (!writes.ok) return writes;
+  const applied = await ports.storage.run(context, partition, writeWorld, {
+    writes: writes.value,
+    now,
+    read: null,
+    applied: [{ source: delivery.source, deliveryId: delivery.deliveryId }],
+  });
+  return applied.ok ? ok(undefined) : applied;
+}
+
+/** One bounded page from a partition, applied in receipt order. */
+async function applyPage(
+  ports: HubPorts,
+  context: UnitContext,
+  partition: string,
+): Promise<Outcome<void>> {
+  for (let page = 0; page < 32; page++) {
+    const pending = await ports.storage.run(context, partition, readUnapplied, {
+      limit: BODY_BATCH,
+    });
+    if (!pending.ok) return pending;
+    for (const delivery of pending.value) {
+      const result = await applyOne(ports, context, partition, delivery);
+      if (!result.ok) return result;
+    }
+    if (pending.value.length < BODY_BATCH) break;
+  }
+  return ok(undefined);
+}
+
+/** Run under one lease so deliveries for one partition cannot apply concurrently. */
+export function applyHandler(
+  ports: HubPorts,
+  listPartitions: ListPartitions,
+): JobHandler {
+  return async (context) => {
+    const ran = await runJob<string, string>(
+      ports,
+      {
+        job: APPLY_JOB,
+        partition: DIRECTORY_PARTITION,
+        timeoutMs: JOB_TIMEOUT_MS,
+        leaseMs: JOB_TIMEOUT_MS,
+        stop: context.signal,
+      },
+      async (unit, cursor) => {
+        const partitions = listPartitions(unit, cursor ?? "");
+        if (!partitions.ok) return partitions;
+        for (const partition of partitions.value) {
+          const applied = await applyPage(ports, unit, partition);
+          if (!applied.ok) return applied;
+        }
+        const last = partitions.value.at(-1);
+        return ok({
+          progress: last ?? "",
+          done: partitions.value.length < PARTITION_BATCH,
+        });
+      },
+    );
+    return ran.ok ? ok(undefined) : ran;
+  };
+}
+
+/** The upper bound on the adapter's partition listing for one job step. */
+export const APPLY_PARTITION_BATCH = PARTITION_BATCH;

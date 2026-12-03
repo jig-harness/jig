@@ -275,7 +275,31 @@ test("a host enrolls by pinned identity, reports in scope, and backfills after e
       ...scope,
       knownIncarnation: false,
       acknowledgement: 0,
+      capabilities: ["report-v1", "read-v1"],
     });
+    const worldRead = {
+      targets: [{ kind: "pull", repository: "acme/widgets", pull: 1 }],
+      notOlderThan: 0,
+    };
+    expect((await call(host, "read", worldRead, watchCredential)).status).toBe(
+      401,
+    );
+    expect((await call(host, "read", worldRead, credential)).body).toEqual({
+      targets: [null],
+    });
+    expect(
+      (
+        await call(
+          host,
+          "read",
+          {
+            ...worldRead,
+            targets: [{ kind: "repo", repository: "other/hidden" }],
+          },
+          credential,
+        )
+      ).status,
+    ).toBe(403);
     const row = {
       repository: "acme/widgets",
       kind: "line",

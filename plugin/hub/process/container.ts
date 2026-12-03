@@ -23,7 +23,7 @@
  * container of the hub's name that is there when the job starts is one a
  * stopped job left behind, which the job removes before its run.
  */
-import { dirname, join } from "node:path";
+import { dirname, isAbsolute, join, relative } from "node:path";
 import { failed, ok, type Outcome } from "../../shared/outcome.ts";
 import { run, type RunResult } from "../../shared/proc.ts";
 import type { HubSettings } from "./settings.ts";
@@ -108,13 +108,25 @@ export function runCommand(
     `${settings.path}:${CONTAINER_SETTINGS}:ro`,
     `${settings.database}:${settings.database}:rw`,
   ];
-  // The webhook secrets, read again when a rotation changes them, and the
-  // App's key, read-only at their own paths.
+  // Read-only mounts keep credential paths the same inside and outside
+  // the container. A token under the secrets directory inherits its mount.
   const sources = settings.webhookSources;
   if (settings.secrets !== undefined && servesWebhooks(sources))
     mounts.push(`${settings.secrets}:${settings.secrets}:ro`);
   const key = sources?.github?.app?.privateKey;
   if (key !== undefined) mounts.push(`${key}:${key}:ro`);
+  const token = sources?.linear?.tokenFile;
+  if (token !== undefined) {
+    const fromSecrets =
+      settings.secrets === undefined ? null : relative(settings.secrets, token);
+    if (
+      fromSecrets === null ||
+      fromSecrets === ".." ||
+      fromSecrets.startsWith("../") ||
+      isAbsolute(fromSecrets)
+    )
+      mounts.push(`${token}:${token}:ro`);
+  }
   if ("socket" in settings.feed) {
     const directory = dirname(settings.feed.socket);
     mounts.push(`${directory}:${directory}:rw`);

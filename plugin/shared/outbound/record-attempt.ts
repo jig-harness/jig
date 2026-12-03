@@ -1,6 +1,6 @@
 /** Per-attempt accounting shared by the transports, including an attempt the budget refused locally. */
 import { failureOf, type FailureClass } from "./failure.ts";
-import { recordCall } from "./ledger.ts";
+import { recordCall, type CallRecord } from "./ledger.ts";
 import { currentMs } from "../time.ts";
 
 export interface Attempt {
@@ -31,6 +31,7 @@ export async function recordAttempt<T>(
   observation: Attempt,
   send: () => Promise<T>,
   failed: (answer: T) => FailureClass | null,
+  record: (event: CallRecord) => void = recordCall,
 ): Promise<T> {
   const began = currentMs();
   let failure: FailureClass | null = null;
@@ -47,6 +48,6 @@ export async function recordAttempt<T>(
       durationMs: currentMs() - began,
       failure,
     };
-    recordCall(event);
+    record(event);
   }
 }
