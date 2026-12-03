@@ -351,9 +351,10 @@ in the tick changes but the new `endRun`. The implementation is
    Windows from each process's own record of its current directory, read by
    a small helper Windows PowerShell compiles
    (`plugin/shared/windows-cwd.ts`). On Windows the probe skips a process
-   it cannot open or that another user owns, and a process of the same user
-   whose directory it cannot read (an elevated one, from a probe without
-   elevation) makes every worktree's answer unknown, as an incomplete
+   Windows denies it or that another user owns. A process whose owner it
+   cannot read for another reason, or a process of the same user whose
+   directory it cannot read (an elevated one, from a probe without
+   elevation), makes every worktree's answer unknown, as an incomplete
    listing does everywhere. The machine file refuses `runtime: process` on
    Windows until `.github/workflows/windows-process-runtime.yml` has passed
    on a GitHub-hosted Windows runner, as a standard local user the job
