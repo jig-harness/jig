@@ -527,7 +527,11 @@ function servedPickupClaimed(item: ClaimedItem, input: PickupInput): boolean {
   const history = pickupsOf(item.key, input.launches);
   for (const { record } of history.reverse()) {
     if (record.repo !== input.slug) continue;
-    if (record.releasedItems?.includes(item.key)) return false;
+    if (
+      record.releasedItems?.includes(item.key) ||
+      (record.released && pickupClaimed(record, item.key))
+    )
+      return false;
     if (holdsItem(record, item.key) && pickupClaimed(record, item.key))
       return true;
   }

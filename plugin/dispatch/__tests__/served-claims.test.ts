@@ -139,25 +139,29 @@ describe("claimed items read for a served person", () => {
     },
   );
 
-  it("does not revive an older claim after a later pickup explicitly releases the item", () => {
-    const original = endedPickup("#7");
-    const newer = endedPickup("#7");
-    Object.assign(newer.record, {
-      createdAt: "2026-11-11T07:00:00Z",
-      released: true,
-      releasedItems: ["#7"],
-    });
-    const plan = planPickups(
-      input(
-        [{ key: "#7", title: "task", state: "In Progress", served: true }],
-        [original, newer],
-      ),
-    );
-    expect(plan.actions).toEqual([]);
-    expect(plan.quiet).toContainEqual(
-      expect.objectContaining({ target: "#7", class: "claimed-by-person" }),
-    );
-  });
+  it.each(["whole pickup", "batch member"])(
+    "does not revive an older claim after a later %s release",
+    (release) => {
+      const original = endedPickup("#7");
+      const newer = endedPickup("#7");
+      Object.assign(newer.record, {
+        createdAt: "2026-11-11T07:00:00Z",
+        ...(release === "whole pickup"
+          ? { released: true }
+          : { releasedItems: ["#7"] }),
+      });
+      const plan = planPickups(
+        input(
+          [{ key: "#7", title: "task", state: "In Progress", served: true }],
+          [original, newer],
+        ),
+      );
+      expect(plan.actions).toEqual([]);
+      expect(plan.quiet).toContainEqual(
+        expect.objectContaining({ target: "#7", class: "claimed-by-person" }),
+      );
+    },
+  );
 
   it("reports a stall for a served item with a claim marker", () => {
     const plan = planPickups(
