@@ -528,6 +528,14 @@ describe("OpenCode's printed events", () => {
     expect(collector.finish()).toBeNull();
   });
 
+  it("bounds a candidate top-level key while skipping an oversized event", () => {
+    const collector = openCodeUsageCollector();
+    collector.write(`{"type":"text","${"x".repeat(2 * 1024 * 1024)}`);
+    expect(collector.held()).toBeLessThanOrEqual(256);
+    collector.write('":"ignored"}\n');
+    expect(collector.finish()).toBeNull();
+  });
+
   it("keeps a streamed provider refusal after diagnostic output exceeds retention", () => {
     const collector = openCodeUsageCollector();
     collector.write(

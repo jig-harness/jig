@@ -118,60 +118,31 @@ function stepUsage(
 const LINE_CHARS = 1024 * 1024;
 /** How much of an overlong line's opening is kept to name its type. */
 const HEAD_CHARS = 256;
+
 /** Counts top-level `type` fields while an oversized JSON line is discarded. */
 function topLevelTypes() {
-  let depth = 0;
-  let expectingKey = false;
-  let inString = false;
-  let candidate = false;
-  let string = "";
-  let escaped = false;
-  let count = 0;
+  const scanner: TypeScanner = {
+    depth: 0,
+    expectingKey: false,
+    inString: false,
+    candidate: false,
+    string: "",
+    escaped: false,
+    count: 0,
+  };
 
   return {
     write(text: string) {
       for (const character of text) {
-        if (inString) {
-          if (candidate) string += character;
-          if (escaped) {
-            escaped = false;
-            continue;
-          }
-          if (character === "\\") {
-            escaped = true;
-            continue;
-          }
-          if (character !== '"') continue;
-          if (candidate) {
-            try {
-              if (JSON.parse(string) === "type") count++;
-            } catch {
-              // An incomplete or invalid field cannot prove a duplicate.
-            }
-          }
-          inString = false;
-          candidate = false;
-          string = "";
+        if (scanner.inString) {
+          readTypeScannerString(scanner, character);
           continue;
         }
-        if (character === "{") {
-          depth++;
-          if (depth === 1) expectingKey = true;
-        } else if (character === "}") {
-          if (depth === 1) expectingKey = false;
-          depth--;
-        } else if (character === "," && depth === 1) {
-          expectingKey = true;
-        } else if (character === '"') {
-          inString = true;
-          candidate = depth === 1 && expectingKey;
-          string = candidate ? character : "";
-          expectingKey = false;
-        }
+        readTypeScannerStructure(scanner, character);
       }
     },
     duplicated() {
-      return count > 1;
+      return scanner.count > 1;
     },
   };
 }
@@ -279,6 +250,75 @@ export function openCodeUsageCollector() {
       return refusal;
     },
   };
+}
+
+/** The longest escaped spelling of a top-level key that the recognizer retains. */
+const KEY_CHARS = 32;
+
+function retainedKey(value: string, character: string): string {
+  return (value + character).slice(0, KEY_CHARS);
+}
+
+type TypeScanner = {
+  depth: number;
+  expectingKey: boolean;
+  inString: boolean;
+  candidate: boolean;
+  string: string;
+  escaped: boolean;
+  count: number;
+};
+
+function readTypeScannerString(scanner: TypeScanner, character: string): void {
+  if (scanner.candidate)
+    scanner.string = retainedKey(scanner.string, character);
+  if (scanner.escaped) {
+    scanner.escaped = false;
+    return;
+  }
+  if (character === "\\") {
+    scanner.escaped = true;
+    return;
+  }
+  if (character !== '"') return;
+  if (scanner.candidate) {
+    try {
+      if (JSON.parse(scanner.string) === "type") scanner.count++;
+    } catch {
+      // An incomplete or invalid field cannot prove a duplicate.
+    }
+  }
+  scanner.inString = false;
+  scanner.candidate = false;
+  scanner.string = "";
+}
+
+function readTypeScannerStructure(
+  scanner: TypeScanner,
+  character: string,
+): void {
+  if (character === "{") {
+    scanner.depth++;
+    if (scanner.depth === 1) scanner.expectingKey = true;
+    return;
+  }
+  if (character === "}") {
+    if (scanner.depth === 1) scanner.expectingKey = false;
+    scanner.depth--;
+    return;
+  }
+  if (character === "," && scanner.depth === 1) {
+    scanner.expectingKey = true;
+    return;
+  }
+  if (character === '"') startTypeScannerString(scanner, character);
+}
+
+function startTypeScannerString(scanner: TypeScanner, character: string): void {
+  scanner.inString = true;
+  scanner.candidate = scanner.depth === 1 && scanner.expectingKey;
+  scanner.string = scanner.candidate ? character : "";
+  scanner.expectingKey = false;
 }
 
 /** The session id the first event of `output` names; `null` when none names one. */

@@ -82,6 +82,18 @@ test("reads a question from an OpenCode text event longer than the retained line
   expect(tail.question).toBe('Question: merge "now"?');
 });
 
+test("reads a question from the retained prefix of an overlong text value", () => {
+  const tail = new QuestionTail("Question:", 40);
+  const line = JSON.stringify({
+    type: "text",
+    part: { text: `Question: continue?\n${"detail ".repeat(20_000)}` },
+  });
+  expect(line.length).toBeGreaterThan(64 * 1024);
+  tail.write(Buffer.from(`${line}\n`));
+  tail.end();
+  expect(tail.question).toBe("Question: continue?");
+});
+
 test("reads a question from an overlong text event whose type is not first", () => {
   const tail = new QuestionTail("Question:", 40);
   const line = JSON.stringify({
