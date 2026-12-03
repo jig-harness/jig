@@ -333,6 +333,10 @@ describe("its rules for sending", () => {
     const text = skill.replace(/\s+/g, " ");
     expect(skill).toContain("### Under a standing grant");
     expect(text).toContain("quotes the person's standing grant");
+    expect(text).toContain(
+      "only where the quoted words cover that recovery on that address",
+    );
+    expect(text).toContain("do not plainly cover this send, return it unsent");
     for (const recovery of [
       "`rearm`",
       "**Release the claim**",

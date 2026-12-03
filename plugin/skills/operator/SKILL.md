@@ -388,7 +388,11 @@ A coordinating session of `/jig:orchestrate` may hold a person's standing
 grant to recover stopped work mechanically, and send that recovery through
 this skill in a fresh session. A brief that quotes the person's standing
 grant, with its date, and names one address and one of these recoveries
-stands in for the person's instruction and their yes (rules 1 and 3):
+stands in for the person's instruction and their yes (rules 1 and 3), only
+where the quoted words cover that recovery on that address. A grant covers no
+more than it names: one for some of these recoveries, or limited to a
+repository, an item or a period, covers those alone. Where the words do not
+plainly cover this send, return it unsent. The recoveries:
 
 - `rearm` of a drive that stopped for a transient cause (a deadline, a
   usage limit, a tool or environment failure): ask the drive first, and go
