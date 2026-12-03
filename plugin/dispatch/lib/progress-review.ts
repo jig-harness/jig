@@ -16,7 +16,7 @@
  */
 import type { Database } from "bun:sqlite";
 import type { ReportCause } from "../../shared/closing-report.ts";
-import { isoFromMs } from "../../shared/time.ts";
+import { currentMs, isoFromMs } from "../../shared/time.ts";
 import { newRecordId } from "./launches.ts";
 import {
   buildDigest,
@@ -86,7 +86,7 @@ export interface ReviewOptions {
   fresh?: boolean;
   /** Scheduled: how long after the last review the next is due. */
   everyMs?: number;
-  /** The clock the deadline is read from; the input's `nowMs` by default. */
+  /** The clock the deadline is read from: the real one unless a test injects another. */
   clock?: () => number;
 }
 
@@ -100,7 +100,8 @@ export function reviewProgress(
   options: ReviewOptions,
 ): ReviewStatus {
   const now = input.nowMs;
-  const clock = options.clock ?? (() => now);
+  const clock = options.clock ?? currentMs;
+  const startedMs = clock();
   if (options.trigger === "scheduled") {
     const notDue = notDueYet(db, input.repo, now, options.everyMs ?? 0);
     if (notDue !== null) return notDue;
@@ -125,7 +126,7 @@ export function reviewProgress(
   if (spent !== null) return spent;
   const digest = buildDigest(full);
   const findings = mechanicalFindings(digest, hash, now);
-  const late = clock() - now > PROGRESS_REVIEW_DEADLINE_MS;
+  const late = clock() - startedMs > PROGRESS_REVIEW_DEADLINE_MS;
   const report = reportOf(
     digest,
     hash,

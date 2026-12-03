@@ -232,6 +232,15 @@ describe("the scheduled review's epics", () => {
     expect(second.calls.started + second.calls.window).toBe(0);
   });
 
+  it("a scheduled review that overruns its deadline is classed deadline", async () => {
+    const root = freshRoot();
+    const p = prepared(root, null);
+    let now = T0;
+    await reviewPrepared([p], enabled, T0, () => (now += 120_000));
+    expect(p.report.progressReview?.status).toBe("failed");
+    expect(p.report.progressReview?.reason).toBe("failure class deadline");
+  });
+
   it("does nothing when the host has not enabled the review", async () => {
     const root = freshRoot();
     const source = fakeSource([], []);

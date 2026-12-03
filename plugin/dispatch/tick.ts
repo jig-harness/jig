@@ -597,8 +597,6 @@ async function actAll(
     complete,
     options.machine?.priorities?.enforce === true,
   );
-  // The progress review proposes from what the ranking read; it changes no plan.
-  await reviewPrepared(context.priorities, options.machine, context.nowMs);
   // Apply declared holds after ranking; the pickup stage then orders remaining attempts by overlap.
   for (const { observation } of context.overlaps ?? []) {
     holdSerialPickups(observation, allRecords(context), context.nowMs);
@@ -612,6 +610,8 @@ async function actAll(
     locks.delete(path);
   }
   releaseRepositoryLocks(locks);
+  // The progress review proposes from what the ranking read and changes no plan, so it runs once the launches and locks are done.
+  await reviewPrepared(context.priorities, options.machine, context.nowMs);
   // In the order the repositories were named, not the order their reads finished.
   const busy = [...new Set(order)].flatMap((path) => {
     const heldBy = observe.busy.get(path);

@@ -10,7 +10,7 @@
  * tracker port (`progress-review-epics.ts`).
  */
 import type { Database } from "bun:sqlite";
-import { currentIso } from "../../shared/time.ts";
+import { currentIso, currentMs } from "../../shared/time.ts";
 import { latestRanking } from "./allocation-store.ts";
 import type { ProgressReviewSettings } from "./progress-review-config.ts";
 import type { DigestInput, DigestNeed } from "./progress-review-digest.ts";
@@ -115,12 +115,15 @@ export async function reviewPrepared(
   prepared: readonly PreparedPriorities[] | undefined,
   machine: { progressReview?: ProgressReviewSettings } | null | undefined,
   nowMs: number,
+  clock: () => number = currentMs,
 ): Promise<void> {
   const settings = machine?.progressReview;
   if (settings?.enabled !== true || prepared === undefined) return;
   for (const p of prepared) {
     try {
-      p.report.progressReview = partOf(await reviewOne(p, settings, nowMs));
+      p.report.progressReview = partOf(
+        await reviewOne(p, settings, nowMs, clock),
+      );
     } catch (error) {
       p.report.progressReview = {
         status: "failed-to-run",
@@ -135,6 +138,7 @@ async function reviewOne(
   p: PreparedPriorities,
   settings: ProgressReviewSettings,
   nowMs: number,
+  clock: () => number,
 ): Promise<ReviewStatus> {
   const db = stateDb(p.stateRoot);
   const held = scheduledGate(db, p.slug, nowMs, settings.everyMs);
@@ -144,7 +148,7 @@ async function reviewOne(
   return reviewProgress(
     db,
     { ...preparedInput(db, p, settings, nowMs), epics: epics.reading },
-    { trigger: "scheduled", everyMs: settings.everyMs },
+    { trigger: "scheduled", everyMs: settings.everyMs, clock },
   );
 }
 
