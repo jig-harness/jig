@@ -1555,7 +1555,12 @@ Code's and are refused for Codex (exit `2`). A Codex pass carries the bypass
 only on a host that set `drive.codex_bypass`, and the host's
 `drive.codex_pass_args` before its prompt; `permissionMode` says the selected
 sandbox mode when present, or `inherited` only when neither it nor the bypass
-is present. In any other agent tool, do not arm:
+is present. An OpenCode session arms OpenCode's pass command, in the
+background and never in a tab (whose fresh shell would drop its provider
+account's pin), on the model OpenCode chooses unless `--pass-model` names
+one, with `--auto` only on a host that set `drive.codex_bypass`, and with
+no extra words (`--pass-args`'s words are refused). In any other agent
+tool, do not arm:
 `arm-drive.ts` answers `print` with Claude Code's command, so print it, say
 why, and do not substitute a guessed pass command. A person can put their
 own tool's command after the `--` and run it.

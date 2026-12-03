@@ -343,6 +343,13 @@ function passModel(flag: string | undefined, vendor: HarnessName): ArmModel {
     return flag === undefined
       ? configuredCodexModel()
       : resolveModelValue(flag, "--pass-model", undefined, "codex");
+  if (vendor !== "claude") {
+    // drive.pass_model is Claude Code's: any other harness runs on --pass-model, else on the model it chooses.
+    const harness = harnessFor(vendor);
+    return flag === undefined
+      ? { model: null, source: `${harness.label}'s own choice` }
+      : resolveModelValue(flag, "--pass-model", undefined, harness.runtime);
+  }
   return flag === undefined
     ? configuredPassModel()
     : resolveModelValue(flag, "--pass-model");
