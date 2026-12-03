@@ -82,9 +82,10 @@ const ESCAPES: Record<string, string> = {
 };
 
 /**
- * The part of a text event's text that `opening`, the first characters of
- * an event too long to hold, carries; `null` when the opening is not a text
- * event's or names no text.
+ * The complete lines of a text event's text that `opening`, the first
+ * characters of an event too long to hold, carries; `null` when the opening
+ * is not a text event's or names no text. The line the cut falls in is left
+ * out, so a question or a secret cut short is never read as whole.
  */
 function openCodeTextOpening(opening: string): string | null {
   if (!TEXT_EVENT.test(opening)) return null;
@@ -94,7 +95,7 @@ function openCodeTextOpening(opening: string): string | null {
   let at = field.index + field[0].length;
   while (at < opening.length) {
     const char = opening.charAt(at);
-    if (char === '"') break;
+    if (char === '"') return text;
     if (char !== "\\") {
       text += char;
       at++;
@@ -113,7 +114,7 @@ function openCodeTextOpening(opening: string): string | null {
     text += decoded;
     at += 2;
   }
-  return text;
+  return text.slice(0, Math.max(0, text.lastIndexOf("\n")));
 }
 
 /** The text carried by one OpenCode JSON event, if this is a text event. */

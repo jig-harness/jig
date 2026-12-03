@@ -11,7 +11,8 @@ release: patch
   name. **Consumer action:** none.
 - A `Question:` in an OpenCode text event longer than 64 KiB reaches the
   dispatcher: it is read from the part of the event's text the held opening
-  carries, where the event was dropped as unreadable JSON before.
+  carries, leaving out the line the cut falls in, where the event was
+  dropped as unreadable JSON before.
   **Consumer action:** none.
 - An `opencode` launch refuses an OpenCode release of another major version
   than 2.x before it starts, since the provider and plugin pins it writes are

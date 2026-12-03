@@ -21,7 +21,8 @@
  * it read, the credential included. The streaming collector holds at most
  * `LINE_CHARS` of an unfinished line: a longer line is skipped to its end,
  * and when its opening names it a finished step or an error, or names no
- * type, the pass's usage is unknown rather than read without it.
+ * type, the pass's usage is unknown rather than read without it. A refusal
+ * an error event that long carries is not read.
  */
 import { swallow } from "../errors.ts";
 import { failed, ok, type Outcome } from "../outcome.ts";

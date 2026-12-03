@@ -92,3 +92,14 @@ test("does not read a question from an overlong event that is not text", () => {
   tail.end();
   expect(tail.question).toBe("");
 });
+
+test("leaves out the line an overlong OpenCode text event is cut in", () => {
+  const tail = new QuestionTail("Question:", 40);
+  const line = JSON.stringify({
+    type: "text",
+    part: { text: `Question: first?\nQuestion: ${"y".repeat(70_000)}` },
+  });
+  tail.write(Buffer.from(`${line}\n`));
+  tail.end();
+  expect(tail.question).toBe("Question: first?");
+});
