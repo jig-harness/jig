@@ -1725,7 +1725,7 @@ fields:
     items: string
     nullable: true
     read_by: [dispatch]
-    since: next
+    since: 0.359.0
   followup.arms:
     type: list
     items:

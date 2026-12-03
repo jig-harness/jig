@@ -2,7 +2,7 @@
   "$comment": "Derived from the changelog's released sections by the changelog skill (consumer-actions-record.ts); the release step rewrites it, so never edit it by hand.",
   "schema": 1,
   "latestRelease": {
-    "version": "0.358.0",
+    "version": "0.359.0",
     "date": "2026-12-03"
   },
   "releases": [
@@ -557,6 +557,36 @@
               "absent": false
             }
           ]
+        }
+      ],
+      "retracts": []
+    },
+    {
+      "version": "0.359.0",
+      "actions": [
+        {
+          "id": "0.359.0#0acf666f",
+          "strength": "advised",
+          "levels": ["configuration"],
+          "description": "`check-fields.ts check --issue <key>` checks one issue as it is opened: its type, priority and size, and a label of every group and category the label taxonomy requires. With `--settle` it reads an incomplete issue again before judging it, and with `--yes` moves it to triage with a comment naming what it lacks ([file-issue](plugin/skills/file-issue/README.md)).",
+          "instruction": "Run it on each new issue, on GitHub from a workflow on `issues: { types: [opened] }`.",
+          "hints": []
+        },
+        {
+          "id": "0.359.0#5df3ebbe",
+          "strength": "advised",
+          "levels": ["configuration"],
+          "description": "A label category can be `required: true`, with `not_required_on`, as a group can: label validation, the filing check and deferred review findings then ask for at least one of its labels.",
+          "instruction": "Mark a category required only once every machine that files has this version, since an older one refuses the key; map it in the change-area catalog's tracker labels so deferrals can derive it, and set `followup.release_item_labels` where releases are tracked.",
+          "hints": []
+        },
+        {
+          "id": "0.359.0#182e03d0",
+          "strength": "advised",
+          "levels": ["configuration"],
+          "description": "`followup.release_item_labels` names the labels the dispatcher files a release tracker item with ([configuration](plugin/CONFIGURATION.md)).",
+          "instruction": "Set it only once every machine that runs the dispatcher or follow-ups has this version, since an older one refuses the key.",
+          "hints": []
         }
       ],
       "retracts": []

@@ -404,6 +404,40 @@ changes are marked **Breaking** and say what a consumer changes.
 - M0's skill-invocation fallback gate recognizes generated-file exemption banners
   within the first 5 lines after a leading frontmatter block of any length.
 
+## [0.359.0] - 2026-12-03
+
+Issues can be held to their labels when they are opened, whatever filed them.
+
+### Added
+
+- `check-fields.ts check --issue <key>` checks one issue as it is opened: its
+  type, priority and size, and a label of every group and category the label
+  taxonomy requires. With `--settle` it reads an incomplete issue again
+  before judging it, and with `--yes` moves it to triage with a comment
+  naming what it lacks ([file-issue](plugin/skills/file-issue/README.md)).
+  **Consumer action:** advised at configuration. Run it on each new issue,
+  on GitHub from a workflow on `issues: { types: [opened] }`.
+- A label category can be `required: true`, with `not_required_on`, as a
+  group can: label validation, the filing check and deferred review findings
+  then ask for at least one of its labels. **Consumer action:** advised at
+  configuration. Mark a category required only once every machine that files
+  has this version, since an older one refuses the key; map it in the
+  change-area catalog's tracker labels so deferrals can derive it, and set
+  `followup.release_item_labels` where releases are tracked.
+- `followup.release_item_labels` names the labels the dispatcher files a
+  release tracker item with ([configuration](plugin/CONFIGURATION.md)).
+  **Consumer action:** advised at configuration. Set it only once every
+  machine that runs the dispatcher or follow-ups has this version, since an
+  older one refuses the key.
+- OpenCode provider accounts can set a default model for dispatched passes.
+
+### Fixed
+
+- Dispatched OpenCode drives use the admitted provider's model and record it with pass usage when OpenCode omits it.
+- An OpenCode pass with priced and unpriced steps keeps the reported costs and prices only the unpriced tokens; with no matching price, the day's spend counts the reported cost beside the pass's reservation.
+- An OpenCode pass started on no model, whose usage names none, is no longer priced from an account's only `models` entry; its cost is unknown unless the provider reports it.
+- Isolated OpenCode accounts discover Jig's skills from their own configuration directory.
+
 ## [0.358.0] - 2026-12-03
 
 ### Added
@@ -12742,7 +12776,8 @@ warns.**
 - First packaged release of the `resolve-review-comments` skill, installed per
   worktree from a pinned release.
 
-[Unreleased]: https://github.com/jig-harness/jig/compare/v0.358.0...HEAD
+[Unreleased]: https://github.com/jig-harness/jig/compare/v0.359.0...HEAD
+[0.359.0]: https://github.com/jig-harness/jig/compare/v0.358.0...v0.359.0
 [0.358.0]: https://github.com/jig-harness/jig/compare/v0.357.0...v0.358.0
 [0.357.0]: https://github.com/jig-harness/jig/compare/v0.356.0...v0.357.0
 [0.356.0]: https://github.com/jig-harness/jig/compare/v0.355.0...v0.356.0
