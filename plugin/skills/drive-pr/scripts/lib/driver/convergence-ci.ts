@@ -718,7 +718,7 @@ async function waitForCiWitness(
 ): Promise<number | "continue"> {
   const witnessSpent = witnessBoundSpent(reviewedHead, context);
   let zeroRunGrace = false;
-  if (!context.dryRun && !finalVerdictPending && !staleRequiredFailure) {
+  if (!context.dryRun) {
     const zeroRun = await parkZeroWorkflowRuns(
       context.pr,
       reviewedHead,

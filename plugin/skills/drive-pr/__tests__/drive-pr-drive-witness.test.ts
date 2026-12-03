@@ -5,7 +5,7 @@
  */
 
 import { describe, expect, it } from "bun:test";
-import { rmSync, writeFileSync } from "node:fs";
+import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 import {
@@ -151,49 +151,150 @@ describe("drive.ts loop control", () => {
     },
   );
 
-  it.skipIf(skipLongDriveFixture)(
-    "parks a converged head with zero workflow runs past the grace",
-    async () => {
-      const { dir, stateDir } = writeFixture({
-        threads: [],
-        head: scratchClean.head,
-        reviewedSha: scratchClean.head,
-        ciHeld: true,
-        withoutRequiredSuccess: true,
-        checkRuns: [REVIEWER_RUN, DORMANT_ARM],
+  /** What the zero-run fixtures set beside the harness's own fields. */
+  type ZeroRunFixture = Partial<Parameters<typeof rawFixture>[0]> & {
+    /** `.config/jig.yaml` on the default branch. */
+    defaultConfig?: string;
+    /** The pull request's labels besides the CI hold's. */
+    prLabels?: string[];
+    /** The workflow runs every listing after the first answers with. */
+    laterWorkflowRuns?: unknown[];
+  };
+
+  const seedForge = (dir: string, fixture: ZeroRunFixture) => {
+    const put = (name: string, value: unknown) =>
+      writeFileSync(join(dir, name), JSON.stringify(value));
+    const read = (name: string) =>
+      JSON.parse(readFileSync(join(dir, name), "utf8"));
+    put("repo-view.json", {
+      ...read("repo-view.json"),
+      defaultBranchRef: { name: "main" },
+    });
+    put("default-config.json", {
+      encoding: "base64",
+      content: Buffer.from(fixture.defaultConfig ?? "").toString("base64"),
+    });
+    const view = read("pr-view.json");
+    put("pr-view.json", {
+      ...view,
+      labels: [
+        ...view.labels,
+        ...(fixture.prLabels ?? []).map((name) => ({ name })),
+      ],
+    });
+    if (fixture.laterWorkflowRuns !== undefined)
+      put("workflow-runs-later.json", {
+        workflow_runs: fixture.laterWorkflowRuns,
       });
-      const seeded = await seedHeldCiHold(dir, stateDir);
-      expectSpawnExit(seeded, 0);
-      rmSync(join(scratchClean.dir, ".context"), {
-        recursive: true,
-        force: true,
-      });
-      const result = await runDriveIn(
-        dir,
-        stateDir,
-        ["--keep-draft", "--no-head-sync", "--", ...PASS_LOUD],
-        undefined,
-        {
-          env: {
-            DRIVE_PR_FINAL_CI_WITNESS_POLLS: "1",
-            DRIVE_PR_MISSING_RUN_GRACE_MS: "0",
-            JIG__dispatch__person: "maintainer",
-          },
+  };
+
+  /** Drive a converged, CI-held head that never got its required checks. */
+  const driveZeroRunHead = async (fixture: ZeroRunFixture, graceMs = 0) => {
+    const { dir, stateDir } = writeFixture({
+      threads: [],
+      head: scratchClean.head,
+      reviewedSha: scratchClean.head,
+      ciHeld: true,
+      withoutRequiredSuccess: true,
+      checkRuns: [REVIEWER_RUN, DORMANT_ARM],
+      ...fixture,
+    });
+    seedForge(dir, fixture);
+    const seeded = await seedHeldCiHold(dir, stateDir);
+    expectSpawnExit(seeded, 0);
+    rmSync(join(scratchClean.dir, ".context"), {
+      recursive: true,
+      force: true,
+    });
+    const result = await runDriveIn(
+      dir,
+      stateDir,
+      ["--keep-draft", "--no-head-sync", "--", ...PASS_LOUD],
+      undefined,
+      {
+        env: {
+          DRIVE_PR_FINAL_CI_WITNESS_POLLS: "1",
+          DRIVE_PR_MISSING_RUN_GRACE_MS: String(graceMs),
+          JIG__dispatch__person: "maintainer",
         },
-      );
+      },
+    );
+    const saved = await state(stateDir, ["get", "999"]);
+    expectSpawnExit(saved, 0);
+    const { parked } = JSON.parse(saved.stdout) as DriveState;
+    return { result, parked };
+  };
+
+  const zeroRunPark = expect.objectContaining({
+    key: "missing-required-run",
+    reason: expect.stringContaining("zero workflow runs"),
+  });
+
+  it.skipIf(skipLongDriveFixture).each([
+    ["", []],
+    [
+      " beside an unrelated pending status",
+      [{ context: "external/scan", state: "pending", description: "" }],
+    ],
+  ])(
+    "parks a converged head with zero workflow runs past the grace%s",
+    async (_, statuses) => {
+      const { result, parked } = await driveZeroRunHead({ statuses });
       expectSpawnExit({ ...result, stdout: "" }, 8);
       expect(result.stderr).not.toContain("FINAL_CI_WITNESS_MISSING");
-      const saved = await state(stateDir, ["get", "999"]);
-      expectSpawnExit(saved, 0);
-      const { parked } = JSON.parse(saved.stdout) as DriveState;
-      expect(parked).toContainEqual(
-        expect.objectContaining({
-          key: "missing-required-run",
-          reason: expect.stringContaining("zero workflow runs"),
-        }),
-      );
+      expect(parked).toContainEqual(zeroRunPark);
     },
   );
+
+  it.skipIf(skipLongDriveFixture)(
+    "counts the grace from its own wait, not from an older run on the head",
+    async () => {
+      // The reviewer's run on this head started long before the drive did.
+      const { result, parked } = await driveZeroRunHead(
+        {
+          checkRuns: [
+            { ...REVIEWER_RUN, started: "2026-09-10T10:00:00Z" },
+            DORMANT_ARM,
+          ],
+        },
+        15_000,
+      );
+      expectSpawnExit({ ...result, stdout: "" }, 8);
+      expect(result.stderr).toContain(
+        "waiting for a fresh exact-head required-check witness",
+      );
+      expect(parked).toContainEqual(zeroRunPark);
+    },
+  );
+
+  it.skipIf(skipLongDriveFixture).each([
+    [
+      "the default branch's dispatch hold label is on the pull request",
+      {
+        defaultConfig: "dispatch:\n  labels:\n    prefix: 'line:'\n",
+        prLabels: ["line:hold"],
+      },
+    ],
+    [
+      "a workflow run appears after the first listing",
+      {
+        laterWorkflowRuns: [
+          {
+            id: 1,
+            workflow_id: 7,
+            status: "queued",
+            conclusion: null,
+            check_suite_id: 3,
+            created_at: "2026-09-10T10:00:00Z",
+          },
+        ],
+      },
+    ],
+  ])("does not park a head with no runs when %s", async (_, fixture) => {
+    const { result, parked } = await driveZeroRunHead(fixture);
+    expectSpawnExit({ ...result, stdout: "" }, 4);
+    expect(parked).toEqual([]);
+  });
 
   it.skipIf(skipLongDriveFixture)(
     "bounds a required check stuck queued/in-progress forever, not just skipped",

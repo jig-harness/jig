@@ -423,8 +423,9 @@ still gather their authoritative evidence afresh. Required-check witness
 waits measure elapsed time on one head, and overall reviewer waits keep
 their existing wall-clock deadline.
 
-If the reviewed head has zero workflow runs and a required check is missing
-after the grace period, the drive parks with a command to send a fresh push
+If the reviewed head has zero workflow runs and a required check is still
+missing a grace period after the drive began waiting on it, whatever the rest
+of CI reports, the drive parks with a command to send a fresh push
 event. The new head needs its own review and passing checks.
 
 Processes that send with the same GitHub credential key are admitted to send

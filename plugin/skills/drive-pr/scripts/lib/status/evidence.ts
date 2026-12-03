@@ -5,6 +5,8 @@
  * `evaluate.ts` owns the decision; this module owns the witnesses.
  */
 
+import { failed, ok, type Outcome } from "../../../../../shared/outcome.ts";
+import { forgeReadClass, type ForgeReadCode } from "../forge-read.ts";
 import { liveHeldChecks } from "../held-checks.ts";
 import {
   isReviewerLogin,
@@ -180,13 +182,31 @@ export async function commitStatusesFor(
   sha: string,
   read: PagedRead = "fresh",
 ): Promise<CommitStatus[] | null> {
+  const statuses = await readCommitStatuses(owner, repo, sha, read);
+  return statuses.ok ? statuses.value : null;
+}
+
+/** `commitStatusesFor`'s statuses, or how the read failed, for a caller that reports why. */
+export async function readCommitStatuses(
+  owner: string,
+  repo: string,
+  sha: string,
+  read: PagedRead = "fresh",
+): Promise<Outcome<CommitStatus[], ForgeReadCode>> {
   const r = await slurpPages(
     `repos/${owner}/${repo}/commits/${sha}/status?per_page=100`,
     read,
-    { stderr: "ignore" },
+    { stderr: "pipe" },
   );
-  if (r.code !== 0) return null;
-  return combinedStatuses(r.stdout);
+  if (r.code !== 0)
+    return failed(
+      forgeReadClass(r),
+      `gh api commit status exited ${r.code}: ${(r.stderrTail || r.stderr).trim().slice(-500)}`,
+    );
+  const statuses = combinedStatuses(r.stdout);
+  return statuses === null
+    ? failed("malformed", "the commit statuses have an invalid shape")
+    : ok(statuses);
 }
 
 /**
