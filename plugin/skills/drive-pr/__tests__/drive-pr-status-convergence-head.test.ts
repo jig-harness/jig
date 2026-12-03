@@ -11,6 +11,7 @@ import { join, delimiter } from "node:path";
 
 import {
   SCRIPTS,
+  type Fixture,
   HEAD,
   PREV,
   realHead,
@@ -450,6 +451,168 @@ describe("drive-status.ts refuses to converge — the measured false-convergence
     });
     expect(r.state).toBe("CONVERGED");
     expect(r.json.work).toMatchObject({ summaryUnaddressed: 0 });
+  });
+
+  it("reports re-detected and carried-forward backlog evidence without letting an old fix answer hide a current re-detection", async () => {
+    const r = await probe({
+      threads: [],
+      backlogEntries: [
+        {
+          fingerprint: "redetected-current",
+          path: "AGENTS.md",
+          line: null,
+          severity: "medium",
+          dimension: "correctness",
+          category: "drift",
+          comment: "The current head still has this problem.",
+          redetection: "re-detected",
+          lastConfirmedSha: HEAD,
+          blocking: true,
+        },
+        {
+          fingerprint: "carried-unverified",
+          path: "AGENTS.md",
+          line: null,
+          severity: "low",
+          dimension: "maintainability",
+          category: "drift",
+          comment: "This older entry has not been checked again.",
+          redetection: "carried-forward",
+          lastConfirmedSha: PREV,
+          blocking: true,
+        },
+      ],
+      anchored: [".claude/agents/review-arbiter.md:31"],
+      fixDependentAddressed: [{ fingerprint: "redetected-current", sha: HEAD }],
+    });
+    expect(r.state).toBe("ROUND_READY");
+    expect(r.json.work).toMatchObject({
+      summaryUnaddressedKeys: ["carried-unverified", "redetected-current"],
+      summaryRedetectedKeys: ["redetected-current"],
+      summaryCarriedForwardUnverifiedKeys: ["carried-unverified"],
+      summaryCarriedForwardVerifiedFixedKeys: [],
+      summaryDeferredKeys: [],
+    });
+  });
+
+  it("emits only current-head, unparked carried work for one uncounted verification pass", async () => {
+    const fixture = {
+      threads: [],
+      backlogEntries: [
+        {
+          fingerprint: "carry-verify",
+          path: "AGENTS.md",
+          line: null,
+          severity: "low",
+          dimension: "maintainability",
+          category: "drift",
+          comment: "This entry needs a current-tree check.",
+          redetection: "carried-forward",
+          lastConfirmedSha: PREV,
+          blocking: true,
+        },
+      ],
+      anchored: [".claude/agents/review-arbiter.md:31"],
+    } satisfies Fixture;
+    const first = await probe(fixture, ["--backlog-verify"]);
+    expectSpawnExit({ ...first, stdout: JSON.stringify(first.json) }, 0);
+    expect(
+      (first.json.work as Record<string, unknown>).backlogVerification,
+    ).toEqual({
+      head: HEAD,
+      keys: ["carry-verify"],
+    });
+
+    const repeated = await probe(fixture, [
+      "--backlog-verify",
+      "--backlog-verify-after",
+      HEAD,
+    ]);
+    expectSpawnExit({ ...repeated, stdout: JSON.stringify(repeated.json) }, 0);
+    expect(
+      (repeated.json.work as Record<string, unknown>).backlogVerification,
+    ).toBeNull();
+  });
+
+  it("reports a carried-forward current-head fix answer separately from live work", async () => {
+    const head = await realHead();
+    const fixture = {
+      threads: [],
+      head,
+      reviewedSha: head,
+      backlogEntries: [
+        {
+          fingerprint: "carried-fixed",
+          path: "AGENTS.md",
+          line: null,
+          severity: "medium",
+          dimension: "correctness",
+          category: "drift",
+          comment: "The earlier fix is present at this head.",
+          redetection: "carried-forward",
+          lastConfirmedSha: PREV,
+          blocking: true,
+        },
+      ],
+      anchored: [".claude/agents/review-arbiter.md:31"],
+    } satisfies Fixture;
+    const before = await probe(fixture);
+    expect(before.state).toBe("ROUND_READY");
+    const r = await probe({
+      ...fixture,
+      fixDependentAddressed: [{ fingerprint: "carried-fixed", sha: head }],
+    });
+    expect(r.state).toBe("CONVERGED");
+    expect((r.json.head as Record<string, unknown>).api).toBe(
+      (before.json.head as Record<string, unknown>).api,
+    );
+    expect(r.json.work).toMatchObject({
+      summaryUnaddressed: 0,
+      summaryRedetectedKeys: [],
+      summaryCarriedForwardUnverifiedKeys: [],
+      summaryCarriedForwardVerifiedFixedKeys: ["carried-fixed"],
+      summaryDeferredKeys: [],
+    });
+  });
+
+  it("keeps a deferred backlog answer settled when the reviewer re-emits it", async () => {
+    const fixture = {
+      threads: [],
+      backlogEntries: [
+        {
+          fingerprint: "deferred-reemitted",
+          path: "AGENTS.md",
+          line: null,
+          severity: "medium",
+          dimension: "correctness",
+          category: "drift",
+          comment: "This is tracked in the linked follow-up issue.",
+          redetection: "re-detected",
+          lastConfirmedSha: HEAD,
+          blocking: true,
+        },
+      ],
+      anchored: [".claude/agents/review-arbiter.md:31"],
+      durableAddressed: [
+        { fingerprint: "deferred-reemitted", outcome: "deferred" },
+      ],
+    } satisfies Fixture;
+    expect((await probe(fixture)).state).toBe("CONVERGED");
+    const laterHead = await realHead();
+    const r = await probe({
+      ...fixture,
+      head: laterHead,
+      reviewedSha: laterHead,
+      backlogEntries: fixture.backlogEntries.map((entry) => ({
+        ...entry,
+        lastConfirmedSha: laterHead,
+      })),
+    });
+    expect(r.state).toBe("CONVERGED");
+    expect(r.json.work).toMatchObject({
+      summaryUnaddressed: 0,
+      summaryDeferredKeys: ["deferred-reemitted"],
+    });
   });
 
   it("no marker at all falls back to the check-run, and SAYS the witness is weaker", async () => {

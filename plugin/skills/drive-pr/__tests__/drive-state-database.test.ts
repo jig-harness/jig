@@ -99,6 +99,7 @@ describe("the records registry", () => {
     );
     expect(tables.map((k) => k.table).sort()).toEqual(
       [
+        "backlog_verification",
         "cancelled_ci",
         "cancelled_ci_label_rerun",
         "claims",

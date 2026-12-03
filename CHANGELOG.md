@@ -404,6 +404,12 @@ changes are marked **Breaking** and say what a consumer changes.
 - M0's skill-invocation fallback gate recognizes generated-file exemption banners
   within the first 5 lines after a leading frontmatter block of any length.
 
+## [0.351.1] - 2026-12-02
+
+### Fixed
+
+- The pull request drive can answer carried-forward reviewer findings already fixed at the current head without pushing another commit. Status reports distinguish those answers from confirmed, unverified, and deferred backlog entries.
+
 ## [0.351.0] - 2026-12-02
 
 ### Changed
@@ -12550,7 +12556,8 @@ warns.**
 - First packaged release of the `resolve-review-comments` skill, installed per
   worktree from a pinned release.
 
-[Unreleased]: https://github.com/jig-harness/jig/compare/v0.351.0...HEAD
+[Unreleased]: https://github.com/jig-harness/jig/compare/v0.351.1...HEAD
+[0.351.1]: https://github.com/jig-harness/jig/compare/v0.351.0...v0.351.1
 [0.351.0]: https://github.com/jig-harness/jig/compare/v0.350.2...v0.351.0
 [0.350.2]: https://github.com/jig-harness/jig/compare/v0.350.1...v0.350.2
 [0.350.1]: https://github.com/jig-harness/jig/compare/v0.350.0...v0.350.1

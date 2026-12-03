@@ -150,17 +150,18 @@ function pushRemote(): string {
 }
 
 async function main(): Promise<number> {
+  if (process.env.DRIVE_PR_ROUND_TASK === "backlog-verify")
+    fail(
+      2,
+      "guarded-push: backlog verification works on the existing PR head.",
+    );
+
   let pr = "";
   let expectHead = "";
   let sawExpectHead = false;
   const extra: string[] = [];
   let sawDdash = false;
   const argv = process.argv.slice(2);
-  const take = (flag: string, i: number): string => {
-    const value = argv[i + 1];
-    if (value === undefined) fail(2, `${flag} requires a value`);
-    return value;
-  };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === undefined) continue;
@@ -187,7 +188,9 @@ async function main(): Promise<number> {
       continue;
     }
     if (a === "--expect-head") {
-      expectHead = take(a, i++);
+      const value = argv[++i];
+      if (value === undefined) fail(2, `${a} requires a value`);
+      expectHead = value;
       sawExpectHead = true;
       continue;
     }
@@ -195,17 +198,8 @@ async function main(): Promise<number> {
     else pr = a;
   }
 
-  // `take()` only checks a next argv element EXISTS, not that it is a usable
-  // SHA — so `--expect-head ''` (an empty-string argument, not an omitted
-  // flag) parsed as `expectHead = ''`, indistinguishable from the flag never
-  // being passed at all by the string alone, and the check below
-  // (`expectHead !== ''`) then silently disabled the whole check — the
-  // opposite of what passing the flag at all means. `sawExpectHead` is what
-  // tells the two apart: a caller that means "no check" omits the flag
-  // entirely; a caller that passes it with a malformed value (an empty or
-  // interpolated-away variable, the most likely real cause) almost certainly
-  // has a bug worth surfacing immediately, not a request to skip the race
-  // this flag exists to close.
+  // An explicitly empty value is malformed. Only omitting the flag disables
+  // the head check.
   if (sawExpectHead && !isGitSha(expectHead)) {
     fail(
       2,
