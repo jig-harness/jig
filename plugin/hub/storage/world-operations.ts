@@ -377,6 +377,8 @@ const removeUnsweptImpl = implement(
   },
 );
 
+const MAX_QUEUE_MEMBERS = 500;
+
 function queueMembers(
   rows: readonly { target: string; scope: string | null }[],
 ) {
@@ -387,13 +389,16 @@ function queueMembers(
     members.push(target);
     issues.set(scope, members);
   }
-  return issues;
+  return { members: issues, incomplete: rows.length > MAX_QUEUE_MEMBERS };
 }
 
 function heldTarget(
   row: typeof worldTargets.$inferSelect,
   activeSince: number | undefined,
-  issues: ReadonlyMap<string, readonly string[]>,
+  issues: {
+    readonly members: ReadonlyMap<string, readonly string[]>;
+    readonly incomplete: boolean;
+  },
 ): HeldTarget {
   const { target, scope } = row;
   const open = row.open === 1;
@@ -406,7 +411,10 @@ function heldTarget(
     kind: row.kind as TargetKind,
     ...(scope === null ? {} : { scope }),
     ...(target.startsWith("queue:") && scope !== null
-      ? { issues: issues.get(scope) ?? [] }
+      ? {
+          issues: issues.members.get(scope) ?? [],
+          ...(issues.incomplete ? { issuesIncomplete: true as const } : {}),
+        }
       : {}),
     ...(activeSince === undefined ? {} : { active }),
     open,
@@ -466,7 +474,7 @@ const readWorldTargetsImpl = implement(
               ),
             )
             .orderBy(worldTargets.target)
-            .limit(500)
+            .limit(MAX_QUEUE_MEMBERS + 1)
             .prepare();
     return ok({
       statements: members === null ? [rows, facts] : [rows, facts, members],

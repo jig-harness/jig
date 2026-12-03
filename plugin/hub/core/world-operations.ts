@@ -260,6 +260,8 @@ export interface HeldTarget {
   readonly active?: boolean;
   /** Current issue targets in a Linear queue. */
   readonly issues?: readonly string[];
+  /** The bounded queue member list has more rows than this response includes. */
+  readonly issuesIncomplete?: true;
   readonly open: boolean;
   readonly departed: boolean;
   readonly copiedAt: number;
