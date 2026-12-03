@@ -47,7 +47,7 @@ import {
 } from "./transcript-excerpt.ts";
 import type { RepoObservation } from "./tick-observe.ts";
 
-/** The most runs without a report one digest lists, the latest first. */
+/** The most runs without a report one digest lists, oldest first. */
 export const UNREPORTED_LIMIT = 5;
 
 type Cause = Extract<StewardRecord, { kind: "cause" }>;
@@ -84,9 +84,11 @@ function unreported(r: ReadRecord, slug: string, root?: string): boolean {
 }
 
 /**
- * The judgment backlog's `cause` members: the latest runs without a report,
+ * The judgment backlog's `cause` members: the oldest runs without a report,
  * at most `UNREPORTED_LIMIT` that no earlier pass judged (`judged`), so a
- * run an earlier pass saw does not keep a newer one out.
+ * run an earlier pass saw does not keep a newer one out. Oldest-first service
+ * keeps paced historical catch-up from letting evidence expire before a pass
+ * can record its closing report.
  */
 export function causeMembers(
   records: readonly ReadRecord[],
@@ -97,7 +99,7 @@ export function causeMembers(
   return records
     .filter((r) => unreported(r, slug, root))
     .toSorted((a, b) =>
-      String(b.record.endedAt).localeCompare(String(a.record.endedAt)),
+      String(a.record.endedAt).localeCompare(String(b.record.endedAt)),
     )
     .map((r) => ({ kind: "cause" as const, target: r.record.id, facts: "" }))
     .filter((m) => !judged.has(memberKey(m)))

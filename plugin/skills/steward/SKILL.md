@@ -44,7 +44,7 @@ it, are in [the steward records chapter](../../protocol/steward-records.md).
 | `rerun-checks` | `target`, `run` | The backlog lists a converged drive (`PR #N`) or an untagged release (`Release <tag>`). Use the failed workflow run's ID, digits only, from the check link or release run list. For a drive, look for each failed job passing on the base or another run of the same head. For a release, use history from the releasing commit. The tick checks the target commit, the release tag when applicable, and the run's history or failed log. It refuses cancelled or previously rerun workflows and requests at most one rerun per workflow run |
 | `resume` | `record` | A dispatched pickup or follow-up ended on a question outside the repository's human-decision classes and explicitly recommended an option. `record` is the ended launch id |
 | `need` | `target`, `act`, `ask` | A need in the digest's `needs` (one with no framing) stays a person's: frame one sentence asking for the action. A target in `framed` already carries its decision; leave it, a record for it is refused |
-| `facet` | `target`, `facet`, `value` | An assigned issue, its key the `target`, lacks `priority`, `type` or `size`; explain the proposed value from the work's evidence |
+| `facet` | `target`, `facet`, `value` | The digest backlog offers a `facet` member for the issue key in `target` and lists the proposed facet in that member's `facts`. Explain the value from the work's evidence. |
 | `order` | `targets` | These items are tied: in the digest's queue, equal on every ranking key (priority, unblocking, epic order, size and the exact creation time, so two items filed seconds apart are not tied). The digest's queue shows priority, size and creation time; the tick also checks unblocking and epic order, which it does not show. `targets` lists their issue keys in the desired order. Propose none the digest's `refused` list names with the same targets |
 | `settle` | `action`, `target`, `pr` | When `remit` includes `settle`, name a stalled pickup in the judgment backlog. Use `link` with `PR #N` from its pull request evidence or `release` with null when its claim appears stale. For a `pickup-ended` member, propose only `release` after an immediate startup or transient tool failure. The tick verifies this host made the current claim, no live holder or linked open pull request exists, and the worktree is clean with zero unpushed commits |
 | `retry-followup` | `target`, `record` | When `remit` includes `retry-followup`, name a `followup-failed` member as `PR #N` and copy its launch record ID. Propose it for an explicit transient forge, CLI or network failure after routine recovery stops. The tick checks the failed run and its marker, confirms the PR is merged and has no hold, completion or live follow-up, and allows one extra attempt per PR |
@@ -118,7 +118,8 @@ Never launch or re-arm work yourself, merge, answer a registry-class park,
 re-arm a drive a person stopped or held, or steer a session a person started.
 Never change configuration, write implementation code, modify tracker fields
 directly, send a session free text, name a model or write a tier on an item.
-Propose only empty facets. The tick preserves values found nonempty at its
+Use the backlog's `facet` members to find writable fields. The queue also
+includes read-only context for ordering. The tick preserves values found nonempty at its
 final read; [README.md](README.md) describes the tracker concurrency limit.
 The next tick
 owns every effect, and the records stay in the owner host's state database.

@@ -11,6 +11,10 @@ tick checks and applies them using the dispatcher's launch guards. It can propos
 resume for a routine question with a recommended option, a missing priority,
 type or size, and the order of items tied under the queue's rules. Each
 missing-facet proposal records the steward and its reason on the issue.
+The digest's backlog lists which facets the steward can fill. The queue also
+includes unassigned items for context. The tick records a refusal for a
+facet the digest did not offer, a skip when the issue is no longer writable,
+and an applied outcome when the tracker update succeeds.
 It frames the act and ask for a need that remains a person's and arrived
 with no framing; a need its pass, its drive or the tick already framed as a
 decision is left as it is.
@@ -155,3 +159,10 @@ started by the tick, with its launch-bound token, rather than by hand.
 The [agent contract](SKILL.md) lists its record shapes and commands; the
 [configuration reference](../../CONFIGURATION.md#the-machines-dispatch-file)
 documents the host's settings.
+
+
+When historical runs without closing reports are the only work awaiting
+judgment, the repository waits an hour after its last steward pass. That
+leaves room in the host's shared budget for other repositories. New work
+that needs other judgments and requested passes still use the host's
+ordinary admission rules.

@@ -188,7 +188,19 @@ export function recordBelongsToDigest(
     case "resume":
       return digest.passes.some((pass) => pass.record === record.record);
     case "facet":
-      return digest.queue.some((issue) => issue.identifier === record.target);
+      return (
+        (digest.backlog === undefined ||
+          digest.backlog.some(
+            (member) =>
+              member.kind === "facet" &&
+              member.target === record.target &&
+              member.facts.split(",").includes(record.facet),
+          )) &&
+        digest.queue.some(
+          (issue) =>
+            issue.identifier === record.target && issue.assignee !== null,
+        )
+      );
     case "order":
       return record.targets.every((target) =>
         digest.queue.some((issue) => issue.identifier === target),
@@ -227,6 +239,7 @@ export function recordBelongsToDigest(
 
 /** The steward passes the host starts in a rolling hour, across its repositories. */
 const STEWARD_HOURLY_BUDGET = 3;
+export const STEWARD_BUDGET_WINDOW_MS = 3_600_000;
 
 /** Whether the host's passes in the rolling hour before `now` spent its budget. */
 export function stewardBudgetSpent(
@@ -234,7 +247,8 @@ export function stewardBudgetSpent(
   now: number,
 ): boolean {
   return (
-    runs.filter((r) => r.at > now - 3_600_000).length >= STEWARD_HOURLY_BUDGET
+    runs.filter((r) => r.at > now - STEWARD_BUDGET_WINDOW_MS).length >=
+    STEWARD_HOURLY_BUDGET
   );
 }
 
