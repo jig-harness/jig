@@ -220,7 +220,9 @@ function authIdentity(path: string, parsed: unknown): AccountIdentity {
   if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed))
     return unresolved(NAME, PROVENANCE, `${path} is not a mapping`);
   const logins = parsed as Record<string, unknown>;
-  for (const provider of Object.keys(logins).sort()) {
+  for (const provider of Object.keys(logins).sort((left, right) =>
+    left.localeCompare(right),
+  )) {
     const login = loginSecret(logins[provider]);
     if (login !== null)
       return resolved(
