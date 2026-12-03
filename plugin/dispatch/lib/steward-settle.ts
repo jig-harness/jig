@@ -635,6 +635,16 @@ async function freeSessions(
     ? ok(sessions)
     : refuse(reason);
 }
+function destination(t: Tracker, m: Move, i: Issue): Checked<string> {
+  const to = t.stateName(m.to, i.nativeType);
+  return !to ||
+    normalize(to) === normalize(i.state.name) ||
+    normalize(to) === normalize(t.stateName("done", i.nativeType))
+    ? refuse(
+        "the workflow does not name a distinct destination for the settlement",
+      )
+    : ok(to);
+}
 async function checkedMove(
   state: ApplyState,
   o: RepoObservation,
@@ -669,18 +679,8 @@ async function checkedMove(
           read,
         );
   if (!move.ok) return move;
-  const to = tracker.stateName(move.value.to, issue.value.nativeType);
-  if (
-    !to ||
-    normalize(to) === normalize(issue.value.state.name) ||
-    normalize(to) ===
-      normalize(tracker.stateName("done", issue.value.nativeType))
-  )
-    return refuse(
-      "the workflow does not name a distinct destination for the settlement",
-    );
-  // The forge and tree checks may have taken time. Check the item again
-  // before the write, including the assignee and update that identify its claim.
+  const to = destination(tracker, move.value, issue.value);
+  if (!to.ok) return to;
   const fresh = await checkedClaim(state, o, tracker, record.target, bound);
   if (!fresh.ok) return fresh;
   if (!sameIssue(issue.value, fresh.value))
@@ -694,7 +694,7 @@ async function checkedMove(
     "a session started while the tick checked the settlement",
   );
   if (!freshSessions.ok) return freshSessions;
-  return ok({ move: move.value, issue: issue.value, to });
+  return ok({ move: move.value, issue: issue.value, to: to.value });
 }
 interface Settlement {
   state: ApplyState;

@@ -866,22 +866,17 @@ function planIdle(
   }
   const step = relaunchStep(item, seen.latest, input);
   if (relaunched(step, item.key, plan)) return;
-  const action = stalledPickup(
-    item,
-    input,
-    seen.held,
-    since,
-    seen.pr,
-    step.kind === "stall" ? step.note : null,
-    unreadFor,
+  plan.actions.push(
+    stalledPickup(
+      item,
+      input,
+      seen.held,
+      since,
+      seen.pr,
+      step.kind === "stall" ? step.note : null,
+      unreadFor,
+    ),
   );
-  addClaimUpdatedAt(action, item);
-  plan.actions.push(action);
-}
-
-function addClaimUpdatedAt(action: Action, item: ClaimedItem): void {
-  if (item.updatedAt !== undefined)
-    action.evidence.claimUpdatedAt = item.updatedAt;
 }
 
 function stalledPickupKey(key: string, since: number): string {
@@ -932,6 +927,9 @@ function stalledPickup(
         ? { finishedSessions: held.evidence }
         : {}),
       ...(pr.read.kind === "open" ? { pullRequest: pr.read.pr.url } : {}),
+      ...(item.updatedAt === undefined
+        ? {}
+        : { claimUpdatedAt: item.updatedAt }),
     },
     cause: "stalled",
     notice: pickupNotice(
