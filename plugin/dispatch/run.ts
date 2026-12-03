@@ -118,6 +118,9 @@
  * whose permission settings do not read; 3 the record was already claimed,
  * so nothing started.
  */
+import { openCodeUsageCollector } from "../shared/agent-harness/opencode-events.ts";
+import { openCodeVersionProblem } from "../shared/agent-harness/opencode.ts";
+import { run } from "../shared/proc.ts";
 import { runStage, type Ran, type RunOptions } from "./lib/run-stage.ts";
 import { ownPass, startupOf, startupOutputOf } from "./lib/pass-startup.ts";
 import { driverCleanupUncertain } from "./lib/stage-cleanup.ts";
@@ -210,7 +213,7 @@ function driveCommand(record: LaunchRecord, script: string): string[] {
   const settleTree =
     record.redrive?.uncleanTree === true ||
     (record.rearmLabel != null && record.facts.includes(", exit 12,"));
-  const words = record.codexPassArgs ?? [];
+  const words = admissionWords(record);
   const pass = passCommand(
     record.vendor,
     pr,
@@ -254,9 +257,17 @@ function resolvedParkPr(record: LaunchRecord): string {
   return String(record.pr);
 }
 
+/** The host's extra pass words the record kept at admission: only a harness that keeps them there carries them, and one that takes none is pinned to none. */
+function admissionWords(record: LaunchRecord): readonly string[] {
+  return harnessNamed(record.vendor)?.capabilities.hostArgsAt === "admission"
+    ? (record.codexPassArgs ?? [])
+    : [];
+}
+
 /** Whether the record's harness reads the host's extra pass words as the pass starts; one that fixed them at admission pins them. */
 function readsLaunchArgs(record: LaunchRecord): boolean {
-  return harnessNamed(record.vendor)?.capabilities.hostArgsAt !== "admission";
+  const at = harnessNamed(record.vendor)?.capabilities.hostArgsAt;
+  return at === undefined || at === "launch";
 }
 
 /** The drive script: `drive-pr`'s, unless a test names another. */
@@ -481,6 +492,24 @@ async function runStageIn(
   stewardRuntime?: string,
 ): Promise<number> {
   if (record.workspace === null) return 2;
+  if (record.vendor === "opencode") {
+    const version = await run(["opencode", "--version"], {
+      cwd: record.workspace.path,
+      env: providerLaunch.stageEnvironment(process.env, record),
+      timeoutSec: 10,
+    });
+    const problem =
+      version.code === 0 && !version.timedOut
+        ? openCodeVersionProblem(version.stdout)
+        : "could not verify the required OpenCode version";
+    if (problem !== null) {
+      console.error(`jig dispatch run: ${problem}; not starting`);
+      recordExit(id, { at: currentIso(), code: 2, signal: null });
+      giveBackLaunch(record);
+      await endSharedClaim(id);
+      return 2;
+    }
+  }
   let argv: string[];
   try {
     argv = stageArgv(record, stewardRuntime);
@@ -513,6 +542,9 @@ async function runStageIn(
     },
     {
       ...runOptions(record),
+      ...(record.vendor === "opencode"
+        ? { usageCollector: openCodeUsageCollector() }
+        : {}),
       ...(owner === undefined ? {} : { owner }),
       secrets: providerLaunch.stageSecrets(record),
     },

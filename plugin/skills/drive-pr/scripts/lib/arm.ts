@@ -14,12 +14,16 @@
  *
  * The pass command is the session's own agent tool's documented one
  * (`pass-command.ts`): Claude Code's in a Claude Code session, Codex's in a
- * Codex session, with the bypass only on a host that set
- * `drive.codex_bypass`. Each carries the extra arguments of its own tool
- * (`pass-args.ts`): Claude Code's before `-p`, Codex's before the prompt. Both use a tab where available, otherwise the
- * session's managed background execution. A session of any other tool,
- * or one no harness can be read for, prints Claude Code's command only: a guessed one for another agent
- * tool is worse than one left for a person to run.
+ * Codex session, OpenCode's in an OpenCode session, with the bypass only on
+ * a host that set `drive.codex_bypass`. Claude Code's and Codex's carry the
+ * extra arguments of their own tool (`pass-args.ts`): Claude Code's before
+ * `-p`, Codex's before the prompt; OpenCode's carry none. Each uses a tab
+ * where available, otherwise the session's managed background execution,
+ * except a harness that runs only under a provider account (OpenCode),
+ * which never arms in a tab: the tab's fresh shell would drop the launch's
+ * provider pin, directories and key. A session no harness can be read for
+ * prints Claude Code's command only: a guessed one for another agent tool
+ * is worse than one left for a person to run.
  *
  * In a tab the drive outlives the session and has a window a person can
  * watch, and the session that implemented the item ends without a drive
@@ -225,9 +229,31 @@ export function chooseWay(
   if (vendor === null)
     return {
       way: "print",
-      reason: `the documented pass commands are Claude Code's and Codex's, and this session runs ${detectHarness(env)?.name ?? "no agent harness this can identify"}: Claude Code's command only, for a person to run`,
+      reason: `the documented pass commands are the registered harnesses', and this session runs ${detectHarness(env)?.name ?? "no agent harness this can identify"}: Claude Code's command only, for a person to run`,
     };
+  if (!harnessFor(vendor).capabilities.subscriptionLogin)
+    return pinnedWay(setting, harnessFor(vendor).label);
   return tabOrBackground(setting, env, platform);
+}
+
+/** Why a harness that runs only under a provider account opens no tab. */
+const PINNED_TAB =
+  "runs only under a provider account, whose provider pin, directories and key a tab's fresh shell would drop";
+
+/** The way to arm a harness that runs only under a provider account: in the background, which keeps the launch's environment, never a tab. */
+function pinnedWay(
+  setting: Exclude<ArmDriveMode, "print">,
+  label: string,
+): WayChoice | { error: string } {
+  if (setting === "tab")
+    return { error: `arm_drive is tab, but ${label} ${PINNED_TAB}` };
+  return {
+    way: "background",
+    reason: `arm_drive is ${setting}`,
+    ...(setting === "auto"
+      ? { fallback: `${label} ${PINNED_TAB}; arming in the background` }
+      : {}),
+  };
 }
 
 /** The way to arm from a session that can open a tab or run in the background. */

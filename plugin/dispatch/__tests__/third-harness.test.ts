@@ -158,6 +158,7 @@ describe("a harness registered only here", () => {
     });
     expect(sessionIdFor(FAKE_NAME)).toMatch(/^[0-9a-f-]{36}$/);
     expect(sessionVendor({ CLAUDECODE: "1" })).not.toBe(FAKE_NAME);
+    expect(sessionVendor({ OPENCODE: "1" })).toBe("opencode");
     expect(
       resumeLine({
         record: { ...record, sessionId: "s-1" },

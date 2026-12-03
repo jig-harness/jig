@@ -175,7 +175,7 @@ describe("the way a drive is armed", () => {
     );
     expect(none).toMatchObject({ way: "print" });
     expect(JSON.stringify(none)).toContain(
-      "the documented pass commands are Claude Code's and Codex's",
+      "the documented pass commands are the registered harnesses'",
     );
   });
 });
@@ -576,6 +576,35 @@ describe("arm-drive.ts", () => {
     });
     expect(readBack(answer.command ?? "")).toEqual(answer.argv.slice(1));
     expect(answer.argv.slice(1, 3)).toEqual(["--cwd", answer.tree ?? ""]);
+  });
+
+  it("in an OpenCode session arms OpenCode's pass in the background, on the model OpenCode chooses, never in a tab", async () => {
+    const tree = scratchTree();
+    const opencodeSession = { OPENCODE: "1" };
+    const run = await runArm(tree, ["42"], {
+      ...opencodeSession,
+      ORCA_CLI_COMMAND: "/opt/orca/bin/orca",
+    });
+    expectSpawnExit(run, 0);
+    const answer = report(run);
+    expect(answer).toMatchObject({ way: "background", status: "spawn" });
+    const pass = answer.argv.slice(answer.argv.indexOf("--") + 1);
+    expect(pass.slice(0, 2)).toEqual(["opencode", "run"]);
+    expect(pass).not.toContain("-m");
+    expect(pass).not.toContain("sonnet");
+    const tab = await runArm(tree, ["42", "--mode", "tab"], opencodeSession);
+    expect(report(tab)).toMatchObject({ status: "failed" });
+    expect(report(tab).reason).toContain("runs only under a provider account");
+    const named = await runArm(
+      tree,
+      ["42", "--mode", "print", "--pass-model", "melious/glm-5.3"],
+      opencodeSession,
+    );
+    expectSpawnExit(named, 0);
+    const namedPass = report(named).argv;
+    expect(namedPass.slice(namedPass.indexOf("--") + 1)).toContain(
+      "melious/glm-5.3",
+    );
   });
 
   it("forwards --pass-model to drive.ts, so the driver log names it, and writes the model it resolves", async () => {

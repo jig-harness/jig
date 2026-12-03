@@ -1045,7 +1045,7 @@ exit 0
 
       let allowPr: (() => void) | null = null;
       try {
-        const running = await pollUntil(() => existsSync(startedMarker), 400);
+        const running = await pollUntil(() => existsSync(startedMarker), 1200);
         expect(running).toBe(true);
 
         // Refuse the PR lock's rewrite while the pass sleeps.

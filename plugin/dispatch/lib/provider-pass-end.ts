@@ -85,14 +85,36 @@ type ProviderRecord = LaunchRecord & {
 function costOf(
   record: ProviderRecord,
   account: MachineAccount | undefined,
-  ran: Pick<Ran, "head">,
+  ran: Pick<Ran, "code" | "head" | "output" | "usage">,
   root: string,
 ): { usage: PassUsage | null; cost: PassCost } {
   const provider = account?.provider;
-  const usage = launchUsage(
-    record,
-    launchSessions(record, printedSession(record, ran), root),
-  );
+  // An OpenCode stream collector deliberately returns null when even one
+  // completed step lacks complete usage. That is an unknown cost, not an
+  // invitation to re-parse the bounded diagnostic tail, which may contain
+  // only a later complete step and would therefore undercount the pass.
+  let usage =
+    record.vendor === "opencode" && ran.code !== 0
+      ? null
+      : ran.usage !== undefined
+        ? ran.usage
+        : launchUsage(
+            record,
+            launchSessions(record, printedSession(record, ran), root),
+          );
+  // OpenCode does not write a transcript file. Its JSON event stream is the
+  // authoritative per-pass usage record, retained by the stage wrapper.
+  if (
+    usage === null &&
+    ran.code === 0 &&
+    ran.usage === undefined &&
+    record.vendor === "opencode" &&
+    ran.output !== undefined
+  ) {
+    const harness = harnessNamed(record.vendor);
+    const read = harness?.usage(ran.output);
+    usage = read?.ok === true ? read.value : null;
+  }
   const billing = provider?.billing ?? "pay-per-token";
   return { usage, cost: passCost(usage, billing, provider?.models ?? null) };
 }
@@ -138,7 +160,7 @@ function sayOverCeiling(
 function settleCost(
   record: ProviderRecord,
   account: MachineAccount | undefined,
-  ran: Pick<Ran, "head">,
+  ran: Pick<Ran, "code" | "head" | "output" | "usage">,
   at: { nowMs: number; root: string },
 ): void {
   const { nowMs } = at;
@@ -169,13 +191,15 @@ function settleCost(
   sayOverCeiling(record, account, cost);
 }
 
-/** The provider's refusal a failed pass of the wrapper's own printed; `null` for a drive, a pass that succeeded, or no refusal. */
+/** The provider's refusal a failed pass printed; a drive normally reads its own transcript, while OpenCode supplies the event stream to its wrapper. */
 function ownPassRefusal(
   record: LaunchRecord,
-  ran: Pick<Ran, "code" | "output" | "errors">,
+  ran: Pick<Ran, "code" | "output" | "errors" | "refusal">,
   nowMs: number,
 ) {
-  if (isDrive(record) || ran.code === null || ran.code === 0) return null;
+  if (ran.code === null || ran.code === 0) return null;
+  if (isDrive(record) && record.vendor !== "opencode") return null;
+  if (ran.refusal !== undefined) return ran.refusal;
   return classifyProviderRefusal(
     `${ran.output ?? ""}\n${ran.errors ?? ""}`,
     nowMs,
@@ -193,7 +217,7 @@ function parkOnRefusal(
   record: LaunchRecord,
   account: MachineAccount | undefined,
   machine: MachineConfig | null,
-  ran: Pick<Ran, "code" | "output" | "errors">,
+  ran: Pick<Ran, "code" | "output" | "errors" | "refusal">,
   at: { nowMs: number; root: string },
 ): RefusalEnd {
   const refusal = ownPassRefusal(record, ran, at.nowMs);
@@ -216,7 +240,7 @@ function parkOnRefusal(
  */
 export function settleProviderEnd(
   record: LaunchRecord,
-  ran: Pick<Ran, "code" | "output" | "errors" | "head">,
+  ran: Pick<Ran, "code" | "output" | "errors" | "head" | "usage" | "refusal">,
   options: {
     readMachine?: () => ReturnType<typeof readMachineConfig>;
     root?: string;

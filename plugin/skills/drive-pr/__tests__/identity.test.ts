@@ -380,7 +380,7 @@ describe("resolveAccountIdentity — unrecognized vendor", () => {
       vendor: null,
       provenance: "pass command",
       reason:
-        "pass command 'sh' does not name a recognized vendor (claude/codex)",
+        "pass command 'sh' does not name a recognized vendor (claude/codex/opencode)",
     });
   });
 

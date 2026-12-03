@@ -53,4 +53,54 @@ describe("a stage's streamed output", () => {
     expect(stream.take(chunk).forward).toBe(chunk);
     expect(stream.redacts).toBe(false);
   });
+
+  it("redacts a secret's JSON-serialized form before forwarding it", () => {
+    const secret = 'token "quoted\\value"';
+    const encoded = JSON.stringify({
+      type: "text",
+      text: `Question: ${secret}`,
+    });
+    const stream = new StageStream([secret]);
+    const pieces = [
+      stream.take(Buffer.from(encoded.slice(0, 31))).forward,
+      stream.take(Buffer.from(encoded.slice(31))).forward,
+      stream.finish().forward,
+    ];
+
+    const forwarded = pieces.join("");
+    expect(forwarded).toContain("<redacted>");
+    expect(forwarded).not.toContain(secret);
+    expect(forwarded).not.toContain(JSON.stringify(secret).slice(1, -1));
+  });
+
+  it("does not redact a raw prefix before a longer serialized secret completes", () => {
+    const secret = "token-xx\\";
+    const serialized = JSON.stringify(secret).slice(1, -1);
+    const stream = new StageStream([secret]);
+    const pieces = [
+      stream.take(Buffer.from(serialized.slice(0, -1))).forward,
+      stream.take(Buffer.from(serialized.slice(-1))).forward,
+      stream.finish().forward,
+    ];
+
+    expect(pieces.join("")).toBe("<redacted>");
+  });
+
+  it("does not split a complete self-overlapping secret across emitted and held text", () => {
+    const stream = new StageStream(["abababab"]);
+    const pieces = [
+      stream.take(Buffer.from("ababababa")).forward,
+      stream.finish().forward,
+    ];
+
+    expect(pieces.join("")).toBe("<redacted>a");
+  });
+
+  it("redacts a long self-overlapping secret", () => {
+    const secret = "a".repeat(1024);
+    const stream = new StageStream([secret]);
+    const text = stream.take(Buffer.from("a".repeat(64 * 1024))).forward;
+
+    expect(text).toBe("<redacted>");
+  });
 });

@@ -1,0 +1,243 @@
+/**
+ * What OpenCode prints on a headless pass run with `--format json`: one JSON
+ * event per line, each carrying the session it belongs to (`sessionID`,
+ * `ses_…`). Three kinds are read here:
+ *
+ * - **`step_finish`**: one model request ended. Its `part` carries the
+ *   request's `cost` in US dollars and its `tokens`: `input` (uncached),
+ *   `output`, `reasoning`, and `cache.read` and `cache.write`. A pass's
+ *   usage is the sum over its steps. Its input is the uncached, cache-read
+ *   and cache-written input together and its output the output and
+ *   reasoning together, so a price that does not separate cached input or
+ *   reasoning prices it conservatively, as Claude Code's reading does. A
+ *   step with positive tokens and `cost === 0` is treated as unpriced
+ *   (`costUsd: null`), so unpriced models never silently record `$0.00`
+ *   spend; a cost is taken only where every step carries one.
+ * - **`error`**: the pass stopped on an error, a provider's refusal among
+ *   them; `shared/outbound/provider-refusal.ts` reads that event's class.
+ * - The `sessionID` any event carries names the session.
+ *
+ * Nothing here keeps an event's free text: a pass's events can carry what
+ * it read, the credential included.
+ */
+import { swallow } from "../errors.ts";
+import { failed, ok, type Outcome } from "../outcome.ts";
+import {
+  classifyProviderRefusal,
+  type ProviderRefusal,
+} from "../outbound/provider-refusal.ts";
+import { currentMs } from "../time.ts";
+import type { HarnessUsage, NotSupplied, StopClass } from "./port.ts";
+
+type Event = Record<string, unknown>;
+
+/** An OpenCode session id. */
+const SESSION = /^ses_[A-Za-z0-9]{8,64}$/;
+
+function mapping(value: unknown): Event | null {
+  return typeof value === "object" && value !== null && !Array.isArray(value)
+    ? (value as Event)
+    : null;
+}
+
+/** The events in `text`, one per line; non-JSON log lines are skipped. */
+function events(text: string): Event[] {
+  const out: Event[] = [];
+  for (const raw of text.split("\n")) {
+    const line = raw.trim();
+    if (!line.startsWith("{")) continue;
+    try {
+      const event = mapping(JSON.parse(line));
+      if (event !== null) out.push(event);
+    } catch {
+      // Not an event: OpenCode was still writing it, or another program printed the line.
+    }
+  }
+  return out;
+}
+
+/** Whether a line that claims to be JSON could not be read as an event. */
+function unreadableEvent(line: string): boolean {
+  const trimmed = line.trim();
+  if (!trimmed.startsWith("{")) return false;
+  try {
+    return mapping(JSON.parse(trimmed)) === null;
+  } catch (error) {
+    swallow(error, "an OpenCode event line did not read as JSON");
+    return true;
+  }
+}
+
+function count(value: unknown): number | null {
+  return typeof value === "number" && Number.isFinite(value) && value >= 0
+    ? value
+    : null;
+}
+
+/** Summed input and output tokens for one step, or `null` when any token field is missing or invalid. */
+function stepTokens(part: Event): { input: number; output: number } | null {
+  const tokens = mapping(part.tokens);
+  const cache = mapping(tokens?.cache);
+  const values = [
+    count(tokens?.input),
+    count(tokens?.output),
+    count(tokens?.reasoning),
+    count(cache?.read),
+    count(cache?.write),
+  ];
+  if (values.some((value) => value === null)) return null;
+  const [input, output, reasoning, read, write] = values as [
+    number,
+    number,
+    number,
+    number,
+    number,
+  ];
+  return { input: input + read + write, output: output + reasoning };
+}
+
+/** Complete token data for one finished step, or `null` when it cannot be read safely; `cost` is `null` when tokens were used with `cost === 0` (an unpriced model). */
+function stepUsage(
+  part: Event | null,
+): { input: number; output: number; cost: number | null } | null {
+  if (part === null) return null;
+  const cost = count(part.cost);
+  const tokens = cost === null ? null : stepTokens(part);
+  if (tokens === null || cost === null) return null;
+  return {
+    ...tokens,
+    cost: cost === 0 && tokens.input + tokens.output > 0 ? null : cost,
+  };
+}
+
+/** Accumulates finished-step usage without retaining an OpenCode event stream. */
+export function openCodeUsageCollector() {
+  let input = 0;
+  let output = 0;
+  let cost = 0;
+  let complete = true;
+  let priced = true;
+  let readable = true;
+  let steps = 0;
+  let remainder = "";
+  let refusal: ProviderRefusal | null = null;
+
+  const read = (line: string) => {
+    if (unreadableEvent(line)) {
+      readable = false;
+      return;
+    }
+    const event = events(line)[0];
+    if (event?.type === "error") {
+      refusal = classifyProviderRefusal(line, currentMs()) ?? refusal;
+      return;
+    }
+    if (event?.type !== "step_finish") return;
+    steps++;
+    const usage = stepUsage(mapping(event.part));
+    if (usage === null) {
+      complete = false;
+      return;
+    }
+    input += usage.input;
+    output += usage.output;
+    if (usage.cost === null) priced = false;
+    else cost += usage.cost;
+  };
+
+  return {
+    write(chunk: string) {
+      const lines = `${remainder}${chunk}`.split("\n");
+      remainder = lines.pop() ?? "";
+      for (const line of lines) read(line);
+    },
+    finish(): HarnessUsage | null {
+      if (remainder !== "") read(remainder);
+      return steps === 0 || !complete || !readable
+        ? null
+        : {
+            inputTokens: input,
+            outputTokens: output,
+            model: null,
+            costUsd: priced ? cost : null,
+          };
+    },
+    refusal() {
+      return refusal;
+    },
+  };
+}
+
+/** The session id the first event of `output` names; `null` when none names one. */
+export function openCodeSessionIn(output: string | undefined): string | null {
+  for (const event of events(output ?? "")) {
+    const id = event.sessionID;
+    if (typeof id === "string" && SESSION.test(id)) return id;
+  }
+  return null;
+}
+
+/** What a pass's printed events (one pass's or several, joined by newlines) report it used: the sum of its steps. */
+export function openCodeUsage(
+  text: string,
+): Outcome<HarnessUsage, NotSupplied> {
+  let input = 0;
+  let output = 0;
+  let cost = 0;
+  let complete = true;
+  let priced = true;
+  let steps = 0;
+  if (text.split("\n").some(unreadableEvent))
+    return failed(
+      "not-supplied",
+      "the pass printed unreadable JSON event usage",
+    );
+  for (const event of events(text)) {
+    if (event.type !== "step_finish") continue;
+    steps++;
+    const usage = stepUsage(mapping(event.part));
+    // A step whose usage does not read leaves the pass usage unknown, never partial.
+    if (usage === null) {
+      complete = false;
+      continue;
+    }
+    input += usage.input;
+    output += usage.output;
+    if (usage.cost === null) priced = false;
+    else cost += usage.cost;
+  }
+  // Incomplete step data is unknown, never a partial estimate.
+  if (steps === 0 || !complete)
+    return failed(
+      "not-supplied",
+      "the pass printed incomplete finished-step usage",
+    );
+  return ok({
+    inputTokens: input,
+    outputTokens: output,
+    model: null,
+    costUsd: priced ? cost : null,
+  });
+}
+
+const CLASS_OF_REFUSAL = {
+  "rate-limited": "rate-limited",
+  "too-costly": "too-costly",
+  unauthorized: "auth",
+} as const satisfies Record<string, StopClass>;
+
+/**
+ * An exit and the pass's printed events as a failure class: `ok` for exit
+ * 0, `timeout` for a pass a signal stopped (the deadline's kill), the
+ * provider's refusal its error event reports (HTTP 429, 402, 401, an
+ * entitlement refused or an allowance spent), else `failure`.
+ */
+export function openCodeStop(
+  code: number | null,
+  output: string,
+): Outcome<StopClass, NotSupplied> {
+  if (code === 0) return ok("ok");
+  if (code === null) return ok("timeout");
+  const refusal = classifyProviderRefusal(output, 0);
+  return ok(refusal === null ? "failure" : CLASS_OF_REFUSAL[refusal.class]);
+}

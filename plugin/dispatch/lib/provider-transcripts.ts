@@ -7,7 +7,10 @@
  * The original can hold anything the pass printed or read, the resolved
  * credential included, and only the process that holds the credential can
  * mask it. So a provider account's `config_dir` is Jig's own: it keeps no
- * session there beyond the launch that made it.
+ * session there beyond the launch that made it, except where the harness
+ * keeps every session in one store no entry of which is named after a
+ * session (Codex's `history.jsonl`, OpenCode's database), which stays until
+ * the account is idle.
  *
  * - **When the launch ends.** The process that holds the credential reads
  *   the launch's cost from its sessions' transcripts, keeps the redacted
@@ -32,15 +35,24 @@
  * in it is ever removed. Nothing here reaches outside the account's own
  * directory, and a failure only says so: the next tick tries again.
  */
+import { randomBytes } from "node:crypto";
 import {
   existsSync,
   lstatSync,
   mkdirSync,
   readdirSync,
+  renameSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
-import { join } from "node:path";
+import {
+  basename,
+  dirname,
+  isAbsolute,
+  join,
+  relative,
+  resolve,
+} from "node:path";
 import { harnessNamed } from "../../shared/agent-harness/index.ts";
 import { swallow } from "../../shared/errors.ts";
 import { forEachDirEntry } from "../../skills/drive-pr/scripts/lib/quota/types.ts";
@@ -74,6 +86,72 @@ export function claimAccountDirectory(configDir: string): boolean {
     return true;
   } catch (error) {
     swallow(error, "a provider account's directory could not be marked");
+    return false;
+  }
+}
+
+/** Resolve `rel` strictly beneath `root`, refusing escapes, symlinks and directories. */
+function safePinTarget(root: string, rel: string): string | null {
+  const parts = rel.split(/[\\/]/);
+  if (
+    rel === "" ||
+    isAbsolute(rel) ||
+    parts.some((part) => part === "" || part === "." || part === "..")
+  )
+    return null;
+  const target = resolve(root, rel);
+  const within = relative(root, target);
+  if (within === "" || within.startsWith("..") || isAbsolute(within))
+    return null;
+  let cursor = root;
+  for (const part of parts) {
+    cursor = join(cursor, part);
+    if (lstatSync(cursor, { throwIfNoEntry: false })?.isSymbolicLink())
+      return null;
+  }
+  return lstatSync(target, { throwIfNoEntry: false })?.isDirectory()
+    ? null
+    : target;
+}
+
+/** Write `content` to `target` atomically via a private sibling temp file. */
+function writeAtomicPinFile(target: string, content: string): void {
+  const parent = dirname(target);
+  mkdirSync(parent, { recursive: true, mode: 0o700 });
+  const tmp = join(
+    parent,
+    `.${basename(target)}.${process.pid}.${randomBytes(6).toString("hex")}.tmp`,
+  );
+  try {
+    writeFileSync(tmp, content, { mode: 0o600 });
+    renameSync(tmp, target);
+  } catch (error) {
+    rmSync(tmp, { force: true });
+    throw error;
+  }
+}
+
+/**
+ * Atomically materialize a harness's provider-pin configuration files
+ * (`providerPinFiles`) beneath a claimed provider account directory before its
+ * stage starts. Refuses unowned directories, escaping paths and symlinks;
+ * returns `false` on any failure so the caller fails closed.
+ */
+export function materializeProviderPinFiles(
+  configDir: string,
+  files: Readonly<Record<string, string>>,
+): boolean {
+  if (!owned(configDir)) return false;
+  const root = resolve(configDir);
+  try {
+    for (const [rel, content] of Object.entries(files)) {
+      const target = safePinTarget(root, rel);
+      if (target === null) return false;
+      writeAtomicPinFile(target, content);
+    }
+    return true;
+  } catch (error) {
+    swallow(error, "a provider account's pin files could not be written");
     return false;
   }
 }

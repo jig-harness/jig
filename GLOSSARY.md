@@ -2643,16 +2643,34 @@ make, use the entry's term instead.
   checkout's own harness settings can still set one inside a pass, with the
   same trust as the checkout's hooks
   ([design/provider-accounts.md](design/provider-accounts.md#the-routing-environment)).
+- **XDG base directories** — the directories a program on Linux and
+  other Unix systems keeps its files in, by kind: configuration, data, state
+  and cache, each named by an environment variable (`XDG_CONFIG_HOME`,
+  `XDG_DATA_HOME`, `XDG_STATE_HOME`, `XDG_CACHE_HOME`) and otherwise under
+  the home directory (`~/.config`, `~/.local/share`, `~/.local/state`,
+  `~/.cache`). A launch of OpenCode, which keeps its state there, names
+  each beneath its *provider account*'s directory
+  ([design/provider-accounts.md](design/provider-accounts.md#the-provider-pin)).
+- **Provider pin** — what a launch of an *agent harness* that reaches many
+  providers (OpenCode 2.x) carries beside its *provider account*'s
+  credential: global policy rules materialized in the account's
+  `$XDG_CONFIG_HOME/opencode/opencode.json` (which load ahead of a
+  repository's `opencode.json` to allow the account's provider alone and
+  deny plugins) together with inline `OPENCODE_CONFIG_CONTENT` settings
+  that hold the provider to the account's base URL, so no other login,
+  plugin or endpoint is used in the pass
+  ([design/provider-accounts.md](design/provider-accounts.md#the-provider-pin)).
 - **Agent harness** — the program that runs an AI model as an agent: it
   reads the prompt, calls the tools, edits files and ends with a result.
-  Claude Code and Codex are the harnesses Jig supports. Jig
+  Claude Code and Codex are the harnesses Jig supports, and OpenCode an
+  opt-in trial that runs only under a *provider account*. Jig
   reaches a harness through one interface, whose operations are what the
   *dispatcher* and the skills need of it: the command that starts a
   pass, the name a model has there, what a launch carries, what a run cost
   and how a stop is classified
   ([ADR-0026](docs/adr/ADR-0026-the-agent-harness-is-an-interface.md)).
-  Claude Code and Codex are behind that interface today; a third harness
-  and the skills' harness-neutral wording are planned. Not the *session
+  Claude Code, Codex and OpenCode are behind that interface today; the
+  skills' harness-neutral wording is planned. Not the *session
   runtime*, which says where a session runs and not which program runs in
   it.
 - **Spend cap** — the amount of money per day against which the

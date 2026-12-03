@@ -5,7 +5,8 @@
  *   `config_dir`, with the keys `name`, `kind`, `vendor`, `harness`,
  *   `config_dir`, `identity`, `max_per_account` and `stages`. Its `harness`,
  *   when named, is the vendor's own program (`HARNESS_VENDOR`): one
- *   vendor's login never reaches another harness.
+ *   vendor's login never reaches another harness. A harness that reaches
+ *   many providers (OpenCode) has no subscription of its own.
  * - `provider`: the host's own key with a model provider
  *   (`provider-account.ts`).
  *
@@ -13,6 +14,7 @@
  * `config_dir` once per vendor, and a provider account's once across every
  * account of both kinds.
  */
+import { harnessNamed } from "../../shared/agent-harness/index.ts";
 import { isMapping } from "../../shared/config-layers.ts";
 import { ok } from "../../shared/outcome.ts";
 import { accountName, slotsAndStages } from "./account-fields.ts";
@@ -101,6 +103,10 @@ function subscriptionVendor(
   if (!/^[a-z][a-z0-9-]*$/.test(vendor.value))
     return invalid(
       `${where}.vendor must be an agent tool's name in lowercase letters, digits and dashes (claude, codex): ${vendor.value}`,
+    );
+  if (harnessNamed(vendor.value)?.capabilities.subscriptionLogin === false)
+    return invalid(
+      `${where}: ${vendor.value} runs only under a provider account (kind: provider), whose launch holds it to one provider`,
     );
   const harness = subscriptionHarness(value.harness, vendor.value, where);
   return harness.ok ? vendor : harness;

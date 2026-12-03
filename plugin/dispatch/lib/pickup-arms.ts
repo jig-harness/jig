@@ -13,7 +13,6 @@ export function pickupArms(
   for (const { record, state, result, next } of records) {
     const branch = record.workspace?.branch;
     if (
-      record.runtime !== "process" ||
       record.action !== "pickup" ||
       record.repoPath !== repo.path ||
       record.repo !== repo.slug ||

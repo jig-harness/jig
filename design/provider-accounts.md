@@ -25,7 +25,8 @@ model providers under the rule for outbound calls. How a provider's limits,
 failures and costs are governed is in
 [outbound-calls.md § Model providers](outbound-calls.md#model-providers); this
 page holds the account schema and everything else the build steps read.
-The harness interface is built, with Claude Code and Codex behind it
+The harness interface is built, with Claude Code and Codex behind it and
+OpenCode as the opt-in [trial](#the-harness-trial) harness
 (`plugin/shared/agent-harness/`). The account kind, the credential command, the identity forms and the
 provider allow list are built, the list applying to dispatch launches, and
 so is the hardening of a provider account's launch: the routing table and
@@ -46,6 +47,14 @@ per-run ceiling is not handed to the harness as its own limit, and a pass
 over it raises no need; Codex's provider refusals inside a drive's pass are
 not read by the drive; the low-quota forecast of a cap is not raised; and
 refusing a route whose model the account's `models` lacks is not enforced.
+OpenCode keeps its sessions in a database, not a transcript file per
+session, so its usage and refusals are read from the events a pass prints.
+A launch's end does not hand those events to the cost reading yet, so an
+OpenCode pass's cost is unknown; a drive does not read them, so a refusal
+inside an OpenCode drive's pass parks nothing; its account's usage windows
+are not read; a drive's OpenCode passes do not apply the `routing.models`
+row; and a session's content stays in the account's database until the
+idle sweep, not only until its launch ends.
 
 ## How it works
 
@@ -74,9 +83,9 @@ unknown key in the file is.
 | --- | --- | --- | --- |
 | `name` | as today | required | The account's name; unique, as today |
 | `kind` | `provider` | required for this kind | |
-| `harness` | a registered harness (`claude-code`, `codex`, and `pi` once built) | required | The agent harness the account's passes run in |
+| `harness` | a registered harness (`claude-code`, `codex`, `opencode`) | required | The agent harness the account's passes run in |
 | `provider` | lowercase name, `^[a-z][a-z0-9-]*$` | required | The provider the account bills, spelled as a repository's allow list spells it (`openrouter`, `gemini`, `anthropic`) |
-| `base_url` | an `https://` URL | the harness's own default, allowed only for `anthropic` on `claude-code` and `openai` on `codex`; otherwise required | Where the harness sends its requests. A non-HTTPS URL is refused, except a loopback address. The path carries no percent escape and no credential-shaped value, so a URL whose path does is refused. The host must be one the provider's profile names, or be named in the machine file's `provider_hosts` for that provider. Refusing a redirect to another host is deferred ([the routing environment](#the-routing-environment)). A loopback or private-network address is admitted only when the machine file names it for the account |
+| `base_url` | an `https://` URL | the harness's own default, allowed only for `anthropic` on `claude-code` and `openai` on `codex`; otherwise required, and always on `opencode`, whose launch is [pinned](#the-provider-pin) to it | Where the harness sends its requests. A non-HTTPS URL is refused, except a loopback address. The path carries no percent escape and no credential-shaped value, so a URL whose path does is refused. The host must be one the provider's profile names, or be named in the machine file's `provider_hosts` for that provider. Refusing a redirect to another host is deferred ([the routing environment](#the-routing-environment)). A loopback or private-network address is admitted only when the machine file names it for the account |
 | `credential` | a [credential reference](#the-credential-reference) | required | Never the credential itself |
 | `billing` | `pay-per-token` or `flat-rate` | `pay-per-token` | A `flat-rate` plan has no `spend_cap`: its own usage windows bound it, through the account's wall and `max_per_account` |
 | `spend_cap.daily` | decimal US dollars, as a string | required for `pay-per-token` | The day's [spend cap](#the-spend-cap) |
@@ -98,13 +107,16 @@ third-party harness may use (see [the trial](#the-harness-trial)). It defaults
 to the harness of the vendor's own program. The loader refuses a Claude
 subscription (`vendor: claude`) with any harness but `claude-code`, so a Claude
 Pro or Max login never reaches another harness; no entry carries a Google
-consumer login at all.
+consumer login at all. OpenCode has no subscription entry: it reaches many
+providers, with logins of its own, so it runs only under a provider account,
+whose launch [pins](#the-provider-pin) its provider.
 
 The stages are the dispatcher's launch stages: `pickup` (a `do-item` pass),
 `rearm` (a drive-pr pass), `followup` and `steward`. The routing rows, the
 harness profiles and the ledger's operations use these names.
 
-The example below is the planned shape: it names a third harness (`pi`) and a Gemini endpoint the loader does not accept yet.
+The example below puts a flat-rate plan beside a subscription, run in
+OpenCode, and a metered key run in Claude Code:
 
 ```yaml
 credential_command: [op, read, --no-newline]   # see the credential reference
@@ -113,14 +125,23 @@ accounts:
     vendor: claude
     identity: me@example.com
     config_dir: ~/.claude
-  - name: gemini-trial
+  - name: eu-trial
     kind: provider
-    harness: pi
-    provider: gemini
-    credential: op://Jig/gemini-trial/credential
+    harness: opencode
+    provider: melious
+    base_url: https://api.melious.ai/v1
+    credential: op://Jig/eu-trial/credential
+    billing: flat-rate
+    stages: [rearm]
+  - name: router
+    kind: provider
+    harness: claude-code
+    provider: openrouter
+    base_url: https://openrouter.ai/api
+    credential: op://Jig/router/credential
     spend_cap: {daily: "20.00", per_run: "2.50"}
     models:
-      - id: gemini-4-neon
+      - id: some-model
         price: {input: "3.00", output: "15.00"}
     stages: [rearm]
 ```
@@ -140,8 +161,8 @@ these variables are the dispatcher's alone.
 **The invariant.** Every variable in a launch's **routing namespace** was
 put there by the dispatcher's routing table, never copied from the host. The
 namespace is every name under a vendor's prefix (`ANTHROPIC_`, `OPENAI_`,
-`AZURE_OPENAI_`, `CLAUDE_CODE_USE_`, `CLAUDE_CODE_SKIP_`, and `CODEX_`, which
-goes with Codex's session markers), the login and cloud keys outside them
+`AZURE_OPENAI_`, `CLAUDE_CODE_USE_`, `CLAUDE_CODE_SKIP_`, and `CODEX_` and
+`OPENCODE_`, which go with Codex's and OpenCode's session markers), the login and cloud keys outside them
 (`CLAUDE_CODE_OAUTH_TOKEN`, `AWS_BEARER_TOKEN_BEDROCK`) and Jig's own launch
 variables. Each removal matches a name whatever its letter case, so a
 mixed-case spelling that survives on a case-insensitive platform survives
@@ -164,11 +185,63 @@ for neither kind of account, and `process.env_keep` cannot keep one.
 | `claude-code` | `anthropic` | `ANTHROPIC_API_KEY` | none | `ANTHROPIC_BASE_URL` |
 | `claude-code` | `openrouter` | `ANTHROPIC_AUTH_TOKEN`, sent as a bearer token | `ANTHROPIC_API_KEY`, so no other key is preferred | `ANTHROPIC_BASE_URL` |
 | `codex` | `openai` | `OPENAI_API_KEY` | none | `OPENAI_BASE_URL` |
+| `opencode` | `melious` | `MELIOUS_API_KEY` | none | the provider pin |
+| `opencode` | `opencode-go` | `OPENCODE_API_KEY` | none | the provider pin |
+| `opencode` | `openrouter` | `OPENROUTER_API_KEY` | none | the provider pin |
 
 A pair the table lacks (`gemini` on `claude-code`, `openrouter` on `codex`)
 loads and is reported as configured and not admitted, naming the pair; a
 launch never reaches one. A new pair is a new row, with the test that proves
 its harness authenticates that way.
+
+<a id="the-provider-pin"></a>**The provider pin.** A harness that is a
+vendor's own program reaches that vendor; OpenCode 2.x (`>= 2.4.4`) reaches
+any provider its catalog or a configuration file names, and a checkout's
+`opencode.json` can add a provider or send one to another endpoint. In
+OpenCode 2.x, `policies` evaluate earliest-loaded-wins (`global` before a
+repository's `opencode.json` before `OPENCODE_CONFIG_CONTENT`), while
+regular settings evaluate last-wins. So an OpenCode launch splits its pin
+across both layers:
+
+1. Before the stage starts, the wrapper atomically materializes global
+   `policies` in `$XDG_CONFIG_HOME/opencode/opencode.json` (`provider.use`
+   deny `*` then allow `<provider>`, and `plugin.use` deny `*`), outranking
+   any repository `opencode.json` so no other provider (including Claude or
+   Google consumer sign-ins) and no plugin can run.
+2. The launch environment carries native V2 settings in
+   `OPENCODE_CONFIG_CONTENT` (`providers.<provider>.settings.baseURL`,
+   `share: "disabled"`, `update: "disable"`), outranking any repository
+   endpoint override.
+
+Every pass runs with `--standalone --archived` so it spawns a private
+server honoring that launch's environment and pin rather than attaching to
+a shared background service. Every other `OPENCODE_…` variable the host
+sets (its configuration file, directory, inline configuration or logins) is
+removed with OpenCode's session markers, so the pin is the only
+configuration a launch adds.
+
+**Where OpenCode keeps its state.** OpenCode reads its configuration,
+logins, sessions and caches from the XDG base directories, so a launch puts
+each (`XDG_CONFIG_HOME`, `XDG_DATA_HOME`, `XDG_STATE_HOME`,
+`XDG_CACHE_HOME`) beneath the account's `config_dir`, as `config`, `data`,
+`state` and `cache`. The account's settings and its warm dependency cache
+stay across passes, which spares each pass the install a cold start runs,
+and the host's own OpenCode directories are never read. OpenCode 2.x stores
+saved logins in SQLite (`opencode.db`) rather than `auth.json`, so
+environment-variable credentials (`OPENCODE_API_KEY`, `MELIOUS_API_KEY`,
+`OPENROUTER_API_KEY`) are the canonical V2 mechanism, with `auth.json` kept
+only as a legacy pre-migration fallback. The pass's other programs read
+their XDG directories there too, so the launch points `gh` (`GH_CONFIG_DIR`),
+`mise` (`MISE_CONFIG_DIR`, `MISE_DATA_DIR`, `MISE_STATE_DIR`,
+`MISE_CACHE_DIR`) and, where the host keeps its global Git configuration
+only in its XDG file, `git` (`GIT_CONFIG_GLOBAL`) back at the host's; Git's
+default ignore and attributes files under the host's XDG directory are not
+read in the pass. `OPENCODE_DISABLE_CLAUDE_CODE_PROMPT=1` is set so the
+host's `~/.claude/CLAUDE.md` (still read via `global.home`) never leaks to
+the provider; in OpenCode 2.x this skips all `CLAUDE.md` files (including
+repository `CLAUDE.md` files where no `AGENTS.md` sits beside them), while
+`AGENTS.md` and skills stay read. A launch also removes `PWD`, which
+OpenCode would read in place of the worktree `current_dir()` it starts in.
 
 **What the invariant does not cover.** It holds for the environment a launch
 starts with. Once the harness runs, it also reads the checkout's own
@@ -450,16 +523,31 @@ host's own configuration of that program. A profile has these parts:
   cannot add one.
 - **A directory of its own**: the profile is built under the account's
   `config_dir` for the launch, never in the host's `~/.claude`, `~/.codex` or
-  pi directory. A profile writes no credential to disk: the credential reaches
+  OpenCode directories. A profile writes no credential to disk: the credential reaches
   the program through its environment only.
 
 Claude Code and Codex keep their accounts' `config_dir` as the profile until
 their profiles are built, and a subscription account's login stays in it.
+OpenCode's profile is its XDG base directories beneath the account's
+`config_dir` and the [provider pin](#the-provider-pin).
 
 ### The harness trial
 
-pi is an opt-in third harness, proven on one stage first: drive-pr passes on
-one host's trial accounts. OpenRouter and the Gemini API are provider accounts.
+OpenCode is the opt-in third harness, proven on one stage first: drive-pr
+passes on one host's trial accounts, each a provider account. It is tried
+before pi, which stays the alternative, because it reaches each provider
+through that provider's own chat-completions API: the provider's prompt
+caching works as the provider built it, and the program's own catalog names
+the providers and models, Melious and OpenCode Go among them, so no account
+needs a translating endpoint. Running Claude Code against a provider's
+Anthropic-compatible endpoint instead depends on that translation reporting
+cache reads and token counts the way Anthropic's API does; one that reports
+no cache reads bills every pass's whole context again. OpenCode 2.x (`>= 2.4.4`) also runs subagents and reads `SKILL.md` skills,
+and its headless pass command runs standalone and archived (`--standalone
+--archived --format json --title <title>`), with model variants folded into
+`-m <provider>/<model>#<variant>` and auto-approval (`--auto`) as options.
+
+OpenRouter and the Gemini API are provider accounts.
 The rest are plans whose vendor sells a login or a key: a plan's key makes a
 provider account, and a plan that gives only a login makes a subscription entry
 with a `harness` key, where the vendor's terms allow it:
@@ -471,20 +559,24 @@ with a `harness` key, where the vendor's terms allow it:
   `GOOGLE_CLOUD_LOCATION`;
 - an OpenAI subscription login, only once OpenAI's own wording allows a third-party
   harness;
-- OpenCode Go;
+- OpenCode Go, a flat-rate plan with a key, through `OPENCODE_API_KEY`, on
+  OpenCode;
+- Melious, a European provider with flat-rate coding plans, through
+  `MELIOUS_API_KEY`, on OpenCode;
 - a Z.ai coding plan, with the caution its terms of use give;
 - a MiniMax M Plan.
 
 A Claude Pro or Max login and a Google consumer subscription login (Gemini CLI
-or Antigravity OAuth) are **never** routed through pi or any other third-party
-harness: the profile disables the first, and no account kind carries the
-second. opencode is the alternative if pi fails. An Antigravity CLI harness is
+or Antigravity OAuth) are **never** routed through OpenCode, pi or any other
+third-party harness: OpenCode runs only under a provider account, whose pin
+enables its one provider, and no account kind carries a Google consumer
+login. pi is the alternative if OpenCode fails. An Antigravity CLI harness is
 a later implementation of the same interface, with the same rule.
 
 The trial records, for each pass, its cost, the rounds the drive took to
 converge, how it ended and how often it parked, beside the same figures for the
-host's subscription passes over the weeks before. Whether pi or any third
-harness becomes a default is a ruling a person makes from that record.
+host's subscription passes over the weeks before. Whether OpenCode or any
+third harness becomes a default is a ruling a person makes from that record.
 
 ### Measuring a fast decision model
 
@@ -570,8 +662,9 @@ The sub-issues of the epic, one pull request each. The first wave:
   neutral forms of the skills.
 - **The measurement**: the replay, the report and its verdict.
 
-Later: pi as an opt-in third harness on one stage; per-stage profiles; and the
-ruling on a default harness from the trial.
+Then OpenCode as the opt-in third harness on one stage, pi the alternative.
+Later: reading an OpenCode pass's cost and a flat-rate plan's usage windows;
+per-stage profiles; and the ruling on a default harness from the trial.
 
 ## Left out
 

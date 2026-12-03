@@ -281,7 +281,7 @@ describe("a provider account", () => {
       "unknown key(s): identity",
     );
     expect(refusal([router({ harness: "pi" })])).toContain(
-      "must be a registered harness (claude-code, codex): pi",
+      "must be a registered harness (claude-code, codex, opencode): pi",
     );
     expect(refusal([router({ provider: "Open Router" })])).toContain(
       "provider must be a provider's name",

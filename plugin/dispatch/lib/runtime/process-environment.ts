@@ -13,6 +13,7 @@ import { delimiter, isAbsolute, join, resolve } from "node:path";
 import {
   credentialVariables,
   directoryVariables,
+  withAccountDirectory,
   type HarnessName,
   harnessOrDefault,
   isSessionMarker,
@@ -154,8 +155,12 @@ export function processEnvironment(
     )
       env[name] = PLACES.has(name) && value !== "" ? resolve(value) : value;
   Object.assign(env, nativeEnvironment(source, settings.path));
-  env[harnessOrDefault(account.vendor).environment.directoryVariable] =
-    account.configDir;
+  withAccountDirectory(
+    env,
+    harnessOrDefault(account.vendor),
+    account.configDir,
+    source,
+  );
   if (launch !== undefined) env.JIG_LAUNCH = launch;
   withoutRouting(env);
   return provider === undefined

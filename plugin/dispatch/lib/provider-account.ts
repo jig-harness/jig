@@ -12,7 +12,7 @@
  * accounts:
  *   - name: router
  *     kind: provider
- *     harness: claude-code                       # or codex
+ *     harness: claude-code                       # or codex, or opencode
  *     provider: openrouter
  *     base_url: https://openrouter.ai/api
  *     credential: op://Jig/router/credential     # a reference, never the key
@@ -176,12 +176,19 @@ const PROVIDER_PROFILE_HOSTS: Record<string, readonly string[]> = {
   openai: ["api.openai.com"],
   openrouter: ["openrouter.ai"],
   gemini: ["generativelanguage.googleapis.com"],
+  melious: ["api.melious.ai"],
+  "opencode-go": ["opencode.ai"],
 };
 
-/** The provider each harness program reaches when no endpoint is set. */
-const DEFAULT_ENDPOINT_PROVIDER: Record<Harness, string> = {
+/**
+ * The provider each harness program reaches when no endpoint is set; `null`
+ * for OpenCode, which reaches many, so its account always names the base URL
+ * its provider pin holds it to.
+ */
+const DEFAULT_ENDPOINT_PROVIDER: Record<Harness, string | null> = {
   "claude-code": "anthropic",
   codex: "openai",
+  opencode: null,
 };
 
 /** Whether `value` holds a backslash, a space or a control character: what a plain URL never carries. */
@@ -397,11 +404,13 @@ function baseUrl(
 ): Checked<string | null> {
   if (value === undefined || value === null) {
     // An omitted endpoint is the harness program's own default, which only a known pairing verifies.
-    return DEFAULT_ENDPOINT_PROVIDER[harness] === provider
-      ? ok(null)
-      : invalid(
-          `${where} is required for ${provider} on ${harness}: only ${DEFAULT_ENDPOINT_PROVIDER[harness]} is that harness's own default endpoint`,
-        );
+    const own = DEFAULT_ENDPOINT_PROVIDER[harness];
+    if (own === provider) return ok(null);
+    return invalid(
+      own === null
+        ? `${where} is required on ${harness}: it reaches many providers, and its launch is held to the endpoint its account names`
+        : `${where} is required for ${provider} on ${harness}: only ${own} is that harness's own default endpoint`,
+    );
   }
   const raw = parseRawBaseUrl(value, where);
   if (!raw.ok) return raw;

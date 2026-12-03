@@ -1,9 +1,9 @@
 /**
  * The registry of agent harnesses
  * ([ADR-0026](../../../docs/adr/ADR-0026-the-agent-harness-is-an-interface.md)):
- * Claude Code and Codex, in that order, which is the order every caller that
- * asks each harness in turn (the quota adapters, the environment's removals)
- * reads them in. A harness is added by writing an implementation of
+ * Claude Code, Codex and OpenCode, in that order, which is the order every
+ * caller that asks each harness in turn (the quota adapters, the
+ * environment's removals) reads them in. A harness is added by writing an implementation of
  * `port.ts` and listing it here; `registerHarness` adds one for the life of
  * the process, which is how a test runs a harness Jig does not ship.
  *
@@ -15,16 +15,18 @@ import { basename } from "node:path";
 import { Defect } from "../outcome.ts";
 import { claudeCode } from "./claude-code.ts";
 import { codex } from "./codex.ts";
-import type { AgentHarness, HarnessName } from "./port.ts";
+import { opencode } from "./opencode.ts";
+import type { AgentHarness, HarnessName, HostEnvironment } from "./port.ts";
 
 export type {
   AccountIdentity,
   AgentHarness,
   HarnessName,
+  HostEnvironment,
   PassRequest,
 } from "./port.ts";
 
-const registered: AgentHarness[] = [claudeCode, codex];
+const registered: AgentHarness[] = [claudeCode, codex, opencode];
 
 /** Every registered harness, built-in ones first. */
 export function harnesses(): readonly AgentHarness[] {
@@ -120,6 +122,26 @@ export function credentialVariables(): string[] {
 /** Whether `name` is a variable some registered harness marks its own sessions with. */
 export function isSessionMarker(name: string): boolean {
   return registered.some((h) => h.environment.isSessionMarker(name));
+}
+
+/**
+ * The variables a launch of `harness` on `configDir` sets, after removing
+ * what it removes from `env`: its directory and, for a harness that keeps
+ * its state in the XDG base directories, those beneath `configDir`.
+ */
+export function withAccountDirectory(
+  env: Record<string, string>,
+  harness: AgentHarness,
+  configDir: string,
+  host: HostEnvironment,
+): Record<string, string> {
+  const unset = new Set(
+    harness.environment.launchUnset.map((name) => name.toUpperCase()),
+  );
+  for (const name of Object.keys(env))
+    if (unset.has(name.toUpperCase())) delete env[name];
+  Object.assign(env, harness.environment.accountVariables(configDir, host));
+  return env;
 }
 
 /** The programs of the registered harnesses, as a person reads the list (`claude/codex`). */

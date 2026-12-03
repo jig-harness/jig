@@ -158,6 +158,29 @@ function pass(): LaunchKind {
   return { kind: "pass", deadlineSec: 5400, codex: ON, stage: "pickup" };
 }
 
+/** An OpenCode JSON stream is the launch's only per-pass provider evidence. */
+function openCodeEvent(type: "step_finish" | "error"): string {
+  if (type === "step_finish")
+    return JSON.stringify({
+      type,
+      sessionID: "ses_abcdefgh",
+      part: {
+        cost: 1.25,
+        tokens: {
+          input: 100,
+          output: 20,
+          reasoning: 5,
+          cache: { read: 5, write: 0 },
+        },
+      },
+    });
+  return JSON.stringify({
+    type,
+    sessionID: "ses_abcdefgh",
+    error: { type: "provider.auth", status: 401, message: "Invalid API key" },
+  });
+}
+
 describe("a provider pass's cost", () => {
   it("is costed from the configured price when the provider reports none, and has its ledger row", () => {
     const metered = account("router", "pay-per-token");
@@ -215,6 +238,127 @@ describe("a provider pass's cost", () => {
     expect(ledgerReport({}).rows[0]).toMatchObject({ unknownCost: 1, cost: 0 });
   });
 
+  it("costs an OpenCode pass from its retained JSON events", () => {
+    const metered = account("opencode-router", "pay-per-token");
+    const record = { ...launchOn(metered), vendor: "opencode" };
+    settleProviderEnd(
+      record,
+      { code: 0, output: openCodeEvent("step_finish") },
+      {
+        readMachine: machine(metered),
+        root: temp("provider-end-state-"),
+      },
+    );
+    expect(launchPass(record.id)).toMatchObject({
+      costMicros: 1_250_000,
+      source: "reported",
+      inputTokens: 105,
+      outputTokens: 25,
+    });
+  });
+
+  it("does not record $0.00 reported spend when OpenCode reports cost === 0 with positive tokens", () => {
+    const metered = account("opencode-unpriced", "pay-per-token");
+    if (metered.provider === undefined) throw new Error("expected provider");
+    const noPrices: MachineAccount = {
+      ...metered,
+      provider: { ...metered.provider, models: null },
+    };
+    const record = { ...launchOn(noPrices), vendor: "opencode" };
+    const zeroCost = JSON.stringify({
+      type: "step_finish",
+      sessionID: "ses_abcdefgh",
+      part: {
+        cost: 0,
+        tokens: {
+          input: 1_000,
+          output: 200,
+          reasoning: 0,
+          cache: { read: 0, write: 0 },
+        },
+      },
+    });
+    settleProviderEnd(
+      record,
+      { code: 0, output: zeroCost },
+      { readMachine: machine(noPrices), root: temp("provider-end-state-") },
+    );
+    expect(launchPass(record.id)).toMatchObject({
+      source: "unknown",
+      costMicros: null,
+      inputTokens: 1_000,
+      outputTokens: 200,
+    });
+  });
+
+  it("uses OpenCode usage accumulated before its bounded output tail", () => {
+    const metered = account("opencode-stream", "pay-per-token");
+    const record = { ...launchOn(metered), vendor: "opencode" };
+    settleProviderEnd(
+      record,
+      {
+        code: 0,
+        output: openCodeEvent("step_finish"),
+        usage: {
+          inputTokens: 210,
+          outputTokens: 50,
+          model: null,
+          costUsd: 2.5,
+        },
+      },
+      { readMachine: machine(metered), root: temp("provider-end-state-") },
+    );
+    expect(launchPass(record.id)).toMatchObject({
+      costMicros: 2_500_000,
+      inputTokens: 210,
+      outputTokens: 50,
+    });
+  });
+
+  it("keeps OpenCode cost unknown when stream collection found incomplete usage", () => {
+    const metered = account("opencode-incomplete-stream", "pay-per-token");
+    const record = { ...launchOn(metered), vendor: "opencode" };
+    settleProviderEnd(
+      record,
+      {
+        code: 0,
+        output: openCodeEvent("step_finish"),
+        usage: null,
+      },
+      { readMachine: machine(metered), root: temp("provider-end-state-") },
+    );
+    expect(launchPass(record.id)).toMatchObject({
+      source: "unknown",
+      costMicros: null,
+      inputTokens: null,
+      outputTokens: null,
+    });
+  });
+
+  it("keeps an OpenCode reservation when a failed pass may have unfinished usage", () => {
+    const metered = account("opencode-interrupted", "pay-per-token");
+    const record = { ...launchOn(metered), vendor: "opencode" };
+    settleProviderEnd(
+      record,
+      {
+        code: 1,
+        output: openCodeEvent("step_finish"),
+        usage: {
+          inputTokens: 105,
+          outputTokens: 25,
+          model: null,
+          costUsd: 1.25,
+        },
+      },
+      { readMachine: machine(metered), root: temp("provider-end-state-") },
+    );
+    expect(launchPass(record.id)).toMatchObject({
+      source: "unknown",
+      costMicros: null,
+      reservedMicros: 2_000_000,
+    });
+  });
+
   it("is recorded as flat on a flat-rate plan, priced per token never", () => {
     const flat = account("plan", "flat-rate");
     transcript(flat);
@@ -236,6 +380,37 @@ describe("a provider pass's cost", () => {
 });
 
 describe("a provider's refusal of a pass", () => {
+  it("parks an OpenCode drive after its retained error event reports a refusal", () => {
+    const metered = account("opencode-drive", "pay-per-token");
+    const root = temp("provider-end-state-");
+    const settled = settleProviderEnd(
+      { ...launchOn(metered, "rearm"), vendor: "opencode" },
+      { code: 1, output: openCodeEvent("error") },
+      { readMachine: machine(metered), root },
+    );
+    expect(settled).toEqual({ refused: true, parked: true });
+  });
+
+  it("parks an OpenCode drive from a streamed refusal after its output tail moved on", () => {
+    const metered = account("opencode-streamed-refusal", "pay-per-token");
+    const root = temp("provider-end-state-");
+    const settled = settleProviderEnd(
+      { ...launchOn(metered, "rearm"), vendor: "opencode" },
+      {
+        code: 1,
+        output: "x".repeat(8192),
+        refusal: {
+          class: "rate-limited",
+          status: 429,
+          resetAtMs: null,
+          evidence: "the provider answered 429 (rate-limited)",
+        },
+      },
+      { readMachine: machine(metered), root },
+    );
+    expect(settled).toEqual({ refused: true, parked: true });
+  });
+
   it("429: the account waits until the reset it names, and is retried then without a person", () => {
     const metered = account("router", "pay-per-token");
     const root = temp("provider-end-state-");
