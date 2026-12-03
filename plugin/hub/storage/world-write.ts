@@ -111,6 +111,20 @@ function boundOut(
     : placement.version >= held.placementVersion;
 }
 
+/** Whether a read contradicted the held departure with an older return. */
+function stalePlacement(
+  held: { departed: number; placementVersion: number },
+  placement: TargetWrite["placement"],
+  readAt: number | null,
+): boolean {
+  return (
+    readAt !== null &&
+    held.departed === 1 &&
+    placement?.departed === false &&
+    placement.version < held.placementVersion
+  );
+}
+
 /** The updates of a write's flags and placement, each gated by its own version. */
 function flagStatements(
   db: HubDatabase,
@@ -614,6 +628,8 @@ function runTarget(
       : placeFacts(statements, write, readAt);
   const unplaced =
     placed !== undefined && boundOut(placed, write.placement, readAt);
+  const placementWasStale =
+    placed !== undefined && stalePlacement(placed, write.placement, readAt);
   settleTarget(
     statements,
     write,
@@ -622,7 +638,7 @@ function runTarget(
       ...result,
       conflict: result.conflict || unplaced,
       // A read the departure bounds out confirms nothing.
-      stale: result.stale || (unplaced && readAt !== null),
+      stale: result.stale || unplaced || placementWasStale,
     },
     flagged.includes(true),
   );

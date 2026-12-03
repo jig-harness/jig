@@ -474,6 +474,22 @@ export function worldContract(
       expect((await held())?.facts.title?.value).toBe("back");
     });
 
+    test("an older read return after a departure is stale and schedules a re-read", async () => {
+      const { write, held, run } = opened();
+      const placed = (departed: boolean, version: number) => ({
+        departed,
+        scope: "ENG",
+        version,
+      });
+      await write({ placement: placed(true, 100) });
+      await write(
+        { placement: placed(false, 90) },
+        { now: T0 + 5, readAt: T0 + 5 },
+      );
+      expect(await held()).toMatchObject({ departed: true, confirmedAt: null });
+      expect(await run(takeDueRead, { now: T0 + 20_000 })).not.toBeNull();
+    });
+
     test("a repeated fact name, or too many facts or prefixes, is refused", async () => {
       const { storage } = opened();
       const many = (count: number) =>
