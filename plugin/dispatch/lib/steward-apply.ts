@@ -478,6 +478,10 @@ async function applyOne(
   if (!availableForApply(state, kept)) return;
   const digest = readStewardDigest(kept.run, state.root);
   if (!digest.ok) {
+    // A previously claimed record may be recovering an interrupted external
+    // write. Keep that witness for the next readable digest rather than
+    // projecting the same unreadable source as a fresh runtime failure.
+    if (kept.applied) return;
     observation.opened.report.unplaced.push({
       record: "runtime",
       target: `steward run ${kept.run}`,
