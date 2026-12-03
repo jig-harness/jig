@@ -96,8 +96,9 @@ jobs:
           New-LocalUser -Name $user -Password $secure -PasswordNeverExpires -AccountNeverExpires -Description 'Jig process runtime verification' | Out-Null
           Add-LocalGroupMember -Group 'Remote Desktop Users' -Member $user
           & icacls $root /setowner $user /T /C /Q | Out-Null
+          if ($LASTEXITCODE -ne 0) { throw "icacls /setowner failed with exit $LASTEXITCODE" }
           & icacls $root /grant "${user}:(OI)(CI)F" /T /C /Q | Out-Null
-          if ($LASTEXITCODE -ne 0) { throw "icacls failed with exit $LASTEXITCODE" }
+          if ($LASTEXITCODE -ne 0) { throw "icacls /grant failed with exit $LASTEXITCODE" }
 
           # A Remote Desktop session for the test account, opened from the
           # runner's own session to this machine: saved credentials allowed
@@ -113,7 +114,8 @@ jobs:
           $client = 'HKCU:\Software\Microsoft\Terminal Server Client'
           New-Item -Path $client -Force | Out-Null
           Set-ItemProperty -Path $client -Name AuthenticationLevelOverride -Value 0 -Type DWord
-          & cmdkey "/generic:TERMSRV/127.0.0.2" "/user:$user" "/pass:$password" | Out-Null
+          $stored = (& cmdkey "/generic:TERMSRV/127.0.0.2" "/user:$user" "/pass:$password" 2>&1 | Out-String)
+          if ($LASTEXITCODE -ne 0) { throw "cmdkey could not store the test account's credentials (exit $LASTEXITCODE):`n$stored" }
           Start-Process -FilePath mstsc.exe -ArgumentList '/v:127.0.0.2'
           $deadline = (Get-Date).AddMinutes(4)
           do {
@@ -131,7 +133,7 @@ jobs:
           set PATH=$root\bin;%PATH%
           cd /d $root\repo
           bun run test --timeout 240000 ./plugin/dispatch/__tests__/process-runtime-windows.native.test.ts > "$root\native-output.txt" 2>&1
-          echo %ERRORLEVEL%> "$root\native-exit.txt"
+          >"$root\native-exit.txt" echo %ERRORLEVEL%
           "@
           Set-Content -Path "$root\run-native.cmd" -Value $script -Encoding ASCII
           $action = New-ScheduledTaskAction -Execute 'cmd.exe' -Argument "/d /c `"$root\run-native.cmd`""

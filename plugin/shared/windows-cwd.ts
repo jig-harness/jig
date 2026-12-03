@@ -10,15 +10,15 @@
  * The judgment, process by process:
  *
  * - A process that ended while it was read is nothing.
- * - A process whose token the probe cannot open, or whose owner is another
+ * - A process whose token the probe is denied, or whose owner is another
  *   user, is not this user's and is skipped: Windows grants a user's own
  *   processes to that user, and withholds other users', the system's and
  *   the services' from a probe without elevation. This is the Windows form
  *   of the Linux rule that skips another user's processes and those holding
  *   privileges their owner lacks.
- * - A process of this user whose directory cannot be read (an elevated one,
- *   seen from a probe without elevation, is the usual case) makes the scan
- *   blocked: it could be in any tree.
+ * - A process of this user whose directory cannot be read (an elevated one
+ *   whose token the probe may read but whose memory it may not is the usual
+ *   case) makes the scan blocked: it could be in any tree.
  * - A process whose ownership cannot be told for another reason (an error
  *   other than "denied" or "ended") blocks the scan too.
  * - A helper that fails to compile or run, runs past its deadline, or prints
@@ -87,16 +87,28 @@ public static class JigCwd {
     return !GetExitCodeProcess(process, out code) || code == StillActive;
   }
 
-  static string Owner(IntPtr process) {
+  // The owner's security identifier, or null with the Win32 error that
+  // stopped the read.
+  static string Owner(IntPtr process, out int error) {
     IntPtr token;
-    if (!OpenProcessToken(process, TokenQuery, out token)) return null;
+    error = 0;
+    if (!OpenProcessToken(process, TokenQuery, out token)) {
+      error = Marshal.GetLastWin32Error();
+      return null;
+    }
     IntPtr buffer = IntPtr.Zero;
     try {
       int needed;
       GetTokenInformation(token, 1, IntPtr.Zero, 0, out needed);
-      if (needed <= 0) return null;
+      if (needed <= 0) {
+        error = Marshal.GetLastWin32Error();
+        return null;
+      }
       buffer = Marshal.AllocHGlobal(needed);
-      if (!GetTokenInformation(token, 1, buffer, needed, out needed)) return null;
+      if (!GetTokenInformation(token, 1, buffer, needed, out needed)) {
+        error = Marshal.GetLastWin32Error();
+        return null;
+      }
       return new SecurityIdentifier(Marshal.ReadIntPtr(buffer)).Value;
     } finally {
       if (buffer != IntPtr.Zero) Marshal.FreeHGlobal(buffer);
@@ -165,11 +177,16 @@ public static class JigCwd {
     string owner;
     try {
       if (!Alive(process)) return "gone";
-      owner = Owner(process);
+      int error;
+      owner = Owner(process, out error);
+      if (owner == null) {
+        if (error == AccessDenied) return "other";
+        return Alive(process) ? "error\towner " + error : "gone";
+      }
     } finally {
       CloseHandle(process);
     }
-    if (owner == null || owner != self) return "other";
+    if (owner != self) return "other";
     process = OpenProcess(QueryLimited | VmRead, false, pid);
     if (process == IntPtr.Zero) {
       int error = Marshal.GetLastWin32Error();
