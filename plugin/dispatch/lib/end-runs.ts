@@ -41,6 +41,90 @@ function due(r: ReadRecord, nowMs: number): boolean {
   return !Number.isFinite(at) || nowMs - at >= SETTLE_MS;
 }
 
+/** An outcome for a record left unmarked, so a later tick asks again. */
+function askedAgain(
+  about: { record: string; target: string },
+  why: string,
+): EndRunOutcome {
+  return {
+    ...about,
+    outcome: "left",
+    detail: `${why}; a later tick asks again`,
+  };
+}
+
+/** The runtime's receipt, why it gave none, or `null` where the tick has no time left to ask. */
+async function ask(
+  record: ReadRecord["record"],
+  endRun: EndRun,
+): Promise<RuntimeReceipt | string | null> {
+  try {
+    const asked = endRun({
+      id: record.id,
+      workspace: record.workspace,
+      ...(record.runtime === undefined ? {} : { runtime: record.runtime }),
+    });
+    return asked === null ? null : await asked;
+  } catch (error) {
+    return failureText(error);
+  }
+}
+
+/** Mark the run as asked, with the event of a process that outlived it; why that could not be recorded, or `null`. */
+function recordAsked(
+  record: ReadRecord["record"],
+  receipt: RuntimeReceipt,
+  nowMs: number,
+  target: string,
+  root?: string,
+): string | null {
+  try {
+    const runEndedAt = isoFromMs(nowMs);
+    const db = stateDb(root);
+    inTransaction(db, () => {
+      if (receipt.outlived === true)
+        insertRow(db, {
+          kind: "event",
+          key: `outlived ${record.id}`,
+          at: runEndedAt,
+          repo: record.repo,
+          stage: record.action,
+          target,
+          event: "outlived",
+          account: record.account,
+          class: null,
+          reason: receipt.detail,
+        });
+      writeRecord({ ...record, runEndedAt }, root);
+    });
+    record.runEndedAt = runEndedAt;
+    return null;
+  } catch (error) {
+    return `${receipt.detail}; that it was asked could not be recorded: ${failureText(error)}`;
+  }
+}
+
+/** What to report of one answer, the record marked unless it is to be asked again. */
+function settled(
+  record: ReadRecord["record"],
+  receipt: RuntimeReceipt | string,
+  nowMs: number,
+  about: { record: string; target: string },
+  root?: string,
+): EndRunOutcome | null {
+  // No answer, or nothing removed yet: the record stays unmarked.
+  if (typeof receipt === "string") return askedAgain(about, receipt);
+  if (receipt.retry === true) return askedAgain(about, receipt.detail);
+  const unrecorded = recordAsked(record, receipt, nowMs, about.target, root);
+  if (unrecorded !== null) return askedAgain(about, unrecorded);
+  if (receipt.nothingLeft === true) return null;
+  return {
+    ...about,
+    outcome: receipt.ok ? "ended" : "left",
+    detail: receipt.detail,
+  };
+}
+
 /** Ask the runtime to end what each ended run of `records` left, once; what it ended or left, a run that left nothing unreported. */
 export async function endRuns(
   records: ReadRecord[],
@@ -53,58 +137,10 @@ export async function endRuns(
     if (!due(r, nowMs)) continue;
     const { record } = r;
     const about = { record: record.id, target: targetOf(record) };
-    let receipt: RuntimeReceipt;
-    try {
-      const asked = endRun({
-        id: record.id,
-        workspace: record.workspace,
-        ...(record.runtime === undefined ? {} : { runtime: record.runtime }),
-      });
-      if (asked === null) break;
-      receipt = await asked;
-    } catch (error) {
-      // No answer: the record stays unmarked, so a later tick asks again.
-      outcomes.push({
-        ...about,
-        outcome: "left",
-        detail: `${failureText(error)}; a later tick asks again`,
-      });
-      continue;
-    }
-    try {
-      const runEndedAt = isoFromMs(nowMs);
-      const db = stateDb(root);
-      inTransaction(db, () => {
-        if (receipt.outlived === true)
-          insertRow(db, {
-            kind: "event",
-            key: `outlived ${record.id}`,
-            at: runEndedAt,
-            repo: record.repo,
-            stage: record.action,
-            target: about.target,
-            event: "outlived",
-            account: record.account,
-            class: null,
-            reason: receipt.detail,
-          });
-        writeRecord({ ...record, runEndedAt }, root);
-      });
-      record.runEndedAt = runEndedAt;
-    } catch (error) {
-      outcomes.push({
-        ...about,
-        outcome: "left",
-        detail: `${receipt.detail}; that it was asked could not be recorded, so a later tick asks again: ${failureText(error)}`,
-      });
-      continue;
-    }
-    if (receipt.nothingLeft === true) continue;
-    outcomes.push({
-      ...about,
-      outcome: receipt.ok ? "ended" : "left",
-      detail: receipt.detail,
-    });
+    const receipt = await ask(record, endRun);
+    if (receipt === null) break;
+    const outcome = settled(record, receipt, nowMs, about, root);
+    if (outcome !== null) outcomes.push(outcome);
   }
   return outcomes;
 }

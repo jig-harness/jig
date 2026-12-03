@@ -129,6 +129,8 @@ export interface RuntimeReceipt {
   ownedComment?: boolean;
   /** For `endRun`: the run left nothing the runtime ends (its wrapper closed its tab, or none was recorded). */
   nothingLeft?: true;
+  /** For `endRun`: what the run left could not be removed, so it is asked again. */
+  retry?: true;
   /** A recorded process is still alive after the runtime recorded its end. */
   outlived?: true;
 }

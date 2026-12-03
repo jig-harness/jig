@@ -1,7 +1,4 @@
 /** The owner host schedules an admitted, bounded pass; the pass has no launch authority. */
-import { harnessFor } from "../../../shared/agent-harness/index.ts";
-import { parseRoutingModels } from "../../../skills/do-item/scripts/lib/routing.ts";
-import { runtimeModel } from "../../../shared/model-families.ts";
 import { admittedVendor, codexLaunchFields } from "../accounts.ts";
 import { factsOf } from "./drive-hold.ts";
 import { readFailures } from "../failures.ts";
@@ -62,6 +59,7 @@ import {
   type StewardReleaseEvidence,
 } from "../steward-release-evidence.ts";
 import { parkClassesOf } from "../steward-resume.ts";
+import { stageModel } from "../stage-model.ts";
 import { unreportedRuns } from "../steward-causes.ts";
 import { refusedOrders, unshownRefusals } from "../steward-orders.ts";
 import { refusedRearms } from "../steward-rearms.ts";
@@ -84,6 +82,13 @@ import {
   readRoomMs,
 } from "./launch.ts";
 import { currentIso, currentMs } from "../../../shared/time.ts";
+
+/**
+ * The tier a steward pass runs on, as a follow-up's does: the `steward` row
+ * of `routing.stages`, else `routing.models`, else the runtime's default
+ * (`stage-model.ts`); the agent's own model where none names one.
+ */
+const STEWARD_TIER = "standard";
 
 /** A refusal no pass was shown is owed one, though no backlog member stands for it. */
 function triggerWithRefusals(
@@ -230,18 +235,17 @@ export async function applySteward(
     report.launches.push(openedWorkspace.outcome);
     return skip(openedWorkspace.outcome.detail);
   }
-  const model = stewardModel(opened.values, slots.account);
-  if (model === undefined) {
-    report.launches.push(
-      waits(action, "the complex tier has no model for the admitted runtime"),
-    );
-    return;
+  const vendor = admittedVendor(slots.account);
+  const model = stageModel(opened.values, vendor, "steward", STEWARD_TIER);
+  if (!model.ok) {
+    report.launches.push(waits(action, model.failure.reason));
+    return skip(model.failure.reason);
   }
   const record = stewardRecord(state, observation, {
     id,
     account: slots.account,
-    vendor: model.vendor,
-    model: model.model,
+    vendor,
+    model: model.value,
     facts: hash,
     workspace: openedWorkspace.workspace,
     mark: named.mark,
@@ -322,19 +326,6 @@ function settleRequest(
       : `${request.by}'s request is kept: steward launch ${pending.record.id} is still pending`,
   );
   return true;
-}
-
-/** The vendor and complex-tier model the admitted account runs the steward on; `undefined` when the runtime has none. */
-function stewardModel(
-  values: RepoObservation["opened"]["values"],
-  account: Parameters<typeof admittedVendor>[0],
-): { vendor: ReturnType<typeof admittedVendor>; model: string } | undefined {
-  const vendor = admittedVendor(account);
-  const runtime = harnessFor(vendor).runtime;
-  const family = parseRoutingModels(values, "steward")[runtime]?.complex;
-  return family === undefined
-    ? undefined
-    : { vendor, model: runtimeModel(runtime, family) };
 }
 
 /**

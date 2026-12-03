@@ -36,6 +36,11 @@ import {
   processJobName,
   submitServiceCommand,
 } from "./process-service.ts";
+import {
+  currentUserSid,
+  scheduledTaskResult,
+  writeScheduledTask,
+} from "./process-task-scheduler.ts";
 
 const BUNFIG = resolve(import.meta.dir, "../../bunfig.toml");
 const RUN = resolve(import.meta.dir, "../../run.ts");
@@ -89,6 +94,77 @@ async function detached(
       }),
     );
   });
+}
+
+/**
+ * What to say of a wrapper that left no startup log. Task Scheduler keeps no
+ * standard error, only the task's last result, which retiring the task
+ * discards, so it is read here.
+ */
+async function silentStartup(id: string): Promise<string> {
+  if (process.platform !== "win32")
+    return "the run's startup log or the service manager's journal has the wrapper's own diagnostic";
+  const result = await scheduledTaskResult(processJobName(id), 15);
+  return result === null
+    ? "Task Scheduler keeps no standard error, and the task's last result did not read"
+    : `Task Scheduler keeps no standard error; the task's last result is ${result}`;
+}
+
+/**
+ * Register the run's Task Scheduler task and start it, each step within
+ * what is left of `timeoutMs`. The run's environment reaches it through its
+ * request alone: the task starts with the user's own environment, never the
+ * tick's. A task whose start failed stays registered, with no trigger to
+ * start it again, until the run's end retires it, as a launchd job does.
+ */
+async function scheduledRun(
+  id: string,
+  argv: string[],
+  timeoutMs: number,
+  omit: readonly string[],
+): Promise<RuntimeReceipt> {
+  const until = currentMs() + timeoutMs;
+  const user = await currentUserSid(Math.max(1, Math.ceil(timeoutMs / 1000)));
+  if (!user.ok) return { ok: false, detail: user.failure.reason };
+  const task = writeScheduledTask(processJobName(id), processRunDirectory(id), {
+    user: user.value,
+    argv,
+    workingDirectory: import.meta.dir,
+    description: `Jig dispatch run ${id}`,
+  });
+  if (!task.ok)
+    return {
+      ok: false,
+      detail: stepFailure("service submission", task.failure.reason),
+    };
+  let receipt: RuntimeReceipt = { ok: false, detail: "" };
+  // No change to Task Scheduler starts once the deadline has passed.
+  for (const command of [task.value.create, task.value.start]) {
+    const left = until - currentMs();
+    if (left <= 0)
+      return {
+        ok: false,
+        detail: stepFailure(
+          "service submission",
+          "the launch deadline passed before the task was started",
+        ),
+      };
+    receipt = await submitServiceCommand(command, id, left, omit);
+    if (!receipt.ok) break;
+  }
+  return receipt;
+}
+
+/** Start the run as the host's service manager keeps runs: a Task Scheduler task on Windows, else what `detectScheduler` finds. */
+export function submitProcessRun(
+  id: string,
+  argv: string[],
+  timeoutMs: number,
+  omit: readonly string[],
+): Promise<RuntimeReceipt> {
+  return process.platform === "win32"
+    ? scheduledRun(id, argv, timeoutMs, omit)
+    : submit(id, argv, timeoutMs, omit);
 }
 
 async function submit(
@@ -215,21 +291,20 @@ export async function launchProcess(
         record.id,
         stateRoot(),
       ];
-      const submitted = await submit(record.id, argv, left, omit);
+      const submitted = await submitProcessRun(record.id, argv, left, omit);
       if (!submitted.ok) return submitted;
       step = "wrapper startup";
-      return (await request.value.accepted)
-        ? submitted
-        : {
-            ok: false,
-            lost: true,
-            detail: stepFailure(
-              step,
-              "the service manager acknowledged the run but the wrapper did not accept its request",
-              readProcessStartupLog(record.id, omit) ||
-                "the run's startup log or the service manager's journal has the wrapper's own diagnostic",
-            ),
-          };
+      if (await request.value.accepted) return submitted;
+      return {
+        ok: false,
+        lost: true,
+        detail: stepFailure(
+          step,
+          "the service manager acknowledged the run but the wrapper did not accept its request",
+          readProcessStartupLog(record.id, omit) ||
+            (await silentStartup(record.id)),
+        ),
+      };
     } finally {
       request.value.close();
     }

@@ -26,9 +26,21 @@
  * it with its directory hidden: the probe accepts that process and reports
  * no holder for it. A container sharing the probe's PID namespace
  * (`--pid=host`) shows one pid and is still no answer.
+ *
+ * On native Windows the listing comes from `windows-cwd.ts` instead, which
+ * states its own judgment; the scan, `holdersIn` and `cwdHolders` answer
+ * through the same types there.
  */
 import type { RunResult } from "./orca-workspace/runner.ts";
 import { currentMs } from "./time.ts";
+import {
+  insideWindows,
+  readWindowsCwdListing,
+  windowsCwdArgv,
+  windowsSystemRoot,
+  windowsTreeName,
+  type WindowsCwdListing,
+} from "./windows-cwd.ts";
 
 /** Runs one probe command on the host the tree is on; `cwd` is where it runs. */
 export type ProbeRun = (argv: string[], cwd?: string) => RunResult;
@@ -162,13 +174,14 @@ function parseEntries(listing: string): CwdEntry[] {
 function readEntries(
   entries: CwdEntry[],
   top: string,
+  within: (cwd: string, top: string) => boolean = inside,
 ): { pids: string[]; unread: string[]; partial: string[] } {
   const pids: string[] = [];
   const unread: string[] = [];
   const partial: string[] = [];
   for (const entry of entries) {
     if (entry.unread) unread.push(entry.pid);
-    else if (entry.names.some((name) => inside(name, top)))
+    else if (entry.names.some((name) => within(name, top)))
       pids.push(entry.pid);
     else if (entry.partial) partial.push(entry.names[0] as string);
   }
@@ -253,8 +266,34 @@ const partialAnswer = (name: string): CwdAnswer => ({
   unknown: `lsof gave only part of a working directory's name (${name})`,
 });
 
-/** The pids of this user's processes working in `top`, or why that cannot be told. */
-export function cwdHolders(run: ProbeRun, top: string): CwdAnswer {
+/** The scan a Windows listing makes: its entries compared as Windows compares paths. */
+function windowsScan(listing: WindowsCwdListing): CwdScan {
+  if ("unknown" in listing) return listing;
+  return {
+    entries: listing.entries.map(({ pid, path }) => ({
+      pid,
+      names: [path],
+      unread: false,
+      partial: false,
+    })),
+    blocked: listing.blocked,
+    windows: true,
+  };
+}
+
+/** The pids of this user's processes working in `top`, or why that cannot be told; `platform` picks the listing. */
+export function cwdHolders(
+  run: ProbeRun,
+  top: string,
+  platform: NodeJS.Platform = process.platform,
+): CwdAnswer {
+  if (platform === "win32")
+    return holdersIn(
+      windowsScan(
+        readWindowsCwdListing(run(windowsCwdArgv(), windowsSystemRoot())),
+      ),
+      top,
+    );
   const probed = readProbe(run(["sh", "-c", CWD_PROBE], "/"));
   if ("unknown" in probed) return probed;
   const { pids, unread, partial } = parseCwdListing(probed.listing, top);
@@ -314,9 +353,11 @@ export async function detachedCarriers(
   pids: string[],
   entry: string,
   latestStartSec: number,
+  platform: NodeJS.Platform = process.platform,
 ): Promise<Set<string>> {
   const numeric = pids.filter((pid) => /^\d+$/.test(pid));
-  if (numeric.length === 0) return new Set();
+  // Windows keeps no other process's environment where a probe may read it.
+  if (numeric.length === 0 || platform === "win32") return new Set();
   const read = await run(
     [
       "sh",
@@ -339,10 +380,11 @@ export async function detachedCarriers(
  * One scan of this user's processes' working directories, read once and
  * asked about any number of trees with `holdersIn`: the parsed listing and
  * the first reason a process whose directory could not be read may still be
- * in a tree, or why the scan is no answer.
+ * in a tree, or why the scan is no answer. `windows` marks a Windows listing,
+ * whose paths compare as Windows compares them.
  */
 export type CwdScan =
-  | { entries: CwdEntry[]; blocked: string | null }
+  | { entries: CwdEntry[]; blocked: string | null; windows?: true }
   | { unknown: string };
 
 /** Why an unreadable process blocks the scan, if it does: the probe's own `/proc` first, then each process's status once. */
@@ -372,10 +414,11 @@ async function judgeUnreadable(
   return { blocked: null };
 }
 
-/** Scan once, without blocking the caller; every error is judged as `cwdHolders` judges it, each denied process's status read once, all reads within one deadline and none started after `bounds.signal` fires. */
+/** Scan once, without blocking the caller; every error is judged as `cwdHolders` judges it, each denied process's status read once, all reads within one deadline and none started after `bounds.signal` fires; `platform` picks the listing. */
 export async function scanCwds(
   run: AsyncProbeRun,
   bounds: ScanBounds = {},
+  platform: NodeJS.Platform = process.platform,
 ): Promise<CwdScan> {
   const { signal, deadlineMs } = bounds;
   const end = deadlineMs === undefined ? null : currentMs() + deadlineMs;
@@ -411,6 +454,13 @@ export async function scanCwds(
   };
   const first = stopped();
   if (first !== null) return { unknown: first };
+  if (platform === "win32") {
+    const listed = await read(windowsCwdArgv(), windowsSystemRoot());
+    if (listed === null) return { unknown: "the process scan was stopped" };
+    const late = stopped();
+    if (late !== null) return { unknown: late };
+    return windowsScan(readWindowsCwdListing(listed));
+  }
   const listing = await read(["sh", "-c", CWD_PROBE], "/");
   if (listing === null) return { unknown: "the process scan was stopped" };
   const probed = readProbe(listing);
@@ -433,7 +483,10 @@ export async function scanCwds(
 /** What `cwdHolders` answers for `top`, from a scan made once. */
 export function holdersIn(scan: CwdScan, top: string): CwdAnswer {
   if ("unknown" in scan) return scan;
-  const { pids, partial } = readEntries(scan.entries, top);
+  const { pids, partial } =
+    scan.windows === true
+      ? readEntries(scan.entries, windowsTreeName(top), insideWindows)
+      : readEntries(scan.entries, top);
   if (partial.length > 0) return partialAnswer(partial[0] as string);
   if (scan.blocked !== null) return { unknown: scan.blocked };
   return { pids };
