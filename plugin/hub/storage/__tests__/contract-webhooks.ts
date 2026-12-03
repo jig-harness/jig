@@ -21,7 +21,7 @@ import {
 } from "../../core/partitions.ts";
 import type { StoragePort } from "../../core/storage.ts";
 import type { UnitContext } from "../../core/unit.ts";
-import { writeWorld } from "../../core/world-operations.ts";
+import { issueTarget, writeWorld } from "../../core/world-operations.ts";
 
 const P = repositoryPartition("acme/widgets");
 const T0 = 1_800_000_000_000;
@@ -91,7 +91,12 @@ export const WEBHOOK_SAMPLES: Record<string, readonly WebhookSample[]> = {
       partition: DIRECTORY_PARTITION,
       input: ISSUE_DELIVERY("l-1", "issue-1", "elsewhere"),
       searches: [
+        // Held by a kept body, or by the world view with no departure
+        // still to apply; then the purge.
         ISSUE_BODIES,
+        "world_targets USING INDEX sqlite_autoindex_world_targets_1 (partition=? AND target=?)",
+        ISSUE_BODIES,
+        DELIVERY_KEY,
         ISSUE_BODIES,
         DELIVERY_KEY,
         BODY_SIZES,
@@ -315,6 +320,55 @@ export function webhookContract(store: () => { storage: StoragePort }): void {
         departure: true,
       });
       expect(await admit("l-7", "issue-2", "unnamed")).toEqual({
+        admission: "filtered",
+      });
+    });
+
+    test("an issue the world view holds is held with no body, until it departs", async () => {
+      const { storage } = store();
+      const admit = (
+        deliveryId: string,
+        issue: string,
+        place: "elsewhere" | "unnamed",
+      ) =>
+        storage
+          .run(
+            context(),
+            DIRECTORY_PARTITION,
+            admitIssueDelivery,
+            ISSUE_DELIVERY(deliveryId, issue, place),
+          )
+          .then(value);
+      const copy = async (issue: string, departed: boolean) =>
+        value(
+          await storage.run(context(), DIRECTORY_PARTITION, writeWorld, {
+            writes: [
+              {
+                target: issueTarget(issue),
+                kind: "linear",
+                facts: [],
+                placement: { departed, scope: "ENG", version: 1 },
+              },
+            ],
+            now: T0,
+            read: null,
+            applied: [],
+          }),
+        );
+      await copy("issue-1", false);
+      await copy("issue-2", false);
+      await copy("issue-3", true);
+      expect(await admit("w-1", "issue-1", "unnamed")).toMatchObject({
+        admission: "admitted",
+      });
+      expect(await admit("w-2", "issue-2", "elsewhere")).toMatchObject({
+        departure: true,
+      });
+      // Its departure is still to apply: the copy no longer holds it.
+      expect(await admit("w-3", "issue-2", "unnamed")).toEqual({
+        admission: "filtered",
+      });
+      expect(await admit("w-4", "issue-3", "elsewhere")).toEqual({
         admission: "filtered",
       });
     });

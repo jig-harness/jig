@@ -15,6 +15,9 @@ import { operation } from "./storage.ts";
 /** What a target is: a pull request, a repository's open pull requests, or a tracker issue. */
 export type TargetKind = "pull" | "repo" | "linear";
 
+/** The target tracker issue `id` is held as. */
+export const issueTarget = (id: string) => `linear:${id}`;
+
 /** One fact to write: its name, its value (null clears it) and its source's version. */
 export interface FactWrite {
   readonly fact: string;

@@ -27,6 +27,7 @@ import {
   takeWebhookSlot,
 } from "../core/webhook-operations.ts";
 import type { StorageOperation } from "../core/storage.ts";
+import { issueTarget } from "../core/world-operations.ts";
 import type { HubDatabase, Implementation } from "./operations.ts";
 import {
   admittedDeliveries,
@@ -34,6 +35,7 @@ import {
   webhookBodies,
   webhookDeliveries,
   webhookRates,
+  worldTargets,
 } from "./schema.ts";
 
 /** The most delivery ids one read of the admitted index takes. */
@@ -209,7 +211,20 @@ const admitIssueDeliveryImpl = implement(
       eq(webhookBodies.source, source),
       eq(webhookBodies.issue, issue),
     );
-    // The hub holds an issue while it keeps a body for it.
+    // The hub holds an issue while it keeps a body for it, or its world view
+    // holds it: not departed, with no departure still to apply.
+    const copied = db
+      .select({ target: worldTargets.target })
+      .from(worldTargets)
+      .where(
+        and(
+          eq(worldTargets.partition, partition),
+          eq(worldTargets.target, issueTarget(issue)),
+          eq(worldTargets.departed, 0),
+          sql`not exists (select 1 from ${webhookBodies} inner join ${webhookDeliveries} on ${bodyOfDelivery} where ${ofIssue} and ${webhookBodies.appliedAt} is null and ${webhookDeliveries.departure} = 1)`,
+        ),
+      )
+      .prepare();
     const holds = db
       .select({ id: webhookBodies.deliveryId })
       .from(webhookBodies)
@@ -224,9 +239,16 @@ const admitIssueDeliveryImpl = implement(
     const staying = admissionStatements(db, partition, input, issue, false);
     const leaving = admissionStatements(db, partition, input, issue, true);
     return ok({
-      statements: [holds, purge, ...listed(staying), ...listed(leaving)],
+      statements: [
+        holds,
+        copied,
+        purge,
+        ...listed(staying),
+        ...listed(leaving),
+      ],
       run: () => {
-        if (place !== "served" && holds.all().length === 0)
+        const held = () => holds.all().length > 0 || copied.all().length > 0;
+        if (place !== "served" && !held())
           return { admission: "filtered" } as const;
         const departure = place === "elsewhere";
         const admitted = runAdmission(

@@ -67,8 +67,10 @@ export type IssuePlace = "served" | "elsewhere" | "unnamed";
  * one transaction that decides against what the partition holds:
  *
  * - `served`: admitted with its body.
- * - otherwise, when the partition keeps no body for the issue (the hub
- *   does not hold it): filtered, and nothing is written.
+ * - otherwise, when the hub does not hold the issue: filtered, and nothing
+ *   is written. It holds an issue while the partition keeps a body for it,
+ *   or holds its world-view target, not departed and with no departure
+ *   still to apply.
  * - `elsewhere` and held: the issue left every served queue, so the
  *   delivery is admitted as its departure with no body, and every body
  *   kept for the issue is cleared.
