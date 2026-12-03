@@ -2,7 +2,7 @@
   "$comment": "Derived from the changelog's released sections by the changelog skill (consumer-actions-record.ts); the release step rewrites it, so never edit it by hand.",
   "schema": 1,
   "latestRelease": {
-    "version": "0.356.0",
+    "version": "0.357.0",
     "date": "2026-12-03"
   },
   "releases": [
@@ -523,6 +523,40 @@
           "description": "**Breaking:** Dispatch defaults to the process runtime on Linux and macOS.",
           "instruction": "Set `runtime: orca` to keep Orca workspaces, or finish pending launches first, list tracker and forge credential variables in `process.env_keep` and configure `notify.channels`; see the `runtime` field in [CONFIGURATION.md](plugin/CONFIGURATION.md).",
           "hints": []
+        }
+      ],
+      "retracts": []
+    },
+    {
+      "version": "0.357.0",
+      "actions": [
+        {
+          "id": "0.357.0#8497c5b7",
+          "strength": "advised",
+          "levels": ["machine", "configuration"],
+          "description": "A dispatched follow-up pass runs on the standard tier for its account's runtime: the `followup` row of `routing.stages`, else `routing.models`, else the runtime's default (`sonnet` on Claude Code, `gpt-5.6-terra` on Codex), where it used to keep the agent's own model unless the stage row named one. A runtime with no cell anywhere still keeps the agent's own model.",
+          "instruction": "A host user file or repository that sets `routing.models` now chooses follow-up models too; to keep follow-ups on another model, set `routing.stages.followup.models.<runtime>.standard` ([where each stage reads its row](plugin/CONFIGURATION.md#the-open-model-vocabulary)).",
+          "hints": [
+            {
+              "kind": "config",
+              "value": "routing.models",
+              "absent": false
+            }
+          ]
+        },
+        {
+          "id": "0.357.0#4b6fd605",
+          "strength": "advised",
+          "levels": ["configuration"],
+          "description": "**Breaking:** The steward runs on the standard tier, chosen as a follow-up's is, instead of the complex tier, and keeps the agent's own model where no cell names one; a routing section that does not read holds its launch with the reason. A `complex` cell in the `steward` row of `routing.stages` no longer chooses its model.",
+          "instruction": "To keep a stronger model for the steward, move the cell to `routing.stages.steward.models.<runtime>.standard` ([where each stage reads its row](plugin/CONFIGURATION.md#the-open-model-vocabulary)).",
+          "hints": [
+            {
+              "kind": "config",
+              "value": "routing.stages.steward",
+              "absent": false
+            }
+          ]
         }
       ],
       "retracts": []

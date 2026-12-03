@@ -404,6 +404,61 @@ changes are marked **Breaking** and say what a consumer changes.
 - M0's skill-invocation fallback gate recognizes generated-file exemption banners
   within the first 5 lines after a leading frontmatter block of any length.
 
+## [0.357.0] - 2026-12-03
+
+### Added
+
+- The dispatcher reads `routing` for follow-up and steward passes from the
+  dispatching host's user file and its `JIG__ROUTING__…` variables as well
+  as the repository's default branch, the repository's cells over the
+  host's, so a host can set these stages' models for every repository it
+  dispatches. No other field, and no `JIG__` variable outside `routing`,
+  is read from the host's layers; a host user file that does not read
+  holds steward launches and leaves follow-ups on the agent's own model,
+  with the reason on each launch. **Consumer action:** none.
+- On native Windows, Jig can now tell which of the user's processes work in a
+  worktree: a small helper Windows PowerShell compiles reads each process's
+  current directory, compares paths as Windows does (without regard to case,
+  either separator), and answers "cannot tell" when a process it knows to
+  be the same user's cannot be read, or works in a directory it cannot
+  resolve to a drive letter (a network share among them). The helper opens
+  no directory by name. A protected system process that keeps its memory
+  from its own user, Windows' own text input process (`ctfmon.exe`) as a
+  system service starts it, and a process Windows denies it and names no
+  owner for, are skipped. The probe runs on
+  x64 Windows only.
+- A native Windows host can set `runtime: process` in its machine file; the
+  default there stays `orca`. The dispatcher then starts each run as a Task
+  Scheduler task of its own (in the `\Jig\` folder, as the user the tick
+  runs as, in that user's logged-on session) and removes the task when the
+  run is retired. Windows has no installed tick job, so the tick runs from a
+  person's own command
+  ([design/dispatched-sessions.md](design/dispatched-sessions.md#the-process-runtime)).
+
+### Changed
+
+- A dispatched follow-up pass runs on the standard tier for its account's
+  runtime: the `followup` row of `routing.stages`, else `routing.models`,
+  else the runtime's default (`sonnet` on Claude Code, `gpt-5.6-terra` on
+  Codex), where it used to keep the agent's own model unless the stage row
+  named one. A runtime with no cell anywhere still keeps the agent's own
+  model. **Consumer action:** advised at machine, configuration. A host
+  user file or repository that sets `routing.models` now chooses follow-up
+  models too; to keep follow-ups on another model, set
+  `routing.stages.followup.models.<runtime>.standard`
+  ([where each stage reads its row](plugin/CONFIGURATION.md#the-open-model-vocabulary)).
+  **Detect:** `config:routing.models`.
+- **Breaking:** The steward runs on the standard tier, chosen as a
+  follow-up's is, instead of the complex tier, and keeps the agent's own
+  model where no cell names one; a routing section that does not read holds
+  its launch with the reason. A `complex` cell in the `steward` row of
+  `routing.stages` no longer chooses its model.
+  **Consumer action:** advised at configuration. To keep a stronger model
+  for the steward, move the cell to
+  `routing.stages.steward.models.<runtime>.standard`
+  ([where each stage reads its row](plugin/CONFIGURATION.md#the-open-model-vocabulary)).
+  **Detect:** `config:routing.stages.steward`.
+
 ## [0.356.0] - 2026-12-03
 
 ### Added
@@ -12676,7 +12731,8 @@ warns.**
 - First packaged release of the `resolve-review-comments` skill, installed per
   worktree from a pinned release.
 
-[Unreleased]: https://github.com/jig-harness/jig/compare/v0.356.0...HEAD
+[Unreleased]: https://github.com/jig-harness/jig/compare/v0.357.0...HEAD
+[0.357.0]: https://github.com/jig-harness/jig/compare/v0.356.0...v0.357.0
 [0.356.0]: https://github.com/jig-harness/jig/compare/v0.355.0...v0.356.0
 [0.355.0]: https://github.com/jig-harness/jig/compare/v0.354.1...v0.355.0
 [0.354.1]: https://github.com/jig-harness/jig/compare/v0.354.0...v0.354.1
