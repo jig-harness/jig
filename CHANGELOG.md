@@ -404,6 +404,17 @@ changes are marked **Breaking** and say what a consumer changes.
 - M0's skill-invocation fallback gate recognizes generated-file exemption banners
   within the first 5 lines after a leading frontmatter block of any length.
 
+## [0.362.2] - 2026-12-04
+
+### Fixed
+
+- The dispatcher keeps the tokens OpenCode reported for completed model steps
+  when a pass exits with an error. Flat-rate passes record zero cost.
+  For metered passes that may have left a model step unfinished, the daily
+  spend cap still counts the reservation alongside the known cost. The
+  outbound ledger records that known portion while retaining the unknown-cost
+  marker when a stream cannot be fully drained.
+
 ## [0.362.1] - 2026-12-04
 
 ### Fixed
@@ -12851,7 +12862,8 @@ warns.**
 - First packaged release of the `resolve-review-comments` skill, installed per
   worktree from a pinned release.
 
-[Unreleased]: https://github.com/jig-harness/jig/compare/v0.362.1...HEAD
+[Unreleased]: https://github.com/jig-harness/jig/compare/v0.362.2...HEAD
+[0.362.2]: https://github.com/jig-harness/jig/compare/v0.362.1...v0.362.2
 [0.362.1]: https://github.com/jig-harness/jig/compare/v0.362.0...v0.362.1
 [0.362.0]: https://github.com/jig-harness/jig/compare/v0.361.1...v0.362.0
 [0.361.1]: https://github.com/jig-harness/jig/compare/v0.361.0...v0.361.1
