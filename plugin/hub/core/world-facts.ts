@@ -292,7 +292,11 @@ export function githubIssueWrite(
       (assignee: unknown) => record(assignee)?.login,
     );
     if (logins.every((login) => typeof login === "string"))
-      facts.push({ fact: "assignees", value: [...logins].sort(), version });
+      facts.push({
+        fact: "assignees",
+        value: [...logins].sort((left, right) => left.localeCompare(right)),
+        version,
+      });
   }
   return {
     target,
