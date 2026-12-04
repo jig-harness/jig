@@ -20,6 +20,7 @@ import type { HubResponse } from "./serving.ts";
 import type { UnitContext } from "./unit.ts";
 import { linearIssueId } from "./world-facts.ts";
 import {
+  githubIssueTarget,
   issueTarget,
   queueTarget,
   readWorldTargets,
@@ -75,6 +76,12 @@ function targetOf(value: unknown): ReadTarget | null {
   const partition = repositoryPartition(input.repository.toLowerCase());
   if (!parsePartition(partition).ok) return null;
   if (input.kind === "repo") return { partition, target: "repo", kind: "repo" };
+  if (input.kind === "issue") {
+    const issue = input.issue;
+    return typeof issue === "number" && Number.isSafeInteger(issue) && issue > 0
+      ? { partition, target: githubIssueTarget(issue), kind: "issue" }
+      : null;
+  }
   const pull = input.pull;
   return input.kind === "pull" &&
     typeof pull === "number" &&
@@ -314,7 +321,7 @@ export function hostWorldReader(ports: ReadPorts, reader: WorldReader) {
           codedResponse(
             400,
             "invalid-target",
-            "read targets must name a repository, pull request, Linear queue or Linear issue",
+            "read targets must name a repository, pull request, GitHub issue, Linear queue or Linear issue",
           ),
         );
       if (!allowed(target, auth))

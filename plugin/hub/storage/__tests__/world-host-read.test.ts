@@ -331,3 +331,45 @@ test("human-readable Linear aliases cannot create a separate retained copy", asy
     close();
   }
 });
+
+test("a GitHub issue of a repository in scope reads through, and one outside it is refused", async () => {
+  const { ports, context, close } = fixture();
+  try {
+    const asked: string[] = [];
+    const read = hostWorldReader(
+      ports,
+      upstream(async (_context, input) => {
+        asked.push(`${input.kind}:${input.target}`);
+        return ok({
+          writes: [
+            {
+              target: input.target,
+              kind: "issue",
+              open: { value: true, version: ports.clock.now() },
+              facts: [
+                { fact: "title", value: "Item", version: ports.clock.now() },
+              ],
+            },
+          ],
+          notModified: false,
+        });
+      }),
+    );
+    const issue = { kind: "issue", repository: REPO, issue: 12 };
+    const answer = await read(context, host("a"), {
+      targets: [issue],
+      notOlderThan: ports.clock.now(),
+    });
+    expect(asked).toEqual(["issue:issue:12"]);
+    expect(answer.ok && JSON.parse(answer.value.body).targets[0]).toMatchObject(
+      { target: "issue:12", kind: "issue", open: true },
+    );
+    const outside = await read(context, host("a"), {
+      targets: [{ ...issue, repository: "other/repository" }],
+      notOlderThan: 0,
+    });
+    expect(outside.ok && outside.value.status).toBe(403);
+  } finally {
+    close();
+  }
+});

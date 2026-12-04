@@ -109,18 +109,22 @@ function readTarget(value: unknown): TargetSubscription | null {
   const after = input.after ?? 0;
   const kinds = readKinds(input.kinds);
   if (!wholeFrom(after, 0) || kinds === false) return null;
-  if (input.kind === "pull") {
-    const { repository, pull } = input;
-    if (typeof repository !== "string" || !wholeFrom(pull, 1)) return null;
+  if (input.kind === "pull" || input.kind === "issue") {
+    const { repository } = input;
+    const number = input.kind === "pull" ? input.pull : input.issue;
+    if (typeof repository !== "string" || !wholeFrom(number, 1)) return null;
     const name = repository.toLowerCase();
     const partition = repositoryPartition(name);
     if (!parsePartition(partition).ok) return null;
     return {
       partition,
-      target: `pull:${pull}`,
+      target: `${input.kind}:${number}`,
       after,
       kinds,
-      named: { kind: "pull", repository: name, pull },
+      named:
+        input.kind === "pull"
+          ? { kind: "pull", repository: name, pull: number }
+          : { kind: "issue", repository: name, issue: number },
     };
   }
   if (input.kind !== "linear") return null;

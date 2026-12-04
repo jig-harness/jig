@@ -190,6 +190,13 @@ async function headOf(
 /** One bump as the answer names it. */
 function named(plan: PartitionPlan, row: ChangeRow) {
   const at = { version: row.seq, kinds: row.kinds as readonly ChangeKind[] };
+  if (plan.repository !== null && row.target.startsWith("issue:"))
+    return {
+      kind: "issue",
+      repository: plan.repository,
+      issue: Number(row.target.slice("issue:".length)),
+      ...at,
+    };
   if (plan.repository !== null)
     return {
       kind: "pull",

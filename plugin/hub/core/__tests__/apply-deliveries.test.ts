@@ -14,6 +14,7 @@ import {
 import { worldReader } from "../world-reader.ts";
 import { refreshWorld } from "../world-refresh.ts";
 import { type IntakeHarness, intakeHarness } from "./webhook-harness.ts";
+import { repositoryAnswer } from "./fake-ports.ts";
 
 const REPO = repositoryPartition("acme/widgets");
 const HEAD = "a".repeat(40);
@@ -276,7 +277,8 @@ test("a check received before its pull is discovered schedules the detailed read
     {
       clock: ports.clock,
       outbound: {
-        call: async () =>
+        call: async (_context, request) =>
+          repositoryAnswer(request.path, { open: [header] }) ??
           ok({ status: 200, body: [header], notModified: false }),
       },
     },

@@ -19,6 +19,8 @@ import {
 import { APPLY_JOB } from "./webhooks.ts";
 import {
   checkFact,
+  commentFact,
+  githubIssueWrite,
   linearWrite,
   pullWrite,
   record,
@@ -28,6 +30,7 @@ import {
 } from "./world-facts.ts";
 import {
   type FactWrite,
+  githubIssueTarget,
   issueTarget,
   markByHead,
   pullsByHead,
@@ -47,8 +50,10 @@ type ListPartitions = (
 ) => Outcome<readonly string[]>;
 
 /**
- * The kinds a delivery moves that the copy keeps no fact of, so no read
- * would find them: a comment's text, and a review comment's.
+ * The kinds a delivery moves when it names a pull request but carries no
+ * fact the copy can place (a comment whose body did not parse), or one the
+ * copy keeps no fact of (a review comment's text), so no read would find
+ * them.
  */
 const UNKEPT: Readonly<Record<string, readonly ChangeKind[]>> = {
   issue_comment: ["comments"],
@@ -103,8 +108,17 @@ function threadFact(payload: Payload): FactWrite | null {
   };
 }
 
-function pullFact(event: string, payload: Payload): FactWrite | null {
+function pullFact(
+  event: string,
+  payload: Payload,
+  receivedAt: number,
+): FactWrite | null {
   switch (event) {
+    case "issue_comment":
+      return commentFact(
+        payload.comment,
+        payload.action === "deleted" ? receivedAt : undefined,
+      );
     case "check_run":
       return checkFact(payload.check_run);
     case "status":
@@ -200,9 +214,38 @@ function deliveredPullFacts(delivery: UnappliedDelivery) {
   return {
     payload,
     pulls: hint?.pulls.map((number) => `pull:${number}`) ?? [],
-    fact: payload === null ? null : pullFact(event, payload),
+    fact:
+      payload === null ? null : pullFact(event, payload, delivery.receivedAt),
     head: hint?.head ?? null,
   };
+}
+
+/**
+ * An `issues` delivery about an issue that is not a pull request: its
+ * facts as a queue item, or a mark for a read when they do not place.
+ */
+function githubIssueDelivery(payload: Payload): TargetWrite | null {
+  const issue = record(payload.issue);
+  const number = issue?.number;
+  if (
+    issue === null ||
+    record(issue.pull_request) !== null ||
+    typeof number !== "number" ||
+    !Number.isSafeInteger(number) ||
+    number < 1
+  )
+    return null;
+  const target = githubIssueTarget(number);
+  // A deleted or transferred issue is read again, which finds it gone.
+  const gone = payload.action === "deleted" || payload.action === "transferred";
+  return (
+    (gone ? null : githubIssueWrite(target, issue)) ?? {
+      target,
+      kind: "issue",
+      facts: [],
+      mark: true,
+    }
+  );
 }
 
 async function applyGitHub(
@@ -218,6 +261,10 @@ async function applyGitHub(
   const { payload, pulls, fact, head } = deliveredPullFacts(delivery);
   if (pulls.length > 0)
     return ok(addressedPulls(pulls, event, payload, fact, head));
+  if (event === "issues" && payload !== null) {
+    const issue = githubIssueDelivery(payload);
+    if (issue !== null) return ok([issue]);
+  }
   if (issueEvent && !reread) return ok([]);
   const location = parsePartition(partition);
   if (!location.ok || location.value.kind !== "repository") return ok([]);
