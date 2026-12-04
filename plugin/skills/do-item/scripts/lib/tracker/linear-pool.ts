@@ -215,13 +215,19 @@ function names(user: unknown, name: string): boolean {
   );
 }
 
-/** Whether a history target carries any field `names` can match: a malformed one is an unreadable read, not a negative answer. */
-function hasIdentity(user: unknown): boolean {
+/**
+ * Whether `user` answers if it is the one `name` names: it matches, or every
+ * field `names` compares was read. A partial user that matches nothing is an
+ * unreadable read, not a negative answer.
+ */
+function answers(user: unknown, name: string): boolean {
   return (
-    isRecord(user) &&
-    ["id", "email", "displayName", "name"].some(
-      (k) => typeof user[k] === "string" && user[k] !== "",
-    )
+    names(user, name) ||
+    (isRecord(user) &&
+      ["id", "email", "displayName", "name"].every(
+        (k) => typeof user[k] === "string",
+      ) &&
+      user.id !== "")
   );
 }
 
@@ -345,7 +351,7 @@ export function assignedOperations(
         throw new AssignerUnknown(`issue ${key} is assigned to nobody`);
       const user = field(current, `issue ${key} assignee`);
       const who = assignee ?? user.id;
-      if (!hasIdentity(user) || typeof who !== "string" || who === "")
+      if (typeof who !== "string" || who === "" || !answers(user, who))
         throw new AssignmentError(
           `issue ${key}: its current assignee cannot be read`,
         );
@@ -356,7 +362,7 @@ export function assignedOperations(
       const latest = nodes
         .map((n, i) => {
           const node = field(n, `history of ${key}[${i}]`);
-          if (node.toAssignee !== null && !hasIdentity(node.toAssignee))
+          if (node.toAssignee !== null && !answers(node.toAssignee, who))
             throw new AssignmentError(
               `history of ${key}[${i}]: its assignment target cannot be read`,
             );

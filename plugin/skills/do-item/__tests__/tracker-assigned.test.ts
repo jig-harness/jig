@@ -125,7 +125,13 @@ describe("Linear adapter: assignment reads", () => {
   }
 
   it("types a missing or changed Linear assignment as a definite absence", async () => {
-    for (const assignee of [null, { id: "other", name: "Other" }]) {
+    const other = {
+      id: "other",
+      email: "other@example.invalid",
+      displayName: "other",
+      name: "Other",
+    };
+    for (const assignee of [null, other]) {
       const { t } = tracker(() => ({
         issue: { assignee, history: page([]) },
       }));
@@ -145,6 +151,37 @@ describe("Linear adapter: assignment reads", () => {
     await expect(malformed.t.assignedBy("ENG-4", "factory")).rejects.toThrow(
       "assignee: expected an object",
     );
+  });
+
+  it("reads a partial Linear user that matches nothing as unreadable", async () => {
+    const full = {
+      id: "u-f",
+      email: "factory@example.invalid",
+      displayName: "factory",
+      name: "Factory",
+    };
+    const partial = { id: "u1" };
+    for (const [assignee, target, refusal] of [
+      [partial, full, "its current assignee cannot be read"],
+      [full, partial, "its assignment target cannot be read"],
+    ] as const) {
+      const { t } = tracker(() => ({
+        issue: {
+          assignee,
+          history: page([
+            {
+              id: "h1",
+              createdAt: "2026-10-01T00:00:00Z",
+              toAssignee: target,
+              actor: null,
+            },
+          ]),
+        },
+      }));
+      const read = t.assignedBy("ENG-4", full.email);
+      await expect(read).rejects.toThrow(refusal);
+      await expect(read).rejects.not.toBeInstanceOf(AssignerUnknown);
+    }
   });
 
   it("filters by team, assignee and the states' names", async () => {
