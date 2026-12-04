@@ -28,6 +28,8 @@ import { type CallRecord, withLedgerWriter } from "../outbound/ledger.ts";
 import {
   createObservedPages,
   followingPage,
+  namedRepository,
+  type ObservedOptions,
   withObservedEvaluation,
 } from "../outbound/observed-pages.ts";
 import { traceGhRunner } from "../trace.ts";
@@ -173,7 +175,11 @@ afterEach(() => {
   rmSync(dir, { recursive: true, force: true });
 });
 
-function reader() {
+function reader(
+  extra: ObservedOptions = {},
+  repoScope: (ctx: ObservedOptions) => Promise<string | null> = async () =>
+    "scope",
+) {
   const ghCall = traceGhRunner<Run, Opts>(
     (argv) => github.answer(argv),
     () => 30,
@@ -193,12 +199,12 @@ function reader() {
     ghCall,
     defaultTimeoutSec: () => 30,
     cacheDir: () => (cacheOn ? dir : null),
-    repoScope: async () => "scope",
+    repoScope,
   });
   return (path: string) =>
     withLedgerWriter(
       (row) => rows.push(row),
-      () => ghObservedSlurp(path, { env: ENV }),
+      () => ghObservedSlurp(path, { env: ENV, ...extra }),
     );
 }
 
@@ -508,6 +514,167 @@ describe("observed paged reads", () => {
     });
 
     expect(github.sent).toHaveLength(2);
+  });
+});
+
+/** A run the fake sends in place of GitHub's answer: a failed transport. */
+const unreachable: Run = {
+  code: 1,
+  stdout: "",
+  stderr: "error connecting to api.github.com\n",
+  timedOut: false,
+  bufferExceeded: false,
+  spawnFailed: false,
+  stderrTail: "error connecting to api.github.com",
+};
+
+describe("guarding reads", () => {
+  it("revalidate every page with its kept ETag, so an unchanged listing is charged nothing", async () => {
+    github.lists.set(route(COMMENTS), items("c", 5));
+    await reader()(COMMENTS);
+    github.sent.length = 0;
+    rows.length = 0;
+    const guarding = reader({ guarding: true });
+    const first = await guarding(COMMENTS);
+    const second = await guarding(COMMENTS);
+    expect(json(first)).toEqual(github.slurped(COMMENTS));
+    expect(second).toEqual(first);
+    expect(github.sent).toHaveLength(8);
+    expect(github.sent.every((s) => s.ifNoneMatch !== null)).toBe(true);
+    expect(github.sent.every((s) => s.status === 304)).toBe(true);
+    expect(rows.reduce((n, r) => n + (r.cost ?? 0), 0)).toBe(0);
+    expect(rows.reduce((n, r) => n + (r.notModified ?? 0), 0)).toBe(8);
+  });
+
+  it("never take the evaluation's shared reading: each asks GitHub itself", async () => {
+    github.lists.set(route(COMMENTS), items("c", 3));
+    const observe = reader();
+    const guarding = reader({ guarding: true });
+    await withObservedEvaluation(async () => {
+      await observe(COMMENTS);
+      github.sent.length = 0;
+      // A comment lands after the evaluation's reading: the shared reading
+      // would miss it, a guarding read sees it.
+      github.lists.get(route(COMMENTS))?.push({ id: "c4" });
+      const guarded = await guarding(COMMENTS);
+      expect(json(guarded)).toEqual(github.slurped(COMMENTS));
+      expect(github.sent.length).toBeGreaterThan(0);
+      expect(github.sent.every((s) => s.ifNoneMatch !== null)).toBe(true);
+      github.sent.length = 0;
+      await Promise.all([guarding(COMMENTS), guarding(COMMENTS)]);
+      // Two guarding reads, each a walk of its own: two pages, the tail.
+      expect(github.sent).toHaveLength(6);
+    });
+  });
+
+  it("see a comment added on a new last page between two guarding reads", async () => {
+    github.lists.set(route(COMMENTS), items("c", 4));
+    const guarding = reader({ guarding: true });
+    const first = await guarding(COMMENTS);
+    expect(json(first)).toHaveLength(2);
+    github.sent.length = 0;
+    rows.length = 0;
+    github.lists.get(route(COMMENTS))?.push({ id: "c5" });
+    const second = await guarding(COMMENTS);
+    expect(json(second)).toEqual(github.slurped(COMMENTS));
+    expect(json(second)).toHaveLength(3);
+    // Both full pages are 304s; the tail probe finds the new page.
+    expect(github.sent.map((s) => s.status)).toEqual([304, 304, 200, 200]);
+    expect(rows.reduce((n, r) => n + (r.cost ?? 0), 0)).toBe(2);
+  });
+
+  it("fall back to the whole unconditional read on a 304 with no kept page", async () => {
+    github.lists.set(route(COMMENTS), items("c", 3));
+    let once = false;
+    github.override = (_url, inm) => {
+      if (once || inm !== null) return undefined;
+      once = true;
+      return {
+        code: 1,
+        stdout: 'HTTP/2.0 304 Not Modified\r\nEtag: "x"\r\n\r\n',
+        stderr: "gh: HTTP 304\n",
+        timedOut: false,
+        bufferExceeded: false,
+        spawnFailed: false,
+        stderrTail: "gh: HTTP 304",
+      };
+    };
+    const read = await reader({ guarding: true })(COMMENTS);
+    expect(read.code).toBe(0);
+    expect(json(read)).toEqual(github.slurped(COMMENTS));
+    // The page the 304 answered, then every page whole, with no ETag.
+    expect(github.sent.slice(1).every((s) => s.ifNoneMatch === null)).toBe(
+      true,
+    );
+  });
+
+  it("fall back to the whole unconditional read when a conditional page fails", async () => {
+    github.lists.set(route(COMMENTS), items("c", 5));
+    const guarding = reader({ guarding: true });
+    await guarding(COMMENTS);
+    github.lists.get(route(COMMENTS))?.push({ id: "c6" });
+    github.sent.length = 0;
+    let failed = false;
+    github.override = (url, inm) => {
+      if (failed || inm === null || !url.includes("page=2")) return undefined;
+      failed = true;
+      return unreachable;
+    };
+    const read = await guarding(COMMENTS);
+    expect(read.code).toBe(0);
+    expect(json(read)).toEqual(github.slurped(COMMENTS));
+    const whole = github.sent.slice(2);
+    expect(whole.length).toBeGreaterThan(0);
+    expect(whole.every((s) => s.ifNoneMatch === null)).toBe(true);
+  });
+
+  it("keep a path that names its repository under it, with no checkout to resolve", async () => {
+    github.lists.set(route(COMMENTS), items("c", 3));
+    const scopes: Array<string | undefined> = [];
+    const outside = reader({ guarding: true }, async (ctx) => {
+      scopes.push(ctx.repository);
+      return ctx.repository === undefined ? null : `named ${ctx.repository}`;
+    });
+    await outside(COMMENTS);
+    github.sent.length = 0;
+    await outside(COMMENTS);
+    expect(scopes).toEqual(["o/r", "o/r"]);
+    expect(github.sent.every((s) => s.status === 304)).toBe(true);
+    expect(namedRepository("repos/{owner}/{repo}/issues/7/comments")).toBe(
+      null,
+    );
+    expect(namedRepository("/repos/o/r/issues/7/comments")).toBe("o/r");
+  });
+
+  it("end when the caller's signal fires: the page under way is stopped and no whole read follows", async () => {
+    github.lists.set(route(COMMENTS), items("c", 5));
+    const controller = new AbortController();
+    const stopped: string[] = [];
+    const sent: string[][] = [];
+    const { ghObservedSlurp } = createObservedPages({
+      defaultTimeoutSec: () => 30,
+      cacheDir: () => dir,
+      repoScope: async () => "scope",
+      ghCall: async (argv, opts) => {
+        sent.push(argv);
+        opts?.onSpawn?.({ stop: () => stopped.push(argv.at(-1) ?? "") });
+        if (sent.length === 2) {
+          controller.abort();
+          return { ...unreachable, code: 143 };
+        }
+        return github.answer(argv);
+      },
+    });
+    const read = await ghObservedSlurp(COMMENTS, {
+      env: ENV,
+      guarding: true,
+      signal: controller.signal,
+    });
+    expect(read.code).not.toBe(0);
+    expect(read.aborted).toBe(true);
+    expect(stopped).toHaveLength(1);
+    expect(sent).toHaveLength(2);
+    expect(sent.some((argv) => argv.includes("--paginate"))).toBe(false);
   });
 });
 

@@ -607,7 +607,11 @@ export function createConditionalCache({
     ghCall,
     defaultTimeoutSec: ghCallTimeoutSeconds,
     cacheDir: ghCacheDir,
-    repoScope,
+    // A path that names its repository is kept under it, with no `git` read.
+    repoScope: (ctx) =>
+      ctx.repository === undefined
+        ? repoScope(ctx)
+        : Promise.resolve(namedScope(ctx, ctx.repository)),
   });
 
   return {
