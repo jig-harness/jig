@@ -1,21 +1,7 @@
 /**
- * A systemd job as systemd runs it: the unit file `jobFiles` in
- * `scheduler.ts` writes, with the drop-ins a host adds beside it
- * (`<unit>.d/*.conf`) applied. A host may replace the job's `ExecStart=` with
- * a wrapper that resolves a credential and then runs the same command, or add
- * `Environment=` lines; whoever runs the job's command outside systemd (the
- * wake waiter, `dispatch/lib/wake-tick.ts`) must run that wrapper, never the
- * base file's command alone.
- *
- * Only what a drop-in can do to the command and its environment is read:
- * `ExecStart=` (an empty one clears the list, as systemd reads it) and
- * `Environment=` (an empty one clears the variables). A drop-in that changes
- * the process another way (an environment file, a credential, a command run
- * before it, another user or directory), or writes the command in a form this
- * reader does not take (a variable, a specifier it does not know, a prefix
- * other than `-`), is `unsupported`, with the reason: a command that cannot be
- * reproduced is not replaced by a degraded one. `jig upgrade` rewrites the
- * base unit from `installed-job.ts`, which reads the base file alone.
+ * Apply the installed user service's drop-ins to its command and environment.
+ * A wake runs the operator's wrapper and file-backed credentials when it can
+ * preserve them, and leaves unsupported changes for the timer's own tick.
  */
 import { readFileSync } from "node:fs";
 import { homedir, userInfo } from "node:os";
@@ -38,6 +24,13 @@ export interface Specifiers {
   runtimeDir?: string;
 }
 
+/** A credential supplied by the manager to a transient user unit. */
+export interface FileCredential {
+  id: string;
+  directive: string;
+  source: string;
+}
+
 /** The job's command and environment as systemd runs them. */
 export interface EffectiveJob {
   command: string[];
@@ -46,6 +39,8 @@ export interface EffectiveJob {
   changed: boolean;
   /** Variables the base unit set that a drop-in cleared: a process that inherits more must not keep them. */
   unset: string[];
+  /** File-backed properties only a systemd service can apply. */
+  credentials?: FileCredential[];
 }
 
 /**
@@ -288,6 +283,53 @@ interface JobState {
   changed: boolean;
   /** Directives this reader does not reproduce that a drop-in set to a value, key to the drop-in that set it; a later empty assignment does not lift them. */
   active: Map<string, string>;
+  credentials?: Array<{ key: string; value: string; path: string }>;
+}
+
+const LOAD_CREDENTIAL = /^LoadCredential(?:Encrypted)?$/;
+// This spelling means the same thing in a file unit and on systemd-run's
+// property interface. Other spellings may depend on the original unit name,
+// credential store lookup, or the unit file parser.
+const CREDENTIAL_FILE = /^([A-Za-z0-9_.-]+):(\/[A-Za-z0-9_./-]+)$/;
+
+function credentialProperties(
+  credentials: NonNullable<JobState["credentials"]>,
+): Outcome<FileCredential[], "unsupported"> {
+  const properties: FileCredential[] = [];
+  const ids = new Set<string>();
+  for (const { key, value, path } of credentials) {
+    const [, id, source] = CREDENTIAL_FILE.exec(value) ?? [];
+    if (!id || !source || [".", "..", "--"].includes(id) || ids.has(id))
+      return failed(
+        "unsupported",
+        `the drop-in ${path}: ${key}= needs a unique credential name and a plain absolute file path for a systemd wake`,
+      );
+    ids.add(id);
+    properties.push({ id, directive: key, source });
+  }
+  return ok(properties);
+}
+
+/** A transient service has its own lifecycle, dependencies and output. */
+function transientRefusal(dropIns: readonly DropIn[]): string | null {
+  for (const { path, text } of dropIns)
+    for (const assignment of assignments(text))
+      if (changesTransientContext(assignment))
+        return `the drop-in ${path}: ${assignment.key}= is unsupported for a transient service`;
+  return null;
+}
+
+function changesTransientContext({
+  section,
+  key,
+  value,
+}: ReturnType<typeof assignments>[number]): boolean {
+  if (section === "Unit")
+    return !["Description", "Documentation"].includes(key);
+  if (section !== "Service" || value === "" || !REPRODUCED.has(key))
+    return false;
+  if (key === "Type") return value !== "oneshot";
+  return !["ExecStart", "Environment"].includes(key);
 }
 
 /** An `Environment=` value's variables set in `state`; the reason it is not reproducible. */
@@ -315,6 +357,35 @@ function applyEnvironment(
   return null;
 }
 
+/** An empty ExecStart= clears earlier commands before the wrapper is assigned. */
+function applyExecStart(
+  state: JobState,
+  value: string,
+  specifiers: Specifiers,
+): string | null {
+  state.changed = true;
+  if (value === "") {
+    state.commands = [];
+    return null;
+  }
+  const argv = execWords(value, specifiers);
+  if (!argv.ok) return argv.failure.reason;
+  state.commands.push(argv.value);
+  return null;
+}
+
+function rememberUnsupported(
+  active: JobState["active"],
+  key: string,
+  value: string,
+  path: string,
+): void {
+  // An empty list clears earlier entries, while an empty scalar keeps its
+  // earlier value. An empty capability bounding set restricts to nothing.
+  if (value !== "" || EMPTY_RESTRICTS.has(key)) active.set(key, path);
+  else if (RESETTABLE.test(key)) active.delete(key);
+}
+
 /** One `[Service]` assignment of the drop-in at `path` applied to `state`; the reason it is not reproducible. */
 function applyAssignment(
   state: JobState,
@@ -323,21 +394,31 @@ function applyAssignment(
   specifiers: Specifiers,
 ): string | null {
   const { key, value } = assignment;
-  if (unreproduced(key)) {
-    // An empty assignment clears a list, is ignored by a scalar (which keeps its earlier value) and, for a bounding set, restricts to nothing.
-    if (value !== "" || EMPTY_RESTRICTS.has(key)) state.active.set(key, path);
-    else if (RESETTABLE.test(key)) state.active.delete(key);
-  } else if (key === "Environment")
-    return applyEnvironment(state, value, specifiers);
-  else if (key === "ExecStart") {
-    state.changed = true;
-    if (value === "") state.commands = [];
-    else {
-      const argv = execWords(value, specifiers);
-      if (!argv.ok) return argv.failure.reason;
-      state.commands.push(argv.value);
-    }
+  if (state.credentials !== undefined && LOAD_CREDENTIAL.test(key)) {
+    // LoadCredential and LoadCredentialEncrypted share one ordered list.
+    if (value === "") state.credentials.length = 0;
+    else state.credentials.push({ key, value, path });
+    return null;
   }
+  if (unreproduced(key)) rememberUnsupported(state.active, key, value, path);
+  else if (key === "Environment")
+    return applyEnvironment(state, value, specifiers);
+  else if (key === "ExecStart") return applyExecStart(state, value, specifiers);
+  return null;
+}
+
+/** The reason an assignment cannot be applied, including its source file. */
+function applyDropIns(
+  state: JobState,
+  dropIns: readonly DropIn[],
+  specifiers: Specifiers,
+): string | null {
+  for (const { path, text } of dropIns)
+    for (const assignment of assignments(text)) {
+      if (assignment.section !== "Service") continue;
+      const reason = applyAssignment(state, assignment, path, specifiers);
+      if (reason !== null) return `the drop-in ${path}: ${reason}`;
+    }
   return null;
 }
 
@@ -350,25 +431,17 @@ export function effectiveJob(
   base: { command: string[]; env: Record<string, string> },
   dropIns: readonly DropIn[],
   specifiers: Specifiers,
+  options: { systemdCredentials?: boolean } = {},
 ): Outcome<EffectiveJob, "unsupported"> {
   const state: JobState = {
     commands: [base.command],
     env: { ...base.env },
     changed: false,
     active: new Map(),
+    ...(options.systemdCredentials ? { credentials: [] } : {}),
   };
-  for (const dropIn of dropIns)
-    for (const assignment of assignments(dropIn.text)) {
-      if (assignment.section !== "Service") continue;
-      const reason = applyAssignment(
-        state,
-        assignment,
-        dropIn.path,
-        specifiers,
-      );
-      if (reason !== null)
-        return failed("unsupported", `the drop-in ${dropIn.path}: ${reason}`);
-    }
+  const unsupported = applyDropIns(state, dropIns, specifiers);
+  if (unsupported !== null) return failed("unsupported", unsupported);
   const [active] = state.active;
   if (active !== undefined)
     return failed(
@@ -385,7 +458,20 @@ export function effectiveJob(
     );
   const { env, changed } = state;
   const unset = Object.keys(base.env).filter((name) => !(name in env));
-  return ok({ command, env, changed, unset });
+  if (state.credentials === undefined)
+    return ok({ command, env, changed, unset });
+  const credentials = credentialProperties(state.credentials);
+  if (!credentials.ok) return credentials;
+  const refusal =
+    credentials.value.length > 0 ? transientRefusal(dropIns) : null;
+  if (refusal !== null) return failed("unsupported", refusal);
+  return ok({
+    command,
+    env,
+    changed,
+    unset,
+    ...(credentials.value.length > 0 ? { credentials: credentials.value } : {}),
+  });
 }
 
 /**
