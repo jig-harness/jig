@@ -1,11 +1,11 @@
 ---
 title: "ADR-0016: An optional hub serves hosts that keep authority"
 type: adr
-status: approved
-description: "Jig adds an optional shared control plane, the hub: a portable core behind small ports, its state partitioned per repository and per host, run by a process adapter (Bun and SQLite, in a container under its own OS user on a machine that runs sessions) and then a Cloudflare adapter, fed by the forge's and the tracker's signed webhooks with coalesced reads, a re-validation of active targets and an hourly reconciliation sweep, the only reader of the forge and the tracker for enrolled dispatchers, and a change feed that wakes dispatchers instead of their polling, and drives too where their polling proves to matter; hosts confirm every fact that gates a write on the forge at use and pin the hub's identity at enrollment; building it waits on a week's measurement of what hosts spend; it puts claims with leases in front of the forge and tracker claims, notices a stopped host, serves one view of every host and may offer work; no level of use requires it, hosts keep authority and their own credentials, and a hub that is down returns its hosts to dispatching alone"
+status: amended
+description: "Jig adds an optional shared control plane, the hub: a portable core behind small ports, its state partitioned per repository and per host, run by a process adapter (Bun and SQLite, in a container under its own OS user on a machine that runs sessions) and then a Cloudflare adapter, fed by the forge's and the tracker's signed webhooks with coalesced reads, a re-validation of active targets and an hourly reconciliation sweep, the only reader of the forge and the tracker for enrolled dispatchers, and a change feed that wakes dispatchers and drive passes instead of their polling; hosts confirm every fact that gates a write on the forge at use and pin the hub's identity at enrollment; building it waits on a week's measurement of what hosts spend; it puts claims with leases in front of the forge and tracker claims, notices a stopped host, serves one view of every host and may offer work; no level of use requires it, hosts keep authority and their own credentials, and a hub that is down returns its hosts to dispatching alone"
 lifecycle: permanent
-version: "1.4"
-last_updated: 2026-11-29
+version: "1.5"
+last_updated: 2026-12-04
 owner: maintainers
 decision_date: 2026-11-17
 supersedes: ~
@@ -15,7 +15,7 @@ tags: [adr, records, dispatcher, hub, control-plane]
 
 # ADR-0016: An optional hub serves hosts that keep authority
 
-**Status:** Approved · **Date:** 2026-11-17 · **Deciders:** Jig's maintainers through pull-request review
+**Status:** Amended · **Date:** 2026-11-17 · **Deciders:** Jig's maintainers through pull-request review
 
 ## Context
 
@@ -161,10 +161,11 @@ units off the webhook listener's event loop.
   drive pass from the forge with its host's credentials and conditional
   requests. It passes signals, not data;
   without a hub they poll as they do today. Its value is mainly the
-  dispatchers', which use it from the first wave. Drive passes join it
-  only if the measurement before the first wave shows drive polling is at
-  least 15% of the busiest shared credential's spend; below that they keep
-  polling.
+  dispatchers', which use it from the first wave. Drive passes join it in
+  the first wave too, whatever drive polling's share of the busiest shared
+  credential's spend: the measurement before the first wave tracks that
+  share, and each host reports the polls its drive passes did not make
+  ([Amendments](#amendments)).
 - While its hub answers, an enrolled dispatcher reads the hub's world view
   and makes no forge or tracker read of its own but a fence's read-back
   and the check, at use, of a fact that gates a write.
@@ -413,3 +414,22 @@ token or comment text; the change feed's contract suite holds its cursor
 and resync rules; and the storage contract suite holds every adapter's
 implementation of the storage port. That no hub code path edits a host's record or ends a
 host's session is review's to hold.
+
+## Amendments
+
+### 2026-12-04 · Drive passes join the change feed whatever their share (v1.5)
+
+Touches the Decision's change feed. Drive passes wait on the change feed
+from the first wave, whatever drive polling's share of the busiest shared
+credential's spend. The measurement before the first wave still records
+that share, as a number to track rather than a condition of the step.
+While its wait is held on the feed, a drive pass makes no forge call until
+its pull request moves, reads only the kinds that moved, and polls as
+without a hub when the feed does not answer. Each host counts the polls
+its drive passes did not make, per repository and day, against the
+drive's base poll interval, and sends the count in its `report` to a hub
+that accepts it, so the saving is measured on the hosts' ledgers apart
+from the hub's own spend.
+
+The drive-pr status probe's tests hold it against a fake hub and with no
+hub ([design/control-plane.md § The change feed](../../design/control-plane.md#the-change-feed)).

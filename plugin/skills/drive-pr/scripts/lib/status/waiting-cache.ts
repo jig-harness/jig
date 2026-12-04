@@ -7,6 +7,7 @@ import {
 } from "../gh-conditional.ts";
 import type { EvaluateContext, StatusReport } from "./evaluate.ts";
 import { type Clock, systemClock } from "../../../../../shared/clock.ts";
+import type { ChangeKind } from "../../../../../hub/core/change-kinds.ts";
 
 export function waitingChecksMaxAgeMs(
   raw = process.env.AWAIT_ROUND_CHECKS_MAX_AGE ?? "300",
@@ -30,13 +31,36 @@ type WaitingContext = Pick<
   "pr" | "owner" | "repo" | "localHead" | "helperTimeoutSec"
 >;
 
+/**
+ * What a wake from the hub's change feed (`hub-wait.ts`) lets the next
+ * waiting read skip: the kept pull document, and the kinds that moved since
+ * it was read. A kind that did not move is not read again.
+ */
+export interface KeptSignals {
+  head: string;
+  pullBody: string;
+  moved: ReadonlySet<ChangeKind>;
+}
+
 /** The injectable reader lets tests drive changes without sharing real cache state. */
 export interface WaitingCacheDependencies extends Pick<Clock, "now"> {
   enabled(): boolean;
-  signals(ctx: WaitingContext): Promise<Signals | null>;
+  signals(ctx: WaitingContext, kept?: KeptSignals): Promise<Signals | null>;
 }
 
-async function readSignals(ctx: WaitingContext): Promise<Signals | null> {
+/** The detectors, one per group of kinds. */
+export interface SignalReads {
+  /** The open pull document and its head; null when it is not one. */
+  pull(ctx: WaitingContext): Promise<{ head: string; pullBody: string } | null>;
+  /** Whether the issue comments are unchanged. */
+  comments(ctx: WaitingContext): Promise<boolean>;
+  /** Whether the check runs and statuses on `head` are unchanged. */
+  checks(head: string): Promise<boolean>;
+}
+
+async function readPull(
+  ctx: WaitingContext,
+): Promise<{ head: string; pullBody: string } | null> {
   const pull = await ghConditionalGet(
     `repos/${ctx.owner}/${ctx.repo}/pulls/${ctx.pr}`,
     {
@@ -66,21 +90,54 @@ async function readSignals(ctx: WaitingContext): Promise<Signals | null> {
     !/^[0-9a-f]{40,64}$/.test(head)
   )
     return null;
+  return { head, pullBody: pull.body };
+}
+
+const ghSignalReads: SignalReads = {
+  pull: readPull,
+  async comments(ctx) {
+    const comments = await ghConditionalProbe(
+      `repos/${ctx.owner}/${ctx.repo}/issues/${ctx.pr}/comments?per_page=100`,
+      {
+        timeoutSec: ctx.helperTimeoutSec,
+        caller: "evaluate-waiting",
+      },
+    );
+    return comments.ok && !comments.changed;
+  },
+  checks: checkSignalsUnchanged,
+};
+
+/** The pull document's kinds: a push, the state and the labels. */
+const PULL_KINDS: readonly ChangeKind[] = ["head", "state", "labels"];
+
+/**
+ * Read the detectors. After a wake from the feed (`kept`), only the groups
+ * whose kinds moved are read; the others stand as the feed says. A moved
+ * review has no detector, so it reads every group and never reuses. When
+ * the feed woke the read and the pull document was not read again, reuse
+ * rests on the comments and checks probes and the local head alone; that
+ * is safe because a reused observation is only ever a wait, never a final
+ * verdict.
+ */
+export async function readSignals(
+  ctx: WaitingContext,
+  kept?: KeptSignals,
+  reads: SignalReads = ghSignalReads,
+): Promise<Signals | null> {
+  const reviews = kept?.moved.has("reviews") === true;
+  const wants = (kinds: readonly ChangeKind[]) =>
+    kept === undefined || reviews || kinds.some((kind) => kept.moved.has(kind));
+  const pull =
+    kept === undefined || wants(PULL_KINDS)
+      ? await reads.pull(ctx)
+      : { head: kept.head, pullBody: kept.pullBody };
+  if (pull === null) return null;
   // Prime BEFORE the authoritative evaluation. A sticky edit can release a
   // stranded in-progress reviewer even when its check-run has not changed.
-  const comments = await ghConditionalProbe(
-    `repos/${ctx.owner}/${ctx.repo}/issues/${ctx.pr}/comments?per_page=100`,
-    {
-      timeoutSec: ctx.helperTimeoutSec,
-      caller: "evaluate-waiting",
-    },
-  );
-  const unchanged = await checkSignalsUnchanged(head);
-  return {
-    head,
-    pullBody: pull.body,
-    unchanged: unchanged && comments.ok && !comments.changed,
-  };
+  const comments = wants(["comments"]) ? await reads.comments(ctx) : true;
+  const checks = wants(["checks"]) ? await reads.checks(pull.head) : true;
+  return { ...pull, unchanged: !reviews && comments && checks };
 }
 
 /** Per invocation, never persisted: another process cannot advance this baseline. */
@@ -92,6 +149,8 @@ export class WaitingEvaluationCache {
     localHead: string;
     identity: string;
   } | null = null;
+  /** The kinds the feed said moved before the next evaluation; null when it did not wake it. */
+  private moved: ReadonlySet<ChangeKind> | null = null;
 
   private readonly maxAgeMs: number;
   private readonly deps: WaitingCacheDependencies;
@@ -108,20 +167,39 @@ export class WaitingEvaluationCache {
     this.deps = deps;
   }
 
+  /** The next evaluation follows a wake from the change feed that named `moved`; null for one the feed did not ask for. */
+  wokenBy(moved: readonly ChangeKind[] | null): void {
+    this.moved = moved === null ? null : new Set(moved);
+  }
+
+  /** What the wake before this read lets it skip, once: the kept observation of the same pull request and the kinds that moved. */
+  private takeKept(identity: string): KeptSignals | undefined {
+    const moved = this.moved;
+    this.moved = null;
+    const previous = this.waiting;
+    if (moved === null || previous?.identity !== identity) return undefined;
+    return {
+      head: previous.report.apiHead,
+      pullBody: previous.pullBody,
+      moved,
+    };
+  }
+
   async evaluate(
     ctx: WaitingContext,
     report: StatusReport,
     authoritative: () => Promise<number>,
   ): Promise<number> {
+    const identity = JSON.stringify([ctx.owner, ctx.repo, ctx.pr]);
+    const kept = this.takeKept(identity);
     if (this.maxAgeMs === 0 || !this.deps.enabled()) {
       this.waiting = null;
       return authoritative();
     }
-    const identity = JSON.stringify([ctx.owner, ctx.repo, ctx.pr]);
     // Age counts from when the evidence was gathered, not from when it is stored.
     const observedAt = this.deps.now();
-    const signals = await this.deps.signals(ctx);
     const previous = this.waiting;
+    const signals = await this.deps.signals(ctx, kept);
     if (
       previous &&
       signals?.unchanged &&

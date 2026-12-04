@@ -482,6 +482,13 @@ A completed neutral check titled `Review did not complete` stops
 the drive with [`REVIEWER_FAILED`](../../protocol/drive-exits.md) if the
 reviewer has no review of that head.
 
+On a machine enrolled in a [hub](../../hub/README.md), a drive waiting for
+its reviewer or for GitHub to show its push waits on the hub's change feed
+instead of polling: it reads GitHub only when the hub says the pull request
+moved, and then only what moved, or once the wait reaches
+`review.reviewer_poll_max_seconds`. When the hub does not answer, the drive
+polls one interval later and goes on polling as without a hub.
+
 ### The background time limit
 
 None of the limits above bounds the whole drive, but the harness that starts

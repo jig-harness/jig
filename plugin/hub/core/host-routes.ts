@@ -18,6 +18,7 @@ import {
 import {
   asObject,
   CREDENTIAL_MS,
+  DRIVE_POLLS_CAPABILITY,
   readHello,
   readReport,
   REPORT_BYTES,
@@ -109,6 +110,7 @@ async function hello({
     host: auth.host,
     capabilities: [
       "report-v1",
+      DRIVE_POLLS_CAPABILITY,
       ...(readWorld ? ["read-v1"] : []),
       ...(changes ? ["changes-v1"] : []),
     ],
