@@ -3096,6 +3096,14 @@ make, use the entry's term instead.
   something to answer or a time limit passes, then answers; the client sends
   the next one at once. It waits for news without polling and passes every
   proxy and *tunnel*, which is why the *change feed* uses it.
+- **Change log** — the *hub*'s record, per partition, of each time a
+  target's version grew and which kinds moved, numbered in order. The
+  *change feed* answers from it; it keeps 24 hours, so a subscriber away
+  longer is asked to *resync*.
+- **Cursor** — the token a *change feed* answer hands its subscriber,
+  saying how far into each *change log* it has read and what it subscribed
+  to. The subscriber sends it back unread on its next call; the hub signs
+  it, so it cannot be forged or used by another host.
 - **Resynchronization (resync)** — what the *change feed* asks of a
   subscriber whose cursor cannot say everything that moved: a first call, a
   cursor that expired, or a subscription the cursor did not cover yet. The

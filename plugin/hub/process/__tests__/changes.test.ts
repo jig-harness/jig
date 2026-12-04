@@ -77,6 +77,7 @@ test("the host listener's connections outlast a held call's deadline", () => {
 
 test("a client that goes away stops the unit its held call runs in", async () => {
   const stopped = Promise.withResolvers<string>();
+  const reached = Promise.withResolvers<void>();
   const server = new AbortController();
   const started = startListener(
     fakePorts(),
@@ -90,6 +91,7 @@ test("a client that goes away stops the unit its held call runs in", async () =>
             stopped.resolve("aborted");
             resolve(ok({ status: 200, headers: {}, body: "{}" }));
           });
+          reached.resolve();
         }),
     },
     server.signal,
@@ -102,7 +104,15 @@ test("a client that goes away stops the unit its held call runs in", async () =>
       body: "{}",
       signal: client.signal,
     }).catch(() => "gone");
-    await new Promise((resume) => setTimeout(resume, 100));
+    // The handler is holding the call before the client goes away.
+    let reachTimer: ReturnType<typeof setTimeout> | undefined;
+    const unreached = new Promise<string>((resolve) => {
+      reachTimer = setTimeout(() => resolve("never reached"), 5_000);
+    });
+    expect(
+      await Promise.race([reached.promise.then(() => "held"), unreached]),
+    ).toBe("held");
+    clearTimeout(reachTimer);
     client.abort();
     expect(await call).toBe("gone");
     let timer: ReturnType<typeof setTimeout> | undefined;
