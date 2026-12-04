@@ -36,7 +36,13 @@
  * A `304` is GitHub's confirmation that the page is current, so a walk
  * answered by `304`s is as fresh as one answered by `200`s. What is not fresh
  * is the evaluation's shared reading: a read that guards a write, a resolve
- * or an announcement does not take it (it reads with its own `gh api` call).
+ * or an announcement (`guarding`) never takes it, nor any answer another
+ * read got. It walks the pages itself, each revalidated with GitHub in this
+ * call, so its freshness comes from GitHub's `304` or `200`.
+ *
+ * A path that names its repository (`repos/<owner>/<name>/…`) is kept under
+ * that repository, the host and the credential, with no local `git` read, so
+ * a reader outside any checkout revalidates what it read too.
  */
 import { AsyncLocalStorage } from "node:async_hooks";
 import { createHash } from "node:crypto";
@@ -69,6 +75,8 @@ export interface ObservedRun {
   pagesRead?: number;
   /** The failure of a read the forge client or this reader refused to go on with. */
   held?: OutboundFailure;
+  /** The caller's signal ended the read (`ObservedOptions.signal`). */
+  aborted?: true;
 }
 
 /** How far a walk got: the pages kept, and whether more lie past `PAGE_CAP`. */
@@ -91,6 +99,26 @@ export interface ObservedOptions {
   caller?: string;
   /** The caller's error-output handling, kept for the whole read it falls back to. */
   stderr?: "pipe" | "inherit" | "ignore";
+  /**
+   * A read that guards a write, a resolve or an announcement: it walks the
+   * pages itself, never taking the evaluation's shared reading or another
+   * read's answer. Its pages are still asked with their kept ETags.
+   */
+  guarding?: boolean;
+  /** The repository the path names (`owner/name`); derived from the path when left out. */
+  repository?: string;
+  /**
+   * Ends the read: a page or whole read under way is stopped, and none
+   * starts after it fires. The answer is then a failure (`aborted`).
+   */
+  signal?: AbortSignal;
+}
+
+/** A child the transport hands over as it starts, so the read can end it. */
+interface SpawnedRead {
+  stop(): unknown;
+  /** Resolves when this child is no longer able to service a cancellation. */
+  exited?: Promise<void>;
 }
 
 type GhCall<R extends ObservedRun> = (
@@ -101,6 +129,7 @@ type GhCall<R extends ObservedRun> = (
     timeoutSec?: number;
     pagedWholeSec?: number;
     stderr?: "pipe" | "inherit" | "ignore";
+    onSpawn?: (handle: SpawnedRead) => void;
   },
 ) => Promise<R>;
 
@@ -288,6 +317,58 @@ function overCap(path: string): ObservedRun {
   };
 }
 
+/** A read the caller's signal ended. */
+function aborted(path: string, pagesRead?: number): ObservedRun {
+  const reason = `gh api ${path}: aborted by the caller`;
+  return {
+    code: 130,
+    stdout: "",
+    stderr: `${reason}\n`,
+    timedOut: false,
+    bufferExceeded: false,
+    spawnFailed: false,
+    stderrTail: reason,
+    aborted: true,
+    ...(pagesRead === undefined ? {} : { pagesRead }),
+  };
+}
+
+/** The repository a path names itself (`repos/<owner>/<name>/…`), or null for `{owner}/{repo}`. */
+export function namedRepository(path: string): string | null {
+  const m = /^\/?repos\/([^/{}?\s]+)\/([^/{}?\s]+)\//.exec(path);
+  return m === null ? null : `${m[1]}/${m[2]}`;
+}
+
+/**
+ * Run `call` with the transport's `onSpawn` stopping the child when
+ * `signal` fires; without a signal, `call` runs as it is.
+ */
+async function stoppable<T>(
+  signal: AbortSignal | undefined,
+  call: (onSpawn?: (handle: SpawnedRead) => void) => Promise<T>,
+): Promise<T> {
+  if (signal === undefined) return call();
+  // A paged whole read may start one child per page: each gets its own stop.
+  const stops: Array<() => void> = [];
+  try {
+    return await call((handle) => {
+      const stop = () => void handle.stop();
+      stops.push(stop);
+      if (signal.aborted) stop();
+      else signal.addEventListener("abort", stop, { once: true });
+      // A paged transport can start and finish several children before its
+      // enclosing read completes. Do not leave their stop callbacks armed:
+      // their process identifiers may have been reused by a later abort.
+      void handle.exited?.then(
+        () => signal.removeEventListener("abort", stop),
+        () => signal.removeEventListener("abort", stop),
+      );
+    });
+  } finally {
+    for (const stop of stops) signal.removeEventListener("abort", stop);
+  }
+}
+
 /** Bind observed reads to a conditional-request cache and its process transport. */
 export function createObservedPages<R extends ObservedRun>(
   deps: ObservedDeps<R>,
@@ -310,15 +391,23 @@ export function createObservedPages<R extends ObservedRun>(
     ctx: ObservedOptions,
     left: number | undefined,
   ): Promise<PageAnswer | null> {
-    const r = await ghCall(
-      [
-        "api",
-        "-i",
-        ...(etag ? ["-H", `If-None-Match: ${etag}`] : []),
-        ...(ctx.caller ? ["-H", `X-Drive-Pr-Caller: ${ctx.caller}`] : []),
-        url,
-      ],
-      definedFields({ cwd: ctx.cwd, env: ctx.env, timeoutSec: left }),
+    if (ctx.signal?.aborted) return null;
+    const r = await stoppable(ctx.signal, (onSpawn) =>
+      ghCall(
+        [
+          "api",
+          "-i",
+          ...(etag ? ["-H", `If-None-Match: ${etag}`] : []),
+          ...(ctx.caller ? ["-H", `X-Drive-Pr-Caller: ${ctx.caller}`] : []),
+          url,
+        ],
+        definedFields({
+          cwd: ctx.cwd,
+          env: ctx.env,
+          timeoutSec: left,
+          onSpawn,
+        }),
+      ),
     );
     if (r.timedOut || r.bufferExceeded || r.spawnFailed)
       return rejectedPage(r, "transport did not complete");
@@ -381,6 +470,7 @@ export function createObservedPages<R extends ObservedRun>(
       const held = byUrl.get(at);
       const answer =
         left === 0 ? null : await readPage(at, validator(at), ctx, left);
+      if (ctx.signal?.aborted) return "failed";
       // A live last page already established that nothing follows it.
       if (answer === null) return probing && lastLive ? "done" : "failed";
       const fresh = answer.status === 200 ? answer : null;
@@ -467,23 +557,30 @@ export function createObservedPages<R extends ObservedRun>(
     startMs: number,
     walked = 0,
   ): Promise<ObservedRun> {
+    if (ctx.signal?.aborted)
+      return aborted(path, walked > 0 ? walked : undefined);
     const left = leftSec(ctx, startMs);
     if (left === 0) return spent(path, walked > 0 ? walked : undefined);
-    const opts = definedFields({
-      cwd: ctx.cwd,
-      env: ctx.env,
-      stderr: ctx.stderr,
-      timeoutSec: left,
-      pagedWholeSec:
-        left !== undefined && left > deps.defaultTimeoutSec()
-          ? left
-          : undefined,
-    });
     const args = ["api", "--paginate", "--slurp", path];
-    const result =
-      Object.keys(opts).length === 0
-        ? await ghCall(args)
-        : await ghCall(args, opts);
+    const result = await stoppable(ctx.signal, (onSpawn) => {
+      const opts = definedFields({
+        cwd: ctx.cwd,
+        env: ctx.env,
+        stderr: ctx.stderr,
+        timeoutSec: left,
+        pagedWholeSec:
+          left !== undefined && left > deps.defaultTimeoutSec()
+            ? left
+            : undefined,
+        onSpawn,
+      });
+      return Object.keys(opts).length === 0 ? ghCall(args) : ghCall(args, opts);
+    });
+    if (ctx.signal?.aborted)
+      return aborted(
+        path,
+        Math.max(walked, result.pagesRead ?? 0) || undefined,
+      );
     return result.code === 0 || walked <= (result.pagesRead ?? 0)
       ? result
       : { ...result, pagesRead: walked };
@@ -533,9 +630,9 @@ export function createObservedPages<R extends ObservedRun>(
     path: string,
     ctx: ObservedOptions = {},
   ): Promise<ObservedRun> {
-    ctx = { ...ctx, timeoutSec: ctx.timeoutSec ?? deps.defaultTimeoutSec() };
+    ctx = completed(path, ctx, deps.defaultTimeoutSec());
     const reads = evaluation.getStore();
-    if (reads === undefined) return read(path, ctx);
+    if (reads === undefined || ctx.guarding === true) return read(path, ctx);
     const startMs = currentMs();
     const remaining = leftSec(ctx, startMs);
     const scopeCtx =
@@ -571,6 +668,20 @@ function memoKey(path: string, scope: string): string {
   return createHash("sha256")
     .update([scope, path].join("\n--\n"))
     .digest("hex");
+}
+
+/** The caller's options with the read's deadline and the repository its path names filled in. */
+function completed(
+  path: string,
+  ctx: ObservedOptions,
+  defaultSec: number,
+): ObservedOptions {
+  const named = ctx.repository ?? namedRepository(path);
+  return {
+    ...ctx,
+    timeoutSec: ctx.timeoutSec ?? defaultSec,
+    ...(named === null ? {} : { repository: named }),
+  };
 }
 
 /** A shared reading, waited on no longer than this caller's own budget. */

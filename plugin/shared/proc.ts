@@ -223,6 +223,8 @@ export function writeChildInput(
 export interface RunOptions {
   /** Seconds before the child is killed. Omit for no deadline. */
   timeoutSec?: number;
+  /** Stops the child (and its process group when it has one) when aborted. */
+  signal?: AbortSignal;
   /**
    * On a paged `gh api` read, seconds the whole read may take when that is
    * longer than one call's deadline, which each page then keeps.
@@ -631,6 +633,7 @@ function runProcess(argv: string[], opts: RunOptions): Promise<RunResult> {
     const settle = (code: number, extraErr?: string) =>
       windows.finish(() => {
         clearProcessTimers(timers);
+        opts.signal?.removeEventListener("abort", stopOnAbort);
         // Untracked here rather than on 'close', because `settle` is also the
         // deadline's own exit path — which fires while the group may still be
         // dying. A stale pgid in the set would have a later cancellation signal
@@ -662,6 +665,9 @@ function runProcess(argv: string[], opts: RunOptions): Promise<RunResult> {
     //
     const signalTree = (sig: NodeJS.Signals) =>
       windows.signal(child, detached, sig);
+    const stopOnAbort = () => signalTree("SIGTERM");
+    if (opts.signal?.aborted) stopOnAbort();
+    else opts.signal?.addEventListener("abort", stopOnAbort, { once: true });
 
     armProcessDeadline(
       child,
