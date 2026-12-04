@@ -37,6 +37,7 @@ interface Hello {
   knownIncarnation: boolean;
   acknowledgement: number;
   repositories: string[];
+  capabilities: string[];
   credential?: string;
   expiresAt?: number;
 }
@@ -49,6 +50,13 @@ export interface HubTick {
 
 function validRevision(value: unknown): value is number {
   return typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
+}
+
+/** The capabilities a hello answer names; one that names none accepts only the first report kinds. */
+function capabilitiesOf(value: unknown): string[] {
+  return Array.isArray(value)
+    ? value.filter((name: unknown): name is string => typeof name === "string")
+    : [];
 }
 
 function readHello(body: unknown): Hello | null {
@@ -67,8 +75,9 @@ function readHello(body: unknown): Hello | null {
     credential,
     expiresAt,
   } = body;
+  const capabilities = capabilitiesOf(body.capabilities);
   if (credential === undefined && expiresAt === undefined)
-    return { knownIncarnation, acknowledgement, repositories };
+    return { knownIncarnation, acknowledgement, repositories, capabilities };
   if (
     typeof credential !== "string" ||
     credential.length === 0 ||
@@ -80,6 +89,7 @@ function readHello(body: unknown): Hello | null {
     knownIncarnation,
     acknowledgement,
     repositories,
+    capabilities,
     credential,
     expiresAt,
   };

@@ -143,6 +143,14 @@ export function readHello(input: Record<string, unknown>): HelloRequest | null {
   return { ...scope, version, releaseAt, incarnation, capabilities };
 }
 
+/**
+ * The report kind that carries the polls a host's drive passes did not make
+ * while the change feed held their wait, one record per repository and day.
+ */
+export const DRIVE_POLLS_KIND = "drive-polls-saved";
+/** The capability a hub's `hello` answer names when it accepts that kind. */
+export const DRIVE_POLLS_CAPABILITY = "report-drive-polls-v1";
+
 const REPORT_KINDS = new Set([
   "line",
   "receipt",
@@ -151,6 +159,7 @@ const REPORT_KINDS = new Set([
   "pickup-progress",
   "drive-ledger",
   "correspondence",
+  DRIVE_POLLS_KIND,
 ]);
 
 function readRecord(value: unknown): ReportRecord | null {

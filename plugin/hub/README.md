@@ -105,6 +105,25 @@ call always fits beside 31 drive passes. Every other call refuses the watch
 credential. A call whose client disconnects frees its place at once.
 Answers are signed like every other host-protocol answer.
 
+A drive pass on an enrolled host uses that watch credential while it
+waits for its reviewer or for the forge to show a push: in place of its
+sleep between polls it holds a `changes` call for its own pull request
+(a 20-second hold, a 25-second deadline) and reads the forge only when the
+answer says the pull request moved — re-reading only the kinds that moved
+where its waiting cache can reuse the report it held, and reading in full
+otherwise. When a
+call fails it polls one interval later and waits as without a hub for a
+minute. Each host counts the polls its drive passes did not make, per
+repository and the UTC day each would have happened in. The count is
+taken against the drive's base poll
+interval (`--interval`, 30 seconds for the driver): a wait the hub held
+for 105 seconds counts the three polls that interval would have made, less
+the one it ends with, not what the backoff without a hub would have made.
+Its `report` sends the counts as
+`drive-polls-saved` records (`{day, polls}`, keyed by the day) to a hub
+whose `hello` answer names `report-drive-polls-v1`; a hub on an earlier
+release is never sent one.
+
 ## Enrolling a dispatcher
 
 On the hub, run `jig hub status` as its OS user and give the joining
