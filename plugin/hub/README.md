@@ -84,6 +84,9 @@ hub started again: a restore from its enrollment backup rebuilds the change
 tables, so it always starts a new log. A file-system snapshot of the whole
 database put back in place keeps the old log, and is detected only while
 that log is behind the cursor.
+A cursor this hub can no longer read, such as one longer than it accepts
+or one from the release before an upgrade, also gets `cursor-expired`; a
+string that is no cursor at all is refused with 400 `invalid-cursor`.
 Anything the call subscribes to that the cursor did not cover gets
 `subscription-added`: a repository, a queue the host's scope gained, a
 target, or a kind of a target. An answer with `more: true` has more to

@@ -463,7 +463,8 @@ async function holding(ports: HubPorts, count: number): Promise<void> {
             holder: "probe",
             kind: "host",
             now: ports.clock.now(),
-            until: ports.clock.now() + 1_000,
+            // Expired as it is taken, so the probe never counts against a real call.
+            until: ports.clock.now(),
             cap: count,
             watchCap: count,
           },
