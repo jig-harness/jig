@@ -115,7 +115,7 @@ export interface ObservedOptions {
 }
 
 /** A child the transport hands over as it starts, so the read can end it. */
-export interface SpawnedRead {
+interface SpawnedRead {
   stop(): unknown;
 }
 
@@ -618,12 +618,7 @@ export function createObservedPages<R extends ObservedRun>(
     path: string,
     ctx: ObservedOptions = {},
   ): Promise<ObservedRun> {
-    const named = ctx.repository ?? namedRepository(path);
-    ctx = {
-      ...ctx,
-      timeoutSec: ctx.timeoutSec ?? deps.defaultTimeoutSec(),
-      ...(named === null ? {} : { repository: named }),
-    };
+    ctx = completed(path, ctx, deps.defaultTimeoutSec());
     const reads = evaluation.getStore();
     if (reads === undefined || ctx.guarding === true) return read(path, ctx);
     const startMs = currentMs();
@@ -661,6 +656,20 @@ function memoKey(path: string, scope: string): string {
   return createHash("sha256")
     .update([scope, path].join("\n--\n"))
     .digest("hex");
+}
+
+/** The caller's options with the read's deadline and the repository its path names filled in. */
+function completed(
+  path: string,
+  ctx: ObservedOptions,
+  defaultSec: number,
+): ObservedOptions {
+  const named = ctx.repository ?? namedRepository(path);
+  return {
+    ...ctx,
+    timeoutSec: ctx.timeoutSec ?? defaultSec,
+    ...(named === null ? {} : { repository: named }),
+  };
 }
 
 /** A shared reading, waited on no longer than this caller's own budget. */

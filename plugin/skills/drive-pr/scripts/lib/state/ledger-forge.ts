@@ -71,12 +71,17 @@ export async function forge(
   });
   if (stop !== undefined) signal?.removeEventListener("abort", stop);
   if (r.code === 0) return { ok: true, stdout: r.stdout };
-  const tail = r.stderr.trim().split("\n").at(-1) ?? "";
   return {
     ok: false,
-    why: `gh exited ${r.code}${tail === "" ? "" : `: ${tail}`}`,
+    why: exitWhy(r),
     ...(r.held !== undefined || r.spawnFailed ? { unsent: true } : {}),
   };
+}
+
+/** Why a forge call failed: its exit and last error line. */
+function exitWhy(r: { code: number; stderr: string }): string {
+  const tail = r.stderr.trim().split("\n").at(-1) ?? "";
+  return `gh exited ${r.code}${tail === "" ? "" : `: ${tail}`}`;
 }
 
 /**
@@ -98,12 +103,9 @@ async function commentListing(
   );
   const after = abortReason(signal);
   if (after !== null) return { ok: false, why: after };
-  if (r.code === 0) return { ok: true, stdout: r.stdout };
-  const tail = r.stderr.trim().split("\n").at(-1) ?? "";
-  return {
-    ok: false,
-    why: `gh exited ${r.code}${tail === "" ? "" : `: ${tail}`}`,
-  };
+  return r.code === 0
+    ? { ok: true, stdout: r.stdout }
+    : { ok: false, why: exitWhy(r) };
 }
 
 /** `text` as JSON, or `undefined` when it is not. */
