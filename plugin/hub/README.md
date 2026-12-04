@@ -57,14 +57,30 @@ answer of `304 Not Modified` costs no request of the primary rate limit):
 | Target | Facts | Requests | GraphQL points |
 | --- | --- | --- | --- |
 | Repository | `slug` and `defaultBranch`; `openPulls`; `openIssues`, its open GitHub issues, pull requests left out (null when its open issues and open pull requests together pass 300, since GitHub's issue listing counts both); `recentMerges`, the ones merged in the closed-work retention (7 days) among the 100 closed pull requests updated last; either is null when its listing fails for a reason other than a rate limit or a refused credential, and the rest of the read stands | 1 for the repository, 1 per 100 open pull requests, 1 per 100 open issues and pull requests together (at most 3), 1 for the closed pull requests | 0 |
-| Pull request | Its header (title, state, head, draft, mergeability, merge and its time, creation time, author, body, base branch and head, head branch and repository), `labels`, each check run, status and review, and each conversation comment (`comment:<id>`: author, the author's association, body, times), which carry the drive ledgers and follow-up markers; `commentsHeld` is false for one with more comments than its 500 facts hold, and then none are kept, not even from a comment's webhook | 1 for the header, 1 per 100 of each of check runs, labels, statuses, reviews and conversation comments; for an active one also 1 per 100 review comments | 0; for an active one 1 per 50 review threads |
+| Pull request | Its header (title, state, head, draft, mergeability, null while GitHub computes it, merge and its time, creation and update time, link, author, body, base branch and head, head branch and repository), `labels`, each check run (with its link and suite), status (with its link) and review, each conversation comment (`comment:<id>`: author, the author's association, body, times, link), which carry the drive ledgers and follow-up markers, and its details: each review thread with whether it is resolved, its thread inventory, and the issues it closes (`closing`); `commentsHeld` is false for one with more comments than its 500 facts hold, and then none are kept, not even from a comment's webhook | 1 for the header, 1 per 100 of each of check runs, labels, statuses, reviews and conversation comments; for an active one also 1 per 100 review comments | 1 per 50 review threads for its details, read on every read of an active one, and of another one when the copy holds no thread inventory yet or a REST resource moved; 0 otherwise |
 | GitHub issue | Title, state, body, creation time, `labels` and `assignees`; a transferred one is closed | 1 | 0 |
 
 The configuration file on the default branch is not kept: reading a file
 needs the Contents permission, which the App is never given, so a host
-reads its own. A pull request merged while it was not open in the copy is
-found by the repository read and read once for its comments; after that,
-its comments move only by their webhooks.
+reads it in its own clone. A pull request opened, closed or reopened marks
+the repository to be read again, so its open pull requests and recent
+merges follow the event. A pull request merged while it was not open in
+the copy is found by the repository read and read once for its comments;
+after that, its comments move only by their webhooks.
+
+An enrolled dispatcher's tick reads through the hub which repository each
+checkout is and the forge's part of its observe phase: the open pull
+requests with their drive ledgers, the merges with their follow-up markers,
+and what the pickup arms, adoption and work links read of them. It asks
+each pull request within its freshness bound (10 minutes for one whose
+drive may run or be armed, 75 for the rest), and reads the forge itself,
+for the whole of that part, when the hub does not hold one in full. Its
+configuration file it reads in its clone after fetching the default
+branch, the forge's login with its own credential, and its tracker queues
+on the tracker, as without a hub: the copy does not hold what the tracker
+adapters' queue reads return (the issue fields, types and board status of
+a GitHub Issues queue, a Linear queue's relations, parents and labels),
+and keeps no Jira queue.
 
 An enrolled host can wait for something to move with `POST /v1/changes`
 when `hello` advertises `changes-v1`: the

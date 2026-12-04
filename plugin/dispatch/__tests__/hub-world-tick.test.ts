@@ -9,17 +9,10 @@
  * real one does.
  */
 import { afterEach, describe, expect, it } from "bun:test";
-import { createHash, generateKeyPairSync, sign } from "node:crypto";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts";
 import { currentIso, currentMs } from "../../shared/time.ts";
-import {
-  KEY_HEADER,
-  NONCE_HEADER,
-  SIGNATURE_HEADER,
-  signedBody,
-} from "../../hub/core/host-wire.ts";
 import type { HubReadTarget } from "../lib/hub-tick.ts";
 import { hubWorldView } from "../lib/hub-world.ts";
 import type { WorldView } from "../lib/world-view.ts";
@@ -34,6 +27,12 @@ import {
   type World,
   world,
 } from "./fixtures.ts";
+import {
+  fromCopy,
+  heldCopy,
+  publishConfig,
+  signedHub,
+} from "./hub-copy-fixture.ts";
 import { account, dispatchState, machineFile } from "./launch-fixtures.ts";
 import { withOrigin } from "./pickup-fixtures.ts";
 
@@ -74,12 +73,7 @@ function fixture(): World {
   w.setIssues([assignedIssue(12, "factory-bot", [])]);
   w.setAssigner(12, "maintainer", "WRITE");
   withOrigin(w);
-  // The checkout names the forge's repository it is, as `gh repo set-default` records it.
-  const named = Bun.spawnSync(
-    ["git", "-C", w.repo, "config", "remote.origin.gh-resolved", SLUG],
-    { env: w.env, stdout: "pipe", stderr: "pipe" },
-  );
-  expectSpawnExit(named, 0, "git config");
+  publishConfig(w, CONFIG);
   return w;
 }
 
@@ -87,87 +81,16 @@ function fixture(): World {
 const planned = (receipt: TickReceipt | undefined) =>
   (receipt?.repos[0]?.actions ?? []).map((a) => [a.stage, a.target, a.reason]);
 
-/** How the fake hub answers a call other than `hello`. */
+/** How the fake hub answers a `read`: from the fixture's copy, its repository spelled `slug`, or by failing as a hub stopping would. */
 type Answering = "serve" | "fail-reads";
 
-/**
- * A hub that signs its answers: `hello` serves reads, `read` holds the
- * fixture's repository facts (its name `slug`) confirmed now (or fails, as a hub stopping
- * would), `report` acknowledges. `requests` lists the paths it was called on.
- */
-function fakeHub(answering: Answering, slug = SLUG) {
-  const identity = generateKeyPairSync("ed25519");
-  const fingerprint = createHash("sha256")
-    .update(identity.publicKey.export({ type: "spki", format: "der" }))
-    .digest("hex");
-  const requests: string[] = [];
-  const signed = (request: Request, status: number, value: unknown) => {
-    const body = JSON.stringify(value);
-    const nonce = request.headers.get(NONCE_HEADER) ?? "";
-    return new Response(body, {
-      status,
-      headers: {
-        [KEY_HEADER]: identity.publicKey
-          .export({ type: "spki", format: "der" })
-          .toString("base64url"),
-        [SIGNATURE_HEADER]: sign(
-          null,
-          Buffer.from(signedBody(nonce, status, body)),
-          identity.privateKey,
-        ).toString("base64url"),
-      },
-    });
-  };
-  const fact = (value: unknown) => ({
-    value,
-    version: currentMs(),
-    copiedAt: currentMs(),
-    confirmedAt: currentMs(),
-  });
-  const server = Bun.serve({
-    port: 0,
-    hostname: "127.0.0.1",
-    async fetch(request) {
-      const path = new URL(request.url).pathname;
-      requests.push(path);
-      if (path === "/v1/hello")
-        return signed(request, 200, {
-          repositories: [SLUG],
-          capabilities: ["report-v1", "read-v1"],
-          knownIncarnation: false,
-          acknowledgement: 0,
-        });
-      if (path === "/v1/read" && answering === "fail-reads")
-        return signed(request, 503, {
-          error: { code: "unavailable", reason: "the hub is stopping" },
-        });
-      if (path === "/v1/read")
-        return signed(request, 200, {
-          targets: [
-            {
-              target: "repo",
-              kind: "repo",
-              open: false,
-              departed: false,
-              copiedAt: currentMs(),
-              confirmedAt: currentMs(),
-              facts: {
-                slug: fact(slug),
-                defaultBranch: fact("main"),
-              },
-            },
-          ],
-        });
-      // A report is acknowledged up to its last record.
-      const page = (await request.json()) as {
-        records?: { revision: number }[];
-      };
-      return signed(request, 200, {
-        acknowledgement: page.records?.at(-1)?.revision ?? 0,
-      });
-    },
-  });
-  return { server, fingerprint, requests };
+/** A hub over `w`'s copy that answers its reads as `answering` says. */
+function fakeHub(w: World, answering: Answering, slug = SLUG) {
+  const copy = heldCopy(w);
+  const repo = copy.get("repo");
+  if (repo !== undefined)
+    repo.facts.slug = { ...(repo.facts.slug as object), value: slug };
+  return signedHub(answering === "serve" ? fromCopy(copy) : () => null);
 }
 
 /** Enroll the fixture's host with `hub`: its machine file names it, its credentials are held. */
@@ -225,7 +148,7 @@ describe("an enrolled tick's world view", () => {
       "followup PR #5",
     ]);
     const w = fixture();
-    const hub = fakeHub("serve");
+    const hub = fakeHub(w, "serve");
     try {
       enroll(w, hub.server.url.origin, hub.fingerprint);
       const receipt = await tick(w);
@@ -241,7 +164,7 @@ describe("an enrolled tick's world view", () => {
   it("takes which repository a checkout is from the hub's copy", async () => {
     const w = fixture();
     // The copy spells the name as the forge does; the checkout's remote spells it in lower case.
-    const hub = fakeHub("serve", "Example-Org/Example-Repo");
+    const hub = fakeHub(w, "serve", "Example-Org/Example-Repo");
     try {
       enroll(w, hub.server.url.origin, hub.fingerprint);
       const receipt = await tick(w);
@@ -255,7 +178,7 @@ describe("an enrolled tick's world view", () => {
   it("plans the same when the hub stops answering mid-tick, and notes it on the receipt", async () => {
     const direct = await directPlan();
     const w = fixture();
-    const hub = fakeHub("fail-reads");
+    const hub = fakeHub(w, "fail-reads");
     try {
       enroll(w, hub.server.url.origin, hub.fingerprint);
       const receipt = await tick(w);

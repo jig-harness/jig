@@ -203,6 +203,77 @@ describe("defaultBranchSetting", () => {
   });
 });
 
+/**
+ * A clone of a repository whose remote's URL names `example-org/example-repo`
+ * on the forge, Git reaching it at a local origin whose `main` holds
+ * `committed` as `.config/jig.yaml`; `commit` adds a commit to that origin the
+ * clone has not fetched.
+ */
+function forgeClone(committed: string | null) {
+  const origin = clone(committed);
+  const dir = mkdtempSync(join(tmpdir(), "jig-repo-command-"));
+  dirs.push(dir);
+  const forge = "https://github.com/example-org/example-repo.git";
+  git(dir, "init", "-q", "-b", "main");
+  git(dir, "remote", "add", "origin", forge);
+  git(dir, "config", `url.${origin}.insteadOf`, forge);
+  git(dir, "fetch", "-q", "origin");
+  return {
+    dir,
+    origin,
+    commit(text: string) {
+      writeFileSync(join(origin, ".config", "jig.yaml"), text);
+      git(origin, "commit", "-q", "-am", "change");
+    },
+  };
+}
+
+const REPO = "example-org/example-repo";
+
+describe("fetchedBranchFile", () => {
+  it("reads the file as the remote's branch holds it now, not as last fetched", async () => {
+    const { dir, commit } = forgeClone("a: 1\n");
+    commit("a: 2\n");
+    expect(
+      await runner(["fetched", dir, REPO, "main", ".config/jig.yaml"]),
+    ).toEqual({ ok: true, value: "a: 2\n" });
+  });
+
+  it("is null when the branch holds no such file", async () => {
+    const { dir } = forgeClone(null);
+    expect(
+      await runner(["fetched", dir, REPO, "main", ".config/jig.yaml"]),
+    ).toEqual({ ok: true, value: null });
+  });
+
+  it("does not read a clone whose remote names another repository", async () => {
+    const { dir } = forgeClone("a: 1\n");
+    const out = await runner([
+      "fetched",
+      dir,
+      "example-org/other-repo",
+      "main",
+      ".config/jig.yaml",
+    ]);
+    expect(out.ok).toBe(false);
+    expect(out.failure.reason).toContain("does not name");
+  });
+
+  it("does not fall back to the copy fetched last when the fetch fails", async () => {
+    const { dir, origin } = forgeClone("a: 1\n");
+    rmSync(origin, { recursive: true, force: true });
+    const out = await runner([
+      "fetched",
+      dir,
+      REPO,
+      "main",
+      ".config/jig.yaml",
+    ]);
+    expect(out.ok).toBe(false);
+    expect(out.failure.reason).toContain("could not be fetched");
+  });
+});
+
 describe("defaultBranchSettings", () => {
   it("reads several fields from one default-branch read, unset ones as null", async () => {
     const dir = clone(

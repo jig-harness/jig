@@ -27,6 +27,7 @@ import { join } from "node:path";
 import { registerCleanup } from "./cleanup.ts";
 import { OVERLAY_RELPATH, isMapping, jigHome } from "./config-layers.ts";
 import { remoteName } from "./consumer.ts";
+import { repoOfRemote } from "./outbound/github-scope.ts";
 import { attempt, failed, ok, type Outcome } from "./outcome.ts";
 import { git, gitIdentityEnv, run } from "./proc.ts";
 import { REPO_COMMAND_MAX_OUTPUT_BYTES } from "./repo-commands.ts";
@@ -263,6 +264,105 @@ async function defaultBranchConfig(
       `${OVERLAY_RELPATH} on ${ref} does not parse: ${oneLine(error instanceof Error ? error.message : String(error))}`,
     );
   }
+}
+
+/**
+ * One file as the forge's branch `branch` of `repository` (`owner/name`)
+ * holds it now, read in the clone at `root` after fetching that branch from
+ * the clone's remote: its text, or `null` when the branch has no such file.
+ * Unlike `defaultBranchConfig`, a remote that names another repository, a
+ * fetch that fails, or one that leaves the remote-tracking branch at another
+ * commit than the one fetched, is `unreadable` rather than the copy fetched
+ * last, so a caller can read the file elsewhere instead of reading an old
+ * one.
+ */
+export async function fetchedBranchFile(
+  root: string,
+  repository: string,
+  branch: string,
+  relpath: string,
+  timeoutSec = FETCH_TIMEOUT_SEC,
+): Promise<Outcome<string | null, "unreadable">> {
+  const remote = remoteOf(root);
+  if (!remote.ok) return remote;
+  const options = readOptions({}, timeoutSec);
+  // The remote's URL as configured: a rewrite for transport (`insteadOf`) does not rename the repository.
+  const url = await git(
+    [
+      "-C",
+      root,
+      ...GIT_READ_FLAGS,
+      "config",
+      "--get",
+      `remote.${remote.value}.url`,
+    ],
+    options,
+  );
+  if (
+    url.code !== 0 ||
+    repoOfRemote(url.stdout)?.toLowerCase() !== repository.toLowerCase()
+  )
+    return failed(
+      "unreadable",
+      `the clone's remote ${remote.value} does not name ${repository}`,
+    );
+  const fetched = await git(
+    [
+      "-C",
+      root,
+      ...GIT_READ_FLAGS,
+      "fetch",
+      "--quiet",
+      "--no-tags",
+      remote.value,
+      `refs/heads/${branch}`,
+    ],
+    options,
+  );
+  if (fetched.code !== 0)
+    return failed(
+      "unreadable",
+      `${branch} could not be fetched: ${oneLine(fetched.stderrTail || fetched.stderr)}`,
+    );
+  const commit = async (ref: string) =>
+    (
+      await git(
+        [
+          "-C",
+          root,
+          ...GIT_READ_FLAGS,
+          "rev-parse",
+          "--verify",
+          "--quiet",
+          `${ref}^{commit}`,
+        ],
+        options,
+      )
+    ).stdout.trim();
+  const [head, tracking] = await Promise.all([
+    commit("FETCH_HEAD"),
+    commit(`refs/remotes/${remote.value}/${branch}`),
+  ]);
+  if (head === "" || head !== tracking)
+    return failed(
+      "unreadable",
+      `${remote.value}/${branch} does not name the commit just fetched`,
+    );
+  const show = await git(
+    ["-C", root, ...GIT_READ_FLAGS, "show", `${head}:${relpath}`],
+    options,
+  );
+  if (
+    show.code !== 0 &&
+    /does not exist|exists on disk, but not in/.test(show.stderr)
+  )
+    return ok(null);
+  if (show.code !== 0)
+    return failed(
+      "unreadable",
+      `${relpath} on ${branch} could not be read: ${oneLine(show.stderrTail || show.stderr)}`,
+    );
+  return ok(show.stdout);
 }
 
 /**
