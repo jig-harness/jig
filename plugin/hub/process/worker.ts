@@ -8,6 +8,7 @@
 import { parentPort, workerData } from "node:worker_threads";
 import { systemClock } from "../../shared/clock.ts";
 import { Defect, failed } from "../../shared/outcome.ts";
+import { signalingStorage } from "../core/change-wait.ts";
 import type { HubPorts } from "../core/ports.ts";
 import { runUnit } from "../core/unit.ts";
 import { createStorage } from "../storage/storage.ts";
@@ -35,8 +36,15 @@ else {
   const sqlite = opened.value;
   const unsupported = (what: string) =>
     failed("unavailable", `a job's run cannot ${what} from the worker`);
+  // A bump the worker commits wakes the calls the serve process holds.
+  const changes = {
+    moved: (partitions: readonly string[]) =>
+      post({ kind: "moved", partitions }),
+    wait: async () => "elapsed" as const,
+  };
   const ports: HubPorts = {
-    storage: createStorage(sqlite.db, sqlite),
+    storage: signalingStorage(createStorage(sqlite.db, sqlite), changes),
+    changes,
     clock: systemClock,
     observability: processObservability(),
     serving: { serve: async () => unsupported("serve") },

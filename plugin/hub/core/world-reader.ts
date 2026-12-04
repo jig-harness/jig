@@ -430,6 +430,13 @@ export function worldReader(
       const threads = await readThreads(context, repository, number);
       if (!threads.ok) return threads;
       for (const thread of threads.value) keepNewest(facts, thread);
+      // Review comments have no facts of their own: this one moves with them,
+      // whatever else moved in the same read.
+      facts.set("reviewComments", {
+        fact: "reviewComments",
+        value: restFingerprint(family.items.comments),
+        version: ports.clock.now(),
+      });
       facts.set("threadInventory", {
         fact: "threadInventory",
         value: fingerprint,

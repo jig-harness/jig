@@ -48,6 +48,7 @@ import {
   worldRates,
   worldTargets,
 } from "./schema.ts";
+import { bumpStatements } from "./change-log.ts";
 import { isTime, LISTED, MOST, refuse, writeWorldImpl } from "./world-write.ts";
 
 import {
@@ -300,8 +301,9 @@ const readDriveReportsImpl = implement(
 
 const removeUnsweptImpl = implement(
   removeUnswept,
-  (db, partition, { scope, before }) => {
-    if (!isTime(before)) return refuse(removeUnswept.name, "before is no time");
+  (db, partition, { scope, before, now }) => {
+    if (!isTime(before) || !isTime(now))
+      return refuse(removeUnswept.name, "before and now must be times");
     const unswept = and(
       eq(worldTargets.partition, partition),
       eq(worldTargets.kind, "linear"),
@@ -366,12 +368,18 @@ const removeUnsweptImpl = implement(
       .where(unswept)
       .returning({ target: worldTargets.target })
       .prepare();
+    const bumps = bumpStatements(db, partition, now);
     return ok({
-      statements: [tombstones, facts, targets],
+      statements: [tombstones, facts, targets, ...bumps.statements],
       run: () => {
         tombstones.run();
         facts.run();
-        return { removed: targets.all().map((row) => row.target) };
+        const removed = targets.all().map((row) => row.target);
+        // Each departure the sweep found bumps its issue's version.
+        const bumped = removed.filter((target) =>
+          bumps.bump(target, ["state"]),
+        ).length;
+        return { removed, bumped };
       },
     });
   },

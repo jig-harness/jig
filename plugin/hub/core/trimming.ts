@@ -141,6 +141,19 @@ const RETENTION_RULES: readonly RetentionRule[] = [
     column: "window_at",
     keepMs: RETENTION.worldRate,
   },
+  {
+    table: "change_log",
+    column: "at",
+    keepMs: RETENTION.changeLog,
+  },
+  // A held call's row is released when it is answered; one never released
+  // stops counting at its deadline and goes with the next trim.
+  {
+    table: "change_holds",
+    column: "until_at",
+    keepMs: 0,
+    partitionKind: "host",
+  },
 ];
 
 /** The trimming job's name. */

@@ -89,14 +89,15 @@ export type IssuePlace = "served" | "elsewhere" | "unnamed";
  *   `receivedAt` and after every version cleared, or by a read begun since.
  *   The returning placement is bounded by that same time: a delivery's
  *   needs a version after it, a read must have begun since. That time never
- *   moves back.
+ *   moves back. A departure that cleared held facts bumps the issue's
+ *   version with `state` (`bumped` 1).
  * - `unnamed` and held: admitted with its body, since naming no queue says
  *   nothing of a move.
  */
 export const admitIssueDelivery = operation<
   DeliveryInput & { readonly issue: string; readonly place: IssuePlace },
   | { readonly admission: "filtered" }
-  | (Admitted & { readonly departure: boolean })
+  | (Admitted & { readonly departure: boolean; readonly bumped?: number })
 >("admitIssueDelivery", "change");
 
 /** Records in the directory that `deliveryId` was admitted; a held id is ignored. */

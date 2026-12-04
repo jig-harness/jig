@@ -9,6 +9,7 @@
  * implementation (`plugin/hub/storage/world-operations.ts`) holds the
  * statements behind each.
  */
+import type { ChangeKind } from "./change-kinds.ts";
 import type { JsonValue } from "./operations.ts";
 import { operation } from "./storage.ts";
 import type { GitHubReadHint } from "./webhook-operations.ts";
@@ -68,6 +69,11 @@ export interface TargetWrite {
   readonly forHead?: string;
   /** Where a tracker issue is, when this write says. */
   readonly placement?: Placement;
+  /**
+   * Kinds that moved whether or not a fact the copy keeps did: a comment
+   * on the pull request, whose text the hub keeps no copy of.
+   */
+  readonly moved?: readonly ChangeKind[];
 }
 
 /** One delivery's body row, applied or not. */
@@ -98,6 +104,10 @@ export interface DeliveryKey {
  * read, read by one begun no earlier than that time. A newer placement the
  * departure still bounds marks the target. It then takes no fact as old as
  * the departure. `changed` lists, per target, the facts whose value moved.
+ * A pull request or tracker issue whose facts moved, or whose write names
+ * `moved` kinds, has its version bumped in the partition's change log in
+ * the same transaction (`change-kinds.ts` says which kind each fact is);
+ * `bumped` counts those bumps.
  */
 export const writeWorld = operation<
   {
@@ -112,6 +122,7 @@ export const writeWorld = operation<
       readonly facts: readonly string[];
     }[];
     readonly conflicts: readonly string[];
+    readonly bumped: number;
   }
 >("writeWorld", "change");
 
@@ -235,11 +246,17 @@ export const readDriveReports = operation<
 /**
  * Departs the tracker issues of team `scope` the sweep did not read since
  * `before`, keeping a tombstone against late deliveries. Issues reached
- * by a concurrent write or owed a read stay; `removed` names the departures.
+ * by a concurrent write or owed a read stay; `removed` names the departures,
+ * each of which bumps its issue's version with `state` (`bumped` counts them).
  */
 export const removeUnswept = operation<
-  { readonly scope: string; readonly before: number },
-  { readonly removed: readonly string[] }
+  {
+    readonly scope: string;
+    readonly before: number;
+    /** When the departures commit, which their bumps are stamped with. */
+    readonly now: number;
+  },
+  { readonly removed: readonly string[]; readonly bumped: number }
 >("removeUnswept", "change");
 
 /** One fact of the copy. */
