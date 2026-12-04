@@ -19,6 +19,7 @@ import { readNext } from "./next-owner.ts";
 import { readKeptReport } from "./closing-report-store.ts";
 import { type SeenEnd, settleUnreported } from "./end-report.ts";
 import { readTranscriptCopy } from "./transcript-copy.ts";
+import { openCodeDiagnosticPath } from "./opencode-diagnostic.ts";
 import { DRIVE_EXIT } from "../../skills/drive-pr/scripts/lib/status/terminal-states.ts";
 import { failureText } from "./text.ts";
 import {
@@ -131,6 +132,7 @@ export async function logEnded(
           next: readNext(current.result_next),
           report: readKeptReport(current.report),
         };
+        const diagnostic = openCodeDiagnosticPath(record.id, ctx.root);
         const row = {
           ...endedRow(
             fresh,
@@ -140,6 +142,7 @@ export async function logEnded(
             ctx.about?.(targetOf(record)),
           ),
           ...transcriptField(record.id, fresh.report !== null, ctx.root),
+          ...(diagnostic === null ? {} : { diagnostic }),
         };
         writeRecord({ ...record, endedAt }, ctx.root);
         insertRow(db, row);
