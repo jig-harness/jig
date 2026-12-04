@@ -404,6 +404,13 @@ changes are marked **Breaking** and say what a consumer changes.
 - M0's skill-invocation fallback gate recognizes generated-file exemption banners
   within the first 5 lines after a leading frontmatter block of any length.
 
+## [0.364.1] - 2026-12-04
+
+### Fixed
+
+- Reassigning a child of a served epic no longer interrupts the dispatch queue. The child's status and dependencies still count toward the epic's plan, and its assignment is read only from its own assignee's queue.
+- A dispatcher wake can load a file-backed systemd credential and run the installed wrapper for the requested repository. The dispatcher health check reports configurations that prevent waking.
+
 ## [0.364.0] - 2026-12-04
 
 ### Added
@@ -12898,7 +12905,8 @@ warns.**
 - First packaged release of the `resolve-review-comments` skill, installed per
   worktree from a pinned release.
 
-[Unreleased]: https://github.com/jig-harness/jig/compare/v0.364.0...HEAD
+[Unreleased]: https://github.com/jig-harness/jig/compare/v0.364.1...HEAD
+[0.364.1]: https://github.com/jig-harness/jig/compare/v0.364.0...v0.364.1
 [0.364.0]: https://github.com/jig-harness/jig/compare/v0.363.1...v0.364.0
 [0.363.1]: https://github.com/jig-harness/jig/compare/v0.363.0...v0.363.1
 [0.363.0]: https://github.com/jig-harness/jig/compare/v0.362.2...v0.363.0
