@@ -187,7 +187,9 @@ export function readChangesRequest(
 }
 
 const upper = (queues: readonly string[]) =>
-  [...new Set(queues.map((queue) => queue.toUpperCase()))].sort();
+  [...new Set(queues.map((queue) => queue.toUpperCase()))].sort((left, right) =>
+    left.localeCompare(right),
+  );
 
 /** Whether the host's approved scope covers `target`. */
 export function inScope(target: TargetSubscription, auth: Authorized): boolean {
