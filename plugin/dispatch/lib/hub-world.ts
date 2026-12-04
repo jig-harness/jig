@@ -25,7 +25,7 @@
  * (`TickReceipt.hub`): the tick plans from the same facts either way.
  */
 import { ok } from "../../shared/outcome.ts";
-import { originRepo } from "../../shared/outbound/github-scope.ts";
+import { originRepo, repoOfName } from "../../shared/outbound/github-scope.ts";
 import { currentMs } from "../../shared/time.ts";
 import { HUB_READ_TARGETS, type HubHeld, type HubTick } from "./hub-tick.ts";
 import { FRESHNESS_BOUND_MS, type Fact, type WorldView } from "./world-view.ts";
@@ -91,7 +91,8 @@ export function hubWorldView(
   direct: WorldView,
   hub: Pick<HubTick, "read">,
   paths: readonly string[],
-  slugOf: (path: string) => string | null = originRepo,
+  slugOf: (path: string) => string | null = (path) =>
+    repoOfName(process.env.GH_REPO) ?? originRepo(path),
 ): WorldView {
   let repositories: Map<string, Promise<RepositoryFacts | null>> | undefined;
   const repository = (slug: string) => {

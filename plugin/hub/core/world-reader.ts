@@ -178,7 +178,9 @@ function withComments(
   replaces: string[],
   version: number,
 ): OutboundOutcome<void> {
-  if (facts.size > MAX_TARGET_FACTS)
+  // Reserve the marker before accepting the other facts: every pull write
+  // carries it, even when no conversation comment fits in the copy.
+  if (facts.size >= MAX_TARGET_FACTS)
     return tooMany("the hub's pull request read exceeded its fact cap");
   const comments: FactWrite[] = [];
   for (const row of reading.family.items.issueComments) {

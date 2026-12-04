@@ -561,7 +561,14 @@ test("an issue read answered with another repository's issue finds it gone", asy
     {
       clock: { now: () => now },
       outbound: {
-        call: async () => ok({ body, status: 200, notModified: false }),
+        call: async (_context, request) =>
+          request.path === `/repos/${repository}`
+            ? ok({
+                body: { full_name: repository, default_branch: "main" },
+                status: 200,
+                notModified: false,
+              })
+            : ok({ body, status: 200, notModified: false }),
       },
     },
     [],

@@ -49,6 +49,7 @@ dispatch:
 const STAGES = ["rearm", "pickup", "followup"];
 
 let current: World | null = null;
+const recentMergeAt = currentIso();
 afterEach(() => {
   current?.close();
   current = null;
@@ -68,7 +69,7 @@ function fixture(): World {
   w.setPrs("open", [openPr(7, "feature/7"), openPr(8, "feature/8")]);
   w.setComments(7, [ledgerComment(701, running)]);
   w.setComments(8, [ledgerComment(801, stoppedLedger(8, undefined))]);
-  w.setPrs("merged", [mergedPr(5, "feature/5", "2026-10-31T00:00:00Z")]);
+  w.setPrs("merged", [mergedPr(5, "feature/5", recentMergeAt)]);
   w.setComments(5, []);
   w.setIssues([assignedIssue(12, "factory-bot", [])]);
   w.setAssigner(12, "maintainer", "WRITE");

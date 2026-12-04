@@ -15,7 +15,7 @@
  * | --- | --- | --- |
  * | The repository (`GET /repos/{r}`) | 1 | 0 |
  * | Its open issues and pull requests, 100 a page | 1 a page, at most 3 | 0 |
- * | Its recently updated closed pull requests, one page of 100 | 1 | 0 |
+ * | Its recently updated closed pull requests, through the retention boundary | 1 a page, at most 3 | 0 |
  * | One GitHub issue (`GET /repos/{r}/issues/{n}`) | 1 | 0 |
  */
 import { ok } from "../../shared/outcome.ts";
@@ -148,7 +148,7 @@ async function openIssues(
 }
 
 /**
- * The pull requests merged among the 100 closed ones updated last, and
+ * The pull requests merged among the recently updated closed ones, and
  * merged inside the closed-work retention (`RETENTION.closedWorkFacts`): a
  * write for each, marked to be read when first discovered so its comments
  * (and the follow-up markers in them) are held, and the `recentMerges`
@@ -162,18 +162,18 @@ async function recentMerges(
   repository: string,
   version: number,
 ): Promise<Listing> {
-  const answer = await reads.rest(
+  const answer = await reads.pages(
     context,
     repository,
     `/repos/${repository}/pulls?state=closed&sort=updated&direction=desc&per_page=100`,
+    undefined,
+    ISSUE_PAGES,
   );
   if (!answer.ok) return answer;
-  if (!Array.isArray(answer.value.body))
-    return invalid("the hub's closed pull request page lacks its list");
   const writes: TargetWrite[] = [];
   const numbers: number[] = [];
   const since = version - RETENTION.closedWorkFacts;
-  for (const item of answer.value.body) {
+  for (const item of answer.value.items) {
     const pull = record(item);
     const number = pull?.number;
     const mergedAt = sourceVersion(pull?.merged_at);
@@ -215,6 +215,9 @@ type Listing = OutboundOutcome<{
  * read, which waits before it asks again.
  */
 function heldListing(listing: Listing, fact: string, version: number): Listing {
+  // A malformed response is not a temporary absence of an inventory.  Keep
+  // it observable so a schema change cannot quietly erase a queue.
+  if (!listing.ok && listing.failure.code === "invalid") return listing;
   if (
     listing.ok ||
     listing.failure.code === "rate-limited" ||
@@ -296,6 +299,13 @@ export async function readGitHubIssue(
   const number = Number(/^issue:(\d+)$/.exec(target)?.[1]);
   if (!Number.isSafeInteger(number) || number < 1)
     return invalid("the hub's issue target is invalid");
+  // GitHub redirects renamed repositories. Resolve the requested spelling to
+  // its canonical identity before comparing a returned issue's repository.
+  const own = await ownFacts(reads, context, repository, version);
+  if (!own.ok) return own;
+  const canonical = own.value.facts.find((fact) => fact.fact === "slug")?.value;
+  if (typeof canonical !== "string")
+    return invalid("the hub's repository answer lacks its canonical name");
   const answer = await reads.rest(
     context,
     repository,
@@ -303,7 +313,7 @@ export async function readGitHubIssue(
   );
   const gone =
     (!answer.ok && answer.failure.code === "not-found") ||
-    (answer.ok && isAnotherIssue(answer.value.body, repository, number));
+    (answer.ok && isAnotherIssue(answer.value.body, canonical, number));
   if (gone)
     return ok({
       writes: [

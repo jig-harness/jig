@@ -246,7 +246,16 @@ function githubIssueDelivery(delivery: UnappliedDelivery): TargetWrite | null {
     return {
       target,
       kind: "issue",
-      facts: [],
+      facts: [
+        {
+          fact: "state",
+          value: "closed",
+          version: Math.max(
+            delivery.receivedAt,
+            sourceVersion(issue.updated_at) ?? 0,
+          ),
+        },
+      ],
       open: {
         value: false,
         version: Math.max(
@@ -368,11 +377,18 @@ async function applyOne(
         ? ok([issue])
         : await applyGitHub(ports, context, world, delivery, now);
   if (!writes.ok) return writes;
+  // Issue deliveries can change the open-issue inventory. Mark the
+  // inventory in the same transaction so the authoritative refresh follows
+  // the event rather than waiting for the hourly sweep.
+  const inventoryWrite =
+    delivery.source === "github" && delivery.event === "issues"
+      ? [{ target: "repo", kind: "repo" as const, facts: [], mark: true }]
+      : [];
   const applied = [
     { source: delivery.source, deliveryId: delivery.deliveryId },
   ];
   const saved = await ports.storage.run(context, world, writeWorld, {
-    writes: writes.value,
+    writes: [...writes.value, ...inventoryWrite],
     now,
     read: null,
     applied: world === partition ? applied : [],
