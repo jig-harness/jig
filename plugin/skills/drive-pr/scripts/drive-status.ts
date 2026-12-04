@@ -1531,7 +1531,7 @@ async function main(): Promise<number> {
         "poll budget was spent before status evaluation",
       );
 
-    await hubWait?.beforeEvaluation(waitingCache);
+    await hubWait?.beforeEvaluation(waitingCache, deadline);
     const code = await evaluate(ctx, report);
     firstEvaluationDone = true;
     if (report.state === "POLL_BUDGET_SPENT")

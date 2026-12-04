@@ -18,7 +18,10 @@
  * change after that evaluation's reads always lands after the cursor. A
  * failed call costs at most one `--interval` from when it was sent, then a
  * poll; the probe then waits as without a hub for a minute before asking the
- * hub again. Each wait records the base-interval polls it stood in for in the
+ * hub again. Every call, its slack included, ends by the deadline's final
+ * margin, so the final evaluation a wait owes still starts before
+ * `--timeout`, and no held call is sent sooner than a second after the one
+ * before. Each wait records the base-interval polls it stood in for in the
  * outbound ledger (`drive-status hub poll skipped`) and adds them to the
  * host's count, which the dispatcher reports to the hub.
  */
@@ -47,6 +50,10 @@ const CALL_SLACK_MS = 5_000;
 const MARK_MS = 2_000;
 /** How long a failed call keeps the probe from asking the hub again. */
 export const HUB_RETRY_MS = 60_000;
+/** The least time between two held calls, so a hub that answers a hold at once cannot be asked back to back. */
+export const CALL_SPACING_MS = 1_000;
+/** The shortest hold worth a call; with less time left the probe sleeps to its poll. */
+const MIN_HOLD_MS = 1_000;
 
 /** The waits the feed can end: each waits on a push, a check, a review or a comment. */
 const FEED_WAITS = new Set(["AWAITING_REVIEWER", "STALE_REVIEW", "HEAD_LAG"]);
@@ -68,6 +75,7 @@ export class HubWait {
   private cursor: string | null = null;
   private restUntil = 0;
   private moved: readonly ChangeKind[] | null = null;
+  private lastCallAt = Number.NEGATIVE_INFINITY;
   private readonly baseMs: number;
   private readonly ceilingMs: number;
   private readonly pacing: StatusPollPacing;
@@ -94,10 +102,18 @@ export class HubWait {
    * Take a cursor before an evaluation reads the forge. The hub answers a
    * first call at once, with every kind to resynchronize; the evaluation
    * that follows reads every kind, so that answer asks for nothing more.
+   * The call ends by the deadline's final margin, so the evaluation after
+   * it still starts before `deadline`; inside that margin none is made.
    */
-  async mark(): Promise<void> {
-    if (this.cursor !== null || this.deps.now() < this.restUntil) return;
-    const answer = await this.deps.watch(null, 0, MARK_MS);
+  async mark(deadline = Number.POSITIVE_INFINITY): Promise<void> {
+    const now = this.deps.now();
+    if (this.cursor !== null || now < this.restUntil) return;
+    const timeoutMs = Math.min(
+      MARK_MS,
+      deadline - FINAL_EVALUATION_MARGIN_MS - now,
+    );
+    if (timeoutMs < 1) return;
+    const answer = await this.deps.watch(null, 0, timeoutMs);
     if (answer.ok) this.cursor = answer.value.cursor;
     else this.rest(answer.failure.code, answer.failure.reason);
   }
@@ -110,10 +126,11 @@ export class HubWait {
   }
 
   /** Before an evaluation: take a cursor if none is held, and hand the kinds that moved to the waiting cache. */
-  async beforeEvaluation(cache?: {
-    wokenBy(moved: readonly ChangeKind[] | null): void;
-  }): Promise<void> {
-    await this.mark();
+  async beforeEvaluation(
+    cache: { wokenBy(moved: readonly ChangeKind[] | null): void } | undefined,
+    deadline: number,
+  ): Promise<void> {
+    await this.mark(deadline);
     cache?.wokenBy(this.takeMoved());
   }
 
@@ -139,14 +156,26 @@ export class HubWait {
       margin,
     );
     for (;;) {
+      await this.sleepUntil(
+        Math.min(this.lastCallAt + CALL_SPACING_MS, lastAt),
+      );
       const now = this.deps.now();
       if (now >= lastAt) break;
-      const holdMs = Math.min(HUB_HOLD_MS, lastAt - now);
-      const answer = await this.deps.watch(
-        this.cursor,
-        holdMs,
-        Math.min(holdMs + CALL_SLACK_MS, deadline - now),
+      // The call, its slack included, ends by the final margin, so a hub
+      // that hangs or answers late still leaves the deadline's final
+      // evaluation its time.
+      const timeoutMs = Math.min(HUB_HOLD_MS + CALL_SLACK_MS, margin - now);
+      const holdMs = Math.min(
+        HUB_HOLD_MS,
+        lastAt - now,
+        timeoutMs - CALL_SLACK_MS,
       );
+      if (holdMs < MIN_HOLD_MS) {
+        await this.sleepUntil(lastAt);
+        break;
+      }
+      this.lastCallAt = now;
+      const answer = await this.deps.watch(this.cursor, holdMs, timeoutMs);
       if (!answer.ok) {
         this.rest(answer.failure.code, answer.failure.reason);
         // A failed call costs at most one interval from when it was sent.

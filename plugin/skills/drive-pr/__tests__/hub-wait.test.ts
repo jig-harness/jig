@@ -48,8 +48,23 @@ const stops =
     answer: failed("unreachable", "the hub gave no answer"),
   });
 
-/** A hub that answers `steps` in turn and then holds every call with no change. */
-function fixture(steps: Step[]) {
+/** A hub that never answers within the call's deadline. */
+const hangs: Step = () => ({
+  tookMs: Number.POSITIVE_INFINITY,
+  answer: ok({ cursor: "late", moved: [] }),
+});
+/** A hub that answers a hold at once, with no change. */
+const instant: Step = (call) => ({
+  tookMs: 0,
+  answer: ok({ cursor: call.cursor ?? "c0", moved: [] }),
+});
+
+/**
+ * A hub that answers `steps` in turn and then `then` for every call. An
+ * answer later than the call's deadline is the transport's failure, as the
+ * client's deadline makes it.
+ */
+function fixture(steps: Step[], then: Step = quiet) {
   let now = 0;
   const clock = {
     now: () => now,
@@ -70,9 +85,14 @@ function fixture(steps: Step[]) {
     async watch(cursor, holdMs, timeoutMs) {
       const call = { cursor, holdMs, timeoutMs, at: now };
       calls.push(call);
-      const step = (steps.shift() ?? quiet)(call);
+      // A waiter that never lets the clock move would ask for ever.
+      if (calls.length > 1_000)
+        return failed("rate-limited", "the hub was asked too often");
+      const step = (steps.shift() ?? then)(call);
       now += Math.min(step.tookMs, timeoutMs);
-      return step.answer;
+      return step.tookMs > timeoutMs
+        ? failed("unreachable", "the hub gave no answer within the deadline")
+        : step.answer;
     },
     countSaved: (polls) => saved.push(polls),
     note: (line) => notes.push(line),
@@ -84,6 +104,9 @@ function fixture(steps: Step[]) {
     notes,
     ledger,
     now: () => now,
+    advance: (ms: number) => {
+      now += ms;
+    },
     wait: (deadline: number, signal = "waiting") =>
       withLedgerWriter(
         (row) => ledger.push(row),
@@ -205,6 +228,53 @@ describe("a drive's wait on the hub's change feed", () => {
     expect(probe.now()).toBe(deadline - second);
     expect(await probe.wait(deadline)).toBe(false);
     expect(probe.now()).toBe(deadline);
+  });
+
+  for (const [name, last] of [
+    ["hangs", hangs],
+    ["answers after its deadline", moves(9_500, ["checks"])],
+  ] as const)
+    test(`a hub that ${name} on the last hold still leaves the deadline's final evaluation`, async () => {
+      const probe = fixture([minted, quiet, quiet, last]);
+      await probe.hub.mark();
+      const deadline = 50 * second;
+      expect(await probe.wait(deadline)).toBe(true);
+      expect(probe.now()).toBeLessThanOrEqual(deadline - second);
+      // Every held call, its slack included, ended by the final margin.
+      for (const call of probe.calls.slice(1))
+        expect(call.at + call.timeoutMs).toBeLessThanOrEqual(deadline - second);
+      expect(await probe.wait(deadline)).toBe(false);
+      expect(probe.now()).toBe(deadline);
+    });
+
+  test("taking a cursor near the deadline never pushes the evaluation past it", async () => {
+    const deadline = 100 * second;
+    const near = fixture([hangs]);
+    near.advance(deadline - 1_500);
+    await near.hub.beforeEvaluation(undefined, deadline);
+    expect(near.calls).toHaveLength(1);
+    expect(near.now()).toBeLessThanOrEqual(deadline - second);
+
+    const inside = fixture([hangs]);
+    inside.advance(deadline - 800);
+    await inside.hub.beforeEvaluation(undefined, deadline);
+    expect(inside.calls).toEqual([]);
+    expect(inside.now()).toBe(deadline - 800);
+  });
+
+  test("a hub that answers every hold at once is asked no more than once a second", async () => {
+    const probe = fixture([minted], instant);
+    await probe.hub.mark();
+    const started = probe.now();
+    expect(await probe.wait(1800 * second)).toBe(true);
+    expect(probe.now() - started).toBe(ceiling);
+    const held = probe.calls.slice(1);
+    expect(held.length).toBeLessThanOrEqual(ceiling / second);
+    for (const [index, call] of held.entries())
+      if (index > 0)
+        expect(call.at - (held[index - 1]?.at ?? 0)).toBeGreaterThanOrEqual(
+          second,
+        );
   });
 
   test("only waits the feed can end are held on it", () => {

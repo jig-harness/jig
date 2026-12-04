@@ -114,7 +114,11 @@ const PULL_KINDS: readonly ChangeKind[] = ["head", "state", "labels"];
 /**
  * Read the detectors. After a wake from the feed (`kept`), only the groups
  * whose kinds moved are read; the others stand as the feed says. A moved
- * review has no detector, so it reads every group and never reuses.
+ * review has no detector, so it reads every group and never reuses. When
+ * the feed woke the read and the pull document was not read again, reuse
+ * rests on the comments and checks probes and the local head alone; that
+ * is safe because a reused observation is only ever a wait, never a final
+ * verdict.
  */
 export async function readSignals(
   ctx: WaitingContext,

@@ -112,7 +112,11 @@ sleep between polls it holds a `changes` call for its own pull request
 answer says the pull request moved, and then only the kinds that moved.
 When a call fails it polls one interval later and waits as without a hub
 for a minute. Each host counts the polls its drive passes did not make,
-per repository and day, and its `report` sends the counts as
+per repository and day. The count is taken against the drive's base poll
+interval (`--interval`, 30 seconds for the driver): a wait the hub held
+for 105 seconds counts the three polls that interval would have made, less
+the one it ends with, not what the backoff without a hub would have made.
+Its `report` sends the counts as
 `drive-polls-saved` records (`{day, polls}`, keyed by the day) to a hub
 whose `hello` answer names `report-drive-polls-v1`; a hub on an earlier
 release is never sent one.

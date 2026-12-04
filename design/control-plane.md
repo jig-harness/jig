@@ -947,7 +947,8 @@ spend: the measurement before the first wave
 ([Before the first wave](#before-the-first-wave-a-measurement)) records
 that share as a number to track. Each host counts the polls its drive
 passes did not make while the feed held their wait, per repository and
-day, and sends the count in its `report`, so the saving shows on the
+day, against the drive's base poll interval rather than what its backoff
+without a hub would have made, and sends the count in its `report`, so the saving shows on the
 hosts' ledgers, apart from the hub's own spend.
 
 ### Observability

@@ -248,7 +248,7 @@ describe("drive-status.ts waits on the hub's change feed", () => {
     const second = stamps(drive.times)[1] ?? 0;
     // One interval from the call, never the backoff's 600-second ceiling.
     expect(second).toBeGreaterThanOrEqual(sentAt + 2_000 - 250);
-    expect(second).toBeLessThanOrEqual(sentAt + 2_000 + 2_500);
+    expect(second).toBeLessThanOrEqual(sentAt + 2_000 + 4_000);
 
     const r = await drive.run;
     expectSpawnExit({ ...r, stdout: JSON.stringify(r.json) }, 4);

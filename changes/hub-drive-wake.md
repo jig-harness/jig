@@ -13,7 +13,8 @@ release: minor
   drive polls one interval later and goes on polling as without a hub for
   a minute. A machine with no `hub` in its machine file waits as before.
   Each machine counts the polls its drives did not make, per repository
-  and day, and its dispatcher reports the count to a hub that accepts it
+  and day, against the drive's base poll interval (`--interval`), not
+  what its backoff without a hub would have made, and its dispatcher reports the count to a hub that accepts it
   (`drive-polls-saved`, announced as `report-drive-polls-v1`). See
   [the hub](../plugin/hub/README.md#what-runs).
   **Consumer action:** none.
