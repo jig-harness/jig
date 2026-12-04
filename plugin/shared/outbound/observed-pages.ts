@@ -461,6 +461,7 @@ export function createObservedPages<R extends ObservedRun>(
       const held = byUrl.get(at);
       const answer =
         left === 0 ? null : await readPage(at, validator(at), ctx, left);
+      if (ctx.signal?.aborted) return "failed";
       // A live last page already established that nothing follows it.
       if (answer === null) return probing && lastLive ? "done" : "failed";
       const fresh = answer.status === 200 ? answer : null;

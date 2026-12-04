@@ -103,6 +103,8 @@ export interface CallContext {
    * rounded up to whole seconds. Omitted: only the per-call defaults apply.
    */
   timeoutSec?: number;
+  /** Stops local scope probes and the resulting forge read when cancelled. */
+  signal?: AbortSignal;
   /**
    * Which read this is, sent as an `X-Drive-Pr-Caller` request header. GitHub
    * ignores it; it exists so a test double for `gh` can tell two callers of the
@@ -215,7 +217,7 @@ export function createConditionalCache({
       // caller's budget, so two stalled reads cannot spend it twice over.
       const opts = () => ({
         stderr: "ignore" as const,
-        ...definedFields({ cwd: ctx.cwd, env: ctx.env }),
+        ...definedFields({ cwd: ctx.cwd, env: ctx.env, signal: ctx.signal }),
         timeoutSec: Math.min(
           GIT_PROBE_TIMEOUT_SEC,
           budgetLeftSec(ctx, startMs) ?? GIT_PROBE_TIMEOUT_SEC,
@@ -223,17 +225,20 @@ export function createConditionalCache({
       });
       // A spent budget means the scope is unknown, not that another probe may run.
       if (budgetLeftSec(ctx, startMs) === 0) return null;
+      if (ctx.signal?.aborted) return null;
       const remotes = await git(["remote", "-v"], opts());
-      if (remotes.code !== 0) return null;
+      if (ctx.signal?.aborted || remotes.code !== 0) return null;
       // A remote-less checkout is still identified when GH_REPO names the
       // repository `gh` will resolve `{owner}/{repo}` to.
       if (remotes.stdout.trim() === "" && !env.GH_REPO) return null;
       // `gh repo set-default` persists here; exit 1 with no output = none set.
       if (budgetLeftSec(ctx, startMs) === 0) return null;
+      if (ctx.signal?.aborted) return null;
       const resolved = await git(
         ["config", "--get-regexp", "^remote\\..*\\.gh-resolved$"],
         opts(),
       );
+      if (ctx.signal?.aborted) return null;
       // Exit 1 with no output is git's "no such key" (no default set). Any other
       // failure (timeout, unreadable config) is unknown, not "none": hashing its
       // empty stdout would alias a real default's scope to the no-default one.

@@ -115,7 +115,7 @@ function sources(dir: string): string[] {
 const text = (path: string) => readFileSync(join(SCRIPTS, path), "utf8");
 
 describe("every drive reader of the conversation lists it conditionally", () => {
-  it("no drive script lists a pull request's comments with an unconditional whole read", () => {
+  it("no direct drive-script comment listing uses an unconditional whole read", () => {
     const comments =
       "`repos\\/[^`]*\\/issues\\/\\$\\{[^}]+\\}\\/comments[^`]*`";
     const whole = [
@@ -147,11 +147,14 @@ describe("every drive reader of the conversation lists it conditionally", () => 
     ["the stop ownership check", "lib/state/stop-ownership.ts"],
     ["the doctor's CI-hold reading", "lib/ci-hold-doctor.ts"],
     ["fleet health's ledger reads", "lib/fleet-health-rearms.ts"],
-  ])("%s reads the conversation through the ledger listing", (_, path) => {
+  ])("%s calls the ledger reader rather than only importing it", (_, path) => {
     const source = text(path);
     const imports =
       /import \{[^}]*\bread(Complete)?LedgerSnapshot\b[^}]*\} from "[./]*(state\/)?ledger-forge\.ts"/;
     expect(imports.test(source)).toBe(true);
+    expect(
+      /await (?:read(Complete)?LedgerSnapshot|readSnapshot)\(/.test(source),
+    ).toBe(true);
     expect(/issues\/\$\{[^}]+\}\/comments/.test(source)).toBe(false);
   });
 
@@ -162,5 +165,6 @@ describe("every drive reader of the conversation lists it conditionally", () => 
       /import \{ parkAnswers \} from "\.\/park-answers\.ts"/.test(rearm),
     ).toBe(true);
     expect(/await prComments\(String\(pr\), repo\)/.test(answers)).toBe(true);
+    expect(/await parkAnswers\(/.test(rearm)).toBe(true);
   });
 });

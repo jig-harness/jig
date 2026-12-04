@@ -677,6 +677,30 @@ describe("guarding reads", () => {
     expect(sent.some((argv) => argv.includes("--paginate"))).toBe(false);
   });
 
+  it("does not accept an aborted tail probe after a live last page", async () => {
+    github.lists.set(route(COMMENTS), items("c", 1));
+    const controller = new AbortController();
+    let calls = 0;
+    const { ghObservedSlurp } = createObservedPages({
+      defaultTimeoutSec: () => 30,
+      cacheDir: () => dir,
+      repoScope: async () => "scope",
+      ghCall: async (argv) => {
+        calls++;
+        if (calls === 2) controller.abort();
+        return github.answer(argv);
+      },
+    });
+    const read = await ghObservedSlurp(COMMENTS, {
+      env: ENV,
+      guarding: true,
+      signal: controller.signal,
+    });
+    expect(read.code).not.toBe(0);
+    expect(read.aborted).toBe(true);
+    expect(calls).toBe(2);
+  });
+
   it("leave no stop behind on the caller's signal once the read ends, however many children it started", async () => {
     cacheOn = false;
     github.lists.set(route(COMMENTS), items("c", 5));
