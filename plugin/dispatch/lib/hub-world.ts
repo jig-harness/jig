@@ -36,7 +36,7 @@ interface RepositoryFacts {
 }
 
 /** The repository facts of a held `repo` target; null when one is missing or malformed. */
-export function repositoryFacts(held: HubHeld | null): RepositoryFacts | null {
+function repositoryFacts(held: HubHeld | null): RepositoryFacts | null {
   if (held === null) return null;
   const slug = held.facts.slug?.value;
   const defaultBranch = held.facts.defaultBranch?.value;
@@ -60,7 +60,7 @@ const background = <T>(value: T): Fact<T> => ({
  * read the hub does not answer; `slugOf` names the repository a checkout
  * is, from its remote.
  */
-export function hubWorldView(
+function hubWorldView(
   direct: WorldView,
   hub: Pick<HubTick, "read">,
   slugOf: (path: string) => string | null = originRepo,
@@ -99,4 +99,11 @@ export function hubWorldView(
     tracker: (request) => direct.tracker(request),
     forge: (request) => direct.forge(request),
   };
+}
+
+/** The view an enrolled tick's direct view is served through: the hub's over `hub`'s session; none without one. */
+export function hubServed(
+  hub: Pick<HubTick, "read"> | undefined,
+): ((direct: WorldView) => WorldView) | undefined {
+  return hub === undefined ? undefined : (direct) => hubWorldView(direct, hub);
 }

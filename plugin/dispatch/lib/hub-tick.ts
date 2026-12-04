@@ -109,6 +109,14 @@ function validRevision(value: unknown): value is number {
   return typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
 }
 
+/** The capabilities a `hello` answer lists, as a part of `Hello`; none when it lists no strings. */
+function readCapabilities(value: unknown): Pick<Hello, "capabilities"> {
+  return Array.isArray(value) &&
+    value.every((name: unknown) => typeof name === "string")
+    ? { capabilities: value as string[] }
+    : {};
+}
+
 function readHello(body: unknown): Hello | null {
   if (
     !isMapping(body) ||
@@ -125,11 +133,7 @@ function readHello(body: unknown): Hello | null {
     credential,
     expiresAt,
   } = body;
-  const capabilities =
-    Array.isArray(body.capabilities) &&
-    body.capabilities.every((name: unknown) => typeof name === "string")
-      ? { capabilities: body.capabilities as string[] }
-      : {};
+  const capabilities = readCapabilities(body.capabilities);
   if (credential === undefined && expiresAt === undefined)
     return { knownIncarnation, acknowledgement, repositories, ...capabilities };
   if (

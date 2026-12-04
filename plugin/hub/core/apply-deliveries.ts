@@ -222,10 +222,13 @@ function deliveredPullFacts(delivery: UnappliedDelivery) {
 
 /**
  * An `issues` delivery about an issue that is not a pull request: its
- * facts as a queue item, or a mark for a read when they do not place.
+ * facts as a queue item, or a mark for a read when they do not place;
+ * null for any other delivery.
  */
-function githubIssueDelivery(payload: Payload): TargetWrite | null {
-  const issue = record(payload.issue);
+function githubIssueDelivery(delivery: UnappliedDelivery): TargetWrite | null {
+  if (delivery.event !== "issues" || delivery.body === null) return null;
+  const payload = parsePayload(delivery.body);
+  const issue = record(payload?.issue);
   const number = issue?.number;
   if (
     issue === null ||
@@ -237,7 +240,8 @@ function githubIssueDelivery(payload: Payload): TargetWrite | null {
     return null;
   const target = githubIssueTarget(number);
   // A deleted or transferred issue is read again, which finds it gone.
-  const gone = payload.action === "deleted" || payload.action === "transferred";
+  const gone =
+    payload?.action === "deleted" || payload?.action === "transferred";
   return (
     (gone ? null : githubIssueWrite(target, issue)) ?? {
       target,
@@ -261,10 +265,6 @@ async function applyGitHub(
   const { payload, pulls, fact, head } = deliveredPullFacts(delivery);
   if (pulls.length > 0)
     return ok(addressedPulls(pulls, event, payload, fact, head));
-  if (event === "issues" && payload !== null) {
-    const issue = githubIssueDelivery(payload);
-    if (issue !== null) return ok([issue]);
-  }
   if (issueEvent && !reread) return ok([]);
   const location = parsePartition(partition);
   if (!location.ok || location.value.kind !== "repository") return ok([]);
@@ -296,10 +296,14 @@ async function applyOne(
   // copy first, then acknowledge the original row if its partition differs.
   const world =
     delivery.source === "github" ? partition.toLowerCase() : partition;
+  const issue =
+    delivery.source === "github" ? githubIssueDelivery(delivery) : null;
   const writes =
     delivery.source === "linear"
       ? ok(applyLinear(delivery))
-      : await applyGitHub(ports, context, world, delivery, now);
+      : issue !== null
+        ? ok([issue])
+        : await applyGitHub(ports, context, world, delivery, now);
   if (!writes.ok) return writes;
   const applied = [
     { source: delivery.source, deliveryId: delivery.deliveryId },

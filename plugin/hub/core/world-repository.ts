@@ -76,6 +76,30 @@ async function ownFacts(
   });
 }
 
+/** A write for each issue of a listing, pull requests left out, and their numbers. */
+function issueWrites(
+  items: readonly unknown[],
+): OutboundOutcome<{ writes: TargetWrite[]; numbers: number[] }> {
+  const writes: TargetWrite[] = [];
+  const numbers: number[] = [];
+  for (const item of items) {
+    const issue = record(item);
+    if (issue === null || record(issue.pull_request) !== null) continue;
+    const number = issue.number;
+    const write =
+      typeof number === "number" && Number.isSafeInteger(number)
+        ? githubIssueWrite(githubIssueTarget(number), issue)
+        : null;
+    if (write === null)
+      return invalid(
+        "the hub's issue page contains an issue without its number or version",
+      );
+    writes.push(write);
+    numbers.push(number as number);
+  }
+  return ok({ writes, numbers });
+}
+
 /**
  * The repository's open issues, pull requests left out: an `issue:<n>`
  * write for each and the `openIssues` fact listing them. A repository with
@@ -108,24 +132,9 @@ async function openIssues(
       notModified: false,
     });
   if (!listed.ok) return listed;
-  const writes: TargetWrite[] = [];
-  const numbers: number[] = [];
-  for (const item of listed.value.items) {
-    const issue = record(item);
-    if (issue === null || record(issue.pull_request) !== null) continue;
-    const number = issue.number;
-    if (typeof number !== "number" || !Number.isSafeInteger(number))
-      return invalid(
-        "the hub's issue page contains an issue without its number",
-      );
-    const write = githubIssueWrite(githubIssueTarget(number), issue);
-    if (write === null)
-      return invalid(
-        "the hub's issue page contains an issue without its version",
-      );
-    writes.push(write);
-    numbers.push(number);
-  }
+  const issues = issueWrites(listed.value.items);
+  if (!issues.ok) return issues;
+  const { writes, numbers } = issues.value;
   return ok({
     fact: {
       fact: "openIssues",

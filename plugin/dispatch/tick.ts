@@ -96,7 +96,7 @@ import { defectOf, logDefect } from "./lib/defect.ts";
 import { applyInTurns } from "./lib/apply-order.ts";
 import { hostTurns } from "./lib/host-order.ts";
 import { beginHubTick } from "./lib/hub-tick.ts";
-import { hubWorldView } from "./lib/hub-world.ts";
+import { hubServed } from "./lib/hub-world.ts";
 import { tickWorld, worldOf } from "./lib/world-view.ts";
 import {
   type ActedRepository,
@@ -279,12 +279,7 @@ async function startTick(
     reflections: [],
     pending: [],
     reads,
-    world: tickWorld(
-      options,
-      reads,
-      bound,
-      hub === undefined ? undefined : (direct) => hubWorldView(direct, hub),
-    ),
+    world: tickWorld(options, reads, bound, hubServed(hub)),
     rerunsHeld: rerunsHeld(),
   };
   return {
