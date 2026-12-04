@@ -61,6 +61,8 @@ interface DriverRuntime {
    * pass's conclusion.
    */
   passStartedAt: string | null;
+  /** Model subprocesses started by this driver without a clean exit, including those still running. */
+  incompletePasses: number;
   /**
    * Set when a held lock stops being this process's — named, so the refusal can
    * say which one. Written from the heartbeat timer, read by the round loop.
@@ -137,6 +139,7 @@ export const driverRuntime: DriverRuntime = {
   quotaScanTruncated: [],
   passRound: null,
   passStartedAt: null,
+  incompletePasses: 0,
   compromised: "",
   activePass: null,
   quotaSleepAbort: null,
