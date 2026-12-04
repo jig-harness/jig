@@ -79,8 +79,9 @@ export const OPENCODE_MIN_VERSION = "2.4.4";
 
 /** Why an `opencode --version` result cannot enforce this harness's policy pins, if any: an unreadable version, one below the minimum, or another major release. */
 export function openCodeVersionProblem(output: string): string | null {
+  // `opencode --version` prints `opencode v2.4.4`; the `v` is a word character, so it sits inside the token's word boundary.
   const found =
-    /\b(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?(?:\+[0-9A-Za-z.-]+)?\b/.exec(
+    /\bv?(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?(?:\+[0-9A-Za-z.-]+)?\b/.exec(
       output,
     );
   if (found === null)
