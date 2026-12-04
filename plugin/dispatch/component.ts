@@ -46,6 +46,7 @@ import {
 import { dashboardJobSpec } from "./dashboard-install.ts";
 import { installLabels } from "./install-labels.ts";
 import { keylessCheck } from "./lib/keyless-doctor.ts";
+import { wakeDoctorCheck } from "./lib/wake-tick.ts";
 import { currentMs } from "../shared/time.ts";
 import {
   type MachineConfig,
@@ -181,8 +182,11 @@ async function doctor({ job }: DoctorContext): Promise<DoctorCheck[]> {
       },
       local,
     ];
-  // The ticks of the last day that had no tracker credential, with their callers.
-  return [file, orcaCheck(job), keylessCheck({ nowMs: currentMs() }), local];
+  return [file, orcaCheck(job), ...(await tickHealthChecks()), local];
+}
+
+async function tickHealthChecks(): Promise<DoctorCheck[]> {
+  return [keylessCheck({ nowMs: currentMs() }), await wakeDoctorCheck()];
 }
 
 export const dispatchComponent: Component<DispatchArguments> = {
