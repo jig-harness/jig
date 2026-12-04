@@ -26,6 +26,12 @@ import { parsePartition } from "./partitions.ts";
 export const CHANGE_LOG_MS = 24 * 60 * 60_000;
 /** The most partitions a cursor names. */
 const MOST_PARTITIONS = 1_000;
+/**
+ * The longest cursor read. The largest approved scope (500 repositories of
+ * the longest names, 500 queues, 50 targets) seals to under 200,000
+ * characters; a longer one is no cursor this release minted.
+ */
+const MOST_CURSOR = 400_000;
 /** The most targets, or queues, a cursor names in one partition. */
 const MOST_NAMED = 1_000;
 
@@ -39,7 +45,7 @@ export interface Position {
 export interface Subscribed {
   /** The host's scope, every bump there. */
   readonly scope: boolean;
-  /** In the directory under the scope: the host's queues then. */
+  /** In the directory under the scope: the host's queues then, each as its `queueKey`. */
   readonly queues: readonly string[];
   /** Each target subscribed to, with its kinds (null for every kind). */
   readonly targets: ReadonlyMap<string, readonly ChangeKind[] | null>;
@@ -75,11 +81,27 @@ const names = (value: unknown): value is string[] =>
   value.length <= MOST_NAMED &&
   value.every((name) => typeof name === "string");
 
+/**
+ * A queue's name as a cursor seals it: 16 hexadecimal digits from two
+ * 32-bit FNV-1a hashes, so the largest approved scope's cursor stays small.
+ */
+function queueKey(queue: string): string {
+  let first = 0x811c9dc5;
+  let second = 0xcbf29ce4;
+  for (let index = 0; index < queue.length; index++) {
+    const code = queue.charCodeAt(index);
+    first = Math.imul(first ^ code, 0x01000193);
+    second = Math.imul(second ^ code, 0x01000193) ^ (second >>> 15);
+  }
+  const hex = (value: number) => (value >>> 0).toString(16).padStart(8, "0");
+  return hex(first) + hex(second);
+}
+
 /** What `plan` subscribes to, as a cursor seals it. */
 export function subscribedOf(plan: PartitionPlan): Subscribed {
   return {
     scope: plan.scope,
-    queues: plan.scope ? [...(plan.queues ?? [])] : [],
+    queues: plan.scope ? (plan.queues ?? []).map(queueKey) : [],
     targets: new Map(
       [...plan.targets.values()].map((target) => [target.target, target.kinds]),
     ),
@@ -150,9 +172,13 @@ function entriesOf(value: unknown): ReadonlyMap<string, CursorEntry> | null {
 }
 
 /**
- * Opens `cursor` for `host` at `now`: `expired` when another hub's key
- * sealed it, another host holds it, or it is older than the change log
- * keeps; `malformed` when it is no cursor at all.
+ * Opens `cursor` for `host` at `now`. `malformed` when it is no cursor at
+ * all: not the sealed shape. `expired`, which hands its caller a fresh
+ * cursor, when another hub's key sealed it, another host holds it, it is
+ * older than the change log keeps, it is longer than a cursor this release
+ * mints, or this hub sealed it in a form this release does not read (a hub
+ * is upgraded before its hosts, so a cursor of the release before must not
+ * stop a subscriber).
  */
 export async function openChangesCursor(
   seal: CursorSeal,
@@ -163,17 +189,16 @@ export async function openChangesCursor(
   if (cursor === null) return { kind: "none" };
   if (!/^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]{43}$/u.test(cursor))
     return { kind: "malformed" };
+  if (cursor.length > MOST_CURSOR) return { kind: "expired" };
   const body = asObject(await seal.openCursor(cursor));
-  if (!body) return { kind: "expired" };
-  const entries = entriesOf(body.p);
+  const entries = entriesOf(body?.p);
   if (
-    body.v !== 2 ||
-    typeof body.h !== "string" ||
+    body?.v !== 2 ||
+    body.h !== host ||
     !wholeFrom(body.t, 0) ||
+    now - body.t > CHANGE_LOG_MS ||
     !entries
   )
-    return { kind: "malformed" };
-  if (body.h !== host || now - body.t > CHANGE_LOG_MS)
     return { kind: "expired" };
   return { kind: "open", entries };
 }
@@ -228,7 +253,8 @@ export function addedTo(plan: PartitionPlan, held: Subscribed | undefined) {
     };
   const repositoryScope = plan.repository !== null;
   const covered = (queue: string | undefined) =>
-    held.scope && (repositoryScope || held.queues.includes(queue ?? ""));
+    held.scope &&
+    (repositoryScope || held.queues.includes(queueKey(queue ?? "")));
   return {
     repository:
       plan.scope && repositoryScope && !held.scope ? plan.repository : null,

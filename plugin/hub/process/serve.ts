@@ -44,8 +44,8 @@ import { createStorage } from "../storage/storage.ts";
 import { JOB_NAMES } from "./jobs.ts";
 import type { BoundListener } from "./listeners.ts";
 import { dropReporter, processObservability } from "./observability.ts";
-import { HUB_JOBS, workerRunner } from "./runner.ts";
-import { processChanges } from "./changes.ts";
+import { HUB_JOBS } from "./runner.ts";
+import { wakingWorker } from "./changes.ts";
 import { type ProcessScheduling, processScheduling } from "./scheduling.ts";
 import { processServing } from "./serving.ts";
 import {
@@ -247,15 +247,14 @@ export async function startHub(
       ? {}
       : { linearTokenFile: linear.tokenFile }),
   };
-  const changes = processChanges({ clock: systemClock });
-  const runner = workerRunner(
+  const { changes, runner } = wakingWorker(
+    { clock: systemClock },
     file,
     jobs.module,
     {
       ...outboundSetup,
       linearQueues: linear?.queues ?? [],
     },
-    changes.moved,
   );
   const observability = options.observability ?? processObservability();
   const base = {

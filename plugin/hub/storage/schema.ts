@@ -482,13 +482,16 @@ export const changeLog = sqliteTable(
 
 /**
  * One `changes` call a host holds, in that host's partition, until it is
- * answered or `until_at` passes: a host holds at most 32 at once.
+ * answered or `until_at` passes, and the credential that holds it (`host`
+ * or `watch`): a host holds at most 32 at once, at most 31 of them with its
+ * watch credential.
  */
 export const changeHolds = sqliteTable(
   "change_holds",
   {
     partition: text("partition").notNull(),
     holder: text("holder").notNull(),
+    kind: text("kind").notNull(),
     takenAt: integer("taken_at").notNull(),
     untilAt: integer("until_at").notNull(),
   },

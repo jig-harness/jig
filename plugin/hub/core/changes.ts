@@ -440,13 +440,15 @@ export function hostChanges(options: ChangesOptions) {
       );
     const holder = crypto.randomUUID();
     const partition = hostPartition(auth.host);
-    // The last slot is the host credential's alone: its scope call always fits.
-    const allowed = auth.kind === "watch" ? cap - 1 : cap;
+    // One slot is the host credential's alone: its scope call always fits.
+    const kind = auth.kind === "watch" ? "watch" : "host";
     const taken = await ports.storage.run(context, partition, takeChangeHold, {
       holder,
+      kind,
       now: ports.clock.now(),
       until: context.deadlineAt,
-      cap: allowed,
+      cap,
+      watchCap: cap - 1,
     });
     if (!taken.ok) return taken;
     if (!taken.value.taken)
@@ -454,7 +456,9 @@ export function hostChanges(options: ChangesOptions) {
         codedResponse(
           429,
           "too-many-held-calls",
-          `this host already holds ${allowed} changes calls this credential may hold`,
+          kind === "watch"
+            ? `this host already holds ${cap} changes calls, or ${cap - 1} with its watch credential`
+            : `this host already holds ${cap} changes calls`,
         ),
       );
     try {

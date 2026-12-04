@@ -80,7 +80,10 @@ A call without a cursor is answered at once with one and with `resync`. The
 every kind once, and its `code` says why. A first call gets `first-call`.
 A cursor that is too old, that another hub issued, or whose log the hub no
 longer holds in full gets `cursor-expired`. The last case covers a log the
-hub started again, for example after a restore from its enrollment backup.
+hub started again: a restore from its enrollment backup rebuilds the change
+tables, so it always starts a new log. A file-system snapshot of the whole
+database put back in place keeps the old log, and is detected only while
+that log is behind the cursor.
 Anything the call subscribes to that the cursor did not cover gets
 `subscription-added`: a repository, a queue the host's scope gained, a
 target, or a kind of a target. An answer with `more: true` has more to
@@ -92,8 +95,8 @@ call a deadline of 60 seconds. A host holds at most 32 calls at once, one
 for its scope and one per running drive pass; the next is refused with 429
 and `too-many-held-calls`. The watch credential the host received at
 enrollment may also call `changes`, within the host's scope, but holds at
-most 31 of those calls: the last one is kept for the host's own credential,
-so its scope call always fits. Every other call refuses the watch
+most 31 of the 32: one is kept for the host's own credential, so its scope
+call always fits beside 31 drive passes. Every other call refuses the watch
 credential. A call whose client disconnects frees its place at once.
 Answers are signed like every other host-protocol answer.
 

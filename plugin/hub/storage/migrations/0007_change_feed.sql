@@ -8,6 +8,7 @@ CREATE TABLE `change_heads` (
 CREATE TABLE `change_holds` (
 	`partition` text NOT NULL,
 	`holder` text NOT NULL,
+	`kind` text NOT NULL,
 	`taken_at` integer NOT NULL,
 	`until_at` integer NOT NULL,
 	PRIMARY KEY(`partition`, `holder`)

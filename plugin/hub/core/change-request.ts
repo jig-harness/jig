@@ -26,8 +26,6 @@ export const MAX_HOLD_MS = 55_000;
 export const CHANGES_DEADLINE_MS = 60_000;
 /** The most targets one call subscribes to. */
 const MOST_TARGETS = 50;
-/** The longest cursor a call may carry. */
-const MOST_CURSOR = 200_000;
 
 /** One target subscription, as the call names it and as the change log keys it. */
 export interface TargetSubscription {
@@ -122,12 +120,9 @@ function readTarget(value: unknown): TargetSubscription | null {
 const absentOr = (value: unknown, test: (value: unknown) => boolean) =>
   value === undefined || test(value);
 
-/** A cursor as a call may carry it: none, or a bounded string. */
+/** A cursor as a call may carry it: none, or a string the cursor's own reader judges. */
 const cursorShape = (value: unknown) =>
-  value === null ||
-  (typeof value === "string" &&
-    value.length > 0 &&
-    value.length <= MOST_CURSOR);
+  value === null || (typeof value === "string" && value.length > 0);
 
 /** The call's target subscriptions, or null when one is malformed. */
 function readTargets(value: unknown): TargetSubscription[] | null {

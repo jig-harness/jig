@@ -31,7 +31,7 @@ import {
 } from "../../core/world-operations.ts";
 
 export const REPOSITORY = "acme/widgets";
-const P = repositoryPartition(REPOSITORY);
+export const P = repositoryPartition(REPOSITORY);
 const HOST = hostPartition("sample-host");
 export const T0 = 1_800_000_000_000;
 export const ISSUE = "0f1f30f9-a264-448a-8bb4-d9bf9fad7a20";
@@ -70,7 +70,14 @@ export const CHANGE_SAMPLES: Record<string, readonly ChangeSample[]> = {
   takeChangeHold: [
     {
       partition: HOST,
-      input: { holder: "h", now: T0, until: T0 + 1, cap: 32 },
+      input: {
+        holder: "h",
+        kind: "watch",
+        now: T0,
+        until: T0 + 1,
+        cap: 32,
+        watchCap: 31,
+      },
       searches: [HOLDS_LIVE],
     },
   ],
@@ -358,16 +365,31 @@ export function changesContract(
 
     test("a host holds at most its cap of calls; one past its deadline or released stops counting", async () => {
       const { run } = await opened();
-      const take = (holder: string, until = T0 + 1_000) =>
-        run(takeChangeHold, { holder, now: T0, until, cap: 2 }, HOST);
+      const take = (
+        holder: string,
+        until = T0 + 1_000,
+        kind: "host" | "watch" = "host",
+      ) =>
+        run(
+          takeChangeHold,
+          { holder, kind, now: T0, until, cap: 3, watchCap: 2 },
+          HOST,
+        );
       expect(await take("a")).toEqual({ taken: true });
       expect(await take("b", T0)).toEqual({ taken: true });
       expect(await take("c")).toEqual({ taken: true });
-      expect(await take("d")).toEqual({ taken: false });
+      expect(await take("d", T0 + 1_000, "watch")).toEqual({ taken: true });
+      expect(await take("e")).toEqual({ taken: false });
       expect(await run(releaseChangeHold, { holder: "a" }, HOST)).toEqual({
         released: true,
       });
-      expect(await take("d")).toEqual({ taken: true });
+      // The watch credential holds at most its own cap, the rest stays the host's.
+      expect(await take("f", T0 + 1_000, "watch")).toEqual({ taken: true });
+      expect(await run(releaseChangeHold, { holder: "c" }, HOST)).toEqual({
+        released: true,
+      });
+      expect(await take("g", T0 + 1_000, "watch")).toEqual({ taken: false });
+      expect(await take("g")).toEqual({ taken: true });
     });
 
     test("a first call is answered at once with the current cursor and a resynchronization", async () => {

@@ -200,16 +200,28 @@ const readChangesImpl = implement(
 
 const takeChangeHoldImpl = implement(
   takeChangeHold,
-  (db, partition, { holder, now, until, cap }) => {
+  (db, partition, { holder, kind, now, until, cap, watchCap }) => {
     if (!isTime(now) || !isTime(until))
       return refuse(
         takeChangeHold.name,
         "now and until must be whole milliseconds",
       );
-    if (!Number.isSafeInteger(cap) || cap < 1 || cap > MOST)
-      return refuse(takeChangeHold.name, `cap must be 1 to ${MOST}`);
+    const counted = (value: number) =>
+      Number.isSafeInteger(value) && value >= 0 && value <= MOST;
+    if (
+      !counted(cap) ||
+      !counted(watchCap) ||
+      (kind !== "host" && kind !== "watch")
+    )
+      return refuse(
+        takeChangeHold.name,
+        `cap and watchCap must be 0 to ${MOST}, kind host or watch`,
+      );
     const held = db
-      .select({ count: sql<number>`count(*)` })
+      .select({
+        all: sql<number>`count(*)`,
+        watch: sql<number>`coalesce(sum(${changeHolds.kind} = 'watch'), 0)`,
+      })
       .from(changeHolds)
       .where(
         and(eq(changeHolds.partition, partition), gt(changeHolds.untilAt, now)),
@@ -217,16 +229,19 @@ const takeChangeHoldImpl = implement(
       .prepare();
     const take = db
       .insert(changeHolds)
-      .values({ partition, holder, takenAt: now, untilAt: until })
+      .values({ partition, holder, kind, takenAt: now, untilAt: until })
       .onConflictDoNothing()
       .returning({ holder: changeHolds.holder })
       .prepare();
     return ok({
       statements: [held, take],
       // A change runs in one immediate transaction: no other call counts between.
-      run: () => ({
-        taken: (held.get()?.count ?? 0) < cap && take.all().length > 0,
-      }),
+      run: () => {
+        const live = held.get() ?? { all: 0, watch: 0 };
+        const room =
+          live.all < cap && (kind === "host" || live.watch < watchCap);
+        return { taken: room && take.all().length > 0 };
+      },
     });
   },
 );

@@ -59,16 +59,20 @@ export const readChanges = operation<
 >("readChanges", "read");
 
 /**
- * Takes one of `cap` held calls of the host whose partition this is, for
- * `holder` until `until`: taken only while fewer than `cap` are held past
- * `now`. A held call that was never released stops counting at its `until`.
+ * Takes one of the held calls of the host whose partition this is, for
+ * `holder` until `until`, held by its `kind` of credential: taken only while
+ * fewer than `cap` calls, and for a watch call fewer than `watchCap` watch
+ * calls, are held past `now`. A held call that was never released stops
+ * counting at its `until`.
  */
 export const takeChangeHold = operation<
   {
     readonly holder: string;
+    readonly kind: "host" | "watch";
     readonly now: number;
     readonly until: number;
     readonly cap: number;
+    readonly watchCap: number;
   },
   { readonly taken: boolean }
 >("takeChangeHold", "change");

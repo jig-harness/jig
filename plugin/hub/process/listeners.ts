@@ -133,6 +133,22 @@ function unitTimeout(
   return long ?? spec.timeoutMs ?? REQUEST_TIMEOUT_MS;
 }
 
+/**
+ * What stops a request's unit: the server's stop, and for a long call the
+ * client going away too, so a held call frees its slot. Every other call
+ * (a webhook's intake, a report) runs to its end however its sender left.
+ */
+export function unitStop(
+  spec: Pick<ListenerSpec, "longCalls">,
+  path: string,
+  stop: AbortSignal,
+  client: AbortSignal,
+): AbortSignal {
+  return Object.hasOwn(spec.longCalls ?? {}, path)
+    ? AbortSignal.any([stop, client])
+    : stop;
+}
+
 /** The fetch handler for one listener: each request one unit, its failure a coded answer. */
 function fetchHandler(
   ports: Pick<HubPorts, "clock" | "observability">,
@@ -178,8 +194,7 @@ function fetchHandler(
       {
         name: `${spec.name}:${received.path}`,
         timeoutMs: unitTimeout(spec, received.path),
-        // A client that goes away stops its unit: a held call frees its slot.
-        stop: AbortSignal.any([stop, request.signal]),
+        stop: unitStop(spec, received.path, stop, request.signal),
       },
       (context) => spec.handler(context, received),
     );

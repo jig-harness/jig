@@ -13,9 +13,8 @@ import { ok } from "../../../shared/outcome.ts";
 import { fakePorts } from "../../core/__tests__/fake-ports.ts";
 import { CHANGES_DEADLINE_MS } from "../../core/change-request.ts";
 import type { UnitContext } from "../../core/unit.ts";
-import { processChanges } from "../changes.ts";
-import { idleSeconds, startListener } from "../listeners.ts";
-import { workerRunner } from "../runner.ts";
+import { processChanges, wakingWorker } from "../changes.ts";
+import { idleSeconds, startListener, unitStop } from "../listeners.ts";
 import { openHubSqlite } from "../sqlite.ts";
 import type { JobModule } from "../jobs.ts";
 import * as bumpJobs from "./bump-jobs.ts";
@@ -127,18 +126,34 @@ test("a client that goes away stops the unit its held call runs in", async () =>
   }
 });
 
-test("a bump the worker thread commits wakes the call held on its partition", async () => {
+test("only a long call's unit stops when its client goes away", () => {
+  const spec = { longCalls: { "/v1/changes": CHANGES_DEADLINE_MS } };
+  const stop = new AbortController();
+  const client = new AbortController();
+  // Webhook intake and every other host call keep the server's stop alone.
+  expect(unitStop(spec, "/v1/report", stop.signal, client.signal)).toBe(
+    stop.signal,
+  );
+  expect(unitStop({}, "/webhooks/github", stop.signal, client.signal)).toBe(
+    stop.signal,
+  );
+  const held = unitStop(spec, "/v1/changes", stop.signal, client.signal);
+  expect(held.aborted).toBe(false);
+  client.abort();
+  expect(held.aborted).toBe(true);
+});
+
+test("a bump the worker thread commits wakes the call held on its partition, well before the fallback re-check", async () => {
   const directory = mkdtempSync(join(tmpdir(), "hub-changes-"));
   const file = join(directory, "hub.sqlite");
   const opened = openHubSqlite(file);
   if (!opened.ok) throw new Error(opened.failure.reason);
-  // A long re-check: only the worker's signal can wake the call in time.
-  const changes = processChanges({ clock }, 60_000);
-  const runner = workerRunner(
+  // The wiring `startHub` uses, with its own 5-second re-check.
+  const { changes, runner } = wakingWorker(
+    { clock },
     file,
     new URL("./bump-jobs.ts", import.meta.url).href,
     {},
-    changes.moved,
   );
   try {
     const held = changes.wait(unit(), [BUMP_PARTITION], clock.now() + 30_000);
@@ -146,7 +161,7 @@ test("a bump the worker thread commits wakes the call held on its partition", as
     expect(await runner.run("bump", clock.now())).toEqual(ok(undefined));
     let timer: ReturnType<typeof setTimeout> | undefined;
     const late = new Promise<string>((resolve) => {
-      timer = setTimeout(() => resolve("still held"), 5_000);
+      timer = setTimeout(() => resolve("still held"), 2_000);
     });
     expect(await Promise.race([held, late])).toBe("moved");
     clearTimeout(timer);

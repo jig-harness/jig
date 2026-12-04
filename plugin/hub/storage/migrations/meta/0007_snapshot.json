@@ -1,7 +1,7 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "d07145dc-d889-4842-b50d-934d85ee0543",
+  "id": "a7c98b97-1ab5-4b7a-b031-7e4675778477",
   "prevId": "2be6fbdb-a41c-4390-8498-96a23a153962",
   "tables": {
     "admitted_deliveries": {
@@ -103,6 +103,13 @@
         },
         "holder": {
           "name": "holder",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "kind": {
+          "name": "kind",
           "type": "text",
           "primaryKey": false,
           "notNull": true,

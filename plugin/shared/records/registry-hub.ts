@@ -129,6 +129,6 @@ export const HUB: RecordKind[] = [
   hubTable(
     "hub-change-hold",
     "change_holds",
-    "One change-feed call a host holds open, until it is answered or its deadline passes; a host holds at most 32 at once.",
+    "One change-feed call a host holds open, and the credential that holds it, until it is answered or its deadline passes; a host holds at most 32 at once, at most 31 with its watch credential.",
   ),
 ];

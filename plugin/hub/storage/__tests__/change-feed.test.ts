@@ -14,6 +14,10 @@ import {
   intakeHarness,
 } from "../../core/__tests__/webhook-harness.ts";
 import { applyHandler } from "../../core/apply-deliveries.ts";
+import {
+  releaseChangeHold,
+  takeChangeHold,
+} from "../../core/change-operations.ts";
 import { signalingStorage } from "../../core/change-wait.ts";
 import { hostChanges } from "../../core/changes.ts";
 import {
@@ -30,6 +34,7 @@ import {
 import { hostRoutes } from "../../core/host-routes.ts";
 import {
   DIRECTORY_PARTITION,
+  hostPartition,
   repositoryPartition,
 } from "../../core/partitions.ts";
 import type { HubPorts } from "../../core/ports.ts";
@@ -441,30 +446,76 @@ async function refusedOnce(probe: () => Promise<Answer>): Promise<Answer> {
   throw new Error("no call was refused within 5 seconds");
 }
 
-test("a host's 33rd held call is refused with a code, the last slot is the host credential's, and the watch credential reaches only changes", async () => {
-  const { call, cursor, watch } = await feed(store());
+/** Polls until the host holds `count` calls: a probe slot is free only below it. */
+async function holding(ports: HubPorts, count: number): Promise<void> {
+  const deadline = currentMs() + 5_000;
+  while (currentMs() < deadline) {
+    const probe = await runUnit(
+      ports,
+      { name: "test:probe", timeoutMs: 1_000 },
+      async (context) => {
+        const partition = hostPartition("host");
+        const taken = await ports.storage.run(
+          context,
+          partition,
+          takeChangeHold,
+          {
+            holder: "probe",
+            kind: "host",
+            now: ports.clock.now(),
+            until: ports.clock.now() + 1_000,
+            cap: count,
+            watchCap: count,
+          },
+        );
+        if (taken.ok && taken.value.taken)
+          await ports.storage.run(context, partition, releaseChangeHold, {
+            holder: "probe",
+          });
+        return taken;
+      },
+    );
+    if (probe.ok && !probe.value.taken) return;
+    await new Promise((resume) => setTimeout(resume, 10));
+  }
+  throw new Error(`the host did not hold ${count} calls within 5 seconds`);
+}
+
+test("a host holds its scope call and 31 watch calls, and its 33rd held call is refused with a code; the watch credential reaches only changes", async () => {
+  const { ports, call, cursor, watch } = await feed(store());
   const held = await cursor({ scope: true });
   const subscription = { scope: true, cursor: held };
+  const scope = call("changes", { ...subscription, holdMs: 1_500 });
+  await holding(ports, 1);
   const watching = Array.from({ length: 31 }, () =>
     call("changes", { ...subscription, holdMs: 1_500 }, watch),
   );
-  // The watch credential fills 31 slots and no more.
-  const watchRefused = await refusedOnce(() =>
-    call("changes", { ...subscription, holdMs: 0 }, watch),
+  await holding(ports, 32);
+  const watchRefused = await call(
+    "changes",
+    { ...subscription, holdMs: 0 },
+    watch,
   );
   expect(watchRefused.body.error?.code).toBe("too-many-held-calls");
-  // The host's own scope call still takes the last one; the 33rd is refused.
-  const scope = call("changes", { ...subscription, holdMs: 1_500 });
-  const refused = await refusedOnce(() =>
-    call("changes", { ...subscription, holdMs: 0 }),
-  );
+  const refused = await call("changes", { ...subscription, holdMs: 0 });
   expect(refused.body.error?.code).toBe("too-many-held-calls");
-  const answers = await within(Promise.all([...watching, scope]), 10_000);
-  expect(answers.every((answer) => answer.status === 200)).toBe(true);
+  const answers = await within(Promise.all([scope, ...watching]), 10_000);
+  expect(answers.map((answer) => answer.status)).toEqual(
+    Array.from({ length: 32 }, () => 200),
+  );
   // Every slot is free again once its call is answered.
   expect((await call("changes", { ...subscription, holdMs: 0 })).status).toBe(
     200,
   );
+
+  // With 31 watch calls held, the host's own credential still has its slot.
+  const watched = Array.from({ length: 31 }, () =>
+    call("changes", { ...subscription, holdMs: 1_500 }, watch),
+  );
+  await holding(ports, 31);
+  const own = await call("changes", { ...subscription, holdMs: 0 });
+  expect(own.status).toBe(200);
+  await within(Promise.all(watched), 10_000);
 
   const hello = {
     version: "0.1.0",

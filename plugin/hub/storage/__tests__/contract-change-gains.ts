@@ -17,6 +17,7 @@ import {
   host,
   ISSUE,
   issue,
+  P,
   pull,
   REPOSITORY,
   T0,
@@ -233,6 +234,73 @@ export function changeGainsContract(
       expect(
         rows.changes.map(({ target, scope, kinds }) => [target, scope, kinds]),
       ).toEqual([[`linear:${ISSUE}`, "ENG", ["state"]]]);
+    });
+
+    test("the largest approved scope's cursor is accepted on the next call", async () => {
+      const { call } = await opened();
+      const repositories = Array.from(
+        { length: 500 },
+        (_, index) =>
+          `o${String(index).padStart(38, "0")}/${"n".repeat(97)}${String(index).padStart(3, "0")}`,
+      );
+      const queues = Array.from(
+        { length: 500 },
+        (_, index) => `Q${String(index).padStart(254, "0")}`,
+      );
+      const base = host();
+      const widest = {
+        ...base,
+        scope: { repositories, queues },
+        request: { ...base.request, repositories, queues },
+      };
+      const targets = repositories.slice(0, 50).map((repository, index) => ({
+        kind: "pull",
+        repository,
+        pull: index + 1,
+        kinds: ["checks", "reviews"],
+      }));
+      const first = await call({ scope: true, targets }, widest);
+      expect(first.status).toBe(200);
+      expect(first.body.cursor?.length).toBeLessThan(200_000);
+      const next = await call(
+        { scope: true, targets, cursor: first.body.cursor },
+        widest,
+      );
+      expect(next.body).toEqual({ cursor: first.body.cursor, changes: [] });
+    });
+
+    test("a cursor this hub cannot read is expired with a fresh one, and only a cursor of no sealed shape is refused", async () => {
+      const { call, identity, now } = await opened();
+      const expired = async (cursor: string) => {
+        const answer = await call({ scope: true, cursor });
+        expect([answer.status, answer.body.resync?.code]).toEqual([
+          200,
+          "cursor-expired",
+        ]);
+        expect(answer.body.cursor).toBeString();
+      };
+      // Longer than any cursor this release mints.
+      await expired(`${"A".repeat(400_001)}.${"B".repeat(43)}`);
+      // Sealed by this hub, in a form this release does not read.
+      await expired(
+        await identity.sealCursor({ v: 3, h: "sample-host", t: now(), p: {} }),
+      );
+      await expired(
+        await identity.sealCursor({ v: 2, h: "sample-host", t: now(), p: 7 }),
+      );
+      await expired(
+        await identity.sealCursor({
+          v: 2,
+          h: "sample-host",
+          t: now(),
+          p: { [P]: ["log", -1, 0, [], {}] },
+        }),
+      );
+      const shapeless = await call({ scope: true, cursor: "no-cursor" });
+      expect([shapeless.status, shapeless.body.error?.code]).toEqual([
+        400,
+        "invalid-cursor",
+      ]);
     });
   });
 }
