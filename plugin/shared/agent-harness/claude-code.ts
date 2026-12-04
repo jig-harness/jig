@@ -17,6 +17,8 @@ import { failed } from "../outcome.ts";
 import { resolved, tokenFingerprint, unresolved } from "./account-identity.ts";
 import { routeWords } from "./route-words.ts";
 import { claudeCodeUsage } from "./transcript-usage.ts";
+import { claudeCodeSessionFiles } from "./session-files.ts";
+import { claudeCodeTelemetryReader } from "./session-telemetry.ts";
 import type {
   AccountIdentity,
   AgentHarness,
@@ -167,6 +169,7 @@ const capabilities: HarnessCapabilities = {
   structuredQuestion: true,
   usage: true,
   classifyStop: false,
+  telemetry: true,
 };
 
 /** Claude Code's transcript of the session under the account's directory, in any project. */
@@ -233,4 +236,8 @@ export const claudeCode: AgentHarness = {
   usage: claudeCodeUsage,
   classifyStop: () => NOT_SUPPLIED("stop classification"),
   capabilities,
+  telemetry: {
+    sessionFiles: claudeCodeSessionFiles,
+    reader: claudeCodeTelemetryReader,
+  },
 };

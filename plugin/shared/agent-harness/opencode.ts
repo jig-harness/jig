@@ -55,6 +55,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { isAbsolute, join } from "node:path";
 import { swallow } from "../errors.ts";
+import { failed } from "../outcome.ts";
 import { resolved, tokenFingerprint, unresolved } from "./account-identity.ts";
 import {
   openCodeSessionIn,
@@ -62,6 +63,7 @@ import {
   openCodeUsage,
 } from "./opencode-events.ts";
 import { namedSkillPrompt } from "./route-words.ts";
+import { openCodeTelemetryReader } from "./session-telemetry.ts";
 import type {
   AccountIdentity,
   AgentHarness,
@@ -437,6 +439,7 @@ const capabilities: HarnessCapabilities = {
   structuredQuestion: false,
   usage: true,
   classifyStop: true,
+  telemetry: true,
 };
 
 /** Where a model option goes: after `run` or `mini`, else after the program. */
@@ -502,4 +505,12 @@ export const opencode: AgentHarness = {
   usage: openCodeUsage,
   classifyStop: openCodeStop,
   capabilities,
+  telemetry: {
+    sessionFiles: () =>
+      failed(
+        "not-supplied",
+        "OpenCode keeps its sessions in its own database, which Jig does not read",
+      ),
+    reader: openCodeTelemetryReader,
+  },
 };

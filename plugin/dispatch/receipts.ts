@@ -220,8 +220,8 @@ export function amendReceipt(receipt: TickReceipt, root = stateRoot()): void {
   utimesSync(writeReceipt(receipt, root), atime, mtime);
 }
 
-/** Every receipt's path, oldest first. */
-export function receiptPaths(root = stateRoot()): string[] {
+/** Every receipt's path, oldest first, of the days from `fromDay` on. */
+export function receiptPaths(root = stateRoot(), fromDay = ""): string[] {
   let days: string[];
   try {
     days = readdirSync(receiptsRoot(root));
@@ -230,7 +230,7 @@ export function receiptPaths(root = stateRoot()): string[] {
     throw error;
   }
   return days
-    .filter((day) => /^\d{4}-\d{2}-\d{2}$/.test(day))
+    .filter((day) => /^\d{4}-\d{2}-\d{2}$/.test(day) && day >= fromDay)
     .sort((a, b) => a.localeCompare(b))
     .flatMap((day) =>
       readdirSync(join(receiptsRoot(root), day))
@@ -241,6 +241,18 @@ export function receiptPaths(root = stateRoot()): string[] {
         .sort()
         .map((name) => join(receiptsRoot(root), day, name)),
     );
+}
+
+/** The paths of the receipts kept for `fromMs`'s day and every day after it, oldest first: the receipts are kept by day, so an older day's are not listed. */
+export function receiptPathsSince(
+  fromMs: number,
+  root = stateRoot(),
+): string[] {
+  const fromDay = isoOf(Temporal.Instant.fromEpochMilliseconds(fromMs)).slice(
+    0,
+    10,
+  );
+  return receiptPaths(root, fromDay);
 }
 
 /** Whether a repository entry's `followupSince` is absent or a parseable time. */

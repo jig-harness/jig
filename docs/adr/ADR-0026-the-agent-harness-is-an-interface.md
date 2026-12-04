@@ -93,7 +93,11 @@ caller holds to a value or an
    [wall](../../GLOSSARY.md).
 9. **`transcript`**: where a session's transcript is and how to read it, for a
    closing report recovered from it.
-10. **`capabilities`**: what the program has, as facts the callers check:
+10. **`telemetry`**: the sessions' token anatomy and quota readings over a
+    window. An implementation that supplies it declares that fact through
+    `capabilities`; callers leave the account's telemetry unread when it does
+    not.
+11. **`capabilities`**: what the program has, as facts the callers check:
     background tasks, subagents, hooks, skills, permission modes, a structured
     question. A skill never branches on a harness's name; it branches on a
     capability.

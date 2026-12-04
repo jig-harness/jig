@@ -3799,6 +3799,38 @@ make, use the entry's term instead.
   asset, vendored), its language, and its *module* (the unit of the
   repository it belongs to, from the *workspace manifests*). Unrelated to
   the change-area catalog's areas.
+- **Token anatomy** — a model request's tokens split by what each bills
+  as: uncached input, input written to the prompt cache, input read back
+  from it, output, and reasoning (thinking) tokens. `jig dispatch capacity`
+  reports each stage's and account's tokens this way, so the cache's share
+  and a reasoning model's cost can be seen
+  ([capacity](plugin/skills/capacity/README.md)).
+- **Coupling ratio** — a window's total of a downstream stage (the
+  dispatcher's re-arm, follow-up and takeover launches, or an external
+  reviewer's reviews) divided by its total of pickups. It is a ratio of
+  totals: no review or follow-up is traced to a pickup, and it does not
+  show that one caused the other. The capacity simulator multiplies the measured tokens of those
+  stages, and of the pickups, by the development multiplier, which keeps
+  each ratio as measured.
+- **Capacity snapshot** — the `capacity-snapshot/v1` report
+  `jig dispatch capacity` prints: a dispatch host's accounts, stages and
+  models over a window, with their *token anatomy*, *coupling ratios* and
+  waste findings, carrying counts and names only
+  ([capacity](plugin/skills/capacity/README.md#the-report)).
+- **Plan catalog** — the list of subscription and per-token plans the
+  capacity simulator offers, each price and term with the vendor page it
+  was read from and the day; a value the page did not state is unknown. A
+  machine's own file replaces or adds plans and names each account's plan
+  ([its fields](plugin/CONFIGURATION.md#the-capacity-plan-catalog)).
+- **Trap** (plan catalog) — an entry of the *plan catalog* that names a
+  model and the plans on which running it has a cost a person may not
+  expect, with the vendor pages that show it; the simulator shows it when
+  the mix holds one of those plans and the report ran a matching model.
+- **Review-usage export** — a SQLite file in the `jig-review-usage`
+  schema Jig defines, which an external AI reviewer writes so its reviews'
+  tokens, models and tiers join the capacity report as the `ai-review`
+  stage ([its schema](plugin/skills/capacity/references/review-usage-schema.md)).
+  Jig reads no reviewer's own database.
 - **Classify command** — a command a repository supplies to the code-stats
   skill (`code_stats.classify_command`) when globs cannot describe its
   layout: it reads the tracked paths and prints, per file, the area, kind,

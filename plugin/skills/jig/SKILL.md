@@ -67,7 +67,8 @@ then `do-item` (or `work-batch`), which opens the pull request and arms
 - **Learn from the work:** `reflect`, `review-reflections`,
   `promote-memory`, `descar`.
 - **Inspect and analyse:** `audit`, `code-stats`, `docs`, `changelog`,
-  `programmatic-execution`.
+  `programmatic-execution`, and `capacity`, which measures what a dispatch
+  host's accounts spend and simulates other plan mixes.
 
 A skill is run as `/jig:<name>` in Claude Code, or by name in Codex ("use
 the jig:<name> skill"); reading its `SKILL.md` works in any tool.
