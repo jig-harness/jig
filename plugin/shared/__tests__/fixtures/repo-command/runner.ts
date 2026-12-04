@@ -8,7 +8,6 @@
  *   bun runner.ts settings <root> <section> <field>,<field>...
  *   bun runner.ts tree <root> <commit>
  *   bun runner.ts treewait <root> <commit>   (prints the copy's directory, then waits)
- *   bun runner.ts fetched <root> <repository> <branch> <path>
  * Prints the result as JSON.
  */
 import { existsSync, readdirSync, readFileSync } from "node:fs";
@@ -16,12 +15,11 @@ import { join } from "node:path";
 import {
   defaultBranchSetting,
   defaultBranchSettings,
-  fetchedBranchFile,
   runRepoCommand,
   withDefaultBranchTree,
 } from "../../../repo-command.ts";
 
-const [mode, a, b, c, d] = process.argv.slice(2);
+const [mode, a, b, c] = process.argv.slice(2);
 if (mode === "run")
   console.log(
     JSON.stringify(
@@ -51,12 +49,6 @@ else if (mode === "tree") {
     console.log(tree);
     await new Promise((resolve) => setTimeout(resolve, 60_000));
   });
-else if (mode === "fetched")
-  console.log(
-    JSON.stringify(
-      await fetchedBranchFile(a ?? ".", b ?? "", c ?? "", d ?? "", 10),
-    ),
-  );
 else if (mode === "settings")
   console.log(
     JSON.stringify(

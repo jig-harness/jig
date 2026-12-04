@@ -25,9 +25,10 @@ export function sourceVersion(value: unknown): number | null {
 
 /**
  * A pull request's own facts at its `updated_at`. Its mergeability is kept
- * as GitHub computed it; `authoritative`, a read of the pull request
- * itself, also keeps a null one, which says GitHub is computing it, where
- * a delivery's null says only that its payload did not carry it.
+ * as GitHub computed it, with the head it was computed for
+ * (`mergeableHead`); `authoritative`, a read of the pull request itself,
+ * also keeps a null one, which says GitHub is computing it, where a
+ * delivery's null says only that its payload did not carry it.
  */
 export function pullWrite(
   target: string,
@@ -53,8 +54,11 @@ export function pullWrite(
   if (
     typeof pull.mergeable === "boolean" ||
     (authoritative && pull.mergeable === null)
-  )
+  ) {
     put("mergeable", pull.mergeable);
+    // The head it was computed for: a push the copy takes later leaves it behind.
+    put("mergeableHead", record(pull.head)?.sha);
+  }
   put("merged", pull.merged);
   put("url", pull.html_url);
   put("updatedAt", pull.updated_at);

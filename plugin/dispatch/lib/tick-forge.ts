@@ -102,8 +102,6 @@ export interface ForgeReads {
   pool: Pool;
   /** The tick's bound, which no listing starts after; absent for a tick no launcher bounds. */
   bound?: TickBound;
-  /** The merged listing (`mergedSince`) where something other than the forge answers it: the hub's copy. */
-  merged?: typeof mergedSince;
 }
 
 /**
@@ -245,7 +243,7 @@ export async function readForge(
         ? null
         : await reads.pool.run(() =>
             heldRead(reads.bound, "the merged pull requests were listed", () =>
-              (reads.merged ?? mergedSince)(repo.slug, since, read),
+              mergedSince(repo.slug, since, read),
             ),
           );
     if (merges !== null && !merges.ok) {
@@ -371,11 +369,9 @@ function commentsNote(queried: CommentsOutcome | null): string {
   if (queried === null) return "";
   if (!queried.ok)
     return `; the comments query did not read, so each was listed on its own: ${queried.failure.reason}`;
-  const { pages, cost, overflow, source } = queried.value;
+  const { pages, cost, overflow } = queried.value;
   const own =
     overflow.length === 0 ? "" : `, ${overflow.length} listed on their own`;
-  if (source === "hub")
-    return `; the others' comments from the hub's copy${own}`;
   return `; the others' comments read in one query: ${pages} page(s), ${cost} point(s)${own}`;
 }
 

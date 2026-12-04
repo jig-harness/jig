@@ -10,11 +10,7 @@ import { describe, expect, it } from "bun:test";
 import { listedPullRequest, restComment } from "../lib/forge-batch.ts";
 import { listedOpen } from "../lib/forge.ts";
 import { mayBeActive } from "../lib/hub-forge.ts";
-import {
-  heldComments,
-  heldMerge,
-  heldOpenPull,
-} from "../lib/hub-forge-facts.ts";
+import { heldComments, heldOpenPull } from "../lib/hub-forge-facts.ts";
 import type { HubHeld } from "../lib/hub-tick.ts";
 import { ledgerComment, stoppedLedger } from "./fixtures.ts";
 
@@ -89,6 +85,7 @@ function held(
     head: HEAD,
     draft: false,
     mergeable: true,
+    mergeableHead: HEAD,
     merged: false,
     url: `https://github.com/${SLUG}/pull/7`,
     updatedAt: AT,
@@ -159,12 +156,24 @@ function held(
 
 const READ = { labels: true, headRepository: true };
 
+/** The listed pull request the copy serves; fails the test when it serves none. */
+function served(copy: HubHeld): Record<string, unknown> {
+  const node = heldOpenPull(copy, SLUG);
+  if (!node.ok) throw new Error(node.failure.reason);
+  return node.value;
+}
+
+/** The failure's code where the copy serves none, else `served`. */
+const refusal = (copy: HubHeld) => {
+  const node = heldOpenPull(copy, SLUG);
+  return node.ok ? "served" : node.failure.code;
+};
+
 describe("an open pull request from the hub's copy", () => {
   it("lists as the repository's query lists it", () => {
     const fromQuery = listedPullRequest(queried);
     if (!fromQuery.ok) throw new Error(fromQuery.failure.reason);
-    const node = heldOpenPull(held(), SLUG);
-    expect(node).not.toBeNull();
+    const node = served(held());
     expect(listedOpen([node], READ)).toEqual(
       listedOpen([fromQuery.value], READ),
     );
@@ -177,24 +186,21 @@ describe("an open pull request from the hub's copy", () => {
       "headRefName",
       "isCrossRepository",
     ])
-      expect(node?.[key]).toEqual(fromQuery.value[key]);
+      expect(node[key]).toEqual(fromQuery.value[key]);
   });
 
   it("names a head in another repository, or one gone, as another repository's", () => {
-    expect(
-      heldOpenPull(held({ headRepo: "someone/fork" }), SLUG)?.isCrossRepository,
-    ).toBe(true);
-    expect(
-      heldOpenPull(held({ headRepo: null }), SLUG)?.isCrossRepository,
-    ).toBe(true);
+    expect(served(held({ headRepo: "someone/fork" })).isCrossRepository).toBe(
+      true,
+    );
+    expect(served(held({ headRepo: null })).isCrossRepository).toBe(true);
   });
 
   it("reads a mergeability GitHub is computing as unknown, and gives no rollup for a head with no checks", () => {
-    const node = heldOpenPull(
+    const node = served(
       held({ mergeable: null }, ["check:10", "check:11", "status:lint"]),
-      SLUG,
     );
-    expect(node?.mergeable).toBe("UNKNOWN");
+    expect(node.mergeable).toBe("UNKNOWN");
     expect(node).not.toHaveProperty("statusCheckRollup");
   });
 
@@ -228,7 +234,26 @@ describe("an open pull request from the hub's copy", () => {
       ],
     ];
     for (const [why, copy] of partial)
-      expect([why, heldOpenPull(copy, SLUG)]).toEqual([why, null]);
+      expect([why, refusal(copy)]).toEqual([why, "not-held"]);
+  });
+
+  it("is not served when the copy closed or merged it, though the repository still lists it open", () => {
+    expect(refusal(held({ state: "closed" }))).toBe("not-held");
+    expect(refusal(held({ merged: true }))).toBe("not-held");
+    expect(refusal({ ...held(), open: false })).toBe("not-held");
+  });
+
+  it("is not served when its mergeability was read for another head than the one it holds", () => {
+    // A push the copy took after its read: the old head's conflict is not the new head's.
+    expect(refusal(held({ head: "d".repeat(40), mergeable: false }))).toBe(
+      "not-held",
+    );
+    expect(refusal(held({}, ["mergeableHead"]))).toBe("not-held");
+  });
+
+  it("is malformed when a fact it holds does not read", () => {
+    expect(refusal(held({ draft: "no" }))).toBe("malformed");
+    expect(refusal(held({ closing: { refs: "none" } }))).toBe("malformed");
   });
 });
 
@@ -257,24 +282,6 @@ describe("a pull request's comments from the hub's copy", () => {
         }),
       ),
     ).toBeNull();
-  });
-});
-
-describe("a merged pull request from the hub's copy", () => {
-  it("lists as the merged listing lists it, with no update time", () => {
-    const merged = held({ merged: true, state: "closed", mergedAt: AT });
-    expect(heldMerge(merged, true)).toEqual({
-      number: 7,
-      url: `https://github.com/${SLUG}/pull/7`,
-      title: "Bump a dependency",
-      head: "renovate/dep",
-      mergedAt: AT,
-      createdAt: AT,
-      labels: ["dependencies", "drive"],
-      body: "",
-    });
-    expect(heldMerge(merged, false)).not.toHaveProperty("labels");
-    expect(heldMerge(held(), true)).toBeNull();
   });
 });
 

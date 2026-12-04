@@ -25,8 +25,8 @@ import { SLUG, type World } from "./fixtures.ts";
  * Commit `yaml` as the checkout's `.config/jig.yaml` and push it to the
  * origin's default branch (the world's origin, `withOrigin`), so the clone's
  * fetched default branch holds what the forge's does; and name the forge's
- * repository the checkout is, as `gh repo set-default` records it and as
- * its remote's URL does, Git reaching that URL at the world's origin.
+ * repository the checkout is, as `gh repo set-default` records it (the
+ * world's Git names its remote by the forge's URL, fixtures.ts).
  */
 export function publishConfig(w: World, yaml: string): void {
   const git = (...args: string[]) =>
@@ -54,21 +54,6 @@ export function publishConfig(w: World, yaml: string): void {
   );
   git("push", "-q", "origin", "HEAD:main");
   git("config", "remote.origin.gh-resolved", SLUG);
-  // The remote names the forge's repository; Git reaches it at the world's origin.
-  const local = gitConfigUrl(w);
-  const forge = `https://github.com/${SLUG}.git`;
-  git("config", "remote.origin.url", forge);
-  git("config", `url.${local}.insteadOf`, forge);
-}
-
-/** The world's origin as the checkout's configuration names it. */
-function gitConfigUrl(w: World): string {
-  const read = Bun.spawnSync(
-    ["git", "-C", w.repo, "config", "--get", "remote.origin.url"],
-    { env: w.env, stdout: "pipe", stderr: "pipe" },
-  );
-  expectSpawnExit(read, 0, "git config --get remote.origin.url");
-  return read.stdout.toString().trim();
 }
 
 /** One target of the copy as `read` answers it. */
@@ -172,7 +157,7 @@ function headerFacts(pr: Listed, head: string): Record<string, unknown> {
     },
     ...(pr.mergeable === undefined
       ? {}
-      : { mergeable: MERGEABLE[pr.mergeable] }),
+      : { mergeable: MERGEABLE[pr.mergeable], mergeableHead: head }),
   };
 }
 

@@ -1,9 +1,8 @@
 /**
  * The hub's copy of a pull request in the shapes the tick's forge readers
  * take apart: an open one as the repository's query lists it
- * (`forge-batch.ts`, `listedPullRequest`), a merged one as the merged
- * listing gives it (`forge.ts`, `mergedSince`), and its conversation's
- * comments as the comment listing gives them (`restComment`). The hub keeps
+ * (`forge-batch.ts`, `listedPullRequest`), and its conversation's comments
+ * as the comment listing gives them (`restComment`). The hub keeps
  * GitHub's REST facts (`plugin/hub/core/world-facts.ts`); each is turned
  * into the field the query reads:
  *
@@ -16,19 +15,21 @@
  * | `unresolvedThreads` | the unresolved threads of the thread inventory |
  * | `closing`, `closingComplete` | the issues it closes, as its details read found them |
  *
- * Nothing is served that the copy does not hold whole. Each function
- * answers `null` where it cannot rebuild what the query would give: a fact
- * missing, written before the copy kept the field the query reads (a
- * check's link, a comment's link), more checks or threads than one page of
- * the query holds, no thread inventory, or a copy that holds none of its
- * comments (`commentsHeld` false). The caller then reads the forge itself.
- * The repository's query does not read the base branch's live tip
- * (`baseTipOid`) from the copy either: the hub cannot read a branch, so a
+ * Nothing is served that the copy does not hold whole and current. A pull
+ * request is not held (`not-held`) when a fact is missing or was written
+ * before the copy kept the field the query reads (a check's link, a
+ * comment's link), when it holds more checks or threads than one page of the
+ * query, no thread inventory, or none of its comments (`commentsHeld`
+ * false), when it is closed or merged in the copy although the repository
+ * lists it as open, or when its mergeability was read for another head than
+ * the one it holds. It is `malformed` when a fact it holds does not read. The
+ * caller then reads the forge itself. The base branch's live tip
+ * (`baseTipOid`) is not served either: the hub cannot read a branch, so a
  * reader that needs it reads it (`sources/pr-files.ts`).
  */
 import { isRecord } from "../../shared/guards.ts";
+import { failed, ok, type Outcome } from "../../shared/outcome.ts";
 import type { HubHeld } from "./hub-tick.ts";
-import type { MergedPr } from "./types.ts";
 
 /** The most checks, review threads and closing references one pull request's page of the query holds. */
 const QUERY_ITEMS = 100;
@@ -163,30 +164,53 @@ function rollup(held: HubHeld, head: string): unknown[] | null | undefined {
   return all.length === 0 ? undefined : all;
 }
 
-/** How many of the review threads are unresolved; null without an inventory, or with more than one page of the query holds. */
-function unresolved(held: HubHeld): number | null {
-  if (fact(held, "threadInventory") === undefined) return null;
+/** What the copy gives of one pull request, or why not: `not-held` when it holds it only in part or out of date, as it may; `malformed` when a fact it holds does not read. */
+export type Held<T> = Outcome<T, "not-held" | "malformed">;
+
+const notHeld = (number: number, why: string): Held<never> =>
+  failed("not-held", `the copy of PR #${number} ${why}`);
+
+/** How many of the review threads are unresolved; not held without an inventory, or with more than one page of the query holds. */
+function unresolved(held: HubHeld, number: number): Held<number> {
+  if (fact(held, "threadInventory") === undefined)
+    return notHeld(number, "holds no thread inventory");
   const threads = family(held, "thread:");
-  if (threads === null || threads.length > QUERY_ITEMS) return null;
-  return threads.filter(([, thread]) => thread.resolved === false).length;
+  if (threads === null)
+    return failed("malformed", `a thread of PR #${number} does not read`);
+  if (threads.length > QUERY_ITEMS)
+    return notHeld(number, "holds more threads than a page of the query");
+  return ok(threads.filter(([, thread]) => thread.resolved === false).length);
 }
 
-/** The issues it closes, with whether one page held them all; null when its details were never read. */
-function closing(held: HubHeld): {
+/** The issues it closes, with whether one page held them all; not held when its details were never read. */
+function closing(
+  held: HubHeld,
+  number: number,
+): Held<{
   closing: Array<{ number: number; repository: string }>;
   closingComplete: boolean;
-} | null {
+}> {
   const value = fact(held, "closing");
-  if (!isRecord(value) || !Array.isArray(value.refs)) return null;
-  const refs = value.refs.filter(
+  if (value === undefined)
+    return notHeld(number, "holds no closing references");
+  const refs = isRecord(value) && Array.isArray(value.refs) ? value.refs : [];
+  const read = refs.filter(
     (ref): ref is { number: number; repository: string } =>
       isRecord(ref) &&
       typeof ref.number === "number" &&
       typeof ref.repository === "string",
   );
-  if (refs.length !== value.refs.length || typeof value.complete !== "boolean")
-    return null;
-  return { closing: refs, closingComplete: value.complete };
+  if (
+    !isRecord(value) ||
+    !Array.isArray(value.refs) ||
+    read.length !== refs.length ||
+    typeof value.complete !== "boolean"
+  )
+    return failed(
+      "malformed",
+      `the closing references of PR #${number} do not read`,
+    );
+  return ok({ closing: read, closingComplete: value.complete });
 }
 
 const MERGEABLE = new Map<unknown, string>([
@@ -209,110 +233,113 @@ function author(login: unknown): {
   };
 }
 
-/** Its labels' names, or null when the copy holds none. */
-function labels(held: HubHeld): string[] | null {
-  const names = fact(held, "labels");
-  return Array.isArray(names) && names.every((name) => typeof name === "string")
-    ? names
-    : null;
+const isText = (value: unknown): value is string => typeof value === "string";
+const isNames = (value: unknown): value is string[] =>
+  Array.isArray(value) && value.every(isText);
+
+/** The facts of the listing that read directly, each by its fact's name. */
+const FIELDS = {
+  url: isText,
+  title: isText,
+  headRef: isText,
+  created: isText,
+  head: isText,
+  updatedAt: isText,
+  baseRef: isText,
+  baseHead: isText,
+  draft: (value: unknown): value is boolean => typeof value === "boolean",
+  mergeable: (value: unknown): value is boolean | null => MERGEABLE.has(value),
+  labels: isNames,
+  headRepo: (value: unknown): value is string | null =>
+    value === null || isText(value),
+} as const;
+
+type Fields = {
+  [K in keyof typeof FIELDS]: (typeof FIELDS)[K] extends (
+    value: unknown,
+  ) => value is infer T
+    ? T
+    : never;
+};
+
+/** Each of `FIELDS` as the copy holds it; not held when one is missing, malformed when one does not read. */
+function fields(held: HubHeld, number: number): Held<Fields> {
+  const out: Record<string, unknown> = {};
+  for (const [name, reads] of Object.entries(FIELDS)) {
+    const value = fact(held, name);
+    if (value === undefined) return notHeld(number, `holds no ${name}`);
+    if (!reads(value))
+      return failed("malformed", `the ${name} of PR #${number} does not read`);
+    out[name] = value;
+  }
+  return ok(out as Fields);
 }
 
-/** The facts every pull request the query or a listing gives carries; null when one is missing. */
-function header(held: HubHeld) {
-  const number = pullNumber(held);
-  const fields = {
-    url: text(fact(held, "url")),
-    title: text(fact(held, "title")),
-    headRefName: text(fact(held, "headRef")),
-    createdAt: text(fact(held, "created")),
-  };
-  if (number === null || Object.values(fields).some((v) => v === null))
-    return null;
-  return { number, ...(fields as Record<keyof typeof fields, string>) };
+/**
+ * Why the copy of a pull request listed as open is not served as open:
+ * it is closed or merged in the copy (the repository's listing lags its
+ * pull requests), or its mergeability was read for another head than the
+ * one it holds now (a push the copy took since), which a direct read would
+ * not pair; null when neither.
+ */
+function outOfDate(
+  held: HubHeld,
+  number: number,
+  head: string,
+): Held<never> | null {
+  if (
+    !held.open ||
+    fact(held, "state") !== "open" ||
+    fact(held, "merged") === true
+  )
+    return notHeld(number, "is no longer open");
+  if (fact(held, "mergeableHead") !== head)
+    return notHeld(number, "holds a mergeability read for another head");
+  return null;
 }
 
 /**
  * An open pull request as the repository's query lists it, for the
- * repository `slug`; null when the copy does not hold all of it.
+ * repository `slug`; not held when the copy holds it only in part or out
+ * of date, malformed when a fact does not read.
  */
 export function heldOpenPull(
   held: HubHeld,
   slug: string,
-): Record<string, unknown> | null {
-  const top = header(held);
-  const head = text(fact(held, "head"));
-  const updatedAt = text(fact(held, "updatedAt"));
-  const baseRefName = text(fact(held, "baseRef"));
-  const baseRefOid = text(fact(held, "baseHead"));
-  const draft = fact(held, "draft");
-  const mergeable = MERGEABLE.get(fact(held, "mergeable"));
-  const names = labels(held);
-  const headRepo = fact(held, "headRepo");
-  const threads = unresolved(held);
-  const closes = closing(held);
-  if (
-    top === null ||
-    head === null ||
-    updatedAt === null ||
-    baseRefName === null ||
-    baseRefOid === null ||
-    typeof draft !== "boolean" ||
-    mergeable === undefined ||
-    names === null ||
-    (headRepo !== null && typeof headRepo !== "string") ||
-    threads === null ||
-    closes === null
-  )
-    return null;
-  const checks = rollup(held, head);
-  if (checks === null) return null;
-  return {
-    ...top,
+): Held<Record<string, unknown>> {
+  const number = pullNumber(held);
+  if (number === null)
+    return failed("malformed", `${held.target} is not a pull request`);
+  const read = fields(held, number);
+  if (!read.ok) return read;
+  const f = read.value;
+  const stale = outOfDate(held, number, f.head);
+  if (stale !== null) return stale;
+  const threads = unresolved(held, number);
+  if (!threads.ok) return threads;
+  const closes = closing(held, number);
+  if (!closes.ok) return closes;
+  const checks = rollup(held, f.head);
+  if (checks === null) return notHeld(number, "holds its checks only in part");
+  return ok({
+    number,
+    url: f.url,
+    title: f.title,
+    headRefName: f.headRef,
+    createdAt: f.created,
     body: text(fact(held, "body")) ?? "",
-    headRefOid: head,
-    baseRefName,
-    baseRefOid,
-    mergeable,
-    updatedAt,
-    isDraft: draft,
+    headRefOid: f.head,
+    baseRefName: f.baseRef,
+    baseRefOid: f.baseHead,
+    mergeable: MERGEABLE.get(f.mergeable),
+    updatedAt: f.updatedAt,
+    isDraft: f.draft,
     isCrossRepository:
-      headRepo === null || headRepo.toLowerCase() !== slug.toLowerCase(),
+      f.headRepo === null || f.headRepo.toLowerCase() !== slug.toLowerCase(),
     ...author(fact(held, "author")),
     ...(checks === undefined ? {} : { statusCheckRollup: checks }),
-    unresolvedThreads: threads,
-    ...closes,
-    labels: names.map((name) => ({ name })),
-  };
-}
-
-/**
- * A merged pull request as the merged listing gives it, its labels and
- * description where `withLabels` asks for them, as the listing reads them
- * then; null when the copy does not hold all of it or it is not merged.
- * It carries no update time: the copy's moves with the pull request's own
- * facts, not with a comment, so a kept reading of its markers is never
- * reused on it (`merge-reads.ts`); its markers are read from its comments.
- */
-export function heldMerge(held: HubHeld, withLabels: boolean): MergedPr | null {
-  const top = header(held);
-  const mergedAt = text(fact(held, "mergedAt"));
-  const names = labels(held);
-  if (
-    top === null ||
-    fact(held, "merged") !== true ||
-    mergedAt === null ||
-    (withLabels && names === null)
-  )
-    return null;
-  return {
-    number: top.number,
-    url: top.url,
-    title: top.title,
-    head: top.headRefName,
-    mergedAt,
-    createdAt: top.createdAt,
-    ...(withLabels
-      ? { labels: names as string[], body: text(fact(held, "body")) ?? "" }
-      : {}),
-  };
+    unresolvedThreads: threads.value,
+    ...closes.value,
+    labels: f.labels.map((name) => ({ name })),
+  });
 }

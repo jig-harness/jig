@@ -4,11 +4,14 @@
  * stopped, a merge with no follow-up marker, an assigned item), a tick whose
  * hub holds a fresh copy plans what a direct tick plans, its drive ledgers
  * and its merged pull request's follow-up included, and asks the forge for
- * none of the forge part's reads: no repository query, no pull request
- * listing, no comment listing, no configuration file. A hub that stops
- * answering after the repository's read, or holds a pull request's comments
- * in part, sends that part to the forge, and the plan stays the same. Each
- * tick runs in a child with its own home (fixtures.ts).
+ * none of the open pull requests' reads: no repository query, no open
+ * listing, no comment listing of theirs, no configuration file; its merges
+ * it lists on the forge. A hub that stops answering after the repository's
+ * read, answers for another target, or holds a pull request in part sends
+ * that part to the forge, says why where the answer did not read, and the
+ * plan stays the same. A clone whose read fails sends the configuration to
+ * the forge and says why. Each tick runs in a child with its own home
+ * (fixtures.ts).
  */
 import { afterEach, describe, expect, it } from "bun:test";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -149,10 +152,17 @@ function enroll(w: World, url: string, fingerprint: string): void {
   );
 }
 
-async function tick(w: World): Promise<TickReceipt> {
-  const r = await w.dispatch(["--followup-since", since, "--json"]);
+async function tick(
+  w: World,
+  env: Record<string, string> = {},
+): Promise<TickReceipt & { stderr: string }> {
+  const r = await w.dispatch(
+    ["--followup-since", since, "--json"],
+    undefined,
+    env,
+  );
   expectSpawnExit(r, 0);
-  return JSON.parse(r.stdout) as TickReceipt;
+  return { ...(JSON.parse(r.stdout) as TickReceipt), stderr: r.stderr };
 }
 
 /** The forge calls a tick made, one line each. */
@@ -163,13 +173,15 @@ const forgeCalls = (w: World): string[] => {
     : [];
 };
 
-/** The forge part's own reads: what an enrolled tick served by its hub never makes. */
+/**
+ * The forge part's own reads of the open pull requests: what an enrolled
+ * tick served by its hub never makes. Its merges it still lists on the forge.
+ */
 const FORGE_PART = [
   "DispatchRepository",
-  "DispatchComments",
   "--state open",
-  "--state merged",
-  "/comments",
+  "issues/7/comments",
+  "issues/8/comments",
   "contents/.config/jig.yaml",
   "repo view",
 ];
@@ -185,12 +197,17 @@ async function directOutcome() {
 }
 
 /** A tick over the fixture whose hub answers its reads as `answering` says over the fixture's copy. */
-async function hubTick(answering: (copy: Copy) => ReadAnswer) {
+async function hubTick(
+  answering: (copy: Copy) => ReadAnswer,
+  prepare: (w: World) => void = () => undefined,
+  env: Record<string, string> = {},
+) {
   const w = fixture();
+  prepare(w);
   const hub = signedHub(answering(heldCopy(w)));
   try {
     enroll(w, hub.server.url.origin, hub.fingerprint);
-    const receipt = await tick(w);
+    const receipt = await tick(w, env);
     return { receipt, hub, calls: forgeCalls(w) };
   } finally {
     await hub.server.stop(true);
@@ -198,7 +215,7 @@ async function hubTick(answering: (copy: Copy) => ReadAnswer) {
 }
 
 describe("an enrolled tick's forge part", () => {
-  it("plans from the hub's copy what a direct tick plans, and reads none of it on the forge", async () => {
+  it("plans from the hub's copy what a direct tick plans, and reads none of its open pull requests on the forge", async () => {
     const direct = await directOutcome();
     expect(
       direct.actions.map(([stage, target]) => `${stage} ${target}`),
@@ -206,12 +223,18 @@ describe("an enrolled tick's forge part", () => {
     const { receipt, hub, calls } = await hubTick(fromCopy);
     expect(receipt.hub).toBeUndefined();
     expect(outcome(receipt)).toEqual(direct);
-    // The repository, then its pull requests and merge, then nothing else of the forge part.
+    // The open pull requests from the hub; the merge, never swept there, from the forge.
     expect(hub.reads.flat()).toContainEqual({
+      kind: "pull",
+      repository: SLUG,
+      pull: 8,
+    });
+    expect(hub.reads.flat()).not.toContainEqual({
       kind: "pull",
       repository: SLUG,
       pull: 5,
     });
+    expect(calls.some((call) => call.includes("--state merged"))).toBe(true);
     expect(
       calls.filter((call) => FORGE_PART.some((part) => call.includes(part))),
     ).toEqual([]);
@@ -264,6 +287,54 @@ describe("an enrolled tick's forge part", () => {
     );
     expect(calls.some((call) => call.includes("DispatchRepository"))).toBe(
       false,
+    );
+  }, 120_000);
+
+  it("reads the forge, and says why, when the hub answers for another pull request than the one asked", async () => {
+    const direct = await directOutcome();
+    const { receipt, calls } = await hubTick(
+      (copy) => (targets) =>
+        fromCopy(copy)(targets)?.map((target) =>
+          target?.target === "pull:8"
+            ? { ...target, target: "pull:9" }
+            : target,
+        ) ?? null,
+    );
+    expect(outcome(receipt)).toEqual(direct);
+    expect(calls.some((call) => call.includes("DispatchRepository"))).toBe(
+      true,
+    );
+    expect(receipt.stderr).toContain("the hub answered pull:9 for PR #8");
+  }, 120_000);
+
+  it("reads the configuration on the forge, and says why, when the clone's remote names another repository", async () => {
+    const direct = await directOutcome();
+    const { receipt, calls } = await hubTick(
+      fromCopy,
+      (w) => {
+        const r = Bun.spawnSync(
+          [
+            "git",
+            "-C",
+            w.repo,
+            "config",
+            "--add",
+            "remote.origin.url",
+            "/elsewhere",
+          ],
+          { env: w.env, stdout: "pipe", stderr: "pipe" },
+        );
+        expectSpawnExit(r, 0, "git config --add");
+      },
+      { JIG_LOG: "debug" },
+    );
+    expect(outcome(receipt)).toEqual(direct);
+    expect(receipt.stderr).toContain(
+      "the configuration file was not read in the clone",
+    );
+    expect(receipt.stderr).toContain("2 URLs");
+    expect(calls.some((call) => call.includes("DispatchRepository"))).toBe(
+      true,
     );
   }, 120_000);
 });

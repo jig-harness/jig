@@ -14,7 +14,7 @@ import { join } from "node:path";
 import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts";
 import { currentIso, currentMs } from "../../shared/time.ts";
 import type { HubReadTarget } from "../lib/hub-tick.ts";
-import { hubWorldView } from "../lib/hub-world.ts";
+import { cloneReadSeconds, hubWorldView } from "../lib/hub-world.ts";
 import type { WorldView } from "../lib/world-view.ts";
 import type { TickReceipt } from "../receipts.ts";
 import {
@@ -237,5 +237,17 @@ describe("the hub's world view", () => {
       ok: true,
       value: { value: { slug: "owner/b" } },
     });
+  });
+
+  it("gives the clone's read at most ten seconds, and leaves ten of the tick's bound for the forge's", () => {
+    const bound = (seconds: number) => ({
+      deadline: currentMs() + seconds * 1000,
+      signal: new AbortController().signal,
+    });
+    expect(cloneReadSeconds(undefined)).toBe(10);
+    expect(cloneReadSeconds(bound(120))).toBe(10);
+    expect(cloneReadSeconds(bound(15.5))).toBe(5);
+    // Less than a second left beside the forge's read: the forge is read at once.
+    expect(cloneReadSeconds(bound(10.5))).toBeNull();
   });
 });

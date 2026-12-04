@@ -33,6 +33,8 @@ test("a pull request keeps its link and update time, and a null mergeability onl
   const read = facts(pullWrite("pull:7", pull, true));
   expect(read).toMatchObject({ url: pull.html_url, updatedAt: at });
   expect(read).toHaveProperty("mergeable", null);
+  // The head the mergeability was read for, which a later push leaves behind.
+  expect(read).toHaveProperty("mergeableHead", "a".repeat(40));
   expect(facts(pullWrite("pull:7", pull))).not.toHaveProperty("mergeable");
   expect(
     facts(pullWrite("pull:7", { ...pull, mergeable: false })),
