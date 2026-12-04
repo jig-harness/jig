@@ -8,25 +8,34 @@
  * host's watch credential, and makes no forge call until the answer says the
  * pull request moved. Woken, the probe polls once, no sooner than one
  * `--interval` after its last poll and within the quota policy, and hands the
- * kinds that moved to the waiting cache (`waiting-cache.ts`), which reads
- * only those kinds' detectors. Without a wake the probe still polls once the
+ * kinds that moved to the waiting cache (`waiting-cache.ts`), which, where it
+ * can reuse the report it held, reads only those kinds' detectors. Without a
+ * wake the probe still polls once the
  * wait reaches the backoff's ceiling (`review.reviewer_poll_max_seconds`),
  * as an unchanged pull request does without a hub: a reviewer's run that
  * stalls changes nothing the feed carries, and only a read sees it.
  *
  * A cursor is taken before each evaluation that has none (`mark`), so a
  * change after that evaluation's reads always lands after the cursor. A
- * failed call costs at most one `--interval` from when it was sent, then a
- * poll; the probe then waits as without a hub for a minute before asking the
- * hub again. Every call, its slack included, ends by the deadline's final
+ * call the hub fails costs at most one `--interval` from when it was sent,
+ * and a hub that hangs at most the call's deadline — which carries the
+ * hold the call asks for, so it is not bounded by the interval — then a
+ * poll; the
+ * probe then waits as without a hub for a minute before asking the hub
+ * again. Every call, its slack included, ends by the deadline's final
  * margin, so the final evaluation a wait owes still starts before
  * `--timeout`, and no held call is sent sooner than a second after the one
- * before. Each wait records the base-interval polls it stood in for in the
- * outbound ledger (`drive-status hub poll skipped`) and adds them to the
- * host's count, which the dispatcher reports to the hub.
+ * before. The quota policy is re-read after each sleep and immediately
+ * before each poll, as `StatusPollPacing.wait` does, so a balance exhausted
+ * by another process during the held calls still defers the poll. Each wait
+ * records the base-interval polls it stood in for in the outbound ledger
+ * (`drive-status hub poll skipped`) and adds each to the host's count for
+ * the UTC day it would have happened in, which the dispatcher reports to
+ * the hub.
  */
 import { type Clock, systemClock } from "../../../../../shared/clock.ts";
 import type { Outcome } from "../../../../../shared/outcome.ts";
+import { isoFromMs } from "../../../../../shared/time.ts";
 import type { ChangeKind } from "../../../../../hub/core/change-kinds.ts";
 import { countDrivePollsSaved } from "../../../../../hub/host/drive-polls.ts";
 import {
@@ -65,8 +74,8 @@ export interface HubWaitDependencies extends Clock {
     holdMs: number,
     timeoutMs: number,
   ): Promise<Outcome<WatchAnswer>>;
-  /** Add polls not made to the host's count. */
-  countSaved(polls: number): void;
+  /** Add `polls` not made to the host's count for the UTC day of `at`. */
+  countSaved(polls: number, at: number): void;
   /** A line for the probe's log. */
   note(line: string): void;
 }
@@ -151,11 +160,15 @@ export class HubWait {
     if (this.cursor === null || started < this.restUntil)
       return this.pacing.wait(signal, deadline, undefined, maximumMs);
     const ceiling = Math.max(this.baseMs, maximumMs ?? this.ceilingMs);
-    const lastAt = Math.min(
-      this.pacing.earliestPoll(started, started + ceiling),
-      margin,
-    );
+    let lastAt = margin;
     for (;;) {
+      // The quota policy is re-read here and after each sleep below, as
+      // `StatusPollPacing.wait` does, so a balance exhausted by another
+      // process during the held calls still defers this wait's poll.
+      lastAt = Math.min(
+        this.pacing.earliestPoll(started, started + ceiling),
+        margin,
+      );
       await this.sleepUntil(
         Math.min(this.lastCallAt + CALL_SPACING_MS, lastAt),
       );
@@ -163,7 +176,10 @@ export class HubWait {
       if (now >= lastAt) break;
       // The call, its slack included, ends by the final margin, so a hub
       // that hangs or answers late still leaves the deadline's final
-      // evaluation its time.
+      // evaluation its time. Its deadline carries the hold it asks for
+      // (20 seconds plus slack) rather than the base interval: a held
+      // call deliberately stands in for several intervals, and before the
+      // deadline a held call and a hung one are indistinguishable.
       const timeoutMs = Math.min(HUB_HOLD_MS + CALL_SLACK_MS, margin - now);
       const holdMs = Math.min(
         HUB_HOLD_MS,
@@ -171,7 +187,7 @@ export class HubWait {
         timeoutMs - CALL_SLACK_MS,
       );
       if (holdMs < MIN_HOLD_MS) {
-        await this.sleepUntil(lastAt);
+        await this.sleepToPoll(started, started + ceiling, margin);
         break;
       }
       this.lastCallAt = now;
@@ -179,28 +195,36 @@ export class HubWait {
       if (!answer.ok) {
         this.rest(answer.failure.code, answer.failure.reason);
         // A failed call costs at most one interval from when it was sent.
-        await this.sleepUntil(
-          Math.min(
-            this.pacing.earliestPoll(started, now + this.baseMs),
-            margin,
-          ),
-        );
+        await this.sleepToPoll(started, now + this.baseMs, margin);
         break;
       }
       this.cursor = answer.value.cursor;
       if (answer.value.moved.length > 0) {
         // A wake polls no sooner than one interval after the last poll.
-        await this.sleepUntil(
-          Math.min(
-            this.pacing.earliestPoll(started, started + this.baseMs),
-            margin,
-          ),
-        );
+        await this.sleepToPoll(started, started + this.baseMs, margin);
         this.moved = answer.value.moved;
         break;
       }
     }
     return this.finish(started, deadline);
+  }
+
+  /**
+   * Sleep until the quota-constrained time a poll due at `pollAt` may
+   * start, re-reading the quota policy after each sleep as
+   * `StatusPollPacing.wait` does, so a balance exhausted while this wait
+   * slept still defers the poll.
+   */
+  private async sleepToPoll(
+    started: number,
+    pollAt: number,
+    margin: number,
+  ): Promise<void> {
+    for (;;) {
+      const at = Math.min(this.pacing.earliestPoll(started, pollAt), margin);
+      if (at <= this.deps.now()) return;
+      await this.sleepUntil(at);
+    }
   }
 
   private async sleepUntil(at: number): Promise<void> {
@@ -225,7 +249,23 @@ export class HubWait {
       Math.floor((ended - started) / this.baseMs) - (willPoll ? 1 : 0),
     );
     this.pacing.recordWait(ended - started, skipped, "drive-status hub");
-    this.deps.countSaved(skipped);
+    // Each poll the wait stood in for would have happened at a multiple of
+    // the base interval from the wait's start; it is counted for the UTC
+    // day of that moment, so a wait spanning midnight attributes each day
+    // its own.
+    const perDay = new Map<string, { polls: number; at: number }>();
+    for (let k = 1; k <= skipped; k++) {
+      const at = started + k * this.baseMs;
+      const day = isoFromMs(at).slice(0, 10);
+      const counted = perDay.get(day);
+      if (counted === undefined) perDay.set(day, { polls: 1, at });
+      else {
+        counted.polls += 1;
+        counted.at = at;
+      }
+    }
+    for (const { polls, at } of perDay.values())
+      this.deps.countSaved(polls, at);
     return willPoll;
   }
 }
@@ -281,8 +321,8 @@ export function openHubWait(
     ...clock,
     watch: (cursor, holdMs, timeoutMs) =>
       watchPull(hub, { repository, pull }, { cursor, holdMs, timeoutMs }),
-    countSaved(polls) {
-      const counted = countDrivePollsSaved(repository, polls);
+    countSaved(polls, at) {
+      const counted = countDrivePollsSaved(repository, polls, at);
       if (!counted.ok) note(counted.failure.reason);
     },
     note,

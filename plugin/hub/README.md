@@ -109,10 +109,13 @@ A drive pass on an enrolled host uses that watch credential while it
 waits for its reviewer or for the forge to show a push: in place of its
 sleep between polls it holds a `changes` call for its own pull request
 (a 20-second hold, a 25-second deadline) and reads the forge only when the
-answer says the pull request moved, and then only the kinds that moved.
-When a call fails it polls one interval later and waits as without a hub
-for a minute. Each host counts the polls its drive passes did not make,
-per repository and day. The count is taken against the drive's base poll
+answer says the pull request moved — re-reading only the kinds that moved
+where its waiting cache can reuse the report it held, and reading in full
+otherwise. When a
+call fails it polls one interval later and waits as without a hub for a
+minute. Each host counts the polls its drive passes did not make, per
+repository and the UTC day each would have happened in. The count is
+taken against the drive's base poll
 interval (`--interval`, 30 seconds for the driver): a wait the hub held
 for 105 seconds counts the three polls that interval would have made, less
 the one it ends with, not what the backoff without a hub would have made.

@@ -4,7 +4,8 @@
  * ([design/control-plane.md § The change feed](../../../design/control-plane.md#the-change-feed)).
  *
  * A drive pass adds to one count per repository and UTC day, in one
- * statement, so passes running at once each add theirs. The dispatcher's
+ * statement, so passes running at once each add theirs; a wait spanning
+ * midnight adds each day its own. The dispatcher's
  * report sends the counts, as the `drive-polls-saved` kind, only to a hub
  * whose `hello` answer accepts that kind: the saving is measured on the
  * hosts' ledgers, apart from the hub's own spend.
@@ -60,6 +61,9 @@ export function countDrivePollsSaved(
     "could not count the polls a drive pass did not make",
     () => {
       inTransaction(db, () => {
+        // Rows past retention are removed by the next count written, and by
+        // nothing else: a host whose drives stop saving polls keeps its
+        // last rows on disk (RECORDS.md says so).
         db.query("DELETE FROM drive_polls_saved WHERE updated_at < ?").run(
           at - RETENTION_MS,
         );

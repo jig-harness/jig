@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import type { BudgetWindow } from "../../../shared/outbound/budget.ts";
 import type { ChangeKind } from "../../../hub/core/change-kinds.ts";
 import type { WatchAnswer } from "../../../hub/host/watch.ts";
 import { failed, ok, type Outcome } from "../../../shared/outcome.ts";
@@ -16,11 +17,19 @@ import {
 const second = 1000;
 const base = 30 * second;
 const ceiling = 300 * second;
+/** One UTC day, so a wait can be started beside a midnight boundary. */
+const day = 86_400_000;
 
 interface Call {
   cursor: string | null;
   holdMs: number;
   timeoutMs: number;
+  at: number;
+}
+
+/** One saved-poll count, for the UTC day of `at`. */
+interface Saved {
+  polls: number;
   at: number;
 }
 
@@ -64,8 +73,19 @@ const instant: Step = (call) => ({
  * answer later than the call's deadline is the transport's failure, as the
  * client's deadline makes it.
  */
-function fixture(steps: Step[], then: Step = quiet) {
-  let now = 0;
+function fixture(
+  steps: Step[],
+  then: Step = quiet,
+  opts: {
+    baseMs?: number;
+    startAt?: number;
+    balance?: (now: number) => {
+      windows: { requests?: BudgetWindow[]; complexity?: BudgetWindow[] };
+    };
+  } = {},
+) {
+  const baseMs = opts.baseMs ?? base;
+  let now = opts.startAt ?? 0;
   const clock = {
     now: () => now,
     async sleep(ms: number) {
@@ -73,14 +93,14 @@ function fixture(steps: Step[], then: Step = quiet) {
     },
   };
   const calls: Call[] = [];
-  const saved: number[] = [];
+  const saved: Saved[] = [];
   const notes: string[] = [];
   const ledger: CallRecord[] = [];
-  const pacing = new StatusPollPacing(base, readStatusPolling({}), {
+  const pacing = new StatusPollPacing(baseMs, readStatusPolling({}), {
     ...pollDependencies(clock),
-    balance: () => ({ windows: {} }),
+    balance: () => (opts.balance ? opts.balance(now) : { windows: {} }),
   });
-  const hub = new HubWait(base, ceiling, pacing, {
+  const hub = new HubWait(baseMs, ceiling, pacing, {
     ...clock,
     async watch(cursor, holdMs, timeoutMs) {
       const call = { cursor, holdMs, timeoutMs, at: now };
@@ -94,7 +114,7 @@ function fixture(steps: Step[], then: Step = quiet) {
         ? failed("unreachable", "the hub gave no answer within the deadline")
         : step.answer;
     },
-    countSaved: (polls) => saved.push(polls),
+    countSaved: (polls, at) => saved.push({ polls, at }),
     note: (line) => notes.push(line),
   });
   return {
@@ -129,6 +149,7 @@ describe("a drive's wait on the hub's change feed", () => {
     ]);
     expect(woken.hub.takeMoved()).toBeNull();
     await woken.hub.mark();
+    const started = woken.now();
     expect(woken.calls).toEqual([
       { cursor: null, holdMs: 0, timeoutMs: 2000, at: 0 },
     ]);
@@ -148,8 +169,9 @@ describe("a drive's wait on the hub's change feed", () => {
     });
     expect(woken.hub.takeMoved()).toEqual(["checks"]);
     expect(woken.hub.takeMoved()).toBeNull();
-    // 105 seconds stood in for three 30-second polls, less the one it ends with.
-    expect(woken.saved).toEqual([2]);
+    // 105 seconds stood in for three 30-second polls, less the one it ends
+    // with, both within one UTC day of the wait.
+    expect(woken.saved).toEqual([{ polls: 2, at: started + 2 * base }]);
     expect(
       woken.ledger
         .filter((row) => row.operation === "drive-status hub poll skipped")
@@ -178,7 +200,64 @@ describe("a drive's wait on the hub's change feed", () => {
     expect(probe.now() - started).toBe(ceiling);
     expect(probe.calls).toHaveLength(1 + ceiling / HUB_HOLD_MS);
     expect(probe.hub.takeMoved()).toBeNull();
-    expect(probe.saved).toEqual([ceiling / base - 1]);
+    expect(probe.saved).toEqual([
+      { polls: ceiling / base - 1, at: started + 9 * base },
+    ]);
+  });
+
+  test("a quota exhausted during the held calls defers the ceiling poll", async () => {
+    // The balance gives out 80 seconds in: without the recheck the poll
+    // would leave at the 300-second ceiling, ignoring the exhausted quota.
+    const probe = fixture([minted], quiet, {
+      balance: (t) =>
+        t < 80 * second
+          ? { windows: {} }
+          : {
+              windows: {
+                requests: [
+                  { limit: 5000, remaining: 0, resetAt: 400 * second },
+                ],
+              },
+            },
+    });
+    await probe.hub.mark();
+    const started = probe.now();
+    expect(await probe.wait(1800 * second)).toBe(true);
+    expect(probe.now()).toBe(400 * second);
+    const skipped = Math.floor((400 * second - started) / base) - 1;
+    expect(probe.saved).toEqual([
+      { polls: skipped, at: started + skipped * base },
+    ]);
+  });
+
+  test("a quota exhausted while the woken poll waited defers it again", async () => {
+    // The wake lands at 30 seconds with the quota already gone until 150;
+    // a second exhaustion recorded while that poll slept must still defer
+    // it, as `StatusPollPacing.wait` defers its own.
+    const probe = fixture(
+      [minted, quiet, moves(5 * second, ["checks"])],
+      quiet,
+      {
+        balance: (t) =>
+          t < 30 * second
+            ? { windows: {} }
+            : {
+                windows: {
+                  requests: [
+                    {
+                      limit: 5000,
+                      remaining: 0,
+                      resetAt: t < 150 * second ? 150 * second : 400 * second,
+                    },
+                  ],
+                },
+              },
+      },
+    );
+    await probe.hub.mark();
+    expect(await probe.wait(1800 * second)).toBe(true);
+    expect(probe.now()).toBe(400 * second);
+    expect(probe.hub.takeMoved()).toEqual(["checks"]);
   });
 
   test("a hub that stops costs at most one interval, then the drive polls as without a hub", async () => {
@@ -275,6 +354,21 @@ describe("a drive's wait on the hub's change feed", () => {
         expect(call.at - (held[index - 1]?.at ?? 0)).toBeGreaterThanOrEqual(
           second,
         );
+  });
+
+  test("a wait spanning midnight counts each UTC day its own", async () => {
+    // The wait starts 45 seconds before a UTC day boundary and stands in
+    // for nine polls: the first would have happened before midnight, the
+    // other eight after it.
+    const probe = fixture([minted], quiet, { startAt: day - 45 * second });
+    await probe.hub.mark();
+    const started = probe.now();
+    expect(await probe.wait(started + 1800 * second)).toBe(true);
+    expect(probe.now() - started).toBe(ceiling);
+    expect(probe.saved).toEqual([
+      { polls: 1, at: started + base },
+      { polls: 8, at: started + 9 * base },
+    ]);
   });
 
   test("only waits the feed can end are held on it", () => {

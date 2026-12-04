@@ -82,7 +82,7 @@ These rules keep each level whole:
 | Problem | What the hub does | How far, and from which wave |
 | --- | --- | --- |
 | Reads multiply across hosts | One reader for every enrolled dispatcher, fed by events | Whole, from the first wave, for the dispatcher's reads; a session's reads stay with its host |
-| A drive pass polls the forge while it waits for checks | The change feed wakes it when its pull request moves, and it reads only the kinds that moved | Whole, from the first wave ([The change feed](#the-change-feed)); the reads themselves stay the drive's |
+| A drive pass polls the forge while it waits for checks | The change feed wakes it when its pull request moves, and it reads only the kinds that moved where its waiting cache can reuse the report it held | Whole, from the first wave ([The change feed](#the-change-feed)); the reads themselves stay the drive's |
 | One host per person has its own dashboard | One view of every host, phone included | Whole, from the first wave |
 | Nobody learns that a host stopped | The silent-host notice | Whole from the claims wave; without a hub, a host's tick can send its own heartbeat to an external monitor ([A stopped host, noticed](#a-stopped-host-noticed)) |
 | A dead host's drive waits | Its grant lapses and the hub names the one host that takes it over | Partly: the takeover still takes the forge's own path, after the drive ledger's heartbeat has passed its lease window; the hub stops two hosts racing for it |
@@ -1361,7 +1361,7 @@ for a team without a private network, is left out until a team needs it.
 | The dispatcher's tick | Reads the forge and the tracker itself | Reads only the hub's world view, bar a fence's read-back; asks it before each claim; reports its records; falls back to reading itself |
 | The change probes (one per service, each on its own interval) | Ask the forge, Linear and Jira ([refresh cadences](dark-factory-dispatch.md#refresh-cadences)) | Replaced by the hub's change feed while it answers, which the events move; run again when it does not |
 | The dispatcher's local loop | Reads the host's gauges, processes and sessions, and calls nothing outside | Unchanged: the hub cannot see this host's processes |
-| A drive pass waiting for checks | Polls its pull request every 30 seconds | Waits on the change feed and reads only the kinds that moved; polls as without a hub when the feed does not answer |
+| A drive pass waiting for checks | Polls its pull request every 30 seconds | Waits on the change feed and reads only the kinds that moved where its waiting cache can reuse the report it held; polls as without a hub when the feed does not answer |
 | `jig ask`, `jig send`, `/jig:operator` | Read this machine's records and the forge | `ask` may read another host's records from the hub; `send` still writes as the person, never through the hub |
 | The dispatch dashboard | Shows its own machine | May read the hub's feed and show every host, and the hub's health |
 | The Jig plugin for Orca | Reads this machine's line | Unchanged; reading the hub's feed is a later step of its own |
@@ -1504,7 +1504,8 @@ external monitor for the stopped-host notice.
    first wave tracks that share; it does not gate this step): the drive's
    wait for its checks calls `changes` for its pull request with the watch
    credential in place of its sleep between polls, reads only the kinds
-   that moved, and polls as today when the call fails; each host counts
+   that moved where its waiting cache can reuse the report it held, and
+   polls as today when the call fails; each host counts
    the polls its drive passes did not make and sends the count in its
    `report`.
 10. The observability port, its signals and thresholds, `health` and
