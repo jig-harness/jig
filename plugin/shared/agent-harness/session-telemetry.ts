@@ -16,7 +16,9 @@
  *   from the event before, counted when its `timestamp` falls in the window,
  *   under the model the last `turn_context` named. Its `input_tokens`
  *   includes the cached and cache-written input, and its `output_tokens` the
- *   reasoning (`reasoning_output_tokens`). The event's `rate_limits` is the
+ *   reasoning (`reasoning_output_tokens`). A total that went down started
+ *   again, as did the first one after a `session_meta` whose own request
+ *   (`last_token_usage`) is the whole of it. The event's `rate_limits` is the
  *   account's quota as the program last saw it.
  * - **OpenCode** prints a `step_finish` event per request, whose `tokens`
  *   already split input, cache reads and writes, output and reasoning. Its
@@ -221,6 +223,21 @@ function codexDelta(before: CodexTotal | null, now: CodexTotal): CodexTotal {
   };
 }
 
+/**
+ * Whether the first total after a `session_meta` continues the one before or
+ * started again: a request's own usage equal to the total shows a new
+ * counter. A subagent's rollout carries its parent's record without a new
+ * counter, so the record alone shows neither.
+ */
+function sinceMeta(info: Line | null, now: CodexTotal) {
+  const last = mapping(info?.last_token_usage);
+  if (last === null) return "unknown";
+  const own = codexTotal(last);
+  return own.input === now.input && own.output === now.output
+    ? "restarted"
+    : "continued";
+}
+
 /** Codex's counts as an anatomy: cached and cache-written input taken out of the input, reasoning out of the output. */
 function codexAnatomy(
   total: CodexTotal,
@@ -356,6 +373,7 @@ export function codexTelemetryReader(window: Window) {
   const lineage = new CodexLineage();
   let model = modelLabel(null);
   let before: CodexTotal | null = null;
+  let afterMeta = false;
   let quota: QuotaReading | null = null;
   let quotaMs = Number.NEGATIVE_INFINITY;
   const count = (at: number, info: Line | null) => {
@@ -363,7 +381,12 @@ export function codexTelemetryReader(window: Window) {
     // A corrupt total is skipped, so it does not change the next difference.
     if (total === null || !faults.counts(...totalFields(total))) return;
     const now = codexTotal(total);
-    const delta = codexDelta(before, now);
+    const since =
+      afterMeta && before !== null ? sinceMeta(info, now) : "continued";
+    const delta = codexDelta(since === "restarted" ? null : before, now);
+    // With nothing to tell by, the difference is counted, as a floor.
+    if (since === "unknown" && delta !== now) faults.bad();
+    afterMeta = false;
     before = now;
     if (!inWindow(at, window) || delta.input + delta.output === 0) return;
     const tokens = codexAnatomy(
@@ -388,8 +411,10 @@ export function codexTelemetryReader(window: Window) {
       const record = faults.parse(text);
       const payload = mapping(record?.payload);
       if (record === null || payload === null) return;
-      if (kind === "session" && record.type === "session_meta")
+      if (kind === "session" && record.type === "session_meta") {
+        afterMeta = true;
         lineage.meta(payload);
+      }
       if (kind === "turn" && record.type === "turn_context")
         model = modelLabel(payload.model);
       if (kind !== "count" || payload.type !== "token_count") return;

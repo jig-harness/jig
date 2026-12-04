@@ -228,6 +228,26 @@ describe("Codex's telemetry reader", () => {
   });
 });
 
+describe("Codex's totals across a session_meta record", () => {
+  const meta = { type: "session_meta", timestamp: at(1_500), payload: {} };
+  const after = (last: Record<string, number> | null) => {
+    const next = tokenCount(2_000, { input_tokens: 80 });
+    const info = next.payload.info as Record<string, unknown>;
+    if (last !== null) info.last_token_usage = last;
+    const reader = codexTelemetryReader(WINDOW);
+    for (const record of [tokenCount(1_000, { input_tokens: 50 }), meta, next])
+      reader.line(JSON.stringify(record));
+    const result = reader.result();
+    return [result.byModel.unknown?.uncached, result.partial];
+  };
+
+  it("counts a new counter whole, a continuing one by its difference, and says when it cannot tell", () => {
+    expect(after({ input_tokens: 80 })).toEqual([130, false]);
+    expect(after({ input_tokens: 30 })).toEqual([80, false]);
+    expect(after(null)).toEqual([80, true]);
+  });
+});
+
 describe("a Codex subagent's rollout", () => {
   const CHILD = "01a23b98-0000-4000-8000-000000000001";
   const PARENT = "01a23b96-0000-4000-8000-000000000002";
