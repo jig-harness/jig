@@ -733,6 +733,39 @@ describe("guarding reads", () => {
     controller.abort();
     expect(stopped).toEqual([]);
   });
+
+  it("releases settled page stops while a paged whole read is still running", async () => {
+    cacheOn = false;
+    const controller = new AbortController();
+    const stopped: string[] = [];
+    const pending = Promise.withResolvers<void>();
+    const { ghObservedSlurp } = createObservedPages({
+      defaultTimeoutSec: () => 30,
+      cacheDir: () => null,
+      repoScope: async () => "scope",
+      ghCall: async (_argv, opts) => {
+        opts?.onSpawn?.({
+          stop: () => stopped.push("settled"),
+          exited: Promise.resolve(),
+        });
+        await Promise.resolve();
+        opts?.onSpawn?.({
+          stop: () => stopped.push("live"),
+          exited: pending.promise,
+        });
+        controller.abort();
+        return { ...unreachable, code: 143 };
+      },
+    });
+    const read = await ghObservedSlurp(COMMENTS, {
+      env: ENV,
+      guarding: true,
+      signal: controller.signal,
+    });
+    pending.resolve();
+    expect(read.aborted).toBe(true);
+    expect(stopped).toEqual(["live"]);
+  });
 });
 
 describe("followingPage", () => {

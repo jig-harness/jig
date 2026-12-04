@@ -117,6 +117,8 @@ export interface ObservedOptions {
 /** A child the transport hands over as it starts, so the read can end it. */
 interface SpawnedRead {
   stop(): unknown;
+  /** Resolves when this child is no longer able to service a cancellation. */
+  exited?: Promise<void>;
 }
 
 type GhCall<R extends ObservedRun> = (
@@ -354,6 +356,13 @@ async function stoppable<T>(
       stops.push(stop);
       if (signal.aborted) stop();
       else signal.addEventListener("abort", stop, { once: true });
+      // A paged transport can start and finish several children before its
+      // enclosing read completes. Do not leave their stop callbacks armed:
+      // their process identifiers may have been reused by a later abort.
+      void handle.exited?.then(
+        () => signal.removeEventListener("abort", stop),
+        () => signal.removeEventListener("abort", stop),
+      );
     });
   } finally {
     for (const stop of stops) signal.removeEventListener("abort", stop);
