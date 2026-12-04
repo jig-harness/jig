@@ -972,7 +972,7 @@ function slurp(path: string, read: PagedRead): Promise<string> {
   return gh(args, slurpPages(path, read));
 }
 
-/** A report observes comments; checking a marker before posting a reply reads fresh. */
+/** A report observes comments; checking a marker before posting a reply guards the post. */
 async function issueCommentsFor(
   repo: string,
   prNumber: number,
@@ -981,7 +981,7 @@ async function issueCommentsFor(
   return JSON.parse(
     await slurp(
       `repos/${repo}/issues/${prNumber}/comments?per_page=100`,
-      checkFingerprintsArg === undefined ? "observed" : "fresh",
+      checkFingerprintsArg === undefined ? "observed" : "guarding",
     ),
   ).flat();
 }

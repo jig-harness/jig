@@ -82,6 +82,21 @@ type ProviderRecord = LaunchRecord & {
   provider: NonNullable<LaunchRecord["provider"]>;
 };
 
+type ProviderRun = Pick<
+  Ran,
+  | "code"
+  | "head"
+  | "output"
+  | "errors"
+  | "usage"
+  | "model"
+  | "refusal"
+  | "interrupted"
+  | "timedOut"
+  | "outputTruncated"
+> &
+  Partial<Pick<Ran, "signal">>;
+
 /**
  * `usage` as the account's price list reads it: where the usage names no model,
  * under the model the pass was started on, matched to a `models[].id` written
@@ -118,44 +133,75 @@ function priceList(
   return provider?.models ?? null;
 }
 
+/** Read authoritative usage, including a stream collector's explicit unknown result. */
+function usageOf(record: ProviderRecord, ran: ProviderRun, root: string) {
+  // A null collector result must never fall back to the bounded diagnostic tail.
+  if (ran.usage !== undefined) return ran.usage;
+  const usage = launchUsage(
+    record,
+    launchSessions(record, printedSession(record, ran), root),
+  );
+  if (
+    usage !== null ||
+    ran.code !== 0 ||
+    record.vendor !== "opencode" ||
+    ran.output === undefined
+  )
+    return usage;
+
+  const read = harnessNamed(record.vendor)?.usage(ran.output);
+  return read?.ok === true ? read.value : null;
+}
+
+/** Whether OpenCode may have left a model step unfinished. */
+function openCodeMayBeIncomplete(
+  record: ProviderRecord,
+  ran: ProviderRun,
+  drivePassesCompleted: boolean,
+): boolean {
+  const complete = isDrive(record) ? drivePassesCompleted : ran.code === 0;
+  return (
+    !complete ||
+    ran.interrupted === true ||
+    ran.timedOut === true ||
+    ran.outputTruncated === true ||
+    ran.signal != null ||
+    ran.refusal != null
+  );
+}
+
 /** What the launch cost, from its sessions' usage and the account's billing and models. */
 function costOf(
   record: ProviderRecord,
   account: MachineAccount | undefined,
-  ran: Pick<Ran, "code" | "head" | "output" | "usage" | "model">,
-  root: string,
+  ran: ProviderRun,
+  at: { root: string; drivePassesCompleted: boolean },
 ): { usage: PassUsage | null; cost: PassCost } {
   const provider = account?.provider;
-  // An OpenCode stream collector deliberately returns null when even one
-  // completed step lacks complete usage. That is an unknown cost, not an
-  // invitation to re-parse the bounded diagnostic tail, which may contain
-  // only a later complete step and would therefore undercount the pass.
-  let usage =
-    record.vendor === "opencode" && ran.code !== 0
-      ? null
-      : ran.usage !== undefined
-        ? ran.usage
-        : launchUsage(
-            record,
-            launchSessions(record, printedSession(record, ran), root),
-          );
-  // OpenCode does not write a transcript file. Its JSON event stream is the
-  // authoritative per-pass usage record, retained by the stage wrapper.
-  if (
-    usage === null &&
-    ran.code === 0 &&
-    ran.usage === undefined &&
-    record.vendor === "opencode" &&
-    ran.output !== undefined
-  ) {
-    const harness = harnessNamed(record.vendor);
-    const read = harness?.usage(ran.output);
-    usage = read?.ok === true ? read.value : null;
-  }
+  const usage = usageOf(record, ran, at.root);
   const billing = provider?.billing ?? "pay-per-token";
   const priced = pricedUsage(usage, ran.model, provider);
   const models = priceList(record.vendor, priced, provider);
-  return { usage, cost: passCost(priced, billing, models) };
+  const cost = passCost(priced, billing, models);
+  if (
+    record.vendor !== "opencode" ||
+    billing === "flat-rate" ||
+    !openCodeMayBeIncomplete(record, ran, at.drivePassesCompleted)
+  )
+    return { usage, cost };
+
+  // Unknown cost keeps the whole reservation beside the completed steps'
+  // known cost, covering requests without a finished event.
+  const observedMicros = cost.costMicros ?? cost.reportedMicros;
+  return {
+    usage,
+    cost: {
+      source: "unknown",
+      costMicros: null,
+      estimated: false,
+      ...(observedMicros == null ? {} : { reportedMicros: observedMicros }),
+    },
+  };
 }
 
 /** The row a launch that reserved nothing is recorded under, reserving what a launch on its account reserves now. */
@@ -195,11 +241,11 @@ function sayOverCeiling(
 function settleCost(
   record: ProviderRecord,
   account: MachineAccount | undefined,
-  ran: Pick<Ran, "code" | "head" | "output" | "usage" | "model">,
-  at: { nowMs: number; root: string },
+  ran: ProviderRun,
+  at: { nowMs: number; root: string; drivePassesCompleted: boolean },
 ): void {
   const { nowMs } = at;
-  const { usage, cost } = costOf(record, account, ran, at.root);
+  const { usage, cost } = costOf(record, account, ran, at);
   settlePass(
     {
       launch: record.id,
@@ -275,19 +321,21 @@ function parkOnRefusal(
  */
 export function settleProviderEnd(
   record: LaunchRecord,
-  ran: Pick<
-    Ran,
-    "code" | "output" | "errors" | "head" | "usage" | "refusal" | "model"
-  >,
+  ran: ProviderRun,
   options: {
     readMachine?: () => ReturnType<typeof readMachineConfig>;
     root?: string;
+    drivePassesCompleted?: boolean;
   } = {},
 ): RefusalEnd {
   const provider = record.provider;
   if (provider === undefined) return { refused: false, parked: true };
   try {
-    const at = { nowMs: currentMs(), root: options.root ?? stateRoot() };
+    const at = {
+      nowMs: currentMs(),
+      root: options.root ?? stateRoot(),
+      drivePassesCompleted: options.drivePassesCompleted ?? false,
+    };
     const read = (options.readMachine ?? (() => readMachineConfig()))();
     const machine = read.ok ? read.value : null;
     const account = accountOf(record, machine);

@@ -39,8 +39,8 @@ interface Hello {
   knownIncarnation: boolean;
   acknowledgement: number;
   repositories: string[];
-  /** What the hub serves beside reports: `read-v1` for the world view's reads. */
-  capabilities?: string[];
+  /** What the hub serves beside reports, including `read-v1` for world-view reads. */
+  capabilities: string[];
   credential?: string;
   expiresAt?: number;
 }
@@ -114,12 +114,11 @@ function validRevision(value: unknown): value is number {
   return typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
 }
 
-/** The capabilities a `hello` answer lists, as a part of `Hello`; none when it lists no strings. */
-function readCapabilities(value: unknown): Pick<Hello, "capabilities"> {
-  return Array.isArray(value) &&
-    value.every((name: unknown) => typeof name === "string")
-    ? { capabilities: value as string[] }
-    : {};
+/** The capabilities a hello answer names; one that names none accepts only the first report kinds. */
+function capabilitiesOf(value: unknown): string[] {
+  return Array.isArray(value)
+    ? value.filter((name: unknown): name is string => typeof name === "string")
+    : [];
 }
 
 function readHello(body: unknown): Hello | null {
@@ -138,9 +137,9 @@ function readHello(body: unknown): Hello | null {
     credential,
     expiresAt,
   } = body;
-  const capabilities = readCapabilities(body.capabilities);
+  const capabilities = capabilitiesOf(body.capabilities);
   if (credential === undefined && expiresAt === undefined)
-    return { knownIncarnation, acknowledgement, repositories, ...capabilities };
+    return { knownIncarnation, acknowledgement, repositories, capabilities };
   if (
     typeof credential !== "string" ||
     credential.length === 0 ||
@@ -152,7 +151,7 @@ function readHello(body: unknown): Hello | null {
     knownIncarnation,
     acknowledgement,
     repositories,
-    ...capabilities,
+    capabilities,
     credential,
     expiresAt,
   };
@@ -282,7 +281,7 @@ export async function beginHubTick(
     if (
       targets.length === 0 ||
       targets.length > HUB_READ_TARGETS ||
-      !(hello.capabilities ?? []).includes("read-v1") ||
+      !hello.capabilities.includes("read-v1") ||
       spent + reserved + CALL_MS > TICK_MS - REPORT_RESERVE_MS
     )
       return null;

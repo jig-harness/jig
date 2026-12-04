@@ -26,6 +26,12 @@
  * - `fail-search`: the search fails.
  * - `fail-patch`: every comment update fails; a comment the file holds is
  *   added as it fails, as another clone's claim landing meanwhile would be.
+ *
+ * A listing asked one page at a time (`gh api -i`, as a conditional read
+ * asks it) is paged by `per_page` and `page`, carries an ETag, and is
+ * answered `304` with exit 1 when `If-None-Match` names the page's current
+ * ETag. `answers.log` records each such page's status and each comment
+ * update, in order.
  */
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -76,7 +82,7 @@ for (let i = 1; i < args.length; i++) {
     if (field.startsWith("body=")) formBody = { body: field.slice(5) };
     continue;
   }
-  if (a === "--jq" || a === "--input") { i++; continue; }
+  if (a === "--jq" || a === "--input" || a === "-H") { i++; continue; }
   if (a.startsWith("-")) continue;
   if (endpoint === "") endpoint = a;
 }
@@ -110,6 +116,7 @@ if (one) {
     const c = all.find((x) => x.id === id);
     if (!c) process.exit(1);
     c.body = input.body; c.updated_at = stamp("");
+    fs.appendFileSync(F + "/answers.log", "PATCH " + endpoint + "\\n");
     save("", all); process.exit(0);
   }
 }
@@ -167,6 +174,25 @@ if (list) {
   if (has("hide-ids")) {
     const hide = JSON.parse(text("hide-ids"));
     if (n < hide.until) shown = shown.filter((c) => !hide.ids.includes(c.id));
+  }
+  if (args.includes("-i")) {
+    const query = new URLSearchParams(endpoint.split("?")[1] ?? "");
+    const per = Number(query.get("per_page") ?? "30");
+    const page = Number(query.get("page") ?? "1");
+    const body = JSON.stringify(shown.slice((page - 1) * per, page * per));
+    const etag = '"' + require("node:crypto").createHash("sha1").update(body).digest("hex") + '"';
+    const asked = args.find((a) => a.startsWith("If-None-Match: "));
+    const status = asked !== undefined && asked.slice(15) === etag ? 304 : 200;
+    fs.appendFileSync(F + "/answers.log", status + " " + endpoint + "\\n");
+    if (status === 304) {
+      process.stdout.write("HTTP/2.0 304 Not Modified\\r\\nEtag: " + etag + "\\r\\n\\r\\n");
+      process.exit(1);
+    }
+    const next = page * per < shown.length
+      ? 'Link: <https://api.github.com/repos/example-org/example-repo/issues/' + pr + "/comments?per_page=" + per + "&page=" + (page + 1) + '>; rel="next"\\r\\n'
+      : "";
+    process.stdout.write("HTTP/2.0 200 OK\\r\\nEtag: " + etag + "\\r\\n" + next + "\\r\\n" + body);
+    process.exit(0);
   }
   process.stdout.write(JSON.stringify([shown]));
   process.exit(0);

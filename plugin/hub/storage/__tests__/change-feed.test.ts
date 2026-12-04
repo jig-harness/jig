@@ -551,7 +551,12 @@ test("a host holds its scope call and 31 watch calls, and its 33rd held call is 
   ] as const)
     expect((await call(path, body, watch)).status).toBe(401);
   expect((await call("hello", hello)).body).toMatchObject({
-    capabilities: ["report-v1", "read-v1", "changes-v1"],
+    capabilities: [
+      "report-v1",
+      "report-drive-polls-v1",
+      "read-v1",
+      "changes-v1",
+    ],
   });
 });
 
