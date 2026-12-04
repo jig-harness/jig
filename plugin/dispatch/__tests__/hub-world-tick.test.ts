@@ -1,8 +1,8 @@
 /**
  * dispatch: an enrolled host's tick reads through the hub's world view
  * (`lib/hub-world.ts`). Over one fixture (a drive running, a drive
- * stopped, a merge and an assigned item), a tick whose hub serves the
- * repository's facts plans what a direct tick plans, and a tick whose hub
+ * stopped, a merge and an assigned item), a tick whose hub serves which
+ * repository the checkout is plans what a direct tick plans, and a tick whose hub
  * stops answering after `hello` plans the same, with only its receipt's
  * hub note to show for it. Each tick runs in a child with its own home
  * (fixtures.ts); the hub is a local server that signs its answers as a
@@ -88,10 +88,10 @@ type Answering = "serve" | "fail-reads";
 
 /**
  * A hub that signs its answers: `hello` serves reads, `read` holds the
- * fixture's repository facts confirmed now (or fails, as a hub stopping
+ * fixture's repository facts (its name `slug`) confirmed now (or fails, as a hub stopping
  * would), `report` acknowledges. `requests` lists the paths it was called on.
  */
-function fakeHub(answering: Answering, config: string | null = CONFIG) {
+function fakeHub(answering: Answering, slug = SLUG) {
   const identity = generateKeyPairSync("ed25519");
   const fingerprint = createHash("sha256")
     .update(identity.publicKey.export({ type: "spki", format: "der" }))
@@ -148,9 +148,8 @@ function fakeHub(answering: Answering, config: string | null = CONFIG) {
               copiedAt: currentMs(),
               confirmedAt: currentMs(),
               facts: {
-                slug: fact(SLUG),
+                slug: fact(slug),
                 defaultBranch: fact("main"),
-                config: fact(config),
               },
             },
           ],
@@ -235,20 +234,15 @@ describe("an enrolled tick's world view", () => {
     }
   }, 90_000);
 
-  it("takes the repository's configuration from the hub's copy", async () => {
+  it("takes which repository a checkout is from the hub's copy", async () => {
     const w = fixture();
-    // The hub's copy says the default branch holds no configuration file,
-    // though the forge holds one: the tick plans on the copy's word.
-    const hub = fakeHub("serve", null);
+    // The copy spells the name as the forge does; the checkout's remote spells it in lower case.
+    const hub = fakeHub("serve", "Example-Org/Example-Repo");
     try {
       enroll(w, hub.server.url.origin, hub.fingerprint);
       const receipt = await tick(w);
       expect(receipt.hub).toBeUndefined();
-      // No file names no dispatch identity: nothing is picked up.
-      expect(receipt.repos[0]?.section?.identity).toBeNull();
-      expect(
-        planned(receipt).map(([stage, target]) => `${stage} ${target}`),
-      ).toEqual(["rearm PR #8", "followup PR #5"]);
+      expect(receipt.repos[0]?.slug).toBe("Example-Org/Example-Repo");
     } finally {
       await hub.server.stop(true);
     }

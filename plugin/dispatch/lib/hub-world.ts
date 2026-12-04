@@ -5,14 +5,15 @@
  * hub answers from its copy when a read confirmed it within the bound and
  * reads through to the forge for this host when none did.
  *
- * It serves the repository's own facts: which repository a checkout is
- * (its name and default branch) and the configuration file on that
- * branch, both `background`. The repository a checkout is comes from its
+ * It serves which repository a checkout is: its name and default branch,
+ * a `background` fact. The repository a checkout is comes from its
  * `origin` remote, a local read; a checkout whose repository is outside
  * the scope `hello` answered is read directly.
  *
- * The forge's pull requests and the tracker's queues are still read by
- * the direct view: the hub keeps what they need (the conversation's
+ * The configuration file on the default branch is read by the direct
+ * view: the hub's GitHub App has no Contents permission, so the hub keeps
+ * no file. The forge's pull requests and the tracker's queues are read by
+ * the direct view too: the hub keeps what they need (the conversation's
  * comments, recent merges, a repository's open issues), but this view does
  * not yet build the tick's forge and tracker reads from them.
  *
@@ -32,7 +33,6 @@ import { FRESHNESS_BOUND_MS, type Fact, type WorldView } from "./world-view.ts";
 interface RepositoryFacts {
   slug: string;
   defaultBranch: string;
-  config: string | null;
 }
 
 /** The repository facts of a held `repo` target; null when one is missing or malformed. */
@@ -40,17 +40,14 @@ export function repositoryFacts(held: HubHeld | null): RepositoryFacts | null {
   if (held === null) return null;
   const slug = held.facts.slug?.value;
   const defaultBranch = held.facts.defaultBranch?.value;
-  const config = held.facts.config;
   if (
     typeof slug !== "string" ||
     !/^[\w.-]+\/[\w.-]+$/.test(slug) ||
     typeof defaultBranch !== "string" ||
-    defaultBranch === "" ||
-    config === undefined ||
-    (config.value !== null && typeof config.value !== "string")
+    defaultBranch === ""
   )
     return null;
-  return { slug, defaultBranch, config: config.value };
+  return { slug, defaultBranch };
 }
 
 const background = <T>(value: T): Fact<T> => ({
@@ -97,12 +94,7 @@ export function hubWorldView(
             }),
           );
     },
-    async configuration(path, repo) {
-      const facts = await repository(repo.slug);
-      return facts === null || facts.slug !== repo.slug
-        ? direct.configuration(path, repo)
-        : ok(background(facts.config));
-    },
+    configuration: (path, repo) => direct.configuration(path, repo),
     gatherQueues: (opened, context) => direct.gatherQueues(opened, context),
     tracker: (request) => direct.tracker(request),
     forge: (request) => direct.forge(request),

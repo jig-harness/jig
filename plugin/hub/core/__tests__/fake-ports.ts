@@ -5,7 +5,6 @@
  */
 import type { Defect, Outcome } from "../../../shared/outcome.ts";
 import { failed, ok } from "../../../shared/outcome.ts";
-import { outboundFailure } from "../../../shared/outbound/failure.ts";
 import type { OutboundAnswer, OutboundOutcome } from "../outbound.ts";
 import type { HubPorts } from "../ports.ts";
 import type { UnitContext } from "../unit.ts";
@@ -122,8 +121,6 @@ export interface FakeRepository {
   readonly open?: readonly unknown[];
   readonly closed?: readonly unknown[];
   readonly issues?: readonly unknown[];
-  /** The configuration file on the default branch; absent where it holds none. */
-  readonly config?: string;
   /** Whether every answer is a `304 Not Modified`. */
   readonly notModified?: boolean;
 }
@@ -141,10 +138,6 @@ export function repositoryAnswer(
     ok({ status: notModified ? 304 : 200, body, notModified });
   if (/^\/repos\/[^/]+\/[^/?]+$/u.test(path))
     return answer({ default_branch: "main", full_name: "owner/project" });
-  if (path.includes("/contents/"))
-    return held.config === undefined
-      ? { ok: false, failure: outboundFailure("not-found", "no such file") }
-      : answer({ encoding: "base64", content: btoa(held.config) });
   if (path.includes("/issues?state=open")) return answer(held.issues ?? []);
   if (path.includes("/pulls?state=closed")) return answer(held.closed ?? []);
   if (path.includes("/pulls?state=open")) return answer(held.open ?? []);

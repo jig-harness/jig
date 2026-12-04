@@ -367,7 +367,7 @@ test("only the requested Linear UUID or an explicit absence can update the world
   });
 });
 
-test("a repository read keeps its configuration, open issues and recent merges", async () => {
+test("a repository read keeps its name, default branch, open issues and recent merges", async () => {
   const issue = {
     number: 12,
     title: "Queue item",
@@ -397,7 +397,6 @@ test("a repository read keeps its configuration, open issues and recent merges",
             closed: [merged, unmerged],
             // The issue listing names pull requests too; they are left out.
             issues: [issue, { ...pull, pull_request: {} }],
-            config: "dispatch:\n  enabled: true\n",
           }) ?? ok({ body: [], status: 200, notModified: false }),
       },
     },
@@ -423,8 +422,9 @@ test("a repository read keeps its configuration, open issues and recent merges",
     recentMerges: [5],
     defaultBranch: "main",
     slug: "owner/project",
-    config: "dispatch:\n  enabled: true\n",
   });
+  // The hub's App reads no file contents: the configuration is not kept.
+  expect(facts).not.toHaveProperty("config");
   expect(byTarget.get("issue:12")).toMatchObject({
     kind: "issue",
     open: { value: true, version: now },

@@ -1,17 +1,19 @@
 /**
  * The repository facts the hub's copy keeps beside a repository's open
  * pull requests: what the dispatcher's observe phase reads of the
- * repository itself (its name and default branch, the configuration file
- * on that branch), its open GitHub issues for a queue kept on GitHub
- * Issues, and its recent merges, whose comments carry the follow-up
- * markers. Each read here is a conditional REST read through the governed
- * outbound port; an answer GitHub gives as `304 Not Modified` costs no
- * request of the primary rate limit.
+ * repository itself (its name and default branch), its open GitHub issues
+ * for a queue kept on GitHub Issues, and its recent merges, whose comments
+ * carry the follow-up markers. Each read here is a conditional REST read
+ * through the governed outbound port; an answer GitHub gives as
+ * `304 Not Modified` costs no request of the primary rate limit.
+ *
+ * The configuration file on the default branch is not kept: reading a
+ * file needs the Contents permission, which the hub's GitHub App is never
+ * given, so the dispatcher reads it itself.
  *
  * | Read | Requests | GraphQL points |
  * | --- | --- | --- |
  * | The repository (`GET /repos/{r}`) | 1 | 0 |
- * | Its configuration file on the default branch | 1 | 0 |
  * | Its open issues, 100 a page | 1 a page, at most 3 | 0 |
  * | Its recently updated closed pull requests, one page of 100 | 1 | 0 |
  * | One GitHub issue (`GET /repos/{r}/issues/{n}`) | 1 | 0 |
@@ -26,9 +28,6 @@ import {
   type FactWrite,
   type TargetWrite,
 } from "./world-operations.ts";
-
-/** The configuration file the dispatcher reads on the default branch. */
-export const CONFIGURATION_PATH = ".config/jig.yaml";
 
 /** How many pages of open issues a repository read lists before it stops holding them. */
 const ISSUE_PAGES = 3;
@@ -54,52 +53,26 @@ const invalid = (reason: string) => ({
   failure: outboundFailure("invalid", reason),
 });
 
-/** The text a contents answer holds, decoded from base64; null when it holds none. */
-function decodedContent(body: unknown): string | null {
-  const file = record(body);
-  if (file?.encoding !== "base64" || typeof file.content !== "string")
-    return null;
-  const binary = atob(file.content.replaceAll("\n", ""));
-  const bytes = Uint8Array.from(binary, (char) => char.charCodeAt(0));
-  return new TextDecoder().decode(bytes);
-}
-
-/**
- * The repository's own facts: `slug`, `defaultBranch` and `config`, the
- * configuration file on the default branch (null where the branch holds
- * none).
- */
+/** The repository's own facts: `slug`, its name, and `defaultBranch`. */
 async function ownFacts(
   reads: RepositoryReads,
   context: UnitContext,
   repository: string,
   version: number,
 ): Promise<OutboundOutcome<{ facts: FactWrite[]; notModified: boolean }>> {
-  const api = `/repos/${repository}`;
-  const answer = await reads.rest(context, repository, api);
+  const answer = await reads.rest(context, repository, `/repos/${repository}`);
   if (!answer.ok) return answer;
   const body = record(answer.value.body);
   const branch = body?.default_branch;
   const slug = body?.full_name;
   if (typeof branch !== "string" || typeof slug !== "string")
     return invalid("the hub's repository answer lacks its default branch");
-  const file = await reads.rest(
-    context,
-    repository,
-    `${api}/contents/${CONFIGURATION_PATH}?ref=${encodeURIComponent(branch)}`,
-  );
-  if (!file.ok && file.failure.code !== "not-found") return file;
-  const config = file.ok ? decodedContent(file.value.body) : null;
-  if (file.ok && config === null)
-    return invalid("the hub's configuration answer is not a base64 file");
   return ok({
     facts: [
       { fact: "slug", value: slug, version },
       { fact: "defaultBranch", value: branch, version },
-      { fact: "config", value: config, version },
     ],
-    notModified:
-      answer.value.notModified && (!file.ok || file.value.notModified),
+    notModified: answer.value.notModified,
   });
 }
 
