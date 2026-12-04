@@ -2,7 +2,7 @@
   "$schema": "node_modules/wrangler/config-schema.json",
   // Serves the built site (worker/index.ts).
   "name": "jig-website",
-  "account_id": "5aa39c31a8adb212a10de1a76e9e1bad",
+  "account_id": "f6e4f459077318abb757df718a57b37b",
   "compatibility_date": "2026-10-13",
   "main": "./worker/index.ts",
   "assets": {
