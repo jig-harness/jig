@@ -384,7 +384,10 @@ describe("a provider pass's cost", () => {
       usedMicros: 12_000_000,
       unknown: 1,
     });
-    expect(ledgerReport({}).rows[0]).toMatchObject({ unknownCost: 1, cost: 0 });
+    expect(ledgerReport({}).rows[0]).toMatchObject({
+      unknownCost: 1,
+      cost: 10_000_000,
+    });
   });
 
   it("keeps an OpenCode reservation when a failed pass may have unfinished usage", () => {
@@ -425,6 +428,29 @@ describe("a provider pass's cost", () => {
       unknown: 1,
     });
     expect(ledgerReport({}).rows[0]).toMatchObject({ unknownCost: 1 });
+  });
+
+  it("keeps an OpenCode reservation when its output drain was incomplete", () => {
+    const metered = account("opencode-undrained", "pay-per-token");
+    const record = { ...launchOn(metered, "rearm"), vendor: "opencode" };
+    settleProviderEnd(
+      record,
+      { code: 0, usage: OPEN_CODE_USAGE, outputTruncated: true },
+      {
+        readMachine: machine(metered),
+        root: temp("provider-end-state-"),
+        drivePassesCompleted: true,
+      },
+    );
+    expect(launchPass(record.id)).toMatchObject({
+      source: "unknown",
+      costMicros: 1_250_000,
+      reservedMicros: 2_000_000,
+    });
+    expect(spendOf(metered, currentMs())).toMatchObject({
+      usedMicros: 3_250_000,
+      unknown: 1,
+    });
   });
 
   it("keeps the tokens and zero cost of a failed flat-rate OpenCode pass", () => {

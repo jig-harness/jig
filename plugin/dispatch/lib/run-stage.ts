@@ -52,6 +52,8 @@ export interface Ran {
   pid?: number;
   /** Usage accumulated from the complete streamed output, never from its retained tail. */
   usage?: PassUsage | null;
+  /** Whether the stage exited but a surviving pipe prevented its complete output from being read. */
+  outputTruncated?: boolean;
   /** Model resolved for the command, when the harness omits it from usage. */
   model?: string | null;
   /** Provider refusal accumulated from the complete streamed output, never from its retained tail. */
@@ -137,10 +139,12 @@ function armDeadline(
 async function drainOutput(
   child: ChildProcess,
   drained: () => boolean,
-): Promise<void> {
+): Promise<boolean> {
   const until = currentMs() + DRAIN_MS;
   while (!drained() && currentMs() < until) await Bun.sleep(20);
-  if (!drained()) releasePipe(child);
+  if (drained()) return true;
+  releasePipe(child);
+  return false;
 }
 
 /** Forward `data` to `to`, pausing `from` while `to` is full. */
@@ -301,7 +305,10 @@ export function runStage(
       if (grouped) treeEnded = await endGroup(child.pid, signalTree);
       await endWindowsTree();
       for (const name of FORWARDED) process.off(name, forward);
-      await drainOutput(child, () => drained && stderrDrained);
+      const outputDrained = await drainOutput(
+        child,
+        () => drained && stderrDrained,
+      );
       tail.end();
       settle({
         code,
@@ -315,6 +322,7 @@ export function runStage(
         ...(!treeEnded ? { unconfirmed: true as const } : {}),
         ...(stopping ? { interrupted: true as const } : {}),
         ...(timedOut ? { timedOut: true as const } : {}),
+        outputTruncated: !outputDrained,
         ...(head === "" ? {} : { head }),
         ...(options.usageCollector === undefined
           ? {}

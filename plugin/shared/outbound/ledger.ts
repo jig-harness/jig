@@ -35,6 +35,8 @@ export interface CallRecord {
   /** Of `requests`, how many a conditional request had answered `304 Not Modified`. */
   notModified?: number;
   cost?: number | null;
+  /** The cost is only a known portion of this request; retain it while counting the remainder as unknown. */
+  unknownCost?: boolean;
   unit?: string;
   estimated?: boolean;
   durationMs: number;
@@ -235,7 +237,10 @@ export function recordCall(input: CallRecord): void {
     const unit = input.unit ?? "requests";
     const requests = positive(input.requests, 1);
     const cost = input.cost == null ? 0 : positive(input.cost);
-    const unknown = input.cost == null && requests > 0 ? 1 : 0;
+    const unknown =
+      (input.unknownCost === true || input.cost == null) && requests > 0
+        ? 1
+        : 0;
     const estimated = input.estimated ? 1 : 0;
     const duration = positive(input.durationMs);
     const keys = [

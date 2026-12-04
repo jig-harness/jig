@@ -93,6 +93,7 @@ type ProviderRun = Pick<
   | "refusal"
   | "interrupted"
   | "timedOut"
+  | "outputTruncated"
 > &
   Partial<Pick<Ran, "signal">>;
 
@@ -163,6 +164,7 @@ function openCodeMayBeIncomplete(
     !complete ||
     ran.interrupted === true ||
     ran.timedOut === true ||
+    ran.outputTruncated === true ||
     ran.signal != null ||
     ran.refusal != null
   );
