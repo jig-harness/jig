@@ -36,8 +36,9 @@
  * stage, and writes only into a directory that is absent or empty then
  * (`claimAccountDirectory`). A `config_dir` that already held anything,
  * such as a person's `~/.claude` or `~/.codex`, is never marked, so nothing
- * in it is ever removed. Nothing here reaches outside the account's own
- * directory, and a failure only says so: the next tick tries again.
+ * in it is ever removed. Nothing here removes or writes outside the
+ * account's own directory (the removal command runs on the account's
+ * environment), and a failure only says so: the next tick tries again.
  */
 import { spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
@@ -182,30 +183,27 @@ export function materializeProviderPinFiles(
  * Before a provider account's stage: copy each of the host's `files`
  * (`hostFiles`, profile path to the host's path) beneath the claimed
  * directory, removing the copy of one the host does not have. Refuses what
- * `materializeProviderPinFiles` refuses; `false` on any failure.
+ * `materializeProviderPinFiles` refuses; why it could not, naming the file
+ * and the cause, or `null`.
  */
 export function mirrorHostFiles(
   configDir: string,
   files: Readonly<Record<string, string>>,
-): boolean {
-  if (!owned(configDir)) return false;
+): string | null {
+  if (!owned(configDir)) return "its directory is not Jig's own";
   const root = resolve(configDir);
-  try {
-    for (const [rel, source] of Object.entries(files)) {
+  for (const [rel, source] of Object.entries(files)) {
+    try {
       const target = safePinTarget(root, rel);
-      if (target === null) return false;
+      if (target === null) return `${rel} is not a file beneath its directory`;
       if (statSync(source, { throwIfNoEntry: false })?.isFile() === true)
         writeAtomicPinFile(target, readFileSync(source));
       else rmSync(target, { force: true });
+    } catch (error) {
+      return `${source} could not be copied to ${rel}: ${error instanceof Error ? error.message : String(error)}`;
     }
-    return true;
-  } catch (error) {
-    swallow(
-      error,
-      "a provider account's copies of host files were not written",
-    );
-    return false;
   }
+  return null;
 }
 
 /**
@@ -378,12 +376,20 @@ function removeStoredSessions(
   const env = withAccountDirectory(host, harness, configDir, process.env);
   const deadline = currentMs() + REMOVALS_TIMEOUT_MS;
   let removed = 0;
-  for (const id of new Set(ids)) {
-    const argv = removal(id);
+  const pending = [...new Set(ids)].filter((id) => removal(id) !== null);
+  for (const [at, id] of pending.entries()) {
     const left = deadline - currentMs();
-    if (argv === null) continue;
-    if (left < 1) break;
-    if (run(argv, env, configDir, Math.min(REMOVAL_TIMEOUT_MS, left)))
+    if (left < 1) {
+      console.error(
+        `jig dispatch run: the session removal deadline ran out; ${pending.length - at} session(s) stay in the account's database until its idle sweep`,
+      );
+      break;
+    }
+    const argv = removal(id);
+    if (
+      argv !== null &&
+      run(argv, env, configDir, Math.min(REMOVAL_TIMEOUT_MS, left))
+    )
       removed++;
   }
   return removed;

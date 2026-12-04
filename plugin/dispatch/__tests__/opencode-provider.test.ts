@@ -570,12 +570,24 @@ describe("an OpenCode account's directory", () => {
     ]);
     const env = calls[0]?.env ?? {};
     expect(env.XDG_DATA_HOME).toBe(join(configDir, "data"));
-    for (const name of [
-      "OPENCODE_API_KEY",
-      "MELIOUS_API_KEY",
-      "OPENROUTER_API_KEY",
-    ])
-      expect(env[name]).toBeUndefined();
+    // Only where programs and the home are, and the account's own variables: nothing of the host's that may hold a key.
+    const allowed = new Set([
+      "PATH",
+      "HOME",
+      "USERPROFILE",
+      "SYSTEMROOT",
+      "TMPDIR",
+      "TEMP",
+      "TMP",
+      "LANG",
+      "LC_ALL",
+      ...Object.keys(
+        opencode.environment.accountVariables(configDir, process.env),
+      ),
+    ]);
+    expect(
+      Object.keys(env).filter((name) => !allowed.has(name.toUpperCase())),
+    ).toEqual([]);
     const after = new Database(dbPath);
     const ids = (table: string, column: string) =>
       after
@@ -601,7 +613,7 @@ describe("an OpenCode account's directory", () => {
     expect(claimAccountDirectory(configDir)).toBe(true);
     const host = { HOME: home, XDG_CONFIG_HOME: hostConfig };
     const files = opencode.environment.hostFiles?.(host) ?? {};
-    expect(mirrorHostFiles(configDir, files)).toBe(true);
+    expect(mirrorHostFiles(configDir, files)).toBeNull();
     expect(existsSync(join(configDir, "config", "unrelated.conf"))).toBe(false);
 
     const env: Record<string, string> = {
@@ -625,7 +637,7 @@ describe("an OpenCode account's directory", () => {
     expect(attr.stdout.toString()).toContain("binary: set");
 
     rmSync(join(hostConfig, "git", "ignore"));
-    expect(mirrorHostFiles(configDir, files)).toBe(true);
+    expect(mirrorHostFiles(configDir, files)).toBeNull();
     expect(existsSync(join(configDir, "config", "git", "ignore"))).toBe(false);
     expectSpawnExit(git("check-ignore", "-q", "host-ignored.txt"), 1);
   });

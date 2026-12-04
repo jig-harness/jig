@@ -170,8 +170,12 @@ function writeProfile(
   )
     return `${name}'s provider pin files could not be written`;
   const hostFiles = environment.hostFiles?.(process.env);
-  if (hostFiles !== undefined && !mirrorHostFiles(account.configDir, hostFiles))
-    return `${name}'s copies of the host files its harness reads could not be written`;
+  const mirrored =
+    hostFiles === undefined
+      ? null
+      : mirrorHostFiles(account.configDir, hostFiles);
+  if (mirrored !== null)
+    return `${name}'s copies of the host files its harness reads could not be written: ${mirrored}`;
   if (environment.skillsDirectory === undefined) return null;
   const skills = materializeProviderSkills(
     account.configDir,

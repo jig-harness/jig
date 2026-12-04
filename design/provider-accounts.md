@@ -53,7 +53,8 @@ refusing a route whose model the account's `models` lacks is not enforced.
 OpenCode keeps its sessions in a database. Jig reads usage and refusals
 from the events an OpenCode launch prints. A refusal read from a drive's
 events parks the account when the drive exits with a failure. Jig does not
-read the usage windows of a flat-rate plan other than OpenCode Go.
+read the usage windows of a flat-rate plan other than OpenCode Go, and an
+OpenCode pass's cost remains unknown.
 
 ## How it works
 

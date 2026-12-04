@@ -44,9 +44,10 @@
  *
  * Its sessions and saved logins live in one SQLite database under the data
  * directory (`opencode.db`), as rows no file is named after: a launch's end
- * removes only the entries that carry its session ids (snapshots, stored
- * diffs), and the database, with every session's content, goes at the idle
- * sweep of the account. Environment-variable credentials are canonical in
+ * removes the entries that carry its session ids (snapshots, stored diffs)
+ * and deletes its sessions' rows with OpenCode's own command
+ * (`sessionRemoval`), and the whole database goes at the idle sweep of the
+ * account. Environment-variable credentials are canonical in
  * OpenCode 2.x; `auth.json` is kept only as a legacy pre-migration fallback.
  * No transcript file per session exists, so `transcript` finds none and a
  * pass's cost is read from what it printed, where a caller holds it.
