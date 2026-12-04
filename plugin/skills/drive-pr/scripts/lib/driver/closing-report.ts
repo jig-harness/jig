@@ -295,6 +295,7 @@ export async function writeClosingReport(
         round,
         stall: driverRuntime.stallFinish,
       }),
+      driverRuntime.passRound !== null && driverRuntime.incompletePasses === 0,
     );
   } catch (error) {
     console.error(

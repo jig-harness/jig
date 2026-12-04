@@ -69,6 +69,8 @@ interface DriverReportFile {
   schema: typeof DRIVER_REPORT_SCHEMA;
   launch: string;
   report: ClosingReport;
+  /** Present when all of the driver's model subprocesses completed. */
+  drivePassesCompleted?: true;
 }
 
 /** The file a dispatched drive writes its closing report to, or `null` when no wrapper named one. */
@@ -84,12 +86,14 @@ export function writeDriverReport(
   path: string,
   launch: string,
   report: ClosingReport,
+  drivePassesCompleted: boolean,
 ): void {
   mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
   const file: DriverReportFile = {
     schema: DRIVER_REPORT_SCHEMA,
     launch,
     report,
+    ...(drivePassesCompleted ? { drivePassesCompleted: true } : {}),
   };
   const tmp = `${path}.${process.pid}.tmp`;
   writeFileSync(tmp, `${JSON.stringify(file)}\n`, { mode: 0o600 });
@@ -104,7 +108,7 @@ export function writeDriverReport(
 export function readDriverReport(
   path: string,
   launch: string,
-): Outcome<ClosingReport | null, "unreadable"> {
+): Outcome<DriverReportFile | null, "unreadable"> {
   if (!existsSync(path)) return ok(null);
   let value: unknown;
   try {
@@ -130,7 +134,14 @@ export function readDriverReport(
     );
   const checked = closingReportOf(JSON.stringify(value.report));
   return checked.ok
-    ? ok(checked.value)
+    ? ok({
+        schema: DRIVER_REPORT_SCHEMA,
+        launch,
+        report: checked.value,
+        ...(value.drivePassesCompleted === true
+          ? { drivePassesCompleted: true }
+          : {}),
+      })
     : failed(
         "unreadable",
         `the driver's report does not pass the check: ${checked.failure.reason}`,
