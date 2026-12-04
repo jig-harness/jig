@@ -404,6 +404,24 @@ changes are marked **Breaking** and say what a consumer changes.
 - M0's skill-invocation fallback gate recognizes generated-file exemption banners
   within the first 5 lines after a leading frontmatter block of any length.
 
+## [0.364.2] - 2026-12-04
+
+### Fixed
+
+- The hub's hourly clean-up skipped repositories it knew only from its own
+  copy of pull requests and issues, and hosts that had only asked for
+  changes, so rows past their retention time stayed there. It now visits
+  them.
+- When a webhook or a fresh read disagrees with what the hub holds about
+  whether a pull request is open, whether it has the `drive` label, or which
+  team an issue is in, and the two cannot be put in order, the hub no longer
+  drops the difference or reports its copy as just confirmed. It reads the
+  pull request or issue again.
+- An issue that returned to a served team has its content cleared again when
+  it leaves a second time. That second departure could be ignored.
+- A webhook delivery processed more than seven days after it arrived is kept
+  for as long as its content is, not removed ahead of it.
+
 ## [0.364.1] - 2026-12-04
 
 ### Fixed
@@ -12905,7 +12923,8 @@ warns.**
 - First packaged release of the `resolve-review-comments` skill, installed per
   worktree from a pinned release.
 
-[Unreleased]: https://github.com/jig-harness/jig/compare/v0.364.1...HEAD
+[Unreleased]: https://github.com/jig-harness/jig/compare/v0.364.2...HEAD
+[0.364.2]: https://github.com/jig-harness/jig/compare/v0.364.1...v0.364.2
 [0.364.1]: https://github.com/jig-harness/jig/compare/v0.364.0...v0.364.1
 [0.364.0]: https://github.com/jig-harness/jig/compare/v0.363.1...v0.364.0
 [0.363.1]: https://github.com/jig-harness/jig/compare/v0.363.0...v0.363.1
