@@ -303,7 +303,12 @@ describe("the starting mix", () => {
       { plan: "flat-unknown", count: 1, weeklyTokens: null },
     ]);
     expect(startingMix(weekSnapshot(), testCatalog())).toEqual([
-      { plan: "account:alpha", count: 1, weeklyTokens: 1_400 },
+      {
+        plan: "account:alpha",
+        count: 1,
+        weeklyTokens: 1_400,
+        atLeast: true,
+      },
       { plan: "flat-all", count: 1 },
     ]);
   });

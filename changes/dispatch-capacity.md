@@ -14,12 +14,12 @@ release: minor
   `takeover`, `interactive`, and an external reviewer's `ai-review` by tier)
   its tokens split into uncached, cache-written, cache-read, output and
   reasoning, its cache hit and its models; the re-arms, follow-ups and
-  reviews each pickup brings; how many launches ran at once; and findings
+  reviews per pickup (a ratio of the window's totals); how many launches ran at once; and findings
   such as a frontier model on a follow-up or steward pass. A Codex
   subagent's tokens count toward the launch of the session it was started
   from. What it cannot read (a receipt, a launch record, a session file or
-  directory) is left out, counted in the report and named on standard
-  error with its cause. It is read-only
+  directory) is left out and counted in the report; standard error names
+  the first five with their cause. It is read-only
   and sends nothing off the machine; its collector is a function another
   program can import. See [the capacity skill](../plugin/skills/capacity/README.md).
 - `/jig:capacity` writes an offline, theme-aware scenario simulator page

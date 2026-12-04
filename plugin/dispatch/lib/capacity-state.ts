@@ -4,7 +4,7 @@
  * and its tick receipts' account weights. A record that does not read
  * whole is left out and reported with its cause (`capacity-unread.ts`),
  * never counted as part of what it says: a launch whose exit or sessions
- * column is torn, a startup row whose history does not read, a receipt
+ * column is torn or holds a time or session that does not read, a startup row whose history does not read, a receipt
  * without a readable start time or whose account weights are not a list of
  * weights with a name and a reason.
  */
@@ -24,7 +24,7 @@ import type { MachineAccount } from "./machine-config.ts";
 import { readOnlyStateDb } from "./state.ts";
 
 const DAY_MS = 86_400_000;
-/** How far before the window launches are read, so one still running at its start counts toward concurrency. */
+/** How far before the window a launch with no recorded end may have started and still count as running into it. */
 const LOOKBACK_MS = 2 * DAY_MS;
 
 const ACTIONS = new Set(["pickup", "rearm", "followup", "steward", "takeover"]);
@@ -49,15 +49,50 @@ interface LaunchRow {
   sessions: string | null;
 }
 
-/** A sessions column's ids, lower case; `null` when the column does not read as a list. */
+/** A sessions column's ids, lower case; `null` when the column is not a list of entries that each name a session. */
 function roundSessions(value: unknown): string[] | null {
   if (value === null) return [];
   if (!Array.isArray(value)) return null;
-  return value.flatMap((r) =>
-    isMapping(r) && typeof r.session === "string"
-      ? [r.session.toLowerCase()]
-      : [],
-  );
+  const ids: string[] = [];
+  for (const r of value) {
+    if (!isMapping(r) || typeof r.session !== "string") return null;
+    ids.push(r.session.toLowerCase());
+  }
+  return ids;
+}
+
+/** Whether a field that is present does not hold a time; absent is no fault. */
+function badTime(value: unknown): boolean {
+  return value !== undefined && value !== null && storedMs(value) === null;
+}
+
+function badSession(value: unknown): boolean {
+  return value !== undefined && value !== null && typeof value !== "string";
+}
+
+/** The launch's end and sessions from its record, exit and sessions columns, or why they do not read. */
+function endAndSessions(
+  row: LaunchRow,
+  record: Record<string, unknown>,
+): Pick<LaunchFacts, "endedMs" | "sessions"> | string {
+  const exit = column(row.exit);
+  if (exit !== null && !isMapping(exit)) return "its exit does not read";
+  if (exit !== null && storedMs(exit.at) === null)
+    return "its exit has no time that reads";
+  if (badTime(record.endedAt) || badTime(row.result_at))
+    return "its end time does not read";
+  const rounds = roundSessions(column(row.sessions));
+  if (rounds === null) return "its round sessions do not read";
+  const sessions = new Set(rounds);
+  for (const id of [record.sessionId, exit?.session]) {
+    if (badSession(id)) return "its session id does not read";
+    if (typeof id === "string") sessions.add(id.toLowerCase());
+  }
+  return {
+    endedMs:
+      storedMs(record.endedAt) ?? storedMs(exit?.at) ?? storedMs(row.result_at),
+    sessions: [...sessions],
+  };
 }
 
 /** A stored launch under its account's report name, or why it does not read. */
@@ -72,24 +107,27 @@ function launchOf(
   if (createdMs === null || typeof action !== "string" || !ACTIONS.has(action))
     return "its record has no start time or stage";
   if (typeof account !== "string") return "its record names no account";
-  const exit = column(row.exit);
-  if (exit !== null && !isMapping(exit)) return "its exit does not read";
-  const rounds = roundSessions(column(row.sessions));
-  if (rounds === null) return "its round sessions do not read";
-  const sessions = new Set(rounds);
-  if (typeof record.sessionId === "string")
-    sessions.add(record.sessionId.toLowerCase());
-  if (typeof exit?.session === "string")
-    sessions.add(exit.session.toLowerCase());
+  const rest = endAndSessions(row, record);
+  if (typeof rest === "string") return rest;
   return {
     action: action as LaunchFacts["action"],
     account: names.get(account) ?? account,
     createdMs,
-    endedMs:
-      storedMs(record.endedAt) ?? storedMs(exit?.at) ?? storedMs(row.result_at),
-    sessions: [...sessions],
+    ...rest,
   };
 }
+
+/**
+ * The launches that may overlap the window: those started in it or shortly
+ * before, and any earlier one with an end recorded in it. A column that is
+ * not JSON gives no time, never a failed query.
+ */
+const LAUNCHES = `SELECT id, record, exit, result_at, sessions FROM launches
+  WHERE created_at < ?2 AND (
+    created_at >= ?1 OR result_at >= ?3
+    OR CASE WHEN json_valid(record) THEN json_extract(record, '$.endedAt') END >= ?3
+    OR CASE WHEN json_valid(exit) THEN json_extract(exit, '$.at') END >= ?3
+  )`;
 
 interface StartupRow {
   problem: string | null;
@@ -137,12 +175,11 @@ export function readState(
     return attempt("unreadable", "the state database did not read", () => {
       // Times are stored in one ISO form, so a text comparison selects by time.
       const rows = db
-        .query(
-          "SELECT id, record, exit, result_at, sessions FROM launches WHERE created_at >= ? AND created_at < ?",
-        )
+        .query(LAUNCHES)
         .all(
           isoFromMs(window.sinceMs - LOOKBACK_MS),
           isoFromMs(window.untilMs),
+          isoFromMs(window.sinceMs),
         ) as LaunchRow[];
       const launches: LaunchFacts[] = [];
       for (const row of rows) {

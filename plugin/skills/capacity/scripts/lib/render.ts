@@ -39,17 +39,32 @@ export function simulatorCode(source = readFileSync(SIMULATE, "utf8")): string {
   return code;
 }
 
-/** Put `insert` where `placeholder` is, once; a template without it once is refused. */
-function place(template: string, placeholder: string, insert: string): string {
+/** Where `placeholder` is; a template without it exactly once is refused. */
+function placeOf(template: string, placeholder: string): number {
   const at = template.indexOf(placeholder);
   if (at < 0 || template.indexOf(placeholder, at + 1) >= 0)
     throw new Defect(
       `the simulator template must hold ${placeholder} exactly once`,
     );
-  // Slice rather than String#replace: the insert may hold `$&`-style tokens.
-  return (
-    template.slice(0, at) + insert + template.slice(at + placeholder.length)
-  );
+  return at;
+}
+
+/**
+ * The template with each insert at its placeholder, found in the template
+ * alone, so an insert may hold another's placeholder.
+ */
+function place(template: string, inserts: Record<string, string>): string {
+  const places = Object.keys(inserts)
+    .map((name) => ({ name, at: placeOf(template, name) }))
+    .sort((a, b) => a.at - b.at);
+  let page = "";
+  let from = 0;
+  for (const { name, at } of places) {
+    // Slices rather than String#replace: an insert may hold `$&`-style tokens.
+    page += template.slice(from, at) + inserts[name];
+    from = at + name.length;
+  }
+  return page + template.slice(from);
 }
 
 /** The page for `snapshot` and `catalog`, budgets in `currency`. */
@@ -65,9 +80,8 @@ export function renderSimulator(
     mix: startingMix(snapshot, catalog),
     currency,
   };
-  return place(
-    place(template, DATA_PLACEHOLDER, inlineJson(data)),
-    CODE_PLACEHOLDER,
-    simulatorCode(),
-  );
+  return place(template, {
+    [DATA_PLACEHOLDER]: inlineJson(data),
+    [CODE_PLACEHOLDER]: simulatorCode(),
+  });
 }

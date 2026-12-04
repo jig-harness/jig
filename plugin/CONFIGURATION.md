@@ -2945,6 +2945,9 @@ accounts:
   claude-main: claude-max
 ```
 
+An id used twice in one file, or an account or trap naming a plan the merged
+catalog does not have, refuses the file.
+
 | Field | Default | What it sets |
 | --- | --- | --- |
 | `version` | required | `1` |

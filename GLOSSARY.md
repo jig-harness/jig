@@ -3784,10 +3784,11 @@ make, use the entry's term instead.
   reports each stage's and account's tokens this way, so the cache's share
   and a reasoning model's cost can be seen
   ([capacity](plugin/skills/capacity/README.md)).
-- **Coupling ratio** — how many launches of a downstream stage (a drive's
-  re-arm, a follow-up, a takeover, an external review) the dispatcher made
-  for each pickup over a window: how much downstream work one pickup
-  brought. The capacity simulator multiplies the measured tokens of those
+- **Coupling ratio** — a window's total of a downstream stage (the
+  dispatcher's re-arm, follow-up and takeover launches, or an external
+  reviewer's reviews) divided by its total of pickups. It is a ratio of
+  totals: no review or follow-up is traced to a pickup, and it does not
+  show that one caused the other. The capacity simulator multiplies the measured tokens of those
   stages, and of the pickups, by the development multiplier, which keeps
   each ratio as measured.
 - **Capacity snapshot** — the `capacity-snapshot/v1` report

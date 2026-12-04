@@ -18,13 +18,30 @@
  *   per-token plan serves without a cap and costs what it serves. A line
  *   whose weekly tokens are unknown serves nothing, and the result says so.
  * - **Allocation.** Tier by tier, frontier first, a tier's demand is served
- *   by the lines that cover it, the narrowest flat-rate line first and the
- *   per-token lines last; what no line serves is the tier's deficit.
+ *   by the lines that cover it, flat-rate lines before per-token ones,
+ *   moving an earlier tier's work to another line it fits where that makes
+ *   room; what no line can serve is the tier's deficit. Work is assumed to
+ *   move between the models of a tier. A line with no accounts serves,
+ *   costs and warns of nothing.
  * - **Guardrails.** The monthly cost against a budget, a plan's per-person
  *   seat limit and the constraints its vendor states, one account carrying
  *   most of a tier, and the traps the catalog names for a model on a plan.
  */
 import type { CapacitySnapshot } from "../../../../shared/capacity/snapshot.ts";
+import type {
+  Bottleneck,
+  Catalog,
+  CatalogPlan,
+  LineResult,
+  MixLine,
+  Scenario,
+  SimResult,
+  TierResult,
+  TokenPrices,
+  Warning,
+} from "./simulate-types.ts";
+
+export type * from "./simulate-types.ts";
 
 export type SimTier = "frontier" | "mid" | "mechanical" | "unclassified";
 export const SIM_TIERS: readonly SimTier[] = [
@@ -49,149 +66,6 @@ export const SPOF_SHARE_PCT = 50;
 export const MAX_MULTIPLIER = 10;
 const WEEK_DAYS = 7;
 const MONTH_WEEKS = 30 / 7;
-
-export interface CatalogSource {
-  url: string;
-  /** The day the page was read, `YYYY-MM-DD`. */
-  readOn: string;
-}
-
-export interface TokenPrices {
-  /** Prices per million tokens; `null` where the vendor states none. */
-  uncached: number | null;
-  cacheWrite: number | null;
-  cacheRead: number | null;
-  output: number | null;
-  currency: string;
-  source: CatalogSource;
-}
-
-export interface CatalogPlan {
-  id: string;
-  vendor: string;
-  name: string;
-  billing: "flat" | "per-token";
-  /** A flat plan's price a month for one account; `null` amount when unverified. */
-  price: {
-    amount: number | null;
-    currency: string;
-    source: CatalogSource | null;
-  };
-  /** A per-token plan's prices. */
-  tokenPrices: TokenPrices | null;
-  tiers: SimTier[];
-  /** Tokens one account serves a week; `null` when unknown. */
-  weeklyTokens: number | null;
-  /** Accounts one person may hold; `null` when the vendor states no number. */
-  seatLimitPerPerson: number | null;
-  /** The usage the vendor states, as written; shown, never computed with. */
-  allowance: { text: string; source: CatalogSource } | null;
-  constraints: {
-    text: string;
-    source: CatalogSource;
-    /** The count of accounts above which the constraint is shown. */
-    appliesAbove: number;
-  }[];
-}
-
-export interface CatalogTrap {
-  id: string;
-  /** A regular expression a model identifier is matched against, ignoring case. */
-  model: string;
-  /** The plans the trap is about. */
-  plans: string[];
-  text: string;
-  sources: CatalogSource[];
-}
-
-export interface Catalog {
-  version: 1;
-  plans: CatalogPlan[];
-  traps: CatalogTrap[];
-  /** Which plan each of the snapshot's accounts is on, by account name. */
-  accounts: Record<string, string>;
-}
-
-export interface MixLine {
-  /** A catalog plan's id, or `account:<name>` for an account no plan names. */
-  plan: string;
-  count: number;
-  /** Overrides the plan's weekly tokens for this line. */
-  weeklyTokens?: number | null;
-  /** `weeklyTokens` is only a floor. */
-  atLeast?: boolean;
-}
-
-export interface Scenario {
-  devMultiplier: number;
-  mix: MixLine[];
-  /** The monthly budget; `null` for none. */
-  budget: number | null;
-  budgetCurrency: string;
-  /** People the accounts belong to, for seat limits. */
-  persons: number;
-}
-
-export interface Warning {
-  kind: "budget" | "seat-limit" | "constraint" | "spof" | "trap" | "unknown";
-  text: string;
-  /** The vendor pages the warning rests on; none for one the simulator works out. */
-  sources: CatalogSource[];
-}
-
-export interface TierResult {
-  tier: SimTier;
-  demand: number;
-  served: number;
-  deficit: number;
-  /** What the lines that cover the tier still have after the allocation; `null` when one of them serves without a cap. */
-  surplus: number | null;
-}
-
-export interface LineResult {
-  plan: string;
-  label: string;
-  count: number;
-  capacity: number | null;
-  used: number;
-  /** Monthly cost; `null` when a price is unknown. */
-  monthlyCost: number | null;
-  currency: string;
-}
-
-export interface SimResult {
-  multiplier: number;
-  tiers: TierResult[];
-  lines: LineResult[];
-  /** The largest multiplier the mix serves with no deficit, to two places; `MAX_MULTIPLIER` when it serves all of them. */
-  maxSustainable: number;
-  /** What runs out first above `maxSustainable`; `null` when nothing does. */
-  bottleneck: Bottleneck | null;
-  /** The lines of unknown capacity that could raise `maxSustainable`, which is then a lower bound; none when it holds whatever they serve. */
-  unsized: string[];
-  /** The tiers whose deficit a line of unknown capacity could reduce: their deficit is an upper bound, and what is served a lower one. */
-  openTiers: SimTier[];
-  /** The tiers a line of unknown capacity covers: what is left for them is at least what is shown. */
-  roomTiers: SimTier[];
-  monthlyCost: number | null;
-  warnings: Warning[];
-  /** What the report could not read, which the results leave out (`snapshotGaps`). */
-  gaps: string[];
-  /** Whether every line's capacity and price is known and the report read whole. */
-  complete: boolean;
-}
-
-/**
- * What runs out first as the multiplier rises: the lines whose capacity is
- * spent (the pool), the tier of the work that fills most of it, and the
- * stage that brings most of that tier's work. With no line spent, the pool
- * is empty and the tier is one no line covers.
- */
-export interface Bottleneck {
-  pool: string[];
-  tier: SimTier;
-  stage: string;
-}
 
 /** The used share of a weekly window under which an estimate would divide by too little, in percent. */
 export const MIN_USED_PCT = 5;
@@ -296,16 +170,89 @@ export function linesOf(catalog: Catalog, mix: readonly MixLine[]): Line[] {
 }
 
 function covers(line: Line, tier: SimTier): boolean {
-  return tier === "unclassified" || line.tiers.includes(tier);
+  return (
+    line.count > 0 && (tier === "unclassified" || line.tiers.includes(tier))
+  );
 }
 
-/** The order a tier's lines are drawn on: flat-rate before per-token, the narrowest first. */
+const isPerToken = (l: Line) => l.capacity === Number.POSITIVE_INFINITY;
+
+/** The order a tier's lines are drawn on: flat-rate before per-token, the narrowest first, then by plan, whatever order the mix lists them in. */
 function drawOrder(lines: readonly Line[]): Line[] {
-  return [...lines].sort((a, b) => {
-    const aToken = a.capacity === Number.POSITIVE_INFINITY ? 1 : 0;
-    const bToken = b.capacity === Number.POSITIVE_INFINITY ? 1 : 0;
-    return aToken - bToken || a.tiers.length - b.tiers.length;
-  });
+  return [...lines].sort(
+    (a, b) =>
+      Number(isPerToken(a)) - Number(isPerToken(b)) ||
+      a.tiers.length - b.tiers.length ||
+      a.plan.localeCompare(b.plan) ||
+      (a.capacity ?? 0) - (b.capacity ?? 0),
+  );
+}
+
+/** Tokens too few to move. */
+const NONE = 1e-3;
+
+interface Flow {
+  used: Map<Line, number>;
+  usedByTier: Map<Line, Record<SimTier, number>>;
+}
+
+const freeOn = (flow: Flow, l: Line) =>
+  (l.capacity ?? 0) - (flow.used.get(l) ?? 0);
+const onTier = (flow: Flow, l: Line, t: SimTier) =>
+  (flow.usedByTier.get(l) as Record<SimTier, number>)[t];
+
+/** How a tier was reached: the work it can move off `line` for `from` to take. */
+type Step = { from: SimTier; line: Line };
+
+/**
+ * The shortest way to serve more of `tier`: a line with room, reached
+ * directly or by moving other tiers' work along; `null` when there is none.
+ */
+function pathTo(flow: Flow, lines: readonly Line[], tier: SimTier) {
+  const parents = new Map<SimTier, Step>();
+  const queue: SimTier[] = [tier];
+  for (const from of queue)
+    for (const line of lines.filter((l) => covers(l, from))) {
+      if (freeOn(flow, line) > NONE) return { parents, last: from, line };
+      for (const next of SIM_TIERS)
+        if (!queue.includes(next) && onTier(flow, line, next) > NONE) {
+          parents.set(next, { from, line });
+          queue.push(next);
+        }
+    }
+  return null;
+}
+
+/** Serve up to `want` more of `tier` along one path; what it served. */
+function augment(
+  flow: Flow,
+  lines: readonly Line[],
+  tier: SimTier,
+  want: number,
+): number {
+  const path = pathTo(flow, lines, tier);
+  if (path === null) return 0;
+  const steps: { to: SimTier; step: Step }[] = [];
+  for (let at = path.last; at !== tier; ) {
+    const step = path.parents.get(at) as Step;
+    steps.push({ to: at, step });
+    at = step.from;
+  }
+  const amount = Math.min(
+    want,
+    freeOn(flow, path.line),
+    ...steps.map(({ to, step }) => onTier(flow, step.line, to)),
+  );
+  const move = (line: Line, t: SimTier, by: number) => {
+    (flow.usedByTier.get(line) as Record<SimTier, number>)[t] += by;
+    flow.used.set(line, (flow.used.get(line) ?? 0) + by);
+  };
+  move(path.line, path.last, amount);
+  for (const { to, step } of steps) {
+    move(step.line, to, -amount);
+    move(step.line, step.from, amount);
+  }
+  return amount;
 }
 
 /** Serve `byTier` from `lines`, tier by tier; what each line served, of each tier, and each tier's result. */
@@ -317,30 +264,35 @@ export function allocate(
   used: Map<Line, number>;
   usedByTier: Map<Line, Record<SimTier, number>>;
 } {
-  const used = new Map<Line, number>(lines.map((l) => [l, 0]));
-  const usedByTier = new Map(lines.map((l) => [l, emptyTiers()]));
-  const left = (l: Line) => (l.capacity ?? 0) - (used.get(l) ?? 0);
-  const tiers = SIM_TIERS.map((tier) => {
-    const demand = byTier[tier];
-    let rest = demand;
-    const eligible = drawOrder(lines.filter((l) => covers(l, tier)));
-    for (const line of eligible) {
-      const take = Math.min(rest, Math.max(0, left(line)));
-      used.set(line, (used.get(line) ?? 0) + take);
-      (usedByTier.get(line) as Record<SimTier, number>)[tier] += take;
-      rest -= take;
-    }
-    return { tier, demand, served: demand - rest, deficit: rest, eligible };
-  });
+  const ordered = drawOrder(lines);
+  const flow: Flow = {
+    used: new Map(lines.map((l) => [l, 0])),
+    usedByTier: new Map(lines.map((l) => [l, emptyTiers()])),
+  };
+  const rest = { ...byTier };
+  // Every tier takes what the flat-rate lines can give before any is paid by the token.
+  for (const open of [ordered.filter((l) => !isPerToken(l)), ordered])
+    for (const tier of SIM_TIERS)
+      while (rest[tier] > NONE) {
+        const served = augment(flow, open, tier, rest[tier]);
+        if (served <= 0) break;
+        rest[tier] -= served;
+      }
   return {
-    used,
-    usedByTier,
-    tiers: tiers.map(({ eligible, ...t }) => ({
-      ...t,
-      surplus: eligible.some((l) => l.capacity === Number.POSITIVE_INFINITY)
-        ? null
-        : eligible.reduce((sum, l) => sum + Math.max(0, left(l)), 0),
-    })),
+    ...flow,
+    tiers: SIM_TIERS.map((tier) => {
+      const eligible = lines.filter((l) => covers(l, tier));
+      const deficit = rest[tier] > NONE ? rest[tier] : 0;
+      return {
+        tier,
+        demand: byTier[tier],
+        served: byTier[tier] - deficit,
+        deficit,
+        surplus: eligible.some(isPerToken)
+          ? null
+          : eligible.reduce((sum, l) => sum + Math.max(0, freeOn(flow, l)), 0),
+      };
+    }),
   };
 }
 
@@ -357,9 +309,13 @@ function sumTiers(
   return total;
 }
 
-/** The deficit a tolerance treats as none: a millionth of the demand. */
+/** Whether the tier's deficit is more than the tolerance treats as none: a millionth of the demand. */
+function runsShort(t: TierResult): boolean {
+  return t.deficit > Math.max(1, t.demand * 1e-6);
+}
+
 function short(tiers: readonly TierResult[]): boolean {
-  return tiers.some((t) => t.deficit > Math.max(1, t.demand * 1e-6));
+  return tiers.some(runsShort);
 }
 
 /** Whether the mix runs short at `hundredths` / 100. */
@@ -413,7 +369,29 @@ function largest(byTier: Record<SimTier, number>): SimTier {
   return SIM_TIERS.reduce((best, t) => (byTier[t] > byTier[best] ? t : best));
 }
 
-/** What runs out first above `at`: the spent lines, the tier filling most of them, and its largest stage. */
+/**
+ * The lines that hold back the short tiers: those that cover one, and those
+ * that cover work moved onto such a line. A line that serves none of them is
+ * not among them, however full.
+ */
+function competing(
+  lines: readonly Line[],
+  usedByTier: Map<Line, Record<SimTier, number>>,
+  from: readonly SimTier[],
+): Set<Line> {
+  const tiers = [...from];
+  const found = new Set<Line>();
+  for (const tier of tiers)
+    for (const line of lines.filter((l) => covers(l, tier))) {
+      found.add(line);
+      const filled = usedByTier.get(line) as Record<SimTier, number>;
+      for (const t of SIM_TIERS)
+        if (filled[t] > NONE && !tiers.includes(t)) tiers.push(t);
+    }
+  return found;
+}
+
+/** What runs out first above `at`: the spent lines the short tiers compete for, the tier filling most of them, and its largest stage. */
 export function bottleneck(
   demand: ReturnType<typeof weeklyDemand>,
   lines: readonly Line[],
@@ -423,13 +401,16 @@ export function bottleneck(
   if (hundredths > MAX_MULTIPLIER * 100) return null;
   const scaled = demandAt(demand, hundredths / 100);
   const run = allocate(lines, sumTiers(scaled));
-  if (!short(run.tiers)) return null;
+  const shortTiers = run.tiers.filter(runsShort);
+  if (shortTiers.length === 0) return null;
+  const held = competing(
+    lines,
+    run.usedByTier,
+    shortTiers.map((t) => t.tier),
+  );
   const spent = lines.filter(
     (l) =>
-      l.capacity !== null &&
-      l.capacity !== Number.POSITIVE_INFINITY &&
-      l.capacity > 0 &&
-      (run.used.get(l) ?? 0) >= l.capacity * (1 - 1e-9),
+      held.has(l) && l.capacity !== null && !isPerToken(l) && l.capacity > 0,
   );
   const filled = emptyTiers();
   for (const line of spent)
@@ -440,8 +421,8 @@ export function bottleneck(
   const tier =
     spent.length > 0
       ? largest(filled)
-      : ([...run.tiers].sort((a, b) => b.deficit - a.deficit)[0]?.tier ??
-        "frontier");
+      : ([...shortTiers].sort((a, b) => b.deficit - a.deficit)[0]
+          ?.tier as SimTier);
   const stage = [...scaled].sort((a, b) => b.byTier[tier] - a.byTier[tier])[0];
   return { pool: spent.map((l) => l.label), tier, stage: stage?.stage ?? "" };
 }
@@ -496,6 +477,7 @@ function lineCost(
   shares: Record<string, number>,
 ): { cost: number | null; currency: string } {
   const plan = line.catalog;
+  if (line.count === 0) return { cost: 0, currency: "" };
   if (plan === null) return { cost: null, currency: "" };
   if (plan.billing === "per-token")
     return plan.tokenPrices === null
@@ -524,58 +506,91 @@ function planCounts(
   return [...counts.values()];
 }
 
-/** One plan's seat-limit warning, and its terms past their count. */
-function onePlanWarnings(
+/** One plan's seat-limit warning. */
+function seatWarnings(
   count: number,
   plan: CatalogPlan,
   persons: number,
 ): Warning[] {
-  const name = `${plan.vendor} ${plan.name}`;
   const limit = plan.seatLimitPerPerson;
-  const seat: Warning[] =
-    limit !== null && count > limit * persons
-      ? [
-          {
-            kind: "seat-limit",
-            text: `${count} accounts on ${name}, which allows ${limit} per person (${persons} ${persons === 1 ? "person" : "people"}).`,
-            sources: plan.price.source === null ? [] : [plan.price.source],
-          },
-        ]
-      : [];
-  const terms = plan.constraints
-    .filter((c) => count > c.appliesAbove)
-    .map(
-      (c): Warning => ({
-        kind: "constraint",
-        text: `${name} (${count} accounts): ${c.text}`,
-        sources: [c.source],
-      }),
-    );
-  return [...seat, ...terms];
+  if (limit === null || count <= limit * persons) return [];
+  return [
+    {
+      kind: "seat-limit",
+      text: `${count} accounts on ${plan.vendor} ${plan.name}, which allows ${limit} per person (${persons} ${persons === 1 ? "person" : "people"}).`,
+      sources: plan.price.source === null ? [] : [plan.price.source],
+    },
+  ];
+}
+
+/** A term several plans carry, as one: it counts the accounts of all of them. */
+function termWarnings(counts: ReturnType<typeof planCounts>): Warning[] {
+  const terms = new Map<
+    string,
+    { names: string[]; count: number; term: CatalogPlan["constraints"][number] }
+  >();
+  for (const { count, plan } of counts)
+    for (const term of count > 0 ? plan.constraints : []) {
+      const key = `${plan.vendor}\u0000${term.text}\u0000${term.source.url}`;
+      const entry = terms.get(key) ?? { names: [], count: 0, term };
+      entry.names.push(`${plan.vendor} ${plan.name}`);
+      entry.count += count;
+      terms.set(key, entry);
+    }
+  return [...terms.values()]
+    .filter(({ count, term }) => count > term.appliesAbove)
+    .map(({ names, count, term }) => ({
+      kind: "constraint",
+      text: `${names.join(", ")} (${count} accounts): ${term.text}`,
+      sources: [term.source],
+    }));
 }
 
 function planWarnings(lines: readonly Line[], persons: number): Warning[] {
-  return planCounts(lines).flatMap(({ count, plan }) =>
-    onePlanWarnings(count, plan, persons),
-  );
+  const counts = planCounts(lines);
+  return [
+    ...counts.flatMap(({ count, plan }) => seatWarnings(count, plan, persons)),
+    ...termWarnings(counts),
+  ];
+}
+
+/** The one account that covers a tier, when no other does. */
+function soleWarning(tier: SimTier, line: Line): Warning[] {
+  // With no capacity it serves nothing, so losing it stops nothing.
+  if (line.count !== 1 || line.capacity === 0) return [];
+  const unknown =
+    line.capacity === null ? " (its weekly tokens are unknown)" : "";
+  return [
+    {
+      kind: "spof",
+      text: `One account (${line.label}) is the only one that covers the ${tier} tier${unknown}: when it is walled or signed out, that work stops.`,
+      sources: [],
+    },
+  ];
 }
 
 /** The share of `t`'s capacity each one-account line holds past `SPOF_SHARE_PCT`, as warnings. */
 function tierSpof(t: TierResult, lines: readonly Line[]): Warning[] {
-  const eligible = lines.filter((l) => covers(l, t.tier) && l.count > 0);
-  if (eligible.some((l) => l.capacity === Number.POSITIVE_INFINITY)) return [];
+  const eligible = lines.filter((l) => covers(l, t.tier));
+  if (eligible.some(isPerToken)) return [];
+  if (eligible.length === 1) return soleWarning(t.tier, eligible[0] as Line);
   const total = eligible.reduce((sum, l) => sum + (l.capacity ?? 0), 0);
-  const shareOf = (line: Line) => {
-    if (eligible.length === 1) return 100;
-    return total === 0 ? 0 : (100 * (line.capacity ?? 0)) / total;
-  };
-  return eligible
-    .filter((line) => line.count === 1 && shareOf(line) > SPOF_SHARE_PCT)
-    .map((line) => ({
-      kind: "spof",
-      text: `One account (${line.label}) holds ${Math.round(shareOf(line))}% of the capacity for the ${t.tier} tier: when it is walled or signed out, most of that work stops.`,
-      sources: [],
-    }));
+  if (total === 0) return [];
+  const uncertain = eligible.some((l) => l.capacity === null || l.atLeast)
+    ? " known here (some is unknown or only a floor)"
+    : "";
+  return eligible.flatMap((line) => {
+    const share = (100 * (line.capacity ?? 0)) / total;
+    return line.count === 1 && share > SPOF_SHARE_PCT
+      ? [
+          {
+            kind: "spof" as const,
+            text: `One account (${line.label}) holds ${Math.round(share)}% of the capacity${uncertain} for the ${t.tier} tier: when it is walled or signed out, most of that work stops.`,
+            sources: [],
+          },
+        ]
+      : [];
+  });
 }
 
 /**
@@ -598,7 +613,7 @@ function trapWarnings(
   models: readonly string[],
 ): Warning[] {
   const warnings: Warning[] = [];
-  const plans = new Set(lines.map((l) => l.plan));
+  const plans = new Set(lines.filter((l) => l.count > 0).map((l) => l.plan));
   for (const trap of catalog.traps) {
     if (!trap.plans.some((p) => plans.has(p))) continue;
     let pattern: RegExp;
@@ -612,9 +627,14 @@ function trapWarnings(
       });
       continue;
     }
-    const hit = models.find((m) => pattern.test(m));
-    if (hit === undefined && models.length > 0) continue;
-    warnings.push({ kind: "trap", text: trap.text, sources: trap.sources });
+    if (models.some((m) => pattern.test(m)))
+      warnings.push({ kind: "trap", text: trap.text, sources: trap.sources });
+    else if (models.length === 0)
+      warnings.push({
+        kind: "unknown",
+        text: `No model was read, so whether the catalog's trap ${trap.id} applies is unknown.`,
+        sources: trap.sources,
+      });
   }
   return warnings;
 }
@@ -626,7 +646,7 @@ function costs(
 ): { total: number | null; warnings: Warning[] } {
   let total = 0;
   const unknown: string[] = [];
-  for (const r of results) {
+  for (const r of results.filter((x) => x.count > 0)) {
     if (r.monthlyCost === null || r.currency !== scenario.budgetCurrency)
       unknown.push(r.label);
     else total += r.monthlyCost;
@@ -647,6 +667,80 @@ function costs(
   return { total: unknown.length > 0 ? null : total, warnings };
 }
 
+/** What the figures take for granted about the lines that served work. */
+function assumptions(
+  lines: readonly Line[],
+  usedByTier: Map<Line, Record<SimTier, number>>,
+): Warning[] {
+  const warnings: Warning[] = [];
+  const serving = (test: (filled: Record<SimTier, number>) => boolean) =>
+    lines
+      .filter((l) => test(usedByTier.get(l) as Record<SimTier, number>))
+      .map((l) => l.label);
+  const unclassified = serving((f) => f.unclassified > NONE);
+  if (unclassified.length > 0)
+    warnings.push({
+      kind: "assumption",
+      text: `Work of models outside Jig's families is assumed to move to ${unclassified.join(", ")}: plans are not matched to those models.`,
+      sources: [],
+    });
+  const paid = lines
+    .filter(
+      (l) => isPerToken(l) && SIM_TIERS.some((t) => onLine(usedByTier, l, t)),
+    )
+    .map((l) => l.label);
+  if (paid.length > 0)
+    warnings.push({
+      kind: "assumption",
+      text: `The cost of ${paid.join(", ")} is an approximation: it prices their tokens at the whole report's mix of uncached, cached and output tokens, not at the mix of the work they serve.`,
+      sources: [],
+    });
+  return warnings;
+}
+
+function onLine(
+  usedByTier: Map<Line, Record<SimTier, number>>,
+  line: Line,
+  tier: SimTier,
+): boolean {
+  return (usedByTier.get(line) as Record<SimTier, number>)[tier] > NONE;
+}
+
+/** The headline's sustainable multiplier, as far as the inputs allow it to be said. */
+export function multiplierText(
+  r: Pick<SimResult, "maxSustainable" | "unsized" | "usagePartial">,
+): string {
+  const top = r.maxSustainable >= MAX_MULTIPLIER;
+  const figure = top
+    ? `≥ ${MAX_MULTIPLIER}×`
+    : `${r.maxSustainable.toFixed(2)}×`;
+  // Missing usage lowers the figure and unknown capacity raises it.
+  if (r.usagePartial)
+    return r.unsized.length > 0 || top ? "unknown" : `at most ${figure}`;
+  if (r.unsized.length === 0) return figure;
+  return r.maxSustainable > 0 ? `at least ${figure}` : "unknown";
+}
+
+/** The headline's bottleneck. */
+export function bottleneckText(
+  r: Pick<SimResult, "bottleneck" | "unsized" | "usagePartial">,
+): string {
+  if (r.unsized.length > 0)
+    return `unknown until the whole weekly tokens are known for ${r.unsized.join(", ")}`;
+  const b = r.bottleneck;
+  if (b === null)
+    return r.usagePartial
+      ? "unknown: some usage was not read"
+      : `none up to ${MAX_MULTIPLIER}×`;
+  const text =
+    b.pool.length === 0
+      ? `no plan covers the ${b.tier} tier (most from ${b.stage})`
+      : `${b.pool.join(", ")} run out, filled mostly by ${b.tier} work, most from ${b.stage}`;
+  return r.usagePartial
+    ? `${text} (from the usage read; the rest may change it)`
+    : text;
+}
+
 /** The scenario's result: tiers served, the sustainable multiplier, the bottleneck, the cost and the warnings. */
 export function simulate(
   snapshot: CapacitySnapshot,
@@ -656,7 +750,7 @@ export function simulate(
   const demand = weeklyDemand(snapshot);
   const lines = linesOf(catalog, scenario.mix);
   const byTier = sumTiers(demandAt(demand, scenario.devMultiplier));
-  const { tiers, used } = allocate(lines, byTier);
+  const { tiers, used, usedByTier } = allocate(lines, byTier);
   const shares = anatomyShares(snapshot);
   const lineResults: LineResult[] = lines.map((l) => {
     const cost = lineCost(l, used.get(l) ?? 0, shares);
@@ -675,7 +769,9 @@ export function simulate(
     ...new Set(snapshot.stages.flatMap((s) => s.models.map((m) => m.model))),
   ];
   const cost = costs(lineResults, scenario);
-  const unknownCapacity = lines.filter((l) => l.capacity === null);
+  const unknownCapacity = lines.filter(
+    (l) => l.count > 0 && l.capacity === null,
+  );
   const floors = lines.filter((l) => l.count > 0 && l.atLeast);
   const unbounded = lines.filter(openEnded);
   const unlimited = sizedWithoutLimit(lines);
@@ -686,6 +782,7 @@ export function simulate(
     ...planWarnings(lines, scenario.persons),
     ...spofWarnings(tiers, lines),
     ...trapWarnings(catalog, lines, models),
+    ...assumptions(lines, usedByTier),
   ];
   if (unknownCapacity.length > 0)
     warnings.push({
@@ -696,7 +793,7 @@ export function simulate(
   if (floors.length > 0)
     warnings.push({
       kind: "unknown",
-      text: `Weekly tokens of ${floors.map((l) => l.label).join(", ")} are at least what is shown: part of that account's spend could not be counted.`,
+      text: `Weekly tokens of ${floors.map((l) => l.label).join(", ")} are at least what is shown: an estimate counts only this host's sessions that read.`,
       sources: [],
     });
   return {
@@ -716,6 +813,7 @@ export function simulate(
     monthlyCost: cost.total,
     warnings,
     gaps,
+    usagePartial: usageGaps(snapshot).length > 0,
     complete:
       gaps.length === 0 &&
       unbounded.length === 0 &&
@@ -723,14 +821,11 @@ export function simulate(
   };
 }
 
-/** What the report says it could not read, each as a sentence; none when it read whole. */
-export function snapshotGaps(snapshot: CapacitySnapshot): string[] {
-  const gaps: string[] = [];
+/** What the report could not read of the usage itself, each as a sentence: the demand leaves it out. */
+function usageGaps(snapshot: CapacitySnapshot): string[] {
   const u = snapshot.unread;
-  const unread: [number, string][] = [
-    [u.receipts, "tick receipts"],
+  const gaps = counted([
     [u.launchRecords, "launch records"],
-    [u.startupRows, "account startup rows"],
     [u.sessionFiles, "session files or directories"],
     [
       snapshot.reviewSources.reduce((n, r) => n + r.rowsLeftOut, 0),
@@ -740,9 +835,7 @@ export function snapshotGaps(snapshot: CapacitySnapshot): string[] {
       snapshot.stages.reduce((n, s) => n + s.launchesWithoutUsage, 0),
       "launches whose sessions",
     ],
-  ];
-  for (const [n, what] of unread)
-    if (n > 0) gaps.push(`${n} ${what} did not read and are left out.`);
+  ]);
   for (const a of snapshot.accounts)
     if (a.telemetryGap !== null)
       gaps.push(
@@ -751,13 +844,31 @@ export function snapshotGaps(snapshot: CapacitySnapshot): string[] {
   return gaps;
 }
 
+function counted(unread: readonly [number, string][]): string[] {
+  return unread
+    .filter(([n]) => n > 0)
+    .map(([n, what]) => `${n} ${what} did not read and are left out.`);
+}
+
+/** What the report says it could not read, each as a sentence; none when it read whole. */
+export function snapshotGaps(snapshot: CapacitySnapshot): string[] {
+  return [
+    ...counted([
+      [snapshot.unread.receipts, "tick receipts"],
+      [snapshot.unread.startupRows, "account startup rows"],
+    ]),
+    ...usageGaps(snapshot),
+  ];
+}
+
 /**
  * The weekly tokens an account's plan serves, estimated from its quota
  * reading: the tokens it spent since its weekly window opened, over the
  * share of the window that spend used. `null` when the report could not
  * measure that spend (a stale reading, a window that opened before the
  * report's data) or the share is under `MIN_USED_PCT`, too little to
- * divide by.
+ * divide by. The share covers the account's use everywhere and the spend
+ * only what this host read, so the estimate is a floor.
  */
 export function estimatedWeeklyTokens(
   account: CapacitySnapshot["accounts"][number],
@@ -780,7 +891,9 @@ export function startingMix(
 ): MixLine[] {
   const mix: MixLine[] = [];
   for (const account of snapshot.accounts) {
-    const plan = catalog.accounts[account.name];
+    const plan = Object.hasOwn(catalog.accounts, account.name)
+      ? catalog.accounts[account.name]
+      : undefined;
     const known = catalog.plans.find((p) => p.id === plan);
     const line: MixLine = {
       plan: known === undefined ? `account:${account.name}` : known.id,
@@ -789,11 +902,7 @@ export function startingMix(
     // An estimate stands in only where neither the catalog nor the user gave weekly tokens.
     if (known === undefined || known.weeklyTokens === null) {
       line.weeklyTokens = estimatedWeeklyTokens(account);
-      if (
-        line.weeklyTokens !== null &&
-        account.quota.spentInWindow?.complete === false
-      )
-        line.atLeast = true;
+      if (line.weeklyTokens !== null) line.atLeast = true;
     }
     mix.push(line);
   }

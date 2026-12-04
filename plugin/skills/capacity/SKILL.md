@@ -52,7 +52,8 @@ Run every command from the root of a repository (the page goes under its
    read; report its message as it is. To render a report saved earlier
    (`jig dispatch capacity --json`, or the `snapshot.json` it wrote), pass
    `--snapshot <file>` instead of collecting again.
-2. Give the user the page's path; it works offline in a browser or an
+2. Give the user the page's path (the page and the saved report are
+   readable by their owner only); it works offline in a browser or an
    inline frame. The page names accounts and models, never prompts or
    credentials; still, ask before publishing it.
 3. Summarise for the user in a few lines: the findings, the stage that
@@ -82,8 +83,7 @@ that window opened, over the share of the window the reading says is used.
 It leaves the estimate unknown when the reading is stale, when the window
 opened before the report's data, or when under 5% is used. The estimate
 counts this host's sessions only, so it is low for an account used on other
-machines too, and it is shown as "at least" when some of the account's
-spend could not be counted.
+machines too, and it is always shown as "at least".
 
 ## Refreshing prices and terms
 
@@ -117,7 +117,8 @@ price from memory.
 - **Incomplete**: when the report could not read everything (receipts,
   launch records, session files, review rows, launches without a session
   read, an account's tokens), the page lists it and marks the results
-  partial.
+  partial. Where usage is missing, the multiplier is "at most" or
+  "unknown"; quote it that way.
 - **Guardrails** list the monthly cost against the budget, a plan's seat
   limit per person, the terms its vendor states, one account holding most
   of a tier, and the catalog's traps for a model on a plan.

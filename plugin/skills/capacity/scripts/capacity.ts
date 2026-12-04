@@ -13,7 +13,14 @@
  * the report or the catalog could not be read (the message says why), 2 on
  * a command line it cannot act on.
  */
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import {
+  mkdirSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { validateSnapshot } from "../../../shared/capacity/validate.ts";
@@ -152,6 +159,53 @@ function readSnapshot(options: Options) {
       };
 }
 
+/** Whether the two paths name one file, by name or on disk. */
+function sameFile(a: string, b: string): boolean {
+  if (a === b) return true;
+  const [x, y] = [a, b].map((p) => statSync(p, { throwIfNoEntry: false }));
+  return x !== undefined && x.ino === y?.ino && x.dev === y.dev;
+}
+
+/** The files to write: the page, and the report beside it when it was collected here. */
+function destinations(
+  options: Options,
+): { page: string; saved: string | null } | string {
+  const saved =
+    options.snapshot === null
+      ? join(dirname(options.out), "snapshot.json")
+      : null;
+  if (saved !== null && sameFile(options.out, saved))
+    return `--out cannot be ${saved}, where the report is written`;
+  if (options.snapshot !== null && sameFile(options.out, options.snapshot))
+    return `--out cannot be the report --snapshot reads`;
+  for (const path of [options.out, saved])
+    if (
+      path !== null &&
+      statSync(path, { throwIfNoEntry: false })?.isDirectory()
+    )
+      return `${path} is a directory, not a file to write`;
+  return { page: options.out, saved };
+}
+
+/**
+ * Write each file readable by its owner only, replacing what is there: all
+ * are written aside first, then moved into place. The files name accounts
+ * and what they used.
+ */
+function writePrivate(files: readonly [string, string][]): void {
+  const aside = files.map(([path]) => `${path}.${process.pid}.tmp`);
+  try {
+    files.forEach(([, content], i) => {
+      writeFileSync(aside[i] as string, content, { mode: 0o600, flag: "wx" });
+    });
+    files.forEach(([path], i) => {
+      renameSync(aside[i] as string, path);
+    });
+  } finally {
+    for (const path of aside) rmSync(path, { force: true });
+  }
+}
+
 /** Write the page; the exit code. */
 export function main(argv: readonly string[]): number {
   const options = parseOptions(argv);
@@ -159,6 +213,11 @@ export function main(argv: readonly string[]): number {
     const help = options === USAGE;
     (help ? console.log : console.error)(options);
     return help ? 0 : 2;
+  }
+  const to = destinations(options);
+  if (typeof to === "string") {
+    console.error(to);
+    return 2;
   }
   const snapshot = readSnapshot(options);
   if (!snapshot.ok) {
@@ -172,18 +231,24 @@ export function main(argv: readonly string[]): number {
     console.error(`capacity: ${catalog.failure.reason}`);
     return 1;
   }
-  mkdirSync(dirname(options.out), { recursive: true });
-  writeFileSync(
-    options.out,
-    renderSimulator(snapshot.value, catalog.value, options.currency),
-  );
+  const files: [string, string][] = [
+    [to.page, renderSimulator(snapshot.value, catalog.value, options.currency)],
+  ];
   // The report the page was made from, beside it, so it is read once.
-  const saved = join(dirname(options.out), "snapshot.json");
-  if (options.snapshot === null)
-    writeFileSync(saved, `${JSON.stringify(snapshot.value, null, 2)}\n`);
+  if (to.saved !== null)
+    files.push([to.saved, `${JSON.stringify(snapshot.value, null, 2)}\n`]);
+  try {
+    mkdirSync(dirname(to.page), { recursive: true });
+    writePrivate(files);
+  } catch (error) {
+    console.error(
+      `capacity: the page was not written: ${error instanceof Error ? error.message : String(error)}`,
+    );
+    return 1;
+  }
   for (const line of capacityLines(snapshot.value)) console.log(line);
-  if (options.snapshot === null) console.log(`report: ${saved}`);
-  console.log(options.out);
+  if (to.saved !== null) console.log(`report: ${to.saved}`);
+  console.log(to.page);
   return 0;
 }
 

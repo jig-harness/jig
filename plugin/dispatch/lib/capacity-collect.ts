@@ -12,6 +12,7 @@
  * sessions are not in files, leaves its account's tokens unread and says
  * so (`telemetryGap`), never zero by mistake.
  */
+import { realpathSync } from "node:fs";
 import type {
   CapacitySnapshot,
   StandingWall,
@@ -64,9 +65,23 @@ export interface CapacityOptions {
   onUnread?: (item: UnreadItem) => void;
 }
 
-/** A name the report may carry: the account's own, else its position. */
-function reportName(name: string, at: number): string {
-  return NAME_SHAPE.test(name) ? name : `account-${at + 1}`;
+/**
+ * The name each account is reported under: its own, else one from its
+ * position that no account of the machine file already has.
+ */
+function reportNames(accounts: readonly MachineAccount[]): Map<string, string> {
+  const taken = new Set(
+    accounts.map((a) => a.name).filter((n) => NAME_SHAPE.test(n)),
+  );
+  return new Map(
+    accounts.map((account, at) => {
+      if (NAME_SHAPE.test(account.name)) return [account.name, account.name];
+      let name = `account-${at + 1}`;
+      while (taken.has(name)) name = `${name}-unnamed`;
+      taken.add(name);
+      return [account.name, name];
+    }),
+  );
 }
 
 function wallsOf(
@@ -129,7 +144,15 @@ function usageOf(
   return readings;
 }
 
-/** Every review export's rows; the first that is refused stops the report. */
+/** A path as the file it names, so one export given twice is read once. */
+function sameFile(path: string): string {
+  const real = attempt("unreadable", "its real path did not read", () =>
+    realpathSync(path),
+  );
+  return real.ok ? real.value : path;
+}
+
+/** Every review export's rows, each file once; the first that is refused stops the report. */
 function readReviews(
   paths: readonly string[],
   window: CapacityWindow,
@@ -139,10 +162,11 @@ function readReviews(
 > {
   const rows: ReviewRow[] = [];
   const sources: CapacitySnapshot["reviewSources"] = [];
-  for (const [i, path] of paths.entries()) {
+  const files = new Map(paths.map((p) => [sameFile(p), p]));
+  for (const [i, path] of [...files.values()].entries()) {
     const read = readReviewUsage(path, window, `review-${i + 1}`);
     if (!read.ok) return read;
-    rows.push(...read.value.rows);
+    for (const row of read.value.rows) rows.push({ ...row, input: i });
     sources.push({
       source: read.value.source,
       reviews: new Set(read.value.rows.map((r) => r.reviewId)).size,
@@ -179,9 +203,7 @@ export function collectCapacity(
   const machine = machineOf(options);
   if (!machine.ok) return machine;
   const accounts = machine.value?.accounts ?? [];
-  const names = new Map(
-    accounts.map((a, i) => [a.name, reportName(a.name, i)]),
-  );
+  const names = reportNames(accounts);
   const reviews = readReviews(options.reviewDatabases ?? [], window);
   if (!reviews.ok) return reviews;
   const unread = new UnreadLog(options.onUnread);

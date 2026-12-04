@@ -167,19 +167,17 @@ function merged(a: SessionTelemetry, b: SessionTelemetry): SessionTelemetry {
   const byModel = new Map(Object.entries(a.byModel));
   for (const [model, tokens] of Object.entries(b.byModel))
     addToModel(byModel, model, tokens);
-  const byMinute = new Map(a.byMinute);
-  for (const [minute, n] of b.byMinute)
-    byMinute.set(minute, (byMinute.get(minute) ?? 0) + n);
   return {
     byModel: Object.fromEntries(byModel),
-    byMinute,
+    timed: a.timed.concat(b.timed),
+    partial: a.partial || b.partial,
     requests: a.requests + b.requests,
     quota: newer(a.quota, b.quota),
     parentSession: null,
   };
 }
 
-/** Every listed file read once, into the session it counts toward: its parent's, when it names one. A file that does not read marks its accounts in `partial`. */
+/** Every listed file read once, into the session it counts toward: its parent's, when it names one. A file that does not read, or not whole, is counted unread and marks its accounts in `partial`. */
 export function readSessions(
   files: ReadonlyMap<string, ListedFile>,
   window: CapacityWindow,
@@ -196,6 +194,10 @@ export function readSessions(
       continue;
     }
     const result = reader.result();
+    if (result.partial) {
+      unread.add("sessionFiles", path, "some of its usage did not read");
+      for (const account of file.accounts) partial.add(account);
+    }
     const session = result.parentSession ?? file.session;
     const into = bySession.get(session);
     bySession.set(session, {

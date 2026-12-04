@@ -33,9 +33,13 @@ jig dispatch capacity [--days N] [--ai-review-db PATH]... [--json]
 
 It exits 0 with the report, 1 when an input it cannot do without did not
 read (the message names it), 2 on a command line it cannot act on. An
-input it can do without (a receipt, a launch record, a session file or
-directory, a review row) is left out, counted in the report's `unread` or
-`rowsLeftOut`, and named on standard error with its cause. It is read-only: the
+input it can do without (a receipt, a launch record, a startup row, a
+session file or directory) is left out, or a session file partly read, and
+counted in the report's `unread`. Standard error names the first five with
+their path and cause and then how many more there were; no flag prints them
+all, and a program that imports the collector is handed each one. A review
+left out of an export is counted per export (`rowsLeftOut`) and not named.
+It is read-only: the
 state database is opened read-only, the dispatcher's walls are read
 without removing a passed one, and no call leaves the machine. The
 collector is a function another program can import:
@@ -45,12 +49,12 @@ collector is a function another program can import:
 
 | Number | Source |
 | --- | --- |
-| Launches, agent-hours a day | the launch records in the dispatcher's state database: each launch's start and recorded end, clipped to the window |
+| Launches, agent-hours a day | the launch records in the dispatcher's state database: each launch's start and recorded end, clipped to the window. A launch with no recorded end that started over two days before the window is not counted |
 | Safety ceiling, wall, manual 0 | the tick receipts' account weights: the share of ticks whose reason said the account was at its safety ceiling, walled, or weighted 0 |
 | Startup fault | the state database's account startup rows: a sign-in or startup-breaker fault and the quick deaths since the account last worked |
 | Quota reading | the newest reading the account's program recorded in its own session files (Codex records its rate limits there), or, for a provider account whose usage windows the dispatcher reads before a launch (OpenCode Go), the windows it last kept that were read within the report's window and have not reset; and a wall the dispatcher recorded that still stands |
 | Spend in the quota window | the account's tokens from when the reading's weekly window opened (its reset less a week) to the reading; unknown when the window has closed since, opened before the report's window, there is no weekly reading, or its program's sessions are not read. Marked incomplete, a floor, when a session in a shared store that no launch names spent in that window, or the account's session files did not all read. It counts this host's sessions only |
-| [Token anatomy](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md), models | each session file the account's [agent harness](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md) lists, read through its `telemetry` operation ([ADR-0026](https://github.com/jig-harness/jig/blob/main/docs/adr/ADR-0026-the-agent-harness-is-an-interface.md)) |
+| [Token anatomy](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md), models | each session file the account's [agent harness](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md) lists, read through its `telemetry` operation, an optional member of the harness interface that [ADR-0026](https://github.com/jig-harness/jig/blob/main/docs/adr/ADR-0026-the-agent-harness-is-an-interface.md)'s list of operations does not name |
 | [Coupling ratios](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md), concurrency | the launch records: each stage's launches per pickup, and how many launches ran at once, sampled every 5 minutes |
 | `ai-review` | the review-usage exports given |
 
@@ -58,7 +62,8 @@ A session's tokens go to the stage of the launch that names it (a pickup's
 or follow-up's own session, a drive's round passes, with their subagents,
 and a Codex subagent's rollout (the session file Codex writes), which names the session it was started
 from); a session on a dispatch account that no launch names is
-`interactive`. Where
+`interactive`. Where several launches name one session, each request goes
+to the latest of them started by its time. Where
 several accounts' directories share one session store, a session counts
 toward its launch's account, and an unlaunched one toward no account. A
 harness that keeps its sessions where no file names them (OpenCode keeps
@@ -98,14 +103,17 @@ The findings:
 
 ### What it never carries
 
-Counts, durations, times, stage and account names, model identifiers and
-numeric utilization only. Every string in the report has one of a few
+Counts, durations, times, stage and account names, an export's `source`
+name, model identifiers and numeric utilization only. Every string in the report has one of a few
 shapes the report's check enforces before anything prints it; a model name
-without a model identifier's shape, or shaped like a credential (`sk-…`, a
+without a model identifier's shape, not starting (after a known provider
+prefix) with a known model family, or shaped like a credential (`sk-…`, a
 cloud access key id, a long unbroken run of letters and digits), is
-`unrecognised`, and a review export's `source` cannot hold an `@`. No prompt, file
-content or credential from a transcript or an export reaches the report or
-the page.
+`unrecognised`, and a review export's `source` cannot hold an `@`. No prompt
+or file content is read into the report. The checks on names read their
+form only: text written as a model name or an export's `source`, such as
+`claude-` followed by a private word, passes them, so do not publish a
+report or page without reading its names.
 
 ## The simulator
 
@@ -125,7 +133,10 @@ the tests run.
   measured tokens of pickups and of the stages a pickup brings (re-arms,
   follow-ups, takeovers, reviews), and holds steward and interactive work
   as measured. Each tier's demand is served only by the plans that cover
-  it; the page shows each tier's surplus or deficit, the largest
+  it, flat-rate plans first, and work is assumed to move between the models
+  of a tier (unclassified work to any plan with accounts, which the page
+  says when it happens); a per-token plan's cost prices its tokens at the
+  whole report's mix of cached and uncached input, an approximation; the page shows each tier's surplus or deficit, the largest
   multiplier the mix sustains, in hundredths, and the bottleneck above it:
   the plans whose capacity runs out, the tier of the work filling most of
   them and the stage bringing most of that work. Where a plan of unknown
@@ -137,8 +148,9 @@ the tests run.
   account with a weekly quota reading gets an estimate: its spend in that
   window over the share the reading says is used, unknown under 5%. The
   share covers the account's use everywhere and the spend only this host's,
-  so for an account used on other machines the estimate is low. An estimate
-  from an incomplete spend is shown as "at least".
+  so every estimate is shown as "at least". Where some usage was not read,
+  demand is at least what is shown and the multiplier at most, or unknown
+  where unknown capacity could raise it too.
 - **Guardrails**: the monthly cost against a budget, a plan's seat limit
   per person and the terms its vendor states, an account holding most of a
   tier's capacity, and the catalog's [traps](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md) for a model on a plan.

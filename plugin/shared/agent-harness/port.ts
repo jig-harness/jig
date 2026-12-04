@@ -234,12 +234,21 @@ export interface QuotaReading {
   windows: QuotaWindowReading[];
 }
 
+/** One request's tokens at the time the program recorded for it. */
+export interface TimedUsage {
+  atMs: number;
+  model: string;
+  tokens: TokenAnatomy;
+}
+
 /** What one session file says about the tokens its requests used in a window. */
 export interface SessionTelemetry {
   /** Tokens by model label (`token-anatomy.ts`'s `modelLabel`). */
   byModel: Record<string, TokenAnatomy>;
-  /** Every token counted, by the epoch minute its request was made in; requests whose time the program does not record are in `byModel` only. */
-  byMinute: Map<number, number>;
+  /** Each counted request with its time; empty where the program records none. */
+  timed: TimedUsage[];
+  /** Whether a usage record of the file did not read, so the counts are a floor. */
+  partial: boolean;
   /** The model requests counted. */
   requests: number;
   /** The newest quota reading the file records in the window; `null` when it records none. */

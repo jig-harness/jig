@@ -10,10 +10,11 @@
  * inside its output (Codex, Claude Code's thinking) has it taken out, so
  * the fields together are every token the request billed.
  *
- * A model's name comes from a transcript, which is text a session wrote, so
- * it reaches a report only when it has the shape of a model identifier and
- * not of a credential (`modelLabel`); anything else is counted under
- * `unrecognised`.
+ * A model's name comes from a transcript or an export, which is text another
+ * program wrote, so it reaches a report only when it has the shape of a model
+ * identifier, names a known model family and does not have the shape of a
+ * credential (`modelLabel`); anything else is counted under `unrecognised`.
+ * The check reads the name's form: it cannot prove a vendor issued it.
  */
 
 /** One request's tokens, or a sum of requests', by what they bill as. */
@@ -51,6 +52,14 @@ const KEY_SHAPES: readonly RegExp[] = [
   /^(AKIA|ASIA|AGPA|AIDA|AROA|ANPA|ANVA|AIPA)[A-Z0-9]{12,}$/,
   /[A-Za-z0-9]{32,}/,
 ];
+
+/** The families a vendor's model names start with. */
+const FAMILY =
+  /^(claude|gpt|o[0-9]|codex|chatgpt|gemini|gemma|glm|kimi|qwen|deepseek|minimax|mimo|llama|mistral|mixtral|codestral|devstral|magistral|grok|nemotron|command)(?![A-Za-z])/i;
+
+/** What may stand before a model's own name: a provider's path segment, or a cloud's region and vendor. */
+const PROVIDER_PREFIX =
+  /^((anthropic|openai|google|opencode|opencode-go|openrouter|melious|zai|z-ai|zhipuai|moonshotai|deepseek|qwen|minimax|meta-llama|mistralai|x-ai|xai|vertex|bedrock|amazon-bedrock|azure)[/:]|((us|eu|apac|global)\.)?anthropic\.)*/i;
 
 /** Whether `text` has the shape of a credential rather than a name. */
 export function keyShaped(text: string): boolean {
@@ -91,6 +100,15 @@ export function cacheHitPercent(a: TokenAnatomy): number | null {
   return input === 0 ? null : (100 * a.cacheRead) / input;
 }
 
+/** Whether a field that is present is not a count: absent and `null` are no fault. */
+export function badCount(value: unknown): boolean {
+  return (
+    value !== undefined &&
+    value !== null &&
+    !(typeof value === "number" && Number.isFinite(value) && value >= 0)
+  );
+}
+
 /** A count a transcript holds: a finite number at least 0, else 0. */
 export function tokenCount(value: unknown): number {
   return typeof value === "number" && Number.isFinite(value) && value > 0
@@ -98,15 +116,31 @@ export function tokenCount(value: unknown): number {
     : 0;
 }
 
+/** Whether `model` is an identifier of a known family, and not shaped like a credential. */
+function knownModel(model: string): boolean {
+  return (
+    MODEL_ID.test(model) &&
+    !keyShaped(model) &&
+    FAMILY.test(model.replace(PROVIDER_PREFIX, ""))
+  );
+}
+
+/** Whether `text` is a label `modelLabel` gives. */
+export function isModelLabel(text: string): boolean {
+  return (
+    text === UNKNOWN_MODEL || text === UNRECOGNISED_MODEL || knownModel(text)
+  );
+}
+
 /**
  * The label a model is reported under: its identifier when it has a model
- * identifier's shape, `unknown` when none was named, `unrecognised` for any
- * other text.
+ * identifier of a known family, `unknown` when none was named,
+ * `unrecognised` for any other text.
  */
 export function modelLabel(model: unknown): string {
   if (model === null || model === undefined || model === "")
     return UNKNOWN_MODEL;
-  return typeof model === "string" && MODEL_ID.test(model) && !keyShaped(model)
+  return typeof model === "string" && knownModel(model)
     ? model
     : UNRECOGNISED_MODEL;
 }

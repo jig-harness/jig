@@ -46,7 +46,10 @@ plans:
     allowance:
       text: "More usage than Free, every 5 hours and every week."
       source: { url: "https://claude.com/pricing", read_on: "2026-12-03" }
-    constraints: []
+    constraints:
+      - text: "Fable is paid with usage credits, beyond the plan's price."
+        source: { url: "https://claude.com/pricing", read_on: "2026-12-04" }
+        applies_above: 0
   - id: claude-max
     vendor: Anthropic
     name: Claude Max
@@ -61,7 +64,10 @@ plans:
     allowance:
       text: "5x Pro usage every 5 hours and every week."
       source: { url: "https://claude.com/pricing", read_on: "2026-12-03" }
-    constraints: []
+    constraints:
+      - text: "Fable is included up to half your weekly limit."
+        source: { url: "https://claude.com/pricing", read_on: "2026-12-04" }
+        applies_above: 0
   - id: claude-ultra
     vendor: Anthropic
     name: Claude Ultra
@@ -76,7 +82,10 @@ plans:
     allowance:
       text: "10x Pro usage every week; no 5-hour limit for verified accounts."
       source: { url: "https://claude.com/pricing", read_on: "2026-12-03" }
-    constraints: []
+    constraints:
+      - text: "Fable is included up to half your weekly limit."
+        source: { url: "https://claude.com/pricing", read_on: "2026-12-04" }
+        applies_above: 0
   - id: chatgpt-plus
     vendor: OpenAI
     name: ChatGPT Plus

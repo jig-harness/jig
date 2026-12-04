@@ -9,7 +9,9 @@
  *   walled or weighted 0 by a person (from the receipts' account weights),
  *   its startup fault, its newest quota reading and its standing wall.
  * - **Stages**: each session's tokens go to the stage of the launch that
- *   names it (its own session, or a drive's round passes); a session on a
+ *   names it (its own session, or a drive's round passes); where several
+ *   name one session, each request goes to the latest one started before it.
+ *   A session on a
  *   dispatch account no launch names is `interactive`. An external
  *   reviewer's rows are the `ai-review` stage, by tier.
  * - **Coupling**: each downstream stage's launches per pickup, reviews per
@@ -24,6 +26,7 @@ import type {
 } from "../../shared/agent-harness/port.ts";
 import {
   addAnatomy,
+  addToModel,
   anatomyInput,
   anatomyTotal,
   cacheHitPercent,
@@ -61,7 +64,6 @@ import { isoFromMs, parseMs } from "../../shared/time.ts";
 
 const DAY_MS = 86_400_000;
 const HOUR_MS = 3_600_000;
-const MINUTE_MS = 60_000;
 /** How often the concurrency is sampled, in minutes. */
 const CONCURRENCY_STEP_MIN = 5;
 
@@ -102,6 +104,8 @@ interface AttributedSession extends SessionFacts {
 
 /** One reviewer row: one model's tokens in one review. */
 export interface ReviewRow {
+  /** Which export it came from, by position: two exports may carry one name. */
+  input: number;
   source: string;
   reviewId: string;
   tier: ReviewTier;
@@ -210,29 +214,89 @@ function newestQuota(sessions: readonly AttributedSession[], account: string) {
   return newest;
 }
 
-/** Each session with its launch and the account it billed. */
-function attribute(facts: CapacityFacts): AttributedSession[] {
-  const owner = new Map<string, LaunchFacts>();
-  for (const launch of facts.launches)
-    for (const session of launch.sessions) owner.set(session, launch);
-  return facts.sessions.map((s) => {
-    const launch = owner.get(s.session);
-    const only = s.foundUnder.length === 1 ? (s.foundUnder[0] as string) : null;
-    return { ...s, launch, account: launch?.account ?? only };
+/** The launches naming each session, the earliest started first. */
+function ownersOf(
+  launches: readonly LaunchFacts[],
+): Map<string, LaunchFacts[]> {
+  const owners = new Map<string, LaunchFacts[]>();
+  const ordered = [...launches].sort(
+    (a, b) =>
+      a.createdMs - b.createdMs ||
+      a.action.localeCompare(b.action) ||
+      a.account.localeCompare(b.account),
+  );
+  for (const launch of ordered)
+    for (const session of launch.sessions) {
+      const named = owners.get(session) ?? [];
+      named.push(launch);
+      owners.set(session, named);
+    }
+  return owners;
+}
+
+/**
+ * A session several launches name, in one part each: a request is the latest
+ * launch's that had started by its time, and the earliest's before that. A
+ * session whose requests carry no time stays whole, with the earliest.
+ */
+function partsOf(
+  telemetry: SessionTelemetry,
+  owners: readonly LaunchFacts[],
+): { launch: LaunchFacts | undefined; telemetry: SessionTelemetry }[] {
+  if (owners.length < 2 || telemetry.timed.length === 0)
+    return [{ launch: owners[0], telemetry }];
+  const parts = owners.map((launch) => ({
+    launch,
+    timed: [] as SessionTelemetry["timed"],
+  }));
+  for (const request of telemetry.timed) {
+    const at = parts.findLastIndex((p) => p.launch.createdMs <= request.atMs);
+    parts[Math.max(0, at)]?.timed.push(request);
+  }
+  const used = parts.filter((p) => p.timed.length > 0);
+  return used.map(({ launch, timed }, i) => {
+    const byModel = new Map<string, TokenAnatomy>();
+    for (const r of timed)
+      byModel.set(
+        r.model,
+        addAnatomy(byModel.get(r.model) ?? zeroAnatomy(), r.tokens),
+      );
+    return {
+      launch,
+      telemetry: {
+        ...telemetry,
+        byModel: Object.fromEntries(byModel),
+        timed,
+        requests: timed.length,
+        quota: i === used.length - 1 ? telemetry.quota : null,
+      },
+    };
   });
 }
 
-/** A session's tokens in `[fromMs, toMs]`, a minute at a time. */
+/** Each session, or part of one, with its launch and the account it billed. */
+function attribute(facts: CapacityFacts): AttributedSession[] {
+  const owners = ownersOf(facts.launches);
+  return facts.sessions.flatMap((s) => {
+    const only = s.foundUnder.length === 1 ? (s.foundUnder[0] as string) : null;
+    return partsOf(s.telemetry, owners.get(s.session) ?? []).map((part) => ({
+      ...s,
+      ...part,
+      account: part.launch?.account ?? only,
+    }));
+  });
+}
+
+/** A session's tokens in `[fromMs, toMs]`. */
 function tokensBetween(
   telemetry: SessionTelemetry,
   fromMs: number,
   toMs: number,
 ): number {
   let tokens = 0;
-  for (const [minute, n] of telemetry.byMinute) {
-    const at = minute * MINUTE_MS;
-    if (at >= fromMs && at <= toMs) tokens += n;
-  }
+  for (const request of telemetry.timed)
+    if (request.atMs >= fromMs && request.atMs <= toMs)
+      tokens += anatomyTotal(request.tokens);
   return tokens;
 }
 
@@ -347,9 +411,13 @@ function accountsOf(
 /** A stage's tokens by model, before shares. */
 class StageSum {
   readonly byModel = new Map<string, TokenAnatomy>();
-  sessions = 0;
-  add(byModel: Record<string, TokenAnatomy>): void {
-    this.sessions++;
+  private readonly ids = new Set<string>();
+  /** The sessions added, each counted once however many parts of it were. */
+  get sessions(): number {
+    return this.ids.size;
+  }
+  add(id: string, byModel: Record<string, TokenAnatomy>): void {
+    this.ids.add(id);
     for (const [model, tokens] of Object.entries(byModel)) {
       const entry = this.byModel.get(model) ?? zeroAnatomy();
       this.byModel.set(model, addAnatomy(entry, tokens));
@@ -397,7 +465,9 @@ function dispatchStages(
   for (const s of sessions) {
     if (s.telemetry.requests === 0) continue;
     if (s.launch !== undefined) read.add(s.launch);
-    sums.get(s.launch?.action ?? "interactive")?.add(s.telemetry.byModel);
+    sums
+      .get(s.launch?.action ?? "interactive")
+      ?.add(s.session, s.telemetry.byModel);
   }
   return DISPATCH_STAGES.map((stage) => {
     const launches = facts.launches.filter(
@@ -412,23 +482,26 @@ function dispatchStages(
   });
 }
 
+/** A review's identity: its export, and its id there. */
+function reviewKey(row: ReviewRow): string {
+  return `${row.input}\u0000${row.reviewId}`;
+}
+
 /** The reviewer's stage by tier: each review counted once, whatever models it used. */
 function reviewStages(facts: CapacityFacts): StageAnatomy[] {
   if (facts.reviewSources.length === 0) return [];
   return REVIEW_TIERS.map((tier) => {
-    const byReview = new Map<string, Record<string, TokenAnatomy>>();
+    const byReview = new Map<string, Map<string, TokenAnatomy>>();
     for (const row of facts.reviews) {
       if (row.tier !== tier) continue;
-      const key = `${row.source}\u0000${row.reviewId}`;
-      const models = byReview.get(key) ?? {};
-      models[row.model] = addAnatomy(
-        models[row.model] ?? zeroAnatomy(),
-        row.tokens,
-      );
+      const key = reviewKey(row);
+      const models = byReview.get(key) ?? new Map<string, TokenAnatomy>();
+      addToModel(models, row.model, row.tokens);
       byReview.set(key, models);
     }
     const sum = new StageSum();
-    for (const models of byReview.values()) sum.add(models);
+    for (const [key, models] of byReview)
+      sum.add(key, Object.fromEntries(models));
     return stageOf({ stage: REVIEW_STAGE, tier }, sum, byReview.size, 0);
   });
 }
@@ -478,9 +551,7 @@ function couplingOf(facts: CapacityFacts): Coupling {
     inside.filter((l) => l.action === action).length;
   const pickups = countOf("pickup");
   const per = (n: number) => (pickups === 0 ? null : round(n / pickups, 3));
-  const reviews = new Set(
-    facts.reviews.map((r) => `${r.source}\u0000${r.reviewId}`),
-  );
+  const reviews = new Set(facts.reviews.map(reviewKey));
   return {
     pickups,
     rearmPerPickup: per(countOf("rearm")),

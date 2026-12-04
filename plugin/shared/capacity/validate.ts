@@ -6,7 +6,7 @@
  * name never shaped like a credential. A report that fails names the first
  * field that does, never the value, which may be what the check kept out.
  */
-import { keyShaped } from "../agent-harness/token-anatomy.ts";
+import { isModelLabel, keyShaped } from "../agent-harness/token-anatomy.ts";
 import { M0_TIERS } from "../model-families.ts";
 import { failed, JigError, ok, type Outcome } from "../outcome.ts";
 import {
@@ -74,7 +74,7 @@ function shapedOrNull(value: unknown, shape: RegExp, at: string): void {
 
 function model(value: unknown, at: string): void {
   shaped(value, MODEL_SHAPE, at);
-  if (keyShaped(value as string)) fail(at);
+  if (!isModelLabel(value as string)) fail(at);
 }
 
 /** A name that is neither an address nor a credential. */
@@ -223,6 +223,25 @@ function stage(value: unknown, at: string): void {
   });
 }
 
+type Counts = Record<(typeof ANATOMY_FIELDS)[number], number>;
+
+/** A stage's tokens are its models' together, which the simulator reads each of. */
+function totals(value: Value, at: string): void {
+  const tokens = value.tokens as Counts;
+  const models = value.models as { tokens: Counts }[];
+  for (const field of ANATOMY_FIELDS)
+    if (tokens[field] !== models.reduce((sum, m) => sum + m.tokens[field], 0))
+      fail(`${at}.models`);
+}
+
+/** Every dispatch stage once, and each review tier at most once. */
+function stageSet(stages: readonly Value[]): void {
+  const keys = stages.map((s) => `${s.stage} ${s.tier ?? ""}`);
+  if (new Set(keys).size !== keys.length) fail("stages");
+  for (const name of DISPATCH_STAGES)
+    if (!keys.includes(`${name} `)) fail(`stages.${name}`);
+}
+
 const PERCENTILES = [
   "p50",
   "p75",
@@ -301,9 +320,12 @@ function snapshot(value: unknown): CapacitySnapshot {
   list(s.accounts, "accounts").forEach((a, i) => {
     account(a, `accounts[${i}]`);
   });
-  list(s.stages, "stages").forEach((x, i) => {
+  const stages = list(s.stages, "stages");
+  stages.forEach((x, i) => {
     stage(x, `stages[${i}]`);
+    totals(x as Value, `stages[${i}]`);
   });
+  stageSet(stages as Value[]);
   list(s.reviewSources, "reviewSources").forEach((r, i) => {
     const at = `reviewSources[${i}]`;
     const source = obj(r, at, ["source", "reviews", "rowsLeftOut"]);

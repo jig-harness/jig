@@ -73,11 +73,13 @@ Jig reads only these columns.
 The rows whose `reviewed_at` falls in the report's window become the
 `ai-review` stage, one entry per tier, with each review counted once; the
 reviews per pickup become the report's `reviewPerPickup`, and the
-simulator scales them with development throughput. A row whose values do
-not have this shape, a `reviewed_at` that does not read as a time among
-them, is left out and counted (`rowsLeftOut`). A model identifier without
-a model identifier's shape, or shaped like a credential, is reported as
-`unrecognised`.
+simulator scales them with development throughput. A review is read as one:
+every row of it carries the same `reviewed_at` and `tier`. A review whose
+rows disagree, or with a row whose values do not have this shape (a
+`reviewed_at` that does not read as a time among them), is left out whole
+and its rows counted (`rowsLeftOut`). A model identifier without a model
+identifier's shape, of no known family, or shaped like a credential, is
+reported as `unrecognised`. The same export file given twice is read once.
 
 A file that does not open, has no `jig_review_usage_meta` and
 `jig_review_usage` tables with these columns, has no `schema` row, or names

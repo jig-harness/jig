@@ -39,7 +39,12 @@ function telemetry(
 ): SessionTelemetry {
   return {
     byModel,
-    byMinute,
+    timed: [...byMinute].map(([minute, n]) => ({
+      atMs: minute * 60_000,
+      model: "claude-opus-5-5",
+      tokens: tokens(n, 0, 0, 0),
+    })),
+    partial: false,
     requests: Object.keys(byModel).length,
     quota,
     parentSession: null,
@@ -246,7 +251,7 @@ describe("an account's spend in its weekly quota window", () => {
             session: "s",
             foundUnder: ["beta"],
             telemetry: telemetry(
-              { m: tokens(1_000, 0, 0, 0) },
+              { "claude-opus-5-5": tokens(1_000, 0, 0, 0) },
               reading(opened + WEEK, NOW - HOUR),
               new Map([
                 [minute(opened - 3 * DAY), 900],
@@ -474,6 +479,7 @@ describe("external review workloads", () => {
     model: string,
     n: number,
   ): ReviewRow => ({
+    input: 0,
     source: "reviewer",
     reviewId,
     tier,
@@ -639,5 +645,36 @@ describe("waste and leak findings", () => {
         thresholdPct: 40,
       },
     ]);
+  });
+});
+
+describe("a session two launches name", () => {
+  it("gives each request to the latest launch started by its time", () => {
+    const report = buildCapacitySnapshot(
+      facts({
+        launches: [
+          launch({ action: "rearm", createdMs: NOW - HOUR, sessions: ["s"] }),
+          launch({ action: "pickup", createdMs: NOW - DAY, sessions: ["s"] }),
+        ],
+        sessions: [
+          {
+            session: "s",
+            foundUnder: ["alpha"],
+            telemetry: telemetry(
+              { "claude-opus-5-5": tokens(30, 0, 0, 0) },
+              null,
+              new Map([
+                [(NOW - 2 * HOUR) / 60_000, 10],
+                [(NOW - HOUR / 2) / 60_000, 20],
+              ]),
+            ),
+          },
+        ],
+      }),
+    );
+    const uncached = Object.fromEntries(
+      report.stages.map((s) => [s.stage, s.tokens.uncached]),
+    );
+    expect(uncached).toMatchObject({ pickup: 10, rearm: 20 });
   });
 });

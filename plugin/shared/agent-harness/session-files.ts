@@ -7,7 +7,8 @@
  *   subagents' files under `projects/<project>/<session>/subagents/`, which
  *   count toward the session that started them.
  * - **Codex**: `sessions/<year>/<month>/<day>/rollout-…-<session>.jsonl`, by
- *   the day each started, and `archived_sessions/`.
+ *   the day each started, and `archived_sessions/`. Every day directory is
+ *   listed, since a session resumed later is still written where it started.
  *
  * A file is listed when it was written at or after the window's start: a
  * file last written before it holds nothing the window counts. A listing
@@ -19,7 +20,6 @@
 import { statSync } from "node:fs";
 import { join } from "node:path";
 import { attempt, ok, type Outcome } from "../outcome.ts";
-import { currentMs, isoFromMs } from "../time.ts";
 import type { DirectoryWalk, NotSupplied, SessionListing } from "./port.ts";
 
 /** The most directory entries one account's listing reads. */
@@ -31,8 +31,6 @@ const UUID =
 const SESSION_FILE = new RegExp(`^(${UUID})\\.jsonl$`);
 const SESSION_DIR = new RegExp(`^${UUID}$`);
 const ROLLOUT = new RegExp(`^rollout-.*-(${UUID})\\.jsonl$`);
-
-const DAY_MS = 86_400_000;
 
 /** A listing being built: what it found, what it could not read, whether it hit its bound. */
 class Lister {
@@ -113,22 +111,11 @@ export function claudeCodeSessionFiles(
   return ok(lister.listing);
 }
 
-/** The `YYYY/MM/DD` day directories from `sinceMs`'s day, less one, to `untilMs`'s, plus one. */
-function codexDays(sinceMs: number, untilMs: number): string[] {
-  const days: string[] = [];
-  for (let at = sinceMs - DAY_MS; at <= untilMs + DAY_MS; at += DAY_MS) {
-    const [year, month, day] = isoFromMs(at).slice(0, 10).split("-");
-    days.push(join(year as string, month as string, day as string));
-  }
-  return [...new Set(days)];
-}
-
 /** Codex's rollouts under `configDir` written at or after `sinceMs`. */
 export function codexSessionFiles(
   configDir: string,
   sinceMs: number,
   walk: DirectoryWalk,
-  untilMs = currentMs(),
   most = MOST_SESSION_ENTRIES,
 ): Outcome<SessionListing, NotSupplied> {
   const lister = new Lister(walk, sinceMs, most);
@@ -138,8 +125,13 @@ export function codexSessionFiles(
       if (!isDir && rollout !== null)
         lister.add(join(dir, name), (rollout[1] as string).toLowerCase());
     });
-  for (const day of codexDays(sinceMs, untilMs))
-    read(join(configDir, "sessions", day));
+  const under = (dir: string, digits: RegExp, next: (path: string) => void) =>
+    lister.list(dir, (name, isDir) => {
+      if (isDir && digits.test(name)) next(join(dir, name));
+    });
+  under(join(configDir, "sessions"), /^\d{4}$/, (year) =>
+    under(year, /^\d{2}$/, (month) => under(month, /^\d{2}$/, read)),
+  );
   read(join(configDir, "archived_sessions"));
   return ok(lister.listing);
 }

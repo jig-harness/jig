@@ -5,8 +5,9 @@
  * plan each dispatch account is on. Every field is checked before the
  * catalog reaches the page: a price is a number or `null`, a source's
  * address is `https://`, a text is one plain line, a trap's pattern
- * compiles. A file that does not pass is refused, naming the file and the
- * field.
+ * compiles, no id is used twice, and every plan an account or a trap names is
+ * in the merged catalog. A file that does not pass is refused, naming the
+ * file and the field.
  */
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -191,6 +192,24 @@ function trap(value: unknown, at: string): CatalogTrap {
 /** A machine's catalog file, which may replace the shipped one whole. */
 type ReadCatalog = Catalog & { replaceDefaults: boolean };
 
+/** Refuses the second entry of an id. */
+function unique(entries: readonly { id: string }[], at: string): void {
+  const seen = new Set<string>();
+  entries.forEach(({ id }, i) => {
+    if (seen.has(id)) refuse(`${at}[${i}].id`);
+    seen.add(id);
+  });
+}
+
+/** The first account or trap that names a plan the catalog does not have; `null` when none. */
+function dangling(catalog: Catalog): string | null {
+  const plans = new Set(catalog.plans.map((p) => p.id));
+  for (const [name, id] of Object.entries(catalog.accounts))
+    if (!plans.has(id)) return `accounts.${name}`;
+  const trap = catalog.traps.find((t) => t.plans.some((id) => !plans.has(id)));
+  return trap === undefined ? null : `the plans of trap ${trap.id}`;
+}
+
 /** A catalog file's content as a catalog; refuses the first field that does not pass. */
 function catalogOf(value: unknown): ReadCatalog {
   const c = obj(value, "the file");
@@ -206,10 +225,18 @@ function catalogOf(value: unknown): ReadCatalog {
       ID,
       `accounts.${name}`,
     );
+  const plans = list(c.plans ?? [], "plans").map((p, i) =>
+    plan(p, `plans[${i}]`),
+  );
+  const traps = list(c.traps ?? [], "traps").map((t, i) =>
+    trap(t, `traps[${i}]`),
+  );
+  unique(plans, "plans");
+  unique(traps, "traps");
   return {
     version: 1,
-    plans: list(c.plans ?? [], "plans").map((p, i) => plan(p, `plans[${i}]`)),
-    traps: list(c.traps ?? [], "traps").map((t, i) => trap(t, `traps[${i}]`)),
+    plans,
+    traps,
     accounts,
     replaceDefaults: replace,
   };
@@ -276,9 +303,14 @@ export function loadCatalog(
       : defaults;
   const override = readCatalog(overridePath);
   if (!override.ok) return override;
-  return ok(
-    override.value.replaceDefaults
-      ? override.value
-      : mergeCatalogs(defaults.value, override.value),
-  );
+  const catalog = override.value.replaceDefaults
+    ? override.value
+    : mergeCatalogs(defaults.value, override.value);
+  const missing = dangling(catalog);
+  return missing === null
+    ? ok(catalog)
+    : failed(
+        "invalid-catalog",
+        `${overridePath}: ${missing} names a plan the catalog does not have`,
+      );
 }

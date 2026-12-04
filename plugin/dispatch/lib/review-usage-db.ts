@@ -9,7 +9,9 @@
  * The file is opened read-only. A path that does not open, a file without
  * the export's tables or marker, or a version this reader does not know is
  * refused with a reason that names the path. A row whose values do not
- * have the export's shape is left out and counted; no string from a row
+ * have the export's shape, or whose rows of one review do not agree on its
+ * time and tier, leaves that review out whole and counts its rows; no string
+ * from a row
  * reaches the report but a model identifier (`modelLabel`).
  */
 import { Database } from "bun:sqlite";
@@ -71,7 +73,7 @@ export type ReviewUsageCode = "unreadable" | "wrong-schema" | "unknown-version";
 /** What one export holds in the window. */
 export interface ReviewUsage {
   source: string;
-  rows: ReviewRow[];
+  rows: Omit<ReviewRow, "input">[];
   rowsLeftOut: number;
 }
 
@@ -84,7 +86,7 @@ function whole(value: unknown): number | null {
 }
 
 /** One row as the report reads it; `null` when a value does not have the export's shape. */
-function rowOf(row: Row, source: string): ReviewRow | null {
+function rowOf(row: Row, source: string): Omit<ReviewRow, "input"> | null {
   const counts = [
     row.uncached,
     row.cache_write,
@@ -179,34 +181,82 @@ function read(
     named !== undefined && SOURCE_SHAPE.test(named) && !keyShaped(named)
       ? named
       : fallback;
-  // A time in the export's ISO form is selected by the window as text; one
-  // in no such form is read too, so it is counted as left out, not missed.
-  const rows = db
-    .query(
-      `SELECT ${COLUMNS.join(", ")} FROM jig_review_usage WHERE (reviewed_at >= ? AND reviewed_at < ?) OR typeof(reviewed_at) != 'text' OR reviewed_at NOT GLOB ?`,
-    )
-    .all(
-      isoFromMs(window.sinceMs - 86_400_000),
-      isoFromMs(window.untilMs + 86_400_000),
-      ISO_GLOB,
-    ) as Row[];
-  const out: ReviewRow[] = [];
-  let left = 0;
-  for (const row of rows) {
-    const at =
-      typeof row.reviewed_at === "string"
-        ? parseMs(row.reviewed_at)
-        : Number.NaN;
-    if (!Number.isFinite(at)) {
-      left++;
-      continue;
-    }
-    if (at < window.sinceMs || at >= window.untilMs) continue;
-    const read = rowOf(row, source);
-    if (read === null) left++;
-    else out.push(read);
+  const { rows, left } = reviewsIn(db, window, source);
+  return ok({
+    source,
+    rows,
+    rowsLeftOut: left + untimedOutside(db, window),
+  });
+}
+
+/** The window as text bounds, a day wider so no form of a time is missed. */
+function bounds(window: CapacityWindow): [string, string] {
+  return [
+    isoFromMs(window.sinceMs - 86_400_000),
+    isoFromMs(window.untilMs + 86_400_000),
+  ];
+}
+
+/** The rows whose review has a row in the window, grouped, a row at a time. */
+function groups(db: Database, window: CapacityWindow): Map<unknown, Row[]> {
+  const found = new Map<unknown, Row[]>();
+  const query = db.query(
+    `SELECT ${COLUMNS.join(", ")} FROM jig_review_usage WHERE review_id IN (SELECT review_id FROM jig_review_usage WHERE reviewed_at >= ? AND reviewed_at < ?)`,
+  );
+  for (const row of query.iterate(...bounds(window)) as Iterable<Row>) {
+    const group = found.get(row.review_id);
+    if (group === undefined) found.set(row.review_id, [row]);
+    else group.push(row);
   }
-  return ok({ source, rows: out, rowsLeftOut: left });
+  return found;
+}
+
+function timeOf(row: Row): number {
+  return typeof row.reviewed_at === "string"
+    ? parseMs(row.reviewed_at)
+    : Number.NaN;
+}
+
+/** One review read as a unit: its rows when they all read and agree, `"outside"` the window, or `null` when it does not read. */
+function reviewOf(
+  group: readonly Row[],
+  window: CapacityWindow,
+  source: string,
+): Omit<ReviewRow, "input">[] | "outside" | null {
+  const first = group[0] as Row;
+  const at = timeOf(first);
+  const agree = group.every(
+    (row) => timeOf(row) === at && row.tier === first.tier,
+  );
+  if (!agree) return null;
+  if (at < window.sinceMs || at >= window.untilMs) return "outside";
+  const rows = group.map((row) => rowOf(row, source));
+  return rows.includes(null) ? null : (rows as Omit<ReviewRow, "input">[]);
+}
+
+function reviewsIn(db: Database, window: CapacityWindow, source: string) {
+  const rows: Omit<ReviewRow, "input">[] = [];
+  let left = 0;
+  for (const group of groups(db, window).values()) {
+    const review = reviewOf(group, window, source);
+    if (review === null) left += group.length;
+    else if (review !== "outside") for (const row of review) rows.push(row);
+  }
+  return { rows, left };
+}
+
+/**
+ * The rows with a time in no ISO form, whose review has no row the window
+ * selects: they are counted as left out, not missed. Only a count is read.
+ */
+function untimedOutside(db: Database, window: CapacityWindow): number {
+  const found = db
+    .query(
+      `SELECT COUNT(*) AS n FROM jig_review_usage WHERE (typeof(reviewed_at) != 'text' OR reviewed_at NOT GLOB ?3)
+       AND review_id NOT IN (SELECT review_id FROM jig_review_usage WHERE reviewed_at >= ?1 AND reviewed_at < ?2)`,
+    )
+    .get(...bounds(window), ISO_GLOB) as { n: number };
+  return found.n;
 }
 
 /**

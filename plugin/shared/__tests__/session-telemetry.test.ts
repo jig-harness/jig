@@ -92,7 +92,8 @@ describe("Claude Code's telemetry reader", () => {
           reasoning: 0,
         },
       },
-      byMinute: new Map([[T0 / 60_000, 3_372]]),
+      timed: expect.any(Array),
+      partial: false,
       requests: 2,
       quota: null,
       parentSession: null,
@@ -167,7 +168,8 @@ describe("Codex's telemetry reader", () => {
           reasoning: 20,
         },
       },
-      byMinute: new Map([[T0 / 60_000, 1_050]]),
+      timed: expect.any(Array),
+      partial: false,
       requests: 1,
       quota: null,
       parentSession: null,
@@ -299,7 +301,8 @@ describe("OpenCode's telemetry reader", () => {
           reasoning: 2,
         },
       },
-      byMinute: new Map(),
+      timed: [],
+      partial: false,
       requests: 1,
       quota: null,
       parentSession: null,
@@ -363,7 +366,7 @@ describe("where the session files are", () => {
     ).toEqual([S1, S1]);
   });
 
-  it("lists Codex's rollouts by day and archived", () => {
+  it("lists Codex's rollouts of every day, a resumed older one among them, and archived", () => {
     const dir = mkdtempSync(join(tmpdir(), "codex-files-"));
     roots.push(dir);
     file(
@@ -392,10 +395,10 @@ describe("where the session files are", () => {
       ),
       T0 + 1_000,
     );
-    const listed = codexSessionFiles(dir, T0, forEachDirEntry, T0 + 3_600_000);
+    const listed = codexSessionFiles(dir, T0, forEachDirEntry);
     expect(
       listed.ok && listed.value.files.map((f) => f.session).sort(),
-    ).toEqual([S1, S2]);
+    ).toEqual([S1, S2, S2]);
   });
 
   it("goes on past a directory or file that does not read, and says so, and says when it reached its bound", () => {
@@ -458,5 +461,25 @@ describe("where the session files are", () => {
       ok: false,
       failure: { code: "not-supplied" },
     });
+  });
+});
+
+describe("a usage record that does not read", () => {
+  const partial = (lines: string[]) => {
+    const reader = claudeCodeTelemetryReader(WINDOW);
+    for (const line of lines) reader.line(line);
+    return reader.result().partial;
+  };
+  const good = JSON.stringify(assistant("a", 10, { input_tokens: 1 }));
+
+  it("marks the file partial, but for a torn last line", () => {
+    const torn = good.slice(0, -5);
+    expect(partial([good, torn])).toBe(false);
+    expect(partial([torn, good])).toBe(true);
+    expect(
+      partial([
+        JSON.stringify(assistant("b", 10, { input_tokens: "7" as never })),
+      ]),
+    ).toBe(true);
   });
 });

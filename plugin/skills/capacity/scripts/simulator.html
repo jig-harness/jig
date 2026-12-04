@@ -119,7 +119,7 @@
   ul.list li { margin: 4px 0; }
   .k-budget, .k-seat-limit, .k-spof { color: var(--bad); }
   .k-constraint, .k-trap { color: var(--warn); }
-  .k-unknown { color: var(--text-secondary); }
+  .k-unknown, .k-assumption { color: var(--text-secondary); }
   .deficit { color: var(--bad); font-weight: 600; }
   .ok { color: var(--good); }
   a { color: var(--accent); }
@@ -163,7 +163,7 @@
   </section>
   <section>
     <h2>Scenario</h2>
-    <p class="note">Scale development (pickup) throughput: the tokens of pickups and of the work they bring (re-arms, follow-ups, takeovers, reviews) are multiplied by it; steward and interactive work stay as measured. Each tier's demand is served by the plans that cover it. A weekly figure the page filled in is an estimate from this machine's own sessions: an account also used elsewhere has more.</p>
+    <p class="note">Scale development (pickup) throughput: the tokens of pickups and of the work they bring (re-arms, follow-ups, takeovers, reviews) are multiplied by it; steward and interactive work stay as measured. Each tier's demand is served by the plans that cover it. Work is assumed to move between the models of a tier. A weekly figure the page filled in is an estimate from this machine's own sessions, shown as at least: an account also used elsewhere has more.</p>
     <div class="controls">
       <label><span>Development throughput <output id="multOut"></output></span>
         <input type="range" id="mult" min="0.75" max="2.5" step="0.05" value="1">
@@ -361,17 +361,14 @@ function renderScenario() {
     mix.appendChild(row([line.label, count, weekly, serves, fmt(line.used), money(line.monthlyCost, line.currency || scenario.budgetCurrency), remove]));
   });
   var headline = clear(document.getElementById("headline"));
-  var maxText = result.maxSustainable >= MAX_MULTIPLIER ? "≥ " + MAX_MULTIPLIER + "×" : result.maxSustainable.toFixed(2) + "×";
-  var bounded = result.unsized.length > 0;
-  if (bounded) maxText = result.maxSustainable > 0 ? "at least " + maxText : "unknown";
-  var b = result.bottleneck;
-  var bottleneckText = bounded ? "unknown until the whole weekly tokens are known for " + result.unsized.join(", ")
-    : b === null ? "none up to " + MAX_MULTIPLIER + "×"
-    : b.pool.length === 0 ? "no plan covers the " + b.tier + " tier (most from " + b.stage + ")"
-    : b.pool.join(", ") + " run out, filled mostly by " + b.tier + " work, most from " + b.stage;
-  [["Max sustainable dev multiplier", maxText],
-   ["Primary bottleneck", bottleneckText],
-   ["Monthly cost", money(result.monthlyCost, scenario.budgetCurrency)]
+  var cost = money(result.monthlyCost, scenario.budgetCurrency);
+  var paidByToken = result.lines.some(function (l) {
+    return l.used > 0 && catalog.plans.some(function (p) { return p.id === l.plan && p.billing === "per-token"; });
+  });
+  if (result.usagePartial && paidByToken && result.monthlyCost !== null) cost = "at least " + cost;
+  [["Max sustainable dev multiplier", multiplierText(result)],
+   ["Primary bottleneck", bottleneckText(result)],
+   ["Monthly cost", cost]
   ].forEach(function (p) {
     var dd = el("dd", { text: p[1] });
     if (!result.complete) dd.appendChild(el("span", { class: "partial", text: "partial: some capacity, prices or inputs unknown" }));
@@ -379,11 +376,19 @@ function renderScenario() {
   });
   var tiers = clear(document.getElementById("tiers"));
   tiers.appendChild(row(["Tier", "Demand a week", "Served", "Deficit", "Capacity left"], true));
+  // A figure is a floor or a ceiling by what is missing; with both missing, neither.
+  function bound(n, floor, ceiling) {
+    if (floor && ceiling) return "unknown (" + fmt(n) + " from what was read)";
+    return (floor ? "at least " : ceiling ? "at most " : "") + fmt(n);
+  }
   result.tiers.forEach(function (t) {
-    var deficit = el("span", { class: t.deficit > 0 ? "deficit" : "ok", text: t.deficit > 0 ? (result.openTiers.indexOf(t.tier) >= 0 ? "up to " : "") + fmt(t.deficit) : "none" });
-    var served = (result.openTiers.indexOf(t.tier) >= 0 ? "at least " : "") + fmt(t.served);
-    var left = t.surplus === null ? "no cap" : (result.roomTiers.indexOf(t.tier) >= 0 ? "at least " : "") + fmt(t.surplus);
-    tiers.appendChild(row([t.tier, fmt(t.demand), served, deficit, left]));
+    var open = result.openTiers.indexOf(t.tier) >= 0;
+    var room = result.roomTiers.indexOf(t.tier) >= 0;
+    var partial = result.usagePartial;
+    var short = t.deficit > 0 ? bound(t.deficit, partial, open) : partial ? "none in the usage read" : "none";
+    var deficit = el("span", { class: t.deficit > 0 ? "deficit" : "ok", text: short });
+    var left = t.surplus === null ? "no cap" : bound(t.surplus, room, partial);
+    tiers.appendChild(row([t.tier, bound(t.demand, partial, false), bound(t.served, open || partial, false), deficit, left]));
   });
   var warnings = clear(document.getElementById("warnings"));
   if (result.warnings.length === 0) warnings.appendChild(el("li", { text: "None." }));

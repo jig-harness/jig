@@ -23,14 +23,18 @@
  *   events carry no time this reader reads, so every step is counted.
  *
  * Each reader keeps counts only: a line's text is parsed and dropped, and a
- * string reaches the result only through `modelLabel` or the plan shape.
+ * string reaches the result only through `modelLabel` or the known plan names.
+ *
+ * A usage record that does not read (a torn line with more lines after it, a
+ * count that is not a number, a time that does not parse) marks the result
+ * `partial`. A torn last line is the program still writing, and is not one.
  */
 import { attempt } from "../outcome.ts";
 import { isoFromMs, parseMs } from "../time.ts";
-import type { QuotaReading, SessionTelemetry } from "./port.ts";
+import type { QuotaReading, SessionTelemetry, TimedUsage } from "./port.ts";
 import {
   addToModel,
-  anatomyTotal,
+  badCount,
   modelLabel,
   type TokenAnatomy,
   tokenCount,
@@ -39,8 +43,9 @@ import {
 type Line = Record<string, unknown>;
 type Window = { sinceMs: number; untilMs: number };
 
-/** A plan name as a program writes one (`pro`, `plus`). */
-const PLAN = /^[A-Za-z0-9][A-Za-z0-9_-]{0,31}$/;
+/** The plan names a program writes; another text is not carried. */
+const PLAN =
+  /^(free|go|plus|pro|prolite|pro_lite|max|team|business|enterprise|edu|education)$/i;
 
 function mapping(value: unknown): Line | null {
   return typeof value === "object" && value !== null && !Array.isArray(value)
@@ -49,9 +54,37 @@ function mapping(value: unknown): Line | null {
 }
 
 function parsed(text: string): Line | null {
-  // A torn line where the program was still writing has nothing to count.
   const value = attempt("torn", "not JSON", () => JSON.parse(text));
   return value.ok ? mapping(value.value) : null;
+}
+
+/** Whether a reader's lines held a record it could not count. */
+class Faults {
+  private partial = false;
+  private torn = false;
+  /** Called for every line: one after a torn line shows the program was not still writing it. */
+  next(): void {
+    if (this.torn) this.partial = true;
+    this.torn = false;
+  }
+  /** The line as a record; `null` for a torn one. */
+  parse(text: string): Line | null {
+    const record = parsed(text);
+    if (record === null) this.torn = true;
+    return record;
+  }
+  bad(): void {
+    this.partial = true;
+  }
+  /** Marks a fault when any of `values` is present and not a count. */
+  counts(...values: unknown[]): boolean {
+    const bad = values.some(badCount);
+    if (bad) this.partial = true;
+    return !bad;
+  }
+  get any(): boolean {
+    return this.partial;
+  }
 }
 
 /** A record's time in epoch milliseconds; `NaN` when it has none that parses. */
@@ -65,29 +98,20 @@ function inWindow(ms: number, window: Window): boolean {
   return Number.isFinite(ms) && ms >= window.sinceMs && ms < window.untilMs;
 }
 
-const MINUTE_MS = 60_000;
-
-/** Add `tokens` to the minute `atMs` falls in. */
-function addToMinute(
-  byMinute: Map<number, number>,
-  atMs: number,
-  tokens: TokenAnatomy,
-): void {
-  const minute = Math.floor(atMs / MINUTE_MS);
-  byMinute.set(minute, (byMinute.get(minute) ?? 0) + anatomyTotal(tokens));
-}
-
 function result(
-  byModel: Map<string, TokenAnatomy>,
-  byMinute: Map<number, number>,
-  requests: number,
-  quota: QuotaReading | null,
+  timed: TimedUsage[],
+  faults: Faults,
+  quota: QuotaReading | null = null,
   parentSession: string | null = null,
 ): SessionTelemetry {
+  const byModel = new Map<string, TokenAnatomy>();
+  for (const { model, tokens } of timed)
+    addToModel(byModel, model, { ...tokens });
   return {
     byModel: Object.fromEntries(byModel),
-    byMinute,
-    requests,
+    timed,
+    requests: timed.length,
+    partial: faults.any,
     quota,
     parentSession,
   };
@@ -122,11 +146,13 @@ export function claudeCodeTelemetryReader(window: Window) {
     string,
     { model: string; anatomy: TokenAnatomy; atMs: number }
   >();
+  const faults = new Faults();
   return {
     line(text: string): void {
+      faults.next();
       // Only an assistant record carries usage; the rest are not parsed.
       if (!text.includes('"assistant"') || !text.includes('"usage"')) return;
-      const record = parsed(text);
+      const record = faults.parse(text);
       if (record === null || record.type !== "assistant") return;
       const message = mapping(record.message);
       const usage = mapping(message?.usage);
@@ -134,7 +160,15 @@ export function claudeCodeTelemetryReader(window: Window) {
       if (typeof message.model === "string" && message.model.startsWith("<"))
         return;
       const atMs = timeOf(record);
+      if (!Number.isFinite(atMs)) faults.bad();
       if (!inWindow(atMs, window)) return;
+      faults.counts(
+        usage.input_tokens,
+        usage.cache_creation_input_tokens,
+        usage.cache_read_input_tokens,
+        usage.output_tokens,
+        mapping(usage.output_tokens_details)?.thinking_tokens,
+      );
       const key = claudeKey(record, message);
       if (key === null) return;
       requests.set(key, {
@@ -144,13 +178,12 @@ export function claudeCodeTelemetryReader(window: Window) {
       });
     },
     result(): SessionTelemetry {
-      const byModel = new Map<string, TokenAnatomy>();
-      const byMinute = new Map<number, number>();
-      for (const { model, anatomy, atMs } of requests.values()) {
-        addToModel(byModel, model, anatomy);
-        addToMinute(byMinute, atMs, anatomy);
-      }
-      return result(byModel, byMinute, requests.size, null);
+      const timed = [...requests.values()].map(({ model, anatomy, atMs }) => ({
+        atMs,
+        model,
+        tokens: anatomy,
+      }));
+      return result(timed, faults);
     },
   };
 }
@@ -213,13 +246,22 @@ function percent(value: unknown): number | null {
     : null;
 }
 
+/** The last moment a report's time form holds: the end of the year 9999. */
+const LAST_MS = 253_402_300_799_999;
+
+/** A `resets_at` in epoch seconds as a report time; `null` for none or one out of range. */
+function resetTime(value: unknown): string | null {
+  return typeof value === "number" && value > 0 && value * 1000 <= LAST_MS
+    ? isoFromMs(value * 1000)
+    : null;
+}
+
 /** One window of Codex's `rate_limits`; `null` when it does not read. */
 function codexWindow(name: string, value: unknown) {
   const window = mapping(value);
   const usedPercent = percent(window?.used_percent);
   if (window === null || usedPercent === null) return null;
   const minutes = window.window_minutes;
-  const resets = window.resets_at;
   return {
     name,
     usedPercent,
@@ -227,11 +269,18 @@ function codexWindow(name: string, value: unknown) {
       typeof minutes === "number" && Number.isFinite(minutes) && minutes > 0
         ? Math.round(minutes)
         : null,
-    resetsAt:
-      typeof resets === "number" && Number.isFinite(resets) && resets > 0
-        ? isoFromMs(resets * 1000)
-        : null,
+    resetsAt: resetTime(window.resets_at),
   };
+}
+
+/** Whether a window of `rate_limits` names a reset that is not a time. */
+function badReset(limits: unknown): boolean {
+  return ["primary", "secondary"].some((name) => {
+    const resets = mapping(mapping(limits)?.[name])?.resets_at;
+    return (
+      resets !== undefined && resets !== null && resetTime(resets) === null
+    );
+  });
 }
 
 /** Codex's `rate_limits` at `atMs` as a quota reading; `null` when it carries no window. */
@@ -289,33 +338,43 @@ function codexKind(text: string): "count" | "turn" | "session" | null {
   return text.includes('"session_meta"') ? "session" : null;
 }
 
+/** A total's raw counts, as the checks read them. */
+function totalFields(total: Line): unknown[] {
+  return [
+    total.input_tokens,
+    total.cached_input_tokens,
+    total.cache_write_input_tokens,
+    total.output_tokens,
+    total.reasoning_output_tokens,
+  ];
+}
+
 /** Reads one Codex rollout's requests in `window`, and its newest quota reading before the window's end. */
 export function codexTelemetryReader(window: Window) {
-  const byModel = new Map<string, TokenAnatomy>();
-  const byMinute = new Map<number, number>();
+  const timed: TimedUsage[] = [];
+  const faults = new Faults();
   const lineage = new CodexLineage();
-  let requests = 0;
   let model = modelLabel(null);
   let before: CodexTotal | null = null;
   let quota: QuotaReading | null = null;
   let quotaMs = Number.NEGATIVE_INFINITY;
   const count = (at: number, info: Line | null) => {
     const total = mapping(info?.total_token_usage);
-    if (total === null) return;
+    // A corrupt total is skipped, so it does not change the next difference.
+    if (total === null || !faults.counts(...totalFields(total))) return;
     const now = codexTotal(total);
     const delta = codexDelta(before, now);
     before = now;
     if (!inWindow(at, window) || delta.input + delta.output === 0) return;
-    requests++;
     const tokens = codexAnatomy(
       delta,
       info?.last_usage_includes_reasoning !== false,
     );
-    addToModel(byModel, model, tokens);
-    addToMinute(byMinute, at, tokens);
+    timed.push({ atMs: at, model, tokens });
   };
   const read = (at: number, limits: unknown) => {
     if (!Number.isFinite(at) || at >= window.untilMs || at < quotaMs) return;
+    if (badReset(limits)) faults.bad();
     const reading = codexQuota(limits, at);
     if (reading === null) return;
     quota = reading;
@@ -323,24 +382,24 @@ export function codexTelemetryReader(window: Window) {
   };
   return {
     line(text: string): void {
+      faults.next();
       const kind = codexKind(text);
       if (kind === null) return;
-      const record = parsed(text);
+      const record = faults.parse(text);
       const payload = mapping(record?.payload);
       if (record === null || payload === null) return;
-      if (kind === "session" && record.type === "session_meta") {
-        before = null;
+      if (kind === "session" && record.type === "session_meta")
         lineage.meta(payload);
-      }
       if (kind === "turn" && record.type === "turn_context")
         model = modelLabel(payload.model);
       if (kind !== "count" || payload.type !== "token_count") return;
       const at = timeOf(record);
+      if (!Number.isFinite(at)) faults.bad();
       count(at, mapping(payload.info));
       read(at, payload.rate_limits);
     },
     result(): SessionTelemetry {
-      return result(byModel, byMinute, requests, quota, lineage.parent);
+      return result(timed, faults, quota, lineage.parent);
     },
   };
 }
@@ -359,23 +418,38 @@ function openCodeAnatomy(part: Line | null): TokenAnatomy | null {
   };
 }
 
-/** Reads the events one OpenCode pass printed: every finished step, under the model it names. */
+/** Reads the events one OpenCode pass printed: every finished step, under the model it names. Its events carry no time, so none is `timed`. */
 export function openCodeTelemetryReader(_window: Window) {
   const byModel = new Map<string, TokenAnatomy>();
+  const faults = new Faults();
   let requests = 0;
   return {
     line(text: string): void {
+      faults.next();
       if (!text.includes('"step_finish"')) return;
-      const event = parsed(text.trim());
+      const event = faults.parse(text.trim());
       if (event === null || event.type !== "step_finish") return;
       const part = mapping(event.part);
+      const tokens = mapping(part?.tokens);
+      const cache = mapping(tokens?.cache);
+      faults.counts(
+        tokens?.input,
+        cache?.write,
+        cache?.read,
+        tokens?.output,
+        tokens?.reasoning,
+      );
       const anatomy = openCodeAnatomy(part);
       if (anatomy === null) return;
       requests++;
       addToModel(byModel, modelLabel(part?.modelID ?? null), anatomy);
     },
     result(): SessionTelemetry {
-      return result(byModel, new Map(), requests, null);
+      return {
+        ...result([], faults),
+        byModel: Object.fromEntries(byModel),
+        requests,
+      };
     },
   };
 }
