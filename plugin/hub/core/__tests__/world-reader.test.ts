@@ -451,6 +451,7 @@ test("a pull request read keeps its conversation's comments", async () => {
     id: 99,
     body: "<!-- ledger -->",
     user: { login: "bot" },
+    author_association: "MEMBER",
     created_at: at,
     updated_at: at,
   };
@@ -484,10 +485,55 @@ test("a pull request read keeps its conversation's comments", async () => {
     fact: "comment:99",
     value: {
       author: "bot",
+      association: "MEMBER",
       body: "<!-- ledger -->",
       createdAt: at,
       updatedAt: at,
     },
+    version: now,
+  });
+});
+
+test("a pull request with more comments than the copy holds keeps none of them, and says so", async () => {
+  const comments = Array.from({ length: 500 }, (_, index) => ({
+    id: index + 1,
+    body: "noise",
+    user: { login: "bot" },
+    created_at: at,
+    updated_at: at,
+  }));
+  const reader = worldReader(
+    {
+      clock: { now: () => now },
+      outbound: {
+        call: async (_context, request) => {
+          let body: unknown = [];
+          if (request.path.endsWith("/pulls/7")) body = pull;
+          if (request.path.includes("/labels?")) body = pull.labels;
+          if (request.path.includes("/check-runs?")) body = { check_runs: [] };
+          if (request.path.includes("/issues/7/comments?")) body = comments;
+          return ok({ body, status: 200, notModified: false });
+        },
+      },
+    },
+    [],
+  );
+  const answer = await reader.read(context, {
+    partition,
+    target: "pull:7",
+    kind: "pull",
+    active: false,
+  });
+  expect(answer.ok).toBe(true);
+  if (!answer.ok) return;
+  const [write] = answer.value.writes;
+  expect(write?.replaces).not.toContain("comment:");
+  expect(
+    write?.facts.filter((fact) => fact.fact.startsWith("comment:")),
+  ).toEqual([]);
+  expect(write?.facts).toContainEqual({
+    fact: "commentsHeld",
+    value: false,
     version: now,
   });
 });

@@ -165,6 +165,35 @@ function checkReadFact(
   return checkFact(check, startedAt);
 }
 
+/**
+ * Adds the conversation's comments to `facts` and their prefix to
+ * `replaces` when they fit under the fact cap beside the rest; when they do
+ * not, the copy holds none of them (`commentsHeld` false), and a reader
+ * reads them on the forge.
+ */
+function withComments(
+  facts: Map<string, FactWrite>,
+  rows: readonly unknown[],
+  replaces: string[],
+  version: number,
+): OutboundOutcome<void> {
+  const comments: FactWrite[] = [];
+  for (const row of rows) {
+    const fact = commentFact(row);
+    if (fact === null)
+      return invalid(
+        "the hub's pull request comments contain an unreadable row",
+      );
+    comments.push(fact);
+  }
+  const fits = facts.size + comments.length + 1 <= MAX_TARGET_FACTS;
+  facts.set("commentsHeld", { fact: "commentsHeld", value: fits, version });
+  if (!fits) return ok(undefined);
+  for (const fact of comments) keepNewest(facts, fact);
+  replaces.push("comment:");
+  return ok(undefined);
+}
+
 function pullResourceFacts(
   reading: PullReading,
 ): OutboundOutcome<Map<string, FactWrite>> {
@@ -181,14 +210,6 @@ function pullResourceFacts(
     reviews: (value: unknown) =>
       pendingReview(value) ? ("pending" as const) : reviewFact(value),
   };
-  for (const row of items.issueComments) {
-    const fact = commentFact(row);
-    if (fact === null)
-      return invalid(
-        "the hub's pull request comments contain an unreadable row",
-      );
-    keepNewest(facts, fact);
-  }
   const names = ["checks", "statuses", "reviews"] as const;
   for (const name of names) {
     for (const row of items[name]) {
@@ -444,7 +465,7 @@ export function worldReader(
       value: labels.value.includes("drive"),
       version: labels.version,
     };
-    const replaces = ["check:", "status:", "review:", "comment:"];
+    const replaces = ["check:", "status:", "review:"];
     // Active pull requests re-read thread state independently of REST
     // validators: resolving a thread does not necessarily alter a REST resource.
     const fingerprint = input.active
@@ -470,6 +491,13 @@ export function worldReader(
     }
     if (facts.size > MAX_TARGET_FACTS)
       return tooMany("the hub's pull request read exceeded its fact cap");
+    const commented = withComments(
+      facts,
+      family.items.issueComments,
+      replaces,
+      ports.clock.now(),
+    );
+    if (!commented.ok) return commented;
     return ok({
       writes: [{ ...header, driveLabel, facts: [...facts.values()], replaces }],
       notModified: answer.notModified && family.notModified,

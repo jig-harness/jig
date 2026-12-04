@@ -304,7 +304,8 @@ export function githubIssueWrite(
 
 /**
  * One comment on a pull request or an issue, which carries the drive
- * ledgers and the follow-up markers: its author, body and times, at its
+ * ledgers and the follow-up markers: its author and the author's
+ * association with the repository, its body and times, at its
  * `updated_at`. A deleted comment clears its fact at `deletedAt`, the time
  * the deletion was received, which follows every edit.
  */
@@ -324,6 +325,10 @@ export function commentFact(
     fact: `comment:${id}`,
     value: {
       author: typeof login === "string" ? login : null,
+      association:
+        typeof comment.author_association === "string"
+          ? comment.author_association
+          : null,
       body: comment.body,
       createdAt:
         typeof comment.created_at === "string" ? comment.created_at : null,

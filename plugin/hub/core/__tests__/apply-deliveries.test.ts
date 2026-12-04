@@ -476,3 +476,90 @@ test("an associated check cannot supply facts for an undiscovered head", async (
   ports.advance(10_000);
   expect(await due()).toEqual(ok({ target: "pull:7", kind: "pull" }));
 });
+
+function comment(at: number, action: string, body: string) {
+  return {
+    action,
+    repository: { full_name: "acme/widgets" },
+    issue: { number: 7, pull_request: { url: "https://example.invalid/7" } },
+    comment: {
+      id: 41,
+      body,
+      user: { login: "driver" },
+      created_at: iso(at),
+      updated_at: iso(at),
+    },
+  };
+}
+
+test("a pull request's comment is kept from its delivery, edited in place and cleared when deleted", async () => {
+  harness = intakeHarness();
+  const { ports } = harness;
+  const at = ports.clock.now();
+  const held = async () => {
+    const read = await world(REPO, ["pull:7"]);
+    return read.ok ? read.value[0]?.facts["comment:41"] : undefined;
+  };
+  await harness.github(comment(at, "created", "ledger v1"), "c1", {
+    event: "issue_comment",
+  });
+  expect(await apply()).toEqual(ok(undefined));
+  expect((await held())?.value).toMatchObject({ body: "ledger v1" });
+  ports.advance(1_000);
+  await harness.github(
+    comment(ports.clock.now(), "edited", "ledger v2"),
+    "c2",
+    { event: "issue_comment" },
+  );
+  expect(await apply()).toEqual(ok(undefined));
+  expect((await held())?.value).toMatchObject({ body: "ledger v2" });
+  ports.advance(1_000);
+  // A deletion carries the comment as it last was; it clears the fact all the same.
+  await harness.github(comment(at + 1_000, "deleted", "ledger v2"), "c3", {
+    event: "issue_comment",
+  });
+  expect(await apply()).toEqual(ok(undefined));
+  expect((await held())?.value).toBeNull();
+});
+
+test("an issue that is not a pull request is kept as a GitHub issue, and a deleted one is marked to be read", async () => {
+  harness = intakeHarness();
+  const { ports } = harness;
+  const at = ports.clock.now();
+  const payload = (action: string) => ({
+    action,
+    repository: { full_name: "acme/widgets" },
+    issue: {
+      number: 12,
+      title: "Queue item",
+      state: "open",
+      body: "Do it",
+      created_at: iso(at),
+      updated_at: iso(at),
+      labels: [{ name: "ready" }],
+      assignees: [{ login: "someone" }],
+    },
+  });
+  await harness.github(payload("opened"), "i1", { event: "issues" });
+  expect(await apply()).toEqual(ok(undefined));
+  const opened = await world(REPO, ["issue:12"]);
+  expect(opened.ok && opened.value[0]).toMatchObject({
+    kind: "issue",
+    open: true,
+  });
+  expect(opened.ok && opened.value[0]?.facts.assignees?.value).toEqual([
+    "someone",
+  ]);
+  await harness.github(payload("deleted"), "i2", { event: "issues" });
+  expect(await apply()).toEqual(ok(undefined));
+  ports.advance(10_000);
+  const due = await runUnit(
+    ports,
+    { name: "test-due", timeoutMs: 1000 },
+    (context) =>
+      ports.storage.run(context, REPO, takeDueRead, {
+        now: ports.clock.now(),
+      }),
+  );
+  expect(due).toEqual(ok({ target: "issue:12", kind: "issue" }));
+});
