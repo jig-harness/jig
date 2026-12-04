@@ -417,7 +417,7 @@ host's session is review's to hold.
 
 ## Amendments
 
-### 2026-11-17 · Drive passes join the change feed whatever their share (v1.5)
+### 2026-12-04 · Drive passes join the change feed whatever their share (v1.5)
 
 Touches the Decision's change feed. Drive passes wait on the change feed
 from the first wave, whatever drive polling's share of the busiest shared
