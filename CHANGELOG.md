@@ -404,6 +404,15 @@ changes are marked **Breaking** and say what a consumer changes.
 - M0's skill-invocation fallback gate recognizes generated-file exemption banners
   within the first 5 lines after a leading frontmatter block of any length.
 
+## [0.362.1] - 2026-12-04
+
+### Fixed
+
+- Dispatch can start fresh OpenCode provider accounts. The identity probe,
+  tracker probe, and launch wrapper keep their caches and state outside the
+  account directory. The OpenCode stage gets its isolated directories after
+  Jig claims the account directory.
+
 ## [0.362.0] - 2026-12-04
 
 ### Added
@@ -12842,7 +12851,8 @@ warns.**
 - First packaged release of the `resolve-review-comments` skill, installed per
   worktree from a pinned release.
 
-[Unreleased]: https://github.com/jig-harness/jig/compare/v0.362.0...HEAD
+[Unreleased]: https://github.com/jig-harness/jig/compare/v0.362.1...HEAD
+[0.362.1]: https://github.com/jig-harness/jig/compare/v0.362.0...v0.362.1
 [0.362.0]: https://github.com/jig-harness/jig/compare/v0.361.1...v0.362.0
 [0.361.1]: https://github.com/jig-harness/jig/compare/v0.361.0...v0.361.1
 [0.361.0]: https://github.com/jig-harness/jig/compare/v0.360.1...v0.361.0
