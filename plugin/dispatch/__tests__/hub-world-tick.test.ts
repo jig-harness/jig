@@ -75,7 +75,7 @@ function fixture(): World {
     ["git", "-C", w.repo, "config", "remote.origin.gh-resolved", SLUG],
     { env: w.env, stdout: "pipe", stderr: "pipe" },
   );
-  expect(named.exitCode).toBe(0);
+  expectSpawnExit(named, 0, "git config");
   return w;
 }
 
