@@ -268,6 +268,7 @@ export function worldReader(
     first: string,
     wrapper?: string,
     most = MAX_PAGES,
+    stopAfter?: (item: unknown) => boolean,
   ): Promise<OutboundOutcome<{ items: unknown[]; notModified: boolean }>> {
     const items: unknown[] = [];
     let path: string | null = first;
@@ -293,6 +294,7 @@ export function worldReader(
         return invalid("the hub's REST page lacks its list");
       items.push(...body);
       notModified &&= answer.value.notModified;
+      if (stopAfter !== undefined && body.some(stopAfter)) break;
       path = answer.value.next ?? null;
     }
     return ok({ items, notModified });

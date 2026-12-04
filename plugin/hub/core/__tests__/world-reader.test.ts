@@ -452,6 +452,57 @@ test("a repository read keeps its name, default branch, open issues and recent m
   expect(byTarget.has("pull:4")).toBe(false);
 });
 
+test("a repository read stops closed-pull pagination at the retention boundary", async () => {
+  const calls: OutboundRequest[] = [];
+  const oldPull = {
+    ...pull,
+    number: 9,
+    state: "closed",
+    merged_at: isoFromMs(now - 8 * 24 * 60 * 60 * 1000),
+    updated_at: isoFromMs(now - 8 * 24 * 60 * 60 * 1000),
+  };
+  const reader = worldReader(
+    {
+      clock: { now: () => now },
+      outbound: {
+        call: async (_context, request) => {
+          calls.push(request);
+          if (request.path.includes("/pulls?state=closed"))
+            return ok({
+              body: [oldPull],
+              status: 200,
+              notModified: false,
+              next: "/repos/owner/project/pulls?state=closed&page=2",
+            });
+          return (
+            repositoryAnswer(request.path, { open: [pull], issues: [] }) ??
+            ok({ body: [], status: 200, notModified: false })
+          );
+        },
+      },
+    },
+    [],
+  );
+  const answer = await reader.read(context, {
+    kind: "repo",
+    target: "repo",
+    active: false,
+    partition,
+  });
+  expect(answer).toMatchObject({ ok: true });
+  expect(
+    calls.filter((request) => request.path.includes("/pulls?state=closed")),
+  ).toHaveLength(1);
+  if (!answer.ok) return;
+  const facts = Object.fromEntries(
+    (answer.value.writes[0]?.facts ?? []).map((fact) => [
+      fact.fact,
+      fact.value,
+    ]),
+  );
+  expect(facts.recentMerges).toEqual([]);
+});
+
 test("a pull request read keeps its conversation's comments", async () => {
   const comment = {
     id: 99,

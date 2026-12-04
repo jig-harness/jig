@@ -51,6 +51,7 @@ export interface RepositoryReads {
     first: string,
     wrapper?: string,
     most?: number,
+    stopAfter?: (item: unknown) => boolean,
   ): Promise<OutboundOutcome<{ items: unknown[]; notModified: boolean }>>;
 }
 
@@ -162,17 +163,22 @@ async function recentMerges(
   repository: string,
   version: number,
 ): Promise<Listing> {
+  const since = version - RETENTION.closedWorkFacts;
   const answer = await reads.pages(
     context,
     repository,
     `/repos/${repository}/pulls?state=closed&sort=updated&direction=desc&per_page=100`,
     undefined,
     ISSUE_PAGES,
+    (item) => {
+      const pull = record(item);
+      const updatedAt = sourceVersion(pull?.updated_at);
+      return updatedAt !== null && updatedAt < since;
+    },
   );
   if (!answer.ok) return answer;
   const writes: TargetWrite[] = [];
   const numbers: number[] = [];
-  const since = version - RETENTION.closedWorkFacts;
   for (const item of answer.value.items) {
     const pull = record(item);
     const number = pull?.number;
