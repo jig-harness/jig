@@ -6,7 +6,7 @@ import {
 } from "../../shared/outbound/failure.ts";
 import { hostJson } from "./host-enrollment.ts";
 import type { Authorized } from "./host-operations.ts";
-import { asObject } from "./host-wire.ts";
+import { asObject, scopeCovers } from "./host-wire.ts";
 import { readInFlightRead } from "./operations.ts";
 import {
   DIRECTORY_PARTITION,
@@ -85,11 +85,7 @@ function targetOf(value: unknown): ReadTarget | null {
 }
 
 function allowed(target: ReadTarget, auth: Authorized): boolean {
-  const partition = parsePartition(target.partition);
-  if (!partition.ok) return false;
-  return partition.value.kind === "repository"
-    ? auth.scope.repositories.includes(partition.value.repository)
-    : auth.scope.queues.some((queue) => queue.toUpperCase() === target.queue);
+  return scopeCovers(auth.scope, target.partition, target.queue);
 }
 
 function visible(

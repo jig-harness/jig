@@ -86,6 +86,13 @@ export function fakePorts(startMs = 1_800_000_000_000): FakePorts {
         return ok({ status: 200, body: {}, notModified: false });
       },
     },
+    changes: {
+      moved: () => undefined,
+      wait: async (context) => {
+        seen("changes.wait", context);
+        return "elapsed";
+      },
+    },
     observability: {
       event: (context) => {
         seen("observability.event", context);

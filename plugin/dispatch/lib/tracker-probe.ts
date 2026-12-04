@@ -3,9 +3,8 @@
  * open the repository's tracker from the configuration the tick read, which
  * it is handed on its input, in the repository's checkout, and ask whether
  * the tracker answers for it (`Tracker.reach`, which reads no issue). The
- * tick runs it in the environment a pass billed to one account runs in
- * (`passEnvironment`), so the credential it reads is the one that pass
- * would read. It prints `{"ok":true}`, or `{"ok":false,"kind":…,"reason":…}`
+ * tick runs it with the account and host settings the stage uses to find
+ * its tracker credentials. It prints `{"ok":true}`, or `{"ok":false,"kind":…,"reason":…}`
  * with the tracker's own answer and what that answer says of the
  * credential (`answerKind`).
  */

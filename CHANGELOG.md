@@ -404,6 +404,32 @@ changes are marked **Breaking** and say what a consumer changes.
 - M0's skill-invocation fallback gate recognizes generated-file exemption banners
   within the first 5 lines after a leading frontmatter block of any length.
 
+## [0.362.1] - 2026-12-04
+
+### Fixed
+
+- Dispatch can start fresh OpenCode provider accounts. The identity probe,
+  tracker probe, and launch wrapper keep their caches and state outside the
+  account directory. The OpenCode stage gets its isolated directories after
+  Jig claims the account directory.
+
+## [0.362.0] - 2026-12-04
+
+### Added
+
+- The hub serves its change feed: an enrolled host calls `POST /v1/changes` to wait until a pull request or Linear issue in its scope moves, instead of polling the forge. Each target the hub keeps has a version that an applied delivery, the re-validation of active pull requests and the hourly sweep move, with the kinds that moved (`head`, `checks`, `reviews`, `comments`, `labels`, `state`). The answer names targets, versions and kinds, never facts, and carries a cursor good for 24 hours. A call with nothing to report is held for up to 55 seconds, and a host holds at most 32 at once. The watch credential a host receives at enrollment may call it, and nothing else, and one of those 32 places is kept for the host's own credential. `hello` advertises `changes-v1`. [Hub setup](plugin/hub/README.md#what-runs).
+  **Consumer action:** none.
+
+## [0.361.1] - 2026-12-04
+
+### Fixed
+
+- A dispatched OpenCode pass no longer stops before it starts with "could not
+  read an OpenCode version": the version check now reads the `v`-prefixed
+  version `opencode --version` prints (`opencode v2.4.4`), as well as a bare
+  one. The `2.4.4` minimum and the `2.x` bound apply to both forms alike, and
+  a version run into another word (`rev2.4.4`) is still refused.
+
 ## [0.361.0] - 2026-12-03
 
 ### Added
@@ -12825,7 +12851,10 @@ warns.**
 - First packaged release of the `resolve-review-comments` skill, installed per
   worktree from a pinned release.
 
-[Unreleased]: https://github.com/jig-harness/jig/compare/v0.361.0...HEAD
+[Unreleased]: https://github.com/jig-harness/jig/compare/v0.362.1...HEAD
+[0.362.1]: https://github.com/jig-harness/jig/compare/v0.362.0...v0.362.1
+[0.362.0]: https://github.com/jig-harness/jig/compare/v0.361.1...v0.362.0
+[0.361.1]: https://github.com/jig-harness/jig/compare/v0.361.0...v0.361.1
 [0.361.0]: https://github.com/jig-harness/jig/compare/v0.360.1...v0.361.0
 [0.360.1]: https://github.com/jig-harness/jig/compare/v0.360.0...v0.360.1
 [0.360.0]: https://github.com/jig-harness/jig/compare/v0.359.0...v0.360.0

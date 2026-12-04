@@ -15,6 +15,7 @@
  * package, no runtime global (`Bun`, `process`, `Deno`).
  */
 import type { Clock } from "../../shared/clock.ts";
+import type { ChangeWaitPort } from "./change-wait.ts";
 import type { ObservabilityPort } from "./observability.ts";
 import type { OutboundPort } from "./outbound.ts";
 import type { SchedulingPort } from "./scheduling.ts";
@@ -27,6 +28,8 @@ export interface HubPorts {
   readonly scheduling: SchedulingPort;
   readonly outbound: OutboundPort;
   readonly observability: ObservabilityPort;
+  /** Wakes the change feed's held calls when a bump commits. */
+  readonly changes: ChangeWaitPort;
   /** Epoch milliseconds; the adapter's clock, a test's pinned one. */
   readonly clock: Pick<Clock, "now">;
 }

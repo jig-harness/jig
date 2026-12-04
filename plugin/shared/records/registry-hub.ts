@@ -10,7 +10,7 @@ import type { RecordKind } from "./registry-kind.ts";
 const SCHEMA = "hub/storage/schema.ts";
 const AT = "the hub's storage, every partition";
 /** The hub's schema version: the number of its migrations (`hub/storage/migrations/meta/_journal.json`). */
-export const HUB_SCHEMA = 7;
+export const HUB_SCHEMA = 8;
 
 /** A table of the hub's storage. */
 function hubTable(name: string, table: string, meaning: string): RecordKind {
@@ -115,5 +115,20 @@ export const HUB: RecordKind[] = [
     "hub-world-rate",
     "world_rates",
     "A count in a window taken by one conditional statement: a host's read-throughs in a minute. Kept a day.",
+  ),
+  hubTable(
+    "hub-change-head",
+    "change_heads",
+    "Where a partition's change log stands: the last sequence number a bump of a target's version took, the log's random id and when it began. Never trimmed.",
+  ),
+  hubTable(
+    "hub-change-log",
+    "change_log",
+    "One bump of a pull request's or tracker issue's version in its partition's change log: its sequence number, the target, the kinds of fact that moved and, for a tracker issue, its team. Signals only, no facts. Kept 24 hours.",
+  ),
+  hubTable(
+    "hub-change-hold",
+    "change_holds",
+    "One change-feed call a host holds open, and the credential that holds it, until it is answered or its deadline passes; a host holds at most 32 at once, at most 31 with its watch credential.",
   ),
 ];

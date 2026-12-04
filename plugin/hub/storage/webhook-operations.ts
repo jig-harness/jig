@@ -327,7 +327,8 @@ const admitIssueDeliveryImpl = implement(
         // duplicate or replayed old departure must not erase a later body.
         if (departure && admitted.admission === "admitted") {
           purge.run();
-          forget.run();
+          const bumped = forget.run();
+          if (bumped > 0) return { ...admitted, departure, bumped };
         }
         return { ...admitted, departure };
       },
