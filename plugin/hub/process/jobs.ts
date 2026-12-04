@@ -25,7 +25,11 @@ import {
   SWEEP_JOB,
 } from "../core/world-scheduling.ts";
 import type { UnitContext } from "../core/unit.ts";
-import { TRIM_JOB, trimmingHandler } from "../core/trimming.ts";
+import {
+  RETENTION_RULES,
+  TRIM_JOB,
+  trimmingHandler,
+} from "../core/trimming.ts";
 import { APPLY_JOB } from "../core/webhooks.ts";
 import { sql } from "../../shared/vendor/drizzle.mjs";
 import { BACKUP_JOB, backupEnrollment } from "./backup.ts";
@@ -81,22 +85,40 @@ export interface JobModule {
 /** Partitions read per query, so the worker's event loop turns between batches. */
 const LISTING_BATCH = 500;
 
-/** One bounded page of partitions after `after`, in order. */
+/**
+ * One bounded page of partitions after `after`, in order. Each table is
+ * walked from one partition to the next with one index seek apiece, so a
+ * page costs what the partitions it names cost, not the rows they hold.
+ */
 function listBatch(
   sqlite: HubSqlite,
   after: string,
 ): Outcome<string[], "unavailable"> {
+  const walks = PARTITIONED.map((table, index) => {
+    const walk = sql.identifier(`walk_${index}`);
+    const from = sql.identifier(table);
+    return {
+      walk,
+      steps: sql`${walk}(partition) as (
+        select min(partition) from ${from} where partition > ${after}
+        union all
+        select (select min(partition) from ${from} where partition > ${walk}.partition)
+        from ${walk} where ${walk}.partition is not null
+        limit ${LISTING_BATCH}
+      )`,
+    };
+  });
   try {
     return ok(
       sqlite.db
         .all<{ partition: string }>(
-          sql`select partition from (${sql.join(
-            PARTITIONED.map(
-              (table) =>
-                sql`select distinct partition from ${sql.identifier(table)} where partition > ${after}`,
-            ),
+          sql`with recursive ${sql.join(
+            walks.map(({ steps }) => steps),
+            sql`, `,
+          )} select partition from (${sql.join(
+            walks.map(({ walk }) => sql`select partition from ${walk}`),
             sql` union `,
-          )}) order by partition limit ${LISTING_BATCH}`,
+          )}) where partition is not null order by partition limit ${LISTING_BATCH}`,
         )
         .map((row) => row.partition),
     );
@@ -125,17 +147,17 @@ export const JOB_NAMES: readonly string[] = [
 ];
 
 /**
- * The tables beyond the directory whose rows a retention rule trims in
- * repository and host partitions: the trimming job's listing reads the
- * partitions from these. The tables kept in the directory alone (the
- * admitted-id index, the held issues, the rates) need no listing, since
- * the directory is always trimmed.
+ * The tables whose rows a retention rule trims beyond the directory: the
+ * trimming job's listing reads the partitions from each rule's own table,
+ * so every partition that holds a row a rule trims is visited. A rule kept
+ * to the directory needs no listing, since the directory is always trimmed.
  */
 const PARTITIONED = [
-  "in_flight_reads",
-  "hub_report_checkpoints",
-  "webhook_deliveries",
-  "webhook_bodies",
+  ...new Set(
+    RETENTION_RULES.filter((rule) => rule.partitionKind !== "directory").map(
+      (rule) => rule.table,
+    ),
+  ),
 ];
 
 /** Repositories learned from webhook intake or from an existing world view. */

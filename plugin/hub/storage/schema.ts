@@ -215,7 +215,8 @@ export const hubReportCheckpoints = sqliteTable(
  * came, what event it named and a SHA-256 of its body, so a delivery id
  * already held, or a body already held under another id, is admitted once.
  * A Linear delivery names the issue it is about, and whether it says the
- * issue left every served queue. Kept 7 days from its arrival.
+ * issue left every served queue. Kept 7 days from its arrival, and as long
+ * as its body is kept or owes its apply.
  */
 export const webhookDeliveries = sqliteTable(
   "webhook_deliveries",

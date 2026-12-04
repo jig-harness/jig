@@ -216,7 +216,9 @@ const admitIssueDeliveryImpl = implement(
       eq(webhookBodies.issue, issue),
     );
     // The hub holds an issue while it keeps a body for it, or its world view
-    // holds it: not departed, with no departure still to apply.
+    // holds it, not departed. An admitted departure departs the copy at
+    // once, so one held again was brought back since, whether or not that
+    // departure is applied yet.
     const copied = db
       .select({ target: worldTargets.target })
       .from(worldTargets)
@@ -225,7 +227,6 @@ const admitIssueDeliveryImpl = implement(
           eq(worldTargets.partition, partition),
           eq(worldTargets.target, issueTarget(issue)),
           eq(worldTargets.departed, 0),
-          sql`not exists (select 1 from ${webhookBodies} inner join ${webhookDeliveries} on ${bodyOfDelivery} where ${ofIssue} and ${webhookBodies.appliedAt} is null and ${webhookDeliveries.departure} = 1)`,
         ),
       )
       .prepare();
@@ -469,9 +470,10 @@ export const WEBHOOK_TRIMMABLE = {
     table: webhookDeliveries,
     partition: webhookDeliveries.partition,
     columns: { received_at: webhookDeliveries.receivedAt },
-    // Applying what is owed needs its delivery's event, so the row stays.
+    // Applying what is owed needs its delivery's event, and a kept body is
+    // read back with it, so the row stays while its body row owes or keeps.
     only: {
-      received_at: sql`not exists (select 1 from ${webhookBodies} where ${bodyOfDelivery} and ${owed})`,
+      received_at: sql`not exists (select 1 from ${webhookBodies} where ${bodyOfDelivery} and (${owed} or ${webhookBodies.body} is not null))`,
     },
   },
   webhook_bodies: {
