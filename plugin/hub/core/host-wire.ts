@@ -77,6 +77,22 @@ function repository(value: unknown): value is string {
   );
 }
 
+/**
+ * Whether `scope` covers a target in `partition`: its repository's, or, in
+ * the directory, a tracker issue of `queue` (a team key, upper case).
+ */
+export function scopeCovers(
+  scope: HostScope,
+  partition: string,
+  queue: string | undefined,
+): boolean {
+  const parsed = parsePartition(partition);
+  if (!parsed.ok) return false;
+  return parsed.value.kind === "repository"
+    ? scope.repositories.includes(parsed.value.repository)
+    : scope.queues.some((name) => name.toUpperCase() === queue);
+}
+
 export function readScope(input: Record<string, unknown>): HostScope | null {
   const { repositories, queues } = input;
   if (

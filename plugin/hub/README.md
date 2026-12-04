@@ -23,7 +23,7 @@ own paths:
 | --- | --- | --- |
 | Host protocol | `/v1/` | the addresses in `host.listen`: loopback and the private network's interface only, never every interface |
 | Webhooks | `/webhooks/<source>`, and 404 to everything else | `webhooks.listen`; a [tunnel](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md) publishes this path and nothing else |
-| Feed | the page and the change feed | a Unix socket only the front's user may open, or loopback with a secret the [private-network front](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md) adds |
+| Feed | the page and the source feed | a Unix socket only the front's user may open, or loopback with a secret the [private-network front](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md) adds |
 
 Its background work (trimming old rows, backing up enrollments, applying
 webhooks, [redrive](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md),
@@ -48,6 +48,62 @@ time. A failed refresh includes a `failures` entry with its target index
 and failure code. When a credential's upstream budget stops a refresh,
 that entry carries its `resetAt` in epoch milliseconds, and the answer
 includes the latest reset time across the requested targets.
+
+An enrolled host can wait for something to move with `POST /v1/changes`
+when `hello` advertises `changes-v1`: the
+[change feed](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md).
+Each pull request and Linear issue the hub keeps has a version that only
+grows. An applied webhook delivery, the ten-minute re-validation of active
+pull requests and the hourly sweep each move it when they change what the
+hub holds, and a comment on a pull request moves it too. The request
+subscribes to `scope: true` (every repository and queue the host's approved
+scope covers), to up to 50 `targets`, or to both. A target is
+`{kind: "pull", repository, pull}` or `{kind: "linear", queue, id}`, as for
+`read`, with an optional `after` (only versions after this one) and an
+optional `kinds`, some of `head`, `checks`, `reviews`, `comments`, `labels`
+and `state` (every kind when absent). A Linear target answers only the moves
+under the `queue` it names: when its issue moves to another team, subscribe
+under that one. A target outside the approved scope is refused with
+`outside-scope`.
+
+The answer names what moved and never the facts themselves: `changes` lists
+each move after the request's `cursor`, in order for each repository and for
+the Linear issues, with no gap, as the target, its new `version` and the
+`kinds` that moved. A Linear issue only ever moves `state`: the hub keeps no
+labels or comments for it. An issue moved from one served team to another
+shows as a move to the hosts of both teams. Read the facts with `read`, or
+from the forge. Send the answer's `cursor` with the next call. The cursor is
+opaque. It is good for 24 hours, the time the hub keeps its change log, and
+only on the hub that issued it. A cursor with no matching move for 24 hours
+is therefore answered `cursor-expired` once.
+
+A call without a cursor is answered at once with one and with `resync`. The
+`resync` names the repositories, queues and targets to treat as moved in
+every kind once, and its `code` says why. A first call gets `first-call`.
+A cursor that is too old, that another hub issued, or whose log the hub no
+longer holds in full gets `cursor-expired`. The last case covers a log the
+hub started again: a restore from its enrollment backup rebuilds the change
+tables, so it always starts a new log. A file-system snapshot of the whole
+database put back in place keeps the old log, and is detected only while
+that log is behind the cursor.
+A cursor this hub can no longer read, such as one longer than it accepts
+or one from the release before an upgrade, also gets `cursor-expired`; a
+string that is no cursor at all is refused with 400 `invalid-cursor`.
+Anything the call subscribes to that the cursor did not cover gets
+`subscription-added`: a repository, a queue the host's scope gained, a
+target, or a kind of a target. An answer with `more: true` has more to
+give: call again at once.
+
+When nothing moved, the hub holds the call for `holdMs` (at most 55,000,
+the default), then answers with no change and the same cursor. Give the
+call a deadline of 60 seconds. A host holds at most 32 calls at once, one
+for its scope and one per running drive pass; the next is refused with 429
+and `too-many-held-calls`. The watch credential the host received at
+enrollment may also call `changes`, within the host's scope, but holds at
+most 31 of the 32: one is kept for the host's own credential, so its scope
+call always fits beside 31 drive passes. Every other call refuses the watch
+credential. A call whose client disconnects frees its place at once.
+Answers are signed like every other host-protocol answer.
 
 ## Enrolling a dispatcher
 

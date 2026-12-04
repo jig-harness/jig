@@ -25,9 +25,13 @@ export interface RunMessage {
   readonly dueAt: number;
 }
 
-/** The worker says it is ready, could not start, or how a run ended. */
+/**
+ * The worker says it is ready, could not start, how a run ended, or that
+ * bumps committed in partitions, so the calls held on them wake.
+ */
 export type WorkerMessage =
   | { readonly kind: "ready" }
+  | { readonly kind: "moved"; readonly partitions: readonly string[] }
   | { readonly kind: "unavailable"; readonly reason: string }
   | { readonly kind: "done"; readonly id: number; readonly ok: true }
   | {

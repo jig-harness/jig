@@ -22,6 +22,7 @@ import {
   type SQLiteColumn,
   sql,
 } from "../../shared/vendor/drizzle.mjs";
+import { isChangeKind, movedKinds } from "../core/change-kinds.ts";
 import type { JsonValue } from "../core/operations.ts";
 import {
   type FactWrite,
@@ -29,6 +30,7 @@ import {
   type TargetWrite,
   writeWorld,
 } from "../core/world-operations.ts";
+import { bumpStatements } from "./change-log.ts";
 import { type HubDatabase, implement } from "./prepared.ts";
 import { webhookBodies, worldFacts, worldTargets } from "./schema.ts";
 
@@ -363,12 +365,15 @@ export function forgetContent(
     })
     .prepare();
   const { erased, purge } = erasure(db, partition, target, at, at);
+  const bumps = bumpStatements(db, partition, at);
   return {
-    statements: [stamped, erased, purge],
+    statements: [stamped, erased, purge, ...bumps.statements],
+    /** Departs the target; 1 when that cleared a held fact, which bumps its version. */
     run: () => {
       stamped.run();
       erased.run();
-      purge.all();
+      const cleared = purge.all().some((row) => row.droppedAt === null);
+      return cleared && bumps.bump(target, ["state"]) ? 1 : 0;
     },
   };
 }
@@ -427,6 +432,11 @@ function targetStatements(
       .onConflictDoNothing()
       .prepare(),
     flags: flagStatements(db, partition, write, read?.at ?? null),
+    team: db
+      .select({ scope: worldTargets.scope })
+      .from(worldTargets)
+      .where(ofTarget(partition, target))
+      .prepare(),
     placed: db
       .select({
         departed: worldTargets.departed,
@@ -649,14 +659,39 @@ function eraseFacts(statements: TargetStatements) {
   return { changed, written: false, conflict: false, stale: false };
 }
 
-/** Runs one target's write: which facts moved, and whether it met a conflict. */
+/**
+ * The team a tracker issue's placement moved it out of, when the write
+ * placed it in another: null when it stayed, departed or was not placed.
+ */
+function leftTeam(
+  before: string | null | undefined,
+  write: TargetWrite,
+  placed: boolean,
+): string | null {
+  const into = write.placement?.scope ?? null;
+  return placed && before != null && into !== null && into !== before
+    ? before
+    : null;
+}
+
+/**
+ * Runs one target's write: which facts moved, whether it met a conflict,
+ * and the team a placement moved a tracker issue out of.
+ */
 function runTarget(
   statements: TargetStatements,
   write: TargetWrite,
   readAt: number | null,
-): { changed: string[]; conflict: boolean } {
+): { changed: string[]; conflict: boolean; left: string | null } {
   statements.ensure.run();
+  const before = statements.team.all()[0]?.scope;
   const flagged = statements.flags.map((flag) => flag.all().length > 0);
+  // The placement's update, when the write has one, is the last flag.
+  const left = leftTeam(
+    before,
+    write,
+    write.placement !== undefined && flagged.at(-1) === true,
+  );
   const placed = statements.placed.all()[0];
   const result =
     placed?.departed === 1
@@ -678,7 +713,11 @@ function runTarget(
     },
     flagged.includes(true),
   );
-  return { changed: result.changed, conflict: result.conflict || unplaced };
+  return {
+    changed: result.changed,
+    conflict: result.conflict || unplaced,
+    left,
+  };
 }
 
 /** Stamps and marks a target as its facts' write came out. */
@@ -711,6 +750,8 @@ function unbounded(write: TargetWrite): string | null {
     )
   )
     return "a fact's name may not start with the listing mark";
+  if (!(write.moved ?? []).every(isChangeKind))
+    return "a write's moved kinds are the change feed's kinds";
   return null;
 }
 
@@ -748,11 +789,13 @@ export const writeWorldImpl = implement(
         )
         .prepare(),
     );
+    const bumps = bumpStatements(db, partition, now);
     return ok({
       statements: [
         ...prepared.flatMap((s) =>
           [
             s.ensure,
+            s.team,
             ...s.flags,
             s.placed,
             s.erased,
@@ -768,19 +811,37 @@ export const writeWorldImpl = implement(
           ].filter((statement) => statement !== null),
         ),
         ...applies,
+        ...bumps.statements,
       ],
       run: () => {
         const changed: { target: string; facts: string[] }[] = [];
         const conflicts: string[] = [];
+        let bumped = 0;
         prepared.forEach((statements, at) => {
           const write = writes[at] as TargetWrite;
           const result = runTarget(statements, write, read?.at ?? null);
           if (result.changed.length > 0)
             changed.push({ target: write.target, facts: result.changed });
           if (result.conflict) conflicts.push(write.target);
+          // The facts that moved, and what the write says moved that the
+          // copy keeps no fact of, bump the target in the same transaction.
+          // A tracker issue placed in another team moved its `state` for
+          // the hosts of both teams: the new one sees it arrive, the old
+          // one sees it go.
+          const moved = [
+            ...(write.moved ?? []),
+            ...(result.left === null ? [] : (["state"] as const)),
+          ];
+          const kinds = movedKinds(result.changed, moved);
+          if (bumps.bump(write.target, kinds)) bumped++;
+          if (
+            result.left !== null &&
+            bumps.bump(write.target, ["state"], result.left)
+          )
+            bumped++;
         });
         for (const apply of applies) apply.run();
-        return { changed, conflicts };
+        return { changed, conflicts, bumped };
       },
     });
   },

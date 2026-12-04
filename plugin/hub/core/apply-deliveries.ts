@@ -4,6 +4,7 @@
  * supply the needed fact is marked for the reconciliation job.
  */
 import { ok, type Outcome } from "../../shared/outcome.ts";
+import type { ChangeKind } from "./change-kinds.ts";
 import { runJob } from "./jobs.ts";
 import { DIRECTORY_PARTITION, parsePartition } from "./partitions.ts";
 import type { HubPorts } from "./ports.ts";
@@ -45,11 +46,21 @@ type ListPartitions = (
   after: string,
 ) => Outcome<readonly string[]>;
 
-const markPull = (target: string): TargetWrite => ({
+/**
+ * The kinds a delivery moves that the copy keeps no fact of, so no read
+ * would find them: a comment's text, and a review comment's.
+ */
+const UNKEPT: Readonly<Record<string, readonly ChangeKind[]>> = {
+  issue_comment: ["comments"],
+  pull_request_review_comment: ["reviews"],
+};
+
+const markPull = (target: string, event = ""): TargetWrite => ({
   target,
   kind: "pull",
   facts: [],
   mark: true,
+  ...(Object.hasOwn(UNKEPT, event) ? { moved: UNKEPT[event] } : {}),
 });
 
 const pullUpdate = (
@@ -149,7 +160,7 @@ function addressedPulls(
   const write = payloadPullWrite(first, event, payload);
   if (write !== null) return [write];
   return fact === null
-    ? pulls.map(markPull)
+    ? pulls.map((target) => markPull(target, event))
     : pulls.map((target) => pullUpdate(target, fact, head));
 }
 

@@ -127,6 +127,9 @@ test("revalidates every REST resource and reads threads on every active pull ref
   );
   const marker = written?.facts.find((fact) => fact.fact === "threadInventory");
   expect(marker?.value).toBeString();
+  expect(
+    written?.facts.find((fact) => fact.fact === "reviewComments")?.value,
+  ).toBeString();
   if (marker === undefined) return;
   const held: HeldTarget = {
     ...input,

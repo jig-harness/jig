@@ -1479,19 +1479,25 @@ external monitor for the stopped-host notice.
 6. The world view from events, with payload facts, per-target coalescing
    and single reads; the active targets' re-validation; the reconciliation
    sweep in chunks.
-7. The change feed and the dispatcher reading through the hub: `changes`
-   with the host's scope and `read` for the tick and the change probe, with
-   the fall-back to reading itself.
-8. Drive passes on the change feed, only if the measurement before the
+7. The change feed: `changes` from per-target versions and the kinds that
+   moved, each repository partition's change log, the cursor and its
+   expiry, the long poll and the cap on held calls, callable with the
+   host's credential and with the watch credential.
+8. The dispatcher reading through the hub: `read` for the tick and
+   `changes` with the host's scope for the change probe, with the world
+   view widened to what the observe phase reads and the fall-back to
+   reading itself
+   ([#2405](https://github.com/jig-harness/jig/issues/2405)).
+9. Drive passes on the change feed, only if the measurement before the
    first wave showed drive polling at 15% or more of the busiest shared
    credential's spend: the drive's wait for its checks calls `changes` for
    its pull request with the watch credential in place of its sleep
    between polls, and polls as today when the call fails. Below that
    share the step is not built and drives keep polling.
-9. The observability port, its signals and thresholds, `health` and
-   `jig doctor hub`; the collector and the external heartbeat as settings,
-   each checked when set.
-10. The source feed served from the hosts' reports, and the dashboard
+10. The observability port, its signals and thresholds, `health` and
+    `jig doctor hub`; the collector and the external heartbeat as settings,
+    each checked when set.
+11. The source feed served from the hosts' reports, and the dashboard
     reading it: one dashboard across hosts, the hub's health on it.
 
 Done when, on about 5 hosts dispatching the same repositories through one

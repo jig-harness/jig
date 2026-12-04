@@ -5,6 +5,7 @@
  * tests `storageContract` registers on every adapter.
  */
 import { describe, expect, test } from "bun:test";
+import { BUMP_SEARCHES } from "./contract-changes.ts";
 import {
   admitDelivery,
   admitIssueDelivery,
@@ -158,6 +159,8 @@ export const WEBHOOK_SAMPLES: Record<string, readonly WebhookSample[]> = {
         BODY_SIZES,
         DELIVERY_KEY,
         BODY_SIZES,
+        // A departure that cleared held facts bumps the issue's version.
+        ...BUMP_SEARCHES,
       ],
     },
   ],

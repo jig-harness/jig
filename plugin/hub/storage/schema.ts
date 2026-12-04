@@ -439,3 +439,66 @@ export const worldRates = sqliteTable(
     index("world_rates_window").on(table.partition, table.windowAt),
   ],
 );
+
+/**
+ * Where a partition's change log stands: the last sequence number a bump
+ * took, the log's random id and when it began. A partition begun again (a
+ * purge, a restore from the enrollment backup) has another id, which tells
+ * a cursor naming the old log apart. Created by the first bump, never
+ * trimmed.
+ */
+export const changeHeads = sqliteTable(
+  "change_heads",
+  {
+    partition: text("partition").notNull(),
+    seq: integer("seq").notNull(),
+    log: text("log").notNull(),
+    startedAt: integer("started_at").notNull(),
+  },
+  (table) => [primaryKey({ columns: [table.partition] })],
+);
+
+/**
+ * One bump of a target's version in its partition's change log: the
+ * sequence number it took (the target's new version), the target, the
+ * kinds that moved (their names, comma-separated), a tracker issue's team
+ * when it was bumped, and when. Kept 24 hours.
+ */
+export const changeLog = sqliteTable(
+  "change_log",
+  {
+    partition: text("partition").notNull(),
+    seq: integer("seq").notNull(),
+    target: text("target").notNull(),
+    kinds: text("kinds").notNull(),
+    scope: text("scope"),
+    at: integer("at").notNull(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.partition, table.seq] }),
+    index("change_log_at").on(table.partition, table.at),
+    index("change_log_target").on(table.partition, table.target, table.seq),
+    index("change_log_scope").on(table.partition, table.scope, table.seq),
+  ],
+);
+
+/**
+ * One `changes` call a host holds, in that host's partition, until it is
+ * answered or `until_at` passes, and the credential that holds it (`host`
+ * or `watch`): a host holds at most 32 at once, at most 31 of them with its
+ * watch credential.
+ */
+export const changeHolds = sqliteTable(
+  "change_holds",
+  {
+    partition: text("partition").notNull(),
+    holder: text("holder").notNull(),
+    kind: text("kind").notNull(),
+    takenAt: integer("taken_at").notNull(),
+    untilAt: integer("until_at").notNull(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.partition, table.holder] }),
+    index("change_holds_until").on(table.partition, table.untilAt),
+  ],
+);
