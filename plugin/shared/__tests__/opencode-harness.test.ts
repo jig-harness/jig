@@ -74,6 +74,27 @@ describe("OpenCode's registration", () => {
     expect(openCodeVersionProblem("unknown")).toContain("could not read");
   });
 
+  it("reads a version with a leading v, as `opencode --version` prints it", () => {
+    expect(openCodeVersionProblem("opencode v2.4.4")).toBeNull();
+    expect(openCodeVersionProblem("opencode v2.4.4\n")).toBeNull();
+    expect(openCodeVersionProblem("v2.4.4")).toBeNull();
+    expect(openCodeVersionProblem("2.4.4")).toBeNull();
+    expect(openCodeVersionProblem("opencode 2.4.4")).toBeNull();
+    expect(openCodeVersionProblem("opencode v2.4.3")).toContain("below");
+    expect(openCodeVersionProblem("opencode v2.4.4-rc.1")).toContain("below");
+    expect(openCodeVersionProblem("opencode v3.0.0")).toContain("2.x");
+  });
+
+  it("does not read a version embedded in another word", () => {
+    for (const output of [
+      "rev2.4.4",
+      "foo2.4.4",
+      "opencode vv2.4.4",
+      "unknown",
+    ])
+      expect(openCodeVersionProblem(output)).toContain("could not read");
+  });
+
   it("declares what it has", () => {
     expect(opencode.capabilities).toMatchObject({
       subagents: true,
