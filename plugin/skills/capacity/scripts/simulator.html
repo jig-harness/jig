@@ -149,13 +149,13 @@
   <section>
     <h2>Workload anatomy</h2>
     <p class="note">Tokens each stage used over the window, by what they bill as, and the model tiers they ran on.</p>
-    <div class="scroll"><table id="stages"></table></div>
+    <div class="scroll"><table><thead><tr><th>Stage</th><th>Launches</th><th>Sessions</th><th>Tokens</th><th>Uncached</th><th>Cache write</th><th>Cache read</th><th>Output</th><th>Reasoning</th><th>Cache hit</th><th>Tiers and models</th></tr></thead><tbody id="stages"></tbody></table></div>
     <div id="legend" class="legend"></div>
   </section>
   <section>
     <h2>Accounts</h2>
     <p class="note">Ceiling, wall and manual 0 are shares of the ticks that weighed the account.</p>
-    <div class="scroll"><table id="accounts"></table></div>
+    <div class="scroll"><table><thead><tr><th>Account</th><th>Harness</th><th>Launches</th><th>Agent-hours/day</th><th>Tokens</th><th>Ceiling</th><th>Wall</th><th>Manual 0</th><th>Quota</th><th>Startup</th></tr></thead><tbody id="accounts"></tbody></table></div>
   </section>
   <section>
     <h2>Coupling</h2>
@@ -175,20 +175,20 @@
         <input type="number" id="persons" min="1" step="1" value="1">
       </label>
     </div>
-    <div class="scroll"><table id="mix"></table></div>
+    <div class="scroll"><table><thead><tr><th>Plan</th><th>Accounts</th><th>Weekly tokens each</th><th>Serves a week</th><th>Used a week</th><th>Monthly cost</th><th>Actions</th></tr></thead><tbody id="mix"></tbody></table></div>
     <div class="add">
       <select id="addPlan" aria-label="Plan to add"></select>
       <button type="button" id="addBtn">Add plan</button>
     </div>
     <dl id="headline" class="stats"></dl>
-    <div class="scroll" style="margin-top:12px"><table id="tiers"></table></div>
+    <div class="scroll" style="margin-top:12px"><table><thead><tr><th>Tier</th><th>Demand a week</th><th>Served</th><th>Deficit</th><th>Capacity left</th></tr></thead><tbody id="tiers"></tbody></table></div>
     <h2 style="margin-top:14px">Guardrails</h2>
     <ul id="warnings" class="list"></ul>
   </section>
   <section>
     <h2>Plan catalog</h2>
     <p class="note">Prices and terms as read from each vendor's page on the date shown; check the page before a decision.</p>
-    <div class="scroll"><table id="plans"></table></div>
+    <div class="scroll"><table><thead><tr><th>Plan</th><th>Billing</th><th>Price</th><th>Tiers</th><th>Allowance and terms</th></tr></thead><tbody id="plans"></tbody></table></div>
   </section>
 </main>
 <script type="application/json" id="capacity-data">/*__CAPACITY_DATA__*/</script>
@@ -206,7 +206,14 @@ var scenario = {
   budgetCurrency: data.currency,
   persons: 1
 };
-var SAFE_URL = /^https:\/\/[A-Za-z0-9.-]+(\/[A-Za-z0-9._~:/?#[\]@!$&'()*+,;=%-]*)?$/;
+function safeUrl(value) {
+  try {
+    var url = new URL(value);
+    return url.protocol === "https:" && url.hostname !== "" && !url.username && !url.password;
+  } catch (_) {
+    return false;
+  }
+}
 
 function el(tag, attrs, children) {
   var node = document.createElement(tag);
@@ -239,7 +246,7 @@ function row(cells, header) {
   }));
 }
 function sourceLink(s) {
-  if (!s || !SAFE_URL.test(s.url)) return null;
+  if (!s || !safeUrl(s.url)) return null;
   return el("a", { href: s.url, target: "_blank", rel: "noopener noreferrer", class: "src", text: "source, read " + s.readOn });
 }
 function tierBar(models) {
@@ -275,7 +282,6 @@ function renderStatic() {
     findings.appendChild(el("li", { text: text }));
   });
   var stages = clear(document.getElementById("stages"));
-  stages.appendChild(row(["Stage", "Launches", "Sessions", "Tokens", "Uncached", "Cache write", "Cache read", "Output", "Reasoning", "Cache hit", "Tiers and models"], true));
   snapshot.stages.forEach(function (s) {
     var models = el("div", { "data-cell": "models" }, [tierBar(s.models)]);
     s.models.slice(0, 3).forEach(function (m) { models.appendChild(el("div", { text: m.model + " " + m.sharePct + "%" })); });
@@ -291,7 +297,6 @@ function renderStatic() {
   var legend = clear(document.getElementById("legend"));
   SIM_TIERS.forEach(function (t) { legend.appendChild(el("span", null, [el("i", { class: "t-" + t }), t])); });
   var accounts = clear(document.getElementById("accounts"));
-  accounts.appendChild(row(["Account", "Harness", "Launches", "Agent-hours/day", "Tokens", "Ceiling", "Wall", "Manual 0", "Quota", "Startup"], true));
   snapshot.accounts.forEach(function (a) {
     var q = (a.quota.reading ? a.quota.reading.windows : []).map(function (w) { return w.name + " " + w.usedPercent + "%"; });
     if (a.quota.wall) q.push("walled until " + a.quota.wall.resetAt);
@@ -312,7 +317,6 @@ function renderStatic() {
     coupling.appendChild(el("div", null, [el("dt", { text: p[0] }), el("dd", { text: p[1] === null ? "–" : String(p[1]) })]));
   });
   var plans = clear(document.getElementById("plans"));
-  plans.appendChild(row(["Plan", "Billing", "Price", "Tiers", "Allowance and terms"], true));
   catalog.plans.forEach(function (p) {
     var price = p.billing === "flat"
       ? (p.price.amount === null ? "unknown" : p.price.amount + " " + p.price.currency + "/month")
@@ -342,7 +346,6 @@ function renderScenario() {
   var result = simulate(snapshot, catalog, scenario);
   document.getElementById("multOut").textContent = scenario.devMultiplier.toFixed(2) + "×";
   var mix = clear(document.getElementById("mix"));
-  mix.appendChild(row(["Plan", "Accounts", "Weekly tokens each", "Serves a week", "Used a week", "Monthly cost", ""], true));
   result.lines.forEach(function (line, i) {
     var m = scenario.mix[i];
     var count = el("input", { type: "number", min: "0", step: "1", class: "count", value: String(m.count), "aria-label": "Accounts on " + line.label });
@@ -375,7 +378,6 @@ function renderScenario() {
     headline.appendChild(el("div", null, [el("dt", { text: p[0] }), dd]));
   });
   var tiers = clear(document.getElementById("tiers"));
-  tiers.appendChild(row(["Tier", "Demand a week", "Served", "Deficit", "Capacity left"], true));
   // A figure is a floor or a ceiling by what is missing; with both missing, neither.
   function bound(n, floor, ceiling) {
     if (floor && ceiling) return "unknown (" + fmt(n) + " from what was read)";
