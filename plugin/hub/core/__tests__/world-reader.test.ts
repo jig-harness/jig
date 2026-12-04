@@ -594,3 +594,60 @@ test("an issue read answered with another repository's issue finds it gone", asy
     value: { writes: [{ target: "issue:12", open: { value: true } }] },
   });
 });
+
+test("a repository read whose closed or issue listing fails keeps its open pull requests and holds the listing as null", async () => {
+  let failing: { path: string; code: "server-fault" | "rate-limited" } = {
+    path: "/pulls?state=closed",
+    code: "server-fault",
+  };
+  const reader = worldReader(
+    {
+      clock: { now: () => now },
+      outbound: {
+        call: async (_context, request) =>
+          request.path.includes(failing.path)
+            ? { ok: false, failure: outboundFailure(failing.code, "down") }
+            : (repositoryAnswer(request.path, { open: [pull] }) ??
+              ok({ body: [], status: 200, notModified: false })),
+      },
+    },
+    [],
+  );
+  const input = {
+    kind: "repo" as const,
+    target: "repo",
+    active: false,
+    partition,
+  };
+  const facts = async () => {
+    const answer = await reader.read(context, input);
+    expect(answer.ok).toBe(true);
+    if (!answer.ok) return {};
+    expect(answer.value.writes.map((write) => write.target)).toContain(
+      "pull:7",
+    );
+    return Object.fromEntries(
+      (answer.value.writes[0]?.facts ?? []).map((fact) => [
+        fact.fact,
+        fact.value,
+      ]),
+    );
+  };
+  expect(await facts()).toMatchObject({
+    openPulls: [7],
+    openIssues: [],
+    recentMerges: null,
+  });
+  failing = { path: "/issues?state=open", code: "server-fault" };
+  expect(await facts()).toMatchObject({
+    openPulls: [7],
+    openIssues: null,
+    recentMerges: [],
+  });
+  // A rate limit still fails the read, which waits before it asks again.
+  failing = { path: "/issues?state=open", code: "rate-limited" };
+  expect(await reader.read(context, input)).toMatchObject({
+    ok: false,
+    failure: { code: "rate-limited" },
+  });
+});

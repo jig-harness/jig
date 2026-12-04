@@ -118,13 +118,7 @@ async function openIssues(
   context: UnitContext,
   repository: string,
   version: number,
-): Promise<
-  OutboundOutcome<{
-    fact: FactWrite;
-    writes: TargetWrite[];
-    notModified: boolean;
-  }>
-> {
+): Promise<Listing> {
   const listed = await reads.pages(
     context,
     repository,
@@ -167,13 +161,7 @@ async function recentMerges(
   context: UnitContext,
   repository: string,
   version: number,
-): Promise<
-  OutboundOutcome<{
-    fact: FactWrite;
-    writes: TargetWrite[];
-    notModified: boolean;
-  }>
-> {
+): Promise<Listing> {
   const answer = await reads.rest(
     context,
     repository,
@@ -213,6 +201,33 @@ async function recentMerges(
   });
 }
 
+/** One listing of a repository read: its fact and the writes of what it lists. */
+type Listing = OutboundOutcome<{
+  fact: FactWrite;
+  writes: TargetWrite[];
+  notModified: boolean;
+}>;
+
+/**
+ * A listing as the repository read keeps it: a failed one holds its fact
+ * as null, which tells a reader the hub does not hold it, so the rest of
+ * the read stands; a rate limit or a refused credential still fails the
+ * read, which waits before it asks again.
+ */
+function heldListing(listing: Listing, fact: string, version: number): Listing {
+  if (
+    listing.ok ||
+    listing.failure.code === "rate-limited" ||
+    listing.failure.code === "unauthorized"
+  )
+    return listing;
+  return ok({
+    fact: { fact, value: null, version },
+    writes: [],
+    notModified: false,
+  });
+}
+
 /** What a repository read adds beside its open pull requests: the repository's facts and the writes of its issues and merges. */
 export async function repositoryExtras(
   reads: RepositoryReads,
@@ -228,9 +243,17 @@ export async function repositoryExtras(
 > {
   const own = await ownFacts(reads, context, repository, version);
   if (!own.ok) return own;
-  const issues = await openIssues(reads, context, repository, version);
+  const issues = heldListing(
+    await openIssues(reads, context, repository, version),
+    "openIssues",
+    version,
+  );
   if (!issues.ok) return issues;
-  const merges = await recentMerges(reads, context, repository, version);
+  const merges = heldListing(
+    await recentMerges(reads, context, repository, version),
+    "recentMerges",
+    version,
+  );
   if (!merges.ok) return merges;
   return ok({
     facts: [...own.value.facts, issues.value.fact, merges.value.fact],
