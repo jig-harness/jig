@@ -2796,6 +2796,15 @@ depends on the scheduler.
   `LINEAR_API_KEY` and the Jira probe its Jira credential), with `Environment=` or, better for a secret,
   `EnvironmentFile=` naming a file only the host's user can read. A
   reinstall leaves drop-ins alone. `--env` is refused here.
+
+  On systemd 254 or later, waking supports `LoadCredential=` and
+  `LoadCredentialEncrypted=` with plain absolute paths to regular files. Use an absolute
+  path for the `ExecStart=` wrapper and have it read the credential from
+  `CREDENTIALS_DIRECTORY` and forward the tick's arguments. Systemd sets that
+  variable and runs the wrapper for the requested repository in a transient
+  user service. If the waiter cannot honor a directive in the scheduled
+  service, the request waits for the timer and `jig doctor dispatch` reports
+  why waking is off.
 - **Linux (cron).** Export the variable in a wrapper that then runs the
   launcher; a reinstall rewrites the crontab line.
 
