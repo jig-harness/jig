@@ -474,3 +474,42 @@ test("an associated check cannot supply facts for an undiscovered head", async (
   ports.advance(10_000);
   expect(await due()).toEqual(ok({ target: "pull:7", kind: "pull" }));
 });
+
+test("a body a departure cleared before it was applied applies as nothing and is then let go", async () => {
+  harness = intakeHarness();
+  const { ports } = harness;
+  const before = ports.clock.now();
+  expect((await harness.linear(issue(before, "ENG"), "initial")).status).toBe(
+    202,
+  );
+  ports.advance(2000);
+  expect(
+    (await harness.linear(issue(ports.clock.now(), "OUT"), "departure")).body
+      .outcome,
+  ).toBe("departure");
+  // The first delivery's body was cleared, and is still to apply.
+  expect(
+    harness
+      .rows("webhook_bodies")
+      .map((row) => [row.delivery_id, row.body, row.applied_at]),
+  ).toEqual([
+    [expect.any(String), null, null],
+    [expect.any(String), null, null],
+  ]);
+  expect(await apply()).toEqual(ok(undefined));
+  expect(await world(DIRECTORY_PARTITION, [issueTarget(ISSUE)])).toEqual(
+    ok([expect.objectContaining({ departed: true, facts: {} })]),
+  );
+  // Applied, so the trim lets the rows go; and no read is owed.
+  expect(
+    harness.rows("webhook_bodies").every((row) => row.applied_at !== null),
+  ).toBe(true);
+  ports.advance(60_000);
+  expect(
+    await runUnit(ports, { name: "test-due", timeoutMs: 1000 }, (context) =>
+      ports.storage.run(context, DIRECTORY_PARTITION, takeDueRead, {
+        now: ports.clock.now(),
+      }),
+    ),
+  ).toEqual(ok(null));
+});
