@@ -63,6 +63,7 @@ import {
   jobLeases,
   jobSchedules,
 } from "./schema.ts";
+import { CHANGE_IMPLEMENTATIONS, CHANGE_TRIMMABLE } from "./change-log.ts";
 import {
   WEBHOOK_IMPLEMENTATIONS,
   WEBHOOK_TRIMMABLE,
@@ -526,6 +527,7 @@ const TRIMMABLE: Readonly<
   },
   ...WEBHOOK_TRIMMABLE,
   ...WORLD_TRIMMABLE,
+  ...CHANGE_TRIMMABLE,
 };
 
 /** Expire payloads while retaining revision comparisons in the active incarnation. */
@@ -673,6 +675,7 @@ export const IMPLEMENTATIONS: ReadonlyMap<
       ...reportOperations(),
       ...WEBHOOK_IMPLEMENTATIONS,
       ...WORLD_IMPLEMENTATIONS,
+      ...CHANGE_IMPLEMENTATIONS,
     ] as unknown as Implementation<unknown, unknown>[]
   ).map((implementation) => [implementation.op.name, implementation]),
 );

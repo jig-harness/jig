@@ -37,6 +37,10 @@ const REQUEST_BODY_LIMIT = 1024 * 1024;
 const HOST_TRANSPORT_LIMIT = 2 * REPORT_BYTES;
 /** How long one request's unit may run before it answers 503. */
 const REQUEST_TIMEOUT_MS = 10_000;
+/** Bun's own idle timeout, in seconds. */
+const BUN_IDLE_S = 10;
+/** How far a long call's connection outlasts its deadline, in seconds. */
+const IDLE_MARGIN_S = 15;
 /** The header the front adds to a feed request on a port. */
 export const FRONT_SECRET_HEADER = "x-jig-front-secret";
 
@@ -56,6 +60,8 @@ export interface ListenerSpec {
   /** For a feed on a port: the secret every request must carry. */
   readonly secret?: string;
   readonly timeoutMs?: number;
+  /** Paths whose units may run longer than `timeoutMs`, and how long. */
+  readonly longCalls?: Readonly<Record<string, number>>;
   readonly hostIdentity?: HostIdentity;
 }
 
@@ -160,7 +166,12 @@ function fetchHandler(
       ports,
       {
         name: `${spec.name}:${received.path}`,
-        timeoutMs: spec.timeoutMs ?? REQUEST_TIMEOUT_MS,
+        timeoutMs:
+          (Object.hasOwn(spec.longCalls ?? {}, received.path)
+            ? spec.longCalls?.[received.path]
+            : undefined) ??
+          spec.timeoutMs ??
+          REQUEST_TIMEOUT_MS,
         stop,
       },
       (context) => spec.handler(context, received),
@@ -178,6 +189,18 @@ function fetchHandler(
       ),
     );
   };
+}
+
+/**
+ * How long, in seconds, a connection may send nothing before Bun closes it:
+ * its default, unless the listener holds a call longer, when it outlasts
+ * that call's deadline.
+ */
+export function idleSeconds(spec: Pick<ListenerSpec, "longCalls">): number {
+  const longest = Math.max(0, ...Object.values(spec.longCalls ?? {}));
+  return longest === 0
+    ? BUN_IDLE_S
+    : Math.max(BUN_IDLE_S, Math.ceil(longest / 1000) + IDLE_MARGIN_S);
 }
 
 /** Removes a socket a stopped hub left behind; anything else at the path stays, and binding then fails. */
@@ -276,6 +299,7 @@ export function startListener(
                   : spec.hostIdentity
                     ? HOST_TRANSPORT_LIMIT
                     : REQUEST_BODY_LIMIT,
+              idleTimeout: idleSeconds(spec),
             }),
         );
   if (!started.ok)

@@ -8,6 +8,7 @@
  * with the front's secret.
  */
 import { ok, type Outcome } from "../../shared/outcome.ts";
+import { CHANGES_DEADLINE_MS } from "../core/change-request.ts";
 import type { HostIdentity } from "../core/host-crypto.ts";
 import type { HubPorts } from "../core/ports.ts";
 import type { ServingPort } from "../core/serving.ts";
@@ -71,6 +72,9 @@ export function processServing(
           {
             ...bind,
             handler: handlers[bind.name],
+            ...(bind.name === "host"
+              ? { longCalls: { "/v1/changes": CHANGES_DEADLINE_MS } }
+              : {}),
             ...(bind.name === "host" && hostIdentity ? { hostIdentity } : {}),
           },
           context.signal,

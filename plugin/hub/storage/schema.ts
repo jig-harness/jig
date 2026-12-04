@@ -439,3 +439,59 @@ export const worldRates = sqliteTable(
     index("world_rates_window").on(table.partition, table.windowAt),
   ],
 );
+
+/**
+ * Where a partition's change log stands: the last sequence number a bump
+ * took, and when the log began (a partition begun again has another start,
+ * which tells a cursor naming the old log apart). Created by the first
+ * bump, never trimmed.
+ */
+export const changeHeads = sqliteTable(
+  "change_heads",
+  {
+    partition: text("partition").notNull(),
+    seq: integer("seq").notNull(),
+    startedAt: integer("started_at").notNull(),
+  },
+  (table) => [primaryKey({ columns: [table.partition] })],
+);
+
+/**
+ * One bump of a target's version in its partition's change log: the
+ * sequence number it took (the target's new version), the target, the
+ * kinds that moved (their names, comma-separated), a tracker issue's team
+ * when it was bumped, and when. Kept 24 hours.
+ */
+export const changeLog = sqliteTable(
+  "change_log",
+  {
+    partition: text("partition").notNull(),
+    seq: integer("seq").notNull(),
+    target: text("target").notNull(),
+    kinds: text("kinds").notNull(),
+    scope: text("scope"),
+    at: integer("at").notNull(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.partition, table.seq] }),
+    index("change_log_at").on(table.partition, table.at),
+  ],
+);
+
+/**
+ * One `changes` call a host holds, in that host's partition, until it is
+ * answered or `until_at` passes: a host holds at most 32 at once.
+ */
+export const changeHolds = sqliteTable(
+  "change_holds",
+  {
+    partition: text("partition").notNull(),
+    holder: text("holder").notNull(),
+    takenAt: integer("taken_at").notNull(),
+    untilAt: integer("until_at").notNull(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.partition, table.holder] }),
+    index("change_holds_until").on(table.partition, table.untilAt),
+  ],
+);

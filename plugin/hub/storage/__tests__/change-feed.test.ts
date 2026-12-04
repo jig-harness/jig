@@ -1,0 +1,483 @@
+/**
+ * The change feed on the host protocol, over the process adapter's store
+ * and change wait port: a held call answers within its hold when nothing
+ * moved, an applied delivery, a re-validation and a sweep each bump the
+ * target and wake the call held for it, a host's 33rd held call is
+ * refused, and the watch credential reaches `changes` and nothing else.
+ */
+import { afterEach, expect, test } from "bun:test";
+import { ok, type Outcome } from "../../../shared/outcome.ts";
+import { currentMs } from "../../../shared/time.ts";
+import { fakePorts } from "../../core/__tests__/fake-ports.ts";
+import {
+  type IntakeHarness,
+  intakeHarness,
+} from "../../core/__tests__/webhook-harness.ts";
+import { applyHandler } from "../../core/apply-deliveries.ts";
+import { signalingStorage } from "../../core/change-wait.ts";
+import { hostChanges } from "../../core/changes.ts";
+import {
+  generateIdentity,
+  hashText,
+  openIdentity,
+  randomToken,
+} from "../../core/host-crypto.ts";
+import {
+  approveJoin,
+  openJoin,
+  redeemJoin,
+} from "../../core/host-operations.ts";
+import { hostRoutes } from "../../core/host-routes.ts";
+import {
+  DIRECTORY_PARTITION,
+  repositoryPartition,
+} from "../../core/partitions.ts";
+import type { HubPorts } from "../../core/ports.ts";
+import { codedResponse } from "../../core/routes.ts";
+import type { HubResponse } from "../../core/serving.ts";
+import { runUnit } from "../../core/unit.ts";
+import { APPLY_JOB } from "../../core/webhooks.ts";
+import { type TargetWrite, writeWorld } from "../../core/world-operations.ts";
+import type { WorldReader } from "../../core/world-reader.ts";
+import { ACTIVE_INTERVAL_MS } from "../../core/world-refresh.ts";
+import {
+  ACTIVE_JOB,
+  reconciliationHandler,
+  SWEEP_JOB,
+} from "../../core/world-scheduling.ts";
+import { processChanges } from "../../process/changes.ts";
+import { openHubSqlite } from "../../process/sqlite.ts";
+import { createStorage } from "../storage.ts";
+
+const REPOSITORY = "acme/widgets";
+const PARTITION = repositoryPartition(REPOSITORY);
+const START = 1_800_000_000_000;
+const HEAD = "a".repeat(40);
+const encoder = new TextEncoder();
+
+let closers: (() => void)[] = [];
+afterEach(() => {
+  for (const close of closers) close();
+  closers = [];
+});
+
+interface Answer {
+  readonly status: number;
+  readonly body: {
+    cursor?: string;
+    changes?: ({ version: number; kinds: string[] } & Record<
+      string,
+      unknown
+    >)[];
+    resync?: { code: string };
+    error?: { code: string };
+  };
+}
+
+/** The host protocol's change feed over `ports`, with one host enrolled. */
+async function feed(base: HubPorts) {
+  const changes = processChanges(base);
+  const ports: HubPorts = {
+    ...base,
+    storage: signalingStorage(base.storage, changes),
+    changes,
+  };
+  const identity = await openIdentity(await generateIdentity());
+  const routes = hostRoutes({
+    ports,
+    identity,
+    releaseAt: START,
+    readWorld: async () => ok(codedResponse(200, "unused", "unused")),
+    changes: hostChanges({ ports, identity }),
+  });
+  const credential = randomToken();
+  const watch = randomToken();
+  const scope = { repositories: [REPOSITORY], queues: [] };
+  const request = {
+    ...scope,
+    name: "host",
+    user: "host",
+    machineId: "host",
+    version: "0.1.0",
+    releaseAt: START,
+    publicKey: "test-key",
+  };
+  const now = base.clock.now();
+  const directory = async <I, R>(
+    op: Parameters<typeof base.storage.run<I, R>>[2],
+    input: I,
+  ) =>
+    runUnit(base, { name: "test:enroll", timeoutMs: 1_000 }, (context) =>
+      base.storage.run(context, DIRECTORY_PARTITION, op, input),
+    );
+  await directory(openJoin, {
+    code: "ABCD2345",
+    request,
+    expiresAt: now + 60_000,
+    pollHash: "poll",
+    address: "127.0.0.1",
+  });
+  await directory(approveJoin, {
+    code: "ABCD2345",
+    now,
+    actor: "admin",
+    grant: "grant",
+    refused: false,
+    scope,
+    fingerprint: "host",
+  });
+  expect(
+    await directory(redeemJoin, {
+      code: "ABCD2345",
+      now,
+      grant: "grant",
+      host: "host",
+      request,
+      scope,
+      credentialHash: await hashText(credential),
+      watchHash: await hashText(watch),
+      expiresAt: now + 24 * 60 * 60_000,
+    }),
+  ).toEqual(ok(true));
+
+  const call = async (
+    path: string,
+    body: unknown,
+    bearer = credential,
+  ): Promise<Answer> => {
+    const handler = routes.get(path);
+    if (!handler) throw new Error(`no route ${path}`);
+    const answered: Outcome<HubResponse> = await runUnit(
+      ports,
+      { name: `host:/v1/${path}`, timeoutMs: 60_000 },
+      (context) =>
+        handler(context, {
+          method: "POST",
+          path: `/v1/${path}`,
+          query: {},
+          credential: bearer,
+          signatureHeaders: {},
+          body: encoder.encode(JSON.stringify(body)),
+          receivedAt: base.clock.now(),
+        }),
+    );
+    if (!answered.ok) throw new Error(JSON.stringify(answered.failure));
+    return {
+      status: answered.value.status,
+      body: JSON.parse(answered.value.body) as Answer["body"],
+    };
+  };
+  /** The cursor a first call gets for `subscription`. */
+  const cursor = async (subscription: Record<string, unknown>) => {
+    const first = await call("changes", subscription);
+    expect(first.body.resync?.code).toBe("first-call");
+    return first.body.cursor as string;
+  };
+  return { ports, call, cursor, credential, watch };
+}
+
+function store() {
+  const opened = openHubSqlite(":memory:");
+  if (!opened.ok) throw new Error(opened.failure.reason);
+  const sqlite = opened.value;
+  closers.push(() => sqlite.close());
+  return { ...fakePorts(START), storage: createStorage(sqlite.db, sqlite) };
+}
+
+const pullTarget = (pull: number, kinds?: string[]) => ({
+  kind: "pull",
+  repository: REPOSITORY,
+  pull,
+  ...(kinds === undefined ? {} : { kinds }),
+});
+
+/** Resolves once `answer` settled, or rejects after `ms` real milliseconds. */
+async function within<T>(answer: Promise<T>, ms: number): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<never>((_, reject) => {
+    timer = setTimeout(
+      () => reject(new Error(`no answer within ${ms} ms`)),
+      ms,
+    );
+  });
+  try {
+    return await Promise.race([answer, late]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+test("a call with nothing moved returns within its hold, with the same cursor", async () => {
+  const { call, cursor } = await feed(store());
+  const held = await cursor({ scope: true });
+  const began = currentMs();
+  const answer = await within(
+    call("changes", { scope: true, cursor: held, holdMs: 300 }),
+    5_000,
+  );
+  expect(currentMs() - began).toBeGreaterThanOrEqual(250);
+  expect(answer).toEqual({
+    status: 200,
+    body: { cursor: held, changes: [] },
+  });
+});
+
+function pullPayload(at: number, action: string, labels: string[] = []) {
+  return {
+    action,
+    repository: { full_name: REPOSITORY },
+    pull_request: {
+      number: 7,
+      updated_at: new Date(at).toISOString(),
+      title: "Test",
+      head: { sha: HEAD },
+      draft: false,
+      labels: labels.map((name) => ({ name })),
+      state: "open",
+    },
+  };
+}
+
+test("an applied delivery bumps the pull request with the kinds that moved, and the call held for it answers", async () => {
+  const harness: IntakeHarness = intakeHarness();
+  closers.push(() => harness.close());
+  const { ports, call, cursor } = await feed(harness.ports);
+  // The webhook routes read the same ports object: they now signal too.
+  Object.assign(harness.ports, {
+    storage: ports.storage,
+    changes: ports.changes,
+  });
+  const apply = () =>
+    runUnit(ports, { name: "test:apply", timeoutMs: 30_000 }, (context) =>
+      applyHandler(ports, (_context, after) =>
+        ok([PARTITION].filter((name) => name > after)),
+      )(context, { job: APPLY_JOB, dueAt: ports.clock.now() }),
+    );
+  const target = pullTarget(7);
+  const held = await cursor({ targets: [target] });
+
+  const waiting = call("changes", {
+    targets: [target],
+    cursor: held,
+    holdMs: 20_000,
+  });
+  expect(
+    (
+      await harness.github(pullPayload(ports.clock.now(), "opened"), "d1", {
+        event: "pull_request",
+      })
+    ).status,
+  ).toBe(202);
+  expect(await apply()).toEqual(ok(undefined));
+  const opened = await within(waiting, 5_000);
+  expect(opened.body.changes).toEqual([
+    {
+      kind: "pull",
+      repository: REPOSITORY,
+      pull: 7,
+      version: 1,
+      kinds: ["head", "labels", "state"],
+    },
+  ]);
+
+  // A label applied in a later delivery moves `labels` alone.
+  harness.ports.advance(1_000);
+  const labelled = call("changes", {
+    targets: [target],
+    cursor: opened.body.cursor,
+    holdMs: 20_000,
+  });
+  await harness.github(
+    pullPayload(ports.clock.now(), "labeled", ["drive"]),
+    "d2",
+    { event: "pull_request" },
+  );
+  await apply();
+  const second = await within(labelled, 5_000);
+  expect(second.body.changes?.map((change) => change.kinds)).toEqual([
+    ["labels"],
+  ]);
+
+  // A comment on the pull request moves `comments`, though the hub keeps no comment text.
+  const commented = call("changes", {
+    targets: [pullTarget(7, ["comments"])],
+    cursor: second.body.cursor,
+    holdMs: 20_000,
+  });
+  await harness.github(
+    {
+      action: "created",
+      repository: { full_name: REPOSITORY },
+      issue: {
+        number: 7,
+        pull_request: { url: "https://example.invalid/pull/7" },
+      },
+      comment: { id: 1, body: "looks good" },
+    },
+    "d3",
+    { event: "issue_comment" },
+  );
+  await apply();
+  const third = await within(commented, 5_000);
+  expect(third.body.changes).toEqual([
+    {
+      kind: "pull",
+      repository: REPOSITORY,
+      pull: 7,
+      version: 3,
+      kinds: ["comments"],
+    },
+  ]);
+});
+
+const draftPull = (
+  number: number,
+  draft: boolean,
+  version: number,
+): TargetWrite => ({
+  target: `pull:${number}`,
+  kind: "pull",
+  open: { value: true, version },
+  facts: [{ fact: "draft", value: draft, version }],
+});
+
+test("a re-validation and a sweep that find a change each bump the target, and the call held for it answers", async () => {
+  const base = store();
+  const { ports, call, cursor } = await feed(base);
+  const put = (writes: readonly TargetWrite[]) =>
+    runUnit(ports, { name: "test:put", timeoutMs: 1_000 }, (context) =>
+      ports.storage.run(context, PARTITION, writeWorld, {
+        writes,
+        applied: [],
+        now: ports.clock.now(),
+        read: null,
+      }),
+    );
+  await put([
+    {
+      ...draftPull(1, false, START),
+      driveLabel: { value: true, version: START },
+    },
+    draftPull(2, false, START),
+  ]);
+  let draft = false;
+  const reader: WorldReader = {
+    read: async (_context, input) =>
+      ok({
+        writes:
+          input.kind === "repo"
+            ? [{ target: input.target, kind: "repo", facts: [] }]
+            : [
+                draftPull(
+                  input.active ? 1 : 2,
+                  draft,
+                  draft ? ports.clock.now() : START,
+                ),
+              ],
+        notModified: !draft,
+      }),
+    inventory: async () => ok({ writes: [], next: null }),
+  };
+  const setup = {
+    github: true,
+    queues: [],
+    repositories: () => ok([REPOSITORY]),
+  };
+  const job = (active: boolean) =>
+    runUnit(ports, { name: "test:job", timeoutMs: 30_000 }, (context) =>
+      reconciliationHandler(
+        ports,
+        reader,
+        setup,
+        active,
+      )(context, {
+        job: active ? ACTIVE_JOB : SWEEP_JOB,
+        dueAt: ports.clock.now(),
+      }),
+    );
+  expect(await job(true)).toEqual(ok(undefined));
+  expect(await job(false)).toEqual(ok(undefined));
+
+  for (const [active, pull] of [
+    [true, 1],
+    [false, 2],
+  ] as const) {
+    // The job comes due first: the hold runs on the same clock.
+    base.advance(active ? ACTIVE_INTERVAL_MS : 60 * 60_000);
+    const target = pullTarget(pull, ["state"]);
+    const held = await cursor({ targets: [target] });
+    const waiting = call("changes", {
+      targets: [target],
+      cursor: held,
+      holdMs: 20_000,
+    });
+    draft = true;
+    expect(await job(active)).toEqual(ok(undefined));
+    const answer = await within(waiting, 5_000);
+    expect(answer.body.changes).toEqual([
+      expect.objectContaining({ pull, kinds: ["state"] }),
+    ]);
+  }
+});
+
+test("a host's 33rd held call is refused with a code, and the watch credential reaches only changes", async () => {
+  const { call, cursor, watch } = await feed(store());
+  const held = await cursor({ scope: true });
+  const waiting = Array.from({ length: 32 }, () =>
+    call("changes", { scope: true, cursor: held, holdMs: 1_500 }, watch),
+  );
+  // Each call has taken its slot once it waits: poll until all 32 hold one.
+  let refused: Answer | null = null;
+  const deadline = currentMs() + 5_000;
+  while (currentMs() < deadline) {
+    const extra = await call("changes", {
+      scope: true,
+      cursor: held,
+      holdMs: 0,
+    });
+    if (extra.status === 429) {
+      refused = extra;
+      break;
+    }
+    await new Promise((resume) => setTimeout(resume, 10));
+  }
+  expect(refused?.body.error?.code).toBe("too-many-held-calls");
+  const answers = await within(Promise.all(waiting), 10_000);
+  expect(answers.every((answer) => answer.status === 200)).toBe(true);
+  // Every slot is free again once its call is answered.
+  expect(
+    (await call("changes", { scope: true, cursor: held, holdMs: 0 })).status,
+  ).toBe(200);
+
+  const hello = {
+    version: "0.1.0",
+    releaseAt: START,
+    incarnation: "test",
+    capabilities: [],
+    repositories: [REPOSITORY],
+    queues: [],
+  };
+  const report = {
+    incarnation: "test",
+    records: [
+      {
+        repository: REPOSITORY,
+        kind: "line",
+        key: "k",
+        generation: 0,
+        revision: 1,
+        body: {},
+      },
+    ],
+  };
+  const read = { targets: [pullTarget(1)], notOlderThan: 0 };
+  for (const [path, body] of [
+    ["hello", hello],
+    ["report", report],
+    ["read", read],
+  ] as const)
+    expect((await call(path, body, watch)).status).toBe(401);
+  expect((await call("hello", hello)).body).toMatchObject({
+    capabilities: ["report-v1", "read-v1", "changes-v1"],
+  });
+});

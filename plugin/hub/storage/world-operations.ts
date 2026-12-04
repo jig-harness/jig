@@ -48,6 +48,7 @@ import {
   worldRates,
   worldTargets,
 } from "./schema.ts";
+import { bumpStatements } from "./change-log.ts";
 import { isTime, LISTED, MOST, refuse, writeWorldImpl } from "./world-write.ts";
 
 import {
@@ -366,12 +367,18 @@ const removeUnsweptImpl = implement(
       .where(unswept)
       .returning({ target: worldTargets.target })
       .prepare();
+    const bumps = bumpStatements(db, partition, before);
     return ok({
-      statements: [tombstones, facts, targets],
+      statements: [tombstones, facts, targets, ...bumps.statements],
       run: () => {
         tombstones.run();
         facts.run();
-        return { removed: targets.all().map((row) => row.target) };
+        const removed = targets.all().map((row) => row.target);
+        // Each departure the sweep found bumps its issue's version.
+        const bumped = removed.filter((target) =>
+          bumps.bump(target, ["state"]),
+        ).length;
+        return { removed, bumped };
       },
     });
   },

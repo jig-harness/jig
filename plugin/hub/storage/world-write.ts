@@ -22,6 +22,7 @@ import {
   type SQLiteColumn,
   sql,
 } from "../../shared/vendor/drizzle.mjs";
+import { isChangeKind, movedKinds } from "../core/change-kinds.ts";
 import type { JsonValue } from "../core/operations.ts";
 import {
   type FactWrite,
@@ -29,6 +30,7 @@ import {
   type TargetWrite,
   writeWorld,
 } from "../core/world-operations.ts";
+import { bumpStatements } from "./change-log.ts";
 import { type HubDatabase, implement } from "./prepared.ts";
 import { webhookBodies, worldFacts, worldTargets } from "./schema.ts";
 
@@ -363,12 +365,15 @@ export function forgetContent(
     })
     .prepare();
   const { erased, purge } = erasure(db, partition, target, at, at);
+  const bumps = bumpStatements(db, partition, at);
   return {
-    statements: [stamped, erased, purge],
+    statements: [stamped, erased, purge, ...bumps.statements],
+    /** Departs the target; 1 when that cleared a held fact, which bumps its version. */
     run: () => {
       stamped.run();
       erased.run();
-      purge.all();
+      const cleared = purge.all().some((row) => row.droppedAt === null);
+      return cleared && bumps.bump(target, ["state"]) ? 1 : 0;
     },
   };
 }
@@ -711,6 +716,8 @@ function unbounded(write: TargetWrite): string | null {
     )
   )
     return "a fact's name may not start with the listing mark";
+  if (!(write.moved ?? []).every(isChangeKind))
+    return "a write's moved kinds are the change feed's kinds";
   return null;
 }
 
@@ -748,6 +755,7 @@ export const writeWorldImpl = implement(
         )
         .prepare(),
     );
+    const bumps = bumpStatements(db, partition, now);
     return ok({
       statements: [
         ...prepared.flatMap((s) =>
@@ -768,19 +776,25 @@ export const writeWorldImpl = implement(
           ].filter((statement) => statement !== null),
         ),
         ...applies,
+        ...bumps.statements,
       ],
       run: () => {
         const changed: { target: string; facts: string[] }[] = [];
         const conflicts: string[] = [];
+        let bumped = 0;
         prepared.forEach((statements, at) => {
           const write = writes[at] as TargetWrite;
           const result = runTarget(statements, write, read?.at ?? null);
           if (result.changed.length > 0)
             changed.push({ target: write.target, facts: result.changed });
           if (result.conflict) conflicts.push(write.target);
+          // The facts that moved, and what the write says moved that the
+          // copy keeps no fact of, bump the target in the same transaction.
+          if (bumps.bump(write.target, movedKinds(result.changed, write.moved)))
+            bumped++;
         });
         for (const apply of applies) apply.run();
-        return { changed, conflicts };
+        return { changed, conflicts, bumped };
       },
     });
   },

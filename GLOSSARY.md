@@ -3092,6 +3092,14 @@ make, use the entry's term instead.
   the forge. It
   carries no facts. Not the *source feed*, which serves records to a
   dashboard. See [design/control-plane.md](design/control-plane.md#the-change-feed).
+- **Long poll** — a web request the server holds open until it has
+  something to answer or a time limit passes, then answers; the client sends
+  the next one at once. It waits for news without polling and passes every
+  proxy and *tunnel*, which is why the *change feed* uses it.
+- **Watch credential** — the second credential a host receives when it
+  enrolls in a *hub*, beside its own. It can wait on the *change feed* within
+  the host's scope and do nothing else, so a session that holds it can
+  neither report, claim nor read for its host.
 - **Ed25519** — a public-key signature system. The hub signs its replies with
   its private key and hosts pin and verify its public-key fingerprint at
   enrollment.
