@@ -85,22 +85,40 @@ export interface JobModule {
 /** Partitions read per query, so the worker's event loop turns between batches. */
 const LISTING_BATCH = 500;
 
-/** One bounded page of partitions after `after`, in order. */
+/**
+ * One bounded page of partitions after `after`, in order. Each table is
+ * walked from one partition to the next with one index seek apiece, so a
+ * page costs what the partitions it names cost, not the rows they hold.
+ */
 function listBatch(
   sqlite: HubSqlite,
   after: string,
 ): Outcome<string[], "unavailable"> {
+  const walks = PARTITIONED.map((table, index) => {
+    const walk = sql.identifier(`walk_${index}`);
+    const from = sql.identifier(table);
+    return {
+      walk,
+      steps: sql`${walk}(partition) as (
+        select min(partition) from ${from} where partition > ${after}
+        union all
+        select (select min(partition) from ${from} where partition > ${walk}.partition)
+        from ${walk} where ${walk}.partition is not null
+        limit ${LISTING_BATCH}
+      )`,
+    };
+  });
   try {
     return ok(
       sqlite.db
         .all<{ partition: string }>(
-          sql`select partition from (${sql.join(
-            PARTITIONED.map(
-              (table) =>
-                sql`select distinct partition from ${sql.identifier(table)} where partition > ${after}`,
-            ),
+          sql`with recursive ${sql.join(
+            walks.map(({ steps }) => steps),
+            sql`, `,
+          )} select partition from (${sql.join(
+            walks.map(({ walk }) => sql`select partition from ${walk}`),
             sql` union `,
-          )}) order by partition limit ${LISTING_BATCH}`,
+          )}) where partition is not null order by partition limit ${LISTING_BATCH}`,
         )
         .map((row) => row.partition),
     );

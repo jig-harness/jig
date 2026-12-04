@@ -687,3 +687,79 @@ test("the process trimming job visits every partition a retention rule's table h
   );
   expect(expected.filter((visit) => !visited.has(visit))).toEqual([]);
 });
+
+test("the process trimming listing seeks from one partition to the next, across its pages", async () => {
+  const sqlite = openHubSqlite(join(scratch, `jobs-${++opened}.sqlite`));
+  if (!sqlite.ok) throw new Error(sqlite.failure.reason);
+  closers.push(() => sqlite.value.close());
+  const { client } = sqlite.value;
+  // More partitions than one page holds, shared out over two rules' tables,
+  // each partition with several rows.
+  const expected: string[] = [];
+  const read = client.query(
+    "INSERT INTO in_flight_reads (partition, target, holder, taken_at, deadline_at) VALUES (?, ?, 'h', 0, 0)",
+  );
+  const rate = client.query(
+    "INSERT INTO world_rates (partition, key, window_at, count) VALUES (?, ?, 0, 1)",
+  );
+  client.transaction(() => {
+    for (let index = 0; index < 520; index += 1) {
+      const partition = repositoryPartition(
+        `acme/r${String(index).padStart(4, "0")}`,
+      );
+      expected.push(partition);
+      for (const row of ["one", "two"])
+        (index % 2 === 0 ? read : rate).run(partition, row);
+    }
+  })();
+  const listings: string[] = [];
+  const prepare = client.prepare.bind(client);
+  client.prepare = ((query: string) => {
+    if (query.includes("in_flight_reads") && query.includes("world_rates"))
+      listings.push(query);
+    return prepare(query);
+  }) as typeof client.prepare;
+  const base = createStorage(sqlite.value.db, sqlite.value);
+  const visited: string[] = [];
+  const storage = Object.assign(Object.create(base), {
+    run: ((context, partition, op, input) => {
+      if (
+        op.name === "trimExpired" &&
+        (input as { table: string }).table === "world_rates" &&
+        partition !== DIRECTORY_PARTITION
+      )
+        visited.push(partition);
+      return base.run(context, partition, op, input);
+    }) as typeof base.run,
+  });
+  const ports = Object.assign(fakePorts(), { storage });
+  const { jobHandlers } = await import("../../process/jobs.ts");
+  const handler = jobHandlers(ports, sqlite.value).get(TRIM_JOB);
+  if (handler === undefined) throw new Error("missing process trimming job");
+  const context: UnitContext = {
+    unit: "trim",
+    signal: new AbortController().signal,
+    deadlineAt: Number.MAX_SAFE_INTEGER,
+  };
+  expect(await handler(context, { job: TRIM_JOB, dueAt: 0 })).toEqual(
+    ok(undefined),
+  );
+  expect(visited).toEqual(expected);
+  const [listing] = listings;
+  if (listing === undefined) throw new Error("no partition listing was seen");
+  const plan = client
+    .prepare<{ detail: string }, string[]>(`EXPLAIN QUERY PLAN ${listing}`)
+    .all(...Array<string>(listing.split("?").length - 1).fill(""))
+    .map((row) => row.detail);
+  // A `distinct` reads every retained row past the page's start; a walk
+  // seeks once for each partition it returns.
+  const tables = new Set(
+    RETENTION_RULES.filter((rule) => rule.partitionKind !== "directory").map(
+      (rule) => rule.table,
+    ),
+  );
+  expect(listing).not.toContain("distinct");
+  expect(plan.filter((line) => line === "RECURSIVE STEP")).toHaveLength(
+    tables.size,
+  );
+}, 60_000);

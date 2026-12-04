@@ -4,10 +4,10 @@ release: patch
 
 ### Fixed
 
-- The hub now deletes everything it should once its retention time passes.
-  Its hourly clean-up skipped repositories it knew only from its own copy of
-  pull requests and issues, and hosts that had only asked for changes, so
-  their old rows stayed.
+- The hub's hourly clean-up skipped repositories it knew only from its own
+  copy of pull requests and issues, and hosts that had only asked for
+  changes, so rows past their retention time stayed there. It now visits
+  them.
 - When a webhook or a fresh read disagrees with what the hub holds about
   whether a pull request is open, whether it has the `drive` label, or which
   team an issue is in, and the two cannot be put in order, the hub no longer
