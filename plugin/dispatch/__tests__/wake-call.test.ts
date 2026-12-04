@@ -5,7 +5,13 @@
  * drop-in the waiter cannot reproduce leaves the tick unstarted.
  */
 import { expect, it } from "bun:test";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  mkdirSync,
+  mkdtempSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts";
@@ -24,14 +30,18 @@ function scenario<T>(
   launcher: Record<string, string | null>,
   dropIns: Array<{ path: string; text: string }>,
   mode: "plan" | "doctor" | "wait",
-  credential?: string | null,
+  credential?: string | null | { text: string; mode: number },
 ): T {
   const home = mkdtempSync(join(tmpdir(), "wake-call-"));
   try {
     if (mode === "wait") {
       if (credential === null) mkdirSync(join(home, "tracker.cred"));
-      else if (credential !== undefined)
+      else if (typeof credential === "string")
         writeFileSync(join(home, "tracker.cred"), credential);
+      else if (credential !== undefined) {
+        writeFileSync(join(home, "tracker.cred"), credential.text);
+        chmodSync(join(home, "tracker.cred"), credential.mode);
+      }
       writeFileSync(join(home, "systemd-run"), SYSTEMD_RUN, { mode: 0o700 });
       writeFileSync(join(home, "wrapper"), WRAPPER, { mode: 0o700 });
     }
@@ -305,10 +315,33 @@ it("plans a systemd wake for a timer's file-backed credential and wrapper", () =
   });
 });
 
+it("accepts portable characters in a literal credential source path", () => {
+  const result = call(
+    { "jig-dispatch.service": UNIT, "jig-dispatch.timer": TIMER },
+    LAUNCHER,
+    [
+      conf(
+        "[Service]\nLoadCredentialEncrypted=tracker:/etc/credential+production@host.cred\nExecStart=\nExecStart=/bin/wrapper dispatch --apply\n",
+      ),
+    ],
+  );
+  expect(result).toMatchObject({
+    ok: true,
+    value: {
+      credentials: [{ source: "/etc/credential+production@host.cred" }],
+    },
+  });
+});
+
 it.skipIf(process.platform === "win32").each([
   ["fixture-only", 0, "taking 1 requests"],
   [undefined, 1, "left for the timer's next tick"],
   [null, 1, "LoadCredentialEncrypted= requires a regular file"],
+  [
+    { text: "fixture-only", mode: 0o000 },
+    1,
+    "LoadCredentialEncrypted= credential source is unavailable",
+  ],
 ])(
   "runs the wrapper through systemd only with its credential (%s)",
   (credential, pending, note) => {
@@ -327,6 +360,22 @@ it.skipIf(process.platform === "win32").each([
     expect(result.log).toContain(note);
   },
 );
+
+it("reports unreadable credential metadata separately from a nonregular source", () => {
+  const result = scenario<Awaited<ReturnType<typeof wakeDoctorCheck>>>(
+    { "jig-dispatch.service": UNIT, "jig-dispatch.timer": TIMER },
+    LAUNCHER,
+    [
+      conf(
+        "[Service]\nLoadCredentialEncrypted=tracker:/dev/null/credential\nExecStart=\nExecStart=/bin/wrapper dispatch --apply\n",
+      ),
+    ],
+    "doctor",
+  );
+  expect(result).toMatchObject({ id: "dispatch:wake", status: "warn" });
+  expect(result.detail).toContain("credential source metadata is unavailable");
+  expect(result.detail).not.toContain("requires a regular file");
+});
 
 it("reports what disabled wakes in the dispatch health check", () => {
   const result = scenario<Awaited<ReturnType<typeof wakeDoctorCheck>>>(

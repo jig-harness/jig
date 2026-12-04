@@ -1,5 +1,5 @@
 /** Run a repository tick in the user manager so systemd applies its file-backed credentials. */
-import { statSync } from "node:fs";
+import { accessSync, constants, statSync } from "node:fs";
 import { homedir } from "node:os";
 import type { FileCredential } from "../../runtime/systemd-dropins.ts";
 import { attempt, failed, ok, type Outcome } from "../../shared/outcome.ts";
@@ -60,10 +60,25 @@ function credentialSources(
     const file = attempt("unsupported", "credential source metadata", () =>
       statSync(source, { throwIfNoEntry: false })?.isFile(),
     );
-    if (!file.ok || !file.value)
+    if (!file.ok)
+      return failed(
+        "unsupported",
+        `${directive}= credential source metadata is unavailable for a systemd wake`,
+      );
+    if (!file.value)
       return failed(
         "unsupported",
         `${directive}= requires a regular file for a systemd wake`,
+      );
+    const readable = attempt(
+      "unsupported",
+      "credential source readability",
+      () => accessSync(source, constants.R_OK),
+    );
+    if (!readable.ok)
+      return failed(
+        "unsupported",
+        `${directive}= credential source is unavailable for a systemd wake`,
       );
   }
   return ok(undefined);

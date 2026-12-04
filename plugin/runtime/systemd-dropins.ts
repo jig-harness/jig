@@ -290,7 +290,27 @@ const LOAD_CREDENTIAL = /^LoadCredential(?:Encrypted)?$/;
 // This spelling means the same thing in a file unit and on systemd-run's
 // property interface. Other spellings may depend on the original unit name,
 // credential store lookup, or the unit file parser.
-const CREDENTIAL_FILE = /^([A-Za-z0-9_.-]+):(\/[A-Za-z0-9_./-]+)$/;
+const CREDENTIAL_ID = /^[A-Za-z0-9_.-]+$/;
+
+function hasControlCharacter(value: string): boolean {
+  return [...value].some((character) => {
+    const code = character.charCodeAt(0);
+    return code < 0x20 || code === 0x7f;
+  });
+}
+
+/** A literal source path is absolute and contains no control character. */
+function credentialFile(value: string): { id: string; source: string } | null {
+  const separator = value.indexOf(":");
+  if (separator < 1) return null;
+  const id = value.slice(0, separator);
+  const source = value.slice(separator + 1);
+  return CREDENTIAL_ID.test(id) &&
+    source.startsWith("/") &&
+    !hasControlCharacter(source)
+    ? { id, source }
+    : null;
+}
 
 function credentialProperties(
   credentials: NonNullable<JobState["credentials"]>,
@@ -298,14 +318,18 @@ function credentialProperties(
   const properties: FileCredential[] = [];
   const ids = new Set<string>();
   for (const { key, value, path } of credentials) {
-    const [, id, source] = CREDENTIAL_FILE.exec(value) ?? [];
-    if (!id || !source || [".", "..", "--"].includes(id) || ids.has(id))
+    const credential = credentialFile(value);
+    if (
+      credential === null ||
+      [".", "..", "--"].includes(credential.id) ||
+      ids.has(credential.id)
+    )
       return failed(
         "unsupported",
         `the drop-in ${path}: ${key}= needs a unique credential name and a plain absolute file path for a systemd wake`,
       );
-    ids.add(id);
-    properties.push({ id, directive: key, source });
+    ids.add(credential.id);
+    properties.push({ ...credential, directive: key });
   }
   return ok(properties);
 }
