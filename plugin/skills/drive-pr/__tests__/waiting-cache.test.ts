@@ -5,9 +5,13 @@ import { join, resolve, delimiter } from "node:path";
 import { expectSpawnExit } from "../../../../lib/test-helpers/expect-spawn-exit.ts";
 import { emptyReport } from "../scripts/lib/status/evaluate.ts";
 import {
+  type KeptSignals,
+  readSignals,
+  type SignalReads,
   WaitingEvaluationCache,
   waitingChecksMaxAgeMs,
 } from "../scripts/lib/status/waiting-cache.ts";
+import type { ChangeKind } from "../../../hub/core/change-kinds.ts";
 import { writeFakeProgram } from "../../../../lib/test-helpers/fake-program.ts";
 
 const HEAD = "a".repeat(40);
@@ -355,4 +359,117 @@ console.log(JSON.stringify(results));
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+describe("a wait the hub's change feed ended reads only the kinds that moved", () => {
+  function reader(changed: { comments?: boolean; checks?: boolean } = {}) {
+    const read: string[] = [];
+    const reads: SignalReads = {
+      async pull() {
+        read.push("pull");
+        return { head: HEAD, pullBody: "open pull" };
+      },
+      async comments() {
+        read.push("comments");
+        return changed.comments !== true;
+      },
+      async checks(head) {
+        read.push(`checks ${head === HEAD}`);
+        return changed.checks !== true;
+      },
+    };
+    return { read, reads };
+  }
+  const kept = (moved: ChangeKind[]): KeptSignals => ({
+    head: HEAD,
+    pullBody: "kept pull",
+    moved: new Set(moved),
+  });
+
+  it("reads every detector when the feed did not ask for the read", async () => {
+    const { read, reads } = reader();
+    expect(await readSignals(ctx, undefined, reads)).toEqual({
+      head: HEAD,
+      pullBody: "open pull",
+      unchanged: true,
+    });
+    expect(read).toEqual(["pull", "comments", "checks true"]);
+  });
+
+  for (const [moved, expected] of [
+    [["checks"], ["checks true"]],
+    [["comments"], ["comments"]],
+    [["labels"], ["pull"]],
+    [
+      ["head", "checks"],
+      ["pull", "checks true"],
+    ],
+    [["state"], ["pull"]],
+  ] as const) {
+    it(`reads ${expected.join(", ")} when ${moved.join(", ")} moved`, async () => {
+      const { read, reads } = reader();
+      const signals = await readSignals(ctx, kept([...moved]), reads);
+      expect(read).toEqual([...expected]);
+      expect(signals?.unchanged).toBe(true);
+      expect(signals?.pullBody).toBe(
+        (expected as readonly string[]).includes("pull")
+          ? "open pull"
+          : "kept pull",
+      );
+    });
+  }
+
+  it("a moved detector still refreshes the evaluation", async () => {
+    const { read, reads } = reader({ checks: true });
+    expect((await readSignals(ctx, kept(["checks"]), reads))?.unchanged).toBe(
+      false,
+    );
+    expect(read).toEqual(["checks true"]);
+  });
+
+  it("a moved review reads every detector and never reuses", async () => {
+    const { read, reads } = reader();
+    expect((await readSignals(ctx, kept(["reviews"]), reads))?.unchanged).toBe(
+      false,
+    );
+    expect(read).toEqual(["pull", "comments", "checks true"]);
+  });
+
+  it("hands the cache's kept observation and the moved kinds to the next read only", async () => {
+    let now = 0;
+    const seen: (KeptSignals | undefined)[] = [];
+    const cache = new WaitingEvaluationCache(300_000, {
+      enabled: () => true,
+      now: () => now,
+      signals: async (_ctx, keptSignals) => {
+        seen.push(keptSignals);
+        return { head: HEAD, pullBody: "open pull", unchanged: true };
+      },
+    });
+    const report = emptyReport();
+    let reads = 0;
+    const fresh = async () => {
+      reads += 1;
+      Object.assign(report, emptyReport(), {
+        apiHead: HEAD,
+        state: "AWAITING_REVIEWER",
+        reviewerStatus: "in_progress",
+      });
+      return 4;
+    };
+    cache.wokenBy(["checks"]);
+    await cache.evaluate(ctx, report, fresh);
+    expect(seen).toEqual([undefined]);
+    now = 1_000;
+    cache.wokenBy(["checks"]);
+    expect(await cache.evaluate(ctx, report, fresh)).toBe(4);
+    expect(seen[1]).toEqual({
+      head: HEAD,
+      pullBody: "open pull",
+      moved: new Set(["checks"]),
+    });
+    expect(reads).toBe(1);
+    await cache.evaluate(ctx, report, fresh);
+    expect(seen[2]).toBeUndefined();
+  });
 });

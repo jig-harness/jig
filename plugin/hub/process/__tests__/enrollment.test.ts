@@ -275,7 +275,12 @@ test("a host enrolls by pinned identity, reports in scope, and backfills after e
       ...scope,
       knownIncarnation: false,
       acknowledgement: 0,
-      capabilities: ["report-v1", "read-v1", "changes-v1"],
+      capabilities: [
+        "report-v1",
+        "report-drive-polls-v1",
+        "read-v1",
+        "changes-v1",
+      ],
     });
     // The watch credential reaches the change feed, signed like every answer.
     const watched = await call<{ cursor: string; resync: { code: string } }>(

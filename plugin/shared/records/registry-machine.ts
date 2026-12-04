@@ -490,6 +490,16 @@ export const MACHINE: RecordKind[] = [
       "The latest bounded observation of each forge record this dispatcher saw while enrolled. Ticks write these while offline or while another tick sends, and a sender reads only repositories a verified hello approved.",
   },
   {
+    name: "hub-host-drive-polls-saved",
+    medium: "machine",
+    owner: "hub/host/drive-polls.ts",
+    at: `${DISPATCH_DIR}hub-drive-polls.sqlite`,
+    table: "drive_polls_saved",
+    version: 1,
+    meaning:
+      "How many polls this host's drive passes did not make, per repository and UTC day, because the hub's change feed held their wait. Each pass adds its own in one statement; the dispatcher's report sends the counts only to a hub whose hello accepts them.",
+  },
+  {
     name: "test-fixture-registry-names",
     medium: "machine",
     owner: "shared/fixture-registry-index.ts",

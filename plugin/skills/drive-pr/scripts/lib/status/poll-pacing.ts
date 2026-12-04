@@ -109,7 +109,7 @@ interface Dependencies extends Clock {
 
 // Leave enough time for the final loop iteration to start its forge read even
 // when the timer fires late and this wait records its outbound-call telemetry.
-const FINAL_EVALUATION_MARGIN_MS = 1_000;
+export const FINAL_EVALUATION_MARGIN_MS = 1_000;
 
 export function pollDependencies(
   clock: Clock,
@@ -341,6 +341,16 @@ export class StatusPollPacing {
     this.quota = new QuotaPollPacing(policy.waitingShare, deps);
     this.deps = deps;
     this.maximumMs = Math.max(baseMs, policy.maxIntervalSeconds * 1000);
+  }
+
+  /** The earliest a poll due at `pollAt` may start, once the quota policy has had its say; `started` is when the wait began. */
+  earliestPoll(started: number, pollAt: number): number {
+    return this.quota.next(started, pollAt, this.maximumMs, this.baseMs).at;
+  }
+
+  /** Record a wait another waiter held, under `operation`, with the polls it stood in for. */
+  recordWait(ms: number, skipped: number, operation: string): void {
+    this.quota.record(ms, skipped, undefined, operation);
   }
 
   /** An unchanged signal doubles the interval up to the ceiling. */

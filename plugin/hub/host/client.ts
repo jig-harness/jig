@@ -11,6 +11,7 @@ import {
   sendServiceHttp,
   serviceOrigin,
 } from "../../shared/outbound/http.ts";
+import { CHANGES_DEADLINE_MS } from "../core/change-request.ts";
 import {
   KEY_HEADER,
   NONCE_HEADER,
@@ -38,6 +39,11 @@ type HubCallResult<T> =
 
 const MAX_BODY_BYTES = 1_048_576;
 const CALL_DEADLINE_MS = 2_000;
+
+/** A call that the hub may hold has a longer ceiling than the others: `changes` waits for something to move. */
+function callCeilingMs(call: string): number {
+  return call === "changes" ? CHANGES_DEADLINE_MS : CALL_DEADLINE_MS;
+}
 
 export function isHubFingerprint(value: unknown): value is string {
   return typeof value === "string" && /^[0-9a-f]{64}$/.test(value);
@@ -132,7 +138,10 @@ function httpRequest(
     url: url.href,
     headers,
     body,
-    timeoutMs: Math.min(timeoutMs ?? CALL_DEADLINE_MS, CALL_DEADLINE_MS),
+    timeoutMs: Math.min(
+      timeoutMs ?? CALL_DEADLINE_MS,
+      callCeilingMs(operation),
+    ),
   };
 }
 
