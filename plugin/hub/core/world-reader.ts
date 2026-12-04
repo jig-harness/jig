@@ -166,19 +166,22 @@ function checkReadFact(
 }
 
 /**
- * Adds the conversation's comments to `facts` when they fit under the fact
- * cap beside the rest, and their prefix to `replaces` either way; when they
- * do not fit, the copy holds none of them (`commentsHeld` false), and a
- * reader reads them on the forge.
+ * Adds the conversation's comments `reading` listed to `facts` when they
+ * fit under the fact cap beside the rest, and their prefix to `replaces`
+ * either way; when they do not fit, the copy holds none of them
+ * (`commentsHeld` false), and a reader reads them on the forge. A read
+ * whose other facts already pass the cap fails as too costly.
  */
 function withComments(
   facts: Map<string, FactWrite>,
-  rows: readonly unknown[],
+  reading: PullReading,
   replaces: string[],
   version: number,
 ): OutboundOutcome<void> {
+  if (facts.size > MAX_TARGET_FACTS)
+    return tooMany("the hub's pull request read exceeded its fact cap");
   const comments: FactWrite[] = [];
-  for (const row of rows) {
+  for (const row of reading.family.items.issueComments) {
     const fact = commentFact(row);
     if (fact === null)
       return invalid(
@@ -488,14 +491,7 @@ export function worldReader(
       });
       replaces.push("thread:");
     }
-    if (facts.size > MAX_TARGET_FACTS)
-      return tooMany("the hub's pull request read exceeded its fact cap");
-    const commented = withComments(
-      facts,
-      family.items.issueComments,
-      replaces,
-      ports.clock.now(),
-    );
+    const commented = withComments(facts, reading, replaces, ports.clock.now());
     if (!commented.ok) return commented;
     return ok({
       writes: [{ ...header, driveLabel, facts: [...facts.values()], replaces }],

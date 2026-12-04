@@ -300,6 +300,20 @@ async function commentWrites(
   );
 }
 
+/** A delivery's writes to the pull requests it names. */
+function pullDeliveryWrites(
+  ports: HubPorts,
+  context: UnitContext,
+  partition: string,
+  event: string,
+  delivered: ReturnType<typeof deliveredPullFacts>,
+): Promise<Outcome<readonly TargetWrite[]>> | Outcome<readonly TargetWrite[]> {
+  const { payload, pulls, fact, head } = delivered;
+  return event === "issue_comment" && fact !== null
+    ? commentWrites(ports, context, partition, pulls, fact, head)
+    : ok(addressedPulls(pulls, event, payload, fact, head));
+}
+
 async function applyGitHub(
   ports: HubPorts,
   context: UnitContext,
@@ -310,11 +324,10 @@ async function applyGitHub(
   const { event, reread } = delivery;
   const issueEvent = ISSUE_EVENTS.has(event);
   if (!reread && !issueEvent && !PULL_EVENTS.has(event)) return ok([]);
-  const { payload, pulls, fact, head } = deliveredPullFacts(delivery);
-  if (pulls.length > 0 && event === "issue_comment" && fact !== null)
-    return commentWrites(ports, context, partition, pulls, fact, head);
-  if (pulls.length > 0)
-    return ok(addressedPulls(pulls, event, payload, fact, head));
+  const delivered = deliveredPullFacts(delivery);
+  const { fact, head } = delivered;
+  if (delivered.pulls.length > 0)
+    return pullDeliveryWrites(ports, context, partition, event, delivered);
   if (issueEvent && !reread) return ok([]);
   const location = parsePartition(partition);
   if (!location.ok || location.value.kind !== "repository") return ok([]);
