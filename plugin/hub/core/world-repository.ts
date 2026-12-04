@@ -14,7 +14,7 @@
  * | Read | Requests | GraphQL points |
  * | --- | --- | --- |
  * | The repository (`GET /repos/{r}`) | 1 | 0 |
- * | Its open issues, 100 a page | 1 a page, at most 3 | 0 |
+ * | Its open issues and pull requests, 100 a page | 1 a page, at most 3 | 0 |
  * | Its recently updated closed pull requests, one page of 100 | 1 | 0 |
  * | One GitHub issue (`GET /repos/{r}/issues/{n}`) | 1 | 0 |
  */
@@ -108,9 +108,10 @@ function issueWrites(
 
 /**
  * The repository's open issues, pull requests left out: an `issue:<n>`
- * write for each and the `openIssues` fact listing them. A repository with
- * more than `ISSUE_PAGES` pages of open issues holds `openIssues` as null,
- * which tells a reader the hub does not hold its queue.
+ * write for each and the `openIssues` fact listing them. GitHub's issue
+ * listing names open pull requests too, so a repository whose open issues
+ * and pull requests together pass `ISSUE_PAGES` pages holds `openIssues`
+ * as null, which tells a reader the hub does not hold its queue.
  */
 async function openIssues(
   reads: RepositoryReads,

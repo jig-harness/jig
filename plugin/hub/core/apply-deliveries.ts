@@ -35,6 +35,7 @@ import {
   markByHead,
   pullsByHead,
   readUnapplied,
+  readWorldTargets,
   type TargetWrite,
   type UnappliedDelivery,
   writeWorld,
@@ -267,6 +268,38 @@ function githubIssueDelivery(delivery: UnappliedDelivery): TargetWrite | null {
   );
 }
 
+/**
+ * A conversation comment's writes to the pull requests it names. A pull
+ * request whose copy holds none of its comments (`commentsHeld` false)
+ * takes no comment fact, only the move of its comments.
+ */
+async function commentWrites(
+  ports: HubPorts,
+  context: UnitContext,
+  partition: string,
+  pulls: readonly string[],
+  fact: FactWrite,
+  head: string | null,
+): Promise<Outcome<readonly TargetWrite[]>> {
+  const held = await ports.storage.run(context, partition, readWorldTargets, {
+    targets: pulls,
+  });
+  if (!held.ok) return held;
+  const unheld = new Set(
+    held.value
+      .filter((target) => target.facts.commentsHeld?.value === false)
+      .map((target) => target.target),
+  );
+  return ok(
+    pulls.map(
+      (target): TargetWrite =>
+        unheld.has(target)
+          ? { target, kind: "pull", facts: [], moved: ["comments"] }
+          : pullUpdate(target, fact, head),
+    ),
+  );
+}
+
 async function applyGitHub(
   ports: HubPorts,
   context: UnitContext,
@@ -278,6 +311,8 @@ async function applyGitHub(
   const issueEvent = ISSUE_EVENTS.has(event);
   if (!reread && !issueEvent && !PULL_EVENTS.has(event)) return ok([]);
   const { payload, pulls, fact, head } = deliveredPullFacts(delivery);
+  if (pulls.length > 0 && event === "issue_comment" && fact !== null)
+    return commentWrites(ports, context, partition, pulls, fact, head);
   if (pulls.length > 0)
     return ok(addressedPulls(pulls, event, payload, fact, head));
   if (issueEvent && !reread) return ok([]);

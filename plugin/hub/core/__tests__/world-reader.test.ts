@@ -533,7 +533,7 @@ test("a pull request with more comments than the copy holds keeps none of them, 
   expect(answer.ok).toBe(true);
   if (!answer.ok) return;
   const [write] = answer.value.writes;
-  expect(write?.replaces).not.toContain("comment:");
+  expect(write?.replaces).toContain("comment:");
   expect(
     write?.facts.filter((fact) => fact.fact.startsWith("comment:")),
   ).toEqual([]);

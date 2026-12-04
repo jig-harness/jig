@@ -522,6 +522,41 @@ test("a pull request's comment is kept from its delivery, edited in place and cl
   expect((await held())?.value).toBeNull();
 });
 
+test("a comment delivery adds no fact to a pull request whose copy holds none of its comments", async () => {
+  harness = intakeHarness();
+  const { ports } = harness;
+  const at = ports.clock.now();
+  const seeded = await runUnit(
+    ports,
+    { name: "test-seed", timeoutMs: 1000 },
+    (context) =>
+      ports.storage.run(context, REPO, writeWorld, {
+        now: at,
+        read: { at, swept: false },
+        applied: [],
+        writes: [
+          {
+            target: "pull:7",
+            kind: "pull",
+            facts: [{ fact: "commentsHeld", value: false, version: at }],
+            replaces: ["comment:"],
+          },
+        ],
+      }),
+  );
+  expect(seeded.ok).toBe(true);
+  ports.advance(1_000);
+  await harness.github(
+    comment(ports.clock.now(), "created", "ledger v1"),
+    "c1",
+    { event: "issue_comment" },
+  );
+  expect(await apply()).toEqual(ok(undefined));
+  const read = await world(REPO, ["pull:7"]);
+  expect(read.ok && read.value[0]?.facts["commentsHeld"]?.value).toBe(false);
+  expect(read.ok && read.value[0]?.facts["comment:41"]).toBeUndefined();
+});
+
 test("an issue that is not a pull request is kept as a GitHub issue, and a deleted one is marked to be read", async () => {
   harness = intakeHarness();
   const { ports } = harness;

@@ -166,10 +166,10 @@ function checkReadFact(
 }
 
 /**
- * Adds the conversation's comments to `facts` and their prefix to
- * `replaces` when they fit under the fact cap beside the rest; when they do
- * not, the copy holds none of them (`commentsHeld` false), and a reader
- * reads them on the forge.
+ * Adds the conversation's comments to `facts` when they fit under the fact
+ * cap beside the rest, and their prefix to `replaces` either way; when they
+ * do not fit, the copy holds none of them (`commentsHeld` false), and a
+ * reader reads them on the forge.
  */
 function withComments(
   facts: Map<string, FactWrite>,
@@ -188,9 +188,8 @@ function withComments(
   }
   const fits = facts.size + comments.length + 1 <= MAX_TARGET_FACTS;
   facts.set("commentsHeld", { fact: "commentsHeld", value: fits, version });
-  if (!fits) return ok(undefined);
-  for (const fact of comments) keepNewest(facts, fact);
   replaces.push("comment:");
+  if (fits) for (const fact of comments) keepNewest(facts, fact);
   return ok(undefined);
 }
 
