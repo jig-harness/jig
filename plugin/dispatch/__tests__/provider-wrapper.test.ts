@@ -374,7 +374,19 @@ for (const [runtime, occupied] of [
       const provider = "melious";
       const baseUrl = "https://api.melious.ai/v1";
       const command = join(w.root, "credential.ts");
-      writeFileSync(command, `console.log(${JSON.stringify(SENTINEL)});`);
+      const bootstrapFile = join(w.root, "bootstrap.json");
+      writeFileSync(
+        command,
+        `import { writeFileSync } from "node:fs";
+writeFileSync(${JSON.stringify(bootstrapFile)}, JSON.stringify({
+  XDG_CONFIG_HOME: process.env.XDG_CONFIG_HOME ?? null,
+  XDG_DATA_HOME: process.env.XDG_DATA_HOME ?? null,
+  XDG_STATE_HOME: process.env.XDG_STATE_HOME ?? null,
+  XDG_CACHE_HOME: process.env.XDG_CACHE_HOME ?? null,
+  XDG_RUNTIME_DIR: process.env.XDG_RUNTIME_DIR ?? null,
+}));
+console.log(${JSON.stringify(SENTINEL)});`,
+      );
       machineFile(
         w,
         [],
@@ -500,6 +512,13 @@ throw new Error("the OpenCode wrapper did not finish: " + readProcessStartupLog(
           ? await w.dispatch([], script, env)
           : await w.dispatch([id, token], RUN_TS, env);
       expectSpawnExit(child, occupied ? 2 : 0);
+      expect(JSON.parse(readFileSync(bootstrapFile, "utf8"))).toEqual({
+        XDG_CONFIG_HOME: hostConfig,
+        XDG_DATA_HOME: hostData,
+        XDG_STATE_HOME: hostState,
+        XDG_CACHE_HOME: hostCache,
+        XDG_RUNTIME_DIR: join(w.root, "absent-manager"),
+      });
       if (occupied) {
         expect(child.stderr).toContain(
           "provider directory cannot be claimed as Jig-owned",

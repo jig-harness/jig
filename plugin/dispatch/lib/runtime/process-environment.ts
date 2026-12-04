@@ -41,7 +41,18 @@ export interface ProcessSettings {
 
 type Environment = Record<string, string | undefined>;
 
-const BASE = ["HOME", "USER", "LANG", "TMPDIR", "JIG_HOME"];
+const BASE = [
+  "HOME",
+  "USER",
+  "LANG",
+  "TMPDIR",
+  "JIG_HOME",
+  "XDG_CONFIG_HOME",
+  "XDG_DATA_HOME",
+  "XDG_STATE_HOME",
+  "XDG_CACHE_HOME",
+  "XDG_RUNTIME_DIR",
+];
 /** Directory variables: a relative value would name another place once the launch changes to its workspace. */
 const PLACES = new Set(["TMPDIR", "LOCK_ROOT"]);
 const BLOCKED = new Set([

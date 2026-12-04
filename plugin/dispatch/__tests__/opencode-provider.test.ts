@@ -391,7 +391,7 @@ describe("an OpenCode provider account's launch", () => {
       undefined,
       launch,
     );
-    expect(processed.XDG_DATA_HOME).toBeUndefined();
+    expect(processed.XDG_DATA_HOME).toBe(HOST.XDG_DATA_HOME);
     expect(processed.JIG_OPENCODE_HOME).toBe("/accounts/eu");
     expect(processed.MISE_DATA_DIR).toBe(join(HOST.XDG_DATA_HOME, "mise"));
     expect(processed.PWD).toBeUndefined();
