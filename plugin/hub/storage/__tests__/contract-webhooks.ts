@@ -145,16 +145,13 @@ export const WEBHOOK_SAMPLES: Record<string, readonly WebhookSample[]> = {
       partition: DIRECTORY_PARTITION,
       input: ISSUE_DELIVERY("l-1", "issue-1", "elsewhere"),
       searches: [
-        // Held by a kept body, or by the world view with no departure
-        // still to apply; then the purge.
+        // Held by a kept body, or by the world view; then the purge.
         ISSUE_BODIES,
         "world_targets USING INDEX sqlite_autoindex_world_targets_1 (partition=? AND target=?)",
         ISSUE_BODIES,
         // The departure erases the copy's fact rows.
         "world_facts USING INDEX sqlite_autoindex_world_facts_1 (partition=? AND target=?)",
         "world_facts USING INDEX sqlite_autoindex_world_facts_1 (partition=? AND target=?)",
-        DELIVERY_KEY,
-        ISSUE_BODIES,
         DELIVERY_KEY,
         BODY_SIZES,
         DELIVERY_KEY,
@@ -529,6 +526,54 @@ export function webhookContract(store: () => { storage: StoragePort }): void {
       expect((await facts())?.title?.value).toBe("read since");
     });
 
+    test("an issue a read brought back is held before its departure is applied", async () => {
+      const { admit, write, facts, held } = issueCopy(store().storage);
+      await write({ departed: false, placedAt: T0 - 20 });
+      await admit("w-1", "elsewhere");
+      // A read begun after the departure finds the issue in a served queue.
+      await write({
+        departed: false,
+        placedAt: T0 + 5,
+        version: T0 + 5,
+        title: "back",
+        readAt: T0 + 1,
+      });
+      expect(await held()).toMatchObject({ departed: false });
+      expect(await admit("w-2", "elsewhere")).toMatchObject({
+        admission: "admitted",
+        departure: true,
+      });
+      expect(await facts()).toEqual({});
+    });
+
+    test("a read begun before the newest version a departure erased is read again, and a later one returns the issue", async () => {
+      const { admit, write, facts, held, due } = issueCopy(store().storage);
+      // The source's clock runs ahead of the hub's.
+      await write({
+        departed: false,
+        placedAt: T0 - 20,
+        version: T0 + 100,
+        title: "ahead",
+      });
+      await admit("w-1", "elsewhere");
+      const back = (readAt: number) =>
+        write({
+          departed: false,
+          placedAt: T0 + 120,
+          version: T0 + 120,
+          title: "back",
+          readAt,
+        });
+      expect(await back(T0 + 50)).toMatchObject({
+        conflicts: [issueTarget("issue-1")],
+      });
+      expect(await held()).toMatchObject({ departed: true, facts: {} });
+      expect(await due()).toMatchObject({ target: issueTarget("issue-1") });
+      await back(T0 + 150);
+      expect(await held()).toMatchObject({ departed: false });
+      expect((await facts())?.title?.value).toBe("back");
+    });
+
     test("applying a departure keeps the time its admission set", async () => {
       const { admit, write, facts } = issueCopy(store().storage);
       await write({ version: T0 - 10, title: "copied" });
@@ -586,12 +631,44 @@ export function webhookContract(store: () => { storage: StoragePort }): void {
           applied: [DELIVERY],
         }),
       );
+      expect(value(await trim("webhook_bodies", "applied_at")).deleted).toBe(1);
       expect(
         value(await trim("webhook_deliveries", "received_at")).deleted,
       ).toBe(1);
       expect(
         value(await storage.run(context(), P, admitDelivery, DELIVERY)),
       ).toEqual({ admission: "admitted", reread: false });
+    });
+
+    test("a delivery applied after its row's seven days keeps its row as long as its body", async () => {
+      const { storage } = store();
+      value(await storage.run(context(), P, admitDelivery, DELIVERY));
+      const appliedAt = T0 + 8 * 24 * 60 * 60 * 1000;
+      value(
+        await storage.run(context(), P, writeWorld, {
+          writes: [],
+          now: appliedAt,
+          read: null,
+          applied: [DELIVERY],
+        }),
+      );
+      const trim = (table: string, column: string, before: number) =>
+        storage
+          .run(context(), P, trimExpired, { table, column, before, limit: 10 })
+          .then(value);
+      // Past its seven days, but its body is kept a day after it was applied.
+      expect(
+        await trim("webhook_deliveries", "received_at", appliedAt - 1),
+      ).toEqual({ deleted: 0 });
+      expect(
+        value(await storage.run(context(), P, admitDelivery, DELIVERY)),
+      ).toEqual({ admission: "duplicate-id", reread: false });
+      expect(await trim("webhook_bodies", "applied_at", appliedAt + 1)).toEqual(
+        { deleted: 1 },
+      );
+      expect(
+        await trim("webhook_deliveries", "received_at", appliedAt - 1),
+      ).toEqual({ deleted: 1 });
     });
 
     test("a row that holds no body is trimmed by its arrival once nothing is owed", async () => {

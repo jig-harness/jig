@@ -229,6 +229,66 @@ export function worldContract(
       expect((await held())?.open).toBe(true);
     });
 
+    test("a delivery of a flag or placement at its held version with another value marks its target", async () => {
+      const { write, held, run } = opened();
+      await write({ open: { value: false, version: 5 } });
+      expect(await write({ open: { value: true, version: 5 } })).toEqual({
+        changed: [],
+        conflicts: ["pull:1"],
+        bumped: 0,
+      });
+      const issue = { target: "linear:1", kind: "linear" as const };
+      const placed = (departed: boolean) => ({
+        ...issue,
+        placement: { departed, scope: "ENG", version: 5 },
+      });
+      await write(placed(false));
+      expect(await write(placed(true))).toEqual({
+        changed: [],
+        conflicts: ["linear:1"],
+        bumped: 0,
+      });
+      expect((await held())?.open).toBe(false);
+      expect(await run(takeDueRead, { now: T0 + 20_000 })).not.toBeNull();
+    });
+
+    test("a read older than a held flag or placement that says otherwise confirms nothing", async () => {
+      const { write, run } = opened();
+      const issue = { target: "linear:1", kind: "linear" as const };
+      await write({ driveLabel: { value: true, version: 5 } });
+      await write({
+        ...issue,
+        placement: { departed: false, scope: "ENG", version: 5 },
+      });
+      await write(
+        { driveLabel: { value: false, version: 4 } },
+        { now: T0 + 5, readAt: T0 + 5 },
+      );
+      await write(
+        {
+          ...issue,
+          placement: { departed: true, scope: null, version: 4 },
+        },
+        { now: T0 + 5, readAt: T0 + 5 },
+      );
+      expect(
+        (await run(readWorldTargets, { targets: ["pull:1", "linear:1"] })).map(
+          (target) => [target.target, target.confirmedAt, target.departed],
+        ),
+      ).toEqual([
+        ["pull:1", null, false],
+        ["linear:1", null, false],
+      ]);
+      const due = [
+        await run(takeDueRead, { now: T0 + 20_000 }),
+        await run(takeDueRead, { now: T0 + 20_000 }),
+      ];
+      expect(due.map((read) => read?.target).sort()).toEqual([
+        "linear:1",
+        "pull:1",
+      ]);
+    });
+
     test("an older read confirms neither the newer fact nor its target", async () => {
       const { write, held, run } = opened();
       await write({ facts: [fact("state", "new", 3)] });

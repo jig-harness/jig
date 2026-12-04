@@ -25,7 +25,11 @@ import {
   SWEEP_JOB,
 } from "../core/world-scheduling.ts";
 import type { UnitContext } from "../core/unit.ts";
-import { TRIM_JOB, trimmingHandler } from "../core/trimming.ts";
+import {
+  RETENTION_RULES,
+  TRIM_JOB,
+  trimmingHandler,
+} from "../core/trimming.ts";
 import { APPLY_JOB } from "../core/webhooks.ts";
 import { sql } from "../../shared/vendor/drizzle.mjs";
 import { BACKUP_JOB, backupEnrollment } from "./backup.ts";
@@ -125,17 +129,17 @@ export const JOB_NAMES: readonly string[] = [
 ];
 
 /**
- * The tables beyond the directory whose rows a retention rule trims in
- * repository and host partitions: the trimming job's listing reads the
- * partitions from these. The tables kept in the directory alone (the
- * admitted-id index, the held issues, the rates) need no listing, since
- * the directory is always trimmed.
+ * The tables whose rows a retention rule trims beyond the directory: the
+ * trimming job's listing reads the partitions from each rule's own table,
+ * so every partition that holds a row a rule trims is visited. A rule kept
+ * to the directory needs no listing, since the directory is always trimmed.
  */
 const PARTITIONED = [
-  "in_flight_reads",
-  "hub_report_checkpoints",
-  "webhook_deliveries",
-  "webhook_bodies",
+  ...new Set(
+    RETENTION_RULES.filter((rule) => rule.partitionKind !== "directory").map(
+      (rule) => rule.table,
+    ),
+  ),
 ];
 
 /** Repositories learned from webhook intake or from an existing world view. */

@@ -19,11 +19,13 @@ import {
 } from "../../core/operations.ts";
 import {
   DIRECTORY_PARTITION,
+  hostPartition,
   repositoryPartition,
 } from "../../core/partitions.ts";
 import type { HubPorts } from "../../core/ports.ts";
 import {
   RETENTION,
+  RETENTION_RULES,
   scheduleTrimming,
   TRIM_EVERY_MS,
   TRIM_JOB,
@@ -627,4 +629,61 @@ test("a process sweep resumes after an emptied partition disappears from discove
       target: "old",
     }),
   ).toEqual(ok(null));
+});
+
+test("the process trimming job visits every partition a retention rule's table holds rows in", async () => {
+  const sqlite = openHubSqlite(join(scratch, `jobs-${++opened}.sqlite`));
+  if (!sqlite.ok) throw new Error(sqlite.failure.reason);
+  closers.push(() => sqlite.value.close());
+  const base = createStorage(sqlite.value.db, sqlite.value);
+  const visited = new Set<string>();
+  const storage = Object.assign(Object.create(base), {
+    run: ((context, partition, op, input) => {
+      if (op.name === "trimExpired")
+        visited.add(`${(input as { table: string }).table} ${partition}`);
+      return base.run(context, partition, op, input);
+    }) as typeof base.run,
+  });
+  const ports = Object.assign(fakePorts(), { storage });
+  // One row in each rule's table, in a partition of the kind the rule trims
+  // and holding nothing else, with every required column filled.
+  const expected: string[] = [];
+  for (const [index, rule] of RETENTION_RULES.entries()) {
+    if (rule.partitionKind === "directory") continue;
+    const partition =
+      rule.partitionKind === "host"
+        ? hostPartition(`probe-${index}`)
+        : repositoryPartition(`probe/rule-${index}`);
+    const columns = sqlite.value.client
+      .query<{ name: string; type: string; notnull: number }, []>(
+        `PRAGMA table_info(${rule.table})`,
+      )
+      .all()
+      .filter((column) => column.notnull === 1);
+    const values = columns.map((column) =>
+      column.name === "partition"
+        ? partition
+        : column.type.toUpperCase() === "INTEGER"
+          ? 0
+          : "probe",
+    );
+    sqlite.value.client
+      .query(
+        `INSERT INTO ${rule.table} (${columns.map((c) => c.name).join(", ")}) VALUES (${columns.map(() => "?").join(", ")})`,
+      )
+      .run(...values);
+    expected.push(`${rule.table} ${partition}`);
+  }
+  const { jobHandlers } = await import("../../process/jobs.ts");
+  const handler = jobHandlers(ports, sqlite.value).get(TRIM_JOB);
+  if (handler === undefined) throw new Error("missing process trimming job");
+  const context: UnitContext = {
+    unit: "trim",
+    signal: new AbortController().signal,
+    deadlineAt: Number.MAX_SAFE_INTEGER,
+  };
+  expect(await handler(context, { job: TRIM_JOB, dueAt: 0 })).toEqual(
+    ok(undefined),
+  );
+  expect(expected.filter((visit) => !visited.has(visit))).toEqual([]);
 });
