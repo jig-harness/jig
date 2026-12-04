@@ -339,10 +339,18 @@ function spawnRemoval(
     cwd,
     env,
     timeout: timeoutMs,
-    stdio: "ignore",
+    stdio: ["ignore", "ignore", "pipe"],
+    encoding: "utf8",
     windowsHide: true,
   });
-  return ran.error === undefined && ran.status === 0;
+  if (ran.error === undefined && ran.status === 0) return true;
+  const tail = (ran.stderr ?? "").trim().split("\n").at(-1)?.trim();
+  const why =
+    ran.error?.message ?? (tail || `exit ${ran.status ?? ran.signal}`);
+  console.error(
+    `jig dispatch run: ${argv.slice(0, 3).join(" ")} ${argv.at(-1) ?? ""} did not remove the session: ${why}`,
+  );
+  return false;
 }
 
 /** Run the harness's `sessionRemoval` for each of `ids` in the account's environment; how many it removed. */
