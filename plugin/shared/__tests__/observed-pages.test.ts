@@ -676,6 +676,39 @@ describe("guarding reads", () => {
     expect(sent).toHaveLength(2);
     expect(sent.some((argv) => argv.includes("--paginate"))).toBe(false);
   });
+
+  it("leave no stop behind on the caller's signal once the read ends, however many children it started", async () => {
+    cacheOn = false;
+    github.lists.set(route(COMMENTS), items("c", 5));
+    const controller = new AbortController();
+    const stopped: string[] = [];
+    const { ghObservedSlurp } = createObservedPages({
+      defaultTimeoutSec: () => 30,
+      cacheDir: () => null,
+      repoScope: async () => "scope",
+      ghCall: async (argv, opts) => {
+        // A whole read the forge client pages: one child per page.
+        for (const page of ["1", "2", "3"])
+          opts?.onSpawn?.({ stop: () => stopped.push(page) });
+        return {
+          ...unreachable,
+          code: 0,
+          stdout: JSON.stringify(github.slurped(COMMENTS)),
+          stderr: "",
+          stderrTail: "",
+          argv,
+        };
+      },
+    });
+    const read = await ghObservedSlurp(COMMENTS, {
+      env: ENV,
+      guarding: true,
+      signal: controller.signal,
+    });
+    expect(read.code).toBe(0);
+    controller.abort();
+    expect(stopped).toEqual([]);
+  });
 });
 
 describe("followingPage", () => {

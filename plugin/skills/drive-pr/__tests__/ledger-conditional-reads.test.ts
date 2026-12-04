@@ -104,8 +104,6 @@ describe("the ledger's guarding listings", () => {
   });
 });
 
-const SCRIPTS_DIR = SCRIPTS;
-
 /** Every TypeScript source under `dir`, tests left out. */
 function sources(dir: string): string[] {
   return readdirSync(dir, { withFileTypes: true, recursive: true })
@@ -114,15 +112,20 @@ function sources(dir: string): string[] {
     .filter((p) => !p.includes("__tests__"));
 }
 
-const text = (path: string) => readFileSync(join(SCRIPTS_DIR, path), "utf8");
+const text = (path: string) => readFileSync(join(SCRIPTS, path), "utf8");
 
 describe("every drive reader of the conversation lists it conditionally", () => {
   it("no drive script lists a pull request's comments with an unconditional whole read", () => {
-    const whole =
-      /"--slurp",\s*`repos\/[^`]*\/issues\/\$\{[^}]+\}\/comments[^`]*`/;
-    const offenders = sources(SCRIPTS_DIR)
-      .filter((p) => whole.test(readFileSync(p, "utf8")))
-      .map((p) => relative(SCRIPTS_DIR, p));
+    const comments =
+      "`repos\\/[^`]*\\/issues\\/\\$\\{[^}]+\\}\\/comments[^`]*`";
+    const whole = [
+      new RegExp(`"--slurp",\\s*${comments}`),
+      new RegExp(`slurpPages\\(\\s*${comments},\\s*"fresh"`),
+      new RegExp(`readArrayPages\\(\\s*${comments},\\s*"fresh"`),
+    ];
+    const offenders = sources(SCRIPTS)
+      .filter((p) => whole.some((re) => re.test(readFileSync(p, "utf8"))))
+      .map((p) => relative(SCRIPTS, p));
     expect(offenders).toEqual([]);
   });
 

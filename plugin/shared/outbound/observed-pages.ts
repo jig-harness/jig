@@ -346,15 +346,17 @@ async function stoppable<T>(
   call: (onSpawn?: (handle: SpawnedRead) => void) => Promise<T>,
 ): Promise<T> {
   if (signal === undefined) return call();
-  let stop: (() => void) | undefined;
+  // A paged whole read may start one child per page: each gets its own stop.
+  const stops: Array<() => void> = [];
   try {
     return await call((handle) => {
-      stop = () => void handle.stop();
+      const stop = () => void handle.stop();
+      stops.push(stop);
       if (signal.aborted) stop();
       else signal.addEventListener("abort", stop, { once: true });
     });
   } finally {
-    if (stop !== undefined) signal.removeEventListener("abort", stop);
+    for (const stop of stops) signal.removeEventListener("abort", stop);
   }
 }
 
