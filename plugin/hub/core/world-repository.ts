@@ -22,7 +22,13 @@ import { ok } from "../../shared/outcome.ts";
 import { outboundFailure } from "../../shared/outbound/failure.ts";
 import type { OutboundAnswer, OutboundOutcome } from "./outbound.ts";
 import type { UnitContext } from "./unit.ts";
-import { githubIssueWrite, pullWrite, record } from "./world-facts.ts";
+import { RETENTION } from "./trimming.ts";
+import {
+  githubIssueWrite,
+  pullWrite,
+  record,
+  sourceVersion,
+} from "./world-facts.ts";
 import {
   githubIssueTarget,
   type FactWrite,
@@ -147,9 +153,13 @@ async function openIssues(
 }
 
 /**
- * The pull requests merged among the 100 closed ones updated last: a write
- * for each, marked to be read when first discovered so its comments (and
- * the follow-up markers in them) are held, and the `recentMerges` fact.
+ * The pull requests merged among the 100 closed ones updated last, and
+ * merged inside the closed-work retention (`RETENTION.closedWorkFacts`): a
+ * write for each, marked to be read when first discovered so its comments
+ * (and the follow-up markers in them) are held, and the `recentMerges`
+ * fact listing them. A merge older than the retention is left out: the
+ * trimming job would delete its target again, and each sweep would
+ * re-create and re-read it.
  */
 async function recentMerges(
   reads: RepositoryReads,
@@ -173,10 +183,12 @@ async function recentMerges(
     return invalid("the hub's closed pull request page lacks its list");
   const writes: TargetWrite[] = [];
   const numbers: number[] = [];
+  const since = version - RETENTION.closedWorkFacts;
   for (const item of answer.value.body) {
     const pull = record(item);
     const number = pull?.number;
-    if (typeof pull?.merged_at !== "string") continue;
+    const mergedAt = sourceVersion(pull?.merged_at);
+    if (mergedAt === null || mergedAt < since) continue;
     if (
       typeof number !== "number" ||
       !Number.isSafeInteger(number) ||
@@ -229,6 +241,26 @@ export async function repositoryExtras(
   });
 }
 
+/**
+ * Whether an issue answer names another issue than the one asked for.
+ * GitHub answers a transferred issue's old address with the issue where it
+ * now is, in another repository and under another number: the one asked
+ * for is gone from this repository. A malformed answer is not this case.
+ */
+function isAnotherIssue(
+  body: unknown,
+  repository: string,
+  number: number,
+): boolean {
+  const issue = record(body);
+  const url = issue?.repository_url;
+  return (
+    (typeof issue?.number === "number" && issue.number !== number) ||
+    (typeof url === "string" &&
+      !url.toLowerCase().endsWith(`/repos/${repository.toLowerCase()}`))
+  );
+}
+
 /** One GitHub issue read on its own: its facts, or closed when it is gone. */
 export async function readGitHubIssue(
   reads: RepositoryReads,
@@ -245,7 +277,10 @@ export async function readGitHubIssue(
     repository,
     `/repos/${repository}/issues/${number}`,
   );
-  if (!answer.ok && answer.failure.code === "not-found")
+  const gone =
+    (!answer.ok && answer.failure.code === "not-found") ||
+    (answer.ok && isAnotherIssue(answer.value.body, repository, number));
+  if (gone)
     return ok({
       writes: [
         { target, kind: "issue", facts: [], open: { value: false, version } },

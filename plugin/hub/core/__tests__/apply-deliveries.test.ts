@@ -563,3 +563,33 @@ test("an issue that is not a pull request is kept as a GitHub issue, and a delet
   );
   expect(due).toEqual(ok({ target: "issue:12", kind: "issue" }));
 });
+
+test("a transferred issue is closed by its delivery, without a read", async () => {
+  harness = intakeHarness();
+  const { ports } = harness;
+  const at = ports.clock.now();
+  const payload = (action: string) => ({
+    action,
+    repository: { full_name: "acme/widgets" },
+    issue: {
+      number: 12,
+      title: "Queue item",
+      state: "open",
+      body: "Do it",
+      created_at: iso(at),
+      updated_at: iso(at),
+      labels: [],
+      assignees: [],
+    },
+  });
+  await harness.github(payload("opened"), "t1", { event: "issues" });
+  expect(await apply()).toEqual(ok(undefined));
+  ports.advance(1_000);
+  await harness.github(payload("transferred"), "t2", { event: "issues" });
+  expect(await apply()).toEqual(ok(undefined));
+  const moved = await world(REPO, ["issue:12"]);
+  expect(moved.ok && moved.value[0]).toMatchObject({
+    kind: "issue",
+    open: false,
+  });
+});

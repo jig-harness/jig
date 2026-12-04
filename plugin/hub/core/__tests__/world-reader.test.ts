@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import { ok } from "../../../shared/outcome.ts";
 import { outboundFailure } from "../../../shared/outbound/failure.ts";
+import { isoFromMs } from "../../../shared/time.ts";
 import type {
   OutboundAnswer,
   OutboundOutcome,
@@ -387,6 +388,10 @@ test("a repository read keeps its name, default branch, open issues and recent m
     base: { ref: "main", sha: "b".repeat(40) },
   };
   const unmerged = { ...pull, number: 6, state: "closed", merged_at: null };
+  // Merged before the closed-work retention: trimming would delete its
+  // target again, so a sweep neither writes nor lists it.
+  const longAgo = isoFromMs(now - 8 * 24 * 60 * 60 * 1000);
+  const oldMerge = { ...merged, number: 4, merged_at: longAgo };
   const reader = worldReader(
     {
       clock: { now: () => now },
@@ -394,7 +399,7 @@ test("a repository read keeps its name, default branch, open issues and recent m
         call: async (_context, request) =>
           repositoryAnswer(request.path, {
             open: [pull],
-            closed: [merged, unmerged],
+            closed: [merged, unmerged, oldMerge],
             // The issue listing names pull requests too; they are left out.
             issues: [issue, { ...pull, pull_request: {} }],
           }) ?? ok({ body: [], status: 200, notModified: false }),
@@ -444,6 +449,7 @@ test("a repository read keeps its name, default branch, open issues and recent m
     version: now,
   });
   expect(byTarget.has("pull:6")).toBe(false);
+  expect(byTarget.has("pull:4")).toBe(false);
 });
 
 test("a pull request read keeps its conversation's comments", async () => {
@@ -535,5 +541,56 @@ test("a pull request with more comments than the copy holds keeps none of them, 
     fact: "commentsHeld",
     value: false,
     version: now,
+  });
+});
+
+test("an issue read answered with another repository's issue finds it gone", async () => {
+  const moved = {
+    number: 3,
+    title: "Moved",
+    state: "open",
+    body: "Elsewhere now",
+    created_at: at,
+    updated_at: at,
+    labels: [],
+    assignees: [],
+    repository_url: "https://api.github.com/repos/other/place",
+  };
+  let body: unknown = moved;
+  const reader = worldReader(
+    {
+      clock: { now: () => now },
+      outbound: {
+        call: async () => ok({ body, status: 200, notModified: false }),
+      },
+    },
+    [],
+  );
+  const input = {
+    partition,
+    target: "issue:12",
+    kind: "issue" as const,
+    active: false,
+  };
+  const gone = {
+    ok: true,
+    value: {
+      writes: [
+        { target: "issue:12", facts: [], open: { value: false, version: now } },
+      ],
+    },
+  };
+  expect(await reader.read(context, input)).toMatchObject(gone);
+  // The same number in another repository is another issue too.
+  body = { ...moved, number: 12 };
+  expect(await reader.read(context, input)).toMatchObject(gone);
+  body = {
+    ...moved,
+    number: 12,
+    repository_url: `https://api.github.com/repos/${repository}`,
+  };
+  expect(await reader.read(context, input)).toMatchObject({
+    ok: true,
+    value: { writes: [{ target: "issue:12", open: { value: true } }] },
   });
 });

@@ -223,7 +223,9 @@ function deliveredPullFacts(delivery: UnappliedDelivery) {
 /**
  * An `issues` delivery about an issue that is not a pull request: its
  * facts as a queue item, or a mark for a read when they do not place;
- * null for any other delivery.
+ * null for any other delivery. A transferred issue is closed here as of
+ * the delivery: GitHub answers its old address with the issue in the
+ * repository it moved to, so a read could not find it gone.
  */
 function githubIssueDelivery(delivery: UnappliedDelivery): TargetWrite | null {
   if (delivery.event !== "issues" || delivery.body === null) return null;
@@ -239,11 +241,24 @@ function githubIssueDelivery(delivery: UnappliedDelivery): TargetWrite | null {
   )
     return null;
   const target = githubIssueTarget(number);
-  // A deleted or transferred issue is read again, which finds it gone.
-  const gone =
-    payload?.action === "deleted" || payload?.action === "transferred";
+  if (payload?.action === "transferred")
+    return {
+      target,
+      kind: "issue",
+      facts: [],
+      open: {
+        value: false,
+        version: Math.max(
+          delivery.receivedAt,
+          sourceVersion(issue.updated_at) ?? 0,
+        ),
+      },
+    };
+  // A deleted issue is read again, which finds it gone.
   return (
-    (gone ? null : githubIssueWrite(target, issue)) ?? {
+    (payload?.action === "deleted"
+      ? null
+      : githubIssueWrite(target, issue)) ?? {
       target,
       kind: "issue",
       facts: [],
