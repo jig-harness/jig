@@ -472,7 +472,7 @@ the file modes are not.
 | --- | --- | --- |
 | The change log of target versions | 24 hours | A subscriber away longer resyncs with conditional reads ([The change feed](#the-change-feed)) |
 | Admitted delivery ids | 7 days | Longer than GitHub keeps a delivery for redelivery (3 days) and Linear retries one, so a late duplicate is still recognized |
-| A delivery's body | Until it is applied, then 24 hours, subject to a 100 MiB per-repository body budget | Long enough to read back when an apply is questioned without letting one repository exhaust its partition; a new body that would exceed the budget is admitted by id but not retained and is marked for authoritative re-read. A delivery not yet applied, kept body or none, keeps its rows |
+| A delivery's body | Until it is applied, then 24 hours, subject to a 100 MiB per-repository body budget | Long enough to read back when an apply is questioned without letting one repository exhaust its partition; a new body that would exceed the budget is admitted by id but not retained and is marked for authoritative re-read. A delivery not yet applied, kept body or none, keeps its rows, and a delivery's row stays as long as its body |
 | Bodies and validators of conditional reads | 24 hours since last use, as the drive's read cache keeps them | A validator older than that rarely matches |
 | World-view facts of closed work | 7 days after the work closed | The dashboard's recent-closed view |
 | Copies of host records, correspondence and comment text included | 30 days after their work closed; a retired incarnation's rows 7 days after its host's next incarnation first reports | As long as a dashboard shows closed work |

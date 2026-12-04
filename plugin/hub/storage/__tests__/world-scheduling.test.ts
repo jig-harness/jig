@@ -21,6 +21,7 @@ import {
 } from "../../core/world-operations.ts";
 import { stepWorldInventory } from "../../core/world-inventory.ts";
 import { withWorldReadLease } from "../../core/world-read-lease.ts";
+import { MARKED_JOB, markedHandler } from "../../core/world-marked.ts";
 import type { WorldReader } from "../../core/world-reader.ts";
 import { ACTIVE_INTERVAL_MS } from "../../core/world-refresh.ts";
 import {
@@ -389,6 +390,43 @@ test("a host read-through resumes a sweep's inventory without repeating a page",
     expect(taken).toEqual(ok({ taken: true, value: { done: true } }));
     expect((await handler(context(), run)).ok).toBe(true);
     expect(seen).toEqual([null, "page-2"]);
+  } finally {
+    close();
+  }
+});
+
+test("a marked read that fails stays due, and is taken again once its claim lapses", async () => {
+  const { close, context, ports, put } = fixture();
+  try {
+    expect((await put([{ ...pull(1, false), mark: true }])).ok).toBe(true);
+    ports.advance(10_000);
+    let refuse = true;
+    const reads: string[] = [];
+    const reader: WorldReader = {
+      read: async (_context, input) => {
+        reads.push(input.target);
+        if (refuse) return failed("unreachable", "the fixture refused a read");
+        return ok({ writes: [pull(1, false)], notModified: true });
+      },
+      inventory: async () => ok({ writes: [], next: null }),
+    };
+    const handler = markedHandler(ports, reader, () => ok([REPOSITORY]));
+    const run = () =>
+      handler(context(), { job: MARKED_JOB, dueAt: ports.clock.now() });
+    await run();
+    expect(reads).toEqual(["pull:001"]);
+    // The failed read's claim holds the mark until it lapses.
+    ports.advance(1_000);
+    await run();
+    expect(reads).toEqual(["pull:001"]);
+    ports.advance(30_000);
+    refuse = false;
+    expect((await run()).ok).toBe(true);
+    expect(reads).toEqual(["pull:001", "pull:001"]);
+    // A read that succeeded completes its mark.
+    ports.advance(60_000);
+    expect((await run()).ok).toBe(true);
+    expect(reads).toHaveLength(2);
   } finally {
     close();
   }

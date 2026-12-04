@@ -64,7 +64,7 @@ export interface RetentionRule {
 }
 
 /** Every table's retention rule. */
-const RETENTION_RULES: readonly RetentionRule[] = [
+export const RETENTION_RULES: readonly RetentionRule[] = [
   {
     table: "in_flight_reads",
     column: "deadline_at",
@@ -100,7 +100,7 @@ const RETENTION_RULES: readonly RetentionRule[] = [
     keepMs: 7 * DAY_MS,
     partitionKind: "host",
   },
-  // The row of a delivery whose body is not applied yet stays with it.
+  // A delivery's row stays while its body row is kept or owes its apply.
   {
     table: "webhook_deliveries",
     column: "received_at",
