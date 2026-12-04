@@ -4,19 +4,16 @@ release: patch
 
 ### Fixed
 
-- The hub's hourly trimming now visits every partition that holds a row one
-  of its retention rules trims. A repository known only from its world view
-  (closed pull requests, the change log, windowed counts) and a host that
-  held only `changes` calls were never visited, so their rows outlived
-  their retention.
-- A webhook delivery that says a pull request's open state, its `drive`
-  label or a tracker issue's team at the version the hub already holds, but
-  with another value, now schedules an authoritative read instead of being
-  dropped; an authoritative read older than the held state that says
-  otherwise no longer marks the target as freshly confirmed.
-- A tracker issue that an authoritative read brought back to a served team
-  is held again at once: a later delivery saying it left clears its content,
-  where it was dropped until the earlier departure had been applied.
-- A delivery applied more than seven days after it arrived keeps its id as
-  long as the hub keeps its body, so the body is never held without the
-  delivery it came with.
+- The hub now deletes everything it should once its retention time passes.
+  Its hourly clean-up skipped repositories it knew only from its own copy of
+  pull requests and issues, and hosts that had only asked for changes, so
+  their old rows stayed.
+- When a webhook or a fresh read disagrees with what the hub holds about
+  whether a pull request is open, whether it has the `drive` label, or which
+  team an issue is in, and the two cannot be put in order, the hub no longer
+  drops the difference or reports its copy as just confirmed. It reads the
+  pull request or issue again.
+- An issue that returned to a served team has its content cleared again when
+  it leaves a second time. That second departure could be ignored.
+- A webhook delivery processed more than seven days after it arrived is kept
+  for as long as its content is, not removed ahead of it.
