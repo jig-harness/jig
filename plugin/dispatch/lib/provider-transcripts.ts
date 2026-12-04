@@ -327,6 +327,16 @@ const REMOVAL_HOST = [
   "LC_ALL",
 ] as const;
 
+/** The last line of a removal command's error output, else its exit. */
+function removalFailure(ran: {
+  stderr: string | null;
+  status: number | null;
+  signal: NodeJS.Signals | null;
+}): string {
+  const tail = (ran.stderr ?? "").trim().split("\n").at(-1)?.trim();
+  return tail || `exit ${ran.status ?? ran.signal}`;
+}
+
 function spawnRemoval(
   argv: readonly string[],
   env: Record<string, string>,
@@ -344,9 +354,7 @@ function spawnRemoval(
     windowsHide: true,
   });
   if (ran.error === undefined && ran.status === 0) return true;
-  const tail = (ran.stderr ?? "").trim().split("\n").at(-1)?.trim();
-  const why =
-    ran.error?.message ?? (tail || `exit ${ran.status ?? ran.signal}`);
+  const why = ran.error?.message ?? removalFailure(ran);
   console.error(
     `jig dispatch run: ${argv.slice(0, 3).join(" ")} ${argv.at(-1) ?? ""} did not remove the session: ${why}`,
   );
