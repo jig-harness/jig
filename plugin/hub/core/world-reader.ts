@@ -12,8 +12,10 @@ import {
   type TargetKind,
   type TargetWrite,
 } from "./world-operations.ts";
+import { readGitHubIssue, repositoryExtras } from "./world-repository.ts";
 import {
   checkFact,
+  commentFact,
   labelFact,
   pendingReview,
   linearIssueId,
@@ -115,7 +117,13 @@ function restFingerprint(resources: readonly unknown[]): string {
   return (hash >>> 0).toString(16);
 }
 
-type PullResource = "checks" | "labels" | "statuses" | "reviews" | "comments";
+type PullResource =
+  | "checks"
+  | "labels"
+  | "statuses"
+  | "reviews"
+  | "comments"
+  | "issueComments";
 
 interface PullReading {
   readonly answer: OutboundAnswer;
@@ -155,6 +163,39 @@ function checkReadFact(
   )
     return null;
   return checkFact(check, startedAt);
+}
+
+/**
+ * Adds the conversation's comments `reading` listed to `facts` when they
+ * fit under the fact cap beside the rest, and their prefix to `replaces`
+ * either way; when they do not fit, the copy holds none of them
+ * (`commentsHeld` false), and a reader reads them on the forge. A read
+ * whose other facts already pass the cap fails as too costly.
+ */
+function withComments(
+  facts: Map<string, FactWrite>,
+  reading: PullReading,
+  replaces: string[],
+  version: number,
+): OutboundOutcome<void> {
+  // Reserve the marker before accepting the other facts: every pull write
+  // carries it, even when no conversation comment fits in the copy.
+  if (facts.size >= MAX_TARGET_FACTS)
+    return tooMany("the hub's pull request read exceeded its fact cap");
+  const comments: FactWrite[] = [];
+  for (const row of reading.family.items.issueComments) {
+    const fact = commentFact(row);
+    if (fact === null)
+      return invalid(
+        "the hub's pull request comments contain an unreadable row",
+      );
+    comments.push(fact);
+  }
+  const fits = facts.size + comments.length + 1 <= MAX_TARGET_FACTS;
+  facts.set("commentsHeld", { fact: "commentsHeld", value: fits, version });
+  replaces.push("comment:");
+  if (fits) for (const fact of comments) keepNewest(facts, fact);
+  return ok(undefined);
 }
 
 function pullResourceFacts(
@@ -226,13 +267,15 @@ export function worldReader(
     repository: string,
     first: string,
     wrapper?: string,
+    most = MAX_PAGES,
+    stopAfter?: (item: unknown) => boolean,
   ): Promise<OutboundOutcome<{ items: unknown[]; notModified: boolean }>> {
     const items: unknown[] = [];
     let path: string | null = first;
     let notModified = true;
     const visited = new Set<string>();
     for (let page = 0; path !== null; page++) {
-      if (page >= MAX_PAGES)
+      if (page >= most)
         return tooMany("the hub's REST read exceeded its page cap");
       if (visited.has(path))
         return invalid("the hub's REST pagination repeated a page");
@@ -251,6 +294,7 @@ export function worldReader(
         return invalid("the hub's REST page lacks its list");
       items.push(...body);
       notModified &&= answer.value.notModified;
+      if (stopAfter !== undefined && body.some(stopAfter)) break;
       path = answer.value.next ?? null;
     }
     return ok({ items, notModified });
@@ -360,6 +404,7 @@ export function worldReader(
       statuses: [],
       reviews: [],
       comments: [],
+      issueComments: [],
     } as Record<PullResource, unknown[]>;
     const requests: Array<{
       key: PullResource;
@@ -374,6 +419,12 @@ export function worldReader(
       { key: "labels", path: `${api}/issues/${number}/labels?per_page=100` },
       { key: "statuses", path: `${api}/commits/${head}/statuses?per_page=100` },
       { key: "reviews", path: `${route}/reviews?per_page=100` },
+      // The conversation's comments carry the drive ledgers and the
+      // follow-up markers the dispatcher reads.
+      {
+        key: "issueComments",
+        path: `${api}/issues/${number}/comments?per_page=100`,
+      },
     ];
     if (active)
       requests.push({
@@ -430,6 +481,13 @@ export function worldReader(
       const threads = await readThreads(context, repository, number);
       if (!threads.ok) return threads;
       for (const thread of threads.value) keepNewest(facts, thread);
+      // Review comments have no facts of their own: this one moves with them,
+      // whatever else moved in the same read.
+      facts.set("reviewComments", {
+        fact: "reviewComments",
+        value: restFingerprint(family.items.comments),
+        version: ports.clock.now(),
+      });
       facts.set("threadInventory", {
         fact: "threadInventory",
         value: fingerprint,
@@ -437,8 +495,8 @@ export function worldReader(
       });
       replaces.push("thread:");
     }
-    if (facts.size > MAX_TARGET_FACTS)
-      return tooMany("the hub's pull request read exceeded its fact cap");
+    const commented = withComments(facts, reading, replaces, ports.clock.now());
+    if (!commented.ok) return commented;
     return ok({
       writes: [{ ...header, driveLabel, facts: [...facts.values()], replaces }],
       notModified: answer.notModified && family.notModified,
@@ -457,6 +515,13 @@ export function worldReader(
     );
     if (!answer.ok) return answer;
     const version = ports.clock.now();
+    const extras = await repositoryExtras(
+      { rest, pages },
+      context,
+      repository,
+      version,
+    );
+    if (!extras.ok) return extras;
     const writes: TargetWrite[] = [];
     const openPulls = new Set<number>();
     for (const item of answer.value.items) {
@@ -491,11 +556,19 @@ export function worldReader(
               value: [...openPulls].sort((a, b) => a - b),
               version,
             },
+            ...extras.value.facts,
           ],
         },
         ...writes,
+        // A pull request both open and among the merges cannot be, but the
+        // listings are read apart: the open listing's write stands.
+        ...extras.value.writes.filter(
+          (write) =>
+            write.kind !== "pull" ||
+            !openPulls.has(Number(write.target.slice("pull:".length))),
+        ),
       ],
-      notModified: answer.value.notModified,
+      notModified: answer.value.notModified && extras.value.notModified,
     });
   }
 
@@ -554,6 +627,14 @@ export function worldReader(
           return pull(context, partition.value.repository, input);
         if (input.kind === "repo")
           return repo(context, partition.value.repository, input.target);
+        if (input.kind === "issue")
+          return readGitHubIssue(
+            { rest, pages },
+            context,
+            partition.value.repository,
+            input.target,
+            ports.clock.now(),
+          );
       }
       return Promise.resolve(
         invalid("the hub's target is in the wrong partition"),

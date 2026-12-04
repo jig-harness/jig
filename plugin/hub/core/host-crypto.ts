@@ -75,7 +75,7 @@ export async function openIdentity(keys: IdentityKeys) {
       privateBytes,
       { name: "HMAC", hash: "SHA-256" },
       false,
-      ["sign"],
+      ["sign", "verify"],
     ),
     crypto.subtle.digest("SHA-256", publicBytes).then(hex),
   ]);
@@ -124,6 +124,41 @@ export async function openIdentity(keys: IdentityKeys) {
       const decoded = attempt(
         "invalid-grant",
         "grant is not JSON",
+        (): unknown => JSON.parse(decoder.decode(bytes)),
+      );
+      return decoded.ok ? decoded.value : null;
+    },
+    /**
+     * `value` as an opaque cursor: its JSON, and a MAC under this identity's
+     * key, so a cursor another hub minted, or one changed in transit, does
+     * not open here.
+     */
+    sealCursor: async (value: unknown): Promise<string> => {
+      const body = base64(encoder.encode(JSON.stringify(value)));
+      const tag = await crypto.subtle.sign(
+        "HMAC",
+        rotationKey,
+        encoder.encode(`cursor-v1\0${body}`),
+      );
+      return `${body}.${base64(tag)}`;
+    },
+    /** What a sealed cursor holds; null when this identity did not seal it. */
+    openCursor: async (cursor: string): Promise<unknown> => {
+      const [body, tag, extra] = cursor.split(".");
+      if (!body || !tag || extra !== undefined) return null;
+      const tagBytes = unbase64(tag);
+      if (tagBytes?.length !== 32) return null;
+      const verified = await crypto.subtle.verify(
+        "HMAC",
+        rotationKey,
+        tagBytes,
+        encoder.encode(`cursor-v1\0${body}`),
+      );
+      const bytes = verified ? unbase64(body) : null;
+      if (!bytes) return null;
+      const decoded = attempt(
+        "invalid-cursor",
+        "cursor is not JSON",
         (): unknown => JSON.parse(decoder.decode(bytes)),
       );
       return decoded.ok ? decoded.value : null;

@@ -127,20 +127,24 @@ export function isSessionMarker(name: string): boolean {
 /**
  * The variables a launch of `harness` on `configDir` sets, after removing
  * what it removes from `env`: its directory and, for a harness that keeps
- * its state in the XDG base directories, those beneath `configDir`.
+ * its state in the XDG base directories, those beneath `configDir` for the stage.
  */
 export function withAccountDirectory(
   env: Record<string, string>,
   harness: AgentHarness,
   configDir: string,
   host: HostEnvironment,
+  phase: "bootstrap" | "stage" = "stage",
 ): Record<string, string> {
   const unset = new Set(
     harness.environment.launchUnset.map((name) => name.toUpperCase()),
   );
   for (const name of Object.keys(env))
     if (unset.has(name.toUpperCase())) delete env[name];
-  Object.assign(env, harness.environment.accountVariables(configDir, host));
+  Object.assign(
+    env,
+    harness.environment.accountVariables(configDir, host, phase),
+  );
   return env;
 }
 

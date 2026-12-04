@@ -132,6 +132,7 @@ export async function runRoundPass(
     detached: true,
     ...(startup === null ? {} : { onInheritedOutput: startup.observe }),
     onSpawn: (handle) => {
+      driverRuntime.incompletePasses += 1;
       startedAt = currentIso();
       driverRuntime.activePass = handle;
       driverRuntime.passRound = round;
@@ -141,6 +142,15 @@ export async function runRoundPass(
       options.onSpawn?.(handle);
     },
   });
+  if (
+    startedAt !== null &&
+    result.code === 0 &&
+    !result.timedOut &&
+    !result.bufferExceeded &&
+    !driverRuntime.driverShuttingDown &&
+    driverRuntime.compromised === ""
+  )
+    driverRuntime.incompletePasses -= 1;
   startup?.finish();
   return result;
 }

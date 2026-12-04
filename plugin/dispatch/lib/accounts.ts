@@ -139,6 +139,7 @@ export function passEnvironment(
   base: Env,
   account: { vendor: HarnessName; configDir: string },
   withheld: readonly string[],
+  phase: "bootstrap" | "stage" = "stage",
 ): Record<string, string> {
   const env: Record<string, string> = {};
   for (const [key, value] of Object.entries(base))
@@ -162,6 +163,7 @@ export function passEnvironment(
     harnessOrDefault(account.vendor),
     account.configDir,
     base,
+    phase,
   );
   // The harness may restore host anchors (`GH_CONFIG_DIR`…) from `base`; a name the credential command supplies never reaches the pass.
   withoutVariables(scoped, [...withheld], []);
@@ -807,9 +809,9 @@ export type IdentityCheck = { ok: true } | { ok: false; reason: string };
 /**
  * Resolve, with the drive's own resolver, the identity a pass billed to
  * `account` would run under, and compare it with the account's `identity`.
- * The resolver runs in a child given the wrapper's environment, so what it
- * reads is what the pass reads; `withheld` names the credential command's
- * variables (`credential_env`) of the configuration the tick read.
+ * The resolver runs in a child given the bootstrap environment with the
+ * account's identity and configuration directory. `withheld` names the
+ * credential command's variables (`credential_env`) of the tick's configuration.
  */
 export async function checkIdentity(
   account: MachineAccount,
@@ -827,7 +829,7 @@ export async function checkIdentity(
   const provider = providerLaunchOf(account);
   const environment =
     settings === undefined
-      ? passEnvironment(process.env, selected, withheld)
+      ? passEnvironment(process.env, selected, withheld, "bootstrap")
       : processEnvironment(
           process.env,
           settings,

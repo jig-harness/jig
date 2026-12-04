@@ -23,7 +23,7 @@ own paths:
 | --- | --- | --- |
 | Host protocol | `/v1/` | the addresses in `host.listen`: loopback and the private network's interface only, never every interface |
 | Webhooks | `/webhooks/<source>`, and 404 to everything else | `webhooks.listen`; a [tunnel](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md) publishes this path and nothing else |
-| Feed | the page and the change feed | a Unix socket only the front's user may open, or loopback with a secret the [private-network front](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md) adds |
+| Feed | the page and the source feed | a Unix socket only the front's user may open, or loopback with a secret the [private-network front](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md) adds |
 
 Its background work (trimming old rows, backing up enrollments, applying
 webhooks, [redrive](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md),
@@ -37,10 +37,11 @@ An enrolled host can send `POST /v1/read` when `hello` advertises
 `read-v1`. The request includes `notOlderThan` in epoch milliseconds
 and up to 50 entries in `targets`. Use `{kind: "repo", repository}` for
 a repository, `{kind: "pull", repository, pull}` for a pull request,
+`{kind: "issue", repository, issue}` for a GitHub issue,
 `{kind: "queue", queue}` for a Linear team, and
 `{kind: "linear", id, queue}` for a Linear issue. Repository names use
-`owner/name`, `pull` is a number, `queue` is a team key, and a Linear
-issue `id` is its universally unique identifier (UUID).
+`owner/name`, `pull` and `issue` are numbers, `queue` is a team key, and a
+Linear issue `id` is its universally unique identifier (UUID).
 
 The answer gives `targets` in the same order, with `null` for an
 unavailable copy. Each copy carries its last authoritative confirmation
@@ -48,6 +49,98 @@ time. A failed refresh includes a `failures` entry with its target index
 and failure code. When a credential's upstream budget stops a refresh,
 that entry carries its `resetAt` in epoch milliseconds, and the answer
 includes the latest reset time across the requested targets.
+
+What each GitHub copy holds, and what reading it costs the hub's App
+when no copy is fresh enough (every REST read is conditional, and an
+answer of `304 Not Modified` costs no request of the primary rate limit):
+
+| Target | Facts | Requests | GraphQL points |
+| --- | --- | --- | --- |
+| Repository | `slug` and `defaultBranch`; `openPulls`; `openIssues`, its open GitHub issues, pull requests left out (null when its open issues and open pull requests together pass 300, since GitHub's issue listing counts both); `recentMerges`, the ones merged in the closed-work retention (7 days) among the 100 closed pull requests updated last; either is null when its listing fails for a reason other than a rate limit or a refused credential, and the rest of the read stands | 1 for the repository, 1 per 100 open pull requests, 1 per 100 open issues and pull requests together (at most 3), 1 for the closed pull requests | 0 |
+| Pull request | Its header (title, state, head, draft, mergeability, merge and its time, creation time, author, body, base branch and head, head branch and repository), `labels`, each check run, status and review, and each conversation comment (`comment:<id>`: author, the author's association, body, times), which carry the drive ledgers and follow-up markers; `commentsHeld` is false for one with more comments than its 500 facts hold, and then none are kept, not even from a comment's webhook | 1 for the header, 1 per 100 of each of check runs, labels, statuses, reviews and conversation comments; for an active one also 1 per 100 review comments | 0; for an active one 1 per 50 review threads |
+| GitHub issue | Title, state, body, creation time, `labels` and `assignees`; a transferred one is closed | 1 | 0 |
+
+The configuration file on the default branch is not kept: reading a file
+needs the Contents permission, which the App is never given, so a host
+reads its own. A pull request merged while it was not open in the copy is
+found by the repository read and read once for its comments; after that,
+its comments move only by their webhooks.
+
+An enrolled host can wait for something to move with `POST /v1/changes`
+when `hello` advertises `changes-v1`: the
+[change feed](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md).
+Each pull request, GitHub issue and Linear issue the hub keeps has a
+version that only grows. An applied webhook delivery, the ten-minute
+re-validation of active pull requests and the hourly sweep each move it
+when they change what the hub holds: a comment on a pull request moves its
+`comments`, a merge its `state`. The request
+subscribes to `scope: true` (every repository and queue the host's approved
+scope covers), to up to 50 `targets`, or to both. A target is
+`{kind: "pull", repository, pull}`, `{kind: "issue", repository, issue}`
+or `{kind: "linear", queue, id}`, as for `read`, with an optional `after` (only versions after this one) and an
+optional `kinds`, some of `head`, `checks`, `reviews`, `comments`, `labels`
+and `state` (every kind when absent). A Linear target answers only the moves
+under the `queue` it names: when its issue moves to another team, subscribe
+under that one. A target outside the approved scope is refused with
+`outside-scope`.
+
+The answer names what moved and never the facts themselves: `changes` lists
+each move after the request's `cursor`, in order for each repository and for
+the Linear issues, with no gap, as the target, its new `version` and the
+`kinds` that moved. A Linear issue only ever moves `state`: the hub keeps no
+labels or comments for it. An issue moved from one served team to another
+shows as a move to the hosts of both teams. Read the facts with `read`, or
+from the forge. Send the answer's `cursor` with the next call. The cursor is
+opaque. It is good for 24 hours, the time the hub keeps its change log, and
+only on the hub that issued it. A cursor with no matching move for 24 hours
+is therefore answered `cursor-expired` once.
+
+A call without a cursor is answered at once with one and with `resync`. The
+`resync` names the repositories, queues and targets to treat as moved in
+every kind once, and its `code` says why. A first call gets `first-call`.
+A cursor that is too old, that another hub issued, or whose log the hub no
+longer holds in full gets `cursor-expired`. The last case covers a log the
+hub started again: a restore from its enrollment backup rebuilds the change
+tables, so it always starts a new log. A file-system snapshot of the whole
+database put back in place keeps the old log, and is detected only while
+that log is behind the cursor.
+A cursor this hub can no longer read, such as one longer than it accepts
+or one from the release before an upgrade, also gets `cursor-expired`; a
+string that is no cursor at all is refused with 400 `invalid-cursor`.
+Anything the call subscribes to that the cursor did not cover gets
+`subscription-added`: a repository, a queue the host's scope gained, a
+target, or a kind of a target. An answer with `more: true` has more to
+give: call again at once.
+
+When nothing moved, the hub holds the call for `holdMs` (at most 55,000,
+the default), then answers with no change and the same cursor. Give the
+call a deadline of 60 seconds. A host holds at most 32 calls at once, one
+for its scope and one per running drive pass; the next is refused with 429
+and `too-many-held-calls`. The watch credential the host received at
+enrollment may also call `changes`, within the host's scope, but holds at
+most 31 of the 32: one is kept for the host's own credential, so its scope
+call always fits beside 31 drive passes. Every other call refuses the watch
+credential. A call whose client disconnects frees its place at once.
+Answers are signed like every other host-protocol answer.
+
+A drive pass on an enrolled host uses that watch credential while it
+waits for its reviewer or for the forge to show a push: in place of its
+sleep between polls it holds a `changes` call for its own pull request
+(a 20-second hold, a 25-second deadline) and reads the forge only when the
+answer says the pull request moved — re-reading only the kinds that moved
+where its waiting cache can reuse the report it held, and reading in full
+otherwise. When a
+call fails it polls one interval later and waits as without a hub for a
+minute. Each host counts the polls its drive passes did not make, per
+repository and the UTC day each would have happened in. The count is
+taken against the drive's base poll
+interval (`--interval`, 30 seconds for the driver): a wait the hub held
+for 105 seconds counts the three polls that interval would have made, less
+the one it ends with, not what the backoff without a hub would have made.
+Its `report` sends the counts as
+`drive-polls-saved` records (`{day, polls}`, keyed by the day) to a hub
+whose `hello` answer names `report-drive-polls-v1`; a hub on an earlier
+release is never sent one.
 
 ## Enrolling a dispatcher
 

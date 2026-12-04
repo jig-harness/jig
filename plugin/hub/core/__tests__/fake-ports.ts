@@ -5,6 +5,7 @@
  */
 import type { Defect, Outcome } from "../../../shared/outcome.ts";
 import { failed, ok } from "../../../shared/outcome.ts";
+import type { OutboundAnswer, OutboundOutcome } from "../outbound.ts";
 import type { HubPorts } from "../ports.ts";
 import type { UnitContext } from "../unit.ts";
 
@@ -86,6 +87,13 @@ export function fakePorts(startMs = 1_800_000_000_000): FakePorts {
         return ok({ status: 200, body: {}, notModified: false });
       },
     },
+    changes: {
+      moved: () => undefined,
+      wait: async (context) => {
+        seen("changes.wait", context);
+        return "elapsed";
+      },
+    },
     observability: {
       event: (context) => {
         seen("observability.event", context);
@@ -106,4 +114,32 @@ export function fakePorts(startMs = 1_800_000_000_000): FakePorts {
       },
     },
   };
+}
+
+/** What a GitHub repository holds, as a fake outbound answers a repository read from it. */
+export interface FakeRepository {
+  readonly open?: readonly unknown[];
+  readonly closed?: readonly unknown[];
+  readonly issues?: readonly unknown[];
+  /** Whether every answer is a `304 Not Modified`. */
+  readonly notModified?: boolean;
+}
+
+/**
+ * The answer a fake GitHub gives a repository read's request on `path`,
+ * from `held`; null for a path a repository read does not ask.
+ */
+export function repositoryAnswer(
+  path: string,
+  held: FakeRepository,
+): OutboundOutcome<OutboundAnswer> | null {
+  const notModified = held.notModified ?? false;
+  const answer = (body: unknown) =>
+    ok({ status: notModified ? 304 : 200, body, notModified });
+  if (/^\/repos\/[^/]+\/[^/?]+$/u.test(path))
+    return answer({ default_branch: "main", full_name: "owner/project" });
+  if (path.includes("/issues?state=open")) return answer(held.issues ?? []);
+  if (path.includes("/pulls?state=closed")) return answer(held.closed ?? []);
+  if (path.includes("/pulls?state=open")) return answer(held.open ?? []);
+  return null;
 }

@@ -18,6 +18,7 @@ import {
 import {
   asObject,
   CREDENTIAL_MS,
+  DRIVE_POLLS_CAPABILITY,
   readHello,
   readReport,
   REPORT_BYTES,
@@ -50,12 +51,16 @@ interface HostOptions {
   readonly ports: HostPorts;
   readonly identity: HostIdentity;
   readonly releaseAt: number;
-  readonly readWorld?: (
-    context: UnitContext,
-    auth: Authorized,
-    body: Record<string, unknown>,
-  ) => Answer;
+  readonly readWorld?: HostCall;
+  /** The change feed (`changes.ts`), which the watch credential may call too. */
+  readonly changes?: HostCall;
 }
+
+type HostCall = (
+  context: UnitContext,
+  auth: Authorized,
+  body: Record<string, unknown>,
+) => Answer;
 
 interface AuthContext extends HostOptions {
   readonly context: UnitContext;
@@ -75,6 +80,7 @@ async function hello({
   bearer,
   body,
   readWorld,
+  changes,
 }: AuthContext): Answer {
   const value = readHello(body);
   if (!value)
@@ -102,7 +108,12 @@ async function hello({
   if (!checkpoint.ok) return checkpoint;
   const result = {
     host: auth.host,
-    capabilities: ["report-v1", ...(readWorld ? ["read-v1"] : [])],
+    capabilities: [
+      "report-v1",
+      DRIVE_POLLS_CAPABILITY,
+      ...(readWorld ? ["read-v1"] : []),
+      ...(changes ? ["changes-v1"] : []),
+    ],
     repositories: value.repositories.filter((repo) =>
       auth.scope.repositories.includes(repo),
     ),
@@ -189,9 +200,14 @@ async function authenticate(
     : presented;
 }
 
+/**
+ * A host call behind the host credential; `watch` lets the watch
+ * credential call it too, which every call but `changes` refuses.
+ */
 function wrapHost(
   options: HostOptions,
   handler: (input: AuthContext) => Answer,
+  watch = false,
 ): RequestHandler {
   return async (context, request) => {
     if (request.method !== "POST")
@@ -212,7 +228,8 @@ function wrapHost(
       request.receivedAt,
     );
     if (!auth.ok) return auth;
-    if (auth.value?.kind !== "host")
+    const kind = auth.value?.kind;
+    if (!auth.value || !(kind === "host" || (watch && kind === "watch")))
       return ok(codedResponse(401, "invalid-credential", AUTH_FAILURE));
     const body = bodyOf(request);
     if (!body)
@@ -268,12 +285,21 @@ export function hostRoutes(
     ["hello", wrapHost(options, hello)],
     ["report", wrapHost(options, report)],
   ]);
-  const { readWorld } = options;
+  const { readWorld, changes } = options;
   if (readWorld)
     routes.set(
       "read",
       wrapHost(options, ({ context, auth, body }) =>
         readWorld(context, auth, body),
+      ),
+    );
+  if (changes)
+    routes.set(
+      "changes",
+      wrapHost(
+        options,
+        ({ context, auth, body }) => changes(context, auth, body),
+        true,
       ),
     );
   return routes;

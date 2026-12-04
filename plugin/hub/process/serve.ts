@@ -18,6 +18,8 @@ import { systemClock } from "../../shared/clock.ts";
 import { type DropReporter, reportDroppedWith } from "../../shared/dropped.ts";
 import { attempt, failed, ok, type Outcome } from "../../shared/outcome.ts";
 import { currentIso } from "../../shared/time.ts";
+import { signalingStorage } from "../core/change-wait.ts";
+import { hostChanges } from "../core/changes.ts";
 import { loadIdentity } from "../core/host-enrollment.ts";
 import { hostRoutes } from "../core/host-routes.ts";
 import { hostWorldReader } from "../core/world-host-read.ts";
@@ -42,7 +44,8 @@ import { createStorage } from "../storage/storage.ts";
 import { JOB_NAMES } from "./jobs.ts";
 import type { BoundListener } from "./listeners.ts";
 import { dropReporter, processObservability } from "./observability.ts";
-import { HUB_JOBS, workerRunner } from "./runner.ts";
+import { HUB_JOBS } from "./runner.ts";
+import { wakingWorker } from "./changes.ts";
 import { type ProcessScheduling, processScheduling } from "./scheduling.ts";
 import { processServing } from "./serving.ts";
 import {
@@ -244,15 +247,21 @@ export async function startHub(
       ? {}
       : { linearTokenFile: linear.tokenFile }),
   };
-  const runner = workerRunner(file, jobs.module, {
-    ...outboundSetup,
-    linearQueues: linear?.queues ?? [],
-  });
+  const { changes, runner } = wakingWorker(
+    { clock: systemClock },
+    file,
+    jobs.module,
+    {
+      ...outboundSetup,
+      linearQueues: linear?.queues ?? [],
+    },
+  );
   const observability = options.observability ?? processObservability();
   const base = {
-    storage: createStorage(sqlite.db, sqlite),
+    storage: signalingStorage(createStorage(sqlite.db, sqlite), changes),
     clock: systemClock,
     observability,
+    changes,
   };
   const identity = await runUnit(
     base,
@@ -315,6 +324,7 @@ export async function startHub(
         ports,
         worldReader(ports, settings.webhookSources.linear?.queues ?? []),
       ),
+      changes: hostChanges({ ports, identity: identity.value }),
     }),
   };
   return listen(ports, {

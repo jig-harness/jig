@@ -6,7 +6,7 @@ import {
 } from "../../shared/outbound/failure.ts";
 import { hostJson } from "./host-enrollment.ts";
 import type { Authorized } from "./host-operations.ts";
-import { asObject } from "./host-wire.ts";
+import { asObject, scopeCovers } from "./host-wire.ts";
 import { readInFlightRead } from "./operations.ts";
 import {
   DIRECTORY_PARTITION,
@@ -20,6 +20,7 @@ import type { HubResponse } from "./serving.ts";
 import type { UnitContext } from "./unit.ts";
 import { linearIssueId } from "./world-facts.ts";
 import {
+  githubIssueTarget,
   issueTarget,
   queueTarget,
   readWorldTargets,
@@ -66,6 +67,26 @@ function linearTargetOf(input: Record<string, unknown>): ReadTarget | null {
     : { ...base, target: issueTarget(canonical) };
 }
 
+/** The positive whole number `value` is, or null. */
+const numbered = (value: unknown): number | null =>
+  typeof value === "number" && Number.isSafeInteger(value) && value > 0
+    ? value
+    : null;
+
+/** A target of the repository partition `partition`: the repository, a pull request or a GitHub issue. */
+function repositoryTargetOf(
+  input: Record<string, unknown>,
+  partition: string,
+): ReadTarget | null {
+  if (input.kind === "repo") return { partition, target: "repo", kind: "repo" };
+  if (input.kind !== "pull" && input.kind !== "issue") return null;
+  const number = numbered(input[input.kind]);
+  if (number === null) return null;
+  return input.kind === "pull"
+    ? { partition, target: `pull:${number}`, kind: "pull" }
+    : { partition, target: githubIssueTarget(number), kind: "issue" };
+}
+
 function targetOf(value: unknown): ReadTarget | null {
   const input = asObject(value);
   if (!input) return null;
@@ -73,23 +94,13 @@ function targetOf(value: unknown): ReadTarget | null {
     return linearTargetOf(input);
   if (typeof input.repository !== "string") return null;
   const partition = repositoryPartition(input.repository.toLowerCase());
-  if (!parsePartition(partition).ok) return null;
-  if (input.kind === "repo") return { partition, target: "repo", kind: "repo" };
-  const pull = input.pull;
-  return input.kind === "pull" &&
-    typeof pull === "number" &&
-    Number.isSafeInteger(pull) &&
-    pull > 0
-    ? { partition, target: `pull:${pull}`, kind: "pull" }
+  return parsePartition(partition).ok
+    ? repositoryTargetOf(input, partition)
     : null;
 }
 
 function allowed(target: ReadTarget, auth: Authorized): boolean {
-  const partition = parsePartition(target.partition);
-  if (!partition.ok) return false;
-  return partition.value.kind === "repository"
-    ? auth.scope.repositories.includes(partition.value.repository)
-    : auth.scope.queues.some((queue) => queue.toUpperCase() === target.queue);
+  return scopeCovers(auth.scope, target.partition, target.queue);
 }
 
 function visible(
@@ -318,7 +329,7 @@ export function hostWorldReader(ports: ReadPorts, reader: WorldReader) {
           codedResponse(
             400,
             "invalid-target",
-            "read targets must name a repository, pull request, Linear queue or Linear issue",
+            "read targets must name a repository, pull request, GitHub issue, Linear queue or Linear issue",
           ),
         );
       if (!allowed(target, auth))

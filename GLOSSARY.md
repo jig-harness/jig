@@ -3092,6 +3092,27 @@ make, use the entry's term instead.
   the forge. It
   carries no facts. Not the *source feed*, which serves records to a
   dashboard. See [design/control-plane.md](design/control-plane.md#the-change-feed).
+- **Long poll** — a web request the server holds open until it has
+  something to answer or a time limit passes, then answers; the client sends
+  the next one at once. It waits for news without polling and passes every
+  proxy and *tunnel*, which is why the *change feed* uses it.
+- **Change log** — the *hub*'s record, per partition, of each time a
+  target's version grew and which kinds moved, numbered in order. The
+  *change feed* answers from it; it keeps 24 hours, so a subscriber away
+  longer is asked to *resync*.
+- **Cursor** — the token a *change feed* answer hands its subscriber,
+  saying how far into each *change log* it has read and what it subscribed
+  to. The subscriber sends it back unread on its next call; the hub signs
+  it, so it cannot be forged or used by another host.
+- **Resynchronization (resync)** — what the *change feed* asks of a
+  subscriber whose cursor cannot say everything that moved: a first call, a
+  cursor that expired, or a subscription the cursor did not cover yet. The
+  subscriber treats each target named as moved in every kind once and reads
+  it, then carries on from the fresh cursor.
+- **Watch credential** — the second credential a host receives when it
+  enrolls in a *hub*, beside its own. It can wait on the *change feed* within
+  the host's scope and do nothing else, so a session that holds it can
+  neither report, claim nor read for its host.
 - **Ed25519** — a public-key signature system. The hub signs its replies with
   its private key and hosts pin and verify its public-key fingerprint at
   enrollment.

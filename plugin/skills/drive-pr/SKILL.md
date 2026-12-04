@@ -515,7 +515,7 @@ its ten-second idle cadence, as does the provisional-decision sweep. A
 complete round-boundary takeover read defers the next to the first checkpoint
 at least sixty seconds later. An unread listing is retried at the next
 checkpoint, and the driver log names why it was rejected once per run of
-rejections for the same reason. The pre-pass and ledger-write claim checks still read fresh.
+rejections for the same reason. The pre-pass and ledger-write claim checks are not paced: each reads the listing again, revalidated page by page.
 These are scheduling bounds: an
 in-flight helper adds its configured deadline and a GitHub rate-limit hold
 remains authoritative. Age and witness expiry force fresh evidence before
@@ -2123,6 +2123,8 @@ read it as what to expect after the push rather than as permission to start.
 double the spacing up to `review.reviewer_poll_max_seconds` (default 300
 seconds). A completed neutral check titled `Review did not complete` with
 no review of the current head ends the wait with `REVIEWER_FAILED`.
+
+**On a host enrolled in a hub (`hub` in the machine file), the wait holds on the hub's change feed**: no forge call until the pull request moves or the wait reaches `review.reviewer_poll_max_seconds`, then the moved kinds' detectors where the waiting cache can reuse the report it held, a full read otherwise; a failed call polls one `--interval` later, as without a hub.
 
 **Unchanged waiting polls use conditional REST detectors.**
 `evaluate()` reuses only an `AWAITING_REVIEWER` observation with a reviewer
@@ -4352,8 +4354,13 @@ review comments, check runs, commit statuses, workflow runs) go through
 `lib/paged-read.ts`: within one `evaluate()` every reader shares one reading
 per resource, and across evaluations each page is asked again with its ETag,
 so an unchanged pull request costs `304`s; any failure reads the resource
-whole. A read that guards a write, a resolve, a ledger write, a CI-green
-proof or an announcement reads it whole with its own call (`fresh`).
+whole. A read that guards a write, a resolve, a ledger write or an
+announcement (the ledger's comment listing, the re-arm read of a person's
+answers, the summary-findings marker check) never takes that shared reading:
+it walks the pages itself, each asked with its kept ETag (`guarding`), so
+what it authorizes rests on GitHub's `304` or `200` in that call. The
+check-run, status and workflow-run listings behind a CI-green proof are read
+whole with no validator (`fresh`).
 
 **The pass itself is bounded too.** Every other stop in this loop fires only
 *between* rounds (`--max-rounds`, the stall streak — [`STALLED`](../../protocol/drive-exits.md), which counts

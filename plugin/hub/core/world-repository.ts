@@ -1,0 +1,335 @@
+/**
+ * The repository facts the hub's copy keeps beside a repository's open
+ * pull requests: what the dispatcher's observe phase reads of the
+ * repository itself (its name and default branch), its open GitHub issues
+ * for a queue kept on GitHub Issues, and its recent merges, whose comments
+ * carry the follow-up markers. Each read here is a conditional REST read
+ * through the governed outbound port; an answer GitHub gives as
+ * `304 Not Modified` costs no request of the primary rate limit.
+ *
+ * The configuration file on the default branch is not kept: reading a
+ * file needs the Contents permission, which the hub's GitHub App is never
+ * given, so the dispatcher reads it itself.
+ *
+ * | Read | Requests | GraphQL points |
+ * | --- | --- | --- |
+ * | The repository (`GET /repos/{r}`) | 1 | 0 |
+ * | Its open issues and pull requests, 100 a page | 1 a page, at most 3 | 0 |
+ * | Its recently updated closed pull requests, through the retention boundary | 1 a page, at most 3 | 0 |
+ * | One GitHub issue (`GET /repos/{r}/issues/{n}`) | 1 | 0 |
+ */
+import { ok } from "../../shared/outcome.ts";
+import { outboundFailure } from "../../shared/outbound/failure.ts";
+import type { OutboundAnswer, OutboundOutcome } from "./outbound.ts";
+import type { UnitContext } from "./unit.ts";
+import { RETENTION } from "./trimming.ts";
+import {
+  githubIssueWrite,
+  pullWrite,
+  record,
+  sourceVersion,
+} from "./world-facts.ts";
+import {
+  githubIssueTarget,
+  type FactWrite,
+  type TargetWrite,
+} from "./world-operations.ts";
+
+/** How many pages of open issues a repository read lists before it stops holding them. */
+const ISSUE_PAGES = 3;
+
+/** The REST reads a repository read goes through, from the world reader. */
+export interface RepositoryReads {
+  rest(
+    context: UnitContext,
+    repository: string,
+    path: string,
+  ): Promise<OutboundOutcome<OutboundAnswer>>;
+  pages(
+    context: UnitContext,
+    repository: string,
+    first: string,
+    wrapper?: string,
+    most?: number,
+    stopAfter?: (item: unknown) => boolean,
+  ): Promise<OutboundOutcome<{ items: unknown[]; notModified: boolean }>>;
+}
+
+const invalid = (reason: string) => ({
+  ok: false as const,
+  failure: outboundFailure("invalid", reason),
+});
+
+/** The repository's own facts: `slug`, its name, and `defaultBranch`. */
+async function ownFacts(
+  reads: RepositoryReads,
+  context: UnitContext,
+  repository: string,
+  version: number,
+): Promise<OutboundOutcome<{ facts: FactWrite[]; notModified: boolean }>> {
+  const answer = await reads.rest(context, repository, `/repos/${repository}`);
+  if (!answer.ok) return answer;
+  const body = record(answer.value.body);
+  const branch = body?.default_branch;
+  const slug = body?.full_name;
+  if (typeof branch !== "string" || typeof slug !== "string")
+    return invalid("the hub's repository answer lacks its default branch");
+  return ok({
+    facts: [
+      { fact: "slug", value: slug, version },
+      { fact: "defaultBranch", value: branch, version },
+    ],
+    notModified: answer.value.notModified,
+  });
+}
+
+/** A write for each issue of a listing, pull requests left out, and their numbers. */
+function issueWrites(
+  items: readonly unknown[],
+): OutboundOutcome<{ writes: TargetWrite[]; numbers: number[] }> {
+  const writes: TargetWrite[] = [];
+  const numbers: number[] = [];
+  for (const item of items) {
+    const issue = record(item);
+    if (issue === null || record(issue.pull_request) !== null) continue;
+    const number = issue.number;
+    const write =
+      typeof number === "number" && Number.isSafeInteger(number)
+        ? githubIssueWrite(githubIssueTarget(number), issue)
+        : null;
+    if (write === null)
+      return invalid(
+        "the hub's issue page contains an issue without its number or version",
+      );
+    writes.push(write);
+    numbers.push(number as number);
+  }
+  return ok({ writes, numbers });
+}
+
+/**
+ * The repository's open issues, pull requests left out: an `issue:<n>`
+ * write for each and the `openIssues` fact listing them. GitHub's issue
+ * listing names open pull requests too, so a repository whose open issues
+ * and pull requests together pass `ISSUE_PAGES` pages holds `openIssues`
+ * as null, which tells a reader the hub does not hold its queue.
+ */
+async function openIssues(
+  reads: RepositoryReads,
+  context: UnitContext,
+  repository: string,
+  version: number,
+): Promise<Listing> {
+  const listed = await reads.pages(
+    context,
+    repository,
+    `/repos/${repository}/issues?state=open&per_page=100`,
+    undefined,
+    ISSUE_PAGES,
+  );
+  if (!listed.ok && listed.failure.code === "too-costly")
+    return ok({
+      fact: { fact: "openIssues", value: null, version },
+      writes: [],
+      notModified: false,
+    });
+  if (!listed.ok) return listed;
+  const issues = issueWrites(listed.value.items);
+  if (!issues.ok) return issues;
+  const { writes, numbers } = issues.value;
+  return ok({
+    fact: {
+      fact: "openIssues",
+      value: numbers.sort((a, b) => a - b),
+      version,
+    },
+    writes,
+    notModified: listed.value.notModified,
+  });
+}
+
+/**
+ * The pull requests merged among the recently updated closed ones, and
+ * merged inside the closed-work retention (`RETENTION.closedWorkFacts`): a
+ * write for each, marked to be read when first discovered so its comments
+ * (and the follow-up markers in them) are held, and the `recentMerges`
+ * fact listing them. A merge older than the retention is left out: the
+ * trimming job would delete its target again, and each sweep would
+ * re-create and re-read it.
+ */
+async function recentMerges(
+  reads: RepositoryReads,
+  context: UnitContext,
+  repository: string,
+  version: number,
+): Promise<Listing> {
+  const since = version - RETENTION.closedWorkFacts;
+  const answer = await reads.pages(
+    context,
+    repository,
+    `/repos/${repository}/pulls?state=closed&sort=updated&direction=desc&per_page=100`,
+    undefined,
+    ISSUE_PAGES,
+    (item) => {
+      const pull = record(item);
+      const updatedAt = sourceVersion(pull?.updated_at);
+      return updatedAt !== null && updatedAt < since;
+    },
+  );
+  if (!answer.ok) return answer;
+  const writes: TargetWrite[] = [];
+  const numbers: number[] = [];
+  for (const item of answer.value.items) {
+    const pull = record(item);
+    const number = pull?.number;
+    const mergedAt = sourceVersion(pull?.merged_at);
+    if (mergedAt === null || mergedAt < since) continue;
+    if (
+      typeof number !== "number" ||
+      !Number.isSafeInteger(number) ||
+      number < 1
+    )
+      return invalid("the hub's closed pull request page lacks a number");
+    const write = pullWrite(`pull:${number}`, pull);
+    if (write === null)
+      return invalid("the hub's closed pull request page lacks a version");
+    writes.push({ ...write, markOnHeadChange: "discovered" });
+    numbers.push(number);
+  }
+  return ok({
+    fact: {
+      fact: "recentMerges",
+      value: numbers.sort((a, b) => a - b),
+      version,
+    },
+    writes,
+    notModified: answer.value.notModified,
+  });
+}
+
+/** One listing of a repository read: its fact and the writes of what it lists. */
+type Listing = OutboundOutcome<{
+  fact: FactWrite;
+  writes: TargetWrite[];
+  notModified: boolean;
+}>;
+
+/**
+ * A listing as the repository read keeps it: a failed one holds its fact
+ * as null, which tells a reader the hub does not hold it, so the rest of
+ * the read stands; a rate limit or a refused credential still fails the
+ * read, which waits before it asks again.
+ */
+function heldListing(listing: Listing, fact: string, version: number): Listing {
+  // A malformed response is not a temporary absence of an inventory.  Keep
+  // it observable so a schema change cannot quietly erase a queue.
+  if (!listing.ok && listing.failure.code === "invalid") return listing;
+  if (
+    listing.ok ||
+    listing.failure.code === "rate-limited" ||
+    listing.failure.code === "unauthorized"
+  )
+    return listing;
+  return ok({
+    fact: { fact, value: null, version },
+    writes: [],
+    notModified: false,
+  });
+}
+
+/** What a repository read adds beside its open pull requests: the repository's facts and the writes of its issues and merges. */
+export async function repositoryExtras(
+  reads: RepositoryReads,
+  context: UnitContext,
+  repository: string,
+  version: number,
+): Promise<
+  OutboundOutcome<{
+    facts: FactWrite[];
+    writes: TargetWrite[];
+    notModified: boolean;
+  }>
+> {
+  const own = await ownFacts(reads, context, repository, version);
+  if (!own.ok) return own;
+  const issues = heldListing(
+    await openIssues(reads, context, repository, version),
+    "openIssues",
+    version,
+  );
+  if (!issues.ok) return issues;
+  const merges = heldListing(
+    await recentMerges(reads, context, repository, version),
+    "recentMerges",
+    version,
+  );
+  if (!merges.ok) return merges;
+  return ok({
+    facts: [...own.value.facts, issues.value.fact, merges.value.fact],
+    writes: [...issues.value.writes, ...merges.value.writes],
+    notModified:
+      own.value.notModified &&
+      issues.value.notModified &&
+      merges.value.notModified,
+  });
+}
+
+/**
+ * Whether an issue answer names another issue than the one asked for.
+ * GitHub answers a transferred issue's old address with the issue where it
+ * now is, in another repository and under another number: the one asked
+ * for is gone from this repository. A malformed answer is not this case.
+ */
+function isAnotherIssue(
+  body: unknown,
+  repository: string,
+  number: number,
+): boolean {
+  const issue = record(body);
+  const url = issue?.repository_url;
+  return (
+    (typeof issue?.number === "number" && issue.number !== number) ||
+    (typeof url === "string" &&
+      !url.toLowerCase().endsWith(`/repos/${repository.toLowerCase()}`))
+  );
+}
+
+/** One GitHub issue read on its own: its facts, or closed when it is gone. */
+export async function readGitHubIssue(
+  reads: RepositoryReads,
+  context: UnitContext,
+  repository: string,
+  target: string,
+  version: number,
+): Promise<OutboundOutcome<{ writes: TargetWrite[]; notModified: boolean }>> {
+  const number = Number(/^issue:(\d+)$/.exec(target)?.[1]);
+  if (!Number.isSafeInteger(number) || number < 1)
+    return invalid("the hub's issue target is invalid");
+  // GitHub redirects renamed repositories. Resolve the requested spelling to
+  // its canonical identity before comparing a returned issue's repository.
+  const own = await ownFacts(reads, context, repository, version);
+  if (!own.ok) return own;
+  const canonical = own.value.facts.find((fact) => fact.fact === "slug")?.value;
+  if (typeof canonical !== "string")
+    return invalid("the hub's repository answer lacks its canonical name");
+  const answer = await reads.rest(
+    context,
+    repository,
+    `/repos/${repository}/issues/${number}`,
+  );
+  const gone =
+    (!answer.ok && answer.failure.code === "not-found") ||
+    (answer.ok && isAnotherIssue(answer.value.body, canonical, number));
+  if (gone)
+    return ok({
+      writes: [
+        { target, kind: "issue", facts: [], open: { value: false, version } },
+      ],
+      notModified: false,
+    });
+  if (!answer.ok) return answer;
+  const write = githubIssueWrite(target, answer.value.body);
+  return write === null
+    ? invalid("the hub's issue answer is a pull request or lacks its version")
+    : ok({ writes: [write], notModified: answer.value.notModified });
+}

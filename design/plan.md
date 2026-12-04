@@ -815,9 +815,7 @@ conditional requests, which counts drift; enrolled dispatchers read its
 world view and nothing else but a fence's read-back and the forge check,
 at use, of a fact that gates a write, and read for themselves when it does
 not answer; a change feed (a version per target and the kinds that moved)
-that dispatchers wait on instead of polling, and drive passes too if the
-measurement shows drive polling at 15% or more of the busiest shared
-credential's spend; hosts pin
+that dispatchers and drive passes wait on instead of polling; hosts pin
 the hub's identity at enrollment, keep their own credentials, and the hub
 hands out none. Then claims with leases in front of
 the forge and tracker claims, which stay the fences, so a silent host's

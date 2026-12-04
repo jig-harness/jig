@@ -77,6 +77,22 @@ function repository(value: unknown): value is string {
   );
 }
 
+/**
+ * Whether `scope` covers a target in `partition`: its repository's, or, in
+ * the directory, a tracker issue of `queue` (a team key, upper case).
+ */
+export function scopeCovers(
+  scope: HostScope,
+  partition: string,
+  queue: string | undefined,
+): boolean {
+  const parsed = parsePartition(partition);
+  if (!parsed.ok) return false;
+  return parsed.value.kind === "repository"
+    ? scope.repositories.includes(parsed.value.repository)
+    : scope.queues.some((name) => name.toUpperCase() === queue);
+}
+
 export function readScope(input: Record<string, unknown>): HostScope | null {
   const { repositories, queues } = input;
   if (
@@ -127,6 +143,14 @@ export function readHello(input: Record<string, unknown>): HelloRequest | null {
   return { ...scope, version, releaseAt, incarnation, capabilities };
 }
 
+/**
+ * The report kind that carries the polls a host's drive passes did not make
+ * while the change feed held their wait, one record per repository and day.
+ */
+export const DRIVE_POLLS_KIND = "drive-polls-saved";
+/** The capability a hub's `hello` answer names when it accepts that kind. */
+export const DRIVE_POLLS_CAPABILITY = "report-drive-polls-v1";
+
 const REPORT_KINDS = new Set([
   "line",
   "receipt",
@@ -135,6 +159,7 @@ const REPORT_KINDS = new Set([
   "pickup-progress",
   "drive-ledger",
   "correspondence",
+  DRIVE_POLLS_KIND,
 ]);
 
 function readRecord(value: unknown): ReportRecord | null {

@@ -275,8 +275,23 @@ test("a host enrolls by pinned identity, reports in scope, and backfills after e
       ...scope,
       knownIncarnation: false,
       acknowledgement: 0,
-      capabilities: ["report-v1", "read-v1"],
+      capabilities: [
+        "report-v1",
+        "report-drive-polls-v1",
+        "read-v1",
+        "changes-v1",
+      ],
     });
+    // The watch credential reaches the change feed, signed like every answer.
+    const watched = await call<{ cursor: string; resync: { code: string } }>(
+      host,
+      "changes",
+      { scope: true },
+      watchCredential,
+    );
+    expect(watched.status).toBe(200);
+    expect(watched.body.resync.code).toBe("first-call");
+    expect(typeof watched.body.cursor).toBe("string");
     const worldRead = {
       targets: [{ kind: "pull", repository: "acme/widgets", pull: 1 }],
       notOlderThan: 0,

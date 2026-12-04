@@ -156,7 +156,9 @@ function explainOf(statement: PreparedStatement) {
   const pieces = text.split("?");
   const chunks = [sql.raw(`EXPLAIN QUERY PLAN ${pieces[0] ?? ""}`)];
   params.forEach((param, index) => {
-    chunks.push(sql`${param}`, sql.raw(pieces[index + 1] ?? ""));
+    // A value bound when the statement is sent (a placeholder) is null here.
+    const value = typeof param === "object" && param !== null ? null : param;
+    chunks.push(sql`${value}`, sql.raw(pieces[index + 1] ?? ""));
   });
   return sql.join(chunks);
 }

@@ -215,8 +215,8 @@ function hostAnchors(host: HostEnvironment): Record<string, string> {
 }
 
 /**
- * The variables a launch on `configDir` sets: its name, the XDG directories
- * beneath it, the host's anchors, and `OPENCODE_DISABLE_CLAUDE_CODE_PROMPT=1`.
+ * Bootstrap processes get the account name and host anchors. The OpenCode
+ * stage also gets the account-scoped XDG directories and prompt isolation.
  * In OpenCode 2.x that flag skips all `CLAUDE.md` files (including repository
  * `CLAUDE.md` files when no `AGENTS.md` sits beside them), which is kept so
  * the host's `~/.claude/CLAUDE.md` (still read via `global.home`) never leaks
@@ -225,12 +225,15 @@ function hostAnchors(host: HostEnvironment): Record<string, string> {
 function accountVariables(
   configDir: string,
   host: HostEnvironment,
+  phase: "bootstrap" | "stage" = "stage",
 ): Record<string, string> {
-  const vars: Record<string, string> = { [OPENCODE_HOME]: configDir };
-  for (const { variable, sub } of XDG) vars[variable] = join(configDir, sub);
+  const vars = { [OPENCODE_HOME]: configDir, ...hostAnchors(host) };
+  if (phase === "bootstrap") return vars;
   return {
     ...vars,
-    ...hostAnchors(host),
+    ...Object.fromEntries(
+      XDG.map(({ variable, sub }) => [variable, join(configDir, sub)]),
+    ),
     OPENCODE_DISABLE_CLAUDE_CODE_PROMPT: "1",
   };
 }

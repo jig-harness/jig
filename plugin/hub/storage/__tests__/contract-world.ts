@@ -5,6 +5,7 @@
  * `storageContract` registers on every adapter.
  */
 import { describe, expect, test } from "bun:test";
+import { BUMP_SEARCHES } from "./contract-changes.ts";
 import { writeReport } from "../../core/host-operations.ts";
 import { trimExpired } from "../../core/operations.ts";
 import { hostPartition, repositoryPartition } from "../../core/partitions.ts";
@@ -66,9 +67,9 @@ export const WORLD_SAMPLES: Record<string, readonly WorldSample[]> = {
       applied: [{ source: "github", deliveryId: "d" }],
     },
     [
-      // Three flags, the placement read, three stamps, the mark and the
-      // placement a departure's listing row takes.
-      ...times(9, TARGET_KEY),
+      // The team before the write, three flags, the placement read, three
+      // stamps, the mark and the placement a departure's listing row takes.
+      ...times(10, TARGET_KEY),
       // The time a departure bounds the placement's return by.
       "world_facts USING INDEX sqlite_autoindex_world_facts_1 (partition=? AND target=? AND fact=?)",
       // The newest erased, the purge, the held facts and the replacement's
@@ -78,6 +79,7 @@ export const WORLD_SAMPLES: Record<string, readonly WorldSample[]> = {
       FACTS_KEY,
       "world_facts USING INDEX sqlite_autoindex_world_facts_1 (partition=? AND target=?)",
       "webhook_bodies USING INDEX sqlite_autoindex_webhook_bodies_1 (partition=? AND source=? AND delivery_id=?)",
+      ...BUMP_SEARCHES,
     ],
   ),
   readUnapplied: sample({ limit: 10 }, [
@@ -114,7 +116,8 @@ export const WORLD_SAMPLES: Record<string, readonly WorldSample[]> = {
       "hub_report_checkpoints EXISTS USING INDEX sqlite_autoindex_hub_report_checkpoints_1 (partition=? AND incarnation=?)",
     ],
   })),
-  removeUnswept: sample({ scope: "ENG", before: T0 }, [
+  removeUnswept: sample({ scope: "ENG", before: T0, now: T0 }, [
+    ...BUMP_SEARCHES,
     ...times(2, FACTS_KEY),
     ...times(
       3,
@@ -196,6 +199,7 @@ export function worldContract(
       expect(await write({ facts: [fact("state", "a", 3)] })).toEqual({
         changed: [],
         conflicts: [],
+        bumped: 0,
       });
       await write({ facts: [fact("state", "b", 2)] });
       expect((await held())?.facts.state).toMatchObject({
@@ -270,6 +274,7 @@ export function worldContract(
       expect(await write({ facts: [fact("check:a", "no", 2)] })).toEqual({
         changed: [],
         conflicts: ["pull:1"],
+        bumped: 0,
       });
       await write({ facts: [fact("check:a", "again", T0 + 40)] });
       expect((await held())?.facts["check:a"]?.value).toBe("again");
@@ -312,8 +317,12 @@ export function worldContract(
       await write(issue("linear:moved", "ENG", 2), { now: T0 + 20 });
       await write(issue("linear:new", "ENG", 1), { now: T0 + 20 });
       expect(
-        await run(removeUnswept, { scope: "ENG", before: T0 + 10 }),
-      ).toEqual({ removed: ["linear:gone"] });
+        await run(removeUnswept, {
+          scope: "ENG",
+          before: T0 + 10,
+          now: T0 + 1_000,
+        }),
+      ).toEqual({ removed: ["linear:gone"], bumped: 1 });
     });
 
     test("a sweep departure fences earlier in-queue deliveries", async () => {
@@ -328,7 +337,11 @@ export function worldContract(
         facts: [fact("title", title, version)],
       });
       await write(issue(T0, "Original"));
-      await run(removeUnswept, { scope: "ENG", before: T0 + 100 });
+      await run(removeUnswept, {
+        scope: "ENG",
+        before: T0 + 100,
+        now: T0 + 1_000,
+      });
       await write(issue(T0 + 50, "Delayed"), { now: T0 + 200 });
       expect(await held()).toMatchObject({ departed: true, facts: {} });
 
@@ -350,7 +363,7 @@ export function worldContract(
       await write(omitted, { now: T0 + 210, readAt: T0 + 200 });
       expect(
         await write({ facts: [fact("check:a", "late", T0 + 150)] }),
-      ).toEqual({ changed: [], conflicts: ["pull:1"] });
+      ).toEqual({ changed: [], conflicts: ["pull:1"], bumped: 0 });
       expect((await held())?.facts).toEqual({});
     });
 
@@ -363,6 +376,7 @@ export function worldContract(
       expect(await write({ facts: [fact("check:a", "late", 2)] })).toEqual({
         changed: [],
         conflicts: ["pull:1"],
+        bumped: 0,
       });
       await write(
         { facts: [fact("check:a", "older", 2)] },
@@ -417,8 +431,12 @@ export function worldContract(
       );
       await write({ ...only("marked"), mark: true }, later);
       expect(
-        await run(removeUnswept, { scope: "ENG", before: T0 + 10 }),
-      ).toEqual({ removed: ["linear:gone"] });
+        await run(removeUnswept, {
+          scope: "ENG",
+          before: T0 + 10,
+          now: T0 + 1_000,
+        }),
+      ).toEqual({ removed: ["linear:gone"], bumped: 1 });
     });
 
     test("a delivery older than a departure stays out after the issue returns", async () => {

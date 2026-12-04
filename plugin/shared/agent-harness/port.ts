@@ -86,12 +86,14 @@ export interface HarnessEnvironment {
   /**
    * The variables a launch on the account's directory `configDir` sets: the
    * directory variable, and for a harness that keeps its state in the XDG
-   * base directories, those directories beneath `configDir`, with what the
-   * pass's other programs need from `host` to keep finding the host's own.
+   * base directories, those directories beneath `configDir` for the stage.
+   * Bootstrap processes keep the host's XDG directories so they can run
+   * before the account directory has been claimed. Both get host anchors.
    */
   accountVariables(
     configDir: string,
     host: HostEnvironment,
+    phase?: "bootstrap" | "stage",
   ): Record<string, string>;
   /** Variables a launch of this harness removes, whatever the host set them to. */
   launchUnset: readonly string[];
