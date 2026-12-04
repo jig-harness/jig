@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import { ok } from "../../../shared/outcome.ts";
 import { outboundFailure } from "../../../shared/outbound/failure.ts";
+import { isoFromMs } from "../../../shared/time.ts";
 import type {
   OutboundAnswer,
   OutboundOutcome,
@@ -9,6 +10,7 @@ import type {
 import type { UnitContext } from "../unit.ts";
 import type { HeldTarget } from "../world-operations.ts";
 import { worldReader } from "../world-reader.ts";
+import { repositoryAnswer } from "./fake-ports.ts";
 
 const linearId = "01234567-89ab-cdef-0123-456789abcdef";
 const now = 1_800_000_000_000;
@@ -39,7 +41,12 @@ test("a repository read publishes its open inventory and seeds each pull target"
       outbound: {
         call: async (_context, request) => {
           calls.push(request);
-          return ok({ body: [pull], status: 304, notModified: true });
+          if (request.path.includes("/pulls?state=open"))
+            return ok({ body: [pull], status: 304, notModified: true });
+          return (
+            repositoryAnswer(request.path, { notModified: true }) ??
+            ok({ body: [], status: 304, notModified: true })
+          );
         },
       },
     },
@@ -51,22 +58,22 @@ test("a repository read publishes its open inventory and seeds each pull target"
     active: false,
     partition,
   });
-  expect(answer).toMatchObject({
-    ok: true,
-    value: {
-      notModified: true,
-      writes: [
-        {
-          target: "repo",
-          facts: [{ fact: "openPulls", value: [7], version: now }],
-        },
-        { target: "pull:7", driveLabel: { value: true } },
-      ],
-    },
+  expect(answer).toMatchObject({ ok: true, value: { notModified: true } });
+  if (!answer.ok) return;
+  const [repoWrite, pullWrite] = answer.value.writes;
+  expect(repoWrite?.target).toBe("repo");
+  expect(repoWrite?.facts).toContainEqual({
+    fact: "openPulls",
+    value: [7],
+    version: now,
   });
-  expect(calls).toMatchObject([
-    { method: "GET", repository, conditional: true },
-  ]);
+  expect(pullWrite).toMatchObject({
+    target: "pull:7",
+    driveLabel: { value: true },
+  });
+  expect(calls.every((call) => call.method === "GET" && call.conditional)).toBe(
+    true,
+  );
 });
 
 test("revalidates every REST resource and reads threads on every active pull refresh", async () => {
@@ -358,5 +365,347 @@ test("only the requested Linear UUID or an explicit absence can update the world
     value: {
       writes: [{ target: input.target, placement: { departed: true } }],
     },
+  });
+});
+
+test("a repository read keeps its name, default branch, open issues and recent merges", async () => {
+  const issue = {
+    number: 12,
+    title: "Queue item",
+    state: "open",
+    body: "Do the work",
+    created_at: at,
+    updated_at: at,
+    labels: [{ name: "ready" }],
+    assignees: [{ login: "someone" }],
+  };
+  const merged = {
+    ...pull,
+    number: 5,
+    state: "closed",
+    merged_at: at,
+    created_at: at,
+    base: { ref: "main", sha: "b".repeat(40) },
+  };
+  const unmerged = { ...pull, number: 6, state: "closed", merged_at: null };
+  // Merged before the closed-work retention: trimming would delete its
+  // target again, so a sweep neither writes nor lists it.
+  const longAgo = isoFromMs(now - 8 * 24 * 60 * 60 * 1000);
+  const oldMerge = { ...merged, number: 4, merged_at: longAgo };
+  const reader = worldReader(
+    {
+      clock: { now: () => now },
+      outbound: {
+        call: async (_context, request) =>
+          repositoryAnswer(request.path, {
+            open: [pull],
+            closed: [merged, unmerged, oldMerge],
+            // The issue listing names pull requests too; they are left out.
+            issues: [issue, { ...pull, pull_request: {} }],
+          }) ?? ok({ body: [], status: 200, notModified: false }),
+      },
+    },
+    [],
+  );
+  const answer = await reader.read(context, {
+    kind: "repo",
+    target: "repo",
+    active: false,
+    partition,
+  });
+  expect(answer.ok).toBe(true);
+  if (!answer.ok) return;
+  const byTarget = new Map(
+    answer.value.writes.map((write) => [write.target, write]),
+  );
+  const facts = Object.fromEntries(
+    (byTarget.get("repo")?.facts ?? []).map((fact) => [fact.fact, fact.value]),
+  );
+  expect(facts).toMatchObject({
+    openPulls: [7],
+    openIssues: [12],
+    recentMerges: [5],
+    defaultBranch: "main",
+    slug: "owner/project",
+  });
+  // The hub's App reads no file contents: the configuration is not kept.
+  expect(facts).not.toHaveProperty("config");
+  expect(byTarget.get("issue:12")).toMatchObject({
+    kind: "issue",
+    open: { value: true, version: now },
+  });
+  expect(byTarget.get("issue:12")?.facts).toContainEqual({
+    fact: "assignees",
+    value: ["someone"],
+    version: now,
+  });
+  expect(byTarget.get("pull:5")).toMatchObject({
+    open: { value: false },
+    markOnHeadChange: "discovered",
+  });
+  expect(byTarget.get("pull:5")?.facts).toContainEqual({
+    fact: "baseHead",
+    value: "b".repeat(40),
+    version: now,
+  });
+  expect(byTarget.has("pull:6")).toBe(false);
+  expect(byTarget.has("pull:4")).toBe(false);
+});
+
+test("a repository read stops closed-pull pagination at the retention boundary", async () => {
+  const calls: OutboundRequest[] = [];
+  const oldPull = {
+    ...pull,
+    number: 9,
+    state: "closed",
+    merged_at: isoFromMs(now - 8 * 24 * 60 * 60 * 1000),
+    updated_at: isoFromMs(now - 8 * 24 * 60 * 60 * 1000),
+  };
+  const reader = worldReader(
+    {
+      clock: { now: () => now },
+      outbound: {
+        call: async (_context, request) => {
+          calls.push(request);
+          if (request.path.includes("/pulls?state=closed"))
+            return ok({
+              body: [oldPull],
+              status: 200,
+              notModified: false,
+              next: "/repos/owner/project/pulls?state=closed&page=2",
+            });
+          return (
+            repositoryAnswer(request.path, { open: [pull], issues: [] }) ??
+            ok({ body: [], status: 200, notModified: false })
+          );
+        },
+      },
+    },
+    [],
+  );
+  const answer = await reader.read(context, {
+    kind: "repo",
+    target: "repo",
+    active: false,
+    partition,
+  });
+  expect(answer).toMatchObject({ ok: true });
+  expect(
+    calls.filter((request) => request.path.includes("/pulls?state=closed")),
+  ).toHaveLength(1);
+  if (!answer.ok) return;
+  const facts = Object.fromEntries(
+    (answer.value.writes[0]?.facts ?? []).map((fact) => [
+      fact.fact,
+      fact.value,
+    ]),
+  );
+  expect(facts.recentMerges).toEqual([]);
+});
+
+test("a pull request read keeps its conversation's comments", async () => {
+  const comment = {
+    id: 99,
+    body: "<!-- ledger -->",
+    user: { login: "bot" },
+    author_association: "MEMBER",
+    created_at: at,
+    updated_at: at,
+  };
+  const reader = worldReader(
+    {
+      clock: { now: () => now },
+      outbound: {
+        call: async (_context, request) => {
+          let body: unknown = [];
+          if (request.path.endsWith("/pulls/7")) body = pull;
+          if (request.path.includes("/labels?")) body = pull.labels;
+          if (request.path.includes("/check-runs?")) body = { check_runs: [] };
+          if (request.path.includes("/issues/7/comments?")) body = [comment];
+          return ok({ body, status: 200, notModified: false });
+        },
+      },
+    },
+    [],
+  );
+  const answer = await reader.read(context, {
+    partition,
+    target: "pull:7",
+    kind: "pull",
+    active: false,
+  });
+  expect(answer.ok).toBe(true);
+  if (!answer.ok) return;
+  const [write] = answer.value.writes;
+  expect(write?.replaces).toContain("comment:");
+  expect(write?.facts).toContainEqual({
+    fact: "comment:99",
+    value: {
+      author: "bot",
+      association: "MEMBER",
+      body: "<!-- ledger -->",
+      createdAt: at,
+      updatedAt: at,
+    },
+    version: now,
+  });
+});
+
+test("a pull request with more comments than the copy holds keeps none of them, and says so", async () => {
+  const comments = Array.from({ length: 500 }, (_, index) => ({
+    id: index + 1,
+    body: "noise",
+    user: { login: "bot" },
+    created_at: at,
+    updated_at: at,
+  }));
+  const reader = worldReader(
+    {
+      clock: { now: () => now },
+      outbound: {
+        call: async (_context, request) => {
+          let body: unknown = [];
+          if (request.path.endsWith("/pulls/7")) body = pull;
+          if (request.path.includes("/labels?")) body = pull.labels;
+          if (request.path.includes("/check-runs?")) body = { check_runs: [] };
+          if (request.path.includes("/issues/7/comments?")) body = comments;
+          return ok({ body, status: 200, notModified: false });
+        },
+      },
+    },
+    [],
+  );
+  const answer = await reader.read(context, {
+    partition,
+    target: "pull:7",
+    kind: "pull",
+    active: false,
+  });
+  expect(answer.ok).toBe(true);
+  if (!answer.ok) return;
+  const [write] = answer.value.writes;
+  expect(write?.replaces).toContain("comment:");
+  expect(
+    write?.facts.filter((fact) => fact.fact.startsWith("comment:")),
+  ).toEqual([]);
+  expect(write?.facts).toContainEqual({
+    fact: "commentsHeld",
+    value: false,
+    version: now,
+  });
+});
+
+test("an issue read answered with another repository's issue finds it gone", async () => {
+  const moved = {
+    number: 3,
+    title: "Moved",
+    state: "open",
+    body: "Elsewhere now",
+    created_at: at,
+    updated_at: at,
+    labels: [],
+    assignees: [],
+    repository_url: "https://api.github.com/repos/other/place",
+  };
+  let body: unknown = moved;
+  const reader = worldReader(
+    {
+      clock: { now: () => now },
+      outbound: {
+        call: async (_context, request) =>
+          request.path === `/repos/${repository}`
+            ? ok({
+                body: { full_name: repository, default_branch: "main" },
+                status: 200,
+                notModified: false,
+              })
+            : ok({ body, status: 200, notModified: false }),
+      },
+    },
+    [],
+  );
+  const input = {
+    partition,
+    target: "issue:12",
+    kind: "issue" as const,
+    active: false,
+  };
+  const gone = {
+    ok: true,
+    value: {
+      writes: [
+        { target: "issue:12", facts: [], open: { value: false, version: now } },
+      ],
+    },
+  };
+  expect(await reader.read(context, input)).toMatchObject(gone);
+  // The same number in another repository is another issue too.
+  body = { ...moved, number: 12 };
+  expect(await reader.read(context, input)).toMatchObject(gone);
+  body = {
+    ...moved,
+    number: 12,
+    repository_url: `https://api.github.com/repos/${repository}`,
+  };
+  expect(await reader.read(context, input)).toMatchObject({
+    ok: true,
+    value: { writes: [{ target: "issue:12", open: { value: true } }] },
+  });
+});
+
+test("a repository read whose closed or issue listing fails keeps its open pull requests and holds the listing as null", async () => {
+  let failing: { path: string; code: "server-fault" | "rate-limited" } = {
+    path: "/pulls?state=closed",
+    code: "server-fault",
+  };
+  const reader = worldReader(
+    {
+      clock: { now: () => now },
+      outbound: {
+        call: async (_context, request) =>
+          request.path.includes(failing.path)
+            ? { ok: false, failure: outboundFailure(failing.code, "down") }
+            : (repositoryAnswer(request.path, { open: [pull] }) ??
+              ok({ body: [], status: 200, notModified: false })),
+      },
+    },
+    [],
+  );
+  const input = {
+    kind: "repo" as const,
+    target: "repo",
+    active: false,
+    partition,
+  };
+  const facts = async () => {
+    const answer = await reader.read(context, input);
+    expect(answer.ok).toBe(true);
+    if (!answer.ok) return {};
+    expect(answer.value.writes.map((write) => write.target)).toContain(
+      "pull:7",
+    );
+    return Object.fromEntries(
+      (answer.value.writes[0]?.facts ?? []).map((fact) => [
+        fact.fact,
+        fact.value,
+      ]),
+    );
+  };
+  expect(await facts()).toMatchObject({
+    openPulls: [7],
+    openIssues: [],
+    recentMerges: null,
+  });
+  failing = { path: "/issues?state=open", code: "server-fault" };
+  expect(await facts()).toMatchObject({
+    openPulls: [7],
+    openIssues: null,
+    recentMerges: [],
+  });
+  // A rate limit still fails the read, which waits before it asks again.
+  failing = { path: "/issues?state=open", code: "rate-limited" };
+  expect(await reader.read(context, input)).toMatchObject({
+    ok: false,
+    failure: { code: "rate-limited" },
   });
 });

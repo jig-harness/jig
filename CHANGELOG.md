@@ -404,6 +404,21 @@ changes are marked **Breaking** and say what a consumer changes.
 - M0's skill-invocation fallback gate recognizes generated-file exemption banners
   within the first 5 lines after a leading frontmatter block of any length.
 
+## [0.364.0] - 2026-12-04
+
+### Added
+
+- The hub keeps more of what a dispatcher tick reads: each pull request's conversation comments, which carry the drive ledgers and follow-up markers, its creation time, author, body, base and head, and when it merged; and for each repository its name and default branch, its open GitHub issues, for a queue kept on GitHub Issues, and its recent merges. It keeps them from webhooks (`issue_comment` and `issues` included), the re-validation of active pull requests and the hourly sweep, and serves them over `POST /v1/read`, which also takes a GitHub issue as `{kind: "issue", repository, issue}`. The change feed versions GitHub issues as it does pull requests: a ledger comment moves its pull request's `comments`, a merge its `state`. The configuration file on the default branch stays a host's own read, since the hub's GitHub App has no Contents permission. [What each copy holds and what it costs](plugin/hub/README.md#what-runs).
+  **Consumer action:** none.
+- An enrolled host's tick reads which repository each checkout is through the hub when `hello` advertises `read-v1`, asking for a copy no older than its freshness class allows, all its checkouts in one read. A read the hub does not answer, or answers without a fresh enough copy, is made directly; a hub that fails mid-tick is not asked again in that tick, its receipt's hub note says since when and why, and the tick plans as it would have directly. The forge's pull requests and the tracker's queues are still read by the host itself.
+  **Consumer action:** none.
+
+## [0.363.1] - 2026-12-04
+
+### Fixed
+
+- A drive's reads of a pull request's conversation that guard a write (the drive ledger's listing, which a ledger write, the round-boundary takeover check, `drives.ts` stop and doctor and fleet health read; the re-arm read of a person's answers; the summary-findings marker check before a post) now ask each page with the ETag kept from its last reading instead of reading the whole listing unconditionally. A conversation nobody changed costs `304 Not Modified` answers, which GitHub does not charge against the REST core limit, so several drives on one account no longer spend its hourly window to zero. These reads still never take an evaluation's shared reading: each walks the pages itself, finds a page added after the last one, and reads the whole listing again when a page fails or a `304` has no kept page. A listing whose path names its repository is now kept under that repository, so a reader outside its checkout revalidates too. **Consumer action:** none.
+
 ## [0.363.0] - 2026-12-04
 
 ### Added
@@ -12883,7 +12898,9 @@ warns.**
 - First packaged release of the `resolve-review-comments` skill, installed per
   worktree from a pinned release.
 
-[Unreleased]: https://github.com/jig-harness/jig/compare/v0.363.0...HEAD
+[Unreleased]: https://github.com/jig-harness/jig/compare/v0.364.0...HEAD
+[0.364.0]: https://github.com/jig-harness/jig/compare/v0.363.1...v0.364.0
+[0.363.1]: https://github.com/jig-harness/jig/compare/v0.363.0...v0.363.1
 [0.363.0]: https://github.com/jig-harness/jig/compare/v0.362.2...v0.363.0
 [0.362.2]: https://github.com/jig-harness/jig/compare/v0.362.1...v0.362.2
 [0.362.1]: https://github.com/jig-harness/jig/compare/v0.362.0...v0.362.1

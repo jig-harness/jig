@@ -23,6 +23,7 @@ import {
   forgeLogin,
 } from "../../../../../shared/outbound/github-budget.ts";
 import { localWriter } from "../../../../../shared/records/writer.ts";
+import { ghObservedSlurp } from "../gh-conditional.ts";
 import { ghCall } from "../proc.ts";
 import {
   FORGE_BODY_LIMIT,
@@ -70,12 +71,41 @@ export async function forge(
   });
   if (stop !== undefined) signal?.removeEventListener("abort", stop);
   if (r.code === 0) return { ok: true, stdout: r.stdout };
-  const tail = r.stderr.trim().split("\n").at(-1) ?? "";
   return {
     ok: false,
-    why: `gh exited ${r.code}${tail === "" ? "" : `: ${tail}`}`,
+    why: exitWhy(r),
     ...(r.held !== undefined || r.spawnFailed ? { unsent: true } : {}),
   };
+}
+
+/** Why a forge call failed: its exit and last error line. */
+function exitWhy(r: { code: number; stderr: string }): string {
+  const tail = r.stderr.trim().split("\n").at(-1) ?? "";
+  return `gh exited ${r.code}${tail === "" ? "" : `: ${tail}`}`;
+}
+
+/**
+ * Every page of the pull request's comment listing, read as a guarding read
+ * (`../paged-read.ts`): never an evaluation's shared reading, each page asked
+ * with the ETag kept from its last reading, so a listing nobody changed costs
+ * `304`s and what it decides rests on what GitHub says now.
+ */
+async function commentListing(
+  pr: string,
+  repo = "{owner}/{repo}",
+  signal?: AbortSignal,
+): Promise<{ ok: true; stdout: string } | { ok: false; why: string }> {
+  const before = abortReason(signal);
+  if (before !== null) return { ok: false, why: before };
+  const r = await ghObservedSlurp(
+    `repos/${repo}/issues/${pr}/comments?per_page=100`,
+    { stderr: "pipe", guarding: true, ...(signal ? { signal } : {}) },
+  );
+  const after = abortReason(signal);
+  if (after !== null) return { ok: false, why: after };
+  return r.code === 0
+    ? { ok: true, stdout: r.stdout }
+    : { ok: false, why: exitWhy(r) };
 }
 
 /** `text` as JSON, or `undefined` when it is not. */
@@ -234,25 +264,15 @@ function forgeComments(pages: readonly unknown[][]): ForgeComment[] {
 /**
  * Every comment on the pull request, or why they could not be read. `repo`
  * (`owner/name`) names the repository; without it, the current directory's.
- * Read fresh, never an evaluation's shared reading (`../paged-read.ts`): it
- * decides whether a ledger comment is written or which one is edited.
+ * A guarding read (`commentListing`): it decides whether a ledger comment is
+ * written or which one is edited.
  */
 async function listComments(
   pr: string,
   repo = "{owner}/{repo}",
   signal?: AbortSignal,
 ): Promise<ForgeComment[] | string> {
-  const r = await forge(
-    [
-      "api",
-      "--paginate",
-      "--slurp",
-      `repos/${repo}/issues/${pr}/comments?per_page=100`,
-    ],
-    undefined,
-    undefined,
-    signal,
-  );
+  const r = await commentListing(pr, repo, signal);
   if (!r.ok) return r.why;
   const pages = commentPages(json(r.stdout, "the comment listing"));
   return typeof pages === "string" ? pages : forgeComments(pages);
@@ -291,12 +311,7 @@ export async function readCompleteLedgerSnapshot(
   pr: string,
   selfLogin: string | null,
 ): Promise<LedgerSnapshot | string> {
-  const r = await forge([
-    "api",
-    "--paginate",
-    "--slurp",
-    `repos/{owner}/{repo}/issues/${pr}/comments?per_page=100`,
-  ]);
+  const r = await commentListing(pr);
   if (!r.ok) return snapshotFromComments(r.why, selfLogin);
   const pages = commentPages(json(r.stdout, "the comment listing"));
   if (typeof pages === "string") return snapshotFromComments(pages, selfLogin);

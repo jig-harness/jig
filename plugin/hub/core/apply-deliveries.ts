@@ -19,6 +19,8 @@ import {
 import { APPLY_JOB } from "./webhooks.ts";
 import {
   checkFact,
+  commentFact,
+  githubIssueWrite,
   linearWrite,
   pullWrite,
   record,
@@ -28,10 +30,12 @@ import {
 } from "./world-facts.ts";
 import {
   type FactWrite,
+  githubIssueTarget,
   issueTarget,
   markByHead,
   pullsByHead,
   readUnapplied,
+  readWorldTargets,
   type TargetWrite,
   type UnappliedDelivery,
   writeWorld,
@@ -47,8 +51,10 @@ type ListPartitions = (
 ) => Outcome<readonly string[]>;
 
 /**
- * The kinds a delivery moves that the copy keeps no fact of, so no read
- * would find them: a comment's text, and a review comment's.
+ * The kinds a delivery moves when it names a pull request but carries no
+ * fact the copy can place (a comment whose body did not parse), or one the
+ * copy keeps no fact of (a review comment's text), so no read would find
+ * them.
  */
 const UNKEPT: Readonly<Record<string, readonly ChangeKind[]>> = {
   issue_comment: ["comments"],
@@ -103,8 +109,17 @@ function threadFact(payload: Payload): FactWrite | null {
   };
 }
 
-function pullFact(event: string, payload: Payload): FactWrite | null {
+function pullFact(
+  event: string,
+  payload: Payload,
+  receivedAt: number,
+): FactWrite | null {
   switch (event) {
+    case "issue_comment":
+      return commentFact(
+        payload.comment,
+        payload.action === "deleted" ? receivedAt : undefined,
+      );
     case "check_run":
       return checkFact(payload.check_run);
     case "status":
@@ -200,9 +215,112 @@ function deliveredPullFacts(delivery: UnappliedDelivery) {
   return {
     payload,
     pulls: hint?.pulls.map((number) => `pull:${number}`) ?? [],
-    fact: payload === null ? null : pullFact(event, payload),
+    fact:
+      payload === null ? null : pullFact(event, payload, delivery.receivedAt),
     head: hint?.head ?? null,
   };
+}
+
+/**
+ * An `issues` delivery about an issue that is not a pull request: its
+ * facts as a queue item, or a mark for a read when they do not place;
+ * null for any other delivery. A transferred issue is closed here as of
+ * the delivery: GitHub answers its old address with the issue in the
+ * repository it moved to, so a read could not find it gone.
+ */
+function githubIssueDelivery(delivery: UnappliedDelivery): TargetWrite | null {
+  if (delivery.event !== "issues" || delivery.body === null) return null;
+  const payload = parsePayload(delivery.body);
+  const issue = record(payload?.issue);
+  const number = issue?.number;
+  if (
+    issue === null ||
+    record(issue.pull_request) !== null ||
+    typeof number !== "number" ||
+    !Number.isSafeInteger(number) ||
+    number < 1
+  )
+    return null;
+  const target = githubIssueTarget(number);
+  if (payload?.action === "transferred")
+    return {
+      target,
+      kind: "issue",
+      facts: [
+        {
+          fact: "state",
+          value: "closed",
+          version: Math.max(
+            delivery.receivedAt,
+            sourceVersion(issue.updated_at) ?? 0,
+          ),
+        },
+      ],
+      open: {
+        value: false,
+        version: Math.max(
+          delivery.receivedAt,
+          sourceVersion(issue.updated_at) ?? 0,
+        ),
+      },
+    };
+  // A deleted issue is read again, which finds it gone.
+  return (
+    (payload?.action === "deleted"
+      ? null
+      : githubIssueWrite(target, issue)) ?? {
+      target,
+      kind: "issue",
+      facts: [],
+      mark: true,
+    }
+  );
+}
+
+/**
+ * A conversation comment's writes to the pull requests it names. A pull
+ * request whose copy holds none of its comments (`commentsHeld` false)
+ * takes no comment fact, only the move of its comments.
+ */
+async function commentWrites(
+  ports: HubPorts,
+  context: UnitContext,
+  partition: string,
+  pulls: readonly string[],
+  fact: FactWrite,
+  head: string | null,
+): Promise<Outcome<readonly TargetWrite[]>> {
+  const held = await ports.storage.run(context, partition, readWorldTargets, {
+    targets: pulls,
+  });
+  if (!held.ok) return held;
+  const unheld = new Set(
+    held.value
+      .filter((target) => target.facts.commentsHeld?.value === false)
+      .map((target) => target.target),
+  );
+  return ok(
+    pulls.map(
+      (target): TargetWrite =>
+        unheld.has(target)
+          ? { target, kind: "pull", facts: [], moved: ["comments"] }
+          : pullUpdate(target, fact, head),
+    ),
+  );
+}
+
+/** A delivery's writes to the pull requests it names. */
+function pullDeliveryWrites(
+  ports: HubPorts,
+  context: UnitContext,
+  partition: string,
+  event: string,
+  delivered: ReturnType<typeof deliveredPullFacts>,
+): Promise<Outcome<readonly TargetWrite[]>> | Outcome<readonly TargetWrite[]> {
+  const { payload, pulls, fact, head } = delivered;
+  return event === "issue_comment" && fact !== null
+    ? commentWrites(ports, context, partition, pulls, fact, head)
+    : ok(addressedPulls(pulls, event, payload, fact, head));
 }
 
 async function applyGitHub(
@@ -215,9 +333,10 @@ async function applyGitHub(
   const { event, reread } = delivery;
   const issueEvent = ISSUE_EVENTS.has(event);
   if (!reread && !issueEvent && !PULL_EVENTS.has(event)) return ok([]);
-  const { payload, pulls, fact, head } = deliveredPullFacts(delivery);
-  if (pulls.length > 0)
-    return ok(addressedPulls(pulls, event, payload, fact, head));
+  const delivered = deliveredPullFacts(delivery);
+  const { fact, head } = delivered;
+  if (delivered.pulls.length > 0)
+    return pullDeliveryWrites(ports, context, partition, event, delivered);
   if (issueEvent && !reread) return ok([]);
   const location = parsePartition(partition);
   if (!location.ok || location.value.kind !== "repository") return ok([]);
@@ -249,16 +368,27 @@ async function applyOne(
   // copy first, then acknowledge the original row if its partition differs.
   const world =
     delivery.source === "github" ? partition.toLowerCase() : partition;
+  const issue =
+    delivery.source === "github" ? githubIssueDelivery(delivery) : null;
   const writes =
     delivery.source === "linear"
       ? ok(applyLinear(delivery))
-      : await applyGitHub(ports, context, world, delivery, now);
+      : issue !== null
+        ? ok([issue])
+        : await applyGitHub(ports, context, world, delivery, now);
   if (!writes.ok) return writes;
+  // Issue deliveries can change the open-issue inventory. Mark the
+  // inventory in the same transaction so the authoritative refresh follows
+  // the event rather than waiting for the hourly sweep.
+  const inventoryWrite =
+    delivery.source === "github" && delivery.event === "issues"
+      ? [{ target: "repo", kind: "repo" as const, facts: [], mark: true }]
+      : [];
   const applied = [
     { source: delivery.source, deliveryId: delivery.deliveryId },
   ];
   const saved = await ports.storage.run(context, world, writeWorld, {
-    writes: writes.value,
+    writes: [...writes.value, ...inventoryWrite],
     now,
     read: null,
     applied: world === partition ? applied : [],

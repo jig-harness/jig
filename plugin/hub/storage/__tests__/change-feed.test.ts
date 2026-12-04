@@ -42,7 +42,11 @@ import { codedResponse } from "../../core/routes.ts";
 import type { HubResponse } from "../../core/serving.ts";
 import { runUnit } from "../../core/unit.ts";
 import { APPLY_JOB } from "../../core/webhooks.ts";
-import { type TargetWrite, writeWorld } from "../../core/world-operations.ts";
+import {
+  readWorldTargets,
+  type TargetWrite,
+  writeWorld,
+} from "../../core/world-operations.ts";
 import type { WorldReader } from "../../core/world-reader.ts";
 import { ACTIVE_INTERVAL_MS } from "../../core/world-refresh.ts";
 import {
@@ -577,4 +581,152 @@ test("a held call whose unit stops frees its slot", async () => {
     if (status === 429) await new Promise((resume) => setTimeout(resume, 10));
   }
   expect(status).toBe(200);
+});
+
+test("a GitHub Issues queue item, a drive ledger comment and a merge each bump a version the feed serves", async () => {
+  const harness: IntakeHarness = intakeHarness();
+  closers.push(() => harness.close());
+  const { ports, call, cursor } = await feed(harness.ports);
+  Object.assign(harness.ports, {
+    storage: ports.storage,
+    changes: ports.changes,
+  });
+  const apply = () =>
+    runUnit(ports, { name: "test:apply", timeoutMs: 30_000 }, (context) =>
+      applyHandler(ports, (_context, after) =>
+        ok([PARTITION].filter((name) => name > after)),
+      )(context, { job: APPLY_JOB, dueAt: ports.clock.now() }),
+    );
+  const iso = () => new Date(ports.clock.now()).toISOString();
+  let position = await cursor({ scope: true });
+  /** The changes the next held call answers once `deliver` was applied. */
+  const after = async (deliver: () => Promise<unknown>) => {
+    const waiting = call("changes", {
+      scope: true,
+      cursor: position,
+      holdMs: 20_000,
+    });
+    await deliver();
+    expect(await apply()).toEqual(ok(undefined));
+    const answer = await within(waiting, 5_000);
+    position = answer.body.cursor as string;
+    return answer.body.changes;
+  };
+
+  // An issue of a queue kept on GitHub Issues.
+  const queued = await after(() =>
+    harness.github(
+      {
+        action: "opened",
+        repository: { full_name: REPOSITORY },
+        issue: {
+          number: 12,
+          title: "Queue item",
+          state: "open",
+          body: "Do the work",
+          created_at: iso(),
+          updated_at: iso(),
+          labels: [{ name: "ready" }],
+          assignees: [],
+        },
+      },
+      "q1",
+      { event: "issues" },
+    ),
+  );
+  expect(queued).toEqual([
+    {
+      kind: "issue",
+      repository: REPOSITORY,
+      issue: 12,
+      version: 1,
+      kinds: ["labels", "state"],
+    },
+  ]);
+
+  // A drive ledger comment on an open pull request.
+  harness.ports.advance(1_000);
+  await after(() =>
+    harness.github(pullPayload(ports.clock.now(), "opened"), "p1", {
+      event: "pull_request",
+    }),
+  );
+  harness.ports.advance(1_000);
+  const ledger = await after(() =>
+    harness.github(
+      {
+        action: "created",
+        repository: { full_name: REPOSITORY },
+        issue: {
+          number: 7,
+          pull_request: { url: "https://example.invalid/pull/7" },
+        },
+        comment: {
+          id: 41,
+          body: "<!-- drive ledger -->",
+          user: { login: "driver" },
+          created_at: iso(),
+          updated_at: iso(),
+        },
+      },
+      "c1",
+      { event: "issue_comment" },
+    ),
+  );
+  expect(ledger).toEqual([
+    {
+      kind: "pull",
+      repository: REPOSITORY,
+      pull: 7,
+      version: 3,
+      kinds: ["comments"],
+    },
+  ]);
+
+  // The pull request merges.
+  harness.ports.advance(1_000);
+  const merge = pullPayload(ports.clock.now(), "closed");
+  const merged = await after(() =>
+    harness.github(
+      {
+        ...merge,
+        pull_request: {
+          ...merge.pull_request,
+          state: "closed",
+          merged: true,
+          merged_at: iso(),
+        },
+      },
+      "p2",
+      { event: "pull_request" },
+    ),
+  );
+  expect(merged).toEqual([
+    {
+      kind: "pull",
+      repository: REPOSITORY,
+      pull: 7,
+      version: 4,
+      kinds: ["state"],
+    },
+  ]);
+
+  // The comment kept is what a host's `read` of the pull request serves.
+  const held = await runUnit(
+    ports,
+    { name: "test:held", timeoutMs: 1_000 },
+    (context) =>
+      ports.storage.run(context, PARTITION, readWorldTargets, {
+        targets: ["pull:7", "issue:12"],
+      }),
+  );
+  expect(held.ok).toBe(true);
+  if (!held.ok) return;
+  const [pull, issue] = held.value;
+  expect(pull?.facts["comment:41"]?.value).toMatchObject({
+    author: "driver",
+    body: "<!-- drive ledger -->",
+  });
+  expect(pull?.facts.mergedAt?.value).toBeString();
+  expect(issue).toMatchObject({ kind: "issue", open: true });
 });

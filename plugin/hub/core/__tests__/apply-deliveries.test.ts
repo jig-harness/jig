@@ -14,6 +14,7 @@ import {
 import { worldReader } from "../world-reader.ts";
 import { refreshWorld } from "../world-refresh.ts";
 import { type IntakeHarness, intakeHarness } from "./webhook-harness.ts";
+import { repositoryAnswer } from "./fake-ports.ts";
 
 const REPO = repositoryPartition("acme/widgets");
 const HEAD = "a".repeat(40);
@@ -276,7 +277,8 @@ test("a check received before its pull is discovered schedules the detailed read
     {
       clock: ports.clock,
       outbound: {
-        call: async () =>
+        call: async (_context, request) =>
+          repositoryAnswer(request.path, { open: [header] }) ??
           ok({ status: 200, body: [header], notModified: false }),
       },
     },
@@ -512,4 +514,156 @@ test("a body a departure cleared before it was applied applies as nothing and is
       }),
     ),
   ).toEqual(ok(null));
+});
+
+function comment(at: number, action: string, body: string) {
+  return {
+    action,
+    repository: { full_name: "acme/widgets" },
+    issue: { number: 7, pull_request: { url: "https://example.invalid/7" } },
+    comment: {
+      id: 41,
+      body,
+      user: { login: "driver" },
+      created_at: iso(at),
+      updated_at: iso(at),
+    },
+  };
+}
+
+test("a pull request's comment is kept from its delivery, edited in place and cleared when deleted", async () => {
+  harness = intakeHarness();
+  const { ports } = harness;
+  const at = ports.clock.now();
+  const held = async () => {
+    const read = await world(REPO, ["pull:7"]);
+    return read.ok ? read.value[0]?.facts["comment:41"] : undefined;
+  };
+  await harness.github(comment(at, "created", "ledger v1"), "c1", {
+    event: "issue_comment",
+  });
+  expect(await apply()).toEqual(ok(undefined));
+  expect((await held())?.value).toMatchObject({ body: "ledger v1" });
+  ports.advance(1_000);
+  await harness.github(
+    comment(ports.clock.now(), "edited", "ledger v2"),
+    "c2",
+    { event: "issue_comment" },
+  );
+  expect(await apply()).toEqual(ok(undefined));
+  expect((await held())?.value).toMatchObject({ body: "ledger v2" });
+  ports.advance(1_000);
+  // A deletion carries the comment as it last was; it clears the fact all the same.
+  await harness.github(comment(at + 1_000, "deleted", "ledger v2"), "c3", {
+    event: "issue_comment",
+  });
+  expect(await apply()).toEqual(ok(undefined));
+  expect((await held())?.value).toBeNull();
+});
+
+test("a comment delivery adds no fact to a pull request whose copy holds none of its comments", async () => {
+  harness = intakeHarness();
+  const { ports } = harness;
+  const at = ports.clock.now();
+  const seeded = await runUnit(
+    ports,
+    { name: "test-seed", timeoutMs: 1000 },
+    (context) =>
+      ports.storage.run(context, REPO, writeWorld, {
+        now: at,
+        read: { at, swept: false },
+        applied: [],
+        writes: [
+          {
+            target: "pull:7",
+            kind: "pull",
+            facts: [{ fact: "commentsHeld", value: false, version: at }],
+            replaces: ["comment:"],
+          },
+        ],
+      }),
+  );
+  expect(seeded.ok).toBe(true);
+  ports.advance(1_000);
+  await harness.github(
+    comment(ports.clock.now(), "created", "ledger v1"),
+    "c1",
+    { event: "issue_comment" },
+  );
+  expect(await apply()).toEqual(ok(undefined));
+  const read = await world(REPO, ["pull:7"]);
+  expect(read.ok && read.value[0]?.facts["commentsHeld"]?.value).toBe(false);
+  expect(read.ok && read.value[0]?.facts["comment:41"]).toBeUndefined();
+});
+
+test("an issue that is not a pull request is kept as a GitHub issue, and a deleted one is marked to be read", async () => {
+  harness = intakeHarness();
+  const { ports } = harness;
+  const at = ports.clock.now();
+  const payload = (action: string) => ({
+    action,
+    repository: { full_name: "acme/widgets" },
+    issue: {
+      number: 12,
+      title: "Queue item",
+      state: "open",
+      body: "Do it",
+      created_at: iso(at),
+      updated_at: iso(at),
+      labels: [{ name: "ready" }],
+      assignees: [{ login: "someone" }],
+    },
+  });
+  await harness.github(payload("opened"), "i1", { event: "issues" });
+  expect(await apply()).toEqual(ok(undefined));
+  const opened = await world(REPO, ["issue:12"]);
+  expect(opened.ok && opened.value[0]).toMatchObject({
+    kind: "issue",
+    open: true,
+  });
+  expect(opened.ok && opened.value[0]?.facts.assignees?.value).toEqual([
+    "someone",
+  ]);
+  await harness.github(payload("deleted"), "i2", { event: "issues" });
+  expect(await apply()).toEqual(ok(undefined));
+  ports.advance(10_000);
+  const due = await runUnit(
+    ports,
+    { name: "test-due", timeoutMs: 1000 },
+    (context) =>
+      ports.storage.run(context, REPO, takeDueRead, {
+        now: ports.clock.now(),
+      }),
+  );
+  expect(due).toEqual(ok({ target: "issue:12", kind: "issue" }));
+});
+
+test("a transferred issue is closed by its delivery, without a read", async () => {
+  harness = intakeHarness();
+  const { ports } = harness;
+  const at = ports.clock.now();
+  const payload = (action: string) => ({
+    action,
+    repository: { full_name: "acme/widgets" },
+    issue: {
+      number: 12,
+      title: "Queue item",
+      state: "open",
+      body: "Do it",
+      created_at: iso(at),
+      updated_at: iso(at),
+      labels: [],
+      assignees: [],
+    },
+  });
+  await harness.github(payload("opened"), "t1", { event: "issues" });
+  expect(await apply()).toEqual(ok(undefined));
+  ports.advance(1_000);
+  await harness.github(payload("transferred"), "t2", { event: "issues" });
+  expect(await apply()).toEqual(ok(undefined));
+  const moved = await world(REPO, ["issue:12"]);
+  expect(moved.ok && moved.value[0]).toMatchObject({
+    kind: "issue",
+    open: false,
+  });
 });
