@@ -26,7 +26,19 @@ import { isRoutingVariable } from "./provider-environment.ts";
 import { isBlockedVariable } from "./runtime/process-environment.ts";
 
 /** The variables every credential command gets from the host, beside the ones `credential_env` names. */
-const BASE = ["PATH", "HOME", "USER", "LOGNAME", "LANG", "TMPDIR"];
+const BASE = [
+  "PATH",
+  "HOME",
+  "USER",
+  "LOGNAME",
+  "LANG",
+  "TMPDIR",
+  "XDG_CONFIG_HOME",
+  "XDG_DATA_HOME",
+  "XDG_STATE_HOME",
+  "XDG_CACHE_HOME",
+  "XDG_RUNTIME_DIR",
+];
 /** Windows' own names for the system and home directories. */
 const WINDOWS_BASE = ["SYSTEMROOT", "USERPROFILE", "APPDATA", "LOCALAPPDATA"];
 
