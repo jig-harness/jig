@@ -67,9 +67,9 @@ export const WORLD_SAMPLES: Record<string, readonly WorldSample[]> = {
       applied: [{ source: "github", deliveryId: "d" }],
     },
     [
-      // Three flags, the placement read, three stamps, the mark and the
-      // placement a departure's listing row takes.
-      ...times(9, TARGET_KEY),
+      // The team before the write, three flags, the placement read, three
+      // stamps, the mark and the placement a departure's listing row takes.
+      ...times(10, TARGET_KEY),
       // The time a departure bounds the placement's return by.
       "world_facts USING INDEX sqlite_autoindex_world_facts_1 (partition=? AND target=? AND fact=?)",
       // The newest erased, the purge, the held facts and the replacement's
@@ -116,7 +116,7 @@ export const WORLD_SAMPLES: Record<string, readonly WorldSample[]> = {
       "hub_report_checkpoints EXISTS USING INDEX sqlite_autoindex_hub_report_checkpoints_1 (partition=? AND incarnation=?)",
     ],
   })),
-  removeUnswept: sample({ scope: "ENG", before: T0 }, [
+  removeUnswept: sample({ scope: "ENG", before: T0, now: T0 }, [
     ...BUMP_SEARCHES,
     ...times(2, FACTS_KEY),
     ...times(
@@ -317,7 +317,11 @@ export function worldContract(
       await write(issue("linear:moved", "ENG", 2), { now: T0 + 20 });
       await write(issue("linear:new", "ENG", 1), { now: T0 + 20 });
       expect(
-        await run(removeUnswept, { scope: "ENG", before: T0 + 10 }),
+        await run(removeUnswept, {
+          scope: "ENG",
+          before: T0 + 10,
+          now: T0 + 1_000,
+        }),
       ).toEqual({ removed: ["linear:gone"], bumped: 1 });
     });
 
@@ -333,7 +337,11 @@ export function worldContract(
         facts: [fact("title", title, version)],
       });
       await write(issue(T0, "Original"));
-      await run(removeUnswept, { scope: "ENG", before: T0 + 100 });
+      await run(removeUnswept, {
+        scope: "ENG",
+        before: T0 + 100,
+        now: T0 + 1_000,
+      });
       await write(issue(T0 + 50, "Delayed"), { now: T0 + 200 });
       expect(await held()).toMatchObject({ departed: true, facts: {} });
 
@@ -423,7 +431,11 @@ export function worldContract(
       );
       await write({ ...only("marked"), mark: true }, later);
       expect(
-        await run(removeUnswept, { scope: "ENG", before: T0 + 10 }),
+        await run(removeUnswept, {
+          scope: "ENG",
+          before: T0 + 10,
+          now: T0 + 1_000,
+        }),
       ).toEqual({ removed: ["linear:gone"], bumped: 1 });
     });
 

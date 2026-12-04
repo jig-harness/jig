@@ -442,15 +442,17 @@ export const worldRates = sqliteTable(
 
 /**
  * Where a partition's change log stands: the last sequence number a bump
- * took, and when the log began (a partition begun again has another start,
- * which tells a cursor naming the old log apart). Created by the first
- * bump, never trimmed.
+ * took, the log's random id and when it began. A partition begun again (a
+ * purge, a restore from the enrollment backup) has another id, which tells
+ * a cursor naming the old log apart. Created by the first bump, never
+ * trimmed.
  */
 export const changeHeads = sqliteTable(
   "change_heads",
   {
     partition: text("partition").notNull(),
     seq: integer("seq").notNull(),
+    log: text("log").notNull(),
     startedAt: integer("started_at").notNull(),
   },
   (table) => [primaryKey({ columns: [table.partition] })],

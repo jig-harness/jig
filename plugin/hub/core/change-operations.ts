@@ -16,9 +16,12 @@ export interface ChangeHead {
   /** The last sequence number given; the log's numbers run 1, 2, … with no gap. */
   readonly seq: number;
   /**
-   * When this log began, epoch milliseconds. A partition purged and begun
-   * again has another, so a cursor that names the old log is told apart.
+   * The log's random id, given by its first bump. A partition purged and
+   * begun again, or rebuilt after a restore from the enrollment backup, has
+   * another, so a cursor that names the old log is told apart.
    */
+  readonly log: string;
+  /** When this log began, epoch milliseconds. */
   readonly startedAt: number;
 }
 
@@ -38,7 +41,8 @@ export interface ChangeRow {
  * oldest sequence number the log still keeps (null when it keeps none).
  * Read in that order, so every bump up to the head is among the rows a
  * filter lets through, and a bump trimmed before the rows were read shows
- * as a gap after `after`.
+ * as a gap after `after`. The trimming job trims a log only from its
+ * oldest bump on, so the oldest kept number is where every gap starts.
  */
 export const readChanges = operation<
   {

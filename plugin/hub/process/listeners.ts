@@ -122,6 +122,17 @@ function secretMatches(given: string | null, secret: string): boolean {
   return timingSafeEqual(digest(given), digest(secret));
 }
 
+/** How long a request to `path` may run: its long call's deadline, or the listener's. */
+function unitTimeout(
+  spec: Pick<ListenerSpec, "longCalls" | "timeoutMs">,
+  path: string,
+): number {
+  const long = Object.hasOwn(spec.longCalls ?? {}, path)
+    ? spec.longCalls?.[path]
+    : undefined;
+  return long ?? spec.timeoutMs ?? REQUEST_TIMEOUT_MS;
+}
+
 /** The fetch handler for one listener: each request one unit, its failure a coded answer. */
 function fetchHandler(
   ports: Pick<HubPorts, "clock" | "observability">,
@@ -166,13 +177,9 @@ function fetchHandler(
       ports,
       {
         name: `${spec.name}:${received.path}`,
-        timeoutMs:
-          (Object.hasOwn(spec.longCalls ?? {}, received.path)
-            ? spec.longCalls?.[received.path]
-            : undefined) ??
-          spec.timeoutMs ??
-          REQUEST_TIMEOUT_MS,
-        stop,
+        timeoutMs: unitTimeout(spec, received.path),
+        // A client that goes away stops its unit: a held call frees its slot.
+        stop: AbortSignal.any([stop, request.signal]),
       },
       (context) => spec.handler(context, received),
     );

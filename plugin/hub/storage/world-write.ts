@@ -432,6 +432,11 @@ function targetStatements(
       .onConflictDoNothing()
       .prepare(),
     flags: flagStatements(db, partition, write, read?.at ?? null),
+    team: db
+      .select({ scope: worldTargets.scope })
+      .from(worldTargets)
+      .where(ofTarget(partition, target))
+      .prepare(),
     placed: db
       .select({
         departed: worldTargets.departed,
@@ -654,14 +659,39 @@ function eraseFacts(statements: TargetStatements) {
   return { changed, written: false, conflict: false, stale: false };
 }
 
-/** Runs one target's write: which facts moved, and whether it met a conflict. */
+/**
+ * The team a tracker issue's placement moved it out of, when the write
+ * placed it in another: null when it stayed, departed or was not placed.
+ */
+function leftTeam(
+  before: string | null | undefined,
+  write: TargetWrite,
+  placed: boolean,
+): string | null {
+  const into = write.placement?.scope ?? null;
+  return placed && before != null && into !== null && into !== before
+    ? before
+    : null;
+}
+
+/**
+ * Runs one target's write: which facts moved, whether it met a conflict,
+ * and the team a placement moved a tracker issue out of.
+ */
 function runTarget(
   statements: TargetStatements,
   write: TargetWrite,
   readAt: number | null,
-): { changed: string[]; conflict: boolean } {
+): { changed: string[]; conflict: boolean; left: string | null } {
   statements.ensure.run();
+  const before = statements.team.all()[0]?.scope;
   const flagged = statements.flags.map((flag) => flag.all().length > 0);
+  // The placement's update, when the write has one, is the last flag.
+  const left = leftTeam(
+    before,
+    write,
+    write.placement !== undefined && flagged.at(-1) === true,
+  );
   const placed = statements.placed.all()[0];
   const result =
     placed?.departed === 1
@@ -683,7 +713,11 @@ function runTarget(
     },
     flagged.includes(true),
   );
-  return { changed: result.changed, conflict: result.conflict || unplaced };
+  return {
+    changed: result.changed,
+    conflict: result.conflict || unplaced,
+    left,
+  };
 }
 
 /** Stamps and marks a target as its facts' write came out. */
@@ -761,6 +795,7 @@ export const writeWorldImpl = implement(
         ...prepared.flatMap((s) =>
           [
             s.ensure,
+            s.team,
             ...s.flags,
             s.placed,
             s.erased,
@@ -790,7 +825,19 @@ export const writeWorldImpl = implement(
           if (result.conflict) conflicts.push(write.target);
           // The facts that moved, and what the write says moved that the
           // copy keeps no fact of, bump the target in the same transaction.
-          if (bumps.bump(write.target, movedKinds(result.changed, write.moved)))
+          // A tracker issue placed in another team moved its `state` for
+          // the hosts of both teams: the new one sees it arrive, the old
+          // one sees it go.
+          const moved = [
+            ...(write.moved ?? []),
+            ...(result.left === null ? [] : (["state"] as const)),
+          ];
+          const kinds = movedKinds(result.changed, moved);
+          if (bumps.bump(write.target, kinds)) bumped++;
+          if (
+            result.left !== null &&
+            bumps.bump(write.target, ["state"], result.left)
+          )
             bumped++;
         });
         for (const apply of applies) apply.run();

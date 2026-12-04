@@ -12,7 +12,7 @@ import {
   takeChangeHold,
   releaseChangeHold,
 } from "../../core/change-operations.ts";
-import { CHANGE_LOG_MS } from "../../core/change-request.ts";
+import { CHANGE_LOG_MS } from "../../core/change-cursor.ts";
 import { hostChanges } from "../../core/changes.ts";
 import { generateIdentity, openIdentity } from "../../core/host-crypto.ts";
 import type { Authorized } from "../../core/host-operations.ts";
@@ -30,11 +30,11 @@ import {
   writeWorld,
 } from "../../core/world-operations.ts";
 
-const REPOSITORY = "acme/widgets";
+export const REPOSITORY = "acme/widgets";
 const P = repositoryPartition(REPOSITORY);
 const HOST = hostPartition("sample-host");
-const T0 = 1_800_000_000_000;
-const ISSUE = "0f1f30f9-a264-448a-8bb4-d9bf9fad7a20";
+export const T0 = 1_800_000_000_000;
+export const ISSUE = "0f1f30f9-a264-448a-8bb4-d9bf9fad7a20";
 const OTHER_ISSUE = "72da581a-d860-4f71-801e-cb414c81e4fa";
 
 /** A sample input and the searches its query plan makes (`contract.ts`'s `Sample`). */
@@ -88,6 +88,7 @@ export const CHANGE_SAMPLES: Record<string, readonly ChangeSample[]> = {
 /** The bump's own searches inside every change that may bump: the head, and the target's team. */
 export const BUMP_SEARCHES = [
   HEAD_KEY,
+  HEAD_KEY,
   "world_targets USING INDEX sqlite_autoindex_world_targets_1 (partition=? AND target=?)",
 ];
 
@@ -96,9 +97,12 @@ export const CHANGE_TRIM_SAMPLES: readonly ChangeSample[] = [
   {
     partition: P,
     input: { table: "change_log", column: "at", before: T0, limit: 100 },
+    // The first row young enough to keep, then the rows before it, oldest
+    // first, each deleted by its key.
     searches: [
-      "change_log USING INDEX change_log_at (partition=? AND at<?)",
-      "change_log USING INTEGER PRIMARY KEY (rowid=?)",
+      "change_log USING INDEX change_log_at (partition=? AND at>?)",
+      "change_log USING INDEX sqlite_autoindex_change_log_1 (partition=? AND seq<?)",
+      "change_log USING INDEX sqlite_autoindex_change_log_1 (partition=? AND seq=?)",
     ],
   },
   {
@@ -116,7 +120,7 @@ export const CHANGE_TRIM_SAMPLES: readonly ChangeSample[] = [
   },
 ];
 
-function host(
+export function host(
   queues: readonly string[] = ["ENG"],
   id = "sample-host",
 ): Authorized {
@@ -141,7 +145,7 @@ function host(
   };
 }
 
-const pull = (
+export const pull = (
   number: number,
   facts: Record<string, string>,
   version: number,
@@ -155,7 +159,7 @@ const pull = (
   })),
 });
 
-const issue = (
+export const issue = (
   id: string,
   team: string,
   title: string,
@@ -167,7 +171,7 @@ const issue = (
   facts: [{ fact: "issue", value: { title }, version }],
 });
 
-interface Answer {
+export interface Answer {
   readonly status: number;
   readonly body: {
     cursor?: string | undefined;
@@ -183,67 +187,77 @@ interface Answer {
   };
 }
 
+/**
+ * One store for the change feed's tests: its operations, world writes and
+ * `changes` calls on a pinned clock, sealing cursors with `sealing` when
+ * given (two stores that share it hold the same hub's cursors).
+ */
+export async function changeStore(
+  store: () => { readonly storage: StoragePort },
+  sealing?: Awaited<ReturnType<typeof openIdentity>>,
+) {
+  const { storage } = store();
+  let now = T0;
+  const context = (): UnitContext => ({
+    unit: "test:changes",
+    signal: new AbortController().signal,
+    deadlineAt: now + 60_000,
+  });
+  const run = async <I, R>(
+    op: StorageOperation<I, R>,
+    input: I,
+    partition = P,
+  ): Promise<R> => {
+    const outcome = await storage.run(context(), partition, op, input);
+    if (!outcome.ok) throw new Error(JSON.stringify(outcome.failure));
+    return outcome.value;
+  };
+  const write = (writes: readonly TargetWrite[], partition = P) =>
+    run(writeWorld, { writes, now, read: null, applied: [] }, partition);
+  const identity = sealing ?? (await openIdentity(await generateIdentity()));
+  const changes = (seal = identity) =>
+    hostChanges({
+      ports: {
+        storage,
+        clock: { now: () => now },
+        changes: { moved: () => undefined, wait: async () => "elapsed" },
+      },
+      identity: seal,
+    });
+  const call = async (
+    body: Record<string, unknown>,
+    who = host(),
+    seal = identity,
+  ): Promise<Answer> => {
+    const answered = await changes(seal)(context(), who, {
+      holdMs: 0,
+      ...body,
+    });
+    if (!answered.ok) throw new Error(JSON.stringify(answered.failure));
+    return {
+      status: answered.value.status,
+      body: JSON.parse(answered.value.body) as Answer["body"],
+    };
+  };
+  return {
+    storage,
+    run,
+    write,
+    call,
+    identity,
+    advance: (ms: number) => {
+      now += ms;
+    },
+    now: () => now,
+  };
+}
+
 /** Registers the change feed's rules against stores `store` gives. */
 export function changesContract(
   store: () => { readonly storage: StoragePort },
 ): void {
-  const opened = async (sealing?: Awaited<ReturnType<typeof openIdentity>>) => {
-    const { storage } = store();
-    let now = T0;
-    const context = (): UnitContext => ({
-      unit: "test:changes",
-      signal: new AbortController().signal,
-      deadlineAt: now + 60_000,
-    });
-    const run = async <I, R>(
-      op: StorageOperation<I, R>,
-      input: I,
-      partition = P,
-    ): Promise<R> => {
-      const outcome = await storage.run(context(), partition, op, input);
-      if (!outcome.ok) throw new Error(JSON.stringify(outcome.failure));
-      return outcome.value;
-    };
-    const write = (writes: readonly TargetWrite[], partition = P) =>
-      run(writeWorld, { writes, now, read: null, applied: [] }, partition);
-    const identity = sealing ?? (await openIdentity(await generateIdentity()));
-    const changes = (seal = identity) =>
-      hostChanges({
-        ports: {
-          storage,
-          clock: { now: () => now },
-          changes: { moved: () => undefined, wait: async () => "elapsed" },
-        },
-        identity: seal,
-      });
-    const call = async (
-      body: Record<string, unknown>,
-      who = host(),
-      seal = identity,
-    ): Promise<Answer> => {
-      const answered = await changes(seal)(context(), who, {
-        holdMs: 0,
-        ...body,
-      });
-      if (!answered.ok) throw new Error(JSON.stringify(answered.failure));
-      return {
-        status: answered.value.status,
-        body: JSON.parse(answered.value.body) as Answer["body"],
-      };
-    };
-    return {
-      storage,
-      run,
-      write,
-      call,
-      identity,
-      advance: (ms: number) => {
-        now += ms;
-      },
-      now: () => now,
-    };
-  };
-
+  const opened = (sealing?: Awaited<ReturnType<typeof openIdentity>>) =>
+    changeStore(store, sealing);
   describe("the change feed", () => {
     test("each change that moves a target's facts bumps its version once, in order with no gap, with the kinds that moved", async () => {
       const { run, write } = await opened();
@@ -270,7 +284,7 @@ export function changesContract(
         { target: "pull:2", kind: "pull", facts: [], moved: ["comments"] },
       ]);
       const read = await run(readChanges, { after: 0, limit: 10 });
-      expect(read.head).toEqual({ seq: 4, startedAt: T0 });
+      expect(read.head).toMatchObject({ seq: 4, startedAt: T0 });
       expect(read.first).toBe(1);
       expect(
         read.changes.map(({ seq, target, kinds }) => [seq, target, kinds]),
@@ -310,7 +324,7 @@ export function changesContract(
       expect(
         await run(
           removeUnswept,
-          { scope: "ENG", before: T0 + 10 },
+          { scope: "ENG", before: T0 + 10, now: T0 + 500 },
           DIRECTORY_PARTITION,
         ),
       ).toEqual({ removed: [`linear:${ISSUE}`], bumped: 1 });
@@ -523,7 +537,12 @@ export function changesContract(
       await begunAgain.write([pull(1, { head: "a" }, 1)]);
       const rolledBack = await opened(first.identity);
       await rolledBack.write([pull(1, { head: "a" }, 1)]);
-      for (const store of [begunAgain, rolledBack]) {
+      // Begun at the same moment and already past the cursor: only the
+      // log's own id tells it apart.
+      const rebuilt = await opened(first.identity);
+      for (const head of ["a", "b", "c"])
+        await rebuilt.write([pull(1, { head }, head.charCodeAt(0))]);
+      for (const store of [begunAgain, rolledBack, rebuilt]) {
         const answer = await store.call({ scope: true, cursor: body.cursor });
         expect(answer.body.resync?.code).toBe("cursor-expired");
       }

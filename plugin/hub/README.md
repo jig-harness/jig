@@ -67,25 +67,35 @@ refused with `outside-scope`.
 The answer names what moved and never the facts themselves: `changes` lists
 each move after the request's `cursor`, in order for each repository and for
 the Linear issues, with no gap, as the target, its new `version` and the
-`kinds` that moved. Read the facts with `read`, or from the forge. Send the
-answer's `cursor` with the next call. The cursor is opaque. It is good for
-24 hours, the time the hub keeps its change log, and only on the hub that
-issued it. A call without a cursor is answered at once with one and with
-`resync`, which names the repositories, queues and targets to treat as moved
-in every kind once. A cursor that is too old, that another hub issued, or
-whose log the hub no longer holds in full gets the same answer with
-`resync.code` `cursor-expired`. A repository, queue or target added since
-the cursor is resynchronized the same way (`subscription-added`). An answer
-with `more: true` has more to give: call again at once.
+`kinds` that moved. A Linear issue only ever moves `state`: the hub keeps no
+labels or comments for it. An issue moved from one served team to another
+shows as a move to the hosts of both teams. Read the facts with `read`, or
+from the forge. Send the answer's `cursor` with the next call. The cursor is
+opaque. It is good for 24 hours, the time the hub keeps its change log, and
+only on the hub that issued it. A cursor with no matching move for 24 hours
+is therefore answered `cursor-expired` once.
+
+A call without a cursor is answered at once with one and with `resync`. The
+`resync` names the repositories, queues and targets to treat as moved in
+every kind once, and its `code` says why. A first call gets `first-call`.
+A cursor that is too old, that another hub issued, or whose log the hub no
+longer holds in full gets `cursor-expired`. The last case covers a log the
+hub started again, for example after a restore from its enrollment backup.
+Anything the call subscribes to that the cursor did not cover gets
+`subscription-added`: a repository, a queue the host's scope gained, a
+target, or a kind of a target. An answer with `more: true` has more to
+give: call again at once.
 
 When nothing moved, the hub holds the call for `holdMs` (at most 55,000,
 the default), then answers with no change and the same cursor. Give the
 call a deadline of 60 seconds. A host holds at most 32 calls at once, one
 for its scope and one per running drive pass; the next is refused with 429
-and `too-many-held-calls`. Besides the host's credential, the watch
-credential the host received at enrollment may call `changes`, within the
-host's scope; every other call refuses it. Answers are signed like every
-other host-protocol answer.
+and `too-many-held-calls`. The watch credential the host received at
+enrollment may also call `changes`, within the host's scope, but holds at
+most 31 of those calls: the last one is kept for the host's own credential,
+so its scope call always fits. Every other call refuses the watch
+credential. A call whose client disconnects frees its place at once.
+Answers are signed like every other host-protocol answer.
 
 ## Enrolling a dispatcher
 

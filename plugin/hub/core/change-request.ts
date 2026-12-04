@@ -1,14 +1,13 @@
 /**
- * What a `changes` call asks, and the cursor it carries
+ * What a `changes` call asks
  * ([design/control-plane.md § The change feed](../../../design/control-plane.md#the-change-feed)).
  *
  * A call subscribes to the host's scope (`scope: true`: every repository
  * and queue its approved scope covers), to targets (`targets`: a pull
  * request or a tracker issue, past a version, in some kinds), or both.
  * Each subscription reads one partition's change log: a repository's, or
- * the directory's for tracker issues. The cursor names a position in each
- * partition it covers, sealed under the hub's identity key so that a
- * cursor another hub minted does not open here.
+ * the directory's for tracker issues. The cursor it carries is
+ * `change-cursor.ts`'s.
  */
 import { CHANGE_KINDS, type ChangeKind, isChangeKind } from "./change-kinds.ts";
 import type { Authorized } from "./host-operations.ts";
@@ -25,12 +24,8 @@ import { issueTarget } from "./world-operations.ts";
 export const MAX_HOLD_MS = 55_000;
 /** How long a `changes` call may run, its hold included. */
 export const CHANGES_DEADLINE_MS = 60_000;
-/** How long the change log keeps a bump, and so how old a cursor may be. */
-export const CHANGE_LOG_MS = 24 * 60 * 60_000;
 /** The most targets one call subscribes to. */
 const MOST_TARGETS = 50;
-/** The most partitions a cursor names. */
-const MOST_PARTITIONS = 1_000;
 /** The longest cursor a call may carry. */
 const MOST_CURSOR = 200_000;
 
@@ -68,12 +63,6 @@ export interface PartitionPlan {
   readonly queues: readonly string[] | null;
   /** The target subscriptions in it, by target. */
   readonly targets: ReadonlyMap<string, TargetSubscription>;
-}
-
-/** Where a cursor stands in one partition: its log's start and the last bump it covers. */
-export interface Position {
-  readonly epoch: number;
-  readonly seq: number;
 }
 
 const wholeFrom = (value: unknown, least: number): value is number =>
@@ -248,99 +237,4 @@ export function planPartitions(
       ...held,
       queues: partition === DIRECTORY_PARTITION ? queues : null,
     }));
-}
-
-/** What a cursor seals: its host, when it was minted and its positions. */
-interface CursorBody {
-  readonly v: 1;
-  readonly h: string;
-  readonly t: number;
-  readonly p: Readonly<Record<string, readonly [number, number]>>;
-}
-
-/** How a cursor reads: none, malformed, expired, or its positions. */
-export type OpenedCursor =
-  | { readonly kind: "none" }
-  | { readonly kind: "malformed" }
-  | { readonly kind: "expired" }
-  | {
-      readonly kind: "open";
-      readonly positions: ReadonlyMap<string, Position>;
-    };
-
-/** The identity's sealing, as the change feed uses it. */
-export interface CursorSeal {
-  sealCursor(value: unknown): Promise<string>;
-  openCursor(cursor: string): Promise<unknown>;
-}
-
-function positionsOf(value: unknown): ReadonlyMap<string, Position> | null {
-  const held = asObject(value);
-  if (!held) return null;
-  const entries = Object.entries(held);
-  if (entries.length > MOST_PARTITIONS) return null;
-  const positions = new Map<string, Position>();
-  for (const [partition, position] of entries) {
-    if (
-      !parsePartition(partition).ok ||
-      !Array.isArray(position) ||
-      position.length !== 2
-    )
-      return null;
-    const [epoch, seq] = position as unknown[];
-    if (!wholeFrom(epoch, 0) || !wholeFrom(seq, 0) || (epoch === 0 && seq > 0))
-      return null;
-    positions.set(partition, { epoch, seq });
-  }
-  return positions;
-}
-
-/**
- * Opens `cursor` for `host` at `now`: `expired` when another hub's key
- * sealed it, another host holds it, or it is older than the change log
- * keeps; `malformed` when it is no cursor at all.
- */
-export async function openChangesCursor(
-  seal: CursorSeal,
-  cursor: string | null,
-  host: string,
-  now: number,
-): Promise<OpenedCursor> {
-  if (cursor === null) return { kind: "none" };
-  if (!/^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]{43}$/u.test(cursor))
-    return { kind: "malformed" };
-  const body = asObject(await seal.openCursor(cursor));
-  if (!body) return { kind: "expired" };
-  const positions = positionsOf(body.p);
-  if (
-    body.v !== 1 ||
-    typeof body.h !== "string" ||
-    !wholeFrom(body.t, 0) ||
-    !positions
-  )
-    return { kind: "malformed" };
-  if (body.h !== host || now - body.t > CHANGE_LOG_MS)
-    return { kind: "expired" };
-  return { kind: "open", positions };
-}
-
-/** A cursor for `host` at `now` naming `positions`. */
-export function sealChangesCursor(
-  seal: CursorSeal,
-  host: string,
-  now: number,
-  positions: ReadonlyMap<string, Position>,
-): Promise<string> {
-  const body: CursorBody = {
-    v: 1,
-    h: host,
-    t: now,
-    p: Object.fromEntries(
-      [...positions].map(([partition, { epoch, seq }]) => [
-        partition,
-        [epoch, seq] as const,
-      ]),
-    ),
-  };
-  return seal.sealCursor(body);
 }

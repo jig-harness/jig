@@ -75,8 +75,9 @@ interface Answer {
 }
 
 /** The host protocol's change feed over `ports`, with one host enrolled. */
-async function feed(base: HubPorts) {
-  const changes = processChanges(base);
+async function feed(base: HubPorts, heldCalls?: number) {
+  // A re-check longer than any test waits: only a bump's signal wakes a call in time.
+  const changes = processChanges(base, 60_000);
   const ports: HubPorts = {
     ...base,
     storage: signalingStorage(base.storage, changes),
@@ -88,7 +89,11 @@ async function feed(base: HubPorts) {
     identity,
     releaseAt: START,
     readWorld: async () => ok(codedResponse(200, "unused", "unused")),
-    changes: hostChanges({ ports, identity }),
+    changes: hostChanges({
+      ports,
+      identity,
+      ...(heldCalls === undefined ? {} : { heldCalls }),
+    }),
   });
   const credential = randomToken();
   const watch = randomToken();
@@ -144,12 +149,17 @@ async function feed(base: HubPorts) {
     path: string,
     body: unknown,
     bearer = credential,
+    stop?: AbortSignal,
   ): Promise<Answer> => {
     const handler = routes.get(path);
     if (!handler) throw new Error(`no route ${path}`);
     const answered: Outcome<HubResponse> = await runUnit(
       ports,
-      { name: `host:/v1/${path}`, timeoutMs: 60_000 },
+      {
+        name: `host:/v1/${path}`,
+        timeoutMs: 60_000,
+        ...(stop === undefined ? {} : { stop }),
+      },
       (context) =>
         handler(context, {
           method: "POST",
@@ -420,34 +430,41 @@ test("a re-validation and a sweep that find a change each bump the target, and t
   }
 });
 
-test("a host's 33rd held call is refused with a code, and the watch credential reaches only changes", async () => {
-  const { call, cursor, watch } = await feed(store());
-  const held = await cursor({ scope: true });
-  const waiting = Array.from({ length: 32 }, () =>
-    call("changes", { scope: true, cursor: held, holdMs: 1_500 }, watch),
-  );
-  // Each call has taken its slot once it waits: poll until all 32 hold one.
-  let refused: Answer | null = null;
+/** Polls `probe` until it is refused with 429, or fails after 5 seconds. */
+async function refusedOnce(probe: () => Promise<Answer>): Promise<Answer> {
   const deadline = currentMs() + 5_000;
   while (currentMs() < deadline) {
-    const extra = await call("changes", {
-      scope: true,
-      cursor: held,
-      holdMs: 0,
-    });
-    if (extra.status === 429) {
-      refused = extra;
-      break;
-    }
+    const answer = await probe();
+    if (answer.status === 429) return answer;
     await new Promise((resume) => setTimeout(resume, 10));
   }
-  expect(refused?.body.error?.code).toBe("too-many-held-calls");
-  const answers = await within(Promise.all(waiting), 10_000);
+  throw new Error("no call was refused within 5 seconds");
+}
+
+test("a host's 33rd held call is refused with a code, the last slot is the host credential's, and the watch credential reaches only changes", async () => {
+  const { call, cursor, watch } = await feed(store());
+  const held = await cursor({ scope: true });
+  const subscription = { scope: true, cursor: held };
+  const watching = Array.from({ length: 31 }, () =>
+    call("changes", { ...subscription, holdMs: 1_500 }, watch),
+  );
+  // The watch credential fills 31 slots and no more.
+  const watchRefused = await refusedOnce(() =>
+    call("changes", { ...subscription, holdMs: 0 }, watch),
+  );
+  expect(watchRefused.body.error?.code).toBe("too-many-held-calls");
+  // The host's own scope call still takes the last one; the 33rd is refused.
+  const scope = call("changes", { ...subscription, holdMs: 1_500 });
+  const refused = await refusedOnce(() =>
+    call("changes", { ...subscription, holdMs: 0 }),
+  );
+  expect(refused.body.error?.code).toBe("too-many-held-calls");
+  const answers = await within(Promise.all([...watching, scope]), 10_000);
   expect(answers.every((answer) => answer.status === 200)).toBe(true);
   // Every slot is free again once its call is answered.
-  expect(
-    (await call("changes", { scope: true, cursor: held, holdMs: 0 })).status,
-  ).toBe(200);
+  expect((await call("changes", { ...subscription, holdMs: 0 })).status).toBe(
+    200,
+  );
 
   const hello = {
     version: "0.1.0",
@@ -480,4 +497,27 @@ test("a host's 33rd held call is refused with a code, and the watch credential r
   expect((await call("hello", hello)).body).toMatchObject({
     capabilities: ["report-v1", "read-v1", "changes-v1"],
   });
+});
+
+test("a held call whose unit stops frees its slot", async () => {
+  const { call, cursor } = await feed(store(), 1);
+  const held = await cursor({ scope: true });
+  const subscription = { scope: true, cursor: held };
+  const stop = new AbortController();
+  const stopped = call(
+    "changes",
+    { ...subscription, holdMs: 20_000 },
+    undefined,
+    stop.signal,
+  ).catch((error: unknown) => String(error));
+  await refusedOnce(() => call("changes", { ...subscription, holdMs: 0 }));
+  stop.abort();
+  expect(await within(stopped, 5_000)).toContain("aborted");
+  const deadline = currentMs() + 5_000;
+  let status = 429;
+  while (status === 429 && currentMs() < deadline) {
+    status = (await call("changes", { ...subscription, holdMs: 0 })).status;
+    if (status === 429) await new Promise((resume) => setTimeout(resume, 10));
+  }
+  expect(status).toBe(200);
 });

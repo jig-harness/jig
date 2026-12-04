@@ -250,7 +250,12 @@ export const readDriveReports = operation<
  * each of which bumps its issue's version with `state` (`bumped` counts them).
  */
 export const removeUnswept = operation<
-  { readonly scope: string; readonly before: number },
+  {
+    readonly scope: string;
+    readonly before: number;
+    /** When the departures commit, which their bumps are stamped with. */
+    readonly now: number;
+  },
   { readonly removed: readonly string[]; readonly bumped: number }
 >("removeUnswept", "change");
 

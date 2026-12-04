@@ -119,7 +119,7 @@ export const HUB: RecordKind[] = [
   hubTable(
     "hub-change-head",
     "change_heads",
-    "Where a partition's change log stands: the last sequence number a bump of a target's version took, and when the log began. Never trimmed.",
+    "Where a partition's change log stands: the last sequence number a bump of a target's version took, the log's random id and when it began. Never trimmed.",
   ),
   hubTable(
     "hub-change-log",

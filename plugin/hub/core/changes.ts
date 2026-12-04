@@ -6,13 +6,15 @@
  * partition with no gap, as the target, its new version (the bump's
  * sequence number) and the kinds that moved, with a new cursor. A first
  * call, a cursor another hub sealed, one older than the change log keeps,
- * or one naming a log that was purged or rolled back, is answered at once
- * with a fresh cursor and `resync`: the subscriber treats every subscribed
- * target as moved in every kind once. A partition the subscriptions gained
- * since the cursor is resynchronized the same way. When nothing moved, the
- * call is held, waiting on the change wait port, for the hold it asks (at
- * most 55 seconds), then answered with no change and the same cursor. A
- * host holds at most 32 calls at once; the next is refused.
+ * or one naming a log that was begun again, trimmed past it or holds fewer
+ * bumps than it covers, is answered at once with a fresh cursor and
+ * `resync`: the subscriber treats every subscribed target as moved in every
+ * kind once. What the subscriptions gained since the cursor (a repository,
+ * a queue, a target, a kind) is resynchronized the same way. When nothing
+ * moved, the call is held, waiting on the change wait port, for the hold it
+ * asks (at most 55 seconds), then answered with no change and the same
+ * cursor. A host holds at most 32 calls at once, one of them only ever its
+ * own credential's, so watch calls never shut out its scope call.
  */
 import { ok, type Outcome } from "../../shared/outcome.ts";
 import type { ChangeKind } from "./change-kinds.ts";
@@ -23,15 +25,21 @@ import {
   takeChangeHold,
 } from "./change-operations.ts";
 import {
+  addedTo,
+  type CursorEntry,
   type CursorSeal,
+  openChangesCursor,
+  type Position,
+  sameSubscribed,
+  sealChangesCursor,
+  subscribedOf,
+} from "./change-cursor.ts";
+import {
   inScope,
   MAX_HOLD_MS,
-  openChangesCursor,
   type PartitionPlan,
-  type Position,
   planPartitions,
   readChangesRequest,
-  sealChangesCursor,
   type TargetSubscription,
 } from "./change-request.ts";
 import type { WaitEnd } from "./change-wait.ts";
@@ -89,9 +97,13 @@ function matches(plan: PartitionPlan, row: ChangeRow): boolean {
   );
 }
 
-/** Whether the log no longer holds every bump after `from`: purged, rolled back or trimmed past it. */
+/**
+ * Whether the log no longer holds every bump after `from`: another log (one
+ * begun again has another id), one that holds fewer bumps than the cursor
+ * covers, or one trimmed past it.
+ */
 function lost(from: Position, head: Position, first: number | null): boolean {
-  if (from.epoch !== 0 && from.epoch !== head.epoch) return true;
+  if (from.log !== "" && from.log !== head.log) return true;
   if (from.seq > head.seq) return true;
   return from.seq < head.seq && (first === null || first > from.seq + 1);
 }
@@ -120,7 +132,7 @@ async function scanPartition(
     });
     if (!read.ok) return read;
     const held = read.value.head;
-    head = { epoch: held?.startedAt ?? 0, seq: held?.seq ?? 0 };
+    head = { log: held?.log ?? "", seq: held?.seq ?? 0 };
     if (page === 0 && lost(from, head, read.value.first))
       return ok({ expired: true });
     const rows = read.value.changes;
@@ -129,7 +141,7 @@ async function scanPartition(
     if (rows.length < limit)
       return ok({
         expired: false,
-        position: { epoch: head.epoch, seq: Math.max(head.seq, last) },
+        position: { log: head.log, seq: Math.max(head.seq, last) },
         changes,
         more: false,
       });
@@ -137,14 +149,14 @@ async function scanPartition(
     if (changes.length > 0)
       return ok({
         expired: false,
-        position: { epoch: head.epoch, seq: last },
+        position: { log: head.log, seq: last },
         changes,
         more: true,
       });
   }
   return ok({
     expired: false,
-    position: { epoch: head.epoch, seq: after },
+    position: { log: head.log, seq: after },
     changes: [],
     more: true,
   });
@@ -162,7 +174,7 @@ async function headOf(
   });
   if (!read.ok) return read;
   const held = read.value.head;
-  return ok({ epoch: held?.startedAt ?? 0, seq: held?.seq ?? 0 });
+  return ok({ log: held?.log ?? "", seq: held?.seq ?? 0 });
 }
 
 /** One bump as the answer names it. */
@@ -183,52 +195,58 @@ function named(plan: PartitionPlan, row: ChangeRow) {
   };
 }
 
-/** What the subscriber treats as moved once: the resynchronized partitions' subscriptions. */
-function resyncOf(code: ResyncCode, plans: readonly PartitionPlan[]) {
-  const targets: TargetSubscription["named"][] = [];
-  for (const plan of plans)
-    for (const target of plan.targets.values()) targets.push(target.named);
-  return {
-    code,
-    repositories: plans
-      .filter((plan) => plan.scope && plan.repository !== null)
-      .map((plan) => plan.repository),
-    queues:
-      plans.find((plan) => plan.scope && plan.queues !== null)?.queues ?? [],
-    targets,
-  };
+/** What the subscriber treats as moved in every kind once. */
+interface Resync {
+  readonly repositories: string[];
+  readonly queues: string[];
+  readonly targets: TargetSubscription["named"][];
 }
 
 interface Reading {
   readonly positions: Map<string, Position>;
   readonly changes: ReturnType<typeof named>[];
-  readonly added: PartitionPlan[];
+  readonly resync: Resync;
   more: boolean;
 }
 
-/** Reads one partition into `reading`, within its budget; false when its log lost bumps after `start`. */
+/** Adds what `plan` gained over the cursor's subscription there (`entry`) to `resync`. */
+function gained(
+  resync: Resync,
+  plan: PartitionPlan,
+  entry: CursorEntry | undefined,
+): void {
+  const added = addedTo(plan, entry?.subscribed);
+  if (added.repository !== null) resync.repositories.push(added.repository);
+  resync.queues.push(...added.queues);
+  resync.targets.push(...added.targets.map((target) => target.named));
+}
+
+const resyncing = (resync: Resync) =>
+  resync.repositories.length + resync.queues.length + resync.targets.length > 0;
+
+/** Reads one partition into `reading`, within its budget; false when its log lost bumps after the cursor. */
 async function readOne(
   ports: ChangesPorts,
   context: UnitContext,
   plan: PartitionPlan,
-  start: Position | undefined,
+  entry: CursorEntry | undefined,
   reading: Reading,
 ): Promise<Outcome<boolean>> {
-  if (start === undefined) {
+  gained(reading.resync, plan, entry);
+  if (entry === undefined) {
     const head = await headOf(ports, context, plan.partition);
     if (!head.ok) return head;
     reading.positions.set(plan.partition, head.value);
-    reading.added.push(plan);
     return ok(true);
   }
   const budget = MOST_CHANGES - reading.changes.length;
   if (budget === 0) {
-    reading.positions.set(plan.partition, start);
+    reading.positions.set(plan.partition, entry.position);
     reading.more = true;
     return ok(true);
   }
   const limit = Math.min(PAGE, budget);
-  const scan = await scanPartition(ports, context, plan, start, limit);
+  const scan = await scanPartition(ports, context, plan, entry.position, limit);
   if (!scan.ok) return scan;
   if (scan.value.expired) return ok(false);
   reading.positions.set(plan.partition, scan.value.position);
@@ -237,17 +255,17 @@ async function readOne(
   return ok(true);
 }
 
-/** Reads every partition from `from`; null when any partition's log lost bumps after it. */
+/** Reads every partition from its cursor entry; null when any partition's log lost bumps after it. */
 async function readAll(
   ports: ChangesPorts,
   context: UnitContext,
   plans: readonly PartitionPlan[],
-  from: ReadonlyMap<string, Position>,
+  from: ReadonlyMap<string, CursorEntry>,
 ): Promise<Outcome<Reading | null>> {
   const reading: Reading = {
     positions: new Map(),
     changes: [],
-    added: [],
+    resync: { repositories: [], queues: [], targets: [] },
     more: false,
   };
   for (const plan of plans) {
@@ -264,26 +282,33 @@ async function readAll(
   return ok(reading);
 }
 
-/** Whether a reading has something to answer: bumps, an added partition, or more to give. */
+/** Whether a reading has something to answer: bumps, something to resynchronize, or more to give. */
 const answerable = (reading: Reading) =>
-  reading.changes.length > 0 || reading.added.length > 0 || reading.more;
+  reading.changes.length > 0 || resyncing(reading.resync) || reading.more;
 
-/** A reading's answer fields: its bumps, the partitions it added, and whether more wait. */
+/** A reading's answer fields: its bumps, what it added, and whether more wait. */
 const fieldsOf = (reading: Reading) => ({
   changes: reading.changes,
-  ...(reading.added.length > 0
-    ? { resync: resyncOf("subscription-added", reading.added) }
+  ...(resyncing(reading.resync)
+    ? { resync: { code: "subscription-added", ...reading.resync } }
     : {}),
   ...(reading.more ? { more: true } : {}),
 });
 
-function samePartitions(
+/** Whether the call subscribes to exactly what its cursor sealed. */
+function sameSubscriptions(
   plans: readonly PartitionPlan[],
-  from: ReadonlyMap<string, Position>,
+  from: ReadonlyMap<string, CursorEntry>,
 ): boolean {
   return (
     plans.length === from.size &&
-    plans.every((plan) => from.has(plan.partition))
+    plans.every((plan) => {
+      const entry = from.get(plan.partition);
+      return (
+        entry !== undefined &&
+        sameSubscribed(entry.subscribed, subscribedOf(plan))
+      );
+    })
   );
 }
 
@@ -295,20 +320,31 @@ export function hostChanges(options: ChangesOptions) {
 
   const answer = async (
     auth: Authorized,
+    plans: readonly PartitionPlan[],
     positions: ReadonlyMap<string, Position>,
     fields: Record<string, unknown>,
-  ) =>
-    ok(
+  ) => {
+    const entries = new Map<string, CursorEntry>();
+    for (const plan of plans) {
+      const position = positions.get(plan.partition);
+      if (position !== undefined)
+        entries.set(plan.partition, {
+          position,
+          subscribed: subscribedOf(plan),
+        });
+    }
+    return ok(
       hostJson({
         cursor: await sealChangesCursor(
           identity,
           auth.host,
           ports.clock.now(),
-          positions,
+          entries,
         ),
         ...fields,
       }),
     );
+  };
 
   /** Resynchronizes every partition: a first call, or a cursor that cannot continue. */
   async function fresh(
@@ -317,11 +353,12 @@ export function hostChanges(options: ChangesOptions) {
     plans: readonly PartitionPlan[],
     code: ResyncCode,
   ): Promise<Outcome<HubResponse>> {
-    const reading = await readAll(ports, context, plans, new Map());
-    if (!reading.ok) return reading;
-    return answer(auth, reading.value?.positions ?? new Map(), {
+    const read = await readAll(ports, context, plans, new Map());
+    if (!read.ok) return read;
+    const reading = read.value;
+    return answer(auth, plans, reading?.positions ?? new Map(), {
       changes: [],
-      resync: resyncOf(code, plans),
+      resync: { code, ...reading?.resync },
     });
   }
 
@@ -330,7 +367,7 @@ export function hostChanges(options: ChangesOptions) {
     auth: Authorized,
     plans: readonly PartitionPlan[],
     cursor: string,
-    from: ReadonlyMap<string, Position>,
+    from: ReadonlyMap<string, CursorEntry>,
     holdMs: number,
   ): Promise<Outcome<HubResponse>> {
     const untilAt = Math.min(
@@ -346,12 +383,12 @@ export function hostChanges(options: ChangesOptions) {
       if (reading === null)
         return fresh(context, auth, plans, "cursor-expired");
       if (answerable(reading))
-        return answer(auth, reading.positions, fieldsOf(reading));
+        return answer(auth, plans, reading.positions, fieldsOf(reading));
       const over = end === "elapsed" || ports.clock.now() >= untilAt;
       if (over || context.signal.aborted)
-        return samePartitions(plans, from)
+        return sameSubscriptions(plans, from)
           ? ok(hostJson({ cursor, changes: [] }))
-          : answer(auth, reading.positions, { changes: [] });
+          : answer(auth, plans, reading.positions, { changes: [] });
       end = await ports.changes.wait(context, partitions, untilAt);
     }
   }
@@ -403,11 +440,13 @@ export function hostChanges(options: ChangesOptions) {
       );
     const holder = crypto.randomUUID();
     const partition = hostPartition(auth.host);
+    // The last slot is the host credential's alone: its scope call always fits.
+    const allowed = auth.kind === "watch" ? cap - 1 : cap;
     const taken = await ports.storage.run(context, partition, takeChangeHold, {
       holder,
       now: ports.clock.now(),
       until: context.deadlineAt,
-      cap,
+      cap: allowed,
     });
     if (!taken.ok) return taken;
     if (!taken.value.taken)
@@ -415,7 +454,7 @@ export function hostChanges(options: ChangesOptions) {
         codedResponse(
           429,
           "too-many-held-calls",
-          `this host already holds ${cap} changes calls`,
+          `this host already holds ${allowed} changes calls this credential may hold`,
         ),
       );
     try {
@@ -431,7 +470,7 @@ export function hostChanges(options: ChangesOptions) {
         auth,
         plans,
         request.cursor ?? "",
-        opened.positions,
+        opened.entries,
         request.holdMs,
       );
     } finally {

@@ -1,6 +1,7 @@
 CREATE TABLE `change_heads` (
 	`partition` text PRIMARY KEY NOT NULL,
 	`seq` integer NOT NULL,
+	`log` text NOT NULL,
 	`started_at` integer NOT NULL
 );
 --> statement-breakpoint

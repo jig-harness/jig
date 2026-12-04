@@ -38,9 +38,12 @@ const refuse = (op: string, reason: string) =>
   failed("refused", `${op}: ${reason}`);
 
 /**
- * The statements that bump a target's version in `partition` at `now`, and
+ * The statements that bump a target's version in `partition` at `now` (the
+ * time the change commits, which the trimming job ages the row by), and
  * `bump`, which sends them for one target and the kinds that moved; a
- * target that carries no version, or no kind, is not bumped.
+ * target that carries no version, or no kind, is not bumped. The row takes
+ * the target's team as the change left it, or `scope` when given: the team
+ * a tracker issue left, so the hosts of that team see it go.
  */
 export function bumpStatements(
   db: HubDatabase,
@@ -49,36 +52,86 @@ export function bumpStatements(
 ) {
   const head = db
     .insert(changeHeads)
-    .values({ partition, seq: 1, startedAt: now })
+    .values({ partition, seq: 1, log: crypto.randomUUID(), startedAt: now })
     .onConflictDoUpdate({
       target: changeHeads.partition,
       set: { seq: sql`${changeHeads.seq} + 1` },
     })
     .prepare();
   const target = sql.placeholder("target");
+  const row = {
+    partition,
+    seq: sql<number>`(select ${changeHeads.seq} from ${changeHeads} where ${changeHeads.partition} = ${partition})`,
+    target,
+    kinds: sql.placeholder("kinds"),
+    at: now,
+  };
   const append = db
     .insert(changeLog)
     .values({
-      partition,
-      seq: sql<number>`(select ${changeHeads.seq} from ${changeHeads} where ${changeHeads.partition} = ${partition})`,
-      target,
-      kinds: sql.placeholder("kinds"),
+      ...row,
       scope: sql<
         string | null
       >`(select ${worldTargets.scope} from ${worldTargets} where ${worldTargets.partition} = ${partition} and ${worldTargets.target} = ${target})`,
-      at: now,
     })
     .prepare();
+  const appendAs = db
+    .insert(changeLog)
+    .values({ ...row, scope: sql.placeholder("scope") })
+    .prepare();
   return {
-    statements: [head, append],
-    /** Bumps `name` with `kinds`; whether it did. */
-    bump: (name: string, kinds: readonly ChangeKind[]): boolean => {
+    statements: [head, append, appendAs],
+    /** Bumps `name` with `kinds`, under `scope` when given; whether it did. */
+    bump: (
+      name: string,
+      kinds: readonly ChangeKind[],
+      scope?: string,
+    ): boolean => {
       if (!versioned(name) || kinds.length === 0) return false;
       head.run();
-      append.run({ target: name, kinds: encodeKinds(kinds) });
+      const values = { target: name, kinds: encodeKinds(kinds) };
+      if (scope === undefined) append.run(values);
+      else appendAs.run({ ...values, scope });
       return true;
     },
   };
+}
+
+/**
+ * Trims the oldest rows of a partition's log whose time is before `before`,
+ * only up to the first row that is not: a log is trimmed from its oldest
+ * bump on and never leaves a hole behind a kept row, so its oldest kept
+ * number is where every gap starts.
+ */
+export function trimChangeLog(
+  db: HubDatabase,
+  partition: string,
+  before: number,
+  limit: number,
+) {
+  const kept = sql`(select min(${changeLog.seq}) from ${changeLog} where ${changeLog.partition} = ${partition} and ${changeLog.at} >= ${before})`;
+  const oldest = db
+    .select({ seq: changeLog.seq })
+    .from(changeLog)
+    .where(
+      and(
+        eq(changeLog.partition, partition),
+        sql`${changeLog.seq} < coalesce(${kept}, ${Number.MAX_SAFE_INTEGER})`,
+      ),
+    )
+    .orderBy(changeLog.seq)
+    .limit(limit);
+  const trim = db
+    .delete(changeLog)
+    .where(
+      and(eq(changeLog.partition, partition), inArray(changeLog.seq, oldest)),
+    )
+    .returning({ seq: changeLog.seq })
+    .prepare();
+  return ok({
+    statements: [trim],
+    run: () => ({ deleted: trim.all().length }),
+  });
 }
 
 const readChangesImpl = implement(
@@ -91,7 +144,11 @@ const readChangesImpl = implement(
     if ((targets?.length ?? 0) > MOST || (scopes?.length ?? 0) > MOST)
       return refuse(readChanges.name, `at most ${MOST} targets and scopes`);
     const head = db
-      .select({ seq: changeHeads.seq, startedAt: changeHeads.startedAt })
+      .select({
+        seq: changeHeads.seq,
+        log: changeHeads.log,
+        startedAt: changeHeads.startedAt,
+      })
       .from(changeHeads)
       .where(eq(changeHeads.partition, partition))
       .prepare();
@@ -200,13 +257,11 @@ export const CHANGE_IMPLEMENTATIONS = [
   releaseChangeHoldImpl,
 ] as unknown as Implementation<unknown, unknown>[];
 
-/** The change feed's tables a retention rule may trim, and the time column of each. */
+/**
+ * The held calls' table a retention rule may trim, by its deadline column;
+ * the log is trimmed by `trimChangeLog`.
+ */
 export const CHANGE_TRIMMABLE = {
-  change_log: {
-    table: changeLog,
-    partition: changeLog.partition,
-    columns: { at: changeLog.at },
-  },
   change_holds: {
     table: changeHolds,
     partition: changeHolds.partition,

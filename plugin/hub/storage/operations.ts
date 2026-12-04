@@ -63,7 +63,11 @@ import {
   jobLeases,
   jobSchedules,
 } from "./schema.ts";
-import { CHANGE_IMPLEMENTATIONS, CHANGE_TRIMMABLE } from "./change-log.ts";
+import {
+  CHANGE_IMPLEMENTATIONS,
+  CHANGE_TRIMMABLE,
+  trimChangeLog,
+} from "./change-log.ts";
 import {
   WEBHOOK_IMPLEMENTATIONS,
   WEBHOOK_TRIMMABLE,
@@ -633,6 +637,8 @@ const trimExpiredImpl = implement(
       return trimRetiredReports(db, partition, before, limit);
     if (table === "world_targets" && column === "closed_at")
       return trimClosedWork(db, partition, before, limit);
+    if (table === "change_log" && column === "at")
+      return trimChangeLog(db, partition, before, limit);
     const target = trimTarget(table, column);
     if (target === null)
       return refuse(

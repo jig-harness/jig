@@ -3096,6 +3096,11 @@ make, use the entry's term instead.
   something to answer or a time limit passes, then answers; the client sends
   the next one at once. It waits for news without polling and passes every
   proxy and *tunnel*, which is why the *change feed* uses it.
+- **Resynchronization (resync)** — what the *change feed* asks of a
+  subscriber whose cursor cannot say everything that moved: a first call, a
+  cursor that expired, or a subscription the cursor did not cover yet. The
+  subscriber treats each target named as moved in every kind once and reads
+  it, then carries on from the fresh cursor.
 - **Watch credential** — the second credential a host receives when it
   enrolls in a *hub*, beside its own. It can wait on the *change feed* within
   the host's scope and do nothing else, so a session that holds it can

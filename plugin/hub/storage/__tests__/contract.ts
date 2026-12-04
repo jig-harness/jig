@@ -55,6 +55,7 @@ import {
 } from "./contract-world.ts";
 import * as worldOperations from "../../core/world-operations.ts";
 import * as changeOperations from "../../core/change-operations.ts";
+import { changeGainsContract } from "./contract-change-gains.ts";
 import {
   CHANGE_SAMPLES,
   CHANGE_TRIM_SAMPLES,
@@ -305,6 +306,7 @@ export function storageContract(
     webhookContract(store);
     worldContract(store);
     changesContract(store);
+    changeGainsContract(store);
 
     describe("the operations it holds", () => {
       test("every operation the core declares, and a sample of each", () => {

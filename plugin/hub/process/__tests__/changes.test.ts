@@ -6,10 +6,23 @@
  * the call's 60-second deadline.
  */
 import { expect, test } from "bun:test";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { ok } from "../../../shared/outcome.ts";
+import { fakePorts } from "../../core/__tests__/fake-ports.ts";
 import { CHANGES_DEADLINE_MS } from "../../core/change-request.ts";
 import type { UnitContext } from "../../core/unit.ts";
 import { processChanges } from "../changes.ts";
-import { idleSeconds } from "../listeners.ts";
+import { idleSeconds, startListener } from "../listeners.ts";
+import { workerRunner } from "../runner.ts";
+import { openHubSqlite } from "../sqlite.ts";
+import type { JobModule } from "../jobs.ts";
+import * as bumpJobs from "./bump-jobs.ts";
+
+const { BUMP_PARTITION } = bumpJobs;
+/** The worker loads the module by its URL; this holds it to the jobs module's shape. */
+const bumpModule: JobModule = bumpJobs;
 
 const clock = { now: () => 1_800_000_000_000 };
 const unit = (signal = new AbortController().signal): UnitContext => ({
@@ -60,4 +73,76 @@ test("the host listener's connections outlast a held call's deadline", () => {
   expect(
     idleSeconds({ longCalls: { "/v1/changes": CHANGES_DEADLINE_MS } }) * 1000,
   ).toBeGreaterThan(CHANGES_DEADLINE_MS);
+});
+
+test("a client that goes away stops the unit its held call runs in", async () => {
+  const stopped = Promise.withResolvers<string>();
+  const server = new AbortController();
+  const started = startListener(
+    fakePorts(),
+    {
+      name: "host",
+      bind: { hostname: "127.0.0.1", port: 0 },
+      longCalls: { "/v1/changes": CHANGES_DEADLINE_MS },
+      handler: (context) =>
+        new Promise((resolve) => {
+          context.signal.addEventListener("abort", () => {
+            stopped.resolve("aborted");
+            resolve(ok({ status: 200, headers: {}, body: "{}" }));
+          });
+        }),
+    },
+    server.signal,
+  );
+  if (!started.ok) throw new Error(started.failure.reason);
+  const client = new AbortController();
+  try {
+    const call = fetch(`${started.value.address}/v1/changes`, {
+      method: "POST",
+      body: "{}",
+      signal: client.signal,
+    }).catch(() => "gone");
+    await new Promise((resume) => setTimeout(resume, 100));
+    client.abort();
+    expect(await call).toBe("gone");
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const late = new Promise<string>((resolve) => {
+      timer = setTimeout(() => resolve("still held"), 5_000);
+    });
+    expect(await Promise.race([stopped.promise, late])).toBe("aborted");
+    clearTimeout(timer);
+  } finally {
+    server.abort();
+    await started.value.stop();
+  }
+});
+
+test("a bump the worker thread commits wakes the call held on its partition", async () => {
+  const directory = mkdtempSync(join(tmpdir(), "hub-changes-"));
+  const file = join(directory, "hub.sqlite");
+  const opened = openHubSqlite(file);
+  if (!opened.ok) throw new Error(opened.failure.reason);
+  // A long re-check: only the worker's signal can wake the call in time.
+  const changes = processChanges({ clock }, 60_000);
+  const runner = workerRunner(
+    file,
+    new URL("./bump-jobs.ts", import.meta.url).href,
+    {},
+    changes.moved,
+  );
+  try {
+    const held = changes.wait(unit(), [BUMP_PARTITION], clock.now() + 30_000);
+    expect(bumpModule.JOB_NAMES).toEqual(["bump"]);
+    expect(await runner.run("bump", clock.now())).toEqual(ok(undefined));
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const late = new Promise<string>((resolve) => {
+      timer = setTimeout(() => resolve("still held"), 5_000);
+    });
+    expect(await Promise.race([held, late])).toBe("moved");
+    clearTimeout(timer);
+  } finally {
+    await runner.stop();
+    opened.value.close();
+    rmSync(directory, { recursive: true, force: true });
+  }
 });
