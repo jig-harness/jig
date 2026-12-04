@@ -3,8 +3,8 @@
  * ([design/control-plane.md § The change feed](../../../design/control-plane.md#the-change-feed)),
  * and which kind each world-view fact belongs to.
  *
- * A pull request (`pull:<number>`) and a tracker issue (`linear:<id>`) each
- * carry a version: a change to their facts that the hub's copy takes, from
+ * A pull request (`pull:<number>`), a GitHub issue (`issue:<number>`) and
+ * a Linear issue (`linear:<id>`) each carry a version: a change to their facts that the hub's copy takes, from
  * a delivery, a re-validation or a sweep, bumps it with the kinds that
  * moved. A repository's listing and a queue's inventory are not targets a
  * subscriber waits on, so they carry none.
@@ -40,6 +40,7 @@ const INVENTORY = "threadInventory";
 function factKind(fact: string): ChangeKind {
   if (fact === "head") return "head";
   if (fact === "labels") return "labels";
+  if (fact.startsWith("comment:")) return "comments";
   if (fact.startsWith("check:") || fact.startsWith("status:")) return "checks";
   if (
     fact.startsWith("review:") ||
@@ -53,7 +54,11 @@ function factKind(fact: string): ChangeKind {
 
 /** Whether `target` carries a version: a pull request or a tracker issue. */
 export function versioned(target: string): boolean {
-  return target.startsWith("pull:") || target.startsWith("linear:");
+  return (
+    target.startsWith("pull:") ||
+    target.startsWith("issue:") ||
+    target.startsWith("linear:")
+  );
 }
 
 /**

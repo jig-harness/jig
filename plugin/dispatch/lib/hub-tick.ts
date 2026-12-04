@@ -23,6 +23,8 @@ import type { MachineConfig } from "./machine-config.ts";
 
 const CALL_MS = 2_000;
 const TICK_MS = 10_000;
+/** What of the tick's hub budget the world view's reads leave for the report. */
+const REPORT_RESERVE_MS = 3_000;
 const RETRY_MS = 60_000;
 
 type HubStatus = NonNullable<TickReceipt["hub"]>;
@@ -37,15 +39,75 @@ interface Hello {
   knownIncarnation: boolean;
   acknowledgement: number;
   repositories: string[];
+  /** What the hub serves beside reports, including `read-v1` for world-view reads. */
   capabilities: string[];
   credential?: string;
   expiresAt?: number;
 }
 
+/** The most targets one `read` names (`plugin/hub/core/world-host-read.ts`). */
+export const HUB_READ_TARGETS = 50;
+
+/** One target a host's `read` names (`plugin/hub/core/world-host-read.ts`). */
+export type HubReadTarget =
+  | { kind: "repo"; repository: string }
+  | { kind: "pull"; repository: string; pull: number }
+  | { kind: "issue"; repository: string; issue: number };
+
+/** One fact of the hub's copy as `read` answers it. */
+export interface HubHeldFact {
+  value: unknown;
+  confirmedAt: number | null;
+}
+
+/** One target of the hub's copy as `read` answers it. */
+export interface HubHeld {
+  target: string;
+  open: boolean;
+  confirmedAt: number | null;
+  facts: Record<string, HubHeldFact>;
+}
+
 export interface HubTick {
   status(): HubStatus | undefined;
   observe<T>(work: () => Promise<T>): Promise<T>;
+  /**
+   * The hub's copy of each of `targets` (at most `HUB_READ_TARGETS`),
+   * confirmed by a read no earlier than `notOlderThan` (epoch
+   * milliseconds); null for a target the hub holds no such copy of or
+   * whose repository it does not serve. The whole answer is null when the
+   * hub serves no reads, has failed this tick (its status says why), or
+   * the tick's hub budget has no room left for a whole call beside the
+   * report's share.
+   */
+  read(
+    targets: readonly HubReadTarget[],
+    notOlderThan: number,
+  ): Promise<(HubHeld | null)[] | null>;
   report(): Promise<void>;
+}
+
+function heldTarget(value: unknown, notOlderThan: number): HubHeld | null {
+  if (
+    !isMapping(value) ||
+    typeof value.target !== "string" ||
+    typeof value.open !== "boolean" ||
+    !isMapping(value.facts)
+  )
+    return null;
+  const confirmedAt = validRevision(value.confirmedAt)
+    ? value.confirmedAt
+    : null;
+  if (confirmedAt === null || confirmedAt < notOlderThan) return null;
+  const facts: Record<string, HubHeldFact> = {};
+  for (const [name, fact] of Object.entries(value.facts)) {
+    if (!isMapping(fact) || !("value" in fact)) return null;
+    facts[name] = {
+      value: fact.value,
+      confirmedAt: validRevision(fact.confirmedAt) ? fact.confirmedAt : null,
+    };
+  }
+  return { target: value.target, open: value.open, confirmedAt, facts };
 }
 
 function validRevision(value: unknown): value is number {
@@ -175,6 +237,7 @@ export async function beginHubTick(
   const local: HubTick = {
     status,
     observe,
+    read: () => Promise.resolve(null),
     report: () => Promise.resolve(),
   };
   if (failure !== undefined && currentMs() < failure.retryAt) return local;
@@ -206,6 +269,40 @@ export async function beginHubTick(
       return null;
     }
     return answer.value.body;
+  }
+
+  // What the reads in flight may still spend: a read is sent only when a
+  // whole call fits beside them and the report's share.
+  let reserved = 0;
+  async function read(
+    targets: readonly HubReadTarget[],
+    notOlderThan: number,
+  ): Promise<(HubHeld | null)[] | null> {
+    if (
+      targets.length === 0 ||
+      targets.length > HUB_READ_TARGETS ||
+      !hello.capabilities.includes("read-v1") ||
+      spent + reserved + CALL_MS > TICK_MS - REPORT_RESERVE_MS
+    )
+      return null;
+    const served = targets.filter((one) =>
+      hello.repositories.includes(one.repository),
+    );
+    if (served.length === 0) return targets.map(() => null);
+    reserved += CALL_MS;
+    const body = await send("read", { targets: served, notOlderThan });
+    reserved -= CALL_MS;
+    if (body === null) return null;
+    const held =
+      isMapping(body) && Array.isArray(body.targets) ? body.targets : null;
+    if (held === null || held.length !== served.length) {
+      if (failure === undefined) stop("invalid-read");
+      return null;
+    }
+    const answers = new Map(
+      served.map((one, at) => [one, heldTarget(held[at], notOlderThan)]),
+    );
+    return targets.map((one) => answers.get(one) ?? null);
   }
 
   // Allow the one probe after the retry time while keeping the original failure time.
@@ -261,6 +358,7 @@ export async function beginHubTick(
   return {
     status,
     observe,
+    read,
     async report() {
       const reported = await reportHostTick(root, hello, async (page) => {
         if (spent >= TICK_MS) return null;

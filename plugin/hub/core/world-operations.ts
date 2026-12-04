@@ -14,11 +14,18 @@ import type { JsonValue } from "./operations.ts";
 import { operation } from "./storage.ts";
 import type { GitHubReadHint } from "./webhook-operations.ts";
 
-/** What a target is: a pull request, a repository's open pull requests, or a tracker issue. */
-export type TargetKind = "pull" | "repo" | "linear";
+/**
+ * What a target is: a pull request, a repository (its open pull requests,
+ * open issues, recent merges and configuration), a Linear issue, or a
+ * GitHub issue of a repository whose queue is on GitHub Issues.
+ */
+export type TargetKind = "pull" | "repo" | "linear" | "issue";
 
 /** The target tracker issue `id` is held as. */
 export const issueTarget = (id: string) => `linear:${id}`;
+
+/** The target GitHub issue `number` of a repository partition is held as. */
+export const githubIssueTarget = (number: number) => `issue:${number}`;
 
 /** The target that confirms a complete team inventory. */
 export const queueTarget = (team: string) => `queue:${team}`;
