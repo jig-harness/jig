@@ -20,6 +20,9 @@ import {
   SIGNATURE_HEADER,
   signedBody,
 } from "../../hub/core/host-wire.ts";
+import type { HubReadTarget } from "../lib/hub-tick.ts";
+import { hubWorldView } from "../lib/hub-world.ts";
+import type { WorldView } from "../lib/world-view.ts";
 import type { TickReceipt } from "../receipts.ts";
 import {
   assignedIssue,
@@ -265,4 +268,50 @@ describe("an enrolled tick's world view", () => {
       await hub.server.stop(true);
     }
   }, 90_000);
+});
+
+describe("the hub's world view", () => {
+  it("asks for every checkout's repository in one read", async () => {
+    const calls: HubReadTarget[][] = [];
+    const hub = {
+      read: async (targets: readonly HubReadTarget[]) => {
+        calls.push([...targets]);
+        return targets.map((target) => ({
+          target: "repo",
+          open: false,
+          confirmedAt: currentMs(),
+          facts: {
+            slug: { value: target.repository, confirmedAt: currentMs() },
+            defaultBranch: { value: "main", confirmedAt: currentMs() },
+          },
+        }));
+      },
+    };
+    const slugs: Record<string, string> = {
+      "/a": "owner/a",
+      "/b": "Owner/B",
+      "/c": "owner/a",
+    };
+    const view = hubWorldView(
+      {} as WorldView,
+      hub,
+      Object.keys(slugs),
+      (path) => slugs[path] ?? null,
+    );
+    const [a, b] = await Promise.all([view.target("/a"), view.target("/b")]);
+    expect(calls).toEqual([
+      [
+        { kind: "repo", repository: "owner/a" },
+        { kind: "repo", repository: "owner/b" },
+      ],
+    ]);
+    expect(a).toMatchObject({
+      ok: true,
+      value: { value: { slug: "owner/a" } },
+    });
+    expect(b).toMatchObject({
+      ok: true,
+      value: { value: { slug: "owner/b" } },
+    });
+  });
 });

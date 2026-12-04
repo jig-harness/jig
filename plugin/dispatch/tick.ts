@@ -279,7 +279,7 @@ async function startTick(
     reflections: [],
     pending: [],
     reads,
-    world: tickWorld(options, reads, bound, hubServed(hub)),
+    world: tickWorld(options, reads, bound, hubServed(hub, options.repos)),
     rerunsHeld: rerunsHeld(),
   };
   return {

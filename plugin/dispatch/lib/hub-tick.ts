@@ -45,6 +45,9 @@ interface Hello {
   expiresAt?: number;
 }
 
+/** The most targets one `read` names (`plugin/hub/core/world-host-read.ts`). */
+export const HUB_READ_TARGETS = 50;
+
 /** One target a host's `read` names (`plugin/hub/core/world-host-read.ts`). */
 export type HubReadTarget =
   | { kind: "repo"; repository: string }
@@ -69,11 +72,13 @@ export interface HubTick {
   status(): HubStatus | undefined;
   observe<T>(work: () => Promise<T>): Promise<T>;
   /**
-   * The hub's copy of each of `targets`, confirmed by a read no earlier
-   * than `notOlderThan` (epoch milliseconds); null for a target the hub
-   * holds no such copy of. The whole answer is null when the hub serves no
-   * reads, has failed this tick (its status says why), or the tick's hub
-   * budget has no room left for a read.
+   * The hub's copy of each of `targets` (at most `HUB_READ_TARGETS`),
+   * confirmed by a read no earlier than `notOlderThan` (epoch
+   * milliseconds); null for a target the hub holds no such copy of or
+   * whose repository it does not serve. The whole answer is null when the
+   * hub serves no reads, has failed this tick (its status says why), or
+   * the tick's hub budget has no room left for a whole call beside the
+   * report's share.
    */
   read(
     targets: readonly HubReadTarget[],
@@ -267,6 +272,40 @@ export async function beginHubTick(
     return answer.value.body;
   }
 
+  // What the reads in flight may still spend: a read is sent only when a
+  // whole call fits beside them and the report's share.
+  let reserved = 0;
+  async function read(
+    targets: readonly HubReadTarget[],
+    notOlderThan: number,
+  ): Promise<(HubHeld | null)[] | null> {
+    if (
+      targets.length === 0 ||
+      targets.length > HUB_READ_TARGETS ||
+      !(hello.capabilities ?? []).includes("read-v1") ||
+      spent + reserved + CALL_MS > TICK_MS - REPORT_RESERVE_MS
+    )
+      return null;
+    const served = targets.filter((one) =>
+      hello.repositories.includes(one.repository),
+    );
+    if (served.length === 0) return targets.map(() => null);
+    reserved += CALL_MS;
+    const body = await send("read", { targets: served, notOlderThan });
+    reserved -= CALL_MS;
+    if (body === null) return null;
+    const held =
+      isMapping(body) && Array.isArray(body.targets) ? body.targets : null;
+    if (held === null || held.length !== served.length) {
+      if (failure === undefined) stop("invalid-read");
+      return null;
+    }
+    const answers = new Map(
+      served.map((one, at) => [one, heldTarget(held[at], notOlderThan)]),
+    );
+    return targets.map((one) => answers.get(one) ?? null);
+  }
+
   // Allow the one probe after the retry time while keeping the original failure time.
   failure = undefined;
   try {
@@ -320,26 +359,7 @@ export async function beginHubTick(
   return {
     status,
     observe,
-    async read(targets, notOlderThan) {
-      if (
-        targets.length === 0 ||
-        !(hello.capabilities ?? []).includes("read-v1") ||
-        targets.some(
-          (target) => !hello.repositories.includes(target.repository),
-        ) ||
-        spent >= TICK_MS - REPORT_RESERVE_MS
-      )
-        return null;
-      const body = await send("read", { targets, notOlderThan });
-      if (body === null) return null;
-      const held =
-        isMapping(body) && Array.isArray(body.targets) ? body.targets : null;
-      if (held === null || held.length !== targets.length) {
-        if (failure === undefined) stop("invalid-read");
-        return null;
-      }
-      return held.map((value: unknown) => heldTarget(value, notOlderThan));
-    },
+    read,
     async report() {
       const reported = await reportHostTick(root, hello, async (page) => {
         if (spent >= TICK_MS) return null;
