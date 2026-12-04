@@ -43,6 +43,21 @@ export function pullWrite(target: string, value: unknown): TargetWrite | null {
   // A null mergeability means that GitHub has not calculated it.
   if (typeof pull.mergeable === "boolean") put("mergeable", pull.mergeable);
   put("merged", pull.merged);
+  // What the dispatcher's pickup arms, adoption, work links and follow-ups
+  // read of a pull request beside its state.
+  put("created", pull.created_at);
+  put("mergedAt", pull.merged_at);
+  put("body", pull.body);
+  put("author", record(pull.user)?.login);
+  const base = record(pull.base);
+  put("baseRef", base?.ref);
+  put("baseHead", base?.sha);
+  const headSide = record(pull.head);
+  put("headRef", headSide?.ref);
+  if (headSide !== null && "repo" in headSide) {
+    const repo = record(headSide.repo);
+    put("headRepo", repo === null ? null : repo.full_name);
+  }
   const labels = labelFact(pull.labels, version);
   if (labels !== null) facts.push(labels);
   return {
@@ -236,5 +251,94 @@ export function linearWrite(
     facts: served
       ? [{ fact: "issue", value: linearDetails(issue, scope), version }]
       : [],
+  };
+}
+
+/**
+ * A GitHub issue (not a pull request) as a queue item: its title, state,
+ * labels, assignees, body and creation time, at its `updated_at`.
+ */
+export function githubIssueWrite(
+  target: string,
+  value: unknown,
+): TargetWrite | null {
+  const issue = record(value);
+  const version = sourceVersion(issue?.updated_at);
+  if (
+    issue === null ||
+    version === null ||
+    record(issue.pull_request) !== null ||
+    typeof issue.state !== "string"
+  )
+    return null;
+  const facts: FactWrite[] = [];
+  const put = (fact: string, field: unknown) => {
+    if (
+      typeof field === "string" ||
+      typeof field === "number" ||
+      field === null
+    )
+      facts.push({ fact, value: field, version });
+  };
+  put("number", issue.number);
+  put("title", issue.title);
+  put("state", issue.state);
+  put("body", issue.body);
+  put("created", issue.created_at);
+  const labels = labelFact(issue.labels, version);
+  if (labels !== null) facts.push(labels);
+  if (Array.isArray(issue.assignees)) {
+    const logins = issue.assignees.map(
+      (assignee: unknown) => record(assignee)?.login,
+    );
+    if (logins.every((login) => typeof login === "string"))
+      facts.push({
+        fact: "assignees",
+        value: [...logins].sort((left, right) => left.localeCompare(right)),
+        version,
+      });
+  }
+  return {
+    target,
+    kind: "issue",
+    facts,
+    open: { value: issue.state === "open", version },
+  };
+}
+
+/**
+ * One comment on a pull request or an issue, which carries the drive
+ * ledgers and the follow-up markers: its author and the author's
+ * association with the repository, its body and times, at its
+ * `updated_at`. A deleted comment clears its fact at `deletedAt`, the time
+ * the deletion was received, which follows every edit.
+ */
+export function commentFact(
+  value: unknown,
+  deletedAt?: number,
+): FactWrite | null {
+  const comment = record(value);
+  const id = itemKey(comment?.id);
+  if (comment === null || id === null) return null;
+  if (deletedAt !== undefined)
+    return { fact: `comment:${id}`, value: null, version: deletedAt };
+  const version = observedVersion([comment.updated_at, comment.created_at]);
+  if (version === null || typeof comment.body !== "string") return null;
+  const login = record(comment.user)?.login;
+  return {
+    fact: `comment:${id}`,
+    value: {
+      author: typeof login === "string" ? login : null,
+      association:
+        typeof comment.author_association === "string"
+          ? comment.author_association
+          : null,
+      body: comment.body,
+      createdAt:
+        typeof comment.created_at === "string" ? comment.created_at : null,
+      updatedAt:
+        typeof comment.updated_at === "string" ? comment.updated_at : null,
+    },
+    version,
   };
 }

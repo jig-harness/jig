@@ -37,10 +37,11 @@ An enrolled host can send `POST /v1/read` when `hello` advertises
 `read-v1`. The request includes `notOlderThan` in epoch milliseconds
 and up to 50 entries in `targets`. Use `{kind: "repo", repository}` for
 a repository, `{kind: "pull", repository, pull}` for a pull request,
+`{kind: "issue", repository, issue}` for a GitHub issue,
 `{kind: "queue", queue}` for a Linear team, and
 `{kind: "linear", id, queue}` for a Linear issue. Repository names use
-`owner/name`, `pull` is a number, `queue` is a team key, and a Linear
-issue `id` is its universally unique identifier (UUID).
+`owner/name`, `pull` and `issue` are numbers, `queue` is a team key, and a
+Linear issue `id` is its universally unique identifier (UUID).
 
 The answer gives `targets` in the same order, with `null` for an
 unavailable copy. Each copy carries its last authoritative confirmation
@@ -49,17 +50,34 @@ and failure code. When a credential's upstream budget stops a refresh,
 that entry carries its `resetAt` in epoch milliseconds, and the answer
 includes the latest reset time across the requested targets.
 
+What each GitHub copy holds, and what reading it costs the hub's App
+when no copy is fresh enough (every REST read is conditional, and an
+answer of `304 Not Modified` costs no request of the primary rate limit):
+
+| Target | Facts | Requests | GraphQL points |
+| --- | --- | --- | --- |
+| Repository | `slug` and `defaultBranch`; `openPulls`; `openIssues`, its open GitHub issues, pull requests left out (null when its open issues and open pull requests together pass 300, since GitHub's issue listing counts both); `recentMerges`, the ones merged in the closed-work retention (7 days) among the 100 closed pull requests updated last; either is null when its listing fails for a reason other than a rate limit or a refused credential, and the rest of the read stands | 1 for the repository, 1 per 100 open pull requests, 1 per 100 open issues and pull requests together (at most 3), 1 for the closed pull requests | 0 |
+| Pull request | Its header (title, state, head, draft, mergeability, merge and its time, creation time, author, body, base branch and head, head branch and repository), `labels`, each check run, status and review, and each conversation comment (`comment:<id>`: author, the author's association, body, times), which carry the drive ledgers and follow-up markers; `commentsHeld` is false for one with more comments than its 500 facts hold, and then none are kept, not even from a comment's webhook | 1 for the header, 1 per 100 of each of check runs, labels, statuses, reviews and conversation comments; for an active one also 1 per 100 review comments | 0; for an active one 1 per 50 review threads |
+| GitHub issue | Title, state, body, creation time, `labels` and `assignees`; a transferred one is closed | 1 | 0 |
+
+The configuration file on the default branch is not kept: reading a file
+needs the Contents permission, which the App is never given, so a host
+reads its own. A pull request merged while it was not open in the copy is
+found by the repository read and read once for its comments; after that,
+its comments move only by their webhooks.
+
 An enrolled host can wait for something to move with `POST /v1/changes`
 when `hello` advertises `changes-v1`: the
 [change feed](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md).
-Each pull request and Linear issue the hub keeps has a version that only
-grows. An applied webhook delivery, the ten-minute re-validation of active
-pull requests and the hourly sweep each move it when they change what the
-hub holds, and a comment on a pull request moves it too. The request
+Each pull request, GitHub issue and Linear issue the hub keeps has a
+version that only grows. An applied webhook delivery, the ten-minute
+re-validation of active pull requests and the hourly sweep each move it
+when they change what the hub holds: a comment on a pull request moves its
+`comments`, a merge its `state`. The request
 subscribes to `scope: true` (every repository and queue the host's approved
 scope covers), to up to 50 `targets`, or to both. A target is
-`{kind: "pull", repository, pull}` or `{kind: "linear", queue, id}`, as for
-`read`, with an optional `after` (only versions after this one) and an
+`{kind: "pull", repository, pull}`, `{kind: "issue", repository, issue}`
+or `{kind: "linear", queue, id}`, as for `read`, with an optional `after` (only versions after this one) and an
 optional `kinds`, some of `head`, `checks`, `reviews`, `comments`, `labels`
 and `state` (every kind when absent). A Linear target answers only the moves
 under the `queue` it names: when its issue moves to another team, subscribe

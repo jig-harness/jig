@@ -103,27 +103,34 @@ function readKinds(value: unknown): readonly ChangeKind[] | null | false {
   return CHANGE_KINDS.filter((kind) => value.includes(kind));
 }
 
-function readTarget(value: unknown): TargetSubscription | null {
-  const input = asObject(value);
-  if (!input) return null;
-  const after = input.after ?? 0;
-  const kinds = readKinds(input.kinds);
-  if (!wholeFrom(after, 0) || kinds === false) return null;
-  if (input.kind === "pull") {
-    const { repository, pull } = input;
-    if (typeof repository !== "string" || !wholeFrom(pull, 1)) return null;
-    const name = repository.toLowerCase();
-    const partition = repositoryPartition(name);
-    if (!parsePartition(partition).ok) return null;
-    return {
-      partition,
-      target: `pull:${pull}`,
-      after,
-      kinds,
-      named: { kind: "pull", repository: name, pull },
-    };
-  }
-  if (input.kind !== "linear") return null;
+/** What a target subscription names beside its target: its `after` and its kinds. */
+type Since = Pick<TargetSubscription, "after" | "kinds">;
+
+/** A pull request or a GitHub issue of a repository, subscribed since `since`. */
+function repositoryTarget(
+  input: Record<string, unknown>,
+  kind: "pull" | "issue",
+  since: Since,
+): TargetSubscription | null {
+  const { repository } = input;
+  const number = input[kind];
+  if (typeof repository !== "string" || !wholeFrom(number, 1)) return null;
+  const name = repository.toLowerCase();
+  const partition = repositoryPartition(name);
+  if (!parsePartition(partition).ok) return null;
+  return {
+    partition,
+    target: `${kind}:${number}`,
+    ...since,
+    named: { kind, repository: name, [kind]: number },
+  };
+}
+
+/** A Linear issue under the queue the subscription names, subscribed since `since`. */
+function linearTarget(
+  input: Record<string, unknown>,
+  since: Since,
+): TargetSubscription | null {
   const { queue } = input;
   const id = linearIssueId(input.id);
   if (
@@ -135,11 +142,22 @@ function readTarget(value: unknown): TargetSubscription | null {
   return {
     partition: DIRECTORY_PARTITION,
     target: issueTarget(id),
-    after,
-    kinds,
+    ...since,
     named: { kind: "linear", queue: queue.toUpperCase(), id },
     queue: queue.toUpperCase(),
   };
+}
+
+function readTarget(value: unknown): TargetSubscription | null {
+  const input = asObject(value);
+  if (!input) return null;
+  const after = input.after ?? 0;
+  const kinds = readKinds(input.kinds);
+  if (!wholeFrom(after, 0) || kinds === false) return null;
+  const since = { after, kinds };
+  if (input.kind === "pull" || input.kind === "issue")
+    return repositoryTarget(input, input.kind, since);
+  return input.kind === "linear" ? linearTarget(input, since) : null;
 }
 
 const absentOr = (value: unknown, test: (value: unknown) => boolean) =>
