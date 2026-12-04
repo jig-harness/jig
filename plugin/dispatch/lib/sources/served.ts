@@ -821,12 +821,16 @@ async function childStates(
   // wall rejects: a sibling's slower failure is not lost to a faster limit.
   const settledInfos = await Promise.allSettled(
     read.map((child) =>
-      child === null || child.truncated.length
+      child === null ||
+      child.truncated.length ||
+      (unread !== undefined && child.assignee !== null)
         ? null
         : metadata(
             tracker,
             child,
-            identity,
+            // A direct assignment is authorized from its owner's queue.
+            // Here even an assigned child still contributes its plan facts.
+            child.assignee === null ? identity : null,
             cache,
             view.held(child.identifier)?.relations ?? null,
             view,

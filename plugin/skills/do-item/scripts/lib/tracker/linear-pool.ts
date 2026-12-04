@@ -341,11 +341,16 @@ export function assignedOperations(
         `history of ${key}`,
         signal,
       );
-      const who = assignee ?? (isRecord(current) ? current.id : undefined);
-      if (typeof who !== "string")
-        throw new AssignmentError(`issue ${key} is assigned to nobody`);
-      if (!names(current, who))
+      if (current === null)
+        throw new AssignerUnknown(`issue ${key} is assigned to nobody`);
+      const user = field(current, `issue ${key} assignee`);
+      const who = assignee ?? user.id;
+      if (!hasIdentity(user) || typeof who !== "string" || who === "")
         throw new AssignmentError(
+          `issue ${key}: its current assignee cannot be read`,
+        );
+      if (!names(user, who))
+        throw new AssignerUnknown(
           `issue ${key} is no longer assigned to ${who}`,
         );
       const latest = nodes
