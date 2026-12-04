@@ -31,11 +31,11 @@ export interface Metadata {
 async function assigner(
   tracker: Tracker,
   issue: PoolIssue,
-  identity: string,
+  identity: string | null,
   cache: PickupReads,
   view: ServedView,
 ): Promise<Pick<Metadata, "by" | "noAssigner">> {
-  if (issue.assignee === null) return { by: null };
+  if (identity === null || issue.assignee === null) return { by: null };
   const read = await view.once(
     `assignment ${issue.identifier} ${identity} ${issue.updatedAt ?? ""}`,
     (bound) => keptAssignedBy(tracker, issue, identity, cache, bound?.signal),
@@ -123,7 +123,7 @@ async function descriptionOf(
 export async function metadata(
   tracker: Tracker,
   issue: PoolIssue,
-  identity: string,
+  identity: string | null,
   cache: PickupReads,
   carried: QueueRelation[] | null,
   view: ServedView,
@@ -134,7 +134,8 @@ export async function metadata(
     tracker.readinessKey ?? "",
     trackerStateMaps(tracker),
   ]);
-  const key = `${trackerScope(tracker)}:${credential}:${interpretation}:item:${issue.identifier}:${identity}:${issue.hasOpenChildren ? "open-children" : ""}`;
+  const scope = identity === null ? "plan" : "item";
+  const key = `${trackerScope(tracker)}:${credential}:${interpretation}:${scope}:${issue.identifier}:${identity}:${issue.hasOpenChildren ? "open-children" : ""}`;
   const nativeGitHub =
     tracker.adapter === "github" && tracker.dispatchSource !== undefined;
   const kept = await cacheByVersion<Metadata>(
@@ -158,7 +159,7 @@ export async function metadata(
         updatedAt: issue.updatedAt ?? "",
         ...assigned,
         relations,
-        ...(nativeGitHub
+        ...(nativeGitHub || identity === null
           ? { children: [], description: "" }
           : await membership(tracker, issue, view, assigned)),
       };
@@ -166,20 +167,21 @@ export async function metadata(
     },
     (value) => value.description !== null,
   );
-  const value = nativeGitHub
-    ? {
-        ...kept,
-        ...(await cacheByVersion(
-          cache,
-          `membership:${key}`,
-          issue.updatedAt
-            ? `${issue.updatedAt}:${view.membershipEpoch?.() ?? view.readAt}`
-            : undefined,
-          () => membership(tracker, issue, view, kept),
-          (value) => value.description !== null,
-        )),
-      }
-    : kept;
+  const value =
+    nativeGitHub && identity !== null
+      ? {
+          ...kept,
+          ...(await cacheByVersion(
+            cache,
+            `membership:${key}`,
+            issue.updatedAt
+              ? `${issue.updatedAt}:${view.membershipEpoch?.() ?? view.readAt}`
+              : undefined,
+            () => membership(tracker, issue, view, kept),
+            (value) => value.description !== null,
+          )),
+        }
+      : kept;
   return carried === null
     ? value
     : { ...value, relations: relationsOf(carried) };
