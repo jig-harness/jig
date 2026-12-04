@@ -40,6 +40,7 @@ import {
   type PartitionPlan,
   planPartitions,
   readChangesRequest,
+  subscriptionKey,
   type TargetSubscription,
 } from "./change-request.ts";
 import type { WaitEnd } from "./change-wait.ts";
@@ -88,12 +89,15 @@ type Scan =
 
 function matches(plan: PartitionPlan, row: ChangeRow): boolean {
   if (plan.scope) return true;
-  const target = plan.targets.get(row.target);
+  // A tracker issue answers only under the queue its subscription named.
+  const queue = plan.repository === null ? row.scope : null;
+  const target = plan.targets.get(subscriptionKey(row.target, queue));
   return (
-    target !== undefined &&
-    row.seq > target.after &&
-    (target.kinds === null ||
-      row.kinds.some((kind) => target.kinds?.includes(kind)))
+    target?.wants.some(
+      ({ after, kinds }) =>
+        row.seq > after &&
+        (kinds === null || row.kinds.some((kind) => kinds.includes(kind))),
+    ) ?? false
   );
 }
 
@@ -110,7 +114,13 @@ function lost(from: Position, head: Position, first: number | null): boolean {
 
 function filters(plan: PartitionPlan) {
   return {
-    ...(plan.scope ? {} : { targets: [...plan.targets.keys()] }),
+    ...(plan.scope
+      ? {}
+      : {
+          targets: [
+            ...new Set([...plan.targets.values()].map((one) => one.target)),
+          ],
+        }),
     ...(plan.queues === null ? {} : { scopes: [...plan.queues] }),
   };
 }

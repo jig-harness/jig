@@ -1,7 +1,7 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "a7c98b97-1ab5-4b7a-b031-7e4675778477",
+  "id": "55753780-0366-47b4-abf5-1280c309a428",
   "prevId": "2be6fbdb-a41c-4390-8498-96a23a153962",
   "tables": {
     "admitted_deliveries": {
@@ -197,6 +197,16 @@
         "change_log_at": {
           "name": "change_log_at",
           "columns": ["partition", "at"],
+          "isUnique": false
+        },
+        "change_log_target": {
+          "name": "change_log_target",
+          "columns": ["partition", "target", "seq"],
+          "isUnique": false
+        },
+        "change_log_scope": {
+          "name": "change_log_scope",
+          "columns": ["partition", "scope", "seq"],
           "isUnique": false
         }
       },

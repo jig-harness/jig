@@ -61,8 +61,10 @@ scope covers), to up to 50 `targets`, or to both. A target is
 `{kind: "pull", repository, pull}` or `{kind: "linear", queue, id}`, as for
 `read`, with an optional `after` (only versions after this one) and an
 optional `kinds`, some of `head`, `checks`, `reviews`, `comments`, `labels`
-and `state` (every kind when absent). A target outside the approved scope is
-refused with `outside-scope`.
+and `state` (every kind when absent). A Linear target answers only the moves
+under the `queue` it names: when its issue moves to another team, subscribe
+under that one. A target outside the approved scope is refused with
+`outside-scope`.
 
 The answer names what moved and never the facts themselves: `changes` lists
 each move after the request's `cursor`, in order for each repository and for

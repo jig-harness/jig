@@ -32,8 +32,7 @@ export function isChangeKind(value: unknown): value is ChangeKind {
 
 /**
  * The fingerprint of an active pull request's REST resources: it moves with
- * anything the read saw, so it names a kind only when nothing else moved,
- * when it is the review comments the hub keeps no copy of.
+ * anything the read saw, so it names a kind only when nothing else moved.
  */
 const INVENTORY = "threadInventory";
 
@@ -45,6 +44,7 @@ function factKind(fact: string): ChangeKind {
   if (
     fact.startsWith("review:") ||
     fact.startsWith("thread:") ||
+    fact === "reviewComments" ||
     fact === INVENTORY
   )
     return "reviews";

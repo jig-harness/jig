@@ -18,7 +18,7 @@ import {
   decodeKinds,
   encodeKinds,
 } from "./change-kinds.ts";
-import type { PartitionPlan } from "./change-request.ts";
+import { type PartitionPlan, subscriptionKey } from "./change-request.ts";
 import { asObject } from "./host-wire.ts";
 import { parsePartition } from "./partitions.ts";
 
@@ -47,7 +47,7 @@ export interface Subscribed {
   readonly scope: boolean;
   /** In the directory under the scope: the host's queues then, each as its `queueKey`. */
   readonly queues: readonly string[];
-  /** Each target subscribed to, with its kinds (null for every kind). */
+  /** Each target subscribed to, by its `subscriptionKey`, with its kinds (null for every kind). */
   readonly targets: ReadonlyMap<string, readonly ChangeKind[] | null>;
 }
 
@@ -103,7 +103,7 @@ export function subscribedOf(plan: PartitionPlan): Subscribed {
     scope: plan.scope,
     queues: plan.scope ? (plan.queues ?? []).map(queueKey) : [],
     targets: new Map(
-      [...plan.targets.values()].map((target) => [target.target, target.kinds]),
+      [...plan.targets].map(([key, target]) => [key, target.kinds]),
     ),
   };
 }
@@ -262,13 +262,15 @@ export function addedTo(plan: PartitionPlan, held: Subscribed | undefined) {
       plan.scope && !repositoryScope
         ? (plan.queues ?? []).filter((queue) => !covered(queue))
         : [],
-    targets: targets.filter(
-      (target) =>
+    targets: targets.filter((target) => {
+      const key = subscriptionKey(target.target, target.queue);
+      return (
         !covered(target.queue) &&
         !(
-          held.targets.has(target.target) &&
-          kindsCover(held.targets.get(target.target) ?? null, target.kinds)
-        ),
-    ),
+          held.targets.has(key) &&
+          kindsCover(held.targets.get(key) ?? null, target.kinds)
+        )
+      );
+    }),
   };
 }

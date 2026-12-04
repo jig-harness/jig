@@ -48,6 +48,10 @@ const LOG_FROM =
   "change_log USING INDEX sqlite_autoindex_change_log_1 (partition=? AND seq>?)";
 const LOG_FIRST =
   "change_log USING INDEX sqlite_autoindex_change_log_1 (partition=?)";
+const LOG_TARGET =
+  "change_log USING INDEX change_log_target (partition=? AND target=? AND seq>?)";
+const LOG_SCOPE =
+  "change_log USING INDEX change_log_scope (partition=? AND scope=? AND seq>?)";
 const HEAD_KEY =
   "change_heads USING INDEX sqlite_autoindex_change_heads_1 (partition=?)";
 const HOLDS_LIVE =
@@ -64,7 +68,17 @@ export const CHANGE_SAMPLES: Record<string, readonly ChangeSample[]> = {
     {
       partition: DIRECTORY_PARTITION,
       input: { after: 3, limit: 10, targets: ["pull:1"], scopes: ["ENG"] },
-      searches: [HEAD_KEY, LOG_FROM, LOG_FIRST],
+      searches: [HEAD_KEY, LOG_SCOPE, LOG_FIRST],
+    },
+    {
+      partition: P,
+      input: { after: 3, limit: 10, targets: ["pull:1", "pull:2"] },
+      searches: [HEAD_KEY, LOG_TARGET, LOG_FIRST],
+    },
+    {
+      partition: DIRECTORY_PARTITION,
+      input: { after: 3, limit: 10, scopes: ["ENG", "OPS"] },
+      searches: [HEAD_KEY, LOG_SCOPE, LOG_FIRST],
     },
   ],
   takeChangeHold: [
@@ -497,6 +511,54 @@ export function changesContract(
           })
         ).body.changes,
       ).toEqual([]);
+    });
+
+    test("a review comment found beside another change names reviews too", async () => {
+      const { run, write } = await opened();
+      await write([
+        pull(
+          1,
+          { "check:1": "done", reviewComments: "a", threadInventory: "b" },
+          1,
+        ),
+      ]);
+      const read = await run(readChanges, { after: 0, limit: 10 });
+      expect(read.changes.map((row) => row.kinds)).toEqual([
+        ["checks", "reviews"],
+      ]);
+    });
+
+    test("two subscriptions to one target keep each one's version with its kinds", async () => {
+      const { call, write } = await opened();
+      const target = { kind: "pull", repository: REPOSITORY, pull: 1 };
+      const targets = [
+        { ...target, after: 100, kinds: ["checks"] },
+        { ...target, after: 0, kinds: ["reviews"] },
+      ];
+      const { body } = await call({ targets });
+      await write([pull(1, { "check:1": "done" }, 1)]);
+      await write([pull(1, { "review:1": "approved" }, 2)]);
+      const next = await call({ targets, cursor: body.cursor });
+      expect(next.body.changes?.map((change) => change.version)).toEqual([2]);
+    });
+
+    test("an issue subscription answers its queue's bumps only, and another queue is resynchronized", async () => {
+      const { call, write } = await opened();
+      const as = host(["ENG", "OPS"]);
+      const eng = { kind: "linear", queue: "ENG", id: ISSUE };
+      const ops = { kind: "linear", queue: "OPS", id: ISSUE };
+      const { body } = await call({ targets: [eng] }, as);
+      await write([issue(ISSUE, "OPS", "one", 1)], DIRECTORY_PARTITION);
+      const quiet = await call(
+        { targets: [eng], cursor: body.cursor, holdMs: 0 },
+        as,
+      );
+      expect(quiet.body.changes).toEqual([]);
+      const switched = await call({ targets: [ops], cursor: body.cursor }, as);
+      expect(switched.body.resync).toMatchObject({
+        code: "subscription-added",
+        targets: [ops],
+      });
     });
 
     test("a subscription that gains a partition resynchronizes it alone", async () => {

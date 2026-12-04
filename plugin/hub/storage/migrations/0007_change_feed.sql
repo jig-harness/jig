@@ -25,4 +25,6 @@ CREATE TABLE `change_log` (
 	PRIMARY KEY(`partition`, `seq`)
 );
 --> statement-breakpoint
-CREATE INDEX `change_log_at` ON `change_log` (`partition`,`at`);
+CREATE INDEX `change_log_at` ON `change_log` (`partition`,`at`);--> statement-breakpoint
+CREATE INDEX `change_log_target` ON `change_log` (`partition`,`target`,`seq`);--> statement-breakpoint
+CREATE INDEX `change_log_scope` ON `change_log` (`partition`,`scope`,`seq`);

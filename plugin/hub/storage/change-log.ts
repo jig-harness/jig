@@ -173,7 +173,13 @@ const readChangesImpl = implement(
             : inArray(changeLog.scope, [...scopes]),
         ),
       )
-      .orderBy(changeLog.seq)
+      // A filtered read seeks its targets' or teams' rows and sorts those:
+      // ordered by the bare column, SQLite walks every newer row instead.
+      .orderBy(
+        targets === undefined && scopes === undefined
+          ? changeLog.seq
+          : sql`+${changeLog.seq}`,
+      )
       .limit(limit)
       .prepare();
     const first = db

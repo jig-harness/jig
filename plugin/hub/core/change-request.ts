@@ -50,6 +50,31 @@ export interface ChangesRequest {
   readonly holdMs: number;
 }
 
+/**
+ * The key one subscription is planned and sealed under: a pull request's
+ * target, or a tracker issue's with the queue it was asked for.
+ */
+export function subscriptionKey(
+  target: string,
+  queue: string | null | undefined,
+): string {
+  return queue ? `${target}@${queue}` : target;
+}
+
+/** One version and the kinds wanted past it, as one subscription asked. */
+export interface Wanted {
+  readonly after: number;
+  readonly kinds: readonly ChangeKind[] | null;
+}
+
+/**
+ * What a call asks of one target (and, for a tracker issue, one queue):
+ * each subscription's own version and kinds, and all their kinds together.
+ */
+export interface PlannedTarget extends Omit<TargetSubscription, "after"> {
+  readonly wants: readonly Wanted[];
+}
+
 /** One partition a call reads, and what it reads there. */
 export interface PartitionPlan {
   readonly partition: string;
@@ -59,8 +84,8 @@ export interface PartitionPlan {
   readonly scope: boolean;
   /** In the directory: the host's queues, the only teams whose bumps it sees. */
   readonly queues: readonly string[] | null;
-  /** The target subscriptions in it, by target. */
-  readonly targets: ReadonlyMap<string, TargetSubscription>;
+  /** The target subscriptions in it, each under its `subscriptionKey`. */
+  readonly targets: ReadonlyMap<string, PlannedTarget>;
 }
 
 const wholeFrom = (value: unknown, least: number): value is number =>
@@ -169,6 +194,20 @@ export function inScope(target: TargetSubscription, auth: Authorized): boolean {
   return scopeCovers(auth.scope, target.partition, target.queue);
 }
 
+/** `existing`, if any, with one more subscription to its target. */
+function planned(
+  existing: PlannedTarget | undefined,
+  { after, ...target }: TargetSubscription,
+): PlannedTarget {
+  const wants = [...(existing?.wants ?? []), { after, kinds: target.kinds }];
+  const kinds = wants.some((want) => want.kinds === null)
+    ? null
+    : CHANGE_KINDS.filter((kind) =>
+        wants.some((want) => want.kinds?.includes(kind)),
+      );
+  return { ...target, kinds, wants };
+}
+
 /** The partitions a call reads, in name order. */
 export function planPartitions(
   request: ChangesRequest,
@@ -179,14 +218,14 @@ export function planPartitions(
     {
       repository: string | null;
       scope: boolean;
-      targets: Map<string, TargetSubscription>;
+      targets: Map<string, PlannedTarget>;
     }
   >();
   const plan = (partition: string, repository: string | null) => {
     const held = plans.get(partition) ?? {
       repository,
       scope: false,
-      targets: new Map<string, TargetSubscription>(),
+      targets: new Map<string, PlannedTarget>(),
     };
     plans.set(partition, held);
     return held;
@@ -205,25 +244,8 @@ export function planPartitions(
         ? parsed.value.repository
         : null,
     );
-    const existing = held.targets.get(target.target);
-    // Two subscriptions to one target: the wider of the two.
-    held.targets.set(
-      target.target,
-      existing === undefined
-        ? target
-        : {
-            ...target,
-            after: Math.min(existing.after, target.after),
-            kinds:
-              existing.kinds === null || target.kinds === null
-                ? null
-                : CHANGE_KINDS.filter(
-                    (kind) =>
-                      existing.kinds?.includes(kind) ||
-                      target.kinds?.includes(kind),
-                  ),
-          },
-    );
+    const key = subscriptionKey(target.target, target.queue);
+    held.targets.set(key, planned(held.targets.get(key), target));
   }
   return [...plans.entries()]
     .sort(([left], [right]) => (left < right ? -1 : left > right ? 1 : 0))

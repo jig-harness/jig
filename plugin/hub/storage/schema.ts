@@ -477,6 +477,8 @@ export const changeLog = sqliteTable(
   (table) => [
     primaryKey({ columns: [table.partition, table.seq] }),
     index("change_log_at").on(table.partition, table.at),
+    index("change_log_target").on(table.partition, table.target, table.seq),
+    index("change_log_scope").on(table.partition, table.scope, table.seq),
   ],
 );
 
