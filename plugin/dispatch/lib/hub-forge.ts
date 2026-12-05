@@ -78,7 +78,13 @@ export async function readHubPulls(
     return failed("not-held", "the hub holds no open pull request listing");
   const held = new Map<number, HubHeld>();
   const oversized: number[] = [];
-  const continuations = pool();
+  // One wave: a page's deferred continuations all run together, at most one
+  // page's worth in flight, so the continuation window serves them in the
+  // waves its per-call deadline covers. A narrower pool queues a page of
+  // single-copy continuations into many waves — 49 of them take nine waves
+  // at six wide — and a healthy hub answering each wave in half a second
+  // still runs past the window, sending the repository to the forge read.
+  const continuations = pool(HUB_READ_TARGETS);
   async function page(
     batch: number[],
     continuing = false,

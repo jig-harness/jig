@@ -58,7 +58,9 @@ import { checksFail } from "./automation.ts";
 import {
   cutRead,
   ended,
+  heldChild,
   passedRead,
+  secondsLeft,
   type TickBound,
   within,
 } from "./sources/bounded.ts";
@@ -196,6 +198,7 @@ export async function readOpenPull(
         ],
         undefined,
         slug,
+        bound,
       ),
     bound,
     "the oversized pull request was asked",
@@ -532,22 +535,34 @@ function configOf(repository: unknown): Read<string | null> {
   return ok(field(file, "text") as string);
 }
 
-/** One query's answer, run in `cwd` where it names the repository by the checkout. */
+/**
+ * One query's answer, run in `cwd` where it names the repository by the
+ * checkout. Where `bound` is given, the `gh` child is stopped once the
+ * tick's bound ends it and carries the time it leaves as its own deadline,
+ * so a query the tick gave up on stops spending the forge's quota.
+ */
 async function graphql(
   args: string[],
   cwd?: string,
   repository?: string,
+  bound?: TickBound,
 ): Promise<Asked<unknown>> {
-  const answer = await graphqlAnswer(() =>
-    ghCall(["api", "graphql", ...args], {
-      stderr: "pipe",
-      env: {
-        ...ghRepoEnv(),
-        // Name the repository for governed quota routing and stored-login wrappers.
-        ...(repository === undefined ? {} : { GH_REPO: repository }),
-      },
-      ...(cwd === undefined ? {} : { cwd }),
-    }),
+  const left = secondsLeft(bound);
+  const answer = await heldChild(
+    (onSpawn) =>
+      graphqlAnswer(() =>
+        ghCall(["api", "graphql", ...args], {
+          stderr: "pipe",
+          env: {
+            ...ghRepoEnv(),
+            // Name the repository for governed quota routing and stored-login wrappers.
+            ...(repository === undefined ? {} : { GH_REPO: repository }),
+          },
+          ...(cwd === undefined ? {} : { cwd }),
+          ...(left === undefined ? {} : { timeoutSec: left, onSpawn }),
+        }),
+      ),
+    bound,
   );
   if (!answer.ok) return answer;
   const errors = field(answer.value, "errors");

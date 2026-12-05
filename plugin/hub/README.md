@@ -102,7 +102,10 @@ checkout is and the forge's part of its observe phase for the open pull
 requests: their drive ledgers, and what the pickup arms, adoption and work
 links read of them. Each repository uses one read for its facts and one
 per page of up to 50 open pull requests. The tick allows up to two seconds
-per call and four seconds for these reads together. It asks for both pull
+per call and four seconds for the facts and first pages together, and a
+separate four-second window for the continuation pages a deferred answer
+asks for, so the sequential rounds can take up to about eight seconds. It
+asks for both pull
 request freshness bounds in each page (10 minutes for one whose drive may
 run or be armed, 75 for the rest). The dispatcher reads the forge itself
 for a repository's pull requests when the hub cannot supply each in full

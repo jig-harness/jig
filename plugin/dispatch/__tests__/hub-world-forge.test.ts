@@ -288,6 +288,51 @@ describe("an enrolled tick's forge part", () => {
     ).toEqual([]);
   }, 120_000);
 
+  it("reads 50 copies that fit only one per answer through delayed continuation pages", async () => {
+    const { receipt, hub, calls } = await hubTick(
+      (copy) => {
+        for (const [key, pull] of copy)
+          if (key.startsWith("pull:"))
+            pull.facts.large = {
+              value: "🌊".repeat(140_000),
+              confirmedAt: pull.confirmedAt,
+            };
+        const serve = fromCopy(copy);
+        // A hub that takes its time answering: one page per wave, so the
+        // continuations only fit the window when they share one wave.
+        return async (targets) => {
+          await Bun.sleep(600);
+          return serve(targets);
+        };
+      },
+      (w) =>
+        w.setPrs(
+          "open",
+          Array.from({ length: 50 }, (_, index) => fullPr(index + 7)),
+        ),
+    );
+    const pages = hub.reads.filter((targets) => targets[0]?.kind === "pull");
+    expect(pages[0]).toHaveLength(50);
+    // The first page holds one copy; the 49 continuations ask one each.
+    expect(pages).toHaveLength(50);
+    expect(hub.answerBytes.every((size) => size <= 1_048_576)).toBe(true);
+    expect(receipt.hub).toBeUndefined();
+    const forge = receipt.repos[0]?.records.find(
+      (record) => record.record === "forge" && record.ok,
+    );
+    expect(forge?.detail).toContain(
+      "50 open pull request(s) (from the hub's copy",
+    );
+    expect(
+      calls.filter(
+        (call) =>
+          [...FORGE_PART, "DispatchOpenPull", "DispatchComments"].some((part) =>
+            call.includes(part),
+          ) || /issues\/(?!5\/)[0-9]+\/comments/.test(call),
+      ),
+    ).toEqual([]);
+  }, 120_000);
+
   it("reads only the oversized pull request on the forge", async () => {
     const direct = await directOutcome();
     const { receipt, calls, hub } = await hubTick((copy) => {
