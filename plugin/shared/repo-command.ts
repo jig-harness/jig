@@ -26,7 +26,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { registerCleanup } from "./cleanup.ts";
 import { OVERLAY_RELPATH, isMapping, jigHome } from "./config-layers.ts";
-import { DEFAULT_REMOTE } from "./consumer.ts";
+import { remoteName } from "./consumer.ts";
 import { attempt, failed, ok, type Outcome } from "./outcome.ts";
 import { git, gitIdentityEnv, run } from "./proc.ts";
 import { REPO_COMMAND_MAX_OUTPUT_BYTES } from "./repo-commands.ts";
@@ -183,12 +183,19 @@ async function defaultBranchRef(
 }
 
 /**
- * The first refresh uses the clone's repository identity, not configuration
- * from the checkout it is about to trust. A later configuration read comes
- * from this remote's fetched default branch.
+ * Select the repository's configured remote before reading the default branch.
+ * The default-branch configuration is then read from that remote, so a fork
+ * named `origin` cannot substitute its settings for the configured repository.
  */
-function remoteOf(_root: string): Outcome<string, "unreadable"> {
-  return ok(DEFAULT_REMOTE);
+function remoteOf(root: string): Outcome<string, "unreadable"> {
+  try {
+    return ok(remoteName(root));
+  } catch (error) {
+    return failed(
+      "unreadable",
+      `repository.remote could not be read: ${oneLine(error instanceof Error ? error.message : String(error))}`,
+    );
+  }
 }
 
 /**
