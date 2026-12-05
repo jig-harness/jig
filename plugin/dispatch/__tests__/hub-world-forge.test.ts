@@ -315,7 +315,9 @@ describe("an enrolled tick's forge part", () => {
     try {
       enroll(w, hub.server.url.origin, hub.fingerprint);
       const before = forgeCalls(w).length;
+      const tickedFrom = currentMs();
       const receipt = await tick(w, {}, stageStart);
+      const tickedTo = currentMs();
       const calls = forgeCalls(w).slice(before);
       expect(outcome(receipt)).toEqual(direct);
       expect([5, 6, 4].map((pull) => asked(hub, pull))).toEqual([
@@ -323,10 +325,18 @@ describe("an enrolled tick's forge part", () => {
         true,
         false,
       ]);
-      // Only the merges before the window, in one listing bounded to them.
+      // Only the merges before the window, in one listing bounded to them,
+      // each bound a day wider than the merges it must hold.
       const [owedListing] = making(calls, ["--state merged"]);
       expect(making(calls, ["--state merged"])).toHaveLength(1);
-      expect(owedListing).toMatch(/merged:\d{4}-\d\d-\d\d\.\.\d{4}-\d\d-\d\d/);
+      const range = /merged:(\d{4}-\d\d-\d\d)\.\.(\d{4}-\d\d-\d\d)/.exec(
+        owedListing ?? "",
+      );
+      const day = (ms: number) => isoFromMs(ms).slice(0, 10);
+      expect(range?.[1]).toBe(day(parseMs(owedAt) - DAY_MS));
+      expect(
+        [tickedFrom, tickedTo].map((at) => day(at - 6 * DAY_MS)),
+      ).toContain(range?.[2] ?? "");
       expect(making(calls, ["issues/5/comments", "issues/6/comments"])).toEqual(
         [],
       );

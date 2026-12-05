@@ -56,7 +56,7 @@ import {
 } from "../../shared/outbound/failure.ts";
 import { ghRunFailure } from "../../shared/outbound/github.ts";
 import type { MergedPr, RepoTarget } from "./types.ts";
-import { currentMs, parseMs } from "../../shared/time.ts";
+import { currentMs, isoFromMs, parseMs } from "../../shared/time.ts";
 import {
   ended,
   passedRead,
@@ -641,16 +641,20 @@ export async function pullRequestHead(
     : failed("unreadable", `PR #${pr}'s head did not read`);
 }
 
-/** Every pull request merged at or after `since` (ISO 8601), and before `until` where given: the search then names only the days between. */
+/** Every pull request merged at or after `since` (ISO 8601), and before `until` where given: the search then names the days between, a day wider each way whatever it makes of a bare date, and the times are filtered exactly. */
 export async function mergedSince(
   slug: string,
   since: string,
   read = NO_LABELS,
   until?: string,
 ): Promise<Outcome<MergedPr[], "unreadable">> {
-  const day = since.slice(0, 10);
+  // The UTC day (`YYYY-MM-DD`) `days` days from the moment `at`.
+  const dayOf = (at: string, days: number): string =>
+    isoFromMs(parseMs(at) + days * 86_400_000).slice(0, 10);
   const range =
-    until === undefined ? `>=${day}` : `${day}..${until.slice(0, 10)}`;
+    until === undefined
+      ? `>=${since.slice(0, 10)}`
+      : `${dayOf(since, -1)}..${dayOf(until, 1)}`;
   const listing = await listPrs(
     slug,
     ["merged", "--search", `merged:${range}`],
