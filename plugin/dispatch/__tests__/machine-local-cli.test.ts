@@ -5,6 +5,7 @@ import { join, resolve } from "node:path";
 import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts";
 import type { DoctorCheck } from "../../runtime/component.ts";
 import { SLUG, type World, world } from "./fixtures.ts";
+import type { LineSnapshot } from "../lib/dashboard-contract.ts";
 import { account, endPasses, machineFile } from "./launch-fixtures.ts";
 
 const jig = resolve(import.meta.dir, "../../jig.ts");
@@ -77,9 +78,22 @@ load: {enforce: true, load_per_core: 1.5}
     expectSpawnExit(await run.dispatch(["--json"]), 0);
     const line = await run.dispatch(["line", "--json"]);
     expectSpawnExit(line, 0);
-    expect(JSON.parse(line.stdout).value.line.localSources).toEqual(
+    const snapshot = JSON.parse(line.stdout).value.line as LineSnapshot;
+    expect(snapshot.localSources).toEqual(
       Object.fromEntries(keys.map((key) => [key, run.source])),
     );
+    expect(snapshot.accounts[0]?.weight?.reason).toContain(
+      `max_per_account from ${run.source}`,
+    );
+    expect(snapshot.prioritiesEnforceReason).toBe(
+      `priorities.enforce from ${run.source}`,
+    );
+    expect(snapshot.load?.enforceReason).toBe(
+      `load.enforce from ${run.source}`,
+    );
+    expect(
+      snapshot.load?.gauges.find((gauge) => gauge.gauge === "processors")?.line,
+    ).toContain(`load.load_per_core from ${run.source}`);
   },
   60_000,
 );

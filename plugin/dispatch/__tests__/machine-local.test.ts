@@ -162,3 +162,30 @@ localTest("an empty base still applies and validates the overlay", () => {
   expect(refused.ok).toBe(false);
   if (!refused.ok) expect(refused.failure.reason).toContain("unknown");
 });
+
+localTest(
+  "matches a canonical account name when the base name has whitespace",
+  () => {
+    const { file, local } = fixture();
+    writeFileSync(
+      file,
+      `accounts:
+  - name: "  account-a  "
+    vendor: claude
+    config_dir: /home/account-a
+    identity: account-a
+`,
+    );
+    writeFileSync(local, "accounts: {account-a: {max_per_account: 0}}\n", {
+      mode: 0o600,
+    });
+    const result = readMachineConfig(file);
+    expect(result.ok).toBe(true);
+    if (!result.ok || !result.value) return;
+    expect(result.value.accounts[0]?.name).toBe("account-a");
+    expect(result.value.accounts[0]?.maxPerAccount).toBe(0);
+    expect(result.value.localSources).toEqual({
+      "accounts.account-a.max_per_account": local,
+    });
+  },
+);

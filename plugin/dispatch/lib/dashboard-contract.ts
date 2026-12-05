@@ -552,6 +552,8 @@ export interface LineLoadHold {
 export interface LineLoad {
   /** Whether it holds the launches a gauge refuses (`load.enforce`). */
   enforce: boolean;
+  /** Where the load enforcement setting came from, when the local file supplied it. */
+  enforceReason?: string;
   /** The fullest gauge's fill; `null` when no gauge read. */
   factor: number | null;
   /** The gauge whose fill is the factor. */
@@ -571,6 +573,8 @@ export interface LineLoad {
 export interface LineSnapshot {
   /** Sources of live machine settings used by this tick. */
   localSources?: Record<string, string>;
+  /** Where the priorities enforcement setting came from, when the local file supplied it. */
+  prioritiesEnforceReason?: string;
   version: 1;
   runId: string;
   startedAt: string;

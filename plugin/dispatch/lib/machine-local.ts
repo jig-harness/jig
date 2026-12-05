@@ -4,6 +4,7 @@ import { isMapping } from "../../shared/config-layers.ts";
 import { readHostLocalFile } from "../../shared/host-local-file.ts";
 import { failed, ok, type Outcome } from "../../shared/outcome.ts";
 import { load } from "../../shared/yaml.ts";
+import { accountName } from "./account-fields.ts";
 
 type Mapping = Record<string, unknown>;
 type Sources = Record<string, string>;
@@ -23,6 +24,7 @@ function readOverlay(
     return failed(
       "unreadable",
       `${local} is not YAML: ${(error as Error).message.split("\n")[0]}`,
+      error,
     );
   }
   return isMapping(value)
@@ -64,9 +66,11 @@ function applyAccounts(
   const accounts: unknown[] = Array.isArray(base) ? [...base] : [];
   for (const [name, override] of Object.entries(overrides)) {
     const prefix = `accounts.${name}`;
-    const index = accounts.findIndex(
-      (account) => isMapping(account) && account.name === name,
-    );
+    const index = accounts.findIndex((account) => {
+      if (!isMapping(account)) return false;
+      const parsed = accountName(account.name, "account");
+      return parsed.ok && parsed.value === name;
+    });
     const account = accounts[index];
     if (!isMapping(account))
       return failed(
