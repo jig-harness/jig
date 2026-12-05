@@ -1,5 +1,6 @@
 /** The dispatcher admits one merge from facts bound to a certified head. */
-import { failed, ok, type Outcome } from "../../shared/outcome.ts";
+import { attempt, failed, ok, type Outcome } from "../../shared/outcome.ts";
+import { parseTrackerLabels } from "../../shared/tracker-labels.ts";
 import { parseMs } from "../../shared/time.ts";
 import type { ForgeFacts } from "../../skills/drive-pr/scripts/lib/merge-ready.ts";
 import {
@@ -13,7 +14,8 @@ import {
   MERGE_SIZES,
   type MergeClass,
   type MergeMethod,
-  type MergePolicy,
+  type MergePolicy as BaseMergePolicy,
+  parseMergePolicy as parseBaseMergePolicy,
 } from "./merge-policy-config.ts";
 import {
   explicitWorkflow,
@@ -24,12 +26,28 @@ import {
   workflowPath,
 } from "./merge-policy-paths.ts";
 
-export {
-  type MergeIdentity,
-  type MergeMethod,
-  type MergePolicy,
-  parseMergePolicy,
-} from "./merge-policy-config.ts";
+export type { MergeIdentity, MergeMethod } from "./merge-policy-config.ts";
+
+export interface MergePolicy extends BaseMergePolicy {
+  /** The repository's human-in-the-loop label, including its configured spelling. */
+  hitlLabel: string;
+}
+
+/** Read the merge rules and the repository's independent human-decision veto. */
+export function parseMergePolicy(
+  values: Record<string, unknown>,
+): Outcome<MergePolicy | null, "invalid-merge-policy"> {
+  const parsed = parseBaseMergePolicy(values);
+  if (!parsed.ok) return parsed;
+  if (parsed.value === null) return ok(null);
+  const labels = attempt(
+    "invalid-merge-policy",
+    "the repository's tracker labels are invalid",
+    () => parseTrackerLabels(values),
+  );
+  if (!labels.ok) return labels;
+  return ok({ ...parsed.value, hitlLabel: labels.value.hitl });
+}
 
 /** Pull request facts re-read for delegation. `base` here is the branch name. */
 export type MergePolicyFacts = Pick<
@@ -81,6 +99,8 @@ export interface MergePolicyInput {
   overlay?: { before: string; after: string };
   commits: readonly string[] | null;
   automation?: Outcome<AutomationFacts, "unreadable">;
+  /** Complete timeline evidence for draft-skipping reviewers; absent or null when not read. */
+  reviewTimeline?: readonly unknown[] | null;
 }
 
 export interface MergeAdmission {
@@ -325,18 +345,28 @@ function sizeFits(selected: MergeClass, input: MergePolicyInput): boolean {
 }
 
 function excluded(
+  policy: MergePolicy,
   selected: MergeClass,
   input: MergePolicyInput,
   paths: readonly string[],
 ): Decision<true> {
+  const trackerLabels =
+    input.tracker === "unreadable" ? [] : (input.tracker?.labels ?? []);
+  const evidenceLabels = [...input.facts.labels, ...trackerLabels];
+  const hitl = policy.hitlLabel.trim().toLowerCase();
+  const humanDecision = evidenceLabels.find((label) => {
+    const folded = label.trim().toLowerCase();
+    return folded === hitl || folded.startsWith(`${hitl}:`);
+  });
+  if (humanDecision !== undefined)
+    return failed(
+      "excluded-label",
+      `the ${humanDecision} label reserves this merge for a person`,
+    );
   const labels = new Set(
     selected.refuseLabels.map((label) => label.toLowerCase()),
   );
-  const trackerLabels =
-    input.tracker === "unreadable" ? [] : (input.tracker?.labels ?? []);
-  const label = [...input.facts.labels, ...trackerLabels].find((label) =>
-    labels.has(label.toLowerCase()),
-  );
+  const label = evidenceLabels.find((label) => labels.has(label.toLowerCase()));
   if (label !== undefined)
     return failed(
       "excluded-label",
@@ -402,9 +432,15 @@ export function evaluateMergePolicy(
       `delegated merge protects workflow ${workflow}`,
     );
 
-  const eligibility = excluded(selected, input, paths);
+  const eligibility = excluded(policy, selected, input, paths);
   if (!eligibility.ok) return eligibility;
-  const checks = mergeChecks(policy, selected, input.facts.checks);
+  const checks = mergeChecks(
+    policy,
+    selected,
+    input.facts.checks,
+    input.facts.head,
+    input.reviewTimeline,
+  );
   if (!checks.ok) return checks;
   return ok({
     className: selected.name,

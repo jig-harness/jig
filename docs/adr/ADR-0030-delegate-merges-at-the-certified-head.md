@@ -2,15 +2,16 @@
 title: "ADR-0030: Delegate merges at the certified head"
 type: adr
 status: approved
-description: "The dispatcher may merge an eligible certified head through a dedicated repository-scoped GitHub App"
+description: "A narrow opt-in exception to the human-merge default: the dispatcher may merge an eligible certified head through a dedicated repository-scoped GitHub App"
 lifecycle: permanent
 version: "1.0"
 last_updated: 2026-12-05
 owner: maintainers
 decision_date: 2026-12-05
-supersedes: docs/adr/ADR-0003-a-person-merges.md
+supersedes: ~
 superseded_by: ~
 related:
+  - docs/adr/ADR-0003-a-person-merges.md
   - docs/adr/ADR-0021-outbound-calls-are-governed.md
   - docs/adr/ADR-0029-merge-readiness-is-read-from-facts.md
 tags: [adr, dispatcher, merge, security]
@@ -22,11 +23,13 @@ tags: [adr, dispatcher, merge, security]
 
 ## Context
 
-A person merging every pull request protects the code that ships to Jig's
-consumers. For routine changes the review and the checks already establish
-the facts a person would use to merge. Repositories need a way to delegate
-that narrow decision while retaining separate approval for sensitive work
-and changes to the policy itself.
+A person merging by default protects the code that ships to Jig's consumers.
+For routine changes the review and the checks already establish the facts a
+person would use to merge. Repositories need a way to delegate that narrow
+decision while retaining separate approval for sensitive work and changes to
+the policy itself. This is a narrow exception to
+[ADR-0003](ADR-0003-a-person-merges.md), which remains the default for every
+pull request outside the eligible class rather than being superseded in full.
 
 ## Decision
 

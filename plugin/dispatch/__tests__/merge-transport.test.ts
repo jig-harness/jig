@@ -3,10 +3,16 @@ import { generateKeyPairSync } from "node:crypto";
 import { ok } from "../../shared/outcome.ts";
 import { outboundFailure } from "../../shared/outbound/failure.ts";
 import type { BudgetGovernor } from "../../shared/outbound/budget-governor.ts";
+import { currentMs } from "../../shared/time.ts";
+import type { HeadCheck } from "../../skills/drive-pr/scripts/lib/merge-ready.ts";
 import {
   mergeAtCertifiedHead,
   type MergeTransportDependencies,
 } from "../lib/merge-transport.ts";
+import {
+  protectionReader,
+  verifyProtection,
+} from "../lib/merge-transport-protection.ts";
 
 const key = generateKeyPairSync("rsa", { modulusLength: 2048 }).privateKey;
 const repo = {
@@ -42,12 +48,21 @@ const permissions = {
   contents: "write",
   pull_requests: "write",
   checks: "read",
+  workflows: "write",
   metadata: "read",
 };
+const { workflows: _workflows, ...withoutWorkflows } = permissions;
 const noLimit: BudgetGovernor = {
   admit: () => 0,
   observe: () => undefined,
 };
+
+function checkList(count: number): HeadCheck[] {
+  return Array.from({ length: count }, (_, index) => ({
+    ...request.checks[0],
+    name: `gates-${String(index).padStart(3, "0")}`,
+  }));
+}
 
 function fixture(
   options: {
@@ -56,6 +71,8 @@ function fixture(
     anotherRepository?: boolean;
     broadInstallation?: boolean;
     elevatedInventoryToken?: boolean;
+    missingWorkflowPermission?: boolean;
+    writeTokenPermissions?: "ordinary" | "workflow";
     movedHead?: boolean;
     movedBase?: boolean;
     addedLabel?: boolean;
@@ -63,7 +80,7 @@ function fixture(
     unresolvedThread?: boolean;
     changedCheck?: boolean;
     changedClosing?: boolean;
-    lostAnswer?: boolean;
+    checks?: readonly HeadCheck[];
     noKey?: boolean;
   } = {},
 ) {
@@ -83,7 +100,8 @@ function fixture(
     readProtection: async (path) => {
       if (path.includes("/branches/main/protection"))
         return ok(options.classic ?? { required_pull_request_reviews: null });
-      if (path.includes("/rules/branches/main")) return ok([]);
+      if (path.includes("/rules/branches/main"))
+        return ok([{ type: "pull_request", ruleset_id: 17 }]);
       if (path.endsWith("rulesets/17"))
         return ok({
           id: 17,
@@ -95,6 +113,7 @@ function fixture(
     },
     readCurrent: async () => {
       events.push({ path: "host-current", auth: null, body: {} });
+      const checks = options.checks ?? request.checks;
       return ok({
         repository: {
           nameWithOwner: repo.slug,
@@ -141,15 +160,16 @@ function fixture(
                     oid: head,
                     statusCheckRollup: {
                       contexts: {
-                        pageInfo: { hasNextPage: false },
-                        nodes: [
-                          {
-                            __typename: "StatusContext",
-                            context: "gates",
-                            state: options.changedCheck ? "PENDING" : "SUCCESS",
-                            isRequired: true,
-                          },
-                        ],
+                        pageInfo: { hasNextPage: checks.length > 100 },
+                        nodes: checks.map((check, index) => ({
+                          __typename: "StatusContext",
+                          context: check.name,
+                          state:
+                            options.changedCheck && index === 0
+                              ? "PENDING"
+                              : "SUCCESS",
+                          isRequired: true,
+                        })),
                       },
                     },
                   },
@@ -171,7 +191,9 @@ function fixture(
           app_id: 25,
           app_slug: "review-merger",
           repository_selection: "selected",
-          permissions,
+          permissions: options.missingWorkflowPermission
+            ? withoutWorkflows
+            : permissions,
           suspended_at: null,
         });
       if (path.endsWith("/access_tokens")) {
@@ -179,12 +201,19 @@ function fixture(
           body.permissions?.metadata === "read" &&
           body.repository_ids === undefined &&
           body.repositories === undefined;
+        const writePermissions =
+          options.writeTokenPermissions === "ordinary"
+            ? withoutWorkflows
+            : options.writeTokenPermissions === "workflow" ||
+                body.permissions?.workflows === "write"
+              ? permissions
+              : withoutWorkflows;
         return Response.json({
           token: inventoryToken ? "ghs_inventory" : "ghs_fixture",
           permissions:
             inventoryToken && !options.elevatedInventoryToken
               ? { metadata: "read" }
-              : permissions,
+              : writePermissions,
           expires_at: "2030-01-01T01:00:00Z",
         });
       }
@@ -209,7 +238,6 @@ function fixture(
           { errors: [{ message: "The App cannot read a status context" }] },
           { status: 403 },
         );
-      if (options.lostAnswer) throw new Error("connection stopped");
       return Response.json({
         data: {
           mergePullRequest: {
@@ -233,25 +261,26 @@ function fixture(
 }
 
 describe("delegated merge transport", () => {
-  test("mints one repository's credential and sends one head-pinned mutation as the App", async () => {
-    const { events, deps } = fixture();
+  test("admits 100 checks through preflight but keeps the unfenced write closed", async () => {
+    const checks = checkList(100);
+    const { events, deps } = fixture({ checks });
     const res = await mergeAtCertifiedHead(
       repo,
       identity,
-      request,
+      { ...request, checks },
       undefined,
       {
-        recordIntent(login) {
-          expect(login).toBe("review-merger[bot]");
-          expect(events.at(-1)?.path).toBe("host-current");
-          return true;
+        recordIntent() {
+          throw new Error("an unfenced write reached the merge journal");
         },
       },
       deps,
     );
-    expect(res).toEqual(
-      ok({ mergedAt: "2030-01-01T00:00:33Z", appLogin: "review-merger[bot]" }),
-    );
+    expect(res).toMatchObject({
+      ok: false,
+      stage: "preflight",
+      failure: { code: "invalid", reason: expect.stringMatching(/atomically/) },
+    });
     expect(events[1]?.body).toEqual({ permissions: { metadata: "read" } });
     expect(events[2]).toMatchObject({
       path: "/installation/repositories",
@@ -268,16 +297,112 @@ describe("delegated merge transport", () => {
     const mutation = events.filter((event) =>
       String(event.body.query).startsWith("mutation"),
     );
-    expect(mutation).toHaveLength(1);
-    expect(mutation[0]?.auth).toBe("Bearer ghs_fixture");
-    expect(mutation[0]?.body.variables).toEqual({
-      input: {
-        pullRequestId: request.nodeId,
-        expectedHeadOid: head,
-        mergeMethod: "SQUASH",
+    expect(mutation).toHaveLength(0);
+    expect(events.at(-1)?.path).toBe("host-current");
+  });
+
+  test("an ordinary merge neither requires nor requests Workflows write", async () => {
+    const { events, deps } = fixture({ missingWorkflowPermission: true });
+    const result = await mergeAtCertifiedHead(
+      repo,
+      identity,
+      request,
+      undefined,
+      { recordIntent: () => true },
+      deps,
+    );
+    expect(result).toMatchObject({
+      ok: false,
+      stage: "preflight",
+      failure: { code: "invalid", reason: expect.stringMatching(/atomically/) },
+    });
+    expect(events[3]?.body).toEqual({
+      repository_ids: [41],
+      permissions: {
+        contents: "write",
+        pull_requests: "write",
+        checks: "read",
       },
     });
+    expect(
+      events.some((event) => String(event.body.query).startsWith("mutation")),
+    ).toBe(false);
   });
+
+  test("an admitted workflow change requests Workflows write but keeps the write fence closed", async () => {
+    const { events, deps } = fixture();
+    const result = await mergeAtCertifiedHead(
+      repo,
+      identity,
+      { ...request, workflowChanges: true },
+      undefined,
+      { recordIntent: () => true },
+      deps,
+    );
+    expect(result).toMatchObject({
+      ok: false,
+      stage: "preflight",
+      failure: { code: "invalid", reason: expect.stringMatching(/atomically/) },
+    });
+    expect(events[3]?.body).toEqual({
+      repository_ids: [41],
+      permissions: {
+        contents: "write",
+        pull_requests: "write",
+        checks: "read",
+        workflows: "write",
+      },
+    });
+    expect(
+      events.some((event) => String(event.body.query).startsWith("mutation")),
+    ).toBe(false);
+  });
+
+  test("an ordinary merge refuses a token response that adds Workflows write", async () => {
+    const { events, deps } = fixture({ writeTokenPermissions: "workflow" });
+    const result = await mergeAtCertifiedHead(
+      repo,
+      identity,
+      request,
+      undefined,
+      { recordIntent: () => true },
+      deps,
+    );
+    expect(result).toMatchObject({
+      ok: false,
+      stage: "preflight",
+      failure: { code: "unauthorized" },
+    });
+    expect(
+      events.some((event) => String(event.body.query).startsWith("mutation")),
+    ).toBe(false);
+  });
+
+  test.each([
+    { missingWorkflowPermission: true },
+    { writeTokenPermissions: "ordinary" as const },
+  ])(
+    "a workflow-changing merge refuses missing Workflows permission (%j)",
+    async (options) => {
+      const { events, deps } = fixture(options);
+      const result = await mergeAtCertifiedHead(
+        repo,
+        identity,
+        { ...request, workflowChanges: true },
+        undefined,
+        { recordIntent: () => true },
+        deps,
+      );
+      expect(result).toMatchObject({
+        ok: false,
+        stage: "preflight",
+        failure: { code: "unauthorized" },
+      });
+      expect(
+        events.some((event) => String(event.body.query).startsWith("mutation")),
+      ).toBe(false);
+    },
+  );
 
   test.each([
     { noKey: true },
@@ -355,26 +480,6 @@ describe("delegated merge transport", () => {
     },
   );
 
-  test("a lost mutation answer is marked as a sent attempt and receives no retry", async () => {
-    const { events, deps } = fixture({ lostAnswer: true });
-    const res = await mergeAtCertifiedHead(
-      repo,
-      identity,
-      request,
-      undefined,
-      { recordIntent: () => true },
-      deps,
-    );
-    expect(res).toMatchObject({
-      ok: false,
-      stage: "merge",
-      failure: { code: "unreachable", sent: true },
-    });
-    expect(
-      events.filter((event) => String(event.body.query).startsWith("mutation")),
-    ).toHaveLength(1);
-  });
-
   test("refuses changed tracker or drive evidence before recording the merge intent", async () => {
     const { events, deps } = fixture();
     const result = await mergeAtCertifiedHead(
@@ -404,19 +509,128 @@ describe("delegated merge transport", () => {
     ).toBe(false);
   });
 
-  test("refuses when the caller cannot persist the merge intent", async () => {
+  test("keeps delegation closed without an atomic destination and admission fence", async () => {
     const { events, deps } = fixture();
+    let intents = 0;
     const res = await mergeAtCertifiedHead(
       repo,
       identity,
       request,
       undefined,
-      { recordIntent: () => false },
+      {
+        recordIntent() {
+          intents += 1;
+          return true;
+        },
+      },
       deps,
     );
-    expect(res).toMatchObject({ ok: false, stage: "preflight" });
+    expect(res).toMatchObject({
+      ok: false,
+      stage: "preflight",
+      failure: { code: "invalid", reason: expect.stringMatching(/atomically/) },
+    });
+    expect(intents).toBe(0);
     expect(
       events.some((event) => String(event.body.query).startsWith("mutation")),
     ).toBe(false);
+  });
+
+  test("refuses more than 100 admitted checks before App preflight", async () => {
+    const checks = checkList(101);
+    const { events, deps } = fixture({ checks });
+    const res = await mergeAtCertifiedHead(
+      repo,
+      identity,
+      { ...request, checks },
+      undefined,
+      { recordIntent: () => true },
+      deps,
+    );
+    expect(res).toMatchObject({
+      ok: false,
+      stage: "preflight",
+      failure: { code: "invalid", reason: expect.stringMatching(/100/) },
+    });
+    expect(events).toEqual([]);
+  });
+
+  test("checks only the rulesets active for the destination", async () => {
+    const reads: string[] = [];
+    const result = await verifyProtection(
+      repo,
+      25,
+      "review-merger[bot]",
+      async (path) => {
+        reads.push(path);
+        if (path.endsWith("/protection")) return ok(null);
+        if (path.includes("/rules/branches/main"))
+          return ok([{ type: "pull_request", ruleset_id: 17 }]);
+        if (path.includes("/rulesets?"))
+          return ok([
+            { id: 17, target: "branch", enforcement: "active" },
+            { id: 18, target: "tag", enforcement: "active" },
+            { id: 19, target: "branch", enforcement: "disabled" },
+          ]);
+        if (path.endsWith("/rulesets/17"))
+          return ok({ id: 17, bypass_actors: [] });
+        return ok({ id: Number(path.split("/").at(-1)) });
+      },
+    );
+    expect(result).toEqual(ok(undefined));
+    expect(reads.filter((path) => /rulesets\/\d+$/.test(path))).toEqual([
+      "repos/example/project/rulesets/17",
+    ]);
+  });
+
+  test("still refuses an applicable ruleset that names the App as a bypass actor", async () => {
+    const result = await verifyProtection(
+      repo,
+      25,
+      "review-merger[bot]",
+      async (path) => {
+        if (path.endsWith("/protection")) return ok(null);
+        if (path.includes("/rules/branches/main"))
+          return ok([{ type: "pull_request", ruleset_id: 17 }]);
+        if (path.includes("/rulesets?")) return ok([{ id: 17 }]);
+        return ok({
+          id: 17,
+          bypass_actors: [{ actor_type: "Integration", actor_id: 25 }],
+        });
+      },
+    );
+    expect(result).toMatchObject({
+      ok: false,
+      failure: { code: "unauthorized" },
+    });
+  });
+
+  test("reads a structured 404 as absent classic protection regardless of its diagnostic", async () => {
+    const reader = protectionReader(
+      { ...repo, path: "/tmp/opencode/no-merge-protection-checkout" },
+      {
+        deadline: currentMs() + 5_000,
+        signal: AbortSignal.timeout(5_000),
+      },
+      async () => ({
+        code: 1,
+        stdout:
+          'HTTP/2 404\r\nContent-Type: application/json\r\n\r\n{"message":"Classic protection is unavailable"}',
+        stderr: "HTTP 404: Classic protection is unavailable",
+        timedOut: false,
+        bufferExceeded: false,
+        spawnFailed: false,
+        stderrTail: "",
+      }),
+    );
+    const result = await reader(
+      "repos/example/project/branches/main/protection",
+    );
+    expect(result).toEqual(ok(null));
+    const otherEndpoint = await reader("repos/example/project/rulesets/17");
+    expect(otherEndpoint).toMatchObject({
+      ok: false,
+      failure: { code: "not-found" },
+    });
   });
 });

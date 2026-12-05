@@ -2,60 +2,88 @@ import { expect, test } from "bun:test";
 import { writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts";
-import { HEAD_SHA, SLUG, world } from "./fixtures.ts";
+import { BASE_SHA, HEAD_SHA, SLUG, world } from "./fixtures.ts";
 
 const journal = resolve(import.meta.dir, "../lib/merge-journal.ts");
 const log = resolve(import.meta.dir, "../lib/log.ts");
 const comments = resolve(import.meta.dir, "../lib/tick-comments.ts");
+const BASE = { name: "main", head: BASE_SHA };
+const ADMITTED = {
+  head: HEAD_SHA,
+  className: "routine",
+  method: "squash",
+  checks: ["gates"],
+  certificate: { head: HEAD_SHA, at: "2026-12-01T10:00:00Z" },
+};
+
+function entry(w: ReturnType<typeof world>, body: string): string {
+  const path = join(w.dir, "merge-journal-entry.ts");
+  writeFileSync(
+    path,
+    `
+import { previouslyAttempted, recordMergeIntent, recordMergeRefusal, settleMergeJournal } from ${JSON.stringify(journal)};
+import { rowsFor } from ${JSON.stringify(log)};
+import { tickComments } from ${JSON.stringify(comments)};
+const repo = ${JSON.stringify(SLUG)};
+const head = ${JSON.stringify(HEAD_SHA)};
+const base = ${JSON.stringify(BASE)};
+const admitted = ${JSON.stringify(ADMITTED)};
+const listed = () => tickComments({ list: async () => ({ ok: true, value: [
+  { user: { login: "dispatcher" }, body: "<!-- jig-delegated-merge:" + head + " -->" },
+] }) });
+const io = () => ({ comments: listed(), login: "dispatcher",
+  bound: { deadline: Date.now() + 30_000, signal: AbortSignal.timeout(30_000) },
+  unread: (_pr, reason) => console.error(reason) });
+const events = async (pr) => {
+  const rows = rowsFor(repo, "PR #" + pr);
+  if (!rows.ok) process.exit(1);
+  return rows.value.map(row => row.event);
+};
+${body}
+`,
+  );
+  return path;
+}
+
+function outcome(pr: number, value: unknown): Record<number, unknown> {
+  return { [pr]: value };
+}
+
+const merged = (base = "main") => ({
+  state: "closed",
+  merged: true,
+  head: { sha: HEAD_SHA },
+  base: { ref: base },
+  merged_by: { login: "review-merger[bot]" },
+});
 
 test("an older unanswered merge does not starve a later lost success response", async () => {
   const w = world();
   try {
     writeFileSync(
       join(w.dir, "delegated-merge-outcomes.json"),
-      JSON.stringify({
-        110: {
-          state: "closed",
-          merged: true,
-          head: { sha: HEAD_SHA },
-          merged_by: { login: "review-merger[bot]" },
-        },
-      }),
+      JSON.stringify(outcome(110, merged())),
     );
-    const entry = join(w.dir, "merge-journal.ts");
-    writeFileSync(
-      entry,
+    const script = entry(
+      w,
       `
-import { previouslyAttempted, recordMergeIntent, settleMergeJournal } from ${JSON.stringify(journal)};
-import { rowsFor } from ${JSON.stringify(log)};
-import { tickComments } from ${JSON.stringify(comments)};
-const repo = ${JSON.stringify(SLUG)};
-const head = ${JSON.stringify(HEAD_SHA)};
-const admitted = { head, className: "routine", method: "squash", checks: ["gates"],
-  certificate: { head, at: "2026-12-01T10:00:00Z" } };
-const listed = () => tickComments({ list: async () => ({ ok: true, value: [
-  { user: { login: "dispatcher" }, body: "<!-- jig-delegated-merge:" + head + " -->" },
-] }) });
 if (process.argv[2] === "seed") {
   for (let pr = 100; pr <= 110; pr++)
-    if (recordMergeIntent(repo, pr, "review-merger[bot]", admitted, null) === null)
+    if (recordMergeIntent(repo, pr, "review-merger[bot]", admitted, base, null) === null)
       process.exit(1);
 } else {
-  await settleMergeJournal(repo, { comments: listed(), login: "dispatcher",
-    bound: { deadline: Date.now() + 30_000, signal: AbortSignal.timeout(30_000) },
-    unread: (_pr, reason) => console.error(reason) });
-  const rows = rowsFor(repo, "PR #110");
-  if (!rows.ok) process.exit(1);
+  await settleMergeJournal(repo, io(), 0, 0);
   console.log(JSON.stringify({
     previouslyAttempted: previouslyAttempted(repo, 110, head),
-    events: rows.value.map(row => row.event),
+    events: await events(110),
   }));
 }
 `,
     );
-    expectSpawnExit(await w.dispatch(["seed"], entry), 0);
-    for (let n = 0; n < 2; n++) expectSpawnExit(await w.dispatch([], entry), 0);
-    const last = await w.dispatch([], entry);
+    expectSpawnExit(await w.dispatch(["seed"], script), 0);
+    for (let n = 0; n < 2; n++)
+      expectSpawnExit(await w.dispatch([], script), 0);
+    const last = await w.dispatch([], script);
     expectSpawnExit(last, 0);
     expect(JSON.parse(last.stdout)).toEqual({
       previouslyAttempted: true,
@@ -65,6 +93,190 @@ if (process.argv[2] === "seed") {
         "delegated merge audited",
       ],
     });
+  } finally {
+    w.close();
+  }
+}, 30_000);
+
+test("only provably unsent attempts earn a bounded retry", async () => {
+  const w = world();
+  try {
+    const script = entry(
+      w,
+      `
+const states = [];
+const first = recordMergeIntent(repo, 7, "review-merger[bot]", admitted, base, null);
+states.push(previouslyAttempted(repo, 7, head));
+recordMergeRefusal(repo, first, "local quota denied before fetch");
+states.push(previouslyAttempted(repo, 7, head));
+const second = recordMergeIntent(repo, 7, "review-merger[bot]", admitted, base, null);
+states.push(second?.retry ?? null);
+recordMergeRefusal(repo, second, "cancelled before fetch");
+states.push(previouslyAttempted(repo, 7, head));
+const third = recordMergeIntent(repo, 7, "review-merger[bot]", admitted, base, null);
+states.push(third?.retry ?? null);
+recordMergeRefusal(repo, third, "cancelled before fetch");
+states.push(previouslyAttempted(repo, 7, head));
+states.push(recordMergeIntent(repo, 7, "review-merger[bot]", admitted, base, null));
+recordMergeIntent(repo, 8, "review-merger[bot]", admitted, base, null);
+states.push(previouslyAttempted(repo, 8, head));
+states.push(recordMergeIntent(repo, 8, "review-merger[bot]", admitted, base, null));
+console.log(JSON.stringify(states));
+`,
+    );
+    const run = await w.dispatch([], script);
+    expectSpawnExit(run, 0);
+    expect(JSON.parse(run.stdout)).toEqual([
+      true,
+      false,
+      1,
+      false,
+      2,
+      true,
+      null,
+      true,
+      null,
+    ]);
+  } finally {
+    w.close();
+  }
+}, 30_000);
+
+test("a merged response on a retargeted base is closed, never stamped as this merge", async () => {
+  const w = world();
+  try {
+    writeFileSync(
+      join(w.dir, "delegated-merge-outcomes.json"),
+      JSON.stringify(outcome(7, merged("release"))),
+    );
+    const script = entry(
+      w,
+      `
+recordMergeIntent(repo, 7, "review-merger[bot]", admitted, base, null);
+await settleMergeJournal(repo, io(), 0, 0);
+console.log(JSON.stringify(await events(7)));
+`,
+    );
+    const run = await w.dispatch([], script);
+    expectSpawnExit(run, 0);
+    expect(JSON.parse(run.stdout)).toEqual([
+      "delegated merge intent",
+      "delegated merge closed",
+    ]);
+  } finally {
+    w.close();
+  }
+}, 30_000);
+
+test("an indeterminate reconciliation backs off and escalates as exhausted, not audited", async () => {
+  const w = world();
+  try {
+    writeFileSync(
+      join(w.dir, "delegated-merge-outcomes.json"),
+      JSON.stringify(
+        outcome(7, {
+          state: "open",
+          merged: false,
+          head: { sha: HEAD_SHA },
+          base: { ref: "main" },
+        }),
+      ),
+    );
+    const script = entry(
+      w,
+      `
+if (process.argv[2] === "seed") {
+  recordMergeIntent(repo, 7, "review-merger[bot]", admitted, base, null);
+} else {
+  await settleMergeJournal(repo, io(), 0, Number(process.argv[3]));
+  console.log(JSON.stringify(await events(7)));
+}
+`,
+    );
+    expectSpawnExit(await w.dispatch(["seed"], script), 0);
+    for (const now of [0, 60_000, 360_000, 1_260_000]) {
+      const run = await w.dispatch(["run", String(now)], script);
+      expectSpawnExit(run, 0);
+      expect(JSON.parse(run.stdout)).toEqual(["delegated merge intent"]);
+    }
+    const exhausted = await w.dispatch(["run", "4860000"], script);
+    expectSpawnExit(exhausted, 0);
+    expect(JSON.parse(exhausted.stdout)).toEqual([
+      "delegated merge intent",
+      "delegated merge exhausted",
+    ]);
+    writeFileSync(
+      join(w.dir, "delegated-merge-outcomes.json"),
+      JSON.stringify(outcome(7, merged())),
+    );
+    const fenced = await w.dispatch(["run", "999999999"], script);
+    expectSpawnExit(fenced, 0);
+    expect(JSON.parse(fenced.stdout)).toEqual([
+      "delegated merge intent",
+      "delegated merge exhausted",
+    ]);
+  } finally {
+    w.close();
+  }
+}, 45_000);
+
+test("a failed audit waits for its persisted cadence before succeeding", async () => {
+  const w = world();
+  try {
+    writeFileSync(
+      join(w.dir, "delegated-merge-outcomes.json"),
+      JSON.stringify(outcome(7, merged())),
+    );
+    const script = entry(
+      w,
+      `
+import { appendFileSync, existsSync } from "node:fs";
+const calls = ${JSON.stringify(join(w.dir, "audit-reads.log"))};
+const unavailable = ${JSON.stringify(join(w.dir, "audit-unavailable"))};
+const countingComments = {
+  async read() {
+    appendFileSync(calls, "read\\n");
+    return existsSync(unavailable)
+      ? { ok: false, failure: { code: "unreachable", reason: "comments unreadable" } }
+      : { ok: true, value: [{ user: { login: "dispatcher" }, body: "<!-- jig-delegated-merge:" + head + " -->" }] };
+  },
+  forget() {},
+};
+if (process.argv[2] === "seed") {
+  recordMergeIntent(repo, 7, "review-merger[bot]", admitted, base, null);
+} else {
+  await settleMergeJournal(repo, { ...io(), comments: countingComments }, 0, Number(process.argv[3]));
+  console.log(JSON.stringify(await events(7)));
+}
+`,
+    );
+    writeFileSync(join(w.dir, "audit-unavailable"), "1");
+    expectSpawnExit(await w.dispatch(["seed"], script), 0);
+    const first = await w.dispatch(["run", "0"], script);
+    expectSpawnExit(first, 0);
+    expect(JSON.parse(first.stdout)).toEqual([
+      "delegated merge intent",
+      "delegated merge merged",
+    ]);
+    const immediate = await w.dispatch(["run", "1"], script);
+    expectSpawnExit(immediate, 0);
+    expect(JSON.parse(immediate.stdout)).toEqual([
+      "delegated merge intent",
+      "delegated merge merged",
+    ]);
+    writeFileSync(join(w.dir, "audit-unavailable"), "");
+    const { rmSync, readFileSync } = await import("node:fs");
+    rmSync(join(w.dir, "audit-unavailable"));
+    const due = await w.dispatch(["run", "60000"], script);
+    expectSpawnExit(due, 0);
+    expect(JSON.parse(due.stdout)).toEqual([
+      "delegated merge intent",
+      "delegated merge merged",
+      "delegated merge audited",
+    ]);
+    expect(readFileSync(join(w.dir, "audit-reads.log"), "utf8")).toBe(
+      "read\nread\n",
+    );
   } finally {
     w.close();
   }

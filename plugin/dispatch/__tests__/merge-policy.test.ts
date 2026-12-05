@@ -219,6 +219,43 @@ describe("evaluateMergePolicy", () => {
     ).toMatchObject({ ok: false, failure: { code: "excluded-label" } });
   });
 
+  it.each([
+    { where: "pull request", label: "HITL" },
+    { where: "linked tracker item", label: "hitl:legal" },
+  ])(
+    "refuses the human-decision label on the $where independently of class exclusions",
+    ({ where, label }) => {
+      const admitted = policy(config([{ ...SMALL, refuse_labels: [] }]));
+      const pr = input();
+      const change: Partial<MergePolicyInput> =
+        where === "pull request"
+          ? { facts: { ...pr.facts, labels: [label] } }
+          : { tracker: { labels: [label], size: "xs" } };
+      expect(evaluateMergePolicy(admitted, input(change))).toMatchObject({
+        ok: false,
+        failure: { code: "excluded-label" },
+      });
+    },
+  );
+
+  it("reads the repository's own human-decision label on both evidence sources", () => {
+    const admitted = policy({
+      ...config([{ ...SMALL, refuse_labels: [] }]),
+      issue_tracker: { labels: { hitl: "human-decision" } },
+    });
+    const pr = input();
+    const changes: Partial<MergePolicyInput>[] = [
+      { facts: { ...pr.facts, labels: ["Human-Decision"] } },
+      { tracker: { labels: ["human-decision:legal"], size: "xs" } },
+    ];
+    for (const change of changes) {
+      expect(evaluateMergePolicy(admitted, input(change))).toMatchObject({
+        ok: false,
+        failure: { code: "excluded-label" },
+      });
+    }
+  });
+
   it("refuses an excluded path even when a rename moved it to an ordinary path", () => {
     expect(
       evaluateMergePolicy(
@@ -234,6 +271,23 @@ describe("evaluateMergePolicy", () => {
         }),
       ),
     ).toMatchObject({ ok: false, failure: { code: "excluded-path" } });
+  });
+
+  it.each([
+    "AGENTS.md",
+    "plugin/dispatch/AGENTS.md",
+    ".claude/skills/website-update/SKILL.md",
+    "scripts/gates.ts",
+    "scripts/check-throws.ts",
+    "scripts/dispatch-gates.ts",
+    "tools/quality/ratchet.jsonc",
+  ])("protects the repository control-plane path %s", (path) => {
+    expect(
+      evaluateMergePolicy(
+        policy(),
+        input({ files: [{ path, status: "modified" }] }),
+      ),
+    ).toMatchObject({ ok: false, failure: { code: "protected-path" } });
   });
 
   it("refuses a change whose file status does not establish all the affected paths", () => {
@@ -350,6 +404,55 @@ describe("evaluateMergePolicy", () => {
     ).toMatchObject({ ok: false, failure: { code: "reviewer-check" } });
   });
 
+  it("requires a trusted producer for a policy-only class check", () => {
+    const pr = input();
+    const checks = CHECKS.map((check) =>
+      check.name === "gates" ? { ...check, app: null, required: false } : check,
+    );
+    expect(
+      evaluateMergePolicy(policy(), input({ facts: { ...pr.facts, checks } })),
+    ).toMatchObject({ ok: false, failure: { code: "required-check" } });
+
+    const forgeRequired = checks.map((check) =>
+      check.name === "gates" ? { ...check, required: true } : check,
+    );
+    expect(
+      evaluateMergePolicy(
+        policy(),
+        input({ facts: { ...pr.facts, checks: forgeRequired } }),
+      ),
+    ).toMatchObject({ ok: true });
+  });
+
+  it("requires a trusted producer for a policy-only ci.required_checks check", () => {
+    const admitted = policy({
+      ...config(),
+      ci: { required_checks: ["policy"] },
+    });
+    const pr = input();
+    const policyCheck: HeadCheck = {
+      name: "policy",
+      state: "success",
+      app: null,
+      required: false,
+      startedAt: AT,
+    };
+    const checks = [...CHECKS, policyCheck];
+    expect(
+      evaluateMergePolicy(admitted, input({ facts: { ...pr.facts, checks } })),
+    ).toMatchObject({ ok: false, failure: { code: "required-check" } });
+
+    const fromApp = checks.map((check) =>
+      check.name === "policy" ? { ...check, app: "ci-app" } : check,
+    );
+    expect(
+      evaluateMergePolicy(
+        admitted,
+        input({ facts: { ...pr.facts, checks: fromApp } }),
+      ),
+    ).toMatchObject({ ok: true });
+  });
+
   it("refuses a passing older reviewer attempt when the new attempt is pending", () => {
     const pr = input();
     const checks: HeadCheck[] = [
@@ -394,11 +497,11 @@ describe("evaluateMergePolicy", () => {
       },
     };
     const admitted = policy(values);
-    expect(evaluateMergePolicy(admitted, input())).toMatchObject({
+    const pr = input({ reviewTimeline: [] });
+    expect(evaluateMergePolicy(admitted, pr)).toMatchObject({
       ok: false,
       failure: { code: "draft-review" },
     });
-    const pr = input();
     const checks: HeadCheck[] = [
       ...CHECKS,
       {
@@ -410,7 +513,59 @@ describe("evaluateMergePolicy", () => {
       },
     ];
     expect(
-      evaluateMergePolicy(admitted, input({ facts: { ...pr.facts, checks } })),
+      evaluateMergePolicy(
+        admitted,
+        input({ reviewTimeline: [], facts: { ...pr.facts, checks } }),
+      ),
+    ).toMatchObject({ ok: true });
+  });
+
+  it("requires draft-skipping review evidence after the newest Ready event at an unchanged head", () => {
+    const admitted = policy({
+      ...config(),
+      review: {
+        reviewer_app: REVIEW_APP,
+        draft_skipping_reviewers: ["second-review"],
+      },
+    });
+    const readyAt = "2026-12-05T12:33:00.000Z";
+    const freshAt = "2026-12-05T12:34:00.000Z";
+    const reviewTimeline = [
+      { event: "ready_for_review", created_at: "2026-12-05T12:00:00.000Z" },
+      { event: "ready_for_review", created_at: readyAt },
+    ];
+    const pr = input({ reviewTimeline });
+    const staleReview: HeadCheck = {
+      name: "Additional review",
+      app: "second-review",
+      required: false,
+      state: "success",
+      startedAt: AT,
+      id: 1,
+    };
+    const checks = [...CHECKS, staleReview];
+    expect(
+      evaluateMergePolicy(
+        admitted,
+        input({
+          reviewTimeline,
+          facts: { ...pr.facts, checks },
+        }),
+      ),
+    ).toMatchObject({ ok: false, failure: { code: "draft-review" } });
+
+    const reviewed = [
+      ...checks,
+      { ...staleReview, id: 2, startedAt: freshAt, completedAt: freshAt },
+    ];
+    expect(
+      evaluateMergePolicy(
+        admitted,
+        input({
+          reviewTimeline,
+          facts: { ...pr.facts, checks: reviewed },
+        }),
+      ),
     ).toMatchObject({ ok: true });
   });
 

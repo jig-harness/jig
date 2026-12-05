@@ -124,16 +124,17 @@ async function readObject(
   return refused("invalid", "GitHub returned an unreadable merge App answer");
 }
 
-const PERMISSIONS = {
+const ORDINARY_PERMISSIONS = {
   contents: "write",
   pull_requests: "write",
   checks: "read",
 };
+const WORKFLOW_PERMISSIONS = { ...ORDINARY_PERMISSIONS, workflows: "write" };
 const METADATA_ONLY = { metadata: "read" };
 
 function limitedPermissions(
   value: unknown,
-  required: Readonly<Record<string, string>> = PERMISSIONS,
+  required: Readonly<Record<string, string>>,
 ): boolean {
   const allowed: Readonly<Record<string, string>> = {
     ...required,
@@ -151,14 +152,31 @@ function limitedPermissions(
   );
 }
 
+/** An ordinary merge may use either installation; a workflow merge needs the workflow-capable one. */
+function eligibleInstallationPermissions(
+  value: unknown,
+  workflowChanges: boolean,
+): boolean {
+  return (
+    limitedPermissions(value, WORKFLOW_PERMISSIONS) ||
+    (!workflowChanges && limitedPermissions(value, ORDINARY_PERMISSIONS))
+  );
+}
+
 async function mint(
   app: AppTransport,
   installationId: number,
   call: GitHubCall,
   deps: AppDependencies,
   repositoryId?: number,
+  workflowChanges = false,
 ): Promise<Called<AppTransport>> {
-  const required = repositoryId === undefined ? METADATA_ONLY : PERMISSIONS;
+  const required =
+    repositoryId === undefined
+      ? METADATA_ONLY
+      : workflowChanges
+        ? WORKFLOW_PERMISSIONS
+        : ORDINARY_PERMISSIONS;
   const minted = await readObject(app, {
     ...call,
     path: `app/installations/${installationId}/access_tokens`,
@@ -198,7 +216,11 @@ async function mint(
   );
 }
 
-/** A read-only installation-wide credential proves the App itself is restricted to this repository. */
+/**
+ * A read-only token for this installation proves its repository selection, not
+ * whether the App has other installations. The write token is restricted again
+ * to the repository ID returned here.
+ */
 async function repositoryOfInstallation(
   app: AppTransport,
   installationId: number,
@@ -245,6 +267,7 @@ export async function mergeApp(
   identity: MergeIdentity,
   call: GitHubCall,
   deps: AppDependencies,
+  workflowChanges = false,
 ): Promise<Called<AppInstallation>> {
   const key = deps.readKey(slug, identity.appId);
   if (!key.ok) return key;
@@ -274,7 +297,7 @@ export async function mergeApp(
     !/^[a-z0-9][a-z0-9-]*$/i.test(appSlug) ||
     installation.repository_selection !== "selected" ||
     installation.suspended_at !== null ||
-    !limitedPermissions(installation.permissions)
+    !eligibleInstallationPermissions(installation.permissions, workflowChanges)
   )
     return refused(
       "unauthorized",
@@ -295,6 +318,7 @@ export async function mergeApp(
     call,
     deps,
     exact.value,
+    workflowChanges,
   );
   return transport.ok
     ? ok({ login: `${appSlug.toLowerCase()}[bot]`, transport: transport.value })

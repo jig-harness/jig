@@ -12,7 +12,12 @@ import type { MergeFile, MergePolicyInput } from "./merge-policy.ts";
 
 const PROTECTED = [
   ".config{,/**}",
+  "**/agents.md",
+  ".claude/skills{,/**}",
   "**/codeowners",
+  "scripts/{gates,dispatch-gates,test,area-validation,change-areas,review-risk}.ts",
+  "scripts/{check,gates}-*.ts",
+  "tools/quality{,/**}",
   ".github/{actions,agents,instructions,prompts,review}{,/**}",
   ".github/copilot-instructions.md",
   "{.coderabbit,.greptile,.pr_agent,.qodo,.reviewdog,.sourcery}{,/**,.*}",

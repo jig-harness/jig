@@ -1,4 +1,4 @@
-/** Send a direct GitHub merge as the configured App, pinned to the certified head. */
+/** Validate a certified merge; writes stay closed without an atomic base and admission fence. */
 import { isRecord } from "../../shared/guards.ts";
 import { ok } from "../../shared/outcome.ts";
 import {
@@ -7,7 +7,6 @@ import {
 } from "../../shared/outbound/failure.ts";
 import { githubHost } from "../../shared/outbound/github-credential.ts";
 import type { Called } from "../../shared/outbound/github-fetch.ts";
-import { parseMs } from "../../shared/time.ts";
 import { parsePull } from "../../skills/drive-pr/scripts/lib/merge-facts.ts";
 import type { HeadCheck } from "../../skills/drive-pr/scripts/lib/merge-ready.ts";
 import {
@@ -30,6 +29,7 @@ import { ended, secondsLeft, type TickBound } from "./sources/bounded.ts";
 import type { RepoTarget } from "./types.ts";
 
 const TIMEOUT_MS = 30_000;
+const CHECK_PAGE_SIZE = 100;
 
 const CURRENT_PULL = `query JigMergeTarget($owner: String!, $repo: String!, $pr: Int!) {
   rateLimit { cost limit remaining resetAt }
@@ -45,7 +45,7 @@ const CURRENT_PULL = `query JigMergeTarget($owner: String!, $repo: String!, $pr:
         pageInfo { hasNextPage }
         nodes { number repository { nameWithOwner } }
       }
-      commits(last: 1) { nodes { commit { oid statusCheckRollup { contexts(first: 100) {
+      commits(last: 1) { nodes { commit { oid statusCheckRollup { contexts(first: ${CHECK_PAGE_SIZE}) {
         pageInfo { hasNextPage }
         nodes {
           __typename
@@ -62,15 +62,6 @@ const CURRENT_PULL = `query JigMergeTarget($owner: String!, $repo: String!, $pr:
   }
 }`;
 
-const MERGE = `mutation JigMergeCertifiedHead($input: MergePullRequestInput!) {
-  mergePullRequest(input: $input) {
-    pullRequest {
-      id headRefOid baseRefName merged mergedAt
-      mergedBy { __typename login }
-    }
-  }
-}`;
-
 export interface CertifiedMergeRequest {
   nodeId: string;
   pr: number;
@@ -81,6 +72,8 @@ export interface CertifiedMergeRequest {
   closing: ReadonlyArray<{ number: number; repository: string }>;
   body: string;
   method: MergeMethod;
+  /** Whether the complete admitted change touches Actions workflows; defaults to false. */
+  workflowChanges?: boolean;
 }
 
 interface Merged {
@@ -238,10 +231,11 @@ function sameChecks(
     return false;
   const facts = parsePull(pull, { merge: false, squash: false, rebase: false });
   if (facts === null || facts.checks.length !== contexts.length) return false;
-  const actualChecks = facts.checks.map(checkKey).sort();
+  const alphabetical = (a: string, b: string) => a.localeCompare(b);
+  const actualChecks = facts.checks.map(checkKey).sort(alphabetical);
   return target.checks
     .map(checkKey)
-    .sort()
+    .sort(alphabetical)
     .every((check, index) => check === actualChecks[index]);
 }
 
@@ -308,51 +302,10 @@ function latestTarget(
   );
 }
 
-/** GitHub GraphQL returns a bare App slug for Bot actors while REST adds the bot suffix. */
-function mergeActorMatches(actor: unknown, appLogin: string): boolean {
-  if (
-    !isRecord(actor) ||
-    (actor.__typename !== "Bot" && actor.__typename !== undefined) ||
-    typeof actor.login !== "string"
-  )
-    return false;
-  const login = actor.login.toLowerCase();
-  return (
-    login === appLogin ||
-    (actor.__typename === "Bot" && `${login}[bot]` === appLogin)
-  );
-}
-
-function confirmedMerge(
-  data: unknown,
-  repo: RepoTarget,
-  target: CertifiedMergeRequest,
-  appLogin: string,
-): Called<Merged> {
-  const payload = isRecord(data) ? data.mergePullRequest : undefined;
-  const pr = isRecord(payload) ? payload.pullRequest : undefined;
-  if (
-    !isRecord(pr) ||
-    pr.id !== target.nodeId ||
-    pr.headRefOid !== target.head ||
-    pr.baseRefName !== repo.defaultBranch ||
-    pr.merged !== true ||
-    typeof pr.mergedAt !== "string" ||
-    !Number.isFinite(parseMs(pr.mergedAt)) ||
-    !mergeActorMatches(pr.mergedBy, appLogin)
-  )
-    return refused(
-      "invalid",
-      "GitHub's answer did not confirm the certified-head merge by the App",
-      true,
-    );
-  return ok({ mergedAt: pr.mergedAt, appLogin });
-}
-
 interface MergeHooks {
   /** Recheck mutable tracker and drive evidence after the App and protection reads. */
   verifyEvidence?: (signal: AbortSignal) => Promise<string | null>;
-  /** Persist the attempt immediately before the forge write. */
+  /** Persist the attempt immediately before any atomically fenced forge write. */
   recordIntent: (appLogin: string) => boolean;
 }
 
@@ -373,6 +326,8 @@ function validRequest(
     ) &&
     target.base.name === repo.defaultBranch &&
     target.nodeId.trim() !== "" &&
+    (target.workflowChanges === undefined ||
+      typeof target.workflowChanges === "boolean") &&
     ["merge", "squash", "rebase"].includes(target.method)
   );
 }
@@ -400,7 +355,7 @@ function preflight(failure: OutboundFailure): CertifiedMergeOutcome {
   return { ok: false, stage: "preflight", failure };
 }
 
-/** Only a durable intent after fresh evidence permits a mutation. */
+/** Fresh evidence and a durable intent are necessary, but the forge must also fence the write atomically. */
 export async function mergeAtCertifiedHead(
   repo: RepoTarget,
   identity: MergeIdentity,
@@ -417,6 +372,15 @@ export async function mergeAtCertifiedHead(
       ).failure,
     );
 
+  // The final comparison reads one page. Refuse a larger admitted rollup before minting App credentials.
+  if (target.checks.length > CHECK_PAGE_SIZE)
+    return preflight(
+      refused(
+        "invalid",
+        `delegated merge supports at most ${CHECK_PAGE_SIZE} check contexts on the certified head`,
+      ).failure,
+    );
+
   const deps = dependencies ?? productionAppDependencies();
   const deadlineAt = Math.min(
     deps.now() + TIMEOUT_MS,
@@ -427,7 +391,13 @@ export async function mergeAtCertifiedHead(
     bound === undefined ? timeout : AbortSignal.any([bound.signal, timeout]);
   const finalBound = { deadline: deadlineAt, signal };
   const call = { signal, deadlineAt, repository: repo.slug };
-  const app = await mergeApp(repo.slug, identity, call, deps);
+  const app = await mergeApp(
+    repo.slug,
+    identity,
+    call,
+    deps,
+    target.workflowChanges ?? false,
+  );
   if (!app.ok) return preflight(app.failure);
   const protections = await verifyProtection(
     repo,
@@ -452,24 +422,12 @@ export async function mergeAtCertifiedHead(
         "the deadline passed before the merge could be sent",
       ).failure,
     );
-  if (!hooks.recordIntent(app.value.login))
-    return preflight(
-      refused("invalid", "the merge intent could not be recorded").failure,
-    );
-
-  const merged = await app.value.transport.graphql({
-    ...call,
-    query: MERGE,
-    variables: {
-      input: {
-        pullRequestId: target.nodeId,
-        expectedHeadOid: target.head,
-        mergeMethod: target.method.toUpperCase(),
-      },
-    },
-  });
-  const confirmed = merged.ok
-    ? confirmedMerge(merged.value, repo, target, app.value.login)
-    : merged;
-  return confirmed.ok ? confirmed : { ...confirmed, stage: "merge" };
+  // MergePullRequestInput pins only expectedHeadOid. It cannot atomically pin
+  // the base, labels, or external admission evidence, so no write is safe yet.
+  return preflight(
+    refused(
+      "invalid",
+      "GitHub cannot atomically pin the certified base and admission facts for a delegated merge",
+    ).failure,
+  );
 }

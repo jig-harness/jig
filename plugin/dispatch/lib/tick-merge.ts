@@ -6,16 +6,22 @@ import { readHostLocalFile } from "../../shared/host-local-file.ts";
 import { currentMs, parseMs } from "../../shared/time.ts";
 import { readLedgerSnapshot } from "../../skills/drive-pr/scripts/lib/state/ledger-forge.ts";
 import { readMergeFacts } from "../../skills/drive-pr/scripts/lib/merge-facts.ts";
-import type { ForgeFacts } from "../../skills/drive-pr/scripts/lib/merge-ready.ts";
+import type {
+  ForgeFacts,
+  HeadCheck,
+} from "../../skills/drive-pr/scripts/lib/merge-ready.ts";
 import { DRIVE_EXIT } from "../../skills/drive-pr/scripts/lib/status/terminal-states.ts";
+import {
+  summaryReport,
+  type SummaryReport,
+} from "../../skills/drive-pr/scripts/summary-findings.ts";
 import { readAutomationFacts } from "../../skills/drive-pr/scripts/lib/trusted-automation-read.ts";
 import { trustedEntryFor } from "../../skills/drive-pr/scripts/lib/trusted-automation.ts";
 import { rulesOf } from "./board.ts";
-import { editLabels, pullStateLabels } from "./forge.ts";
+import { ghJson } from "./forge.ts";
 import { isNeed } from "./line.ts";
 import { mergeComparison, mergeItemFacts } from "./merge-evidence.ts";
 import {
-  hasMergeEvidence,
   previouslyAttempted,
   recordMergeIntent,
   recordMergeSuccess,
@@ -27,8 +33,10 @@ import {
   parseMergePolicy,
   type MergeAdmission,
   type MergeCertificate,
+  type MergeFile,
   type MergePolicy,
 } from "./merge-policy.ts";
+import { filePaths, workflowPath } from "./merge-policy-paths.ts";
 import { mergeAtCertifiedHead } from "./merge-transport.ts";
 import { mergeRefusalNotice } from "./notices.ts";
 import { readSection } from "./section.ts";
@@ -57,16 +65,25 @@ function reportMerge(obs: RepoObservation, detail: string, ok = false): void {
   });
 }
 
-function certificateOf(drive: DrivenPr): { head: string; at: string } | null {
-  const { verifiedSha, heartbeat, exit } = drive.evidence;
+interface DriveCertificate extends MergeCertificate {
+  generation: number;
+  round: number;
+}
+
+function certificateOf(drive: DrivenPr): DriveCertificate | null {
+  const { verifiedSha, heartbeat, exit, generation, round } = drive.evidence;
   return drive.class === "done" &&
     drive.running !== true &&
     exit === DRIVE_EXIT.CONVERGED &&
     typeof verifiedSha === "string" &&
     /^[0-9a-f]{40}$/.test(verifiedSha) &&
     typeof heartbeat === "string" &&
-    Number.isFinite(parseMs(heartbeat))
-    ? { head: verifiedSha, at: heartbeat }
+    Number.isFinite(parseMs(heartbeat)) &&
+    typeof generation === "number" &&
+    Number.isSafeInteger(generation) &&
+    typeof round === "number" &&
+    Number.isSafeInteger(round)
+    ? { head: verifiedSha, at: heartbeat, generation, round }
     : null;
 }
 
@@ -107,54 +124,6 @@ function timeout(bound: TickBound | undefined): number {
   return Math.min(secondsLeft(bound) ?? 30, 30);
 }
 
-async function correctOutcomeLabels(
-  obs: RepoObservation,
-  tick: number,
-  bound: TickBound | undefined,
-): Promise<void> {
-  const { repo, section } = obs.opened;
-  if (!section.labels.enabled) return;
-  const label = `${section.labels.prefix}auto-merged`;
-  const stamped = [...obs.forge.open, ...obs.forge.merged].filter(
-    (pr) =>
-      pr.labels?.includes(label) && !hasMergeEvidence(repo.slug, pr.number),
-  );
-  if (stamped.length === 0) return;
-  const offset = tick % stamped.length;
-  const picked = [...stamped.slice(offset), ...stamped.slice(0, offset)].slice(
-    0,
-    10,
-  );
-  for (const pr of picked) {
-    if (ended(bound)) return;
-    const fresh = await pullStateLabels(
-      repo.slug,
-      pr.number,
-      secondsLeft(bound),
-    );
-    if (!fresh.ok) {
-      reportMerge(
-        obs,
-        `PR #${pr.number} outcome label could not be checked. ${fresh.failure.reason}`,
-      );
-      continue;
-    }
-    if (!fresh.value.labels.includes(label) || ended(bound)) continue;
-    const corrected = await editLabels(
-      repo.slug,
-      pr.number,
-      [],
-      [label],
-      secondsLeft(bound),
-    );
-    if (!corrected.ok)
-      reportMerge(
-        obs,
-        `PR #${pr.number} outcome label could not be corrected. ${corrected.failure.reason}`,
-      );
-  }
-}
-
 interface MergeSnapshot {
   base: { name: string; head: string };
   config: string;
@@ -165,16 +134,144 @@ interface MergeSnapshot {
 
 type CandidateFacts = {
   drive: DrivenPr;
-  certificate: MergeCertificate;
+  certificate: DriveCertificate;
   facts: ForgeFacts;
   pull: NonNullable<ForgeFacts["delegated"]>;
 };
 
 type TrackerFacts = { labels: string[]; size: string | null } | null;
 
+export interface ReviewEvidence {
+  check: HeadCheck;
+  summary: SummaryReport;
+  timeline?: readonly unknown[];
+}
+
 interface Admitted {
   grant: MergeAdmission;
   tracker: TrackerFacts;
+  review: ReviewEvidence;
+  workflowChanges: boolean;
+}
+
+/** Whether either side of any compared path changes an Actions workflow. */
+export function changesWorkflowFiles(files: readonly MergeFile[]): boolean {
+  return files.some((file) => filePaths(file).some(workflowPath));
+}
+
+/** Bind the reviewer attempt to the convergence whose heartbeat followed it. */
+export function reviewerCheckAtCertificate(
+  facts: Pick<ForgeFacts, "checks">,
+  policy: MergePolicy,
+  grant: MergeAdmission,
+  certificate: MergeCertificate,
+): HeadCheck | null {
+  const selected = policy.classes.find(
+    (candidate) => candidate.name === grant.className,
+  );
+  if (selected === undefined) return null;
+  const attempts = facts.checks.filter(
+    (check) =>
+      check.app === policy.reviewerApp && check.name === selected.reviewerCheck,
+  );
+  const latest = attempts.reduce<number>(
+    (id, check) => Math.max(id, check.id ?? -1),
+    -1,
+  );
+  const current = attempts.filter((check) => check.id === latest);
+  const check = current[0];
+  if (latest < 0 || current.length !== 1 || check === undefined) return null;
+  const started = parseMs(check.startedAt ?? "");
+  const completed = parseMs(check.completedAt ?? "");
+  return check.state === "success" &&
+    Number.isFinite(started) &&
+    Number.isFinite(completed) &&
+    started <= completed &&
+    completed <= parseMs(certificate.at)
+    ? check
+    : null;
+}
+
+/** A readable summary with no finding still awaiting a disposition. */
+export function settledReviewSummary(
+  report: SummaryReport | null,
+): SummaryReport | null {
+  return report !== null && report.unaddressed.length === 0 ? report : null;
+}
+
+/** Final preflight sees the same summary dispositions and Ready history admission used. */
+export function reviewDispositionsMatch(
+  expected: Pick<ReviewEvidence, "summary" | "timeline">,
+  summary: SummaryReport,
+  timeline: readonly unknown[] | undefined,
+): boolean {
+  return (
+    isDeepStrictEqual(summary, expected.summary) &&
+    isDeepStrictEqual(timeline, expected.timeline)
+  );
+}
+
+type EvidenceRead<T> = { ok: true; value: T } | { ok: false; reason: string };
+
+async function readReviewTimeline(
+  obs: RepoObservation,
+  candidate: CandidateFacts,
+  policy: MergePolicy,
+  bound: TickBound | undefined,
+): Promise<EvidenceRead<readonly unknown[] | undefined>> {
+  if (policy.draftSkippingReviewers.length === 0)
+    return { ok: true, value: undefined };
+  const { repo } = obs.opened;
+  const read = await ghJson(
+    [
+      "api",
+      "--paginate",
+      "--slurp",
+      `repos/${repo.slug}/issues/${candidate.drive.number}/timeline?per_page=100`,
+    ],
+    "the pull request's Ready timeline",
+    repo.path,
+    secondsLeft(bound),
+    repo.slug,
+  );
+  if (!read.ok) return { ok: false, reason: read.failure.reason };
+  if (!Array.isArray(read.value) || !read.value.every(Array.isArray))
+    return {
+      ok: false,
+      reason: "the pull request's Ready timeline is not a list of pages",
+    };
+  return { ok: true, value: read.value.flat() };
+}
+
+async function readReviewSummary(
+  obs: RepoObservation,
+  candidate: CandidateFacts,
+  bound: TickBound,
+): Promise<EvidenceRead<SummaryReport>> {
+  const { repo } = obs.opened;
+  const { drive, facts } = candidate;
+  try {
+    const report = await heldTo(
+      () => summaryReport(drive.number, repo.slug, true, undefined, facts.head),
+      bound,
+    );
+    const settled = settledReviewSummary(report);
+    if (settled === null)
+      return {
+        ok: false,
+        reason:
+          report === null
+            ? "the review summary findings did not read"
+            : "the review summary has findings without a disposition; a new convergence round is required",
+      };
+    return { ok: true, value: settled };
+  } catch (error) {
+    if (!bound.signal.aborted) throw error;
+    return {
+      ok: false,
+      reason: "the deadline passed while reading review summary findings",
+    };
+  }
 }
 
 async function freshSnapshot(
@@ -252,7 +349,7 @@ async function admit(
   snapshot: MergeSnapshot,
   policy: MergePolicy,
   candidate: CandidateFacts,
-  bound: TickBound | undefined,
+  bound: TickBound,
 ): Promise<Admitted | null> {
   const { repo, values } = obs.opened;
   const { drive, certificate, facts, pull } = candidate;
@@ -295,6 +392,14 @@ async function admit(
           () => ended(bound),
         );
   if (ended(bound)) return null;
+  const timeline = await readReviewTimeline(obs, candidate, policy, bound);
+  if (!timeline.ok) {
+    reportMerge(
+      obs,
+      `PR #${drive.number} Ready timeline evidence did not read. ${timeline.reason}`,
+    );
+    return null;
+  }
   const admitted = evaluateMergePolicy(policy, {
     facts: { ...facts, base: pull.branch },
     defaultBranch: base.name,
@@ -310,6 +415,7 @@ async function admit(
       : {}),
     changedLines: comparison.changedLines,
     ...(automation === undefined ? {} : { automation }),
+    ...(timeline.value === undefined ? {} : { reviewTimeline: timeline.value }),
   });
   if (!admitted.ok) {
     reportMerge(
@@ -319,31 +425,79 @@ async function admit(
     );
     return null;
   }
-  return { grant: admitted.value, tracker };
+  const check = reviewerCheckAtCertificate(
+    facts,
+    policy,
+    admitted.value,
+    certificate,
+  );
+  if (check === null) {
+    reportMerge(
+      obs,
+      `PR #${drive.number} reviewer evidence is not an ordered successful attempt completed before the drive converged; a new convergence round is required`,
+    );
+    return null;
+  }
+  const summary = await readReviewSummary(obs, candidate, bound);
+  if (!summary.ok) {
+    reportMerge(
+      obs,
+      `PR #${drive.number} waits for a person. ${summary.reason}`,
+    );
+    return null;
+  }
+  return {
+    grant: admitted.value,
+    tracker,
+    workflowChanges: changesWorkflowFiles(comparison.files),
+    review: {
+      check,
+      summary: summary.value,
+      ...(timeline.value === undefined ? {} : { timeline: timeline.value }),
+    },
+  };
 }
 
 async function verifyMutableEvidence(
   obs: RepoObservation,
   candidate: CandidateFacts,
-  tracker: TrackerFacts,
+  admitted: Admitted,
+  policy: MergePolicy,
   bound: TickBound,
 ): Promise<string | null> {
   const { repo, values } = obs.opened;
-  const { drive, certificate, facts } = candidate;
+  const { drive, certificate } = candidate;
+  const { tracker, review } = admitted;
   const login = obs.forge.login;
   if (login === null) return "the drive ledger identity could not be verified";
   const ledgerRead = () =>
     readLedgerSnapshot(String(drive.number), login, repo.slug, bound.signal);
   const trackerRead = () =>
-    mergeItemFacts(obs.tracked, facts, values, repo.slug, bound.signal);
+    mergeItemFacts(
+      obs.tracked,
+      candidate.facts,
+      values,
+      repo.slug,
+      bound.signal,
+    );
   try {
-    const [current, reread] = await heldTo(
-      () => Promise.all([trackerRead(), ledgerRead()]),
+    const [current, reread, summary, timeline] = await heldTo(
+      () =>
+        Promise.all([
+          trackerRead(),
+          ledgerRead(),
+          readReviewSummary(obs, candidate, bound),
+          readReviewTimeline(obs, candidate, policy, bound),
+        ]),
       bound,
     );
     if (!current.ok) return current.failure.reason;
     if (!isDeepStrictEqual(current.value, tracker))
       return "the linked tracker labels or size changed";
+    if (!summary.ok) return summary.reason;
+    if (!timeline.ok) return timeline.reason;
+    if (!reviewDispositionsMatch(review, summary.value, timeline.value))
+      return "the review evidence or its dispositions changed; a new convergence round is required";
     if (typeof reread === "string") return reread;
     const parsed = reread.canonical?.parsed;
     if (parsed?.kind !== "ledger")
@@ -353,13 +507,15 @@ async function verifyMutableEvidence(
       [
         ledger.verifiedSha,
         ledger.generation,
+        ledger.round,
         ledger.driver.state,
         ledger.driver.exit,
         ledger.driver.heartbeat,
       ],
       [
         certificate.head,
-        drive.evidence.generation,
+        certificate.generation,
+        certificate.round,
         "stopped",
         DRIVE_EXIT.CONVERGED,
         certificate.at,
@@ -393,28 +549,33 @@ async function sendMerge(
 ): Promise<void> {
   const { repo } = obs.opened;
   const { drive, facts, pull } = candidate;
-  const { grant, tracker } = admitted;
+  const { grant, workflowChanges } = admitted;
   const intent: { value: ReturnType<typeof recordMergeIntent> } = {
     value: null,
+  };
+  const target = {
+    pr: drive.number,
+    nodeId: pull.id,
+    head: grant.head,
+    method: grant.method,
+    base: snapshot.base,
+    labels: facts.labels,
+    body: pull.body,
+    checks: facts.checks,
+    closing: pull.closing,
+    workflowChanges,
   };
   const merged = await mergeAtCertifiedHead(
     repo,
     policy.identity,
-    {
-      pr: drive.number,
-      nodeId: pull.id,
-      head: grant.head,
-      method: grant.method,
-      base: snapshot.base,
-      labels: facts.labels,
-      body: pull.body,
-      checks: facts.checks,
-      closing: pull.closing,
-    },
+    target,
     bound,
     {
       verifyEvidence: (signal) =>
-        verifyMutableEvidence(obs, candidate, tracker, { ...bound, signal }),
+        verifyMutableEvidence(obs, candidate, admitted, policy, {
+          ...bound,
+          signal,
+        }),
       recordIntent(app) {
         if (ended(bound)) return false;
         const stop = pauseReason();
@@ -427,6 +588,7 @@ async function sendMerge(
           drive.number,
           app,
           grant,
+          snapshot.base,
           snapshot.outcomeLabel,
         );
         return intent.value !== null;
@@ -436,10 +598,15 @@ async function sendMerge(
   if (!merged.ok) {
     if (
       intent.value !== null &&
+      merged.stage === "merge" &&
       merged.failure.sent !== true &&
-      ["unauthorized", "not-found", "rate-limited", "too-costly"].includes(
-        merged.failure.code,
-      )
+      [
+        "unauthorized",
+        "not-found",
+        "rate-limited",
+        "too-costly",
+        "unreachable",
+      ].includes(merged.failure.code)
     )
       recordMergeRefusal(repo.slug, intent.value, merged.failure.reason);
     reportMerge(
@@ -492,6 +659,15 @@ function mergeBound(context: TickContext): TickBound {
   };
 }
 
+/** New merges belong to the drive's rearm stage; outstanding outcomes also reconcile with follow-up work. */
+export function mergeStageSelection(stages: ReadonlySet<string>): {
+  merge: boolean;
+  reconcile: boolean;
+} {
+  const merge = stages.has("rearm");
+  return { merge, reconcile: merge || stages.has("followup") };
+}
+
 /** Apply at most one merge per repository per tick. The ordinary follow-up observes it on the next tick. */
 export async function applyDelegatedMerge(
   context: TickContext,
@@ -500,6 +676,8 @@ export async function applyDelegatedMerge(
   const { opened, forge } = obs;
   if (context.apply === null || !opened.owner || !opened.listed || !forge.ok)
     return;
+  const selected = mergeStageSelection(opened.stages);
+  if (!selected.reconcile) return;
   const tick = context.apply.tick ?? 0;
   const bound = mergeBound(context);
   if (ended(bound)) return;
@@ -508,8 +686,7 @@ export async function applyDelegatedMerge(
     auditIo(context, obs, bound),
     tick,
   );
-  await correctOutcomeLabels(obs, tick, bound);
-  if (ended(bound)) return;
+  if (!selected.merge || ended(bound)) return;
   const policy = parseMergePolicy(opened.values);
   if (!policy.ok) {
     reportMerge(obs, policy.failure.reason);

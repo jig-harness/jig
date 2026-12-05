@@ -30,14 +30,18 @@ a validation command or a reflection store
 what the configuration names, so the configuration is as sensitive as a
 script.
 
-The plugin installs from `main`. A merge to `main` is a release that
-reaches every machine on its next update. A person merges unless a pull
-request qualifies under [Jig's delegated merge policy](docs/adr/ADR-0030-delegate-merges-at-the-certified-head.md).
+Most machines install the plugin from a
+[release channel](plugin/README.md#release-channels), not from `main`. A person
+merges by default. Only a pull request admitted by
+[Jig's delegated merge policy](docs/adr/ADR-0030-delegate-merges-at-the-certified-head.md)
+can merge through the dispatcher's dedicated identity, whose merge writes are
+currently closed. Either path starts the
+same publishing sequence below; a merge alone does not update a release
+channel.
 Anything under `plugin/` from outside the maintainers is reviewed by a
-maintainer before it ships. A machine that wants fewer surprises pins the plugin to a release
-tag ([plugin/README.md](plugin/README.md#update-pin-or-remove)); how a
-release reaches a machine in settled steps is part of the
-[roadmap](ROADMAP.md)'s changelog item.
+maintainer before it ships. A machine that wants fewer surprises pins the
+plugin to a release tag
+([plugin/README.md](plugin/README.md#update-pin-or-remove)).
 
 The plugin loads no package at run time: its scripts use Bun's built-ins and
 the vendored code [NOTICE](NOTICE) lists. Jig's own repository installs its
@@ -47,7 +51,14 @@ development dependencies with install scripts off and under the policy in
 
 ## Releases
 
-Every release is a tag `v<version>` on `main`, pushed by the release App
-after a merge ([ADR-0004](docs/adr/ADR-0004-change-notes-released-after-the-merge.md)).
-The version in both plugin manifests and the tag always agree, and
+After a plugin change merges, the release workflow writes and pushes a release
+commit. Once that commit's gates pass, the workflow tags it `v<version>` on
+`main` and moves the `latest` channel to that tag
+([ADR-0004](docs/adr/ADR-0004-change-notes-released-after-the-merge.md)).
+Maintainers promote a version to `stable` only after it has spent 72 hours on
+`latest` with no open regression. A machine receives the version on its next
+update after its channel moves; a version pin stays until a person moves it.
+A marketplace that follows `main` instead receives each merge and release
+commit directly, before the release commit's gates pass, and is for working on
+Jig. The version in both plugin manifests and the tag always agree, and
 [CHANGELOG.md](CHANGELOG.md) says what each release changed.

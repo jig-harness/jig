@@ -4,4 +4,4 @@ release: minor
 
 ### Added
 
-- The dispatcher can merge a drive-certified pull request under a policy approved on the repository’s default branch when a dedicated GitHub App without protection bypass is configured.
+- A repository can declare a delegated merge policy on its default branch. The dispatcher checks it and a dedicated GitHub App without protection bypass. Merge writes are closed, so a person still merges every pull request.

@@ -15,12 +15,19 @@ interface MergeFile {
   previousPath?: string;
 }
 
+interface Overlay {
+  before: string;
+  after: string;
+}
+
 interface Comparison {
   files: MergeFile[];
   commits: string[];
   changedLines: number;
-  overlay?: { before: string; after: string };
+  overlay?: Overlay;
 }
+
+type Read<T> = { ok: true; value: T } | { ok: false; reason: string };
 
 const oid = (value: unknown): value is string =>
   typeof value === "string" && /^[0-9a-f]{40}$/.test(value);
@@ -101,7 +108,7 @@ async function overlays(
   before: string,
   after: string,
   bound?: TickBound,
-): Promise<Comparison["overlay"]> {
+): Promise<Read<Overlay>> {
   const [owner, name] = slug.split("/");
   const answer = await ghJson(
     [
@@ -123,19 +130,27 @@ async function overlays(
     secondsLeft(bound),
     slug,
   );
-  if (
-    !answer.ok ||
-    !isRecord(answer.value) ||
-    answer.value.errors !== undefined
-  )
-    return undefined;
+  if (!answer.ok) return { ok: false, reason: answer.failure.reason };
+  if (!isRecord(answer.value) || answer.value.errors !== undefined)
+    return {
+      ok: false,
+      reason: "the compared dispatch configuration did not read completely",
+    };
   const { data } = answer.value;
-  if (!isRecord(data) || !isRecord(data.repository)) return undefined;
+  if (!isRecord(data) || !isRecord(data.repository))
+    return {
+      ok: false,
+      reason: "the compared dispatch configuration did not read completely",
+    };
   const left = regularBlob(data.repository.before);
   const right = regularBlob(data.repository.after);
   return left !== null && right !== null && left.mode === right.mode
-    ? { before: left.text, after: right.text }
-    : undefined;
+    ? { ok: true, value: { before: left.text, after: right.text } }
+    : {
+        ok: false,
+        reason:
+          "the compared dispatch configuration is not an untruncated regular file with the same mode at both commits",
+      };
 }
 
 function subjects(raw: unknown, total: unknown, head: string): string[] | null {
@@ -156,9 +171,7 @@ function subjects(raw: unknown, total: unknown, head: string): string[] | null {
   return commits;
 }
 
-type ComparisonRead =
-  | { ok: true; value: Comparison }
-  | { ok: false; reason: string };
+type ComparisonRead = Read<Comparison>;
 
 /** Compare the exact source and base tips. The forge truncates its file list at 300. */
 export async function mergeComparison(
@@ -198,9 +211,12 @@ export async function mergeComparison(
       ok: false,
       reason: "the comparison did not account for every file and commit",
     };
-  const overlay = diff.files.some((f) => f.path === OVERLAY_RELPATH)
-    ? await overlays(slug, mergeBase, facts.head, bound)
-    : undefined;
+  let overlay: Overlay | undefined;
+  if (diff.files.some((f) => f.path === OVERLAY_RELPATH)) {
+    const read = await overlays(slug, mergeBase, facts.head, bound);
+    if (!read.ok) return read;
+    overlay = read.value;
+  }
   return {
     ok: true,
     value: {
@@ -313,5 +329,8 @@ async function readLinkedItems(
       "unreadable",
       "linked tracker items do not agree on the size",
     );
-  return ok({ labels: [...labels].sort(), size: [...sizes][0] ?? null });
+  return ok({
+    labels: [...labels].sort((left, right) => left.localeCompare(right)),
+    size: [...sizes][0] ?? null,
+  });
 }

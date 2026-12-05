@@ -1,9 +1,15 @@
 /** Read protection using the host account that can see bypass actors. This port cannot write. */
+import { ghRepoEnvFor } from "../../shared/gh-repo-env.ts";
 import { isRecord } from "../../shared/guards.ts";
 import { ok } from "../../shared/outcome.ts";
-import { outboundOf } from "../../shared/outbound/failure.ts";
+import { splitHeaders } from "../../shared/outbound/github-answer.ts";
 import type { Called } from "../../shared/outbound/github-fetch.ts";
-import { ghJson } from "./forge.ts";
+import {
+  ghResponseStatus,
+  ghRunFailure,
+} from "../../shared/outbound/github.ts";
+import { currentMs } from "../../shared/time.ts";
+import { ghCall } from "../../skills/drive-pr/scripts/lib/proc.ts";
 import { refused } from "./merge-transport-app.ts";
 import { ended, secondsLeft, type TickBound } from "./sources/bounded.ts";
 import type { RepoTarget } from "./types.ts";
@@ -14,6 +20,7 @@ const PAGE_SIZE = 100;
 export function protectionReader(
   repo: RepoTarget,
   bound: TickBound,
+  call: typeof ghCall = ghCall,
 ): ProtectionRead {
   return async (path) => {
     if (ended(bound))
@@ -21,24 +28,29 @@ export function protectionReader(
         "unreachable",
         "the deadline passed before protection could be verified",
       );
-    const found = await ghJson(
-      ["api", "--method", "GET", "--hostname", "github.com", path],
-      "the repository's merge protection",
-      repo.path,
-      secondsLeft(bound),
-      repo.slug,
+    const began = currentMs();
+    const timeoutSec = secondsLeft(bound);
+    const answer = await call(
+      ["api", "--method", "GET", "--hostname", "github.com", "--include", path],
+      {
+        stderr: "pipe",
+        env: ghRepoEnvFor(repo.slug),
+        cwd: repo.path,
+        ...(timeoutSec === undefined ? {} : { timeoutSec }),
+      },
     );
-    if (found.ok) return found;
-    const failure = outboundOf(found.failure);
-    if (
-      failure?.code === "not-found" &&
-      path.endsWith("/protection") &&
-      /branch not protected/i.test(found.failure.reason)
-    )
+    if (path.endsWith("/protection") && ghResponseStatus(answer) === 404)
       return ok(null);
-    return failure === null
-      ? refused("invalid", found.failure.reason)
-      : { ok: false, failure };
+    const failure = ghRunFailure(answer, currentMs() - began);
+    if (failure !== null) return { ok: false, failure };
+    try {
+      return ok(JSON.parse(splitHeaders(answer.stdout).body));
+    } catch {
+      return refused(
+        "invalid",
+        "GitHub returned unreadable JSON for the repository's merge protection",
+      );
+    }
   };
 }
 
@@ -177,7 +189,7 @@ export async function verifyProtection(
       "an active rule names a ruleset outside the visible listing",
     );
 
-  for (const id of visible.value) {
+  for (const id of active.value) {
     const ruleset = await read(`${path}/rulesets/${id}`);
     if (!ruleset.ok) return ruleset;
     const verified = bypassActors(ruleset.value, id, appId);

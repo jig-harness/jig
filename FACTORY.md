@@ -59,11 +59,14 @@ Every change follows the same pull-request loop, and the stations run it:
    request ready, and the reviewers that wait for that join. The loop ends
    when a later round settles with nothing left, every expected reviewer has
    reported on the current head, and the build is clean.
-4. **Merge.** A person merges by default. A repository can
-   [delegate the merge](plugin/CONFIGURATION.md#delegated-merge) of a
-   certified head to a dedicated GitHub App. The follow-up updates the tracker.
+4. **Merge.** A person merges once no conflict is left, and the follow-up
+   updates the tracker.
 
-On the roadmap: [a drive's repair round running `fix-ci`](ROADMAP.md#later).
+On the roadmap:
+[a converged drive arming the merge it certified](ROADMAP.md#9-delegated-merge-pull_requestsmerge-auto-on-converged).
+It would change "a person merges", so it gets a decision of its own. Also on
+the roadmap:
+[a drive's repair round running `fix-ci`](ROADMAP.md#later).
 
 ## With nobody at the keyboard
 
@@ -366,8 +369,9 @@ Jig automates the stations and keeps these decisions with people:
 - The dilemmas `decide` escalates, and the review findings a drive marks for
   a person.
 - The answer to a parked question, and what to do about a stage that drifts.
-- The merge when the repository's [delegation policy](plugin/CONFIGURATION.md#delegated-merge)
-  does not admit the pull request.
+- The merge.
+  [Delegating it](ROADMAP.md#9-delegated-merge-pull_requestsmerge-auto-on-converged),
+  for a repository that chooses to, is on the roadmap.
 - Promotion to production ([M10](modules/M10-environments-deploy/)).
 - Changes to the scaffolding that agents propose from their own sessions
   (M8).

@@ -317,6 +317,12 @@ produce no warning. A failed history or configured catalog read stops planning.
 
 ### Delegated merge
 
+Delegated merge writes are closed: the dispatcher sends no merge, and a
+person merges every pull request. The forge's merge request pins only the
+head commit, not the destination branch or Jig's admission facts. The
+dispatcher still reads the policy and verifies the evidence described
+below, then refuses before it records an attempt.
+
 `pull_requests.merge` is absent by default. The dispatcher reads it from
 the forge's current default branch. The policy admits only pull requests
 from that repository into that branch. Invalid configuration, missing
@@ -325,7 +331,7 @@ person.
 
 | Field | Type | When absent | What it does |
 |-------|------|-------------|--------------|
-| `pull_requests.merge.identity.app_id` | positive integer | Delegation disabled | Identifies a dedicated GitHub App with Contents and Pull requests write and Checks read. The App must have no protection bypass |
+| `pull_requests.merge.identity.app_id` | positive integer | Delegation disabled | Identifies a dedicated GitHub App with Contents and Pull requests write and Checks read, and Workflows write only to admit a workflow change. The App must have no protection bypass |
 | `pull_requests.merge.identity.installation_id` | positive integer | Delegation disabled | Identifies the App installation. It must select exactly the target repository |
 | `pull_requests.merge.protected_paths` | list of path globs | None | Refuses additional reviewer prompts or configuration, protection definitions, and other paths across all classes |
 | `pull_requests.merge.classes` | ordered list | Delegation disabled | Uses the first class whose selectors match. A refusal in that class leaves the merge to a person |
@@ -335,7 +341,7 @@ A host operator supplies the App's private key at
 credential outside tracked repositories. The host's forge read account
 must be able to inspect the protection rules that apply to the default
 branch, including bypass actors. The dispatcher refuses if it cannot verify
-the App and the rules. Only the App makes the merge request.
+the App and the rules. Only the App may make a merge request.
 
 | Class field | Type | When absent | What it does |
 |-------------|------|-------------|--------------|
@@ -362,9 +368,8 @@ matching path globs rooted at `.github/workflows/`. The dispatcher also respects
 `dispatch.labels.prefix`). Create `$JIG_HOME/merge.pause` to stop merges
 on that host. The dispatcher reads the stop on each tick.
 
-The dispatcher sends the certified commit ID with the merge request so the
-forge refuses a head that has moved. The merge record names the class,
-head, checks and certificate. With labels enabled, `jig:auto-merged`
+A merge record names the class,
+head, destination, checks and certificate. With labels enabled, `jig:auto-merged`
 records the outcome using the repository's label prefix. Ordinary
 post-merge follow-up still applies. [ADR-0030](https://github.com/jig-harness/jig/blob/main/docs/adr/ADR-0030-delegate-merges-at-the-certified-head.md)
 records the decision.

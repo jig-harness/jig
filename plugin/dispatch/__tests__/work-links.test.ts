@@ -481,4 +481,25 @@ describe("delegated merge tracker evidence", () => {
       }),
     ).toEqual([]);
   });
+
+  it("resolves only qualified non-closing references to the configured issue repository", () => {
+    const issueRepository = "example-org/other";
+    expect(
+      mergeItemKeys(
+        pr({
+          number: 7,
+          body: [
+            "Refs Example-Org/Other#42",
+            "Refs example-org/unrelated#43",
+            "Refs #44",
+          ].join("\n"),
+        }),
+        {
+          ...ISSUES,
+          keys: numberKeys(issueRepository),
+          issueRepository,
+        },
+      ),
+    ).toEqual(["#42"]);
+  });
 });
