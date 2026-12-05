@@ -5,7 +5,7 @@ status: amended
 description: "Jig adds an optional shared control plane, the hub: a portable core behind small ports, its state partitioned per repository and per host, run by a process adapter (Bun and SQLite, in a container under its own OS user on a machine that runs sessions) and then a Cloudflare adapter, fed by the forge's and the tracker's signed webhooks with coalesced reads, a re-validation of active targets and an hourly reconciliation sweep, the only reader of the forge and the tracker for enrolled dispatchers, and a change feed that wakes dispatchers and drive passes instead of their polling; hosts confirm every fact that gates a write on the forge at use and pin the hub's identity at enrollment; building it waits on a week's measurement of what hosts spend; it puts claims with leases in front of the forge and tracker claims, notices a stopped host, serves one view of every host and may offer work; no level of use requires it, hosts keep authority and their own credentials, and a hub that is down returns its hosts to dispatching alone"
 lifecycle: permanent
 version: "1.5"
-last_updated: 2026-12-04
+last_updated: 2026-12-05
 owner: maintainers
 decision_date: 2026-11-17
 supersedes: ~
@@ -156,10 +156,11 @@ units off the webhook listener's event loop.
 - A [change feed](../../GLOSSARY.md) keeps a growing version per target and
   the kinds of fact that moved. Dispatchers, and drive passes on an
   enrolled host, wait on it from a cursor, a long poll as the baseline
-  with server-sent events and WebSocket connections as options, and read
-  only for the kinds that moved: a dispatcher through the hub's read, a
-  drive pass from the forge with its host's credentials and conditional
-  requests. It passes signals, not data;
+  with server-sent events and WebSocket connections as options. A dispatcher
+  reads through the hub; a drive pass reads from the forge with its host's
+  credentials and conditional requests. The drive pass reads only for the
+  kinds that moved when its waiting cache can reuse the report it held;
+  otherwise it reads in full. It passes signals, not data;
   without a hub they poll as they do today. Its value is mainly the
   dispatchers', which use it from the first wave. Drive passes join it in
   the first wave too, whatever drive polling's share of the busiest shared
@@ -423,9 +424,11 @@ Touches the Decision's change feed. Drive passes wait on the change feed
 from the first wave, whatever drive polling's share of the busiest shared
 credential's spend. The measurement before the first wave still records
 that share, as a number to track rather than a condition of the step.
-While its wait is held on the feed, a drive pass makes no forge call until
-its pull request moves, reads only the kinds that moved, and polls as
-without a hub when the feed does not answer. Each host counts the polls
+A woken drive reads only the kinds that moved when its waiting cache can
+reuse the report it held. Otherwise it reads in full. A drive polls once
+when its wait reaches the backoff ceiling because a reviewer run can stall
+without moving anything carried by the feed, and polls as it would without a
+hub when the feed does not answer. Each host counts the polls
 its drive passes did not make, per repository and day, against the
 drive's base poll interval, and sends the count in its `report` to a hub
 that accepts it, so the saving is measured on the hosts' ledgers apart

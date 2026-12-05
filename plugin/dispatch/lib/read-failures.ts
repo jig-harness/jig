@@ -11,7 +11,9 @@
  *   its threshold. A `rate-limited` read is under it until its reset and is
  *   not counted in the failure ledger; any other is counted in a row, and
  *   at `failures.notify_after` failures in a row it fails the tick and a
- *   person is told (`waitsOut`).
+ *   person is told (`waitsOut`). The close overrides that wait when every
+ *   repository read was refused: the tick exits 1, with its own alert row
+ *   also unchanged while every refusal is a pre-reset rate limit.
  * - The reads a turn makes for one item (its comments, its drive ledger and
  *   park answers, its base branch's head, its follow-up or claim markers)
  *   carry their call's class on the item's `unplaced` row, and follow the
