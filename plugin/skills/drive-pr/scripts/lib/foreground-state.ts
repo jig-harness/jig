@@ -6,6 +6,7 @@ import {
   processTable,
   type ProcessRow as PsRow,
 } from "../../../../shared/process-table.ts";
+import { identityPrecisionUnavailable } from "../../../../shared/process-uncertainty.ts";
 import { swallow } from "../../../../shared/errors.ts";
 import { isRecord } from "../../../../shared/guards.ts";
 import { currentMs } from "../../../../shared/time.ts";
@@ -186,7 +187,10 @@ function reusedAfterRecording(
     root.start &&
     row.start
   )
-    return row.start !== root.start;
+    return (
+      row.start !== root.start &&
+      !identityPrecisionUnavailable(root.start, row.start)
+    );
   const { recordedAt } = root;
   if (recordedAt === null) return false;
   const created = processStartMs(row.start, timeZone);

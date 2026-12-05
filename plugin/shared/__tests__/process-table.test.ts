@@ -11,6 +11,7 @@ import {
   processTable,
   type ProcessRow,
 } from "../process-table.ts";
+import { identityPrecisionUnavailable } from "../process-uncertainty.ts";
 
 test("POSIX snapshot preserves identity, group and command whitespace", () => {
   expect(
@@ -133,6 +134,37 @@ test.skipIf(process.platform !== "linux")(
     ).toBe(row.start);
   },
 );
+
+test.skipIf(process.platform !== "linux")(
+  "Linux precise identities bind proc metadata to the process-table row",
+  () => {
+    const row: ProcessRow = {
+      pid: 41,
+      ppid: 1,
+      pgid: 40,
+      start: "Mon Oct 19 12:34:56 2026",
+      stat: "S",
+      args: "command",
+    };
+    const stat = ["S", "1", "40", ...Array(16).fill("0"), "1234"].join(" ");
+    expect(preciseLinuxIdentity(row, () => `41 (command) ${stat}`).start).toBe(
+      `${row.start} [linux-start:1234]`,
+    );
+    expect(
+      preciseLinuxIdentity(
+        row,
+        () => `41 (command) S 2 40 ${Array(17).fill("0").join(" ")}`,
+      ).start,
+    ).toBe("");
+  },
+);
+
+test("Linux precision changes in either direction remain unknown", () => {
+  const coarse = "Mon Oct 19 12:34:56 2026";
+  const precise = `${coarse} [linux-start:1234]`;
+  expect(identityPrecisionUnavailable(coarse, precise)).toBe(true);
+  expect(identityPrecisionUnavailable(precise, coarse)).toBe(true);
+});
 
 test("inaccessible identities preserve the pid without authorizing a kill", () => {
   expect(

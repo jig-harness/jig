@@ -84,17 +84,25 @@ export function preciseLinuxIdentity(
   try {
     const stat = readProc(`/proc/${row.pid}/stat`);
     const close = stat.lastIndexOf(")");
+    if (close < 0) return row;
     const fields = stat
       .slice(close + 2)
       .trim()
       .split(/\s+/);
-    // Fields after comm begin at state (field 3); starttime is field 22.
+    // Fields after comm begin at state (field 3). Bind the tick to this ps
+    // row's stable ancestry before retaining it: a pid can be reused between
+    // the two reads. State is intentionally excluded because it can change
+    // while one process remains live.
+    const [, ppid, pgrp] = fields;
+    if (Number(ppid) !== row.ppid || Number(pgrp) !== row.pgid)
+      return { ...row, start: "" };
+    // starttime is field 22.
     const ticks = fields[19];
     if (ticks && /^\d+$/.test(ticks))
       return { ...row, start: `${row.start} [linux-start:${ticks}]` };
   } catch {
-    // A process can exit between ps and /proc. Its coarse identity is safer
-    // than inventing a precise one from a different process.
+    // A process can exit between ps and /proc. Keep the portable identity;
+    // callers preserve a precision-only change as uncertain.
   }
   return row;
 }
