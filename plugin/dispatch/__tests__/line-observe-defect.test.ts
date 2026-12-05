@@ -28,14 +28,20 @@ interface Ran {
   line: LineSnapshot;
 }
 
-/** Where the defect is thrown: the module, its function, and the phase the receipt names. */
+const PLAIN = "dispatch: {}\n";
+/** A changelog turns the release station on for a host that notifies. */
+const RELEASING = "changelog:\n  file: CHANGELOG.md\ndispatch: {}\n";
+
+/** Where the defect is thrown: the module, its function, the phase the receipt names, and the repository's configuration. */
 const DEFECTS = [
   // Part of the reads, after the tracker, the forge and the sessions.
-  ["overlap-observe", "readOverlapFacts", "observe"],
+  ["overlap-observe", "readOverlapFacts", "observe", PLAIN],
   // `--apply`'s work on the ledgers before the plan.
-  ["refresh-converged", "refreshConverged", "apply"],
+  ["refresh-converged", "refreshConverged", "apply", PLAIN],
   // The plan itself, before it built anything.
-  ["tick-plan", "planObserved", "plan"],
+  ["tick-plan", "planObserved", "plan", PLAIN],
+  // The release needs, which the plan adds after the rest.
+  ["release-needs", "releaseNeedActions", "plan", RELEASING],
 ] as const;
 
 /** A tick whose `name` in `module` throws, before it runs, when `JIG_TEST_DEFECT` is set. */
@@ -84,11 +90,11 @@ async function run(
   return JSON.parse(r.stdout) as Ran;
 }
 
-for (const [module, name, phase] of DEFECTS) {
-  it(`keeps a repository's needs from the tick before when the ${phase} phase throws before they are planned, names that reading, and lets the next whole read replace it`, async () => {
+for (const [module, name, phase, config] of DEFECTS) {
+  it(`keeps a repository's needs from the tick before when ${name} throws in the ${phase} phase before they are planned, names that reading, and lets the next whole read replace it`, async () => {
     const w = world();
     current = w;
-    w.setConfig("dispatch: {}\n");
+    w.setConfig(config);
     machineFile(w, [], {}, ["notify"]);
     const record = earlierRecord(w, {
       id: "20261030T200000Z-aaaaaaaa",

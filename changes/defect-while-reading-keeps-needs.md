@@ -8,7 +8,7 @@ release: patch
   repository but before the plan built its needs (while reading the
   tracker, the forge, the launch claims, the runtime's sessions, Control's
   reads or the board, in `--apply`'s work on the ledgers before the plan, or
-  in the plan itself) no longer replaces that repository's part of the line
+  in the plan itself, its release needs included) no longer replaces that repository's part of the line
   with what the turn had so far. The line keeps the needs, queue and
   sessions of the tick that last read and planned it, and `jig ask
   --waiting` and the dashboard name the repository as not read, with that
