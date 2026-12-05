@@ -404,6 +404,13 @@ changes are marked **Breaking** and say what a consumer changes.
 - M0's skill-invocation fallback gate recognizes generated-file exemption banners
   within the first 5 lines after a leading frontmatter block of any length.
 
+## [0.368.3] - 2026-12-05
+
+### Changed
+
+- Document how the audit checks release tracker labels and verify that the
+  configuration schema agrees with the settings parser.
+
 ## [0.368.2] - 2026-12-05
 
 ### Fixed
@@ -13119,7 +13126,8 @@ warns.**
 - First packaged release of the `resolve-review-comments` skill, installed per
   worktree from a pinned release.
 
-[Unreleased]: https://github.com/jig-harness/jig/compare/v0.368.2...HEAD
+[Unreleased]: https://github.com/jig-harness/jig/compare/v0.368.3...HEAD
+[0.368.3]: https://github.com/jig-harness/jig/compare/v0.368.2...v0.368.3
 [0.368.2]: https://github.com/jig-harness/jig/compare/v0.368.1...v0.368.2
 [0.368.1]: https://github.com/jig-harness/jig/compare/v0.368.0...v0.368.1
 [0.368.0]: https://github.com/jig-harness/jig/compare/v0.367.4...v0.368.0
