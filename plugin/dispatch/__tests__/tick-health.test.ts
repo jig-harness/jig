@@ -119,23 +119,35 @@ describe("a tick's entry on the strip", () => {
     expect(readNothing(tickHealthOf(receipt({ repos: [] }), true))).toBe(false);
   });
 
-  it("counts a repository whose turn a defect stopped after it opened as read, not refused", () => {
-    const tick = tickHealthOf(
-      receipt({
-        repos: [
-          {
-            path: "/srv/web",
-            slug: "acme/web",
-            refused: "a defect stopped this repository's turn",
-            section: {} as never,
-          },
-        ],
-      }),
-      true,
-    );
-    expect(tick.refused).toEqual([]);
-    expect(readNothing(tick)).toBe(false);
-  });
+  for (const [phase, planned, refused] of [
+    ["labels", true, []],
+    ["log", true, []],
+    ["plan", true, []],
+    ["plan", false, ["acme/web"]],
+    ["apply", false, ["acme/web"]],
+    ["forge", false, ["acme/web"]],
+    ["observe", false, ["acme/web"]],
+  ] as const) {
+    it(`counts a repository whose turn a defect stopped in the ${phase} phase after it opened, ${planned ? "planned" : "not yet planned"}, as ${refused.length === 0 ? "read" : "refused"}`, () => {
+      const tick = tickHealthOf(
+        receipt({
+          repos: [
+            {
+              path: "/srv/web",
+              slug: "acme/web",
+              refused: "a defect stopped this repository's turn",
+              section: {} as never,
+              defect: { code: "defect", phase, reason: "thrown" },
+              ...(planned ? { planned: true as const } : {}),
+            },
+          ],
+        }),
+        true,
+      );
+      expect(tick.refused).toEqual([...refused]);
+      expect(readNothing(tick)).toBe(refused.length > 0);
+    });
+  }
 
   it("counts busy repositories, the low budget's skipped reads and the tick's own defect, and takes the budget from the gate", () => {
     const tick = tickHealthOf(
