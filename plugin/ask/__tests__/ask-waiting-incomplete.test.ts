@@ -128,6 +128,38 @@ describe("jig ask --waiting from a line with refused repositories", () => {
     expect(text.stdout).toContain(`/srv/new: never read; ${REFUSAL}`);
   });
 
+  it("names the served identity and unchecked work when part of a repository read failed", async () => {
+    const w = askWorld();
+    current = w;
+    const failure =
+      "The items alex claimed could not be read, so pickup questions were not checked.";
+    writeLine(
+      {
+        ...LINE,
+        repos: [
+          {
+            ...refused("/srv/web"),
+            slug: REPO,
+            refused: null,
+            waitingUnread: [failure],
+          },
+        ],
+      },
+      "{}",
+      w.state,
+    );
+
+    const json = await w.ask(["--waiting", "--json"], w.away);
+    expectSpawnExit(json, 0);
+    expect((JSON.parse(json.stdout) as WaitingAnswer).incomplete).toEqual([
+      { repo: REPO, refused: failure, readAt: READ_AT, partial: true },
+    ]);
+    const text = await w.ask(["--waiting"], w.away);
+    expectSpawnExit(text, 0);
+    expect(text.stdout).toContain("none in what was read");
+    expect(text.stdout).toContain(`${REPO}: ${failure}`);
+  });
+
   it("has an empty incomplete list when every repository was read", async () => {
     const w = askWorld();
     current = w;

@@ -404,6 +404,22 @@ changes are marked **Breaking** and say what a consumer changes.
 - M0's skill-invocation fallback gate recognizes generated-file exemption banners
   within the first 5 lines after a leading frontmatter block of any length.
 
+## [0.368.2] - 2026-12-05
+
+### Fixed
+
+- Foreground wait cancels the command and verifies that its process tree
+  stopped if it cannot record the launch. It rejects invalid wait limits and
+  checks process start identities so a reused process number cannot keep a
+  previous launch marked as running.
+- A provider account that runs out of credit now stops a review, CI repair, or conflict-resolution pass with an account wall. The dispatcher reports the credit problem once for the account and keeps new work off it until the wall lifts. The drive can resume on another eligible account.
+
+## [0.368.1] - 2026-12-05
+
+### Fixed
+
+- Keep parked drives, stalled and double-claimed pickups, and pickup questions visible when a dispatch tick cannot reread their inputs. The waiting list and dashboard show which served queue could not confirm its claims and which checks were skipped.
+
 ## [0.368.0] - 2026-12-05
 
 ### Added
@@ -13103,7 +13119,9 @@ warns.**
 - First packaged release of the `resolve-review-comments` skill, installed per
   worktree from a pinned release.
 
-[Unreleased]: https://github.com/jig-harness/jig/compare/v0.368.0...HEAD
+[Unreleased]: https://github.com/jig-harness/jig/compare/v0.368.2...HEAD
+[0.368.2]: https://github.com/jig-harness/jig/compare/v0.368.1...v0.368.2
+[0.368.1]: https://github.com/jig-harness/jig/compare/v0.368.0...v0.368.1
 [0.368.0]: https://github.com/jig-harness/jig/compare/v0.367.4...v0.368.0
 [0.367.4]: https://github.com/jig-harness/jig/compare/v0.367.3...v0.367.4
 [0.367.3]: https://github.com/jig-harness/jig/compare/v0.367.2...v0.367.3
