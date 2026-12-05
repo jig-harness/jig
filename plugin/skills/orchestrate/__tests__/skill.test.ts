@@ -79,7 +79,7 @@ describe("orchestrate's contract", () => {
       expect(step).toContain(recovery);
     expect(step).toContain("given in this conversation");
     expect(step).toContain("Record it in the journal");
-    expect(step).toContain("Append each recovery sent");
+    expect(step).toContain("append `sent` and `next` to the journal");
     expect(step).toContain("no longer transient");
     expect(step).toContain("pickup or follow-up address already recovered");
     expect(step).toContain("when the need itself recommends it");
@@ -107,6 +107,27 @@ describe("orchestrate's contract", () => {
       "ready pool",
     ])
       expect(step).toContain(cause);
+  });
+
+  test("preserves the recovery limit across an interruption after send", () => {
+    const step = (
+      /^### 11\. (.+)$([\s\S]*?)(?=^## |^### )/m.exec(skill)?.[2] ?? ""
+    ).replace(/\s+/g, " ");
+    const reserve =
+      "Before starting the operator session, append a pending recovery";
+    const launch = "Start the operator session only after that append succeeds";
+    expect(step).toContain(reserve);
+    expect(step).toContain(launch);
+    expect(step.indexOf(reserve)).toBeLessThan(step.indexOf(launch));
+    expect(step).toContain("repository-qualified station address");
+    expect(step).toContain("use the head only for a drive");
+    expect(step).toContain("an unresolved pending entry counts as a recovery");
+    expect(step).toContain(
+      "after the send and before the result reached the journal",
+    );
+    expect(step).toContain("reconcile it using read-only evidence");
+    expect(step).toContain("Silence or a missing receipt leaves it pending");
+    expect(step).toContain("confirms that no write took place");
   });
 
   test("every sibling invocation resolves to an installed skill", () => {

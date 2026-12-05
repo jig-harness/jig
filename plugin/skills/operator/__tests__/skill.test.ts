@@ -352,7 +352,7 @@ describe("its rules for sending", () => {
       "send only when the dry run shows exactly that recovery",
     );
     expect(text).toContain("return it unsent");
-    expect(text).toContain("recommended by the decision it shows");
+    expect(text).toContain("(the recommended option)");
     expect(text).toContain("`jig dispatch line --json`");
     expect(text).toContain(
       "`queue` holds an entry with that `repo` and `pr` whose `source` is `re-armable`",
@@ -365,11 +365,26 @@ describe("its rules for sending", () => {
       "`refused` null, an empty `failedReads` and a `readAt` later than",
     );
     expect(text).toContain("a failed read leaves a need out too");
-    expect(text).toContain("has `answer.framedBy` `dispatcher`");
-    expect(text).toContain("the `digest` the dry run shows");
+    expect(text).toContain("have `answer.framedBy` set to `dispatcher`");
+    expect(text).toContain("to the `digest` of the entry");
     expect(text).toContain("A `rearm` is a label command");
     for (const id of ["release", "rerun"] as const)
       expect(text).toContain(`--choose '${STATION_OPTIONS[id].name}'`);
+  });
+
+  test("identifies the need and the dry-run recommendation before a recovery", () => {
+    const text = skill
+      .split("### Under a standing grant")[1]
+      ?.split("### After a send")[0]
+      ?.replace(/\s+/g, " ");
+    expect(text).toContain("`stage: pickup` and `cause: stalled`");
+    expect(text).toContain("`stage: followup` and `cause: followup-failed`");
+    expect(text).toContain("`question` is null");
+    expect(text).toContain("requires a person's authorization");
+    expect(text).toContain("dry run's `decision` row");
+    expect(text).toContain("`option` row");
+    expect(text).toContain("(the recommended option)");
+    expect(text).toContain("Work left only in the earlier workspace");
   });
 
   test("says what follows a send: the link, the reader, and its next run", () => {
