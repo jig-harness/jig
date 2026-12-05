@@ -1642,7 +1642,8 @@ bun "${CLAUDE_SKILL_DIR}/scripts/foreground-wait.ts" launch -- bun "${CLAUDE_SKI
 
 Wait — its own call, repeated until it prints a final status. It blocks up to
 540 s by default (`--max-sec N` to shorten), so set the Bash tool's `timeout`
-above that and below its 600000 ms max:
+above that and below its 600000 ms max. Supply a positive integer for `N`.
+An invalid or missing value after `--max-sec` exits `2`.
 
 **exact** — Use this command/template; substitute only the documented inputs and explicitly supported options.
 
@@ -1666,6 +1667,9 @@ The supervisor establishes its own process identity before executing the
 command. If ownership cannot be established, the command does not execute and
 the wait reports failure. A short successful command can therefore finish
 before the next process snapshot without losing its ownership anchor.
+If the supervisor cannot publish a startup record, the launch fails. When
+the command has started, the supervisor cancels it and checks that its
+process tree stopped before reporting the outcome.
 
 Never call `launch` to resume a wait: a second copy of the command (a second
 push, or a commit racing the first's `index.lock`) would start beside the

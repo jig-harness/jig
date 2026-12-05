@@ -745,7 +745,9 @@ held fixes. Validate, commit and push them, then re-arm in that tree. Other
 runtimes follow the same foreground completion rule. Codex's default Linux
 sandbox ends the processes a tool call started when the call returns, so as
 a conservative policy the foreground wait refuses to launch there, and a pass runs a long step through Codex's own command
-session instead.
+session instead. If foreground wait cannot record a started command, it
+cancels the command and checks that its process tree stopped. A reused process
+number does not count as evidence that the earlier launch is running.
 
 The same holds for other work nobody pushed: a pass that ended its turn after
 committing or after editing and still exited `0`, or a drive armed over

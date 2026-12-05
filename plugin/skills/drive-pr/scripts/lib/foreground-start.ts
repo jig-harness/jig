@@ -91,6 +91,22 @@ export async function handOffToRunner(
       return await abandonLaunch(runner, progress, startBudgetMs, launchedLine);
     await new Promise((resolve) => setTimeout(resolve, START_POLL_MS));
   }
+  const result = progress.result();
+  if (result === null && !progress.commandStarted()) {
+    console.error(
+      "foreground-wait: launch failed: supervisor exited without recording startup",
+    );
+    return 1;
+  }
+  if (
+    result !== null &&
+    result !== "unreadable" &&
+    result.note?.startsWith(LAUNCH_CANCELLED_NOTE)
+  ) {
+    await waitFor(exited, CLEANUP_MS);
+    console.error(`foreground-wait: launch failed: ${result.note}`);
+    return 1;
+  }
   console.log(launchedLine);
   return 0;
 }

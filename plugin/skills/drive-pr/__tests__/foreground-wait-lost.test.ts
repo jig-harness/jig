@@ -330,3 +330,85 @@ test(
   },
   T,
 );
+
+test.each([
+  ["1oops"],
+  ["0"],
+  ["-1"],
+  ["1e2"],
+  ["9007199254740991"],
+  ["missing"],
+])(
+  "wait rejects an invalid --max-sec value (%s) before reading launch state",
+  (value) => {
+    const args = value === "missing" ? [] : [value];
+    const refused = run("wait", "--max-sec", ...args);
+    expectSpawnExit(refused, 2);
+    expect(refused.stderr.toString()).toContain("--max-sec");
+  },
+  T,
+);
+
+test(
+  "wait and launch exclude a reused process number",
+  () => {
+    mkdirSync(generation(), { recursive: true });
+    for (const name of ["launcher.pid", "runner.pid", "cmd.pid"])
+      writeFileSync(
+        join(generation(), name),
+        `${process.pid}\nTue Jan 1 00:00:00 2000\n`,
+      );
+    expectSpawnExit(run("wait", "--max-sec", "1"), 21);
+    expectSpawnExit(
+      run("launch", "--", ...bunCommand("console.log('fresh')")),
+      0,
+    );
+    expectSpawnExit(run("wait", "--max-sec", "5"), 0);
+  },
+  T,
+);
+
+test.each([["runner.pid"], ["cmd.pid"]])(
+  "launch reports failure and ends its workload if %s cannot be published",
+  async (name) => {
+    writeFileSync(join(cwd, "bunfig.toml"), 'preload = ["./fault.ts"]\n');
+    writeFileSync(
+      join(cwd, "fault.ts"),
+      `
+      import { mock } from "bun:test";
+      import * as fs from "node:fs";
+      import { basename } from "node:path";
+      const rename = fs.renameSync;
+      mock.module("node:fs", () => ({
+        ...fs,
+        renameSync(from, to) {
+          if (basename(to) === ${JSON.stringify(name)}) {
+            fs.writeFileSync("failed-pid", fs.readFileSync(from));
+            throw new Error("pid publication failed");
+          }
+          rename(from, to);
+        },
+      }));
+    `,
+    );
+    const launched = spawnScript(
+      { ...hostEnv, ...PACING, DRIVE_PR_FOREGROUND_WAIT_TIMEOUT: "5" },
+      "launch",
+      "--",
+      ...bunCommand("setInterval(() => {}, 1000)"),
+    );
+    // Capture the fixture's live identities for cleanup before asserting.
+    await track();
+    const recorded = Number.parseInt(
+      readFileSync(join(cwd, "failed-pid"), "utf8"),
+      10,
+    );
+    const target = (await processTable())?.find((row) => row.pid === recorded);
+    if (target) tracked.push(target);
+    expectSpawnExit(launched, 1);
+    expect(launched.stderr.toString()).toContain(`could not publish ${name}`);
+    expect(await identityTargetsGone(tracked)).toBe(true);
+    expectSpawnExit(run("wait", "--max-sec", "5"), 30);
+  },
+  T,
+);
