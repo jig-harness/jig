@@ -97,7 +97,6 @@ import type { StaleCause } from "./types.ts";
 import { cancelledBeforeExecution } from "./cancellation.ts";
 import type { RoutineFields, StandingAnswer } from "./routine-questions.ts";
 export { cancelledBeforeExecution } from "./cancellation.ts";
-export { UNARMED_FACTS } from "./launch-keep.ts";
 import {
   idsOf,
   latestArms,

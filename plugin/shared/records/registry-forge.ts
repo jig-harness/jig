@@ -41,7 +41,7 @@ export const FORGE: RecordKind[] = [
     version: 1,
     key: /^rearm$/,
     meaning:
-      "Binds the rearm label to the ledger comment and generation that a person asked to restart. The newest trusted record for the label takes precedence, and a withdrawal ends the request.",
+      "Binds the rearm label to a stopped ledger's comment and generation or to the head of an initial arm. The newest trusted record for the label takes precedence, and a withdrawal ends the request.",
   },
   // The ledger mirrors optional ciActions without extending the control-event vocabulary.
   {

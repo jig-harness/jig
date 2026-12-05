@@ -49,6 +49,12 @@
  * Facts are compared without the recovery budget's tag (`sameFacts`): it
  * says how a launch is counted, not what the ledger said.
  */
+import {
+  initialArmRequest,
+  matchesUnarmedFacts,
+  unarmedFacts,
+  UNARMED_FACTS,
+} from "../unarmed-facts.ts";
 import { noCauseFacts } from "../no-cause-stops.ts";
 import { pendingRearm } from "../rearm-state.ts";
 import { isRecovery, RECOVERY_FACTS, sameFacts } from "../recovery-facts.ts";
@@ -65,7 +71,6 @@ import {
   type LaunchExit,
   type ReadRecord,
   redrivenChanges,
-  UNARMED_FACTS,
 } from "../launches.ts";
 import { DRIVE_EXIT } from "../../../skills/drive-pr/scripts/lib/status/terminal-states.ts";
 import { settledWhy, settlesWithPerson } from "../redrive-settle.ts";
@@ -91,7 +96,13 @@ export type DriveHold =
 export function factsOf(pr: DrivenPr): string {
   const e = pr.evidence;
   if (e.noCause === true) return noCauseFacts(pr);
-  if (pr.class === "unarmed") return `${UNARMED_FACTS}${String(e.headSha)}`;
+  if (pr.class === "unarmed")
+    return unarmedFacts(
+      String(e.headSha),
+      e.rearm === true && typeof e.rearmRequestId === "number"
+        ? e.rearmRequestId
+        : undefined,
+    );
   const facts = `generation ${String(e.generation)}, exit ${String(e.exit)}, heartbeat ${String(e.heartbeat)}`;
   return isRecovery(pr) ? `${RECOVERY_FACTS}${facts}` : facts;
 }
@@ -165,18 +176,21 @@ function standingRefusal(pr: DrivenPr, mine: ReadRecord[]): DriveHold | null {
 }
 
 export function driveHold(pr: DrivenPr, records: ReadRecord[]): DriveHold {
-  // A launch its wrapper refused because its account is parked or held ran no drive: the park answers it.
+  // An account park spends an explicit initial-arm request, but no ordinary arm.
   const mine = records
     .filter(
       (r) =>
-        isDrive(r.record) && r.record.pr === pr.number && !parkedBeforeStage(r),
+        isDrive(r.record) &&
+        r.record.pr === pr.number &&
+        (!parkedBeforeStage(r) || initialArmRequest(r.record.facts)),
     )
     .sort((a, b) => a.record.createdAt.localeCompare(b.record.createdAt));
   if (pr.class === "silent") return silentHold(pr, mine);
   const holding = mine.find((r) => holds(r.state) && !wedgedOwner(pr, r));
   if (holding !== undefined)
     return { kind: "held", record: holding, why: describe(holding) };
-  if (pr.evidence.rearm === true) return pendingRequest(mine);
+  if (pr.evidence.rearm === true && pr.class !== "unarmed")
+    return pendingRequest(mine);
   const limited = limitedLaunch(pr, mine, currentMs());
   if (limited !== null) return limited;
   // A launch the forge's limit stopped spent no arm and no re-drive.
@@ -275,7 +289,9 @@ export function armsUnarmed(facts: string | null | undefined): boolean {
  */
 function armed(pr: DrivenPr, mine: ReadRecord[]): DriveHold | null {
   const facts = factsOf(pr);
-  const earlier = mine.findLast((r) => r.record.facts === facts);
+  const earlier = mine.findLast((r) =>
+    matchesUnarmedFacts(r.record.facts, facts),
+  );
   if (earlier === undefined) return null;
   return {
     kind: "armed",

@@ -10,7 +10,7 @@ import { describe, expect, it } from "bun:test";
 import { ok } from "../../shared/outcome.ts";
 import { parseMs } from "../../shared/time.ts";
 import type { LaunchEnd, SharedClaim } from "../../shared/records/shared.ts";
-import { factsOf } from "../lib/actions/drive-hold.ts";
+import { driveHold, factsOf } from "../lib/actions/drive-hold.ts";
 import type { WrapperRefusal } from "../lib/cancellation.ts";
 import { stoppingLaunch } from "../lib/drive-report-need.ts";
 import type { LaunchClaim, LaunchRecord, ReadRecord } from "../lib/launches.ts";
@@ -155,6 +155,41 @@ describe("the claim end of a launch its wrapper refused", () => {
       expect(foreignHold(SILENT, ok([takeover]), "local-host").kind).toBe(
         "refused",
       );
+    });
+});
+
+describe("an operator retries an unarmed head", () => {
+  for (const why of ["unreachable", "changed"] as const)
+    it(`(${why}) spends the initial arm and allows one launch per new request on either host`, () => {
+      const pr: DrivenPr = {
+        ...SILENT,
+        class: "unarmed",
+        evidence: { headSha: "abc" },
+      };
+      const request: DrivenPr = {
+        ...pr,
+        evidence: { ...pr.evidence, rearm: true, rearmRequestId: 99 },
+      };
+      const local = refused(why, { action: "rearm", facts: factsOf(pr) });
+      const shared = foreignClaim(pr, "rearm", endOfRecord(local, NOW));
+      expect(driveHold(pr, [local]).kind).toBe("armed");
+      expect(foreignHold(pr, ok([shared]), "local-host").kind).toBe("armed");
+      expect(driveHold(request, [local]).kind).toBe("none");
+      expect(foreignHold(request, ok([shared]), "local-host").kind).toBe(
+        "none",
+      );
+
+      const second = refused(why, {
+        action: "rearm",
+        facts: factsOf(request),
+      });
+      const retry = foreignClaim(request, "rearm", endOfRecord(second, NOW));
+      for (const reading of [pr, request]) {
+        expect(driveHold(reading, [second]).kind).toBe("armed");
+        expect(foreignHold(reading, ok([retry]), "local-host").kind).toBe(
+          "armed",
+        );
+      }
     });
 });
 
