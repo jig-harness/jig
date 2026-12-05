@@ -14,7 +14,7 @@
  * decides what runs.
  */
 import { homedir } from "node:os";
-import { delimiter, isAbsolute } from "node:path";
+import { delimiter, isAbsolute, relative, resolve, sep } from "node:path";
 import { failed, ok, type Outcome } from "../../shared/outcome.ts";
 
 /**
@@ -39,22 +39,42 @@ export function isRelativeCommandPath(word: string): boolean {
 export const RELATIVE_COMMAND =
   "credential_command[0] must be a bare program name looked up on PATH or an absolute path; a relative path would resolve against whatever directory the command runs in";
 
-/** `value`, a search path, with only its absolute entries, in their order. */
-export function trustedSearchPath(value: string): string {
+/** Whether `path` is `directory` itself or a path below it. */
+function isInDirectory(path: string, directory: string): boolean {
+  const fromDirectory = relative(resolve(directory), resolve(path));
+  return (
+    fromDirectory === "" ||
+    (!fromDirectory.startsWith(`..${sep}`) &&
+      fromDirectory !== ".." &&
+      !isAbsolute(fromDirectory))
+  );
+}
+
+/** `value`, a search path with only absolute entries outside the resolver's checkout. */
+export function trustedSearchPath(
+  value: string,
+  untrustedDirectory: string = process.cwd(),
+): string {
   return value
     .split(delimiter)
-    .filter((entry) => entry !== "" && isFullPath(entry))
+    .filter(
+      (entry) =>
+        entry !== "" &&
+        isFullPath(entry) &&
+        !isInDirectory(entry, untrustedDirectory),
+    )
     .join(delimiter);
 }
 
-/** `env` with every `PATH` variable, whatever its letter case, kept to its absolute entries. */
+/** `env` with every `PATH` variable, whatever its letter case, kept to trusted entries. */
 export function trustedCommandEnv(
   env: Record<string, string | undefined>,
+  untrustedDirectory: string = process.cwd(),
 ): Record<string, string | undefined> {
   const out = { ...env };
   for (const [name, value] of Object.entries(env))
     if (name.toUpperCase() === "PATH" && value !== undefined)
-      out[name] = trustedSearchPath(value);
+      out[name] = trustedSearchPath(value, untrustedDirectory);
   return out;
 }
 
@@ -74,7 +94,8 @@ export interface CredentialLaunch {
 
 /**
  * How `program`, the command's first word, runs under `env`: in the home
- * directory, with a `PATH` of absolute entries, as an absolute path; or why
+ * directory, with a `PATH` independent of the resolver's checkout, as an
+ * absolute path; or why
  * it cannot.
  */
 export function credentialLaunch(
@@ -89,13 +110,18 @@ export function credentialLaunch(
       "unauthorized",
       "the credential command has no home directory to run in",
     );
-  const trusted = trustedCommandEnv(env);
+  const untrustedDirectory = process.cwd();
+  const trusted = trustedCommandEnv(env, untrustedDirectory);
   if (isFullPath(program)) return ok({ cwd: home, program, env: trusted });
   const found = Bun.which(program, {
     PATH: searchPathOf(trusted),
     cwd: home,
   });
-  if (found === null || !isFullPath(found))
+  if (
+    found === null ||
+    !isFullPath(found) ||
+    isInDirectory(found, untrustedDirectory)
+  )
     return failed(
       "unauthorized",
       `the credential command ${program} is not found on the absolute entries of its PATH`,
