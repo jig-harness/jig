@@ -90,9 +90,24 @@ export function reportOperations() {
           ),
         )
         .prepare();
-      const write = db
-        .insert(hubReports)
-        .values(stored)
+      // Tick receipts are replay-protected by the incarnation's checkpoint,
+      // so their expired tuples can be deleted. Other records keep their
+      // per-tuple revision comparisons.
+      const insert = db.insert(hubReports);
+      const rows = stored.some(({ kind }) => kind === "receipt")
+        ? insert.select(sql`
+            SELECT ${partition}, ${incarnation}, value ->> '$.repository',
+              value ->> '$.kind', value ->> '$.key', value ->> '$.generation',
+              value ->> '$.revision', value ->> '$.body', ${now}
+            FROM json_each(${JSON.stringify(stored)})
+            WHERE value ->> '$.kind' <> 'receipt' OR value ->> '$.revision' >
+              coalesce((SELECT ${hubReportCheckpoints.acknowledgement}
+                FROM ${hubReportCheckpoints}
+                WHERE ${hubReportCheckpoints.partition} = ${partition}
+                  AND ${hubReportCheckpoints.incarnation} = ${incarnation}), 0)
+          `)
+        : insert.values(stored);
+      const write = rows
         .onConflictDoUpdate({
           target: [
             hubReports.partition,
