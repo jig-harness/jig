@@ -454,6 +454,34 @@ fields:
     repository_only: true
     since: 0.217.0
 
+  dispatch.pool.types:
+    type: list
+    items: { type: string, pattern: "^.*\\S.*$" }
+    nonempty: true
+    read_by: [dispatch]
+    repository_only: true
+    since: 0.367.0
+  dispatch.pool.include_labels:
+    type: list
+    items: { type: string, pattern: "^.*\\S.*$" }
+    nonempty: true
+    read_by: [dispatch]
+    repository_only: true
+    since: 0.367.0
+  dispatch.pool.exclude_labels:
+    type: list
+    items: { type: string, pattern: "^.*\\S.*$" }
+    nonempty: true
+    read_by: [dispatch]
+    repository_only: true
+    since: 0.367.0
+  dispatch.pool.allow_implicit_todo:
+    type: boolean
+    default: false
+    read_by: [dispatch]
+    repository_only: true
+    since: 0.367.0
+
   gates.command:
     type: command
     read_by: [resolve-review-comments, drive-pr, fix-ci, resolve-conflicts, descar]

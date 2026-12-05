@@ -219,6 +219,7 @@ export function planObserved(
   context.overlaps.push({ observation });
   preparePrioritiesOf(context, observation);
   planFailing(context, observation, onlyLabeled);
+  report.planned = true;
 }
 
 /**

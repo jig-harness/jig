@@ -416,7 +416,7 @@ export interface LineRepo {
   runId?: string;
   /** When that tick started. Absent from a line written before parts were kept, and from an entry that no tick has read. */
   readAt?: string;
-  /** Set when the newest tick that tried got no further than opening the repository (`refused` says why), so it brought no part of the line, even with a slug. */
+  /** Set when the newest tick that tried got no further than opening the repository, or a defect stopped its turn before its needs were planned from what it read (`refused` says why), so it brought no part of the line, even with a slug. */
   unobserved?: true;
   /** When the newest tick that tried started, read or refused: what ticks that write out of order are ordered by, apart from `readAt`. Set only on an entry that kept an earlier tick's part. */
   triedAt?: string;
@@ -552,6 +552,8 @@ export interface LineLoadHold {
 export interface LineLoad {
   /** Whether it holds the launches a gauge refuses (`load.enforce`). */
   enforce: boolean;
+  /** Where the load enforcement setting came from, when the local file supplied it. */
+  enforceReason?: string;
   /** The fullest gauge's fill; `null` when no gauge read. */
   factor: number | null;
   /** The gauge whose fill is the factor. */
@@ -569,6 +571,10 @@ export interface LineLoad {
 
 /** The line as one tick found it. */
 export interface LineSnapshot {
+  /** Sources of live machine settings used by this tick. */
+  localSources?: Record<string, string>;
+  /** Where the priorities enforcement setting came from, when the local file supplied it. */
+  prioritiesEnforceReason?: string;
   version: 1;
   runId: string;
   startedAt: string;

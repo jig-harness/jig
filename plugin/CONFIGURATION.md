@@ -1980,6 +1980,40 @@ cannot supply its Bun configuration or preloads, and name the checkout with
 | `dispatch.adopt.within` | duration | `168h` (a week): how recently a pull request must have been updated for the rule to adopt it | dispatch |
 | `dispatch.adopt.trusted_automation` | `true` or `false` | `true`: the rule can adopt same-repository pull requests from bots listed in `pull_requests.trusted_automation`. Set `false` to require a manual drive or rearm for those bots, including bots also named in `adopt.authors` | dispatch |
 | `dispatch.pool.states` | nonempty list of [canonical states](#issue_tracker), under the same restrictions as `dispatch.states` | None: no ready pool. Set, the unassigned open items in these states (inside `issue_tracker.jira.pool_issue_types` on Jira) are pickups too, when a person who can write to the repository made each ready (below). Refused without `dispatch.identity` and without `do_item.claim_marker: true` | dispatch |
+| `dispatch.pool.types` | nonempty list of canonical type values | Unset accepts every type. Set, the type facet must match at least one of the values, regardless of where the facet is stored. The configuration check refuses a type outside the repository's taxonomy (or its work types when there is no taxonomy) | dispatch |
+| `dispatch.pool.include_labels` | nonempty list of label names | Unset requires no label. Set, the issue must carry at least one of these labels. Compared without regard to case | dispatch |
+| `dispatch.pool.exclude_labels` | nonempty list of label names | Unset excludes no label. Set, the issue must carry none of these labels. Compared without regard to case. A label in both lists is refused | dispatch |
+| `dispatch.pool.allow_implicit_todo` | `true` or `false` | `false`. GitHub Issues in labels mode refuses a pool on the implicit `todo` state unless this is `true`. With `true`, an issue filed without a state label can enter the pool immediately if a person with write access filed it | dispatch |
+
+Every selector set must match. Unknown keys and empty selector lists are
+refused. The pool read reports how many issues the selectors left out. It compares
+the selected issues with a separate count of the unfiltered population; because
+those are separate reads, the resulting exclusion count is an estimate. If
+the count is unavailable, the read reports a lower bound.
+
+A GitHub Issues pool in labels mode can use a labeled state such as
+`backlog` with a distinct configured label. Membership requires that label,
+applied either when the issue is created (an issue form can apply it) or by
+a later labelling. When the history records no transition into the current
+state, the adapter uses the issue's creator, so an issue created with the
+label can enter the pool when its creator is trusted. For example, a pool
+for bugs and quality improvements can require either of those types, require
+the team's ready label and exclude the team's hold labels.
+
+```yaml
+issue_tracker:
+  states:
+    backlog: state:ready
+do_item:
+  claim_marker: true
+dispatch:
+  identity: factory
+  pool:
+    states: [backlog]
+    types: [bug, improvement]
+    include_labels: [ready-for-factory]
+    exclude_labels: [human-ops, has-migration]
+```
 
 A repository whose lane is a ready pool (validated items left unassigned
 for whoever takes them first) sets `dispatch.pool.states` instead of
@@ -2417,14 +2451,14 @@ rejects any other form.
 | `accounts[].vendor` | Required; the agent tool the account bills, which every session on it runs in: `claude` (Claude Code) or `codex` (Codex), the tools the drive documents a pass command for. A drive's pass on a `codex` account runs Codex's pass command, on the standard tier of the repository's `routing.models.codex` (by default `terra`, given as `gpt-5.6-terra`), and it and a follow-up's pass are admitted only while the pass deadline the run reads (`DRIVE_PR_PASS_TIMEOUT`, else 90 minutes) is positive, since a Codex pass has no turn cap of its own. A `codex` account is admitted for any launch only on a host that set [`drive.codex_bypass`](#a-hosts-opt-in-to-bypass), since a pass needs that bypass to push and to write its worktree's git directory, a pickup's session goes on to arm such a pass, and nobody is there to approve; every run reports why otherwise. Any other name (lowercase letters, digits and dashes) is accepted, reported on every run as accepted and not admitted, and never launched on |
 | `accounts[].kind` | `subscription`; what the account bills. A `subscription` account is a vendor's plan, signed in inside `config_dir`, with the `accounts[]` keys this table lists. A `provider` account bills a model provider with the host's own key: see [provider accounts](#provider-accounts) for its keys, which leave out `vendor` and `identity` |
 | `accounts[].harness` | The vendor's own program; on a subscription account, the program its sessions run in, which may only be the vendor's own (`claude-code` for `claude`, `codex` for `codex`), so a Claude login never reaches another program. On a provider account, required: `claude-code`, `codex` or `opencode`. OpenCode runs only under a provider account: a subscription account whose `vendor` is `opencode` is refused |
-| `accounts[].config_dir` | Required on a subscription account, and on a provider account `~/.local/state/jig/harness/<name>`; the configuration directory of the account's profile, set as `CLAUDE_CONFIG_DIR` (`claude`) or `CODEX_HOME` (`codex`) for each session it bills; for `opencode`, named in `JIG_OPENCODE_HOME` with the XDG base directories beneath it (`config`, `data`, `state`, `cache`). The session starts with the other variable, `CLAUDE_CODE_OAUTH_TOKEN`, `ANTHROPIC_API_KEY`, `OPENAI_API_KEY` and the rest of the [routing namespace](#provider-accounts) (`ANTHROPIC_BASE_URL`, `ANTHROPIC_AUTH_TOKEN`, the cloud switches) removed, whatever their letter case, so only this directory decides the account and its endpoint. A provider account's directory is its own: no other account of either kind may name it, and what its harness keeps of each session there is removed once the launch ends, except OpenCode's shared database, which stays until the account is idle and swept ([provider accounts](#provider-accounts)) |
+| `accounts[].config_dir` | Required on a subscription account, and on a provider account `~/.local/state/jig/harness/<name>`; the configuration directory of the account's profile, set as `CLAUDE_CONFIG_DIR` (`claude`) or `CODEX_HOME` (`codex`) for each session it bills; for `opencode`, named in `JIG_OPENCODE_HOME` with the XDG base directories beneath it (`config`, `data`, `state`, `cache`). The session starts with the other variable, `CLAUDE_CODE_OAUTH_TOKEN`, `ANTHROPIC_API_KEY`, `OPENAI_API_KEY` and the rest of the [routing namespace](#provider-accounts) (`ANTHROPIC_BASE_URL`, `ANTHROPIC_AUTH_TOKEN`, the cloud switches) removed, whatever their letter case. A subscription session takes its login and harness settings from this directory. A provider session uses its configured credential and [routing rules](#provider-accounts). A provider account's directory is its own: no other account of either kind may name it, and what its harness keeps of each session there is removed once the launch ends, except OpenCode's shared database, which stays until the account is idle and swept ([provider accounts](#provider-accounts)) |
 | `accounts[].identity` | Required on a subscription account, and never written on a provider account, whose identity is derived ([account identities](#account-identities)); the email address or account id the drive's identity resolver reads from that directory. A launch whose directory resolves to anything else, or to nothing, starts nothing and is reported. For Claude Code, the dispatcher then checks the sign-in with a bounded Haiku request. It asks the shared budget first and records any cost in the outbound ledger. A successful answer is reused for ten minutes. A refused login backs off the account for `wall_backoff` and raises one host need to sign in again. If the check cannot answer, the tick reports the fallback and keeps the identity check and startup breaker in effect |
-| `accounts[].max_per_account` | 2; the sessions the dispatcher may hold on the account at once (its slots). Every live driver on the host counts against the account its passes bill, whoever started it (the dispatcher, a pickup, a person or a repair session); other sessions a person starts on the same account are not counted, so lower it when you share the account |
+| `accounts[].max_per_account` | 2; the sessions the dispatcher may hold on the account at once (its slots). Use `0` to hold the account out of new launches. Every live driver on the host counts against the account its passes bill, whoever started it (the dispatcher, a pickup, a person or a repair session); other sessions a person starts on the same account are not counted, so lower it when you share the account |
 | `accounts[].stages` | Every launching stage; the stages whose sessions the account takes, a list of distinct names from `pickup`, `rearm`, `followup` and `steward`. A re-arm, a takeover and a re-drive (a conflict re-drive among them) are the `rearm` stage's. Admission passes over an account that does not serve an action's stage before it weighs anything else, as it does an account the preflight holds back, and the account is not probed for that action; weights, turns, walls and slots then decide among the accounts that remain. A takeover runs in the slot of the launch record it replaces only while that record's account serves `rearm`; otherwise it is admitted as a new re-arm would be, on a free slot of an account that serves `rearm`, where it holds a slot of its own beside the replaced record's until that record ends, and it waits with the usual reasons when none has one. A launch already recorded and retried after a lost answer stays on its own account. The load factor's accounts gauge (`load.enforce`) still counts the slots of every listed account, whatever stages each serves, so the free slot it keeps for a drive or a follow-up may be on an account that serves neither. When no listed account serves a stage, its launches wait with a reason that names the stage and says no account serves it, not that no account has a free slot. The receipt, the terminal report and the dashboard's account view show an account's stages when this narrows them, and a run without `--apply` names, under each planned launch, the accounts that serve its stage. The file is refused, naming the account and the value, for an unknown stage, a stage written twice, an empty list, or `notify` or `steer`, which launch no session |
 | `credential_command` | None; the argument list that prints a [provider account](#provider-accounts)'s credential for its reference, run without a shell, the reference appended as one last argument (so a quote or other shell character in it is never interpreted; a reference holds no whitespace). Its first word is a bare program name, looked up on `PATH`, or an absolute path; a relative path (`./op`, `bin/op`) is refused when the file loads. The command runs in the home directory, never in the directory the wrapper started in, with only absolute `PATH` entries outside that checkout, and a bare name is resolved to its absolute path on that `PATH` before it starts, with no fallback: a bare name no trusted entry holds is refused (`unauthorized`). A relative file argument, such as `./vault.yaml`, resolves from the home directory, so use an absolute path if it belongs elsewhere. On Windows, a `.cmd` or `.bat` shim runs through `cmd`; use a direct executable to retain the no-shell argument guarantee. It runs with a small base of the host's environment (`PATH`, the home, the user, the locale and the temporary directory) and the variables `credential_env` names, never the pass's, in the launch's wrapper, which runs it once per launch (the dispatcher's tick never runs it). Under `runtime: process` the wrapper starts from the process environment's allowlist: it keeps `LOGNAME` only if `process.env_keep` says so and takes `PATH` from `process.path` when it is set, which must list absolute entries (a relative entry is refused); with none set the wrapper removes relative entries from the inherited `PATH` and uses a platform fallback if none remain, so list there what the command needs. It also resolves a nonempty relative `TMPDIR` first, and copies only the exact names `USER` and `LANG` and the uppercase `LC_` prefix, unless `process.env_keep` keeps a spelling, so a command should not depend on another spelling. Its standard output is the value, one trailing line ending removed; an empty value, one with a line break or a null character inside it, one containing the Unicode replacement character (including a literal one), one under 8 characters, counted as UTF-16 code units as the masking counts them (too short to be replaced reliably wherever text is recorded) or one over 4 KiB is refused, as is one that is part of the text of a redaction marker (`<redacted>`, `[redacted]`, `[launch token]`, `[redacted: oversized line dropped]` or the omitted-line text), such as `redacted`, or contains the whole of one, which masking could not tell from redacted output. Both comparisons are case-sensitive, as the sinks match, so `REDACTED` is accepted. On POSIX, a command that leaves a member of its original process group running is refused; on Windows Jig can detect and stop only descendants registered with its cooperating runner. Eligible captured standard-output values are remembered on buffer overflow, timeout, a nonzero exit, a surviving process group or a refused value, while replacement markers themselves are not; a command that cannot start has no output to remember. 1Password's `op read --no-newline` is one implementation; any command that prints a value for a reference is another. Read only from this file, so a repository cannot choose what runs on the host; a provider account with no command is refused when the file loads |
 | `credential_timeout` | `10s`; how long the credential command may take before it is stopped, a positive whole number followed by `s`, `m` or `h`, at most `24d` (`576h` is the longest; `600h` is refused); `1s` is the shortest. A command that does not answer in time is `unreachable` and nothing is held: in the dispatcher's check before a launch, the launch waits for the next tick; in the launch's wrapper, the launch ends without starting its pass (exit 2) and its claim is settled |
 | `credential_env` | None; the names of the host's environment variables the credential command needs beside its base, such as a vault's session or service-account token (`OP_SERVICE_ACCOUNT_TOKEN`). They reach the command and no pass: every pass's environment, a subscription account's included, removes the names the machine file it was built from lists, whatever their letter case, a launch's wrapper whose machine file does not read starts nothing, and under `runtime: process` the runtime hands them only to a provider account's wrapper. A base variable, a name `process.env_keep` keeps, a name the process runtime never passes on (`PATH`, `NODE_OPTIONS`, `BUN_OPTIONS`, `ENV`, `BASH_ENV`, `LD_` and `DYLD_` variables, a vendor credential or directory, `CODEX_` variables) and a routing variable (`ANTHROPIC_…`, `OPENAI_…` and the rest of the [routing namespace](#provider-accounts)) are refused, since the wrapper runs with these variables |
-| `provider_hosts` | None; a mapping from a provider's name to the host names a provider account's `base_url` may name beyond the provider's own API. A loopback or private-network address is never a provider's own, so it needs an entry here too. Each entry is read in lowercase, so an uppercase spelling is accepted; a port, or an IPv6 literal not written in the form the URL parser gives (compressed, in brackets: `[::1]`, not `[0:0:0:0:0:0:0:1]`), is refused |
+| `provider_hosts` | None; a mapping from a provider's name to additional hosts the dispatcher accepts for a provider account's `base_url` or for the route read from its account settings. A loopback or private-network address is never a provider's own, so it needs an entry here too. Each entry is read in lowercase, so an uppercase spelling is accepted; a port, or an IPv6 literal not written in the form the URL parser gives (compressed, in brackets: `[::1]`, not `[0:0:0:0:0:0:0:1]`), is refused |
 | `interval` | `5m`; how often the installed timer runs the tick, in whole minutes (`jig dispatch install --interval` overrides it) |
 | `wall_backoff` | `1h`; how long an account stays out of admission after a pass stops on [`QUOTA_PARKED`](protocol/drive-exits.md) when the drive recorded no reset, and after an unsuccessful Claude Code follow-up, pickup or steward startup that writes no transcript, result or question within its first minute. A startup whose output holds a recognized usage-limit notice is walled until the reset the notice states instead, read in the zone it names (the host's when it names none) and at most eight days out; the backoff applies when that reset cannot be read, and to a startup with no such notice |
 | `runtime` | `process` on Linux and macOS, where it dispatches headless runs through the host’s service manager and opens plain Git worktrees. Set `orca` to keep using Orca workspaces and notices. On native Windows the default is `orca`; an explicit `process` runs each session as a Task Scheduler task of the logged-on user, needs x64 Windows to tell which worktrees are in use, and has no installed tick job, so the tick runs from a person's own command. On other platforms the default is `orca` and an explicit `process` is refused. The machine file is the only runtime selector. Before relying on the new default, let pending launches from an earlier Orca-default installation finish under `runtime: orca`, or clear records that `jig dispatch` identifies as no longer live; a pending launch keeps the runtime it was reserved on and is never replayed through a different one. The process runtime does not pass the host’s whole environment: a host that authenticates the tracker or forge through environment variables (`GH_TOKEN`, `LINEAR_API_KEY`, Jira tokens) lists each name in `process.env_keep` before switching, and gives the scheduled tick the value ([the scheduled tick's environment](#the-scheduled-ticks-environment)), since `process.env_keep` only passes on what the tick's own environment already holds; or keeps `runtime: orca`. The process runtime writes no Orca card, so a repository's `notify` stage on it needs a channel under `notify.channels`, and a file that enables the stage with none is refused, naming the field; it starts the first drive for a finished pickup through the usual drive admission checks, including `dispatch.labels.only_labeled`. A person follows a process run, or [takes it over](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md#attach-and-take-over), with `jig dispatch attach <record> [--take-over]` ([README.md](README.md)) |
@@ -2541,6 +2575,36 @@ holds its account's slot until a person clears it with
 `jig dispatch clear <record>`; one claimed on this host before it last
 restarted has died and frees its slot.
 
+#### Host-local dispatch settings
+
+Keep defaults in `$JIG_HOME/dispatch.yaml` and put live settings in
+`$JIG_HOME/dispatch.local.yaml` (`~/.jig/dispatch.local.yaml` by default).
+The dispatcher reads the local file on every tick. When the file is absent
+or empty, it uses the defaults from the machine file. Keep the local file
+outside version control. The same ownership and permissions checks apply
+as for the [individual priorities file](#the-individual-priorities-file).
+A present local file requires POSIX ownership and permission checks, so
+Windows refuses it.
+
+```yaml
+accounts:
+  account-a:
+    max_per_account: 0
+priorities:
+  enforce: true
+load:
+  enforce: true
+  load_per_core: 0.8
+```
+
+These are the only settings the local file accepts. Account names must
+already exist in the machine file. A cap of `0` in either file prevents
+new launches on that account. The same defaults and validation rules
+apply to the effective settings. An invalid local file, an unknown key
+or account, or a file tracked by Git fails the tick and `jig doctor`.
+`jig doctor` and `jig dispatch line` name the local file as the source for
+each value it supplies.
+
 ### Provider accounts
 
 A **provider account** (`kind: provider`) bills a model provider with the
@@ -2562,7 +2626,7 @@ enforced at admission and as a pass ends
 | `accounts[].kind` | Required: `provider` |
 | `accounts[].harness` | Required; the program its passes run in: `claude-code`, `codex` or `opencode` (OpenCode 2.x, `>= 2.4.4`; a launch refuses another major release, whose policy and configuration the pins below may not hold). An `opencode` launch is held to the account's provider and base URL: before the stage starts, the wrapper writes global `policies` into `$XDG_CONFIG_HOME/opencode/opencode.json` (denying all providers except the account's own and denying all plugins, outranking any repository `opencode.json`), sets native V2 settings in `OPENCODE_CONFIG_CONTENT` (`providers.<provider>.settings.baseURL`, `share: "disabled"`, `update: "disable"`), removes every `OPENCODE_…` variable the host sets but the account's own key, keeps OpenCode's state in the XDG base directories beneath `config_dir` (`config`, `data`, `state`, `cache`), so its warm dependency cache stays across passes and the host's own OpenCode login is never read, and sets `OPENCODE_DISABLE_CLAUDE_CODE_PROMPT=1` so the host's `~/.claude/CLAUDE.md` never leaks to the provider (in OpenCode 2.x this skips all `CLAUDE.md` files, including repository `CLAUDE.md`, while `AGENTS.md` and skills stay read). The launch points `gh`, `mise` and, where the host keeps its global Git configuration only in its XDG file, `git` back at the host's own; Git's default ignore and attributes files under the host's XDG directory are not read in the pass. A session's content stays in the account's OpenCode database until the account is idle and its sessions are swept. An `opencode` pass is admitted only on a host that opted in to unattended runs ([a host's opt-in](#a-hosts-opt-in-to-bypass)), which adds `--auto` to its command, and it takes no host pass words. |
 | `accounts[].provider` | Required; the provider it bills, in lowercase letters, digits and dashes, spelled as a repository's [`dispatch.allowed_providers`](#dispatch) spells it (`openrouter`, `gemini`, `anthropic`) |
-| `accounts[].base_url` | Required unless the provider is the harness's own default (`anthropic` on `claude-code`, `openai` on `codex`), whose program default is used; always required on `opencode` (`https://api.melious.ai/v1` for Melious, for example). Where the harness sends its requests, as the URL parser normalizes it (a path keeps its final slash and only the root path's is dropped), written plainly: a path with a `.` or `..` segment, a backslash, a space or a control character is refused, and so the whole machine file fails to load. An `https://` URL (plain `http://` only on a loopback address) with no user name, password, query or fragment, a path with no percent escape (`%`) and no credential-shaped value, on a host the provider's own API answers on (`api.anthropic.com` for `anthropic`, `api.openai.com` for `openai`, `openrouter.ai` for `openrouter`, `generativelanguage.googleapis.com` for `gemini`, `api.melious.ai` for `melious`, `opencode.ai` for `opencode-go`) or one `provider_hosts` names for the provider |
+| `accounts[].base_url` | Required unless the provider is the harness's own default (`anthropic` on `claude-code`, `openai` on `codex`). When omitted, the dispatcher checks the route in the account's harness settings before admission. Always required on `opencode` (`https://api.melious.ai/v1` for Melious, for example). Where the harness sends its requests, as the URL parser normalizes it (a path keeps its final slash and only the root path's is dropped), written plainly: a path with a `.` or `..` segment, a backslash, a space or a control character is refused, and so the whole machine file fails to load. An `https://` URL (plain `http://` only on a loopback address) with no user name, password, query or fragment, a path with no percent escape (`%`) and no credential-shaped value, on a host the provider's own API answers on (`api.anthropic.com` for `anthropic`, `api.openai.com` for `openai`, `openrouter.ai` for `openrouter`, `generativelanguage.googleapis.com` for `gemini`, `api.melious.ai` for `melious`, `opencode.ai` for `opencode-go`) or one `provider_hosts` names for the provider |
 | `accounts[].credential` | Required; a **credential reference**, never the credential: a scheme, `://` and a path with no whitespace (`op://Vault/item/field`), in which nothing reads as a credential. A key written here is refused when the file loads, and the reason withholds it |
 | `accounts[].billing` | `pay-per-token`; how the account is billed. A `pay-per-token` key carries `spend_cap`. A `flat-rate` plan (one whose vendor sells usage windows for a fixed fee) takes no `spend_cap`: its own windows bound it, through the account's [wall](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md) and `max_per_account`, as a subscription account's do |
 | `accounts[].spend_cap.daily` | Required for `pay-per-token`; the day's spend cap in US dollars, written as a quoted decimal string (`"20.00"`), more than zero |
@@ -2603,32 +2667,37 @@ resolve, which clears once it does; an account on another provider keeps
 launching. A command that does not answer within `credential_timeout`
 starts nothing, and a later tick launches again.
 
-Where a pass sends its requests is the dispatcher's alone. Every launch, a
-subscription account's included, starts with nothing of the **routing
-namespace** of its environment: every variable whose name starts with
+The dispatcher controls the routing variables in a pass's launch
+environment. The dispatcher removes inherited variables in the **routing
+namespace** from every launch, including subscription launches. This covers
+every variable whose name starts with
 `ANTHROPIC_`, `OPENAI_`, `AZURE_OPENAI_`, `CLAUDE_CODE_USE_` or
 `CLAUDE_CODE_SKIP_` (`ANTHROPIC_BASE_URL`, `ANTHROPIC_AUTH_TOKEN`,
 `ANTHROPIC_CUSTOM_HEADERS`, `OPENAI_BASE_URL`, the cloud switches),
 `CLAUDE_CODE_OAUTH_TOKEN`, `AWS_BEARER_TOKEN_BEDROCK` and every `CODEX_`
-variable is removed, whatever its letter case and whatever
-`process.env_keep` keeps. A subscription account's pass therefore reaches
-its vendor's own endpoint with the login in its `config_dir`; settings the
-harness reads from that directory itself (Claude Code's `settings.json`
-`env` block, Codex's `config.toml` providers) are the host's own
-declaration and are not read, and a checkout's own settings
-(`.claude/settings.json` `env`, a trusted project's `.codex/config.toml`)
-can still set a routing variable inside a pass, with the same trust as the
-checkout's hooks. A provider account's pass also has every
+variable, regardless of letter case or `process.env_keep`. A subscription
+account's pass uses the login and settings in its `config_dir`. The
+dispatcher trusts those settings as the host's declaration of the
+subscription route. A provider account's pass also has every
 other model provider's key removed (`GEMINI_API_KEY`, `OPENROUTER_API_KEY`
 and the like), and gains what its pair's route sets: for `anthropic` on
 `claude-code`, the credential in `ANTHROPIC_API_KEY`; for `openrouter` on
 `claude-code`, the credential as a bearer token in `ANTHROPIC_AUTH_TOKEN`,
 with `ANTHROPIC_API_KEY` set empty; for `openai` on `codex`, the credential
 in `OPENAI_API_KEY`; its base URL (`ANTHROPIC_BASE_URL`, `OPENAI_BASE_URL`)
-where it names one; and its identity (`JIG_PROVIDER_IDENTITY`). The base
-URL's host is checked when the file loads; a redirect the provider answers
-with to another host is not refused, since the harness, not Jig, sends the
-requests.
+where it names one; and its identity (`JIG_PROVIDER_IDENTITY`). The dispatcher
+checks an explicit base URL when it loads the machine file. When
+`base_url` is omitted, it reads `settings.json` in the Claude Code account
+directory or `config.toml` in the Codex account directory before admission.
+The check applies the same host and URL rules to configured endpoints.
+It holds the account if those settings select an unverified route or the
+file cannot be read or parsed. An `OPENAI_BASE_URL` assignment in the Codex
+account's `.env` holds the account. Configure the endpoint in `config.toml`
+so the dispatcher can verify it. With no settings file, the harness uses its
+default route. Managed settings and host-supplied launch arguments are
+trusted host configuration. The harness can also read routing settings
+from the checkout where it allows them, with the same trust as the
+checkout's hooks. The harness sends the requests and handles redirects.
 
 The value never reaches a launch record, a receipt, the outcome log, the
 state database, an error message or a command line. The stage's output is
@@ -3199,6 +3268,10 @@ dispatch:
     trusted_automation: false            # request each listed bot's drive or rearm by hand
   pool:
     states: [todo]                       # needs do_item.claim_marker: true
+    types: [bug, improvement]
+    include_labels: [ready-for-factory]
+    exclude_labels: [human-ops]
+    allow_implicit_todo: false            # effective only for GitHub Issues in labels mode
 gates:
   command: make check                    # required by resolve-review-comments
   dispatch_fast: false

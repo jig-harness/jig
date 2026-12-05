@@ -341,8 +341,10 @@ export const CLOSED_STATE_TYPES = [
 export interface PoolIssue {
   /** The tracker's own issue type, where the read took it (type-specific workflows, `isEpic`). */
   nativeType?: string | null;
-  /** Complete labels hidden by ordinary pool display, for migration validation. */
+  /** Labels omitted from display that still count for selection and migration. */
   hiddenLabels?: string[];
+  /** Caveats about how this candidate listing was read, for the dispatcher's detail. */
+  readWarnings?: string[];
   /** Nonempty native/field stores whose values have no canonical mapping. Never overwrite them through a canonical move. */
   unmappedFacets?: Facet[];
   identifier: string;
@@ -825,12 +827,7 @@ export interface Tracker
     query: ChangeQuery,
     signal?: AbortSignal,
   ): Promise<ChangeAnswer>;
-  /**
-   * This team's issues assigned to `identity` (a GitHub login; a Linear
-   * user's email or display name) in one of `states`. An empty `states`
-   * throws, since it would read no state the caller meant. `options` bound
-   * the settlement of the facets the read waits on, as for `facetStores`.
-   */
+  /** This team's issues assigned to `identity` in a nonempty list of `states`. */
   assignedIssues(
     identity: string,
     states: ReadonlyArray<CanonicalState>,
@@ -853,16 +850,18 @@ export interface Tracker
     assignee?: string,
     signal?: AbortSignal,
   ): Promise<Assigner>;
-  /**
-   * This team's open issues assigned to nobody in one of `states`, inside
-   * the tracker's pool scope (`issue_tracker.jira.pool_issue_types` on
-   * Jira): the candidates of a ready pool. An empty `states` throws.
-   * Optional: a tracker without it has no pool.
-   */
+  /** Ready-pool candidates in nonempty `states`, unassigned and in tracker
+   * pool scope. Callers check all selectors after adapter pushdown. */
   unassignedIssues?(
     states: ReadonlyArray<CanonicalState>,
     options?: FacetReadOptions,
+    query?: PoolQuery,
   ): Promise<PoolIssue[]>;
+  /** The ready-pool population before selectors, read without issue details. */
+  unassignedCount?(
+    states: ReadonlyArray<CanonicalState>,
+    options?: FacetReadOptions,
+  ): Promise<number>;
   /**
    * Who made the issue's latest move into the state it is in now, from the
    * tracker's history; the issue's creator when the history holds no move into

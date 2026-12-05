@@ -853,6 +853,32 @@ async function readPool(
   );
 }
 
+function exclusionDetail(
+  pool: Awaited<ReturnType<typeof readPoolPickups>>,
+): string {
+  if (pool.excluded === undefined) return "";
+  if (pool.exclusionCountFailure !== undefined)
+    return `, at least ${pool.excluded} item(s) left out by selectors (population count unavailable: ${pool.exclusionCountFailure})`;
+  if (pool.exclusionCountEstimate !== undefined)
+    return `, an estimated ${pool.excluded} item(s) left out by selectors (${pool.exclusionCountEstimate})`;
+  return `, ${pool.excluded} item(s) left out by selectors`;
+}
+
+function poolDetail(pool: Awaited<ReturnType<typeof readPoolPickups>>): string {
+  const population =
+    pool.exclusionCountFailure === undefined
+      ? `${pool.read} unassigned item(s) in the ready pool (${pool.states})`
+      : `${pool.read} candidate item(s) observed in the ready pool (${pool.states})`;
+  const evidence = `${population}, ${pool.wanted.length} made ready by a person with write access${exclusionDetail(pool)}`;
+  if (pool.limited !== undefined)
+    return pool.excluded === undefined
+      ? `the ready pool (${pool.states}) waits for the issue service's rate limit to reset`
+      : `${evidence}; the ready pool (${pool.states}) waits for the issue service's rate limit to reset`;
+  return pool.failed === true
+    ? `the ready pool (${pool.states}) was not read`
+    : evidence;
+}
+
 /**
  * The factory's reading with the ready pool's pickups after its own, an item
  * both readings want kept once; the pool's rate limit or failure is named
@@ -865,15 +891,16 @@ function withPool(
 ): TrackerReading {
   if (pool === null) return factory;
   const keys = new Set(factory.wanted.map((i) => i.key));
-  const detail =
-    pool.limited !== undefined
-      ? `the ready pool (${pool.states}) waits for the issue service's rate limit to reset`
-      : pool.failed === true
-        ? `the ready pool (${pool.states}) was not read`
-        : `${pool.read} unassigned item(s) in the ready pool (${pool.states}), ${pool.wanted.length} made ready by a person with write access`;
+  const detail = poolDetail(pool);
+  const warnings = (pool.readWarnings ?? [])
+    .map((warning) => `; ${warning}`)
+    .join("");
   return {
     ...factory,
-    read: { ...factory.read, detail: `${factory.read.detail}; ${detail}` },
+    read: {
+      ...factory.read,
+      detail: `${factory.read.detail}; ${detail}${warnings}`,
+    },
     wanted: [...factory.wanted, ...pool.wanted.filter((i) => !keys.has(i.key))],
     unplaced: onceEach([
       ...factory.unplaced,

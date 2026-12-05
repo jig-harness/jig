@@ -404,6 +404,71 @@ changes are marked **Breaking** and say what a consumer changes.
 - M0's skill-invocation fallback gate recognizes generated-file exemption banners
   within the first 5 lines after a leading frontmatter block of any length.
 
+## [0.367.3] - 2026-12-05
+
+### Fixed
+
+- A defect that stops a repository's dispatcher turn after it opened the
+  repository but before the plan built its needs (while reading the tracker,
+  the forge, the launch claims, the runtime's sessions, Control's reads or
+  the board, in `--apply`'s work on the ledgers before the plan, or in the
+  plan itself, its release needs included) no longer replaces that
+  repository's part of the line with what the turn had so far. The line
+  keeps the needs, queue and sessions of the tick that last read and planned
+  it, and `jig ask --waiting` and the dashboard name the repository as not
+  read, with that reading's time, until a tick reads it whole again. A
+  defect after the plan (the outcome log, `--apply`'s stages, the labels)
+  still leaves what was read and planned on the line. The tick strip counts
+  a repository a defect stopped before its plan as one the tick could not
+  read. The line a tick writes first, with no earlier line to keep a part
+  from, holds none of such a report's partial part: no need, queue entry,
+  session or Ready card of the stopped turn is published, and the repository
+  is named as not read with no reading's time.
+
+## [0.367.2] - 2026-12-05
+
+### Security
+
+- Check the Claude Code and Codex account settings before admitting a provider account that relies on its harness's default endpoint. Hold the account when its configured route cannot be verified against the provider's approved hosts. **Consumer action:** required at machine. When a provider account no longer starts, correct or remove the unapproved endpoint in its settings, or add the intended host to `provider_hosts`.
+
+## [0.367.1] - 2026-12-05
+
+### Fixed
+
+- When an initial drive attempt leaves an open pull request without a drive
+  ledger, `jig ask` shows why automatic arming is held at the current head.
+  After fixing the launch problem, an operator can use `jig send … rearm`
+  to request one new attempt at that head. The retry refuses an unreadable or
+  uncertain local drive lock, and a reservation cancelled before launch does
+  not consume it.
+  **Consumer action:** required at machine. Before using recovery on a
+  repository dispatched by several hosts, update Jig on each of them.
+  An older dispatcher can remove the retry request before an updated host
+  acts on it.
+
+## [0.367.0] - 2026-12-05
+
+### Added
+
+- Filter the dispatcher's ready pool by issue type, included labels and excluded labels.
+- Set account slot caps, priorities enforcement, load enforcement and the
+  load threshold in the host's untracked `$JIG_HOME/dispatch.local.yaml`.
+  The dispatcher reads it on every tick and reports where each override
+  came from. A slot cap of zero holds an account out of new launches.
+
+### Changed
+
+- **Breaking:** GitHub Issues ready pools in labels mode must use a labeled state or explicitly set `dispatch.pool.allow_implicit_todo: true` to keep admitting newly filed issues without a state label. **Consumer action:** required at configuration. If you use GitHub Issues in labels mode, check `dispatch.pool.states`: when it includes the implicit `todo` state, choose a labeled state or set `dispatch.pool.allow_implicit_todo: true`.
+
+## [0.366.1] - 2026-12-05
+
+### Fixed
+
+- The hub holds pull requests that exceed its fixed read limits until a new
+  mark or sweep, and backs off per pull request when the forge times out.
+- The hub keeps host tick receipts for seven days and reuses the space freed
+  when they expire.
+
 ## [0.366.0] - 2026-12-05
 
 ### Changed
@@ -12977,7 +13042,12 @@ warns.**
 - First packaged release of the `resolve-review-comments` skill, installed per
   worktree from a pinned release.
 
-[Unreleased]: https://github.com/jig-harness/jig/compare/v0.366.0...HEAD
+[Unreleased]: https://github.com/jig-harness/jig/compare/v0.367.3...HEAD
+[0.367.3]: https://github.com/jig-harness/jig/compare/v0.367.2...v0.367.3
+[0.367.2]: https://github.com/jig-harness/jig/compare/v0.367.1...v0.367.2
+[0.367.1]: https://github.com/jig-harness/jig/compare/v0.367.0...v0.367.1
+[0.367.0]: https://github.com/jig-harness/jig/compare/v0.366.1...v0.367.0
+[0.366.1]: https://github.com/jig-harness/jig/compare/v0.366.0...v0.366.1
 [0.366.0]: https://github.com/jig-harness/jig/compare/v0.365.0...v0.366.0
 [0.365.0]: https://github.com/jig-harness/jig/compare/v0.364.2...v0.365.0
 [0.364.2]: https://github.com/jig-harness/jig/compare/v0.364.1...v0.364.2

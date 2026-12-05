@@ -37,6 +37,7 @@ import {
   facetsOf,
   parseTrackerConfig,
 } from "../../../do-item/scripts/lib/tracker/config.ts";
+import { checkFacetValue } from "../../../do-item/scripts/lib/tracker/facets/tracker.ts";
 import { parsePostMerge } from "../../../do-item/scripts/lib/post-merge.ts";
 import { parseWorkTypes } from "../../../do-item/scripts/lib/work-types.ts";
 import { parsePrPolicy } from "../../../drive-pr/scripts/lib/pr-policy.ts";
@@ -110,6 +111,26 @@ export function sizePointsFindings(config: Config): Finding[] {
   ];
 }
 
+/** The ready pool's types against the same facet catalog the tick reads. */
+function checkReadyPoolTypes(
+  config: Config,
+  facets: ReturnType<typeof facetsOf>,
+): void {
+  const poolTypes = at(config, "dispatch.pool.types");
+  if (!Array.isArray(poolTypes)) return;
+  for (const type of poolTypes) {
+    if (typeof type !== "string") continue;
+    try {
+      checkFacetValue(facets.type, type);
+    } catch (error) {
+      throw new ExitError(
+        2,
+        `dispatch.pool.types: ${error instanceof Error ? error.message : String(error)}`,
+      );
+    }
+  }
+}
+
 /**
  * Run each skill's own validation of the file, so the audit refuses what they
  * refuse. Each validator gets the repository's file alone: the user layer and
@@ -140,6 +161,7 @@ export function skillValidation(
     parseWorkTypes(config); // refuses a do_issue section before anything else
     const tracker = parseTrackerConfig(config);
     const facets = facetsOf(tracker, root);
+    checkReadyPoolTypes(config, facets);
     // The adapters' own offline checks, so --offline refuses what they refuse.
     if (tracker.adapter === "linear") checkLinearFacets(facets);
     if (tracker.adapter === "github") checkGitHubFacets(facets);

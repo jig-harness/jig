@@ -372,6 +372,28 @@ describe("checkConfiguration", () => {
     );
   });
 
+  it("refuses a ready pool type outside the repository's configured types", () => {
+    const findings = checkConfiguration(
+      rootWith({
+        ".config/jig.yaml": `
+issue_tracker:
+  types: {bug: [bug], feature: [feature]}
+do_item:
+  claim_marker: true
+dispatch:
+  identity: factory
+  pool:
+    states: [backlog]
+    types: [unknown]
+`,
+      }),
+    );
+    expect(findings.map((finding) => finding.part)).toEqual(["dispatch"]);
+    expect(findings[0]?.message).toContain("dispatch.pool.types: 'unknown'");
+    expect(findings[0]?.message).toContain("assigned pickups continue");
+    expect(findings[0]?.message).not.toContain("so nothing is planned");
+  });
+
   it("refuses a label taxonomy that fails its lint, which leaves type and size unreadable", () => {
     const findings = checkConfiguration(
       rootWith({
