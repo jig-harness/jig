@@ -278,7 +278,21 @@ export interface AgentHarness {
     code: number | null,
     output: string,
   ): Outcome<StopClass, NotSupplied>;
-  /** The tool named by an unanswered permission request in the pass output. */
-  permissionRequestIn?(output: string): string | null;
+  /**
+   * A bounded incremental reader for the same unanswered permission request,
+   * for output the driver observes as it streams instead of retaining whole.
+   */
+  permissionRequestScan?(): PermissionRequestScanner;
   readonly capabilities: HarnessCapabilities;
+}
+
+/**
+ * Reads a pass's printed output as it arrives, without retaining a whole event
+ * line: a valid event can carry a large field, and the driver only needs the
+ * tool its permission request names. `write` takes consecutive text pieces
+ * (newline boundaries included); `request` is the tool found so far, or null.
+ */
+export interface PermissionRequestScanner {
+  write(text: string): void;
+  request(): string | null;
 }

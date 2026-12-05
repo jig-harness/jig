@@ -9,6 +9,7 @@ import { PASS_DEADLINE_EXIT } from "./settings.ts";
 
 import type { RoundPassResult } from "./pass-round.ts";
 import { stopOnPermission } from "./permission-stop.ts";
+import { resolveAccountIdentity } from "./../identity.ts";
 
 import type { PreparedSpawn, QuotaSnapshot } from "../quota/index.ts";
 
@@ -224,7 +225,11 @@ export async function handleFailedReviewPass(
     return mailboxBeforeFailureReport;
   }
   if (passRes.permissionRequest !== null)
-    return await stopOnPermission(passRes.permissionRequest, round);
+    return await stopOnPermission(
+      passRes.permissionRequest,
+      round,
+      context.passIdentity ?? resolveAccountIdentity(context.agent),
+    );
   console.error(
     `pass failed on round ${round} (exit ${passRes.code}); not driving further`,
   );

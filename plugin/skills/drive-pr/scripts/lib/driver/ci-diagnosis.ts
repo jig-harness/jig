@@ -427,6 +427,9 @@ async function settleInterruptedDiagnosis(
       receipt,
       " (pass stopped on a tool permission)",
     );
+    // A park the receipt names is a person's decision: `pushedHeadOutcome`
+    // returns it even when the pass also pushed. Everything else on a
+    // permission stop stays re-armable, so the interrupted pass is retried.
     return outcome === "continue" || outcome === CI_REPAIR_SPENT_EXIT
       ? exit
       : outcome;
@@ -586,5 +589,7 @@ async function pushedHeadOutcome(
   );
   if (current.ok && current.value.state !== "OPEN") return 5;
   if (!recorded) return stopFinalCi("record CI diagnosis", outcome, "tool");
-  return verified ? "continue" : exit;
+  // An open park outranks a verified push: the decision the receipt names is
+  // still a person's to make.
+  return verified && !parked ? "continue" : exit;
 }

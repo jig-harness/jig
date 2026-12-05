@@ -24,7 +24,7 @@ import {
   reportPreparedQuotaSpawn,
   snapshotQuotaSessions,
 } from "../quota/index.ts";
-import { resolveAccountIdentity } from "../identity.ts";
+import { resolveAccountIdentity, type AccountIdentity } from "../identity.ts";
 import { parkOnWall, refusedSignIn, wallHeadline } from "./wall-park.ts";
 
 import { DRIVER_REPORT_VARIABLE } from "../../../../../shared/driver-report.ts";
@@ -350,7 +350,12 @@ export async function runRepairPass(
       typeof mailboxAfterRepairPass === "number"
         ? mailboxAfterRepairPass
         : null,
-    ...(await repairPermissionStop(res, round, mailboxAfterRepairPass)),
+    ...(await repairPermissionStop(
+      res,
+      round,
+      mailboxAfterRepairPass,
+      identity,
+    )),
   };
 }
 
@@ -358,6 +363,7 @@ async function repairPermissionStop(
   pass: RoundPassResult,
   round: number,
   mailbox: number | "resumed" | "clear",
+  identity: AccountIdentity,
 ): Promise<{ postPassStop?: number }> {
   if (
     typeof mailbox === "number" ||
@@ -368,7 +374,11 @@ async function repairPermissionStop(
   )
     return {};
   return {
-    postPassStop: await stopOnPermission(pass.permissionRequest, round),
+    postPassStop: await stopOnPermission(
+      pass.permissionRequest,
+      round,
+      identity,
+    ),
   };
 }
 

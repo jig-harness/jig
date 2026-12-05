@@ -30,6 +30,17 @@ const PERMISSION_EVENT = JSON.stringify({
   },
 });
 
+// A valid cancellation event whose long extra field pushes the line past the
+// 16 KiB the old observer retained; the tool must still be recognized.
+const OVERSIZED_PERMISSION_EVENT = JSON.stringify({
+  type: "error",
+  error: {
+    type: "unknown",
+    message: "Cancelled a request for input this run cannot answer: Web Search",
+    response: { body: "x".repeat(64 * 1024) },
+  },
+});
+
 it.each(["review", "conflict repair"])(
   "parks a headless %s permission stop with its account, tool and leftover edits",
   async (kind) => {
@@ -83,8 +94,8 @@ it.each(["review", "conflict repair"])(
       [
         "#!/usr/bin/env bun",
         'await Bun.write("leftover.txt", "unfinished");',
-        `process.stdout.write(${JSON.stringify(PERMISSION_EVENT.slice(0, 40))});`,
-        `console.log(${JSON.stringify(PERMISSION_EVENT.slice(40))});`,
+        `process.stdout.write(${JSON.stringify(OVERSIZED_PERMISSION_EVENT.slice(0, 40))});`,
+        `console.log(${JSON.stringify(OVERSIZED_PERMISSION_EVENT.slice(40))});`,
         "console.log('later diagnostics '.repeat(4096));",
         "process.exit(1);",
       ].join("\n"),
@@ -316,4 +327,63 @@ it("hands back the open park from a permission-stopped CI diagnosis", async () =
       }),
     ]),
   });
+}, 120_000);
+
+it("does not charge a permission-stopped repair, so a re-arm retries the head", async () => {
+  const tree = makeScratchRepo("permission-repair-charge");
+  const { dir, stateDir } = writeFixture(
+    {
+      threads: [],
+      head: tree.head,
+      reviewedSha: tree.head,
+      checkRuns: [REVIEWER_RUN, DORMANT_ARM, FAILING_RUN],
+    },
+    tree.dir,
+  );
+  const pass = writeFakeProgram(
+    join(dir, "opencode"),
+    [
+      "#!/usr/bin/env bun",
+      'if (process.env.DRIVE_PR_ROUND_TASK !== "ci-repair") process.exit(0);',
+      'console.error("STARTED_REPAIR");',
+      `console.log(${JSON.stringify(PERMISSION_EVENT)});`,
+      "process.exit(1);",
+    ].join("\n"),
+  );
+  const args = ["--keep-draft", "--no-head-sync", "--", pass, "--pr-999"];
+  const opts = { env: { DRIVE_PR_CI_REPAIR_ROUNDS: "1", JIG_LAUNCH: "" } };
+  const first = await runDriveIn(dir, stateDir, args, tree.dir, opts);
+  expectSpawnExit({ ...first, stdout: null }, 26);
+  expect(first.stderr).toContain("STARTED_REPAIR");
+  expect(first.stderr).not.toContain("Charged CI repair");
+  const second = await runDriveIn(dir, stateDir, args, tree.dir, opts);
+  expect(second.stderr).toContain("STARTED_REPAIR");
+  expect(second.stderr).not.toContain("Running diagnosing CI repair");
+}, 120_000);
+
+it("names a manual drive's resolved account in a permission stop", async () => {
+  const tree = makeScratchRepo("manual-permission-account");
+  const { dir, stateDir } = writeFixture(
+    { threads: [{ id: "PRRT_a", path: "a.ts", bot: true }] },
+    tree.dir,
+  );
+  const pass = writeFakeProgram(
+    join(dir, "opencode"),
+    [
+      "#!/usr/bin/env bun",
+      `console.log(${JSON.stringify(PERMISSION_EVENT)});`,
+      "process.exit(1);",
+    ].join("\n"),
+  );
+  const account = "provider:melious:abcdefabcdef";
+  const result = await runDriveIn(
+    dir,
+    stateDir,
+    ["--no-head-sync", "--max-rounds", "1", "--", pass, "--pr-999"],
+    tree.dir,
+    // No JIG_LAUNCH: a manual arm has no dispatcher record to read.
+    { env: { JIG_PROVIDER_IDENTITY: account, JIG_LAUNCH: "" } },
+  );
+  expectSpawnExit({ ...result, stdout: null }, 26);
+  expect(result.stderr).toContain(account);
 }, 120_000);

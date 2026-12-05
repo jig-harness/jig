@@ -24,6 +24,7 @@ export type {
   HarnessName,
   HostEnvironment,
   PassRequest,
+  PermissionRequestScanner,
 } from "./port.ts";
 
 const registered: AgentHarness[] = [claudeCode, codex, opencode];

@@ -60,7 +60,7 @@ import { attempt } from "../outcome.ts";
 import { resolved, tokenFingerprint, unresolved } from "./account-identity.ts";
 import {
   openCodeSessionIn,
-  openCodePermissionRequestIn,
+  openCodePermissionRequestScanner,
   openCodeStop,
   openCodeUsage,
 } from "./opencode-events.ts";
@@ -629,6 +629,6 @@ export const opencode: AgentHarness = {
   transcript: () => null,
   usage: openCodeUsage,
   classifyStop: openCodeStop,
-  permissionRequestIn: openCodePermissionRequestIn,
+  permissionRequestScan: openCodePermissionRequestScanner,
   capabilities,
 };

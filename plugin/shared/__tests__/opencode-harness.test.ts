@@ -22,7 +22,10 @@ import {
   openCodeVersionProblem,
   opencode,
 } from "../agent-harness/opencode.ts";
-import { openCodeUsageCollector } from "../agent-harness/opencode-events.ts";
+import {
+  openCodePermissionRequestScanner,
+  openCodeUsageCollector,
+} from "../agent-harness/opencode-events.ts";
 import type { StopClass } from "../agent-harness/port.ts";
 import { classifyProviderRefusal } from "../outbound/provider-refusal.ts";
 
@@ -574,6 +577,37 @@ describe("OpenCode's printed events", () => {
       class: "rate-limited",
       status: 429,
     });
+  });
+
+  it("reads a permission request from an error event too large to retain whole", () => {
+    const line = JSON.stringify({
+      type: "error",
+      error: {
+        type: "unknown",
+        message:
+          "Cancelled a request for input this run cannot answer: Web Search",
+        response: { body: "x".repeat(64 * 1024) },
+      },
+    });
+    const scanner = openCodePermissionRequestScanner();
+    // Split the message across several fed pieces as a stream would.
+    for (let i = 0; i < line.length; i += 512)
+      scanner.write(line.slice(i, i + 512));
+    expect(scanner.request()).toBe("Web Search");
+  });
+
+  it("classifies an overlong permission tool title without retaining the line", () => {
+    const scanner = openCodePermissionRequestScanner();
+    scanner.write(
+      JSON.stringify({
+        type: "error",
+        error: {
+          type: "unknown",
+          message: `Cancelled a request for input this run cannot answer: ${"T".repeat(32 * 1024)}`,
+        },
+      }),
+    );
+    expect(scanner.request()).toBe("an OpenCode tool");
   });
 
   it("classify a stop by its exit and the provider's refusal its V2 error event reports", () => {

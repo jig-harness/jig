@@ -12,6 +12,7 @@ import { recordRoundSession } from "../../../../../dispatch/lib/round-sessions.t
 import {
   type AgentHarness,
   harnessOfProgram,
+  type PermissionRequestScanner,
 } from "../../../../../shared/agent-harness/index.ts";
 import { driverReportPath } from "../../../../../shared/driver-report.ts";
 import { swallow } from "../../../../../shared/errors.ts";
@@ -112,43 +113,28 @@ function printedSession(harness: AgentHarness, keep: (id: string) => void) {
   };
 }
 
-// Keep only one bounded event line per stream and the classified tool name.
-const EVENT_BYTES = 16 * 1024;
-
-function permissionObserver(read: (line: string) => string | null) {
-  function stream() {
-    const decoder = new StringDecoder("utf8");
-    let line = "";
-    let overlong = false;
-    const complete = () => {
-      if (!overlong && tool === null) tool = read(line);
-      line = "";
-      overlong = false;
-    };
-    return {
-      write(bytes: Buffer) {
-        const parts = decoder.write(bytes).split("\n");
-        for (const [index, part] of parts.entries()) {
-          if (index > 0) complete();
-          if (line.length + part.length > EVENT_BYTES) overlong = true;
-          if (!overlong) line += part;
-        }
-      },
-      finish() {
-        line += decoder.end();
-        complete();
-      },
-    };
-  }
+// Read a bounded amount of each stream and keep only the classified tool name.
+function permissionObserver(make: () => PermissionRequestScanner) {
+  const decoders = {
+    stdout: new StringDecoder("utf8"),
+    stderr: new StringDecoder("utf8"),
+  };
+  const scans = { stdout: make(), stderr: make() };
   let tool: string | null = null;
-  const streams = { stdout: stream(), stderr: stream() };
+  const drain = (stream: keyof typeof scans, text: string) => {
+    if (text === "") return;
+    scans[stream].write(text);
+    const found = scans[stream].request();
+    if (found !== null) tool = found;
+  };
   return {
-    observe(stream: keyof typeof streams, bytes: Buffer) {
-      if (tool === null) streams[stream].write(bytes);
+    observe(stream: keyof typeof scans, bytes: Buffer) {
+      if (tool === null) drain(stream, decoders[stream].write(bytes));
     },
     finish() {
-      streams.stdout.finish();
-      streams.stderr.finish();
+      if (tool === null)
+        for (const stream of ["stdout", "stderr"] as const)
+          drain(stream, decoders[stream].end());
       return tool;
     },
   };
@@ -173,12 +159,11 @@ function observePassOutput(
     harness !== null && PROVIDER_IDENTITY.test(identity ?? "")
       ? observeProviderWall(harness.name)
       : null;
+  const permissionScan = harness?.permissionRequestScan;
   const permission =
-    harness?.permissionRequestIn === undefined
+    permissionScan === undefined
       ? null
-      : permissionObserver(
-          (line) => harness.permissionRequestIn?.(line) ?? null,
-        );
+      : permissionObserver(() => permissionScan());
   const onInheritedOutput: RunOptions["onInheritedOutput"] =
     startup === null && wall === null && permission === null
       ? options.onInheritedOutput
