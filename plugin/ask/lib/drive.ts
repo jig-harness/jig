@@ -44,7 +44,6 @@ import {
   type SharedClaim,
   winners,
 } from "../../shared/records/shared.ts";
-import { settleNoCauseStops } from "../../dispatch/lib/no-cause-stops.ts";
 import { settleConflictStops } from "../../dispatch/lib/actions/drive-hold.ts";
 import {
   unarmedHold,
@@ -54,10 +53,9 @@ import { settlesWithPerson } from "../../dispatch/lib/redrive-settle.ts";
 import { isDrive } from "../../dispatch/lib/launches.ts";
 import { settleSharedConflictStops } from "../../dispatch/lib/shared-launches.ts";
 import { driveClass, lastEnded } from "../../dispatch/lib/log.ts";
-import {
-  type Classified,
-  classifyLedger,
-  type PrFacts,
+import type {
+  Classified,
+  PrFacts,
 } from "../../dispatch/lib/sources/ledgers.ts";
 import {
   type DriverPresence,
@@ -72,6 +70,7 @@ import {
   type WaitsOn,
 } from "./answer.ts";
 import { type HoldFacts, heldStopWait } from "./hold-wait.ts";
+import { placeLedger, readyFailureCiHoldDetail } from "./drive-placement.ts";
 import { actOfLineNeed } from "../../shared/acts.ts";
 import { busyHolderNeed } from "./line-needs.ts";
 import { personAct } from "./waiting.ts";
@@ -267,47 +266,6 @@ function staleWhy(placed: { why: string; stale?: { tree?: unknown } }): string {
   return placed.stale?.tree === undefined
     ? placed.why
     : `${placed.why}; the dispatcher refuses it, and a person recovers the work, where no open workspace on its host holds that tree`;
-}
-
-/** The class the dispatcher's classifier places a ledger in, with a stop that names no cause settled by its records. */
-function placeLedger(ledger: Ledger, r: DriveReads, base: PrFacts["base"]) {
-  const classification = classifyLedger(
-    ledger,
-    currentMs(),
-    stallThresholdMs(),
-    parkReading(r.parks),
-    {
-      head: r.pull.head,
-      mergeable: r.pull.mergeable,
-      ...(base === undefined ? {} : { base }),
-    },
-  );
-  return (
-    settleNoCauseStops(
-      [
-        {
-          number: r.pull.number,
-          url: r.pull.url,
-          title: r.pull.title,
-          head: r.pull.head,
-          ...classification,
-          evidence: {
-            generation: ledger.generation,
-            exit: ledger.driver.exit ?? null,
-            heartbeat: ledger.driver.heartbeat,
-            noCause:
-              ledger.driver.state === "stopped" &&
-              ledger.driver.exit === undefined &&
-              ledger.driver.personStop === undefined,
-            legacyNoCause: ledger.driver.recoveryVersion === undefined,
-          },
-        },
-      ],
-      r.records,
-      new Map([[r.pull.number, { ok: true, value: r.claims }]]),
-      currentMs(),
-    )[0] ?? classification
-  );
 }
 
 /** Whether a running launch answers for the drive: it says nothing of a park, a stale ledger or a silent one. */
@@ -803,6 +761,7 @@ export async function readDrive(
     stateDetail: [
       detail,
       ...diagnosticDetail(reads.row, read, holder),
+      ...readyFailureCiHoldDetail(read),
       ...parkAnswerSummary(reads.parks),
     ].join("; "),
     waitsOn: driveWait(reads, read, ctx, holder, {
@@ -953,11 +912,12 @@ function driveWait(
   if (facts.presence?.gone === true && ledger !== null)
     return goneDriverWait(reads, ledger, ctx, facts, facts.presence);
   const running = ledgerHoldWait(reads, ledger, holder, facts, holdFacts);
-  const diagnosis = diagnosticWait(
-    reads.row,
+  const diagnosis = driveHoldDiagnosis(
+    reads,
     ledger,
-    reads.pull,
     holder,
+    facts.base,
+    holdFacts,
     running,
   );
   if (diagnosis !== null) return diagnosis;
@@ -968,6 +928,26 @@ function driveWait(
     return hold === null ? (running ?? "none") : { waiting: hold.why };
   }
   return waitsOnOf(ledger, reads, ctx, holder, facts.base, facts.merge);
+}
+
+function driveHoldDiagnosis(
+  reads: DriveReads,
+  ledger: Ledger | null,
+  holder: Holder | "none",
+  base: PrFacts["base"],
+  holdFacts: HoldFacts,
+  running: WaitsOn | null,
+): WaitsOn | null {
+  if (
+    ledger !== null &&
+    holdFacts.dispatched &&
+    readyFailureCiHoldDetail(ledger).length > 0
+  ) {
+    const placed = placeLedger(ledger, reads, base);
+    if (placed.class === "re-armable")
+      return running ?? { waiting: placed.why };
+  }
+  return diagnosticWait(reads.row, ledger, reads.pull, holder, running);
 }
 
 /** A stopped ledger's stranded launch, read only where a local CI-hold diagnosis would otherwise answer first: it takes the same precedence as a running ledger's. */

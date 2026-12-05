@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { readFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { expectSpawnExit } from "../../../../lib/test-helpers/expect-spawn-exit.ts";
 import { lastStopEvent } from "../scripts/lib/state/events.ts";
@@ -83,5 +83,87 @@ for (const [mode, step, detail, failure] of [
     });
     expect(probe.reason).toContain(step);
     expect(readProbeStop(stderr)).toEqual(probe);
+  }, 30_000);
+}
+
+for (const mode of ["ready", "ready-release-refused"] as const) {
+  test(`a converged drive settles its CI hold on a Ready-mark error (${mode})`, async () => {
+    const { dir, stateDir } = writeFixture(
+      {
+        threads: [],
+        head: scratchClean.head,
+        reviewedSha: scratchClean.head,
+        ciHeld: true,
+        checkRuns: [REVIEWER_RUN, DORMANT_ARM],
+      },
+      scratchClean.dir,
+    );
+    writeFileSync(
+      join(dir, "timeline.json"),
+      JSON.stringify([
+        {
+          node_id: "LE_1",
+          event: "labeled",
+          label: { name: "ci:hold" },
+          actor: { login: "drive-user" },
+          created_at: "2026-09-10T09:59:00Z",
+        },
+      ]),
+    );
+    expectSpawnExit(
+      await state(
+        stateDir,
+        [
+          "set-ci-hold",
+          "999",
+          "--set",
+          "held",
+          "--event-id",
+          "LE_1",
+          "--head",
+          scratchClean.head,
+          "--actor-name",
+          "drive-user",
+          "--created-at",
+          "2026-09-10T09:59:00Z",
+          "--check-run-watermark",
+          "10000",
+        ],
+        scratchClean.dir,
+      ),
+      0,
+    );
+    const child = spawnDriveIn(
+      dir,
+      stateDir,
+      ["--no-head-sync", "--", ...PASS_LOUD],
+      undefined,
+      {
+        env: { FINAL_CI_FAILURE_FIXTURE: mode },
+        preload: join(import.meta.dir, "fixtures/final-ci-failure-preload.ts"),
+      },
+    );
+    const [stdout, stderr, exitCode] = await Promise.all([
+      new Response(child.stdout).text(),
+      new Response(child.stderr).text(),
+      child.exited,
+    ]);
+    expectSpawnExit({ stdout, stderr, exitCode }, 1);
+    const storage = await state(stateDir, ["get", "999"]);
+    expectSpawnExit(storage, 0);
+    const saved = JSON.parse(storage.stdout) as DriveState;
+    if (mode === "ready") {
+      expect(saved.ciHold).toMatchObject({
+        phase: "released",
+        head: scratchClean.head,
+      });
+    } else {
+      expect(saved.ciHold).toMatchObject({ phase: "held", eventId: "LE_1" });
+      const probe = probeStopOf(lastStopEvent(saved.events ?? [])?.probe);
+      expect(probe?.reason).toContain("fixture hold transition changed");
+      expect(probe?.reason).toContain(
+        `--expect-head ${scratchClean.head} --expect-transition LE_1`,
+      );
+    }
   }, 30_000);
 }

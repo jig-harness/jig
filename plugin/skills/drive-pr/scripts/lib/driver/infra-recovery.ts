@@ -363,7 +363,14 @@ async function mergeBase(
   if (sync.code !== 0) {
     const detail = `base-sync.ts exit ${sync.code}: ${sync.stderr.trim()}`;
     if (sync.code === 1)
-      return stopFinalCi("merge base for infrastructure CI", detail, "tool");
+      // A local merge that failed leaves the worktree restored; nothing
+      // reached the forge.
+      return stopFinalCi(
+        "merge base for infrastructure CI",
+        detail,
+        "tool",
+        true,
+      );
     console.error(
       `  Merging the base failed (${detail}); refusing to move the head.`,
     );
@@ -382,16 +389,20 @@ function readBaseSync(stdout: string): "merged" | "none" | number {
       if (report.action === "none" && report.reason === "in-sync")
         return "none";
     }
+    // Both refusals judge a local reading only; the re-drive's attach
+    // settles whatever tree the merge left.
     return stopFinalCi(
       "merge base for infrastructure CI",
       "  base-sync.ts returned no confirmed merge or in-sync reading; refusing to move the head.",
       "tool",
+      true,
     );
   } catch {
     return stopFinalCi(
       "merge base for infrastructure CI",
       "  base-sync.ts returned malformed JSON; refusing to move the head.",
       "tool",
+      true,
     );
   }
 }
@@ -427,10 +438,13 @@ async function pushMoved(
   });
   if (push.code === 5) return 5;
   if (push.code !== 0) {
+    // The push is head-guarded: a re-drive reads the head and never
+    // pushes a second time what this one landed.
     return stopFinalCi(
       "push infrastructure CI recovery",
       `  Pushing the moved head failed (guarded-push.ts exit ${push.code}): ${push.stderr.trim()}`,
       "tool",
+      true,
     );
   }
   console.error(`  Pushed ${what} (${moved}); waiting for the checks.`);
@@ -467,10 +481,12 @@ export async function moveHead(
   }
   const commit = await commitEmpty(pr, head);
   if (commit.code !== 0) {
+    // A local commit; nothing reached the forge.
     return stopFinalCi(
       "commit infrastructure CI recovery",
       `  Committing '${RERUN_COMMIT_MESSAGE}' failed: ${commit.stderr.trim()}`,
       "tool",
+      true,
     );
   }
   return await pushMoved(

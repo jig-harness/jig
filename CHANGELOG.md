@@ -404,6 +404,14 @@ changes are marked **Breaking** and say what a consumer changes.
 - M0's skill-invocation fallback gate recognizes generated-file exemption banners
   within the first 5 lines after a leading frontmatter block of any length.
 
+## [0.369.1] - 2026-12-05
+
+### Fixed
+
+- A drive retries transient reads when checking a Ready mark its round already recorded and keeps the helper’s errors in the drive log.
+- After review converges, a drive that stops on a Ready-mark error attempts a guarded release of its own CI hold on the reviewed head.
+- The dispatcher can re-arm a drive that stops on a tool failure the failing step itself recorded as retry-safe: the stop’s probe carries an explicit `retrySafe` field — set only by a step that knows its failure left nothing ambiguously half-done on the forge — the closing report carries it as the validated `retry_safe` signal beside a line-owned next step, and the dispatcher’s bounded re-arm requires it. A Ready-mark or CI-hold release failure, an uncaught driver error and a failed CI-repair pass record no signal and stay a person’s.
+
 ## [0.369.0] - 2026-12-05
 
 ### Added
@@ -13149,7 +13157,8 @@ warns.**
 - First packaged release of the `resolve-review-comments` skill, installed per
   worktree from a pinned release.
 
-[Unreleased]: https://github.com/jig-harness/jig/compare/v0.369.0...HEAD
+[Unreleased]: https://github.com/jig-harness/jig/compare/v0.369.1...HEAD
+[0.369.1]: https://github.com/jig-harness/jig/compare/v0.369.0...v0.369.1
 [0.369.0]: https://github.com/jig-harness/jig/compare/v0.368.4...v0.369.0
 [0.368.4]: https://github.com/jig-harness/jig/compare/v0.368.3...v0.368.4
 [0.368.3]: https://github.com/jig-harness/jig/compare/v0.368.2...v0.368.3
