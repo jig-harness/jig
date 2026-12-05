@@ -109,7 +109,7 @@ async function startItems(
   quietMs: number,
 ): Promise<StartResult[]> {
   const results: StartResult[] = [];
-  let user: ReturnType<StartTracker["user"]> | undefined;
+  let user: Awaited<ReturnType<StartTracker["user"]>> | undefined;
   for (const key of keys) {
     const deadline = AbortSignal.timeout(startDeadlineMs(wait, quietMs));
     const tracker = open(deadline);
@@ -119,8 +119,13 @@ async function startItems(
         factory,
         wait,
         signal: deadline,
-        resolveUser: (target, signal) =>
-          (user ??= tracker.user(target, signal)),
+        resolveUser: async (target, signal) => {
+          if (user !== undefined) return user;
+          // Do not poison the rest of a batch with a lookup bound to an
+          // earlier item's deadline. Only cache a user the tracker returned.
+          user = await tracker.user(target, signal);
+          return user;
+        },
       }),
     );
   }

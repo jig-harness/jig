@@ -29,7 +29,8 @@ one JSON result per key. A closed or started item, or one assigned to someone
 else, is refused. A partial failure reports what was written so you can
 check the tracker before retrying. With `--no-wait`, an item inside the
 tracker's creation window reports its earliest retry time. After a successful
-start the dispatcher claims the item.
+start has prepared the tracker state and assignment. The dispatcher still
+independently decides whether the item is admissible for pickup.
 
 ## Waiting for a dependency
 

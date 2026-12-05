@@ -2,10 +2,8 @@
 /** Compatibility entry point for starting a newly filed issue for the line. */
 import { parseArgs } from "node:util";
 import { fail, runMain } from "../../../shared/cli.ts";
-import {
-  runStart,
-  startExit,
-} from "../../do-item/scripts/lib/start-command.ts";
+import { runStart } from "../../do-item/scripts/lib/start-command.ts";
+import { UsageError } from "../../do-item/scripts/lib/cli.ts";
 import { TrackerRequestError } from "../../do-item/scripts/lib/tracker/port.ts";
 import type { StartResult } from "../../do-item/scripts/lib/tracker/start-for-line.ts";
 import { handOffResult } from "./lib/hand-off.ts";
@@ -29,8 +27,9 @@ async function main(argv: string[]): Promise<number> {
     const [item] = results;
     if (item === undefined) return 1;
     console.log(JSON.stringify(handOffResult(item), null, 2));
-    return startExit(results);
+    return item.outcome === "started" ? 0 : 3;
   } catch (error) {
+    if (error instanceof UsageError) fail(2, error.message, USAGE);
     if (!(error instanceof TrackerRequestError)) throw error;
     const refusal: StartResult = {
       issue: key,

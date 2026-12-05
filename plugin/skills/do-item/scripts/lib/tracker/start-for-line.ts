@@ -163,10 +163,25 @@ function otherHolder(
     : null;
 }
 
-function unfit(tracker: StartTracker, issue: PoolIssue | null): string | null {
+function unfit(
+  tracker: StartTracker,
+  issue: PoolIssue | null,
+  factory = false,
+): string | null {
   return issue === null
     ? "the tracker has no such issue"
-    : startStateRefusal(tracker, issue);
+    : stateRefusal(
+        tracker,
+        issue.nativeType,
+        issue.state,
+        factory &&
+          [...PARKED_STATES].some((state) =>
+            same(
+              tracker.stateName(state, issue.nativeType ?? null) ?? "",
+              issue.state.name,
+            ),
+          ),
+      );
 }
 
 interface StartRun {
@@ -203,16 +218,21 @@ async function readIssue(run: StartRun): Promise<PoolIssue | null> {
 
 async function readPlan(
   run: StartRun,
+  enforceExpectedMove = true,
 ): Promise<{ issue: PoolIssue; ready: PlannedMove } | StartResult> {
   const { tracker, states, factory, expectedMove } = run;
   const issue = await readIssue(run);
-  const refused = unfit(tracker, issue);
+  const refused = unfit(tracker, issue, factory);
   if (issue === null || refused !== null)
     return refuse(run, refused ?? "the tracker has no such issue");
   const ready = lineMove(tracker, issue, states, factory);
   if (ready === null)
     return refuse(run, "the issue's workflow has no dispatch state");
-  if (expectedMove !== undefined && expectedMove !== ready.move)
+  if (
+    enforceExpectedMove &&
+    expectedMove !== undefined &&
+    expectedMove !== ready.move
+  )
     return refuse(
       run,
       "the item's state now needs a different move from the preview",
@@ -387,10 +407,28 @@ async function finishAssignment(
   holders: TrackerUser[],
   assignedBeforeMove: boolean,
 ): Promise<StartResult | null> {
-  if (assignedBeforeMove)
-    return move === null ? null : verifySoleAssignee(run, user);
+  if (assignedBeforeMove) {
+    if (move !== null) {
+      const verified = await verifySoleAssignee(run, user);
+      if (verified !== null) return verified;
+    }
+    // The write phase may have made several tracker reads. Re-read the
+    // combined state before reporting success so a concurrent move cannot
+    // turn a successful result into a stale pickup claim.
+    const plan = await readPlan(run, false);
+    if ("outcome" in plan) return plan;
+    return plan.ready.move === null
+      ? null
+      : refuse(run, "the issue is no longer in its requested dispatch state");
+  }
   const fresh = move === null ? holders : await assignees(run);
-  return ensureAssignment(run, user, fresh);
+  const assigned = await ensureAssignment(run, user, fresh);
+  if (assigned !== null) return assigned;
+  const plan = await readPlan(run, false);
+  if ("outcome" in plan) return plan;
+  return plan.ready.move === null
+    ? null
+    : refuse(run, "the issue is no longer in its requested dispatch state");
 }
 
 async function writeStart(
@@ -398,7 +436,7 @@ async function writeStart(
   user: TrackerUser,
   from: number | null,
 ): Promise<StartResult> {
-  const plan = await readPlan(run);
+  const plan = await readPlan(run, false);
   if ("outcome" in plan) return plan;
   const { move } = plan.ready;
   const holders = await assignees(run);
