@@ -3,8 +3,9 @@
  * answers as a real hub does (`signedHub`), and the copy a hub would hold of
  * a world's fake forge (`heldCopy`), built from the same files the world's
  * `gh` answers from (fixtures.ts): its open and merged pull requests as the
- * listing gives them, each one's comments as their listing gives them, its
- * unresolved review threads (`threads-<pr>`). The copy holds each as
+ * listing gives them (the merges with the closed-work retention's start
+ * their listing covers), each one's comments as their listing gives them,
+ * its unresolved review threads (`threads-<pr>`). The copy holds each as
  * GitHub's REST resources give it (`plugin/hub/core/world-facts.ts`), so a
  * tick through the hub takes apart the same facts as a direct one.
  */
@@ -267,6 +268,8 @@ export function heldCopy(w: World, at = currentMs()): Copy {
         merged.map((p) => p.number).sort((a, b) => a - b),
         at,
       ),
+      // The listing covers every merge since the closed-work retention's start.
+      mergesSince: held(at - 7 * 24 * 60 * 60_000, at),
     },
   });
   for (const pr of [...open, ...merged])

@@ -56,7 +56,7 @@ answer of `304 Not Modified` costs no request of the primary rate limit):
 
 | Target | Facts | Requests | GraphQL points |
 | --- | --- | --- | --- |
-| Repository | `slug` and `defaultBranch`; `openPulls`; `openIssues`, its open GitHub issues, pull requests left out (null when its open issues and open pull requests together pass 300, since GitHub's issue listing counts both); `recentMerges`, the ones merged in the closed-work retention (7 days) among the 100 closed pull requests updated last; either is null when its listing fails for a reason other than a rate limit or a refused credential, and the rest of the read stands | 1 for the repository, 1 per 100 open pull requests, 1 per 100 open issues and pull requests together (at most 3), 1 for the closed pull requests | 0 |
+| Repository | `slug` and `defaultBranch`; `openPulls`; `openIssues`, its open GitHub issues, pull requests left out (null when its open issues and open pull requests together pass 300, since GitHub's issue listing counts both); `recentMerges`, every one merged in the closed-work retention (7 days), from the closed pull requests updated last (null past 300 of those), with `mergesSince`, the retention's start the listing covers (null with it); either listing is null when its listing fails for a reason other than a rate limit or a refused credential, and the rest of the read stands | 1 for the repository, 1 per 100 open pull requests, 1 per 100 open issues and pull requests together (at most 3), 1 for the closed pull requests | 0 |
 | Pull request | Its header (title, state, head, draft, mergeability, null while GitHub computes it, with the head it was computed for, merge and its time, creation and update time, link, author, body, base branch and head, head branch and repository), `labels`, each check run (with its link and suite), status (with its link) and review, each conversation comment (`comment:<id>`: author, the author's association, body, times, link), which carry the drive ledgers and follow-up markers, and its details: each review thread with whether it is resolved, its thread inventory, and the issues it closes (`closing`); `commentsHeld` is false for one with more comments than its 500 facts hold, and then none are kept, not even from a comment's webhook | 1 for the header, 1 per 100 of each of check runs, labels, statuses, reviews and conversation comments; for an active one also 1 per 100 review comments | 1 per 50 review threads for its details, read on every read of an active one, and of another one when the copy holds no thread inventory yet or a REST resource moved; 0 otherwise |
 | GitHub issue | Title, state, body, creation time, `labels` and `assignees`; a transferred one is closed | 1 | 0 |
 
@@ -77,7 +77,13 @@ the repository to be read again, so its open pull requests and recent
 merges follow the event; so does a pull request delivery whose body was not
 kept, its action unknown. A pull request merged while it was not open in
 the copy is found by the repository read and read once for its comments;
-after that, its comments move only by their webhooks.
+after that, its comments move by their webhooks, and the hourly sweep reads
+it again with every other pull request the copy holds, open or closed (a
+closed one is held only within the closed-work retention), so its copy stays
+inside the 75-minute bound. Each such re-read is the pull request's row
+above, every request conditional: about 6 requests a closed pull request an
+hour, answered `304 Not Modified` while nothing moved, and no GraphQL point
+unless a resource moved.
 
 An enrolled dispatcher's tick reads through the hub which repository each
 checkout is and the forge's part of its observe phase for the open pull
@@ -92,16 +98,26 @@ is by a person whose association in the copy is not trusted: the App may
 be told another association than the host is (a member whose membership is
 private reads as a contributor outside the organization), so the copy's
 association never decides that a comment, a drive ledger among them, is
-untrusted. Its merges and their follow-up markers it reads on the
-forge: the hub re-reads a merged pull request only when an event marks it,
-never on its sweep. Its configuration file it reads in its clone, after
+untrusted. Its merges and their follow-up markers it reads from the copy
+too, where its follow-up window starts no earlier than `mergesSince`: each
+listed merge within the 75-minute bound, served without its update time so
+no marker reading the host kept is paired with it, its comments as for an
+open pull request. A window that starts earlier (a host's window starts at
+its first tick and stays there, so from a week after it the window always
+does), a listing the copy does not hold, or a merge it holds in part sends
+the merges alone to the forge.
+Its configuration file it reads in its clone, after
 checking that the clone's remote is the forge's repository and that the
 repository's own `HEAD` still names the default branch, and fetching it.
 The forge's login it reads with its own credential, and its tracker queues
 on the tracker, as without a hub: the copy does not hold what the tracker
 adapters' queue reads return (the issue fields, types and board status of
-a GitHub Issues queue, a Linear queue's relations, parents and labels),
-and keeps no Jira queue.
+a GitHub Issues queue; a Linear queue's state names and types, assignees'
+emails and display names, labels, estimates, relations with the other
+issue's state, and parents with their descriptions), keeps no Jira queue,
+and nothing `hello` or `read` carries shows that the hub's Linear
+application sees a team, its related issues and its parents as the host's
+own key does.
 
 An enrolled host can wait for something to move with `POST /v1/changes`
 when `hello` advertises `changes-v1`: the

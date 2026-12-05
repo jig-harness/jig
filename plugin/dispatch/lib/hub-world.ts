@@ -23,12 +23,16 @@
  * - **The forge's part**: the open pull requests with their drive ledgers,
  *   and what the pickup arms, adoption and work links read of them, from
  *   the copy (`hub-forge.ts`), taken apart by the same readers as the
- *   forge's (`tick-forge.ts`). The merges and their follow-up markers are
- *   read on the forge (`hub-forge.ts` says why). The forge's login stays a
- *   host read: it names the host's own credential, which the hub never sees.
+ *   forge's (`tick-forge.ts`). The merges and their follow-up markers come
+ *   from the copy where the follow-up window starts inside what its merge
+ *   listing covers, and from the forge otherwise (`hub-forge.ts` says when).
+ *   The forge's login stays a host read: it names the host's own credential,
+ *   which the hub never sees.
  * - **The tracker's queues** are read by the direct view: the copy does not
- *   hold what the tracker adapters' queue reads return (`plugin/hub/README.md`
- *   says what is missing).
+ *   hold what the tracker adapters' queue reads return, and nothing the
+ *   host and the hub exchange shows that the hub's tracker application sees
+ *   a queue as the host's own credential does (`plugin/hub/README.md` says
+ *   what is missing).
  *
  * Any read the hub does not answer, or answers without a copy inside the
  * bound, or holds only in part or out of date, is made by the direct view

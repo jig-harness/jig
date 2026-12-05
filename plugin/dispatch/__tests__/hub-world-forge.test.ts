@@ -1,15 +1,17 @@
 /**
  * dispatch: an enrolled host's tick reads its forge part through the hub's
  * copy (`lib/hub-forge.ts`). Over one fixture (a drive running, a drive
- * stopped, a merge with no follow-up marker, an assigned item), a tick whose
- * hub holds a fresh copy plans what a direct tick plans, its drive ledgers
- * and its merged pull request's follow-up included, and asks the forge for
- * none of the open pull requests' reads: no repository query, no open
- * listing, no comment listing of theirs, no configuration file; its merges
- * it lists on the forge. A hub that stops answering after the repository's
- * read, answers for another target, or holds a pull request in part sends
- * that part to the forge, says why where the answer did not read, and the
- * plan stays the same. A pull request whose comments the hub's copy holds by
+ * stopped, a merge with no follow-up marker, a merge whose follow-up is
+ * done, an assigned item), a tick whose hub holds a fresh copy plans what a
+ * direct tick plans, its drive ledgers and its merged pull requests'
+ * follow-ups included, and asks the forge for none of the observe phase's
+ * reads: no repository query, no open or merged listing, no comment listing,
+ * no configuration file. A follow-up window that starts before what the
+ * copy's merge listing covers, a merge the copy holds in part, or a hub that
+ * stops at the merges sends the merges alone to the forge. A hub that stops
+ * answering after the repository's read, answers for another target, or
+ * holds a pull request in part sends that part to the forge, says why where
+ * the answer did not read, and the plan stays the same. A pull request whose comments the hub's copy holds by
  * a person it does not trust has them listed on the forge, where the host
  * may be told otherwise. A clone whose read fails sends the configuration to
  * the forge and says why. Each tick runs in a child with its own home
@@ -19,7 +21,9 @@ import { afterEach, describe, expect, it } from "bun:test";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts";
+import { forgeComment } from "../../skills/drive-pr/__tests__/ledger-forge-fixtures.ts";
 import { currentIso, currentMs, isoFromMs } from "../../shared/time.ts";
+import { manualMarker } from "../lib/followup-marker.ts";
 import type { TickReceipt } from "../receipts.ts";
 import {
   assignedIssue,
@@ -78,8 +82,9 @@ const fullPr = (number: number, extra: Record<string, unknown> = {}) => ({
 
 /**
  * PR #7's drive running, PR #8's stopped with no exit (a failing check and
- * two unresolved threads), PR #5 merged an hour ago with no marker, issue
- * #12 assigned. The configuration is on the forge and on the origin's
+ * two unresolved threads), PR #5 merged an hour ago with no marker, PR #6
+ * merged an hour ago with a person's follow-up marked done, issue #12
+ * assigned. The configuration is on the forge and on the origin's
  * default branch alike.
  */
 function fixture(): World {
@@ -110,8 +115,18 @@ function fixture(): World {
   w.setComments(8, [ledgerComment(801, stoppedLedger(8, undefined))]);
   w.setPrs("merged", [
     { ...fullPr(5), mergedAt, updatedAt: mergedAt, body: "" },
+    { ...fullPr(6), mergedAt, updatedAt: mergedAt, body: "" },
   ]);
   w.setComments(5, []);
+  w.setComments(6, [
+    forgeComment(
+      601,
+      manualMarker(true, {
+        pr: 6,
+        writer: { host: "sha256:0123456789abcdef" },
+      }),
+    ),
+  ]);
   w.setIssues([assignedIssue(12, "factory-bot", [])]);
   w.setAssigner(12, "maintainer", "WRITE");
   withOrigin(w);
@@ -177,7 +192,7 @@ const forgeCalls = (w: World): string[] => {
 
 /**
  * The forge part's own reads of the open pull requests: what an enrolled
- * tick served by its hub never makes. Its merges it still lists on the forge.
+ * tick served by its hub never makes.
  */
 const FORGE_PART = [
   "DispatchRepository",
@@ -187,6 +202,22 @@ const FORGE_PART = [
   "contents/.config/jig.yaml",
   "repo view",
 ];
+
+/** The forge part's own reads of the merges and their markers. */
+const MERGE_PART = [
+  "--state merged",
+  "DispatchComments",
+  "issues/5/comments",
+  "issues/6/comments",
+];
+
+/** The calls of `calls` that make one of `parts`. */
+const making = (calls: readonly string[], parts: readonly string[]) =>
+  calls.filter((call) => parts.some((part) => call.includes(part)));
+
+/** Whether the hub was asked for PR `pull`. */
+const asked = (hub: { reads: unknown[][] }, pull: number) =>
+  hub.reads.flat().some((t) => (t as { pull?: number }).pull === pull);
 
 /** The outcome of a tick over the fixture with no hub. */
 async function directOutcome() {
@@ -225,21 +256,74 @@ describe("an enrolled tick's forge part", () => {
     const { receipt, hub, calls } = await hubTick(fromCopy);
     expect(receipt.hub).toBeUndefined();
     expect(outcome(receipt)).toEqual(direct);
-    // The open pull requests from the hub; the merge, never swept there, from the forge.
-    expect(hub.reads.flat()).toContainEqual({
-      kind: "pull",
-      repository: SLUG,
-      pull: 8,
+    // The open pull requests and the merges, with their markers, from the hub.
+    expect([8, 5, 6].map((pull) => asked(hub, pull))).toEqual([
+      true,
+      true,
+      true,
+    ]);
+    expect(making(calls, [...FORGE_PART, ...MERGE_PART])).toEqual([]);
+  }, 120_000);
+
+  it("lists the merges on the forge when the follow-up window starts before what the copy's merge listing covers", async () => {
+    const direct = await directOutcome();
+    const { receipt, hub, calls } = await hubTick(
+      (copy) => {
+        const covered = copy.get("repo")?.facts.mergesSince as
+          | { value: number }
+          | undefined;
+        if (covered !== undefined) covered.value = currentMs() - HOUR_MS;
+        return fromCopy(copy);
+      },
+      () => undefined,
+      { JIG_LOG: "debug" },
+    );
+    expect(outcome(receipt)).toEqual(direct);
+    expect(asked(hub, 5)).toBe(false);
+    expect(making(calls, ["--state merged"])).toHaveLength(1);
+    expect(making(calls, FORGE_PART)).toEqual([]);
+    expect(receipt.stderr).toContain("before the merges the hub lists");
+  }, 120_000);
+
+  it("lists the merges on the forge when the copy holds one in part, and reads the open pull requests from the copy", async () => {
+    const direct = await directOutcome();
+    const { receipt, calls } = await hubTick((copy) => {
+      const merge = copy.get("pull:6");
+      if (merge !== undefined) delete merge.facts.mergedAt;
+      return fromCopy(copy);
     });
-    expect(hub.reads.flat()).not.toContainEqual({
-      kind: "pull",
-      repository: SLUG,
-      pull: 5,
+    expect(outcome(receipt)).toEqual(direct);
+    expect(making(calls, ["--state merged"])).toHaveLength(1);
+    expect(making(calls, FORGE_PART)).toEqual([]);
+  }, 120_000);
+
+  it("plans the same when the hub stops at the merges, lists them on the forge, and notes it", async () => {
+    const direct = await directOutcome();
+    const { receipt, calls } = await hubTick(
+      (copy) => (targets) =>
+        targets.some((t) => t.pull === 5) ? null : fromCopy(copy)(targets),
+    );
+    expect(receipt.hub?.code).toBeString();
+    expect(outcome(receipt)).toEqual(direct);
+    expect(making(calls, ["--state merged"])).toHaveLength(1);
+    expect(making(calls, FORGE_PART)).toEqual([]);
+  }, 120_000);
+
+  it("lists on the forge a merge's comments by a person the copy reads as untrusted, and no other merge's", async () => {
+    const direct = await directOutcome();
+    const { receipt, calls } = await hubTick((copy) => {
+      const marker = copy.get("pull:6")?.facts["comment:601"] as
+        | { value: Record<string, unknown> }
+        | undefined;
+      if (marker !== undefined)
+        marker.value = { ...marker.value, association: "CONTRIBUTOR" };
+      return fromCopy(copy);
     });
-    expect(calls.some((call) => call.includes("--state merged"))).toBe(true);
+    expect(outcome(receipt)).toEqual(direct);
+    expect(making(calls, MERGE_PART)).toHaveLength(1);
     expect(
-      calls.filter((call) => FORGE_PART.some((part) => call.includes(part))),
-    ).toEqual([]);
+      making(calls, ["issues/6/comments", "DispatchComments"]),
+    ).toHaveLength(1);
   }, 120_000);
 
   it("plans the same when the hub stops answering after the repository's read, and notes it", async () => {

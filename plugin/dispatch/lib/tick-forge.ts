@@ -4,13 +4,14 @@ import type { PickupArms } from "./pickup-arms.ts";
  * their labels where the repository turns dispatch labels on), read with
  * their comments in the repository's query (`forge-batch.ts`) or, where it
  * did not read, listed on their own, and their ledgers; and the merges
- * with their follow-up markers, read through the shared records
- * (`shared/records/shared.ts`). Every pull request's comments are read
- * once for the tick and shared between its ledger, its park answers and
- * its claims (`tick-comments.ts`); a merge whose `updatedAt` has not moved
- * since the markers were last read is not read again (`merge-reads.ts`),
- * and the comments of the merges that are read are read in one query where
- * there are several. Under
+ * (listed on the forge, or where the tick's reads answer them otherwise,
+ * `ForgeReads.merged`, there) with their follow-up markers, read through
+ * the shared records (`shared/records/shared.ts`). Every pull request's
+ * comments are read once for the tick and shared between its ledger, its
+ * park answers and its claims (`tick-comments.ts`); a merge whose
+ * `updatedAt` has not moved since the markers were last read is not read
+ * again (`merge-reads.ts`), and the comments of the merges that are read
+ * are read in one query where there are several. Under
  * `only_labeled`, a pull request that carries no label of the set is never
  * read for a ledger, and a merge that carries none wants no follow-up; the
  * scope itself is decided once, by `decideScope`.
@@ -56,7 +57,7 @@ import {
   lastForgeReading,
   readFailureOf,
 } from "./read-failures.ts";
-import type { Failure } from "../../shared/outcome.ts";
+import type { Failure, Outcome } from "../../shared/outcome.ts";
 import type {
   DispatchSection,
   MarkedPr,
@@ -102,6 +103,12 @@ export interface ForgeReads {
   pool: Pool;
   /** The tick's bound, which no listing starts after; absent for a tick no launcher bounds. */
   bound?: TickBound;
+  /**
+   * The pull requests merged since the follow-up window's start, where
+   * something other than the forge's merged listing answers them (the hub's
+   * copy, `hub-forge.ts`); absent, they are listed on the forge.
+   */
+  merged?: () => Promise<Outcome<MergedPr[], "unreadable">>;
 }
 
 /**
@@ -241,11 +248,7 @@ export async function readForge(
     const merges =
       section.followupCommand === null
         ? null
-        : await reads.pool.run(() =>
-            heldRead(reads.bound, "the merged pull requests were listed", () =>
-              mergedSince(repo.slug, since, read),
-            ),
-          );
+        : await listMerges(reads, repo.slug, since, read);
     if (merges !== null && !merges.ok) {
       unread(merges.failure.reason, merges.failure);
       return out;
@@ -288,6 +291,21 @@ export async function readForge(
     });
   }
   return out;
+}
+
+/** The merges since `since`, as the tick's reads answer them (`ForgeReads.merged`), else listed on the forge. */
+function listMerges(
+  reads: ForgeReads,
+  slug: string,
+  since: string,
+  read: Parameters<typeof mergedSince>[2],
+) {
+  if (reads.merged !== undefined) return reads.merged();
+  return reads.pool.run(() =>
+    heldRead(reads.bound, "the merged pull requests were listed", () =>
+      mergedSince(slug, since, read),
+    ),
+  );
 }
 
 /** What the query read of one open pull request that links it to its items. */
@@ -369,9 +387,11 @@ function commentsNote(queried: CommentsOutcome | null): string {
   if (queried === null) return "";
   if (!queried.ok)
     return `; the comments query did not read, so each was listed on its own: ${queried.failure.reason}`;
-  const { pages, cost, overflow } = queried.value;
+  const { pages, cost, overflow, source } = queried.value;
   const own =
     overflow.length === 0 ? "" : `, ${overflow.length} listed on their own`;
+  if (source === "hub")
+    return `; the others' comments from the hub's copy${own}`;
   return `; the others' comments read in one query: ${pages} page(s), ${cost} point(s)${own}`;
 }
 

@@ -1,8 +1,9 @@
 /**
  * The hub's copy of a pull request in the shapes the tick's forge readers
  * take apart: an open one as the repository's query lists it
- * (`forge-batch.ts`, `listedPullRequest`), and its conversation's comments
- * as the comment listing gives them (`restComment`). The hub keeps
+ * (`forge-batch.ts`, `listedPullRequest`), a merged one as the merged
+ * listing gives it (`heldMerge`), and its conversation's comments as the
+ * comment listing gives them (`restComment`). The hub keeps
  * GitHub's REST facts (`plugin/hub/core/world-facts.ts`); each is turned
  * into the field the query reads:
  *
@@ -37,6 +38,7 @@ import { isRecord } from "../../shared/guards.ts";
 import { failed, ok, type Outcome } from "../../shared/outcome.ts";
 import { TRUSTED_ASSOCIATIONS } from "../../shared/trusted-authors.ts";
 import type { HubHeld } from "./hub-tick.ts";
+import type { MergedPr } from "./types.ts";
 
 /** The most checks, review threads and closing references one pull request's page of the query holds. */
 const QUERY_ITEMS = 100;
@@ -337,6 +339,52 @@ function outOfDate(
   if (fact(held, "mergeableHead") !== head)
     return notHeld(number, "holds a mergeability read for another head");
   return null;
+}
+
+/**
+ * A merged pull request as the merged listing gives it (`mergedSince`,
+ * `forge.ts`), its labels and description where `withLabels` (the listing
+ * reads them where the repository turns dispatch labels on); not held when
+ * the copy holds a field only in part or does not hold it merged. It carries
+ * no update time: the copy's moves with the pull request's own reads, not
+ * with each comment delivery, so it is never paired with markers a tick
+ * kept at an update time (`merge-reads.ts`); its markers are read from its
+ * comments.
+ */
+export function heldMerge(held: HubHeld, withLabels: boolean): Held<MergedPr> {
+  const number = pullNumber(held);
+  if (number === null)
+    return failed("malformed", `${held.target} is not a pull request`);
+  const hold = fact(held, PULL_READ_INCOMPLETE);
+  if (typeof hold === "string")
+    return notHeld(number, `is incomplete (${hold})`);
+  const out: Record<string, unknown> = {};
+  for (const name of ["url", "title", "headRef", "created", "mergedAt"]) {
+    const value = fact(held, name);
+    if (value === undefined || value === null)
+      return notHeld(number, `holds no ${name}`);
+    if (!isText(value))
+      return failed("malformed", `the ${name} of PR #${number} does not read`);
+    out[name] = value;
+  }
+  if (held.open || fact(held, "merged") !== true)
+    return notHeld(number, "is not merged");
+  const names = fact(held, "labels");
+  if (withLabels && names === undefined)
+    return notHeld(number, "holds no labels");
+  if (withLabels && !isNames(names))
+    return failed("malformed", `the labels of PR #${number} do not read`);
+  return ok({
+    number,
+    url: out.url as string,
+    title: out.title as string,
+    head: out.headRef as string,
+    mergedAt: out.mergedAt as string,
+    createdAt: out.created as string,
+    ...(withLabels
+      ? { labels: names as string[], body: text(fact(held, "body")) ?? "" }
+      : {}),
+  });
 }
 
 /**
