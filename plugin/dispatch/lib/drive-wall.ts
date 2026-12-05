@@ -8,7 +8,11 @@
  * - on a provider account, a park the drive's quota reader classed as a
  *   provider's refusal (`rate-limited`, `too-costly`, `unauthorized`, its
  *   `window`) parks the account by that class (`provider-park.ts`), never as
- *   an unknown wall held for `wall_backoff`.
+ *   an unknown wall held for `wall_backoff`;
+ * - on a subscription account, a park the drive's reader classed as a
+ *   refused sign-in (`unauthorized`) walls the account for `wall_backoff`
+ *   and records the account's sign-in problem, the one need that asks a
+ *   person to sign it in again, retired once the account is seen working.
  */
 import { resolve } from "node:path";
 import { swallow } from "../../shared/errors.ts";
@@ -17,6 +21,7 @@ import type { ProviderRefusalClass } from "../../shared/outbound/provider-refusa
 import { currentMs, isoFromMs, parseMs } from "../../shared/time.ts";
 import { driveState } from "../../skills/drive-pr/scripts/lib/driver/paths.ts";
 import type { LaunchRecord } from "./launches.ts";
+import { recordAccountStartupProblem } from "./account-startup.ts";
 import { readMachineConfig } from "./machine-config.ts";
 import { parkForRefusal, parkZone } from "./provider-park.ts";
 import { writeWall } from "./walls.ts";
@@ -122,6 +127,28 @@ function parkedByClass(
   return parked;
 }
 
+/**
+ * Record a subscription account's refused sign-in, which its drive's park
+ * names (`unauthorized`), as the account's sign-in problem: whether it was
+ * one. A provider account's refusal is parked by class instead.
+ */
+export function recordSignInRefusal(
+  record: Pick<LaunchRecord, "vendor" | "configDir"> & { provider?: unknown },
+  park: { window: string | null } | null,
+  now: number,
+  root?: string,
+): boolean {
+  if (record.provider !== undefined || park?.window !== "unauthorized")
+    return false;
+  recordAccountStartupProblem(
+    { vendor: record.vendor, configDir: record.configDir },
+    "sign-in",
+    isoFromMs(now),
+    root,
+  );
+  return true;
+}
+
 async function writeAccountWall(
   record: LaunchRecord & { pr: number },
 ): Promise<boolean> {
@@ -129,6 +156,7 @@ async function writeAccountWall(
   const park = await parkOf(record.pr);
   const parked = parkedByClass(record, park, now);
   if (parked !== null) return parked;
+  const signIn = recordSignInRefusal(record, park, now);
   const recorded = park?.resetAt ?? null;
   const reset = recorded !== null && parseMs(recorded) > now ? recorded : null;
   const path = writeWall({
@@ -136,8 +164,9 @@ async function writeAccountWall(
     vendor: record.vendor,
     configDir: record.configDir,
     resetAt: reset ?? isoFromMs(now + record.wallBackoffMs),
-    source:
-      reset === null
+    source: signIn
+      ? `the drive of PR #${record.pr}: the account's sign-in was refused; wall_backoff from ${isoFromMs(now)}`
+      : reset === null
         ? `no reset recorded; wall_backoff from ${isoFromMs(now)}`
         : `the drive's quota park on PR #${record.pr}`,
   });

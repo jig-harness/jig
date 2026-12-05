@@ -554,7 +554,7 @@ export const TERMINAL_STATES: Readonly<
     terminal: true,
     emittedBy: "drive.ts only (QUOTA_PARKED_EXIT)",
     meaning:
-      "A pass hit an agent subscription's usage limit that does not reset soon. Re-arm after the reset, or from a session that bills another account. `drive.ts` also exits `16` when it refuses such a re-arm while the limit holds, from a session that bills the same account or one it cannot tell.",
+      "A pass hit an agent subscription's usage limit that does not reset soon, or its account's sign-in was refused. Re-arm after the reset or once the account is signed in again, or from a session that bills another account. `drive.ts` also exits `16` when it refuses such a re-arm while the limit holds, from a session that bills the same account or one it cannot tell.",
     report: {
       stop: "stopped on a usage limit",
       cause: "usage-limit",

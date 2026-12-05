@@ -25,6 +25,7 @@ import {
   onProviderAccount,
   providerBlockOf,
 } from "../scripts/lib/quota/provider.ts";
+import { signInBlockOf } from "../scripts/lib/quota/sign-in.ts";
 import { parseMs } from "../../../shared/time.ts";
 
 const FIXTURES = resolve(
@@ -143,6 +144,47 @@ describe("on a subscription account", () => {
   test("a 402 record is no wall at all", () => {
     expect(detect("claude-code-transcript-402.jsonl", {})).toBeNull();
   });
+
+  test("a refused sign-in is the account's refusal: unauthorized, keeping only the recognised phrase", () => {
+    const block = detect("claude-code-transcript-sign-in.jsonl", {});
+    expect(block).toMatchObject({
+      vendor: "claude",
+      window: "unauthorized",
+      resetAt: null,
+      evidence: "the account's sign-in was refused (Failed to authenticate)",
+    });
+    expect(JSON.stringify(block)).not.toContain("OAuth session expired");
+  });
+});
+
+describe("a refused sign-in", () => {
+  const signIn = record("claude-code-transcript-sign-in.jsonl");
+
+  test("is a wall record on any account, and never slept through", () => {
+    expect(isWallRecord(signIn, false)).toBe(true);
+    expect(isWallRecord(signIn, true)).toBe(true);
+    const block = signInBlockOf(signIn, SEEN, "t", "claude");
+    if (block === null) throw new Error("no block");
+    expect(
+      planFor(block, Temporal.Instant.fromEpochMilliseconds(SEEN)),
+    ).toMatchObject({ action: "stop" });
+  });
+
+  test("is read from the error code when the text names no phrase", () => {
+    const coded = {
+      ...signIn,
+      message: { content: [{ type: "text", text: "Something went wrong." }] },
+    };
+    expect(signInBlockOf(coded, SEEN, "t", "claude")).toMatchObject({
+      evidence: "the account's sign-in was refused (authentication_failed)",
+    });
+  });
+
+  test("is no API error record's unless the record says it is one", () => {
+    const { isApiErrorMessage: _dropped, ...plain } = signIn;
+    expect(isWallRecord(plain, false)).toBe(false);
+    expect(signInBlockOf(plain, SEEN, "t", "claude")).toBeNull();
+  });
 });
 
 test("the provider reading is off unless the dispatcher declared a provider account", () => {
@@ -152,8 +194,9 @@ test("the provider reading is off unless the dispatcher declared a provider acco
   expect(isWallRecord(refusal, false)).toBe(false);
   expect(isWallRecord(refusal, true)).toBe(true);
   expect(providerBlockOf(refusal, SEEN, "t", "claude", false)).toBeNull();
-  expect(mayHoldWall('{"isApiErrorMessage":true}', false)).toBe(false);
-  expect(mayHoldWall('{"isApiErrorMessage":true}', true)).toBe(true);
+  // Any API error may be a refused sign-in, so the cheap test passes it on every account.
+  expect(mayHoldWall('{"isApiErrorMessage":true}')).toBe(true);
+  expect(mayHoldWall('{"type":"assistant"}')).toBe(false);
   const unauthorized = { ...refusal, apiErrorStatus: 401 };
   expect(
     providerBlockOf(unauthorized, SEEN, "t", "claude", true),

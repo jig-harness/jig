@@ -287,6 +287,10 @@ function describeQuotaPark(
       : parseMs(park.resetAt) <= now.epochMilliseconds
         ? `resets ${park.resetAt} — already past, not yet re-armed`
         : `resets ${park.resetAt}`;
+  // A refused sign-in has no reset: it lifts when a person signs the
+  // account in again, which is what the reader needs to be told.
+  if (park.window === "unauthorized")
+    return `parked at ${park.at}: the ${park.vendor} account's sign-in was refused; sign it in again, or re-arm on another account`;
   return `parked on a ${park.vendor} ${park.window}-window quota wall at ${park.at} (${reset})`;
 }
 

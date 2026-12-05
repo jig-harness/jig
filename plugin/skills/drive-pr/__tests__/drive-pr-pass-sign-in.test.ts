@@ -1,0 +1,174 @@
+/**
+ * drive-pr suite: a pass refused its account's sign-in is the account's
+ * fault, not the pull request's. A conflict-resolution pass that meets it is
+ * not charged to the repair budget and does not stop the drive as a manual
+ * conflict repair; the drive parks (`QUOTA_PARKED`) with the refusal in its
+ * park, re-armable once the account is signed in again or on another
+ * account. A review pass that meets it parks the same way.
+ */
+
+import { describe, expect, it } from "bun:test";
+import { mkdirSync } from "node:fs";
+import { join } from "node:path";
+import { QUOTA_PARKED_EXIT } from "../scripts/drive";
+
+import {
+  DORMANT_ARM,
+  scratchClean,
+  writeFixture,
+  useDrivePrSuite,
+  type Fixture,
+} from "./drive-pr-harness.ts";
+import { spawnDriveIn } from "./drive-loop-harness.ts";
+import { readState } from "./state-rows.ts";
+import { loginEnv } from "./drive-pr-pickup-fixtures.ts";
+import { writeFakeProgram } from "../../../../lib/test-helpers/fake-program.ts";
+import { expectSpawnExit } from "../../../../lib/test-helpers/expect-spawn-exit.ts";
+
+useDrivePrSuite();
+
+const CONFLICTING: Fixture = {
+  threads: [],
+  checkRuns: [DORMANT_ARM],
+  mergeable: "CONFLICTING",
+  mergeStateStatus: "DIRTY",
+};
+
+/**
+ * A stand-in `claude` whose sign-in is refused: it records the vendor's
+ * authentication error under the session id it was given, as Claude Code
+ * does before its first call fails, and exits 1.
+ */
+function refusedClaude(dir: string): string {
+  const stub = join(dir, "claude");
+  writeFakeProgram(
+    stub,
+    [
+      "#!/usr/bin/env bun",
+      "import { writeFileSync } from 'node:fs';",
+      "import { join } from 'node:path';",
+      "import { randomUUID } from 'node:crypto';",
+      "const argv = process.argv.slice(2);",
+      "const i = argv.indexOf('--session-id');",
+      "const sid = i >= 0 && i + 1 < argv.length ? argv[i + 1] : randomUUID();",
+      "const record = {",
+      "  type: 'assistant',",
+      "  cwd: process.cwd(),",
+      "  timestamp: new Date().toISOString(),",
+      "  error: 'authentication_failed',",
+      "  isApiErrorMessage: true,",
+      "  apiErrorStatus: 401,",
+      "  sessionId: sid,",
+      "  message: { content: [{ type: 'text', text: 'Failed to authenticate. API Error: 401 OAuth session expired and could not be refreshed' }] },",
+      "};",
+      "writeFileSync(",
+      "  join(process.env.DRIVE_PR_TEST_PROJ_DIR, sid + '.jsonl'),",
+      "  JSON.stringify(record) + '\\n',",
+      ");",
+      "process.stderr.write('PASS_TASK=' + (process.env.DRIVE_PR_ROUND_TASK ?? 'review') + '\\n');",
+      "process.exit(1);",
+    ].join("\n"),
+  );
+  return stub;
+}
+
+interface Drive {
+  dir: string;
+  stateDir: string;
+}
+
+async function driveRefused(
+  fixture: Fixture | Drive,
+  env: Record<string, string> = {},
+): Promise<{ stderr: string; exitCode: number } & Drive> {
+  const { dir, stateDir } =
+    "dir" in fixture ? fixture : writeFixture(fixture, scratchClean.dir);
+  const projects = join(dir, "claude-projects");
+  mkdirSync(join(projects, "proj"), { recursive: true });
+  const proc = spawnDriveIn(
+    dir,
+    stateDir,
+    [
+      "--no-head-sync",
+      "--max-rounds",
+      "2",
+      "--",
+      refusedClaude(dir),
+      "--pr-999",
+    ],
+    scratchClean.dir,
+    {
+      env: {
+        ...loginEnv("signed-out@example.invalid"),
+        DRIVE_PR_CLAUDE_PROJECTS_DIR: projects,
+        DRIVE_PR_TEST_PROJ_DIR: join(projects, "proj"),
+        ...env,
+      },
+      stdout: "ignore",
+    },
+  );
+  const [stderr, exitCode] = await Promise.all([
+    new Response(proc.stderr).text(),
+    proc.exited,
+  ]);
+  return { stderr, exitCode, dir, stateDir };
+}
+
+describe("a pass refused its account's sign-in", () => {
+  it("parks a conflict-resolution pass's drive on the account, uncharged, instead of stopping for a manual repair", async () => {
+    const { stderr, exitCode, stateDir } = await driveRefused(CONFLICTING, {
+      DRIVE_PR_CONFLICT_REPAIR_ROUNDS: "1",
+    });
+    expectSpawnExit({ exitCode, stdout: null, stderr }, QUOTA_PARKED_EXIT);
+    expect(stderr).toContain("PASS_TASK=conflict-resolve");
+    expect(stderr).toContain(
+      "the conflict-resolve pass was refused its account's sign-in.",
+    );
+    expect(stderr).toContain(
+      "The pass did no work, so it is not charged to the repair budget.",
+    );
+    expect(stderr).toContain("The wall belongs to signed-out@example.invalid");
+    expect(stderr).not.toContain("the conflict-resolution pass failed");
+    expect(stderr).not.toContain(
+      "has nothing left that the drive can work — stopping",
+    );
+    // Only the recognised phrase reaches the log, never the vendor's message.
+    expect(stderr).toContain("(Failed to authenticate)");
+    expect(stderr).not.toContain("could not be refreshed");
+    const saved = readState(stateDir, "999") as {
+      quotaPark: { window: string; resetAt: string | null };
+    };
+    expect(saved.quotaPark).toMatchObject({
+      window: "unauthorized",
+      resetAt: null,
+    });
+  });
+
+  it("parks a review pass's drive the same way", async () => {
+    const { stderr, exitCode, stateDir } = await driveRefused({
+      threads: [{ id: "PRRT_a", path: "a.ts", bot: true }],
+    });
+    expectSpawnExit({ exitCode, stdout: null, stderr }, QUOTA_PARKED_EXIT);
+    expect(stderr).toContain("PASS_TASK=review");
+    expect(stderr).toContain("was refused its account's sign-in.");
+    expect(stderr).toContain("Sign that account in again, then re-arm");
+    const saved = readState(stateDir, "999") as {
+      quotaPark: { window: string };
+    };
+    expect(saved.quotaPark.window).toBe("unauthorized");
+  });
+
+  it("admits a re-arm on the same account, which parks again if it is still signed out", async () => {
+    const first = await driveRefused({
+      threads: [{ id: "PRRT_a", path: "a.ts", bot: true }],
+    });
+    expectSpawnExit({ ...first, stdout: null }, QUOTA_PARKED_EXIT);
+    const again = await driveRefused(first);
+    expectSpawnExit({ ...again, stdout: null }, QUOTA_PARKED_EXIT);
+    expect(again.stderr).toContain(
+      "was parked on its account's refused sign-in; driving on",
+    );
+    expect(again.stderr).not.toContain("refusing to re-arm");
+    expect(again.stderr).toContain("PASS_TASK=review");
+  });
+});

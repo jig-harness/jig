@@ -76,6 +76,7 @@ import {
 export type { PickupRefusal, RefusedMember };
 import type { WaitFor } from "./wait-for.ts";
 import * as startups from "./session-startup.ts";
+import type { SignInPhrase } from "../../shared/sign-in-phrase.ts";
 import type { Database } from "bun:sqlite";
 import { existsSync } from "node:fs";
 import { isMapping } from "../../shared/config-layers.ts";
@@ -308,7 +309,7 @@ export interface LaunchClaim extends ProcessIdentity {
 export interface LaunchExit {
   context?: string;
   startup?: startups.StartupFailure;
-  signInPhrase?: startups.SignInPhrase; // only the recognised phrase
+  signInPhrase?: SignInPhrase; // only the recognised phrase
   beforeStage?: true; // no stage was spawned: its owner was not published, or its wrapper refused it
   wrapperRefused?: import("./cancellation.ts").WrapperRefusal; // why the wrapper refused it before its stage
   at: string;

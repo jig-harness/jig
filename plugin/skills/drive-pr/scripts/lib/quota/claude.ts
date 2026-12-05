@@ -69,6 +69,7 @@ import {
   onProviderAccount,
   providerBlockOf,
 } from "./provider.ts";
+import { signInBlockOf } from "./sign-in.ts";
 
 // The measured notice (this file's header comment) is a SELF-CONTAINED text
 // block — the phrase, then the reset clause, and nothing else. Every earlier
@@ -872,10 +873,10 @@ export const claudeAdapter: QuotaAdapter = {
       }
       // Cheap reject before parsing tens of thousands of JSON lines: a
       // transcript with no rate-limit record anywhere cannot contribute one.
-      if (!mayHoldWall(body, provider)) continue;
+      if (!mayHoldWall(body)) continue;
 
       for (const line of body.split("\n")) {
-        if (!mayHoldWall(line, provider)) continue;
+        if (!mayHoldWall(line)) continue;
         let record: Record<string, unknown>;
         try {
           const parsed: unknown = JSON.parse(line);
@@ -949,6 +950,7 @@ export const claudeAdapter: QuotaAdapter = {
         bestPath = path;
         best =
           providerBlockOf(record, ts, path, claudeVendor, provider) ??
+          signInBlockOf(record, ts, path, claudeVendor) ??
           blockOf(record, ts, path);
       }
     }

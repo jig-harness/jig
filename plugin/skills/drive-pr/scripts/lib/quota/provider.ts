@@ -22,6 +22,8 @@
  */
 import { classifyProviderRefusal } from "../../../../../shared/outbound/provider-refusal.ts";
 import { PROVIDER_IDENTITY_VARIABLE } from "../identity.ts";
+import { textOf } from "./record-text.ts";
+import { isSignInRecord, mayHoldSignIn } from "./sign-in.ts";
 import type { QuotaBlock } from "./types.ts";
 
 /** Whether the pass runs on a provider account: the dispatcher declared its identity. */
@@ -31,29 +33,11 @@ export function onProviderAccount(
   return (env[PROVIDER_IDENTITY_VARIABLE] ?? "") !== "";
 }
 
-/** Whether a transcript's text can hold a wall record: a subscription's `rate_limit`, or on a provider account any API error. */
-export function mayHoldWall(text: string, provider: boolean): boolean {
-  return (
-    text.includes('"rate_limit"') ||
-    (provider && text.includes('"isApiErrorMessage"'))
-  );
-}
-
-/** The text blocks of a record's message, each on one line. */
-function textOf(record: Record<string, unknown>): string {
-  const message = record.message;
-  if (typeof message !== "object" || message === null) return "";
-  const content = (message as Record<string, unknown>).content;
-  if (!Array.isArray(content)) return "";
-  return content
-    .map((block) =>
-      typeof block === "object" &&
-      block !== null &&
-      typeof (block as Record<string, unknown>).text === "string"
-        ? ((block as Record<string, unknown>).text as string)
-        : "",
-    )
-    .join("\n");
+/** Whether a transcript's text can hold a wall record: a subscription's `rate_limit`, a refused sign-in, or on a provider account any API error. */
+export function mayHoldWall(text: string): boolean {
+  // Every API error record may be a refused sign-in (`sign-in.ts`), on any
+  // account, so the provider's own reading needs no narrower test.
+  return text.includes('"rate_limit"') || mayHoldSignIn(text);
 }
 
 /** The status a record carries itself, where it carries one. */
@@ -72,8 +56,8 @@ function refusalOf(record: Record<string, unknown>, ts: number) {
 /**
  * Whether `record` is a wall record: the subscription wall's documented
  * shape (`error: "rate_limit"`, `isApiErrorMessage: true`,
- * `apiErrorStatus: 429`), or on a provider account an API error that is a
- * provider's refusal.
+ * `apiErrorStatus: 429`), a refused sign-in (`sign-in.ts`), or on a
+ * provider account an API error that is a provider's refusal.
  */
 export function isWallRecord(
   record: Record<string, unknown>,
@@ -85,6 +69,7 @@ export function isWallRecord(
     record.apiErrorStatus === 429
   )
     return true;
+  if (isSignInRecord(record)) return true;
   return provider && refusalOf(record, 0) !== null;
 }
 
