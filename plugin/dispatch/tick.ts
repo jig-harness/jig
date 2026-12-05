@@ -665,10 +665,12 @@ async function closeTick(
   const allRefused =
     receipt.repos.length > 0 && receipt.repos.every(readRefused);
   // Anything else that failed keeps its exit; with nothing else, a missing tracker credential has its class's.
-  receipt.exitStatus =
+  const otherExit =
     failed || !copied || settleFailed || retireFailed || withheld !== undefined
       ? 1
-      : (noCredentialExit(receipt) ?? (allRefused ? 1 : 0));
+      : noCredentialExit(receipt);
+  const allRefusedExit = otherExit === null && allRefused;
+  receipt.exitStatus = otherExit ?? (allRefusedExit ? 1 : 0);
   Object.assign(receipt, signInFallbackReport(context.apply?.signInChecks));
   const held = [...heldSystems()].map(([system, f]) => ({
     system,
@@ -678,7 +680,7 @@ async function closeTick(
   if (held.length > 0) receipt.unanswered = held;
   // A defect the start kept on the receipt stays: the tick ran, but not whole.
   receipt.completed = receipt.defect === undefined;
-  settleFailures(receipt, context);
+  settleFailures(receipt, context, allRefusedExit);
   receipt.finishedAt = currentIso();
   const costs = ledgerReport({ since: context.startedMs - 3_600_000 });
   receipt.outbound = systemSpending(

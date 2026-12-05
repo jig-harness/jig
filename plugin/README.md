@@ -633,9 +633,11 @@ shows its last reading and its age. If every repository read is refused,
 the tick exits unsuccessfully and `jig doctor` reports it as unhealthy.
 The failure ledger counts consecutive failures for notices at
 `failures.notify_after`. A rate limit before its reset is excluded from
-the repository's failure count. A forge or tracker that did not answer
-gets no more requests in that tick. The next tick sends it one request
-before it reads on
+the repository's failure count. When every read was refused for that
+pre-reset rate limit, the tick's own failure count also stands unchanged
+despite its unhealthy exit. A forge or tracker that did not answer gets
+no more requests in that tick. The next tick sends it one request before
+it reads on
 ([when an outside system refuses or does not answer](CONFIGURATION.md#when-an-outside-system-refuses-or-does-not-answer)).
 
 The [cost ledger](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md) records outbound attempts per hour,
