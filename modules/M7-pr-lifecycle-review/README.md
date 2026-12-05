@@ -17,7 +17,10 @@ automation, and the human checkpoints kept explicit.
 > PRs open as **drafts**, unless the repository declares that they open
 > Ready because none of its reviewers reviews drafts; Ready is marked by a human, or by an unattended
 > review driver the repository adopts, at the review round (or the
-> convergence) the repository declares; a human merges ([HITL](../../GLOSSARY.md)). **How a PR is shaped is declared
+> convergence) the repository declares. A person merges by default. A
+> repository can delegate merging to a dedicated identity through a policy
+> the pull request cannot grant itself. The merge must be bound to the exact
+> reviewed and checked head. **How a PR is shaped is declared
 > policy, not an agent's improvisation**: its base, whether it may
 > [stack](../../GLOSSARY.md) on another PR, its branch name and its size; and
 > every PR's final integration target is resolvable by tooling, from its base
@@ -418,8 +421,7 @@ on its own cadence. The plugin holds no reviewer runtime.
   [CI hold](../../GLOSSARY.md) between review rounds are
   [M13 pipeline economy](../M13-pipeline-economy/README.md).
 
-### Future
-
-- **Delegated merge.** Letting a converged drive arm the forge's auto-merge
-  for the exact head it certified relaxes "a human merges", so it waits on
-  its own decision; it is open work in the [roadmap](../../ROADMAP.md).
+**Delegated merge.** The GitHub adapter supports the dispatcher merging a
+certified head under a default-branch policy through a
+dedicated GitHub App. See the [configuration](../../plugin/CONFIGURATION.md#delegated-merge)
+and [decision](../../docs/adr/ADR-0030-delegate-merges-at-the-certified-head.md).

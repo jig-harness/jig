@@ -12,6 +12,7 @@
  * the deadline and the preflight's answers (preflight.ts), is built here
  * once per tick.
  */
+import { applyDelegatedMerge } from "./tick-merge.ts";
 import { standingWeightsKeys } from "./failure-notices.ts";
 import { serialUndecided } from "./serial-pickups.ts";
 import type { Contention } from "./contention.ts";
@@ -197,6 +198,7 @@ export async function actObserved(
   await hooks.guard("steward", () =>
     applyStewardRecords(apply, observation, undecided),
   );
+  await hooks.guard("merge", () => applyDelegatedMerge(context, observation));
   const book = bookOf(context, repo.slug, report);
   await endOwnClaims(ctx, report, {
     claims,

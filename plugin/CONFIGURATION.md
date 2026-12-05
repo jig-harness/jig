@@ -285,8 +285,9 @@ is a complete example.
 How agents open and stack pull requests. `do-item` applies it through
 `scripts/pr-plan.ts` when it opens a pull request; `drive-pr` applies
 `mark_ready` as a drive runs, and `drive-pr`, `fix-ci`, `resolve-conflicts`
-and `do-item` apply `commit_prefix` before they push. Merging is not
-configurable: a person merges.
+and `do-item` apply `commit_prefix` before they push. A person merges by
+default. The dispatcher can merge an eligible pull request under a repository’s
+[delegated merge policy](#delegated-merge).
 Without the section the policy is: one pull request
 per change against the integration branch, branch named `{key_lower}-{slug}`,
 opened as a draft, marked Ready after the first review round, closing its
@@ -313,6 +314,60 @@ issue on merge, merged by a human.
 Before opening, `pr-plan.ts` warns when a merge commit brings in commits from
 a parent outside the planned base, naming those commits. Merges of the base
 produce no warning. A failed history or configured catalog read stops planning.
+
+### Delegated merge
+
+`pull_requests.merge` is absent by default. The dispatcher reads it from
+the forge's current default branch. The policy admits only pull requests
+from that repository into that branch. Invalid configuration, missing
+evidence, or an ineligible merge identity leaves the pull request for a
+person.
+
+| Field | Type | When absent | What it does |
+|-------|------|-------------|--------------|
+| `pull_requests.merge.identity.app_id` | positive integer | Delegation disabled | Identifies a dedicated GitHub App with Contents and Pull requests write and Checks read. The App must have no protection bypass |
+| `pull_requests.merge.identity.installation_id` | positive integer | Delegation disabled | Identifies the App installation. It must select exactly the target repository |
+| `pull_requests.merge.protected_paths` | list of path globs | None | Refuses additional reviewer prompts or configuration, protection definitions, and other paths across all classes |
+| `pull_requests.merge.classes` | ordered list | Delegation disabled | Uses the first class whose selectors match. A refusal in that class leaves the merge to a person |
+
+A host operator supplies the App's private key at
+`$JIG_HOME/merge-apps/<owner>/<repo>/<app_id>.pem` with file mode `0600`. Use lowercase owner and repository names. Keep that
+credential outside tracked repositories. The host's forge read account
+must be able to inspect the protection rules that apply to the default
+branch, including bypass actors. The dispatcher refuses if it cannot verify
+the App and the rules. Only the App makes the merge request.
+
+| Class field | Type | When absent | What it does |
+|-------------|------|-------------|--------------|
+| `name` | string | Required | Identifies the class in the merge record |
+| `commits` | list of Conventional Commit type or type(scope) selectors | Any commit type | Every commit subject must match a selector. A type alone allows any scope |
+| `authors` | list of logins or selectors | Any author | Selects listed logins, `own` for repository members, owners or collaborators, and `trusted-automation` for trusted automation |
+| `paths` | list of path globs | Any path allowed by the remaining rules | Every changed path must match, including both names of a rename |
+| `max_size` | `xs`, `small`, `medium`, `large`, `xl` | Required | Largest linked tracker size the class admits |
+| `max_changed_lines` | positive integer | Required | Greatest additions plus deletions allowed when no tracker size is present |
+| `refuse_labels` | list of labels | None | Refuses labels on the pull request or its linked tracker item |
+| `refuse_paths` | list of path globs | None | Refuses a matching changed path |
+| `required_checks` | list of check names | Required | Names checks that must pass on the certified head along with the forge and `ci.required_checks` requirements |
+| `reviewer_check` | check name | Required | Requires the named completed, successful check on the certified head from the default branch's `review.reviewer_app` |
+| `method` | `squash`, `merge`, `rebase` | `squash` | Chooses the forge merge method |
+
+A drive must have converged on the current head, with every review thread
+resolved. The dispatcher refuses changes to its own merge policy, other
+repository policy or review configuration, or code-owner and protection
+definitions. A change confined to the `dispatch` section of
+`.config/jig.yaml` can qualify. Changes to GitHub workflow definitions
+require a class that explicitly selects the trusted automation author and
+matching path globs rooted at `.github/workflows/`. The dispatcher also respects hold and CI-hold labels.
+`jig:merge-hold` stops a single pull request (using
+`dispatch.labels.prefix`). Create `$JIG_HOME/merge.pause` to stop merges
+on that host. The dispatcher reads the stop on each tick.
+
+The dispatcher sends the certified commit ID with the merge request so the
+forge refuses a head that has moved. The merge record names the class,
+head, checks and certificate. With labels enabled, `jig:auto-merged`
+records the outcome using the repository's label prefix. Ordinary
+post-merge follow-up still applies. [ADR-0030](https://github.com/jig-harness/jig/blob/main/docs/adr/ADR-0030-delegate-merges-at-the-certified-head.md)
+records the decision.
 
 ### Trusted automation
 
@@ -2154,8 +2209,8 @@ re-drive its pull request or wait for a person. A drive that stops where the
 dispatcher re-arms it reads `jig:stale` (the dispatcher re-drives or re-arms
 it), never `jig:driving`, which a live drive alone backs.
 
-`jig:ready` is the merge signal: a person merges a pull request that carries
-it. The dispatcher's tick grants it to a managed open pull request from
+`jig:ready` signals readiness for a person to merge. Delegated merge
+requires its own evidence on the certified head. The dispatcher's tick grants it to a managed open pull request from
 facts read on its head, whatever route finished it (a converged drive, or
 work finished by hand): no conflict with the base, every required check
 green (required as the base branch's protection and rulesets say, or as
@@ -3341,6 +3396,23 @@ pull_requests:
     - login: renovate[bot]
       update_types: [patch, minor, pin, lockfile]
     - dependabot[bot]
+  merge:                                 # opt in on the default branch after provisioning the merge App
+    identity:
+      app_id: 12345
+      installation_id: 67890
+    protected_paths: ["review/**"]
+    classes:
+      - name: small-fixes
+        commits: [fix]
+        authors: [own]
+        paths: ["src/**"]
+        max_size: small
+        max_changed_lines: 200
+        refuse_labels: [security, manual-ops, hitl]
+        refuse_paths: ["src/migrations/**"]
+        required_checks: [gates]
+        reviewer_check: AI review
+        method: squash
 drive:
   validation_plan_command: "<your plan command>"   # changed files on stdin, JSON plan on stdout
   load_guard_command: "<your load-guard command>"  # returns once the machine can take heavy checks

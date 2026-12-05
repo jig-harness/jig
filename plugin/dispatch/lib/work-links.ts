@@ -380,6 +380,21 @@ function itemsOfPr(
   return { items: found, complete: true };
 }
 
+/** The tracker items whose facets a delegated merge must read, including explicit non-closing references. */
+export function mergeItemKeys(
+  pr: PrLinkText,
+  rules: LinkRules,
+): string[] | null {
+  const { items, complete } = itemsOfPr(pr, rules);
+  if (!complete) return null;
+  const { keys, issueRepository, repository } = rules;
+  const ownIssues =
+    !keys.sharesPullRequestNumbers ||
+    (issueRepository !== null && sameRepository(issueRepository, repository));
+  const refs = ownIssues ? descriptionKeys(pr.body, keys, "refs?") : [];
+  return [...new Set([...items, ...refs])];
+}
+
 /** The links between one repository's open pull requests (`prs`, every one the read held) and its items. */
 export function workLinks(
   prs: readonly PrLinkText[],

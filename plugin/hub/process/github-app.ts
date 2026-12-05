@@ -12,7 +12,7 @@
  * in a cost ledger, both in the hub's database directory, which the
  * hub's container mounts read-write.
  */
-import { createPrivateKey, type KeyObject, sign } from "node:crypto";
+import { createPrivateKey, type KeyObject } from "node:crypto";
 import { lstatSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { attempt, failed, ok, type Outcome } from "../../shared/outcome.ts";
@@ -22,6 +22,7 @@ import {
 } from "../../shared/outbound/budget-governor.ts";
 import { sqliteBudgetStore } from "../../shared/outbound/budget.ts";
 import { outboundFailure } from "../../shared/outbound/failure.ts";
+import { appJwt } from "../../shared/outbound/github-app-jwt.ts";
 import { githubFetchTransport } from "../../shared/outbound/github-fetch.ts";
 import { type CallRecord, recordCall } from "../../shared/outbound/ledger.ts";
 import { isRecord } from "../../shared/guards.ts";
@@ -42,27 +43,7 @@ const API = "https://api.github.com";
 /** The budget store and cost ledger file, in the database directory. */
 const BUDGET_FILE = "outbound.sqlite";
 
-const base64url = (text: string | Buffer) =>
-  Buffer.from(text).toString("base64url");
-
-/** The App's JWT at `nowMs`: issued a minute back, expiring 9 minutes on. */
-export function appJwt(appId: number, key: KeyObject, nowMs: number): string {
-  const nowSec = Math.floor(nowMs / 1000);
-  const header = base64url(JSON.stringify({ alg: "RS256", typ: "JWT" }));
-  const claims = base64url(
-    JSON.stringify({
-      iat: nowSec - 60,
-      exp: nowSec + 9 * 60,
-      iss: String(appId),
-    }),
-  );
-  const signature = sign(
-    "RSA-SHA256",
-    Buffer.from(`${header}.${claims}`),
-    key,
-  ).toString("base64url");
-  return `${header}.${claims}.${signature}`;
-}
+export { appJwt } from "../../shared/outbound/github-app-jwt.ts";
 
 /** Reads the App's private key, refusing a file another user can read. */
 function readAppKey(

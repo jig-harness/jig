@@ -747,28 +747,14 @@ team on several hosts. The hub brings the line to a team's chat. Then come
 work that arrives complete, reviews that catch what gates cannot, doctrine,
 measurement and tooling for the developer machine.
 
-### 9. Delegated merge (`pull_requests.merge: auto-on-converged`)
+### 9. Harden delegated merge
 
-Lets a converged drive arm the forge's auto-merge for the exact head it
-certified. It relaxes "a human merges", so the doctrine change is approved on
-its own. It waits on item 40, because delegating the merge to a pass whose
-pushes and merges are not enforced widens the gap item 40 closes: a pass
-that pushes past a person's hold or runs a merge command itself. Before it
-ships, the design must guarantee that:
-
-- the delegation and the merge method are read only from sources the pull
-  request cannot change, fetched fresh at the moment of the decision, and the
-  integration branch is resolved independently of the pull request's own
-  `repository.base_branch`;
-- revoking the delegation, or any condition that refuses it, withdraws an
-  auto-merge an earlier run armed, whatever the policy then says;
-- `drive.ts` leaves the decision to the helper instead of gating on the pull
-  request's own copy of the policy;
-- an armed auto-merge is bound to the certified head and cannot arm before the
-  reviewers summoned by Ready have reported;
-- the doctrine (M7 invariant, the human-in-the-loop registry's Merge row, the
-  maturity criteria) changes in the same pull request, in the direction the
-  decision picks.
+The remaining work depends on the [pass trust boundary](#40-the-pass-trust-boundary-as-mechanisms).
+Bind delegation and its merge method to sources protected independently of
+the pull request. Enforce the holds and protection rules at the forge even
+when a pass tries to invoke its own push or merge. Settle the role of merge
+labels in the hardened design. The narrow certified-head policy is recorded
+in [ADR-0030](../docs/adr/ADR-0030-delegate-merges-at-the-certified-head.md).
 
 ### 60. A reference reviewer for pull requests
 

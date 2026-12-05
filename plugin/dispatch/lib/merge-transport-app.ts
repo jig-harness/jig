@@ -1,0 +1,302 @@
+/** Resolve the dedicated GitHub App and mint a token restricted to this repository. */
+import { createPrivateKey, type KeyObject } from "node:crypto";
+import { lstatSync } from "node:fs";
+import { join } from "node:path";
+import { jigHome } from "../../shared/config-layers.ts";
+import { isRecord } from "../../shared/guards.ts";
+import { readHostLocalFile } from "../../shared/host-local-file.ts";
+import { ok } from "../../shared/outcome.ts";
+import {
+  credentialKey,
+  defaultGovernor,
+} from "../../shared/outbound/budget.ts";
+import type { BudgetGovernor } from "../../shared/outbound/budget-governor.ts";
+import {
+  outboundFailure,
+  type FailureClass,
+} from "../../shared/outbound/failure.ts";
+import { appJwt } from "../../shared/outbound/github-app-jwt.ts";
+import { installationOwner } from "../../shared/outbound/github-credential.ts";
+import {
+  type Called,
+  type GitHubCall,
+  githubFetchTransport,
+  type RestRequest,
+} from "../../shared/outbound/github-fetch.ts";
+import { type CallRecord, recordCall } from "../../shared/outbound/ledger.ts";
+import { currentMs, parseMs } from "../../shared/time.ts";
+import type { MergeIdentity } from "./merge-policy.ts";
+
+type AppTransport = ReturnType<typeof githubFetchTransport>;
+
+export interface AppDependencies {
+  readKey: (slug: string, appId: number) => Called<KeyObject>;
+  fetch: (url: string, init: RequestInit) => Promise<Response>;
+  governor: BudgetGovernor;
+  record: (call: CallRecord) => void;
+  now: () => number;
+}
+
+export const refused = (
+  code: FailureClass,
+  reason: string,
+  sent = false,
+): { ok: false; failure: ReturnType<typeof outboundFailure> } => ({
+  ok: false,
+  failure: outboundFailure(code, reason, { sent }),
+});
+
+/** Keep a platform or crypto error code without copying a message that might contain key material. */
+function errorCode(error: unknown): string | null {
+  const code = isRecord(error) ? error.code : null;
+  return typeof code === "string" && /^[A-Z][A-Z_0-9]{1,63}$/.test(code)
+    ? code
+    : null;
+}
+
+function readKey(slug: string, appId: number): Called<KeyObject> {
+  const path = join(
+    jigHome(),
+    "merge-apps",
+    slug.toLowerCase(),
+    `${appId}.pem`,
+  );
+  let stat: ReturnType<typeof lstatSync>;
+  try {
+    stat = lstatSync(path);
+  } catch (error) {
+    const code = errorCode(error);
+    return refused(
+      "unauthorized",
+      code === "ENOENT"
+        ? "the repository's merge App has no key installed on this host"
+        : `the repository's merge App key could not be inspected${code === null ? "" : ` (${code})`}`,
+    );
+  }
+  if (!stat.isFile() || (stat.mode & 0o777) !== 0o600)
+    return refused(
+      "unauthorized",
+      "the merge App key must be a regular file with mode 0600",
+    );
+  const file = readHostLocalFile(path);
+  if (!file.ok) return refused("unauthorized", file.failure.reason);
+  if (file.value === null)
+    return refused(
+      "unauthorized",
+      "the repository's merge App has no key installed on this host",
+    );
+  try {
+    const key = createPrivateKey(file.value.text);
+    return key.asymmetricKeyType === "rsa"
+      ? ok(key)
+      : refused("unauthorized", "the merge App needs an RSA private key");
+  } catch (error) {
+    const code = errorCode(error);
+    return refused(
+      "unauthorized",
+      `the merge App key is not a readable PEM private key${code === null ? "" : ` (${code})`}`,
+    );
+  }
+}
+
+export function productionAppDependencies(): AppDependencies {
+  return {
+    readKey,
+    fetch: (url, init) => fetch(url, { ...init, redirect: "error" }),
+    governor: defaultGovernor(),
+    record: recordCall,
+    now: currentMs,
+  };
+}
+
+async function readObject(
+  transport: AppTransport,
+  request: RestRequest,
+): Promise<Called<Record<string, unknown>>> {
+  const answer = await transport.rest(request);
+  if (!answer.ok) return answer;
+  try {
+    const body: unknown = JSON.parse(answer.value.body);
+    if (isRecord(body)) return ok(body);
+  } catch {
+    // Invalid credential responses can contain secrets. Report only the error class.
+  }
+  return refused("invalid", "GitHub returned an unreadable merge App answer");
+}
+
+const PERMISSIONS = {
+  contents: "write",
+  pull_requests: "write",
+  checks: "read",
+};
+const METADATA_ONLY = { metadata: "read" };
+
+function limitedPermissions(
+  value: unknown,
+  required: Readonly<Record<string, string>> = PERMISSIONS,
+): boolean {
+  const allowed: Readonly<Record<string, string>> = {
+    ...required,
+    ...METADATA_ONLY,
+  };
+  return (
+    isRecord(value) &&
+    Object.entries(required).every(
+      ([name, access]) => value[name] === access,
+    ) &&
+    Object.entries(value).every(
+      ([name, access]) =>
+        Object.hasOwn(allowed, name) && allowed[name] === access,
+    )
+  );
+}
+
+async function mint(
+  app: AppTransport,
+  installationId: number,
+  call: GitHubCall,
+  deps: AppDependencies,
+  repositoryId?: number,
+): Promise<Called<AppTransport>> {
+  const required = repositoryId === undefined ? METADATA_ONLY : PERMISSIONS;
+  const minted = await readObject(app, {
+    ...call,
+    path: `app/installations/${installationId}/access_tokens`,
+    operation:
+      repositoryId === undefined
+        ? "dispatch.merge-app.inventory-token"
+        : "dispatch.merge-app.token",
+    method: "POST",
+    body: {
+      permissions: required,
+      ...(repositoryId === undefined ? {} : { repository_ids: [repositoryId] }),
+    },
+  });
+  if (!minted.ok) return minted;
+  const { token, expires_at, permissions } = minted.value;
+  if (
+    typeof token !== "string" ||
+    !/^ghs_[A-Za-z0-9_.-]+$/.test(token) ||
+    typeof expires_at !== "string" ||
+    !(parseMs(expires_at) > deps.now()) ||
+    !limitedPermissions(permissions, required)
+  )
+    return refused(
+      "unauthorized",
+      "GitHub did not issue an installation token with the requested permissions",
+    );
+  return ok(
+    githubFetchTransport({
+      fetch: deps.fetch,
+      governor: deps.governor,
+      record: deps.record,
+      now: deps.now,
+      credential: credentialKey("github", token),
+      quotaOwner: installationOwner("github.com", installationId),
+      token: () => token,
+    }),
+  );
+}
+
+/** A read-only installation-wide credential proves the App itself is restricted to this repository. */
+async function repositoryOfInstallation(
+  app: AppTransport,
+  installationId: number,
+  slug: string,
+  call: GitHubCall,
+  deps: AppDependencies,
+): Promise<Called<number>> {
+  const readOnly = await mint(app, installationId, call, deps);
+  if (!readOnly.ok) return readOnly;
+  const inventory = await readObject(readOnly.value, {
+    ...call,
+    path: "installation/repositories?per_page=2",
+    operation: "dispatch.merge-app.repositories",
+  });
+  if (!inventory.ok) return inventory;
+  const { total_count: total, repositories } = inventory.value;
+  if (total !== 1 || !Array.isArray(repositories) || repositories.length !== 1)
+    return refused(
+      "unauthorized",
+      "the merge App installation must select exactly this repository",
+    );
+  const repository: unknown = repositories[0];
+  return isRecord(repository) &&
+    typeof repository.full_name === "string" &&
+    repository.full_name.toLowerCase() === slug.toLowerCase() &&
+    typeof repository.id === "number" &&
+    Number.isSafeInteger(repository.id) &&
+    repository.id > 0
+    ? ok(repository.id)
+    : refused(
+        "unauthorized",
+        "the merge App installation must select exactly this repository",
+      );
+}
+
+interface AppInstallation {
+  login: string;
+  transport: AppTransport;
+}
+
+/** Find the configured installation using the App's JWT, then obtain a repository-scoped token. */
+export async function mergeApp(
+  slug: string,
+  identity: MergeIdentity,
+  call: GitHubCall,
+  deps: AppDependencies,
+): Promise<Called<AppInstallation>> {
+  const key = deps.readKey(slug, identity.appId);
+  if (!key.ok) return key;
+  const shared = {
+    fetch: deps.fetch,
+    governor: deps.governor,
+    record: deps.record,
+    now: deps.now,
+  };
+  const app = githubFetchTransport({
+    ...shared,
+    credential: credentialKey("github", `merge-app:${identity.appId}`),
+    token: () => appJwt(identity.appId, key.value, deps.now()),
+  });
+  const found = await readObject(app, {
+    ...call,
+    path: `repos/${slug}/installation`,
+    operation: "dispatch.merge-app.installation",
+  });
+  if (!found.ok) return found;
+  const installation = found.value;
+  const appSlug = installation.app_slug;
+  if (
+    installation.id !== identity.installationId ||
+    installation.app_id !== identity.appId ||
+    typeof appSlug !== "string" ||
+    !/^[a-z0-9][a-z0-9-]*$/i.test(appSlug) ||
+    installation.repository_selection !== "selected" ||
+    installation.suspended_at !== null ||
+    !limitedPermissions(installation.permissions)
+  )
+    return refused(
+      "unauthorized",
+      "the configured merge App is not an eligible installation of this repository",
+    );
+
+  const exact = await repositoryOfInstallation(
+    app,
+    identity.installationId,
+    slug,
+    call,
+    deps,
+  );
+  if (!exact.ok) return exact;
+  const transport = await mint(
+    app,
+    identity.installationId,
+    call,
+    deps,
+    exact.value,
+  );
+  return transport.ok
+    ? ok({ login: `${appSlug.toLowerCase()}[bot]`, transport: transport.value })
+    : transport;
+}

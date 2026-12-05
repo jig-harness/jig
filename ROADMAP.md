@@ -216,16 +216,13 @@ control plane brings the line to a team's chat. Then come work that arrives
 complete, reviews that catch what checks cannot, practices the modules and
 skills lack, measurement and tooling for the developer machine.
 
-### 9. Delegated merge (`pull_requests.merge: auto-on-converged`)
+### 9. Harden delegated merge
 
-An opt-in setting that lets a converged drive arm the forge's auto-merge for
-the exact commit it certified, for a repository that chooses to delegate the
-merge. The delegation is read only from places the pull request cannot
-change, and withdrawing it withdraws an auto-merge already armed. It waits
-until [the pass trust boundary](#40-the-pass-trust-boundary-as-mechanisms)
-holds, so an agent that may arm a merge has no other way to push or merge.
-Jig itself keeps a person merging
-([ADR-0003](docs/adr/ADR-0003-a-person-merges.md)).
+Bind delegated merge policy to a protected source and enforce the merge
+boundary at the forge, even if a pass tries to push or merge on its own.
+This work depends on the [pass trust boundary](#40-the-pass-trust-boundary-as-mechanisms).
+[ADR-0030](docs/adr/ADR-0030-delegate-merges-at-the-certified-head.md)
+defines the narrow class that can merge at a drive-certified head.
 
 ### 60. A reference reviewer for pull requests
 

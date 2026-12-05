@@ -11,6 +11,7 @@ import {
 } from "../../skills/do-item/scripts/lib/tracker/keys.ts";
 import {
   closingKeys,
+  mergeItemKeys,
   type LinkRules,
   type PrLinkText,
   workLinks,
@@ -462,5 +463,22 @@ describe("the reverse map", () => {
     const links = workLinks([pr({ number: 7 })], TEAM);
     expect(links.itemsOf(7)).toEqual([]);
     expect(links.itemsOf(8)).toBeNull();
+  });
+});
+
+describe("delegated merge tracker evidence", () => {
+  it("includes the issue a pull request references without closing it", () => {
+    const linked = pr({ number: 7, body: "Refs ENG-42" });
+    expect(mergeItemKeys(linked, TEAM)).toEqual(["ENG-42"]);
+    expect(workLinks([linked], TEAM).itemsOf(7)).toEqual([]);
+  });
+
+  it("does not interpret unqualified numbers in the pull request repository as issues in another repository", () => {
+    expect(
+      mergeItemKeys(pr({ number: 7, body: "Refs #42" }), {
+        ...ISSUES,
+        issueRepository: "example-org/other",
+      }),
+    ).toEqual([]);
   });
 });

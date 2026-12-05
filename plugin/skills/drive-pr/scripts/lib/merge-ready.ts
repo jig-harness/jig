@@ -120,6 +120,17 @@ export interface HeadReview {
 
 /** What the forge says of one pull request, at one head. */
 export interface ForgeFacts {
+  /** Pull request identity and diff metadata for the dispatcher's direct merge. */
+  delegated?: {
+    id: string;
+    branch: string;
+    open: boolean;
+    changedFiles: number;
+    body: string;
+    headBranch: string;
+    closing: Array<{ number: number; repository: string }>;
+    closingComplete: boolean;
+  };
   number: number;
   head: string;
   base?: string;

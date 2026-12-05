@@ -5,17 +5,20 @@ status: amended
 description: "Agents open, review and drive Jig's pull requests; only a person merges them"
 lifecycle: permanent
 version: "1.2"
-last_updated: 2026-10-18
+last_updated: 2026-12-05
 owner: maintainers
 decision_date: 2026-10-11
 supersedes: ~
-superseded_by: ~
+superseded_by: docs/adr/ADR-0030-delegate-merges-at-the-certified-head.md
 tags: [adr, pull-requests, hitl]
 ---
 
 # ADR-0003: A person merges every pull request to Jig
 
 **Status:** Approved · **Date:** 2026-10-11 · **Deciders:** Jig's maintainers
+
+[ADR-0030](ADR-0030-delegate-merges-at-the-certified-head.md) supersedes this rule for the
+class of pull requests Jig may delegate. A person merges every other pull request.
 
 ## Context
 

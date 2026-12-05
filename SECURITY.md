@@ -31,11 +31,10 @@ what the configuration names, so the configuration is as sensitive as a
 script.
 
 The plugin installs from `main`. A merge to `main` is a release that
-reaches every machine on its next update, which is why a person merges
-every pull request to Jig
-([ADR-0003](docs/adr/ADR-0003-a-person-merges.md)) and why anything under
-`plugin/` from outside the maintainers is reviewed by the maintainer before
-it ships. A machine that wants fewer surprises pins the plugin to a release
+reaches every machine on its next update. A person merges unless a pull
+request qualifies under [Jig's delegated merge policy](docs/adr/ADR-0030-delegate-merges-at-the-certified-head.md).
+Anything under `plugin/` from outside the maintainers is reviewed by a
+maintainer before it ships. A machine that wants fewer surprises pins the plugin to a release
 tag ([plugin/README.md](plugin/README.md#update-pin-or-remove)); how a
 release reaches a machine in settled steps is part of the
 [roadmap](ROADMAP.md)'s changelog item.

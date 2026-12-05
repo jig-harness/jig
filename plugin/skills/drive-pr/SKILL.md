@@ -27,8 +27,9 @@ opens the PR and arms this drive. Alongside: the repository's own
 continuous-integration (CI) repair procedure for red CI, if it has one, and
 [`/jig:resolve-conflicts`](../resolve-conflicts/SKILL.md) when the
 branch conflicts with its base.
-Downstream: a human merges, then whatever the merge still owes (issue state,
-cleanup, live verification) is the consumer's own follow-up step.
+Downstream: a person merges, or the dispatcher merges under a repository's
+[delegated merge policy](../../CONFIGURATION.md#delegated-merge). The
+consumer's follow-up step settles issue state, cleanup and live verification.
 
 > **Human?** The page for you is [README.md](README.md) — the exit states read
 > as "what you do now", what the drive will never do, how to stop and resume it

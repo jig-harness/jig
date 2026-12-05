@@ -89,6 +89,16 @@ export const FORGE: RecordKind[] = [
       "A dispatching host's claim of one launch of the pull request's drive (a re-arm, a re-drive, an arm or a takeover), and how that launch ended, so no other host dispatching the repository launches it twice.",
   },
   {
+    name: "delegated-merge",
+    medium: "forge",
+    owner: "dispatch/lib/merge-journal.ts",
+    at: "an audit comment on the merged pull request",
+    markers: ["jig-delegated-merge"],
+    version: 0,
+    meaning:
+      "Records the class, head, passing checks and convergence certificate of a delegated merge. A retry recognizes the comment by head and author.",
+  },
+  {
     name: "drive-merge-ready",
     medium: "forge",
     owner: `${DRIVE}lib/announce.ts`,

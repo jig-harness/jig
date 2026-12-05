@@ -74,6 +74,10 @@ export const REPOSITORY_ONLY_FIELDS: readonly string[] = [
   "gc.regenerable_paths",
   // The Ready predicate reads the list from the default branch alone.
   "pull_requests.trusted_automation",
+  "pull_requests.merge.identity.app_id",
+  "pull_requests.merge.identity.installation_id",
+  "pull_requests.merge.protected_paths",
+  "pull_requests.merge.classes",
   // The dispatcher reads its section from the default branch alone.
   "dispatch.identity",
   "dispatch.states",

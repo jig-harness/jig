@@ -10,7 +10,7 @@
 
 /** The acts, in the order the dashboard groups them, each with what it asks of a person. */
 export const NEED_ACT_VALUES = {
-  Merge: { meaning: "Merge the pull request: only a person merges." },
+  Merge: { meaning: "Merge the pull request when it waits for a person." },
   Decide: { meaning: "Choose among the options the decision frames." },
   Authorize: {
     meaning:
