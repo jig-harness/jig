@@ -785,6 +785,12 @@ instead, capped by `max_level` like any other choice, and the printed line
 names the effective level and records the off-hours choice and the cap; outside every window the base level
 stands. A person's session never runs at the off-hours level.
 
+Environment settings take precedence over the user file, which takes precedence
+over the repository file for both `off_hours.level` and `off_hours.schedule`.
+A mapping can inherit either field from a lower layer. Setting `off_hours: null`
+clears the whole section from lower layers. A higher layer can then supply its
+own settings, with the default schedule if it supplies only a level.
+
 ```yaml
 autonomy:
   level: unattended
