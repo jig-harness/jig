@@ -194,6 +194,7 @@ import { consumerRoot, readOverlay } from "../../../shared/consumer.ts";
 import { syncPlanBlocks } from "./lib/plan-blocks.ts";
 import { executionPlanBlock } from "./select_execution_issue.ts";
 import { runEntry, UsageError } from "./lib/cli.ts";
+import { startCommand } from "./lib/start-command.ts";
 import { ATTACHMENT_OPERATIONS } from "./lib/attachment-ops.ts";
 import { footprintOperations } from "./lib/footprint-ops.ts";
 import { ownTrackerConfig } from "./lib/tracker/config.ts";
@@ -220,6 +221,7 @@ import { currentMs, isoFromMs } from "../../../shared/time.ts";
 const USAGE = `usage:
   tracker.ts children <issue-key>
   tracker.ts transition <issue-key> <canonical-state>
+  tracker.ts start <issue-key> ... | --stdin  --to <identity|factory> [--no-wait]
   tracker.ts claim <issue-key> [--override-blockers <reason>] [--work-batch]
                    (--override-blockers=<reason> for a reason that begins with --)
   tracker.ts comment <issue-key>   (body on stdin)
@@ -981,6 +983,7 @@ function reportFailure(error: unknown): number {
 export async function main(argv: string[]): Promise<number> {
   try {
     const [name, ...rest] = argv;
+    if (name === "start") return await startCommand(rest, readStdin);
     const op = operationNamed(name);
     if (name === "claim") normalizeClaimOptions(rest);
     const input = inputFile(op, rest);

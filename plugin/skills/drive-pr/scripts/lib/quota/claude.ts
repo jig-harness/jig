@@ -34,25 +34,17 @@
  */
 
 import { randomUUID } from "node:crypto";
-import { statSync } from "node:fs";
-import { homedir } from "node:os";
-import { basename, join } from "node:path";
+import { basename } from "node:path";
 import {
   belongsToWorktree,
   type CandidateScan,
   type DetectOpts,
-  forEachDirEntry,
-  isConfirmedAbsence,
-  MAX_CANDIDATE_FILES_SCANNED,
-  MAX_TRANSCRIPT_READ_BYTES,
   detectionTimeBounds,
-  maxCandidateScanMs,
   type PreparedSpawn,
   type QuotaAdapter,
   type QuotaBlock,
-  readBoundedTail,
+  readBoundedTailInfo,
   reportTruncatedScan,
-  scanBudgetExceeded,
 } from "./types.ts";
 import {
   DATED_RESET_CLAUSE_RE,
@@ -62,13 +54,21 @@ import {
   parseResetClause,
   RESET_CLAUSE_RE,
 } from "./wallclock.ts";
-import { currentMs, parseMs } from "../../../../../shared/time.ts";
+import { parseMs } from "../../../../../shared/time.ts";
 import {
   isWallRecord,
   mayHoldWall,
   onProviderAccount,
   providerBlockOf,
 } from "./provider.ts";
+import {
+  afterStartup,
+  isWorkLine,
+  markStartup,
+  signInBlockOf,
+  workLineOfThisPass,
+} from "./sign-in.ts";
+import { candidateFiles, withSessionFiles } from "./claude-transcripts.ts";
 
 // The measured notice (this file's header comment) is a SELF-CONTAINED text
 // block — the phrase, then the reset clause, and nothing else. Every earlier
@@ -153,187 +153,6 @@ function recognisedNotice(
       best = notice;
   }
   return best;
-}
-
-/** What reading one session's transcripts by name found. */
-interface SessionLookup {
-  /** Its transcripts changed since the pass started. */
-  files: string[];
-  /** The subset of `files` the lookup found by name. */
-  own: ReadonlySet<string>;
-  /**
-   * Whether the session's own transcript was found and every listing and
-   * file stat in the lookup completed within its bounds, and no file is
-   * larger than the tail the detection reads: then the walk's truncation
-   * hides nothing of this pass. The detection loop still clears it when a
-   * file it reads from `own` fails to read.
-   */
-  read: boolean;
-}
-
-/**
- * The wall-clock bound of the by-name lookup, in milliseconds: its own
- * dial (`DRIVE_PR_QUOTA_MAX_LOOKUP_MS`), apart from the walk's, since the
- * lookup is the cheaper read that must still finish when the walk does not.
- */
-function maxLookupMs(): number {
-  const raw = Number(process.env.DRIVE_PR_QUOTA_MAX_LOOKUP_MS);
-  return Number.isFinite(raw) &&
-    raw >= 0 &&
-    process.env.DRIVE_PR_QUOTA_MAX_LOOKUP_MS !== ""
-    ? raw
-    : 5000;
-}
-
-/**
- * The transcripts of session `sessionId` changed since `sinceMs`, read
- * without walking the tree: `<project>/<sessionId>.jsonl` and the subagent
- * transcripts under `<project>/<sessionId>/subagents/`, for every project
- * directory. Only the top level is listed and the entry and time budgets
- * of the walk bound it. The file name only narrows where to look: every
- * record read is still matched on its own `sessionId`. A file that vanished
- * is absent; any other failure to read one, a bound reached or a file
- * larger than the detection's tail leaves the lookup incomplete.
- */
-function sessionFiles(sessionId: string, sinceMs: number): SessionLookup {
-  // A session id names a file; one that could name a path is not read.
-  if (!/^[A-Za-z0-9_-]+$/.test(sessionId))
-    return { files: [], own: new Set(), read: false };
-  const root = projectsRoot();
-  const files: string[] = [];
-  let found = false;
-  let complete = true;
-  let scanned = 0;
-  const deadlineAt = currentMs() + maxLookupMs();
-  const exceeded = (): boolean => {
-    if (
-      scanBudgetExceeded(
-        scanned,
-        MAX_CANDIDATE_FILES_SCANNED,
-        deadlineAt,
-        currentMs(),
-      )
-    ) {
-      complete = false;
-      return true;
-    }
-    scanned++;
-    return false;
-  };
-  // Whether `path` exists, with any failure but a confirmed absence
-  // leaving the lookup incomplete.
-  const present = (path: string): boolean => {
-    try {
-      statSync(path);
-      return true;
-    } catch (err) {
-      if (!isConfirmedAbsence(err)) complete = false;
-      return false;
-    }
-  };
-  const keep = (path: string): void => {
-    try {
-      const st = statSync(path);
-      if (st.mtimeMs >= sinceMs) {
-        files.push(path);
-        if (st.size > MAX_TRANSCRIPT_READ_BYTES) complete = false;
-      }
-    } catch (err) {
-      if (!isConfirmedAbsence(err)) complete = false;
-    }
-  };
-  const listed = forEachDirEntry(root, (project) => {
-    if (exceeded()) return false;
-    if (!project.isDirectory()) return true;
-    const dir = join(root, project.name);
-    const transcript = join(dir, `${sessionId}.jsonl`);
-    if (present(transcript)) {
-      found = true;
-      keep(transcript);
-    }
-    const subagents = join(dir, sessionId, "subagents");
-    if (!present(subagents)) return true;
-    const all = forEachDirEntry(subagents, (entry) => {
-      if (exceeded()) return false;
-      if (!entry.isDirectory() && entry.name.endsWith(".jsonl"))
-        keep(join(subagents, entry.name));
-      return true;
-    });
-    if (!all) complete = false;
-    return true;
-  });
-  return { files, own: new Set(files), read: found && listed && complete };
-}
-
-/**
- * Where Claude Code keeps transcripts. Overridable so the tests can point at a
- * fixture tree without writing to a developer's real one.
- */
-function projectsRoot(): string {
-  const override = process.env.DRIVE_PR_CLAUDE_PROJECTS_DIR;
-  if (override !== undefined && override !== "") return override;
-  // `CLAUDE_CONFIG_DIR` relocates Claude Code's own state directory — an
-  // execution service may provision it per slot outside the worktree (for
-  // example `CLAUDE_CONFIG_DIR=/srv/agents/<slot>/claude`). See the Codex
-  // adapter's identical `CODEX_HOME` handling.
-  const configDir = process.env.CLAUDE_CONFIG_DIR;
-  return configDir !== undefined && configDir !== ""
-    ? join(configDir, "projects")
-    : join(homedir(), ".claude", "projects");
-}
-
-/**
- * Files are found by MTIME and confirmed by CONTENT, never by the directory
- * name. Claude Code derives a project directory from the cwd by a punctuation
- * substitution it has changed before and does not document; a driver that
- * computed that slug would silently stop finding evidence the day it changes,
- * and silently-stops-detecting is the failure mode this module is here to
- * remove. The mtime filter keeps the scan small; the `cwd` field inside the
- * record is what actually binds evidence to this worktree.
- */
-function candidateFiles(sinceMs: number): CandidateScan {
-  const root = projectsRoot();
-  const out: string[] = [];
-  let scanned = 0;
-  let truncated = false;
-  let budgetExhausted = false;
-  const deadlineAt = currentMs() + maxCandidateScanMs();
-  // root/project/session/subagents/file is the deepest supported layout.
-  // Every directory entry shares the aggregate count and time budgets.
-  const MAX_DIRECTORY_DEPTH = 3;
-  const walk = (dir: string, depth: number): void => {
-    const complete = forEachDirEntry(dir, (entry) => {
-      if (
-        scanBudgetExceeded(
-          scanned,
-          MAX_CANDIDATE_FILES_SCANNED,
-          deadlineAt,
-          currentMs(),
-        )
-      ) {
-        truncated = true;
-        budgetExhausted = true;
-        return false;
-      }
-      scanned++;
-      const path = join(dir, entry.name);
-      if (entry.isDirectory()) {
-        if (depth < MAX_DIRECTORY_DEPTH) walk(path, depth + 1);
-      } else if (depth > 0 && entry.name.endsWith(".jsonl")) {
-        try {
-          if (statSync(path).mtimeMs >= sinceMs) out.push(path);
-        } catch (err) {
-          // A vanished file is absent; any other failure makes the snapshot
-          // incomplete, so detection must not mistake the missed file for new.
-          if (!isConfirmedAbsence(err)) truncated = true;
-        }
-      }
-      return !budgetExhausted;
-    });
-    if (!complete) truncated = true;
-  };
-  walk(root, 0);
-  return { files: out, truncated };
 }
 
 /**
@@ -494,25 +313,6 @@ function blockOf(
         ? recognised.join(" · ")
         : "(rate_limit record with no recognised wording)",
     source: path,
-  };
-}
-
-/**
- * `walked`, with the transcripts of `sessionId` read by name when there is
- * one (`sessionFiles`), and whether that lookup read the session whole.
- */
-function withSessionFiles(
-  walked: readonly string[],
-  sessionId: string | null,
-  sinceMs: number,
-): SessionLookup {
-  if (sessionId === null)
-    return { files: [...walked], own: new Set(), read: false };
-  const own = sessionFiles(sessionId, sinceMs);
-  return {
-    files: [...new Set([...own.files, ...walked])],
-    own: own.own,
-    read: own.read,
   };
 }
 
@@ -864,18 +664,59 @@ export const claudeAdapter: QuotaAdapter = {
         continue;
       }
       let body: string;
+      let tailFromStart: boolean;
       try {
-        body = readBoundedTail(path);
+        const tail = readBoundedTailInfo(path);
+        body = tail.text;
+        tailFromStart = tail.fromStart;
       } catch {
         if (lookup.own.has(path)) ownReadFailed = true;
         continue;
       }
       // Cheap reject before parsing tens of thousands of JSON lines: a
       // transcript with no rate-limit record anywhere cannot contribute one.
-      if (!mayHoldWall(body, provider)) continue;
+      if (!mayHoldWall(body)) continue;
 
+      // A refused sign-in counts only before the pass's first model turn.
+      // Two reads of the transcript cannot establish "before": a tail that
+      // begins mid-file (`readBoundedTailInfo`'s cap) cannot show the turns
+      // the beginning held, and a deliberately resumed session's file
+      // carries the earlier invocation's turns before this pass's spawn
+      // (`workLineOfThisPass` names which turns count). Both read as after
+      // the startup — the direction that never releases a repair pass
+      // uncharged, or skips its settleMerge, on evidence it cannot see.
+      let worked = afterStartup(path) || !tailFromStart;
       for (const line of body.split("\n")) {
-        if (!mayHoldWall(line, provider)) continue;
+        const workedBefore = worked;
+        worked ||= isWorkLine(line) && workLineOfThisPass(line, sinceFloorMs);
+        // A startup refusal this file already selected is evidence only
+        // while this pass never ran a model turn after it: a retry that
+        // succeeds makes the earlier refusal stale, and a pass that then
+        // works and stops for an unrelated reason is an ordinary failed
+        // pass whose stop settles what it left — not a sign-in park that
+        // releases a repair uncharged while the tree may have changed. The
+        // startup reading is therefore settled over the whole transcript,
+        // not at the position the scan had reached when the refusal record
+        // passed: `worked` turning true drops a refusal block this same file
+        // selected while the pass still read as un-started. Same file only —
+        // a work line in another transcript does not prove THIS pass
+        // progressed (a human's concurrent session writes those after the
+        // floor too) — and a wall the refusal had already shadowed in the
+        // newest-wins comparison goes with it: the miss degrades to an
+        // ordinary pass failure, the fail-closed direction every
+        // attribution check in this file takes.
+        if (
+          worked &&
+          !workedBefore &&
+          best !== null &&
+          best.window === "unauthorized" &&
+          bestPath === path
+        ) {
+          best = null;
+          bestAt = -1;
+          bestPath = "";
+        }
+        if (!mayHoldWall(line)) continue;
         let record: Record<string, unknown>;
         try {
           const parsed: unknown = JSON.parse(line);
@@ -898,7 +739,7 @@ export const claudeAdapter: QuotaAdapter = {
         // any record that merely reuses the `rate_limit` error string for an
         // unrelated reason becomes authoritative account telemetry — able to
         // manufacture a sleep/QUOTA_PARKED for an unrelated pass failure.
-        if (!isWallRecord(record, provider)) continue;
+        if (!isWallRecord(record, provider, !worked)) continue;
         if (!belongsToWorktree(record.cwd, opts.cwd)) continue;
         const ts =
           typeof record.timestamp === "string"
@@ -947,9 +788,12 @@ export const claudeAdapter: QuotaAdapter = {
 
         bestAt = ts;
         bestPath = path;
-        best =
-          providerBlockOf(record, ts, path, claudeVendor, provider) ??
-          blockOf(record, ts, path);
+        best = markStartup(
+          providerBlockOf(record, ts, path, claudeVendor, provider, !worked) ??
+            (worked ? null : signInBlockOf(record, ts, path, claudeVendor)) ??
+            blockOf(record, ts, path),
+          worked,
+        );
       }
     }
     if (best === null && rejectedBySession > 0) {
