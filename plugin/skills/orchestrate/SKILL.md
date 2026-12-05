@@ -209,8 +209,19 @@ handoff has no plan keeper.
 
 After approval, send the first wave to a fresh filing session using
 `/jig:file-issue`. Each issue carries the decisions in its body: its pickup
-session sees nothing else. Start the issues through the dispatcher, using
-the configured mechanism and identity established in step 6.
+session sees nothing else. On a host with a dispatcher, start the approved
+keys from the repository root with the tracker identity established in
+step 6. Use `factory` for the repository's factory identity. The tracker
+credential must belong to a person allowed to start work in that
+repository. Run the command in the foreground and allow up to six minutes
+per item for the tracker's creation window and requests.
+
+```bash
+bun "${CLAUDE_SKILL_DIR}/../do-item/scripts/tracker.ts" start "<KEY>" "<KEY>" --to "<identity>"
+```
+
+Read each item's result. A refusal of one item leaves the other results
+usable.
 Where the host has no dispatcher, use its configured work-start procedure
 (a single issue's pickup belongs to `/jig:do-item`); if none is configured,
 ask the person how to start the filed issues. Record what actually started.
