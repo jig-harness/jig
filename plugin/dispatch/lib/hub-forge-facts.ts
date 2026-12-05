@@ -99,35 +99,40 @@ export function heldComments(held: HubHeld): Record<string, unknown>[] | null {
   const out: Record<string, unknown>[] = [];
   for (const [name, entry] of Object.entries(held.facts)) {
     if (!name.startsWith("comment:") || entry.value === null) continue;
-    const id = Number(name.slice("comment:".length));
-    const comment = entry.value;
-    if (
-      !Number.isSafeInteger(id) ||
-      id <= 0 ||
-      !isRecord(comment) ||
-      typeof comment.body !== "string" ||
-      !("url" in comment)
-    )
-      return null;
-    if (vouchedDifferently(comment)) return null;
-    const strings: Record<string, string> = {};
-    for (const [from, to] of [
-      ["association", "author_association"],
-      ["createdAt", "created_at"],
-      ["updatedAt", "updated_at"],
-      ["url", "html_url"],
-      ["body", "body"],
-    ] as const) {
-      const value = text(comment[from]);
-      if (value !== null) strings[to] = value;
-    }
-    out.push({
-      id,
-      user: { login: text(comment.author) ?? "ghost" },
-      ...strings,
-    });
+    const comment = listedComment(name, entry.value);
+    if (comment === null) return null;
+    out.push(comment);
   }
   return out.sort((a, b) => (a.id as number) - (b.id as number));
+}
+
+/** One held comment (`comment:<id>`) in the comment listing's shape; null when it is not served (`heldComments`). */
+function listedComment(
+  name: string,
+  comment: unknown,
+): Record<string, unknown> | null {
+  const id = Number(name.slice("comment:".length));
+  if (
+    !Number.isSafeInteger(id) ||
+    id <= 0 ||
+    !isRecord(comment) ||
+    typeof comment.body !== "string" ||
+    !("url" in comment) ||
+    vouchedDifferently(comment)
+  )
+    return null;
+  const strings: Record<string, string> = {};
+  for (const [from, to] of [
+    ["association", "author_association"],
+    ["createdAt", "created_at"],
+    ["updatedAt", "updated_at"],
+    ["url", "html_url"],
+    ["body", "body"],
+  ] as const) {
+    const value = text(comment[from]);
+    if (value !== null) strings[to] = value;
+  }
+  return { id, user: { login: text(comment.author) ?? "ghost" }, ...strings };
 }
 
 const CHECK_CONCLUSION = (value: unknown): string | null =>
