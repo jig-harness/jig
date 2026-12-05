@@ -453,7 +453,8 @@ test.each(["facts", "threads"])(
                 body = {
                   state: "open",
                   labels: [{ name: "drive" }],
-                  updated_at: isoFromMs(START),
+                  updated_at: isoFromMs(capped ? START : ports.clock.now()),
+                  draft: false,
                   head: { sha: "a".repeat(40) },
                 };
               } else if (request.path.includes("/check-runs?")) {
@@ -508,7 +509,7 @@ test.each(["facts", "threads"])(
       const mark = () =>
         put([
           {
-            ...pull(1, false),
+            ...pull(1, true, START + 1),
             target,
             mark: true,
             driveLabel: { value: true, version: START },

@@ -26,6 +26,7 @@ import { isChangeKind, movedKinds } from "../core/change-kinds.ts";
 import type { JsonValue } from "../core/operations.ts";
 import {
   type FactWrite,
+  PULL_READ_INCOMPLETE,
   type TargetKind,
   type TargetWrite,
   writeWorld,
@@ -787,7 +788,15 @@ function settleTarget(
   statements.swept?.run();
   // Any accepted write stamps the target, moved or not: the sweep spares it.
   if (flagged || written || changed.length > 0) statements.copied.run();
-  const behind = stale && readAt !== null;
+  // A fixed-cap read waits for a new delivery or sweep even when its
+  // header is stale. Keep any mark a separate write has already made.
+  const behind =
+    stale &&
+    readAt !== null &&
+    !write.facts.some(
+      ({ fact, value }) =>
+        fact === PULL_READ_INCOMPLETE && typeof value === "string",
+    );
   if (write.mark === true || conflict || behind) statements.mark.run();
 }
 
