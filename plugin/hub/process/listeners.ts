@@ -28,7 +28,7 @@ import type {
   RequestHandler,
 } from "../core/serving.ts";
 import { runUnit } from "../core/unit.ts";
-import { classifyBunSqlite } from "./sqlite.ts";
+import { classifyBunSqlite, sqliteUnavailable } from "./sqlite.ts";
 
 /** The largest body the webhook listener reads: GitHub's cap on a payload. */
 const WEBHOOK_BODY_LIMIT = 25 * 1024 * 1024;
@@ -218,7 +218,7 @@ function fetchHandler(
         try {
           return await spec.handler(context, received);
         } catch (thrown) {
-          if (classifySqlite(thrown) === "unavailable")
+          if (sqliteUnavailable(classifySqlite(thrown)))
             return failed("unavailable", String(thrown), thrown);
           throw thrown;
         }
@@ -228,7 +228,11 @@ function fetchHandler(
     console.error(
       `jig hub ${spec.name}: ${answered.failure.code}: ${answered.failure.reason}`,
     );
-    if (spec.name === "host" && answered.failure.code === "unavailable")
+    if (
+      spec.name === "host" &&
+      (answered.failure.code === "unavailable" ||
+        answered.failure.code === "busy")
+    )
       return answer(storageUnavailable());
     const late = answered.failure.code === "deadline-passed";
     return answer(

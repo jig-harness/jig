@@ -140,6 +140,37 @@ async function directPlan() {
 }
 
 describe("an enrolled tick's world view", () => {
+  it("resends the same report page after the hub's signed write-conflict delay", async () => {
+    const w = fixture();
+    const attempts: { page: unknown; at: number }[] = [];
+    const retryMs = 250;
+    const hub = signedHub(fromCopy(heldCopy(w)), [SLUG], (page) => {
+      attempts.push({ page, at: performance.now() });
+      if (attempts.length === 1)
+        return {
+          status: 409,
+          body: { error: { code: "report-busy", retryMs } },
+        };
+      const { records } = page as { records: { revision: number }[] };
+      return {
+        status: 200,
+        body: { acknowledgement: records.at(-1)?.revision ?? 0 },
+      };
+    });
+    try {
+      enroll(w, hub.server.url.origin, hub.fingerprint);
+      const receipt = await tick(w);
+      expect(attempts.length).toBeGreaterThanOrEqual(2);
+      expect(attempts[1]?.page).toEqual(attempts[0]?.page);
+      expect(
+        (attempts[1]?.at ?? 0) - (attempts[0]?.at ?? 0),
+      ).toBeGreaterThanOrEqual(retryMs);
+      expect(receipt.hub).toBeUndefined();
+    } finally {
+      await hub.server.stop(true);
+    }
+  }, 90_000);
+
   it("plans through the hub what a direct tick plans, reading the repository's facts from it", async () => {
     const direct = await directPlan();
     expect(direct.map(([stage, target]) => `${stage} ${target}`)).toEqual([

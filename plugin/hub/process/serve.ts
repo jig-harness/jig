@@ -353,7 +353,10 @@ export async function startHub(
           { ...ports, ...hostBase },
           settings.webhookSources.linear?.queues ?? [],
         ),
-        (thrown) => hostSqlite.classify(thrown) === "unavailable",
+        (thrown) => {
+          const code = hostSqlite.classify(thrown);
+          return code === "busy" || code === "unavailable" ? code : null;
+        },
       ),
       changes: hostChanges({ ports: hostBase, identity: identity.value }),
     }),

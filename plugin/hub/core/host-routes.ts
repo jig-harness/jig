@@ -21,6 +21,7 @@ import {
   DRIVE_POLLS_CAPABILITY,
   readHello,
   readReport,
+  REPORT_BUSY_CODE,
   REPORT_BYTES,
   ROTATE_MS,
   VERSION_SKEW_MS,
@@ -34,6 +35,7 @@ import type { UnitContext } from "./unit.ts";
 type HostPorts = Pick<HubPorts, "storage">;
 type Answer = Promise<Outcome<HubResponse>>;
 const AUTH_FAILURE = "a live host credential is required";
+const REPORT_RETRY_MS = 250;
 
 function bodyOf(request: HubRequest): Record<string, unknown> | null {
   const value = attempt(
@@ -278,12 +280,29 @@ function wrapJoin(
 export function hostRoutes(
   options: HostOptions,
 ): ReadonlyMap<string, RequestHandler> {
+  const reportRoute = wrapHost(options, report);
   const routes = new Map([
     ["join", wrapJoin(options, startJoin)],
     ["join-status", wrapJoin(options, pollJoin)],
     ["join-redeem", wrapJoin(options, useJoin)],
     ["hello", wrapHost(options, hello)],
-    ["report", wrapHost(options, report)],
+    [
+      "report",
+      async (context, request) => {
+        const answer = await reportRoute(context, request);
+        // A write conflict calls for a report retry and leaves other host calls available.
+        return !answer.ok && answer.failure.code === "busy"
+          ? ok(
+              codedResponse(
+                409,
+                REPORT_BUSY_CODE,
+                "the hub could not acquire the database write lock",
+                REPORT_RETRY_MS,
+              ),
+            )
+          : answer;
+      },
+    ],
   ]);
   const { readWorld, changes } = options;
   if (readWorld)
