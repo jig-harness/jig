@@ -176,11 +176,18 @@ export const takeDueRead = operation<
   { readonly target: string; readonly kind: TargetKind } | null
 >("takeDueRead", "change");
 
-/** Clears a claimed mark after success, preserving a new mark made while it ran. */
+/** Clears a completed mark, or postpones a timed-out read, preserving a newer mark. */
 export const completeDueRead = operation<
-  { readonly target: string; readonly recoverAt: number },
+  {
+    readonly target: string;
+    readonly recoverAt: number;
+    readonly retryFrom?: number;
+  },
   { readonly completed: boolean }
 >("completeDueRead", "change");
+
+/** The reason a pull request is held in part, or false after a complete read. */
+export const PULL_READ_INCOMPLETE = "pullReadIncomplete";
 
 /** One target as the re-validation and the sweep list it. */
 export interface ListedTarget {
@@ -199,7 +206,7 @@ export const listTargets = operation<
     readonly limit: number;
     readonly openOnly: boolean;
     readonly activeSince: number;
-    /** Restrict the listing to active targets when true, or inactive targets when false. */
+    /** True for active targets, false for the sweep of inactive and held targets. */
     readonly activeOnly?: boolean;
   },
   ListedTarget[]

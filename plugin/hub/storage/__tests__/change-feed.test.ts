@@ -79,7 +79,7 @@ interface Answer {
       unknown
     >)[];
     resync?: { code: string };
-    error?: { code: string };
+    error?: { code: string; retryMs?: number };
   };
 }
 
@@ -504,6 +504,13 @@ test("a host holds its scope call and 31 watch calls, and its 33rd held call is 
   expect(watchRefused.body.error?.code).toBe("too-many-held-calls");
   const refused = await call("changes", { ...subscription, holdMs: 0 });
   expect(refused.body.error?.code).toBe("too-many-held-calls");
+  // The refusal names when the held calls' slots end — each is the call's
+  // deadline, at most the sixty-second ceiling of a changes call — so the
+  // caller rests at least that long instead of guessing.
+  for (const answer of [watchRefused, refused]) {
+    expect(answer.body.error?.retryMs).toBeGreaterThan(0);
+    expect(answer.body.error?.retryMs).toBeLessThanOrEqual(60_000);
+  }
   const answers = await within(Promise.all([scope, ...watching]), 10_000);
   expect(answers.map((answer) => answer.status)).toEqual(
     Array.from({ length: 32 }, () => 200),

@@ -1,0 +1,167 @@
+/**
+ * Where a provider account's credential command runs, and which program it
+ * runs: the one policy every resolution of a credential reference follows.
+ *
+ * The command is run in the home directory, never in the directory the
+ * resolving process started in. Its first
+ * word is a bare name, looked up on `PATH`, or an absolute path; a relative
+ * path (`./op`, `bin/op`) would resolve against that working directory, so
+ * the machine file refuses it at load and a resolution refuses it again. The
+ * command's `PATH` keeps only its absolute entries: an empty or relative
+ * entry would search a working directory as well. A bare name is resolved
+ * to its absolute path on that `PATH` before the command starts, so no
+ * platform's own search order (the current directory first, on Windows)
+ * decides what runs. The launch's workspace, not that starting directory,
+ * is the boundary that no PATH entry or program target may enter.
+ */
+import { homedir } from "node:os";
+import { realpathSync } from "node:fs";
+import { delimiter, isAbsolute, relative, resolve, sep } from "node:path";
+import { swallow } from "../../shared/errors.ts";
+import { failed, ok, type Outcome } from "../../shared/outcome.ts";
+
+/**
+ * Whether `path` is absolute and names its root in full: on Windows with its
+ * drive or as a network path, since a path from the root of the current
+ * drive (`\tools`) depends on the working directory's drive.
+ */
+function isFullPath(path: string): boolean {
+  if (process.platform === "win32")
+    return /^[A-Za-z]:[\\/]/.test(path) || /^[\\/]{2}/.test(path);
+  return isAbsolute(path);
+}
+
+/** Whether `word` names a program by a path relative to a working directory. */
+export function isRelativeCommandPath(word: string): boolean {
+  if (isFullPath(word)) return false;
+  const separators = process.platform === "win32" ? /[/\\:]/ : /\//;
+  return separators.test(word);
+}
+
+/** The reason a relative command path is refused, at load and at a resolution alike. */
+export const RELATIVE_COMMAND =
+  "credential_command[0] must be a bare program name looked up on PATH or an absolute path; a relative path would resolve against whatever directory the command runs in";
+
+/** Whether `path` is `directory` itself or a path below it. */
+function isInDirectory(path: string, directory: string): boolean {
+  const fromDirectory = relative(resolve(directory), resolve(path));
+  return (
+    fromDirectory === "" ||
+    (!fromDirectory.startsWith(`..${sep}`) &&
+      fromDirectory !== ".." &&
+      !isAbsolute(fromDirectory))
+  );
+}
+
+/** The canonical target of a filesystem path, or `null` when it cannot be read. */
+function canonicalPath(path: string): string | null {
+  try {
+    return realpathSync(path);
+  } catch (error) {
+    swallow(error, "the credential command path target could not be read");
+    return null;
+  }
+}
+
+/** Whether `path` has a canonical target outside the launch checkout. */
+function isOutsideUntrustedDirectory(path: string, directory: string): boolean {
+  const untrusted = canonicalPath(directory);
+  return untrusted !== null && !isInDirectory(path, untrusted);
+}
+
+/** `value`, a search path with only absolute entries outside the launch's checkout. */
+export function trustedSearchPath(
+  value: string,
+  untrustedDirectory: string = process.cwd(),
+): string {
+  return value
+    .split(delimiter)
+    .flatMap((entry) => {
+      if (
+        entry === "" ||
+        !isFullPath(entry) ||
+        isInDirectory(entry, untrustedDirectory)
+      )
+        return [];
+      const canonical = canonicalPath(entry);
+      return canonical === null ||
+        !isOutsideUntrustedDirectory(canonical, untrustedDirectory)
+        ? []
+        : [canonical];
+    })
+    .join(delimiter);
+}
+
+/** `env` with every `PATH` variable, whatever its letter case, kept to trusted entries. */
+export function trustedCommandEnv(
+  env: Record<string, string | undefined>,
+  untrustedDirectory: string = process.cwd(),
+): Record<string, string | undefined> {
+  const out = { ...env };
+  for (const [name, value] of Object.entries(env))
+    if (name.toUpperCase() === "PATH" && value !== undefined)
+      out[name] = trustedSearchPath(value, untrustedDirectory);
+  return out;
+}
+
+/** The `PATH` of `env`, whatever its letter case; empty when it has none. */
+function searchPathOf(env: Record<string, string | undefined>): string {
+  for (const [name, value] of Object.entries(env))
+    if (name.toUpperCase() === "PATH" && value !== undefined) return value;
+  return "";
+}
+
+/** The working directory and the program a credential command runs. */
+export interface CredentialLaunch {
+  cwd: string;
+  program: string;
+  env: Record<string, string | undefined>;
+}
+
+/**
+ * How `program`, the command's first word, runs under `env`: in the home
+ * directory, with a `PATH` independent of the resolver's checkout, as an
+ * absolute path; or why
+ * it cannot.
+ */
+export function credentialLaunch(
+  program: string,
+  env: Record<string, string | undefined>,
+  home: string = homedir(),
+  untrustedDirectory: string = process.cwd(),
+): Outcome<CredentialLaunch, "unauthorized"> {
+  if (isRelativeCommandPath(program))
+    return failed("unauthorized", RELATIVE_COMMAND);
+  if (!isFullPath(home))
+    return failed(
+      "unauthorized",
+      "the credential command has no home directory to run in",
+    );
+  const trusted = trustedCommandEnv(env, untrustedDirectory);
+  if (isFullPath(program)) {
+    const canonical = canonicalPath(program);
+    if (
+      canonical === null ||
+      !isOutsideUntrustedDirectory(canonical, untrustedDirectory)
+    )
+      return failed(
+        "unauthorized",
+        `the credential command ${program} is not a readable target outside the launch checkout`,
+      );
+    return ok({ cwd: home, program: canonical, env: trusted });
+  }
+  const found = Bun.which(program, {
+    PATH: searchPathOf(trusted),
+    cwd: home,
+  });
+  const canonical = found === null ? null : canonicalPath(found);
+  if (
+    canonical === null ||
+    !isOutsideUntrustedDirectory(canonical, untrustedDirectory)
+  )
+    return failed(
+      "unauthorized",
+      `the credential command ${program} is not found on the absolute entries of its PATH`,
+    );
+  return ok({ cwd: home, program: canonical, env: trusted });
+}
