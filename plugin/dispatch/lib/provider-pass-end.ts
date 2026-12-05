@@ -273,14 +273,12 @@ function settleCost(
   sayOverCeiling(record, account, cost);
 }
 
-/** The provider's refusal a failed pass printed; a drive normally reads its own transcript, while OpenCode supplies the event stream to its wrapper. */
+/** The provider's refusal a failed pass printed; a drive normally records it itself, while this fallback preserves a refusal when that state write failed. */
 function ownPassRefusal(
-  record: LaunchRecord,
   ran: Pick<Ran, "code" | "output" | "errors" | "refusal">,
   nowMs: number,
 ) {
   if (ran.code === null || ran.code === 0) return null;
-  if (isDrive(record) && record.vendor !== "opencode") return null;
   if (ran.refusal !== undefined) return ran.refusal;
   return classifyProviderRefusal(
     `${ran.output ?? ""}\n${ran.errors ?? ""}`,
@@ -302,7 +300,7 @@ function parkOnRefusal(
   ran: Pick<Ran, "code" | "output" | "errors" | "refusal">,
   at: { nowMs: number; root: string },
 ): RefusalEnd {
-  const refusal = ownPassRefusal(record, ran, at.nowMs);
+  const refusal = ownPassRefusal(ran, at.nowMs);
   if (refusal === null) return { refused: false, parked: true };
   const parked = parkForRefusal(record, refusal, {
     zone: parkZone(account),
@@ -327,6 +325,7 @@ export function settleProviderEnd(
     readMachine?: () => ReturnType<typeof readMachineConfig>;
     root?: string;
     drivePassesCompleted?: boolean;
+    driveRefusalRecorded?: boolean;
   } = {},
 ): RefusalEnd {
   const provider = record.provider;
@@ -341,6 +340,8 @@ export function settleProviderEnd(
     const machine = read.ok ? read.value : null;
     const account = accountOf(record, machine);
     settleCost({ ...record, provider }, account, ran, at);
+    if (options.driveRefusalRecorded === true)
+      return { refused: true, parked: true };
     const end = parkOnRefusal(record, account, machine, ran, at);
     if (
       !end.refused &&

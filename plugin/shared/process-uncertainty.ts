@@ -4,6 +4,23 @@ export interface IdentityRow {
   ppid: number;
   start: string;
 }
+
+/** A lost Linux precision suffix is unknown, never evidence of PID reuse. */
+export function identityPrecisionUnavailable(
+  recorded: string,
+  observed: string,
+): boolean {
+  const suffix = / \[linux-start:\d+\]$/;
+  const recordedPrecise = suffix.test(recorded);
+  const observedPrecise = suffix.test(observed);
+  const recordedBase = recorded.replace(suffix, "");
+  const observedBase = observed.replace(suffix, "");
+  return (
+    recordedBase === observedBase &&
+    recorded !== observed &&
+    recordedPrecise !== observedPrecise
+  );
+}
 export function partitionProcessTree<T extends IdentityRow>(
   pid: number,
   rows: readonly T[],
@@ -62,7 +79,9 @@ export function liveOrUnknownTargets<T extends { pid: number; start: string }>(
       (row) =>
         row.pid === target.pid &&
         !row.stat.startsWith("Z") &&
-        (row.start === "" || row.start === target.start),
+        (row.start === "" ||
+          row.start === target.start ||
+          identityPrecisionUnavailable(target.start, row.start)),
     ),
   );
 }

@@ -379,17 +379,17 @@ function usageOf(
   };
 }
 
-/** Whether a drive that stopped on its account's wall had that wall recorded; true when there was none to record. */
-async function wallRecorded(
+/** Record the stopped drive's account wall before releasing its slot. */
+async function recordDriveWall(
   record: LaunchRecord,
   code: number | null,
-): Promise<boolean> {
+): ReturnType<typeof tryWriteWall> {
   if (
     !isDrive(record) ||
     record.pr === null ||
     code !== DRIVE_EXIT.QUOTA_PARKED
   )
-    return true;
+    return { refused: false, parked: true };
   return tryWriteWall({ ...record, pr: record.pr });
 }
 
@@ -780,12 +780,13 @@ async function publishEnd(
   }
   // The wall first: once the exit is published the record no longer holds its
   // slot, and a tick in between would admit the walled account.
-  const wallUnrecorded = !(await wallRecorded(record, code));
+  const wall = await recordDriveWall(record, code);
   const report =
     isDrive(record) && record.provider !== undefined
       ? readDriverReport(driverReportFile(id), id)
       : null;
   const refusal = settleProviderEnd(record, ran, {
+    driveRefusalRecorded: wall.refused && wall.parked,
     drivePassesCompleted:
       report?.ok === true && report.value?.drivePassesCompleted === true,
   });
@@ -793,8 +794,8 @@ async function publishEnd(
     id,
     record,
     ran,
-    wallUnrecorded || !refusal.parked,
-    refusal.refused,
+    !refusal.parked || (!wall.parked && !refusal.refused),
+    wall.refused || refusal.refused,
   );
   removeProviderSessions(record, ran);
   await endSharedClaim(id);
