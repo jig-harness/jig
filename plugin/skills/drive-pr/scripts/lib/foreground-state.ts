@@ -87,25 +87,22 @@ export function readResult(dir: string): Result | "unreadable" | null {
     file = authority;
   }
   try {
-    const r: unknown = JSON.parse(readFileSync(file, "utf8"));
-    if (
-      !r ||
-      typeof r !== "object" ||
-      !("exitCode" in r) ||
-      typeof r.exitCode !== "number" ||
-      !Number.isInteger(r.exitCode)
-    )
+    const result = JSON.parse(readFileSync(file, "utf8")) as Record<
+      string,
+      unknown
+    >;
+    const { exitCode, signal, note, treeWitnessed } = result;
+    if (typeof exitCode !== "number" || !Number.isInteger(exitCode))
       return "unreadable";
-    const treeWitnessed = "treeWitnessed" in r ? r.treeWitnessed : undefined;
     if (
       typeof treeWitnessed !== "boolean" &&
       (!publicResult || treeWitnessed !== undefined)
     )
       return "unreadable";
     return {
-      exitCode: r.exitCode,
-      signal: "signal" in r && typeof r.signal === "string" ? r.signal : null,
-      ...("note" in r && typeof r.note === "string" ? { note: r.note } : {}),
+      exitCode,
+      signal: typeof signal === "string" ? signal : null,
+      ...(typeof note === "string" ? { note } : {}),
       ...(typeof treeWitnessed === "boolean" ? { treeWitnessed } : {}),
     };
   } catch {

@@ -297,6 +297,12 @@ function commitRunnerAdmission(
   return startRunner(dir, argv, next);
 }
 
+/** POSIX records the same opaque start value as cancellation. */
+async function launcherStartIdentity(): Promise<string | undefined> {
+  if (process.platform === "win32") return undefined;
+  return (await processTable())?.find((row) => row.pid === process.pid)?.start;
+}
+
 async function launch(argv: string[]): Promise<number> {
   if (argv.length === 0) {
     console.error("foreground-wait: launch needs -- <command> [args...]");
@@ -313,12 +319,7 @@ async function launch(argv: string[]): Promise<number> {
   // A finished launch is needed by nothing: the tag lets a collector set the
   // directory aside, and `generations()` reads only `gen-<n>` names.
   markDisposable(ROOT);
-  // Windows legacy launcher records use the native creation date and the
-  // record's time. POSIX records the same opaque start value as cancellation.
-  const launcherStart =
-    process.platform === "win32"
-      ? ""
-      : (await processTable())?.find((row) => row.pid === process.pid)?.start;
+  const launcherStart = await launcherStartIdentity();
   for (;;) {
     const gens = generations();
     const latest = gens.at(-1);
@@ -800,24 +801,7 @@ async function run(
   void track();
   timers.push(
     setInterval(() => {
-      void track().then(() => {
-        if (child.pid === undefined || settled || termination !== null) return;
-        const start = tree.targets.find(
-          (target) => target.pid === child.pid,
-        )?.start;
-        try {
-          writeAtomic(
-            dir,
-            "cmd.pid",
-            start ? `${child.pid}\n${start}` : String(child.pid),
-          );
-        } catch (error) {
-          void terminate(
-            125,
-            `${LAUNCH_CANCELLED_NOTE}: could not publish cmd.pid (${(error as Error).message})`,
-          );
-        }
-      });
+      void track();
     }, TRACK_POLL_MS) as unknown as NodeJS.Timeout,
   );
   const seconds = deadlineSec() ?? DEFAULT_DEADLINE_SEC;
