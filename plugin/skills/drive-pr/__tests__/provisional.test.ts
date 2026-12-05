@@ -320,7 +320,12 @@ describe("the sweeps skip a thread standing on a provisional decision", () => {
     const listed = (comments: Comment[]) => ({
       threadId: "PRRT_p",
       commentsTruncated: false,
-      comments: commentNodes("PRRT_p", comments),
+      comments: commentNodes("PRRT_p", comments).map((comment, index) => ({
+        ...comment,
+        authorRepositoryWriter:
+          comments[index]?.author === "operator" ||
+          comments[index]?.author === "lead",
+      })),
     });
     const chat: Comment = {
       author: "coderabbitai[bot]",

@@ -54,12 +54,26 @@ const decision: ParkedDecision = {
 };
 function setup(answers: unknown[] = []): SendWorld {
   w = sendWorld();
+  w.api(`repos/${REPO}/collaborators/owner/permission`, {
+    permission: "admin",
+  });
   const ledger = parkedLedger(12);
   const item = ledger.parked[0];
   if (item === undefined) throw new Error("missing fixture park");
   item.class = "scope";
   item.decision = decision;
   pullRequest(w, 12, [], [comment(701, ledgerBody(ledger)), ...answers]);
+  writeFileSync(
+    join(w.dir, `thread-${PARK_KEY}.json`),
+    JSON.stringify({
+      data: {
+        node: {
+          repository: { nameWithOwner: REPO },
+          comments: { pageInfo: { hasNextPage: false }, nodes: [] },
+        },
+      },
+    }),
+  );
   return w;
 }
 function reply(world: SendWorld, body: string): void {
@@ -68,6 +82,7 @@ function reply(world: SendWorld, body: string): void {
     JSON.stringify({
       data: {
         node: {
+          repository: { nameWithOwner: REPO },
           comments: {
             pageInfo: { hasNextPage: false },
             nodes: [
@@ -78,6 +93,7 @@ function reply(world: SendWorld, body: string): void {
                 url: "https://example.test/thread-reply",
                 author: { login: "maintainer" },
                 authorAssociation: "MEMBER",
+                viewerDidAuthor: true,
               },
             ],
           },
@@ -158,6 +174,7 @@ describe("structured answers in station readers", () => {
       JSON.stringify({
         data: {
           node: {
+            repository: { nameWithOwner: REPO },
             comments: {
               pageInfo: { hasNextPage: false },
               nodes: [

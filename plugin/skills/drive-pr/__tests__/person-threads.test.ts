@@ -17,6 +17,7 @@ const comment = (
   login,
   type,
   association,
+  authorRepositoryWriter: association === "OWNER" || association === "MEMBER",
   body,
   at: "2026-01-01T00:00:00Z",
   url: "https://example.invalid/c",

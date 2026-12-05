@@ -222,7 +222,14 @@ export function countsAsSent(
 ): boolean {
   const parked = parseMs(stationItem(decision).at ?? EPOCH);
   const at = isoFromMs(Math.max(currentMs(), parked + 1000));
-  const comment = { author: login, association: "MEMBER", at, url: "", body };
+  const comment = {
+    author: login,
+    association: "MEMBER",
+    authorRepositoryWriter: true,
+    at,
+    url: "",
+    body,
+  };
   const { counted } = readStationAnswers(decision, [], {
     name: login,
     comments: [comment],

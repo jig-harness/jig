@@ -1,7 +1,10 @@
 /** dispatch: each row of the ledger-to-class table, first match wins. */
 import { describe, expect, it } from "bun:test";
 import { DRIVE_EXIT } from "../../skills/drive-pr/scripts/lib/status/terminal-states.ts";
-import { classifyLedger } from "../lib/sources/ledgers.ts";
+import {
+  checkedCoordinationListing,
+  classifyLedger,
+} from "../lib/sources/ledgers.ts";
 import { stoppedLedger } from "./fixtures.ts";
 
 const NOW = Date.parse("2026-10-31T00:00:00.000Z");
@@ -25,6 +28,24 @@ const classOf = (
 ) => classifyLedger(stoppedLedger(7, exit), NOW, WINDOW, park).class;
 
 describe("classifyLedger", () => {
+  it("fails closed when a fresh coordination read cannot verify its author", () => {
+    expect(
+      checkedCoordinationListing("example/widget", 7, [
+        {
+          body: "<!-- drive-pr-ledger -->\n{}",
+          authorRepositoryWriter: null,
+        },
+      ]),
+    ).toEqual({
+      ok: false,
+      failure: {
+        code: "unreadable",
+        reason:
+          "a coordination record author's repository permission could not be verified",
+      },
+    });
+  });
+
   it("reads a running driver by its heartbeat against the lease window", () => {
     expect(classifyLedger(running(10), NOW, WINDOW).class).toBe("driven");
     expect(classifyLedger(running(241), NOW, WINDOW).class).toBe("silent");

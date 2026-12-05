@@ -2,8 +2,7 @@
  * Provisional decisions on the forge: which reply on a thread is provisional,
  * and whether a person has reversed it since.
  *
- * A provisional decision is reversed only by a comment from an owner, member
- * or collaborator (`TRUSTED_ASSOCIATIONS`) after it: on its thread for a
+ * A provisional decision is reversed only by a comment from a trusted repository writer after it: on its thread for a
  * provisional reply, or on the pull request with a line `answer <key>: …` for
  * a provisional `decide` ruling, whose record is a pull-request comment. A
  * comment the drive itself writes is never a reversal, by the rule the
@@ -15,7 +14,6 @@
  * answers by the same rule; every read goes through `ghCall`, under its
  * deadline.
  */
-import { TRUSTED_ASSOCIATIONS } from "../summary-findings.ts";
 import {
   answersKey,
   type CommentLike,
@@ -32,7 +30,7 @@ import { parseMs } from "../../../../shared/time.ts";
 
 /** A comment as `list-unresolved-threads.ts` emits it, as far as this reads it. */
 export interface ListedComment {
-  authorAssociation?: unknown;
+  authorRepositoryWriter?: unknown;
   body?: unknown;
 }
 
@@ -40,27 +38,30 @@ const text = (v: unknown): string => (typeof v === "string" ? v : "");
 
 /**
  * A comment a person wrote, not one the drive's scripts wrote: any comment
- * from an owner, member or collaborator that carries no hidden marker but
+ * from a trusted repository writer that carries no hidden marker but
  * the record of an answer `jig send` wrote (`answer-comment.ts`). A
  * person's `**accepted** — fix it` counts too: an outcome token in a
  * person's own words is still that person's verdict.
  */
-export function isPersonsComment(association: string, body: string): boolean {
-  return (
-    TRUSTED_ASSOCIATIONS.has(association) &&
-    !withoutAnswerRecord(body).includes("<!--")
-  );
+export function isPersonsComment(
+  authorRepositoryWriter: boolean,
+  body: string,
+): boolean {
+  return authorRepositoryWriter && !withoutAnswerRecord(body).includes("<!--");
 }
 
 /** The index of the last trusted provisional reply in a thread's comments, `-1` for none. */
 function lastProvisionalIndex(
-  comments: ReadonlyArray<{ association: string; body: string }>,
+  comments: ReadonlyArray<{
+    authorRepositoryWriter?: boolean | null;
+    body: string;
+  }>,
 ): number {
   for (let i = comments.length - 1; i >= 1; i--) {
     const c = comments[i];
     if (
       c !== undefined &&
-      TRUSTED_ASSOCIATIONS.has(c.association) &&
+      c.authorRepositoryWriter === true &&
       isProvisionalReply(c.body)
     )
       return i;
@@ -79,15 +80,16 @@ export function standsOnProvisionalReply(
   comments: readonly ListedComment[],
 ): boolean {
   const list = comments.map((c) => ({
-    association: text(c.authorAssociation),
+    authorRepositoryWriter: c.authorRepositoryWriter === true,
     body: text(c.body),
   }));
   const at = lastProvisionalIndex(list);
   if (at < 0) return false;
   for (const c of list.slice(at + 1)) {
-    if (TRUSTED_ASSOCIATIONS.has(c.association) && qualifyingOutcome(c.body))
+    if (c.authorRepositoryWriter === true && qualifyingOutcome(c.body))
       return false;
-    if (isPersonsComment(c.association, c.body)) return false;
+    if (isPersonsComment(c.authorRepositoryWriter === true, c.body))
+      return false;
   }
   return true;
 }
@@ -243,7 +245,9 @@ export function reversalInThread(
   return (
     comments
       .slice(at + 1)
-      .find((c) => isPersonsComment(c.association, c.body)) ?? null
+      .find((c) =>
+        isPersonsComment(c.authorRepositoryWriter === true, c.body),
+      ) ?? null
   );
 }
 
@@ -259,7 +263,7 @@ export function reversalInConversation(
       (c) =>
         parseMs(c.at) > since &&
         answersKey(c.body, key) &&
-        isPersonsComment(c.association, c.body),
+        isPersonsComment(c.authorRepositoryWriter === true, c.body),
     ) ?? null
   );
 }

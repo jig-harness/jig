@@ -248,7 +248,7 @@ describe("list-unresolved-threads.ts", () => {
       "utf8",
     );
     expect(submittedQuery).toMatch(
-      /nodes\{\s*url\s+author\{[^}]*\}\s*authorAssociation\s+body\s*\}/,
+      /nodes\{\s*url\s+author\{[^}]*\}\s*authorAssociation\s+viewerDidAuthor\s+body\s*\}/,
     );
   });
 });

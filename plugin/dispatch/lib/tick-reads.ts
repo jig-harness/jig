@@ -31,6 +31,11 @@
  * None of these serves a read just before a launch: those go to the forge
  * and the runtime (`tick-apply.ts`).
  */
+import {
+  readGitHubRepositoryLogin,
+  readGitHubRepositoryPermission,
+  repositoryAuthorTrust,
+} from "../../shared/trusted-authors.ts";
 import { coalesce } from "../../shared/outbound/coalesce.ts";
 import { ghCacheDir } from "../../shared/gh-conditional.ts";
 import { OutboundError } from "../../shared/outbound/failure.ts";
@@ -114,8 +119,8 @@ export interface TickReads {
     prs: readonly number[],
   ): Promise<CommentsOutcome>;
   comments: TickComments;
-  /** The login the forge client is signed in as, read once per tick. */
-  login(): Promise<string | null>;
+  /** The login the forge client is signed in as, read once per repository per tick. */
+  login(repo?: string): Promise<string | null>;
   /** The runtime's sessions for one repository, its host-wide listings read once per tick. */
   sessions: SessionsReader;
   /** The shared reports that want the budget, filled when the tick closes (`fillBudgets`). */
@@ -262,11 +267,22 @@ function listingDeadline(bound: TickBound | undefined): {
  * the read, or while it ran (whatever the clock says of the signal's event
  * not yet delivered), is an `unreachable` rejection, never a missing login.
  */
-function readLogin(bound: TickBound | undefined): Promise<string | null> {
+function readLogin(
+  bound: TickBound | undefined,
+  repo?: string,
+): Promise<string | null> {
   const passed = (what: string) =>
     Promise.reject(new OutboundError("unreachable", what));
   if (ended(bound)) return passed(passedBefore("the login was read"));
-  return resolveLogin(secondsLeft(bound), bound?.signal).then((login) =>
+  const remaining = secondsLeft(bound);
+  const read =
+    repo === undefined
+      ? resolveLogin(remaining, bound?.signal)
+      : readGitHubRepositoryLogin(repo, {
+          ...(remaining === undefined ? {} : { timeoutSec: remaining }),
+          ...(bound === undefined ? {} : { signal: bound.signal }),
+        });
+  return read.then((login) =>
     ended(bound)
       ? passed("the tick's deadline passed during the login read")
       : login,
@@ -285,7 +301,12 @@ export function tickReads(
 ): TickReads {
   const singletonReads = new Map<string, Promise<unknown>>();
   const reads = pool(poolSize);
+  const login = (repo?: string) =>
+    coalesce(singletonReads, `login:${repo ?? ""}`, () =>
+      reads.run(() => readLogin(bound, repo)),
+    ) as Promise<string | null>;
   const comments = tickComments({
+    login,
     list: (target) =>
       reads.run(() =>
         unlessEnded(
@@ -294,6 +315,25 @@ export function tickReads(
           () => listCommentsKept(target, listingDeadline(bound)),
         ),
       ),
+    trust: (repo) =>
+      repositoryAuthorTrust(repo, {
+        ...(bound === undefined ? {} : { signal: bound.signal }),
+        readPermission: (target, author, options) =>
+          reads.run(() => {
+            const timeoutSec = Math.min(
+              options.timeoutSec ?? 10,
+              listingDeadline(bound).timeoutSec ?? 10,
+            );
+            return ended(bound) ||
+              timeoutSec <= 0 ||
+              options.signal?.aborted === true
+              ? Promise.resolve(null)
+              : readGitHubRepositoryPermission(target, author, {
+                  ...options,
+                  timeoutSec,
+                });
+          }),
+      }),
     written: (repo, pr) => forgetMergeRead(repo, pr),
   });
   const repositories = new Map<string, Promise<RepositoryOutcome>>();
@@ -322,10 +362,7 @@ export function tickReads(
         ),
       ),
     comments,
-    login: () =>
-      coalesce(singletonReads, "login", () =>
-        reads.run(() => readLogin(bound)),
-      ) as Promise<string | null>,
+    login,
     sessions: lazySessions(runtime),
     budgets: [],
     budget: () =>

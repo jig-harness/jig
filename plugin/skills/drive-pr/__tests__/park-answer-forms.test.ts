@@ -41,6 +41,7 @@ const comment = (
 ) => ({
   author,
   association: "OWNER",
+  authorRepositoryWriter: true,
   at,
   url: `https://example.test/${author}`,
   body,
@@ -53,6 +54,7 @@ const conversation = (
 ) => ({
   user: { login: author },
   author_association: "OWNER",
+  authorRepositoryWriter: true,
   created_at: at,
   ...(updated_at === undefined ? {} : { updated_at }),
   html_url: `https://example.test/${author}`,

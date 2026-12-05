@@ -817,7 +817,7 @@ What each level permits:
 
 No level decides a class the registry reserves. A person reverses a
 provisional decision by commenting on its thread (or on the pull request
-with a line `answer <key>: …`) as an owner, member or collaborator; the drive
+with a line `answer <key>: …`) as the signed-in user or an author with verified repository write access; the drive
 then parks it under `human-thread`. An unresolve alone reverses nothing.
 
 **`wide` and `off_hours` are not yet validated.** They ship opt-in as a

@@ -28,6 +28,7 @@ import {
 } from "../../shared/records/launch-claims.ts";
 import { forgeComment } from "../../skills/drive-pr/__tests__/ledger-forge-fixtures.ts";
 import { manualMarker } from "../lib/followup-marker.ts";
+import { REARM_REQUEST } from "../lib/rearm-binding.ts";
 import { recordExit } from "../lib/launches.ts";
 import { closeStateDb, existingStateDb, stateDb } from "../lib/state.ts";
 import {
@@ -37,6 +38,7 @@ import {
   type MergeRead,
   readMergeReads,
 } from "../lib/merge-reads.ts";
+import { repositoryAuthorTrust } from "../../shared/trusted-authors.ts";
 import { tickComments, type Listing } from "../lib/tick-comments.ts";
 import { tickReads } from "../lib/tick-reads.ts";
 import type { TickReceipt } from "../receipts.ts";
@@ -191,7 +193,7 @@ describe("one tick lists each pull request's comments once", () => {
 });
 
 describe("a merge whose updatedAt has not moved", () => {
-  it("is not read again, and a new marker on it is seen at the next tick", async () => {
+  it("rechecks a trusted marker, and a new marker on it is seen at the next tick", async () => {
     const w = fixture();
     settledMerge(w, "2026-10-31T13:00:00Z");
     const first = await report(w);
@@ -202,12 +204,12 @@ describe("a merge whose updatedAt has not moved", () => {
 
     resetCalls(w);
     const second = await report(w);
-    expect(listings(w, 9)).toBe(0);
+    expect(listings(w, 9)).toBe(1);
     expect(second.repos[0]?.quiet).toEqual(first.repos[0]?.quiet);
     expect(second.repos[0]?.records).toContainEqual(
       expect.objectContaining({
         record: "forge",
-        detail: expect.stringContaining("(1 unchanged since a tick read"),
+        detail: expect.stringContaining("(0 unchanged since a tick read"),
       }),
     );
 
@@ -332,7 +334,7 @@ describe("a merge whose drive launches on this host all ended", () => {
       "drive-bot",
     );
 
-  it("has its launch claims read once, and a new claim on it is seen at the next tick", async () => {
+  it("rechecks trusted launch claims, and a new claim on it is seen at the next tick", async () => {
     const w = fixture();
     settledMerge(w, "2026-10-31T13:00:00Z");
     // A re-arm of this host's on PR #9 that ended, with no claim of its own on the pull request: its end is never settled.
@@ -362,7 +364,7 @@ describe("a merge whose drive launches on this host all ended", () => {
 
     resetCalls(w);
     const second = await report(w);
-    expect(listings(w, 9)).toBe(0);
+    expect(listings(w, 9)).toBe(1);
     expect(second.repos[0]?.shared?.owners).toEqual([]);
 
     // Another host claims a launch on it: the comment moves its updatedAt.
@@ -562,6 +564,68 @@ describe("a kept merge read", () => {
     expect(keptClaims(withClaims, same, 1_000_001, "someone-else")).toBeNull();
   });
 
+  it("does not reuse markers or claims that need their authors reverified", () => {
+    const trustedMarker = {
+      ...kept,
+      markers: [
+        {
+          id: 1,
+          login: "writer",
+          createdAt: "2026-10-31T13:00:00Z",
+          trusted: true,
+          run: { kind: "manual" as const, done: true },
+        },
+      ],
+    };
+    expect(
+      keptMarkers(trustedMarker, same, 1_000_001, "dispatcher"),
+    ).toBeNull();
+    const trustedClaims = {
+      ...kept,
+      claims: {
+        readAtMs: 1_000_000,
+        claims: [{ trusted: true }],
+      },
+    } as MergeRead;
+    expect(keptClaims(trustedClaims, same, 1_000_001, "dispatcher")).toBeNull();
+    const untrustedMarker: MergeRead = {
+      ...kept,
+      markers: [
+        {
+          id: 1,
+          login: "writer",
+          createdAt: "2026-10-31T13:00:00Z",
+          trusted: false,
+          run: { kind: "manual", done: true },
+        },
+      ],
+    };
+    expect(
+      keptMarkers(untrustedMarker, same, 1_000_001, "dispatcher"),
+    ).toBeNull();
+    const trustedClaimSet = trustedClaims.claims;
+    if (trustedClaimSet === null) {
+      throw new Error("test fixture must include claims");
+    }
+    expect(
+      keptClaims(
+        {
+          ...trustedClaims,
+          claims: {
+            readAtMs: 1_000_000,
+            claims: trustedClaimSet.claims.map((claim) => ({
+              ...claim,
+              trusted: false,
+            })),
+          },
+        },
+        same,
+        1_000_001,
+        "dispatcher",
+      ),
+    ).toBeNull();
+  });
+
   it("reads only rows whose markers and claims have their complete shapes", () => {
     const root = mkdtempSync(join(tmpdir(), "merge-reads-"));
     try {
@@ -643,6 +707,118 @@ describe("the tick's comment listings", () => {
     await comments.read(SLUG, 7);
     expect(asked).toEqual([7, 7]);
     expect(written).toEqual([7]);
+  });
+
+  it("keeps ordinary discussion readable when its author's permission cannot be checked", async () => {
+    const permissions: string[] = [];
+    const comments = tickComments({
+      trust: (repo) =>
+        repositoryAuthorTrust(repo, {
+          readPermission: async (target, author) => {
+            permissions.push(`${target}:${author}`);
+            return null;
+          },
+        }),
+    });
+    const author = {
+      user: { login: "maintainer" },
+      author_association: "MEMBER",
+    };
+    comments.seed(
+      SLUG,
+      7,
+      [{ id: 1, body: "ordinary discussion", ...author }],
+      1,
+    );
+    comments.seed(
+      SLUG,
+      8,
+      [{ id: 2, body: "another ordinary discussion", ...author }],
+      1,
+    );
+    expect(permissions).toEqual([]);
+    const [a, b] = await Promise.all([
+      comments.read(SLUG, 7),
+      comments.read(SLUG, 8),
+    ]);
+    expect(a).toEqual({
+      ok: true,
+      value: [{ id: 1, body: "ordinary discussion", ...author }],
+    });
+    expect(b).toEqual({
+      ok: true,
+      value: [{ id: 2, body: "another ordinary discussion", ...author }],
+    });
+    expect(permissions).toEqual([]);
+  });
+
+  it("fails closed when a re-arm binding author's permission cannot be checked", async () => {
+    const comments = tickComments({
+      trust: () =>
+        repositoryAuthorTrust(SLUG, {
+          readPermission: async () => null,
+        }),
+    });
+    comments.seed(
+      SLUG,
+      7,
+      [
+        forgeComment(
+          1,
+          claimBody(REARM_REQUEST, {
+            key: "rearm",
+            writer: { host: "sha256:0123456789abcdef" },
+            payload: { label: "jig:rearm", stopComment: 1 },
+            text: "",
+          }),
+        ),
+      ],
+      1,
+    );
+
+    await expect(comments.read(SLUG, 7)).resolves.toEqual({
+      ok: false,
+      failure: {
+        code: "unreadable",
+        reason:
+          "a comment author's repository permission could not be verified",
+      },
+    });
+  });
+
+  it("uses the credential for each comment's repository", async () => {
+    const other = "example/elsewhere";
+    const requested: string[] = [];
+    const comments = tickComments({
+      login: async (repo) => (repo === SLUG ? "first-viewer" : "second-viewer"),
+      trust: (repo) =>
+        repositoryAuthorTrust(repo, {
+          readPermission: async (target) => {
+            requested.push(target);
+            return "read";
+          },
+        }),
+    });
+    const author = {
+      id: 1,
+      user: { login: "first-viewer" },
+      author_association: "MEMBER",
+    };
+    comments.seed(SLUG, 7, [author], 1);
+    comments.seed(other, 7, [author], 1);
+    const [same, different] = await Promise.all([
+      comments.read(SLUG, 7),
+      comments.read(other, 7),
+    ]);
+    expect(same).toEqual({
+      ok: true,
+      value: [author],
+    });
+    expect(different).toEqual({
+      ok: true,
+      value: [author],
+    });
+    expect(requested).toEqual([]);
   });
 });
 

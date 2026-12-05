@@ -709,6 +709,7 @@ describe("drive-status.ts structuralEscalationDue", () => {
     const leaveOpenReply = {
       author: "example-user-2",
       authorAssociation: "OWNER",
+      authorRepositoryWriter: true,
       body: `**wont-fix** — pre-existing, not part of this diff.\n\n${LEAVE_OPEN_MARKER}`,
     };
 

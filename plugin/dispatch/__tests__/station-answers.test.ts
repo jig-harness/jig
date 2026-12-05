@@ -90,6 +90,7 @@ function said(
   return {
     author,
     association,
+    authorRepositoryWriter: association !== "NONE",
     at,
     editedAt: null,
     url: `https://github.com/${SLUG}/pull/12#issuecomment-${next}`,
@@ -319,6 +320,7 @@ describe("settleStationAnswers", () => {
         {
           user: { login: comment.author },
           author_association: comment.association,
+          authorRepositoryWriter: comment.authorRepositoryWriter,
           created_at: comment.at,
           updated_at: null,
           html_url: comment.url,
@@ -537,6 +539,7 @@ describe("settleStationAnswers on an item of another tracker", () => {
     return {
       author,
       association,
+      authorRepositoryWriter: association !== "NONE",
       at,
       editedAt: null,
       url: `https://linear.app/acme/issue/ENG-12/x#comment-${n}`,

@@ -2,7 +2,7 @@
  * At every round boundary, before the gate: read each standing provisional
  * decision's thread (or, for a provisional `decide` ruling, the pull
  * request's conversation) for a person's comment after it. A comment by an
- * owner, member or collaborator reverses the decision: the reversal is
+ * verified repository writer reverses the decision: the reversal is
  * recorded in the drive state (`reverse-decision`) and the item is parked
  * under `human-thread` with a framed decision record (a reversed reply's
  * thread is unresolved first, so it is open again), so the round never

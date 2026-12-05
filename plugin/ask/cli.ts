@@ -229,7 +229,7 @@ function trackerOf(
 /** The login the forge client is signed in as, for every station but a pick-up, which makes no forge call. */
 async function loginFor(r: Reading, address: Address): Promise<string | null> {
   if (address.station === "pickup") return null;
-  const read = await readLogin(r);
+  const read = await readLogin(r, address.repo);
   const login = read.ok ? read.value : null;
   r.note(
     login === null

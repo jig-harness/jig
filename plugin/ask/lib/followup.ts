@@ -171,7 +171,7 @@ async function markersOf(
 ): Promise<{ claims: SharedClaim[]; read: boolean }> {
   const { reading, address } = ctx;
   const pr = Number(address.key);
-  const listed = await readComments(reading, address.repo, pr);
+  const listed = await readComments(reading, address.repo, pr, ctx.login);
   reading.note({
     record: "dispatch-followup",
     read: listed.ok,

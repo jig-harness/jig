@@ -1553,6 +1553,7 @@ describe("threadFrom — withholding the outcome of an unreadable thread", () =>
     {
       url: "https://example.invalid/1",
       authorAssociation: "MEMBER",
+      authorRepositoryWriter: true,
       createdAt: "2026-08-01T00:00:00Z",
       author: { login: "a-human", __typename: "User" },
       body: "the finding",
@@ -1560,6 +1561,7 @@ describe("threadFrom — withholding the outcome of an unreadable thread", () =>
     {
       url: "https://example.invalid/2",
       authorAssociation: "MEMBER",
+      authorRepositoryWriter: true,
       createdAt: "2026-08-01T01:00:00Z",
       author: { login: "a-human", __typename: "User" },
       body: "**accepted** — fixed it",
@@ -1591,7 +1593,13 @@ describe("threadFrom — withholding the outcome of an unreadable thread", () =>
   it("ignores an outcome from an untrusted author", () => {
     const t = threadFrom(
       node,
-      [{ ...comments[1]!, authorAssociation: "NONE" }],
+      [
+        {
+          ...comments[1]!,
+          authorAssociation: "MEMBER",
+          authorRepositoryWriter: false,
+        },
+      ],
       false,
     );
     expect(t.outcome).toBeNull();
@@ -1887,6 +1895,7 @@ describe("threadFrom — asOf freezes a recorded window", () => {
   const comment = (createdAt: string, body: string) => ({
     url: "https://example.invalid/c",
     authorAssociation: "MEMBER",
+    authorRepositoryWriter: true,
     createdAt,
     author: { login: "a-human", __typename: "User" },
     body,
@@ -1955,6 +1964,7 @@ describe("asOf survives comment EDITS, and stamp rejects junk", () => {
   ) => ({
     url: "https://example.invalid/c",
     authorAssociation: "MEMBER",
+    authorRepositoryWriter: true,
     createdAt,
     lastEditedAt,
     author: { login: "a-human", __typename: "User" },

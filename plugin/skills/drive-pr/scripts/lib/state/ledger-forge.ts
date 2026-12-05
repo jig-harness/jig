@@ -14,6 +14,11 @@
  * is canonical, and each writer deletes its own higher-id copy on its next
  * write.
  */
+import { ghRepoEnvFor } from "../../../../../shared/gh-repo-env.ts";
+import {
+  repositoryAuthorTrust,
+  verifyGitHubComments,
+} from "../../../../../shared/trusted-authors.ts";
 import { swallow } from "../../../../../shared/errors.ts";
 import { isGithubLogin } from "../../../../../shared/forge-logins.ts";
 import { isRecord } from "../../../../../shared/guards.ts";
@@ -26,11 +31,13 @@ import { localWriter } from "../../../../../shared/records/writer.ts";
 import { ghObservedSlurp } from "../gh-conditional.ts";
 import { ghCall } from "../proc.ts";
 import {
+  CLAIM_MARKER,
   FORGE_BODY_LIMIT,
   type ForgeComment,
   type Ledger,
   type LedgerSnapshot,
   LEDGER_MARKER,
+  opensWith,
   renderClaim,
   renderLedger,
   snapshotFrom,
@@ -99,7 +106,12 @@ async function commentListing(
   if (before !== null) return { ok: false, why: before };
   const r = await ghObservedSlurp(
     `repos/${repo}/issues/${pr}/comments?per_page=100`,
-    { stderr: "pipe", guarding: true, ...(signal ? { signal } : {}) },
+    {
+      stderr: "pipe",
+      guarding: true,
+      ...(signal ? { signal } : {}),
+      ...(repo === "{owner}/{repo}" ? {} : { env: ghRepoEnvFor(repo) }),
+    },
   );
   const after = abortReason(signal);
   if (after !== null) return { ok: false, why: after };
@@ -211,6 +223,12 @@ function forgeComment(c: unknown): ForgeComment | null {
     login: typeof user.login === "string" ? user.login : "",
     association:
       typeof c.author_association === "string" ? c.author_association : "",
+    // Keep an unreadable permission lookup distinct from a known non-writer:
+    // ledger readers must fail closed when it decides coordination.
+    authorRepositoryWriter:
+      c.authorRepositoryWriter === null
+        ? null
+        : c.authorRepositoryWriter === true,
     updatedAt: typeof c.updated_at === "string" ? c.updated_at : "",
     body: typeof c.body === "string" ? c.body : "",
   };
@@ -253,12 +271,24 @@ function completePages(pages: readonly unknown[][]): string | null {
   return null;
 }
 
-function forgeComments(pages: readonly unknown[][]): ForgeComment[] {
-  return pages.flatMap((page) =>
-    page
-      .map(forgeComment)
-      .filter((comment): comment is ForgeComment => comment !== null),
+async function forgeComments(
+  pages: readonly unknown[][],
+  repo: string,
+  self: string | null,
+  signal?: AbortSignal,
+): Promise<ForgeComment[]> {
+  const comments = await verifyGitHubComments(
+    pages.flat(),
+    repositoryAuthorTrust(repo, signal === undefined ? {} : { signal }),
+    (c) =>
+      isRecord(c) &&
+      typeof c.body === "string" &&
+      (opensWith(c.body, LEDGER_MARKER) || opensWith(c.body, CLAIM_MARKER)),
+    self,
   );
+  return comments
+    .map(forgeComment)
+    .filter((comment): comment is ForgeComment => comment !== null);
 }
 
 /**
@@ -271,11 +301,14 @@ async function listComments(
   pr: string,
   repo = "{owner}/{repo}",
   signal?: AbortSignal,
+  self: string | null = null,
 ): Promise<ForgeComment[] | string> {
   const r = await commentListing(pr, repo, signal);
   if (!r.ok) return r.why;
   const pages = commentPages(json(r.stdout, "the comment listing"));
-  return typeof pages === "string" ? pages : forgeComments(pages);
+  return typeof pages === "string"
+    ? pages
+    : forgeComments(pages, repo, self, signal);
 }
 
 /**
@@ -302,7 +335,7 @@ export async function readLedgerSnapshot(
 ): Promise<LedgerSnapshot | string> {
   const aborted = abortReason(signal);
   if (aborted !== null) return aborted;
-  const comments = await listComments(pr, repo, signal);
+  const comments = await listComments(pr, repo, signal, selfLogin);
   return snapshotFromComments(comments, selfLogin);
 }
 
@@ -316,7 +349,10 @@ export async function readCompleteLedgerSnapshot(
   const pages = commentPages(json(r.stdout, "the comment listing"));
   if (typeof pages === "string") return snapshotFromComments(pages, selfLogin);
   const complete = completePages(pages);
-  const comments = complete === null ? forgeComments(pages) : complete;
+  const comments =
+    complete === null
+      ? await forgeComments(pages, "{owner}/{repo}", selfLogin)
+      : complete;
   return snapshotFromComments(comments, selfLogin);
 }
 
@@ -324,9 +360,12 @@ function snapshotFromComments(
   comments: ForgeComment[] | string,
   selfLogin: string | null,
 ): LedgerSnapshot | string {
-  return typeof comments === "string"
-    ? `the comments could not be read (${comments})`
-    : snapshotFrom(comments, selfLogin);
+  if (typeof comments === "string")
+    return `the comments could not be read (${comments})`;
+  const snapshot = snapshotFrom(comments, selfLogin);
+  if (snapshot.unreadable.length > 0)
+    return `a ledger author permission could not be read (comment ids ${snapshot.unreadable.map((comment) => comment.id).join(", ")})`;
+  return snapshot;
 }
 
 /** The id of a comment just posted, or why the post failed. */

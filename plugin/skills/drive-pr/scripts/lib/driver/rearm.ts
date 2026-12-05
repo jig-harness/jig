@@ -19,8 +19,7 @@
  *     here can see, and a pass still refused meets the refusal at once,
  *     before any work or billed call, and parks again uncharged.
  *   - HITL_PARKED. An answer is a comment by an
- *     author GitHub vouches for as an owner, member or collaborator
- *     (`TRUSTED_ASSOCIATIONS`, the summary-finding guard's rule), later than
+ *     author GitHub verifies as a repository writer or the signed-in viewer, later than
  *     the park, on the item's thread or as a pull-request comment with a line
  *     `answer <key>: …` — the re-arm keeps the answers in the state directory,
  *     unparks every item in one state mutation, and hands the answers to

@@ -1188,10 +1188,12 @@ describe("summary-findings parsing", () => {
       {
         body: "**wont-fix** — declined.\n<!-- drive-pr-addressed: abc123 -->",
         authorAssociation: "OWNER",
+        authorRepositoryWriter: true,
       },
       {
         body: "**deferred** — filed ENG-1.\n<!-- drive-pr-addressed: def456 -->\n<!-- drive-pr-addressed: ghi789 -->",
         authorAssociation: "COLLABORATOR",
+        authorRepositoryWriter: true,
       },
     ]);
     expect([...found].sort()).toEqual(["abc123", "def456", "ghi789"]);
@@ -1224,6 +1226,7 @@ describe("summary-findings parsing", () => {
       {
         body: "the grammar is:\n\n    **wont-fix** — why.\n    <!-- drive-pr-addressed: abc123 -->\n",
         authorAssociation: "OWNER",
+        authorRepositoryWriter: true,
       },
     ]);
     expect([...found]).toEqual([]);
@@ -1239,6 +1242,7 @@ describe("summary-findings parsing", () => {
           {
             body: `**${outcome}** — standing decision.\n<!-- drive-pr-addressed: dur1 -->`,
             authorAssociation: "OWNER",
+            authorRepositoryWriter: true,
           },
         ],
         { reviewerPosition: () => "past" },
@@ -1261,6 +1265,7 @@ describe("summary-findings parsing", () => {
         {
           body: `**${outcome}** — answered.\n<!-- drive-pr-addressed: fp1@aaaa111 -->`,
           authorAssociation: "OWNER",
+          authorRepositoryWriter: true,
         },
       ];
       // Reviewer's review predates the fix: the answer still stands.
@@ -1292,6 +1297,7 @@ describe("summary-findings parsing", () => {
         {
           body: "**accepted** — fixed.\n<!-- drive-pr-addressed: bk1@aaaa111 -->",
           authorAssociation: "OWNER",
+          authorRepositoryWriter: true,
         },
       ],
       { reviewerPosition: () => "at", backlogFingerprints: new Set(["bk1"]) },
@@ -1312,10 +1318,12 @@ describe("summary-findings parsing", () => {
       {
         body: "**accepted** — fixed.\n<!-- drive-pr-addressed: wd1@aaaa111#7 -->",
         authorAssociation: "OWNER",
+        authorRepositoryWriter: true,
       },
       {
         body: "**accepted** — fixed.\n<!-- drive-pr-addressed: notwd@aaaa111#7 -->",
         authorAssociation: "OWNER",
+        authorRepositoryWriter: true,
       },
     ];
     const found = collectAddressed(sources, {
@@ -1340,6 +1348,7 @@ describe("summary-findings parsing", () => {
         {
           body: `**accepted** — fixed.\n<!-- drive-pr-addressed: ${fingerprint}@${HEAD}#${STICKY_ROUND} -->`,
           authorAssociation: "OWNER",
+          authorRepositoryWriter: true,
         },
       ];
       const winddownDeferred = winddownFingerprintsOf(body);
@@ -1370,6 +1379,7 @@ describe("summary-findings parsing", () => {
         {
           body: `**accepted** — fixed.\n<!-- drive-pr-addressed: ${fingerprint}@${HEAD}#${STICKY_ROUND} -->`,
           authorAssociation: "OWNER",
+          authorRepositoryWriter: true,
         },
       ],
       { reviewerPosition: () => "past", winddownDeferred },
@@ -1397,6 +1407,7 @@ describe("summary-findings parsing", () => {
           {
             body: "**accepted** — fixed.\n<!-- drive-pr-addressed: wd1@aaaa111 -->",
             authorAssociation: "OWNER",
+            authorRepositoryWriter: true,
           },
         ],
         { reviewerPosition: () => "past", winddownDeferred: new Set(["wd1"]) },
@@ -1412,6 +1423,7 @@ describe("summary-findings parsing", () => {
         {
           body: "**accepted** — fixed.\n<!-- drive-pr-addressed: notwd@aaaa111#8 -->",
           authorAssociation: "OWNER",
+          authorRepositoryWriter: true,
         },
       ],
       {
@@ -1432,6 +1444,7 @@ describe("summary-findings parsing", () => {
         {
           body: "**accepted** — answered.\n<!-- drive-pr-addressed: wd1 -->",
           authorAssociation: "OWNER",
+          authorRepositoryWriter: true,
         },
       ],
       {
@@ -1453,6 +1466,7 @@ describe("summary-findings parsing", () => {
         {
           body: "**accepted** — fixed.\n<!-- drive-pr-addressed: body1@aaaa111 -->",
           authorAssociation: "OWNER",
+          authorRepositoryWriter: true,
         },
       ],
       { reviewerPosition: () => "at", backlogFingerprints: new Set(["bk1"]) },
@@ -1471,10 +1485,12 @@ describe("summary-findings parsing", () => {
         {
           body: "**accepted** — fixed.\n<!-- drive-pr-addressed: bk1@aaaa111 -->",
           authorAssociation: "OWNER",
+          authorRepositoryWriter: true,
         },
         {
           body: "**moot** — code removed.\n<!-- drive-pr-addressed: body1@aaaa111 -->",
           authorAssociation: "OWNER",
+          authorRepositoryWriter: true,
         },
       ],
       { reviewerPosition: () => "past", backlogFingerprints: new Set(["bk1"]) },
@@ -1490,10 +1506,12 @@ describe("summary-findings parsing", () => {
         {
           body: "**accepted** — fixed.\n<!-- drive-pr-addressed: bk1@aaaa111 -->",
           authorAssociation: "OWNER",
+          authorRepositoryWriter: true,
         },
         {
           body: "**moot** — code removed.\n<!-- drive-pr-addressed: body1@aaaa111 -->",
           authorAssociation: "OWNER",
+          authorRepositoryWriter: true,
         },
       ],
       {
@@ -1515,6 +1533,7 @@ describe("summary-findings parsing", () => {
         {
           body: "**accepted** — answered.\n<!-- drive-pr-addressed: bk1 -->",
           authorAssociation: "OWNER",
+          authorRepositoryWriter: true,
         },
       ],
       {
@@ -1537,6 +1556,7 @@ describe("summary-findings parsing", () => {
         {
           body: "**accepted** — fixed.\n<!-- drive-pr-addressed: bk1@aaaa111 -->",
           authorAssociation: "OWNER",
+          authorRepositoryWriter: true,
         },
       ],
       { reviewerPosition: () => "at" },
@@ -1563,6 +1583,7 @@ describe("summary-findings parsing", () => {
         {
           body: `**accepted** — fixed in this drive.\n<!-- drive-pr-addressed: c773d9fdb7974e6d@${HEAD} -->`,
           authorAssociation: "OWNER",
+          authorRepositoryWriter: true,
         },
       ],
       {
@@ -1603,6 +1624,7 @@ describe("summary-findings parsing", () => {
         {
           body: `**accepted** — fixed in this drive.\n<!-- drive-pr-addressed: b9a7a18089043564@${HEAD}#${STICKY_ROUND} -->`,
           authorAssociation: "OWNER",
+          authorRepositoryWriter: true,
         },
       ],
       { reviewerPosition: () => "past", winddownDeferred },
@@ -1672,6 +1694,7 @@ describe("summary-findings parsing", () => {
       {
         body: `**accepted** — fixed.\n<!-- drive-pr-addressed: ${dual}@${HEAD}#7 -->`,
         authorAssociation: "OWNER",
+        authorRepositoryWriter: true,
       },
     ];
     expect([
@@ -1694,6 +1717,7 @@ describe("summary-findings parsing", () => {
       {
         body: `**accepted** — fixed.\n<!-- drive-pr-addressed: wd1@${sha}#7 -->`,
         authorAssociation: "OWNER",
+        authorRepositoryWriter: true,
       },
     ];
     const opts = { winddownDeferred: new Set(["wd1"]) };
@@ -1720,6 +1744,7 @@ describe("summary-findings parsing", () => {
         {
           body: "**accepted** — fixed.\n<!-- drive-pr-addressed: fp1@deadbeef -->",
           authorAssociation: "OWNER",
+          authorRepositoryWriter: true,
         },
       ],
       {
@@ -1745,6 +1770,7 @@ describe("summary-findings parsing", () => {
           {
             body: `**${outcome}** — answered, trust me.\n<!-- drive-pr-addressed: undated -->`,
             authorAssociation: "OWNER",
+            authorRepositoryWriter: true,
           },
         ],
         { reviewerPosition: () => "behind" },
@@ -1840,6 +1866,7 @@ describe("summary-findings parsing", () => {
       {
         body: "**accepted** — fixed.\n<!-- drive-pr-addressed: fp1@aaaa111 -->",
         authorAssociation: "OWNER",
+        authorRepositoryWriter: true,
       },
     ]);
     expect([...found]).toEqual([]);
@@ -1861,6 +1888,7 @@ describe("summary-findings parsing", () => {
       {
         body: "**wont-fix** — declined per the rubric.\n<!-- drive-pr-addressed: ok789 -->",
         authorAssociation: "MEMBER",
+        authorRepositoryWriter: true,
       },
     ]);
     expect([...found]).toEqual(["ok789"]);
@@ -1874,14 +1902,17 @@ describe("summary-findings parsing", () => {
       {
         body: "For example, the driver posts:\n<!-- drive-pr-addressed: quoted1 -->",
         authorAssociation: "OWNER",
+        authorRepositoryWriter: true,
       },
       {
         body: "accepted — fixed it.\n<!-- drive-pr-addressed: unbolded -->",
         authorAssociation: "OWNER",
+        authorRepositoryWriter: true,
       },
       {
         body: "**deferred** — filed ENG-1234.\n<!-- drive-pr-addressed: real1 -->",
         authorAssociation: "OWNER",
+        authorRepositoryWriter: true,
       },
     ]);
     expect([...found]).toEqual(["real1"]);
@@ -1902,6 +1933,7 @@ describe("summary-findings parsing", () => {
         {
           body: "**accepted** — fixed.\n<!-- drive-pr-addressed: fp1@sha1 -->",
           authorAssociation: "OWNER",
+          authorRepositoryWriter: true,
         },
       ];
       expect([...findExactMarkers(sources, new Set(["fp1"]), "sha1")]).toEqual([
@@ -1925,6 +1957,7 @@ describe("summary-findings parsing", () => {
         {
           body: "**accepted** — fixed.\n<!-- drive-pr-addressed: fp1@sha1#7 -->",
           authorAssociation: "OWNER",
+          authorRepositoryWriter: true,
         },
       ];
       expect([...findExactMarkers(sources, new Set(["fp1"]), "sha1")]).toEqual([
@@ -1940,6 +1973,7 @@ describe("summary-findings parsing", () => {
         {
           body: "**moot** — code removed.\n<!-- drive-pr-addressed: fp1@oldsha -->",
           authorAssociation: "OWNER",
+          authorRepositoryWriter: true,
         },
       ];
       expect([
@@ -1952,6 +1986,7 @@ describe("summary-findings parsing", () => {
         {
           body: "**wont-fix** — declined.\n<!-- drive-pr-addressed: fp1 -->",
           authorAssociation: "OWNER",
+          authorRepositoryWriter: true,
         },
       ];
       expect([
@@ -1968,6 +2003,7 @@ describe("summary-findings parsing", () => {
         {
           body: "**accepted** — fixed.\n<!-- drive-pr-addressed: other@sha1 -->",
           authorAssociation: "OWNER",
+          authorRepositoryWriter: true,
         },
         {
           body: "**accepted** — fixed.\n<!-- drive-pr-addressed: fp1@sha1 -->",
@@ -1976,6 +2012,7 @@ describe("summary-findings parsing", () => {
         {
           body: "accepted — unbolded.\n<!-- drive-pr-addressed: fp1@sha1 -->",
           authorAssociation: "OWNER",
+          authorRepositoryWriter: true,
         },
       ];
       expect([...findExactMarkers(sources, new Set(["fp1"]), "sha1")]).toEqual(

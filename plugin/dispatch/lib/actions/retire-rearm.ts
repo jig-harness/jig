@@ -1,4 +1,5 @@
 /** Retire requests that can no longer launch, and surface undelivered requests as needs. */
+import { verifyGitHubListing } from "../../../shared/trusted-authors.ts";
 import { listCommentsKept } from "../../../shared/records/comment-pages.ts";
 import { KILL_ESCALATE_MS } from "../../../skills/drive-pr/scripts/lib/proc.ts";
 import { snapshotFromListing } from "../../../skills/drive-pr/scripts/lib/state/ledger-forge.ts";
@@ -235,7 +236,12 @@ async function retire(
       return;
     }
     if (
-      latestRearmBinding(target, login, comments.value, label)?.id !== requestId
+      latestRearmBinding(
+        target,
+        login,
+        await verifyGitHubListing(slug, comments.value, login, room),
+        label,
+      )?.id !== requestId
     )
       return;
   }
@@ -258,7 +264,7 @@ async function retire(
 
 /** Only the label, request marker, and stopped ledger are needed for retirement. */
 async function readRequest(run: Retirement, pr: number, open: boolean) {
-  const { state, slug, label } = run;
+  const { state, slug, label, login } = run;
   const source = `PR #${pr} rearm request`;
   const viewRoom = deadline(state);
   if (viewRoom === null) return null;
@@ -277,7 +283,13 @@ async function readRequest(run: Retirement, pr: number, open: boolean) {
     recordFault(run, source, comments.failure);
     return null;
   }
-  const binding = readBinding(run, pr, comments.value, open, view.value.head);
+  const verified = await verifyGitHubListing(
+    slug,
+    comments.value,
+    login,
+    commentsRoom,
+  );
+  const binding = readBinding(run, pr, verified, open, view.value.head);
   return binding === null ? null : { prState, evidence: binding };
 }
 
