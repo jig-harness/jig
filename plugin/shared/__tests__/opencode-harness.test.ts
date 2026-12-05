@@ -362,6 +362,48 @@ describe("an OpenCode launch's environment", () => {
       ],
     });
   });
+
+  it("denies the input-asking tools in the global layer an earlier allow cannot outrank", () => {
+    const globalPath = join("config", "opencode", "opencode.json");
+    const headless = JSON.parse(
+      opencode.environment.providerPinFiles("melious", true)?.[globalPath] ??
+        "{}",
+    );
+    // Policies load earliest-first, so these rules in the account's own
+    // global file decide before a repository or inline `tool.use` allow.
+    for (const tool of ["websearch", "webfetch", "question"])
+      expect(headless.policies).toContainEqual({
+        action: "tool.use",
+        resource: `${tool}:*`,
+        effect: "deny",
+      });
+    // A host's conflicting earlier allow is still carried, and the inline
+    // layer keeps its own denial after it; neither reaches the global layer.
+    const host = {
+      OPENCODE_CONFIG_CONTENT:
+        '{"policies":[{"action":"tool.use","resource":"websearch:*","effect":"allow"}]}',
+    };
+    const inline = JSON.parse(
+      opencode.environment.headlessVariables?.(host)[OPENCODE_CONFIG_CONTENT] ??
+        "{}",
+    );
+    expect(inline.policies).toEqual([
+      { action: "tool.use", resource: "websearch:*", effect: "allow" },
+      { action: "tool.use", resource: "websearch:*", effect: "deny" },
+      { action: "tool.use", resource: "webfetch:*", effect: "deny" },
+      { action: "tool.use", resource: "question:*", effect: "deny" },
+    ]);
+    // An interactive attach keeps OpenCode's own tool settings.
+    const interactive = JSON.parse(
+      opencode.environment.providerPinFiles("melious", false)?.[globalPath] ??
+        "{}",
+    );
+    expect(
+      interactive.policies.some(
+        (rule: { action: string }) => rule.action === "tool.use",
+      ),
+    ).toBe(false);
+  });
 });
 
 describe("OpenCode's printed events", () => {

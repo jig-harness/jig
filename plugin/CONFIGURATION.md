@@ -2660,9 +2660,12 @@ reads of `*.env` and `*.env.*` files except `*.env.example`. The policy
 defaults to denying other actions, including `websearch`, `webfetch` and
 `question`. Jig disables OpenCode's web-search tool because its provider
 setup can itself prompt for input. These defaults come from Jig's OpenCode
-harness. A manually armed drive also carries forward the rules in its
-inline OpenCode configuration, converts prompts to denials and enforces
-the denials for web search, web fetch and interactive questions. To run a
+harness. For a provider account, the denials for those three tools sit in
+the account's global `opencode.json` policy file, the layer OpenCode loads
+before a repository's or an inline configuration's rules, so an earlier
+`tool.use` allow in either cannot re-enable them. A manually armed drive
+carries forward the rules in its inline OpenCode configuration, converts
+prompts to denials and appends the same denials there. To run a
 stage with a different harness, change which accounts serve that stage in
 `accounts[].stages`. An interactive attach uses OpenCode's interactive
 tool settings.

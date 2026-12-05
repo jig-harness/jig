@@ -114,10 +114,14 @@ export interface HarnessEnvironment {
    * Configuration files under `configDir` (relative paths to file contents)
    * materialized before a provider account's launch starts, where the harness
    * evaluates global policy files ahead of a repository's configuration
-   * (OpenCode 2.x `$XDG_CONFIG_HOME/opencode/opencode.json`). `null` for a
-   * harness that needs no on-disk pin file.
+   * (OpenCode 2.x `$XDG_CONFIG_HOME/opencode/opencode.json`). `headless` adds
+   * the rules only a pass, never an interactive attach, runs under. `null`
+   * for a harness that needs no on-disk pin file.
    */
-  providerPinFiles(provider: string): Readonly<Record<string, string>> | null;
+  providerPinFiles(
+    provider: string,
+    headless?: boolean,
+  ): Readonly<Record<string, string>> | null;
   /** A provider profile's skill discovery directory, relative to configDir. */
   skillsDirectory?: string;
   /** The credential variables a launch on any account removes. */

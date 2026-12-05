@@ -32,7 +32,9 @@
  * `opencode.json` before `OPENCODE_CONFIG_CONTENT`), while regular settings
  * evaluate last-wins. A launch therefore materializes global `policies` in
  * `$XDG_CONFIG_HOME/opencode/opencode.json` (`providerPinFiles`: deny `*`
- * then allow `<provider>` for `provider.use`, and deny `*` for `plugin.use`)
+ * then allow `<provider>` for `provider.use`, deny `*` for `plugin.use`, and
+ * for a headless pass deny `tool.use` of `websearch`, `webfetch` and
+ * `question`, the tools that would ask for input no pass can give)
  * and carries native V2 settings in `OPENCODE_CONFIG_CONTENT` (`providerPin`:
  * `providers.<provider>.settings.baseURL`, `share: "disabled"`, `update:
  * "disable"`), so no hostile repository `opencode.json` or plugin can enable
@@ -330,6 +332,10 @@ function headlessConfig(
       ),
       ...HEADLESS_PERMISSION_DENIALS,
     ],
+    // These inline rules are the last policy layer loaded, so they cannot
+    // outrank an earlier global or repository allow; the account's pin file
+    // carries the same denials in the layer that does. They stay here for a
+    // launch that writes no pin file, such as a manually armed drive.
     policies: [...policies, ...HEADLESS_TOOL_DENIALS],
     websearch: false,
   };
@@ -386,14 +392,22 @@ function providerPin(
 /**
  * Global OpenCode 2.x policy file (`$XDG_CONFIG_HOME/opencode/opencode.json`),
  * loaded ahead of any repository `opencode.json` so earliest-loaded-wins
- * `policies` hold the pass to `provider` alone and deny every plugin.
+ * `policies` hold the pass to `provider` alone and deny every plugin. A
+ * headless pass also denies the tools that would ask for input here rather
+ * than inline: this is the one layer an earlier global, repository or inline
+ * `tool.use` allow cannot outrank. An interactive attach keeps OpenCode's
+ * own tool settings.
  */
-function providerPinFiles(provider: string): Record<string, string> {
+function providerPinFiles(
+  provider: string,
+  headless = false,
+): Record<string, string> {
   const doc = {
     policies: [
       { action: "provider.use", resource: "*", effect: "deny" },
       { action: "provider.use", resource: provider, effect: "allow" },
       { action: "plugin.use", resource: "*", effect: "deny" },
+      ...(headless ? HEADLESS_TOOL_DENIALS : []),
     ],
   };
   return {
