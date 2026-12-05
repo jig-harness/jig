@@ -1,0 +1,9 @@
+---
+release: patch
+---
+
+### Fixed
+
+- Drives waiting on the hub skip the forge poll when quota defers it past
+  the deadline. If the hub call fails, the drive honors a longer retry time
+  while continuing to poll the forge within its own quota.

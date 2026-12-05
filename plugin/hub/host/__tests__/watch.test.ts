@@ -6,6 +6,7 @@ import {
   budgetGovernor,
   memoryBudgetStore,
 } from "../../../shared/outbound/budget.ts";
+import { outboundOf } from "../../../shared/outbound/failure.ts";
 import {
   type CallRecord,
   withLedgerWriter,
@@ -179,6 +180,41 @@ test("a watch call carries the cursor, the pull request and a hold, under the wa
   );
   expect(slow).toMatchObject({ ok: false, failure: { code: "unreachable" } });
 }, 15_000);
+
+test("a signed hub refusal keeps the transport's retry time", async () => {
+  const fetchImpl: typeof fetch = Object.assign(
+    async (_address: Parameters<typeof fetch>[0], input?: RequestInit) =>
+      signedAnswer(
+        key,
+        new Headers(input?.headers),
+        { error: { code: "too-many-held-calls" } },
+        429,
+      ),
+    { preconnect: fetch.preconnect },
+  );
+  const answer = await watchPull(
+    {
+      target: { url, fingerprint: key.fingerprint },
+      credential: "w".repeat(43),
+    },
+    pull,
+    {
+      cursor: "c8",
+      holdMs: 20_000,
+      timeoutMs: 25_000,
+      fetchImpl,
+      governor: budgetGovernor(memoryBudgetStore()),
+    },
+  );
+  expect(answer).toMatchObject({
+    ok: false,
+    failure: { code: "too-many-held-calls" },
+  });
+  expect(outboundOf(answer.ok ? null : answer.failure)).toMatchObject({
+    code: "rate-limited",
+    until: expect.any(Number),
+  });
+});
 
 test("the host watches only the hub its machine file names and it enrolled in", () => {
   const dir = mkdtempSync(join(tmpdir(), "jig-hub-watch-"));
