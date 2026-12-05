@@ -223,7 +223,12 @@ function forgeComment(c: unknown): ForgeComment | null {
     login: typeof user.login === "string" ? user.login : "",
     association:
       typeof c.author_association === "string" ? c.author_association : "",
-    authorRepositoryWriter: c.authorRepositoryWriter === true,
+    // Keep an unreadable permission lookup distinct from a known non-writer:
+    // ledger readers must fail closed when it decides coordination.
+    authorRepositoryWriter:
+      c.authorRepositoryWriter === null
+        ? null
+        : c.authorRepositoryWriter === true,
     updatedAt: typeof c.updated_at === "string" ? c.updated_at : "",
     body: typeof c.body === "string" ? c.body : "",
   };

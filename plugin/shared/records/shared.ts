@@ -127,6 +127,8 @@ export interface SharedClaim {
   createdAt: string;
   /** Written by the caller's own login, or by an author the medium vouches for. */
   trusted: boolean;
+  /** The medium could not determine whether the author has repository write access. */
+  authorityUnverified?: boolean;
   /** What it says, or why it does not read. */
   says: Outcome<ClaimSays, "unreadable">;
 }

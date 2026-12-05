@@ -101,6 +101,7 @@ function sharedOf(stage: SharedStage, c: ListedClaim, pr: number): SharedClaim {
     login: c.login,
     createdAt: c.createdAt,
     trusted: c.trusted,
+    ...(c.authorityUnverified === true ? { authorityUnverified: true } : {}),
     says: c.record.ok ? ok(saysOf(stage, c.record.value, pr)) : c.record,
   };
 }

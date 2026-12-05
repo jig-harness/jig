@@ -134,6 +134,8 @@ export interface ListedClaim {
   createdAt: string;
   /** Written by the caller's own login, or by an author the forge vouches for. */
   trusted: boolean;
+  /** The forge could not determine whether the author has repository write access. */
+  authorityUnverified?: boolean;
   /** What it claims, or why its record does not read. */
   record: Outcome<ClaimRecord, "unreadable">;
 }
@@ -430,6 +432,7 @@ function listed(
       self,
       c.authorRepositoryWriter === true,
     ),
+    ...(c.authorRepositoryWriter === null ? { authorityUnverified: true } : {}),
     record,
   };
 }

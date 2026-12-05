@@ -773,19 +773,36 @@ export async function readDrive(
     row: await localDriveRow(ctx.reading, ctx.checkout, pr, mode),
   };
   const ledger = ledgerOf(reads.snapshot);
-  const read = typeof ledger === "string" ? null : ledger;
+  const claimAuthorityUnreadable = reads.claims.some(
+    (claim) => claim.authorityUnverified === true,
+  );
+  const coordination = claimAuthorityUnreadable
+    ? "a drive launch claim author's repository permission could not be verified"
+    : ledger;
+  const read = typeof coordination === "string" ? null : coordination;
   if (read !== null) reads.parks = await readParkAnswers(ctx, pr, read, raw);
   reads.keptAnswers = await keptAnswerEntries(ctx, pr, read, raw);
   const { state, detail } = pull.read
-    ? stateOf(ledger, doc, reads.row)
+    ? stateOf(coordination, doc, reads.row)
     : {
         state: "unknown",
         detail:
           "the pull request did not read, so whether it is open, merged or closed is not known",
       };
-  const holder = holderOf(reads, read, ctx);
+  const holder = claimAuthorityUnreadable
+    ? {
+        stage: "rearm",
+        host: "unknown",
+        generation: reads.row?.generation ?? null,
+        process: "unknown" as const,
+        why: "a drive launch claim author's repository permission could not be verified",
+      }
+    : holderOf(reads, read, ctx);
   const armHold =
-    pull.read && doc.state === "OPEN" && ledger === null && holder === "none"
+    pull.read &&
+    doc.state === "OPEN" &&
+    coordination === null &&
+    holder === "none"
       ? unarmedHold(pr, doc.head, reads.records, reads.claims, ctx.host ?? "")
       : null;
   const base = await baseHeadOf(ctx, read, doc);
@@ -824,7 +841,7 @@ export async function readDrive(
     parks: reads.parks,
     pull: { doc, read: pull.read },
     comments,
-    ledger,
+    ledger: coordination,
     ledgerCommentId: reads.snapshot?.canonical?.comment.id ?? null,
     armHold,
     row: reads.row,
