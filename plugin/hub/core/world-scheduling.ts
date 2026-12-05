@@ -396,6 +396,7 @@ async function readPull(
     target.target,
     target.kind,
     !active,
+    active,
   );
   if (!read.ok)
     return unavailable(
