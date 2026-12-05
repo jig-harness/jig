@@ -130,11 +130,19 @@ const outcome = (receipt: TickReceipt | undefined) => {
 };
 
 /** Enroll the fixture's host with the hub at `url`: its machine file names it, its credentials are held. */
-function enroll(w: World, url: string, fingerprint: string): void {
+function enroll(
+  w: World,
+  url: string,
+  fingerprint: string,
+  paths = [w.repo],
+): void {
   machineFile(
     w,
     [account(w, "a", "a@example.com")],
-    { hub: { url, fingerprint } },
+    {
+      hub: { url, fingerprint },
+      repositories: paths.map((path) => ({ path, stages: STAGES })),
+    },
     STAGES,
   );
   const hub = join(dispatchState(w), "hub");
@@ -253,6 +261,80 @@ describe("an enrolled tick's forge part", () => {
     expect(calls.some((call) => call.includes("DispatchRepository"))).toBe(
       true,
     );
+  }, 120_000);
+
+  it("uses at most two hub reads per repository and isolates one timed-out pull read", async () => {
+    const w = fixture();
+    const healthy = ["example-org/other-repo", "example-org/third-repo"];
+    const paths = [w.repo];
+    for (const slug of healthy) {
+      const path = join(w.root, slug.split("/")[1] as string);
+      for (const args of [
+        ["clone", "-q", w.repo, path],
+        ["-C", path, "config", "remote.origin.gh-resolved", slug],
+      ])
+        expectSpawnExit(
+          Bun.spawnSync(["git", ...args], { env: w.env }),
+          0,
+          `git ${args[0]}`,
+        );
+      paths.push(path);
+    }
+    writeFileSync(
+      join(w.dir, "orca-repos.json"),
+      JSON.stringify({
+        repos: [SLUG, ...healthy].map((slug, index) => ({
+          id: `repo-${index + 1}`,
+          path: paths[index],
+          gitRemoteIdentity: { canonicalKey: `github.com/${slug}` },
+        })),
+      }),
+    );
+
+    const copy = heldCopy(w);
+    const inactive = copy.get("pull:8");
+    if (inactive === undefined) throw new Error("the fixture must hold PR #8");
+    inactive.confirmedAt = currentMs() - HOUR_MS;
+    const neverAnswers = Promise.withResolvers<null>();
+    const hub = signedHub(
+      (targets) => {
+        const repository = targets[0]?.repository;
+        if (repository === SLUG && targets[0]?.kind === "pull")
+          return neverAnswers.promise;
+        return (
+          fromCopy(copy)(targets)?.map((target) =>
+            target?.kind === "repo"
+              ? {
+                  ...target,
+                  facts: { ...target.facts, slug: { value: repository } },
+                }
+              : target,
+          ) ?? null
+        );
+      },
+      [SLUG, ...healthy],
+    );
+    try {
+      enroll(w, hub.server.url.origin, hub.fingerprint, paths);
+      const receipt = await tick(w, { JIG_LOG: "debug" });
+      expect(hub.reads).toHaveLength(6);
+      expect(receipt.hub?.code).toBe("unreachable");
+      expect(receipt.stderr).toMatch(
+        /the hub read failed.*repository=example-org\/example-repo.*pull:7.*elapsedMs=\d+.*gave no answer within/,
+      );
+      const forge = (slug: string) =>
+        receipt.repos
+          .find((repo) => repo.slug === slug)
+          ?.records.find((record) => record.record === "forge" && record.ok)
+          ?.detail;
+      expect(forge(SLUG)).toBeString();
+      expect(forge(SLUG)).not.toContain("from the hub's copy");
+      for (const slug of healthy)
+        expect(forge(slug), receipt.stderr).toContain("from the hub's copy");
+    } finally {
+      neverAnswers.resolve(null);
+      await hub.server.stop(true);
+    }
   }, 120_000);
 
   it("reads the forge for the whole forge part when the copy holds a pull request only in part", async () => {

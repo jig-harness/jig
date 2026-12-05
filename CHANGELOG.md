@@ -404,6 +404,19 @@ changes are marked **Breaking** and say what a consumer changes.
 - M0's skill-invocation fallback gate recognizes generated-file exemption banners
   within the first 5 lines after a leading frontmatter block of any length.
 
+## [0.368.4] - 2026-12-05
+
+### Fixed
+
+- Hub reads return the held copy with a failure entry when a target is
+  already being refreshed or its refresh runs out of time. A contended
+  database can return a retryable unavailable response. A dispatch tick
+  with three repositories and at most 50 open pull requests each sends
+  at most six hub reads under a shared four-second deadline, with a
+  separate timeout for each call. Each call costs one hub HTTP request
+  and zero host GraphQL points. A timeout is logged with the read and
+  its elapsed time, and other repositories can still read through the hub.
+
 ## [0.368.3] - 2026-12-05
 
 ### Changed
@@ -13126,7 +13139,8 @@ warns.**
 - First packaged release of the `resolve-review-comments` skill, installed per
   worktree from a pinned release.
 
-[Unreleased]: https://github.com/jig-harness/jig/compare/v0.368.3...HEAD
+[Unreleased]: https://github.com/jig-harness/jig/compare/v0.368.4...HEAD
+[0.368.4]: https://github.com/jig-harness/jig/compare/v0.368.3...v0.368.4
 [0.368.3]: https://github.com/jig-harness/jig/compare/v0.368.2...v0.368.3
 [0.368.2]: https://github.com/jig-harness/jig/compare/v0.368.1...v0.368.2
 [0.368.1]: https://github.com/jig-harness/jig/compare/v0.368.0...v0.368.1

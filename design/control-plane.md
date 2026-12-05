@@ -663,10 +663,11 @@ hub's identity key ([Reaching the hub](#reaching-the-hub-only-the-webhook-path-i
   ([How fresh each fact is](#how-fresh-each-fact-is)), which the hub's own
   re-validation and sweep keep met, so it is answered from the copy. When
   a bound has expired regardless (the hub was down, a re-validation is
-  late), the hub reads that target through once, one read at a time per
-  target, before answering. A host may cause at most 30 read-throughs a
-  minute; past that the hub answers from its copy with the copy's
-  confirmation time, and the host decides. When the hub's own budget is
+  late), the hub tries to refresh it within the read's time budget. A
+  target already being refreshed or still stale when the refresh budget
+  expires returns the held copy with a failure entry. A host may cause
+  at most 30 read-throughs a minute. The host decides whether to use the
+  held copy based on its confirmation time. When the hub's own budget is
   spent it says so with the time it resets, and the host reads for itself
   only within its share. A target no event feed covers (a tracker whose
   deliveries the hub cannot verify) is still read at the tick's interval,
