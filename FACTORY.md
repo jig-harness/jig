@@ -328,9 +328,10 @@ repository without them gives the skills little to work from.
   ([how to add another](plugin/EXTENDING.md#issue-tracker)), and the
   pull-request skills have no forge interface yet. The [workspace launcher](tools/launcher/README.md)
   opens workspaces in Herdr, which Jig's tooling targets first, in Orca and
-  in Conductor. The skills run in Claude Code and Codex, and the pull-request
-  skills work with GitHub. An organization's own skills, gates and review
-  lenses live in its own repositories, beside Jig's.
+  in Conductor. The skills run in Claude Code, Codex and
+  [interactive Antigravity CLI sessions](plugin/README.md#antigravity-cli).
+  The pull-request skills work with GitHub. An organization's own skills,
+  gates and review lenses live in its own repositories, beside Jig's.
 - **Kept current.** [The learning loop](#the-loop-that-sharpens-it) turns
   significant misses into proven checks. Jig applies all of this to itself:
   its own gates, its own audit record, its own review loop.
