@@ -404,6 +404,21 @@ changes are marked **Breaking** and say what a consumer changes.
 - M0's skill-invocation fallback gate recognizes generated-file exemption banners
   within the first 5 lines after a leading frontmatter block of any length.
 
+## [0.367.1] - 2026-12-05
+
+### Fixed
+
+- When an initial drive attempt leaves an open pull request without a drive
+  ledger, `jig ask` shows why automatic arming is held at the current head.
+  After fixing the launch problem, an operator can use `jig send … rearm`
+  to request one new attempt at that head. The retry refuses an unreadable or
+  uncertain local drive lock, and a reservation cancelled before launch does
+  not consume it.
+  **Consumer action:** required at machine. Before using recovery on a
+  repository dispatched by several hosts, update Jig on each of them.
+  An older dispatcher can remove the retry request before an updated host
+  acts on it.
+
 ## [0.367.0] - 2026-12-05
 
 ### Added
@@ -13000,7 +13015,8 @@ warns.**
 - First packaged release of the `resolve-review-comments` skill, installed per
   worktree from a pinned release.
 
-[Unreleased]: https://github.com/jig-harness/jig/compare/v0.367.0...HEAD
+[Unreleased]: https://github.com/jig-harness/jig/compare/v0.367.1...HEAD
+[0.367.1]: https://github.com/jig-harness/jig/compare/v0.367.0...v0.367.1
 [0.367.0]: https://github.com/jig-harness/jig/compare/v0.366.1...v0.367.0
 [0.366.1]: https://github.com/jig-harness/jig/compare/v0.366.0...v0.366.1
 [0.366.0]: https://github.com/jig-harness/jig/compare/v0.365.0...v0.366.0
