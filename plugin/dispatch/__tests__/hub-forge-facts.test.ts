@@ -1,0 +1,340 @@
+/**
+ * dispatch: the hub's copy of a pull request in the shapes the tick's forge
+ * readers take apart (`lib/hub-forge-facts.ts`). The same pull request, as
+ * the repository's query gives it and as the hub's REST facts hold it, reads
+ * as the same listed pull request (its checks, threads, closing references,
+ * author and head repository included), its comments as the same listing,
+ * and a copy held only in part is not served at all.
+ */
+import { describe, expect, it } from "bun:test";
+import { listedPullRequest, restComment } from "../lib/forge-batch.ts";
+import { listedOpen } from "../lib/forge.ts";
+import { mayBeActive } from "../lib/hub-forge.ts";
+import { heldComments, heldOpenPull } from "../lib/hub-forge-facts.ts";
+import type { HubHeld } from "../lib/hub-tick.ts";
+import { ledgerComment, stoppedLedger } from "./fixtures.ts";
+
+const SLUG = "example-org/example-repo";
+const HEAD = "a".repeat(40);
+const AT = "2026-11-30T10:00:00Z";
+
+/** PR #7 as the repository's query gives it: a bot's, from a branch of the repository, a failed check rerun to success beside a status, two threads of which one is unresolved. */
+const queried = {
+  number: 7,
+  url: `https://github.com/${SLUG}/pull/7`,
+  title: "Bump a dependency",
+  body: "",
+  headRefName: "renovate/dep",
+  isCrossRepository: false,
+  createdAt: AT,
+  headRefOid: HEAD,
+  baseRefName: "main",
+  baseRefOid: "b".repeat(40),
+  mergeable: "MERGEABLE",
+  isDraft: false,
+  updatedAt: AT,
+  author: { __typename: "Bot", login: "renovate" },
+  labels: {
+    pageInfo: { hasNextPage: false },
+    nodes: [{ name: "dependencies" }, { name: "drive" }],
+  },
+  baseRef: null,
+  headRef: {
+    target: {
+      statusCheckRollup: {
+        contexts: {
+          pageInfo: { hasNextPage: false },
+          nodes: [
+            {
+              __typename: "CheckRun",
+              name: "ci",
+              detailsUrl: "https://ci.example/run/11",
+              conclusion: "SUCCESS",
+            },
+            {
+              __typename: "StatusContext",
+              context: "lint",
+              targetUrl: "https://lint.example/7",
+              state: "SUCCESS",
+            },
+          ],
+        },
+      },
+    },
+  },
+  reviewThreads: {
+    pageInfo: { hasNextPage: false },
+    nodes: [{ isResolved: false }, { isResolved: true }],
+  },
+  closingIssuesReferences: {
+    pageInfo: { hasNextPage: false },
+    nodes: [{ number: 12, repository: { nameWithOwner: SLUG } }],
+  },
+};
+
+const fact = (value: unknown) => ({ value, confirmedAt: 1 });
+
+/** PR #7 as the hub's copy holds it, from GitHub's REST resources. */
+function held(
+  extra: Record<string, unknown> = {},
+  without: string[] = [],
+): HubHeld {
+  const facts: Record<string, unknown> = {
+    title: "Bump a dependency",
+    state: "open",
+    head: HEAD,
+    draft: false,
+    mergeable: true,
+    mergeableHead: HEAD,
+    merged: false,
+    url: `https://github.com/${SLUG}/pull/7`,
+    updatedAt: AT,
+    created: AT,
+    body: null,
+    author: "renovate[bot]",
+    baseRef: "main",
+    baseHead: "b".repeat(40),
+    headRef: "renovate/dep",
+    headRepo: SLUG,
+    labels: ["dependencies", "drive"],
+    commentsHeld: true,
+    threadInventory: "inventory",
+    "thread:T1": { resolved: false },
+    "thread:T2": { resolved: true },
+    closing: { refs: [{ number: 12, repository: SLUG }], complete: true },
+    // The first run failed; its rerun in the same suite succeeded.
+    "check:10": {
+      name: "ci",
+      status: "completed",
+      conclusion: "failure",
+      head: HEAD,
+      url: "https://ci.example/run/10",
+      suite: "1",
+    },
+    "check:11": {
+      name: "ci",
+      status: "completed",
+      conclusion: "success",
+      head: HEAD,
+      url: "https://ci.example/run/11",
+      suite: "1",
+    },
+    // A run on an earlier head is not this head's.
+    "check:9": {
+      name: "ci",
+      status: "completed",
+      conclusion: "failure",
+      head: "c".repeat(40),
+      url: "https://ci.example/run/9",
+      suite: "0",
+    },
+    "status:lint": {
+      state: "success",
+      head: HEAD,
+      url: "https://lint.example/7",
+    },
+    "comment:701": {
+      author: "drive-bot[bot]",
+      association: "NONE",
+      body: "a ledger",
+      createdAt: AT,
+      updatedAt: AT,
+      url: `https://github.com/${SLUG}/pull/7#issuecomment-701`,
+    },
+    ...extra,
+  };
+  for (const name of without) delete facts[name];
+  return {
+    target: "pull:7",
+    open: true,
+    confirmedAt: 1,
+    facts: Object.fromEntries(
+      Object.entries(facts).map(([name, value]) => [name, fact(value)]),
+    ),
+  };
+}
+
+const READ = { labels: true, headRepository: true };
+
+/** The listed pull request the copy serves; fails the test when it serves none. */
+function served(copy: HubHeld): Record<string, unknown> {
+  const node = heldOpenPull(copy, SLUG);
+  if (!node.ok) throw new Error(node.failure.reason);
+  return node.value;
+}
+
+/** The failure's code where the copy serves none, else `served`. */
+const refusal = (copy: HubHeld) => {
+  const node = heldOpenPull(copy, SLUG);
+  return node.ok ? "served" : node.failure.code;
+};
+
+describe("an open pull request from the hub's copy", () => {
+  it("lists as the repository's query lists it", () => {
+    const fromQuery = listedPullRequest(queried);
+    if (!fromQuery.ok) throw new Error(fromQuery.failure.reason);
+    const node = served(held());
+    expect(listedOpen([node], READ)).toEqual(
+      listedOpen([fromQuery.value], READ),
+    );
+    // What the work links and the pickup arms read beside the listing.
+    for (const key of [
+      "closing",
+      "closingComplete",
+      "body",
+      "url",
+      "headRefName",
+      "isCrossRepository",
+    ])
+      expect(node[key]).toEqual(fromQuery.value[key]);
+  });
+
+  it("names a head in another repository, or one gone, as another repository's", () => {
+    expect(served(held({ headRepo: "someone/fork" })).isCrossRepository).toBe(
+      true,
+    );
+    expect(served(held({ headRepo: null })).isCrossRepository).toBe(true);
+  });
+
+  it("reads a mergeability GitHub is computing as unknown, and gives no rollup for a head with no checks", () => {
+    const node = served(
+      held({ mergeable: null }, ["check:10", "check:11", "status:lint"]),
+    );
+    expect(node.mergeable).toBe("UNKNOWN");
+    expect(node).not.toHaveProperty("statusCheckRollup");
+  });
+
+  it("is not served when two checks of one name have no suite to tell them apart", () => {
+    const run = (conclusion: string) => ({
+      name: "ci",
+      status: "completed",
+      conclusion,
+      head: HEAD,
+      url: `https://ci.example/${conclusion}`,
+      suite: null,
+    });
+    expect(refusal(held({ "check:20": run("failure") }))).toBe("served");
+    expect(
+      refusal(held({ "check:20": run("failure"), "check:21": run("success") })),
+    ).toBe("not-held");
+  });
+
+  it("is not served when the copy holds it only in part", () => {
+    const partial: Array<[string, HubHeld]> = [
+      [
+        "a check kept before its link was",
+        held({ "check:12": { name: "x", head: HEAD } }),
+      ],
+      ["no thread inventory", held({}, ["threadInventory"])],
+      ["no closing references", held({}, ["closing"])],
+      ["no mergeability", held({}, ["mergeable"])],
+      ["no update time", held({}, ["updatedAt"])],
+      ["no head repository", held({}, ["headRepo"])],
+      [
+        "more checks than a page of the query",
+        held(
+          Object.fromEntries(
+            Array.from({ length: 100 }, (_, i) => [
+              `check:${100 + i}`,
+              {
+                name: `job ${i}`,
+                head: HEAD,
+                url: null,
+                suite: "2",
+                conclusion: "success",
+              },
+            ]),
+          ),
+        ),
+      ],
+    ];
+    for (const [why, copy] of partial)
+      expect([why, refusal(copy)]).toEqual([why, "not-held"]);
+  });
+
+  it("is not served when the copy closed or merged it, though the repository still lists it open", () => {
+    expect(refusal(held({ state: "closed" }))).toBe("not-held");
+    expect(refusal(held({ merged: true }))).toBe("not-held");
+    expect(refusal({ ...held(), open: false })).toBe("not-held");
+  });
+
+  it("is not served when its mergeability was read for another head than the one it holds", () => {
+    // A push the copy took after its read: the old head's conflict is not the new head's.
+    expect(refusal(held({ head: "d".repeat(40), mergeable: false }))).toBe(
+      "not-held",
+    );
+    expect(refusal(held({}, ["mergeableHead"]))).toBe("not-held");
+  });
+
+  it("is malformed when a fact it holds does not read", () => {
+    expect(refusal(held({ draft: "no" }))).toBe("malformed");
+    expect(refusal(held({ closing: { refs: "none" } }))).toBe("malformed");
+  });
+});
+
+describe("a pull request's comments from the hub's copy", () => {
+  it("list as the comment listing lists them", () => {
+    const listed = restComment({
+      databaseId: 701,
+      fullDatabaseId: "701",
+      url: `https://github.com/${SLUG}/pull/7#issuecomment-701`,
+      createdAt: AT,
+      updatedAt: AT,
+      authorAssociation: "NONE",
+      body: "a ledger",
+      author: { __typename: "Bot", login: "drive-bot" },
+    });
+    expect(listed).not.toBeNull();
+    expect(heldComments(held())).toEqual([listed as Record<string, unknown>]);
+  });
+
+  it("are not served when a person's association in the copy is not trusted, which the host may read otherwise", () => {
+    const by = (author: string | null, association: string | null) =>
+      heldComments(
+        held({
+          "comment:702": {
+            author,
+            association,
+            body: "a ledger",
+            createdAt: AT,
+            updatedAt: AT,
+            url: null,
+          },
+        }),
+      );
+    // A private member reads as a contributor outside the organization.
+    expect(by("maintainer", "CONTRIBUTOR")).toBeNull();
+    expect(by("maintainer", null)).toBeNull();
+    expect(by("maintainer", "MEMBER")).not.toBeNull();
+    // A bot is NONE for every reader; a deleted account has no author to trust.
+    expect(by("drive-bot[bot]", "NONE")).not.toBeNull();
+    expect(by(null, "NONE")).not.toBeNull();
+  });
+
+  it("are not served when the copy holds none of them, or one without its link", () => {
+    expect(heldComments(held({ commentsHeld: false }))).toBeNull();
+    expect(
+      heldComments(
+        held({
+          "comment:702": { author: "a", body: "old", association: null },
+        }),
+      ),
+    ).toBeNull();
+  });
+});
+
+describe("a pull request whose drive may run", () => {
+  const running = stoppedLedger(7, undefined);
+  running.driver = { ...running.driver, state: "running" };
+  it("is one whose ledger runs, is held elsewhere, or whose comments are not held", () => {
+    expect(mayBeActive([ledgerComment(1, running)], null)).toBe(true);
+    expect(mayBeActive([ledgerComment(1, stoppedLedger(7, 11))], null)).toBe(
+      true,
+    );
+    expect(mayBeActive(null, null)).toBe(true);
+    expect(
+      mayBeActive([ledgerComment(1, stoppedLedger(7, undefined))], null),
+    ).toBe(false);
+    expect(mayBeActive([], null)).toBe(false);
+  });
+});

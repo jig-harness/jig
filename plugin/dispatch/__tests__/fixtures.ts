@@ -59,15 +59,23 @@ const QUERY_FAKE = resolve(
 );
 
 /**
- * Git as the world's checkouts see it: `remote get-url` names the forge URL of
- * ${SLUG}, since a local path names no repository, while every other command
- * runs real Git against the local origin the world cloned.
+ * Git as the world's checkouts see it: `remote get-url` and a remote's
+ * configured URLs name the forge URL of ${SLUG}, since a local path names no
+ * repository, and a fetch or a remote listing of that URL reaches the local
+ * origin the world cloned, while every other command runs real Git as it is.
  */
 const GIT_SHIM = (realGit: string) => `#!/usr/bin/env bun
-const run = Bun.spawnSync([${JSON.stringify(realGit)}, ...process.argv.slice(2)], { stdin: "inherit" });
-const args = process.argv.slice(2);
 const forgeUrl = "https://github.com/${SLUG}.git";
-const named = run.exitCode === 0 && args.includes("remote") && args.includes("get-url");
+let args = process.argv.slice(2);
+// A fetch or a remote listing of the forge's URL reaches the world's origin, as the forge would answer it.
+const reaches = args.includes("fetch") || (args.includes("ls-remote") && !args.includes("--get-url"));
+if (reaches && args.includes(forgeUrl)) {
+  const at = args.indexOf("-C");
+  const origin = Bun.spawnSync([${JSON.stringify(realGit)}, "-C", at >= 0 ? args[at + 1] : process.cwd(), "config", "--get", "remote.origin.url"]).stdout.toString().trim();
+  args = args.map((arg) => (arg === forgeUrl ? origin : arg));
+}
+const run = Bun.spawnSync([${JSON.stringify(realGit)}, ...args], { stdin: "inherit" });
+const named = run.exitCode === 0 && ((args.includes("remote") && args.includes("get-url")) || (args.includes("config") && args.includes("--get-all") && args.some((arg) => /^remote\\..+\\.url$/.test(arg))));
 process.stderr.write(run.stderr);
 process.stdout.write(named ? run.stdout.toString().replace(/^.+$/gm, forgeUrl) : run.stdout);
 process.exit(run.exitCode ?? 1);

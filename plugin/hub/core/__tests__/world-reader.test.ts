@@ -33,6 +33,28 @@ const pull = {
   labels: [{ name: "drive" }],
 };
 
+/** The details query's answer: `threads` (each id and whether it is resolved) and the issues `closing` names. */
+function detailsAnswer(
+  threads: { id: string; isResolved: boolean }[] = [],
+  closing: { number: number; repository: { nameWithOwner: string } }[] = [],
+): OutboundOutcome<OutboundAnswer> {
+  return ok({
+    body: {
+      repository: {
+        pullRequest: {
+          reviewThreads: { pageInfo: { hasNextPage: false }, nodes: threads },
+          closingIssuesReferences: {
+            pageInfo: { hasNextPage: false },
+            nodes: closing,
+          },
+        },
+      },
+    },
+    status: 200,
+    notModified: false,
+  });
+}
+
 test("a repository read publishes its open inventory and seeds each pull target", async () => {
   const calls: OutboundRequest[] = [];
   const reader = worldReader(
@@ -85,22 +107,11 @@ test("revalidates every REST resource and reads threads on every active pull ref
       outbound: {
         call: async (_context, request) => {
           calls.push(request);
-          if (request.path === "/graphql") {
-            return ok({
-              body: {
-                repository: {
-                  pullRequest: {
-                    reviewThreads: {
-                      pageInfo: { hasNextPage: false },
-                      nodes: [{ id: "thread", isResolved: true }],
-                    },
-                  },
-                },
-              },
-              status: 200,
-              notModified: false,
-            });
-          }
+          if (request.path === "/graphql")
+            return detailsAnswer(
+              [{ id: "thread", isResolved: true }],
+              [{ number: 3, repository: { nameWithOwner: repository } }],
+            );
           let body: unknown = [];
           if (request.path.endsWith("/pulls/7")) body = pull;
           if (request.path.includes("/labels?")) body = pull.labels;
@@ -114,11 +125,21 @@ test("revalidates every REST resource and reads threads on every active pull ref
     [],
   );
   const input = { partition, target: "pull:7", kind: "pull" } as const;
-  const inactive = await reader.read(context, { ...input, active: false });
-  expect(inactive).toMatchObject({ ok: true, value: { notModified: true } });
-  expect(
-    calls.every((request) => request.method === "GET" && request.conditional),
-  ).toBe(true);
+  // An inactive pull request with no thread inventory held reads its details once.
+  const first = await reader.read(context, { ...input, active: false });
+  expect(first).toMatchObject({ ok: true });
+  if (!first.ok) return;
+  const firstFacts = first.value.writes[0]?.facts ?? [];
+  expect(firstFacts).toContainEqual({
+    fact: "closing",
+    value: { refs: [{ number: 3, repository }], complete: true },
+    version: now,
+  });
+  expect(firstFacts.some((fact) => fact.fact === "threadInventory")).toBe(true);
+  expect(firstFacts.some((fact) => fact.fact === "reviewComments")).toBe(false);
+  expect(calls.filter((request) => request.path === "/graphql")).toHaveLength(
+    1,
+  );
   calls.length = 0;
   const active = await reader.read(context, { ...input, active: true });
   expect(active).toMatchObject({ ok: true });
@@ -146,6 +167,17 @@ test("revalidates every REST resource and reads threads on every active pull ref
     copiedAt: now,
     facts: { threadInventory: { ...marker, confirmedAt: now, copiedAt: now } },
   };
+  // Held with its inventory and unchanged, an inactive one makes conditional reads alone.
+  calls.length = 0;
+  const inactive = await reader.read(context, {
+    ...input,
+    active: false,
+    held,
+  });
+  expect(inactive).toMatchObject({ ok: true, value: { notModified: true } });
+  expect(
+    calls.every((request) => request.method === "GET" && request.conditional),
+  ).toBe(true);
   calls.length = 0;
   await reader.read(context, { ...input, active: true, held });
   expect(calls.filter((request) => request.path === "/graphql")).toHaveLength(
@@ -228,6 +260,7 @@ test("a malformed pull resource row refuses the read without replacing its held 
       clock: { now: () => now },
       outbound: {
         call: async (_context, request) => {
+          if (request.path === "/graphql") return detailsAnswer();
           let body: unknown = [];
           if (request.path.endsWith("/pulls/7")) body = pull;
           if (request.path.includes("/labels?")) body = pull.labels;
@@ -289,7 +322,14 @@ test("a malformed pull resource row refuses the read without replacing its held 
   if (!answer.ok) return;
   expect(answer.value.writes[0]?.facts).toContainEqual({
     fact: "check:8",
-    value: { name: "build", status: "queued", head, conclusion: null },
+    value: {
+      name: "build",
+      status: "queued",
+      head,
+      conclusion: null,
+      url: null,
+      suite: null,
+    },
     version: now,
   });
   expect(
@@ -517,6 +557,7 @@ test("a pull request read keeps its conversation's comments", async () => {
       clock: { now: () => now },
       outbound: {
         call: async (_context, request) => {
+          if (request.path === "/graphql") return detailsAnswer();
           let body: unknown = [];
           if (request.path.endsWith("/pulls/7")) body = pull;
           if (request.path.includes("/labels?")) body = pull.labels;
@@ -546,6 +587,7 @@ test("a pull request read keeps its conversation's comments", async () => {
       body: "<!-- ledger -->",
       createdAt: at,
       updatedAt: at,
+      url: null,
     },
     version: now,
   });
@@ -564,6 +606,7 @@ test("a pull request with more comments than the copy holds keeps none of them, 
       clock: { now: () => now },
       outbound: {
         call: async (_context, request) => {
+          if (request.path === "/graphql") return detailsAnswer();
           let body: unknown = [];
           if (request.path.endsWith("/pulls/7")) body = pull;
           if (request.path.includes("/labels?")) body = pull.labels;

@@ -1498,7 +1498,19 @@ external monitor for the stopped-host notice.
    `changes` with the host's scope for the change probe, with the world
    view widened to what the observe phase reads and the fall-back to
    reading itself
-   ([#2405](https://github.com/jig-harness/jig/issues/2405)).
+   ([#2405](https://github.com/jig-harness/jig/issues/2405)). The tick
+   reads which repository a checkout is and the open pull requests with
+   their ledgers through the hub, and its configuration file in its clone
+   after fetching the default branch. A pull request's comments it lists
+   itself when one is by a person the copy's association does not trust,
+   since the App may see a private member as a contributor. Still its own: the tracker's queues,
+   which the copy does not hold as the tracker adapters read them (a GitHub
+   Issues queue's fields, types and board status, a Linear queue's
+   relations, parents and labels, any Jira queue); the merges and their
+   markers, since the sweep does not re-validate a merged pull request, so
+   one older than its bound would be read through on every tick; the
+   forge's login; and the fall-back share, since `hello` names no shared
+   budget yet.
 9. Drive passes on the change feed, built whatever drive polling's share
    of the busiest shared credential's spend (the measurement before the
    first wave tracks that share; it does not gate this step): the drive's

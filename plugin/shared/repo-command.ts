@@ -55,7 +55,7 @@ const EXPORT_TIMEOUT_SEC = 120;
  * (they would show a commit other than the one asked for), and no
  * working-tree hook or file-system monitor, which a pull request could set.
  */
-const GIT_READ_FLAGS = [
+export const GIT_READ_FLAGS = [
   "--no-optional-locks",
   "--no-replace-objects",
   "-c",

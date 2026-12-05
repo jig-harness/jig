@@ -179,7 +179,7 @@ test("a check and status addressed by head apply without marking the pull", asyn
             }),
           }),
           "status:ci": expect.objectContaining({
-            value: { state: "success", head: HEAD },
+            value: { state: "success", head: HEAD, url: null },
           }),
         }),
       }),
@@ -666,4 +666,51 @@ test("a transferred issue is closed by its delivery, without a read", async () =
     kind: "issue",
     open: false,
   });
+});
+
+test("a pull request opened or closed marks the repository's listings to be read, one edited does not", async () => {
+  harness = intakeHarness();
+  const { ports } = harness;
+  const at = ports.clock.now();
+  const repoDue = () =>
+    harness
+      .rows("world_targets")
+      .some((row) => row.target === "repo" && row.read_due_at !== null);
+  await harness.github({ ...pull(at, false), action: "edited" }, "p1", {
+    event: "pull_request",
+  });
+  expect(await apply()).toEqual(ok(undefined));
+  expect(repoDue()).toBe(false);
+  for (const [action, id] of [
+    ["opened", "p2"],
+    ["closed", "p3"],
+    ["reopened", "p4"],
+  ] as const) {
+    harness.close();
+    harness = intakeHarness();
+    await harness.github(
+      { ...pull(harness.ports.clock.now(), false), action },
+      id,
+      { event: "pull_request" },
+    );
+    expect(await apply()).toEqual(ok(undefined));
+    expect([action, repoDue()]).toEqual([action, true]);
+  }
+});
+
+test("a pull request delivery whose body is not kept marks the repository's listings to be read", async () => {
+  harness = intakeHarness(["ENG"], undefined, 0);
+  const { ports } = harness;
+  const delivered = await harness.github(
+    { ...pull(ports.clock.now(), false), action: "opened" },
+    "p1",
+    { event: "pull_request" },
+  );
+  expect(delivered.body.outcome).toBe("admitted-reread");
+  expect(await apply()).toEqual(ok(undefined));
+  expect(
+    harness
+      .rows("world_targets")
+      .some((row) => row.target === "repo" && row.read_due_at !== null),
+  ).toBe(true);
 });
