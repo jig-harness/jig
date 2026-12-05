@@ -18,9 +18,29 @@ import type {
 import type { RepoLineInput } from "./line.ts";
 import type { RepoReport } from "./types.ts";
 
-/** Whether the tick that wrote the entry read nothing of its repository: it found no slug, or got no further than opening it. */
+/** Whether the tick that wrote the entry brought nothing of its repository: it found no slug, got no further than opening it, or a defect stopped its turn before its needs were planned (`broughtNothing`). */
 export function unread(r: Pick<LineRepo, "slug" | "unobserved">): boolean {
   return r.slug === null || r.unobserved === true;
+}
+
+/**
+ * Whether an identified repository's report brings no part of the line: the
+ * tick got no further than opening it, or a defect stopped its turn before
+ * the plan had built its needs and queue from what it read (`planned`), so
+ * what it would show is partial. A defect after that (the outcome log,
+ * `--apply`'s stages, the labels) leaves what was read and planned whole.
+ */
+export function broughtNothing(
+  report: Pick<
+    RepoReport,
+    "slug" | "refused" | "section" | "defect" | "planned"
+  >,
+): boolean {
+  if (report.slug === null || report.refused === null) return false;
+  return (
+    report.section === null ||
+    (report.defect !== undefined && report.planned !== true)
+  );
 }
 
 /** The slug the repository's retained part is under: an entry that read nothing names it in `lastSlug`, whatever slug the newest attempt found; else the entry's slug, else its last one. */

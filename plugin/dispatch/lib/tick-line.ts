@@ -60,6 +60,7 @@ import {
   mergeLine,
   readBy,
   withLastSlugs,
+  withoutUnreadParts,
 } from "./line-merge.ts";
 import { hostTimeZone } from "./host-time.ts";
 import { keepTrackerPart } from "./line-keyless.ts";
@@ -491,7 +492,8 @@ export function recordTickHealth(
  * Write the line of a finished tick from the machine file. A tick that read
  * every repository replaces the line. One that read only some replaces their
  * part of the line and keeps every other repository's from the line before
- * (`line-merge.ts`); it also writes the machine's part (the accounts, the
+ * (`line-merge.ts`), among them one whose report brought nothing, whose
+ * part the line's first write holds none of; it also writes the machine's part (the accounts, the
  * line's own tick, the receipt beside it) when the timer asked it for every
  * repository and another tick held the rest, and leaves that part as it was
  * when a wake-up asked it for a few. One that read none of them, and was
@@ -661,11 +663,12 @@ function writeKept(
         ...creditNeeds(machine.accounts),
       );
       // Even a whole tick merges: another tick may have written a newer part since this one read.
+      // A first write leaves the part of a report that brought nothing out: there is no earlier part to keep.
       // A tracker the tick had no credential for leaves its repositories' tracker part as last read with one.
       const line = keepTrackerPart(
         withLastSlugs(
           before === null
-            ? fresh
+            ? withoutUnreadParts(fresh)
             : mergeLine(
                 before,
                 fresh,

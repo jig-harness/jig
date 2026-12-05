@@ -42,7 +42,11 @@ import { type LedgerFindings, outboundNeeds } from "./outbound-report.ts";
 import { preflightNeeds } from "./preflight.ts";
 import { groupItems } from "./release-groups.ts";
 import { boardUnread, readyOf, storedDrive } from "./line-ready.ts";
-import { unreadNeeds, waitingReadFailures } from "./line-unread.ts";
+import {
+  broughtNothing,
+  unreadNeeds,
+  waitingReadFailures,
+} from "./line-unread.ts";
 import { needWorkspace } from "./line-workspace.ts";
 import type { MachineConfig } from "./machine-config.ts";
 import type { SessionsReport } from "./runtime/port.ts";
@@ -747,11 +751,7 @@ function repoOf(
               : { failure: report.refusedBy }),
           },
         }),
-    ...(report.slug !== null &&
-    report.refused !== null &&
-    report.section === null
-      ? { unobserved: true as const }
-      : {}),
+    ...(broughtNothing(report) ? { unobserved: true as const } : {}),
     failedReads: report.records
       .filter((r) => !r.ok)
       .map((r) => ({
