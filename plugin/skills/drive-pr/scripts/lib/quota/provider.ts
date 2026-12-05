@@ -56,12 +56,14 @@ function refusalOf(record: Record<string, unknown>, ts: number) {
 /**
  * Whether `record` is a wall record: the subscription wall's documented
  * shape (`error: "rate_limit"`, `isApiErrorMessage: true`,
- * `apiErrorStatus: 429`), a refused sign-in (`sign-in.ts`), or on a
+ * `apiErrorStatus: 429`), a refused sign-in at the pass's startup
+ * (`sign-in.ts`; `startup` says no model turn came before it), or on a
  * provider account an API error that is a provider's refusal.
  */
 export function isWallRecord(
   record: Record<string, unknown>,
   provider: boolean,
+  startup = true,
 ): boolean {
   if (
     record.error === "rate_limit" &&
@@ -69,7 +71,7 @@ export function isWallRecord(
     record.apiErrorStatus === 429
   )
     return true;
-  if (isSignInRecord(record)) return true;
+  if (startup && isSignInRecord(record)) return true;
   return provider && refusalOf(record, 0) !== null;
 }
 

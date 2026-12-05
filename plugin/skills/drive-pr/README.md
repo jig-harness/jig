@@ -789,10 +789,10 @@ mechanical state rather than on anyone's judgement:
   reset any account may re-arm; if the reset time was never known and you
   know the limit has lifted, add `--window-reopened`. Only a person passes it:
   the skill forbids an agent to, as it does for `clear-lease`. A pass whose
-  account's sign-in was refused (a review pass, or a conflict or CI repair
-  pass, which is then not charged to its repair budget) parks the same way;
-  its park names the refused sign-in, and any account may re-arm once that
-  account is signed in again.
+  account's sign-in was refused as it started (a review pass, or a conflict
+  or CI repair pass, which is then not charged to its repair budget) parks
+  the same way; its park names the refused sign-in, and any account may
+  re-arm once that account is signed in again.
 - **Round budget spent ([`MAX_ROUNDS`](../../protocol/drive-exits.md)).** Read the handoff file for what keeps the review
   open first. A re-arm with `--rearm-budget` grants one more round budget:
   `drive.max_rounds` (or `--max-rounds`) more distinct heads, counting the

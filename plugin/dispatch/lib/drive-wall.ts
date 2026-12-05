@@ -140,12 +140,21 @@ export function recordSignInRefusal(
 ): boolean {
   if (record.provider !== undefined || park?.window !== "unauthorized")
     return false;
-  recordAccountStartupProblem(
-    { vendor: record.vendor, configDir: record.configDir },
-    "sign-in",
-    isoFromMs(now),
-    root,
-  );
+  // The account's wall is written first; a need the state store cannot
+  // take is reported and leaves the wall standing.
+  try {
+    recordAccountStartupProblem(
+      { vendor: record.vendor, configDir: record.configDir },
+      "sign-in",
+      isoFromMs(now),
+      root,
+    );
+  } catch (error) {
+    swallow(
+      error,
+      `the sign-in need of ${record.vendor} could not be recorded`,
+    );
+  }
   return true;
 }
 
@@ -156,7 +165,8 @@ async function writeAccountWall(
   const park = await parkOf(record.pr);
   const parked = parkedByClass(record, park, now);
   if (parked !== null) return parked;
-  const signIn = recordSignInRefusal(record, park, now);
+  const signIn =
+    record.provider === undefined && park?.window === "unauthorized";
   const recorded = park?.resetAt ?? null;
   const reset = recorded !== null && parseMs(recorded) > now ? recorded : null;
   const path = writeWall({
@@ -171,6 +181,7 @@ async function writeAccountWall(
         : `the drive's quota park on PR #${record.pr}`,
   });
   console.error(`jig dispatch run: ${record.account} is walled (${path})`);
+  if (signIn) recordSignInRefusal(record, park, now);
   return true;
 }
 

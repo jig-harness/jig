@@ -29,8 +29,6 @@ export function signInPhrase(text: string): SignInPhrase | undefined {
       const remainder = message.slice(expected.length);
       if (candidate === "API Error: 401")
         return remainder === "" || /^[\s.:]/.test(remainder);
-      if (candidate === "Not logged in · Please run /login")
-        return remainder === "" || /^[.:]/.test(remainder);
       return remainder === "" || /^[.:]/.test(remainder);
     });
     if (phrase !== undefined) return phrase;

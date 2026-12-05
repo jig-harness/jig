@@ -228,7 +228,8 @@ A repair pass deliberately does **not** get the usage-wall handling a review
 round gets. One that dies on a subscription wall is an ordinary failed pass,
 and the drive takes the fallback stop rather than parking — a deliberate
 limit of the repair path, which leaves the review round's own quota handling
-intact. The one wall it reads is a refused sign-in: such a pass did no work,
+intact. The one wall it reads is a sign-in refused at the pass's startup,
+before its first model turn: such a pass did no work,
 so it comes back as not dispatched, charges no repair budget, and the drive
 parks as [`QUOTA_PARKED`](../../../protocol/drive-exits.md) with the park's
 window `unauthorized`, re-armable once the account is signed in again or on

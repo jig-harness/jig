@@ -1118,8 +1118,9 @@ stops admit it on a mechanical state:
   A same-account re-arm is admitted once the recorded reset has passed, or
   with `--window-reopened` only if you know the window has reopened: a person
   passes it, never an agent, as with `clear-lease`. A park on a refused
-  sign-in (its window `unauthorized`) has no reset and admits any account: a
-  pass still refused parks again before it does any work.
+  sign-in or a provider's refused credential (its window `unauthorized`)
+  has no reset and admits any account: a pass still refused parks again
+  before it does any work.
 - **[`MAX_ROUNDS`](../../protocol/drive-exits.md).** A re-arm with `--rearm-budget` (`arm-drive.ts`
   forwards it; the dispatcher passes it only on a re-arm a person asked for,
   never on the steward's or the tick's) grants one more round budget when
@@ -4090,9 +4091,10 @@ on the answer:
 - anything else — a **weekly** window, one that cannot be classified, a reset
   that cannot be resolved or that lands beyond the bound: **exit `16`,
   QUOTA_PARKED**, and say so as a clock rather than as a fault;
-- a refused **sign-in** (an API error record whose `error` is
-  `authentication_failed` or whose text opens on a recognised sign-in
-  phrase, `shared/sign-in-phrase.ts`): the same stop, with the park's
+- a refused **sign-in** at the pass's startup (an API error record whose
+  `error` is `authentication_failed` or whose text opens on a recognised
+  sign-in phrase, `shared/sign-in-phrase.ts`, before the pass's first model
+  turn; a later one is an ordinary failed pass): the same stop, with the park's
   window `unauthorized`, re-armable once the account is signed in again or
   on another account. A review pass and a repair pass (conflict, CI repair,
   CI diagnosis, backlog verification) both read it; a repair pass refused

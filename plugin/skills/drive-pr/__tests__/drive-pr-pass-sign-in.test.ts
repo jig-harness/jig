@@ -39,7 +39,7 @@ const CONFLICTING: Fixture = {
  * authentication error under the session id it was given, as Claude Code
  * does before its first call fails, and exits 1.
  */
-function refusedClaude(dir: string): string {
+function refusedClaude(dir: string, afterWork = false): string {
   const stub = join(dir, "claude");
   writeFakeProgram(
     stub,
@@ -51,6 +51,12 @@ function refusedClaude(dir: string): string {
       "const argv = process.argv.slice(2);",
       "const i = argv.indexOf('--session-id');",
       "const sid = i >= 0 && i + 1 < argv.length ? argv[i + 1] : randomUUID();",
+      "const lines = [];",
+      ...(afterWork
+        ? [
+            "lines.push(JSON.stringify({ type: 'assistant', cwd: process.cwd(), timestamp: new Date().toISOString(), sessionId: sid, message: { role: 'assistant', content: [{ type: 'text', text: 'Merging the base.' }] } }));",
+          ]
+        : []),
       "const record = {",
       "  type: 'assistant',",
       "  cwd: process.cwd(),",
@@ -63,7 +69,7 @@ function refusedClaude(dir: string): string {
       "};",
       "writeFileSync(",
       "  join(process.env.DRIVE_PR_TEST_PROJ_DIR, sid + '.jsonl'),",
-      "  JSON.stringify(record) + '\\n',",
+      "  [...lines, JSON.stringify(record)].join('\\n') + '\\n',",
       ");",
       "process.stderr.write('PASS_TASK=' + (process.env.DRIVE_PR_ROUND_TASK ?? 'review') + '\\n');",
       "process.exit(1);",
@@ -80,6 +86,7 @@ interface Drive {
 async function driveRefused(
   fixture: Fixture | Drive,
   env: Record<string, string> = {},
+  afterWork = false,
 ): Promise<{ stderr: string; exitCode: number } & Drive> {
   const { dir, stateDir } =
     "dir" in fixture ? fixture : writeFixture(fixture, scratchClean.dir);
@@ -93,7 +100,7 @@ async function driveRefused(
       "--max-rounds",
       "2",
       "--",
-      refusedClaude(dir),
+      refusedClaude(dir, afterWork),
       "--pr-999",
     ],
     scratchClean.dir,
@@ -142,6 +149,20 @@ describe("a pass refused its account's sign-in", () => {
       window: "unauthorized",
       resetAt: null,
     });
+  });
+
+  it("leaves a refusal after the pass's first model turn an ordinary failed conflict pass, whose stop settles the tree", async () => {
+    const { stderr, exitCode, stateDir } = await driveRefused(
+      CONFLICTING,
+      { DRIVE_PR_CONFLICT_REPAIR_ROUNDS: "1" },
+      true,
+    );
+    expectSpawnExit({ exitCode, stdout: null, stderr }, 9);
+    expect(stderr).toContain("PASS_TASK=conflict-resolve");
+    expect(stderr).toContain("the conflict-resolution pass failed");
+    expect(stderr).not.toContain("refused its account's sign-in");
+    const saved = readState(stateDir, "999") as { quotaPark: unknown };
+    expect(saved.quotaPark).toBeNull();
   });
 
   it("parks a review pass's drive the same way", async () => {

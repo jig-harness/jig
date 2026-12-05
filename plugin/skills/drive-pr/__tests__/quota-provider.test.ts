@@ -155,6 +155,12 @@ describe("on a subscription account", () => {
     });
     expect(JSON.stringify(block)).not.toContain("OAuth session expired");
   });
+
+  test("a refused sign-in after the pass's first model turn is no wall: the pass may have changed the tree", () => {
+    expect(
+      detect("claude-code-transcript-sign-in-after-work.jsonl", {}),
+    ).toBeNull();
+  });
 });
 
 describe("a refused sign-in", () => {

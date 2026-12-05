@@ -1,8 +1,11 @@
 /**
- * A refused sign-in, read from the same transcript records the Claude
- * adapter reads walls from (`claude.ts`), on any account: an expired or
- * revoked login stops a pass before it can do anything, and no retry on that
- * account can do better until a person signs it in again. The block's
+ * A refused sign-in at a pass's startup, read from the same transcript
+ * records the Claude adapter reads walls from (`claude.ts`), on any account:
+ * an expired or revoked login stops a pass before it can do anything, and no
+ * retry on that account can do better until a person signs it in again.
+ * Only a refusal before the pass's first model turn counts (`isWorkLine`):
+ * one that comes later stopped a pass that may have changed the tree, which
+ * stays an ordinary failed pass whose stop settles what it left. The block's
  * window is `unauthorized`, which `planFor` never sleeps through: the drive
  * parks (`QUOTA_PARKED`) with the class in its park, so a re-arm on another
  * account may take the pull request at once and the dispatcher holds the
@@ -26,6 +29,19 @@ function signInEvidence(record: Record<string, unknown>): string | null {
   const phrase = signInPhrase(textOf(record));
   if (phrase !== undefined) return phrase;
   return record.error === AUTHENTICATION_FAILED ? AUTHENTICATION_FAILED : null;
+}
+
+/**
+ * Whether a transcript line is one of the pass's own model turns: an
+ * assistant record that is not an API error. The first one ends the pass's
+ * startup. Claude Code writes each record as one compact JSON line, so a
+ * nested quotation of these keys is escaped and never matches.
+ */
+export function isWorkLine(line: string): boolean {
+  return (
+    line.includes('"type":"assistant"') &&
+    !line.includes('"isApiErrorMessage":true')
+  );
 }
 
 /** Whether a transcript's text can hold a refused sign-in: the cheap reject before parsing. */

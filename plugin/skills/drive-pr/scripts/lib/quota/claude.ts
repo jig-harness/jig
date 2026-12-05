@@ -69,7 +69,7 @@ import {
   onProviderAccount,
   providerBlockOf,
 } from "./provider.ts";
-import { signInBlockOf } from "./sign-in.ts";
+import { isWorkLine, signInBlockOf } from "./sign-in.ts";
 
 // The measured notice (this file's header comment) is a SELF-CONTAINED text
 // block — the phrase, then the reset clause, and nothing else. Every earlier
@@ -875,7 +875,10 @@ export const claudeAdapter: QuotaAdapter = {
       // transcript with no rate-limit record anywhere cannot contribute one.
       if (!mayHoldWall(body)) continue;
 
+      // A refused sign-in counts only before the pass's first model turn.
+      let worked = false;
       for (const line of body.split("\n")) {
+        worked ||= isWorkLine(line);
         if (!mayHoldWall(line)) continue;
         let record: Record<string, unknown>;
         try {
@@ -899,7 +902,7 @@ export const claudeAdapter: QuotaAdapter = {
         // any record that merely reuses the `rate_limit` error string for an
         // unrelated reason becomes authoritative account telemetry — able to
         // manufacture a sleep/QUOTA_PARKED for an unrelated pass failure.
-        if (!isWallRecord(record, provider)) continue;
+        if (!isWallRecord(record, provider, !worked)) continue;
         if (!belongsToWorktree(record.cwd, opts.cwd)) continue;
         const ts =
           typeof record.timestamp === "string"
@@ -950,7 +953,7 @@ export const claudeAdapter: QuotaAdapter = {
         bestPath = path;
         best =
           providerBlockOf(record, ts, path, claudeVendor, provider) ??
-          signInBlockOf(record, ts, path, claudeVendor) ??
+          (worked ? null : signInBlockOf(record, ts, path, claudeVendor)) ??
           blockOf(record, ts, path);
       }
     }
