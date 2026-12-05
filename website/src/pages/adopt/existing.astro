@@ -67,7 +67,7 @@ const grandfatheringHtml = await md(b.grandfathering, FROM);
                 {s.lead === "Audit" && (
                   <>
                     <SkillCommand name="audit" />
-                    <span class="muted small">Needs the jig plugin, installed once per machine for Claude Code or Codex: <a href="/adopt/">getting started</a> sets it up, or hands the setup to your agent; any other agent tool can <a href="/adopt/extending/#agent-tools">copy the skills</a>. On a first audit it asks which profile you aim for. <a href="/#day-one">See a real audit sheet</a>.</span>
+                    <span class="muted small">Install the jig plugin once per machine user for <a href="/adopt/">Claude Code or Codex</a>. In <a href="/adopt/plugin/#antigravity-cli">interactive Antigravity CLI sessions</a>, ask for the audit skill by name. With another agent tool, you can <a href="/adopt/extending/#agent-tools">copy the skills</a>. On your first audit, the skill asks which profile you aim for. <a href="/#day-one">See a real audit sheet</a>.</span>
                   </>
                 )}
                 {s.n === 3 && <p class="plan-note">Your order for the profile you chose is in <strong>Your plan</strong>, beside this guide. Each level links to its requirements.</p>}

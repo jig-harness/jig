@@ -790,7 +790,11 @@ mechanical state rather than on anyone's judgement:
   fingerprint names a credential, not the account behind it. After the
   reset any account may re-arm; if the reset time was never known and you
   know the limit has lifted, add `--window-reopened`. Only a person passes it:
-  the skill forbids an agent to, as it does for `clear-lease`.
+  the skill forbids an agent to, as it does for `clear-lease`. A pass whose
+  account's sign-in was refused as it started (a review pass, or a conflict
+  or CI repair pass, which is then not charged to its repair budget) parks
+  the same way; its park names the refused sign-in, and any account may
+  re-arm once that account is signed in again.
   If a provider account runs out of credit during a review, CI repair, or
   conflict-resolution pass, the dispatcher parks that account and reports
   the credit problem. It can re-arm the drive on another eligible account

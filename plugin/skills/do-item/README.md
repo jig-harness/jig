@@ -16,6 +16,22 @@ base snapshot of its own: each lens the diff triggers runs with fresh
 context, the gate's summary says why it skipped the others, and the lenses'
 warnings go into the pull request body under Review Notes.
 
+## Queue existing items for pickup
+
+From the repository root, use the tracker script's `start` operation to
+put existing items in a dispatcher pickup state. Give it one or more
+keys, or pass `--stdin` to read them from standard input. Set
+`--to factory` for the repository's configured factory identity or
+`--to "<identity>"` for a tracker identity the host serves.
+
+The command confirms who assigned the item from tracker history and returns
+one JSON result per key. A closed or started item, or one assigned to someone
+else, is refused. A partial failure reports what was written so you can
+check the tracker before retrying. With `--no-wait`, an item inside the
+tracker's creation window reports its earliest retry time. After a successful
+start has prepared the tracker state and assignment. The dispatcher still
+independently decides whether the item is admissible for pickup.
+
 ## Waiting for a dependency
 
 A dispatched single-item pickup can record a hold while a pull request in

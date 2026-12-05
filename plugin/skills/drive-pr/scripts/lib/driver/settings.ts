@@ -316,9 +316,11 @@ export const CHECK_RUNS_UNREADABLE_EXIT = DRIVE_EXIT.CHECK_RUNS_UNREADABLE;
  *    pre-spawn checkpoint before anything spawned; there is no code to
  *    report, and the caller re-gates from the top exactly like every other
  *    'resumed' checkpoint in this file.
- *  - `dispatched: false, resumed: false` — nothing spawned, and `code` is
- *    THIS driver's own exit code (a mailbox stop/pause-timeout/unreadable,
- *    or a lock takeover) — safe to return directly from `main()`.
+ *  - `dispatched: false, resumed: false` — nothing spawned, or the pass
+ *    spawned and was refused its account's sign-in, so it did no work and
+ *    earns no charge; `code` is THIS driver's own exit code (a mailbox
+ *    stop/pause-timeout/unreadable, a lock takeover, or `QUOTA_PARKED` for
+ *    the refused sign-in) — safe to return directly from `main()`.
  */
 export type RepairDispatch =
   | {

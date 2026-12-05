@@ -18,7 +18,8 @@ import { recordCall } from "../../shared/outbound/ledger.ts";
 import { run, type RunResult } from "../../shared/proc.ts";
 import { currentMs, parseMs } from "../../shared/time.ts";
 import { stateRoot } from "../receipts.ts";
-import { signInPhrase, startupReset } from "./session-startup.ts";
+import { signInPhrase } from "../../shared/sign-in-phrase.ts";
+import { startupReset } from "./session-startup.ts";
 
 export const SIGN_IN_TIMEOUT_SEC = 8;
 const REUSE_MS = 10 * 60_000;

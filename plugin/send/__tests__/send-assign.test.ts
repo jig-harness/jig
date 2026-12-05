@@ -66,7 +66,7 @@ function world(
       };
       const op = /(?:query|mutation)\s+(\w+)/.exec(query)?.[1] ?? "?";
       ops.push({ op, variables });
-      if (op === "TrackerAssign") assigned = true;
+      if (op === "TrackerAddAssignee") assigned = true;
       if (op === "TrackerViewer" && viewer !== undefined) return viewer();
       const answers: Record<string, unknown> = {
         TrackerViewer: { viewer: { id: "U_maintainer", login: "maintainer" } },
@@ -90,7 +90,35 @@ function world(
             },
           },
         },
-        TrackerAssign: { updateIssue: { issue: { id: "I_14" } } },
+        TrackerAddAssignee: {
+          addAssigneesToAssignable: { assignable: { __typename: "Issue" } },
+        },
+        TrackerAssignedBy: {
+          repository: {
+            issue: {
+              assignees: { nodes: assigned ? [{ login: "factory-bot" }] : [] },
+              timelineItems: {
+                pageInfo: { hasPreviousPage: false },
+                nodes: assigned
+                  ? [
+                      {
+                        createdAt: "2026-01-01T00:00:00.000Z",
+                        actor: { login: "maintainer" },
+                        assignee: { login: "factory-bot" },
+                      },
+                    ]
+                  : [],
+              },
+            },
+          },
+        },
+        TrackerCollaborator: {
+          repository: {
+            collaborators: {
+              edges: [{ permission: "WRITE", node: { login: "maintainer" } }],
+            },
+          },
+        },
       };
       return Response.json(
         op in answers
@@ -104,7 +132,7 @@ function world(
 }
 
 const writes = (ops: Array<{ op: string }>) =>
-  ops.filter((o) => o.op === "TrackerAssign").map((o) => o.op);
+  ops.filter((o) => o.op === "TrackerAddAssignee").map((o) => o.op);
 
 const at = (path: string) => JSON.stringify(join(import.meta.dir, path));
 
@@ -182,8 +210,9 @@ describe("jig send assign", () => {
     expect(r.stdout).toContain(
       `sent       https://github.com/${REPO}/issues/14`,
     );
-    expect(ops.find((o) => o.op === "TrackerAssign")?.variables).toEqual({
-      input: { id: "I_14", assigneeIds: ["U_factory-bot"] },
+    expect(ops.map(({ op }) => op)).toContain("TrackerAssignedBy");
+    expect(ops.find((o) => o.op === "TrackerAddAssignee")?.variables).toEqual({
+      input: { assignableId: "I_14", assigneeIds: ["U_factory-bot"] },
     });
   });
 
@@ -242,7 +271,7 @@ describe("jig send assign", () => {
     );
     const r = await w.send([`pickup@${REPO}#14`, "assign"]);
     expectSpawnExit(r, 0);
-    expect(writes(ops)).toEqual(["TrackerAssign"]);
+    expect(writes(ops)).toEqual(["TrackerAddAssignee"]);
   });
 
   it("assigns although the checkout's tracker configuration does not read", async () => {
@@ -250,7 +279,7 @@ describe("jig send assign", () => {
     writeFileSync(join(w.repo, ".config", "jig.yaml"), "issue_tracker: 123\n");
     const r = await w.send([`pickup@${REPO}#14`, "assign"]);
     expectSpawnExit(r, 0);
-    expect(writes(ops)).toEqual(["TrackerAssign"]);
+    expect(writes(ops)).toEqual(["TrackerAddAssignee"]);
   });
 });
 
