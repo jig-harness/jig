@@ -15,6 +15,7 @@ import {
   EPIC_PICKUP_REASON,
   isEpicPickup,
 } from "../../../shared/epic-pickup.ts";
+import { Defect } from "../../../shared/outcome.ts";
 import { cacheForTracker } from "./tracker-cache.ts";
 import { AssignerUnknown } from "../../../skills/do-item/scripts/lib/tracker/assigner-unknown.ts";
 import { readFailureOfError } from "../read-failures.ts";
@@ -24,8 +25,10 @@ import {
 } from "../../../shared/outbound/budget.ts";
 import type {
   Assigner,
+  FacetReadOptions,
   IssueRelation,
   PoolIssue,
+  PoolQuery,
   Tracker,
 } from "../../../skills/do-item/scripts/lib/tracker/port.ts";
 import type { PickupReads } from "../pickup-reads.ts";
@@ -50,6 +53,9 @@ export interface PoolReading {
   states: string | null;
   /** How many unassigned items the pool held. */
   read: number;
+  /** Items rejected by selectors, when selectors are set. */
+  excluded?: number;
+  exclusionCountFailure?: string;
   limited?: TrackerRateLimited;
   /** The pool could not be read: its items are not known. */
   failed?: true;
@@ -79,6 +85,29 @@ function heldOut(issue: PoolIssue, policy: ServedPolicy): string | null {
   if (unlabeled === "hold") return NEEDS_REPOSITORY_LABEL;
   if (isEpicPickup(issue)) return EPIC_PICKUP_REASON;
   return queueHold({ issue, blockers: [], unblocks: 0 }, policy);
+}
+
+function matchesSelectors(issue: PoolIssue, query: PoolQuery): boolean {
+  // A partial label set may hide a type alias or an exclusion label.
+  if (issue.truncated.includes("labels")) return false;
+  const types = query.facets?.oneOf?.type;
+  if (
+    types !== undefined &&
+    (issue.type === null || !types.includes(issue.type.toLowerCase()))
+  )
+    return false;
+  if (query.withSomeOf.length === 0 && query.withNoneOf === undefined)
+    return true;
+  const labels = new Set(
+    [...issue.labels, ...(issue.hiddenLabels ?? [])].map((label) =>
+      label.toLowerCase(),
+    ),
+  );
+  return (
+    query.withSomeOf.every((group) =>
+      group.some((label) => labels.has(label)),
+    ) && !(query.withNoneOf ?? []).some((label) => labels.has(label))
+  );
 }
 
 /** Who made `issue` ready, when that is a trusted person; else the row that says why not. */
@@ -403,6 +432,10 @@ export async function readPoolPickups(
     );
   const read = moverReader(tracker, stateChangedBy, cache, bound);
   let issues: PoolIssue[];
+  const options =
+    bound === undefined
+      ? undefined
+      : { signal: bound.signal, deadline: bound.deadline };
   try {
     // The claim assigns the item to the credential's user: it must be the
     // identity the pool is attributed to and monitored under.
@@ -431,9 +464,8 @@ export async function readPoolPickups(
     const listing = unassignedIssues.call(
       tracker,
       pool.states,
-      bound === undefined
-        ? undefined
-        : { signal: bound.signal, deadline: bound.deadline },
+      options,
+      pool.query,
     );
     issues = await (bound === undefined ? listing : within(listing, bound));
   } catch (error) {
@@ -445,19 +477,96 @@ export async function readPoolPickups(
       error,
     );
   }
+  const query = pool.query;
+  const selected = issues.filter(
+    (issue) => query === undefined || matchesSelectors(issue, query),
+  );
   const out = await placeAll(
     read,
     blockerReader(tracker, cache, bound),
     tracker.team,
-    issues,
+    selected,
     policy,
     bound,
   );
+  const census = await countPoolExclusions(
+    tracker,
+    pool,
+    issues.length,
+    selected.length,
+    {
+      options,
+      bound,
+      limited: out.reading.limited !== undefined,
+    },
+  );
   return {
     ...out.reading,
+    ...census,
     states: names,
     wanted: out.ranked.map((c) => wantedOf(c.issue, identity, c.by)),
   };
+}
+
+async function countPoolExclusions(
+  tracker: Tracker,
+  pool: NonNullable<DispatchSection["pool"]>,
+  candidates: number,
+  selected: number,
+  context: {
+    options: FacetReadOptions | undefined;
+    bound: FacetBound | undefined;
+    limited: boolean;
+  },
+): Promise<Pick<PoolReading, "read" | "excluded" | "exclusionCountFailure">> {
+  if (pool.query === undefined) return { read: candidates };
+  const lowerBound = (reason: string) => ({
+    read: candidates,
+    excluded: candidates - selected,
+    exclusionCountFailure: reason,
+  });
+  if (tracker.unassignedCount === undefined)
+    return lowerBound("the tracker has no population count");
+  if (context.limited || ended(context.bound))
+    return lowerBound(
+      "the population count could not start within the read's bounds",
+    );
+  try {
+    const counting = tracker.unassignedCount(pool.states, context.options);
+    const count = await (context.bound === undefined
+      ? counting
+      : within(counting, context.bound));
+    return count < candidates
+      ? lowerBound("the population changed during the read")
+      : { read: count, excluded: count - selected };
+  } catch (error) {
+    if (error instanceof Defect) throw error;
+    return lowerBound(failureText(error));
+  }
+}
+
+/** Recheck tracker pool scope on the later read, whose item may also have new labels or a new type. */
+async function membershipProblem(
+  tracker: Tracker,
+  pool: NonNullable<DispatchSection["pool"]>,
+  key: string,
+): Promise<string | null> {
+  try {
+    const members = await tracker.unassignedIssues?.(
+      pool.states,
+      undefined,
+      pool.query,
+    );
+    if (members === undefined) return null;
+    const current = members.find((member) => member.identifier === key);
+    if (current === undefined)
+      return "it is no longer in the ready pool's scope";
+    return pool.query !== undefined && !matchesSelectors(current, pool.query)
+      ? "it no longer matches the ready pool selectors"
+      : null;
+  } catch (error) {
+    return `the ready pool cannot be read again: ${failureText(error)}`;
+  }
 }
 
 /**
@@ -492,20 +601,14 @@ export async function freshPoolPickup(
   });
   if (!inPool)
     return `it is in ${issue.state.name}, no longer in the ready pool (${stateNames(tracker, pool)})`;
+  if (pool.query !== undefined && !matchesSelectors(issue, pool.query))
+    return "it no longer matches the ready pool selectors";
   const held = heldOut(issue, policy);
   if (held === "leave")
     return "it carries another repository's label, or no repository label places it here";
   if (held !== null) return held;
-  try {
-    // Pool membership as the listing defines it (open, in the tracker's pool
-    // scope): a keyed read applies no scope, so an item moved out of it
-    // since the plan is found missing here.
-    const members = await tracker.unassignedIssues?.(pool.states);
-    if (members !== undefined && !members.some((m) => m.identifier === key))
-      return "it is no longer in the ready pool's scope";
-  } catch (error) {
-    return `the ready pool cannot be read again: ${failureText(error)}`;
-  }
+  const membership = await membershipProblem(tracker, pool, key);
+  if (membership !== null) return membership;
   try {
     const by = await tracker.stateChangedBy(key);
     if (!by.trusted)

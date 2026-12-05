@@ -57,7 +57,10 @@ const FACTS = { session: "s", branch: "b", claimant: "factory" };
 /** The section of a repository whose pool is `todo`, for `identity`. */
 function poolSection(identity: string): DispatchSection {
   const parsed = dispatchSection({
-    dispatch: { identity, pool: { states: ["todo"] } },
+    dispatch: {
+      identity,
+      pool: { states: ["todo"], allow_implicit_todo: true },
+    },
     do_item: { claim_marker: true },
   });
   if (!parsed.ok) throw new Error(parsed.failure.reason);
@@ -85,19 +88,63 @@ describe("dispatch.pool", () => {
 
   it("reads the pool's states, and none when it is unset", () => {
     const set = sectionOf({
-      dispatch: { identity: "factory", pool: { states: ["todo", "backlog"] } },
+      dispatch: {
+        identity: "factory",
+        pool: { states: ["todo", "backlog"], allow_implicit_todo: true },
+      },
       do_item: { claim_marker: true },
     });
-    expect(set.ok && set.value.pool).toEqual({ states: ["todo", "backlog"] });
+    expect(set.ok && set.value.pool).toEqual({
+      states: ["todo", "backlog"],
+      allowImplicitTodo: true,
+    });
     const unset = sectionOf({ dispatch: { identity: "factory" } });
     expect(unset.ok && "pool" in unset.value).toBe(false);
+  });
+
+  it("requires explicit opt-in for implicit GitHub todo", () => {
+    const values = {
+      do_item: { claim_marker: true },
+      dispatch: { identity: "factory", pool: { states: ["todo"] } },
+    };
+    expect(refusal(values)).toContain("dispatch.pool.allow_implicit_todo");
+    expect(
+      refusal({
+        ...values,
+        issue_tracker: { adapter: "linear", team: "APP" },
+      }),
+    ).toBeNull();
+  });
+
+  it("checks the ready pool selector lists", () => {
+    const refusalWith = (selectors: Record<string, unknown>) =>
+      refusal({
+        do_item: { claim_marker: true },
+        dispatch: {
+          identity: "factory",
+          pool: { states: ["backlog"], ...selectors },
+        },
+      });
+    expect(refusalWith({ types: [] })).toContain("dispatch.pool.types");
+    expect(refusalWith({ include_labels: [] })).toContain(
+      "dispatch.pool.include_labels",
+    );
+    expect(refusalWith({ exclude_labels: [" "] })).toContain(
+      "dispatch.pool.exclude_labels",
+    );
+    expect(
+      refusalWith({ include_labels: ["Quality"], exclude_labels: ["quality"] }),
+    ).toContain("dispatch.pool.exclude_labels");
   });
 
   it("is refused without do_item.claim_marker", () => {
     for (const do_item of [undefined, {}, { claim_marker: false }])
       expect(
         refusal({
-          dispatch: { identity: "factory", pool: { states: ["todo"] } },
+          dispatch: {
+            identity: "factory",
+            pool: { states: ["todo"], allow_implicit_todo: true },
+          },
           ...(do_item === undefined ? {} : { do_item }),
         }),
       ).toContain("dispatch.pool needs do_item.claim_marker");
@@ -106,7 +153,10 @@ describe("dispatch.pool", () => {
   it("is refused without the factory identity, states it cannot take, or a key it does not know", () => {
     const marker = { do_item: { claim_marker: true } };
     expect(
-      refusal({ dispatch: { pool: { states: ["todo"] } }, ...marker }),
+      refusal({
+        dispatch: { pool: { states: ["todo"], allow_implicit_todo: true } },
+        ...marker,
+      }),
     ).toContain("dispatch.pool needs dispatch.identity");
     expect(
       refusal({
@@ -215,7 +265,10 @@ describe("a pool pickup across two hosts", () => {
           case "TrackerIssues": {
             const by = (c.variables.filterBy as Record<string, unknown>)
               .assignee;
-            const mine = by === undefined || item.logins.includes(String(by));
+            const mine =
+              by === null
+                ? item.logins.length === 0
+                : by === undefined || item.logins.includes(String(by));
             return { repository: { issues: conn(mine ? [node()] : []) } };
           }
           case "TrackerIssue":
@@ -561,6 +614,65 @@ describe("the pool's guards", () => {
       ...over,
     }) as unknown as Tracker;
   const section = poolSection("factory@example.invalid");
+
+  it("filters types and labels before reading who made an item ready, and rechecks at launch", async () => {
+    const bug = {
+      ...issue,
+      identifier: "ENG-1",
+      type: "bug",
+      labels: ["Quality"],
+    };
+    const feature = { ...issue, type: "feature", labels: ["Quality"] };
+    const held = {
+      ...bug,
+      identifier: "ENG-2",
+      labels: ["Quality", "Human-Ops"],
+    };
+    const noLabel = { ...bug, identifier: "ENG-3", labels: [] };
+    const noType = { ...feature, identifier: "ENG-4", type: null };
+    const seen: string[] = [];
+    const tracker = trackerOf({
+      unassignedIssues: async () => [bug, feature, held, noLabel, noType],
+      unassignedCount: async () => 10,
+      poolIssue: async () => held,
+      stateChangedBy: async (key: string) => {
+        seen.push(key);
+        return { id: "u-d", name: "Dana", trusted: true };
+      },
+    });
+    const parsed = dispatchSection({
+      issue_tracker: { adapter: "linear", team: "ENG" },
+      do_item: { claim_marker: true },
+      dispatch: {
+        identity: "factory",
+        pool: {
+          states: ["todo"],
+          types: ["bug"],
+          include_labels: ["quality"],
+          exclude_labels: ["human-ops"],
+        },
+      },
+    });
+    if (!parsed.ok) throw new Error(parsed.failure.reason);
+    const reading = await readPoolPickups(tracker, parsed.value);
+    expect(reading.wanted.map((item) => item.key)).toEqual(["ENG-1"]);
+    expect(reading.excluded).toBe(9);
+    expect(reading.exclusionCountFailure).toBeUndefined();
+    expect(await freshPoolPickup(tracker, parsed.value, "ENG-2")).toContain(
+      "ready pool selectors",
+    );
+    expect(
+      await freshPoolPickup(
+        trackerOf({
+          poolIssue: async () => ({ ...bug, identifier: held.identifier }),
+          unassignedIssues: async () => [held],
+        }),
+        parsed.value,
+        held.identifier,
+      ),
+    ).toContain("ready pool selectors");
+    expect(seen).toEqual(["ENG-1"]);
+  });
 
   it("reads nothing under an invalid repository scope", async () => {
     const read = await readPoolPickups(trackerOf(), section, {

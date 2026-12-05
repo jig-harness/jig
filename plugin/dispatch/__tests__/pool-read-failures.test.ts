@@ -28,7 +28,10 @@ const item: PoolIssue = {
   truncated: [],
 };
 const parsed = dispatchSection({
-  dispatch: { identity: "factory", pool: { states: ["todo"] } },
+  dispatch: {
+    identity: "factory",
+    pool: { states: ["todo"], allow_implicit_todo: true },
+  },
   do_item: { claim_marker: true },
 });
 if (!parsed.ok) throw new Error(parsed.failure.reason);

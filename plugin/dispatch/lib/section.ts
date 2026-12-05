@@ -13,6 +13,7 @@ import {
 import {
   CANONICAL_STATES,
   type CanonicalState,
+  type PoolQuery,
 } from "../../skills/do-item/scripts/lib/tracker/port.ts";
 import { parseLabelConfig } from "../../shared/pr-labels/config.ts";
 import { trustedAutomationOf } from "../../skills/drive-pr/scripts/lib/trusted-automation.ts";
@@ -313,7 +314,77 @@ function pickup(
   });
 }
 
-const POOL_KEYS = ["states"];
+const POOL_KEYS = [
+  "states",
+  "types",
+  "include_labels",
+  "exclude_labels",
+  "allow_implicit_todo",
+];
+
+function poolList(raw: unknown, key: string): Checked<string[] | undefined> {
+  if (raw === undefined) return ok(undefined);
+  if (
+    !Array.isArray(raw) ||
+    raw.length === 0 ||
+    raw.some((value) => typeof value !== "string" || value.trim() === "")
+  )
+    return invalid(
+      `dispatch.pool.${key} must be a nonempty list of nonempty strings`,
+    );
+  return ok([
+    ...new Set(raw.map((value: string) => value.trim().toLowerCase())),
+  ]);
+}
+
+function poolSelectors(
+  raw: Record<string, unknown>,
+): Checked<PoolQuery | undefined> {
+  const types = poolList(raw.types, "types");
+  if (!types.ok) return types;
+  const include = poolList(raw.include_labels, "include_labels");
+  if (!include.ok) return include;
+  const exclude = poolList(raw.exclude_labels, "exclude_labels");
+  if (!exclude.ok) return exclude;
+  const overlap = exclude.value?.find((label) =>
+    include.value?.includes(label),
+  );
+  if (overlap !== undefined)
+    return invalid(
+      `dispatch.pool.exclude_labels and dispatch.pool.include_labels both list '${overlap}'`,
+    );
+  const query: PoolQuery = { withSomeOf: [] };
+  if (include.value !== undefined) query.withSomeOf.push(include.value);
+  if (exclude.value !== undefined) query.withNoneOf = exclude.value;
+  if (types.value !== undefined)
+    query.facets = { oneOf: { type: types.value } };
+  return ok(
+    query.withSomeOf.length === 0 &&
+      query.withNoneOf === undefined &&
+      query.facets === undefined
+      ? undefined
+      : query,
+  );
+}
+
+function implicitTodoOptIn(
+  raw: unknown,
+  tracker: TrackerConfig,
+  poolStates: string[],
+): Checked<true | undefined> {
+  if (raw !== undefined && typeof raw !== "boolean")
+    return invalid("dispatch.pool.allow_implicit_todo must be a boolean");
+  if (
+    raw !== true &&
+    tracker.adapter === "github" &&
+    tracker.github.statesFrom === "labels" &&
+    poolStates.includes("todo")
+  )
+    return invalid(
+      "dispatch.pool.states in GitHub labels mode includes the implicit todo state. Choose a labeled state or set dispatch.pool.allow_implicit_todo: true to let unlabelled newly filed issues enter the pool",
+    );
+  return ok(raw === true ? raw : undefined);
+}
 
 /**
  * `dispatch.pool`: the ready pool, unassigned items in its states picked up
@@ -326,7 +397,7 @@ function pool(
   values: Record<string, unknown>,
   section: Record<string, unknown>,
   identity: string | null,
-  tracker: Pick<TrackerConfig, "states">,
+  tracker: TrackerConfig,
 ): Checked<DispatchSection["pool"]> {
   const raw = section.pool;
   if (raw === undefined || raw === null) return ok(undefined);
@@ -352,7 +423,20 @@ function pool(
     return invalid(
       "dispatch.pool needs do_item.claim_marker: true: several hosts may take an item from one pool, and the claim marker is what decides which of their claims holds it",
     );
-  return ok({ states: poolStates.value as CanonicalState[] });
+  const implicit = implicitTodoOptIn(
+    raw.allow_implicit_todo,
+    tracker,
+    poolStates.value,
+  );
+  if (!implicit.ok) return implicit;
+  const selectors = poolSelectors(raw);
+  if (!selectors.ok) return selectors;
+  const result: NonNullable<DispatchSection["pool"]> = {
+    states: poolStates.value as CanonicalState[],
+  };
+  if (implicit.value !== undefined) result.allowImplicitTodo = implicit.value;
+  if (selectors.value !== undefined) result.query = selectors.value;
+  return ok(result);
 }
 
 /** What `timings` reads: every field but the pickup's own, the rules and the deadline. */

@@ -865,12 +865,18 @@ function withPool(
 ): TrackerReading {
   if (pool === null) return factory;
   const keys = new Set(factory.wanted.map((i) => i.key));
+  const excluded =
+    pool.excluded === undefined
+      ? ""
+      : pool.exclusionCountFailure === undefined
+        ? `, ${pool.excluded} item(s) left out by selectors`
+        : `, at least ${pool.excluded} item(s) left out by selectors (population count unavailable: ${pool.exclusionCountFailure})`;
   const detail =
     pool.limited !== undefined
       ? `the ready pool (${pool.states}) waits for the issue service's rate limit to reset`
       : pool.failed === true
         ? `the ready pool (${pool.states}) was not read`
-        : `${pool.read} unassigned item(s) in the ready pool (${pool.states}), ${pool.wanted.length} made ready by a person with write access`;
+        : `${pool.read} unassigned item(s) in the ready pool (${pool.states}), ${pool.wanted.length} made ready by a person with write access${excluded}`;
   return {
     ...factory,
     read: { ...factory.read, detail: `${factory.read.detail}; ${detail}` },
