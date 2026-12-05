@@ -270,6 +270,7 @@ are not proof that full CI passed.
 | hold a merged pull request's follow-up | `jig send followup@<owner>/<name> <PR> hold --dry-run` |
 | release a merged pull request's follow-up | `jig send followup@<owner>/<name> <PR> release --dry-run` |
 | drive a pull request that has no drive yet | `jig send drive@<owner>/<name> <PR> drive --dry-run` |
+| retry an initial arm held at the current head | `jig send drive@<owner>/<name> <PR> rearm --dry-run` |
 | re-arm a stopped drive in its existing tree | `jig send drive@<owner>/<name> <PR> rearm --dry-run` |
 | answer a parked question in their own words | `jig send drive@<owner>/<name> <PR> answer <key> '<their words>' --dry-run` |
 | approve a parked question (take its recommendation) | `jig send drive@<owner>/<name> <PR> answer <key> --approve --dry-run` |
@@ -317,7 +318,15 @@ person's recorded stop and a missing local tree. An exit `12` recovery gets
 one automatic attempt per head; its repeated stop names `rearm` for the
 person's next attempt after inspecting the handoff.
 
-Tree discovery first reads the drive listing and drive launches. When neither
+If an initial arm failed before the drive started, the pull request may
+have no drive ledger. Ask the drive station to confirm that arming is held
+at the current head. After fixing the launch problem, use the same
+`rearm` command for one fresh attempt at that head. This requires the
+dispatcher's rearm stage and command labels to be enabled. If the retry
+also fails and leaves no ledger, the dispatcher waits for another request
+or a new head.
+
+For a stopped drive, tree discovery first reads the drive listing and drive launches. When neither
 names an existing tree, it reads successful pickups that handed off to this
 pull request and Git's worktrees on its head branch across the known local
 clones. That fallback requires exactly one existing tree; several candidates

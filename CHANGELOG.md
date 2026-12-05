@@ -404,6 +404,35 @@ changes are marked **Breaking** and say what a consumer changes.
 - M0's skill-invocation fallback gate recognizes generated-file exemption banners
   within the first 5 lines after a leading frontmatter block of any length.
 
+## [0.367.1] - 2026-12-05
+
+### Fixed
+
+- When an initial drive attempt leaves an open pull request without a drive
+  ledger, `jig ask` shows why automatic arming is held at the current head.
+  After fixing the launch problem, an operator can use `jig send … rearm`
+  to request one new attempt at that head. The retry refuses an unreadable or
+  uncertain local drive lock, and a reservation cancelled before launch does
+  not consume it.
+  **Consumer action:** required at machine. Before using recovery on a
+  repository dispatched by several hosts, update Jig on each of them.
+  An older dispatcher can remove the retry request before an updated host
+  acts on it.
+
+## [0.367.0] - 2026-12-05
+
+### Added
+
+- Filter the dispatcher's ready pool by issue type, included labels and excluded labels.
+- Set account slot caps, priorities enforcement, load enforcement and the
+  load threshold in the host's untracked `$JIG_HOME/dispatch.local.yaml`.
+  The dispatcher reads it on every tick and reports where each override
+  came from. A slot cap of zero holds an account out of new launches.
+
+### Changed
+
+- **Breaking:** GitHub Issues ready pools in labels mode must use a labeled state or explicitly set `dispatch.pool.allow_implicit_todo: true` to keep admitting newly filed issues without a state label. **Consumer action:** required at configuration. If you use GitHub Issues in labels mode, check `dispatch.pool.states`: when it includes the implicit `todo` state, choose a labeled state or set `dispatch.pool.allow_implicit_todo: true`.
+
 ## [0.366.1] - 2026-12-05
 
 ### Fixed
@@ -12986,7 +13015,9 @@ warns.**
 - First packaged release of the `resolve-review-comments` skill, installed per
   worktree from a pinned release.
 
-[Unreleased]: https://github.com/jig-harness/jig/compare/v0.366.1...HEAD
+[Unreleased]: https://github.com/jig-harness/jig/compare/v0.367.1...HEAD
+[0.367.1]: https://github.com/jig-harness/jig/compare/v0.367.0...v0.367.1
+[0.367.0]: https://github.com/jig-harness/jig/compare/v0.366.1...v0.367.0
 [0.366.1]: https://github.com/jig-harness/jig/compare/v0.366.0...v0.366.1
 [0.366.0]: https://github.com/jig-harness/jig/compare/v0.365.0...v0.366.0
 [0.365.0]: https://github.com/jig-harness/jig/compare/v0.364.2...v0.365.0

@@ -16,7 +16,13 @@ import {
 } from "node:fs";
 import { join, resolve } from "node:path";
 import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts";
+import { claimBody } from "../../shared/records/forge-claims.ts";
+import { forgeComment } from "../../skills/drive-pr/__tests__/ledger-forge-fixtures.ts";
+import { localWriter } from "../../shared/records/writer.ts";
+import { recordExit } from "../lib/launches.ts";
+import { REARM_REQUEST } from "../lib/rearm-binding.ts";
 import { DEFAULT_LABELS, labelSet } from "../lib/labels.ts";
+import { unarmedFacts } from "../lib/unarmed-facts.ts";
 import type { TickReceipt } from "../receipts.ts";
 import {
   HEAD_SHA,
@@ -31,7 +37,10 @@ import {
 } from "./fixtures.ts";
 import {
   account,
+  claimed,
+  dispatchState,
   driveRuns,
+  earlierRecord,
   exitWritten,
   machineFile,
   waitFor,
@@ -217,6 +226,89 @@ describe("jig dispatch reads a person's drive and hold labels", () => {
     expect(labelsOf(w, 8)).toEqual(["jig:drive"]);
     expect(driveRuns(w)).toHaveLength(1);
   }, 90_000);
+
+  it.each(["launched", "retried"] as const)(
+    "consumes a same-head initial arm retry after a refused wrapper when %s",
+    async (outcome) => {
+      const w = fixture(ON);
+      const pr = openPr(8, "feature/8");
+      const id = "20261030T200000Z-bbbbbbbb";
+      const original = earlierRecord(w, {
+        id,
+        account: "a",
+        pr: 8,
+        facts: `no ledger, head ${HEAD_SHA}`,
+      });
+      claimed(w, id, {
+        hostId: "",
+        host: "h",
+        bootId: "b",
+        pid: 1,
+        start: "s",
+        claimedAt: original.createdAt,
+      });
+      recordExit(
+        id,
+        {
+          at: original.createdAt,
+          code: 2,
+          signal: null,
+          beforeStage: true,
+          wrapperRefused: "changed",
+        },
+        dispatchState(w),
+      );
+      workspaces(w, 8);
+      w.setPrs("open", [labeled(pr, "jig:drive")]);
+      const quiet = repo(await tick(w));
+      expect(quiet?.launches).toEqual([]);
+      expect(quiet?.quiet).toContainEqual(
+        expect.objectContaining({ target: "PR #8", class: "unarmed" }),
+      );
+
+      w.setPrs("open", [labeled(pr, "jig:rearm")]);
+      w.setComments(8, [
+        forgeComment(
+          701,
+          claimBody(REARM_REQUEST, {
+            key: "rearm",
+            writer: localWriter("forge"),
+            payload: {
+              label: "jig:rearm",
+              stopComment: null,
+              armHead: HEAD_SHA,
+            },
+            text: "Requested another initial arm.",
+          }),
+          "maintainer",
+          "MEMBER",
+        ),
+      ]);
+      const reservedId = "20261030T210000Z-cccccccc";
+      if (outcome === "retried") {
+        const path = join(w.root, "ws-8");
+        earlierRecord(w, {
+          id: reservedId,
+          account: "a",
+          pr: 8,
+          facts: unarmedFacts(HEAD_SHA, 701),
+          workspace: { id: `repo-1::${path}`, path },
+          rearmLabel: "jig:rearm",
+          rearmRequestId: 701,
+        });
+      }
+      const [launch] = repo(await tick(w))?.launches ?? [];
+      expect(launch).toMatchObject({ action: "rearm", outcome });
+      if (outcome === "retried") expect(launch?.record).toBe(reservedId);
+      await waitFor("the retry exit", () =>
+        exitWritten(w, launch?.record ?? ""),
+      );
+      expect(labelsOf(w, 8)).toEqual([]);
+      expect(repo(await tick(w))?.launches).toEqual([]);
+      expect(driveRuns(w)).toHaveLength(1);
+    },
+    90_000,
+  );
 
   it("reports a drive label on a pull request that already has a ledger and replaces it with the state label, arming nothing", async () => {
     const w = fixture(ON);

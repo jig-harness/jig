@@ -150,6 +150,8 @@ export interface LaunchDraft {
   replay?: boolean;
   /** The exits that mean a driver refused to run beside another: a current claim of another launch that ended on one, on the draft's own facts, answers it. */
   refusals?: readonly number[];
+  /** An explicit request represented in the facts is spent by a launch that counted as an attempt. */
+  onceOnFacts?: true;
   writer: Writer;
 }
 

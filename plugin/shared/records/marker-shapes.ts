@@ -52,10 +52,11 @@ export const ANSWER_PAYLOAD_SHAPE = s.object({
   via: s.optional(s.unknown()),
 });
 
-/** The rearm request binds a label to the stop comment it asked to restart; a withdrawal carries no stop. */
+/** A rearm request binds the label to a stopped ledger or the head of an initial arm. */
 export const REARM_REQUEST_PAYLOAD_SHAPE = s.object({
   label: s.string(),
   stopComment: s.nullable(s.integer()),
+  armHead: s.optional(s.unknown()),
   requestId: s.optional(s.unknown()),
   reason: s.optional(s.unknown()),
   needsPerson: s.optional(s.unknown()),
