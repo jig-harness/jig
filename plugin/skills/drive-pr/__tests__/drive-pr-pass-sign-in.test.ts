@@ -165,6 +165,22 @@ describe("a pass refused its account's sign-in", () => {
     expect(saved.quotaPark).toBeNull();
   });
 
+  it("leaves a provider's credential refused after the first model turn an ordinary failed conflict pass", async () => {
+    const { stderr, exitCode, stateDir } = await driveRefused(
+      CONFLICTING,
+      {
+        DRIVE_PR_CONFLICT_REPAIR_ROUNDS: "1",
+        JIG_PROVIDER_IDENTITY: "provider:example:0123456789ab",
+      },
+      true,
+    );
+    expectSpawnExit({ exitCode, stdout: null, stderr }, 9);
+    expect(stderr).toContain("the conflict-resolution pass failed");
+    expect(stderr).not.toContain("not charged to the repair budget");
+    const saved = readState(stateDir, "999") as { quotaPark: unknown };
+    expect(saved.quotaPark).toBeNull();
+  });
+
   it("parks a review pass's drive the same way", async () => {
     const { stderr, exitCode, stateDir } = await driveRefused({
       threads: [{ id: "PRRT_a", path: "a.ts", bot: true }],

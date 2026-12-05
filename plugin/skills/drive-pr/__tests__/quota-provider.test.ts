@@ -163,6 +163,15 @@ describe("on a subscription account", () => {
   });
 });
 
+test("a provider's refused credential says whether it came before the pass's first model turn", () => {
+  expect(
+    detect("claude-code-transcript-sign-in.jsonl", PROVIDER),
+  ).toMatchObject({ window: "unauthorized", atStartup: true });
+  expect(
+    detect("claude-code-transcript-sign-in-after-work.jsonl", PROVIDER),
+  ).toMatchObject({ window: "unauthorized", atStartup: false });
+});
+
 describe("a refused sign-in", () => {
   const signIn = record("claude-code-transcript-sign-in.jsonl");
 

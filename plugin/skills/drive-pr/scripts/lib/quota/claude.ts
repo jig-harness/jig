@@ -69,7 +69,7 @@ import {
   onProviderAccount,
   providerBlockOf,
 } from "./provider.ts";
-import { isWorkLine, signInBlockOf } from "./sign-in.ts";
+import { isWorkLine, markStartup, signInBlockOf } from "./sign-in.ts";
 
 // The measured notice (this file's header comment) is a SELF-CONTAINED text
 // block — the phrase, then the reset clause, and nothing else. Every earlier
@@ -951,10 +951,12 @@ export const claudeAdapter: QuotaAdapter = {
 
         bestAt = ts;
         bestPath = path;
-        best =
+        best = markStartup(
           providerBlockOf(record, ts, path, claudeVendor, provider) ??
-          (worked ? null : signInBlockOf(record, ts, path, claudeVendor)) ??
-          blockOf(record, ts, path);
+            (worked ? null : signInBlockOf(record, ts, path, claudeVendor)) ??
+            blockOf(record, ts, path),
+          worked,
+        );
       }
     }
     if (best === null && rejectedBySession > 0) {

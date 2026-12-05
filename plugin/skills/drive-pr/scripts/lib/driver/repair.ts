@@ -362,7 +362,12 @@ function signInRefusal(
     },
     snapshot.truncatedByVendor,
   );
-  return block !== null && refusedSignIn(block) ? { block, now } : null;
+  // Only a refusal before the pass's first model turn left the tree as it
+  // was; a later one, a provider's refused credential included, stays an
+  // ordinary failed pass whose stop settles what it left.
+  return block !== null && refusedSignIn(block) && block.atStartup === true
+    ? { block, now }
+    : null;
 }
 
 /**

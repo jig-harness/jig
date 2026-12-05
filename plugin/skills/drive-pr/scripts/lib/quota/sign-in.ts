@@ -54,6 +54,16 @@ export function isSignInRecord(record: Record<string, unknown>): boolean {
   return signInEvidence(record) !== null;
 }
 
+/**
+ * `block`, marked for a refused sign-in or credential with whether it came
+ * at the pass's startup: no model turn before it (`worked` false).
+ */
+export function markStartup(block: QuotaBlock, worked: boolean): QuotaBlock {
+  return block.window === "unauthorized"
+    ? { ...block, atStartup: !worked }
+    : block;
+}
+
 /** The block a refused sign-in in `record` at `ts` reports, read from `path`; `null` for any other record. */
 export function signInBlockOf(
   record: Record<string, unknown>,

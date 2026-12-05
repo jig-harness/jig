@@ -91,6 +91,12 @@ export interface QuotaBlock {
   evidence: string;
   /** Absolute path of the file the evidence was read from. */
   source: string;
+  /**
+   * For an `unauthorized` block, whether the refusal came before the pass's
+   * first model turn, so the pass changed nothing. Only such a refusal
+   * releases a repair pass uncharged; absent when the adapter cannot say.
+   */
+  atStartup?: boolean;
 }
 
 export interface DetectOpts {
