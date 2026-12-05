@@ -11,12 +11,14 @@ export function identityPrecisionUnavailable(
   observed: string,
 ): boolean {
   const suffix = / \[linux-start:\d+\]$/;
+  const recordedPrecise = suffix.test(recorded);
+  const observedPrecise = suffix.test(observed);
   const recordedBase = recorded.replace(suffix, "");
   const observedBase = observed.replace(suffix, "");
   return (
     recordedBase === observedBase &&
     recorded !== observed &&
-    (suffix.test(recorded) || suffix.test(observed))
+    recordedPrecise !== observedPrecise
   );
 }
 export function partitionProcessTree<T extends IdentityRow>(

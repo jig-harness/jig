@@ -164,6 +164,9 @@ test("Linux precision changes in either direction remain unknown", () => {
   const precise = `${coarse} [linux-start:1234]`;
   expect(identityPrecisionUnavailable(coarse, precise)).toBe(true);
   expect(identityPrecisionUnavailable(precise, coarse)).toBe(true);
+  expect(
+    identityPrecisionUnavailable(precise, `${coarse} [linux-start:5678]`),
+  ).toBe(false);
 });
 
 test("inaccessible identities preserve the pid without authorizing a kill", () => {
