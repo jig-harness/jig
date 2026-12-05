@@ -6,12 +6,10 @@
  * (`hub-forge-facts.ts` rebuilds their shapes).
  *
  * The repository's held copy (asked when the tick opened it, `hub-world.ts`)
- * names its open pull requests. Each is asked in `read` calls of at most
- * `HUB_READ_TARGETS`, confirmed within the `background` bound. One whose
- * drive may run or be armed (its ledger says its driver runs, or another
- * instance holds it, or the copy holds none of its comments to tell) is
- * `active`: it is asked again within the 10-minute bound unless its copy
- * already is.
+ * names its open pull requests. Each is asked once in `read` calls of at most
+ * `HUB_READ_TARGETS`. The hub can refresh its active targets at the tighter
+ * bound in the same call. The tick checks what it may use at that bound
+ * using its own reading of the drive ledger and missing comments.
  *
  * The merges of the follow-up window (`followup-window.ts`: the 7-day
  * look-back, the hub's closed-work retention) and their follow-up markers
@@ -21,15 +19,23 @@
  * every merge the forge's listing would give is then in it. A listed merge
  * from before the window's start, by the time the listing keeps with it
  * (`recentMergeTimes`), is not asked, since the hub's trimming may have
- * removed it already. Each merge asked is asked within the `background`
- * bound, which the hub's sweep keeps it inside, and served as the merged
- * listing gives it (`heldMerge`), with no update time, so markers a tick
- * kept are never paired with it (`merge-reads.ts`). The merges from before
+ * removed it already. The merges are asked in the same round as the open
+ * pulls, in parallel with them and under the same deadline, at no bound:
+ * the hub answers from its copy and never reads a merge through, so the
+ * merges spend neither the host's read-through allowance nor time the open
+ * pulls need. A merge is used only when its copy was confirmed within the
+ * `background` bound, which the hub's sweep keeps it inside, and is served
+ * as the merged listing gives it (`heldMerge`), with no update time, so
+ * markers a tick kept are never paired with it (`merge-reads.ts`). A merges
+ * page that fails or is late sends the merges alone to the forge: it holds
+ * no later read of the open pulls and leaves the receipt's hub status
+ * alone (`hub-tick.ts`). The merges from before
  * the window whose follow-up this host still owes the copy no longer holds:
  * they are listed on the forge, and their markers read there. A window that
  * starts earlier (the first tick after an upgrade looks back to the stage's
  * start), a listing the copy does not hold, or any merge it holds only in
- * part sends the merges alone to the forge, as without a hub.
+ * part or outside its bound sends the merges alone to the forge, as without
+ * a hub.
  *
  * Everything is asked before `readForge` runs, so the hub is never asked in
  * the middle of it. Any open pull request the hub does not answer, or
@@ -88,24 +94,37 @@ function numbers(value: unknown): number[] | null {
 }
 
 /**
- * Each of `pulls` as the hub holds it, confirmed no earlier than
- * `notOlderThan`, asked of `hub` one `read` at a time; not held when any is
- * not, malformed when an answer names another target.
+ * Each of `pulls` as the hub holds it, asked in parallel pages of at most
+ * `HUB_READ_TARGETS` within the tick's shared read deadline (`hub-tick.ts`),
+ * at `notOlderThan` and, for a target the hub refreshes at the tighter
+ * bound, `activeNotOlderThan`; `part` names the merges' pages, whose failure
+ * is theirs alone. Not held when any is not, malformed when an answer names
+ * another target.
  */
-async function readPulls(
+async function readPages(
   hub: Pick<HubTick, "read">,
   repository: string,
   pulls: readonly number[],
-  notOlderThan: number,
+  bounds: { notOlderThan: number; activeNotOlderThan?: number },
+  part?: "merges",
 ): Promise<Held<Map<number, HubHeld>>> {
+  const batches: number[][] = [];
+  for (let at = 0; at < pulls.length; at += HUB_READ_TARGETS)
+    batches.push(pulls.slice(at, at + HUB_READ_TARGETS));
+  const pages = await Promise.all(
+    batches.map((batch) =>
+      hub.read(
+        batch.map((pull) => ({ kind: "pull", repository, pull })),
+        bounds.notOlderThan,
+        bounds.activeNotOlderThan,
+        part,
+      ),
+    ),
+  );
   const held = new Map<number, HubHeld>();
-  for (let at = 0; at < pulls.length; at += HUB_READ_TARGETS) {
-    const batch = pulls.slice(at, at + HUB_READ_TARGETS);
-    const answer = await hub.read(
-      batch.map((pull) => ({ kind: "pull" as const, repository, pull })),
-      notOlderThan,
-    );
-    if (answer === null)
+  for (const [at, batch] of batches.entries()) {
+    const answer = pages[at];
+    if (answer == null)
       return failed(
         "not-held",
         "the hub answered no read of the pull requests",
@@ -126,6 +145,29 @@ async function readPulls(
     }
   }
   return ok(held);
+}
+
+/**
+ * A repository's open pulls, requested in parallel pages within the tick's
+ * shared read deadline. A page costs one hub request and zero GraphQL points
+ * on the host. A missing copy or an answer that names another target fails
+ * this repository's forge part.
+ */
+export function readHubPulls(
+  hub: Pick<HubTick, "read">,
+  repository: string,
+  repo: HubHeld,
+  now: number,
+): Promise<Held<Map<number, HubHeld>>> {
+  const pulls = numbers(repo.facts.openPulls?.value);
+  if (pulls === null)
+    return Promise.resolve(
+      failed("not-held", "the hub holds no open pull request listing"),
+    );
+  return readPages(hub, repository, pulls, {
+    notOlderThan: now - FRESHNESS_BOUND_MS.background,
+    activeNotOlderThan: now - FRESHNESS_BOUND_MS.active,
+  });
 }
 
 /** The exits whose drive another instance holds: the `refused` class. */
@@ -159,41 +201,28 @@ interface HeldPulls {
   listings: Map<number, unknown[] | null>;
 }
 
-/**
- * Each of `open` (pull request numbers of `repository`) as the hub holds it
- * within the `background` bound, and again within the `active` bound each
- * one whose drive may run or be armed, as `login` reads its ledger, and
- * whose copy is older.
- */
-async function heldPulls(
-  hub: Pick<HubTick, "read">,
-  repository: string,
-  open: readonly number[],
+/** Check the copies' age at the point of use, using the host's reading of the drive ledgers. */
+function heldPulls(
+  pulls: Map<number, HubHeld>,
   login: string | null,
   now: number,
-): Promise<Held<HeldPulls>> {
-  const read = await readPulls(
-    hub,
-    repository,
-    open,
-    now - FRESHNESS_BOUND_MS.background,
-  );
-  if (!read.ok) return read;
-  const pulls = read.value;
+): Held<HeldPulls> {
   const listings = new Map<number, unknown[] | null>();
-  for (const [pull, held] of pulls) listings.set(pull, heldComments(held));
   const activeSince = now - FRESHNESS_BOUND_MS.active;
-  const stale = open.filter(
-    (pull) =>
-      (pulls.get(pull)?.confirmedAt ?? 0) < activeSince &&
-      mayBeActive(listings.get(pull) ?? null, login),
-  );
-  if (stale.length === 0) return ok({ pulls, listings });
-  const fresh = await readPulls(hub, repository, stale, activeSince);
-  if (!fresh.ok) return fresh;
-  for (const [pull, held] of fresh.value) {
-    pulls.set(pull, held);
-    listings.set(pull, heldComments(held));
+  for (const [pull, held] of pulls) {
+    const confirmedAt = held.confirmedAt ?? 0;
+    if (confirmedAt < now - FRESHNESS_BOUND_MS.background)
+      return failed(
+        "not-held",
+        `the hub holds no copy of PR #${pull} inside its bound`,
+      );
+    const listing = heldComments(held);
+    if (confirmedAt < activeSince && mayBeActive(listing, login))
+      return failed(
+        "not-held",
+        `the hub holds no copy of active PR #${pull} inside its bound`,
+      );
+    listings.set(pull, listing);
   }
   return ok({ pulls, listings });
 }
@@ -329,28 +358,46 @@ interface HeldMerges {
 }
 
 /**
- * The pull requests merged since the start of `window`, as the merged
- * listing gives them, from the copy of `repository` and of each merge it
- * lists, asked of `hub` within the `background` bound.
+ * The copies of the merges the copy of `repo` lists merged since the start
+ * of `window`, requested in the same round, beside the open pulls and in
+ * parallel with them. They are asked at no bound (`notOlderThan` 0), so the
+ * hub answers from its copy and never reads a merge through: a merge's
+ * refresh would spend the host's read-through allowance and the round's
+ * deadline the open pulls need, and the sweep keeps every merge inside its
+ * bound anyway. `heldMerges` checks the bound where the copies are used.
  */
-async function heldMerges(
+export function readHubMerges(
   hub: Pick<HubTick, "read">,
-  repository: HubHeld,
+  repository: string,
+  repo: HubHeld,
+  window: FollowupWindow,
+): Promise<Held<Map<number, HubHeld>>> {
+  const listed = listedMerges(repo, window.start);
+  return listed.ok
+    ? readPages(hub, repository, listed.value, { notOlderThan: 0 }, "merges")
+    : Promise.resolve(listed);
+}
+
+/**
+ * The pull requests merged since the start of `window`, as the merged
+ * listing gives them, from `copies`, the merges' copies `readHubMerges`
+ * asked for: not held when one was confirmed outside the `background` bound
+ * at `now`.
+ */
+function heldMerges(
+  copies: Map<number, HubHeld>,
   request: ForgeRequest,
   window: FollowupWindow,
-): Promise<Held<HeldMerges>> {
-  const listed = listedMerges(repository, window.start);
-  if (!listed.ok) return listed;
-  const read = await readPulls(
-    hub,
-    request.repo.slug.toLowerCase(),
-    listed.value,
-    request.nowMs - FRESHNESS_BOUND_MS.background,
-  );
-  if (!read.ok) return read;
+  now: number,
+): Held<HeldMerges> {
   const merged: MergedPr[] = [];
   const listings = new Map<number, unknown[] | null>();
-  for (const [pull, held] of read.value) {
+  for (const [pull, held] of copies) {
+    if ((held.confirmedAt ?? 0) < now - FRESHNESS_BOUND_MS.background)
+      return failed(
+        "not-held",
+        `the hub holds no copy of merged PR #${pull} inside its bound`,
+      );
     const merge = heldMerge(held, request.labels !== null);
     if (!merge.ok) return merge;
     if (!inWindow(window, merge.value)) continue;
@@ -358,7 +405,7 @@ async function heldMerges(
     listings.set(pull, heldComments(held));
   }
   merged.sort((a, b) => a.number - b.number);
-  return ok({ merged, pulls: read.value, listings });
+  return ok({ merged, pulls: copies, listings });
 }
 
 /** Note why the copy did not serve the merges: a copy it may lack or hold out of date quietly, an answer that does not read where the host's operator reads. */
@@ -449,41 +496,37 @@ function mergeReads(
   };
 }
 
+/** The copies `hub-world.ts` requested for one repository in one round: its open pulls, and its window's merges where it reads follow-ups. */
+export interface HubCopies {
+  pulls: Held<Map<number, HubHeld>>;
+  merges: Held<Map<number, HubHeld>> | null;
+}
+
 /**
  * The reads `readForge` goes through for `request`, its repository's query
- * answered from the hub's copy of the repository (`repository`, its held
- * `repo` target) and of its open pull requests, asked of `hub`; the tick's
- * own `reads` for the login, the pool and the listings the copy does not
- * hold, and for the merges where the copy does not serve them. A failure
- * says why the hub does not serve the forge part: the caller then reads the
- * forge.
+ * answered from the previously requested copies of its open pull requests,
+ * and its merges from the copies of the window's merges requested beside
+ * them. The tick's own `reads` supply the login, the pool, the listings the
+ * copy does not hold, and the merges where the copy does not serve them. A
+ * failure says why the hub does not serve the forge part, so the caller can
+ * read the forge; a failure of the merges alone sends only the merges there.
  */
-export async function hubForgeReads(
-  hub: Pick<HubTick, "read">,
-  repository: HubHeld,
+export function hubForgeReads(
+  copies: HubCopies,
   request: ForgeRequest,
   reads: TickReads,
   login: string | null,
-): Promise<Outcome<ForgeReads, "not-held" | "malformed">> {
+  now: number,
+): Outcome<ForgeReads, "not-held" | "malformed"> {
+  const { pulls } = copies;
+  if (!pulls.ok) return pulls;
   const { slug } = request.repo;
-  const open = numbers(repository.facts.openPulls?.value);
-  if (open === null)
-    return failed("not-held", "the hub holds no open pull request listing");
-  const now = currentMs();
-  const copy = await heldPulls(hub, slug.toLowerCase(), open, login, now);
+  const open = [...pulls.value.keys()];
+  const copy = heldPulls(pulls.value, login, now);
   if (!copy.ok) return copy;
   const nodes = openNodes(copy.value, open, slug);
   if (!nodes.ok) return nodes;
-  const since = request.report.followupSince;
-  const merges =
-    request.section.followupCommand === null || since === null
-      ? null
-      : await heldMerges(
-          hub,
-          repository,
-          request,
-          followupWindow(slug, since, request.nowMs),
-        );
+  const merges = servedMerges(copies.merges, request, now);
   if (merges !== null && !merges.ok) mergesNotServed(slug, merges.failure);
   seedListings(reads, slug, copy.value.listings, copy.value.pulls);
   if (merges?.ok === true)
@@ -498,4 +541,19 @@ export async function hubForgeReads(
     ...(reads.bound === undefined ? {} : { bound: reads.bound }),
     ...(merges?.ok === true ? mergeReads(merges.value, slug, reads) : {}),
   });
+}
+
+/** The merges `request` reads, from `copies` when they were requested; null where it reads none. */
+function servedMerges(
+  copies: Held<Map<number, HubHeld>> | null,
+  request: ForgeRequest,
+  now: number,
+): Held<HeldMerges> | null {
+  const since = request.report.followupSince;
+  if (request.section.followupCommand === null || since === null) return null;
+  if (copies === null)
+    return failed("not-held", "the hub's copies of the merges were not asked");
+  if (!copies.ok) return copies;
+  const window = followupWindow(request.repo.slug, since, request.nowMs);
+  return heldMerges(copies.value, request, window, now);
 }

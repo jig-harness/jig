@@ -32,6 +32,8 @@ interface HubCallOptions {
   signal?: AbortSignal;
   fetchImpl?: typeof fetch;
   governor?: BudgetGovernor;
+  /** Repository whose dispatch read can fail independently of other repositories. */
+  readRepository?: string;
 }
 
 type HubCallResult<T> =
@@ -141,7 +143,12 @@ function httpRequest(
   body: string,
   options: HubCallOptions,
 ): HttpRequest {
-  const { credential, timeoutMs, ...transport } = options;
+  const {
+    credential,
+    timeoutMs,
+    readRepository: _readRepository,
+    ...transport
+  } = options;
   const headers: Record<string, string> = {
     "content-type": "application/json",
     [NONCE_HEADER]: nonce,
@@ -231,6 +238,7 @@ export async function callHub<T>(
       }
       return verified;
     },
+    call === "read" ? options.readRepository : undefined,
   );
   if (answer.ok || protocolCode === undefined) return answer;
   return {

@@ -9,7 +9,7 @@
  *   `background` fact. The repository a checkout is comes from its `origin`
  *   remote, a local read; a checkout whose repository is outside the scope
  *   `hello` answered is read directly. The repositories of every checkout the
- *   tick opens are asked in one `read`.
+ *   tick opens are asked in separate concurrent calls.
  * - **The configuration on the default branch**: where the hub serves the
  *   repository, read in the checkout's own clone (`forgeBranchFile`), after
  *   checking that the clone's one remote URL is the forge's and the
@@ -25,7 +25,8 @@
  *   the copy (`hub-forge.ts`), taken apart by the same readers as the
  *   forge's (`tick-forge.ts`). The merges and their follow-up markers come
  *   from the copy where the follow-up window starts inside what its merge
- *   listing covers, and from the forge otherwise (`hub-forge.ts` says when).
+ *   listing covers, asked in the open pulls' round, and from the forge
+ *   otherwise (`hub-forge.ts` says when).
  *   The forge's login stays a host read: it names the host's own credential,
  *   which the hub never sees.
  * - **The tracker's queues** are read by the direct view: the copy does not
@@ -37,10 +38,8 @@
  * Any read the hub does not answer, or answers without a copy inside the
  * bound, or holds only in part or out of date, is made by the direct view
  * instead, for the whole of that part; an answer that does not read is
- * logged as a warning, an expected gap at debug level. A call that fails stops the hub for the rest of the
- * tick (`hub-tick.ts`), so every later read is direct too, and the tick's
- * receipt says since when and why (`TickReceipt.hub`): the tick plans from
- * the same facts either way.
+ * logged as a warning, an expected gap at debug level. A failed read leaves
+ * the other repositories' reads in flight and the receipt notes the failure.
  */
 import { forgeBranchFile } from "../../shared/clone-file.ts";
 import { OVERLAY_RELPATH } from "../../shared/config-layers.ts";
@@ -49,10 +48,18 @@ import { log } from "../../shared/log.ts";
 import { ok } from "../../shared/outcome.ts";
 import { originRepo, repoOfName } from "../../shared/outbound/github-scope.ts";
 import { currentMs } from "../../shared/time.ts";
-import { hubForgeReads } from "./hub-forge.ts";
-import { HUB_READ_TARGETS, type HubHeld, type HubTick } from "./hub-tick.ts";
+import { followupWindow } from "./followup-window.ts";
+import {
+  type HubCopies,
+  hubForgeReads,
+  readHubMerges,
+  readHubPulls,
+} from "./hub-forge.ts";
+import type { HubHeld, HubTick } from "./hub-tick.ts";
 import { secondsLeft, type TickBound } from "./sources/bounded.ts";
+import { releaseStationOn } from "./release-handoff.ts";
 import { readForge } from "./tick-forge.ts";
+import type { OpenedRepo } from "./tick-observe.ts";
 import type { TickReads } from "./tick-reads.ts";
 import {
   FRESHNESS_BOUND_MS,
@@ -88,29 +95,17 @@ const background = <T>(value: T): Fact<T> => ({
   freshness: "background",
 });
 
-/**
- * The repository facts of each of `names` (lower-case repository names),
- * asked of `hub` in as few `read` calls as hold them all: one for up to
- * `HUB_READ_TARGETS` repositories.
- */
-function readRepositories(
+/** One hub request and zero GraphQL points on the host for the repository's facts. */
+async function readRepository(
   hub: Pick<HubTick, "read">,
-  names: readonly string[],
-): Map<string, Promise<HeldRepository | null>> {
-  const held = new Map<string, Promise<HeldRepository | null>>();
-  for (let at = 0; at < names.length; at += HUB_READ_TARGETS) {
-    const batch = names.slice(at, at + HUB_READ_TARGETS);
-    const answer = hub.read(
-      batch.map((repository) => ({ kind: "repo" as const, repository })),
-      currentMs() - FRESHNESS_BOUND_MS.background,
-    );
-    for (const [index, name] of batch.entries())
-      held.set(
-        name,
-        answer.then((targets) => repositoryFacts(targets?.[index] ?? null)),
-      );
-  }
-  return held;
+  repository: string,
+  now: number,
+): Promise<HeldRepository | null> {
+  const answer = await hub.read(
+    [{ kind: "repo", repository }],
+    now - FRESHNESS_BOUND_MS.background,
+  );
+  return repositoryFacts(answer?.[0] ?? null);
 }
 
 /** The longest the clone's read of the configuration may take. */
@@ -164,6 +159,13 @@ function notServed(
   else log.debug(message, { repository, reason: failure.reason });
 }
 
+/** Where `opened`'s follow-up window starts, when its forge part reads merges (`tick-observe.ts` asks for them under the same condition); null when it reads none. */
+function followupStart(opened: OpenedRepo): string | null {
+  return opened.section.followupCommand !== null || releaseStationOn(opened)
+    ? opened.report.followupSince
+    : null;
+}
+
 /** What the hub's view reads beside the hub: the tick's own reads and bound, for the forge part. */
 export interface HubViewReads {
   reads: TickReads;
@@ -174,7 +176,8 @@ export interface HubViewReads {
  * The hub's world view over `hub`, the direct view `direct` making every
  * read the hub does not answer; `slugOf` names the repository a checkout
  * is, from its remote. The repositories of `paths`, the tick's checkouts,
- * are asked together at the first checkout's read; another one alone.
+ * are asked concurrently at the first checkout's read. Each active request
+ * gets its own deadline within the world read budget.
  * Without `own`, the tick's reads, the forge part is the direct view's.
  */
 export function hubWorldView(
@@ -185,20 +188,59 @@ export function hubWorldView(
     repoOfName(process.env.GH_REPO) ?? originRepo(path),
   own?: HubViewReads,
 ): WorldView {
-  let repositories: Map<string, Promise<HeldRepository | null>> | undefined;
-  const repository = (slug: string) => {
-    const name = slug.toLowerCase();
-    repositories ??= readRepositories(hub, [
-      ...new Set(paths.flatMap((path) => slugOf(path)?.toLowerCase() ?? [])),
-    ]);
-    let held = repositories.get(name);
-    if (held === undefined) {
-      held = readRepositories(hub, [name]).get(
-        name,
-      ) as Promise<HeldRepository | null>;
-      repositories.set(name, held);
+  const repositories = new Map<string, Promise<HeldRepository | null>>();
+  const pulls = new Map<string, ReturnType<typeof startPulls>>();
+  const lookup = (name: string) => {
+    let read = repositories.get(name);
+    if (read === undefined) {
+      // Freshness begins when this repository is actually read, not when the
+      // view was constructed before opening and locking the checkout.
+      read = readRepository(hub, name, currentMs());
+      repositories.set(name, read);
     }
-    return held;
+    return read;
+  };
+  let started = false;
+  const repository = (slug: string) => {
+    if (!started) {
+      started = true;
+      const names = paths.flatMap((path) => slugOf(path)?.toLowerCase() ?? []);
+      for (const name of names)
+        void lookup(name).catch((error) =>
+          swallow(error, "a checkout's prefetched hub repository read failed"),
+        );
+    }
+    return lookup(slug.toLowerCase());
+  };
+  // The open pulls and the window's merges: one round, asked together.
+  async function startPulls(
+    name: string,
+    since: string | null,
+  ): Promise<HubCopies | null> {
+    const repo = await repository(name);
+    if (repo === null) return null;
+    const now = currentMs();
+    const [open, merges] = await Promise.all([
+      readHubPulls(hub, name, repo.held, now),
+      since === null
+        ? null
+        : readHubMerges(
+            hub,
+            name,
+            repo.held,
+            followupWindow(repo.slug, since, now),
+          ),
+    ]);
+    return { pulls: open, merges };
+  }
+  const pullCopies = (slug: string, since: string | null) => {
+    const name = slug.toLowerCase();
+    let read = pulls.get(name);
+    if (read === undefined) {
+      read = startPulls(name, since);
+      pulls.set(name, read);
+    }
+    return read;
   };
   return {
     async target(path) {
@@ -242,17 +284,31 @@ export function hubWorldView(
       );
       return direct.configuration(path, repo);
     },
-    gatherQueues: (opened, context) => direct.gatherQueues(opened, context),
+    async gatherQueues(opened, context) {
+      // Only repositories that made it through open and locking need their pulls.
+      await Promise.all([
+        direct.gatherQueues(opened, context),
+        ...(own === undefined
+          ? []
+          : opened.map((one) => pullCopies(one.repo.slug, followupStart(one)))),
+      ]);
+    },
     tracker: (request) => direct.tracker(request),
     async forge(request) {
-      const facts =
-        own === undefined ? null : await repository(request.repo.slug);
-      if (own === undefined || facts === null) return direct.forge(request);
-      const login = await loginOf(own.reads);
+      if (own === undefined) return direct.forge(request);
+      const [copies, login] = await Promise.all([
+        pullCopies(
+          request.repo.slug,
+          request.section.followupCommand === null
+            ? null
+            : request.report.followupSince,
+        ),
+        loginOf(own.reads),
+      ]);
       const served =
-        login === undefined
+        login === undefined || copies === null
           ? null
-          : await hubForgeReads(hub, facts.held, request, own.reads, login);
+          : hubForgeReads(copies, request, own.reads, login, currentMs());
       if (served === null || !served.ok) {
         if (served !== null) notServed(request.repo.slug, served.failure);
         return direct.forge(request);
@@ -275,7 +331,7 @@ export function hubWorldView(
 
 /**
  * The view an enrolled tick's direct view is served through: the hub's
- * over `hub`'s session, asking for the repositories of `paths` together;
+ * over `hub`'s session, asking for the repositories of `paths` concurrently;
  * none without one.
  */
 export function hubServed(

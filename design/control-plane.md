@@ -663,10 +663,11 @@ hub's identity key ([Reaching the hub](#reaching-the-hub-only-the-webhook-path-i
   ([How fresh each fact is](#how-fresh-each-fact-is)), which the hub's own
   re-validation and sweep keep met, so it is answered from the copy. When
   a bound has expired regardless (the hub was down, a re-validation is
-  late), the hub reads that target through once, one read at a time per
-  target, before answering. A host may cause at most 30 read-throughs a
-  minute; past that the hub answers from its copy with the copy's
-  confirmation time, and the host decides. When the hub's own budget is
+  late), the hub tries to refresh it within the read's time budget. A
+  target already being refreshed or still stale when the refresh budget
+  expires returns the held copy with a failure entry. A host may cause
+  at most 30 read-throughs a minute. The host decides whether to use the
+  held copy based on its confirmation time. When the hub's own budget is
   spent it says so with the time it resets, and the host reads for itself
   only within its share. A target no event feed covers (a tracker whose
   deliveries the hub cannot verify) is still read at the tick's interval,
@@ -1528,7 +1529,13 @@ external monitor for the stopped-host notice.
    retention (one constant), so the copy's merge listing, kept with each
    merge's time and the retention's start it covers, always covers the
    window, and the sweep re-reads every pull request the copy holds that
-   is open or merged, so a merge's copy stays inside its bound. A merge from
+   is open or merged, so a merge's copy stays inside its bound. The tick
+   asks for the window's merges in the open pull requests' round, under
+   the same deadline, with no bound, so the hub answers from its copy and
+   no merge spends the host's read-throughs, and checks the bound itself; a
+   merges read that fails or runs out of time sends only the merges to the
+   forge, and leaves the open pull requests' reads and the receipt's hub
+   status alone. A merge from
    before the window whose follow-up the host has seen and still owes stays
    in view from the host's own list of owed merges, and is read on the
    forge, since the copy no longer holds it.

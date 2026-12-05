@@ -155,11 +155,19 @@ const outcome = (receipt: TickReceipt | undefined) => {
 };
 
 /** Enroll the fixture's host with the hub at `url`: its machine file names it, its credentials are held. */
-function enroll(w: World, url: string, fingerprint: string): void {
+function enroll(
+  w: World,
+  url: string,
+  fingerprint: string,
+  paths = [w.repo],
+): void {
   machineFile(
     w,
     [account(w, "a", "a@example.com")],
-    { hub: { url, fingerprint } },
+    {
+      hub: { url, fingerprint },
+      repositories: paths.map((path) => ({ path, stages: STAGES })),
+    },
     STAGES,
   );
   const hub = join(dispatchState(w), "hub");
@@ -415,13 +423,13 @@ describe("an enrolled tick's forge part", () => {
     expect(making(calls, FORGE_PART)).toEqual([]);
   }, 120_000);
 
-  it("plans the same when the hub stops at the merges, lists them on the forge, and notes it", async () => {
+  it("plans the same when the hub refuses the merges, lists them alone on the forge, and leaves the receipt's hub status alone", async () => {
     const direct = await directOutcome();
     const { receipt, calls } = await hubTick(
       (copy) => (targets) =>
         targets.some((t) => t.pull === 5) ? null : fromCopy(copy)(targets),
     );
-    expect(receipt.hub?.code).toBeString();
+    expect(receipt.hub).toBeUndefined();
     expect(outcome(receipt)).toEqual(direct);
     expect(making(calls, ["--state merged"])).toHaveLength(1);
     expect(making(calls, FORGE_PART)).toEqual([]);
@@ -457,6 +465,117 @@ describe("an enrolled tick's forge part", () => {
     );
   }, 120_000);
 
+  it("asks the window's merges in the open pulls' round at no bound, and a merges read that never answers sends only the merges to the forge", async () => {
+    const direct = await directOutcome();
+    const mergesAsked = Promise.withResolvers<void>();
+    const never = Promise.withResolvers<null>();
+    const isMerges = (targets: ReadonlyArray<{ pull?: number }>) =>
+      targets.some((t) => t.pull === 5);
+    const { receipt, hub, calls } = await hubTick((copy) => async (targets) => {
+      if (isMerges(targets)) {
+        mergesAsked.resolve();
+        return never.promise;
+      }
+      // The open pulls answer only once the merges were asked beside them.
+      if (targets.some((t) => t.kind === "pull"))
+        await Promise.race([mergesAsked.promise, Bun.sleep(2_500)]);
+      return fromCopy(copy)(targets);
+    }).finally(() => never.resolve(null));
+    expect(receipt.hub).toBeUndefined();
+    expect(outcome(receipt)).toEqual(direct);
+    expect(making(calls, FORGE_PART)).toEqual([]);
+    expect(making(calls, ["--state merged"])).toHaveLength(1);
+    const merges = hub.reads.findIndex(isMerges);
+    expect(hub.bounds[merges]).toBe(0);
+    expect(
+      hub.bounds.filter(
+        (_, at) => at !== merges && hub.reads[at]?.[0]?.kind === "pull",
+      ),
+    ).not.toContain(0);
+  }, 120_000);
+
+  it("uses one repository read and one round of pull reads per repository and isolates one timed-out pull read", async () => {
+    const w = fixture();
+    const healthy = ["example-org/other-repo", "example-org/third-repo"];
+    const paths = [w.repo];
+    for (const slug of healthy) {
+      const path = join(w.root, slug.split("/")[1] as string);
+      for (const args of [
+        ["clone", "-q", w.repo, path],
+        ["-C", path, "config", "remote.origin.gh-resolved", slug],
+      ])
+        expectSpawnExit(
+          Bun.spawnSync(["git", ...args], { env: w.env }),
+          0,
+          `git ${args[0]}`,
+        );
+      paths.push(path);
+    }
+    writeFileSync(
+      join(w.dir, "orca-repos.json"),
+      JSON.stringify({
+        repos: [SLUG, ...healthy].map((slug, index) => ({
+          id: `repo-${index + 1}`,
+          path: paths[index],
+          gitRemoteIdentity: { canonicalKey: `github.com/${slug}` },
+        })),
+      }),
+    );
+
+    const copy = heldCopy(w);
+    const inactive = copy.get("pull:8");
+    if (inactive === undefined) throw new Error("the fixture must hold PR #8");
+    inactive.confirmedAt = currentMs() - HOUR_MS;
+    const neverAnswers = Promise.withResolvers<null>();
+    const hub = signedHub(
+      (targets) => {
+        const repository = targets[0]?.repository;
+        if (repository === SLUG && targets[0]?.kind === "pull")
+          return neverAnswers.promise;
+        return (
+          fromCopy(copy)(targets)?.map((target) =>
+            target?.kind === "repo"
+              ? {
+                  ...target,
+                  facts: { ...target.facts, slug: { value: repository } },
+                }
+              : target,
+          ) ?? null
+        );
+      },
+      [SLUG, ...healthy],
+    );
+    try {
+      enroll(w, hub.server.url.origin, hub.fingerprint, paths);
+      const receipt = await tick(w, { JIG_LOG: "debug" });
+      // Per repository: its read, then its open pulls' page and its merges' page together.
+      for (const slug of [SLUG, ...healthy]) {
+        const reads = hub.reads.filter((one) => one[0]?.repository === slug);
+        expect(reads.map((one) => one[0]?.kind)).toEqual([
+          "repo",
+          "pull",
+          "pull",
+        ]);
+      }
+      expect(receipt.hub?.code).toBe("unreachable");
+      expect(receipt.stderr).toMatch(
+        /the hub read failed.*repository=example-org\/example-repo.*pull:7.*elapsedMs=\d+.*gave no answer within/,
+      );
+      const forge = (slug: string) =>
+        receipt.repos
+          .find((repo) => repo.slug === slug)
+          ?.records.find((record) => record.record === "forge" && record.ok)
+          ?.detail;
+      expect(forge(SLUG)).toBeString();
+      expect(forge(SLUG)).not.toContain("from the hub's copy");
+      for (const slug of healthy)
+        expect(forge(slug), receipt.stderr).toContain("from the hub's copy");
+    } finally {
+      neverAnswers.resolve(null);
+      await hub.server.stop(true);
+    }
+  }, 120_000);
+
   it("reads the forge for the whole forge part when the copy holds a pull request only in part", async () => {
     const direct = await directOutcome();
     const { receipt, calls } = await hubTick((copy) => {
@@ -469,6 +588,19 @@ describe("an enrolled tick's forge part", () => {
     expect(calls.some((call) => call.includes("DispatchRepository"))).toBe(
       true,
     );
+  }, 120_000);
+
+  it("lists the merges alone on the forge when the copy holds a merge outside its bound, which it was asked without one", async () => {
+    const direct = await directOutcome();
+    const { receipt, calls } = await hubTick((copy) => {
+      const merge = copy.get("pull:5");
+      if (merge !== undefined) merge.confirmedAt = currentMs() - 2 * HOUR_MS;
+      return fromCopy(copy);
+    });
+    expect(receipt.hub).toBeUndefined();
+    expect(outcome(receipt)).toEqual(direct);
+    expect(making(calls, ["--state merged"])).toHaveLength(1);
+    expect(making(calls, FORGE_PART)).toEqual([]);
   }, 120_000);
 
   it("lists on the forge only the comments the copy does not hold", async () => {

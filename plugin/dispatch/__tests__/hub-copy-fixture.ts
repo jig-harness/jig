@@ -298,15 +298,16 @@ export function heldCopy(w: World, at = currentMs()): Copy {
   return copy;
 }
 
-/** How a fake hub answers a `read`: each target's copy, or null for one it holds no fresh copy of; null for the whole call to fail it. */
-export type ReadAnswer = (
-  targets: Array<{ kind: string; repository: string; pull?: number }>,
-) => Array<CopyTarget | null> | null;
+type ReadTarget = { kind: string; repository: string; pull?: number };
+type Copies = Array<CopyTarget | null> | null;
+
+/** How a fake hub answers a read. Null for the whole call simulates a refusal. */
+export type ReadAnswer = (targets: ReadTarget[]) => Copies | Promise<Copies>;
 
 /** A `read` answered from `copy`. */
 export const fromCopy =
-  (copy: Copy): ReadAnswer =>
-  (targets) =>
+  (copy: Copy) =>
+  (targets: ReadTarget[]): Copies =>
     targets.map((t) =>
       t.kind === "repo"
         ? (copy.get("repo") ?? null)
@@ -317,14 +318,16 @@ export const fromCopy =
  * A hub that signs its answers: `hello` serves reads for the fixture's
  * repository, `read` answers as `answer` says (a failed call as a hub
  * stopping would), `report` acknowledges. `requests` lists the paths it was
- * called on, `reads` the targets of each `read`.
+ * called on, `reads` the targets of each `read` and `bounds` its
+ * `notOlderThan`.
  */
-export function signedHub(answer: ReadAnswer) {
+export function signedHub(answer: ReadAnswer, repositories = [SLUG]) {
   const identity = generateKeyPairSync("ed25519");
   const key = identity.publicKey.export({ type: "spki", format: "der" });
   const fingerprint = createHash("sha256").update(key).digest("hex");
   const requests: string[] = [];
-  const reads: unknown[][] = [];
+  const reads: ReadTarget[][] = [];
+  const bounds: number[] = [];
   const signed = (request: Request, status: number, value: unknown) => {
     const body = JSON.stringify(value);
     const nonce = request.headers.get(NONCE_HEADER) ?? "";
@@ -348,17 +351,19 @@ export function signedHub(answer: ReadAnswer) {
       requests.push(path);
       if (path === "/v1/hello")
         return signed(request, 200, {
-          repositories: [SLUG],
+          repositories,
           capabilities: ["report-v1", "read-v1"],
           knownIncarnation: false,
           acknowledgement: 0,
         });
       if (path === "/v1/read") {
         const body = (await request.json()) as {
-          targets: Array<{ kind: string; repository: string; pull?: number }>;
+          targets: ReadTarget[];
+          notOlderThan: number;
         };
         reads.push(body.targets);
-        const targets = answer(body.targets);
+        bounds.push(body.notOlderThan);
+        const targets = await answer(body.targets);
         return targets === null
           ? signed(request, 503, {
               error: { code: "unavailable", reason: "the hub is stopping" },
@@ -374,5 +379,5 @@ export function signedHub(answer: ReadAnswer) {
       });
     },
   });
-  return { server, fingerprint, requests, reads };
+  return { server, fingerprint, requests, reads, bounds };
 }

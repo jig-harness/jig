@@ -17,14 +17,15 @@ import {
 import { hubVersion } from "../../hub/host/version.ts";
 import { isMapping } from "../../shared/config-layers.ts";
 import { errnoCode, swallow } from "../../shared/errors.ts";
+import { log } from "../../shared/log.ts";
 import { currentMs, isoFromMs } from "../../shared/time.ts";
 import { stateRoot, type TickReceipt } from "../receipts.ts";
 import type { MachineConfig } from "./machine-config.ts";
 
 const CALL_MS = 2_000;
 const TICK_MS = 10_000;
-/** What of the tick's hub budget the world view's reads leave for the report. */
-const REPORT_RESERVE_MS = 3_000;
+/** Time for the two rounds of world reads, with repositories read concurrently. */
+const WORLD_READ_MS = 2 * CALL_MS;
 const RETRY_MS = 60_000;
 
 type HubStatus = NonNullable<TickReceipt["hub"]>;
@@ -72,17 +73,20 @@ export interface HubTick {
   status(): HubStatus | undefined;
   observe<T>(work: () => Promise<T>): Promise<T>;
   /**
-   * The hub's copy of each of `targets` (at most `HUB_READ_TARGETS`),
+   * The hub's copy of each of one repository's `targets` (at most `HUB_READ_TARGETS`),
    * confirmed by a read no earlier than `notOlderThan` (epoch
-   * milliseconds); null for a target the hub holds no such copy of or
-   * whose repository it does not serve. The whole answer is null when the
-   * hub serves no reads, has failed this tick (its status says why), or
-   * the tick's hub budget has no room left for a whole call beside the
-   * report's share.
+   * milliseconds). The hub can use the stricter `activeNotOlderThan` to decide
+   * when to refresh its active targets. Null entries name absent or stale
+   * copies. A failed call or exhausted read deadline returns null. The
+   * `merges` part shares its round's deadline, but its failure is its own:
+   * it holds no later read of the repository's other part and leaves the
+   * receipt's hub status alone.
    */
   read(
     targets: readonly HubReadTarget[],
     notOlderThan: number,
+    activeNotOlderThan?: number,
+    part?: "merges",
   ): Promise<(HubHeld | null)[] | null>;
   report(): Promise<void>;
 }
@@ -108,6 +112,24 @@ function heldTarget(value: unknown, notOlderThan: number): HubHeld | null {
     };
   }
   return { target: value.target, open: value.open, confirmedAt, facts };
+}
+
+/** The targets of a `read` answer's `body`, when it holds `count` of them; null otherwise. */
+function answeredTargets(body: unknown, count: number): unknown[] | null {
+  return isMapping(body) &&
+    Array.isArray(body.targets) &&
+    body.targets.length === count
+    ? body.targets
+    : null;
+}
+
+/** The targets of a read as its failure's log names them. */
+function targetNames(targets: readonly HubReadTarget[]): string[] {
+  return targets.map((one) =>
+    one.kind === "repo"
+      ? one.kind
+      : `${one.kind}:${one.kind === "pull" ? one.pull : one.issue}`,
+  );
 }
 
 function validRevision(value: unknown): value is number {
@@ -203,10 +225,11 @@ export async function beginHubTick(
   const root = stateRoot();
   const path = join(root, `hub-retry-${target.fingerprint}.json`);
   let failure = readFailure(path);
+  let firstReadFailure: HubStatus | undefined;
   let firstFailure = failure?.since;
   const status = (): HubStatus | undefined =>
     failure === undefined
-      ? undefined
+      ? firstReadFailure
       : { since: isoFromMs(failure.since), code: failure.code };
 
   function stop(code: string): void {
@@ -256,7 +279,7 @@ export async function beginHubTick(
   let credential = credentials.value.credential;
 
   async function send(call: string, body: unknown): Promise<unknown> {
-    const timeoutMs = Math.min(CALL_MS, TICK_MS - spent);
+    const timeoutMs = Math.min(CALL_MS, TICK_MS - WORLD_READ_MS - spent);
     if (failure !== undefined || timeoutMs <= 0) return null;
     const began = performance.now();
     const answer = await callHub<unknown>(target, call, body, {
@@ -271,38 +294,72 @@ export async function beginHubTick(
     return answer.value.body;
   }
 
-  // What the reads in flight may still spend: a read is sent only when a
-  // whole call fits beside them and the report's share.
-  let reserved = 0;
+  // Two parallel rounds, with one elapsed-time deadline per repository. The
+  // clone and the direct reads between them do not spend this budget.
+  const readDeadlines = new Map<string, number>();
+  /** What is left at `began` of the deadline `targets`' round shares for their repository. */
+  function roundTimeLeft(
+    targets: readonly HubReadTarget[],
+    repository: string,
+    began: number,
+  ): number {
+    const round = targets[0]?.kind === "repo" ? "repository" : "pulls";
+    // A repository's slow read must not spend another repository's allowance.
+    const deadlineKey = `${round}:${repository}`;
+    const deadline = readDeadlines.get(deadlineKey) ?? began + CALL_MS;
+    readDeadlines.set(deadlineKey, deadline);
+    return Math.floor(deadline - began);
+  }
+  /** Note a failed read on the receipt, unless it was the merges', whose failure is theirs alone. */
+  function readFailed(part: "merges" | undefined, code: string): void {
+    if (part === undefined)
+      firstReadFailure ??= { since: isoFromMs(currentMs()), code };
+  }
   async function read(
     targets: readonly HubReadTarget[],
     notOlderThan: number,
+    activeNotOlderThan?: number,
+    part?: "merges",
   ): Promise<(HubHeld | null)[] | null> {
+    const repository = targets[0]?.repository;
     if (
-      targets.length === 0 ||
+      repository === undefined ||
       targets.length > HUB_READ_TARGETS ||
-      !hello.capabilities.includes("read-v1") ||
-      spent + reserved + CALL_MS > TICK_MS - REPORT_RESERVE_MS
+      targets.some((one) => one.repository !== repository) ||
+      !hello.capabilities.includes("read-v1")
     )
       return null;
-    const served = targets.filter((one) =>
-      hello.repositories.includes(one.repository),
+    if (!hello.repositories.includes(repository))
+      return targets.map(() => null);
+    const began = performance.now();
+    const timeoutMs = roundTimeLeft(targets, repository, began);
+    if (timeoutMs <= 0) return null;
+    const answer = await callHub<unknown>(
+      target,
+      "read",
+      { targets, notOlderThan, activeNotOlderThan },
+      {
+        credential,
+        timeoutMs,
+        // The merges' failures hold only the merges' later reads.
+        readRepository:
+          part === undefined ? repository : `${repository}#${part}`,
+      },
     );
-    if (served.length === 0) return targets.map(() => null);
-    reserved += CALL_MS;
-    const body = await send("read", { targets: served, notOlderThan });
-    reserved -= CALL_MS;
-    if (body === null) return null;
-    const held =
-      isMapping(body) && Array.isArray(body.targets) ? body.targets : null;
-    if (held === null || held.length !== served.length) {
-      if (failure === undefined) stop("invalid-read");
+    if (!answer.ok) {
+      const { protocolCode, code, reason } = answer.failure;
+      readFailed(part, protocolCode ?? code);
+      log.warn("the hub read failed, so this part is read directly", {
+        repository,
+        targets: targetNames(targets),
+        elapsedMs: Math.ceil(performance.now() - began),
+        reason,
+      });
       return null;
     }
-    const answers = new Map(
-      served.map((one, at) => [one, heldTarget(held[at], notOlderThan)]),
-    );
-    return targets.map((one) => answers.get(one) ?? null);
+    const held = answeredTargets(answer.value.body, targets.length);
+    if (held === null) readFailed(part, "invalid-read");
+    return held?.map((one: unknown) => heldTarget(one, notOlderThan)) ?? null;
   }
 
   // Allow the one probe after the retry time while keeping the original failure time.
@@ -361,7 +418,6 @@ export async function beginHubTick(
     read,
     async report() {
       const reported = await reportHostTick(root, hello, async (page) => {
-        if (spent >= TICK_MS) return null;
         const body = await send("report", page);
         if (isMapping(body) && validRevision(body.acknowledgement))
           return { acknowledgement: body.acknowledgement };

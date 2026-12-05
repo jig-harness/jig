@@ -28,6 +28,7 @@ import type {
   RequestHandler,
 } from "../core/serving.ts";
 import { runUnit } from "../core/unit.ts";
+import { classifyBunSqlite } from "./sqlite.ts";
 
 /** The largest body the webhook listener reads: GitHub's cap on a payload. */
 const WEBHOOK_BODY_LIMIT = 25 * 1024 * 1024;
@@ -37,6 +38,10 @@ const REQUEST_BODY_LIMIT = 1024 * 1024;
 const HOST_TRANSPORT_LIMIT = 2 * REPORT_BYTES;
 /** How long one request's unit may run before it answers 503. */
 const REQUEST_TIMEOUT_MS = 10_000;
+/** Leave time within the host's two-second call for transit and signing. */
+const HOST_READ_TIMEOUT_MS = 1_500;
+const STORAGE_RETRY_MS = 250;
+const classifySqlite = classifyBunSqlite(() => false);
 /** Bun's own idle timeout, in seconds. */
 const BUN_IDLE_S = 10;
 /** How far a long call's connection outlasts its deadline, in seconds. */
@@ -124,13 +129,16 @@ function secretMatches(given: string | null, secret: string): boolean {
 
 /** How long a request to `path` may run: its long call's deadline, or the listener's. */
 function unitTimeout(
-  spec: Pick<ListenerSpec, "longCalls" | "timeoutMs">,
+  spec: Pick<ListenerSpec, "name" | "longCalls" | "timeoutMs">,
   path: string,
 ): number {
   const long = Object.hasOwn(spec.longCalls ?? {}, path)
     ? spec.longCalls?.[path]
     : undefined;
-  return long ?? spec.timeoutMs ?? REQUEST_TIMEOUT_MS;
+  const normal = spec.timeoutMs ?? REQUEST_TIMEOUT_MS;
+  if (spec.name === "host" && path === "/v1/read")
+    return Math.min(normal, HOST_READ_TIMEOUT_MS);
+  return long ?? normal;
 }
 
 /**
@@ -147,6 +155,15 @@ export function unitStop(
   return Object.hasOwn(spec.longCalls ?? {}, path)
     ? AbortSignal.any([stop, client])
     : stop;
+}
+
+function storageUnavailable(): HubResponse {
+  return codedResponse(
+    503,
+    "unavailable",
+    "the hub's storage could not answer",
+    STORAGE_RETRY_MS,
+  );
 }
 
 /** The fetch handler for one listener: each request one unit, its failure a coded answer. */
@@ -196,12 +213,23 @@ function fetchHandler(
         timeoutMs: unitTimeout(spec, received.path),
         stop: unitStop(spec, received.path, stop, request.signal),
       },
-      (context) => spec.handler(context, received),
+      async (context) => {
+        if (spec.name !== "host") return spec.handler(context, received);
+        try {
+          return await spec.handler(context, received);
+        } catch (thrown) {
+          if (classifySqlite(thrown) === "unavailable")
+            return failed("unavailable", String(thrown), thrown);
+          throw thrown;
+        }
+      },
     );
     if (answered.ok) return answer(answered.value);
     console.error(
       `jig hub ${spec.name}: ${answered.failure.code}: ${answered.failure.reason}`,
     );
+    if (spec.name === "host" && answered.failure.code === "unavailable")
+      return answer(storageUnavailable());
     const late = answered.failure.code === "deadline-passed";
     return answer(
       codedResponse(

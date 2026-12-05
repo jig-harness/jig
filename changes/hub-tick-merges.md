@@ -30,14 +30,20 @@ release: minor
   its listing of recent merges, the earliest merge time the listing covers
   (`mergesSince`) and each merge's time (`recentMergeTimes`), so a host
   never asks for a merge that left its window, which the hub may already
-  have removed. Each merge is asked within the 75-minute bound and served
-  as the forge's merged listing gives it, without its update time, so no
+  have removed. The merges are asked in the same round as the open pull
+  requests, in parallel and under the same deadline, with no bound, so the
+  hub answers from its copy and never reads a merge through (no merge
+  spends the host's read-throughs); the tick uses a merge only when its
+  copy was confirmed within the 75-minute bound, and serves it as the
+  forge's merged listing gives it, without its update time, so no
   marker reading the host kept is paired with the hub's copy; a comment by
   a person whose association in the hub's copy is not trusted sends that
   merge's comments to the forge. Merges from before the window that the
   host still owes are listed on the forge. A listing the hub does not hold,
-  a merge it holds in part or whose read it held at its limits, or a hub
-  that stops answering sends the merges alone to the forge. A tick through
+  a merge it holds in part, outside its bound or whose read it held at its
+  limits, or a merges read that fails or runs out of time sends the merges
+  alone to the forge; it leaves the open pull requests' copies, their later
+  reads and the tick receipt's hub status alone. A tick through
   the hub plans from the same facts a direct one reads, the hub's copy of a
   merge's markers being at most 75 minutes behind the forge when a delivery
   was lost; the marker read before each launch is the forge's, so no
