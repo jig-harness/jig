@@ -850,10 +850,8 @@ export interface Tracker
     assignee?: string,
     signal?: AbortSignal,
   ): Promise<Assigner>;
-  /**
-   * Ready-pool candidates in nonempty `states`, unassigned and in tracker
-   * pool scope. Callers check all selectors after adapter pushdown.
-   */
+  /** Ready-pool candidates in nonempty `states`, unassigned and in tracker
+   * pool scope. Callers check all selectors after adapter pushdown. */
   unassignedIssues?(
     states: ReadonlyArray<CanonicalState>,
     options?: FacetReadOptions,
