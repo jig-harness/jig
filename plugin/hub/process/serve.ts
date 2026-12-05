@@ -221,6 +221,7 @@ async function armHubJobs(
 }
 
 /** Starts the hub; it runs until `options.stop` aborts. */
+// fallow-ignore-next-line complexity -- lifecycle setup keeps worker and fail-fast host stores in one ownership boundary.
 export async function startHub(
   options: HubOptions,
 ): Promise<Outcome<RunningHub, HubStartFailure>> {
