@@ -323,7 +323,13 @@ test("repositories from new and legacy webhooks share the same lowercase world v
           bodyBudget: 10_000,
         }),
     ),
-  ).toEqual(ok({ admission: "admitted", reread: false }));
+  ).toEqual(
+    ok({
+      admission: "admitted",
+      reread: false,
+      heldBodyBytes: new TextEncoder().encode(JSON.stringify(old)).byteLength,
+    }),
+  );
   expect(await apply([legacy])).toEqual(ok(undefined));
   expect(await world(REPO, ["pull:7"])).toEqual(
     ok([

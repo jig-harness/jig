@@ -472,7 +472,7 @@ the file modes are not.
 | --- | --- | --- |
 | The change log of target versions | 24 hours | A subscriber away longer resyncs with conditional reads ([The change feed](#the-change-feed)) |
 | Admitted delivery ids | 7 days | Longer than GitHub keeps a delivery for redelivery (3 days) and Linear retries one, so a late duplicate is still recognized |
-| A delivery's body | Until it is applied, then 24 hours, subject to a 100 MiB per-repository body budget | Long enough to read back when an apply is questioned without letting one repository exhaust its partition; a new body that would exceed the budget is admitted by id but not retained and is marked for authoritative re-read. A delivery not yet applied, kept body or none, keeps its rows, and a delivery's row stays as long as its body |
+| A delivery's body | Until it is applied, then 24 hours | Each partition budgets 100 MiB for bodies awaiting application. A new body that would exceed that budget is admitted by id and marked for an authoritative re-read. Applying a delivery frees budget immediately. An unapplied delivery keeps its rows, and a delivery's row stays as long as its body |
 | Bodies and validators of conditional reads | 24 hours since last use, as the drive's read cache keeps them | A validator older than that rarely matches |
 | World-view facts of closed work | 7 days after the work closed | The dashboard's recent-closed view |
 | Host tick receipts | 7 days after the hub accepted them | The dashboard's recent receipts and a full week of acceptance measurements |
@@ -493,12 +493,10 @@ adapter leaves those pages in the database file so the hourly job can
 trim in small transactions without rebuilding the file. The file can
 retain its previous high-water size after the shorter window takes effect.
 
-At the target load the per-repository body budget, together with the other
-retention rows, bounds each repository partition under about 200 megabytes and
-each host partition under about 100, and the directory under
-50: well below a Durable Object's storage cap, and small for a SQLite
-file on any machine. The trimming job runs hourly through the scheduling
-port.
+The pending body budget bounds one part of a partition's size. To size
+the database, also allow for the volume of applied bodies retained over
+24 hours and the other retained rows. The trimming job runs hourly
+through the scheduling port.
 - **No relationship store.** Links between items live in the tracker
   ([ADR-0015](../docs/adr/ADR-0015-relationships-live-in-the-tracker.md)),
   and the hub reads them there like any host.

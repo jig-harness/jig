@@ -83,7 +83,7 @@ export const WORLD_SAMPLES: Record<string, readonly WorldSample[]> = {
     ],
   ),
   readUnapplied: sample({ limit: 10 }, [
-    "webhook_bodies USING INDEX webhook_bodies_applied (partition=? AND applied_at=?)",
+    "webhook_bodies USING INDEX webhook_bodies_pending_size (partition=? AND applied_at=?)",
     "webhook_deliveries USING INDEX sqlite_autoindex_webhook_deliveries_1 (partition=? AND source=? AND delivery_id=?)",
   ]),
   markByHead: sample({ head: "abc", now: T0 }, [

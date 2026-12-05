@@ -68,7 +68,7 @@ function fakeGithub(
     string,
     { entries: unknown; next: string | null } | { fails: FailureClass }
   >,
-  onRedeliver: (id: number) => Promise<FailureClass | undefined> = async () =>
+  onRedeliver: (id: string) => Promise<FailureClass | undefined> = async () =>
     undefined,
 ) {
   const asked: OutboundRequest[] = [];
@@ -84,9 +84,7 @@ function fakeGithub(
     ): Promise<OutboundOutcome<OutboundAnswer>> => {
       asked.push(request);
       if (request.method === "POST") {
-        const id = Number(
-          /deliveries\/(\d+)\/attempts/.exec(request.path)?.[1],
-        );
+        const id = /deliveries\/(\d+)\/attempts/.exec(request.path)?.[1] ?? "";
         const failure = await onRedeliver(id);
         if (failure !== undefined)
           return {
@@ -111,65 +109,70 @@ function fakeGithub(
   };
 }
 
-test("a delivery refused with 429 is admitted later through the redrive job", async () => {
+test("the next redrive admits the deliveries refused in a same-second burst across two pages", async () => {
   harness = intakeHarness();
-  const payload = (n: number) => ({
-    after: `sha-${n}`,
+  const payload = (guid: string) => ({
+    after: `sha-${guid}`,
     repository: { full_name: "acme/widgets" },
   });
-  for (let n = 0; n < DELIVERIES_PER_SECOND; n++)
-    expect((await harness.github(payload(n), `g-${n}`)).status).toBe(202);
-  // The 101st in the second is refused, as GitHub's log then records it.
-  const refusedBody = new TextEncoder().encode(JSON.stringify(payload(999)));
-  const refusedHeaders = await githubHeaders(
-    refusedBody,
-    "g-refused",
-    "github-secret",
-  );
-  expect(
-    (await harness.send("github", refusedBody, refusedHeaders)).status,
-  ).toBe(429);
+  const burst = DELIVERIES_PER_SECOND + 4;
   const at = harness.ports.clock.now();
+  const deliveries = [];
+  const refused = new Map<string, string>();
+  for (let n = 0; n < burst; n++) {
+    const guid = `g-${n}`;
+    const id = (3_800_000_000_000_000_001n + BigInt(n)).toString();
+    const response = await harness.github(payload(guid), guid);
+    const limited = n >= DELIVERIES_PER_SECOND;
+    expect(response.status).toBe(limited ? 429 : 202);
+    if (limited) refused.set(id, guid);
+    // The hub admitted g-1 even though GitHub saw the attempt fail.
+    const status = limited
+      ? "Invalid HTTP Response: 429"
+      : n === 1
+        ? "Timed out"
+        : "OK";
+    deliveries.unshift({ ...entry(n, guid, status, at), id });
+  }
+  for (const guid of refused.values())
+    expect(
+      harness
+        .rows("admitted_deliveries")
+        .some((row) => row.delivery_id === guid),
+    ).toBe(false);
+
   harness.ports.advance(10 * 60 * 1000);
+  const second = "/app/hook/deliveries?per_page=100&cursor=2";
+  const redelivered: string[] = [];
   const github = fakeGithub(
     {
       [FIRST_PAGE]: {
-        entries: [
-          entry(3, "g-refused", "Invalid HTTP Response: 429", at),
-          entry(2, "g-0", "OK", at),
-          // Admitted, though GitHub saw the attempt fail: never asked for.
-          entry(1, "g-1", "Timed out", at),
-        ],
-        next: null,
+        entries: deliveries.slice(0, 100),
+        next: second,
       },
+      [second]: { entries: deliveries.slice(100), next: null },
     },
-    // GitHub sends the same delivery again, under its own id.
-    async () => {
-      await harness.send("github", refusedBody, refusedHeaders);
+    async (id) => {
+      const guid = refused.get(id);
+      if (guid === undefined) return "not-found";
+      expect((await harness.github(payload(guid), guid)).status).toBe(202);
+      redelivered.push(guid);
+      return undefined;
     },
   );
-  const handler = redriveHandler(
-    { ...harness.ports, outbound: github },
-    { configured: true },
-  );
-  expect(await handler(context(), { job: REDRIVE_JOB, dueAt: 0 })).toEqual(
-    ok(undefined),
-  );
+  const expected = [...refused].reverse();
+  expect(await runRedrive(github)).toEqual(ok(undefined));
   expect(
     github.asked
-      .filter((request) => request.method === "POST")
+      .filter((request) => request.method === "GET")
       .map((request) => request.path),
-  ).toEqual(["/app/hook/deliveries/3/attempts"]);
-  expect(
-    harness
-      .rows("webhook_deliveries")
-      .some((row) => row.delivery_id === "g-refused"),
-  ).toBe(true);
-  expect(
-    harness
-      .rows("admitted_deliveries")
-      .some((row) => row.delivery_id === "g-refused"),
-  ).toBe(true);
+  ).toEqual([FIRST_PAGE, second]);
+  expect(github.posts()).toEqual(
+    expected.map(([id]) => `/app/hook/deliveries/${id}/attempts`),
+  );
+  expect(redelivered).toEqual(expected.map(([, guid]) => guid));
+  expect(harness.rows("webhook_deliveries")).toHaveLength(burst);
+  expect(harness.rows("admitted_deliveries")).toHaveLength(burst);
 });
 
 test("the log is read page by page, once a run per GUID, back to 3 days", async () => {
@@ -239,7 +242,7 @@ function runRedrive(github: ReturnType<typeof fakeGithub>, holder?: string) {
 test("a delivery GitHub refuses is recorded and passed; a rate limit fails the step, and the next run does not ask again", async () => {
   harness = intakeHarness();
   const now = harness.ports.clock.now();
-  const failures: Record<number, FailureClass> = { 3: "not-found" };
+  const failures: Record<string, FailureClass> = { 3: "not-found" };
   const github = fakeGithub(
     {
       [FIRST_PAGE]: {
@@ -354,7 +357,12 @@ test("a page that is not a list or has unreadable entries is recorded and ends t
   harness.ports.advance(10 * 60 * 1000);
   const partly = fakeGithub({
     [FIRST_PAGE]: {
-      entries: [{ id: "x" }, entry(1, "g-a", "OK", now)],
+      entries: [
+        { id: "x" },
+        { ...entry(2, "g-b", "OK", now), guid: null },
+        { ...entry(3, "g-c", "OK", now), delivered_at: "unknown" },
+        entry(1, "g-a", "OK", now),
+      ],
       next: null,
     },
   });
@@ -365,7 +373,11 @@ test("a page that is not a list or has unreadable entries is recorded and ends t
       .at(-1),
   ).toMatchObject({
     code: "invalid",
-    fields: { reason: expect.stringContaining("unreadable") },
+    fields: {
+      reason: expect.stringMatching(
+        /3 unreadable delivery entries.*id must be an exact positive integer.*guid must be a non-empty string.*delivered_at must be a timestamp/,
+      ),
+    },
   });
 });
 
