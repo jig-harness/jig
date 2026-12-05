@@ -105,6 +105,7 @@ export function lineInputOf(
   drives: DrivenPr[],
   forge: {
     ok?: boolean;
+    openReadable?: boolean;
     disputed?: ReadonlySet<number>;
     open: ReadonlyArray<{ number: number; url: string; title: string }>;
     merged: ReadonlyArray<{ number: number; url: string; title: string }>;
@@ -121,9 +122,13 @@ export function lineInputOf(
   repo: { slug: string; branchPattern: string } | null = null,
 ): RepoLineInput {
   const { keys, adapter } = tracked;
+  const open = forge.open.map((p) => p.number);
   return {
     drives,
-    open: forge.ok === false ? null : forge.open.map((p) => p.number),
+    open: forge.ok === false ? null : open,
+    ...(forge.ok === false && forge.openReadable === true
+      ? { openBeforeForgeFailure: open }
+      : {}),
     ...(forge.disputed === undefined ? {} : { disputedDrives: forge.disputed }),
     claimsUnread: tracked.claimed === null,
     known: [

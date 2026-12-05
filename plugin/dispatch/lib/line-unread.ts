@@ -117,6 +117,9 @@ export function unreadNeeds(
       .filter((q) => q.class === "claimed-unread")
       .map((q) => q.target),
   );
+  const openBeforeFailure = input?.openBeforeForgeFailure;
+  const openDrives =
+    openBeforeFailure === undefined ? null : new Set(openBeforeFailure);
   const unreadDrives = new Set(
     input?.drives
       .filter((d) => d.readFailed || d.forgeUndecided)
@@ -137,7 +140,8 @@ export function unreadNeeds(
       need.stage === "rearm" &&
       (need.cause === "parked" || need.cause === "needs-person") &&
       need.pr !== null &&
-      (input?.open === null ||
+      ((input?.open === null &&
+        (openDrives === null || openDrives.has(need.pr))) ||
         unreadDrives.has(need.pr) ||
         input?.disputedDrives?.has(need.pr) === true)
     );
@@ -149,10 +153,14 @@ export function waitingReadFailures(
   report: Pick<RepoReport, "records" | "unplaced">,
   input: RepoLineInput | undefined,
 ): Pick<LineRepo, "waitingUnread"> {
+  const disputed = new Set(
+    Array.from(input?.disputedDrives ?? [], (pr) => `PR #${pr}`),
+  );
   const waitingUnread = report.unplaced.flatMap((u) =>
     u.servedClaimsUnread !== undefined
       ? [u.reason]
-      : u.record === "forge" && u.readFailed === true
+      : u.record === "forge" &&
+          (u.readFailed === true || disputed.has(u.target))
         ? [`${u.target}: ${u.reason}`]
         : [],
   );

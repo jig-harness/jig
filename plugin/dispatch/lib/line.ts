@@ -67,8 +67,9 @@ const RECENT_TICKS = 288;
 export interface RepoLineInput {
   drives: DrivenPr[];
   finalParks?: FinalParks[];
-  /** The open pull requests the forge listed; `null` when its listing did not read. */
+  /** The open pull requests from a complete forge read. */
   open?: number[] | null;
+  openBeforeForgeFailure?: number[];
   disputedDrives?: ReadonlySet<number>;
   claimsUnread?: boolean;
   known: Array<{ target: string; title: string; url: string | null }>;
