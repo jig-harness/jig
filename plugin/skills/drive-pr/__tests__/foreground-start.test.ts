@@ -126,7 +126,9 @@ test("a confirmed startup result survives a later unreadable observation", async
   const runner = testRunner();
   let reads = 0;
   const result = () =>
-    ++reads === 1 ? { treeWitnessed: true } : ("unreadable" as const);
+    ++reads === 1
+      ? { treeWitnessed: true, started: true }
+      : ("unreadable" as const);
   try {
     const status = await handOffToRunner(
       runner,
@@ -140,6 +142,25 @@ test("a confirmed startup result survives a later unreadable observation", async
     );
     expect(status).toBe(0);
     expect(reads).toBe(1);
+  } finally {
+    runner.kill("SIGKILL");
+  }
+}, 60_000);
+
+test("a note-less completion authority that says startup failed does not launch", async () => {
+  const runner = testRunner();
+  try {
+    const status = await handOffToRunner(
+      runner,
+      { registry: undefined, entry: "x" },
+      {
+        ...unanswering,
+        result: () => ({ treeWitnessed: true, started: false }),
+      },
+      1000,
+      "launched",
+    );
+    expect(status).toBe(1);
   } finally {
     runner.kill("SIGKILL");
   }

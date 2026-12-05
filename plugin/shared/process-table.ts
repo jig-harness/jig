@@ -1,5 +1,6 @@
 /** One bounded, platform-native snapshot for identity and descendant checks. */
 import { spawn } from "node:child_process";
+import { readFileSync } from "node:fs";
 import { swallow } from "./errors.ts";
 import { parseMs } from "./time.ts";
 import { fixtureObserver } from "./fixture-observer.ts";
@@ -69,6 +70,32 @@ export function parsePosixProcessTable(output: string): ProcessRow[] | null {
   return rows.length ? rows : null;
 }
 
+/**
+ * Linux's ps lstart is only precise to one second. A caller that holds a
+ * process tree can opt into /proc's start tick, so a PID reused within that
+ * second is not adopted. Ordinary process identities retain ps's portable
+ * form for compatibility with persisted locks.
+ */
+function preciseLinuxIdentity(row: ProcessRow): ProcessRow {
+  if (process.platform !== "linux") return row;
+  try {
+    const stat = readFileSync(`/proc/${row.pid}/stat`, "utf8");
+    const close = stat.lastIndexOf(")");
+    const fields = stat
+      .slice(close + 2)
+      .trim()
+      .split(/\s+/);
+    // Fields after comm begin at state (field 3); starttime is field 22.
+    const ticks = fields[19];
+    if (ticks && /^\d+$/.test(ticks))
+      return { ...row, start: `${row.start} [linux-start:${ticks}]` };
+  } catch {
+    // A process can exit between ps and /proc. Its coarse identity is safer
+    // than inventing a precise one from a different process.
+  }
+  return row;
+}
+
 /** Decode one CIM row; inaccessible properties retain an explicit unknown identity. */
 function windowsProcessRow(item: unknown): ProcessRow | null {
   if (item === null || typeof item !== "object") return null;
@@ -132,6 +159,7 @@ const WINDOWS_SNAPSHOT =
 export async function processTable(
   timeoutSec = 5,
   timeZone?: string,
+  preciseLinux = false,
 ): Promise<ProcessRow[] | null> {
   const windows = process.platform === "win32";
   const argv = windows
@@ -209,7 +237,9 @@ export async function processTable(
         code === 0
           ? windows
             ? parseWindowsProcessTable(output)
-            : parsePosixProcessTable(output)
+            : ((preciseLinux
+                ? parsePosixProcessTable(output)?.map(preciseLinuxIdentity)
+                : parsePosixProcessTable(output)) ?? null)
           : null,
       ),
     );

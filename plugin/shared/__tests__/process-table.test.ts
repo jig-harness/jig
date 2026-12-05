@@ -100,6 +100,16 @@ test("host snapshot includes this process with a usable identity", async () => {
   expect(own?.ppid).toBe(process.ppid);
 }, 30_000);
 
+test.skipIf(process.platform !== "linux")(
+  "Linux callers can add the kernel creation tick to ps's coarse identity",
+  async () => {
+    const own = (await processTable(5, undefined, true))?.find(
+      (row) => row.pid === process.pid,
+    );
+    expect(own?.start).toMatch(/\[linux-start:\d+\]$/);
+  },
+);
+
 test("inaccessible identities preserve the pid without authorizing a kill", () => {
   expect(
     parseWindowsProcessTable(

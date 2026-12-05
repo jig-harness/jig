@@ -18,7 +18,12 @@ type Runner = ReturnType<typeof spawn>;
 /** How often the launcher checks whether its runner has started the command. */
 const START_POLL_MS = 10;
 
-type StartupResult = { note?: string; treeWitnessed?: boolean };
+type StartupResult = {
+  note?: string;
+  treeWitnessed?: boolean;
+  /** Explicit even when the registry completion authority omits the public note. */
+  started?: boolean;
+};
 type StartupEvidence = { started: boolean; result: StartupResult | null };
 
 export interface RunnerProgress {
@@ -102,6 +107,15 @@ export async function handOffToRunner(
   if (result?.note?.startsWith(LAUNCH_CANCELLED_NOTE)) {
     await waitFor(exited, CLEANUP_MS);
     console.error(`foreground-wait: launch failed: ${result.note}`);
+    return 1;
+  }
+  // A completion authority can arrive before its public result copy. Its
+  // note is intentionally not part of that authority, so a runner refusal
+  // must carry a durable startup outcome rather than fall through to success.
+  if (!started && result?.started !== true) {
+    console.error(
+      "foreground-wait: launch failed: the runner settled without starting the command",
+    );
     return 1;
   }
   console.log(launchedLine);

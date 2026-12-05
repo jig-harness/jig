@@ -307,7 +307,7 @@ function commitRunnerAdmission(
 /** POSIX records the same opaque start value as cancellation. */
 async function launcherStartIdentity(): Promise<string | undefined> {
   if (process.platform === "win32") return undefined;
-  return (await processTable(undefined, PROCESS_TIME_ZONE))?.find(
+  return (await processTable(undefined, PROCESS_TIME_ZONE, true))?.find(
     (row) => row.pid === process.pid,
   )?.start;
 }
@@ -377,7 +377,13 @@ async function launch(argv: string[]): Promise<number> {
         recordFailure: (witnessed, note) =>
           publish(
             dir,
-            { exitCode: 125, signal: null, treeWitnessed: witnessed, note },
+            {
+              exitCode: 125,
+              signal: null,
+              treeWitnessed: witnessed,
+              started: false,
+              note,
+            },
             started.registry,
             started.entry,
           ),
@@ -432,6 +438,7 @@ async function bindRunner(): Promise<{
     const rows = await processTable(
       Math.max(0.001, Math.min(5, (deadline - currentMs()) / 1000)),
       PROCESS_TIME_ZONE,
+      true,
     );
     const own = rows?.find(
       (row) =>
@@ -465,7 +472,13 @@ async function run(
     }
     publish(
       dir,
-      { exitCode: 125, signal: null, treeWitnessed: true, note },
+      {
+        exitCode: 125,
+        signal: null,
+        treeWitnessed: true,
+        started: false,
+        note,
+      },
       registry,
       entry,
     );
@@ -534,6 +547,7 @@ async function run(
             Math.min(5, (cancellationDeadline - currentMs()) / 1000),
           ),
       PROCESS_TIME_ZONE,
+      true,
     );
 
   let witnessing = false;
@@ -615,7 +629,7 @@ async function run(
           entry,
           processCompletionPath(registry, entry),
         );
-      publish(dir, result, registry, entry);
+      publish(dir, { ...result, started: true }, registry, entry);
       if (registry && entry && result.treeWitnessed === true)
         clearPendingProcessRegistration(registry, entry);
     } catch {

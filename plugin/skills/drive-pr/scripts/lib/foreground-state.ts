@@ -16,6 +16,8 @@ const CLAIM_GRACE_MS = 10_000;
 export interface Result {
   exitCode: number;
   signal: string | null;
+  /** Whether the runner spawned the requested command before it settled. */
+  started?: boolean;
   /** Why the runner itself ended the command (deadline, unwritable log). */
   note?: string;
   /** Registry authorities require a boolean; only legacy public results may omit it. */
@@ -114,7 +116,7 @@ function decodeResult(
   publicResult: boolean,
 ): Result | "unreadable" {
   if (!isRecord(result)) return "unreadable";
-  const { exitCode, signal, note, treeWitnessed } = result;
+  const { exitCode, signal, note, treeWitnessed, started } = result;
   if (typeof exitCode !== "number" || !Number.isInteger(exitCode))
     return "unreadable";
   if (
@@ -125,6 +127,7 @@ function decodeResult(
   return {
     exitCode,
     signal: typeof signal === "string" ? signal : null,
+    ...(typeof started === "boolean" ? { started } : {}),
     ...(typeof note === "string" ? { note } : {}),
     ...(typeof treeWitnessed === "boolean" ? { treeWitnessed } : {}),
   };
@@ -256,7 +259,7 @@ export async function running(
   const snapshotStarted = currentMs();
   // Read records after enumeration. A writer can hand off to a newly recorded
   // runner and exit before enumeration completes.
-  const snapshot = await processTable(undefined, timeZone);
+  const snapshot = await processTable(undefined, timeZone, true);
   const rows =
     readPidRecord(dir, "launcher.pid")?.timeZone === timeZone ? snapshot : null;
   const roots = recordedPidFiles(dir);
