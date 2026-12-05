@@ -393,7 +393,11 @@ export function reportOperations(
   }
 
   /** Field-derived labels may have no exact JQL comparison. */
-  async function readyClauses(query: PoolQuery, signal?: AbortSignal) {
+  async function readyClauses(
+    query: PoolQuery,
+    signal?: AbortSignal,
+    warn?: (message: string) => void,
+  ) {
     const fields = await client.fieldLabels(signal);
     const plain = (label: string) =>
       !fields.some((field) => fold(label).startsWith(fold(field.prefix)));
@@ -419,8 +423,12 @@ export function reportOperations(
       if (
         error instanceof JiraApiError &&
         (error.status === 403 || error.status === 404)
-      )
+      ) {
+        warn?.(
+          `Jira create metadata could not be read (HTTP ${error.status}); native type selectors use a broader issue listing with local type resolution`,
+        );
         return [];
+      }
       throw error;
     });
     const names = (type.map?.names ?? []).flatMap(([value, aliases]) =>
@@ -749,14 +757,27 @@ export function reportOperations(
     },
 
     async unassignedIssues(states, signal, query) {
-      return inStates(
+      const warnings: string[] = [];
+      const read = await inStates(
         states,
         async () => [
           `assignee is EMPTY AND ${open}`,
-          ...(query === undefined ? [] : await readyClauses(query, signal)),
+          ...(query === undefined
+            ? []
+            : await readyClauses(query, signal, (warning) =>
+                warnings.push(warning),
+              )),
         ],
         `unassigned issues of ${project}`,
         signal,
+      );
+      return read.map((issue) =>
+        warnings.length === 0
+          ? issue
+          : {
+              ...issue,
+              readWarnings: [...(issue.readWarnings ?? []), ...warnings],
+            },
       );
     },
   };

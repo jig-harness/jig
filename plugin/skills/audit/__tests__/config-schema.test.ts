@@ -98,6 +98,7 @@ import {
   knownAdapters,
 } from "../../do-item/scripts/lib/tracker/index.ts";
 import { checkConfig, loadSchema, parseSchema } from "../scripts/lib/schema.ts";
+import { skillValidation } from "../scripts/lib/section-validation.ts";
 import {
   DEFAULT_OUTPUT_LINES,
   DEFAULT_RETENTION_DAYS,
@@ -551,11 +552,38 @@ describe("the reading skills", () => {
     }
   });
 
+  test("configuration fit rejects a ready pool type outside the taxonomy", () => {
+    const example = completeExample();
+    (example.issue_tracker as Record<string, unknown>).taxonomy =
+      "label-taxonomy.yaml";
+    example.dispatch = {
+      ...(example.dispatch as Record<string, unknown>),
+      pool: { states: ["backlog"], types: ["not-a-configured-type"] },
+    };
+    const findings = skillValidation(
+      example,
+      join(repoRoot, ".config/jig.yaml"),
+      repoRoot,
+    );
+    expect(
+      findings.some((finding) =>
+        finding.message.includes(
+          "dispatch.pool.types: 'not-a-configured-type'",
+        ),
+      ),
+    ).toBe(true);
+  });
+
   test("use the defaults the schema lists", () => {
     const policy = parsePrPolicy({});
     const statusPolling = readStatusPolling({});
     const dispatch = dispatchSection({});
     if (!dispatch.ok) throw new Error(dispatch.failure.reason);
+    const withPool = dispatchSection({
+      do_item: { claim_marker: true },
+      dispatch: { identity: "factory", pool: { states: ["backlog"] } },
+    });
+    if (!withPool.ok) throw new Error(withPool.failure.reason);
     const defaults = Object.fromEntries(
       schema.fields
         .filter((f) => f.default !== undefined)
@@ -633,7 +661,7 @@ describe("the reading skills", () => {
       "dispatch.overlap.unknown_cost": dispatch.value.overlap?.unknownCost,
       "dispatch.overlap.expedite": dispatch.value.overlap?.expedite,
       "dispatch.pool.allow_implicit_todo":
-        dispatch.value.pool?.allowImplicitTodo === true,
+        withPool.value.pool?.allowImplicitTodo ?? false,
       "dispatch.reviewer_failures_before_escalation":
         dispatch.value.reviewerFailures?.threshold,
     });

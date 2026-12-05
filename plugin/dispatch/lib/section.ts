@@ -386,25 +386,14 @@ function implicitTodoOptIn(
   return ok(raw === true ? raw : undefined);
 }
 
-/**
- * `dispatch.pool`: the ready pool, unassigned items in its states picked up
- * as the factory identity's. Several hosts may take from one pool, so it
- * requires the claim marker (`do_item.claim_marker`), the token that
- * arbitrates between their claims; and the factory identity, whom the claim
- * assigns and whose claimed items the stall watch reads.
- */
-function pool(
+/** The states and implicit-todo choice after the pool's launch prerequisites. */
+function poolPrerequisites(
   values: Record<string, unknown>,
-  section: Record<string, unknown>,
+  raw: Record<string, unknown>,
   identity: string | null,
   tracker: TrackerConfig,
-): Checked<DispatchSection["pool"]> {
-  const raw = section.pool;
-  if (raw === undefined || raw === null) return ok(undefined);
-  if (!isMapping(raw)) return invalid("dispatch.pool must be a mapping");
-  const refused = unknownKeys("dispatch.pool", raw, POOL_KEYS);
-  if (refused !== null) return refused;
-  const named = (raw as Record<string, unknown>).states;
+): Checked<{ states: CanonicalState[]; allowImplicitTodo?: true }> {
+  const named = raw.states;
   if (named === undefined || named === null)
     return invalid(
       "dispatch.pool.states must name the states whose unassigned items are pickups",
@@ -429,12 +418,44 @@ function pool(
     poolStates.value,
   );
   if (!implicit.ok) return implicit;
+  return ok({
+    states: poolStates.value as CanonicalState[],
+    ...(implicit.value === undefined
+      ? {}
+      : { allowImplicitTodo: implicit.value }),
+  });
+}
+
+/**
+ * `dispatch.pool`: the ready pool, unassigned items in its states picked up
+ * as the factory identity's. Several hosts may take from one pool, so it
+ * requires the claim marker (`do_item.claim_marker`), the token that
+ * arbitrates between their claims; and the factory identity, whom the claim
+ * assigns and whose claimed items the stall watch reads.
+ */
+function pool(
+  values: Record<string, unknown>,
+  section: Record<string, unknown>,
+  identity: string | null,
+  tracker: TrackerConfig,
+): Checked<DispatchSection["pool"]> {
+  const raw = section.pool;
+  if (raw === undefined || raw === null) return ok(undefined);
+  if (!isMapping(raw)) return invalid("dispatch.pool must be a mapping");
+  const refused = unknownKeys("dispatch.pool", raw, POOL_KEYS);
+  if (refused !== null) return refused;
+  const prerequisites = poolPrerequisites(
+    values,
+    raw as Record<string, unknown>,
+    identity,
+    tracker,
+  );
+  if (!prerequisites.ok) return prerequisites;
   const selectors = poolSelectors(raw);
   if (!selectors.ok) return selectors;
   const result: NonNullable<DispatchSection["pool"]> = {
-    states: poolStates.value as CanonicalState[],
+    ...prerequisites.value,
   };
-  if (implicit.value !== undefined) result.allowImplicitTodo = implicit.value;
   if (selectors.value !== undefined) result.query = selectors.value;
   return ok(result);
 }

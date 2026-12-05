@@ -98,6 +98,9 @@ const CLOSED_STATES: ReadonlySet<string> = new Set([
   "duplicate",
 ]);
 
+/** Above this many alternative pushdowns, one broad listing is cheaper. */
+const MAX_SELECTOR_REQUESTS = 4;
+
 const LABELED_EVENTS = `timelineItems(itemTypes: [LABELED_EVENT], last: ${PAGE}) {
   nodes { ... on LabeledEvent { createdAt label { name } } }
 }`;
@@ -288,6 +291,51 @@ export function reportOperations(client: Client, readers: Readers): ReportOps {
     };
   }
 
+  /** Alternative listings that each implement one necessary selector group. */
+  function selectorGroups(selectors?: PoolQuery): IssueListing[][] {
+    const groups: IssueListing[][] = (selectors?.withSomeOf ?? []).map(
+      (labels) => labels.map((label) => ({ labels: [label] })),
+    );
+    const types = selectors?.facets?.oneOf?.type;
+    if (client.facetSlots.type.store === "native" && types !== undefined)
+      groups.push(
+        (client.facetSlots.type.map?.names ?? []).flatMap(([value, names]) =>
+          types.some((type) => same(type, value))
+            ? names.map((type) => ({ type }))
+            : [],
+        ),
+      );
+    return groups;
+  }
+
+  /** The union of the cheapest selector group's listings, deduplicated by issue. */
+  async function selectedIssues(
+    filter: IssueListing,
+    selectors: PoolQuery | undefined,
+    signal?: AbortSignal,
+  ) {
+    // Each group is necessary and GitHub's issue listing has no OR filter.
+    // Beyond the cap, one broad listing avoids repeating every page per label.
+    const fewest =
+      selectorGroups(selectors).sort((a, b) => a.length - b.length)[0] ?? [];
+    const narrow =
+      fewest.length === 0 || fewest.length > MAX_SELECTOR_REQUESTS
+        ? [{}]
+        : fewest;
+    const byKey = new Map<
+      string,
+      Awaited<ReturnType<Client["list"]>>[number]
+    >();
+    for (const selector of narrow)
+      for (const found of await client.list(
+        { ...filter, ...selector },
+        OPEN_CHILDREN,
+        signal,
+      ))
+        byKey.set(found.issue.key, found);
+    return [...byKey.values()];
+  }
+
   /**
    * The issues in one of `states`, narrowed by `listing`. The state is a
    * label or a board column, so it is applied locally; the listing is
@@ -316,35 +364,9 @@ export function reportOperations(client: Client, readers: Readers): ReportOps {
       ...query,
       ...(openOnly === true ? { assignee: null } : {}),
     };
-    const groups: IssueListing[][] = (selectors?.withSomeOf ?? []).map(
-      (labels) => labels.map((label) => ({ labels: [label] })),
-    );
-    const types = selectors?.facets?.oneOf?.type;
-    if (client.facetSlots.type.store === "native" && types !== undefined) {
-      groups.push(
-        (client.facetSlots.type.map?.names ?? []).flatMap(([value, names]) =>
-          types.some((type) => same(type, value))
-            ? names.map((type) => ({ type }))
-            : [],
-        ),
-      );
-    }
-    // Each group is necessary and GitHub's issue listing has no OR filter.
-    // Use the group with the fewest requests, then deduplicate its union.
-    const narrow = groups.sort((a, b) => a.length - b.length)[0] ?? [{}];
-    const byKey = new Map<
-      string,
-      Awaited<ReturnType<Client["list"]>>[number]
-    >();
-    for (const selector of narrow)
-      for (const found of await client.list(
-        { ...filter, ...selector },
-        OPEN_CHILDREN,
-        signal,
-      ))
-        byKey.set(found.issue.key, found);
+    const found = await selectedIssues(filter, selectors, signal);
     return pools(
-      [...byKey.values()].filter(
+      found.filter(
         ({ issue }) =>
           (openOnly !== true || issue.open) &&
           (openOnly !== true || issue.assignee === null) &&

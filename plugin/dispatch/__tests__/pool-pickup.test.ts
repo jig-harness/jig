@@ -16,6 +16,7 @@ import {
 } from "../../skills/do-item/scripts/lib/claim-marker.ts";
 import { claimWithMarker } from "../../skills/do-item/scripts/lib/claim-token.ts";
 import { parseTrackerConfig } from "../../skills/do-item/scripts/lib/tracker/config.ts";
+import { TrackerRateLimited } from "../../shared/outbound/budget.ts";
 import {
   type LinearTransport,
   linearTracker,
@@ -60,6 +61,25 @@ function poolSection(identity: string): DispatchSection {
     dispatch: {
       identity,
       pool: { states: ["todo"], allow_implicit_todo: true },
+    },
+    do_item: { claim_marker: true },
+  });
+  if (!parsed.ok) throw new Error(parsed.failure.reason);
+  return parsed.value;
+}
+
+/** A pool with one type, one required label and one excluded label. */
+function selectorSection(): DispatchSection {
+  const parsed = dispatchSection({
+    dispatch: {
+      identity: "factory@example.invalid",
+      pool: {
+        states: ["todo"],
+        allow_implicit_todo: true,
+        types: ["bug"],
+        include_labels: ["quality"],
+        exclude_labels: ["human-ops"],
+      },
     },
     do_item: { claim_marker: true },
   });
@@ -672,6 +692,148 @@ describe("the pool's guards", () => {
       ),
     ).toContain("ready pool selectors");
     expect(seen).toEqual(["ENG-1"]);
+  });
+
+  it("distinguishes partial labels from a selector mismatch", async () => {
+    const partial = {
+      ...issue,
+      identifier: "ENG-1",
+      type: "bug",
+      labels: [],
+      truncated: ["labels"],
+    };
+    const tracker = trackerOf({
+      poolIssue: async () => partial,
+      unassignedIssues: async () => [partial],
+      unassignedCount: async () => 1,
+    });
+    const typeOnly = poolSection("factory@example.invalid");
+    if (typeOnly.pool === undefined) throw new Error("pool missing");
+    typeOnly.pool.query = {
+      withSomeOf: [],
+      facets: { oneOf: { type: ["bug"] } },
+    };
+    const byType = await readPoolPickups(tracker, typeOnly);
+    expect(byType.wanted).toEqual([]);
+    expect(byType.unplaced[0]?.reason).toContain("issue read is incomplete");
+    expect(byType.excluded).toBe(0);
+
+    const selected = selectorSection();
+    const byLabels = await readPoolPickups(tracker, selected);
+    expect(byLabels.wanted).toEqual([]);
+    expect(byLabels.excluded).toBe(0);
+    expect(byLabels.exclusionCountEstimate).toContain("separate reads");
+    expect(await freshPoolPickup(tracker, selected, "ENG-1")).toContain(
+      "partial label",
+    );
+  });
+
+  it("keeps a growing population count an explicit estimate", async () => {
+    const bug = { ...issue, type: "bug", labels: ["Quality"] };
+    const tracker = trackerOf({
+      unassignedIssues: async () => [bug],
+      unassignedCount: async () => 2,
+    });
+    const reading = await readPoolPickups(tracker, selectorSection());
+    expect(reading.read).toBe(2);
+    expect(reading.excluded).toBe(1);
+    expect(reading.exclusionCountEstimate).toContain("separate reads");
+  });
+
+  it("keeps the planned items and typed limit when only the census is limited", async () => {
+    const bug = {
+      ...issue,
+      identifier: "ENG-1",
+      type: "bug",
+      labels: ["Quality"],
+    };
+    const feature = { ...bug, identifier: "ENG-2", type: "feature" };
+    const limited = new TrackerRateLimited(
+      "linear",
+      Date.now() + 60_000,
+      "census limited",
+    );
+    const tracker = trackerOf({
+      unassignedIssues: async () => [bug, feature],
+      unassignedCount: async () => {
+        throw limited;
+      },
+    });
+    const reading = await readPoolPickups(tracker, selectorSection());
+    expect(reading.wanted.map((item) => item.key)).toEqual(["ENG-1"]);
+    expect(reading.limited).toBe(limited);
+    expect(reading.read).toBe(2);
+    expect(reading.excluded).toBe(1);
+    expect(reading.exclusionCountFailure).toContain("census limited");
+  });
+
+  it("keeps count-failure evidence with accepted, rejected and unreadable candidates", async () => {
+    const bug = {
+      ...issue,
+      identifier: "ENG-1",
+      type: "bug",
+      labels: ["Quality"],
+    };
+    const feature = { ...bug, identifier: "ENG-2", type: "feature" };
+    const unknown = { ...bug, identifier: "ENG-3", truncated: ["labels"] };
+    const tracker = trackerOf({
+      unassignedIssues: async () => [bug, feature, unknown],
+      unassignedCount: async () => {
+        throw new Error("census unavailable");
+      },
+    });
+    const reading = await readPoolPickups(tracker, selectorSection());
+    expect(reading.wanted.map((item) => item.key)).toEqual(["ENG-1"]);
+    expect(reading.read).toBe(3);
+    expect(reading.excluded).toBe(1);
+    expect(reading.exclusionCountFailure).toContain("census unavailable");
+  });
+
+  it("applies holds to the later launch listing and returns that row", async () => {
+    const bug = { ...issue, type: "bug", labels: ["Quality"] };
+    let current = { ...bug, title: "held later", labels: ["Quality", "hitl"] };
+    const tracker = trackerOf({
+      poolIssue: async () => bug,
+      unassignedIssues: async () => [current],
+    });
+    expect(
+      await freshPoolPickup(tracker, selectorSection(), issue.identifier),
+    ).toBe("needs a person to start");
+    current = { ...bug, title: "later row" };
+    const fresh = await freshPoolPickup(
+      tracker,
+      selectorSection(),
+      issue.identifier,
+    );
+    expect(typeof fresh === "object" && fresh.title).toBe("later row");
+  });
+
+  it("keeps selector evidence beside a later read's rate limit", async () => {
+    const bug = {
+      ...issue,
+      identifier: "ENG-1",
+      type: "bug",
+      labels: ["Quality"],
+    };
+    const feature = { ...bug, identifier: "ENG-2", type: "feature" };
+    const limited = new TrackerRateLimited(
+      "linear",
+      Date.now() + 60_000,
+      "mover limited",
+    );
+    const tracker = trackerOf({
+      assignedIssues: async () => [],
+      unassignedIssues: async () => [bug, feature],
+      stateChangedBy: async () => {
+        throw limited;
+      },
+    });
+    const reading = await readPickups(() => tracker, selectorSection());
+    expect(reading.read.detail).toContain("2 candidate item(s) observed");
+    expect(reading.read.detail).toContain(
+      "at least 1 item(s) left out by selectors",
+    );
+    expect(reading.read.detail).toContain("rate limit");
   });
 
   it("reads nothing under an invalid repository scope", async () => {

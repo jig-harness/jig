@@ -114,6 +114,45 @@ test("GitHub narrows the ready listing by native type and preserves reserved lab
   expect(read.excluded).toBe(1);
 });
 
+for (const [count, requests] of [
+  [4, 4],
+  [5, 1],
+] as const)
+  test(`GitHub turns ${count} selector alternatives into ${requests} listing(s)`, async () => {
+    const labels = ["one", "two", "three", "four", "five"].slice(0, count);
+    const { t, calls } = gitHub(
+      ({ query }) => {
+        if (!query.includes("subIssues("))
+          return { repository: { issues: conn([]) } };
+        return {
+          repository: {
+            issues: conn([
+              issueNode({
+                number: 1,
+                labels: ["three"],
+                extra: { subIssues: conn([]) },
+              }),
+            ]),
+          },
+        };
+      },
+      { taxonomy },
+    );
+    const read = await t.unassignedIssues?.(["todo"], undefined, {
+      withSomeOf: [labels],
+    });
+    const listings = calls.filter(({ query }) => query.includes("subIssues("));
+    expect(listings).toHaveLength(requests);
+    const filters = listings.map(
+      ({ variables }) =>
+        variables.filterBy as { assignee: null; labels?: string[] },
+    );
+    expect(filters.every((filter) => filter.assignee === null)).toBe(true);
+    if (requests === 1) expect(filters[0]?.labels).toBeUndefined();
+    else expect(filters.map((filter) => filter.labels?.[0])).toEqual(labels);
+    expect(read?.map(({ identifier }) => identifier)).toEqual(["#1"]);
+  });
+
 test("Linear pushes down the type's label aliases and explicit label selectors", async () => {
   const config = parseTrackerConfig({
     issue_tracker: {
@@ -248,21 +287,26 @@ test("Jira narrows the ready listing by native type and explicit labels", async 
   expect(read.excluded).toBe(1);
 });
 
-test("Jira reads native type for local selection when create metadata is denied", async () => {
-  const { t } = jira(
-    routes({
-      "GET issue/createmeta/ENG/issuetypes": new JiraApiError("Forbidden", {
-        status: 403,
+for (const status of [403, 404] as const)
+  test(`Jira reads native type locally and reports a ${status} metadata fallback`, async () => {
+    const { t } = jira(
+      routes({
+        "GET issue/createmeta/ENG/issuetypes": new JiraApiError("Denied", {
+          status,
+        }),
+        "POST search/jql": (call: Call) => {
+          const jql = jqlOf(call);
+          if (!jql.includes("assignee is EMPTY")) return page();
+          expect(jql).not.toContain("issuetype in");
+          return page(issue({ key: "ENG-1", type: "Defect", status: "Todo" }));
+        },
       }),
-      "POST search/jql": (call: Call) => {
-        const jql = jqlOf(call);
-        if (!jql.includes("assignee is EMPTY")) return page();
-        expect(jql).not.toContain("issuetype in");
-        return page(issue({ key: "ENG-1", type: "Defect", status: "Todo" }));
-      },
-    }),
-    { taxonomy, issue_tracker: { facets: nativeType } },
-  );
-  const read = await t.unassignedIssues?.(["todo"], undefined, types);
-  expect(read?.[0]?.type).toBe("bug");
-});
+      { taxonomy, issue_tracker: { facets: nativeType } },
+    );
+    const read = await t.unassignedIssues?.(["todo"], undefined, types);
+    expect(read?.[0]?.type).toBe("bug");
+    expect(read?.[0]?.readWarnings?.join(" ")).toContain(`HTTP ${status}`);
+    expect(read?.[0]?.readWarnings?.join(" ")).toContain(
+      "broader issue listing",
+    );
+  });

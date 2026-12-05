@@ -390,6 +390,8 @@ dispatch:
     );
     expect(findings.map((finding) => finding.part)).toEqual(["dispatch"]);
     expect(findings[0]?.message).toContain("dispatch.pool.types: 'unknown'");
+    expect(findings[0]?.message).toContain("assigned pickups continue");
+    expect(findings[0]?.message).not.toContain("so nothing is planned");
   });
 
   it("refuses a label taxonomy that fails its lint, which leaves type and size unreadable", () => {

@@ -8,4 +8,4 @@ release: minor
 
 ### Changed
 
-- **Breaking:** GitHub Issues ready pools in labels mode must use a labeled state or explicitly set `dispatch.pool.allow_implicit_todo: true` to keep admitting newly filed issues without a state label. **Consumer action:** required at configuration. For a GitHub labels-mode ready pool on todo, choose a labeled state or set `dispatch.pool.allow_implicit_todo: true`. **Detect:** `config:dispatch.pool.states`, `config:!dispatch.pool.allow_implicit_todo`
+- **Breaking:** GitHub Issues ready pools in labels mode must use a labeled state or explicitly set `dispatch.pool.allow_implicit_todo: true` to keep admitting newly filed issues without a state label. **Consumer action:** required at configuration. If you use GitHub Issues in labels mode, check `dispatch.pool.states`: when it includes the implicit `todo` state, choose a labeled state or set `dispatch.pool.allow_implicit_todo: true`.

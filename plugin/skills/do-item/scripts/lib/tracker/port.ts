@@ -343,6 +343,8 @@ export interface PoolIssue {
   nativeType?: string | null;
   /** Labels omitted from display that still count for selection and migration. */
   hiddenLabels?: string[];
+  /** Caveats about how this candidate listing was read, for the dispatcher's detail. */
+  readWarnings?: string[];
   /** Nonempty native/field stores whose values have no canonical mapping. Never overwrite them through a canonical move. */
   unmappedFacets?: Facet[];
   identifier: string;

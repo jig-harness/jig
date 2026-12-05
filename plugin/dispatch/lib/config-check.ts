@@ -254,9 +254,7 @@ function trackerFindings(
           return [
             {
               part: "dispatch",
-              message: sectionRefusal(
-                `dispatch.pool.types: ${failureText(error)}`,
-              ),
+              message: `dispatch.pool.types: ${failureText(error)}; the ready pool cannot be read, but assigned pickups continue`,
             },
           ];
         }

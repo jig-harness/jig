@@ -1987,14 +1987,18 @@ cannot supply its Bun configuration or preloads, and name the checkout with
 
 Every selector set must match. Unknown keys and empty selector lists are
 refused. The pool read reports how many issues the selectors left out. It compares
-the selected issues with a separate count of the unfiltered population. If
+the selected issues with a separate count of the unfiltered population; because
+those are separate reads, the resulting exclusion count is an estimate. If
 the count is unavailable, the read reports a lower bound.
 
 A GitHub Issues pool in labels mode can use a labeled state such as
-`backlog` (with a distinct configured label) so somebody must move an
-issue into the pool. For example, a pool for bugs and quality improvements
-can require either of those types, require the team's ready label and
-exclude the team's hold labels.
+`backlog` with a distinct configured label. Membership requires that label,
+applied either when the issue is created (an issue form can apply it) or by
+a later labelling. When the history records no transition into the current
+state, the adapter uses the issue's creator, so an issue created with the
+label can enter the pool when its creator is trusted. For example, a pool
+for bugs and quality improvements can require either of those types, require
+the team's ready label and exclude the team's hold labels.
 
 ```yaml
 issue_tracker:
