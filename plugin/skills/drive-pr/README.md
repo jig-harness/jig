@@ -486,8 +486,10 @@ On a machine enrolled in a [hub](../../hub/README.md), a drive waiting for
 its reviewer or for GitHub to show its push waits on the hub's change feed
 instead of polling: it reads GitHub only when the hub says the pull request
 moved, and then only what moved, or once the wait reaches
-`review.reviewer_poll_max_seconds`. When the hub does not answer, the drive
-polls one interval later and goes on polling as without a hub.
+`review.reviewer_poll_max_seconds`. Both reads respect GitHub quota. If
+quota defers the next poll past the deadline, the wait ends without a poll.
+After a hub failure, the drive falls back to timed polling for at least a
+minute and honors any longer hub retry time.
 
 ### The background time limit
 

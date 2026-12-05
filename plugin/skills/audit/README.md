@@ -102,6 +102,17 @@ reserve (`CODEOWNERS`, a protected-path inventory); new gates and host
 settings wait for a person. The sheet then shows each applied
 recommendation, and each drift entry fixed, as done.
 
+### Provider allow list
+
+The dispatcher enforces the repository's [provider allow list](../../CONFIGURATION.md#dispatch)
+before launching a session that sends repository text to a model provider.
+That gate belongs to [M1 — Gates & enforcement ladder](https://github.com/jig-harness/jig/blob/main/modules/M1-gates-enforcement-ladder/README.md).
+Configuration fit checks the list's format through the dispatch configuration parser.
+No maturity criterion scores the list because its presence depends on the accounts
+the repository chooses to use. Omitting it or setting it to `null` admits only
+Claude and OpenAI subscription accounts. Provider accounts require the list to
+name their provider, and an empty list refuses every account.
+
 ## Run it
 
 Install the [plugin](../../README.md#install-the-plugin), open an agent
