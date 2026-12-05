@@ -20,7 +20,7 @@
  */
 import { coalesce } from "../../shared/outbound/coalesce.ts";
 import { swallow } from "../../shared/errors.ts";
-import type { Outcome } from "../../shared/outcome.ts";
+import { failed, type Outcome } from "../../shared/outcome.ts";
 import {
   type Deadline,
   listComments,
@@ -120,6 +120,16 @@ export function tickComments(
           isRecord,
           login,
         );
+        if (
+          value.some(
+            (comment) =>
+              isRecord(comment) && comment.authorRepositoryWriter === null,
+          )
+        )
+          return failed(
+            "unreadable",
+            "a comment author's repository permission could not be verified",
+          );
         return { ok: true, value };
       });
     },

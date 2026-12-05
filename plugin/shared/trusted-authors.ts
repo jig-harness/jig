@@ -110,7 +110,7 @@ export type RepositoryAuthorTrust = (
   login: string,
   association: string,
   self?: string | null,
-) => Promise<boolean>;
+) => Promise<boolean | null>;
 
 /**
  * Resolve comment author permissions for one read. Share pending and finished
@@ -127,33 +127,34 @@ export function repositoryAuthorTrust(
     ...credential
   } = options;
   const budgetSec = Number.isFinite(timeoutSec) ? Math.min(timeoutSec, 20) : 20;
-  const writerByLogin = new Map<string, Promise<boolean>>();
-  // Every read has four independent slots and an aggregate deadline. Queue
-  // entries waiting after the deadline resolve without starting a request.
-  const slots = Array.from({ length: 4 }, () => Promise.resolve(false));
+  const writerByLogin = new Map<string, Promise<boolean | null>>();
+  // Every lookup receives its own bounded deadline. A tick can encounter a
+  // new author long after it started, so a shared deadline would silently
+  // turn that author's permission into a negative answer.
+  const slots: Array<Promise<boolean | null>> = Array.from({ length: 4 }, () =>
+    Promise.resolve(false),
+  );
   let nextSlot = 0;
-  let deadline: number | undefined;
-  async function check(login: string): Promise<boolean> {
-    const left = Math.min(10, ((deadline ?? 0) - performance.now()) / 1000);
-    if (left <= 0 || credential.signal?.aborted === true) return false;
+  async function check(login: string): Promise<boolean | null> {
+    if (credential.signal?.aborted === true) return null;
     try {
       const permission = await readPermission(repo, login, {
         ...credential,
-        timeoutSec: left,
+        timeoutSec: Math.min(10, budgetSec),
       });
-      return permission !== null && WRITE_PERMISSIONS.has(permission);
+      return permission === null ? null : WRITE_PERMISSIONS.has(permission);
     } catch (error) {
       swallow(error, "GitHub repository permission could not be read");
-      return false;
+      return null;
     }
   }
   return async (login, association, self = null) => {
     if (isTrustedAuthor(login, association, self)) return true;
-    if (login === "" || budgetSec <= 0) return false;
+    if (login === "") return false;
+    if (budgetSec <= 0) return null;
     const key = login.toLowerCase();
     let writer = writerByLogin.get(key);
     if (writer === undefined) {
-      deadline ??= performance.now() + budgetSec * 1000;
       const slot = nextSlot;
       nextSlot = (slot + 1) % slots.length;
       writer = (slots[slot] ?? Promise.resolve(false)).then(() => check(login));
@@ -166,7 +167,8 @@ export function repositoryAuthorTrust(
 
 /** A permission verified for this read, carried apart from GitHub's association. */
 export interface VerifiedAuthor {
-  authorRepositoryWriter?: boolean;
+  /** `null` means the repository permission could not be read. */
+  authorRepositoryWriter?: boolean | null;
 }
 
 /** Annotate a REST or GraphQL comment with the author trust decision for this read. */

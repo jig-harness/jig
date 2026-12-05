@@ -22,7 +22,7 @@ describe("GitHub repository author trust", () => {
     });
   }
 
-  test("a failed lookup leaves the comment readable and its author untrusted", async () => {
+  test("a failed lookup leaves the comment readable with unknown author trust", async () => {
     let calls = 0;
     const trusted = repositoryAuthorTrust("example/repo", {
       readPermission: async () => {
@@ -46,7 +46,7 @@ describe("GitHub repository author trust", () => {
     expect(observed).toEqual(
       comments.map((comment) => ({
         ...comment,
-        authorRepositoryWriter: false,
+        authorRepositoryWriter: null,
       })),
     );
     expect(calls).toBe(1);

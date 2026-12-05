@@ -192,7 +192,7 @@ describe("one tick lists each pull request's comments once", () => {
 });
 
 describe("a merge whose updatedAt has not moved", () => {
-  it("is not read again, and a new marker on it is seen at the next tick", async () => {
+  it("rechecks a trusted marker, and a new marker on it is seen at the next tick", async () => {
     const w = fixture();
     settledMerge(w, "2026-10-31T13:00:00Z");
     const first = await report(w);
@@ -203,12 +203,12 @@ describe("a merge whose updatedAt has not moved", () => {
 
     resetCalls(w);
     const second = await report(w);
-    expect(listings(w, 9)).toBe(0);
+    expect(listings(w, 9)).toBe(1);
     expect(second.repos[0]?.quiet).toEqual(first.repos[0]?.quiet);
     expect(second.repos[0]?.records).toContainEqual(
       expect.objectContaining({
         record: "forge",
-        detail: expect.stringContaining("(1 unchanged since a tick read"),
+        detail: expect.stringContaining("(0 unchanged since a tick read"),
       }),
     );
 
@@ -333,7 +333,7 @@ describe("a merge whose drive launches on this host all ended", () => {
       "drive-bot",
     );
 
-  it("has its launch claims read once, and a new claim on it is seen at the next tick", async () => {
+  it("rechecks trusted launch claims, and a new claim on it is seen at the next tick", async () => {
     const w = fixture();
     settledMerge(w, "2026-10-31T13:00:00Z");
     // A re-arm of this host's on PR #9 that ended, with no claim of its own on the pull request: its end is never settled.
@@ -363,7 +363,7 @@ describe("a merge whose drive launches on this host all ended", () => {
 
     resetCalls(w);
     const second = await report(w);
-    expect(listings(w, 9)).toBe(0);
+    expect(listings(w, 9)).toBe(1);
     expect(second.repos[0]?.shared?.owners).toEqual([]);
 
     // Another host claims a launch on it: the comment moves its updatedAt.
@@ -561,6 +561,32 @@ describe("a kept merge read", () => {
     };
     expect(keptClaims(withClaims, same, 1_000_001, "dispatcher")).toEqual([]);
     expect(keptClaims(withClaims, same, 1_000_001, "someone-else")).toBeNull();
+  });
+
+  it("does not reuse trust-bearing markers or claims", () => {
+    const trustedMarker = {
+      ...kept,
+      markers: [
+        {
+          id: 1,
+          login: "writer",
+          createdAt: "2026-10-31T13:00:00Z",
+          trusted: true,
+          run: { kind: "manual" as const, done: true },
+        },
+      ],
+    };
+    expect(
+      keptMarkers(trustedMarker, same, 1_000_001, "dispatcher"),
+    ).toBeNull();
+    const trustedClaims = {
+      ...kept,
+      claims: {
+        readAtMs: 1_000_000,
+        claims: [{ trusted: true }],
+      },
+    } as MergeRead;
+    expect(keptClaims(trustedClaims, same, 1_000_001, "dispatcher")).toBeNull();
   });
 
   it("reads only rows whose markers and claims have their complete shapes", () => {

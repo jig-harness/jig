@@ -783,7 +783,7 @@ function isTrusted(c: ForgeComment, selfLogin: string | null): boolean {
     c.login,
     c.association,
     selfLogin,
-    c.authorRepositoryWriter,
+    c.authorRepositoryWriter === true,
   );
 }
 

@@ -54,9 +54,10 @@ export function trackerCommentTrust(
     const association = comment.authorAssociation ?? "";
     if (tracker.adapter !== "github")
       return Promise.resolve(isTrustedTrackerAssociation(association));
-    return (
-      repositoryTrust?.(comment.author ?? "", association) ??
-      Promise.resolve(false)
-    );
+    return repositoryTrust
+      ? repositoryTrust(comment.author ?? "", association).then(
+          (trusted) => trusted === true,
+        )
+      : Promise.resolve(false);
   };
 }

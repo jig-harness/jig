@@ -52,7 +52,10 @@ export function isPersonsComment(
 
 /** The index of the last trusted provisional reply in a thread's comments, `-1` for none. */
 function lastProvisionalIndex(
-  comments: ReadonlyArray<{ authorRepositoryWriter?: boolean; body: string }>,
+  comments: ReadonlyArray<{
+    authorRepositoryWriter?: boolean | null;
+    body: string;
+  }>,
 ): number {
   for (let i = comments.length - 1; i >= 1; i--) {
     const c = comments[i];

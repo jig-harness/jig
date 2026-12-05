@@ -344,7 +344,8 @@ export function ghPrBodyForge(): PrBodyForge {
       for (const { login, ...answer } of answers) {
         verified.push({
           ...answer,
-          trustedAuthor: await trust(login, answer.association, self),
+          trustedAuthor:
+            (await trust(login, answer.association, self)) === true,
         });
       }
       return verified;
