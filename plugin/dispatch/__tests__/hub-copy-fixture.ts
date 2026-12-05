@@ -13,7 +13,8 @@ import { createHash, generateKeyPairSync, sign } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts";
-import { currentMs } from "../../shared/time.ts";
+import { CLOSED_WORK_MS } from "../../shared/closed-work.ts";
+import { currentMs, parseMs } from "../../shared/time.ts";
 import {
   KEY_HEADER,
   NONCE_HEADER,
@@ -265,11 +266,23 @@ export function heldCopy(w: World, at = currentMs()): Copy {
       ),
       openIssues: held([], at),
       recentMerges: held(
-        merged.map((p) => p.number).sort((a, b) => a - b),
+        merged
+          .filter((p) => parseMs(p.mergedAt ?? "") >= at - CLOSED_WORK_MS)
+          .map((p) => p.number)
+          .sort((a, b) => a - b),
         at,
       ),
-      // The listing covers every merge since the closed-work retention's start.
-      mergesSince: held(at - 7 * 24 * 60 * 60_000, at),
+      // The listing covers every merge since the closed-work retention's
+      // start, which the hub's trimming would have removed before it.
+      mergesSince: held(at - CLOSED_WORK_MS, at),
+      recentMergeTimes: held(
+        Object.fromEntries(
+          merged
+            .filter((p) => parseMs(p.mergedAt ?? "") >= at - CLOSED_WORK_MS)
+            .map((p) => [String(p.number), parseMs(p.mergedAt ?? "")]),
+        ),
+        at,
+      ),
     },
   });
   for (const pr of [...open, ...merged])

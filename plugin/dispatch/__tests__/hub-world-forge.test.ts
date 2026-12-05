@@ -22,7 +22,12 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts";
 import { forgeComment } from "../../skills/drive-pr/__tests__/ledger-forge-fixtures.ts";
-import { currentIso, currentMs, isoFromMs } from "../../shared/time.ts";
+import {
+  currentIso,
+  currentMs,
+  isoFromMs,
+  parseMs,
+} from "../../shared/time.ts";
 import { manualMarker } from "../lib/followup-marker.ts";
 import type { TickReceipt } from "../receipts.ts";
 import {
@@ -80,6 +85,14 @@ const fullPr = (number: number, extra: Record<string, unknown> = {}) => ({
   ...extra,
 });
 
+const DAY_MS = 24 * HOUR_MS;
+
+/** PR #5 and PR #6, merged an hour ago. */
+const MERGES = () => [
+  { ...fullPr(5), mergedAt, updatedAt: mergedAt, body: "" },
+  { ...fullPr(6), mergedAt, updatedAt: mergedAt, body: "" },
+];
+
 /**
  * PR #7's drive running, PR #8's stopped with no exit (a failing check and
  * two unresolved threads), PR #5 merged an hour ago with no marker, PR #6
@@ -113,10 +126,7 @@ function fixture(): World {
   writeFileSync(join(w.dir, "threads-8"), "2");
   w.setComments(7, [ledgerComment(701, running)]);
   w.setComments(8, [ledgerComment(801, stoppedLedger(8, undefined))]);
-  w.setPrs("merged", [
-    { ...fullPr(5), mergedAt, updatedAt: mergedAt, body: "" },
-    { ...fullPr(6), mergedAt, updatedAt: mergedAt, body: "" },
-  ]);
+  w.setPrs("merged", MERGES());
   w.setComments(5, []);
   w.setComments(6, [
     forgeComment(
@@ -172,9 +182,10 @@ function enroll(w: World, url: string, fingerprint: string): void {
 async function tick(
   w: World,
   env: Record<string, string> = {},
+  from = since,
 ): Promise<TickReceipt & { stderr: string }> {
   const r = await w.dispatch(
-    ["--followup-since", since, "--json"],
+    ["--followup-since", from, "--json"],
     undefined,
     env,
   );
@@ -265,6 +276,89 @@ describe("an enrolled tick's forge part", () => {
     expect(making(calls, [...FORGE_PART, ...MERGE_PART])).toEqual([]);
   }, 120_000);
 
+  it("serves the look-back's merges from the copy and lists on the forge a merge from before it whose follow-up the host still owes, planning what a direct tick plans", async () => {
+    const stageStart = isoFromMs(currentMs() - 30 * DAY_MS);
+    const owedAt = isoFromMs(currentMs() - 9 * DAY_MS);
+    /** The fixture with PR #4 merged 9 days ago and no marker, the host's first tick seeing it while it looks back to the stage's start. */
+    const seen = async (w: World) => {
+      w.setPrs("merged", [
+        {
+          ...fullPr(4),
+          mergedAt: owedAt,
+          body: "",
+        },
+        ...MERGES(),
+      ]);
+      w.setComments(4, []);
+      machineFile(w, [account(w, "a", "a@example.com")], {}, STAGES);
+      expect(outcome(await tick(w, {}, stageStart)).actions).toContainEqual([
+        "followup",
+        "PR #4",
+        expect.any(String),
+      ]);
+    };
+    const d = fixture();
+    await seen(d);
+    const direct = outcome(await tick(d, {}, stageStart));
+    d.close();
+    expect(
+      direct.actions.map(([stage, target]) => `${stage} ${target}`),
+    ).toEqual([
+      "pickup #12",
+      "rearm PR #8",
+      "followup PR #4",
+      "followup PR #5",
+    ]);
+    const w = fixture();
+    await seen(w);
+    const hub = signedHub(fromCopy(heldCopy(w)));
+    try {
+      enroll(w, hub.server.url.origin, hub.fingerprint);
+      const before = forgeCalls(w).length;
+      const receipt = await tick(w, {}, stageStart);
+      const calls = forgeCalls(w).slice(before);
+      expect(outcome(receipt)).toEqual(direct);
+      expect([5, 6, 4].map((pull) => asked(hub, pull))).toEqual([
+        true,
+        true,
+        false,
+      ]);
+      // Only the merges before the window, in one listing bounded to them.
+      const [owedListing] = making(calls, ["--state merged"]);
+      expect(making(calls, ["--state merged"])).toHaveLength(1);
+      expect(owedListing).toMatch(/merged:\d{4}-\d\d-\d\d\.\.\d{4}-\d\d-\d\d/);
+      expect(making(calls, ["issues/5/comments", "issues/6/comments"])).toEqual(
+        [],
+      );
+      expect(making(calls, FORGE_PART)).toEqual([]);
+    } finally {
+      await hub.server.stop(true);
+    }
+  }, 180_000);
+
+  it("does not ask for a listed merge that left the look-back, which the hub's trimming may already have removed", async () => {
+    const direct = await directOutcome();
+    const { receipt, hub, calls } = await hubTick((copy) => {
+      const facts = copy.get("repo")?.facts as Record<
+        string,
+        { value: unknown }
+      >;
+      // Listed when the copy read it, merged just before the window's start since, and trimmed.
+      facts.recentMerges = { ...facts.recentMerges, value: [3, 5, 6] };
+      facts.recentMergeTimes = {
+        ...facts.recentMergeTimes,
+        value: {
+          ...(facts.recentMergeTimes?.value as object),
+          "3": parseMs(since) - 1,
+        },
+      };
+      return fromCopy(copy);
+    });
+    expect(outcome(receipt)).toEqual(direct);
+    expect(asked(hub, 3)).toBe(false);
+    expect(making(calls, MERGE_PART)).toEqual([]);
+  }, 120_000);
+
   it("lists the merges on the forge when the follow-up window starts before what the copy's merge listing covers", async () => {
     const direct = await directOutcome();
     const { receipt, hub, calls } = await hubTick(
@@ -283,6 +377,20 @@ describe("an enrolled tick's forge part", () => {
     expect(making(calls, ["--state merged"])).toHaveLength(1);
     expect(making(calls, FORGE_PART)).toEqual([]);
     expect(receipt.stderr).toContain("before the merges the hub lists");
+  }, 120_000);
+
+  it("lists the merges on the forge, and warns, when the copy's merge listing does not read", async () => {
+    const direct = await directOutcome();
+    const { receipt, calls } = await hubTick((copy) => {
+      const times = copy.get("repo")?.facts.recentMergeTimes as
+        | { value: unknown }
+        | undefined;
+      if (times !== undefined) times.value = {};
+      return fromCopy(copy);
+    });
+    expect(outcome(receipt)).toEqual(direct);
+    expect(making(calls, ["--state merged"])).toHaveLength(1);
+    expect(receipt.stderr).toContain("the hub's merge listing does not read");
   }, 120_000);
 
   it("lists the merges on the forge when the copy holds one in part, and reads the open pull requests from the copy", async () => {

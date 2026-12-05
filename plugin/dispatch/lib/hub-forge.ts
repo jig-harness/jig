@@ -13,17 +13,23 @@
  * `active`: it is asked again within the 10-minute bound unless its copy
  * already is.
  *
- * The merges and their follow-up markers come from the copy too, where the
- * follow-up window starts no earlier than what the copy's merge listing
- * covers (`mergesSince`, the start of the hub's closed-work retention when
- * the listing was read): every merge the forge's listing would give is then
- * in it. Each listed merge is asked within the `background` bound, which the
- * hub's sweep keeps it inside, and served as the merged listing gives it
- * (`heldMerge`), with no update time, so markers a tick kept are never
- * paired with it (`merge-reads.ts`). A window that starts earlier (a host's
- * window starts at its first tick and stays there), a listing the copy does
- * not hold, or any merge it holds only in part sends the merges alone to
- * the forge, as without a hub.
+ * The merges of the follow-up window (`followup-window.ts`: the 7-day
+ * look-back, the hub's closed-work retention) and their follow-up markers
+ * come from the copy too, where the window starts no earlier than what the
+ * copy's merge listing covers (`mergesSince`, the retention's start when the
+ * listing was read), which a window that looks back 7 days always does:
+ * every merge the forge's listing would give is then in it. A listed merge
+ * from before the window's start, by the time the listing keeps with it
+ * (`recentMergeTimes`), is not asked, since the hub's trimming may have
+ * removed it already. Each merge asked is asked within the `background`
+ * bound, which the hub's sweep keeps it inside, and served as the merged
+ * listing gives it (`heldMerge`), with no update time, so markers a tick
+ * kept are never paired with it (`merge-reads.ts`). The merges from before
+ * the window whose follow-up this host still owes the copy no longer holds:
+ * they are listed on the forge, and their markers read there. A window that
+ * starts earlier (the first tick after an upgrade looks back to the stage's
+ * start), a listing the copy does not hold, or any merge it holds only in
+ * part sends the merges alone to the forge, as without a hub.
  *
  * Everything is asked before `readForge` runs, so the hub is never asked in
  * the middle of it. Any open pull request the hub does not answer, or
@@ -47,14 +53,26 @@ import { currentMs, isoFromMs, parseMs } from "../../shared/time.ts";
 import { snapshotFromListing } from "../../skills/drive-pr/scripts/lib/state/ledger-forge.ts";
 import { DRIVE_EXIT } from "../../skills/drive-pr/scripts/lib/status/terminal-states.ts";
 import { PAGE, type RepositoryRead } from "./forge-batch.ts";
+import { mergedSince } from "./forge.ts";
+import { heldRead } from "./sources/bounded.ts";
 import {
   type Held,
   heldComments,
   heldMerge,
   heldOpenPull,
 } from "./hub-forge-facts.ts";
-import { HUB_READ_TARGETS, type HubHeld, type HubTick } from "./hub-tick.ts";
-import type { ForgeReads } from "./tick-forge.ts";
+import {
+  HUB_READ_TARGETS,
+  type HubHeld,
+  type HubHeldFact,
+  type HubTick,
+} from "./hub-tick.ts";
+import {
+  type FollowupWindow,
+  followupWindow,
+  inWindow,
+} from "./followup-window.ts";
+import type { ForgeReads, MergedRead } from "./tick-forge.ts";
 import type { TickReads } from "./tick-reads.ts";
 import type { MergedPr } from "./types.ts";
 import { FRESHNESS_BOUND_MS, type ForgeRequest } from "./world-view.ts";
@@ -235,36 +253,72 @@ function heldRepositoryRead(
   };
 }
 
-/** The copy's merge listing and the earliest merge time it covers, read together (`mergesSince`). */
-function mergeListing(
-  repository: HubHeld,
-): Held<{ pulls: number[]; from: number }> {
-  const listing = repository.facts.recentMerges;
-  const covered = repository.facts.mergesSince;
-  const pulls = numbers(listing?.value);
-  if (pulls === null || typeof covered?.value !== "number")
-    return failed("not-held", "the hub holds no merge listing");
-  if (covered.confirmedAt !== listing?.confirmedAt)
-    return failed(
-      "not-held",
-      "the hub's merge listing and its start were read apart",
-    );
-  return ok({ pulls, from: covered.value });
+/** The merge times of a held `recentMergeTimes`, one for each of `pulls`; null when they do not read. */
+function mergeTimes(
+  value: unknown,
+  pulls: readonly number[],
+): Map<number, number> | null {
+  if (typeof value !== "object" || value === null || Array.isArray(value))
+    return null;
+  const times = new Map<number, number>();
+  for (const pull of pulls) {
+    const at = (value as Record<string, unknown>)[String(pull)];
+    if (typeof at !== "number" || !Number.isSafeInteger(at)) return null;
+    times.set(pull, at);
+  }
+  return times;
 }
 
-/** The merges the copy's listing names, when the follow-up window starting at `since` starts inside what it covers. */
-function listedMerges(
+/**
+ * The copy's merge listing with each merge's time, and the earliest merge
+ * time it covers (`mergesSince`), all three read together.
+ */
+function mergeListing(
   repository: HubHeld,
-  since: string | null,
-): Held<number[]> {
+): Held<{ times: Map<number, number>; from: number }> {
+  const { recentMerges, mergesSince, recentMergeTimes } = repository.facts;
+  const facts = [recentMerges, mergesSince, recentMergeTimes] as const;
+  if (facts.includes(undefined) || recentMerges?.value === null)
+    return failed("not-held", "the hub holds no merge listing");
+  const unreadable = failed(
+    "malformed",
+    "the hub's merge listing does not read: its list, times and start disagree",
+  );
+  if (!readTogether(facts)) return unreadable;
+  const [listing, covered, at] = facts;
+  const pulls = numbers(listing.value);
+  const times = pulls === null ? null : mergeTimes(at.value, pulls);
+  return times === null || typeof covered.value !== "number"
+    ? unreadable
+    : ok({ times, from: covered.value });
+}
+
+/** Whether every one of `facts` is held, all confirmed by the same read. */
+function readTogether<T extends ReadonlyArray<HubHeldFact | undefined>>(
+  facts: T,
+): facts is T & { readonly [K in keyof T]: HubHeldFact } {
+  const [first] = facts;
+  return facts.every(
+    (one) => one !== undefined && one.confirmedAt === first?.confirmedAt,
+  );
+}
+
+/**
+ * The merges the copy's listing names merged since `start`, when the
+ * window starting there starts inside what it covers. Those merged before
+ * are left unasked: the trimming job may have removed them already.
+ */
+function listedMerges(repository: HubHeld, start: string): Held<number[]> {
   const listing = mergeListing(repository);
   if (!listing.ok) return listing;
-  const { pulls, from } = listing.value;
-  if (since !== null && parseMs(since) >= from) return ok(pulls);
-  return failed(
-    "not-held",
-    `the follow-up window starts at ${since ?? "no time"}, before the merges the hub lists (from ${isoFromMs(from)})`,
-  );
+  const { times, from } = listing.value;
+  const startMs = parseMs(start);
+  if (!(startMs >= from))
+    return failed(
+      "not-held",
+      `the follow-up window starts at ${start}, before the merges the hub lists (from ${isoFromMs(from)})`,
+    );
+  return ok([...times].filter(([, at]) => at >= startMs).map(([pull]) => pull));
 }
 
 /** The merges the copy serves for `request`, with their comment listings (null for one whose comments it does not hold). */
@@ -275,24 +329,23 @@ interface HeldMerges {
 }
 
 /**
- * The pull requests merged since the follow-up window's start, as the
- * merged listing gives them, from the copy of `repository` and of each merge
- * it lists, asked of `hub` within the `background` bound.
+ * The pull requests merged since the start of `window`, as the merged
+ * listing gives them, from the copy of `repository` and of each merge it
+ * lists, asked of `hub` within the `background` bound.
  */
 async function heldMerges(
   hub: Pick<HubTick, "read">,
   repository: HubHeld,
   request: ForgeRequest,
-  now: number,
+  window: FollowupWindow,
 ): Promise<Held<HeldMerges>> {
-  const since = request.report.followupSince;
-  const listed = listedMerges(repository, since);
+  const listed = listedMerges(repository, window.start);
   if (!listed.ok) return listed;
   const read = await readPulls(
     hub,
     request.repo.slug.toLowerCase(),
     listed.value,
-    now - FRESHNESS_BOUND_MS.background,
+    request.nowMs - FRESHNESS_BOUND_MS.background,
   );
   if (!read.ok) return read;
   const merged: MergedPr[] = [];
@@ -300,7 +353,7 @@ async function heldMerges(
   for (const [pull, held] of read.value) {
     const merge = heldMerge(held, request.labels !== null);
     if (!merge.ok) return merge;
-    if (parseMs(merge.value.mergedAt) < parseMs(since as string)) continue;
+    if (!inWindow(window, merge.value)) continue;
     merged.push(merge.value);
     listings.set(pull, heldComments(held));
   }
@@ -338,16 +391,42 @@ function seedListings(
 }
 
 /**
+ * `served`, the window's merges from the copy, with the merges from before
+ * the window's start this host still owes a follow-up, which the copy no
+ * longer holds: listed on the forge in one listing bounded to the days
+ * before the window's start, their markers read there.
+ */
+async function withOwed(
+  served: readonly MergedPr[],
+  slug: string,
+  window: FollowupWindow,
+  read: MergedRead,
+  reads: TickReads,
+): Promise<Outcome<MergedPr[], "unreadable">> {
+  if (window.owed.size === 0) return ok([...served]);
+  const listed = await reads.pool.run(() =>
+    heldRead(reads.bound, "the owed merged pull requests were listed", () =>
+      mergedSince(slug, window.listFrom, read, window.start),
+    ),
+  );
+  if (!listed.ok) return listed;
+  const owed = listed.value.filter((pr) => window.owed.has(pr.number));
+  return ok([...served, ...owed].sort((a, b) => a.number - b.number));
+}
+
+/**
  * The merges' reads `readForge` goes through: the copy's merges, and their
  * comments from the listings the copy holds (seeded already), the others
  * read on the forge as the tick's own comment query reads them.
  */
 function mergeReads(
   merges: HeldMerges,
+  slug: string,
   reads: TickReads,
 ): Pick<ForgeReads, "merged" | "pullRequestComments"> {
   return {
-    merged: () => Promise.resolve(ok(merges.merged)),
+    merged: (window, read) =>
+      withOwed(merges.merged, slug, window, read, reads),
     pullRequestComments: (repo, prs) => {
       const unread = prs.filter(
         (pr) => reads.comments.startedAt(repo, pr) === null,
@@ -395,10 +474,16 @@ export async function hubForgeReads(
   if (!copy.ok) return copy;
   const nodes = openNodes(copy.value, open, slug);
   if (!nodes.ok) return nodes;
+  const since = request.report.followupSince;
   const merges =
-    request.section.followupCommand === null
+    request.section.followupCommand === null || since === null
       ? null
-      : await heldMerges(hub, repository, request, now);
+      : await heldMerges(
+          hub,
+          repository,
+          request,
+          followupWindow(slug, since, request.nowMs),
+        );
   if (merges !== null && !merges.ok) mergesNotServed(slug, merges.failure);
   seedListings(reads, slug, copy.value.listings, copy.value.pulls);
   if (merges?.ok === true)
@@ -411,6 +496,6 @@ export async function hubForgeReads(
     login: reads.login,
     pool: reads.pool,
     ...(reads.bound === undefined ? {} : { bound: reads.bound }),
-    ...(merges?.ok === true ? mergeReads(merges.value, reads) : {}),
+    ...(merges?.ok === true ? mergeReads(merges.value, slug, reads) : {}),
   });
 }

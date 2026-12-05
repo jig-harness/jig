@@ -10,6 +10,7 @@
  * merge whose `updatedAt` has not moved is still not read again. Each tick
  * runs in a child with its own home (fixtures.ts).
  */
+import { currentMs, isoFromMs } from "../../shared/time.ts";
 import { afterEach, describe, expect, it } from "bun:test";
 import {
   existsSync,
@@ -37,6 +38,11 @@ import {
   world,
 } from "./fixtures.ts";
 import { account, machineFile, terminalCreates } from "./launch-fixtures.ts";
+
+/** The follow-up stage's start and the merge times, inside the 7-day look-back so later ticks still see the merges. */
+const STAGE_START = isoFromMs(currentMs() - 48 * 60 * 60 * 1000);
+const MERGED_AT = isoFromMs(currentMs() - 12 * 60 * 60 * 1000);
+const MERGED_AT_1H = isoFromMs(currentMs() - 11 * 60 * 60 * 1000);
 
 const CONFIG = `issue_tracker:
   adapter: github
@@ -66,9 +72,7 @@ async function tick(
   env: Record<string, string> = {},
 ): Promise<TickReceipt> {
   const r = await w.dispatch(
-    apply
-      ? ["--apply", "--json"]
-      : ["--followup-since", "2026-10-30T00:00:00Z", "--json"],
+    apply ? ["--apply", "--json"] : ["--followup-since", STAGE_START, "--json"],
     undefined,
     env,
   );
@@ -280,11 +284,7 @@ describe("one query per repository", () => {
     const w = fixture();
     w.setPrs("open", [openPr(7, HEAD)]);
     writeFileSync(join(w.dir, "prs-open-fail"), "");
-    const r = await w.dispatch([
-      "--followup-since",
-      "2026-10-30T00:00:00Z",
-      "--json",
-    ]);
+    const r = await w.dispatch(["--followup-since", STAGE_START, "--json"]);
     const receipt = JSON.parse(r.stdout) as TickReceipt;
     expect(forgeDetail(receipt)).toBe(
       "the pull requests cannot be read: gh pr list exited 1: gh: HTTP 422; the repository query did not read either: gh api graphql exited 1: gh: HTTP 422",
@@ -342,8 +342,8 @@ describe("the merges' follow-up markers", () => {
     w.setPrs(
       "merged",
       [9, 10].map((n) => ({
-        ...mergedPr(n, `feature/${n}-done`, "2026-10-31T12:00:00Z"),
-        updatedAt: "2026-10-31T13:00:00Z",
+        ...mergedPr(n, `feature/${n}-done`, MERGED_AT),
+        updatedAt: MERGED_AT_1H,
       })),
     );
     for (const n of [9, 10])

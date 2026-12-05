@@ -641,16 +641,19 @@ export async function pullRequestHead(
     : failed("unreadable", `PR #${pr}'s head did not read`);
 }
 
-/** Every pull request merged at or after `since` (ISO 8601). */
+/** Every pull request merged at or after `since` (ISO 8601), and before `until` where given: the search then names only the days between. */
 export async function mergedSince(
   slug: string,
   since: string,
   read = NO_LABELS,
+  until?: string,
 ): Promise<Outcome<MergedPr[], "unreadable">> {
   const day = since.slice(0, 10);
+  const range =
+    until === undefined ? `>=${day}` : `${day}..${until.slice(0, 10)}`;
   const listing = await listPrs(
     slug,
-    ["merged", "--search", `merged:>=${day}`],
+    ["merged", "--search", `merged:${range}`],
     read,
   );
   if (!listing.ok) return listing;
@@ -660,8 +663,10 @@ export async function mergedSince(
       return unreadable(
         `merged pull request #${p.number} has no valid merge time`,
       );
+  const end = until === undefined ? Number.POSITIVE_INFINITY : parseMs(until);
   const merged = listed
     .filter((p) => parseMs(p.mergedAt as string) >= parseMs(since))
+    .filter((p) => parseMs(p.mergedAt as string) < end)
     .map((p) => ({
       number: p.number,
       url: p.url,

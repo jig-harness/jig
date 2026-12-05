@@ -352,39 +352,64 @@ function outOfDate(
  * comments.
  */
 export function heldMerge(held: HubHeld, withLabels: boolean): Held<MergedPr> {
-  const number = pullNumber(held);
-  if (number === null)
-    return failed("malformed", `${held.target} is not a pull request`);
-  const hold = fact(held, PULL_READ_INCOMPLETE);
-  if (typeof hold === "string")
-    return notHeld(number, `is incomplete (${hold})`);
-  const out: Record<string, unknown> = {};
+  const number = wholePull(held);
+  if (!number.ok) return number;
+  const read = mergeTexts(held, number.value);
+  if (!read.ok) return read;
+  if (held.open || fact(held, "merged") !== true)
+    return notHeld(number.value, "is not merged");
+  const labelled = withLabels ? mergeLabels(held, number.value) : ok(null);
+  if (!labelled.ok) return labelled;
+  const t = read.value;
+  return ok({
+    number: number.value,
+    url: t.url,
+    title: t.title,
+    head: t.headRef,
+    mergedAt: t.mergedAt,
+    createdAt: t.created,
+    ...(labelled.value === null
+      ? {}
+      : { labels: labelled.value, body: text(fact(held, "body")) ?? "" }),
+  });
+}
+
+/** The texts a merged listing gives of PR `number`, from the copy; not held when one is missing. */
+function mergeTexts(
+  held: HubHeld,
+  number: number,
+): Held<Record<"url" | "title" | "headRef" | "created" | "mergedAt", string>> {
+  const out: Record<string, string> = {};
   for (const name of ["url", "title", "headRef", "created", "mergedAt"]) {
-    const value = fact(held, name);
-    if (value === undefined || value === null)
-      return notHeld(number, `holds no ${name}`);
+    const value = fact(held, name) ?? null;
+    if (value === null) return notHeld(number, `holds no ${name}`);
     if (!isText(value))
       return failed("malformed", `the ${name} of PR #${number} does not read`);
     out[name] = value;
   }
-  if (held.open || fact(held, "merged") !== true)
-    return notHeld(number, "is not merged");
+  return ok(
+    out as Record<"url" | "title" | "headRef" | "created" | "mergedAt", string>,
+  );
+}
+
+/** The labels of PR `number`, from the copy; not held when it holds none. */
+function mergeLabels(held: HubHeld, number: number): Held<string[]> {
   const names = fact(held, "labels");
-  if (withLabels && names === undefined)
-    return notHeld(number, "holds no labels");
-  if (withLabels && !isNames(names))
-    return failed("malformed", `the labels of PR #${number} do not read`);
-  return ok({
-    number,
-    url: out.url as string,
-    title: out.title as string,
-    head: out.headRef as string,
-    mergedAt: out.mergedAt as string,
-    createdAt: out.created as string,
-    ...(withLabels
-      ? { labels: names as string[], body: text(fact(held, "body")) ?? "" }
-      : {}),
-  });
+  if (names === undefined) return notHeld(number, "holds no labels");
+  return isNames(names)
+    ? ok(names)
+    : failed("malformed", `the labels of PR #${number} do not read`);
+}
+
+/** The number of the pull request `held` is, when the hub held its read whole; malformed for another target, not held for a read it held at its limits. */
+function wholePull(held: HubHeld): Held<number> {
+  const number = pullNumber(held);
+  if (number === null)
+    return failed("malformed", `${held.target} is not a pull request`);
+  const hold = fact(held, PULL_READ_INCOMPLETE);
+  return typeof hold === "string"
+    ? notHeld(number, `is incomplete (${hold})`)
+    : ok(number);
 }
 
 /**
@@ -396,12 +421,9 @@ export function heldOpenPull(
   held: HubHeld,
   slug: string,
 ): Held<Record<string, unknown>> {
-  const number = pullNumber(held);
-  if (number === null)
-    return failed("malformed", `${held.target} is not a pull request`);
-  const hold = fact(held, PULL_READ_INCOMPLETE);
-  if (typeof hold === "string")
-    return notHeld(number, `is incomplete (${hold})`);
+  const whole = wholePull(held);
+  if (!whole.ok) return whole;
+  const number = whole.value;
   const read = fields(held, number);
   if (!read.ok) return read;
   const f = read.value;

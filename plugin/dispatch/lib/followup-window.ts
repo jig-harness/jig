@@ -1,0 +1,140 @@
+/**
+ * How far back a tick looks for merges that want a follow-up: the 7-day
+ * look-back. Every host, with a hub or without, lists the pull requests
+ * merged since the later of the follow-up stage's start (`followupSince`)
+ * and `CLOSED_WORK_MS` before now, the hub's closed-work retention, so the
+ * hub's copy of the recent merges always covers what a host asks it for.
+ *
+ * A merge this host has seen and still owes a follow-up stays in view past
+ * the look-back: every merge a tick planned other than done (wanted and
+ * not started yet, held by capacity, an account or a condition, running,
+ * failed, waiting, parked or held by a person, unreadable) is kept in the
+ * owed list, under `followup:owed:<repository>` in the dispatch state's
+ * kept reads, with its merge time; the next tick lists it beside the
+ * window's merges and reads its markers on the forge. A merge leaves the
+ * list once a tick plans it done and its marker carries that answer, or
+ * once it leaves the repository's label scope (under `only_labeled`), when
+ * the tick no longer reads it. So only a merge no tick of this host
+ * saw within its first 7 days gets no follow-up.
+ *
+ * The list is kept state, but losing it never loses a follow-up: a tick
+ * that finds no list (the first after an upgrade, or after the state was
+ * lost) looks back to the stage's start, as before the look-back, and keeps
+ * the list from what it plans then.
+ */
+import { CLOSED_WORK_MS } from "../../shared/closed-work.ts";
+import { isRecord } from "../../shared/guards.ts";
+import { isoFromMs, parseMs } from "../../shared/time.ts";
+import { type PickupReads, pickupReads } from "./pickup-reads.ts";
+import type { MarkedPr, MergedPr, RepoReport } from "./types.ts";
+
+/** The merges one tick looks at. */
+export interface FollowupWindow {
+  /** Where the window starts: merges since then are in it. */
+  start: string;
+  /** The merges this host still owes a follow-up from before `start`, with their merge times. */
+  owed: ReadonlyMap<number, string>;
+  /** Where a listing that holds the window and the owed merges starts. */
+  listFrom: string;
+}
+
+interface OwedList {
+  v: 1;
+  /** Each owed merge's merge time, by pull request number. */
+  merges: Record<string, string>;
+}
+
+const keyOf = (slug: string) => `followup:owed:${slug}`;
+
+function owedList(value: unknown): OwedList | null {
+  if (!isRecord(value) || value.v !== 1 || !isRecord(value.merges)) return null;
+  for (const [pr, at] of Object.entries(value.merges))
+    if (
+      !/^[1-9]\d*$/.test(pr) ||
+      typeof at !== "string" ||
+      !Number.isFinite(parseMs(at))
+    )
+      return null;
+  return value as unknown as OwedList;
+}
+
+/**
+ * The window of `slug`'s tick at `nowMs`, its follow-up stage started at
+ * `since`: from the later of `since` and the look-back's start, with the
+ * owed merges from before it; from `since` alone while no owed list reads.
+ */
+export function followupWindow(
+  slug: string,
+  since: string,
+  nowMs: number,
+  store: Pick<PickupReads, "get"> = pickupReads,
+): FollowupWindow {
+  const kept = owedList(store.get<unknown>(keyOf(slug)));
+  if (kept === null) return { start: since, owed: new Map(), listFrom: since };
+  const sinceMs = parseMs(since);
+  const startMs = Math.max(sinceMs, nowMs - CLOSED_WORK_MS);
+  const start = startMs === sinceMs ? since : isoFromMs(startMs);
+  const owed = new Map<number, string>();
+  let earliest = startMs;
+  for (const [pr, at] of Object.entries(kept.merges)) {
+    const mergedMs = parseMs(at);
+    // In the window anyway, or before the stage's start a person set.
+    if (mergedMs >= startMs || mergedMs < sinceMs) continue;
+    owed.set(Number(pr), at);
+    earliest = Math.min(earliest, mergedMs);
+  }
+  return {
+    start,
+    owed,
+    listFrom: earliest === startMs ? start : isoFromMs(earliest),
+  };
+}
+
+/** Whether `pr` is one the window looks at: merged since its start, or owed from before it. */
+export function inWindow(
+  window: FollowupWindow,
+  pr: Pick<MergedPr, "number" | "mergedAt">,
+): boolean {
+  return (
+    parseMs(pr.mergedAt) >= parseMs(window.start) || window.owed.has(pr.number)
+  );
+}
+
+/**
+ * Whether a merge's follow-up is done on its marker itself: its one trusted
+ * marker carries the answer `done` (a person's run marked done, or a tick's
+ * answer written on it). This host's own outcome record saying done is not
+ * enough: until the answer is on the marker, another host reads the claim
+ * as unanswered, so the merge stays in view and its answer is written.
+ */
+function answeredDone(pr: MarkedPr): boolean {
+  if ("unreadable" in pr.markers) return false;
+  const trusted = pr.markers.filter((marker) => marker.trusted);
+  const run = trusted.length === 1 ? trusted[0]?.run : undefined;
+  return (
+    (run?.kind === "manual" && run.done) ||
+    (run?.kind === "tick" && run.outcome === "done")
+  );
+}
+
+/**
+ * Keep the merges of `slug` a tick planned other than done as its owed
+ * list: `merged` the merges it read whole, `quiet` its report's quiet rows,
+ * where a done follow-up is `followup-done`. A merge planned done stays owed
+ * until its marker carries the answer (`answeredDone`).
+ */
+export function keepOwedFollowups(
+  slug: string,
+  merged: readonly MarkedPr[],
+  quiet: RepoReport["quiet"],
+  store: Pick<PickupReads, "set"> = pickupReads,
+): void {
+  const done = new Set(
+    quiet.filter((q) => q.class === "followup-done").map((q) => q.target),
+  );
+  const merges: Record<string, string> = {};
+  for (const pr of merged)
+    if (!done.has(`PR #${pr.number}`) || !answeredDone(pr))
+      merges[String(pr.number)] = pr.mergedAt;
+  store.set(keyOf(slug), { v: 1, merges } satisfies OwedList);
+}

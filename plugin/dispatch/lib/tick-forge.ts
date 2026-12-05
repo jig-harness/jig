@@ -57,7 +57,12 @@ import {
   lastForgeReading,
   readFailureOf,
 } from "./read-failures.ts";
-import type { Failure, Outcome } from "../../shared/outcome.ts";
+import { ok, type Failure, type Outcome } from "../../shared/outcome.ts";
+import {
+  type FollowupWindow,
+  followupWindow,
+  inWindow,
+} from "./followup-window.ts";
 import type {
   DispatchSection,
   MarkedPr,
@@ -108,7 +113,10 @@ export interface ForgeReads {
    * something other than the forge's merged listing answers them (the hub's
    * copy, `hub-forge.ts`); absent, they are listed on the forge.
    */
-  merged?: () => Promise<Outcome<MergedPr[], "unreadable">>;
+  merged?: (
+    window: FollowupWindow,
+    read: MergedRead,
+  ) => Promise<Outcome<MergedPr[], "unreadable">>;
 }
 
 /**
@@ -242,13 +250,17 @@ export async function readForge(
       repo.slug,
       out.open.map((p) => p.number),
     );
-    const since = report.followupSince as string;
+    const window = followupWindow(
+      repo.slug,
+      report.followupSince as string,
+      nowMs,
+    );
     out.read = new Set(toRead.map((p) => p.number));
     const observedMs = currentMs();
     const merges =
       section.followupCommand === null
         ? null
-        : await listMerges(reads, repo.slug, since, read);
+        : await listMerges(reads, repo.slug, window, read);
     if (merges !== null && !merges.ok) {
       unread(merges.failure.reason, merges.failure);
       return out;
@@ -274,7 +286,7 @@ export async function readForge(
     const detail = `${out.open.length} open pull request(s)${queryNote(queried)}, ${out.drives.length} with a drive ledger${labelNote(labels, unlabeled)}${adoptionNote(adoption, out.drives)}; ${
       section.followupCommand === null
         ? "no dispatch.followup_command, and the follow-up stage is off on this host: no follow-ups"
-        : `${out.merged.length} merged since ${since} (${marked.kept} unchanged since a tick read their markers, not read again${commentsNote(marked.queried)})`
+        : `${out.merged.length} merged since ${window.start}${owedNote(window)} (${marked.kept} unchanged since a tick read their markers, not read again${commentsNote(marked.queried)})`
     }`;
     report.records.push({
       record: "forge",
@@ -293,19 +305,35 @@ export async function readForge(
   return out;
 }
 
-/** The merges since `since`, as the tick's reads answer them (`ForgeReads.merged`), else listed on the forge. */
+/** What a merged listing reads beside each pull request: its labels and description, where the repository turns dispatch labels on. */
+export type MergedRead = Parameters<typeof mergedSince>[2];
+
+/** The merges `window` looks at, as the tick's reads answer them (`ForgeReads.merged`), else listed on the forge. */
 function listMerges(
   reads: ForgeReads,
   slug: string,
-  since: string,
-  read: Parameters<typeof mergedSince>[2],
+  window: FollowupWindow,
+  read: MergedRead,
 ) {
-  if (reads.merged !== undefined) return reads.merged();
-  return reads.pool.run(() =>
+  if (reads.merged !== undefined) return reads.merged(window, read);
+  return listedInWindow(reads, slug, window, read);
+}
+
+/** The merges `window` looks at, listed on the forge in one listing from its `listFrom`. */
+async function listedInWindow(
+  reads: Pick<ForgeReads, "pool" | "bound">,
+  slug: string,
+  window: FollowupWindow,
+  read: MergedRead,
+): Promise<Outcome<MergedPr[], "unreadable">> {
+  const listed = await reads.pool.run(() =>
     heldRead(reads.bound, "the merged pull requests were listed", () =>
-      mergedSince(slug, since, read),
+      mergedSince(slug, window.listFrom, read),
     ),
   );
+  return listed.ok
+    ? ok(listed.value.filter((pr) => inWindow(window, pr)))
+    : listed;
 }
 
 /** What the query read of one open pull request that links it to its items. */
@@ -393,6 +421,13 @@ function commentsNote(queried: CommentsOutcome | null): string {
   if (source === "hub")
     return `; the others' comments from the hub's copy${own}`;
   return `; the others' comments read in one query: ${pages} page(s), ${cost} point(s)${own}`;
+}
+
+/** The owed merges from before the window's start, where there are any. */
+function owedNote(window: FollowupWindow): string {
+  return window.owed.size === 0
+    ? ""
+    : ` and ${window.owed.size} from before it whose follow-up this host still owes`;
 }
 
 function labelNote(labels: LabelConfig | null, unlabeled: number): string {

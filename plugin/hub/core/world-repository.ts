@@ -4,7 +4,8 @@
  * repository itself (its name and default branch), its open GitHub issues
  * for a queue kept on GitHub Issues, and its recent merges, whose comments
  * carry the follow-up markers, with the earliest merge time that listing
- * covers (`mergesSince`, null with it). Each read here is a conditional REST read
+ * covers (`mergesSince`) and each merge's time (`recentMergeTimes`), both
+ * null with it. Each read here is a conditional REST read
  * through the governed outbound port; an answer GitHub gives as
  * `304 Not Modified` costs no request of the primary rate limit.
  *
@@ -182,6 +183,7 @@ async function recentMerges(
   if (!answer.ok) return answer;
   const writes: TargetWrite[] = [];
   const numbers: number[] = [];
+  const times: Record<string, number> = {};
   for (const item of answer.value.items) {
     const pull = record(item);
     const number = pull?.number;
@@ -198,6 +200,7 @@ async function recentMerges(
       return invalid("the hub's closed pull request page lacks a version");
     writes.push({ ...write, markOnHeadChange: "discovered" });
     numbers.push(number);
+    times[String(number)] = mergedAt;
   }
   return ok({
     fact: {
@@ -205,6 +208,7 @@ async function recentMerges(
       value: numbers.sort((a, b) => a - b),
       version,
     },
+    times,
     writes,
     notModified: answer.value.notModified,
   });
@@ -213,6 +217,8 @@ async function recentMerges(
 /** One listing of a repository read: its fact and the writes of what it lists. */
 type Listing = OutboundOutcome<{
   fact: FactWrite;
+  /** The merge listing's merge times, by pull request number. */
+  times?: Record<string, number>;
   writes: TargetWrite[];
   notModified: boolean;
 }>;
@@ -267,18 +273,30 @@ export async function repositoryExtras(
     version,
   );
   if (!merges.ok) return merges;
-  // The earliest merge time the listing covers, written with it: a reader
-  // whose window starts earlier reads the forge's listing instead.
-  const covered: FactWrite = {
-    fact: "mergesSince",
-    value:
-      merges.value.fact.value === null
-        ? null
-        : version - RETENTION.closedWorkFacts,
-    version,
-  };
+  // The earliest merge time the listing covers and each merge's time,
+  // written with it: a reader whose window starts earlier reads the forge's
+  // listing instead, and one whose window starts later skips the merges
+  // before it, which the trimming job may already have removed.
+  const listed = merges.value.fact.value !== null;
+  const covered: FactWrite[] = [
+    {
+      fact: "mergesSince",
+      value: listed ? version - RETENTION.closedWorkFacts : null,
+      version,
+    },
+    {
+      fact: "recentMergeTimes",
+      value: listed ? (merges.value.times ?? {}) : null,
+      version,
+    },
+  ];
   return ok({
-    facts: [...own.value.facts, issues.value.fact, merges.value.fact, covered],
+    facts: [
+      ...own.value.facts,
+      issues.value.fact,
+      merges.value.fact,
+      ...covered,
+    ],
     writes: [...issues.value.writes, ...merges.value.writes],
     notModified:
       own.value.notModified &&

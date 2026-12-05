@@ -1,0 +1,145 @@
+/**
+ * dispatch: the follow-up window (`lib/followup-window.ts`). A host looks
+ * back 7 days for merges, from the follow-up stage's start where that is
+ * later, and keeps in view the merges from before it whose follow-up it
+ * still owes; with no owed list (the first tick after an upgrade) it looks
+ * back to the stage's start, as before, so no owed follow-up is lost.
+ */
+import { describe, expect, it } from "bun:test";
+import { CLOSED_WORK_MS } from "../../shared/closed-work.ts";
+import { isoFromMs, parseMs } from "../../shared/time.ts";
+import {
+  followupWindow,
+  inWindow,
+  keepOwedFollowups,
+} from "../lib/followup-window.ts";
+
+const NOW = parseMs("2026-12-05T12:00:00Z");
+const DAY = 24 * 60 * 60 * 1000;
+const at = (daysAgo: number) => isoFromMs(NOW - daysAgo * DAY);
+const SLUG = "example-org/example-repo";
+
+/** A kept-reads store in memory. */
+function store(initial: Record<string, unknown> = {}) {
+  const values = new Map<string, unknown>(Object.entries(initial));
+  return {
+    get: <T>(key: string) => (values.get(key) ?? null) as T | null,
+    set: (key: string, value: unknown) => void values.set(key, value),
+    values,
+  };
+}
+
+describe("the follow-up window", () => {
+  it("looks back to the stage's start while no owed list reads, as before the look-back", () => {
+    for (const kept of [
+      {},
+      { [`followup:owed:${SLUG}`]: { v: 1, merges: { x: 1 } } },
+    ]) {
+      const window = followupWindow(SLUG, at(30), NOW, store(kept));
+      expect(window).toEqual({
+        start: at(30),
+        owed: new Map(),
+        listFrom: at(30),
+      });
+    }
+  });
+
+  it("looks back 7 days once an owed list reads, keeping the owed merges from before it, and none from before the stage's start", () => {
+    const kept = store({
+      [`followup:owed:${SLUG}`]: {
+        v: 1,
+        merges: { "4": at(9), "5": at(2), "3": at(40) },
+      },
+    });
+    const window = followupWindow(SLUG, at(30), NOW, kept);
+    expect(window.start).toBe(isoFromMs(NOW - CLOSED_WORK_MS));
+    expect([...window.owed]).toEqual([[4, at(9)]]);
+    expect(window.listFrom).toBe(at(9));
+    expect(inWindow(window, { number: 4, mergedAt: at(9) })).toBe(true);
+    expect(inWindow(window, { number: 6, mergedAt: at(8) })).toBe(false);
+    expect(inWindow(window, { number: 7, mergedAt: at(1) })).toBe(true);
+  });
+
+  it("starts at the stage's start when that is later than the look-back's", () => {
+    const kept = store({ [`followup:owed:${SLUG}`]: { v: 1, merges: {} } });
+    const window = followupWindow(SLUG, at(2), NOW, kept);
+    expect(window).toEqual({ start: at(2), owed: new Map(), listFrom: at(2) });
+  });
+
+  it("keeps owed a merge planned done until its marker carries the answer, so another host never runs it again", () => {
+    const kept = store();
+    const marker = (id: number, run: Record<string, unknown>) => ({
+      id,
+      login: "dispatcher",
+      createdAt: at(9),
+      trusted: true,
+      run,
+    });
+    keepOwedFollowups(
+      SLUG,
+      [
+        // This host's outcome says done; the answer is not on the marker yet.
+        {
+          number: 4,
+          mergedAt: at(9),
+          markers: [marker(41, { kind: "tick", record: "r4" })],
+        },
+        {
+          number: 5,
+          mergedAt: at(9),
+          markers: [
+            marker(51, { kind: "tick", record: "r5", outcome: "done" }),
+          ],
+        },
+        {
+          number: 6,
+          mergedAt: at(9),
+          markers: [marker(61, { kind: "manual", done: true })],
+        },
+      ] as never,
+      ["PR #4", "PR #5", "PR #6"].map((target) => ({
+        target,
+        class: "followup-done" as const,
+        why: "done",
+      })),
+      kept,
+    );
+    expect(kept.values.get(`followup:owed:${SLUG}`)).toEqual({
+      v: 1,
+      merges: { "4": at(9) },
+    });
+  });
+
+  it("keeps as owed every merge a tick planned other than done", () => {
+    const kept = store();
+    keepOwedFollowups(
+      SLUG,
+      [
+        { number: 4, mergedAt: at(9), markers: [] },
+        {
+          number: 5,
+          mergedAt: at(2),
+          markers: [
+            {
+              id: 51,
+              login: "maintainer",
+              createdAt: at(2),
+              trusted: true,
+              run: { kind: "manual", done: true },
+            },
+          ],
+        },
+        { number: 6, mergedAt: at(1), markers: [] },
+      ] as never,
+      [
+        { target: "PR #5", class: "followup-done", why: "done" },
+        { target: "PR #6", class: "followup-held", why: "a person's run" },
+      ],
+      kept,
+    );
+    expect(kept.values.get(`followup:owed:${SLUG}`)).toEqual({
+      v: 1,
+      merges: { "4": at(9), "6": at(1) },
+    });
+  });
+});
