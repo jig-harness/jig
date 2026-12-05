@@ -839,13 +839,15 @@ shows the dispatcher's reads and drive passes' polling are at least a third
 of a shared credential's spend, the first wave: the portable core and its
 gate, the process adapter and container image, webhook intake with
 signatures, the world view and the sweep, enrollment and reporting, the
-change feed with the dispatchers on it (and the drive passes, on that
-condition), observability,
+change feed for dispatchers and drive passes, observability,
 and one dashboard across hosts; then the Cloudflare adapter; then claims and owner leases with
 the silent host; the chat bridge inside the hub;
 offers; and the PostgreSQL adapter on demand. Each wave after the first is
 planned in detail, and built or not, by the person who asked for the hub
 once the wave before it is in use.
+
+The measurement tracks drive polling's share separately. Drive passes
+join the feed in the first wave whatever that share.
 
 Done when, for the first wave, on about 5 hosts dispatching the same
 repositories through one hub, the hub's GitHub spend over 7 days, per
