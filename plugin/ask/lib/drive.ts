@@ -140,6 +140,8 @@ interface DriveReads {
 /** The ledger a snapshot holds, or why it holds none this reader reads; `null` reason when it holds none at all. */
 function ledgerOf(snapshot: LedgerSnapshot | null): Ledger | string | null {
   if (snapshot === null) return "the pull request's comments were not read";
+  if (snapshot.unreadable.length > 0)
+    return "a drive ledger or claim author's repository permission could not be verified";
   const canonical = snapshot.canonical;
   if (canonical === null)
     return snapshot.malformed.length > 0

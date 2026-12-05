@@ -772,6 +772,8 @@ export interface LedgerSnapshot {
   malformed: ForgeComment[];
   /** Comments opening with a marker whose author is not trusted. */
   untrusted: ForgeComment[];
+  /** Marker comments whose author's repository permission could not be read. */
+  unreadable: ForgeComment[];
   /** Trusted, well-formed takeover claims, ascending by id. */
   claims: ClaimComment[];
   /** The highest generation among the trusted ledgers, `0` for none. */
@@ -791,10 +793,11 @@ function isTrusted(c: ForgeComment, selfLogin: string | null): boolean {
 function markerKind(
   c: ForgeComment,
   selfLogin: string | null,
-): "ledger" | "claim" | "untrusted" | null {
+): "ledger" | "claim" | "untrusted" | "unreadable" | null {
   const isLedger = opensWith(c.body, LEDGER_MARKER);
   const isClaim = opensWith(c.body, CLAIM_MARKER);
   if (!isLedger && !isClaim) return null;
+  if (c.authorRepositoryWriter === null) return "unreadable";
   if (!isTrusted(c, selfLogin)) return "untrusted";
   return isClaim ? "claim" : "ledger";
 }
@@ -803,6 +806,7 @@ interface Sorted {
   ledgers: Array<{ comment: ForgeComment; parsed: ParsedLedger }>;
   malformed: ForgeComment[];
   untrusted: ForgeComment[];
+  unreadable: ForgeComment[];
   claims: ClaimComment[];
   maxGeneration: number;
 }
@@ -814,6 +818,7 @@ function sortComment(
   kind: ReturnType<typeof markerKind>,
 ): void {
   if (kind === "untrusted") into.untrusted.push(c);
+  if (kind === "unreadable") into.unreadable.push(c);
   if (kind === "claim") {
     const claim = parseClaim(c.body);
     if (claim !== null) into.claims.push({ id: c.id, claim });
@@ -837,6 +842,7 @@ export function snapshotFrom(
     ledgers: [],
     malformed: [],
     untrusted: [],
+    unreadable: [],
     claims: [],
     maxGeneration: 0,
   };
@@ -848,6 +854,7 @@ export function snapshotFrom(
     duplicates: rest.map((l) => l.comment),
     malformed: into.malformed,
     untrusted: into.untrusted,
+    unreadable: into.unreadable,
     claims: into.claims,
     maxGeneration: into.maxGeneration,
   };
