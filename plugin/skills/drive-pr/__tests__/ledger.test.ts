@@ -85,6 +85,7 @@ function comment(
     body,
     login: "maintainer",
     association: "MEMBER",
+    authorRepositoryWriter: true,
     updatedAt: "2026-10-01T11:00:00Z",
     ...over,
   };
@@ -425,6 +426,7 @@ describe("trust and the canonical ledger", () => {
     const forged = comment(10, body(50), {
       login: "drive-by",
       association: "NONE",
+      authorRepositoryWriter: false,
     });
     const snap = snapshotFrom([forged], "drive-bot");
     expect(snap.canonical).toBeNull();
@@ -436,6 +438,7 @@ describe("trust and the canonical ledger", () => {
     const own = comment(11, body(3), {
       login: "drive-bot",
       association: "CONTRIBUTOR",
+      authorRepositoryWriter: false,
     });
     expect(snapshotFrom([own], "drive-bot").canonical?.comment.id).toBe(11);
     expect(snapshotFrom([own], null).canonical).toBeNull();

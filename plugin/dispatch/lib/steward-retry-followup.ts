@@ -1,4 +1,5 @@
 /** A steward can propose one extra follow-up. The owner tick checks and releases its failed marker. */
+import { verifyGitHubListing } from "../../shared/trusted-authors.ts";
 import { isRecord } from "../../shared/guards.ts";
 import { failed, ok, type Outcome } from "../../shared/outcome.ts";
 import {
@@ -270,7 +271,16 @@ async function readClaims(
     COMMENT_PAGES,
   );
   return comments.ok
-    ? ok(sharedClaimsFrom("followup", comments.value, { repo, pr }, login))
+    ? ok(
+        sharedClaimsFrom(
+          "followup",
+          await verifyGitHubListing(repo, comments.value, login, {
+            timeoutSec,
+          }),
+          { repo, pr },
+          login,
+        ),
+      )
     : comments;
 }
 

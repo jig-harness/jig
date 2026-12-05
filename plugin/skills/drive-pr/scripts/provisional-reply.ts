@@ -16,7 +16,7 @@
  * `reconcile-replied-threads.ts`, `triage-thread.ts` and the round gate all
  * skip a thread that stands on one, so a person's reversal is never undone
  * by the next round. A person reverses it by commenting on the thread as an
- * owner, member or collaborator: the next round records the reversal and
+ * verified repository writer: the next round records the reversal and
  * parks the thread under `human-thread`. An unresolve alone reverses nothing.
  *
  * Self-reconciling like `triage-thread.ts`: a provisional reply already on
@@ -57,7 +57,6 @@ import {
 import { helperTimeoutSeconds, resolvePr, run, tsArgv } from "./lib/proc.ts";
 import { standsOnProvisionalReply } from "./lib/provisional.ts";
 import { isUsableState } from "./lib/state/schema.ts";
-import { TRUSTED_ASSOCIATIONS } from "./summary-findings.ts";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const driveState = join(here, "drive-state.ts");
@@ -120,7 +119,7 @@ export function provisionalBody(body: string, parkClass: string): string {
     opened,
     ...rest,
     "",
-    `_Provisional: decided without a person, at the \`wide\` autonomy level (class \`${parkClass}\`), because the merge is still a person's. To reverse it, comment on this thread as an owner, member or collaborator: the drive then parks it for you and never decides it again. Unresolving the thread alone does not reverse it._`,
+    `_Provisional: decided without a person, at the \`wide\` autonomy level (class \`${parkClass}\`), because the merge is still a person's. To reverse it, comment on this thread as an verified repository writer: the drive then parks it for you and never decides it again. Unresolving the thread alone does not reverse it._`,
     "",
     PROVISIONAL_MARKER,
   ].join("\n");
@@ -155,12 +154,11 @@ async function existingReply(
   if (comments === null)
     fail(1, `provisional-reply: could not read thread ${thread}`);
   const found = comments.comments.findLast(
-    (c) =>
-      TRUSTED_ASSOCIATIONS.has(c.association) && isProvisionalReply(c.body),
+    (c) => c.authorRepositoryWriter === true && isProvisionalReply(c.body),
   );
   if (found === undefined) return null;
   const listed = comments.comments.map((c) => ({
-    authorAssociation: c.association,
+    authorRepositoryWriter: c.authorRepositoryWriter === true,
     body: c.body,
   }));
   return {
@@ -270,7 +268,7 @@ async function recordOnce(
       class: "provisional-reply",
       what: a.what,
       record: reply.url,
-      reverse: "comment on the thread as an owner, member or collaborator",
+      reverse: "comment on the thread as an verified repository writer",
       key: a.thread,
       outcome: reply.outcome,
       posted: reply.posted,

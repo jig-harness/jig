@@ -1,4 +1,5 @@
 /** Retire requests that can no longer launch, and surface undelivered requests as needs. */
+import { verifyGitHubListing } from "../../../shared/trusted-authors.ts";
 import { listCommentsKept } from "../../../shared/records/comment-pages.ts";
 import { KILL_ESCALATE_MS } from "../../../skills/drive-pr/scripts/lib/proc.ts";
 import { snapshotFromListing } from "../../../skills/drive-pr/scripts/lib/state/ledger-forge.ts";
@@ -235,7 +236,12 @@ async function retire(
       return;
     }
     if (
-      latestRearmBinding(target, login, comments.value, label)?.id !== requestId
+      latestRearmBinding(
+        target,
+        login,
+        await verifyGitHubListing(slug, comments.value, login, room),
+        label,
+      )?.id !== requestId
     )
       return;
   }
@@ -277,7 +283,13 @@ async function readRequest(run: Retirement, pr: number, open: boolean) {
     recordFault(run, source, comments.failure);
     return null;
   }
-  const snapshot = open ? snapshotFromListing(comments.value, login) : null;
+  const verified = await verifyGitHubListing(
+    slug,
+    comments.value,
+    login,
+    commentsRoom,
+  );
+  const snapshot = open ? snapshotFromListing(verified, login) : null;
   const canonical = snapshot?.canonical;
   if (
     (canonical != null && canonical.parsed.kind !== "ledger") ||
@@ -299,7 +311,7 @@ async function readRequest(run: Retirement, pr: number, open: boolean) {
       : null;
   return {
     prState,
-    evidence: rearmBinding(target, login, comments.value, label, stop),
+    evidence: rearmBinding(target, login, verified, label, stop),
   };
 }
 

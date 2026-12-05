@@ -278,6 +278,7 @@ export interface Fixture {
     comments?: Array<{
       author?: string;
       authorAssociation?: string;
+      authorRepositoryWriter?: boolean;
       body: string;
       bot?: boolean;
     }>;
@@ -1488,7 +1489,7 @@ if [ -f "$F/race-after-post" ] && [ -f "$F/posted-seq" ] \\
     '[{id: $rid, body: ($o + "\\n\\nthe rival driver got there first\\n\\n" + $m),
        user: {login: "other"}, author_association: "OWNER"},
       {id: $ours, body: ($o + "\\n\\nthe announcement this run posted\\n\\n" + $m),
-       user: {login: "us"}, author_association: "OWNER"}]
+       user: {login: "drive-user"}, author_association: "OWNER"}]
      + (if $quoter == "" then [] else
          [{id: 0, body: ("discussing the script: it stamps " + $m + " at the end"),
            user: {login: "human"}, author_association: "COLLABORATOR"}] end)
@@ -2054,7 +2055,7 @@ for a in "$@"; do
     *"node(id:"*)
       tid=""
       for b in "$@"; do case "$b" in id=*) tid="\${b#id=}" ;; esac; done
-      node=$(jq --arg id "$tid" 'first(.data.repository.pullRequest.reviewThreads.nodes[] | select(.id == $id)) | {comments, isResolved}' "$F/threads.json")
+      node=$(jq --arg id "$tid" 'first(.data.repository.pullRequest.reviewThreads.nodes[] | select(.id == $id)) | {comments, isResolved, repository:{nameWithOwner:"example-org/example-repo"}}' "$F/threads.json")
       if [ -z "$node" ] || [ "$node" = "null" ]; then
         echo "gh-stub: node(id:) query matched no thread for id '$tid'" >&2
         exit 1
@@ -2193,6 +2194,17 @@ for a in "$@"; do
         emit "$F/status.json"
       fi
       exit 0 ;;
+    */collaborators/*/permission)
+      login="\${a%/permission}"
+      login="\${login##*/}"
+      if [ "$login" = other ] && [ ! -f "$F/read-only-announcer" ]; then
+        printf '%s' '{"permission":"write"}'
+      elif jq -e --arg login "$login" 'index($login) != null' "$F/writers.json" >/dev/null; then
+        printf '%s' '{"permission":"write"}'
+      else
+        printf '%s' '{"permission":"read"}'
+      fi
+      exit 0 ;;
     *issues/*/comments*)
       if [ "$announce_sweep" -eq 1 ]; then swept "$F/issue-comments.json"
       else emit "$F/issue-comments.json"; fi
@@ -2257,7 +2269,13 @@ function threadCommentNodes(
         ? `https://example.invalid/${t.id}`
         : `https://example.invalid/${t.id}/comment-${i}`,
     author: {
-      login: c.author ?? "example-review[bot]",
+      login:
+        c.author ??
+        (c.authorAssociation === "OWNER" ||
+        c.authorAssociation === "MEMBER" ||
+        c.authorAssociation === "COLLABORATOR"
+          ? "example-user-2"
+          : "example-review[bot]"),
       __typename: (c.bot ?? t.bot) ? "Bot" : "User",
     },
     authorAssociation: c.authorAssociation ?? "NONE",
@@ -2658,6 +2676,24 @@ export function writeFixture(
   if (f.sweepThreadListingFailsOnce) {
     writeFileSync(join(dir, "sweep-thread-listing-fails-once"), "");
   }
+  const writers = new Set<string>();
+  const writerAssociation = (value: string | undefined) =>
+    value === "OWNER" || value === "MEMBER" || value === "COLLABORATOR";
+  for (const comment of comments) {
+    if (writerAssociation(comment.author_association))
+      writers.add(comment.user.login);
+  }
+  for (const thread of f.threads ?? []) {
+    const nodes = threadCommentNodes(thread);
+    for (const [index, node] of nodes.entries()) {
+      if (
+        thread.comments?.[index]?.authorRepositoryWriter ??
+        writerAssociation(String(node.authorAssociation))
+      )
+        writers.add((node.author as { login: string }).login);
+    }
+  }
+  w("writers.json", [...writers].map(encodeURIComponent));
   w("threads.json", {
     data: {
       repository: {

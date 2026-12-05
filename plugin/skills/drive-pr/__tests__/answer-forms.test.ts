@@ -49,6 +49,7 @@ const comment = (
 ) => ({
   author,
   association: "OWNER",
+  authorRepositoryWriter: true,
   at,
   url: `https://example.test/${author}/${at}`,
   body,
@@ -166,7 +167,11 @@ describe("whole-comment answer forms", () => {
     expect(
       parseAnswerComment(
         item,
-        { ...comment("approve"), association: "CONTRIBUTOR" },
+        {
+          ...comment("approve"),
+          association: "CONTRIBUTOR",
+          authorRepositoryWriter: false,
+        },
         "thread",
       ),
     ).toBeNull();

@@ -18,19 +18,9 @@
  * announcement still ends with the head marker, so a driver of the release
  * before claims reads it too.
  *
- * AUTHORITY — `author_association` must be one GitHub itself vouches for as
- * having write access (`shared/trusted-authors.ts`, the one rule every claim
- * is read by). Shape alone is a body predicate, and a PR comment is
- * world-writable: both strings are public and fixed, so any commenter at all
- * can reproduce an exact announcement and reach the same two outcomes
- * deliberately rather than by accident. `author_association` is computed
- * server-side from repository permissions and cannot be set by comment
- * content, which is what makes it the half shape cannot supply.
- *
- * It is an ASSOCIATION, never a login: the announcement passes the rule no
- * login of its own. Two drivers on one PR may authenticate as different
- * accounts, and filtering to one login blinds each to the other's
- * announcement — re-opening the duplicate the claim exists to settle.
+ * AUTHORITY — the shared claim reader verifies repository write access or
+ * matches the signed-in credential. A reply can have the expected shape
+ * regardless of who wrote it.
  */
 
 import { failed, ok, type Outcome } from "../../../../shared/outcome.ts";
@@ -52,6 +42,7 @@ import {
 import { localWriter, type Writer } from "../../../../shared/records/writer.ts";
 import { MERGE_READY_PAYLOAD_SHAPE } from "../../../../shared/records/forge-claim-shapes.ts";
 import { matches } from "../../../../shared/shapes.ts";
+import { resolveLogin } from "./state/ledger-forge.ts";
 
 /** The announcement's literal opening line. Load-bearing, not decoration. */
 export const OPENER = "**Safe to merge from the driver's perspective.**";
@@ -143,7 +134,7 @@ function onPr(pr: string): ClaimTarget {
 export async function announcements(
   pr: string,
 ): Promise<Announcement[] | null> {
-  const listing = await list(onPr(pr), MERGE_READY);
+  const listing = await list(onPr(pr), MERGE_READY, await resolveLogin(10));
   return listing.ok ? announcementsOf(listing.value) : null;
 }
 
@@ -200,11 +191,13 @@ export function announcementDraft(
 }
 
 /** How the posted announcement stands among the announcements of its head, read back. */
-export function readAnnouncement(
+export async function readAnnouncement(
   pr: string,
   posted: Posted,
 ): Promise<Outcome<Standing, "unreadable">> {
-  return readBack(onPr(pr), MERGE_READY, posted);
+  return readBack(onPr(pr), MERGE_READY, posted, {
+    self: await resolveLogin(10),
+  });
 }
 
 /** Withdraw an announcement; `true` once it is gone. */

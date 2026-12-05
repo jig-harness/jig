@@ -19,6 +19,7 @@
  * it reads the comments as they were before it.
  */
 import { coalesce } from "../../shared/outbound/coalesce.ts";
+import { swallow } from "../../shared/errors.ts";
 import type { Outcome } from "../../shared/outcome.ts";
 import {
   type Deadline,
@@ -34,11 +35,19 @@ import {
   sharedClaimsFrom,
 } from "../../shared/records/shared-forge.ts";
 import { currentMs } from "../../shared/time.ts";
+import { isRecord } from "../../shared/guards.ts";
+import {
+  repositoryAuthorTrust,
+  verifyGitHubComments,
+  type RepositoryAuthorTrust,
+} from "../../shared/trusted-authors.ts";
 
 /** A pull request's comments as the forge listed them, or why they did not read. */
 export type Listing = Outcome<unknown[], "unreadable">;
 
 export interface TickComments {
+  /** Starts a listing without verifying author permissions. */
+  prefetch?(repo: string, pr: number): Promise<Listing>;
   /** The comments of `pr` in `repo`, listed at most once this tick. */
   read(repo: string, pr: number): Promise<Listing>;
   /**
@@ -69,19 +78,49 @@ export function tickComments(
   options: {
     list?: (target: { repo: string; number: number }) => Promise<Listing>;
     written?: (repo: string, pr: number) => void;
+    login?: (repo: string) => Promise<string | null>;
+    trust?: (repo: string) => RepositoryAuthorTrust;
   } = {},
 ): TickComments {
   const list =
     options.list ?? ((target) => listComments(target, {} satisfies Deadline));
+  const trustByRepo = new Map<string, RepositoryAuthorTrust>();
+  const verified = new Map<string, Promise<Listing>>();
+  const trust = (repo: string): RepositoryAuthorTrust => {
+    const held = trustByRepo.get(repo);
+    if (held !== undefined) return held;
+    const created = (options.trust ?? repositoryAuthorTrust)(repo);
+    trustByRepo.set(repo, created);
+    return created;
+  };
   const listings = new Map<string, Promise<Listing>>();
   const started = new Map<string, number>();
   const forgotten = new Map<string, number>();
+  const raw = (repo: string, pr: number) => {
+    const key = keyOf(repo, pr);
+    return coalesce(listings, key, () => {
+      started.set(key, currentMs());
+      return list({ repo, number: pr });
+    });
+  };
   return {
+    prefetch: raw,
     read(repo, pr) {
       const key = keyOf(repo, pr);
-      return coalesce(listings, key, () => {
-        started.set(key, currentMs());
-        return list({ repo, number: pr });
+      return coalesce(verified, key, async () => {
+        const reading = await raw(repo, pr);
+        if (!reading.ok) return reading;
+        const login = await options.login?.(repo).catch((error) => {
+          swallow(error, "the tick could not verify the repository credential");
+          return null;
+        });
+        const value = await verifyGitHubComments(
+          reading.value,
+          trust(repo),
+          isRecord,
+          login,
+        );
+        return { ok: true, value };
       });
     },
     startedAt(repo, pr) {
@@ -89,6 +128,7 @@ export function tickComments(
     },
     forget(repo, pr) {
       listings.delete(keyOf(repo, pr));
+      verified.delete(keyOf(repo, pr));
       started.delete(keyOf(repo, pr));
       forgotten.set(keyOf(repo, pr), currentMs());
       options.written?.(repo, pr);

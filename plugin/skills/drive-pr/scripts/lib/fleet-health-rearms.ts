@@ -1,5 +1,6 @@
 /** Forge-backed re-arm history; a missing ledger differs from an unreadable one. */
-import { readLedgerSnapshot, resolveLogin } from "./state/ledger-forge.ts";
+import { readGitHubRepositoryLogin } from "../../../../shared/trusted-authors.ts";
+import { readLedgerSnapshot } from "./state/ledger-forge.ts";
 import type { LedgerSnapshot } from "./state/ledger.ts";
 
 export function rearmsFromSnapshot(
@@ -25,7 +26,10 @@ export function forgeRearmReader(
   let login: Promise<string | null> | undefined;
   return async (pr, signal) => {
     if (signal?.aborted) return "the collector deadline passed";
-    login ??= resolveLogin(undefined, signal);
+    login ??= readGitHubRepositoryLogin(
+      repo,
+      signal === undefined ? {} : { signal },
+    );
     const selfLogin = await login;
     if (signal?.aborted) return "the collector deadline passed";
     if (selfLogin === null) return "the forge login could not be resolved";

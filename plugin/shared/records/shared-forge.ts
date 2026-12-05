@@ -7,7 +7,7 @@
  * comment, so a record and its end are one comment, and every read goes
  * through the module's trusted listing: a comment counts only when the
  * caller's own forge login wrote it or the forge vouches for its author as an
- * owner, member or collaborator.
+ * verified repository writer.
  *
  * A drive's claim first reads the pull request's launch claims: a current
  * claim with no end holds the launch (`held`), and nothing is posted; a
