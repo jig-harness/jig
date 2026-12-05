@@ -471,8 +471,12 @@ describe("checkConfiguration reads only what the tick can read", () => {
     rmSync(join(root, ".config"), { recursive: true });
     const objects = join(root, ".git", "objects");
     rmSync(objects, { recursive: true, force: true });
+    // The mkdirs are idempotent: between the removal and these writes a
+    // process git left behind can put the empty objects directories back,
+    // and the premise is an object store with no objects, however its empty
+    // directories arrived.
     mkdirSync(join(objects, "pack"), { recursive: true });
-    mkdirSync(join(objects, "info"));
+    mkdirSync(join(objects, "info"), { recursive: true });
     expect(checkConfiguration(root).map((f) => f.part)).toEqual(["dispatch"]);
   });
 
