@@ -105,13 +105,15 @@ export function checkMain(root: string): number {
     );
     return CHECK_FAILED_EXIT;
   }
-  const findings = checkConfiguration(root);
+  const notes: string[] = [];
+  const findings = checkConfiguration(root, (message) => notes.push(message));
   const localProblem = localPrioritiesProblem(root);
   if (localProblem !== null)
     console.error(
       `jig dispatch check: host priorities: ${printable(localProblem)}`,
     );
   if (findings.length === 0 && localProblem === null) {
+    for (const note of notes) console.log(`jig dispatch check: ${note}`);
     console.log(
       `jig dispatch check: the tick reads the configuration in ${printable(root)} whole: its dispatch section, its tracker and issue facets, and its change-area catalog`,
     );

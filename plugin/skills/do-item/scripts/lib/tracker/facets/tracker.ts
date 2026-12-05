@@ -70,13 +70,12 @@ export type CoreIssue = Omit<Issue, "type" | "size" | "isEpic"> &
   Partial<Pick<Issue, "type" | "size">>;
 
 /**
- * A pool issue as an adapter's core reads it. `hiddenLabels` are labels the
- * core keeps out of `labels` (GitHub's priority labels): only the open
- * population carries them, so `incompleteIssues` can list a retired one.
+ * A pool issue as an adapter's core reads it. State and priority labels may
+ * be in `hiddenLabels` so selectors and facet migrations can still see them.
  * `withFacets` reads `isEpic` from its labels and `nativeType`.
  */
 export type CorePoolIssue = Omit<PoolIssue, "type" | "size" | "isEpic"> &
-  Partial<Pick<PoolIssue, "type" | "size">> & { hiddenLabels?: string[] };
+  Partial<Pick<PoolIssue, "type" | "size">>;
 
 /** A queue issue as an adapter's core reads it: its parent in core form too. */
 export type CoreQueueIssue = CorePoolIssue &
@@ -130,6 +129,7 @@ export interface CoreTracker
     | "queueIssuesByKey"
     | "assignedIssues"
     | "unassignedIssues"
+    | "unassignedCount"
     | "incompleteIssues"
     | "openPopulation"
     | "facetStores"
@@ -165,7 +165,12 @@ export interface CoreTracker
   unassignedIssues?(
     states: ReadonlyArray<CanonicalState>,
     signal?: AbortSignal,
+    query?: PoolQuery,
   ): Promise<CorePoolIssue[]>;
+  unassignedCount?(
+    states: ReadonlyArray<CanonicalState>,
+    signal?: AbortSignal,
+  ): Promise<number>;
   /**
    * Every open issue of this team, in pool form, read whole; `signal` ends
    * the read in flight and starts no further page.
@@ -221,6 +226,7 @@ export function withFacets(
     queueIssues: _queue,
     queueIssuesByKey: _queueByKey,
     unassignedIssues,
+    unassignedCount,
     ...rest
   } = core;
   const codecs = new Map<Facet, LabelCodec>();
@@ -685,10 +691,43 @@ export function withFacets(
     ...(unassignedIssues === undefined
       ? {}
       : {
-          async unassignedIssues(states, options) {
+          async unassignedIssues(states, options, query) {
             const signal = readSignal(options);
             refuseStopped(signal);
-            return (await unassignedIssues(states, signal)).map(withValues);
+            const types = query?.facets?.oneOf?.type?.map((t) => {
+              const value = usable(facets.type)
+                ? canonical(facets.type.values, t)
+                : null;
+              if (value === null)
+                throw new TrackerRequestError(
+                  "invalid",
+                  `dispatch.pool.types: '${t}' is not a type of this repository`,
+                );
+              return value;
+            });
+            const aliases =
+              !codecs.has("type") || !usable(facets.type)
+                ? []
+                : (facets.type.labels ?? []).flatMap(([value, labels]) =>
+                    types?.includes(value) ? labels : [],
+                  );
+            const read = await unassignedIssues(
+              states,
+              signal,
+              query === undefined || aliases.length === 0
+                ? query
+                : { ...query, withSomeOf: [...query.withSomeOf, aliases] },
+            );
+            return read.map(withValues);
+          },
+        }),
+    ...(unassignedCount === undefined
+      ? {}
+      : {
+          unassignedCount(states, options) {
+            const signal = readSignal(options);
+            refuseStopped(signal);
+            return unassignedCount(states, signal);
           },
         }),
     ...batchedReads(core, withValues),

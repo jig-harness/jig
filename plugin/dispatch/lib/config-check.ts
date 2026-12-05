@@ -26,6 +26,7 @@ import {
 } from "../../shared/outcome.ts";
 import { loadCatalogText } from "../../skills/drive-pr/scripts/lib/change-areas-catalog.ts";
 import { facetsOf } from "../../skills/do-item/scripts/lib/tracker/config.ts";
+import { checkFacetValue } from "../../skills/do-item/scripts/lib/tracker/facets/tracker.ts";
 import { openTracker } from "../../skills/do-item/scripts/lib/tracker/index.ts";
 import {
   CONFIGURATION_FILE,
@@ -231,6 +232,7 @@ function boundedTaxonomy(root: string, path: string): string | null {
 function trackerFindings(
   values: Record<string, unknown>,
   root: string,
+  poolTypes: readonly string[],
 ): ConfigFinding[] {
   let problem: string | null;
   try {
@@ -241,7 +243,24 @@ function trackerFindings(
     if (taxonomy !== null)
       return [{ part: "tracker", message: trackerRefusal(taxonomy) }];
     openTracker(config, root);
-    problem = facetsOf(config, root).taxonomy.problem;
+    const facets = facetsOf(config, root);
+    problem = facets.taxonomy.problem;
+    if (problem === null)
+      for (const type of poolTypes) {
+        try {
+          checkFacetValue(facets.type, type);
+        } catch (error) {
+          if (isDefect(error)) throw error;
+          return [
+            {
+              part: "dispatch",
+              message: sectionRefusal(
+                `dispatch.pool.types: ${failureText(error)}`,
+              ),
+            },
+          ];
+        }
+      }
   } catch (error) {
     if (isDefect(error)) throw error;
     return [{ part: "tracker", message: trackerRefusal(failureText(error)) }];
@@ -277,7 +296,10 @@ function catalogFindings(
  * the order the tick reads them; none when the tick reads it whole. A
  * section that does not read ends the check, as it ends the tick's turn.
  */
-export function checkConfiguration(root: string): ConfigFinding[] {
+export function checkConfiguration(
+  root: string,
+  report?: (message: string) => void,
+): ConfigFinding[] {
   const file = fileText(root, CONFIGURATION_FILE);
   if (!file.ok)
     return [{ part: "dispatch", message: sectionRefusal(file.failure.reason) }];
@@ -289,6 +311,20 @@ export function checkConfiguration(root: string): ConfigFinding[] {
         message: sectionRefusal(failureText(read.failure.reason)),
       },
     ];
-  const { values } = read.value;
-  return [...trackerFindings(values, root), ...catalogFindings(values, root)];
+  const { values, section } = read.value;
+  const types = section.pool?.query?.facets?.oneOf?.type ?? [];
+  if (report !== undefined && section.pool !== undefined) {
+    const tracker = trackerConfigOf(values, UNSENT_SLUG);
+    if (tracker.adapter === "github" && tracker.github.statesFrom === "labels")
+      report(
+        section.pool.allowImplicitTodo === true &&
+          section.pool.states.includes("todo")
+          ? "dispatch.pool explicitly allows the implicit GitHub todo state"
+          : "dispatch.pool uses labeled states for GitHub Issues",
+      );
+  }
+  return [
+    ...trackerFindings(values, root, types),
+    ...catalogFindings(values, root),
+  ];
 }

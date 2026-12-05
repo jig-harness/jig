@@ -23,11 +23,13 @@ import type {
   IssueFact,
   LabelledIssueState,
   LedgerIssue,
+  PoolQuery,
   StartedIssueActivity,
 } from "../port.ts";
 import { epicTypesOfLabel } from "../../../../../../shared/tracker-labels.ts";
 import type { CorePoolIssue, CoreTracker } from "../facets/tracker.ts";
 import { TrackerRequestError } from "../port.ts";
+import { fold } from "../facets/values.ts";
 import { checkPoolQuery, inWindow } from "../requests.ts";
 import type { Client } from "./client.ts";
 import { commentAuthor, commentUrl } from "./comments.ts";
@@ -76,6 +78,7 @@ type ReportOps = Pick<
   | "poolIssue"
   | "assignedIssues"
   | "unassignedIssues"
+  | "unassignedCount"
   | "openPopulation"
   | "poolScopeCounts"
   | "dispatchSource"
@@ -341,12 +344,13 @@ export function reportOperations(
   };
 
   /** This project's issues in one of `states`, narrowed by the clause `who` builds, inside the pool scope. */
-  async function inStates(
+  async function issuesInStates(
     states: ReadonlyArray<CanonicalState>,
-    who: () => Promise<string>,
+    clauses: () => Promise<string[]>,
     where: string,
     signal?: AbortSignal,
-  ): Promise<CorePoolIssue[]> {
+    fields?: readonly string[],
+  ): Promise<JiraIssue[]> {
     if (states.length === 0)
       throw new TrackerRequestError(
         "invalid",
@@ -364,21 +368,84 @@ export function reportOperations(
     const read = await client.search(
       inProject(
         project,
-        await who(),
+        ...(await clauses()),
         `status in ${stringList(names)}`,
         ...(await scope(signal)),
       ),
       where,
       signal,
+      fields,
     );
     const wanted = new Set<CanonicalState>(states);
-    return pools(
-      read.filter((i) => {
-        const s = model.read(i).canonical;
-        return s !== null && wanted.has(s);
-      }),
-      signal,
+    return read.filter((i) => {
+      const s = model.read(i).canonical;
+      return s !== null && wanted.has(s);
+    });
+  }
+
+  async function inStates(
+    states: ReadonlyArray<CanonicalState>,
+    clauses: () => Promise<string[]>,
+    where: string,
+    signal?: AbortSignal,
+  ): Promise<CorePoolIssue[]> {
+    return pools(await issuesInStates(states, clauses, where, signal), signal);
+  }
+
+  /** Field-derived labels may have no exact JQL comparison. */
+  async function readyClauses(query: PoolQuery, signal?: AbortSignal) {
+    const fields = await client.fieldLabels(signal);
+    const plain = (label: string) =>
+      !fields.some((field) => fold(label).startsWith(fold(field.prefix)));
+    const include = query.withSomeOf
+      .filter((labels) => labels.length > 0 && labels.every(plain))
+      .map((labels) => someLabel(labels));
+    const exclude = (query.withNoneOf ?? []).filter(plain);
+    const clauses = [
+      ...include,
+      ...(exclude.length > 0 ? [noLabel(exclude)] : []),
+    ];
+    const type = client.facets.type;
+    const wanted = query.facets?.oneOf?.type;
+    if (type.store !== "native" || wanted === undefined) return clauses;
+    const selects = (value: string) =>
+      wanted.some((name) => fold(name) === fold(value));
+    const fallback = (type.fallback ?? []).flatMap(([value, labels]) =>
+      selects(value) ? labels : [],
     );
+    if (!fallback.every(plain)) return clauses;
+    const known = await client.issueTypes(signal).catch((error: unknown) => {
+      // A dispatcher can read issues without permission to create them.
+      if (
+        error instanceof JiraApiError &&
+        (error.status === 403 || error.status === 404)
+      )
+        return [];
+      throw error;
+    });
+    const names = (type.map?.names ?? []).flatMap(([value, aliases]) =>
+      selects(value) ? aliases : [],
+    );
+    // Create metadata can omit a type. Keep the read broad if it cannot
+    // account for every alias the facet would accept.
+    if (
+      names.some(
+        (name) => !known.some((found) => fold(found.name) === fold(name)),
+      )
+    )
+      return clauses;
+    const ids = known
+      .filter(({ name }) => {
+        const value = type.map?.fromTracker(name) ?? null;
+        return value !== null && selects(value);
+      })
+      .map(({ id, name }) => (/^\d+$/.test(id) ? id : quote(name)));
+    const variants = [
+      ...(ids.length > 0 ? [`issuetype in (${ids.join(", ")})`] : []),
+      ...(fallback.length > 0 ? [someLabel(fallback)] : []),
+    ];
+    if (variants.length > 0) clauses.push(`(${variants.join(" OR ")})`);
+    return clauses;
   }
   return {
     dispatchSource: dispatchSource(client, async (raw, children, signal) => {
@@ -661,17 +728,33 @@ export function reportOperations(
     async assignedIssues(identity, states, signal) {
       return inStates(
         states,
-        async () =>
+        async () => [
           `assignee = ${quote(await client.accountId(identity, signal))}`,
+        ],
         `issues assigned to ${identity}`,
         signal,
       );
     },
 
-    async unassignedIssues(states, signal) {
+    async unassignedCount(states, signal) {
+      return (
+        await issuesInStates(
+          states,
+          async () => [`assignee is EMPTY AND ${open}`],
+          `unassigned issue count of ${project}`,
+          signal,
+          ["status", "issuetype", "resolution", "created", "updated"],
+        )
+      ).length;
+    },
+
+    async unassignedIssues(states, signal, query) {
       return inStates(
         states,
-        async () => `assignee is EMPTY AND ${open}`,
+        async () => [
+          `assignee is EMPTY AND ${open}`,
+          ...(query === undefined ? [] : await readyClauses(query, signal)),
+        ],
         `unassigned issues of ${project}`,
         signal,
       );

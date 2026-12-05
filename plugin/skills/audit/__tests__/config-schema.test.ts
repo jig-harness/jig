@@ -313,17 +313,14 @@ describe("CONFIGURATION.md", () => {
     expect(findings.filter((f) => !f.id.startsWith("deprecated:"))).toEqual([]);
     expect(() => parsePrPolicy(example)).not.toThrow();
     expect(() => parseTrackerConfig(example)).not.toThrow();
+    expect(dispatchSection(example).ok).toBe(true);
     expect(() => readStatusPolling(example)).not.toThrow();
     expect(() => parseWorkTypes(example)).not.toThrow();
     expect(() => parseRouting(example, parseWorkTypes(example))).not.toThrow();
     expect(() => parseReflection(example.reflection, repoRoot)).not.toThrow();
     expect(parseChangelogSection(example.changelog)).not.toBeNull();
-    expect(() =>
-      parseSpecsConfig(
-        example.specs,
-        ADAPTERS.map((a) => a.name),
-      ),
-    ).not.toThrow();
+    const adapters = ADAPTERS.map(({ name }) => name);
+    expect(() => parseSpecsConfig(example.specs, adapters)).not.toThrow();
     const set = (path: string) =>
       path
         .split(".")
@@ -635,6 +632,8 @@ describe("the reading skills", () => {
       "dispatch.overlap.area_rate": dispatch.value.overlap?.areaRate,
       "dispatch.overlap.unknown_cost": dispatch.value.overlap?.unknownCost,
       "dispatch.overlap.expedite": dispatch.value.overlap?.expedite,
+      "dispatch.pool.allow_implicit_todo":
+        dispatch.value.pool?.allowImplicitTodo === true,
       "dispatch.reviewer_failures_before_escalation":
         dispatch.value.reviewerFailures?.threshold,
     });
