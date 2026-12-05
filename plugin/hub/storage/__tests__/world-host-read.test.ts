@@ -72,18 +72,31 @@ function upstream(
   };
 }
 
-test("a host reads the stale copy while the worker holds its refresh lease", async () => {
-  const { ports, context, close } = fixture();
-  try {
-    const at = ports.clock.now();
-    const partition = repositoryPartition(REPO);
-    const saved = await ports.storage.run(context, partition, writeWorld, {
+async function saveStalePull(
+  ports: ReturnType<typeof fixture>["ports"],
+  context: UnitContext,
+) {
+  const at = ports.clock.now();
+  const saved = await ports.storage.run(
+    context,
+    repositoryPartition(REPO),
+    writeWorld,
+    {
       writes: [{ target: "pull:1", kind: "pull", facts: [] }],
       read: { at: at - 1, swept: false },
       now: at - 1,
       applied: [],
-    });
-    expect(saved.ok).toBe(true);
+    },
+  );
+  expect(saved.ok).toBe(true);
+  return at;
+}
+
+test("a host reads the stale copy while the worker holds its refresh lease", async () => {
+  const { ports, context, close } = fixture();
+  try {
+    const at = await saveStalePull(ports, context);
+    const partition = repositoryPartition(REPO);
     const lease = await ports.storage.run(
       context,
       partition,
@@ -163,19 +176,7 @@ test("two hosts sharing a stale pull cause one authoritative read", async () => 
 test("a host refreshes an inactive pull at the requested active bound", async () => {
   const { ports, context, close } = fixture();
   try {
-    const at = ports.clock.now();
-    const saved = await ports.storage.run(
-      context,
-      repositoryPartition(REPO),
-      writeWorld,
-      {
-        writes: [{ target: "pull:1", kind: "pull", facts: [] }],
-        read: { at: at - 1, swept: false },
-        now: at - 1,
-        applied: [],
-      },
-    );
-    expect(saved.ok).toBe(true);
+    const at = await saveStalePull(ports, context);
     let calls = 0;
     const read = hostWorldReader(
       ports,
@@ -206,19 +207,7 @@ test("a host refreshes an inactive pull at the requested active bound", async ()
 test("a slow upstream refresh returns the held copy before the host deadline", async () => {
   const { ports, context, close } = fixture();
   try {
-    const at = ports.clock.now();
-    const saved = await ports.storage.run(
-      context,
-      repositoryPartition(REPO),
-      writeWorld,
-      {
-        writes: [{ target: "pull:1", kind: "pull", facts: [] }],
-        read: { at: at - 1, swept: false },
-        now: at - 1,
-        applied: [],
-      },
-    );
-    expect(saved.ok).toBe(true);
+    const at = await saveStalePull(ports, context);
     const refresh = Promise.withResolvers<never>();
     const began = Promise.withResolvers<AbortSignal>();
     const read = hostWorldReader(
