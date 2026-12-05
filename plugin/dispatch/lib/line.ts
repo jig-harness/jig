@@ -12,12 +12,10 @@ import type {
   LineDecision,
   LineLinks,
   LineNeed,
-  LineQueued,
   LineRepo,
   LineSession,
   LineSnapshot,
   NeedCause,
-  QueueGroup,
 } from "./dashboard-contract.ts";
 import type { LaunchAction, ReadRecord } from "./launches.ts";
 import { pullUrl } from "./forge.ts";
@@ -31,12 +29,7 @@ import {
 } from "./line-station.ts";
 export { decisionOf } from "./line-decision.ts";
 import { holds, targetOf } from "./launches.ts";
-import {
-  type QueuedFields,
-  unplacedNeedCause,
-  unplacedQueueFields,
-} from "./person-pickup-holds.ts";
-import { SERIAL_UNDECIDED } from "./contention.ts";
+import { unplacedNeedCause } from "./person-pickup-holds.ts";
 import { isFailureCause } from "./failure-notices.ts";
 import { type LedgerFindings, outboundNeeds } from "./outbound-report.ts";
 import { preflightNeeds } from "./preflight.ts";
@@ -47,6 +40,7 @@ import {
   unreadNeeds,
   waitingReadFailures,
 } from "./line-unread.ts";
+import { prNumber, queueOf, text } from "./line-queue.ts";
 import { needWorkspace } from "./line-workspace.ts";
 import type { MachineConfig } from "./machine-config.ts";
 import type { SessionsReport } from "./runtime/port.ts";
@@ -129,16 +123,6 @@ export interface LineInput extends LedgerFindings {
   hostDrivers?: Pick<LineSnapshot, "drivers" | "driversUnread">;
   lastAccount: string | null;
   recentTicksMs: number[];
-}
-
-function text(evidence: Evidence, field: string): string | null {
-  const value = evidence[field];
-  return typeof value === "string" && value !== "" ? value : null;
-}
-
-function prNumber(target: string): number | null {
-  const found = /^PR #(\d+)$/.exec(target);
-  return found === null ? null : Number(found[1]);
 }
 
 /** The stage a cause is about. */
@@ -245,10 +229,6 @@ function needDecisions(
   };
 }
 
-function isItemTarget(target: string): boolean {
-  return prNumber(target) === null;
-}
-
 /** A target's title and link as the tick's reads gave them; each `null` when none did. */
 export interface TargetAbout {
   title: string | null;
@@ -298,7 +278,7 @@ export function aboutTargets(
 }
 
 /** The lookups one repository's lines share. */
-class RepoView {
+export class RepoView {
   readonly slug: string;
   readonly report: RepoReport;
   readonly input: RepoLineInput | undefined;
@@ -556,177 +536,6 @@ function needsOf(
     ...current,
     ...unreadNeeds(view.report, view.input, previous, current),
   ];
-}
-
-function queued(
-  view: RepoView,
-  fields: QueuedFields,
-  evidence: Evidence = {},
-): LineQueued {
-  const pr = prNumber(fields.target);
-  return {
-    stale: false,
-    assignedBy: null,
-    hold: null,
-    launch: null,
-    ...fields,
-    repo: view.slug,
-    pr,
-    item: pr === null ? fields.target : null,
-    url: view.url(fields.target, evidence),
-    title: view.title(fields.target, evidence),
-    ...view.linksOf(pr, pr === null ? fields.target : null),
-  };
-}
-
-/** The launches that hold a slot or will be retried under their record: a session, not a queue entry. */
-const STARTED: ReadonlySet<LaunchOutcome["outcome"]> = new Set([
-  "launched",
-  "retried",
-  "lost",
-]);
-
-/** Where a launch that did not start leaves its target; with no launch, a stage this tick did not try. */
-function groupOf(
-  launch: LaunchOutcome | undefined,
-  untried: QueueGroup,
-): QueueGroup {
-  if (launch === undefined) return untried;
-  if (launch.outcome === "reported") return "reported";
-  if (launch.outcome === "refused") return "never";
-  return "starts";
-}
-
-function plannedStage(view: RepoView, action: Action): LineQueued | null {
-  const launch = view.launchOf(action.target);
-  if (launch !== undefined && STARTED.has(launch.outcome)) return null;
-  const launchFields =
-    launch === undefined
-      ? {}
-      : {
-          launch: {
-            outcome: launch.outcome,
-            detail: launch.detail,
-            ...(launch.waitsOn === undefined
-              ? {}
-              : { waitsOn: launch.waitsOn }),
-          },
-        };
-  if (action.stage === "rearm") {
-    const labelled = view.report.labels?.commands.some(
-      (c) => c.target === action.target && c.command === "drive",
-    );
-    return queued(
-      view,
-      {
-        source: labelled === true ? "label drive" : "re-armable",
-        group: groupOf(launch, "starts"),
-        target: action.target,
-        why: action.reason,
-        stale: action.redrive !== undefined,
-        ...launchFields,
-      },
-      action.evidence,
-    );
-  }
-  if (action.stage === "pickup") {
-    const overlap = view.report.overlap?.entries.find(
-      (e) => e.item === action.target,
-    );
-    return {
-      ...queued(
-        view,
-        {
-          source: "assigned",
-          group: groupOf(launch, "reported"),
-          target: action.target,
-          why: action.reason,
-          assignedBy: text(action.evidence, "assignedBy"),
-          ...launchFields,
-        },
-        action.evidence,
-      ),
-      ...(overlap?.reason === undefined ? {} : { overlap: overlap.reason }),
-      ...(overlap?.footprintNote === undefined
-        ? {}
-        : { footprint: overlap.footprintNote }),
-    };
-  }
-  if (action.stage === "followup")
-    return queued(
-      view,
-      {
-        source: "merged",
-        group: groupOf(launch, "reported"),
-        target: action.target,
-        why: action.reason,
-        ...launchFields,
-      },
-      action.evidence,
-    );
-  return null;
-}
-
-function queueOf(view: RepoView): LineQueued[] {
-  const planned = view.report.actions
-    .map((action) => plannedStage(view, action))
-    .filter((q): q is LineQueued => q !== null);
-  // A pending follow-up replay has no new planned action: its earlier launch
-  // record is what still owns the work. Keep only one that did not start in
-  // the queue, so it names what it waits on without duplicating an active
-  // session.
-  const replayed = view.report.launches
-    .filter(
-      (launch) =>
-        launch.action === "followup" &&
-        launch.record !== null &&
-        !STARTED.has(launch.outcome) &&
-        !view.report.actions.some(
-          (action) =>
-            action.stage === "followup" && action.target === launch.target,
-        ),
-    )
-    .map((launch) =>
-      queued(view, {
-        source: "merged",
-        group: groupOf(launch, "starts"),
-        target: launch.target,
-        why: launch.detail,
-        launch: {
-          outcome: launch.outcome,
-          detail: launch.detail,
-          ...(launch.waitsOn === undefined ? {} : { waitsOn: launch.waitsOn }),
-        },
-      }),
-    );
-  const entry = (
-    source: LineQueued["source"],
-    group: LineQueued["group"],
-    target: string,
-    why: string,
-    hold: LineQueued["hold"] = null,
-  ) => queued(view, { source, group, target, why, hold });
-  const serial = (view.report.serialized?.held ?? []).map((h) =>
-    entry(
-      "held",
-      "held",
-      h.target,
-      h.reason,
-      view.stored.holds.find((s) => s.pr === prNumber(h.target)) ?? null,
-    ),
-  );
-  const labelled = (view.report.labels?.held ?? []).map((h) =>
-    entry("held", "held", h.target, h.reason),
-  );
-  const unplaced = view.report.unplaced.filter((u) => isItemTarget(u.target));
-  // A pickup serialization could not place this tick waits on the next tick's reads.
-  const undecided = unplaced
-    .filter((u) => u.reason.startsWith(SERIAL_UNDECIDED))
-    .map((u) => entry("held", "held", u.target, u.reason));
-  const refused = unplaced
-    .filter((u) => u.record === "tracker" && u.cause !== "epic-plan")
-    .map((u) => queued(view, unplacedQueueFields(u)));
-  return [planned, replayed, serial, undecided, labelled, refused].flat();
 }
 
 function repoOf(
