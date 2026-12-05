@@ -316,47 +316,18 @@ export async function runRepairPass(
     };
   }
   for (const lock of locks) touchLock(lock);
-  // Mirror the ordinary-pass path's post-pass refresh, bounded retry
-  // included: `activePass` is already `null` (above), which is the exact
-  // window a file-backed login change during THIS repair pass needs closed
-  // before the next spawn — the CI-repair budget (default 2) lets the loop
-  // re-gate and dispatch a second repair pass well inside one heartbeat
-  // interval, same as the ordinary path's own back-to-back-spawn risk. A
-  // bare, unretried call here left a merely-transient rewrite failure
-  // unretried right up to that next spawn — see
-  // `refreshAccountIdentityBeforeSpawn`'s own header. Its `compromised` side
-  // effect is picked up by both call sites' existing
-  // `if (compromised !== '')` check immediately after this returns —
-  // there is nothing further to do with it here.
-  const identitySynced = await refreshAccountIdentityBeforeSpawn(locks, agent);
-  if (driverRuntime.compromised === "" && !identitySynced) {
-    // Not a takeover — an ordinary, still-unresolved transient failure
-    // after every retry. Proceeding anyway, same posture as the
-    // ordinary-pass spawn: the heartbeat resumes retrying once this repair
-    // pass's caller reaches its own next tick, and a repair pass must not
-    // stall over a DISPLAY value.
-    console.error(
-      "  the account-identity claim rewrite did not land after the repair pass — proceeding with a possibly-stale display; the heartbeat retries before the next spawn.",
-    );
-  }
+  await refreshIdentityAfterRepair(locks, agent);
   // A pass refused its account's sign-in did no work: it is reported as not
   // dispatched, so no caller charges its budget, and the drive parks on the
   // account rather than stopping on the pull request.
-  const refusal =
-    res.code === 0 || res.timedOut || driverRuntime.compromised !== ""
-      ? null
-      : signInRefusal(passStartedAt, preexisting, prepared);
-  if (refusal !== null)
-    return {
-      dispatched: false,
-      resumed: false,
-      code: await stopOnRefusedSignIn(refusal, task, {
-        pr,
-        agent,
-        identity,
-        mailboxCheckpoint,
-      }),
-    };
+  const signedOut = await stopIfSignInRefused(
+    res,
+    task,
+    { since: passStartedAt, snapshot: preexisting, prepared },
+    { pr, agent, identity, mailboxCheckpoint },
+  );
+  if (signedOut !== null)
+    return { dispatched: false, resumed: false, code: signedOut };
   // A directive sent WHILE this repair pass ran must still be honored before
   // its result is reported — the same gap the ordinary-pass path had at its
   // own post-pass point. `clear`/`resumed` both leave `postPassMailboxExit`
@@ -394,12 +365,29 @@ function signInRefusal(
   return block !== null && refusedSignIn(block) ? { block, now } : null;
 }
 
-/** Stop the drive on a repair pass's refused sign-in, uncharged: the exit it stops with. */
-async function stopOnRefusedSignIn(
-  refusal: { block: QuotaBlock; now: Temporal.Instant },
+/**
+ * Stop the drive on a repair pass's refused sign-in, uncharged: the exit it
+ * stops with, or `null` when the pass succeeded, was killed at its deadline,
+ * lost its lock, or failed for any other reason.
+ */
+async function stopIfSignInRefused(
+  res: { code: number; timedOut: boolean },
   task: RepairTask,
+  spawned: {
+    since: Temporal.Instant;
+    snapshot: QuotaSnapshot;
+    prepared: PreparedSpawn | null;
+  },
   stop: Parameters<typeof parkOnWall>[2],
-): Promise<number> {
+): Promise<number | null> {
+  if (res.code === 0 || res.timedOut || driverRuntime.compromised !== "")
+    return null;
+  const refusal = signInRefusal(
+    spawned.since,
+    spawned.snapshot,
+    spawned.prepared,
+  );
+  if (refusal === null) return null;
   const { block, now } = refusal;
   console.error(wallHeadline(block, `the ${task} pass`));
   console.error(`  ${describeQuota(block)}`);
@@ -415,4 +403,37 @@ async function stopOnRefusedSignIn(
       : "a refused sign-in is not slept through",
     stop,
   );
+}
+
+/**
+ * The account-identity refresh after a repair pass, as the ordinary pass
+ * takes it after its own.
+ */
+async function refreshIdentityAfterRepair(
+  locks: DriveLock[],
+  agent: string[],
+): Promise<void> {
+  // Mirror the ordinary-pass path's post-pass refresh, bounded retry
+  // included: `activePass` is already `null` (above), which is the exact
+  // window a file-backed login change during THIS repair pass needs closed
+  // before the next spawn — the CI-repair budget (default 2) lets the loop
+  // re-gate and dispatch a second repair pass well inside one heartbeat
+  // interval, same as the ordinary path's own back-to-back-spawn risk. A
+  // bare, unretried call here left a merely-transient rewrite failure
+  // unretried right up to that next spawn — see
+  // `refreshAccountIdentityBeforeSpawn`'s own header. Its `compromised` side
+  // effect is picked up by both call sites' existing
+  // `if (compromised !== '')` check immediately after this returns —
+  // there is nothing further to do with it here.
+  const identitySynced = await refreshAccountIdentityBeforeSpawn(locks, agent);
+  if (driverRuntime.compromised === "" && !identitySynced) {
+    // Not a takeover — an ordinary, still-unresolved transient failure
+    // after every retry. Proceeding anyway, same posture as the
+    // ordinary-pass spawn: the heartbeat resumes retrying once this repair
+    // pass's caller reaches its own next tick, and a repair pass must not
+    // stall over a DISPLAY value.
+    console.error(
+      "  the account-identity claim rewrite did not land after the repair pass — proceeding with a possibly-stale display; the heartbeat retries before the next spawn.",
+    );
+  }
 }
