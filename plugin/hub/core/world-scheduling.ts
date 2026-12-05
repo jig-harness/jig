@@ -17,6 +17,7 @@ import {
   noteDriveReports,
   queueTarget,
   readDriveReports,
+  readWorldTargets,
 } from "./world-operations.ts";
 import { stepWorldInventory } from "./world-inventory.ts";
 import { withWorldReadLease } from "./world-read-lease.ts";
@@ -309,7 +310,13 @@ function unavailable(
   return true;
 }
 
-/** A pull's cursor advances after its successful write. A timeout redoes at most that pull. */
+/**
+ * A pull's cursor advances after its successful write. A timeout redoes at
+ * most that pull. The sweep reads every pull request the copy holds, closed
+ * ones too: a closed one is held only within the closed-work retention, and
+ * a merge's comments carry the follow-up markers a host reads within the
+ * `background` bound. The active re-validation reads open ones only.
+ */
 async function readRepositories(
   ports: WorldJobPorts,
   reader: WorldReader,
@@ -361,6 +368,25 @@ async function discoverPulls(
     : ok({ progress, done: false, yield: true });
 }
 
+/**
+ * Whether a target the sweep lists is a pull request closed without a
+ * merge: no host reads one (the open listing leaves it out, the follow-ups
+ * read merges only), so it is not read again before trimming removes it.
+ */
+async function closedUnmerged(
+  ports: WorldJobPorts,
+  context: UnitContext,
+  partition: string,
+  target: { target: string; open: boolean },
+): Promise<Outcome<boolean>> {
+  if (target.open) return ok(false);
+  const held = await ports.storage.run(context, partition, readWorldTargets, {
+    targets: [target.target],
+  });
+  if (!held.ok) return held;
+  return ok(held.value[0]?.facts.merged?.value === false);
+}
+
 async function readPull(
   ports: WorldJobPorts,
   reader: WorldReader,
@@ -373,7 +399,7 @@ async function readPull(
     kind: "pull",
     after: progress.after ?? "",
     limit: 1,
-    openOnly: true,
+    openOnly: active,
     activeSince: Math.max(1, progress.startedAt - ACTIVE_REPORT_MS),
     activeOnly: active,
   });
@@ -388,6 +414,10 @@ async function readPull(
       },
       done: false,
     });
+  const skip = await closedUnmerged(ports, context, partition, target);
+  if (!skip.ok) return skip;
+  if (skip.value)
+    return ok({ progress: { ...progress, after: target.target }, done: false });
   const read = await refreshWorld(
     ports,
     reader,

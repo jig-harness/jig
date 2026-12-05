@@ -201,6 +201,50 @@ test("dropped active and inactive changes are found on their own cadence and cou
   }
 });
 
+test("the sweep re-reads a merged pull request the copy still holds, so its copy stays inside its bound, and neither a closed unmerged one nor the active re-validation does", async () => {
+  const { close, context, ports, put } = fixture();
+  try {
+    const merged: TargetWrite = {
+      ...pull(2, false),
+      open: { value: false, version: START },
+      facts: [{ fact: "merged", value: true, version: START }],
+    };
+    // Closed and never merged: nothing a host reads.
+    const unmerged: TargetWrite = {
+      ...pull(3, false),
+      open: { value: false, version: START },
+      facts: [{ fact: "merged", value: false, version: START }],
+    };
+    expect((await put([pull(1, false), merged, unmerged])).ok).toBe(true);
+    const reads: string[] = [];
+    const reader: WorldReader = {
+      read: async (_context, input) => {
+        reads.push(input.target);
+        const write =
+          input.kind === "repo"
+            ? { target: input.target, kind: "repo" as const, facts: [] }
+            : input.target === merged.target
+              ? merged
+              : pull(1, false);
+        return ok({ writes: [write], notModified: true });
+      },
+      inventory: async () => ok({ writes: [], next: null }),
+    };
+    const sweep = reconciliationHandler(ports, reader, setup, false);
+    const active = reconciliationHandler(ports, reader, setup, true);
+    expect((await sweep(context(), { job: SWEEP_JOB, dueAt: START })).ok).toBe(
+      true,
+    );
+    expect(reads).toEqual(["repo", "pull:001", "pull:002"]);
+    expect(
+      (await active(context(), { job: ACTIVE_JOB, dueAt: START })).ok,
+    ).toBe(true);
+    expect(reads).toHaveLength(3);
+  } finally {
+    close();
+  }
+});
+
 test("an unreachable target leaves the sweep stale while later targets are read", async () => {
   const { close, context, metrics, ports, put } = fixture();
   try {

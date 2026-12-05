@@ -3,7 +3,8 @@
  * pull requests: what the dispatcher's observe phase reads of the
  * repository itself (its name and default branch), its open GitHub issues
  * for a queue kept on GitHub Issues, and its recent merges, whose comments
- * carry the follow-up markers. Each read here is a conditional REST read
+ * carry the follow-up markers, with the earliest merge time that listing
+ * covers (`mergesSince`, null with it). Each read here is a conditional REST read
  * through the governed outbound port; an answer GitHub gives as
  * `304 Not Modified` costs no request of the primary rate limit.
  *
@@ -155,7 +156,9 @@ async function openIssues(
  * (and the follow-up markers in them) are held, and the `recentMerges`
  * fact listing them. A merge older than the retention is left out: the
  * trimming job would delete its target again, and each sweep would
- * re-create and re-read it.
+ * re-create and re-read it. Every pull request merged at or after the
+ * retention's start is listed (one merged later was updated later too), so
+ * `repositoryExtras` keeps that start beside the list as `mergesSince`.
  */
 async function recentMerges(
   reads: RepositoryReads,
@@ -264,8 +267,18 @@ export async function repositoryExtras(
     version,
   );
   if (!merges.ok) return merges;
+  // The earliest merge time the listing covers, written with it: a reader
+  // whose window starts earlier reads the forge's listing instead.
+  const covered: FactWrite = {
+    fact: "mergesSince",
+    value:
+      merges.value.fact.value === null
+        ? null
+        : version - RETENTION.closedWorkFacts,
+    version,
+  };
   return ok({
-    facts: [...own.value.facts, issues.value.fact, merges.value.fact],
+    facts: [...own.value.facts, issues.value.fact, merges.value.fact, covered],
     writes: [...issues.value.writes, ...merges.value.writes],
     notModified:
       own.value.notModified &&
