@@ -5,11 +5,18 @@
  */
 
 import { describe, expect, it } from "bun:test";
-import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { join } from "node:path";
 import { load as loadYaml } from "../../../shared/yaml.ts";
 
 import {
+  binDir,
   SCRIPTS,
   scratchClean,
   writeFixture as rawFixture,
@@ -24,6 +31,7 @@ import {
   state,
 } from "./drive-loop-harness.ts";
 import { expectSpawnExit } from "../../../../lib/test-helpers/expect-spawn-exit.ts";
+import { writeFakeProgram } from "../../../../lib/test-helpers/fake-program.ts";
 import { scriptArgv } from "../../../../lib/test-helpers/script-argv.ts";
 import { claimRow, putClaim } from "./state-rows.ts";
 import { markReady } from "./mark-ready-harness.ts";
@@ -550,6 +558,55 @@ describe("mark-ready.ts", () => {
 });
 
 describe("drive.ts loop control", () => {
+  it("retries the Ready liveness read when its pass already marked the PR", async () => {
+    const { dir, stateDir } = writeFixture({
+      threads: [{ id: "PRRT_a", path: "a.ts", bot: true }],
+      isDraft: true,
+    });
+    const extraBinDir = join(dir, "bin");
+    mkdirSync(extraBinDir);
+    writeFakeProgram(
+      join(extraBinDir, "gh"),
+      `#!/usr/bin/env bun
+import { existsSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+const args = process.argv.slice(2);
+const failure = join(process.env.DRIVE_PR_FIXTURES, "ready-read-failed");
+if (args[0] === "pr" && args[1] === "view" && args.includes("state,isDraft") &&
+    existsSync(join(process.env.DRIVE_PR_FIXTURES, "ready-calls")) &&
+    !existsSync(failure)) {
+  writeFileSync(failure, "");
+  console.log(JSON.stringify({ state: "UNKNOWN", isDraft: false }));
+} else {
+  process.exitCode = await Bun.spawn([process.env.FIXTURE_GH, ...args], {
+    stdin: "inherit", stdout: "inherit", stderr: "inherit",
+  }).exited;
+}
+`,
+    );
+
+    const r = await runDriveIn(
+      dir,
+      stateDir,
+      [
+        "--no-head-sync",
+        "--max-rounds",
+        "1",
+        "--",
+        ...scriptArgv(join(SCRIPTS, "mark-ready.ts"), "999"),
+      ],
+      undefined,
+      { extraBinDir, env: { FIXTURE_GH: join(binDir, "gh") } },
+    );
+    expectSpawnExit({ ...r, stdout: "" }, 6);
+    expect(existsSync(join(dir, "ready-read-failed"))).toBe(true);
+    const log = readFileSync(join(stateDir, "drive-pr-999.log"), "utf8");
+    expect(log).toContain("unrecognized 'state' value 'UNKNOWN'");
+    expect(log).toContain("was already marked Ready by this drive");
+    expect(log).not.toContain("Ready for review failed");
+    expect(readFileSync(join(dir, "ready-calls"), "utf8").trim()).toBe("999");
+  }, 30_000);
+
   it("RUNS the pass on a DRAFT PR, then marks it Ready for review", async () => {
     // The retirement and the transition in one drive, because they are one
     // decision: drafts are driven (`example-review` reviews them), and the

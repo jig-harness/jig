@@ -24,6 +24,7 @@ import {
   type FreshDrive,
 } from "./actions/drive.ts";
 import { applyFollowups } from "./actions/followup.ts";
+import { withToolFailureRearm } from "./drive-report-need.ts";
 import type { CloseTabs } from "./followup-run-tabs.ts";
 import { applyNotices } from "./actions/notify.ts";
 import { noticeOutlets } from "./notify-config.ts";
@@ -457,7 +458,17 @@ async function applyStages(
   const fresh = () => readSessions(runtime, repo, join);
   const labels = section.labels.enabled ? section.labels : null;
   const drive = (): FreshDrive => ({
-    read: (pr, steward) => freshDriveReading(inputs, labels, pr, steward),
+    read: async (pr, steward) => {
+      const read = await freshDriveReading(inputs, labels, pr, steward);
+      return read.ok && read.value !== null
+        ? ok(
+            withToolFailureRearm(
+              read.value,
+              apply.records.filter((r) => r.record.repo === repo.slug),
+            ),
+          )
+        : read;
+    },
     held: (pr) => hasCommand(section.labels, pr.labels, "hold"),
     stewardRedrive:
       inputs.stewardRedrive &&

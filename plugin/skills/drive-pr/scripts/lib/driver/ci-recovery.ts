@@ -220,7 +220,13 @@ export async function beforeRepairRecovery(
   }
   const enabled = reviewedRerunFailedOnceSetting();
   if (!enabled.ok) {
-    return stopFinalCi("read CI retry policy", enabled.failure.reason, "tool");
+    // A local setting read; a re-drive re-reads it.
+    return stopFinalCi(
+      "read CI retry policy",
+      enabled.failure.reason,
+      "tool",
+      true,
+    );
   }
   if (!enabled.value) return null;
   const checkpoint = await context.mailboxCheckpoint();
@@ -237,6 +243,9 @@ export async function beforeRepairRecovery(
     },
   );
   if (typeof retried === "object")
+    // The rerun request's outcome was indeterminate, so the forge may
+    // already have accepted it: an ambiguous remote effect, which stays a
+    // person's stop rather than being re-driven.
     return stopFinalCi("re-run failed checks", retried.indeterminate, "tool");
   if (!retried) return null;
   await sleep(UNLABEL_SETTLE_SECONDS);

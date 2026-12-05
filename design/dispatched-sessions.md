@@ -74,6 +74,7 @@ conclusions, never output:
 | `decision` | with `question`, where the pass can frame it | A [`parked-decision/v1`](structured-answers.md) record, checked as `jig dispatch result --decision` checks one today |
 | `suggested_next` | yes | The next step the agent suggests: `step`, at most 300 characters, and `owner`, one of `line` (a stage of the line takes it: a drive, a follow-up), `person` (with `act` from the steward's closed list: `Merge`, `Decide`, `Authorize`, `Reply`, `Do`, `Investigate`) or `none` |
 | `cause` | when the run ended short of its goal | One class from the closed list below |
+| `retry_safe` | only on a tool-failure stop the failing step classified as retry-safe | `true`, never another value, with cause `tool-failed` and a line-owned next step. The dispatcher's bounded re-drive of an exit-1 stop requires it, so the signal is the failing step's own classification, never an inference from the cause |
 | `evidence` | no | Up to 10 references, never contents: `pr:#12`, `commit:<sha>`, `item:<key>`, `path:<path in the repository>`, `run:<CI run address>` |
 
 The record names no secret and no person's data. The command that stores it

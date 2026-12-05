@@ -23,6 +23,22 @@ mock.module(
   () => ({
     ...proc,
     run(argv: string[], opts?: Parameters<typeof realRun>[1]) {
+      if (
+        (mode === "ready" || mode === "ready-release-refused") &&
+        argv[1]?.endsWith("mark-ready.ts") &&
+        argv.includes("converged with no round to run")
+      )
+        return realRun([process.execPath, "--eval", failure], opts);
+      if (
+        mode === "ready-release-refused" &&
+        argv[1]?.endsWith("ci-hold.ts") &&
+        argv[2] === "release"
+      )
+        return realRun([
+          process.execPath,
+          "--eval",
+          'console.error("fixture hold transition changed"); process.exitCode = 4',
+        ], opts);
       const finalReady =
         argv[1]?.endsWith("ci-hold.ts") && argv[2] === "final-ready";
       const finalRead =
