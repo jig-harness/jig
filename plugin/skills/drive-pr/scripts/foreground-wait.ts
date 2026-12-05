@@ -372,7 +372,6 @@ async function launch(argv: string[]): Promise<number> {
       started,
       {
         commandStarted: () => readPid(dir, "cmd.pid") !== null,
-        settled: () => readResult(dir) !== null,
         requestCancel: () => writeAtomic(dir, CANCEL_FILE, "1"),
         result: () => readResult(dir),
         recordFailure: (witnessed, note) =>

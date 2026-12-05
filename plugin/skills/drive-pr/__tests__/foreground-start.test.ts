@@ -88,7 +88,6 @@ const alive = (child: ReturnType<typeof spawn>) =>
 // A runner that never reads the cancel request, as one stuck before it binds.
 const unanswering = {
   commandStarted: () => false,
-  settled: () => false,
   requestCancel: () => undefined,
   result: () => null,
   recordFailure: () => undefined,
@@ -96,23 +95,88 @@ const unanswering = {
   endCaptured: async () => "unconfirmed" as const,
 };
 
-test("an unreadable result cannot confirm startup before the command is recorded", async () => {
-  const runner = spawn(process.execPath, ["-e", "setInterval(()=>{},1000)"], {
+const testRunner = () =>
+  spawn(process.execPath, ["-e", "setInterval(()=>{},1000)"], {
     stdio: "ignore",
   });
+
+test("an unreadable startup observation can be followed by confirmed live startup", async () => {
+  const runner = testRunner();
+  let reads = 0;
   try {
     const status = await handOffToRunner(
       runner,
       { registry: undefined, entry: "x" },
       {
         ...unanswering,
-        settled: () => true,
+        commandStarted: () => reads > 1,
+        result: () => (++reads === 1 ? "unreadable" : null),
+      },
+      1000,
+      "launched",
+    );
+    expect(status).toBe(0);
+    expect(alive(runner)).toBe(true);
+  } finally {
+    runner.kill("SIGKILL");
+  }
+}, 60_000);
+
+test("a confirmed startup result survives a later unreadable observation", async () => {
+  const runner = testRunner();
+  let reads = 0;
+  const result = () =>
+    ++reads === 1 ? { treeWitnessed: true } : ("unreadable" as const);
+  try {
+    const status = await handOffToRunner(
+      runner,
+      { registry: undefined, entry: "x" },
+      {
+        ...unanswering,
+        result,
+      },
+      1000,
+      "launched",
+    );
+    expect(status).toBe(0);
+    expect(reads).toBe(1);
+  } finally {
+    runner.kill("SIGKILL");
+  }
+}, 60_000);
+
+test("a persistently unreadable startup requests cancellation and invokes the witness fallback", async () => {
+  const runner = testRunner();
+  const actions: string[] = [];
+  try {
+    const status = await handOffToRunner(
+      runner,
+      { registry: undefined, entry: "x" },
+      {
+        ...unanswering,
         result: () => "unreadable",
+        requestCancel: () => {
+          actions.push("requested");
+        },
+        captureRunnerTree: async () => {
+          actions.push("captured");
+          return null;
+        },
+        recordFailure: (witnessed) => {
+          actions.push(`witnessed:${witnessed}`);
+        },
       },
       0,
       "launched",
     );
     expect(status).toBe(1);
+    expect(actions).toEqual(
+      byPlatform("Windows cannot freeze the runner for an identity capture", {
+        windows: ["requested", "witnessed:false"],
+        posix: ["requested", "captured", "witnessed:false"],
+      }),
+    );
+    expect(alive(runner)).toBe(true);
   } finally {
     runner.kill("SIGKILL");
   }
@@ -132,7 +196,6 @@ test("a runner that answers the cancel request is not killed, and its witnessed 
         requestCancel: () => {
           cancelled = true;
         },
-        settled: () => cancelled,
         result: () =>
           cancelled
             ? { note: "launch cancelled: x", treeWitnessed: true }

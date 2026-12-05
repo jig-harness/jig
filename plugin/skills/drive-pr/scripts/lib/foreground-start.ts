@@ -18,16 +18,14 @@ type Runner = ReturnType<typeof spawn>;
 /** How often the launcher checks whether its runner has started the command. */
 const START_POLL_MS = 10;
 
+type StartupResult = { note?: string; treeWitnessed?: boolean };
+type StartupEvidence = { started: boolean; result: StartupResult | null };
+
 export interface RunnerProgress {
   /** The runner has recorded the command's pid. */
   commandStarted: () => boolean;
-  /** The runner has published a result, with or without starting the command. */
-  settled: () => boolean;
-  /** The runner's published result: null when none, "unreadable" when damaged. */
-  result: () =>
-    | { note?: string; treeWitnessed?: boolean }
-    | "unreadable"
-    | null;
+  /** Null when absent, or "unreadable" when the observation is inconclusive. */
+  result: () => StartupResult | "unreadable" | null;
   /**
    * The runner's live tree with the identities it holds now, or null when
    * the process table cannot say. Called while the launcher still holds the
@@ -74,6 +72,8 @@ export async function handOffToRunner(
 ): Promise<number> {
   const { registry, entry } = registration;
   const exited = () => runner.exitCode !== null || runner.signalCode !== null;
+  const evidence: StartupEvidence = { started: false, result: null };
+  const observeResult = () => (evidence.result ??= readableResult(progress));
   if (registry && runner.pid !== undefined) {
     const authority = processCompletionPath(registry, entry);
     const identity = { pid: runner.pid, start: "", resultFile: authority };
@@ -82,34 +82,24 @@ export async function handOffToRunner(
       entry,
       runner.pid,
       () => processIdentityCompleted(identity),
-      () => !exited() && !progress.settled(),
+      () => !exited() && observeResult() === null,
       { resultFile: authority },
     );
   }
-  const deadline = currentMs() + startBudgetMs;
-  while (!progress.commandStarted() && !progress.settled() && !exited()) {
-    if (currentMs() >= deadline)
-      return await abandonLaunch(runner, progress, startBudgetMs, launchedLine);
-    await new Promise((resolve) => setTimeout(resolve, START_POLL_MS));
-  }
-  const result = progress.result();
-  if (result === "unreadable" && !progress.commandStarted()) {
-    console.error(
-      "foreground-wait: launch failed: startup result is unreadable",
-    );
-    return 1;
-  }
-  if (result === null && !progress.commandStarted()) {
+  const confirmed = await waitFor(() => {
+    evidence.started = progress.commandStarted();
+    return observeResult() !== null || evidence.started || exited();
+  }, startBudgetMs);
+  if (!confirmed)
+    return await abandonLaunch(runner, progress, startBudgetMs, launchedLine);
+  const { started, result } = evidence;
+  if (result === null && !started) {
     console.error(
       "foreground-wait: launch failed: supervisor exited without recording startup",
     );
     return 1;
   }
-  if (
-    result !== null &&
-    result !== "unreadable" &&
-    result.note?.startsWith(LAUNCH_CANCELLED_NOTE)
-  ) {
+  if (result?.note?.startsWith(LAUNCH_CANCELLED_NOTE)) {
     await waitFor(exited, CLEANUP_MS);
     console.error(`foreground-wait: launch failed: ${result.note}`);
     return 1;
@@ -121,12 +111,15 @@ export async function handOffToRunner(
 /** The note a runner's result carries when it ended the launch on request. */
 export const LAUNCH_CANCELLED_NOTE = "launch cancelled";
 
-function outcomeOf(
-  progress: RunnerProgress,
-): { cancelled: boolean; witnessed: boolean } | null {
+function readableResult(progress: RunnerProgress): StartupResult | null {
   const result = progress.result();
+  return result === "unreadable" ? null : result;
+}
+
+function outcomeOf(
+  result: StartupResult | null,
+): { cancelled: boolean; witnessed: boolean } | null {
   if (result === null) return null;
-  if (result === "unreadable") return { cancelled: true, witnessed: false };
   return {
     cancelled: result.note?.startsWith(LAUNCH_CANCELLED_NOTE) === true,
     witnessed: result.treeWitnessed === true,
@@ -164,8 +157,12 @@ async function abandonLaunch(
   } catch (error) {
     swallow(error, "launch cancellation request could not be recorded");
   }
-  await waitFor(() => progress.settled() || exited(), CLEANUP_MS);
-  const outcome = outcomeOf(progress);
+  let reply: StartupResult | null = null;
+  await waitFor(() => {
+    reply = readableResult(progress);
+    return reply !== null || exited();
+  }, CLEANUP_MS);
+  const outcome = outcomeOf(reply);
   if (outcome !== null && !outcome.cancelled && progress.commandStarted()) {
     console.log(launchedLine);
     return 0;
