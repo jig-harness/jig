@@ -10,6 +10,14 @@ import {
 import type { ProcessRow } from "../../../../shared/process-table.ts";
 import { currentMs } from "../../../../shared/time.ts";
 
+/** The shared registry uses the portable ps identity, unlike foreground state. */
+function registryIdentity(row: ProcessRow): ProcessRow {
+  return {
+    ...row,
+    start: row.start.replace(/ \[linux-start:\d+\]$/, ""),
+  };
+}
+
 /** Force only this still-owned OS child handle when native identity lookup is unavailable. */
 export function forceOwnedChild(child: ReturnType<typeof spawn>): void {
   if (child.exitCode !== null || child.signalCode !== null) return;
@@ -35,7 +43,7 @@ export function registerRunnerSnapshot(
   publishProcessIdentity(
     registry,
     entry,
-    self,
+    registryIdentity(self),
     processCompletionPath(registry, entry),
   );
   return true;
