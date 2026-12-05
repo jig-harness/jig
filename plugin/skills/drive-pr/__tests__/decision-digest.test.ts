@@ -282,6 +282,7 @@ test("published-ledger diagnostics distinguish absent, damaged, and unsupported 
       duplicates: [],
       malformed: [],
       untrusted: [],
+      unreadable: [],
       claims: [],
       maxGeneration: 0,
       ...overrides,
