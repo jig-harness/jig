@@ -369,6 +369,22 @@ feed:
   };
   const admitted = await fetch(endpoint, { method: "POST", headers, body });
   expect(admitted.status).toBe(202);
+  const writer = openHubSqlite(join(parsed.value.database, "hub.sqlite"));
+  if (!writer.ok) throw new Error("could not open the writer database");
+  try {
+    writer.value.client.run("BEGIN IMMEDIATE");
+    const startedAt = performance.now();
+    const contended = await fetch(endpoint, {
+      method: "POST",
+      headers: { ...headers, "x-github-delivery": "d-2" },
+      body,
+      signal: AbortSignal.timeout(2_000),
+    });
+    expect(contended.status).toBe(503);
+    expect(performance.now() - startedAt).toBeLessThan(1_000);
+  } finally {
+    writer.value.close();
+  }
   const { "x-hub-signature-256": _, ...unsigned } = headers;
   const refused = await fetch(endpoint, {
     method: "POST",

@@ -235,15 +235,24 @@ export async function startHub(
   const kept = prepareDatabaseDirectory(options);
   if (!kept.ok) return kept;
   const file = join(settings.database, DATABASE_FILE);
-  // Webhook intake may wait for a writer without blocking the host's
-  // fail-fast connection below. The worker has a separate connection too.
+  // Jobs may wait for a writer on this connection. Listener connections must
+  // not: SQLite's synchronous busy wait would otherwise block every listener
+  // on the process thread.
   const opened = openHubSqlite(file);
   if (!opened.ok) return opened;
   const sqlite = opened.value;
+  const intakeOpened = openHubSqlite(file, 0);
+  if (!intakeOpened.ok) {
+    sqlite.close();
+    return intakeOpened;
+  }
+  const intakeSqlite = intakeOpened.value;
   // Host calls fail fast under writer contention so their deadline remains
-  // useful; webhook intake keeps its own connection and can wait for writes.
+  // useful. Webhook intake does the same so a retryable refusal, rather than
+  // a synchronous SQLite wait, leaves the listener thread available to hosts.
   const hostOpened = openHubSqlite(file, 0);
   if (!hostOpened.ok) {
+    intakeSqlite.close();
     sqlite.close();
     return hostOpened;
   }
@@ -281,6 +290,13 @@ export async function startHub(
       changes,
     ),
   };
+  const intakeBase = {
+    ...base,
+    storage: signalingStorage(
+      createStorage(intakeSqlite.db, intakeSqlite),
+      changes,
+    ),
+  };
   const identity = await runUnit(
     base,
     { name: "hub:identity", timeoutMs: 2_000 },
@@ -288,6 +304,7 @@ export async function startHub(
   );
   if (!identity.ok) {
     hostSqlite.close();
+    intakeSqlite.close();
     sqlite.close();
     return failed("unavailable", identity.failure.reason);
   }
@@ -322,6 +339,7 @@ export async function startHub(
     scheduling.stop();
     await runner.stop();
     hostSqlite.close();
+    intakeSqlite.close();
     sqlite.close();
     rmSync(join(settings.database, SERVE_RECORD), { force: true });
     restoreReporter();
@@ -336,7 +354,7 @@ export async function startHub(
     return failed("unavailable", started.failure.reason);
   }
   const routes = options.routes ?? {
-    ...intakeRoutes(ports, settings, options),
+    ...intakeRoutes({ ...ports, ...intakeBase }, settings, options),
     host: hostRoutes({
       ports: hostBase,
       identity: identity.value,
