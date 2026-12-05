@@ -36,7 +36,7 @@
       "required": true,
       "identifies": false,
       "comparedAs": "exact",
-      "description": "For a station, what its address's key is: item for the tracker's item key, pull-request for a pull request's number, none for a station whose address names the repository alone. Null for a verb."
+      "description": "For a station, what its address's key is: item for the tracker's item key, pull-request for a pull request's number, account for the local provider account name, none for a station whose address names the repository alone. Null for a verb."
     },
     "stations": {
       "type": "string",
@@ -109,6 +109,15 @@
       "meaning": "The steward of a repository: held by the judgment pass its owner host's dispatcher started for it, one at a time"
     },
     {
+      "kind": "station",
+      "name": "account",
+      "key": "account",
+      "stations": null,
+      "person": null,
+      "args": null,
+      "meaning": "A provider account on the local dispatcher host, addressed as account@host#name. The dispatcher reads credential requests on its next tick"
+    },
+    {
       "kind": "verb",
       "name": "assign",
       "key": null,
@@ -179,6 +188,24 @@
       "person": true,
       "args": null,
       "meaning": "Ask the dispatcher of the host that owns the repository to start one steward pass on its next tick, whatever the judgment backlog holds: a request kept on that host, refused, with the rule named, while a steward pass holds the repository or the host's hourly steward budget is spent"
+    },
+    {
+      "kind": "verb",
+      "name": "retest",
+      "key": null,
+      "stations": "account",
+      "person": true,
+      "args": null,
+      "meaning": "Ask the local dispatcher's next tick to run the provider account's credential command without waiting for its automatic retry time. This makes no model call"
+    },
+    {
+      "kind": "verb",
+      "name": "clear",
+      "key": null,
+      "stations": "account",
+      "person": true,
+      "args": null,
+      "meaning": "Ask the local dispatcher's next tick to clear the provider account's credential need and credential wall"
     },
     {
       "kind": "verb",

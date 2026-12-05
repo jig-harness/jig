@@ -13,9 +13,11 @@
  * this host's started, or a launch that left no report, adds nothing.
  */
 import { asQuestion } from "../../skills/drive-pr/scripts/lib/driver/closing-report.ts";
+import { DRIVE_EXIT } from "../../skills/drive-pr/scripts/lib/status/terminal-states.ts";
 import { parseMs } from "../../shared/time.ts";
 import { refusedBeforeStage } from "./cancellation.ts";
 import { isDrive, type ReadRecord } from "./launches.ts";
+import { prHeadOf } from "./recovery-facts.ts";
 import { reportEvidence } from "./report-needs.ts";
 import type { ParkedItem } from "../../skills/drive-pr/scripts/lib/state/park-frame.ts";
 import type { DrivenPr, WaitingPark } from "./types.ts";
@@ -62,6 +64,62 @@ export function stoppingLaunch(
   return Number.isFinite(beat) && beat >= from && beat <= to + EXIT_SLACK_MS
     ? latest
     : null;
+}
+
+/**
+ * A tool failure the driver itself recorded as retry-safe can be re-armed
+ * once on the current head: the report carries the failing step's explicit
+ * `retry_safe` signal beside its line-owned next step, and both are
+ * required.
+ */
+export function withToolFailureRearm(
+  pr: DrivenPr,
+  launches: readonly ReadRecord[],
+): DrivenPr {
+  if (
+    pr.class !== "needs-person" ||
+    pr.evidence.exit !== DRIVE_EXIT.INDETERMINATE ||
+    pr.evidence.rearmFailure !== undefined
+  )
+    return pr;
+  const stop = stoppingLaunch(
+    pr,
+    // An unclaimed launch can hold the next attempt but has written no stop.
+    launches.filter((launch) => launch.state.kind !== "pending"),
+  );
+  if (stop === null) return pr;
+  const report = stop.report?.report;
+  // An exit-1 report's generic cause can say `tool-failed` even when the
+  // next action deliberately needs a person (an uncaught driver error, or
+  // a CI-hold release whose label removal may have half-happened). The
+  // affirmative evidence is the driver's explicit `retry_safe` signal —
+  // the failing step's own classification that another unattended
+  // attempt is safe, validated with the line-owned next step it travels
+  // with — so the re-drive requires both.
+  if (
+    report?.cause !== "tool-failed" ||
+    report.question !== undefined ||
+    report.suggested_next.owner !== "line" ||
+    report.retry_safe !== true
+  )
+    return pr;
+  const { action, facts, heads, id, rearmRequestId } = stop.record;
+  const previousHead = prHeadOf(heads);
+  const currentHead = pr.evidence.headSha;
+  const spent =
+    action === "rearm" &&
+    rearmRequestId == null &&
+    facts.includes(`, exit ${DRIVE_EXIT.INDETERMINATE}, heartbeat `) &&
+    (previousHead === null ||
+      typeof currentHead !== "string" ||
+      previousHead === currentHead);
+  const why = `stopped ${DRIVE_EXIT.INDETERMINATE} on a tool failure reported by launch ${id}`;
+  return spent
+    ? {
+        ...pr,
+        why: `${why}; its automatic re-arm already ran on this head or the head change could not be established`,
+      }
+    : { ...pr, class: "re-armable", why: `${why}: re-arm the drive` };
 }
 
 /**

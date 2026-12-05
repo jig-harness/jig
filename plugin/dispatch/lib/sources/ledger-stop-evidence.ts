@@ -48,7 +48,8 @@ export function stopEvidence(
   if (
     ledger.driver.exit === undefined ||
     ledger.driver.exit === DRIVE_EXIT.WORKTREE_UNCLEAN ||
-    ledger.driver.exit === DRIVE_EXIT.NOT_SETTLED
+    ledger.driver.exit === DRIVE_EXIT.NOT_SETTLED ||
+    (ledger.driver.exit === DRIVE_EXIT.INDETERMINATE && baseRead === undefined)
   )
     return read;
   return baseRead === undefined ? {} : { ...baseRead, ...read };

@@ -15,6 +15,7 @@
  *   a meaning of their own, so the key is also taken as a second argument
  *   (`drive@jig 456`). A station whose work is the repository itself
  *   (`steward`) takes no key: its address is `steward@owner/name`.
+ *   A host account is addressed as `account@host#name`.
  *
  * Parsing is pure and returns an `Outcome`: a malformed address, an unknown
  * station, a repository that names none or two, and a key not in its
@@ -27,7 +28,10 @@
 import { failed, ok, type Outcome } from "./outcome.ts";
 
 /** What a station's key names: a tracker item, a pull request by its number, or nothing past the repository (`none`). */
-export type StationKey = "item" | "pull-request" | "none";
+export type StationKey = "item" | "pull-request" | "account" | "none";
+
+/** The name of an account in the machine file and in a host account address. */
+export const ACCOUNT_NAME = /^[A-Za-z0-9][A-Za-z0-9_.-]*$/;
 
 /** One station: what its key names, and what holding it means. */
 export interface StationSpec {
@@ -60,6 +64,11 @@ export const STATIONS = {
     key: "none",
     meaning:
       "The steward of a repository: held by the judgment pass its owner host's dispatcher started for it, one at a time",
+  },
+  account: {
+    key: "account",
+    meaning:
+      "A provider account on the local dispatcher host, addressed as account@host#name. The dispatcher reads credential requests on its next tick",
   },
 } as const satisfies Record<string, StationSpec>;
 export type Station = keyof typeof STATIONS;
@@ -142,12 +151,22 @@ export function parseAddress(
       "unknown-station",
       `${JSON.stringify(station)} is not a station; the stations are ${stationList()}`,
     );
+  if (station === "account" && repo !== "host")
+    return malformed(
+      input,
+      "an account address has the form account@host#name",
+    );
   if (repo !== null && !FULL_REPO.test(repo) && !SHORT_REPO.test(repo))
     return malformed(
       input,
       `${JSON.stringify(repo)} is not a repository (owner/name, or its name)`,
     );
   const key = writtenKey(input, station, inline, second);
+  if (key.ok && station === "account" && !ACCOUNT_NAME.test(key.value))
+    return malformed(
+      input,
+      `${JSON.stringify(key.value)} is not an account name`,
+    );
   return key.ok ? ok({ station, repo, key: key.value }) : key;
 }
 
@@ -239,6 +258,13 @@ export function checkKey(
   tracker: TrackerKeyForm | null,
 ): Outcome<string, "malformed-key"> {
   if (STATIONS[station].key === "none") return ok("");
+  if (station === "account")
+    return ACCOUNT_NAME.test(key)
+      ? ok(key)
+      : failed(
+          "malformed-key",
+          `${JSON.stringify(key)} is not an account name`,
+        );
   if (STATIONS[station].key === "pull-request") {
     const m = PR_NUMBER.exec(key);
     return m !== null && Number.isSafeInteger(Number(m[1]))

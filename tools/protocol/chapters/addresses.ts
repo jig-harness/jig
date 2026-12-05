@@ -13,13 +13,11 @@ import { flag, table } from "../markdown.ts";
 const STATIONS_FILE = "plugin/shared/address.ts";
 const VERBS_FILE = "plugin/send/lib/verb-values.ts";
 
-/** Entries of the two tables this chapter leaves out: none. */
-const EXCLUDED: readonly string[] = [];
-
 /** What a station's key is, in a reader's words. */
 const KEY_TEXT = {
   item: "the tracker's item key",
   "pull-request": "the pull request's number",
+  account: "the provider account's name in the local machine file",
   none: "none: the address names the repository alone",
 } as const;
 
@@ -28,43 +26,38 @@ interface Row {
   readonly value: DataValue;
 }
 
-function rows(): Row[] {
-  const stations: Row[] = Object.entries(STATIONS).map(([name, v]) => ({
-    entry: `${STATIONS_FILE}#STATIONS.${name}`,
-    value: {
-      kind: "station",
-      name,
-      key: v.key,
-      stations: null,
-      person: null,
-      args: null,
-      meaning: v.meaning,
-    },
-  }));
-  const verbs: Row[] = Object.entries(SEND_VERBS).map(([name, v]) => ({
-    entry: `${VERBS_FILE}#SEND_VERBS.${name}`,
-    value: {
-      kind: "verb",
-      name,
-      key: null,
-      stations: v.stations.join(", "),
-      person: v.person,
-      args: v.args === "" ? null : v.args,
-      meaning: v.meaning,
-    },
-  }));
-  return [...stations, ...verbs].filter((r) => !EXCLUDED.includes(r.entry));
-}
-
-const of = (kind: string) =>
-  rows()
-    .map((r) => r.value)
-    .filter((v) => v.kind === kind);
+const stations: Row[] = Object.entries(STATIONS).map(([name, v]) => ({
+  entry: `${STATIONS_FILE}#STATIONS.${name}`,
+  value: {
+    kind: "station",
+    name,
+    key: v.key,
+    stations: null,
+    person: null,
+    args: null,
+    meaning: v.meaning,
+  },
+}));
+const verbs: Row[] = Object.entries(SEND_VERBS).map(([name, v]) => ({
+  entry: `${VERBS_FILE}#SEND_VERBS.${name}`,
+  value: {
+    kind: "verb",
+    name,
+    key: null,
+    stations: v.stations.join(", "),
+    person: v.person,
+    args: v.args === "" ? null : v.args,
+    meaning: v.meaning,
+  },
+}));
+const published = [...stations, ...verbs];
+const values = published.map(({ value }) => value);
+const entries = published.map(({ entry }) => entry);
 
 function stationsTable(): string {
   return table(
     ["Station", "Its key", "Meaning"],
-    of("station").map((v) => [
+    stations.map(({ value: v }) => [
       `\`${v.name}\``,
       KEY_TEXT[v.key as keyof typeof KEY_TEXT],
       String(v.meaning),
@@ -75,7 +68,7 @@ function stationsTable(): string {
 function verbsTable(): string {
   return table(
     ["Verb", "Arguments", "To", "A person's command", "Meaning"],
-    of("verb").map((v) => [
+    verbs.map(({ value: v }) => [
       `\`${v.name}\``,
       v.args === null ? "—" : `\`${v.args}\``,
       String(v.stations)
@@ -111,7 +104,7 @@ const FIELDS: Readonly<Record<string, FieldSpec>> = {
     required: true,
     identifies: false,
     description:
-      "For a station, what its address's key is: item for the tracker's item key, pull-request for a pull request's number, none for a station whose address names the repository alone. Null for a verb.",
+      "For a station, what its address's key is: item for the tracker's item key, pull-request for a pull request's number, account for the local provider account name, none for a station whose address names the repository alone. Null for a verb.",
   },
   stations: {
     type: "string",
@@ -165,7 +158,7 @@ export const ADDRESSES: Chapter = {
     { source: `${VERBS_FILE}#SEND_VERBS`, render: verbsTable },
   ],
   fields: FIELDS,
-  values: () => rows().map((r) => r.value),
-  takes: () => rows().map((r) => r.entry),
-  excluded: EXCLUDED,
+  values: () => values,
+  takes: () => entries,
+  excluded: [],
 };

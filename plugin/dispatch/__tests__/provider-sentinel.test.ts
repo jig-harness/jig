@@ -73,15 +73,17 @@ it.skipIf(process.platform === "win32")(
       .toString()
       .split("\n")
       .find((line) => line.includes("nothing started"));
-    expect(refusal).toContain("unauthorized: the credential command exited 1");
+    expect(refusal).toContain(
+      "credential-command: the credential command exited 1",
+    );
     expect(refusal).not.toContain(SENTINEL);
     const state = join(home, ".local", "state", "jig", "dispatch");
     const written = files(state).filter((path) => statSync(path).size > 0);
-    // The records the grep reads are there: the state database, the wall, the spool, the transcript copy.
+    // The credential-command refusal writes no credential wall; it still leaves the state database, spool and transcript copy to inspect.
     expect(written.some((path) => path.endsWith("state.sqlite"))).toBe(true);
     expect(
       written.some((path) => path.includes(`${join(state, "walls")}`)),
-    ).toBe(true);
+    ).toBe(false);
     expect(written.some((path) => path.endsWith("transcript.jsonl"))).toBe(
       true,
     );

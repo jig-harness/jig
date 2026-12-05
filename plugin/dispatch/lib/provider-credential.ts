@@ -15,12 +15,9 @@
  * directory and with a `PATH` of absolute entries only
  * (`credential-command.ts`).
  *
- * A non-zero exit or a refused value is `unauthorized`: the credential is
- * missing, expired or refused. The account is then held for `wall_backoff`
- * with the reason, and one host need for a person stands until a launch
- * resolves it again (`holdForCredential`). A command that does not answer in
- * time is `unreachable`: the launch waits for the next tick, and nothing is
- * held.
+ * A failed command or unusable output is `credential-command`. A diagnosed
+ * rate limit is `credential-rate-limited`, and a deadline is `unreachable`.
+ * The provider's own refusal is the only source of an `unauthorized` hold.
  *
  * The value stays in the resolving process's memory, remembered so every
  * mask there replaces it (`shared/credentials.ts`); no reason, wall or need
@@ -47,10 +44,13 @@ import {
 } from "./account-startup.ts";
 import type { MachineAccount } from "./machine-config.ts";
 import type { CredentialSettings } from "./provider-account.ts";
-import { writeWall } from "./walls.ts";
+import { clearCredentialWalls, writeWall } from "./walls.ts";
 
 /** How resolving a credential fails. */
-export type CredentialCode = "unauthorized" | "unreachable";
+export type CredentialCode =
+  | "credential-command"
+  | "credential-rate-limited"
+  | "unreachable";
 
 /** The longest value a credential command may print. */
 const LONGEST_VALUE = 4096;
@@ -59,7 +59,7 @@ const LONGEST_VALUE = 4096;
  * The most distinct exact values one credential command's output may teach
  * this process. Every value learned stays remembered, and is searched for in
  * every masked record, until the launch closes, so a command that prints
- * more is refused (`unauthorized`) and none of its output is remembered: the
+ * more is refused (`credential-command`) and none of its output is remembered: the
  * launch fails rather than run with output only partly masked. A credential
  * is one line and a vault's error output a few, so 256 is far above any
  * honest command while bounding what one launch holds.
@@ -139,7 +139,7 @@ function learnCommandOutput(
   const values = new Set<string>();
   if (!learnPrinted(stdout, values) || !learnPrinted(stderrTail, values))
     return failed(
-      "unauthorized",
+      "credential-command",
       `the credential command printed more than ${MOST_VALUES_PER_COMMAND} distinct values, more than can be kept out of what is recorded`,
     );
   for (const value of values) rememberSecret(value);
@@ -187,6 +187,35 @@ function collidesWithMarker(value: string): boolean {
   );
 }
 
+/** Classify a child that exited unsuccessfully, without copying its diagnostics. */
+function failedCommandExit(
+  done: Awaited<ReturnType<typeof run>>,
+): Outcome<string, CredentialCode> {
+  const flood = learnCommandOutput(done.stdout, done.stderrTail);
+  if (flood !== null) return flood;
+  const limited = done.stderrTail.split(/\r?\n/).some((line) => {
+    if (
+      /\b(?:not|no)\s+(?:rate[ _-]+limited|too many requests)\b|\b(?:rate[ _-]+limit|request cap)\s+(?:was |is )?not\b/i.test(
+        line,
+      )
+    )
+      return false;
+    return /\brate[ _-]+limited\b|\btoo many requests\b|\b(?:http(?: status)?|status(?: code)?)[ :]+429\b|\b(?:rate[ _-]+limit|daily (?:request )?(?:limit|cap)) (?:was |has been )?(?:exceeded|reached|exhausted)\b|\b(?:hit|reached|exceeded|exhausted) (?:the |a )?(?:daily )?(?:rate[ _-]+limit|request cap)\b/i.test(
+      line,
+    );
+  });
+  const status =
+    done.spawnFailed === true
+      ? "could not start"
+      : done.signal !== undefined
+        ? `ended with signal ${done.signal}`
+        : `exited ${done.code}`;
+  return failed(
+    limited ? "credential-rate-limited" : "credential-command",
+    `the credential command ${status}${limited ? " and reported a rate limit" : ""}; its error output is not recorded`,
+  );
+}
+
 /** Process-level failure of a credential command run, learning captured output first; `null` on clean exit. */
 function commandFailure(
   done: Awaited<ReturnType<typeof run>>,
@@ -200,34 +229,24 @@ function commandFailure(
         done.stderrTail,
       ) ??
       failed(
-        "unauthorized",
+        "credential-command",
         "the credential command printed a value over 4 KiB",
       )
     );
   }
   if (done.timedOut) {
-    return (
-      learnCommandOutput(done.stdout, done.stderrTail) ??
-      failed(
-        "unreachable",
-        `the credential command did not answer within ${timeoutSec}s; a later tick tries again`,
-      )
+    learnCommandOutput(done.stdout, done.stderrTail);
+    return failed(
+      "unreachable",
+      `the credential command did not answer within ${timeoutSec}s; a later tick tries again`,
     );
   }
-  if (done.code !== 0) {
-    return (
-      learnCommandOutput(done.stdout, done.stderrTail) ??
-      failed(
-        "unauthorized",
-        `the credential command ${done.spawnFailed === true ? "could not start" : `exited ${done.code}`}; its error output is not recorded`,
-      )
-    );
-  }
+  if (done.code !== 0) return failedCommandExit(done);
   if (done.groupSurvived === true) {
     return (
       learnCommandOutput(done.stdout, done.stderrTail) ??
       failed(
-        "unauthorized",
+        "credential-command",
         "the credential command left a background process running; it was stopped, and its value is not used",
       )
     );
@@ -257,17 +276,20 @@ function validateCredentialValue(
 ): Outcome<string, CredentialCode> {
   const value = stdout.replace(/\r?\n$/, "");
   if (value === "")
-    return failed("unauthorized", "the credential command printed no value");
+    return failed(
+      "credential-command",
+      "the credential command printed no value",
+    );
   // A value that is part of, or contains, a sink's replacement text is refused before it is remembered. The sinks emit these markers in lowercase and match exactly.
   if (collidesWithMarker(value))
     return failed(
-      "unauthorized",
+      "credential-command",
       "the credential command printed a value that contains a redaction marker",
     );
   // A refused value is still remembered, so nothing this process records later can carry it.
   rememberSecret(value);
   const refusal = rememberedValueRefusal(value);
-  return refusal === null ? ok(value) : failed("unauthorized", refusal);
+  return refusal === null ? ok(value) : failed("credential-command", refusal);
 }
 
 /**
@@ -279,12 +301,12 @@ export async function resolveCredential(
   settings: CredentialSettings | undefined,
   reference: string,
   env: Record<string, string | undefined>,
-  untrustedDirectory?: string,
+  untrustedDirectories?: string | readonly string[],
 ): Promise<Outcome<string, CredentialCode>> {
   const command = settings?.credentialCommand ?? null;
   if (settings === undefined || command === null)
     return failed(
-      "unauthorized",
+      "credential-command",
       "the machine file names no credential_command to resolve the credential reference",
     );
   const timeoutSec = Math.max(
@@ -296,7 +318,7 @@ export async function resolveCredential(
     program ?? "",
     env,
     undefined,
-    untrustedDirectory,
+    untrustedDirectories,
   );
   if (!launch.ok) return launch;
   const done = await run([launch.value.program, ...args, reference], {
@@ -320,7 +342,8 @@ export async function resolveCredential(
 /**
  * Hold `account` after its credential was refused: a wall for
  * `wallBackoffMs` with the reason, and the account's one startup problem,
- * which the line shows as one host need until a resolution succeeds.
+ * which the line shows as one host need until the provider accepts the key
+ * on a later launch or a person clears the need.
  * Whether the wall was written.
  */
 export function holdForCredential(
@@ -328,8 +351,8 @@ export function holdForCredential(
   reason: string,
   wallBackoffMs: number,
   root = stateRoot(),
+  now = currentMs(),
 ): boolean {
-  const now = currentMs();
   let written = true;
   try {
     writeWall(
@@ -339,6 +362,8 @@ export function holdForCredential(
         configDir: account.configDir,
         source: `the credential was refused (unauthorized): ${reason}`,
         resetAt: isoFromMs(now + wallBackoffMs),
+        refusal: "unauthorized",
+        since: isoFromMs(now),
       },
       root,
     );
@@ -376,13 +401,15 @@ export function heldRefusal<Code extends string>(
   };
 }
 
-/** Lift the need a refused credential raised, once it resolves again. */
+/** Lift a provider refusal after a launch proved its credential was accepted. */
 export function credentialResolved(
-  account: Pick<MachineAccount, "vendor" | "configDir">,
+  account: Pick<MachineAccount, "name" | "vendor" | "configDir">,
   root = stateRoot(),
+  verifiedAt = currentMs(),
 ): void {
   try {
-    recordAccountSignInSuccess(account, isoFromMs(currentMs()), root);
+    clearCredentialWalls(account, verifiedAt, root);
+    recordAccountSignInSuccess(account, isoFromMs(verifiedAt), root);
   } catch (error) {
     swallow(error, "the resolved credential could not be recorded");
   }
