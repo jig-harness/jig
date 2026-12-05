@@ -110,6 +110,53 @@ describe("the follow-up window", () => {
     });
   });
 
+  it("lets go of a merge planned done whose marker already carries an answer, which this host never writes again", () => {
+    const kept = store();
+    const marker = (id: number, run: Record<string, unknown>) => ({
+      id,
+      login: "dispatcher",
+      createdAt: at(9),
+      trusted: true,
+      run,
+    });
+    keepOwedFollowups(
+      SLUG,
+      [
+        // This host's outcome record says done; an earlier settle answered failed.
+        {
+          number: 4,
+          mergedAt: at(9),
+          markers: [
+            marker(41, {
+              kind: "tick",
+              record: "r4",
+              host: "h1",
+              outcome: "failed",
+            }),
+          ],
+        },
+        // Its markers did not read: whether an answer is owed is not known.
+        { number: 5, mergedAt: at(9), markers: { unreadable: "timed out" } },
+        // Its marker does not read.
+        {
+          number: 6,
+          mergedAt: at(9),
+          markers: [marker(61, { kind: "unreadable", reason: "garbled" })],
+        },
+      ] as never,
+      ["PR #4", "PR #5", "PR #6"].map((target) => ({
+        target,
+        class: "followup-done" as const,
+        why: "done",
+      })),
+      kept,
+    );
+    expect(kept.values.get(`followup:owed:${SLUG}`)).toEqual({
+      v: 1,
+      merges: { "5": at(9), "6": at(9) },
+    });
+  });
+
   it("keeps as owed every merge a tick planned other than done", () => {
     const kept = store();
     keepOwedFollowups(

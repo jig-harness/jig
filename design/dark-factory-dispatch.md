@@ -1110,8 +1110,10 @@ whose markers did not read) as the repository's owed list, under
 next tick lists them with the window's merges in one listing and reads
 their markers on the forge, so such a follow-up stays planned, on the
 board and behind its claim whatever its age. A merge leaves the list once
-a tick plans it done and its marker carries that answer, and once it
-leaves the repository's label scope (under `only_labeled`), when the tick
+a tick plans it done and this host owes no answer on its marker (a claim
+of this host's that carries no answer yet, which the host writes from its
+outcome record, or markers that did not read), and once it leaves the
+repository's label scope (under `only_labeled`), when the tick
 no longer reads it. Only a merge no tick of this host saw within its
 first 7 days gets no follow-up. A tick that finds no owed list (the first
 after an upgrade, or after the dispatch state was lost) looks back to the

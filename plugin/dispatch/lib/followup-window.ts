@@ -12,15 +12,15 @@
  * owed list, under `followup:owed:<repository>` in the dispatch state's
  * kept reads, with its merge time; the next tick lists it beside the
  * window's merges and reads its markers on the forge. A merge leaves the
- * list once a tick plans it done and its marker carries that answer, or
- * once it leaves the repository's label scope (under `only_labeled`), when
- * the tick no longer reads it. So only a merge no tick of this host
- * saw within its first 7 days gets no follow-up.
+ * list once a tick plans it done and this host owes no answer on its
+ * marker (`owesAnswer`), or once it leaves the repository's label scope
+ * (under `only_labeled`), when the tick no longer reads it. So only a merge
+ * no tick of this host saw within its first 7 days gets no follow-up.
  *
  * The list is kept state, but losing it never loses a follow-up: a tick
  * that finds no list (the first after an upgrade, or after the state was
- * lost) looks back to the stage's start, and keeps
- * the list from what it plans then.
+ * lost) looks back to the stage's start, and keeps the list from what it
+ * plans then.
  */
 import { CLOSED_WORK_MS } from "../../shared/closed-work.ts";
 import { isRecord } from "../../shared/guards.ts";
@@ -101,19 +101,22 @@ export function inWindow(
 }
 
 /**
- * Whether a merge's follow-up is done on its marker itself: its one trusted
- * marker carries the answer `done` (a person's run marked done, or a tick's
- * answer written on it). This host's own outcome record saying done is not
- * enough: until the answer is on the marker, another host reads the claim
- * as unanswered, so the merge stays in view and its answer is written.
+ * Whether this host still owes an answer on a merge it planned done: one of
+ * its trusted markers is a tick's claim with no answer yet, which this
+ * host's settle writes from its outcome record (`shared-launches.ts`), or
+ * its markers do not read. Until that answer is on the marker, another host
+ * reads the claim as unanswered, so the merge stays in view and its answer
+ * is written. A marker that already carries an answer (done, or a failed
+ * one an earlier settle wrote) is never answered again, so a merge whose
+ * markers all carry one owes nothing more.
  */
-function answeredDone(pr: MarkedPr): boolean {
-  if ("unreadable" in pr.markers) return false;
-  const trusted = pr.markers.filter((marker) => marker.trusted);
-  const run = trusted.length === 1 ? trusted[0]?.run : undefined;
-  return (
-    (run?.kind === "manual" && run.done) ||
-    (run?.kind === "tick" && run.outcome === "done")
+function owesAnswer(pr: MarkedPr): boolean {
+  if ("unreadable" in pr.markers) return true;
+  return pr.markers.some(
+    (marker) =>
+      marker.trusted &&
+      (marker.run.kind === "unreadable" ||
+        (marker.run.kind === "tick" && marker.run.outcome === undefined)),
   );
 }
 
@@ -121,7 +124,7 @@ function answeredDone(pr: MarkedPr): boolean {
  * Keep the merges of `slug` a tick planned other than done as its owed
  * list: `merged` the merges it read whole, `quiet` its report's quiet rows,
  * where a done follow-up is `followup-done`. A merge planned done stays owed
- * until its marker carries the answer (`answeredDone`).
+ * while this host still owes the answer on its marker (`owesAnswer`).
  */
 export function keepOwedFollowups(
   slug: string,
@@ -134,7 +137,7 @@ export function keepOwedFollowups(
   );
   const merges: Record<string, string> = {};
   for (const pr of merged)
-    if (!done.has(`PR #${pr.number}`) || !answeredDone(pr))
+    if (!done.has(`PR #${pr.number}`) || owesAnswer(pr))
       merges[String(pr.number)] = pr.mergedAt;
   store.set(keyOf(slug), { v: 1, merges } satisfies OwedList);
 }

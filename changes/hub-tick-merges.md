@@ -14,9 +14,10 @@ release: minor
   planned, on the board and behind its claim past the 7 days: each tick
   keeps the merges it planned other than done in an owed list in the
   dispatch state, and the next tick lists those beside the window's merges
-  and reads their markers on the forge. A merge leaves that list once its
-  marker carries the done answer, or once it leaves the repository's label
-  scope under `only_labeled`. Only a merge no tick of the host
+  and reads their markers on the forge. A merge leaves that list once a
+  tick plans it done and the host owes no answer on its marker (the answer
+  the host writes there from its own record of the run), or once it leaves
+  the repository's label scope under `only_labeled`. Only a merge no tick of the host
   saw within 7 days of merging gets no follow-up, such as one merged while
   the host was down longer than that. The first tick after the upgrade
   still looks back to the stage's start, so no follow-up owed today is

@@ -2084,9 +2084,9 @@ where the repository names none and the host runs the stage). The window
 looks back 7 days, from the follow-up stage's start where that is later,
 and keeps in view every merge from before it whose follow-up the host
 has seen and still owes (wanted and not started, running, failed, waiting
-or held), until a run plans it done and its marker carries that answer, or
-it leaves the repository's label scope under `only_labeled`; a merge no run of the host saw within
-7 days of merging gets no follow-up. A run that holds no list of owed
+or held), until a run plans it done and the host owes no answer on its
+marker, or it leaves the repository's label scope under `only_labeled`; a
+merge no run of the host saw within 7 days of merging gets no follow-up. A run that holds no list of owed
 merges, the first after an upgrade among them, looks back to the stage's
 start. That start (`followup_since`) is the machine's, not the repository's:
 `jig dispatch --followup-since <date>` sets it, and otherwise each run keeps
