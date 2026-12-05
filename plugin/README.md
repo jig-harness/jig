@@ -7,8 +7,9 @@ copies diverge, and every agent tool on every machine needs its own setup step
 before a new working copy can use them.
 
 Jig ships its skills as one installable **plugin**. You install it **once per
-machine** in Claude Code, Codex or
-[Antigravity CLI for interactive sessions](#antigravity-cli).
+machine user** in Claude Code or Codex. [Antigravity CLI](#antigravity-cli) converts
+the plugin's skills for interactive sessions; for contested findings, it uses
+the installed arbiter rubric rather than the Claude Code review agent.
 The skills are then available in new repositories, workspaces and
 [worktrees](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md) you open
 with that tool. Each repository keeps only its own values (its gate command,

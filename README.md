@@ -84,7 +84,7 @@ Every term of art in this repository has a plain definition in
 | [profiles/](profiles/) | Module compositions: Solo/Lite, Team/Standard, Regulated/Strict |
 | [adoption/](adoption/) | Greenfield and brownfield adoption paths |
 | [seeds/](seeds/) | Imported source material, kept as-imported for provenance |
-| [plugin/](plugin/README.md) | The `jig` plugin bundles skills and the `review-arbiter` agent. Install it in Claude Code, Codex or [Antigravity CLI for interactive sessions](plugin/README.md#antigravity-cli). Skills include the pull-request drive loop, issue pickup, review and conflict resolution, and the [repository audit](plugin/skills/audit/README.md). See the [recommended third-party skills](plugin/RECOMMENDED-SKILLS.md). |
+| [plugin/](plugin/README.md) | The `jig` plugin bundles skills and the `review-arbiter` agent. Install it in Claude Code or Codex; [Antigravity CLI supports its converted skills in interactive sessions](plugin/README.md#antigravity-cli), while contested findings use the installed arbiter rubric. Skills include the pull-request drive loop, issue pickup, review and conflict resolution, and the [repository audit](plugin/skills/audit/README.md). See the [recommended third-party skills](plugin/RECOMMENDED-SKILLS.md). |
 | [tools/](tools/README.md) | Runnable development tools |
 | [website/](website/) | The jig-harness.dev site, rendered from this repository's documents at build time |
 

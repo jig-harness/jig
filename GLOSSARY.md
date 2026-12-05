@@ -2217,8 +2217,12 @@ make, use the entry's term instead.
 
 - **Plugin** — an installable bundle of skills and other agent extensions
   that an agent tool loads in every session. Jig ships its skills and
-  its review agent as one plugin you install once per machine in Claude Code,
-  Codex or [Antigravity CLI for interactive sessions](plugin/README.md#antigravity-cli).
+  its review agent as one plugin you install once per machine user in Claude Code
+  or Codex. [Antigravity CLI](plugin/README.md#antigravity-cli) converts the
+  skills for interactive sessions; contested findings use the installed arbiter
+  rubric because its review agent is Claude Code-specific.
+- **Command-line interface (CLI)** — a program operated by typing commands in
+  a terminal rather than using a graphical interface.
 - **Turn budget** — the number of agentic turns (API round-trips: one request
   to the model and its reply, which may hold several content blocks) an agent
   runtime allows one prompt before it aborts the session outright, with no
