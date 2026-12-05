@@ -691,12 +691,21 @@ export function unreadText(
 ): string | null {
   const unread = refusedRepos(line);
   if (unread.length === 0) return null;
-  const each = unread.map((r) =>
+  const full = unread.filter((r) => r.partial !== true);
+  const partial = unread.filter((r) => r.partial === true);
+  const each = full.map((r) =>
     r.readAt === null
       ? `${r.repo}, never read`
       : `${r.repo}, as of ${clock(Date.parse(r.readAt), timeZone)}`,
   );
-  return `${plural(unread.length, "repository", "repositories")} not read: ${each.join("; ")}.`;
+  return [
+    ...(full.length === 0
+      ? []
+      : [
+          `${plural(full.length, "repository", "repositories")} not read: ${each.join("; ")}.`,
+        ]),
+    ...partial.map((r) => `${r.repo}: ${r.refused}`),
+  ].join(" ");
 }
 
 /** Board reads that could hide a person action, in the same words as Merge. */

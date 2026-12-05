@@ -40,6 +40,7 @@
  * address from the environment cannot aim a post at the machine's network.
  */
 import { failed, ok, type Outcome } from "../outcome.ts";
+import { errnoCode } from "../errors.ts";
 import { currentMs, isoFromMs } from "../time.ts";
 import {
   type BudgetGovernor,
@@ -95,6 +96,7 @@ interface HttpExchange<T> {
   address(raw: string): Outcome<URL, "invalid">;
   read(response: Response, tookMs: number): Promise<HttpResult<T>>;
   budgetAddress: string;
+  unansweredScope?: string;
 }
 
 export type HttpResult<T> =
@@ -112,14 +114,18 @@ function unsent(failure: OutboundFailure): HttpResult<never> {
 const UNNAMED_WAIT = { floorMs: 60_000, capMs: 15 * 60_000 };
 
 const governors = new Map<string, BudgetGovernor>();
+const nonblockingGovernors = new Map<string, BudgetGovernor>();
 
 /** The machine's budget record, in the database the ledger writes (a test's isolated one, `withLedgerPath`). */
-function machineGovernor(): BudgetGovernor {
+function machineGovernor(nonblocking: boolean): BudgetGovernor {
   const path = currentLedgerPath();
-  let governor = governors.get(path);
+  const cache = nonblocking ? nonblockingGovernors : governors;
+  let governor = cache.get(path);
   if (governor === undefined) {
-    governor = budgetGovernor(sqliteBudgetStore(path));
-    governors.set(path, governor);
+    governor = budgetGovernor(
+      sqliteBudgetStore(path, nonblocking ? 0 : undefined),
+    );
+    cache.set(path, governor);
   }
   return governor;
 }
@@ -250,13 +256,30 @@ function admitted(
   governor: BudgetGovernor,
   key: string,
   request: HttpRequest,
+  nonblocking: boolean,
 ): { held: OutboundFailure } | { at: number } {
   try {
     return {
-      at: governor.admit(request.system, key, { windows: [], reserve: null }),
+      at: governor.admit(request.system, key, {
+        windows: [],
+        reserve: null,
+        ...(nonblocking ? { nonblocking } : {}),
+      }),
     };
   } catch (error) {
-    if (!isRateLimited(error)) return { at: currentMs() };
+    if (!isRateLimited(error)) {
+      if (
+        nonblocking &&
+        /^SQLITE_(BUSY|LOCKED)(_|$)/.test(errnoCode(error) ?? "")
+      )
+        return {
+          held: outboundFailure(
+            "unreachable",
+            `${request.destination} was not asked because the local request budget was busy`,
+          ),
+        };
+      return { at: currentMs() };
+    }
     return {
       held: outboundFailure(
         "rate-limited",
@@ -311,9 +334,10 @@ async function sendOnce<T>(
 ): Promise<HttpResult<T>> {
   const refused = notSendable(request, exchange.address);
   if (refused !== null) return unsent(refused);
-  const governor = request.governor ?? machineGovernor();
+  const nonblocking = exchange.unansweredScope !== undefined;
+  const governor = request.governor ?? machineGovernor(nonblocking);
   const key = credentialKey(request.system, exchange.budgetAddress);
-  const admission = admitted(governor, key, request);
+  const admission = admitted(governor, key, request, nonblocking);
   if ("held" in admission) {
     record(request, key, 0, 0, admission.held);
     return unsent(admission.held);
@@ -428,6 +452,7 @@ export function sendServiceHttp<T>(
   request: HttpRequest,
   origin: URL,
   verify: (response: Response) => Promise<HttpResult<T>>,
+  unansweredScope?: string,
 ): Promise<HttpResult<T>> {
   return exchangeHttp(request, {
     address: (raw) => {
@@ -441,6 +466,7 @@ export function sendServiceHttp<T>(
         : failed("invalid", "it differs from the configured service origin");
     },
     budgetAddress: origin.origin,
+    ...(unansweredScope === undefined ? {} : { unansweredScope }),
     async read(response, tookMs) {
       const verified = await verify(response);
       if (!verified.ok) return verified;
@@ -463,8 +489,13 @@ async function exchangeHttp<T>(
   );
   try {
     return await guarded<HttpResult<T>>(
-      // The hold is the destination's, whatever name a caller gives it.
-      credentialKey(request.system, exchange.budgetAddress),
+      // Independent reads within a service can hold separately while sharing its budget.
+      credentialKey(
+        request.system,
+        exchange.unansweredScope === undefined
+          ? exchange.budgetAddress
+          : JSON.stringify([exchange.budgetAddress, exchange.unansweredScope]),
+      ),
       () => sendOnce(request, exchange, deadline, signal, timeoutMs),
       (answer) => (answer.ok ? null : answer.failure),
       (held) => unsent(held),

@@ -376,6 +376,53 @@ describe("the driver's closing report", () => {
     }
   });
 
+  test("a quota park on a refused sign-in asks a person to sign the account in, not the line to wait out a reset", () => {
+    const refused: DriveState = {
+      ...freshState(42),
+      quotaPark: {
+        vendor: "claude",
+        window: "unauthorized",
+        resetAt: null,
+        at: "2026-11-02T10:00:00Z",
+      },
+    };
+    const report = composeDriverReport({
+      pr: "42",
+      code: DRIVE_EXIT.QUOTA_PARKED,
+      state: refused,
+      round: null,
+    });
+    expect(checkClosingReport(report)).toEqual([]);
+    expect(report.concluded).toContain(
+      "claude's refused sign-in or credential",
+    );
+    expect(report.concluded).not.toContain("resets");
+    expect(report.cause).toBe("needs-person");
+    expect(report.suggested_next?.owner).toBe("person");
+    expect(report.suggested_next?.act).toBe("Do");
+    expect(report.suggested_next?.step).toContain("Sign the account in again");
+    // A usage-limit park keeps the registry's default: the line waits out
+    // the reset.
+    const usage: DriveState = {
+      ...freshState(42),
+      quotaPark: {
+        vendor: "claude",
+        window: "7d",
+        resetAt: "2026-11-04T10:00:00Z",
+        at: "2026-11-02T10:00:00Z",
+      },
+    };
+    const usageReport = composeDriverReport({
+      pr: "42",
+      code: DRIVE_EXIT.QUOTA_PARKED,
+      state: usage,
+      round: null,
+    });
+    expect(usageReport.cause).toBe("usage-limit");
+    expect(usageReport.suggested_next?.owner).toBe("line");
+    expect(usageReport.concluded).toContain("7d-window usage limit");
+  });
+
   test("redacts what the stop and the round name before measuring them", () => {
     const report = composeDriverReport({
       pr: "42",

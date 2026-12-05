@@ -1,11 +1,20 @@
 import { expect, test } from "bun:test";
+import { Database } from "bun:sqlite";
 import { Buffer } from "node:buffer";
 import { createHash, generateKeyPairSync, sign } from "node:crypto";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import {
   budgetGovernor,
   memoryBudgetStore,
 } from "../../../shared/outbound/budget.ts";
-import { withLedgerWriter } from "../../../shared/outbound/ledger.ts";
+import {
+  withLedgerPath,
+  withLedgerWriter,
+} from "../../../shared/outbound/ledger.ts";
+import { BUDGET_MIGRATIONS } from "../../../shared/outbound/schema.ts";
+import { closeDatabase, openDatabase } from "../../../shared/records/db.ts";
 import {
   KEY_HEADER,
   NONCE_HEADER,
@@ -138,3 +147,44 @@ test("a request carrying a credential needs a pin and a protected origin", async
     ).toMatchObject({ ok: false, failure: { code: "invalid" } });
   }
 });
+
+test("a dispatch read gives up promptly when its local budget is locked", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "hub-read-budget-"));
+  const path = join(dir, "budget.sqlite");
+  const initialized = openDatabase({ path, migrations: BUDGET_MIGRATIONS });
+  if (!initialized.ok) throw new Error(initialized.failure.reason);
+  const writer = new Database(path);
+  writer.run("BEGIN IMMEDIATE");
+  try {
+    let sent = false;
+    const began = performance.now();
+    const result = await withLedgerPath(path, () =>
+      callHub(
+        target,
+        "read",
+        {},
+        {
+          readRepository: "example/repo",
+          timeoutMs: 50,
+          fetchImpl: (() => {
+            sent = true;
+            throw new Error("this request should be refused before sending");
+          }) as unknown as typeof fetch,
+        },
+      ),
+    );
+    expect(performance.now() - began).toBeLessThan(500);
+    expect(sent).toBe(false);
+    expect(result).toMatchObject({
+      ok: false,
+      failure: {
+        code: "unreachable",
+        reason: expect.stringContaining("local request budget was busy"),
+      },
+    });
+  } finally {
+    writer.close();
+    closeDatabase(path);
+    rmSync(dir, { recursive: true, force: true });
+  }
+}, 15_000);

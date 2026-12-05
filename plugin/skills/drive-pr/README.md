@@ -745,7 +745,9 @@ held fixes. Validate, commit and push them, then re-arm in that tree. Other
 runtimes follow the same foreground completion rule. Codex's default Linux
 sandbox ends the processes a tool call started when the call returns, so as
 a conservative policy the foreground wait refuses to launch there, and a pass runs a long step through Codex's own command
-session instead.
+session instead. If foreground wait cannot record a started command, it
+cancels the command and checks that its process tree stopped. A reused process
+number does not count as evidence that the earlier launch is running.
 
 The same holds for other work nobody pushed: a pass that ended its turn after
 committing or after editing and still exited `0`, or a drive armed over
@@ -790,7 +792,15 @@ mechanical state rather than on anyone's judgement:
   fingerprint names a credential, not the account behind it. After the
   reset any account may re-arm; if the reset time was never known and you
   know the limit has lifted, add `--window-reopened`. Only a person passes it:
-  the skill forbids an agent to, as it does for `clear-lease`.
+  the skill forbids an agent to, as it does for `clear-lease`. A pass whose
+  account's sign-in was refused as it started (a review pass, or a conflict
+  or CI repair pass, which is then not charged to its repair budget) parks
+  the same way; its park names the refused sign-in, and any account may
+  re-arm once that account is signed in again.
+  If a provider account runs out of credit during a review, CI repair, or
+  conflict-resolution pass, the dispatcher parks that account and reports
+  the credit problem. It can re-arm the drive on another eligible account
+  or use the original account once its park lifts.
 - **Round budget spent ([`MAX_ROUNDS`](../../protocol/drive-exits.md)).** Read the handoff file for what keeps the review
   open first. A re-arm with `--rearm-budget` grants one more round budget:
   `drive.max_rounds` (or `--max-rounds`) more distinct heads, counting the

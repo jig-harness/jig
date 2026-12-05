@@ -1,4 +1,4 @@
-import { ok, type Outcome } from "../../shared/outcome.ts";
+import { failed, ok, type Outcome } from "../../shared/outcome.ts";
 import {
   FAILURE_CLASSES,
   type FailureClass,
@@ -17,7 +17,7 @@ import {
 import type { HubPorts } from "./ports.ts";
 import { codedResponse } from "./routes.ts";
 import type { HubResponse } from "./serving.ts";
-import type { UnitContext } from "./unit.ts";
+import { runUnit, type UnitContext } from "./unit.ts";
 import { linearIssueId } from "./world-facts.ts";
 import {
   githubIssueTarget,
@@ -37,7 +37,8 @@ import { stepWorldInventory } from "./world-inventory.ts";
 const MINUTE_MS = 60_000;
 const READS_PER_MINUTE = 30;
 const MAX_TARGETS = 50;
-const POLL_MS = 25;
+const REFRESH_MS = 1_000;
+const REPLY_MARGIN_MS = 100;
 
 interface ReadTarget {
   readonly partition: string;
@@ -187,12 +188,18 @@ async function readQueue(
   }
 }
 
-export function hostWorldReader(ports: ReadPorts, reader: WorldReader) {
+export function hostWorldReader(
+  ports: ReadPorts,
+  reader: WorldReader,
+  storageUnavailable?: (thrown: unknown) => boolean,
+) {
   async function one(
     context: UnitContext,
     host: string,
     target: ReadTarget,
     notOlderThan: number,
+    activeNotOlderThan: number,
+    refreshUntil: number,
   ): Promise<Outcome<ReadResult>> {
     const { partition } = target;
     const load = (unit: UnitContext) =>
@@ -213,92 +220,110 @@ export function hostWorldReader(ports: ReadPorts, reader: WorldReader) {
         : current;
     };
     const fresh = (held: HeldTarget | undefined) =>
-      held?.confirmedAt != null && held.confirmedAt >= notOlderThan;
+      held?.confirmedAt != null &&
+      held.confirmedAt >=
+        (target.kind === "pull" ? activeNotOlderThan : notOlderThan);
     const first = await load(context);
     if (!first.ok) return first;
     const held = first.value[0];
     if (pullReadHold(held) !== null || fresh(held)) return ok(copied(held));
+
+    const stale = () =>
+      ok({ ...copied(held), ...refreshFailed({ code: "unreachable" }) });
+    if (ports.clock.now() >= refreshUntil) return stale();
+    const owner = await ports.storage.run(
+      context,
+      partition,
+      readInFlightRead,
+      {
+        target: target.target,
+      },
+    );
+    if (!owner.ok) return owner;
+    if (owner.value !== null && owner.value.deadlineAt > ports.clock.now())
+      return stale();
+
+    const refresh = async (unit: UnitContext): Promise<Outcome<ReadResult>> => {
+      const current = await load(unit);
+      if (!current.ok) return current;
+      const latest = current.value[0];
+      if (pullReadHold(latest) !== null || fresh(latest))
+        return ok<ReadResult>(copied(latest));
+
+      const at = ports.clock.now();
+      const count = await ports.storage.run(
+        unit,
+        hostPartition(host),
+        takeWorldRate,
+        {
+          key: "read-through",
+          windowAt: Math.floor(at / MINUTE_MS) * MINUTE_MS,
+          cap: READS_PER_MINUTE,
+        },
+      );
+      if (!count.ok) return count;
+      if (!count.value.taken)
+        return ok<ReadResult>({
+          ...copied(latest),
+          ...refreshFailed({ code: "rate-limited" }),
+        });
+      if (target.inventory && target.queue !== undefined) {
+        const inventory = await readQueue(ports, reader, unit, target.queue);
+        if (!inventory.ok) return inventory;
+        return currentCopy(unit, inventory.value);
+      }
+      const answer = await reader.read(unit, {
+        partition,
+        target: target.target,
+        kind: target.kind,
+        // A pull read is refreshed at the active bound, so it must also
+        // retrieve the active-only facts that bound promises to refresh.
+        active: target.kind === "pull" || (latest?.active ?? false),
+        ...(latest === undefined ? {} : { held: latest }),
+      });
+      if (!answer.ok) return currentCopy(unit, refreshFailed(answer.failure));
+      const saved = await persistWorldRead(
+        ports,
+        unit,
+        partition,
+        target.target,
+        answer.value.writes,
+        { at, swept: false },
+      );
+      if (!saved.ok) return saved;
+      drift(ports, unit, partition, saved.value.changed.length);
+      return currentCopy(unit);
+    };
 
     const attempt = await withWorldReadLease(
       ports,
       context,
       partition,
       target.target,
-      async (unit) => {
-        const current = await load(unit);
-        if (!current.ok) return current;
-        const latest = current.value[0];
-        if (pullReadHold(latest) !== null || fresh(latest))
-          return ok<ReadResult>(copied(latest));
-
-        const at = ports.clock.now();
-        const count = await ports.storage.run(
-          unit,
-          hostPartition(host),
-          takeWorldRate,
-          {
-            key: "read-through",
-            windowAt: Math.floor(at / MINUTE_MS) * MINUTE_MS,
-            cap: READS_PER_MINUTE,
+      async (lease) => {
+        const remaining =
+          Math.min(refreshUntil, lease.deadlineAt) - ports.clock.now();
+        if (remaining <= 0) return stale();
+        const refreshed = await runUnit(
+          ports,
+          { name: context.unit, timeoutMs: remaining, stop: lease.signal },
+          async (unit) => {
+            try {
+              return await refresh(unit);
+            } catch (thrown) {
+              if (storageUnavailable?.(thrown))
+                return failed("unavailable", String(thrown), thrown);
+              throw thrown;
+            }
           },
         );
-        if (!count.ok) return count;
-        if (!count.value.taken)
-          return ok<ReadResult>({
-            ...copied(latest),
-            ...refreshFailed({ code: "rate-limited" }),
-          });
-        if (target.inventory && target.queue !== undefined) {
-          const inventory = await readQueue(ports, reader, unit, target.queue);
-          if (!inventory.ok) return inventory;
-          return currentCopy(unit, inventory.value);
-        }
-        const answer = await reader.read(unit, {
-          partition,
-          target: target.target,
-          kind: target.kind,
-          active: latest?.active ?? false,
-          ...(latest === undefined ? {} : { held: latest }),
-        });
-        if (!answer.ok) return currentCopy(unit, refreshFailed(answer.failure));
-        const saved = await persistWorldRead(
-          ports,
-          unit,
-          partition,
-          target.target,
-          answer.value.writes,
-          { at, swept: false },
-        );
-        if (!saved.ok) return saved;
-        drift(ports, unit, partition, saved.value.changed.length);
-        return currentCopy(unit);
+        return !refreshed.ok && refreshed.failure.code === "deadline-passed"
+          ? stale()
+          : refreshed;
       },
     );
     if (!attempt.ok) return attempt;
-    if (attempt.value.taken) return ok(attempt.value.value);
-
-    // A competing request or job already owns the read. Observe its result
-    // without spending this host's allowance or reissuing the upstream read.
-    while (
-      !context.signal.aborted &&
-      ports.clock.now() + POLL_MS < context.deadlineAt
-    ) {
-      const owners = await ports.storage.run(
-        context,
-        partition,
-        readInFlightRead,
-        { target: target.target },
-      );
-      if (!owners.ok) return owners;
-      if (owners.value === null || owners.value.deadlineAt <= ports.clock.now())
-        break;
-      await new Promise<void>((resume) => setTimeout(resume, POLL_MS));
-    }
-    const current = await currentCopy(context);
-    if (!current.ok) return current;
-    return fresh(current.value.copy ?? undefined)
-      ? current
-      : ok({ ...current.value, ...refreshFailed({ code: "unreachable" }) });
+    return attempt.value.taken ? ok(attempt.value.value) : stale();
   }
 
   return async (
@@ -306,19 +331,22 @@ export function hostWorldReader(ports: ReadPorts, reader: WorldReader) {
     auth: Authorized,
     body: Record<string, unknown>,
   ): Promise<Outcome<HubResponse>> => {
-    const { targets, notOlderThan } = body;
+    const { targets, notOlderThan, activeNotOlderThan = notOlderThan } = body;
     if (
       !Array.isArray(targets) ||
       targets.length > MAX_TARGETS ||
       typeof notOlderThan !== "number" ||
       !Number.isSafeInteger(notOlderThan) ||
-      notOlderThan < 0
+      notOlderThan < 0 ||
+      typeof activeNotOlderThan !== "number" ||
+      !Number.isSafeInteger(activeNotOlderThan) ||
+      activeNotOlderThan < notOlderThan
     ) {
       return ok(
         codedResponse(
           400,
           "invalid-read",
-          "read requires up to 50 targets and a confirmation time in epoch milliseconds",
+          "read requires up to 50 targets and confirmation times in epoch milliseconds, with the active bound at least as recent as the default",
         ),
       );
     }
@@ -343,9 +371,22 @@ export function hostWorldReader(ports: ReadPorts, reader: WorldReader) {
         );
       parsed.push(target);
     }
+    const refreshUntil = Math.min(
+      context.deadlineAt - REPLY_MARGIN_MS,
+      ports.clock.now() + REFRESH_MS,
+    );
     return readResponse(
       await Promise.all(
-        parsed.map((target) => one(context, auth.host, target, notOlderThan)),
+        parsed.map((target) =>
+          one(
+            context,
+            auth.host,
+            target,
+            notOlderThan,
+            activeNotOlderThan,
+            refreshUntil,
+          ),
+        ),
       ),
     );
   };

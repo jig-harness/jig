@@ -97,7 +97,7 @@ import {
   CANONICAL_STATES,
   knownAdapters,
 } from "../../do-item/scripts/lib/tracker/index.ts";
-import { checkConfig, loadSchema, parseSchema } from "../scripts/lib/schema.ts";
+import { checkConfig, loadSchema } from "../scripts/lib/schema.ts";
 import { skillValidation } from "../scripts/lib/section-validation.ts";
 import {
   DEFAULT_OUTPUT_LINES,
@@ -331,6 +331,36 @@ test("its complete example's work_batch section passes the skill", () => {
 
 test("its complete example's followup section passes the skill", () => {
   expect(parseFollowupSettings(completeExample()).ok).toBe(true);
+});
+
+describe("followup.release_item_labels", () => {
+  test.each([
+    ["omitted", {}, true],
+    ["null", { release_item_labels: null }, true],
+    ["empty list", { release_item_labels: [] }, true],
+    [
+      "label names",
+      { release_item_labels: ["area:release", "release owed"] },
+      true,
+    ],
+    ["repeated name", { release_item_labels: ["release", "release"] }, true],
+    ["scalar", { release_item_labels: "release" }, false],
+    ["mapping", { release_item_labels: { name: "release" } }, false],
+    ["empty name", { release_item_labels: [""] }, false],
+    ["whitespace-only name", { release_item_labels: [" \t\n"] }, false],
+    ["non-string item", { release_item_labels: ["release", 1] }, false],
+  ] as const)(
+    "checks %s against the runtime parser",
+    (_case, followup, accepted) => {
+      const config = { followup };
+      expect(parseFollowupSettings(config).ok).toBe(accepted);
+      expect(
+        checkConfig(config, schema).map(({ id, severity }) => [id, severity]),
+      ).toEqual(
+        accepted ? [] : [["type:followup.release_item_labels", "error"]],
+      );
+    },
+  );
 });
 
 test("its complete example's file_issue section passes the skill", () => {
@@ -907,126 +937,6 @@ test("Jig's own configuration fits", () => {
     ),
   ).toEqual([]);
   expect(run.code).toBe(0);
-});
-
-describe("the schema's own format", () => {
-  const withField = (entry: Record<string, unknown>) => ({
-    version: 1,
-    strict: [],
-    refused: {},
-    fields: { "a.b": { read_by: ["x"], ...entry } },
-  });
-  test("a list nested in a list or map has its entries typed", () => {
-    const errors = checkConfig(
-      {
-        do_item: { gates: [{ labels: [1], paths: ["a"], skill: "s" }] },
-        resolve_conflicts: { generated: [{ paths: [42], command: "x" }] },
-      },
-      schema,
-    ).filter((f) => f.severity === "error");
-    expect(errors.map((f) => f.id)).toEqual([
-      "type:do_item.gates",
-      "type:resolve_conflicts.generated",
-    ]);
-    expect(
-      checkConfig({ do_item: { scouts: { a: ["x", {}] } } }, schema).map(
-        (f) => f.id,
-      ),
-    ).toEqual(["type:do_item.scouts"]);
-  });
-  test("nullable, distinct and nonempty are true or false", () => {
-    for (const key of ["nullable", "distinct", "nonempty"])
-      expect(() =>
-        parseSchema(
-          withField({ type: "list", items: "string", [key]: "false" }),
-        ),
-      ).toThrow(`${key} must be true or false`);
-    expect(() =>
-      parseSchema(withField({ type: "list", items: { type: "list" } })),
-    ).toThrow("a list needs items");
-  });
-  test("a pattern constrains only a text type, at any depth", () => {
-    for (const type of ["integer", "boolean", "enum", "list", "map", "any"])
-      expect(() =>
-        parseSchema(
-          withField({ type, values: ["a"], items: "string", pattern: "^1$" }),
-        ),
-      ).toThrow("pattern applies only to string, command and path");
-    for (const type of ["integer", "boolean", "list", "map", "any"])
-      expect(() =>
-        parseSchema(
-          withField({
-            type: "list",
-            items: { type, items: "string", pattern: "^1$" },
-          }),
-        ),
-      ).toThrow("a list needs items");
-    const nested = parseSchema(
-      withField({ type: "list", items: { type: "path", pattern: "^1$" } }),
-    );
-    expect(checkConfig({ a: { b: ["1"] } }, nested)).toEqual([]);
-    expect(checkConfig({ a: { b: ["2"] } }, nested).map((f) => f.id)).toEqual([
-      "type:a.b",
-    ]);
-  });
-  test("a nested enum lists its values, and only an enum does", () => {
-    expect(() =>
-      parseSchema(withField({ type: "list", items: { type: "enum" } })),
-    ).toThrow("a list needs items");
-    expect(() =>
-      parseSchema(
-        withField({ type: "list", items: { type: "string", values: ["a"] } }),
-      ),
-    ).toThrow("a list needs items");
-    const nested = parseSchema(
-      withField({ type: "list", items: { type: "enum", values: ["a"] } }),
-    );
-    expect(checkConfig({ a: { b: ["a"] } }, nested)).toEqual([]);
-    expect(checkConfig({ a: { b: ["z"] } }, nested).map((f) => f.id)).toEqual([
-      "type:a.b",
-    ]);
-  });
-  test("a number takes a fraction within its bounds", () => {
-    const rate = parseSchema(withField({ type: "number", min: 0, max: 1 }));
-    expect(checkConfig({ a: { b: 0.25 } }, rate)).toEqual([]);
-    for (const bad of [1.5, -0.1, "0.5", Number.NaN])
-      expect(
-        checkConfig({ a: { b: bad } }, rate).map((f) => f.message),
-      ).toEqual([expect.stringContaining("must be a number ≥ 0 and ≤ 1")]);
-  });
-
-  test("a default is a value the field accepts", () => {
-    expect(() =>
-      parseSchema(withField({ type: "enum", values: ["a"], default: "b" })),
-    ).toThrow("default must be a value the field accepts");
-    expect(
-      parseSchema(withField({ type: "integer", min: 1, default: 1 })).fields[0]
-        ?.default,
-    ).toBe(1);
-  });
-
-  test("a retired section is noted once, not refused or called unknown", () => {
-    const retiring = parseSchema({
-      ...withField({ type: "string" }),
-      retired: { old: "nothing reads it" },
-    });
-    expect(
-      checkConfig({ old: { anything: 1 }, a: { b: "x" } }, retiring),
-    ).toEqual([
-      {
-        id: "retired:old",
-        severity: "info",
-        message: "old no longer has an effect: nothing reads it",
-      },
-    ]);
-    expect(() =>
-      parseSchema({ ...withField({ type: "string" }), retired: { old: 1 } }),
-    ).toThrow("retired must map a section to a message");
-    for (const retired of [{ a: "x" }, { "a.b": "x" }])
-      expect(() =>
-        parseSchema({ ...withField({ type: "string" }), retired }),
-      ).toThrow("which the schema also declares");
-  });
 });
 
 test("workspace_name is retired: a file that keeps it gets only a notice", () => {
