@@ -212,10 +212,13 @@ export function hubWorldView(
     }
     return lookup(slug.toLowerCase());
   };
-  // The open pulls and the window's merges: one round, asked together.
+  // The open pulls and the window's merges: one round, asked together. The
+  // window is the tick's own, counted from `tickMs`: one counted from the
+  // time of asking would leave an owed merge at its edge unasked and unlisted.
   async function startPulls(
     name: string,
     since: string | null,
+    tickMs: number,
   ): Promise<HubCopies | null> {
     const repo = await repository(name);
     if (repo === null) return null;
@@ -228,16 +231,16 @@ export function hubWorldView(
             hub,
             name,
             repo.held,
-            followupWindow(repo.slug, since, now),
+            followupWindow(repo.slug, since, tickMs),
           ),
     ]);
     return { pulls: open, merges };
   }
-  const pullCopies = (slug: string, since: string | null) => {
+  const pullCopies = (slug: string, since: string | null, tickMs: number) => {
     const name = slug.toLowerCase();
     let read = pulls.get(name);
     if (read === undefined) {
-      read = startPulls(name, since);
+      read = startPulls(name, since, tickMs);
       pulls.set(name, read);
     }
     return read;
@@ -290,7 +293,9 @@ export function hubWorldView(
         direct.gatherQueues(opened, context),
         ...(own === undefined
           ? []
-          : opened.map((one) => pullCopies(one.repo.slug, followupStart(one)))),
+          : opened.map((one) =>
+              pullCopies(one.repo.slug, followupStart(one), context.nowMs),
+            )),
       ]);
     },
     tracker: (request) => direct.tracker(request),
@@ -302,6 +307,7 @@ export function hubWorldView(
           request.section.followupCommand === null
             ? null
             : request.report.followupSince,
+          request.nowMs,
         ),
         loginOf(own.reads),
       ]);
