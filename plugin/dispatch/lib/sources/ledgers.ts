@@ -112,7 +112,7 @@
  * (`dispatch.adopt`, `adopt.ts`), whatever the labels. No state label is
  * read here.
  */
-import { ok } from "../../../shared/outcome.ts";
+import { failed, ok } from "../../../shared/outcome.ts";
 import { verifyGitHubListing } from "../../../shared/trusted-authors.ts";
 import { observeHubPull } from "../../../hub/host/report.ts";
 import { stallThresholdMs } from "../../../skills/drive-pr/scripts/lib/doctor.ts";
@@ -145,7 +145,7 @@ export type { Admit } from "./base-heads.ts";
 import { ended, passedBefore, type TickBound } from "./bounded.ts";
 import type { LabelConfig } from "../labels.ts";
 import { classifyRearm } from "../rearm-binding.ts";
-import type { Listing } from "../tick-comments.ts";
+import { isSharedRecordComment, type Listing } from "../tick-comments.ts";
 import { minutesBetween } from "../text.ts";
 import {
   answeredParkClass,
@@ -936,9 +936,12 @@ export async function readDrives(
       comments ??
       (async (pr) => {
         const listing = await listComments({ repo: slug, number: pr });
-        return listing.ok
-          ? ok(await verifyGitHubListing(slug, listing.value, login))
-          : listing;
+        if (!listing.ok) return listing;
+        return checkedCoordinationListing(
+          slug,
+          pr,
+          await verifyGitHubListing(slug, listing.value, login),
+        );
       }),
     reviewerFailures: reviewer?.policy ?? reviewerFailurePolicy({}),
     ...(reviewer === undefined ? {} : { cwd: reviewer.cwd }),
@@ -951,4 +954,25 @@ export async function readDrives(
     if (drive !== null) out.push(drive);
   }
   return out;
+}
+
+/** Refuse a fresh launch read when a coordination record's author cannot be trusted. */
+export function checkedCoordinationListing(
+  slug: string,
+  pr: number,
+  listing: unknown[],
+): Listing {
+  if (
+    listing.some(
+      (comment) =>
+        isSharedRecordComment(comment, slug, pr) &&
+        (comment as { authorRepositoryWriter?: unknown })
+          .authorRepositoryWriter === null,
+    )
+  )
+    return failed(
+      "unreadable",
+      "a coordination record author's repository permission could not be verified",
+    );
+  return ok(listing);
 }
