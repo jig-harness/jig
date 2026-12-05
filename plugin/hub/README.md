@@ -3,7 +3,7 @@
 **What problem this solves.** Several machines that dispatch the same
 repositories each read the forge and the tracker for themselves, and none
 sees what the others are doing. The [hub](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md) is an optional
-service they enroll in. It receives each host's reports for a shared view
+service they [enroll in](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md#hub-enrollment). It receives each host's reports for a shared view
 of their work. Each host can dispatch directly when its hub is unavailable.
 The design is
 [design/control-plane.md](https://github.com/jig-harness/jig/blob/main/design/control-plane.md).
@@ -143,9 +143,9 @@ When nothing moved, the hub holds the call for `holdMs` (at most 55,000,
 the default), then answers with no change and the same cursor. Give the
 call a deadline of 60 seconds. A host holds at most 32 calls at once, one
 for its scope and one per running drive pass; the next is refused with 429
-and `too-many-held-calls`. The watch credential the host received at
+and `too-many-held-calls`. The [watch credential](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md#watch-credential) the host received at
 enrollment may also call `changes`, within the host's scope, but holds at
-most 31 of the 32: one is kept for the host's own credential, so its scope
+most 31 of the 32: one is kept for the [host credential](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md#host-credential), so its scope
 call always fits beside 31 drive passes. Every other call refuses the watch
 credential. A call whose client disconnects frees its place at once.
 Answers are signed like every other host-protocol answer.
@@ -172,7 +172,7 @@ release is never sent one.
 ## Enrolling a dispatcher
 
 On the hub, run `jig hub status` as its OS user and give the joining
-operator the displayed fingerprint over a trusted channel. The dispatcher
+operator the displayed [hub identity fingerprint](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md#pinned-hub-identity) over a trusted channel. The dispatcher
 host runs `jig hub join https://hub.example.net --fingerprint FINGERPRINT`.
 For a remote host, set up a private HTTPS front that forwards `/v1/`
 to the process adapter's loopback HTTP listener. Keep that front
@@ -188,7 +188,7 @@ calling address and requested scope, then enter the fingerprint displayed
 on the joining host to approve it.
 The approval grants the displayed repositories and tracker queues and is
 recorded in the audit trail. The waiting host receives its credentials,
-then saves the pinned address in its machine file.
+then saves the hub address and verified fingerprint in its machine file.
 
 `jig hub status` lists the host ID and its scope. Pass that ID to
 `jig hub revoke HOST` on the hub to end the host's access.
