@@ -75,6 +75,15 @@ describe("the credential command's program and search path", () => {
       expect(
         credentialLaunch(linkedProgram, { PATH: outside }, home, checkout),
       ).toMatchObject({ ok: false });
+
+      const trustedProgram = join(outside, "trusted-op");
+      writeFileSync(trustedProgram, "#!/bin/sh\necho trusted\n");
+      chmodSync(trustedProgram, 0o755);
+      const trustedLink = join(outside, "trusted-link");
+      symlinkSync(trustedProgram, trustedLink);
+      expect(
+        credentialLaunch(trustedLink, { PATH: outside }, home, checkout),
+      ).toMatchObject({ ok: true, value: { program: trustedProgram } });
     } finally {
       rmSync(root, { recursive: true, force: true });
     }

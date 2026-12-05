@@ -81,13 +81,19 @@ export function trustedSearchPath(
 ): string {
   return value
     .split(delimiter)
-    .filter(
-      (entry) =>
-        entry !== "" &&
-        isFullPath(entry) &&
-        !isInDirectory(entry, untrustedDirectory) &&
-        !isInUntrustedDirectory(entry, untrustedDirectory),
-    )
+    .flatMap((entry) => {
+      if (
+        entry === "" ||
+        !isFullPath(entry) ||
+        isInDirectory(entry, untrustedDirectory)
+      )
+        return [];
+      const canonical = canonicalPath(entry);
+      return canonical === null ||
+        isInUntrustedDirectory(canonical, untrustedDirectory)
+        ? []
+        : [canonical];
+    })
     .join(delimiter);
 }
 
@@ -138,26 +144,29 @@ export function credentialLaunch(
     );
   const trusted = trustedCommandEnv(env, untrustedDirectory);
   if (isFullPath(program)) {
-    if (isInUntrustedDirectory(program, untrustedDirectory))
+    const canonical = canonicalPath(program);
+    if (
+      canonical === null ||
+      isInUntrustedDirectory(canonical, untrustedDirectory)
+    )
       return failed(
         "unauthorized",
-        `the credential command ${program} resolves inside the launch checkout`,
+        `the credential command ${program} is not a readable target outside the launch checkout`,
       );
-    return ok({ cwd: home, program, env: trusted });
+    return ok({ cwd: home, program: canonical, env: trusted });
   }
   const found = Bun.which(program, {
     PATH: searchPathOf(trusted),
     cwd: home,
   });
+  const canonical = found === null ? null : canonicalPath(found);
   if (
-    found === null ||
-    !isFullPath(found) ||
-    isInDirectory(found, untrustedDirectory) ||
-    isInUntrustedDirectory(found, untrustedDirectory)
+    canonical === null ||
+    isInUntrustedDirectory(canonical, untrustedDirectory)
   )
     return failed(
       "unauthorized",
       `the credential command ${program} is not found on the absolute entries of its PATH`,
     );
-  return ok({ cwd: home, program: found, env: trusted });
+  return ok({ cwd: home, program: canonical, env: trusted });
 }
