@@ -360,9 +360,12 @@ function snapshotFromComments(
   comments: ForgeComment[] | string,
   selfLogin: string | null,
 ): LedgerSnapshot | string {
-  return typeof comments === "string"
-    ? `the comments could not be read (${comments})`
-    : snapshotFrom(comments, selfLogin);
+  if (typeof comments === "string")
+    return `the comments could not be read (${comments})`;
+  const snapshot = snapshotFrom(comments, selfLogin);
+  if (snapshot.unreadable.length > 0)
+    return `a ledger author permission could not be read (comment ids ${snapshot.unreadable.map((comment) => comment.id).join(", ")})`;
+  return snapshot;
 }
 
 /** The id of a comment just posted, or why the post failed. */
