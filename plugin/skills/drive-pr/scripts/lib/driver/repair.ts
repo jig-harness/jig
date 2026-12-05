@@ -154,6 +154,8 @@ export interface RepairCi {
  *
  * What it therefore does NOT get, stated rather than discovered later:
  *
+ *   - The result carries a refusal printed by the current provider pass.
+ *     Callers can park the drive after settling the repair and its mailbox.
  *   - NO USAGE-WALL HANDLING. A repair pass that dies on a subscription
  *     wall is an ordinary failed pass here, and the caller falls back to the
  *     stop it would have taken anyway. It does not park the drive. That is a
@@ -253,7 +255,9 @@ export async function runRepairPass(
   const session = prepared?.correlation.sessionId ?? null;
   // The before half of reading a refused sign-in, taken last before the
   // spawn as a review pass takes its own (`review-dispatch.ts`), and the
-  // account the pass bills, as it is spawned.
+  // account the pass bills, as it is spawned — attributing a wall to the
+  // credentials that started this pass, not a login that may replace them
+  // while it runs.
   const identity = resolveAccountIdentity(agent);
   const preexisting = snapshotQuotaSessions();
   const passStartedAt = Temporal.Now.instant();
@@ -338,6 +342,8 @@ export async function runRepairPass(
     dispatched: true,
     code: res.code,
     timedOut: res.timedOut,
+    providerWall: res.providerWall,
+    providerIdentity: identity,
     postPassMailboxExit:
       typeof mailboxAfterRepairPass === "number"
         ? mailboxAfterRepairPass

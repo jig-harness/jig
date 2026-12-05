@@ -164,6 +164,16 @@ compares their committed records instead of auditing each again
 | `scripts/score.ts` | The scoring checklist, the draft record (`--profile` to leave criteria beyond the target unexamined, `--declare` to record that profile as the team's choice, `--at <rev>` to score a commit while the checkout has changes), and `--check` of the criteria |
 | `scripts/record.ts` | `check`, `compare`, `summary`, `fill`, `merge`, `portfolio` and `apply-feedback` over records |
 
+## Release tracker labels
+
+Configuration fit checks `followup.release_item_labels` against the schema
+and the follow-up settings parser. Both accept omission, null or a list of
+nonblank label names, including an empty list. The tracker checks its label
+requirements when the dispatcher files the item. The maturity criteria and
+their probes assess post-merge obligations (M7), tracker practices (M9), and
+release verification (M16). Label names for the item are repository
+configuration and do not affect those scores.
+
 ## Changing it
 
 - A new configuration field goes into [config-schema.yaml](config-schema.yaml),

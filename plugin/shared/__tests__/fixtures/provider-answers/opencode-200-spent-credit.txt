@@ -1,0 +1,1 @@
+{"type":"error","error":{"type":"provider.quota","status":200,"message":"Insufficient energy for request. Required: 509, Available: 373","response":{"body":"{\"type\":\"error\",\"error\":{\"type\":\"billing_error\",\"code\":\"insufficient_quota\"}}"}}}

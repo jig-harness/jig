@@ -224,7 +224,7 @@ export async function dispatchReviewPass(
   | number
   | "continue"
   | {
-      passRes: Awaited<ReturnType<typeof run>>;
+      passRes: Awaited<ReturnType<typeof runRoundPass>>;
       passHandle: RunHandle | null;
       passStartTicks: number | undefined;
     }

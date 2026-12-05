@@ -328,6 +328,9 @@ export type RepairDispatch =
       code: number;
       /** The pass was killed at its deadline. */
       timedOut: boolean;
+      providerWall?: import("../quota/types.ts").QuotaBlock | null;
+      /** Account identity captured immediately before this repair pass spawned. */
+      providerIdentity?: import("../identity.ts").AccountIdentity;
       postPassMailboxExit: number | null;
     }
   | { dispatched: false; resumed: true }

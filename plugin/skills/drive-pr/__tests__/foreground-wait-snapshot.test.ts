@@ -13,6 +13,7 @@ import { join, resolve } from "node:path";
 import { processTable } from "../../../shared/process-table.ts";
 import {
   captureProcessTree,
+  identityTargetsGone,
   signalIdentityTargets,
 } from "../../../shared/process-tree.ts";
 import { byPlatform } from "../../../../lib/test-helpers/windows-skip.ts";
@@ -27,10 +28,11 @@ const SCRIPT = resolve(import.meta.dir, "../scripts/foreground-wait.ts");
 // Readiness, cancellation grace, and the command deadline are sequential.
 // Keep a margin for process startup, observations, and finally cleanup.
 const T = 240_000;
+const GRACE_MS = 1000;
 const PACING = {
   DRIVE_PR_FOREGROUND_WAIT_POLL_MS: "100",
   DRIVE_PR_FOREGROUND_WAIT_TRACK_MS: "200",
-  DRIVE_PR_FOREGROUND_WAIT_KILL_GRACE_MS: "1000",
+  DRIVE_PR_FOREGROUND_WAIT_KILL_GRACE_MS: String(GRACE_MS),
   // The gate waits behind several readiness observations, each of which may
   // take its full allowance under load. Leave enough budget for the complete
   // setup while still staying below this test's overall timeout.
@@ -79,6 +81,31 @@ describe("foreground-wait snapshot recovery", () => {
         path,
         restored,
       } = installSnapshotFailureFixture(cwd);
+      const posix =
+        byPlatform("only POSIX sends a cooperative TERM", {
+          windows: "false",
+          posix: "true",
+        }) === "true";
+      if (posix) {
+        writeFileSync(join(cwd, "bunfig.toml"), 'preload = ["./signals.ts"]\n');
+        writeFileSync(
+          join(cwd, "signals.ts"),
+          `
+          import { existsSync, readFileSync, writeFileSync } from "node:fs";
+          const kill = process.kill.bind(process);
+          let termed;
+          process.kill = (pid, signal) => {
+            if (existsSync("descendant.pid") && pid === Number(readFileSync("descendant.pid", "utf8"))) {
+              const now = Temporal.Now.instant().epochMilliseconds;
+              if (signal === "SIGTERM") termed ??= now;
+              if (signal === "SIGKILL" && termed !== undefined && !existsSync("grace-ms"))
+                writeFileSync("grace-ms", String(now - termed), { flag: "wx" });
+            }
+            return kill(pid, signal);
+          };
+        `,
+        );
+      }
       let descendant: number | null = null;
       let runner: number | null = null;
       let runnerIdentity: { pid: number; start: string } | undefined;
@@ -98,7 +125,7 @@ describe("foreground-wait snapshot recovery", () => {
             "--",
             ...bunCommand(
               childTree(
-                `process.on("SIGTERM",()=>{require("node:fs").writeFileSync("termed.marker","term");process.exit(0)});require("node:fs").writeFileSync("descendant.pid",String(process.pid));${busy}`,
+                `process.on("SIGTERM",()=>{require("node:fs").writeFileSync("termed.marker","term")});require("node:fs").writeFileSync("descendant.pid",String(process.pid));${busy}`,
               ),
             ),
           ),
@@ -122,6 +149,10 @@ describe("foreground-wait snapshot recovery", () => {
           10,
         );
         cleanupTargets = await capturedRunner(runner, [command, descendant]);
+        const descendantIdentity = cleanupTargets.find(
+          (target) => target.pid === descendant,
+        );
+        if (!descendantIdentity) throw new Error("Missing descendant identity");
         await capturedCommand(captured, [command, descendant]);
         rmSync(restored, { force: true });
         writeFileSync(flag, "");
@@ -144,15 +175,32 @@ describe("foreground-wait snapshot recovery", () => {
         await awaitObserved("the process snapshot recovered", () =>
           existsSync(restored),
         );
-        const cancellationEvidence = byPlatform(
-          "Windows has no cooperative POSIX TERM handler",
-          { windows: restored, posix: join(cwd, "termed.marker") },
+        const waited = run({}, "wait", "--max-sec", "40");
+        expectSpawnExit(waited, 30);
+        if (posix) {
+          if (!existsSync(join(cwd, "grace-ms"))) {
+            const liveRow = (await processTable())?.find(
+              (row) => row.pid === descendant,
+            );
+            throw new Error(
+              `No grace signal evidence: ${waited.stdout.toString()}\n${JSON.stringify(
+                {
+                  descendantIdentity,
+                  liveRow,
+                  capture: readFileSync(captured, "utf8"),
+                  termed: existsSync(join(cwd, "termed.marker")),
+                },
+              )}`,
+            );
+          }
+          expect(
+            Number(readFileSync(join(cwd, "grace-ms"), "utf8")),
+          ).toBeGreaterThanOrEqual(GRACE_MS);
+          expect(existsSync(join(cwd, "termed.marker"))).toBe(true);
+        }
+        await awaitObserved("the captured descendant has stopped", () =>
+          identityTargetsGone([descendantIdentity]),
         );
-        await awaitObserved("the recovered descendant was cancelled", () =>
-          existsSync(cancellationEvidence),
-        );
-        expectSpawnExit(run({}, "wait", "--max-sec", "40"), 30);
-        expect(await alive(descendant)).toBe(false);
         expect(
           JSON.parse(readFileSync(join(latestGen(), "result.json"), "utf8"))
             .treeWitnessed,
