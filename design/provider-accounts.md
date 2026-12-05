@@ -764,8 +764,7 @@ The sub-issues of the epic, one pull request each. The first wave:
 - **The measurement**: the replay, the report and its verdict.
 
 Then OpenCode as the opt-in third harness on one stage, pi the alternative.
-Later: reading an OpenCode pass's cost and the usage windows of flat-rate
-plans other than OpenCode Go;
+Later: reading the usage windows of flat-rate plans other than OpenCode Go;
 per-stage profiles; and the ruling on a default harness from the trial.
 
 ## Left out
