@@ -752,19 +752,19 @@ fields:
     min: 1
     repository_only: true
     read_by: [dispatch]
-    since: next
+    since: 0.370.0
   pull_requests.merge.identity.installation_id:
     type: integer
     min: 1
     repository_only: true
     read_by: [dispatch]
-    since: next
+    since: 0.370.0
   pull_requests.merge.protected_paths:
     type: list
     items: string
     repository_only: true
     read_by: [dispatch]
-    since: next
+    since: 0.370.0
   pull_requests.merge.classes:
     type: list
     items:
@@ -783,7 +783,7 @@ fields:
       optional: [commits, authors, paths, refuse_labels, refuse_paths, method]
     repository_only: true
     read_by: [dispatch]
-    since: next
+    since: 0.370.0
 
   drive.validation_plan_command:
     type: command
