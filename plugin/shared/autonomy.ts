@@ -430,8 +430,14 @@ function offHoursSchedule(config: LayeredConfig): {
   return { schedule: raw as string[], set: true, where };
 }
 
-/** Resolve off-hours values and their sources in personal precedence order. */
-function offHoursConfig(config: LayeredConfig): LayeredConfig {
+/**
+ * The off-hours fields read in personal precedence order: the same layers
+ * with the user's over the repository's, and their values merged in that
+ * order. Both readers of `autonomy.off_hours` go through here — the
+ * resolver and a configuration inspection — so the two never disagree
+ * about which settings apply.
+ */
+export function offHoursConfig(config: LayeredConfig): LayeredConfig {
   const layers = (["repository", "user", "environment"] as const).flatMap(
     (name) => config.layers.filter((layer) => layer.name === name),
   );

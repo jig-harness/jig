@@ -379,6 +379,77 @@ test("jig-config refuses a field no layer sets", () => {
   expect(run.err).toContain("review.bots is not set in any layer");
 });
 
+test("jig-config reports off-hours fields in personal precedence order", () => {
+  user(
+    "autonomy:\n  off_hours:\n    level: unattended\n    schedule: [Mon 12:00-13:00]\n",
+  );
+  repository(
+    "autonomy:\n  off_hours:\n    level: wide\n    schedule: [Sat-Sun]\n",
+  );
+  const run = jigConfig("--json");
+  expect(run.code).toBe(0);
+  expect(JSON.parse(run.out)).toEqual({
+    "autonomy.off_hours.level": {
+      value: "unattended",
+      layer: "user",
+      source: join(home, "jig.yaml"),
+    },
+    "autonomy.off_hours.schedule": {
+      value: ["Mon 12:00-13:00"],
+      layer: "user",
+      source: join(home, "jig.yaml"),
+    },
+  });
+  const section = jigConfig("autonomy.off_hours", "--json");
+  expect(section.code).toBe(0);
+  expect(JSON.parse(section.out)).toEqual({
+    "autonomy.off_hours.level": {
+      value: "unattended",
+      layer: "user",
+      source: join(home, "jig.yaml"),
+    },
+    "autonomy.off_hours.schedule": {
+      value: ["Mon 12:00-13:00"],
+      layer: "user",
+      source: join(home, "jig.yaml"),
+    },
+  });
+});
+
+test("off-hours fields inherit per field, and the environment outranks both files", () => {
+  user("autonomy:\n  off_hours:\n    schedule: [Mon 12:00-13:00]\n");
+  repository("autonomy:\n  off_hours:\n    level: wide\n");
+  process.env.JIG__AUTONOMY__OFF_HOURS__LEVEL = "attended";
+  const run = jigConfig("autonomy.off_hours", "--json");
+  expect(run.code).toBe(0);
+  expect(JSON.parse(run.out)).toEqual({
+    "autonomy.off_hours.level": {
+      value: "attended",
+      layer: "environment",
+      source: "$JIG__AUTONOMY__OFF_HOURS__LEVEL",
+    },
+    "autonomy.off_hours.schedule": {
+      value: ["Mon 12:00-13:00"],
+      layer: "user",
+      source: join(home, "jig.yaml"),
+    },
+  });
+});
+
+test("a section a higher layer nulls is that layer's one null leaf", () => {
+  user("autonomy:\n  off_hours: null\n");
+  repository("autonomy:\n  off_hours:\n    level: wide\n");
+  const run = jigConfig("autonomy", "--json");
+  expect(run.code).toBe(0);
+  expect(JSON.parse(run.out)).toEqual({
+    "autonomy.off_hours": {
+      value: null,
+      layer: "user",
+      source: join(home, "jig.yaml"),
+    },
+  });
+});
+
 test("a quoted environment value is the text inside the quotes", () => {
   const layer = environmentLayer({
     JIG__GATES__COMMAND: '"true"',
