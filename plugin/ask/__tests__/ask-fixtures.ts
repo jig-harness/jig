@@ -38,6 +38,15 @@ if (args[0] === "api" && args[1] === "user" && args[2] === "--jq" && args.includ
   process.stdout.write("HTTP/2.0 200 OK\\r\\n\\r\\n" + JSON.parse(fs.readFileSync(file, "utf8")).login + "\\n");
   process.exit(0);
 }
+// Repository permission lookups authenticate the member-authored fixture
+// comments. A test can still supply an exact response through api().
+const permissionPath = args[0] === "api" ? args.find((arg) => arg.startsWith("repos/")) : undefined;
+if (/^repos\\/[^/]+\\/[^/]+\\/collaborators\\/[^/]+\\/permission$/.test(permissionPath ?? "")) {
+  const file = F + "/api/" + permissionPath.replace(/\\//g, "_") + ".json";
+  const body = fs.existsSync(file) ? fs.readFileSync(file, "utf8") : JSON.stringify({ permission: "write" });
+  process.stdout.write(args.includes("-i") || args.includes("--include") ? "HTTP/2.0 200 OK\\r\\n\\r\\n" + body : body);
+  process.exit(0);
+}
 // A paged read is sent a page at a time with --include after its path, as the shared records' listing is.
 const paged = args[0] === "api" && args.length === 3 && args[2] === "--include";
 if (args[0] === "api" && (args[1] === "-i" || paged)) {

@@ -159,6 +159,11 @@ if (args[0] === "pr" && args[1] === "view" && args.some((a) => a.includes("headR
   }
   out({ ...listed, state: "OPEN" });
 }
+const permissionPath = args[0] === "api" ? args.find((arg) => arg.startsWith("repos/")) : undefined;
+if (/^repos\\/[^/]+\\/[^/]+\\/collaborators\\/[^/]+\\/permission$/.test(permissionPath ?? "")) {
+  const fixture = F + "/permission-" + encodeURIComponent(permissionPath) + ".json";
+  out(fs.existsSync(fixture) ? JSON.parse(fs.readFileSync(fixture, "utf8")) : { permission: "write" });
+}
 if (args[0] === "api" && args[1] === "graphql" && args.some((a) => a.includes("reviewThreads"))) {
   // A pull request's unresolved review threads, as many as threads-<pr> says.
   const pr = (args.find((a) => a.startsWith("pr=")) ?? "pr=0").slice(3);
