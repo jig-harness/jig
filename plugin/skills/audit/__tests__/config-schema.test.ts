@@ -333,6 +333,36 @@ test("its complete example's followup section passes the skill", () => {
   expect(parseFollowupSettings(completeExample()).ok).toBe(true);
 });
 
+describe("followup.release_item_labels", () => {
+  test.each([
+    ["omitted", {}, true],
+    ["null", { release_item_labels: null }, true],
+    ["empty list", { release_item_labels: [] }, true],
+    [
+      "label names",
+      { release_item_labels: ["area:release", "release owed"] },
+      true,
+    ],
+    ["repeated name", { release_item_labels: ["release", "release"] }, true],
+    ["scalar", { release_item_labels: "release" }, false],
+    ["mapping", { release_item_labels: { name: "release" } }, false],
+    ["empty name", { release_item_labels: [""] }, false],
+    ["whitespace-only name", { release_item_labels: [" \t\n"] }, false],
+    ["non-string item", { release_item_labels: ["release", 1] }, false],
+  ] as const)(
+    "checks %s against the runtime parser",
+    (_case, followup, accepted) => {
+      const config = { followup };
+      expect(parseFollowupSettings(config).ok).toBe(accepted);
+      expect(
+        checkConfig(config, schema).map(({ id, severity }) => [id, severity]),
+      ).toEqual(
+        accepted ? [] : [["type:followup.release_item_labels", "error"]],
+      );
+    },
+  );
+});
+
 test("its complete example's file_issue section passes the skill", () => {
   expect(sweepSettings(completeExample()).move).toBe(false);
 });
