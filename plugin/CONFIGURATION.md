@@ -1980,6 +1980,40 @@ cannot supply its Bun configuration or preloads, and name the checkout with
 | `dispatch.adopt.within` | duration | `168h` (a week): how recently a pull request must have been updated for the rule to adopt it | dispatch |
 | `dispatch.adopt.trusted_automation` | `true` or `false` | `true`: the rule can adopt same-repository pull requests from bots listed in `pull_requests.trusted_automation`. Set `false` to require a manual drive or rearm for those bots, including bots also named in `adopt.authors` | dispatch |
 | `dispatch.pool.states` | nonempty list of [canonical states](#issue_tracker), under the same restrictions as `dispatch.states` | None: no ready pool. Set, the unassigned open items in these states (inside `issue_tracker.jira.pool_issue_types` on Jira) are pickups too, when a person who can write to the repository made each ready (below). Refused without `dispatch.identity` and without `do_item.claim_marker: true` | dispatch |
+| `dispatch.pool.types` | nonempty list of canonical type values | Unset accepts every type. Set, the type facet must match at least one of the values, regardless of where the facet is stored. The configuration check refuses a type outside the repository's taxonomy (or its work types when there is no taxonomy) | dispatch |
+| `dispatch.pool.include_labels` | nonempty list of label names | Unset requires no label. Set, the issue must carry at least one of these labels. Compared without regard to case | dispatch |
+| `dispatch.pool.exclude_labels` | nonempty list of label names | Unset excludes no label. Set, the issue must carry none of these labels. Compared without regard to case. A label in both lists is refused | dispatch |
+| `dispatch.pool.allow_implicit_todo` | `true` or `false` | `false`. GitHub Issues in labels mode refuses a pool on the implicit `todo` state unless this is `true`. With `true`, an issue filed without a state label can enter the pool immediately if a person with write access filed it | dispatch |
+
+Every selector set must match. Unknown keys and empty selector lists are
+refused. The pool read reports how many issues the selectors left out. It compares
+the selected issues with a separate count of the unfiltered population; because
+those are separate reads, the resulting exclusion count is an estimate. If
+the count is unavailable, the read reports a lower bound.
+
+A GitHub Issues pool in labels mode can use a labeled state such as
+`backlog` with a distinct configured label. Membership requires that label,
+applied either when the issue is created (an issue form can apply it) or by
+a later labelling. When the history records no transition into the current
+state, the adapter uses the issue's creator, so an issue created with the
+label can enter the pool when its creator is trusted. For example, a pool
+for bugs and quality improvements can require either of those types, require
+the team's ready label and exclude the team's hold labels.
+
+```yaml
+issue_tracker:
+  states:
+    backlog: state:ready
+do_item:
+  claim_marker: true
+dispatch:
+  identity: factory
+  pool:
+    states: [backlog]
+    types: [bug, improvement]
+    include_labels: [ready-for-factory]
+    exclude_labels: [human-ops, has-migration]
+```
 
 A repository whose lane is a ready pool (validated items left unassigned
 for whoever takes them first) sets `dispatch.pool.states` instead of
@@ -3199,6 +3233,10 @@ dispatch:
     trusted_automation: false            # request each listed bot's drive or rearm by hand
   pool:
     states: [todo]                       # needs do_item.claim_marker: true
+    types: [bug, improvement]
+    include_labels: [ready-for-factory]
+    exclude_labels: [human-ops]
+    allow_implicit_todo: false            # effective only for GitHub Issues in labels mode
 gates:
   command: make check                    # required by resolve-review-comments
   dispatch_fast: false

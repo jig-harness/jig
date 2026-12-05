@@ -10,7 +10,7 @@ import type { GitHubModel, StateInput } from "./model.ts";
 import { type IssueRef, keyOf, type Repo, repoOf } from "./refs.ts";
 import { GitHubApiError } from "./transport.ts";
 import { shapeReaders } from "../shape-readers.ts";
-import type { IssueSummary } from "../port.ts";
+import type { CanonicalState, IssueSummary } from "../port.ts";
 
 // ── Shape helpers ──────────────────────────────────────────────────────────
 
@@ -225,6 +225,38 @@ function boardOf(
     };
   }
   return { status: null, boardItem: null };
+}
+
+/** The fields needed to count open, unassigned issues by canonical state. */
+export function poolCountFields(board: Board | null): string {
+  return `id assignees(first: 1) { nodes { id } }
+    ${board === null ? LABELS : boardFields(board)}`;
+}
+
+export function unassignedOpenState(
+  raw: unknown,
+  board: Board | null,
+  model: GitHubModel,
+): CanonicalState | null {
+  const where = "ready pool count issue";
+  const issue = record(raw, where);
+  const assignees = record(issue.assignees, `${where}.assignees`).nodes;
+  if (!Array.isArray(assignees))
+    throw shapeError(`${where}.assignees: nodes missing`);
+  if (assignees.length !== 0) return null;
+  const labels = board === null ? labelsOf(issue.labels, where) : null;
+  if (labels?.truncated === true)
+    throw shapeError(
+      `${where}: more than ${PAGE} labels, so its state cannot be counted exactly`,
+    );
+  const status =
+    board === null ? null : boardOf(issue.projectItems, board, where).status;
+  return model.stateOf({
+    open: true,
+    stateReason: null,
+    labels: labels?.labels ?? [],
+    status,
+  });
 }
 
 /** Parse one node read with `issueFields`. */
