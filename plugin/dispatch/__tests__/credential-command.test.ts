@@ -95,13 +95,13 @@ describe("the credential command's program and search path", () => {
           home,
           removedWorkspaceLink,
         ),
-      ).toMatchObject({ ok: true, value: { program: trustedProgram } });
+      ).toMatchObject({ ok: false });
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
   });
 
-  it("keeps an unavailable checkout excluded without blocking other accounts", () => {
+  it("refuses a command when an unavailable checkout cannot be verified", () => {
     const root = mkdtempSync(join(tmpdir(), "jig-credential-command-missing-"));
     try {
       const outside = join(root, "outside");
@@ -114,7 +114,7 @@ describe("the credential command's program and search path", () => {
       chmodSync(trusted, 0o755);
       expect(
         credentialLaunch(trusted, { PATH: outside }, home, missing),
-      ).toMatchObject({ ok: true, value: { program: trusted } });
+      ).toMatchObject({ ok: false });
     } finally {
       rmSync(root, { recursive: true, force: true });
     }

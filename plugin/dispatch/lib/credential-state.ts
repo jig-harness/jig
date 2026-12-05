@@ -136,24 +136,34 @@ function keepFailure(
 export function credentialCommandRevision(
   account: CredentialAccount,
   root = stateRoot(),
-): number | null {
-  return read(account, root)?.revision ?? null;
+): number {
+  return inTransaction(stateDb(root), () => {
+    ensure(account, root);
+    return read(account, root)!.revision;
+  });
 }
 
 /** Reset the command's episode and any check in flight, keeping a newer queued request. */
 export function commandResolved(
   account: CredentialAccount,
   root = stateRoot(),
-  revision?: number | null,
+  revision?: number,
 ): void {
-  const expected = revision === undefined ? null : revision;
-  existingStateDb(root)
-    ?.query(
+  const db = existingStateDb(root);
+  if (db === null) return;
+  if (revision === undefined) {
+    db.query(
       `UPDATE account_credentials SET reason = NULL, since_ms = NULL, failures = 0,
        visible = 0, next_at = 0, wall_until = 0, lease = NULL, lease_until = 0
-     WHERE vendor = ? AND config_dir = ? AND (? IS NULL OR revision = ?)`,
-    )
-    .run(account.vendor, account.configDir, expected, expected);
+     WHERE vendor = ? AND config_dir = ?`,
+    ).run(account.vendor, account.configDir);
+    return;
+  }
+  db.query(
+    `UPDATE account_credentials SET reason = NULL, since_ms = NULL, failures = 0,
+     visible = 0, next_at = 0, wall_until = 0, lease = NULL, lease_until = 0
+   WHERE vendor = ? AND config_dir = ? AND revision = ?`,
+  ).run(account.vendor, account.configDir, revision);
 }
 
 export type CredentialCheck =
@@ -190,7 +200,10 @@ export function takeCredentialCheck(
     if (prior?.request === "clear") {
       clear();
       db.query(
-        "DELETE FROM account_credentials WHERE vendor = ? AND config_dir = ?",
+        `UPDATE account_credentials SET reason = NULL, since_ms = NULL, failures = 0,
+         visible = 0, next_at = 0, wall_until = 0, lease = NULL, lease_until = 0,
+         request = NULL, revision = revision + 1
+       WHERE vendor = ? AND config_dir = ?`,
       ).run(account.vendor, account.configDir);
       return { kind: "clear" };
     }
