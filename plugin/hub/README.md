@@ -60,6 +60,16 @@ answer of `304 Not Modified` costs no request of the primary rate limit):
 | Pull request | Its header (title, state, head, draft, mergeability, null while GitHub computes it, with the head it was computed for, merge and its time, creation and update time, link, author, body, base branch and head, head branch and repository), `labels`, each check run (with its link and suite), status (with its link) and review, each conversation comment (`comment:<id>`: author, the author's association, body, times, link), which carry the drive ledgers and follow-up markers, and its details: each review thread with whether it is resolved, its thread inventory, and the issues it closes (`closing`); `commentsHeld` is false for one with more comments than its 500 facts hold, and then none are kept, not even from a comment's webhook | 1 for the header, 1 per 100 of each of check runs, labels, statuses, reviews and conversation comments; for an active one also 1 per 100 review comments | 1 per 50 review threads for its details, read on every read of an active one, and of another one when the copy holds no thread inventory yet or a REST resource moved; 0 otherwise |
 | GitHub issue | Title, state, body, creation time, `labels` and `assignees`; a transferred one is closed | 1 | 0 |
 
+A pull request that exceeds the fact cap or either page cap keeps its header
+and a `pullReadIncomplete` reason. The dispatcher then reads on the forge.
+A delivery or head change that marks the pull request, or the hourly sweep,
+can clear the hold with a complete read. The cap is 100 requests per REST
+listing and 100 requests for review threads. Each REST request costs zero
+GraphQL points. A review thread page costs one request and one GraphQL point,
+including the first page with closing references. A fixed cap ends the read
+without any additional request. Marked reads whose upstream request times out
+back off per target.
+
 The configuration file on the default branch is not kept: reading a file
 needs the Contents permission, which the App is never given, so a host
 reads it in its own clone. A pull request opened, closed or reopened marks
@@ -493,12 +503,13 @@ database directory. Keep a copy off the hub in storage accessible only to
 its operator. The backup holds the private identity key and credential
 hashes. The settings file is backed up separately, encrypted.
 
-Copied report bodies expire 30 days after their last accepted revision,
-including active copies whose bodies have stayed the same. A host's
-previous incarnation expires after 7 days when its replacement begins
-reporting. The hub keeps each active incarnation's last revision numbers
-so late requests still get the right replay decision. A restored hub
-requests a replay of retained records.
+Tick receipts expire 7 days after the hub accepted them. Other copied
+report bodies expire 30 days after their last accepted revision, including
+active copies whose bodies have stayed the same. A host's previous
+incarnation's report rows expire 7 days after its replacement begins
+reporting. The hub keeps each incarnation's acknowledgement and the
+latest revisions of other active records for replay handling. A restored
+hub requests a replay of retained records.
 
 ## Rotation
 

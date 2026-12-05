@@ -2,6 +2,7 @@ import { ok, type Outcome } from "../../shared/outcome.ts";
 import type { HubPorts } from "./ports.ts";
 import type { UnitContext } from "./unit.ts";
 import {
+  PULL_READ_INCOMPLETE,
   readWorldTargets,
   type TargetKind,
   type TargetWrite,
@@ -9,7 +10,7 @@ import {
 } from "./world-operations.ts";
 import { withWorldReadLease } from "./world-read-lease.ts";
 import { persistWorldRead } from "./world-read-write.ts";
-import type { WorldReader } from "./world-reader.ts";
+import { pullReadHold, type WorldReader } from "./world-reader.ts";
 export type WorldJobPorts = Pick<
   HubPorts,
   "storage" | "clock" | "observability"
@@ -62,6 +63,7 @@ export async function refreshWorld(
   target: string,
   kind: TargetKind,
   swept: boolean,
+  activeOnly = false,
 ): Promise<Outcome<boolean>> {
   const read = await withWorldReadLease(
     ports,
@@ -81,6 +83,7 @@ export async function refreshWorld(
       );
       if (!snapshot.ok) return snapshot;
       const held = snapshot.value[0];
+      if (activeOnly && pullReadHold(held) !== null) return ok(undefined);
       const upstream = await reader.read(unit, {
         partition,
         target,
@@ -99,6 +102,15 @@ export async function refreshWorld(
       );
       if (!saved.ok) return saved;
       drift(ports, unit, partition, saved.value.changed.length);
+      const reason = upstream.value.writes
+        .find((write) => write.target === target)
+        ?.facts.find((fact) => fact.fact === PULL_READ_INCOMPLETE)?.value;
+      if (typeof reason === "string")
+        ports.observability.event(unit, {
+          name: "hub.world.pull-read-held",
+          at: ports.clock.now(),
+          fields: { partition, target, reason },
+        });
       return ok(undefined);
     },
   );

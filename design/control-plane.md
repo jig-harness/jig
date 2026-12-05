@@ -475,15 +475,23 @@ the file modes are not.
 | A delivery's body | Until it is applied, then 24 hours, subject to a 100 MiB per-repository body budget | Long enough to read back when an apply is questioned without letting one repository exhaust its partition; a new body that would exceed the budget is admitted by id but not retained and is marked for authoritative re-read. A delivery not yet applied, kept body or none, keeps its rows, and a delivery's row stays as long as its body |
 | Bodies and validators of conditional reads | 24 hours since last use, as the drive's read cache keeps them | A validator older than that rarely matches |
 | World-view facts of closed work | 7 days after the work closed | The dashboard's recent-closed view |
+| Host tick receipts | 7 days after the hub accepted them | The dashboard's recent receipts and a full week of acceptance measurements |
 | Copies of host records, correspondence and comment text included | 30 days after their work closed; a retired incarnation's rows 7 days after its host's next incarnation first reports | As long as a dashboard shows closed work |
 | The cost ledger (hourly totals) | 35 days | Five weekly comparisons of the hub's spend ([What it spends](#what-it-spends-and-how-that-is-checked)) |
 | Structured logs | 14 days | Long enough to read back a week's incident |
 | The audit trail (enrollment, approval, scope changes, revocation, rotations) | 1 year | Who allowed what, after the fact |
 
-The enrollment and reporting slice uses a copy's last accepted revision as
-the retention clock. A copy expires after 30 days, or 7 days after its
-incarnation was superseded when that comes sooner. The world view supplies
-the verified closing time for close-based retention.
+The host report store ages a copy from its last accepted revision. A
+receipt row expires after 7 days. The hub retains each incarnation's
+acknowledgement so an old receipt replay leaves the row expired. Other
+report bodies expire after 30 days. All report rows from a superseded
+incarnation expire after 7 days if that comes sooner. The world view
+supplies the verified closing time for close-based retention.
+
+SQLite reuses pages freed by trimming for later writes. The process
+adapter leaves those pages in the database file so the hourly job can
+trim in small transactions without rebuilding the file. The file can
+retain its previous high-water size after the shorter window takes effect.
 
 At the target load the per-repository body budget, together with the other
 retention rows, bounds each repository partition under about 200 megabytes and
@@ -745,6 +753,15 @@ hub serves the copies the hosts reported.
   over some minutes, and costs the hub a handful of reads of that pull
   request, where a host polling on its own every few minutes spent one a
   poll whether or not anything changed.
+- **A fixed pull request limit leaves a partial copy.** When a pull request
+  exceeds the fact cap, a REST listing cap or the review thread page cap,
+  the hub records the header and the reason. The dispatcher reads the
+  missing information on the forge. The hub tries again on a new mark
+  from a delivery or head change, or on its hourly sweep. A complete read
+  clears the hold. These holds appear as `hub.world.pull-read-held` events
+  with the partition, target and reason. A marked read whose upstream
+  request times out retries after one minute, doubling the delay for
+  that target up to 15 minutes. A new mark resets the delay.
 - **Every delivery is verified, then admitted, then applied.** The hub
   checks the delivery's signature with the secret its configuration holds
   (GitHub's and Linear's both sign the body with a shared secret) and

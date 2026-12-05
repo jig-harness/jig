@@ -26,6 +26,7 @@ import {
   type HeldTarget,
   listTargets,
   noteDriveReports,
+  PULL_READ_INCOMPLETE,
   pullsByHead,
   readDriveReports,
   readUnapplied,
@@ -133,6 +134,19 @@ const listTargetsImpl = implement(
     if (!Number.isSafeInteger(limit) || limit < 1 || limit > MOST)
       return refuse(listTargets.name, `limit must be 1 to ${MOST}`);
     const active = sql<number>`(${worldTargets.open} = 1 and (${worldTargets.driveLabel} = 1 or coalesce(${worldTargets.reportedAt}, 0) >= ${activeSince}))`;
+    const held = sql`exists (
+      select 1 from ${worldFacts}
+      where ${worldFacts.partition} = ${worldTargets.partition}
+        and ${worldFacts.target} = ${worldTargets.target}
+        and ${worldFacts.fact} = ${PULL_READ_INCOMPLETE}
+        and json_type(${worldFacts.value}) = 'text'
+    )`;
+    const activity =
+      activeOnly === undefined
+        ? undefined
+        : activeOnly
+          ? sql`${active} = 1`
+          : or(sql`${active} = 0`, held);
     const read = db
       .select({
         target: worldTargets.target,
@@ -147,9 +161,7 @@ const listTargetsImpl = implement(
           eq(worldTargets.kind, kind),
           sql`${worldTargets.target} > ${after}`,
           ...(openOnly ? [eq(worldTargets.open, 1)] : []),
-          ...(activeOnly === undefined
-            ? []
-            : [sql`${active} = ${activeOnly ? 1 : 0}`]),
+          activity,
         ),
       )
       .orderBy(worldTargets.target)
