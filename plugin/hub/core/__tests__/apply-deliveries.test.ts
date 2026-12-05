@@ -697,3 +697,20 @@ test("a pull request opened or closed marks the repository's listings to be read
     expect([action, repoDue()]).toEqual([action, true]);
   }
 });
+
+test("a pull request delivery whose body is not kept marks the repository's listings to be read", async () => {
+  harness = intakeHarness(["ENG"], undefined, 0);
+  const { ports } = harness;
+  const delivered = await harness.github(
+    { ...pull(ports.clock.now(), false), action: "opened" },
+    "p1",
+    { event: "pull_request" },
+  );
+  expect(delivered.body.outcome).toBe("admitted-reread");
+  expect(await apply()).toEqual(ok(undefined));
+  expect(
+    harness
+      .rows("world_targets")
+      .some((row) => row.target === "repo" && row.read_due_at !== null),
+  ).toBe(true);
+});

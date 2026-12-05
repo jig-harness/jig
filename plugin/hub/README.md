@@ -64,7 +64,8 @@ The configuration file on the default branch is not kept: reading a file
 needs the Contents permission, which the App is never given, so a host
 reads it in its own clone. A pull request opened, closed or reopened marks
 the repository to be read again, so its open pull requests and recent
-merges follow the event. A pull request merged while it was not open in
+merges follow the event; so does a pull request delivery whose body was not
+kept, its action unknown. A pull request merged while it was not open in
 the copy is found by the repository read and read once for its comments;
 after that, its comments move only by their webhooks.
 

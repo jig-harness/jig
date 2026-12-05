@@ -364,10 +364,11 @@ const LISTING_ACTIONS: ReadonlySet<unknown> = new Set([
   "reopened",
 ]);
 
-/** Whether a GitHub delivery moves the repository's own listings, which its read keeps. */
+/** Whether a GitHub delivery moves the repository's own listings, which its read keeps; a pull request delivery whose body is not kept may, its action unknown. */
 function movesListings(delivery: UnappliedDelivery): boolean {
   if (delivery.event === "issues") return true;
-  if (delivery.event !== "pull_request" || delivery.body === null) return false;
+  if (delivery.event !== "pull_request") return false;
+  if (delivery.body === null) return true;
   return LISTING_ACTIONS.has(parsePayload(delivery.body)?.action);
 }
 

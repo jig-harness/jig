@@ -17,7 +17,8 @@
  *
  * Nothing is served that the copy does not hold whole and current. A pull
  * request is not held (`not-held`) when a fact is missing or was written
- * before the copy kept the field the query reads (a check's link), when it
+ * before the copy kept the field the query reads (a check's link), when two
+ * checks of one name on its head have no suite, when it
  * holds more checks or threads than one page of the query, or no thread
  * inventory, when it is closed or merged in the copy although the
  * repository lists it as open, or when its mergeability was read for another
@@ -138,7 +139,12 @@ function listedComment(
 const CHECK_CONCLUSION = (value: unknown): string | null =>
   typeof value === "string" ? value.toUpperCase() : null;
 
-/** The latest run of each name in each suite on `head` (the highest id, as GitHub numbers a rerun after its first run), in the rollup's shape; null when one was kept before the copy kept its link and suite. */
+/**
+ * The latest run of each name in each suite on `head` (the highest id, as
+ * GitHub numbers a rerun after its first run), in the rollup's shape; null
+ * when one was kept before the copy kept its link and suite, or two of one
+ * name have no suite, so a rerun cannot be told from another check.
+ */
 function latestRuns(
   checks: ReadonlyArray<[string, Record<string, unknown>]>,
   head: string,
@@ -148,7 +154,9 @@ function latestRuns(
     if (!("url" in check) || !("suite" in check)) return null;
     const key = JSON.stringify([check.suite, check.name]);
     const number = Number(id);
-    if (check.head !== head || (latest.get(key)?.id ?? -1) > number) continue;
+    if (check.head !== head) continue;
+    if (check.suite === null && latest.has(key)) return null;
+    if ((latest.get(key)?.id ?? -1) > number) continue;
     latest.set(key, {
       id: number,
       run: {

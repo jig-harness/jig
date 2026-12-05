@@ -204,6 +204,21 @@ describe("an open pull request from the hub's copy", () => {
     expect(node).not.toHaveProperty("statusCheckRollup");
   });
 
+  it("is not served when two checks of one name have no suite to tell them apart", () => {
+    const run = (conclusion: string) => ({
+      name: "ci",
+      status: "completed",
+      conclusion,
+      head: HEAD,
+      url: `https://ci.example/${conclusion}`,
+      suite: null,
+    });
+    expect(refusal(held({ "check:20": run("failure") }))).toBe("served");
+    expect(
+      refusal(held({ "check:20": run("failure"), "check:21": run("success") })),
+    ).toBe("not-held");
+  });
+
   it("is not served when the copy holds it only in part", () => {
     const partial: Array<[string, HubHeld]> = [
       [
