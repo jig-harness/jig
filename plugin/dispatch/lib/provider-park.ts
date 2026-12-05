@@ -13,9 +13,9 @@
  *   account is parked until the next day boundary, in the cap's time zone
  *   (UTC for a flat-rate plan), or until a person removes the park after
  *   adding credit, and the tick shows one need for it (`creditNeeds`).
- * - **`unauthorized`** (a 401): the credential is refused, held as a refused
- *   credential reference is (`holdForCredential`): `wall_backoff` and the
- *   account's one sign-in need.
+ * - **`unauthorized`** (a 401): the provider refused the credential
+ *   (`holdForCredential`), so the account waits for `wall_backoff` and
+ *   shows one refused-credential need.
  *
  * A flat-rate account's window refusal is its wall in the same way, and it
  * reads no spend cap. Every other account of the same provider keeps
@@ -154,7 +154,7 @@ export function parkForRefusal(
   const observedMs = options.observedMs ?? currentMs();
   const root = options.root ?? stateRoot();
   if (refusal.class === "unauthorized") {
-    holdForCredential(
+    return holdForCredential(
       {
         name: account.account,
         vendor: account.vendor,
@@ -163,8 +163,8 @@ export function parkForRefusal(
       refusal.evidence,
       options.wallBackoffMs,
       root,
+      observedMs,
     );
-    return true;
   }
   const resetAt = isoFromMs(
     parkEndsMs(account.account, refusal, observedMs, {

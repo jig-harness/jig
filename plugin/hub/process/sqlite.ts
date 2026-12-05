@@ -109,7 +109,10 @@ function classifyLink(link: Error, closed: () => boolean): ThrownClass | null {
  * every migration not yet applied. Fails `unavailable` when the file
  * cannot be opened or a migration cannot be applied.
  */
-export function openHubSqlite(path: string): Outcome<HubSqlite, "unavailable"> {
+export function openHubSqlite(
+  path: string,
+  busyTimeoutMs = BUSY_TIMEOUT_MS,
+): Outcome<HubSqlite, "unavailable"> {
   const opened = attempt(
     "unavailable",
     `opening the hub's database ${path}`,
@@ -126,6 +129,8 @@ export function openHubSqlite(path: string): Outcome<HubSqlite, "unavailable"> {
       client.run("PRAGMA foreign_keys = ON");
       const db = drizzle({ client });
       migrate(db, { migrationsFolder: MIGRATIONS_FOLDER });
+      if (busyTimeoutMs !== BUSY_TIMEOUT_MS)
+        client.run(`PRAGMA busy_timeout = ${busyTimeoutMs}`);
       return db;
     },
   );

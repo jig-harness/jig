@@ -37,6 +37,7 @@ import {
   stationList,
 } from "../shared/address.ts";
 import { type AskAnswer, ANSWER_VERSION, ASK_EXIT } from "./lib/answer.ts";
+import { askAccount } from "./lib/account.ts";
 import { askDrive } from "./lib/drive.ts";
 import { readLogin } from "./lib/forge.ts";
 import { askFollowup } from "./lib/followup.ts";
@@ -59,7 +60,7 @@ export const askCommand = command(
   object({
     address: optional(
       argument(string({ metavar: "ADDRESS" }), {
-        description: message`station@owner/name#key, such as drive@jig-harness/jig#456. The stations are ${text(stationList())}; the repository may be its short name where the dispatch file lists one of that name, or left out inside its checkout.`,
+        description: message`station@owner/name#key, such as drive@jig-harness/jig#456, or account@host#name for a local provider account. The stations are ${text(stationList())}; the repository may be its short name where the dispatch file lists one of that name, or left out inside its checkout.`,
       }),
     ),
     key: optional(
@@ -159,6 +160,11 @@ export function resolveAddress(
   const written = parseAddress(text, second);
   if (!written.ok) refuse(written.failure.reason);
   const machine = machineFile();
+  if (written.value.station === "account") {
+    const address: Address = { ...written.value, repo: "host" };
+    const choices = { known: [], checkout: null };
+    return { address, machine, choices, checkout: null, tracker: null };
+  }
   const choices = repositoryChoices(machine.ok ? machine.value : null);
   const repo = resolveRepository(written.value.repo, choices);
   if (!repo.ok) refuse(repo.failure.reason);
@@ -228,7 +234,8 @@ function trackerOf(
 
 /** The login the forge client is signed in as, for every station but a pick-up, which makes no forge call. */
 async function loginFor(r: Reading, address: Address): Promise<string | null> {
-  if (address.station === "pickup") return null;
+  if (address.station === "pickup" || address.station === "account")
+    return null;
   const read = await readLogin(r);
   const login = read.ok ? read.value : null;
   r.note(
@@ -268,6 +275,16 @@ function answerOf(found: StationAnswer, ctx: AskContext): AskAnswer {
   return { ...answer, thread: cut.entries, threadOmitted: cut.omitted };
 }
 
+async function askStation(
+  resolved: ResolvedAddress,
+  ctx: AskContext,
+): Promise<StationAnswer> {
+  const { address, machine, tracker } = resolved;
+  if (address.station === "account") return askAccount(ctx, machine);
+  if (tracker !== null) return askPickup(ctx, tracker);
+  return address.station === "drive" ? askDrive(ctx) : askFollowup(ctx);
+}
+
 export async function askMain(args: AskArguments): Promise<number> {
   if (args.waiting && args.settled)
     usage("--waiting and --settled are two lists; ask for one");
@@ -276,7 +293,7 @@ export async function askMain(args: AskArguments): Promise<number> {
   if (args.person !== undefined)
     usage("--person goes with --waiting or --settled");
   const resolved = resolveAddress(args.address, args.key, usage);
-  const { address, machine, tracker } = resolved;
+  const { address, machine } = resolved;
   if (address.station === "steward")
     usage(
       "a steward address takes jig send's start alone; where the steward stands is the dispatcher's receipt and the dashboard's line for the repository",
@@ -293,12 +310,7 @@ export async function askMain(args: AskArguments): Promise<number> {
     thread: args.thread || args.all || args.since !== undefined,
     window: { since: args.since ?? null, all: args.all },
   });
-  const found =
-    tracker !== null
-      ? await askPickup(ctx, tracker)
-      : address.station === "drive"
-        ? await askDrive(ctx)
-        : await askFollowup(ctx);
+  const found = await askStation(resolved, ctx);
   const answer = answerOf(found, ctx);
   print(args.json ? JSON.stringify(answer, null, 2) : renderAnswer(answer));
   return found.found ? ASK_EXIT.ANSWERED : ASK_EXIT.NOTHING;

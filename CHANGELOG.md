@@ -404,6 +404,46 @@ changes are marked **Breaking** and say what a consumer changes.
 - M0's skill-invocation fallback gate recognizes generated-file exemption banners
   within the first 5 lines after a leading frontmatter block of any length.
 
+## [0.369.0] - 2026-12-05
+
+### Added
+
+- On the dispatcher host, `jig ask 'account@host#name'` shows the latest credential need. Send `retest` or `clear` to that address to queue a local credential check or remove the need and its credential wall.
+
+### Fixed
+
+- A failing vault command raises a command-specific need. Vault rate limits back off before asking a person. The dispatcher rechecks standing needs without making a model request and clears command failures when the vault recovers. A provider's own refusal remains visible until a successful launch or a person's clear request.
+
+## [0.368.4] - 2026-12-05
+
+### Fixed
+
+- Hub reads return the held copy with a failure entry when a target is
+  already being refreshed or its refresh runs out of time. A contended
+  database can return a retryable unavailable response. A dispatch tick
+  with three repositories and at most 50 open pull requests each sends
+  at most six hub reads under a shared four-second deadline, with a
+  separate timeout for each call. Each call costs one hub HTTP request
+  and zero host GraphQL points. A timeout is logged with the read and
+  its elapsed time, and other repositories can still read through the hub.
+
+## [0.368.3] - 2026-12-05
+
+### Changed
+
+- Document how the audit checks release tracker labels and verify that the
+  configuration schema agrees with the settings parser.
+
+## [0.368.2] - 2026-12-05
+
+### Fixed
+
+- Foreground wait cancels the command and verifies that its process tree
+  stopped if it cannot record the launch. It rejects invalid wait limits and
+  checks process start identities so a reused process number cannot keep a
+  previous launch marked as running.
+- A provider account that runs out of credit now stops a review, CI repair, or conflict-resolution pass with an account wall. The dispatcher reports the credit problem once for the account and keeps new work off it until the wall lifts. The drive can resume on another eligible account.
+
 ## [0.368.1] - 2026-12-05
 
 ### Fixed
@@ -13109,7 +13149,11 @@ warns.**
 - First packaged release of the `resolve-review-comments` skill, installed per
   worktree from a pinned release.
 
-[Unreleased]: https://github.com/jig-harness/jig/compare/v0.368.1...HEAD
+[Unreleased]: https://github.com/jig-harness/jig/compare/v0.369.0...HEAD
+[0.369.0]: https://github.com/jig-harness/jig/compare/v0.368.4...v0.369.0
+[0.368.4]: https://github.com/jig-harness/jig/compare/v0.368.3...v0.368.4
+[0.368.3]: https://github.com/jig-harness/jig/compare/v0.368.2...v0.368.3
+[0.368.2]: https://github.com/jig-harness/jig/compare/v0.368.1...v0.368.2
 [0.368.1]: https://github.com/jig-harness/jig/compare/v0.368.0...v0.368.1
 [0.368.0]: https://github.com/jig-harness/jig/compare/v0.367.4...v0.368.0
 [0.367.4]: https://github.com/jig-harness/jig/compare/v0.367.3...v0.367.4

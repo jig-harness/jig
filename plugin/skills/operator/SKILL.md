@@ -58,6 +58,7 @@ are listed in the Jig Protocol's [Addresses chapter](../../protocol/addresses.md
 | what happens after a merge, the follow-up | `followup` | the merged pull request's number |
 | a tracker item, an issue to pick up | `pickup` | the item's key as the tracker writes it; on GitHub Issues the number alone |
 | a repository's steward, a steward pass | `steward` | none: the address is `steward@<owner>/<name>` alone, and `jig ask` does not take it |
+| a provider account | `account` | the account's name, at the literal host `host` |
 
 - **The repository** is `owner/name` in full when the person gave it or the
   conversation already settled it. Its short name works where the

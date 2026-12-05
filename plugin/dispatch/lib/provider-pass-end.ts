@@ -44,6 +44,7 @@ import {
   type MachineConfig,
   readMachineConfig,
 } from "./machine-config.ts";
+import { credentialResolved } from "./provider-credential.ts";
 import type { ProviderAccount } from "./provider-account.ts";
 import { parkForRefusal, parkZone } from "./provider-park.ts";
 import { launchItem, spendOf } from "./provider-spend.ts";
@@ -95,7 +96,7 @@ type ProviderRun = Pick<
   | "timedOut"
   | "outputTruncated"
 > &
-  Partial<Pick<Ran, "signal">>;
+  Partial<Pick<Ran, "signal" | "started">>;
 
 /**
  * `usage` as the account's price list reads it: where the usage names no model,
@@ -153,8 +154,8 @@ function usageOf(record: ProviderRecord, ran: ProviderRun, root: string) {
   return read?.ok === true ? read.value : null;
 }
 
-/** Whether OpenCode may have left a model step unfinished. */
-function openCodeMayBeIncomplete(
+/** Whether a launch may have left a model step unfinished. Scale each drive by its pass completion report. */
+function providerPassIncomplete(
   record: ProviderRecord,
   ran: ProviderRun,
   drivePassesCompleted: boolean,
@@ -186,7 +187,7 @@ function costOf(
   if (
     record.vendor !== "opencode" ||
     billing === "flat-rate" ||
-    !openCodeMayBeIncomplete(record, ran, at.drivePassesCompleted)
+    !providerPassIncomplete(record, ran, at.drivePassesCompleted)
   )
     return { usage, cost };
 
@@ -341,7 +342,27 @@ export function settleProviderEnd(
     settleCost({ ...record, provider }, account, ran, at);
     if (options.driveRefusalRecorded === true)
       return { refused: true, parked: true };
-    return parkOnRefusal(record, account, machine, ran, at);
+    const end = parkOnRefusal(record, account, machine, ran, at);
+    if (
+      !end.refused &&
+      ran.code === 0 &&
+      !providerPassIncomplete(
+        { ...record, provider },
+        ran,
+        at.drivePassesCompleted,
+      )
+    ) {
+      credentialResolved(
+        {
+          name: record.account,
+          vendor: record.vendor,
+          configDir: record.configDir,
+        },
+        at.root,
+        ran.started ?? parseMs(record.createdAt),
+      );
+    }
+    return end;
   } catch (error) {
     swallow(error, "the provider launch's end was not settled");
     return { refused: false, parked: true };

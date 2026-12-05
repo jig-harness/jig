@@ -91,6 +91,7 @@ export interface AppOutboundOptions {
   readonly identity: Pick<Identity, "uid">;
   /** The database directory, where the budget store and ledger are kept. */
   readonly database: string;
+  readonly listener?: boolean;
   /** For a test: the key, the fetch, the budget and the ledger. */
   readonly key?: KeyObject;
   readonly fetch?: (url: string, init: RequestInit) => Promise<Response>;
@@ -174,7 +175,12 @@ export function githubAppOutbound(options: AppOutboundOptions): OutboundPort {
   const fetchApi = options.fetch ?? ((url, init) => fetch(url, init));
   const governor =
     options.governor ??
-    budgetGovernorWith(sqliteBudgetStore(ledger), { share: () => 0.95 });
+    budgetGovernorWith(
+      sqliteBudgetStore(ledger, options.listener ? 0 : undefined),
+      {
+        share: () => 0.95,
+      },
+    );
   const record =
     options.record ?? ((call) => recordCall({ ...call, path: ledger }));
   const transport = githubFetchTransport({
