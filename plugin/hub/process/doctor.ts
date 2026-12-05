@@ -5,19 +5,22 @@
  * settings, so a bare `jig doctor` passes where no hub is set up. Later
  * steps add their own checks beside these.
  */
-import { lstatSync, type Stats } from "node:fs";
+import { existsSync, lstatSync, type Stats } from "node:fs";
 import { dirname } from "node:path";
 import type { DoctorCheck } from "../../runtime/component.ts";
 import { errnoCode } from "../../shared/errors.ts";
 import { attempt, ok, type Outcome } from "../../shared/outcome.ts";
+import { configuredHubUid, runningUid } from "./account.ts";
 import { containerRuntime, type ContainerRuntime } from "./container.ts";
 import { feedDirectoryMode, feedPathBlocks, groupId } from "./host-paths.ts";
+import { installRecordPath } from "./install.ts";
 import { readServeRecord } from "./serve.ts";
 import {
   defaultSettingsPath,
   exposure,
   type HubSettings,
   type Identity,
+  inHubContainer,
   parseAddress,
   privateAddress,
   readHubSettings,
@@ -28,6 +31,7 @@ export interface DoctorProbes {
   readonly identity: Identity;
   readonly settingsPath: string;
   readonly stat: StatReader;
+  readonly installationSkip?: string;
   /** Why this user is the dispatcher's, or null; `unreadable` when it cannot be told. */
   dispatcherHere(): Promise<Outcome<string | null, "unreadable">>;
   runtime(): ContainerRuntime | null;
@@ -171,6 +175,34 @@ function feedCheck(settings: HubSettings, probes: DoctorProbes): DoctorCheck {
   return socketDirectoryCheck(feed, stats.value, probes.identity.uid);
 }
 
+async function hubUserCheck(
+  settings: HubSettings,
+  probes: DoctorProbes,
+): Promise<DoctorCheck> {
+  const id = "hub:user";
+  const fix = `run the hub under an OS user of its own (${settings.user}), never root or the dispatcher's user`;
+  const { uid } = probes.identity;
+  if (uid === 0) return check(id, "fail", "the hub runs as root", fix);
+  const account = configuredHubUid(settings, probes.stat);
+  if (!account.ok) return check(id, "fail", account.failure.reason, fix);
+  if (uid !== account.value)
+    return check(
+      id,
+      "fail",
+      `uid ${uid} differs from uid ${account.value} for the hub's user ${settings.user}`,
+      fix,
+    );
+  const dispatcher = await probes.dispatcherHere();
+  const problem = dispatcher.ok
+    ? dispatcher.value
+    : probes.installationSkip === undefined
+      ? dispatcher.failure.reason
+      : null;
+  return problem === null
+    ? check(id, "pass", `the hub runs as ${settings.user}`)
+    : check(id, "fail", problem, fix);
+}
+
 /** Every check of `jig doctor hub`. */
 export async function hubDoctorChecks(
   probes: DoctorProbes,
@@ -197,25 +229,8 @@ export async function hubDoctorChecks(
       ),
     ];
   const settings = read.value;
-  const dispatcher = await probes.dispatcherHere();
-  const userProblem =
-    probes.identity.uid === 0
-      ? "the hub runs as root"
-      : probes.identity.user !== settings.user
-        ? `this is ${probes.identity.user}, not the hub's user ${settings.user}`
-        : dispatcher.ok
-          ? dispatcher.value
-          : dispatcher.failure.reason;
-  const runtime = probes.runtime();
   return [
-    userProblem === null
-      ? check("hub:user", "pass", `the hub runs as ${settings.user}`)
-      : check(
-          "hub:user",
-          "fail",
-          userProblem,
-          `run the hub under an OS user of its own (${settings.user}), never root or the dispatcher's user`,
-        ),
+    await hubUserCheck(settings, probes),
     modeCheck(
       "hub:settings-mode",
       "the settings file",
@@ -232,27 +247,45 @@ export async function hubDoctorChecks(
     ),
     interfacesCheck(settings),
     feedCheck(settings, probes),
-    runtime === null
-      ? check(
-          "hub:container",
-          "warn",
-          "no podman or docker: the hub runs as a process, apart from sessions by its OS user and file modes only",
-          "install podman (rootless) or docker, then run jig install hub --yes again",
-        )
-      : check("hub:container", "pass", `the hub's image runs on ${runtime}`),
+    containerCheck(probes),
   ];
+}
+
+function containerCheck(probes: DoctorProbes): DoctorCheck {
+  const id = "hub:container";
+  if (probes.installationSkip !== undefined)
+    return check(id, "skip", probes.installationSkip);
+  const runtime = probes.runtime();
+  return runtime === null
+    ? check(
+        id,
+        "warn",
+        "no podman or docker: the hub runs as a process, apart from sessions by its OS user and file modes only",
+        "install podman (rootless) or docker, then run jig install hub --yes again",
+      )
+    : check(id, "pass", `the hub's image runs on ${runtime}`);
+}
+
+/** Why the host installation checks do not apply to this hub. */
+export function hubInstallationSkip(): string | undefined {
+  if (inHubContainer()) return "the hub runs inside a container";
+  if (existsSync(defaultSettingsPath()) && !existsSync(installRecordPath()))
+    return "no install record for the hub";
+  return undefined;
 }
 
 /** The probes on this machine. */
 export function systemDoctorProbes(
-  identity: Identity,
   dispatcherHere: DoctorProbes["dispatcherHere"],
+  installationSkip?: string,
 ): DoctorProbes {
+  const uid = runningUid();
   return {
-    identity,
+    identity: { uid, user: String(uid) },
     settingsPath: defaultSettingsPath(),
     stat: (path) => lstatSync(path),
     dispatcherHere,
     runtime: () => containerRuntime(),
+    ...(installationSkip === undefined ? {} : { installationSkip }),
   };
 }

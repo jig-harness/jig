@@ -8,13 +8,16 @@
 import { afterAll, expect, test } from "bun:test";
 import {
   chmodSync,
+  copyFileSync,
   mkdirSync,
   mkdtempSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir, userInfo } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
+import { expectSpawnExit } from "../../../../lib/test-helpers/expect-spawn-exit.ts";
+import type { DoctorCheck } from "../../../runtime/component.ts";
 import { failed, ok } from "../../../shared/outcome.ts";
 import {
   buildCommand,
@@ -195,6 +198,50 @@ test("jig doctor hub skips a machine with no hub settings", async () => {
   const checks = await doctor(join(scratch, "absent.yaml"));
   expect(checks.map((c) => c.status)).toEqual(["skip"]);
 });
+
+test.skipIf(process.platform === "win32" || me.uid === 0)(
+  "jig doctor hub skips installation checks for an external hub and still checks its webhooks",
+  () => {
+    const { file } = settingsFile("webhooks:\n  github: {}\n  linear: {}\n");
+    const jigHome = join(scratch, "external");
+    mkdirSync(join(jigHome, "hub"), { recursive: true, mode: 0o700 });
+    const settings = join(jigHome, "hub", "settings.yaml");
+    copyFileSync(file, settings);
+    const env = { PATH: "", JIG_HOME: jigHome, HOME: jigHome };
+    const result = Bun.spawnSync(
+      [
+        process.execPath,
+        resolve(import.meta.dir, "../../../jig.ts"),
+        "doctor",
+        "hub",
+        "--json",
+      ],
+      { cwd: jigHome, env, stdout: "pipe", stderr: "pipe" },
+    );
+    expectSpawnExit(result, 1); // The configured webhook secrets are missing.
+    const { checks } = JSON.parse(result.stdout.toString()) as {
+      checks: DoctorCheck[];
+    };
+    for (const id of [
+      "plugin:claude",
+      "plugin:codex",
+      "hub:launcher",
+      "hub:container",
+    ]) {
+      expect(statusOf(checks, id)).toBe("skip");
+      expect(checks.find((check) => check.id === id)?.detail).toMatch(
+        /install|container/,
+      );
+    }
+    expect(statusOf(checks, "hub:user")).toBe("pass");
+    expect(statusOf(checks, "hub:settings-mode")).toBe("pass");
+    expect(statusOf(checks, "hub:interfaces")).toBe("pass");
+    expect(statusOf(checks, "hub:webhook-secret:github")).toBe("fail");
+    expect(statusOf(checks, "hub:github-app")).toBe("warn");
+    expect(statusOf(checks, "hub:linear-subscription")).toBe("warn");
+    expect(statusOf(checks, "hub:delivery-probe")).toBe("skip");
+  },
+);
 
 test("the image is built from the plugin copy and run with its settings mounted read-only on the host's network", () => {
   expect(buildCommand("podman", "/plugin", "1.2.3", "1.4.4")).toEqual([

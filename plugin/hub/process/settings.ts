@@ -41,7 +41,7 @@
  * (`webhook-secrets.ts`), so a rotation needs no restart; the App's
  * private key is a PEM file the settings name, mode 0600.
  */
-import { lstatSync, readFileSync, type Stats } from "node:fs";
+import { existsSync, lstatSync, readFileSync, type Stats } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import { isIP } from "node:net";
@@ -118,11 +118,25 @@ function defaultFeedSocket(
   return join(jigHome(env), "hub-feed", "feed.sock");
 }
 
+/** The settings mount in the hub image. */
+export const CONTAINER_SETTINGS = "/run/jig-hub/settings.yaml";
+
+/** Whether the process runs in a container, including the hub's image. */
+export function inHubContainer(): boolean {
+  return (
+    existsSync("/.dockerenv") ||
+    existsSync("/run/.containerenv") ||
+    existsSync(CONTAINER_SETTINGS)
+  );
+}
+
 /** The settings file when `--settings` names none. */
 export function defaultSettingsPath(
   env: Record<string, string | undefined> = process.env,
 ): string {
-  return join(hubHome(env), "settings.yaml");
+  return existsSync(CONTAINER_SETTINGS)
+    ? CONTAINER_SETTINGS
+    : join(hubHome(env), "settings.yaml");
 }
 
 /** Who the process runs as. */

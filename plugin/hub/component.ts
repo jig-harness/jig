@@ -14,7 +14,6 @@
  * and the core stays free of anything bound to one runtime
  * (`scripts/check-portability.ts`).
  */
-import { userInfo } from "node:os";
 import type { Component } from "../runtime/component.ts";
 import { scheduledStatus } from "../runtime/job-status.ts";
 import { pathValue, USAGE_EXIT } from "../shared/command-line.ts";
@@ -36,10 +35,15 @@ import {
 import { joinHub, leaveHub } from "./host/enrollment.ts";
 import { enrollmentCommand } from "./process/enrollment-command.ts";
 import { serveForeground, serveScheduled } from "./process/command.ts";
-import { hubDoctorChecks, systemDoctorProbes } from "./process/doctor.ts";
+import {
+  hubDoctorChecks,
+  hubInstallationSkip,
+  systemDoctorProbes,
+} from "./process/doctor.ts";
 import { hubWebhookChecks } from "./process/doctor-webhooks.ts";
 import { dispatcherReason, hubJobSpec, installHub } from "./process/install.ts";
 import { rotateWebhook, rotateWebhookFromStdin } from "./process/rotate.ts";
+import { inHubContainer } from "./process/settings.ts";
 
 const serve = command(
   "serve",
@@ -47,7 +51,7 @@ const serve = command(
     action: constant("serve"),
     settings: optional(
       option("--settings", pathValue, {
-        description: message`The hub's settings file. Without it, ~/.jig/hub/settings.yaml.`,
+        description: message`The hub's settings file. Without it, the image's mounted settings or ~/.jig/hub/settings.yaml.`,
       }),
     ),
     scheduled: option("--scheduled", {
@@ -63,7 +67,7 @@ const serve = command(
 const settingsOption = () =>
   optional(
     option("--settings", pathValue, {
-      description: message`The hub's settings file. Without it, ~/.jig/hub/settings.yaml.`,
+      description: message`The hub's settings file. Without it, the image's mounted settings or ~/.jig/hub/settings.yaml.`,
     }),
   );
 const fingerprintOption = () =>
@@ -231,11 +235,11 @@ export const hubComponent: Component<HubArguments> = {
       script: request.script,
     }),
   status: () => scheduledStatus("hub", hubJobSpec(), null),
-  doctor: async () => {
-    const info = userInfo();
+  doctorInstallationSkip: hubInstallationSkip,
+  doctor: async ({ installationSkip }) => {
     const probes = systemDoctorProbes(
-      { uid: info.uid, user: info.username },
-      dispatcherReason,
+      () => dispatcherReason({ inspectScheduler: !inHubContainer() }),
+      installationSkip,
     );
     return [
       ...(await hubDoctorChecks(probes)),
