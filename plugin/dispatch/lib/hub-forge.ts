@@ -6,12 +6,10 @@
  * (`hub-forge-facts.ts` rebuilds their shapes).
  *
  * The repository's held copy (asked when the tick opened it, `hub-world.ts`)
- * names its open pull requests. Each is asked in `read` calls of at most
- * `HUB_READ_TARGETS`, confirmed within the `background` bound. One whose
- * drive may run or be armed (its ledger says its driver runs, or another
- * instance holds it, or the copy holds none of its comments to tell) is
- * `active`: it is asked again within the 10-minute bound unless its copy
- * already is.
+ * names its open pull requests. Each is asked once in `read` calls of at most
+ * `HUB_READ_TARGETS`. The hub can refresh its active targets at the tighter
+ * bound in the same call. The tick checks what it may use at that bound
+ * using its own reading of the drive ledger and missing comments.
  *
  * The merges and their follow-up markers are read on the forge, as without
  * a hub: the hub re-reads a merged pull request only when an event marks it,
@@ -35,7 +33,7 @@
  * the copy was confirmed, so a write this tick made since drops them.
  */
 import { failed, ok, type Outcome } from "../../shared/outcome.ts";
-import { currentMs, parseMs } from "../../shared/time.ts";
+import { parseMs } from "../../shared/time.ts";
 import { snapshotFromListing } from "../../skills/drive-pr/scripts/lib/state/ledger-forge.ts";
 import { DRIVE_EXIT } from "../../skills/drive-pr/scripts/lib/status/terminal-states.ts";
 import { PAGE, type RepositoryRead } from "./forge-batch.ts";
@@ -56,24 +54,36 @@ function numbers(value: unknown): number[] | null {
 }
 
 /**
- * Each of `pulls` as the hub holds it, confirmed no earlier than
- * `notOlderThan`, asked of `hub` one `read` at a time; not held when any is
- * not, malformed when an answer names another target.
+ * A repository's open pulls, requested in parallel pages within the tick's
+ * shared read deadline. A page costs one hub request and zero GraphQL points
+ * on the host. A missing copy or an answer that names another target fails
+ * this repository's forge part.
  */
-async function readPulls(
+export async function readHubPulls(
   hub: Pick<HubTick, "read">,
   repository: string,
-  pulls: readonly number[],
-  notOlderThan: number,
+  repo: HubHeld,
+  now: number,
 ): Promise<Held<Map<number, HubHeld>>> {
+  const pulls = numbers(repo.facts.openPulls?.value);
+  if (pulls === null)
+    return failed("not-held", "the hub holds no open pull request listing");
+  const batches: number[][] = [];
+  for (let at = 0; at < pulls.length; at += HUB_READ_TARGETS)
+    batches.push(pulls.slice(at, at + HUB_READ_TARGETS));
+  const pages = await Promise.all(
+    batches.map((batch) =>
+      hub.read(
+        batch.map((pull) => ({ kind: "pull", repository, pull })),
+        now - FRESHNESS_BOUND_MS.background,
+        now - FRESHNESS_BOUND_MS.active,
+      ),
+    ),
+  );
   const held = new Map<number, HubHeld>();
-  for (let at = 0; at < pulls.length; at += HUB_READ_TARGETS) {
-    const batch = pulls.slice(at, at + HUB_READ_TARGETS);
-    const answer = await hub.read(
-      batch.map((pull) => ({ kind: "pull" as const, repository, pull })),
-      notOlderThan,
-    );
-    if (answer === null)
+  for (const [at, batch] of batches.entries()) {
+    const answer = pages[at];
+    if (answer == null)
       return failed(
         "not-held",
         "the hub answered no read of the pull requests",
@@ -127,41 +137,28 @@ interface HeldPulls {
   listings: Map<number, unknown[] | null>;
 }
 
-/**
- * Each of `open` (pull request numbers of `repository`) as the hub holds it
- * within the `background` bound, and again within the `active` bound each
- * one whose drive may run or be armed, as `login` reads its ledger, and
- * whose copy is older.
- */
-async function heldPulls(
-  hub: Pick<HubTick, "read">,
-  repository: string,
-  open: readonly number[],
+/** Check the copies' age at the point of use, using the host's reading of the drive ledgers. */
+function heldPulls(
+  pulls: Map<number, HubHeld>,
   login: string | null,
   now: number,
-): Promise<Held<HeldPulls>> {
-  const read = await readPulls(
-    hub,
-    repository,
-    open,
-    now - FRESHNESS_BOUND_MS.background,
-  );
-  if (!read.ok) return read;
-  const pulls = read.value;
+): Held<HeldPulls> {
   const listings = new Map<number, unknown[] | null>();
-  for (const [pull, held] of pulls) listings.set(pull, heldComments(held));
   const activeSince = now - FRESHNESS_BOUND_MS.active;
-  const stale = open.filter(
-    (pull) =>
-      (pulls.get(pull)?.confirmedAt ?? 0) < activeSince &&
-      mayBeActive(listings.get(pull) ?? null, login),
-  );
-  if (stale.length === 0) return ok({ pulls, listings });
-  const fresh = await readPulls(hub, repository, stale, activeSince);
-  if (!fresh.ok) return fresh;
-  for (const [pull, held] of fresh.value) {
-    pulls.set(pull, held);
-    listings.set(pull, heldComments(held));
+  for (const [pull, held] of pulls) {
+    const confirmedAt = held.confirmedAt ?? 0;
+    if (confirmedAt < now - FRESHNESS_BOUND_MS.background)
+      return failed(
+        "not-held",
+        `the hub holds no copy of PR #${pull} inside its bound`,
+      );
+    const listing = heldComments(held);
+    if (confirmedAt < activeSince && mayBeActive(listing, login))
+      return failed(
+        "not-held",
+        `the hub holds no copy of active PR #${pull} inside its bound`,
+      );
+    listings.set(pull, listing);
   }
   return ok({ pulls, listings });
 }
@@ -223,25 +220,22 @@ function heldRepositoryRead(
 
 /**
  * The reads `readForge` goes through for `request`, its repository's query
- * answered from the hub's copy of the repository (`repository`, its held
- * `repo` target) and of its open pull requests, asked of `hub`; the tick's
- * own `reads` for the login, the pool, the merges and the listings the copy
- * does not hold. A failure says why the hub does not serve the forge part:
- * the caller then reads the forge.
+ * answered from the previously requested copies of its open pull requests.
+ * The tick's own `reads` supply the login, the pool, the merges and the
+ * listings the copy does not hold. A failure says why the hub does not serve
+ * the forge part, so the caller can read the forge.
  */
-export async function hubForgeReads(
-  hub: Pick<HubTick, "read">,
-  repository: HubHeld,
+export function hubForgeReads(
+  pulls: Held<Map<number, HubHeld>>,
   request: ForgeRequest,
   reads: TickReads,
   login: string | null,
-): Promise<Outcome<ForgeReads, "not-held" | "malformed">> {
+  now: number,
+): Outcome<ForgeReads, "not-held" | "malformed"> {
+  if (!pulls.ok) return pulls;
   const { slug } = request.repo;
-  const open = numbers(repository.facts.openPulls?.value);
-  if (open === null)
-    return failed("not-held", "the hub holds no open pull request listing");
-  const now = currentMs();
-  const copy = await heldPulls(hub, slug.toLowerCase(), open, login, now);
+  const open = [...pulls.value.keys()];
+  const copy = heldPulls(pulls.value, login, now);
   if (!copy.ok) return copy;
   const nodes = openNodes(copy.value, open, slug);
   if (!nodes.ok) return nodes;
