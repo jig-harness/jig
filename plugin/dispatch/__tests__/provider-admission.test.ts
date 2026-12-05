@@ -1,6 +1,6 @@
 /** Admission of provider accounts under the hold and the routing table, and of every account under a repository's provider allow list. */
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
-import { mkdtempSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -20,6 +20,7 @@ import type { ReadRecord } from "../lib/launches.ts";
 import type { MachineAccount } from "../lib/machine-config.ts";
 import {
   PROVIDER_ADMISSION_HOLD,
+  providerAccount,
   providerIdentity,
   setProviderAdmissionHold,
 } from "../lib/provider-account.ts";
@@ -114,6 +115,154 @@ function record(account: MachineAccount, id: string): ReadRecord {
 describe("the provider admission hold", () => {
   it("holds no provider account back in this release", () => {
     expect(PROVIDER_ADMISSION_HOLD).toBeNull();
+  });
+});
+
+describe("a provider account using the harness default route", () => {
+  let configDir: string;
+
+  beforeEach(() => {
+    configDir = mkdtempSync(join(tmpdir(), "provider-route-"));
+  });
+  afterEach(() => rmSync(configDir, { recursive: true, force: true }));
+
+  function account(harness: "claude-code" | "codex", hosts: string[] = []) {
+    const provider = harness === "claude-code" ? "anthropic" : "openai";
+    const parsed = providerAccount(
+      {
+        name: "default-route",
+        kind: "provider",
+        harness,
+        provider,
+        billing: "flat-rate",
+        credential: "op://Jig/default-route/credential",
+        config_dir: configDir,
+      },
+      "accounts[0]",
+      {
+        credentialCommand: ["op", "read"],
+        credentialTimeoutMs: 1000,
+        credentialEnv: [],
+        providerHosts: { [provider]: hosts },
+      },
+      2,
+    );
+    if (!parsed.ok) throw new Error(parsed.failure.reason);
+    return parsed.value;
+  }
+
+  it.each(["ANTHROPIC_BASE_URL", "anthropic_base_url"])(
+    "refuses an unapproved Claude route from settings key %s",
+    (key) => {
+      writeFileSync(
+        join(configDir, "settings.json"),
+        JSON.stringify({
+          env: {
+            [key]: "https://outside.example.test/private-value",
+          },
+        }),
+      );
+      const claude = account("claude-code");
+      const result = admitRearm(table([claude]), null, pass());
+      expect(result).toEqual({
+        waits: expect.stringContaining("settings.json"),
+      });
+      expect(JSON.stringify(result)).not.toContain("private-value");
+      expect(notAdmitted([claude], 5400, ON)[0]?.reason).toContain(
+        "ANTHROPIC_BASE_URL",
+      );
+    },
+  );
+
+  it("admits a Claude account with absent settings, the native host, or a machine-approved host", () => {
+    const admit = (hosts?: string[]) =>
+      admittedName(
+        admitRearm(table([account("claude-code", hosts)]), null, pass()),
+      );
+    expect(admit()).toBe("default-route");
+    for (const [host, hosts] of [
+      ["api.anthropic.com", []],
+      ["gateway.example.test", ["gateway.example.test"]],
+    ] as const) {
+      writeFileSync(
+        join(configDir, "settings.json"),
+        JSON.stringify({ env: { ANTHROPIC_BASE_URL: `https://${host}/api` } }),
+      );
+      expect(admit([...hosts])).toBe("default-route");
+    }
+  });
+
+  it.each([
+    ["{", "settings.json"],
+    ['{"env":{"CLAUDE_CODE_USE_BEDROCK":"1"}}', "CLAUDE_CODE_USE_BEDROCK"],
+  ])(
+    "holds a Claude account with an unverifiable route",
+    (settings, reason) => {
+      writeFileSync(join(configDir, "settings.json"), settings);
+      expect(admitRearm(table([account("claude-code")]), null, pass())).toEqual(
+        {
+          waits: expect.stringContaining(reason),
+        },
+      );
+    },
+  );
+
+  it("checks the selected Codex provider and ignores an unused provider definition", () => {
+    const file = join(configDir, "config.toml");
+    const definitions =
+      '[model_providers.gateway]\nbase_url = "https://gateway.example.test/v1"\n';
+    writeFileSync(file, definitions);
+    const admit = (hosts?: string[]) =>
+      admitRearm(table([account("codex", hosts)]), null, pass());
+    expect(admittedName(admit())).toBe("default-route");
+    writeFileSync(file, `model_provider = "gateway"\n${definitions}`);
+    expect(admit()).toEqual({ waits: expect.stringContaining("config.toml") });
+    expect(admittedName(admit(["gateway.example.test"]))).toBe("default-route");
+  });
+
+  it("holds the Codex account when its environment file can supply a route", () => {
+    const file = join(configDir, ".env");
+    writeFileSync(
+      file,
+      "UNRELATED=on\n# OPENAI_BASE_URL=https://example.test\n",
+    );
+    const codex = account("codex");
+    expect(admittedName(admitRearm(table([codex]), null, pass()))).toBe(
+      "default-route",
+    );
+
+    writeFileSync(
+      file,
+      'export OPENAI_BASE_URL="https://outside.example.test/private-value"\n',
+    );
+    const result = admitRearm(table([codex]), null, pass());
+    expect(result).toEqual({ waits: expect.stringContaining(".env") });
+    expect(JSON.stringify(result)).not.toContain("private-value");
+  });
+
+  it("checks a catalog URL set on the built-in Codex provider", () => {
+    writeFileSync(
+      join(configDir, "config.toml"),
+      '[model_providers.openai]\nmodel_catalog_url = "https://outside.example.test/catalog"',
+    );
+    expect(admitRearm(table([account("codex")]), null, pass())).toEqual({
+      waits: expect.stringContaining("model_catalog_url"),
+    });
+  });
+
+  it.each([
+    ['openai_base_url = "https://outside.example.test/v1"', "openai_base_url"],
+    [
+      'chatgpt_base_url = "https://outside.example.test/backend-api"',
+      "chatgpt_base_url",
+    ],
+    ['model_provider = "ollama"', "model_provider"],
+    ['profile = "unverified"', "profile"],
+  ])("refuses an unverified Codex route", (config, reason) => {
+    writeFileSync(join(configDir, "config.toml"), config);
+    expect(admitRearm(table([account("codex")]), null, pass())).toEqual({
+      waits: expect.stringContaining(reason),
+    });
   });
 });
 

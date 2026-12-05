@@ -183,6 +183,25 @@ for neither kind of account, and `process.env_keep` cannot keep one.
   variable that pair authenticates with, the variables the pair needs empty,
   the base URL and the account's identity.
 
+**Provider accounts without a base URL.** Before admitting a Claude Code
+account for Anthropic or a Codex account for OpenAI with no `base_url`, Jig
+reads the harness settings in that account's configuration directory.
+Claude Code's `settings.json` can set `ANTHROPIC_BASE_URL` in its `env`
+block. Selecting a different provider through a cloud switch holds the account.
+For Codex, Jig checks the `config.toml` endpoint overrides and the selected
+provider's inference and model catalog URLs. A custom provider needs an
+explicit endpoint and a legacy `profile` selector holds the account. An
+unused provider definition does not affect the check. Codex loads its account
+`.env` at startup, and older versions use `OPENAI_BASE_URL` from that
+environment for inference. An assignment to it holds the account. Configure
+the endpoint in `config.toml` so Jig can verify it.
+
+A missing settings file leaves the harness default available. An unreadable
+or malformed file or an endpoint that fails the machine file's URL and host
+rules holds the account. The same provider host list and `provider_hosts`
+entries apply as for an explicit `base_url`. The held reason names the
+setting without showing its value.
+
 | Harness | Provider | Credential | Emptied | Base URL |
 | --- | --- | --- | --- | --- |
 | `claude-code` | `anthropic` | `ANTHROPIC_API_KEY` | none | `ANTHROPIC_BASE_URL` |
@@ -263,14 +282,13 @@ retired Jig definitions. A definition under a Jig skill's
 name that Jig did not write stops the launch, and is left as it is. The
 account's skills and provider policy stay across idle session sweeps.
 
-**What the invariant does not cover.** It holds for the environment a launch
-starts with. Once the harness runs, it also reads the checkout's own
-settings: Claude Code's `.claude/settings.json` `env` block, or a trusted
-project's `.codex/config.toml`, can set a routing variable inside a pass.
-That is the same trust a checkout's hooks have, decided by the repository's
-own reviewed files, and Jig does not override it: starting Claude Code with
-only the user's settings would also drop the project settings that enable
-Jig's own plugin and hooks.
+**Launch and checkout settings.** The account directory check runs at
+admission. Host-managed settings and host-supplied launch arguments are
+trusted host configuration. The harness also reads the checkout's settings
+once it starts. Claude Code's `.claude/settings.json` `env` block can set a
+routing variable inside a pass. These settings carry the same trust as the
+checkout's hooks and enable Jig's plugin and hooks. The harness takes its
+own configuration snapshot when it starts.
 
 **Interactive sessions.** A provider account's stage output is redacted as
 it streams, so a harness's terminal interface would lose its terminal. A
