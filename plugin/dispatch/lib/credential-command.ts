@@ -17,9 +17,20 @@ import { homedir } from "node:os";
 import { delimiter, isAbsolute } from "node:path";
 import { failed, ok, type Outcome } from "../../shared/outcome.ts";
 
+/**
+ * Whether `path` is absolute and names its root in full: on Windows with its
+ * drive or as a network path, since a path from the root of the current
+ * drive (`\tools`) depends on the working directory's drive.
+ */
+function isFullPath(path: string): boolean {
+  if (process.platform === "win32")
+    return /^[A-Za-z]:[\\/]/.test(path) || /^[\\/]{2}/.test(path);
+  return isAbsolute(path);
+}
+
 /** Whether `word` names a program by a path relative to a working directory. */
 export function isRelativeCommandPath(word: string): boolean {
-  if (isAbsolute(word)) return false;
+  if (isFullPath(word)) return false;
   const separators = process.platform === "win32" ? /[/\\:]/ : /\//;
   return separators.test(word);
 }
@@ -32,7 +43,7 @@ export const RELATIVE_COMMAND =
 export function trustedSearchPath(value: string): string {
   return value
     .split(delimiter)
-    .filter((entry) => entry !== "" && isAbsolute(entry))
+    .filter((entry) => entry !== "" && isFullPath(entry))
     .join(delimiter);
 }
 
@@ -73,18 +84,18 @@ export function credentialLaunch(
 ): Outcome<CredentialLaunch, "unauthorized"> {
   if (isRelativeCommandPath(program))
     return failed("unauthorized", RELATIVE_COMMAND);
-  if (home === "" || !isAbsolute(home))
+  if (!isFullPath(home))
     return failed(
       "unauthorized",
       "the credential command has no home directory to run in",
     );
   const trusted = trustedCommandEnv(env);
-  if (isAbsolute(program)) return ok({ cwd: home, program, env: trusted });
+  if (isFullPath(program)) return ok({ cwd: home, program, env: trusted });
   const found = Bun.which(program, {
     PATH: searchPathOf(trusted),
     cwd: home,
   });
-  if (found === null || !isAbsolute(found))
+  if (found === null || !isFullPath(found))
     return failed(
       "unauthorized",
       `the credential command ${program} is not found on the absolute entries of its PATH`,
