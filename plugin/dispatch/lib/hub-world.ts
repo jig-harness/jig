@@ -170,11 +170,12 @@ export function hubWorldView(
 ): WorldView {
   const repositories = new Map<string, Promise<HeldRepository | null>>();
   const pulls = new Map<string, ReturnType<typeof startPulls>>();
-  const now = currentMs();
   const lookup = (name: string) => {
     let read = repositories.get(name);
     if (read === undefined) {
-      read = readRepository(hub, name, now);
+      // Freshness begins when this repository is actually read, not when the
+      // view was constructed before opening and locking the checkout.
+      read = readRepository(hub, name, currentMs());
       repositories.set(name, read);
     }
     return read;

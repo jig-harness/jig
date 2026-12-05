@@ -160,6 +160,49 @@ test("two hosts sharing a stale pull cause one authoritative read", async () => 
   }
 });
 
+test("a host refreshes an inactive pull at the requested active bound", async () => {
+  const { ports, context, close } = fixture();
+  try {
+    const at = ports.clock.now();
+    const saved = await ports.storage.run(
+      context,
+      repositoryPartition(REPO),
+      writeWorld,
+      {
+        writes: [{ target: "pull:1", kind: "pull", facts: [] }],
+        read: { at: at - 1, swept: false },
+        now: at - 1,
+        applied: [],
+      },
+    );
+    expect(saved.ok).toBe(true);
+    let calls = 0;
+    const read = hostWorldReader(
+      ports,
+      upstream(async () => {
+        calls++;
+        return ok({ writes: [], notModified: true });
+      }),
+    );
+    const answer = await read(context, host("a"), {
+      targets: [TARGET],
+      notOlderThan: at - 2,
+      activeNotOlderThan: at,
+    });
+    expect(calls).toBe(1);
+    expect(answer.ok && JSON.parse(answer.value.body)).toEqual({
+      targets: [
+        expect.objectContaining({
+          target: "pull:1",
+          confirmedAt: at - 1,
+        }),
+      ],
+    });
+  } finally {
+    close();
+  }
+});
+
 test("a slow upstream refresh returns the held copy before the host deadline", async () => {
   const { ports, context, close } = fixture();
   try {

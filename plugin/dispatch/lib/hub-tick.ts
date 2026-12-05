@@ -272,9 +272,9 @@ export async function beginHubTick(
     return answer.value.body;
   }
 
-  // Two parallel rounds, with a shared elapsed-time deadline for each. The
+  // Two parallel rounds, with one elapsed-time deadline per repository. The
   // clone and the direct reads between them do not spend this budget.
-  const readDeadlines = new Map<"repository" | "pulls", number>();
+  const readDeadlines = new Map<string, number>();
   async function read(
     targets: readonly HubReadTarget[],
     notOlderThan: number,
@@ -292,8 +292,10 @@ export async function beginHubTick(
       return targets.map(() => null);
     const began = performance.now();
     const round = targets[0]?.kind === "repo" ? "repository" : "pulls";
-    const deadline = readDeadlines.get(round) ?? began + CALL_MS;
-    readDeadlines.set(round, deadline);
+    // A repository's slow read must not spend another repository's allowance.
+    const deadlineKey = `${round}:${repository}`;
+    const deadline = readDeadlines.get(deadlineKey) ?? began + CALL_MS;
+    readDeadlines.set(deadlineKey, deadline);
     const timeoutMs = Math.floor(deadline - began);
     if (timeoutMs <= 0) return null;
     const answer = await callHub<unknown>(

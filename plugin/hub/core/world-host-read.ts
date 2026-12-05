@@ -222,9 +222,7 @@ export function hostWorldReader(
     const fresh = (held: HeldTarget | undefined) =>
       held?.confirmedAt != null &&
       held.confirmedAt >=
-        (target.kind === "pull" && held.active
-          ? activeNotOlderThan
-          : notOlderThan);
+        (target.kind === "pull" ? activeNotOlderThan : notOlderThan);
     const first = await load(context);
     if (!first.ok) return first;
     const held = first.value[0];
