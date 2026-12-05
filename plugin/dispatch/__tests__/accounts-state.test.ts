@@ -71,6 +71,21 @@ function read(accountName: string, state: ReadRecord["state"]): ReadRecord {
   };
 }
 
+it("a zero cap refuses a takeover even when the replaced record holds a slot", () => {
+  const capped = { ...account("a"), maxPerAccount: 0 };
+  const replaced = read("a", { kind: "alive", process });
+  const slots = [
+    {
+      account: capped,
+      held: 1,
+      weight: { configured: 100, reason: "default" },
+      wall: null,
+      wallUnrecorded: false,
+    },
+  ];
+  expect(admitTakeover(slots, replaced, 5400, ON)).toHaveProperty("waits");
+});
+
 describe("a Codex account on a host's opt-in", () => {
   const OFF = { on: false, why: "the host's reason" } as const;
   const codex = { ...account("c", "/config/codex"), vendor: "codex" };

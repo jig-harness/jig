@@ -569,6 +569,8 @@ export interface LineLoad {
 
 /** The line as one tick found it. */
 export interface LineSnapshot {
+  /** Sources of live machine settings used by this tick. */
+  localSources?: Record<string, string>;
   version: 1;
   runId: string;
   startedAt: string;

@@ -537,7 +537,7 @@ function describeSlots(table: Slots[], launch: LaunchKind): string {
       const weight = `${s.account.name} weight ${s.weight.configured ?? "unreadable"} (effective ${effectiveAccountWeight(s, refused)})`;
       if (refused !== null) return `${weight} (${refused})`;
       const capped = capRefusal(s.spend);
-      return `${weight}, ${s.held}/${s.account.maxPerAccount}${s.wall === null ? "" : ` (walled until ${s.wall.resetAt})`}${s.wallUnrecorded ? " (wall not recorded)" : ""}${capped === null ? capNote(s.spend) : ` (${capped})`}`;
+      return `${weight}, ${s.held}/${s.account.maxPerAccount}${s.account.maxPerAccountSource === undefined ? "" : ` (max_per_account from ${s.account.maxPerAccountSource})`}${s.wall === null ? "" : ` (walled until ${s.wall.resetAt})`}${s.wallUnrecorded ? " (wall not recorded)" : ""}${capped === null ? capNote(s.spend) : ` (${capped})`}`;
     })
     .join(", ");
 }
@@ -754,7 +754,10 @@ export function admitTakeover(
   const closedSlot = takenSlotBlock(slots);
   if (closedSlot !== null) return { waits: closedSlot };
   // A record that no longer holds its slot gave it back: the takeover needs a free one.
-  if (!holds(replaced.state) && slots.held >= slots.account.maxPerAccount)
+  if (
+    slots.account.maxPerAccount === 0 ||
+    (!holds(replaced.state) && slots.held >= slots.account.maxPerAccount)
+  )
     return {
       waits: `no free slot on ${describeSlots([slots], launch)}`,
     };
@@ -789,6 +792,8 @@ export function admitHostDriverTakeover(
   if (refusal !== null) return { waits: `${slots.account.name}: ${refusal}` };
   const closedSlot = takenSlotBlock(slots);
   if (closedSlot !== null) return { waits: closedSlot };
+  if (slots.account.maxPerAccount === 0)
+    return { waits: `no free slot on ${describeSlots([slots], launch)}` };
   return { admitted: slots };
 }
 
