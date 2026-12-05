@@ -46,6 +46,7 @@ import { runMain } from "./cli.ts";
 import {
   isMapping,
   type LayeredConfig,
+  mergeLayers,
   OVERLAY_RELPATH,
   parseConfigText,
   sourceOf,
@@ -429,6 +430,18 @@ function offHoursSchedule(config: LayeredConfig): {
   return { schedule: raw as string[], set: true, where };
 }
 
+/** Resolve off-hours values and their sources in personal precedence order. */
+function offHoursConfig(config: LayeredConfig): LayeredConfig {
+  const layers = (["repository", "user", "environment"] as const).flatMap(
+    (name) => config.layers.filter((layer) => layer.name === name),
+  );
+  const values = layers.reduce<Record<string, unknown>>(
+    (merged, layer) => mergeLayers(merged, layer.values),
+    {},
+  );
+  return { ...config, layers, values };
+}
+
 /** `autonomy.off_hours`, checked; `null` when its level is unset (off-hours is off). */
 function offHoursSetting(config: LayeredConfig): OffHoursSetting | null {
   const section = valueAt(config.values, "autonomy.off_hours");
@@ -476,7 +489,7 @@ export function resolveAutonomy(
     config,
     snapshot,
   );
-  const offHours = offHoursSetting(config);
+  const offHours = offHoursSetting(offHoursConfig(config));
   const window =
     offHours === null || interactive
       ? null
