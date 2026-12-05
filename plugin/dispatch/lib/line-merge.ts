@@ -5,8 +5,9 @@
  * sessions, its Ready cards and its own entry) comes from the newest tick
  * that read it, and the entry names that tick and when it started (`runId`,
  * `readAt`), so the page can say which part is old and why. A repository the
- * tick read replaces its whole part. A report that found no slug, or got no
- * further than opening the repository (`unobserved`), read nothing: its entry
+ * tick read replaces its whole part. A report that found no slug, got no
+ * further than opening the repository, or was stopped by a defect while it
+ * was still reading (`unobserved`) brings nothing: its entry
  * carries this tick's refusal, and the part the line before held under the
  * slug its path last had stays, with that part's tick and time on the entry,
  * so a need does not leave the line because a read failed

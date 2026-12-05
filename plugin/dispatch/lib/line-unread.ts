@@ -17,9 +17,36 @@ import type {
 } from "./dashboard-contract.ts";
 import type { RepoReport } from "./types.ts";
 
-/** Whether the tick that wrote the entry read nothing of its repository: it found no slug, or got no further than opening it. */
+/** Whether the tick that wrote the entry brought nothing of its repository: it found no slug, got no further than opening it, or a defect stopped its turn while it was still reading (`broughtNothing`). */
 export function unread(r: Pick<LineRepo, "slug" | "unobserved">): boolean {
   return r.slug === null || r.unobserved === true;
+}
+
+/** The phases of a repository's turn that read what the line shows of it, in order (`RepoPhase`). */
+const OBSERVING: ReadonlySet<string> = new Set([
+  "open",
+  "tracker",
+  "forge",
+  "claims",
+  "runtime",
+  "observe",
+  "board",
+]);
+
+/**
+ * Whether an identified repository's report brings no part of the line: the
+ * tick got no further than opening it, or a defect stopped its turn while it
+ * was still reading, so the needs it would show are partial. A defect after
+ * the reads (the plan, the log, `--apply`) leaves what was read whole.
+ */
+export function broughtNothing(
+  report: Pick<RepoReport, "slug" | "refused" | "section" | "defect">,
+): boolean {
+  if (report.slug === null || report.refused === null) return false;
+  return (
+    report.section === null ||
+    (report.defect !== undefined && OBSERVING.has(report.defect.phase))
+  );
 }
 
 /** The slug the repository's retained part is under: an entry that read nothing names it in `lastSlug`, whatever slug the newest attempt found; else the entry's slug, else its last one. */
