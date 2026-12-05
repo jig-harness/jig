@@ -10,6 +10,7 @@ import type { ClosingReport } from "../../shared/closing-report.ts";
 import { isoFromMs, parseMs } from "../../shared/time.ts";
 import type { ReadRecord } from "../lib/launches.ts";
 import { buildLine } from "../lib/line.ts";
+import { withToolFailureRearm } from "../lib/drive-report-need.ts";
 import { type PlanInput, planTick } from "../lib/plan.ts";
 import type { DrivenPr, WaitingPark } from "../lib/types.ts";
 import { SLUG } from "./fixtures.ts";
@@ -214,5 +215,66 @@ describe("a drive's closing report on its need", () => {
     const need = needOf(input);
     expect(need?.launched).toBeUndefined();
     expect(need?.evidence.concluded).toBeUndefined();
+  });
+});
+
+describe("tool-failure recovery", () => {
+  const stoppedToolFailure = (): DrivenPr => ({
+    ...drive("needs-person"),
+    evidence: {
+      generation: 3,
+      exit: 1,
+      heartbeat: STOPPED,
+      headSha: "a".repeat(40),
+    },
+  });
+
+  it("re-arms an exit-1 tool-failed report that carries the retry-safe signal", () => {
+    const report: ClosingReport = {
+      ...closing(),
+      cause: "tool-failed",
+      suggested_next: {
+        step: "The line re-drives this retry-safe tool failure once for the current head.",
+        owner: "line",
+      },
+      retry_safe: true,
+    };
+
+    expect(
+      withToolFailureRearm(stoppedToolFailure(), [launch(1, report)]),
+    ).toMatchObject({
+      class: "re-armable",
+      why: expect.stringContaining("re-arm the drive"),
+    });
+  });
+
+  it("does not re-arm an exit-1 report whose line next step carries no retry-safe signal", () => {
+    const pr = stoppedToolFailure();
+    const report: ClosingReport = {
+      ...closing(),
+      cause: "tool-failed",
+      suggested_next: {
+        step: "The line re-drives this confirmed tool failure once for the current head.",
+        owner: "line",
+      },
+    };
+
+    expect(withToolFailureRearm(pr, [launch(1, report)])).toEqual(pr);
+  });
+
+  it("does not re-arm an exit-1 report that still directs a person", () => {
+    const pr = stoppedToolFailure();
+    const report: ClosingReport = {
+      ...closing(),
+      cause: "tool-failed",
+      suggested_next: {
+        step: "Inspect the Ready-mark observation before deciding whether to retry.",
+        owner: "person",
+        act: "Investigate",
+      },
+    };
+    const launchRecord = launch(1, report);
+
+    expect(withToolFailureRearm(pr, [launchRecord])).toEqual(pr);
   });
 });

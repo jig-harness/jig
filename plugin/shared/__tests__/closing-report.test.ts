@@ -84,6 +84,35 @@ describe("checkClosingReport", () => {
     expect(problems([])).toEqual(["$: must be an object"]);
   });
 
+  it("takes the retry-safe signal only as the classification it is", () => {
+    const retrySafe = {
+      ...BASE,
+      cause: "tool-failed",
+      retry_safe: true,
+    };
+    expect(problems(retrySafe)).toEqual([]);
+    expect(problems({ ...BASE, retry_safe: true })).toEqual([
+      "$.retry_safe: is only for a report whose cause is tool-failed",
+    ]);
+    expect(
+      problems({
+        ...BASE,
+        cause: "tool-failed",
+        suggested_next: {
+          step: "Read the log.",
+          owner: "person",
+          act: "Investigate",
+        },
+        retry_safe: true,
+      }),
+    ).toEqual([
+      "$.retry_safe: is only for a report whose suggested_next the line owns",
+    ]);
+    expect(problems({ ...retrySafe, retry_safe: "yes" })).toEqual([
+      "$.retry_safe: must be true when present",
+    ]);
+  });
+
   it("holds concluded to 600 characters and the step to 300", () => {
     expect(problems({ ...BASE, concluded: "x".repeat(600) })).toEqual([]);
     expect(problems({ ...BASE, concluded: "x".repeat(601) })).toEqual([

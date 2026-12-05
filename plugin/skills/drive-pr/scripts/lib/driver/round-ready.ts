@@ -12,6 +12,7 @@ import { driverRuntime } from "./runtime.ts";
 import { touchLock } from "./lifecycle.ts";
 
 import { cardOnReady } from "./orca-card.ts";
+import { logChildStderr } from "./failure-stop.ts";
 
 async function recordReadyBeforePass(
   context: DriveRoundContext,
@@ -86,8 +87,9 @@ export async function markReadyAfterRound(
 ): Promise<number | "continue" | null> {
   const rc = await run(
     tsArgv(markReady, [context.pr, "--reason", `round ${round} completed`]),
-    { stderr: "inherit", timeoutSec: markReadyTimeoutSeconds() },
+    { timeoutSec: markReadyTimeoutSeconds() },
   );
+  logChildStderr(rc);
   // Rechecked HERE, immediately after the await, same reasoning as every
   // other `compromised` guard in this file: `touchLock` runs on its own
   // timer and can set it at any point during the wait above, and this
