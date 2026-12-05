@@ -220,6 +220,26 @@ describe("a provider account using the harness default route", () => {
     expect(admittedName(admit(["gateway.example.test"]))).toBe("default-route");
   });
 
+  it("holds the Codex account when its environment file can supply a route", () => {
+    const file = join(configDir, ".env");
+    writeFileSync(
+      file,
+      "UNRELATED=on\n# OPENAI_BASE_URL=https://example.test\n",
+    );
+    const codex = account("codex");
+    expect(admittedName(admitRearm(table([codex]), null, pass()))).toBe(
+      "default-route",
+    );
+
+    writeFileSync(
+      file,
+      'export OPENAI_BASE_URL="https://outside.example.test/private-value"\n',
+    );
+    const result = admitRearm(table([codex]), null, pass());
+    expect(result).toEqual({ waits: expect.stringContaining(".env") });
+    expect(JSON.stringify(result)).not.toContain("private-value");
+  });
+
   it("checks a catalog URL set on the built-in Codex provider", () => {
     writeFileSync(
       join(configDir, "config.toml"),

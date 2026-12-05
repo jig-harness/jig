@@ -191,7 +191,10 @@ block. Selecting a different provider through a cloud switch holds the account.
 For Codex, Jig checks the `config.toml` endpoint overrides and the selected
 provider's inference and model catalog URLs. A custom provider needs an
 explicit endpoint and a legacy `profile` selector holds the account. An
-unused provider definition does not affect the check.
+unused provider definition does not affect the check. Codex loads its account
+`.env` at startup, and older versions use `OPENAI_BASE_URL` from that
+environment for inference. An assignment to it holds the account. Configure
+the endpoint in `config.toml` so Jig can verify it.
 
 A missing settings file leaves the harness default available. An unreadable
 or malformed file or an endpoint that fails the machine file's URL and host

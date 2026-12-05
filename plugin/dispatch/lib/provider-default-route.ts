@@ -2,7 +2,8 @@
 import { join } from "node:path";
 import { isMapping } from "../../shared/config-layers.ts";
 import { readBoundedText } from "../../shared/driver-report.ts";
-import { attempt } from "../../shared/outcome.ts";
+import { attempt, ok } from "../../shared/outcome.ts";
+import { type Checked, invalid } from "./machine-values.ts";
 import type { Harness } from "./provider-environment.ts";
 
 const SETTINGS_LIMIT = 1024 * 1024;
@@ -19,10 +20,30 @@ const CLAUDE_PROVIDER_SWITCHES = new Set([
 type EndpointRefusal = (value: unknown, setting: string) => string | null;
 
 /** Keep parser errors and untrusted settings values out of admission reports. */
-function settingsOf(configDir: string, file: string) {
-  return attempt("route-settings-unreadable", file, () =>
+function settingsOf(configDir: string, file: string): Checked<string | null> {
+  const read = attempt("route-settings-unreadable", file, () =>
     readBoundedText(join(configDir, file), SETTINGS_LIMIT),
   );
+  if (!read.ok)
+    return (read.failure.cause as NodeJS.ErrnoException).code === "ENOENT"
+      ? ok(null)
+      : invalid(`${file} cannot be read to verify the route`);
+  return read.value === null
+    ? invalid(`${file} is too large to verify the route`)
+    : ok(read.value);
+}
+
+/** Codex loads a literal dotenv assignment before startup and expands its value. */
+function codexDotenvRefusal(configDir: string): string | null {
+  const read = settingsOf(configDir, ".env");
+  if (!read.ok) return read.failure.reason;
+  // Match dotenvy's optional export prefix and Unicode whitespace, including
+  // a leading BOM. Refuse the assignment without expanding or exposing its value.
+  const assignment =
+    /^[\p{White_Space}\uFEFF]*(?:export\p{White_Space}+)?OPENAI_BASE_URL\p{White_Space}*=/iu;
+  return read.value?.split("\n").some((line) => assignment.test(line))
+    ? ".env sets OPENAI_BASE_URL; configure the endpoint in config.toml so the route can be verified"
+    : null;
 }
 
 function claudeRouteRefusal(
@@ -117,14 +138,15 @@ export function defaultRouteRefusal(
 ): string | null {
   if (harness === "opencode") return null;
   const claude = harness === "claude-code";
+  if (!claude) {
+    const dotenvRefusal = codexDotenvRefusal(configDir);
+    if (dotenvRefusal !== null) return dotenvRefusal;
+  }
   const file = claude ? "settings.json" : "config.toml";
   const read = settingsOf(configDir, file);
-  if (!read.ok)
-    return (read.failure.cause as NodeJS.ErrnoException).code === "ENOENT"
-      ? null
-      : `${file} cannot be read to verify the route`;
-  if (read.value === null) return `${file} is too large to verify the route`;
+  if (!read.ok) return read.failure.reason;
   const source = read.value;
+  if (source === null) return null;
   const parsed = attempt<unknown, "route-settings-invalid">(
     "route-settings-invalid",
     file,
