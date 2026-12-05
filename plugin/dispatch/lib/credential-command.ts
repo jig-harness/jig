@@ -63,15 +63,10 @@ function canonicalPath(path: string): string | null {
   }
 }
 
-/** Whether `path` canonically names the untrusted checkout or a descendant. */
-function isInUntrustedDirectory(path: string, directory: string): boolean {
-  const canonical = canonicalPath(path);
+/** Whether `path` has a canonical target outside the launch checkout. */
+function isOutsideUntrustedDirectory(path: string, directory: string): boolean {
   const untrusted = canonicalPath(directory);
-  return (
-    canonical !== null &&
-    untrusted !== null &&
-    isInDirectory(canonical, untrusted)
-  );
+  return untrusted !== null && !isInDirectory(path, untrusted);
 }
 
 /** `value`, a search path with only absolute entries outside the launch's checkout. */
@@ -90,7 +85,7 @@ export function trustedSearchPath(
         return [];
       const canonical = canonicalPath(entry);
       return canonical === null ||
-        isInUntrustedDirectory(canonical, untrustedDirectory)
+        !isOutsideUntrustedDirectory(canonical, untrustedDirectory)
         ? []
         : [canonical];
     })
@@ -147,7 +142,7 @@ export function credentialLaunch(
     const canonical = canonicalPath(program);
     if (
       canonical === null ||
-      isInUntrustedDirectory(canonical, untrustedDirectory)
+      !isOutsideUntrustedDirectory(canonical, untrustedDirectory)
     )
       return failed(
         "unauthorized",
@@ -162,7 +157,7 @@ export function credentialLaunch(
   const canonical = found === null ? null : canonicalPath(found);
   if (
     canonical === null ||
-    isInUntrustedDirectory(canonical, untrustedDirectory)
+    !isOutsideUntrustedDirectory(canonical, untrustedDirectory)
   )
     return failed(
       "unauthorized",

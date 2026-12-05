@@ -35,7 +35,7 @@ describe("the credential command's program and search path", () => {
       0,
       process.execPath.lastIndexOf(process.platform === "win32" ? "\\" : "/"),
     );
-    const checkout = join(tmpdir(), "jig-credential-command-checkout");
+    const checkout = import.meta.dir;
     const path = [".", "", "relative/bin", checkout, abs].join(delimiter);
     expect(trustedSearchPath(path, checkout)).toBe(abs);
     expect(trustedCommandEnv({ Path: path, HOME: "h" }, checkout)).toEqual({
@@ -84,6 +84,18 @@ describe("the credential command's program and search path", () => {
       expect(
         credentialLaunch(trustedLink, { PATH: outside }, home, checkout),
       ).toMatchObject({ ok: true, value: { program: trustedProgram } });
+
+      const removedWorkspaceLink = join(root, "removed-workspace");
+      symlinkSync(checkout, removedWorkspaceLink);
+      rmSync(removedWorkspaceLink);
+      expect(
+        credentialLaunch(
+          trustedProgram,
+          { PATH: outside },
+          home,
+          removedWorkspaceLink,
+        ),
+      ).toMatchObject({ ok: false });
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
