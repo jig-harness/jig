@@ -9,7 +9,9 @@
  * it lists on the forge. A hub that stops answering after the repository's
  * read, answers for another target, or holds a pull request in part sends
  * that part to the forge, says why where the answer did not read, and the
- * plan stays the same. A clone whose read fails sends the configuration to
+ * plan stays the same. A pull request whose comments the hub's copy holds by
+ * a person it does not trust has them listed on the forge, where the host
+ * may be told otherwise. A clone whose read fails sends the configuration to
  * the forge and says why. Each tick runs in a child with its own home
  * (fixtures.ts).
  */
@@ -335,6 +337,23 @@ describe("an enrolled tick's forge part", () => {
     expect(receipt.stderr).toContain("2 URLs");
     expect(calls.some((call) => call.includes("DispatchRepository"))).toBe(
       true,
+    );
+  }, 120_000);
+
+  it("lists on the forge the comments of a person the hub's copy reads as untrusted, as a private member reads outside the organization", async () => {
+    const direct = await directOutcome();
+    const { receipt, calls } = await hubTick((copy) => {
+      const ledger = copy.get("pull:8")?.facts["comment:801"] as
+        | { value: Record<string, unknown> }
+        | undefined;
+      if (ledger !== undefined)
+        ledger.value = { ...ledger.value, association: "CONTRIBUTOR" };
+      return fromCopy(copy);
+    });
+    expect(outcome(receipt)).toEqual(direct);
+    expect(calls.some((call) => call.includes("issues/8/comments"))).toBe(true);
+    expect(calls.some((call) => call.includes("DispatchRepository"))).toBe(
+      false,
     );
   }, 120_000);
 });

@@ -17,18 +17,23 @@
  *
  * Nothing is served that the copy does not hold whole and current. A pull
  * request is not held (`not-held`) when a fact is missing or was written
- * before the copy kept the field the query reads (a check's link, a
- * comment's link), when it holds more checks or threads than one page of the
- * query, no thread inventory, or none of its comments (`commentsHeld`
- * false), when it is closed or merged in the copy although the repository
- * lists it as open, or when its mergeability was read for another head than
- * the one it holds. It is `malformed` when a fact it holds does not read. The
- * caller then reads the forge itself. The base branch's live tip
+ * before the copy kept the field the query reads (a check's link), when it
+ * holds more checks or threads than one page of the query, or no thread
+ * inventory, when it is closed or merged in the copy although the
+ * repository lists it as open, or when its mergeability was read for another
+ * head than the one it holds. It is `malformed` when a fact it holds does
+ * not read. The caller then reads the forge itself. Its comments alone are
+ * listed on the forge when the copy holds none of them (`commentsHeld`
+ * false), one without its link, or one by a person whose association in the
+ * copy is not trusted (`heldComments`): the only facts here judged by an
+ * author's association are comments, and the hub may be told another
+ * association than the host. The base branch's live tip
  * (`baseTipOid`) is not served either: the hub cannot read a branch, so a
  * reader that needs it reads it (`sources/pr-files.ts`).
  */
 import { isRecord } from "../../shared/guards.ts";
 import { failed, ok, type Outcome } from "../../shared/outcome.ts";
+import { TRUSTED_ASSOCIATIONS } from "../../shared/trusted-authors.ts";
 import type { HubHeld } from "./hub-tick.ts";
 
 /** The most checks, review threads and closing references one pull request's page of the query holds. */
@@ -64,9 +69,30 @@ function family(
 }
 
 /**
+ * Whether the host may judge a comment's author otherwise than the copy
+ * does: a person's comment, not a bot's, whose association in the copy is
+ * not trusted, which the forge may give the host as a trusted one.
+ */
+function vouchedDifferently(comment: Record<string, unknown>): boolean {
+  const author = text(comment.author);
+  return (
+    author !== null &&
+    !author.endsWith("[bot]") &&
+    !TRUSTED_ASSOCIATIONS.has(text(comment.association) ?? "")
+  );
+}
+
+/**
  * The conversation's comments in the comment listing's shape, oldest
- * first; null when the copy holds none of them or one was kept before the
- * copy kept a comment's link.
+ * first; null when the copy holds none of them, one was kept before the
+ * copy kept a comment's link, or one is by a person (not a bot) whose
+ * association in the copy is not one `TRUSTED_ASSOCIATIONS` trusts. The
+ * hub reads as its own App, and GitHub may give it another association
+ * than it gives the host: a member whose membership is private reads as a
+ * contributor to anyone outside the organization. So only a listing whose
+ * every person the copy already trusts is served; the rest are listed on
+ * the forge, where the host reads them as it would without a hub. A bot's
+ * association is `NONE` for every reader.
  */
 export function heldComments(held: HubHeld): Record<string, unknown>[] | null {
   if (fact(held, "commentsHeld") !== true) return null;
@@ -83,6 +109,7 @@ export function heldComments(held: HubHeld): Record<string, unknown>[] | null {
       !("url" in comment)
     )
       return null;
+    if (vouchedDifferently(comment)) return null;
     const strings: Record<string, string> = {};
     for (const [from, to] of [
       ["association", "author_association"],

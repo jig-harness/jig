@@ -13,8 +13,10 @@ release: minor
   request held in part, closed in the hub's copy, or whose mergeability was
   read for an earlier head), the tick reads that part on the forge, as
   without a hub, and logs why when the hub's answer did not read; a pull
-  request whose comments the hub does not hold has them listed on the forge
-  alone. Merges and their follow-up markers are still read on the forge.
+  request whose comments the hub does not hold, or holds one by a person
+  whose association in the hub's copy is not trusted (the hub's App may see
+  a private member as a contributor), has them listed on the forge alone.
+  Merges and their follow-up markers are still read on the forge.
 - Where the hub serves a repository, the tick reads its
   `.config/jig.yaml` in the checkout's own clone instead of through the
   forge's API: only when the clone's remote has one URL, not rewritten,

@@ -76,7 +76,12 @@ links read of them. It asks each pull request within its freshness bound
 reads the forge itself, for the whole of that part, when the hub does not
 hold one in full and current: a pull request the copy has closed, or whose
 mergeability was read for another head than the one it holds, is read on
-the forge too. Its merges and their follow-up markers it reads on the
+the forge too. A pull request's comments are listed on the forge when one
+is by a person whose association in the copy is not trusted: the App may
+be told another association than the host is (a member whose membership is
+private reads as a contributor outside the organization), so the copy's
+association never decides that a comment, a drive ledger among them, is
+untrusted. Its merges and their follow-up markers it reads on the
 forge: the hub re-reads a merged pull request only when an event marks it,
 never on its sweep. Its configuration file it reads in its clone, after
 checking that the clone's remote is the forge's repository and that the
