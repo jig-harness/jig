@@ -279,6 +279,7 @@ export async function resolveCredential(
   settings: CredentialSettings | undefined,
   reference: string,
   env: Record<string, string | undefined>,
+  untrustedDirectory?: string,
 ): Promise<Outcome<string, CredentialCode>> {
   const command = settings?.credentialCommand ?? null;
   if (settings === undefined || command === null)
@@ -291,7 +292,12 @@ export async function resolveCredential(
     Math.ceil(settings.credentialTimeoutMs / 1000),
   );
   const [program, ...args] = command;
-  const launch = credentialLaunch(program ?? "", env);
+  const launch = credentialLaunch(
+    program ?? "",
+    env,
+    undefined,
+    untrustedDirectory,
+  );
   if (!launch.ok) return launch;
   const done = await run([launch.value.program, ...args, reference], {
     timeoutSec,

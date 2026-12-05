@@ -169,6 +169,7 @@ async function resolveLaunchCredential(
     machine.credentials,
     account.provider.credential,
     credentialEnvOf(machine),
+    record.workspace?.path,
   );
   if (!value.ok)
     return unresolved(account, value.failure, machine.wallBackoffMs);

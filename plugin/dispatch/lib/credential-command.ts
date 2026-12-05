@@ -3,7 +3,7 @@
  * runs: the one policy every resolution of a credential reference follows.
  *
  * The command is run in the home directory, never in the directory the
- * resolving process started in, which can be a launch's checkout. Its first
+ * resolving process started in. Its first
  * word is a bare name, looked up on `PATH`, or an absolute path; a relative
  * path (`./op`, `bin/op`) would resolve against that working directory, so
  * the machine file refuses it at load and a resolution refuses it again. The
@@ -11,10 +11,13 @@
  * entry would search a working directory as well. A bare name is resolved
  * to its absolute path on that `PATH` before the command starts, so no
  * platform's own search order (the current directory first, on Windows)
- * decides what runs.
+ * decides what runs. The launch's workspace, not that starting directory,
+ * is the boundary that no PATH entry or program target may enter.
  */
 import { homedir } from "node:os";
+import { realpathSync } from "node:fs";
 import { delimiter, isAbsolute, relative, resolve, sep } from "node:path";
+import { swallow } from "../../shared/errors.ts";
 import { failed, ok, type Outcome } from "../../shared/outcome.ts";
 
 /**
@@ -50,7 +53,28 @@ function isInDirectory(path: string, directory: string): boolean {
   );
 }
 
-/** `value`, a search path with only absolute entries outside the resolver's checkout. */
+/** The canonical target of a filesystem path, or `null` when it cannot be read. */
+function canonicalPath(path: string): string | null {
+  try {
+    return realpathSync(path);
+  } catch (error) {
+    swallow(error, "the credential command path target could not be read");
+    return null;
+  }
+}
+
+/** Whether `path` canonically names the untrusted checkout or a descendant. */
+function isInUntrustedDirectory(path: string, directory: string): boolean {
+  const canonical = canonicalPath(path);
+  const untrusted = canonicalPath(directory);
+  return (
+    canonical !== null &&
+    untrusted !== null &&
+    isInDirectory(canonical, untrusted)
+  );
+}
+
+/** `value`, a search path with only absolute entries outside the launch's checkout. */
 export function trustedSearchPath(
   value: string,
   untrustedDirectory: string = process.cwd(),
@@ -61,7 +85,8 @@ export function trustedSearchPath(
       (entry) =>
         entry !== "" &&
         isFullPath(entry) &&
-        !isInDirectory(entry, untrustedDirectory),
+        !isInDirectory(entry, untrustedDirectory) &&
+        !isInUntrustedDirectory(entry, untrustedDirectory),
     )
     .join(delimiter);
 }
@@ -102,6 +127,7 @@ export function credentialLaunch(
   program: string,
   env: Record<string, string | undefined>,
   home: string = homedir(),
+  untrustedDirectory: string = process.cwd(),
 ): Outcome<CredentialLaunch, "unauthorized"> {
   if (isRelativeCommandPath(program))
     return failed("unauthorized", RELATIVE_COMMAND);
@@ -110,9 +136,15 @@ export function credentialLaunch(
       "unauthorized",
       "the credential command has no home directory to run in",
     );
-  const untrustedDirectory = process.cwd();
   const trusted = trustedCommandEnv(env, untrustedDirectory);
-  if (isFullPath(program)) return ok({ cwd: home, program, env: trusted });
+  if (isFullPath(program)) {
+    if (isInUntrustedDirectory(program, untrustedDirectory))
+      return failed(
+        "unauthorized",
+        `the credential command ${program} resolves inside the launch checkout`,
+      );
+    return ok({ cwd: home, program, env: trusted });
+  }
   const found = Bun.which(program, {
     PATH: searchPathOf(trusted),
     cwd: home,
@@ -120,7 +152,8 @@ export function credentialLaunch(
   if (
     found === null ||
     !isFullPath(found) ||
-    isInDirectory(found, untrustedDirectory)
+    isInDirectory(found, untrustedDirectory) ||
+    isInUntrustedDirectory(found, untrustedDirectory)
   )
     return failed(
       "unauthorized",

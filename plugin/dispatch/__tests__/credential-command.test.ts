@@ -7,6 +7,7 @@ import {
   mkdtempSync,
   realpathSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -51,6 +52,33 @@ describe("the credential command's program and search path", () => {
     const noHome = credentialLaunch(process.execPath, {}, "relative-home");
     expect(!noHome.ok && noHome.failure.reason).toContain("no home directory");
   });
+
+  it("rejects PATH directories and programs whose canonical targets enter the launch checkout", () => {
+    const root = mkdtempSync(join(tmpdir(), "jig-credential-command-links-"));
+    try {
+      const checkout = join(root, "checkout");
+      const outside = join(root, "outside");
+      const home = join(root, "home");
+      for (const dir of [checkout, outside, home]) mkdirSync(dir);
+      const planted = join(checkout, "op");
+      writeFileSync(planted, "#!/bin/sh\necho planted\n");
+      chmodSync(planted, 0o755);
+      const linkedDirectory = join(outside, "linked-bin");
+      const linkedProgram = join(outside, "op");
+      symlinkSync(checkout, linkedDirectory);
+      symlinkSync(planted, linkedProgram);
+
+      expect(trustedSearchPath(linkedDirectory, checkout)).toBe("");
+      expect(
+        credentialLaunch("op", { PATH: linkedDirectory }, home, checkout),
+      ).toMatchObject({ ok: false });
+      expect(
+        credentialLaunch(linkedProgram, { PATH: outside }, home, checkout),
+      ).toMatchObject({ ok: false });
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
 });
 
 describe("a credential command resolved from a checkout", () => {
@@ -85,10 +113,10 @@ describe("a credential command resolved from a checkout", () => {
           const rel = [".", "", "relative"].join(${JSON.stringify(delimiter)});
           const checkout = ${JSON.stringify(start)};
           const out = {
-            relativeCommand: await resolveCredential(settings(["./op"]), "ref", { PATH: process.env.PATH }),
-            relativePath: await resolveCredential(settings(["op"]), "ref", { PATH: rel }),
-            trustedAfterRelative: await resolveCredential(settings(["op"]), "ref", { PATH: rel + ${JSON.stringify(delimiter)} + checkout + ${JSON.stringify(delimiter)} + ${JSON.stringify(trusted)} }),
-            cwd: await resolveCredential(settings([process.execPath, "-e", "process.stdout.write('cwd:' + process.cwd())"]), "ref", { PATH: process.env.PATH }),
+            relativeCommand: await resolveCredential(settings(["./op"]), "ref", { PATH: process.env.PATH }, checkout),
+            relativePath: await resolveCredential(settings(["op"]), "ref", { PATH: rel }, checkout),
+            trustedAfterRelative: await resolveCredential(settings(["op"]), "ref", { PATH: rel + ${JSON.stringify(delimiter)} + checkout + ${JSON.stringify(delimiter)} + ${JSON.stringify(trusted)} }, checkout),
+            cwd: await resolveCredential(settings([process.execPath, "-e", "process.stdout.write('cwd:' + process.cwd())"]), "ref", { PATH: process.env.PATH }, checkout),
           };
           process.stdout.write(JSON.stringify(out));
         `;
