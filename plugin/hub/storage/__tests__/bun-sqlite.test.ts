@@ -133,7 +133,7 @@ test("the bun:sqlite classifier reads errors by type and code", () => {
     waiter.close();
   }
   expect((busy as SQLiteError).code).toBe("SQLITE_BUSY");
-  expect(open(new Error("wrapped", { cause: busy }))).toBe("unavailable");
+  expect(open(new Error("wrapped", { cause: busy }))).toBe("busy");
   expect(open(new RangeError("Cannot use a closed database"))).toBe("defect");
   expect(closed(new RangeError("Cannot use a closed database"))).toBe(
     "unavailable",

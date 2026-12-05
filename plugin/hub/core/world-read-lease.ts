@@ -1,4 +1,9 @@
-import { failed, ok, type Outcome } from "../../shared/outcome.ts";
+import {
+  failed,
+  type Failure,
+  ok,
+  type Outcome,
+} from "../../shared/outcome.ts";
 import { releaseInFlightRead, takeInFlightRead } from "./operations.ts";
 import type { HubPorts } from "./ports.ts";
 import type { StorageFailureCode } from "./storage.ts";
@@ -15,6 +20,7 @@ export async function withWorldReadLease<T, Code extends string>(
   partition: string,
   target: string,
   read: (bounded: UnitContext) => Promise<Outcome<T, Code>>,
+  deferRelease?: (failure: Failure<StorageFailureCode>) => void,
 ): Promise<Outcome<LeaseAnswer<T>, Code | StorageFailureCode>> {
   const holder = crypto.randomUUID();
   const lease = await ports.storage.run(context, partition, takeInFlightRead, {
@@ -50,7 +56,12 @@ export async function withWorldReadLease<T, Code extends string>(
             `${answer.failure.reason}; also failed to release the read lease: ${released.failure.reason}`,
             { primary: answer.failure.cause, release: released.failure },
           );
-    return released.ok ? ok({ taken: true, value: answer.value }) : released;
+    if (!released.ok) {
+      if (!deferRelease) return released;
+      // The completed read is usable. The lease expires at its deadline.
+      deferRelease(released.failure);
+    }
+    return ok({ taken: true, value: answer.value });
   } finally {
     clearTimeout(timer);
   }
