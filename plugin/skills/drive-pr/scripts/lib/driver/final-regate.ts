@@ -128,6 +128,9 @@ export function stopFinalStatusRead(
     "drive-status.ts final read",
     detail,
     finalStatusFailureKind(result, status.failure, unreadable),
+    // The child is a status read; its tool classification is a crash,
+    // which left nothing mutated.
+    true,
   );
 }
 

@@ -804,7 +804,10 @@ the agent that did the work: `concluded` (at most 600 characters), the
 take, or `none`), a `question` with its framed `decision` when a person
 must decide, the `cause` when the run fell short (`needs-person`,
 `refused`, `gates-failed`, `tool-failed`, `environment`, `scope`, `deadline`,
-`startup`, `usage-limit`, `crashed` or `unknown`) and up to 10 `evidence` references
+`startup`, `usage-limit`, `crashed` or `unknown`), a `retry_safe` signal on a
+tool-failure stop the failing step itself classified as retry-safe (the
+dispatcher's bounded re-arm of an exit-1 stop requires it, so it is never
+inferred from the cause) and up to 10 `evidence` references
 (`pr:#12`, `commit:<sha>`, `item:<key>`, `path:<path>`, `run:<CI run
 address>`), never contents. The prompt names the command,
 `jig dispatch report <record> <token> <file>`, and asks for the report as
