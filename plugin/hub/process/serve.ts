@@ -234,11 +234,19 @@ export async function startHub(
   const kept = prepareDatabaseDirectory(options);
   if (!kept.ok) return kept;
   const file = join(settings.database, DATABASE_FILE);
-  // This connection serves every listener on the main thread. The worker
-  // has its own connection and can wait for writes there.
-  const opened = openHubSqlite(file, 0);
+  // Webhook intake may wait for a writer without blocking the host's
+  // fail-fast connection below. The worker has a separate connection too.
+  const opened = openHubSqlite(file);
   if (!opened.ok) return opened;
   const sqlite = opened.value;
+  // Host calls fail fast under writer contention so their deadline remains
+  // useful; webhook intake keeps its own connection and can wait for writes.
+  const hostOpened = openHubSqlite(file, 0);
+  if (!hostOpened.ok) {
+    sqlite.close();
+    return hostOpened;
+  }
+  const hostSqlite = hostOpened.value;
   const jobs = options.jobs ?? { module: HUB_JOBS, names: JOB_NAMES };
   const app = settings.webhookSources.github?.app ?? null;
   const linear = settings.webhookSources.linear;
@@ -265,12 +273,20 @@ export async function startHub(
     observability,
     changes,
   };
+  const hostBase = {
+    ...base,
+    storage: signalingStorage(
+      createStorage(hostSqlite.db, hostSqlite),
+      changes,
+    ),
+  };
   const identity = await runUnit(
     base,
     { name: "hub:identity", timeoutMs: 2_000 },
     (context) => loadIdentity(base.storage, context),
   );
   if (!identity.ok) {
+    hostSqlite.close();
     sqlite.close();
     return failed("unavailable", identity.failure.reason);
   }
@@ -304,6 +320,7 @@ export async function startHub(
   const shutdown = async () => {
     scheduling.stop();
     await runner.stop();
+    hostSqlite.close();
     sqlite.close();
     rmSync(join(settings.database, SERVE_RECORD), { force: true });
     restoreReporter();
@@ -320,15 +337,18 @@ export async function startHub(
   const routes = options.routes ?? {
     ...intakeRoutes(ports, settings, options),
     host: hostRoutes({
-      ports,
+      ports: hostBase,
       identity: identity.value,
       releaseAt: version.ok ? version.value.releaseAt : 0,
       readWorld: hostWorldReader(
-        ports,
-        worldReader(ports, settings.webhookSources.linear?.queues ?? []),
-        (thrown) => sqlite.classify(thrown) === "unavailable",
+        { ...ports, ...hostBase },
+        worldReader(
+          { ...ports, ...hostBase },
+          settings.webhookSources.linear?.queues ?? [],
+        ),
+        (thrown) => hostSqlite.classify(thrown) === "unavailable",
       ),
-      changes: hostChanges({ ports, identity: identity.value }),
+      changes: hostChanges({ ports: hostBase, identity: identity.value }),
     }),
   };
   return listen(ports, {

@@ -178,10 +178,12 @@ test("a host refreshes an inactive pull at the requested active bound", async ()
   try {
     const at = await saveStalePull(ports, context);
     let calls = 0;
+    let active: boolean | undefined;
     const read = hostWorldReader(
       ports,
-      upstream(async () => {
+      upstream(async (_unit, request) => {
         calls++;
+        active = request.active;
         return ok({ writes: [], notModified: true });
       }),
     );
@@ -191,6 +193,7 @@ test("a host refreshes an inactive pull at the requested active bound", async ()
       activeNotOlderThan: at,
     });
     expect(calls).toBe(1);
+    expect(active).toBe(true);
     expect(answer.ok && JSON.parse(answer.value.body)).toEqual({
       targets: [
         expect.objectContaining({

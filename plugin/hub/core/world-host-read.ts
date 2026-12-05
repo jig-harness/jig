@@ -276,7 +276,9 @@ export function hostWorldReader(
         partition,
         target: target.target,
         kind: target.kind,
-        active: latest?.active ?? false,
+        // A pull read is refreshed at the active bound, so it must also
+        // retrieve the active-only facts that bound promises to refresh.
+        active: target.kind === "pull" || (latest?.active ?? false),
         ...(latest === undefined ? {} : { held: latest }),
       });
       if (!answer.ok) return currentCopy(unit, refreshFailed(answer.failure));
