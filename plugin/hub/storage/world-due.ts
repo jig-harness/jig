@@ -16,6 +16,9 @@ import {
   refuse,
 } from "./world-write.ts";
 
+const FIRST_RETRY_MS = 60_000;
+const MAX_RETRY_MS = 15 * FIRST_RETRY_MS;
+
 export const markByHeadImpl = implement(
   markByHead,
   (db, partition, { head, now }) => {
@@ -24,6 +27,7 @@ export const markByHeadImpl = implement(
       .update(worldTargets)
       .set({
         readDueAt: dueOnMark(now),
+        readRetryDelay: 0,
         markedAt: sql`coalesce(${worldTargets.markedAt}, ${now})`,
       })
       .where(
@@ -81,10 +85,17 @@ export const takeDueReadImpl = implement(
 
 export const completeDueReadImpl = implement(
   completeDueRead,
-  (db, partition, { target, recoverAt }) => {
+  (db, partition, { target, recoverAt, retryFrom }) => {
+    if (retryFrom !== undefined && !isTime(retryFrom))
+      return refuse(completeDueRead.name, "retryFrom is no time");
+    const delay = sql`min(${MAX_RETRY_MS}, max(${FIRST_RETRY_MS}, ${worldTargets.readRetryDelay} * 2))`;
     const clear = db
       .update(worldTargets)
-      .set({ readDueAt: null })
+      .set(
+        retryFrom === undefined
+          ? { readDueAt: null, readRetryDelay: 0 }
+          : { readDueAt: sql`${retryFrom} + ${delay}`, readRetryDelay: delay },
+      )
       .where(
         and(
           eq(worldTargets.partition, partition),

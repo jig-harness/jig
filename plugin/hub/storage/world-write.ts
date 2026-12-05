@@ -537,6 +537,7 @@ function targetStatements(
       .update(worldTargets)
       .set({
         readDueAt: dueOnMark(now),
+        readRetryDelay: 0,
         markedAt: sql`coalesce(${worldTargets.markedAt}, ${now})`,
       })
       .where(ofTarget(partition, target))

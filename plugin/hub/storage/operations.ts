@@ -524,6 +524,12 @@ const TRIMMABLE: Readonly<
     partition: hubEnrollmentAudit.partition,
     columns: { occurred_at: hubEnrollmentAudit.occurredAt },
   },
+  hub_reports: {
+    table: hubReports,
+    partition: hubReports.partition,
+    columns: { receipt_reported_at: hubReports.reportedAt },
+    only: { receipt_reported_at: sql`${hubReports.kind} = 'receipt'` },
+  },
   in_flight_reads: {
     table: inFlightReads,
     partition: inFlightReads.partition,

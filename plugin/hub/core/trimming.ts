@@ -41,6 +41,8 @@ export const RETENTION = {
   closedWorkFacts: 7 * DAY_MS,
   /** Copies of host records, after their work closed. */
   hostRecordCopies: 30 * DAY_MS,
+  /** Tick receipts, since the hub accepted them. */
+  hostTickReceipts: 7 * DAY_MS,
   /** The cost ledger's hourly totals. */
   costLedger: 35 * DAY_MS,
   /** Structured logs. */
@@ -87,6 +89,12 @@ export const RETENTION_RULES: readonly RetentionRule[] = [
     column: "occurred_at",
     keepMs: RETENTION.auditTrail,
     partitionKind: "directory",
+  },
+  {
+    table: "hub_reports",
+    column: "receipt_reported_at",
+    keepMs: RETENTION.hostTickReceipts,
+    partitionKind: "host",
   },
   {
     table: "hub_reports",
