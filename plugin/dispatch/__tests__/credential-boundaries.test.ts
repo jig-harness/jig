@@ -71,7 +71,11 @@ function secretWords(text: string): string[] {
 }
 
 function expectNoSecret(out: string, text: string): void {
-  for (const word of secretWords(text)) expect(out).not.toContain(word);
+  for (const word of secretWords(text)) {
+    expect(out).not.toContain(word);
+    // A masker that clips only the last character still leaks a recognizable value.
+    expect(out).not.toContain(word.slice(0, -1));
+  }
 }
 
 /** Lines of filler long enough to make the spool cut its stream around the case. */
