@@ -9,7 +9,13 @@
 import { Database } from "bun:sqlite";
 import { afterEach, describe, expect, it } from "bun:test";
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { join, resolve } from "node:path";
 import { hostname } from "node:os";
 import { scopedStateDir } from "../../skills/drive-pr/__tests__/scoped-state-dir.ts";
@@ -435,6 +441,45 @@ describe("the line a tick leaves", () => {
         workspace: join(w.root, "ws-7"),
       }),
     );
+  });
+
+  it("keeps a parked drive when its ledger cannot be read, until the forge shows it closed", async () => {
+    const w = fixture();
+    w.setComments(7, [
+      ledgerComment(
+        701,
+        stoppedLedger(7, 8, {
+          parked: [
+            {
+              key: "F1",
+              kind: "finding",
+              reason: "Choose a retry budget",
+              round: 2,
+              at: "2026-10-30T21:00:00.000Z",
+              class: "design-choice",
+              record: "Choose a retry budget",
+            },
+          ],
+        }),
+      ),
+    ]);
+    machineFile(w, [account(w, "a", "a@example.com")], {}, ["rearm", "notify"]);
+    await tick(w);
+    const need = storedLine(w)?.line.needs.find((n) => n.target === "PR #7");
+    expect(need?.cause).toBe("parked");
+
+    w.failCall("/issues/7/comments", "gh: HTTP 422");
+    const receipt = await tick(w, 1);
+    expect(receipt.repos[0]?.unplaced).toContainEqual(
+      expect.objectContaining({ target: "PR #7", readFailed: true }),
+    );
+    expect(storedLine(w)?.line.needs).toContainEqual(need);
+    expect(storedLine(w)?.line.settled ?? []).toEqual([]);
+
+    rmSync(join(w.dir, "forge-fails.json"));
+    w.setPrs("open", []);
+    await tick(w);
+    expect(storedLine(w)?.line.needs).not.toContainEqual(need);
   });
 
   it("holds what the tick launched, on its account, and the receipt beside it", async () => {

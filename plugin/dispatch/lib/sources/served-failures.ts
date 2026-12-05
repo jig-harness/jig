@@ -90,6 +90,7 @@ export function claimsUnreadRow(
   cut: Pick<Unplaced, "failure"> = {},
 ): Unplaced {
   return {
+    servedClaimsUnread: identity,
     target: `the items ${identity} claimed`,
     record: "tracker",
     reason: `the items ${identity} claimed could not be read, so stalls, double claims and the questions of started pickups are not checked: ${why}`,

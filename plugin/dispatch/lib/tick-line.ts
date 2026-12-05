@@ -105,6 +105,7 @@ export function lineInputOf(
   drives: DrivenPr[],
   forge: {
     ok?: boolean;
+    disputed?: ReadonlySet<number>;
     open: ReadonlyArray<{ number: number; url: string; title: string }>;
     merged: ReadonlyArray<{ number: number; url: string; title: string }>;
     linkTexts?: PrLinkText[];
@@ -123,6 +124,8 @@ export function lineInputOf(
   return {
     drives,
     open: forge.ok === false ? null : forge.open.map((p) => p.number),
+    ...(forge.disputed === undefined ? {} : { disputedDrives: forge.disputed }),
+    claimsUnread: tracked.claimed === null,
     known: [
       ...[...forge.open, ...forge.merged].map((p) => ({
         target: `PR #${p.number}`,

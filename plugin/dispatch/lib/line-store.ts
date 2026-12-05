@@ -207,6 +207,8 @@ const ENTRY_FIELDS = {
     path: isString,
     stages: Array.isArray,
     failedReads: Array.isArray,
+    waitingUnread: (v) =>
+      v === undefined || (Array.isArray(v) && v.every(isString)),
     notes: Array.isArray,
   },
 } satisfies Record<string, Fields>;

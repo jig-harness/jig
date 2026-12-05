@@ -565,6 +565,7 @@ describe("a served queue's cost in tracker requests", () => {
     expect(read.claimed).toBeNull();
     expect(read.unplaced).toEqual([
       {
+        servedClaimsUnread: PERSON,
         target: `the items ${PERSON} claimed`,
         record: "tracker",
         reason: `the items ${PERSON} claimed could not be read, so stalls, double claims and the questions of started pickups are not checked: the tracker is rate limited until ${new Date(reset).toISOString()}`,

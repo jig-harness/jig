@@ -17,6 +17,8 @@ import type { ParkedDecision } from "../../shared/decisions/park.ts";
 import { decisionDigest } from "../../shared/decisions/digest.ts";
 import { recordsWanted, releaseEnded } from "../lib/actions/pickup-hold.ts";
 import type { LaunchRecord, ReadRecord } from "../lib/launches.ts";
+import { refusedRepos } from "../lib/line-unread.ts";
+import { lineInputOf } from "../lib/tick-line.ts";
 import { buildLine } from "../lib/line.ts";
 import type { PickupReads } from "../lib/pickup-reads.ts";
 import { planPickups } from "../lib/plan-pickups.ts";
@@ -265,6 +267,63 @@ describe("a served queue with an epic whose children cannot be read", () => {
 });
 
 describe("a served queue whose items in progress were not read", () => {
+  it("keeps a pickup question across the failed read and drops it when the claim is gone", async () => {
+    const { tracker, cache } = queue();
+    const sessions = { ok: true as const, source: "test", workspaces: [] };
+    const snapshot = (
+      reading: Awaited<ReturnType<typeof read>>,
+      previousNeeds: ReturnType<typeof buildLine>["needs"] = [],
+    ) =>
+      buildLine(
+        input({
+          previousNeeds,
+          reports: [
+            report({
+              actions: plan(reading.claimed ?? [], [ended("#8", true)]).actions,
+              unplaced: reading.unplaced,
+            }),
+          ],
+          inputs: new Map([
+            [
+              PATH,
+              lineInputOf(
+                [],
+                { open: [], merged: [] },
+                {
+                  pickups: [],
+                  claimed: reading.claimed,
+                },
+                sessions,
+              ),
+            ],
+          ]),
+        }),
+      );
+
+    const before = snapshot(await read(tracker, cache));
+    expect(before.needs[0]?.cause).toBe("pickup-question");
+
+    tracker.assignedIssues = async () => {
+      throw new Error("queue timed out");
+    };
+    const partial = snapshot(await read(tracker, cache), before.needs);
+    expect(partial.needs).toEqual(before.needs);
+    expect(refusedRepos(partial)).toContainEqual(
+      expect.objectContaining({
+        repo: REPO,
+        partial: true,
+        refused: expect.stringContaining(
+          "the items alex claimed could not be read, so stalls, double claims and the questions of started pickups are not checked",
+        ),
+      }),
+    );
+
+    tracker.assignedIssues = async () => [];
+    const recovered = snapshot(await read(tracker, cache), partial.needs);
+    expect(recovered.needs).toEqual([]);
+    expect(refusedRepos(recovered)).toEqual([]);
+  });
+
   it("leaves the claims unknown and names the identity and what goes unchecked", async () => {
     const { tracker, cache } = queue();
     tracker.assignedIssues = async () => {
@@ -273,6 +332,7 @@ describe("a served queue whose items in progress were not read", () => {
     const reading = await read(tracker, cache);
     expect(reading.claimed).toBeNull();
     expect(reading.unplaced).toContainEqual({
+      servedClaimsUnread: "alex",
       target: "the items alex claimed",
       record: "tracker",
       reason:
