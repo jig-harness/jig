@@ -269,11 +269,9 @@ describe("its start commands", () => {
       const argv = (line.match(/"[^"]*"|\S+/g) ?? []).map((word) =>
         word.replaceAll('"', ""),
       );
-      expect(argv.slice(0, 3), line).toEqual([
-        "bun",
-        "${CLAUDE_SKILL_DIR}/../do-item/scripts/tracker.ts",
-        "start",
-      ]);
+      expect(argv.slice(0, 3).join(" "), line).toMatch(
+        /^bun \$\{CLAUDE_SKILL_DIR\}\/\.\.\/do-item\/scripts\/tracker\.ts start$/,
+      );
       await readArguments(argv.slice(3), async () => "");
     }
   });
