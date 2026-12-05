@@ -220,7 +220,6 @@ export async function recheckCredentials(
   const reports: CredentialCheckReport[] = [];
   for (const account of machine.accounts.filter(providerAccount)) {
     const began = clock();
-    if (began + timeoutMs >= deadlineMs) break;
     const check = takeCredentialCheck(
       account,
       providerSignInNeeded(account, root),
@@ -231,6 +230,7 @@ export async function recheckCredentials(
         clearCredentialWalls(account, began, root);
         recordAccountSignInSuccess(account, isoFromMs(began), root);
       },
+      began + timeoutMs < deadlineMs,
     );
     if (check === null) continue;
     const outcome =

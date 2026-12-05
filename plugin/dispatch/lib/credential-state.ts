@@ -22,6 +22,7 @@ interface CredentialState {
   lease: string | null;
   lease_until: number;
   request: CredentialRequest | null;
+  revision: number;
 }
 
 function read(
@@ -116,7 +117,7 @@ function keepFailure(
     .query(
       `UPDATE account_credentials SET reason = ?, since_ms = COALESCE(since_ms, ?),
        failures = ?, next_at = ?, visible = ?, wall_until = MAX(wall_until, ?),
-       lease = NULL, lease_until = 0
+       lease = NULL, lease_until = 0, revision = revision + 1
      WHERE vendor = ? AND config_dir = ?`,
     )
     .run(
@@ -131,18 +132,28 @@ function keepFailure(
     );
 }
 
+/** The failure revision a command resolution begins against, if the state exists. */
+export function credentialCommandRevision(
+  account: CredentialAccount,
+  root = stateRoot(),
+): number | null {
+  return read(account, root)?.revision ?? null;
+}
+
 /** Reset the command's episode and any check in flight, keeping a newer queued request. */
 export function commandResolved(
   account: CredentialAccount,
   root = stateRoot(),
+  revision?: number | null,
 ): void {
+  const expected = revision === undefined ? null : revision;
   existingStateDb(root)
     ?.query(
       `UPDATE account_credentials SET reason = NULL, since_ms = NULL, failures = 0,
        visible = 0, next_at = 0, wall_until = 0, lease = NULL, lease_until = 0
-     WHERE vendor = ? AND config_dir = ?`,
+     WHERE vendor = ? AND config_dir = ? AND (? IS NULL OR revision = ?)`,
     )
-    .run(account.vendor, account.configDir);
+    .run(account.vendor, account.configDir, expected, expected);
 }
 
 export type CredentialCheck =
@@ -170,6 +181,7 @@ export function takeCredentialCheck(
   timeoutMs: number,
   root: string,
   clear: () => void,
+  allowRetest = true,
 ): CredentialCheck | null {
   const db = existingStateDb(root);
   if (db === null) return null;
@@ -182,6 +194,7 @@ export function takeCredentialCheck(
       ).run(account.vendor, account.configDir);
       return { kind: "clear" };
     }
+    if (!allowRetest) return null;
     if (!checkDue(prior, providerRefused, now)) return null;
     ensure(account, root);
     const lease = crypto.randomUUID();

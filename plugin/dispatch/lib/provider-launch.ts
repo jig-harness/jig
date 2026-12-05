@@ -49,6 +49,7 @@ import {
   type CredentialCode,
 } from "./provider-credential.ts";
 import {
+  credentialCommandRevision,
   commandResolved,
   holdForCredentialCommand,
 } from "./credential-state.ts";
@@ -178,6 +179,7 @@ async function resolveLaunchCredential(
       "changed",
       `${record.account} is no longer the provider account the launch was admitted on`,
     );
+  const revision = credentialCommandRevision(account);
   const value = await resolveCredential(
     machine.credentials,
     account.provider.credential,
@@ -186,7 +188,7 @@ async function resolveLaunchCredential(
   );
   if (!value.ok) return unresolved(account, value.failure);
   try {
-    commandResolved(account);
+    commandResolved(account, undefined, revision);
   } catch (error) {
     swallow(error, "the resolved credential command could not be recorded");
   }

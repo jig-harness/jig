@@ -193,10 +193,17 @@ function failedCommandExit(
 ): Outcome<string, CredentialCode> {
   const flood = learnCommandOutput(done.stdout, done.stderrTail);
   if (flood !== null) return flood;
-  const limited =
-    /\brate[ _-]+limited\b|\btoo many requests\b|\b(?:http(?: status)?|status(?: code)?)[ :]+429\b|\b(?:rate[ _-]+limit|daily (?:request )?(?:limit|cap)) (?:was |has been )?(?:exceeded|reached|exhausted)\b|\b(?:hit|reached|exceeded|exhausted) (?:the |a )?(?:daily )?(?:rate[ _-]+limit|request cap)\b/i.test(
-      done.stderrTail,
+  const limited = done.stderrTail.split(/\r?\n/).some((line) => {
+    if (
+      /\b(?:not|no)\s+(?:rate[ _-]+limited|too many requests)\b|\b(?:rate[ _-]+limit|request cap)\s+(?:was |is )?not\b/i.test(
+        line,
+      )
+    )
+      return false;
+    return /\brate[ _-]+limited\b|\btoo many requests\b|\b(?:http(?: status)?|status(?: code)?)[ :]+429\b|\b(?:rate[ _-]+limit|daily (?:request )?(?:limit|cap)) (?:was |has been )?(?:exceeded|reached|exhausted)\b|\b(?:hit|reached|exceeded|exhausted) (?:the |a )?(?:daily )?(?:rate[ _-]+limit|request cap)\b/i.test(
+      line,
     );
+  });
   const status =
     done.spawnFailed === true
       ? "could not start"

@@ -65,16 +65,16 @@ function canonicalPath(path: string): string | null {
 
 type UntrustedDirectories = string | readonly string[];
 
-/** Resolve each boundary before trusting any executable location. */
-function checkoutBoundaries(
-  directories: UntrustedDirectories,
-): { written: readonly string[]; canonical: string[] } | null {
+/** Resolve available boundaries; keep unavailable paths as written exclusions. */
+function checkoutBoundaries(directories: UntrustedDirectories): {
+  written: readonly string[];
+  canonical: string[];
+} {
   const written = typeof directories === "string" ? [directories] : directories;
   const canonical: string[] = [];
   for (const directory of written) {
     const path = canonicalPath(directory);
-    if (path === null) return null;
-    canonical.push(path);
+    if (path !== null) canonical.push(path);
   }
   return { written, canonical };
 }
@@ -92,7 +92,6 @@ export function trustedSearchPath(
   untrustedDirectories: UntrustedDirectories = process.cwd(),
 ): string {
   const boundaries = checkoutBoundaries(untrustedDirectories);
-  if (boundaries === null) return "";
   return value
     .split(delimiter)
     .flatMap((entry) => {
@@ -153,11 +152,6 @@ export function credentialLaunch(
       "the credential command has no home directory to run in",
     );
   const boundaries = checkoutBoundaries(untrustedDirectories);
-  if (boundaries === null)
-    return failed(
-      "credential-command",
-      "the credential command could not verify a checkout boundary",
-    );
   const trusted = trustedCommandEnv(env, untrustedDirectories);
   if (isFullPath(program)) {
     const canonical = canonicalPath(program);

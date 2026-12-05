@@ -9,6 +9,8 @@ import { accountStartupNeeds } from "../lib/account-startup.ts";
 import { recheckCredentials } from "../lib/credential-recheck.ts";
 import {
   FIRST_RECHECK_MS,
+  credentialCommandRevision,
+  commandResolved,
   holdForCredentialCommand,
   queueCredentialRequest,
 } from "../lib/credential-state.ts";
@@ -218,6 +220,47 @@ it("reports a check superseded when a launch records a new command failure durin
   expect(accountStartupNeeds([router], root)).toMatchObject([
     { reason: expect.stringContaining("exited 17") },
   ]);
+});
+
+it("does not let an earlier successful launch clear a newer command failure", () => {
+  const root = temp();
+  const router = account(join(root, "router"));
+  holdForCredentialCommand(
+    router,
+    { code: "credential-command", reason: "the credential command exited 1" },
+    root,
+    1,
+  );
+  const startedAt = credentialCommandRevision(router, root);
+  holdForCredentialCommand(
+    router,
+    { code: "credential-command", reason: "the credential command exited 2" },
+    root,
+    2,
+  );
+  commandResolved(router, root, startedAt);
+  expect(accountStartupNeeds([router], root)).toMatchObject([
+    { reason: expect.stringContaining("exited 2") },
+  ]);
+});
+
+it("takes a clear request even when too little time remains for a retest", async () => {
+  const root = temp();
+  const router = account(join(root, "router"));
+  const now = Date.now();
+  holdForCredentialCommand(
+    router,
+    { code: "credential-command", reason: "the credential command exited 1" },
+    root,
+    now,
+  );
+  queueCredentialRequest(router, "clear", root);
+  expect(
+    await recheckCredentials(
+      { accounts: [router], credentials: command("process.exit(1)") },
+      { root, clock: () => now, deadlineMs: now },
+    ),
+  ).toEqual([{ account: "router", outcome: "cleared" }]);
 });
 
 async function applyingTickFrom(

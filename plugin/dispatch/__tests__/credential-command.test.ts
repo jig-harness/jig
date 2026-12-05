@@ -95,7 +95,26 @@ describe("the credential command's program and search path", () => {
           home,
           removedWorkspaceLink,
         ),
-      ).toMatchObject({ ok: false });
+      ).toMatchObject({ ok: true, value: { program: trustedProgram } });
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("keeps an unavailable checkout excluded without blocking other accounts", () => {
+    const root = mkdtempSync(join(tmpdir(), "jig-credential-command-missing-"));
+    try {
+      const outside = join(root, "outside");
+      const home = join(root, "home");
+      const missing = join(root, "missing-checkout");
+      mkdirSync(outside);
+      mkdirSync(home);
+      const trusted = join(outside, "op");
+      writeFileSync(trusted, "#!/bin/sh\necho trusted\n");
+      chmodSync(trusted, 0o755);
+      expect(
+        credentialLaunch(trusted, { PATH: outside }, home, missing),
+      ).toMatchObject({ ok: true, value: { program: trusted } });
     } finally {
       rmSync(root, { recursive: true, force: true });
     }

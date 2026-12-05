@@ -12,5 +12,6 @@ export const CREDENTIAL_STATE_SQL = `
     lease TEXT,
     lease_until INTEGER NOT NULL DEFAULT 0,
     request TEXT CHECK (request IN ('retest', 'clear')),
+    revision INTEGER NOT NULL DEFAULT 0,
     PRIMARY KEY (vendor, config_dir)
   );`;

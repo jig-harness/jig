@@ -171,6 +171,20 @@ describe("resolving a credential reference", () => {
     ).toMatchObject({ ok: false, failure: { code: "credential-command" } });
   });
 
+  it("does not treat a negated rate-limit diagnostic as a rate limit", async () => {
+    const value = await resolveCredential(
+      command(
+        "process.stderr.write('not rate limited: authentication failed'); process.exit(1)",
+      ),
+      "ref",
+      process.env,
+    );
+    expect(value).toMatchObject({
+      ok: false,
+      failure: { code: "credential-command" },
+    });
+  });
+
   it("refuses a part of a redaction marker, including a complete marker inside a longer value", async () => {
     for (const printed of [
       "redacted",
