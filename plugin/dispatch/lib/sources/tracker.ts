@@ -128,7 +128,7 @@ async function readClaimed(
   const unread = (why: string, cut?: ReadFailure): Unplaced => ({
     target: `items in ${workingNames(tracker)}`,
     record: "tracker",
-    reason: `the items ${identity} claimed could not be read, so stalls and double claims are not checked: ${why}`,
+    reason: `the items ${identity} claimed could not be read, so stalls and double claims are not checked: ${cut?.noCredential === true ? "the tracker credential was unavailable before the assigned-item read" : why}`,
     readFailed: true,
     ...(cut === undefined ? {} : { failure: cut }),
   });
