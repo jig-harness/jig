@@ -561,6 +561,16 @@ describe("the answer", () => {
     expect(band.loud).toBe(true);
   });
 
+  it("shows whose served queue failed and which work the dashboard could not check", () => {
+    const line = lineOf("quiet");
+    const failure =
+      "The items alex claimed could not be read, so pickup questions were not checked.";
+    line.repos = line.repos.map((r) => ({ ...r, waitingUnread: [failure] }));
+    const answer = answerBand(line, CLOCK, true, false);
+    expect(answer.title).toBe("Nothing needs a person in what was read.");
+    expect(answer.sub).toContain(`${line.repos[0]?.slug}: ${failure}`);
+  });
+
   it("counts a session not moving when no need is open, so the answer matches the action panel", () => {
     const line = lineOf("quiet");
     const [session] = line.sessions;
