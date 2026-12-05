@@ -3,8 +3,8 @@
  * (`lib/hub-world.ts`). Over one fixture (a drive running, a drive
  * stopped, a merge and an assigned item), a tick whose hub serves which
  * repository the checkout is plans what a direct tick plans, and a tick whose hub
- * stops answering after `hello` plans the same, with only its receipt's
- * hub note to show for it. Each tick runs in a child with its own home
+ * fails a read after `hello` plans the same and records the read failure.
+ * Each tick runs in a child with its own home
  * (fixtures.ts); the hub is a local server that signs its answers as a
  * real one does.
  */
@@ -183,8 +183,7 @@ describe("an enrolled tick's world view", () => {
       enroll(w, hub.server.url.origin, hub.fingerprint);
       const receipt = await tick(w);
       expect(hub.requests.slice(0, 2)).toEqual(["/v1/hello", "/v1/read"]);
-      // A hub that failed is not asked again in the same tick: no report follows.
-      expect(hub.requests).not.toContain("/v1/report");
+      expect(hub.requests).toContain("/v1/report");
       expect(receipt.hub?.since).toBeDefined();
       expect(receipt.hub?.code).toBeString();
       expect(planned(receipt)).toEqual(direct);
@@ -195,7 +194,7 @@ describe("an enrolled tick's world view", () => {
 });
 
 describe("the hub's world view", () => {
-  it("asks for every checkout's repository in one read", async () => {
+  it("asks for each distinct repository once", async () => {
     const calls: HubReadTarget[][] = [];
     const hub = {
       read: async (targets: readonly HubReadTarget[]) => {
@@ -224,10 +223,8 @@ describe("the hub's world view", () => {
     );
     const [a, b] = await Promise.all([view.target("/a"), view.target("/b")]);
     expect(calls).toEqual([
-      [
-        { kind: "repo", repository: "owner/a" },
-        { kind: "repo", repository: "owner/b" },
-      ],
+      [{ kind: "repo", repository: "owner/a" }],
+      [{ kind: "repo", repository: "owner/b" }],
     ]);
     expect(a).toMatchObject({
       ok: true,

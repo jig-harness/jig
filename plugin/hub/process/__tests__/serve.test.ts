@@ -23,7 +23,8 @@ import type { HubEvent } from "../../core/observability.ts";
 import type { HubRoutes } from "../../core/routes.ts";
 import { emptyRoutes } from "../../core/routes.ts";
 import type { RequestHandler } from "../../core/serving.ts";
-import { FRONT_SECRET_HEADER } from "../listeners.ts";
+import { FRONT_SECRET_HEADER, startListener } from "../listeners.ts";
+import { openHubSqlite } from "../sqlite.ts";
 import { HUB_JOBS } from "../runner.ts";
 import { readServeRecord, type RunningHub, startHub } from "../serve.ts";
 import { type HubSettings, parseHubSettings } from "../settings.ts";
@@ -382,4 +383,46 @@ feed:
       })
     ).status,
   ).toBe(404);
+});
+
+test("a host receives a retryable refusal when SQLite is locked", async () => {
+  const { database } = settingsIn(SOCKET_FEED);
+  mkdirSync(database, { mode: 0o700 });
+  const path = join(database, "locked.sqlite");
+  const writer = openHubSqlite(path);
+  const listener = openHubSqlite(path);
+  if (!writer.ok || !listener.ok)
+    throw new Error("could not open test databases");
+  listener.value.client.run("PRAGMA busy_timeout = 0");
+  const ports = fakePorts();
+  const bound = startListener(
+    ports,
+    {
+      name: "host",
+      bind: { hostname: "127.0.0.1", port: 0 },
+      handler: async () => {
+        // An adapter call outside the storage port can also encounter the lock.
+        listener.value.client.run("BEGIN IMMEDIATE");
+        return ok({ status: 200, headers: {}, body: "" });
+      },
+    },
+    new AbortController().signal,
+  );
+  if (!bound.ok) throw new Error(bound.failure.reason);
+  try {
+    writer.value.client.run("BEGIN IMMEDIATE");
+    const result = await fetch(`${bound.value.address}/v1/read`, {
+      method: "POST",
+      signal: AbortSignal.timeout(2_000),
+    });
+    expect(result.status).toBe(503);
+    expect(await result.json()).toMatchObject({
+      error: { code: "unavailable", retryMs: expect.any(Number) },
+    });
+    expect(ports.defects).toEqual([]);
+  } finally {
+    await bound.value.stop();
+    listener.value.close();
+    writer.value.close();
+  }
 });
