@@ -10,10 +10,19 @@
  *   for the exit (`status/terminal-states.ts`); an exit the registry does
  *   not name has cause `unknown` and asks a person to investigate. A stall
  *   whose passes all ended `finish-round.ts` on the same state takes its
+ * - `cause` and `suggested_next` are the terminal-state registry's `report`
+ *   for the exit (`status/terminal-states.ts`); an exit the registry does
+ *   not name has cause `unknown` and asks a person to investigate. A stall
+ *   whose passes all ended `finish-round.ts` on the same state takes its
  *   cause from that state (`state/round-finish.ts`). A `QUOTA_PARKED` stop
  *   on a refused sign-in or credential (its park's window `unauthorized`)
  *   takes them from the park instead: cause `needs-person` and the sign-in
  *   step a person takes, never the usage-limit default's wait for a reset.
+ * - A tool failure the failing step recorded as retry-safe (the probe's
+ *   explicit field, `status/probe-stop.ts`) replaces the registry's
+ *   person-owned step with the line-owned re-drive and carries the
+ *   validated `retry_safe` signal, which the dispatcher's bounded re-arm
+ *   requires; every other tool failure keeps the person-owned step.
  * - `concluded` is the stop's own text (`stop-text.ts`) followed by the
  *   `concluded` of the last round report of this launch, the stop's text
  *   first and the round's cut to the room left in the 600 characters; the
@@ -54,7 +63,11 @@ import { launchOf } from "../../../../../shared/launched-session.ts";
 import type { ParkedItem } from "../state/park-frame.ts";
 import { readRoundReport } from "../state/round-report.ts";
 import type { DriveState } from "../state/schema.ts";
-import { probeFailure, type ProbeFailure } from "../status/probe-stop.ts";
+import {
+  probeFailure,
+  type ProbeFailure,
+  type ProbeStop,
+} from "../status/probe-stop.ts";
 import { driveExitReport } from "../status/terminal-states.ts";
 import { readDriveState } from "./rearm.ts";
 import { driverRuntime } from "./runtime.ts";
@@ -132,6 +145,31 @@ const failureCause = {
   tool: "tool-failed",
 } satisfies Record<ProbeFailure, ReportCause>;
 
+/** The line-owned next step a retry-safe tool failure advertises. */
+const RETRY_SAFE_NEXT = {
+  step: "The line re-drives this retry-safe tool failure once for the current head.",
+  owner: "line",
+} as const;
+
+/**
+ * The signal a tool failure carries when the failing step itself recorded
+ * it as retry-safe: the line-owned next step and the validated `retry_safe`
+ * field, which the dispatcher's bounded re-arm requires. Every other tool
+ * failure keeps the registry's person-owned step — a generic
+ * classification cannot distinguish an ambiguous remote mutation from a
+ * safe retry, and the Ready/CI-hold release failure and an uncaught driver
+ * error never record the field.
+ */
+function applyRetrySafeStep(
+  report: ClosingReport,
+  failure: ProbeFailure | null,
+  probe: ProbeStop | null,
+): void {
+  if (failure !== "tool" || probe?.retrySafe !== true) return;
+  report.suggested_next = { ...RETRY_SAFE_NEXT };
+  report.retry_safe = true;
+}
+
 /**
  * What a `QUOTA_PARKED` stop on a refused sign-in or credential reports:
  * the park's window is `unauthorized`, and its closing report is
@@ -205,6 +243,7 @@ export function composeDriverReport(input: {
     // `usage-limit` cause and its wait-for-the-reset step would both hide.
     refusedCredentialReport(code, state),
   );
+  applyRetrySafeStep(base, failure, probe);
   if (unscanned !== null) base.suggested_next = unscanned.next;
   const ask = parkAsk(code, state);
   return checkedDriverReport(base, ask, state, stop);

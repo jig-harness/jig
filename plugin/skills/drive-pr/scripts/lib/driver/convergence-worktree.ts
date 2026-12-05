@@ -226,10 +226,12 @@ export async function finishConvergence(
     console.error(
       `recording the final green-verified SHA failed (exit ${verified.code})`,
     );
+    // The verified-SHA write is local and idempotent.
     return stopFinalCi(
       "drive-state.ts set-verified",
       childFailureDetail(verified),
       childFailureKind(verified),
+      true,
     );
   }
 

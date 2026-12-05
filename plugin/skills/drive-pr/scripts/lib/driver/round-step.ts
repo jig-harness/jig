@@ -357,8 +357,9 @@ export async function runRoundIteration(
   // being handed; keying on the head moving would leave that round's PR a
   // draft forever.
   //
-  // `mark-ready.ts` is idempotent and durably once-only, so calling it after
-  // EVERY round is correct and costs one state read on all but the first.
+  // `mark-ready.ts` consults the durable record before attempting a
+  // transition. If the pass already marked the PR Ready, the helper only
+  // confirms that it is still open.
   //
   // ITS EXIT CODE IS HANDLED, not ignored, and the non-zero codes get
   // opposite treatment because they mean opposite things:
