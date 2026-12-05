@@ -242,7 +242,7 @@ export function keptMarkers(
 ): FollowupMarker[] | null {
   return kept !== undefined &&
     stands(kept.updatedAt, kept.readAtMs, kept.login, pr, login, nowMs) &&
-    !kept.markers.some((marker) => marker.trusted)
+    kept.markers.length === 0
     ? kept.markers
     : null;
 }
@@ -258,7 +258,7 @@ export function keptClaims(
   return kept !== undefined &&
     claims !== null &&
     stands(kept.updatedAt, claims.readAtMs, kept.login, pr, login, nowMs) &&
-    !claims.claims.some((claim) => claim.trusted)
+    claims.claims.length === 0
     ? claims.claims
     : null;
 }

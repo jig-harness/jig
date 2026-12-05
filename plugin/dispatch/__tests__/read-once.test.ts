@@ -563,7 +563,7 @@ describe("a kept merge read", () => {
     expect(keptClaims(withClaims, same, 1_000_001, "someone-else")).toBeNull();
   });
 
-  it("does not reuse trust-bearing markers or claims", () => {
+  it("does not reuse markers or claims that need their authors reverified", () => {
     const trustedMarker = {
       ...kept,
       markers: [
@@ -587,6 +587,35 @@ describe("a kept merge read", () => {
       },
     } as MergeRead;
     expect(keptClaims(trustedClaims, same, 1_000_001, "dispatcher")).toBeNull();
+    const untrustedMarker: MergeRead = {
+      ...kept,
+      markers: [
+        {
+          id: 1,
+          login: "writer",
+          createdAt: "2026-10-31T13:00:00Z",
+          trusted: false,
+          run: { kind: "manual", done: true },
+        },
+      ],
+    };
+    expect(
+      keptMarkers(untrustedMarker, same, 1_000_001, "dispatcher"),
+    ).toBeNull();
+    expect(
+      keptClaims(
+        {
+          ...trustedClaims,
+          claims: {
+            readAtMs: 1_000_000,
+            claims: [{ ...trustedClaims.claims!.claims[0]!, trusted: false }],
+          },
+        },
+        same,
+        1_000_001,
+        "dispatcher",
+      ),
+    ).toBeNull();
   });
 
   it("reads only rows whose markers and claims have their complete shapes", () => {
@@ -672,14 +701,14 @@ describe("the tick's comment listings", () => {
     expect(written).toEqual([7]);
   });
 
-  it("verifies seeded authors only when read, reusing their permissions across one repository", async () => {
+  it("keeps ordinary discussion readable when its author's permission cannot be checked", async () => {
     const permissions: string[] = [];
     const comments = tickComments({
       trust: (repo) =>
         repositoryAuthorTrust(repo, {
           readPermission: async (target, author) => {
             permissions.push(`${target}:${author}`);
-            return "write";
+            return null;
           },
         }),
     });
@@ -687,8 +716,18 @@ describe("the tick's comment listings", () => {
       user: { login: "maintainer" },
       author_association: "MEMBER",
     };
-    comments.seed(SLUG, 7, [{ id: 1, ...author }], 1);
-    comments.seed(SLUG, 8, [{ id: 2, ...author }], 1);
+    comments.seed(
+      SLUG,
+      7,
+      [{ id: 1, body: "ordinary discussion", ...author }],
+      1,
+    );
+    comments.seed(
+      SLUG,
+      8,
+      [{ id: 2, body: "another ordinary discussion", ...author }],
+      1,
+    );
     expect(permissions).toEqual([]);
     const [a, b] = await Promise.all([
       comments.read(SLUG, 7),
@@ -696,13 +735,13 @@ describe("the tick's comment listings", () => {
     ]);
     expect(a).toEqual({
       ok: true,
-      value: [{ id: 1, ...author, authorRepositoryWriter: true }],
+      value: [{ id: 1, body: "ordinary discussion", ...author }],
     });
     expect(b).toEqual({
       ok: true,
-      value: [{ id: 2, ...author, authorRepositoryWriter: true }],
+      value: [{ id: 2, body: "another ordinary discussion", ...author }],
     });
-    expect(permissions).toEqual([`${SLUG}:maintainer`]);
+    expect(permissions).toEqual([]);
   });
 
   it("uses the credential for each comment's repository", async () => {
@@ -731,13 +770,13 @@ describe("the tick's comment listings", () => {
     ]);
     expect(same).toEqual({
       ok: true,
-      value: [{ ...author, authorRepositoryWriter: true }],
+      value: [author],
     });
     expect(different).toEqual({
       ok: true,
-      value: [{ ...author, authorRepositoryWriter: false }],
+      value: [author],
     });
-    expect(requested).toEqual([other]);
+    expect(requested).toEqual([]);
   });
 });
 

@@ -36,6 +36,8 @@ import {
 } from "../../shared/records/shared-forge.ts";
 import { currentMs } from "../../shared/time.ts";
 import { isRecord } from "../../shared/guards.ts";
+import { readClaim } from "../../shared/records/forge-claims.ts";
+import { kindOf } from "../../shared/records/launch-claims.ts";
 import {
   repositoryAuthorTrust,
   verifyGitHubComments,
@@ -72,6 +74,22 @@ export interface TickComments {
 }
 
 const keyOf = (repo: string, pr: number) => `${repo}#${pr}`;
+
+/** Only coordination records need author permission evidence; ordinary discussion stays readable. */
+function isSharedRecordComment(
+  comment: unknown,
+  repo: string,
+  pr: number,
+): boolean {
+  if (!isRecord(comment)) return false;
+  const body = comment.body;
+  if (typeof body !== "string") return false;
+  if (body.trimStart().startsWith("<!-- drive-pr-ledger -->")) return true;
+  const target = { repo, number: pr };
+  return [kindOf("drive"), kindOf("followup")].some(
+    (kind) => readClaim(kind, body, target) !== null,
+  );
+}
 
 /** A tick's comment listings; `list` reads one from the forge, `written` is told of each pull request a write dropped. */
 export function tickComments(
@@ -117,13 +135,14 @@ export function tickComments(
         const value = await verifyGitHubComments(
           reading.value,
           trust(repo),
-          isRecord,
+          (comment) => isSharedRecordComment(comment, repo, pr),
           login,
         );
         if (
           value.some(
             (comment) =>
-              isRecord(comment) && comment.authorRepositoryWriter === null,
+              isSharedRecordComment(comment, repo, pr) &&
+              comment.authorRepositoryWriter === null,
           )
         )
           return failed(
