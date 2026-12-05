@@ -145,6 +145,7 @@ import {
   startTurn,
 } from "./lib/tick-repo.ts";
 import { noteBudget, routeReflection } from "./lib/tick-close.ts";
+import { readRefused } from "./lib/tick-health.ts";
 import { noCredentialExit, settleNoCredential } from "./lib/no-credential.ts";
 import { tickReceiptOrigin, upgradeField } from "./lib/tick-starter.ts";
 import { forgetMissingCredentials } from "../shared/outbound/missing-credential.ts";
@@ -661,11 +662,13 @@ async function closeTick(
   await fillBudgets(context.reads);
   await noteBudget(receipt, context);
   await routeReflection(receipt, context);
+  const allRefused =
+    receipt.repos.length > 0 && receipt.repos.every(readRefused);
   // Anything else that failed keeps its exit; with nothing else, a missing tracker credential has its class's.
   receipt.exitStatus =
     failed || !copied || settleFailed || retireFailed || withheld !== undefined
       ? 1
-      : (noCredentialExit(receipt) ?? 0);
+      : (noCredentialExit(receipt) ?? (allRefused ? 1 : 0));
   Object.assign(receipt, signInFallbackReport(context.apply?.signInChecks));
   const held = [...heldSystems()].map(([system, f]) => ({
     system,

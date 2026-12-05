@@ -629,11 +629,13 @@ leaves the host before the reset it named: a tick reports the tracker once
 as rate limited until then, the queue it shows is the last reading, and
 the pickups it would launch wait. The forge is read the same way: a
 repository whose forge read is rate limited, unanswered or out of time
-does not fail the tick, and its report shows the last reading with its
-age, until the failure ledger counts `failures.notify_after` such ticks in
-a row (a rate limit before its reset is never counted). A forge or tracker
-that did not answer is asked nothing more in that tick, and the next tick
-sends it one request before it reads on
+shows its last reading and its age. If every repository read is refused,
+the tick exits unsuccessfully and `jig doctor` reports it as unhealthy.
+The failure ledger counts consecutive failures for notices at
+`failures.notify_after`. A rate limit before its reset is excluded from
+the repository's failure count. A forge or tracker that did not answer
+gets no more requests in that tick. The next tick sends it one request
+before it reads on
 ([when an outside system refuses or does not answer](CONFIGURATION.md#when-an-outside-system-refuses-or-does-not-answer)).
 
 The [cost ledger](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md) records outbound attempts per hour,
