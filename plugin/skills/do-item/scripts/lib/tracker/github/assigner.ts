@@ -101,7 +101,7 @@ function loginsOf(nodes: unknown, key: string): string[] {
 
 /** Whether `login` can write to the home repository: an admin, maintainer or writer; an aborted `signal` ends the read. */
 export async function canWrite(
-  client: Client,
+  client: Pick<Client, "home" | "transport">,
   login: string,
   signal?: AbortSignal,
 ): Promise<boolean> {

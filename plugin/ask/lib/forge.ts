@@ -10,11 +10,17 @@
  */
 import { OVERLAY_RELPATH } from "../../shared/config-layers.ts";
 import { swallow } from "../../shared/errors.ts";
+import { ghRepoEnvFor } from "../../shared/gh-repo-env.ts";
 import { isGithubLogin } from "../../shared/forge-logins.ts";
-import { isRecord } from "../../shared/guards.ts";
+import { isRecord, valueAt } from "../../shared/guards.ts";
 import { ghConditionalGet } from "../../shared/gh-conditional.ts";
 import { failedBy, outboundFailure } from "../../shared/outbound/failure.ts";
 import { failed, ok, type Outcome } from "../../shared/outcome.ts";
+import {
+  repositoryAuthorTrust,
+  verifyGitHubComments,
+  type VerifiedAuthor,
+} from "../../shared/trusted-authors.ts";
 import { PAST_DEADLINE, type Reading } from "./reading.ts";
 
 /** A listing's page size, and the most pages one listing reads. */
@@ -49,11 +55,21 @@ export interface LabelEvent {
 
 type Got = Outcome<string, "absent" | "unreadable">;
 
-async function get(reading: Reading, path: string): Promise<Got> {
-  const sec = reading.sourceSec();
-  if (sec === 0) return failed("unreadable", PAST_DEADLINE);
+async function get(
+  reading: Reading,
+  path: string,
+  repo = /^repos\/([^/]+\/[^/]+)\//.exec(path)?.[1],
+  room?: number,
+): Promise<Got> {
+  const sec = Math.min(reading.sourceSec(), room ?? Infinity);
+  if (sec <= 0) return failed("unreadable", PAST_DEADLINE);
   reading.forgeCall();
-  const r = await ghConditionalGet(path, { timeoutSec: sec });
+  const r = await ghConditionalGet(path, {
+    timeoutSec: sec,
+    ...(repo === undefined
+      ? {}
+      : { repository: repo, env: ghRepoEnvFor(repo) }),
+  });
   if (r.ok) return ok(r.body);
   const code = /HTTP 404\b/.test(r.reason) ? "absent" : "unreadable";
   // The call's failure class travels with the failure, for a reader that names its cause.
@@ -153,12 +169,45 @@ async function pages(
 }
 
 /** A pull request's or an issue's comments, earliest first, as the forge's objects. */
-export function readComments(
+export async function readComments(
   reading: Reading,
   repo: string,
   number: number,
+  self: string | null = null,
 ): Promise<Outcome<unknown[], "absent" | "unreadable">> {
-  return pages(reading, `repos/${repo}/issues/${number}/comments`);
+  const comments = await pages(
+    reading,
+    `repos/${repo}/issues/${number}/comments`,
+  );
+  if (!comments.ok) return comments;
+  const trusted = repositoryAuthorTrust(repo, {
+    timeoutSec: reading.sourceSec(),
+    readPermission: async (target, login, options) => {
+      const read = await get(
+        reading,
+        `repos/${target}/collaborators/${encodeURIComponent(login)}/permission`,
+        target,
+        options.timeoutSec,
+      );
+      if (!read.ok) {
+        swallow(
+          read.failure,
+          "GitHub repository permission could not be verified",
+        );
+        return null;
+      }
+      const permission = valueAt(json(read.value), "permission");
+      return typeof permission === "string" ? permission : null;
+    },
+  });
+  return ok(
+    await verifyGitHubComments(
+      comments.value,
+      trusted,
+      (c) => isRecord(c),
+      self,
+    ),
+  );
 }
 
 /** A pull request's or an issue's label events, earliest first. */
@@ -217,8 +266,9 @@ export async function readDefaultConfig(
  */
 export async function readLogin(
   reading: Reading,
+  repo: string,
 ): Promise<Outcome<string | null, "absent" | "unreadable">> {
-  const got = await get(reading, "user");
+  const got = await get(reading, "user", repo);
   if (!got.ok) return got;
   const unreadable = (what: string) =>
     failedBy(
@@ -237,7 +287,7 @@ export async function readLogin(
 }
 
 /** A forge comment's fields an answer reads. */
-export interface CommentFields {
+export interface CommentFields extends VerifiedAuthor {
   id: number;
   login: string;
   association: string;
@@ -254,6 +304,7 @@ export function commentFields(c: unknown): CommentFields | null {
     id: c.id,
     login: isRecord(c.user) ? text(c.user.login) : "",
     association: text(c.author_association),
+    authorRepositoryWriter: c.authorRepositoryWriter === true,
     createdAt: text(c.created_at),
     updatedAt: text(c.updated_at),
     url: text(c.html_url),

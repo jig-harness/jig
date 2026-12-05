@@ -657,6 +657,7 @@ function rawComment(c: CommentFields): Record<string, unknown> {
     body: c.body,
     user: { login: c.login },
     author_association: c.association,
+    authorRepositoryWriter: c.authorRepositoryWriter,
     created_at: c.createdAt,
     updated_at: c.updatedAt,
   };
@@ -668,7 +669,7 @@ async function commentsOf(
   pr: number,
 ): Promise<{ raw: unknown[] | null; comments: CommentFields[] | null }> {
   const { reading, address } = ctx;
-  const listed = await readComments(reading, address.repo, pr);
+  const listed = await readComments(reading, address.repo, pr, ctx.login);
   for (const record of [
     "drive-ledger",
     "dispatch-launch-claim",

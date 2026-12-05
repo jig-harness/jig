@@ -64,15 +64,11 @@
  *     reason and `unknown` severity, and still lists: the thread is open work
  *     either way. Only an unresolved thread is looked up, and none under
  *     `--no-alerts`.
- *   - authorAssociation → GitHub's own "who is this relative to the repo"
- *     verdict (OWNER/MEMBER/COLLABORATOR/…), computed server-side and not
- *     spoofable by comment content. A thread is world-commentable, so a
- *     consumer trusting a comment as evidence of prior triage (e.g. drive-pr's
- *     crash-recovery guard, SKILL.md § 3) must check this before trusting the
- *     comment — mirrors `summary-findings.ts`'s `TRUSTED_ASSOCIATIONS` gate on
- *     the same class of world-writable marker.
+ *   - authorAssociation is GitHub's description of the author's relationship
+ *     to the repository. --verify-authors adds the separate author trust
+ *     decision for consumers that rely on a comment for authorization.
  *
- * Usage: bun list-unresolved-threads.ts [PR_NUMBER] [--bots-only] [--include-resolved] [--no-alerts]
+ * Usage: bun list-unresolved-threads.ts [PR_NUMBER] [--bots-only] [--include-resolved] [--no-alerts] [--verify-authors]
  *   PR_NUMBER   defaults to the PR for the current branch.
  *   --bots-only keeps only threads STARTED by a bot (any GitHub App — CodeRabbit,
  *               Codex, Greptile, a github-actions[bot] shadow reviewer all have
@@ -114,6 +110,10 @@
  * posted yet" — a raw count from this script cannot tell those apart.
  */
 
+import {
+  repositoryAuthorTrust,
+  verifyGitHubComments,
+} from "../../../shared/trusted-authors.ts";
 import { runMain } from "../../../shared/cli.ts";
 import { attachedTreePr } from "../../../shared/proc.ts";
 import { codeScanningOf } from "./lib/code-scanning.ts";
@@ -173,7 +173,12 @@ const gh = (
 // other script in this family: importing this module used to spawn `gh` and
 // print a PR's threads as a side effect of the import alone (first seen in
 // unresolve-thread.ts, true of all three).
-const FLAGS = ["--bots-only", "--include-resolved", "--no-alerts"] as const;
+const FLAGS = [
+  "--bots-only",
+  "--include-resolved",
+  "--no-alerts",
+  "--verify-authors",
+] as const;
 
 /** The PR argument and the flags given, or `null` after an unknown flag. */
 function parseArgs(args: string[]): { pr: string; flags: Set<string> } | null {
@@ -256,6 +261,9 @@ async function main(): Promise<number> {
     ])
   ).trim();
   const [owner = "", repo = ""] = repoLine.split(" ");
+  const trusted = parsed.flags.has("--verify-authors")
+    ? repositoryAuthorTrust(`${owner}/${repo}`)
+    : null;
 
   // gh auto-paginates a GraphQL query that declares $endCursor + returns pageInfo;
   // `--slurp` collects the per-page documents into one JSON array, so no manual
@@ -282,7 +290,7 @@ async function main(): Promise<number> {
           pageInfo{ hasNextPage endCursor }
           nodes{
             id isResolved isOutdated path line startLine diffSide startDiffSide
-            comments(first:100){ pageInfo{ hasNextPage } nodes{ url author{ login __typename } authorAssociation body } }
+            comments(first:100){ pageInfo{ hasNextPage } nodes{ url author{ login __typename } authorAssociation viewerDidAuthor body } }
           }
         }
       }
@@ -387,6 +395,14 @@ async function main(): Promise<number> {
       const historyOnly = botsOnly && !startedByBot;
       if (historyOnly && !includeResolved) continue;
       const codeScanning = await codeScanningOf(t, owner, repo, pr, readAlerts);
+      const comments =
+        trusted === null
+          ? t.comments.nodes
+          : await verifyGitHubComments(
+              t.comments.nodes,
+              trusted,
+              (c) => c.author != null,
+            );
       process.stdout.write(
         `${JSON.stringify({
           threadId: historyOnly ? null : t.id,
@@ -413,9 +429,12 @@ async function main(): Promise<number> {
           url: historyOnly ? null : (t.comments.nodes[0]?.url ?? null),
           commentsTruncated: t.comments.pageInfo.hasNextPage,
           codeScanning,
-          comments: t.comments.nodes.map((c) => ({
+          comments: comments.map((c) => ({
             author: c.author?.login ?? null,
             authorAssociation: c.authorAssociation ?? null,
+            authorRepositoryWriter:
+              "authorRepositoryWriter" in c &&
+              c.authorRepositoryWriter === true,
             // A BODY can carry a reply-capable id too: cross-linking a review
             // comment embeds `#discussion_r<id>`, which the REST replies
             // endpoint accepts, so nulling the url fields alone still left a

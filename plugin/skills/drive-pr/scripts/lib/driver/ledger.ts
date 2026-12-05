@@ -175,7 +175,7 @@ function otherCloneDriving(l: Ledger | null, id: LedgerIdentity): boolean {
 function report(snapshot: LedgerSnapshot): void {
   for (const c of snapshot.untrusted)
     console.error(
-      `ledger: ignoring comment ${c.id} by ${c.login || "an unknown author"} (association ${c.association || "none"}): it carries a drive marker, but its author is neither this drive's login nor an owner, member or collaborator.`,
+      `ledger: ignoring comment ${c.id} by ${c.login || "an unknown author"} (association ${c.association || "none"}): it carries a drive marker, but its author is neither this drive's login nor a verified repository writer.`,
     );
   for (const c of snapshot.malformed)
     console.error(

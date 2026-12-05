@@ -298,8 +298,8 @@ directory, or committed.
 Records everyone who can read the repository reads: comments, the pull
 request's body and labels on the forge (GitHub today), and fields, issues
 and comments on the tracker. Where a row says "trusted authors only", a
-script counts the record only when Jig's own login, or an owner, member or
-collaborator of the repository, wrote it (`shared/trusted-authors.ts`).
+script counts the GitHub comment only when the signed-in user or an author
+with verified repository write access wrote it (`shared/trusted-authors.ts`).
 For a program that reads these records, the
 [Jig Protocol](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md)
 lists their hidden markers, generated from the registry, in

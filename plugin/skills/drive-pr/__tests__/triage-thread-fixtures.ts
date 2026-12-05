@@ -58,6 +58,18 @@ export function useTriageForge(): void {
     // A fake forge serving the thread read and mutation fixtures.
     const stub = `#!/usr/bin/env bash
 set -euo pipefail
+case "$1 $2" in
+  'api '*/collaborators/*/permission)
+    F="\${TRT_FIXTURES:?fixture dir not set}"
+    login="\${2%/permission}"
+    login="\${login##*/}"
+    jq -nc --arg login "$login" '
+      {permission: (if any(inputs | .. | objects | select(has("authorAssociation"));
+          .author.login == $login and (.authorAssociation as $association | ["MEMBER","COLLABORATOR","OWNER"] | index($association) != null))
+        then "write" else "read" end)}
+    ' "$F"/*.json
+    exit 0 ;;
+esac
 (
   [[ "$1 $2" == 'api graphql' ]] || { echo "unexpected fake gh command: $*" >&2; exit 2; }
   shift 2
@@ -158,6 +170,7 @@ function nodePayload(opts: {
     data: {
       node: {
         isResolved: opts.isResolved ?? false,
+        repository: { nameWithOwner: "example-org/example-repo" },
         comments: {
           pageInfo: {
             hasNextPage: opts.truncated ?? false,

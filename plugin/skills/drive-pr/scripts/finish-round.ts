@@ -209,7 +209,6 @@ import {
   resolveThreadItem,
 } from "./lib/finish-round-drain.ts";
 import { roundFinishRecorder } from "./lib/state/round-finish.ts";
-import { TRUSTED_ASSOCIATIONS } from "./summary-findings.ts";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const driveState = join(here, "drive-state.ts");
@@ -316,6 +315,7 @@ interface UntriagedThreadLine {
     // NDJSON that never needed bot identity pre-push.
     author: string | null;
     authorAssociation: string | null;
+    authorRepositoryWriter?: boolean;
     body: string | null;
     url: string | null;
   }>;
@@ -397,6 +397,7 @@ function parseThreadLine(line: string): UntriagedThreadLine | null {
     comments.push({
       author: (cc.author as string | null) ?? null,
       authorAssociation: (cc.authorAssociation as string | null) ?? null,
+      authorRepositoryWriter: cc.authorRepositoryWriter === true,
       body: (cc.body as string | null) ?? null,
       url: (cc.url as string | null) ?? null,
     });
@@ -459,11 +460,7 @@ function currentReplyOutcome(t: UntriagedThreadLine): string | null {
   // sole comment says.
   if (t.commentsTruncated || t.comments.length < 2) return null;
   const last = t.comments[t.comments.length - 1];
-  if (
-    last === undefined ||
-    last.authorAssociation === null ||
-    !TRUSTED_ASSOCIATIONS.has(last.authorAssociation)
-  ) {
+  if (last === undefined || last.authorRepositoryWriter !== true) {
     return null;
   }
   return qualifyingOutcome(last.body ?? "")?.outcome ?? null;
@@ -499,8 +496,7 @@ function hasStaleQualifyingReply(t: UntriagedThreadLine): boolean {
     const c = t.comments[i];
     if (
       c !== undefined &&
-      c.authorAssociation !== null &&
-      TRUSTED_ASSOCIATIONS.has(c.authorAssociation) &&
+      c.authorRepositoryWriter === true &&
       qualifyingOutcome(c.body ?? "") !== null
     ) {
       return true;
@@ -807,16 +803,17 @@ async function checkUntriagedThreads(
     if (t.commentsTruncated) return null;
     const held = t.comments.find((c) => c.url === heldUrl);
     if (held === undefined) return null;
-    if (
-      held.authorAssociation === null ||
-      !TRUSTED_ASSOCIATIONS.has(held.authorAssociation)
-    )
-      return null;
+    if (held.authorRepositoryWriter !== true) return null;
     return qualifyingOutcome(held.body ?? "")?.outcome ?? null;
   }
 
   const threadsRes = await run(
-    tsArgv(listUnresolvedThreads, botsOnly ? [pr, "--bots-only"] : [pr]),
+    tsArgv(
+      listUnresolvedThreads,
+      botsOnly
+        ? [pr, "--bots-only", "--verify-authors"]
+        : [pr, "--verify-authors"],
+    ),
     {
       stderr: "pipe",
       // A whole subprocess making its OWN internal (paginated) `gh` calls, not

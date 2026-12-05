@@ -37,6 +37,7 @@ import {
   type MergeRead,
   readMergeReads,
 } from "../lib/merge-reads.ts";
+import { repositoryAuthorTrust } from "../../shared/trusted-authors.ts";
 import { tickComments, type Listing } from "../lib/tick-comments.ts";
 import { tickReads } from "../lib/tick-reads.ts";
 import type { TickReceipt } from "../receipts.ts";
@@ -643,6 +644,74 @@ describe("the tick's comment listings", () => {
     await comments.read(SLUG, 7);
     expect(asked).toEqual([7, 7]);
     expect(written).toEqual([7]);
+  });
+
+  it("verifies seeded authors only when read, reusing their permissions across one repository", async () => {
+    const permissions: string[] = [];
+    const comments = tickComments({
+      trust: (repo) =>
+        repositoryAuthorTrust(repo, {
+          readPermission: async (target, author) => {
+            permissions.push(`${target}:${author}`);
+            return "write";
+          },
+        }),
+    });
+    const author = {
+      user: { login: "maintainer" },
+      author_association: "MEMBER",
+    };
+    comments.seed(SLUG, 7, [{ id: 1, ...author }], 1);
+    comments.seed(SLUG, 8, [{ id: 2, ...author }], 1);
+    expect(permissions).toEqual([]);
+    const [a, b] = await Promise.all([
+      comments.read(SLUG, 7),
+      comments.read(SLUG, 8),
+    ]);
+    expect(a).toEqual({
+      ok: true,
+      value: [{ id: 1, ...author, authorRepositoryWriter: true }],
+    });
+    expect(b).toEqual({
+      ok: true,
+      value: [{ id: 2, ...author, authorRepositoryWriter: true }],
+    });
+    expect(permissions).toEqual([`${SLUG}:maintainer`]);
+  });
+
+  it("uses the credential for each comment's repository", async () => {
+    const other = "example/elsewhere";
+    const requested: string[] = [];
+    const comments = tickComments({
+      login: async (repo) => (repo === SLUG ? "first-viewer" : "second-viewer"),
+      trust: (repo) =>
+        repositoryAuthorTrust(repo, {
+          readPermission: async (target) => {
+            requested.push(target);
+            return "read";
+          },
+        }),
+    });
+    const author = {
+      id: 1,
+      user: { login: "first-viewer" },
+      author_association: "MEMBER",
+    };
+    comments.seed(SLUG, 7, [author], 1);
+    comments.seed(other, 7, [author], 1);
+    const [same, different] = await Promise.all([
+      comments.read(SLUG, 7),
+      comments.read(other, 7),
+    ]);
+    expect(same).toEqual({
+      ok: true,
+      value: [{ ...author, authorRepositoryWriter: true }],
+    });
+    expect(different).toEqual({
+      ok: true,
+      value: [{ ...author, authorRepositoryWriter: false }],
+    });
+    expect(requested).toEqual([other]);
   });
 });
 

@@ -340,7 +340,7 @@ describe("an enrolled tick's forge part", () => {
     );
   }, 120_000);
 
-  it("lists on the forge the comments of a person the hub's copy reads as untrusted, as a private member reads outside the organization", async () => {
+  it("uses the hub's comment listing when the copy reports a different author association", async () => {
     const direct = await directOutcome();
     const { receipt, calls } = await hubTick((copy) => {
       const ledger = copy.get("pull:8")?.facts["comment:801"] as
@@ -351,7 +351,9 @@ describe("an enrolled tick's forge part", () => {
       return fromCopy(copy);
     });
     expect(outcome(receipt)).toEqual(direct);
-    expect(calls.some((call) => call.includes("issues/8/comments"))).toBe(true);
+    expect(calls.some((call) => call.includes("issues/8/comments"))).toBe(
+      false,
+    );
     expect(calls.some((call) => call.includes("DispatchRepository"))).toBe(
       false,
     );

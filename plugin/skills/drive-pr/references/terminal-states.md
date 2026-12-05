@@ -803,9 +803,9 @@ comment, so two writers can still interleave inside one request's latency,
 which the per-round claim check below makes a driver that has been taken
 over stop doing. Two creations that race leave two comments: the lower id is
 canonical, and each writer deletes its own higher-id copy on its next write.
-A ledger is trusted only when its author is the drive's own login or carries
-the owner, member or collaborator association; any other comment opening with
-the marker is ignored and reported, and so is a trusted comment opening with
+A ledger counts when its author is the drive's own login or has verified
+repository write access. Other comments opening with the marker are ignored
+and reported, as is a trusted comment opening with
 it whose data does not read (a person's comment, a damaged body), which is
 never taken for the ledger or overwritten. Nothing that identifies an account
 is posted: neither the ledger nor a claim carries an account hash, and
@@ -2277,7 +2277,7 @@ bounds.
 
 **Guard**: `bun "<skill-dir>/scripts/reconcile-replied-threads.ts" [PR...] [--all-open] [--dry-run]`
 mirrors `triage-thread.ts`'s own inline reconciliation predicate (SKILL.md § 3) — a trusted
-(`OWNER`/`MEMBER`/`COLLABORATOR`) author's last _qualifying_ comment on an
+(a verified repository writer or the signed-in credential) author's last _qualifying_ comment on an
 unresolved, non-truncated thread opening with a bold outcome token (not
 necessarily the literal last comment — a later trusted comment that doesn't
 open with the grammar doesn't supersede an earlier qualifying one) — but runs

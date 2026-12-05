@@ -135,7 +135,6 @@ import {
 } from "./lib/outcome.ts";
 import { ghCall, readTimeoutEnv, resolvePr, run, tsArgv } from "./lib/proc.ts";
 import { sweepVerdict } from "./lib/scanner-sweep-guard.ts";
-import { TRUSTED_ASSOCIATIONS } from "./summary-findings.ts";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const driveState = join(here, "drive-state.ts");
@@ -149,6 +148,7 @@ const MERIT_OUTCOMES = new Set(["rejected", "wont-fix", "deferred"]);
 interface ThreadComment {
   author: string | null;
   authorAssociation: string | null;
+  authorRepositoryWriter?: boolean;
   body: string | null;
   url: string | null;
 }
@@ -237,6 +237,7 @@ function parseThread(line: string): Thread | null {
         author: typeof e.author === "string" ? e.author : null,
         authorAssociation:
           typeof e.authorAssociation === "string" ? e.authorAssociation : null,
+        authorRepositoryWriter: e.authorRepositoryWriter === true,
         body: typeof e.body === "string" ? e.body : null,
         url: typeof e.url === "string" ? e.url : null,
       };
@@ -451,7 +452,12 @@ async function main(): Promise<number> {
     }
 
     const listing = await run(
-      tsArgv(listUnresolvedThreads, botsOnly ? [pr, "--bots-only"] : [pr]),
+      tsArgv(
+        listUnresolvedThreads,
+        botsOnly
+          ? [pr, "--bots-only", "--verify-authors"]
+          : [pr, "--verify-authors"],
+      ),
       {
         timeoutSec: helperTimeoutSec,
         stderr: "ignore",
@@ -512,8 +518,7 @@ async function main(): Promise<number> {
       // never superseded by a LATER comment that doesn't itself qualify).
       const reply = thread.comments.findLast(
         (c) =>
-          c.authorAssociation !== null &&
-          TRUSTED_ASSOCIATIONS.has(c.authorAssociation) &&
+          c.authorRepositoryWriter === true &&
           qualifyingOutcome(c.body ?? "") !== "",
       );
       if (reply === undefined) continue;

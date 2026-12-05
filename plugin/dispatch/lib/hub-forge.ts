@@ -34,6 +34,7 @@
  * park answers and the claims all read them. They are seeded as begun when
  * the copy was confirmed, so a write this tick made since drops them.
  */
+import { parseLedger } from "../../skills/drive-pr/scripts/lib/state/ledger.ts";
 import { failed, ok, type Outcome } from "../../shared/outcome.ts";
 import { currentMs, parseMs } from "../../shared/time.ts";
 import { snapshotFromListing } from "../../skills/drive-pr/scripts/lib/state/ledger-forge.ts";
@@ -113,11 +114,22 @@ export function mayBeActive(
   login: string | null,
 ): boolean {
   if (listing === null) return true;
-  const parsed = snapshotFromListing(listing, login).canonical?.parsed;
-  if (parsed?.kind !== "ledger") return false;
-  const { state, exit } = parsed.ledger.driver;
+  const snapshot = snapshotFromListing(listing, login);
+  const parsed = snapshot.canonical?.parsed;
+  const runs = (
+    ledger: ReturnType<typeof parseLedger> | undefined,
+  ): boolean => {
+    if (ledger?.kind !== "ledger") return false;
+    const { state, exit } = ledger.ledger.driver;
+    return (
+      state === "running" || (exit !== undefined && HELD_ELSEWHERE.has(exit))
+    );
+  };
+  // Hub comments lack live permission evidence. A valid active ledger
+  // whose author has yet to be verified still needs the active freshness bound.
   return (
-    state === "running" || (exit !== undefined && HELD_ELSEWHERE.has(exit))
+    runs(parsed) ||
+    snapshot.untrusted.some((comment) => runs(parseLedger(comment.body)))
   );
 }
 

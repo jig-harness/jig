@@ -242,7 +242,11 @@ async function planFor(
     if ("plan" in first) return first.plan;
     resolved = first.resolved;
   }
-  const login = writerLogin(await readLogin(r), as, "the forge");
+  const login = writerLogin(
+    await readLogin(r, resolved.address.repo),
+    as,
+    "the forge",
+  );
   if (!login.ok) return login;
   const ctx = contextFor(resolved, r, login.value);
   const writesAs = `${login.value}, the login the forge client here is signed in as`;

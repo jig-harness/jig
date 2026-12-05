@@ -89,6 +89,20 @@ for (let i = 1; i < args.length; i++) {
 const input = args.includes("--input") ? JSON.parse(fs.readFileSync(0, "utf8")) : (formBody ?? null);
 if (input !== null && method === "GET") method = "POST";
 const self = has("login") ? text("login").trim() : "drive-bot";
+const permission = endpoint.match(/collaborators\\/([^/]+)\\/permission$/);
+if (permission) {
+  const author = decodeURIComponent(permission[1]);
+  const overrides = has("permissions.json") ? JSON.parse(text("permissions.json")) : {};
+  const configured = overrides[author];
+  if (configured === null) process.exit(1);
+  const explicitWriter = fs.readdirSync(F)
+    .filter((name) => /^comments(?:-[0-9]+)?\\.json$/.test(name))
+    .flatMap((name) => JSON.parse(text(name)))
+    .some((comment) => comment.user?.login === author &&
+      ["OWNER", "MEMBER", "COLLABORATOR"].includes(comment.author_association));
+  console.log(JSON.stringify({ permission: configured ?? (explicitWriter ? "write" : "read") }));
+  process.exit(0);
+}
 if (endpoint.startsWith("search/issues")) {
   if (has("fail-search")) { process.stderr.write("search failed\\n"); process.exit(1); }
   fs.writeFileSync(F + "/search-query", args[args.indexOf("-f") + 1]);
