@@ -54,7 +54,7 @@ import {
   type Identity,
   type StatReader,
 } from "./settings.ts";
-import { openHubSqlite } from "./sqlite.ts";
+import { type HubSqlite, openHubSqlite } from "./sqlite.ts";
 import { outboundPort } from "./outbound.ts";
 import { secretsProvider } from "./webhook-secrets.ts";
 
@@ -220,8 +220,21 @@ async function armHubJobs(
     : ok(undefined);
 }
 
+/** Opens the ordinary worker store and the fail-fast store used by host reads. */
+function openHubStores(
+  file: string,
+): Outcome<{ sqlite: HubSqlite; hostSqlite: HubSqlite }, "unavailable"> {
+  const opened = openHubSqlite(file);
+  if (!opened.ok) return opened;
+  const hostOpened = openHubSqlite(file, 0);
+  if (!hostOpened.ok) {
+    opened.value.close();
+    return hostOpened;
+  }
+  return ok({ sqlite: opened.value, hostSqlite: hostOpened.value });
+}
+
 /** Starts the hub; it runs until `options.stop` aborts. */
-// fallow-ignore-next-line complexity -- lifecycle setup keeps worker and fail-fast host stores in one ownership boundary.
 export async function startHub(
   options: HubOptions,
 ): Promise<Outcome<RunningHub, HubStartFailure>> {
@@ -235,18 +248,12 @@ export async function startHub(
   const kept = prepareDatabaseDirectory(options);
   if (!kept.ok) return kept;
   const file = join(settings.database, DATABASE_FILE);
-  const opened = openHubSqlite(file);
-  if (!opened.ok) return opened;
-  const sqlite = opened.value;
   // Host calls fail fast under writer contention so their deadline remains
   // useful. Webhook intake keeps the ordinary busy timeout: GitHub does not
   // retry failed deliveries unless its optional App redrive is configured.
-  const hostOpened = openHubSqlite(file, 0);
-  if (!hostOpened.ok) {
-    sqlite.close();
-    return hostOpened;
-  }
-  const hostSqlite = hostOpened.value;
+  const opened = openHubStores(file);
+  if (!opened.ok) return opened;
+  const { sqlite, hostSqlite } = opened.value;
   const jobs = options.jobs ?? { module: HUB_JOBS, names: JOB_NAMES };
   const app = settings.webhookSources.github?.app ?? null;
   const linear = settings.webhookSources.linear;
