@@ -12,6 +12,8 @@ import { reportPassLeftovers } from "./restart.ts";
 import { MAILBOX_POLL_SECONDS, MAX_ROUNDS_EXIT } from "./settings.ts";
 
 import { parkOnWall, recordQuotaPark, wallHeadline } from "./wall-park.ts";
+import { repairRound } from "./pass-round.ts";
+import { onProviderAccount } from "../quota/provider.ts";
 
 import { ledgerRenewal } from "./ledger.ts";
 
@@ -200,6 +202,17 @@ async function handleSleepableQuota(
   return await waitThroughQuotaWindow(plan, context);
 }
 
+/** The repair has settled and its mailbox exit has already been honored. */
+export async function handleRepairProviderWall(
+  block: QuotaBlock,
+  context: DriveRoundContext,
+  identity?: AccountIdentity,
+): Promise<number | "continue"> {
+  context.passIdentity = identity ?? resolveAccountIdentity(context.agent);
+  const round = await repairRound(context.pr);
+  return await handleQuotaBlock(block, Temporal.Now.instant(), round, context);
+}
+
 export async function handleQuotaBlock(
   block: QuotaBlock,
   now: Temporal.Instant,
@@ -207,7 +220,12 @@ export async function handleQuotaBlock(
   context: DriveRoundContext,
 ): Promise<number | "continue"> {
   const plan = planFor(block, now);
-  console.error(wallHeadline(block, `pass on round ${round}`));
+  console.error(
+    onProviderAccount() &&
+      ["too-costly", "unauthorized", "rate-limited"].includes(block.window)
+      ? `pass on round ${round} stopped on its provider account (${block.window}).`
+      : wallHeadline(block, `pass on round ${round}`),
+  );
   console.error(`  ${describeQuota(block)}`);
   console.error(`  evidence read from ${block.source}`);
   if (plan.action === "sleep") {

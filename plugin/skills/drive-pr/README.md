@@ -797,6 +797,10 @@ mechanical state rather than on anyone's judgement:
   or CI repair pass, which is then not charged to its repair budget) parks
   the same way; its park names the refused sign-in, and any account may
   re-arm once that account is signed in again.
+  If a provider account runs out of credit during a review, CI repair, or
+  conflict-resolution pass, the dispatcher parks that account and reports
+  the credit problem. It can re-arm the drive on another eligible account
+  or use the original account once its park lifts.
 - **Round budget spent ([`MAX_ROUNDS`](../../protocol/drive-exits.md)).** Read the handoff file for what keeps the review
   open first. A re-arm with `--rearm-budget` grants one more round budget:
   `drive.max_rounds` (or `--max-rounds`) more distinct heads, counting the

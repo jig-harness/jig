@@ -15,6 +15,7 @@ import {
 } from "./circuit-breaker.ts";
 import { readDriveState } from "./rearm.ts";
 import { driverRuntime } from "./runtime.ts";
+import { handleRepairProviderWall } from "./review-quota.ts";
 import {
   claimBacklogVerification,
   releaseBacklogVerification,
@@ -114,6 +115,12 @@ async function afterVerification(
     return (await stopAtWallClock(context)) ?? PASS_DEADLINE_EXIT;
   }
   if (result.code === 5) return result.code;
+  if (result.providerWall != null)
+    return await handleRepairProviderWall(
+      result.providerWall,
+      context,
+      result.providerIdentity,
+    );
   if (result.code === 0) return "continue";
   return (await stopAtWallClock(context)) ?? 1;
 }
