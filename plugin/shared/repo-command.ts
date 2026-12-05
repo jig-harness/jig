@@ -182,14 +182,18 @@ async function defaultBranchRef(
   return head.code === 0 && name.startsWith(`${remote}/`) ? name : null;
 }
 
-/** The remote this clone fetches from, or why it cannot be named. */
+/**
+ * Select the repository's configured remote before reading the default branch.
+ * The default-branch configuration is then read from that remote, so a fork
+ * named `origin` cannot substitute its settings for the configured repository.
+ */
 function remoteOf(root: string): Outcome<string, "unreadable"> {
   try {
     return ok(remoteName(root));
   } catch (error) {
     return failed(
       "unreadable",
-      error instanceof Error ? error.message : String(error),
+      `repository.remote could not be read: ${oneLine(error instanceof Error ? error.message : String(error))}`,
     );
   }
 }
@@ -197,10 +201,12 @@ function remoteOf(root: string): Outcome<string, "unreadable"> {
 /**
  * `.config/jig.yaml` as the default branch holds it, parsed; `null` when
  * that branch has no such file. The branch is fetched first, within a
- * deadline; when the fetch fails, the copy this clone fetched last is read.
+ * deadline. Writes that require a successful refresh opt in with `fresh`;
+ * the default is to read this clone's last fetched copy when offline.
  */
-async function defaultBranchConfig(
+export async function defaultBranchConfig(
   root: string,
+  { fresh = false }: { fresh?: boolean } = {},
 ): Promise<
   Outcome<{ ref: string; commit: string; config: unknown }, "unreadable">
 > {
@@ -212,7 +218,8 @@ async function defaultBranchConfig(
       "unreadable",
       `this clone names no default branch (${remote.value}/HEAD is unset; git remote set-head ${remote.value} --auto sets it)`,
     );
-  await git(
+  const source = `refs/heads/${ref.slice(remote.value.length + 1)}`;
+  const fetched = await git(
     [
       "-C",
       root,
@@ -220,10 +227,15 @@ async function defaultBranchConfig(
       "fetch",
       "--quiet",
       remote.value,
-      `refs/heads/${ref.slice(remote.value.length + 1)}`,
+      fresh ? `+${source}:refs/remotes/${ref}` : source,
     ],
     readOptions(),
   );
+  if (fresh && fetched.code !== 0)
+    return failed(
+      "unreadable",
+      `${ref} could not be refreshed before the write: ${oneLine(fetched.stderrTail || fetched.stderr)}`,
+    );
   const resolved = await git(
     [
       "-C",
