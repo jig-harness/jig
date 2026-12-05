@@ -7,6 +7,7 @@ import {
   type ProcessRow as PsRow,
 } from "../../../../shared/process-table.ts";
 import { swallow } from "../../../../shared/errors.ts";
+import { isRecord } from "../../../../shared/guards.ts";
 import { currentMs } from "../../../../shared/time.ts";
 
 /** A generation directory this young with no pid recorded is mid-creation. */
@@ -87,27 +88,32 @@ export function readResult(dir: string): Result | "unreadable" | null {
     file = authority;
   }
   try {
-    const result = JSON.parse(readFileSync(file, "utf8")) as Record<
-      string,
-      unknown
-    >;
-    const { exitCode, signal, note, treeWitnessed } = result;
-    if (typeof exitCode !== "number" || !Number.isInteger(exitCode))
-      return "unreadable";
-    if (
-      typeof treeWitnessed !== "boolean" &&
-      (!publicResult || treeWitnessed !== undefined)
-    )
-      return "unreadable";
-    return {
-      exitCode,
-      signal: typeof signal === "string" ? signal : null,
-      ...(typeof note === "string" ? { note } : {}),
-      ...(typeof treeWitnessed === "boolean" ? { treeWitnessed } : {}),
-    };
+    const result: unknown = JSON.parse(readFileSync(file, "utf8"));
+    return decodeResult(result, publicResult);
   } catch {
     return "unreadable";
   }
+}
+
+function decodeResult(
+  result: unknown,
+  publicResult: boolean,
+): Result | "unreadable" {
+  if (!isRecord(result)) return "unreadable";
+  const { exitCode, signal, note, treeWitnessed } = result;
+  if (typeof exitCode !== "number" || !Number.isInteger(exitCode))
+    return "unreadable";
+  if (
+    typeof treeWitnessed !== "boolean" &&
+    (!publicResult || treeWitnessed !== undefined)
+  )
+    return "unreadable";
+  return {
+    exitCode,
+    signal: typeof signal === "string" ? signal : null,
+    ...(typeof note === "string" ? { note } : {}),
+    ...(typeof treeWitnessed === "boolean" ? { treeWitnessed } : {}),
+  };
 }
 
 export function killZero(pid: number): boolean {

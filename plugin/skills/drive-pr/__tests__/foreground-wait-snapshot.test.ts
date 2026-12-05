@@ -13,6 +13,7 @@ import { join, resolve } from "node:path";
 import { processTable } from "../../../shared/process-table.ts";
 import {
   captureProcessTree,
+  identityTargetsGone,
   signalIdentityTargets,
 } from "../../../shared/process-tree.ts";
 import { byPlatform } from "../../../../lib/test-helpers/windows-skip.ts";
@@ -148,6 +149,10 @@ describe("foreground-wait snapshot recovery", () => {
           10,
         );
         cleanupTargets = await capturedRunner(runner, [command, descendant]);
+        const descendantIdentity = cleanupTargets.find(
+          (target) => target.pid === descendant,
+        );
+        if (!descendantIdentity) throw new Error("Missing descendant identity");
         await capturedCommand(captured, [command, descendant]);
         rmSync(restored, { force: true });
         writeFileSync(flag, "");
@@ -170,14 +175,32 @@ describe("foreground-wait snapshot recovery", () => {
         await awaitObserved("the process snapshot recovered", () =>
           existsSync(restored),
         );
-        expectSpawnExit(run({}, "wait", "--max-sec", "40"), 30);
-        expect(await alive(descendant)).toBe(false);
+        const waited = run({}, "wait", "--max-sec", "40");
+        expectSpawnExit(waited, 30);
         if (posix) {
+          if (!existsSync(join(cwd, "grace-ms"))) {
+            const liveRow = (await processTable())?.find(
+              (row) => row.pid === descendant,
+            );
+            throw new Error(
+              `No grace signal evidence: ${waited.stdout.toString()}\n${JSON.stringify(
+                {
+                  descendantIdentity,
+                  liveRow,
+                  capture: readFileSync(captured, "utf8"),
+                  termed: existsSync(join(cwd, "termed.marker")),
+                },
+              )}`,
+            );
+          }
           expect(
             Number(readFileSync(join(cwd, "grace-ms"), "utf8")),
           ).toBeGreaterThanOrEqual(GRACE_MS);
           expect(existsSync(join(cwd, "termed.marker"))).toBe(true);
         }
+        await awaitObserved("the captured descendant has stopped", () =>
+          identityTargetsGone([descendantIdentity]),
+        );
         expect(
           JSON.parse(readFileSync(join(latestGen(), "result.json"), "utf8"))
             .treeWitnessed,
