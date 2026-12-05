@@ -364,6 +364,7 @@ test(
         `${process.pid}\nTue Jan 1 00:00:00 2000\n"Etc/UTC"\n`,
       );
     expectSpawnExit(run("wait", "--max-sec", "1"), 21);
+    expect(existsSync(join(generation(), "result.json"))).toBe(false);
     expectSpawnExit(
       run("launch", "--", ...bunCommand("console.log('fresh')")),
       0,
@@ -450,6 +451,8 @@ test(
     expect(result).toMatchObject({
       exitCode: 125,
       treeWitnessed: true,
+      started: true,
+      startupSucceeded: false,
       note: "launch cancelled: the command was ended as it started",
     });
   },
@@ -498,6 +501,10 @@ test.each([["runner.pid"], ["cmd.pid"]])(
     );
     expectSpawnExit(launched, 1);
     expect(launched.stderr.toString()).toContain(`could not publish ${name}`);
+    const result = JSON.parse(
+      readFileSync(join(generation(), "result.json"), "utf8"),
+    );
+    expect(result.startupSucceeded).toBe(false);
     expect(await identityTargetsGone(tracked)).toBe(true);
     expectSpawnExit(run("wait", "--max-sec", "5"), 30);
   },

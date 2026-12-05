@@ -18,6 +18,8 @@ export interface Result {
   signal: string | null;
   /** Whether the runner spawned the requested command before it settled. */
   started?: boolean;
+  /** Whether the command was safely handed off to launch's supervision. */
+  startupSucceeded?: boolean;
   /** Why the runner itself ended the command (deadline, unwritable log). */
   note?: string;
   /** Registry authorities require a boolean; only legacy public results may omit it. */
@@ -116,7 +118,8 @@ function decodeResult(
   publicResult: boolean,
 ): Result | "unreadable" {
   if (!isRecord(result)) return "unreadable";
-  const { exitCode, signal, note, treeWitnessed, started } = result;
+  const { exitCode, signal, note, treeWitnessed, started, startupSucceeded } =
+    result;
   if (typeof exitCode !== "number" || !Number.isInteger(exitCode))
     return "unreadable";
   if (
@@ -128,6 +131,7 @@ function decodeResult(
     exitCode,
     signal: typeof signal === "string" ? signal : null,
     ...(typeof started === "boolean" ? { started } : {}),
+    ...(typeof startupSucceeded === "boolean" ? { startupSucceeded } : {}),
     ...(typeof note === "string" ? { note } : {}),
     ...(typeof treeWitnessed === "boolean" ? { treeWitnessed } : {}),
   };

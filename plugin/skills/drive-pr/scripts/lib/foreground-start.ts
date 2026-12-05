@@ -23,6 +23,8 @@ type StartupResult = {
   treeWitnessed?: boolean;
   /** Explicit even when the registry completion authority omits the public note. */
   started?: boolean;
+  /** False when startup began but the launcher could not safely hand it off. */
+  startupSucceeded?: boolean;
 };
 type StartupEvidence = { started: boolean; result: StartupResult | null };
 
@@ -112,7 +114,10 @@ export async function handOffToRunner(
   // A completion authority can arrive before its public result copy. Its
   // note is intentionally not part of that authority, so a runner refusal
   // must carry a durable startup outcome rather than fall through to success.
-  if (!started && result?.started !== true) {
+  if (
+    !started &&
+    (result?.started !== true || result.startupSucceeded === false)
+  ) {
     console.error(
       "foreground-wait: launch failed: the runner settled without starting the command",
     );

@@ -65,6 +65,8 @@ export function publishProcessCompletion(
     treeWitnessed?: boolean;
     /** Whether the runner got as far as spawning the command. */
     started?: boolean;
+    /** Whether launch can safely hand the command off to its caller. */
+    startupSucceeded?: boolean;
   },
 ): void {
   if (
@@ -86,6 +88,9 @@ export function publishProcessCompletion(
           treeWitnessed: result.treeWitnessed,
           ...(typeof result.started === "boolean"
             ? { started: result.started }
+            : {}),
+          ...(typeof result.startupSucceeded === "boolean"
+            ? { startupSucceeded: result.startupSucceeded }
             : {}),
         }),
       );

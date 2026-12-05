@@ -477,6 +477,7 @@ async function run(
         signal: null,
         treeWitnessed: true,
         started: false,
+        startupSucceeded: false,
         note,
       },
       registry,
@@ -558,6 +559,7 @@ async function run(
   // Once the witness owns `tree.targets` (it shrinks it as targets are seen dead),
   // the periodic tracker stands down; only an explicit recapture runs.
   let commandRecorded = false;
+  let startupFailed = false;
   const recordCommand = () => {
     if (commandRecorded || termination !== null) return;
     const command = tree.targets.find((target) => target.pid === child.pid);
@@ -567,6 +569,7 @@ async function run(
       commandRecorded = true;
     } catch (error) {
       swallow(error, "could not publish foreground command identity");
+      startupFailed = true;
       void terminate(
         125,
         `${LAUNCH_CANCELLED_NOTE}: could not publish cmd.pid (${(error as Error).message})`,
@@ -629,7 +632,15 @@ async function run(
           entry,
           processCompletionPath(registry, entry),
         );
-      publish(dir, { ...result, started: true }, registry, entry);
+      // A command can start but fail to publish its identity. Keep the
+      // handoff outcome in the authority, which may arrive before the public
+      // result, so a launcher never reports that failed startup as success.
+      publish(
+        dir,
+        { ...result, started: true, startupSucceeded: !startupFailed },
+        registry,
+        entry,
+      );
       if (registry && entry && result.treeWitnessed === true)
         clearPendingProcessRegistration(registry, entry);
     } catch {

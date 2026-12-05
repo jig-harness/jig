@@ -76,10 +76,13 @@ export function parsePosixProcessTable(output: string): ProcessRow[] | null {
  * second is not adopted. Ordinary process identities retain ps's portable
  * form for compatibility with persisted locks.
  */
-function preciseLinuxIdentity(row: ProcessRow): ProcessRow {
+export function preciseLinuxIdentity(
+  row: ProcessRow,
+  readProc: (path: string) => string = (path) => readFileSync(path, "utf8"),
+): ProcessRow {
   if (process.platform !== "linux") return row;
   try {
-    const stat = readFileSync(`/proc/${row.pid}/stat`, "utf8");
+    const stat = readProc(`/proc/${row.pid}/stat`);
     const close = stat.lastIndexOf(")");
     const fields = stat
       .slice(close + 2)
@@ -237,9 +240,11 @@ export async function processTable(
         code === 0
           ? windows
             ? parseWindowsProcessTable(output)
-            : ((preciseLinux
-                ? parsePosixProcessTable(output)?.map(preciseLinuxIdentity)
-                : parsePosixProcessTable(output)) ?? null)
+            : (() => {
+                const parsed = parsePosixProcessTable(output);
+                if (!preciseLinux || parsed === null) return parsed;
+                return parsed.map((row) => preciseLinuxIdentity(row));
+              })()
           : null,
       ),
     );

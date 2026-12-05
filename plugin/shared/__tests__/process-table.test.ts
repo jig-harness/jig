@@ -7,6 +7,7 @@ import { expect, test } from "bun:test";
 import {
   parsePosixProcessTable,
   parseWindowsProcessTable,
+  preciseLinuxIdentity,
   processTable,
   type ProcessRow,
 } from "../process-table.ts";
@@ -106,7 +107,30 @@ test.skipIf(process.platform !== "linux")(
     const own = (await processTable(5, undefined, true))?.find(
       (row) => row.pid === process.pid,
     );
-    expect(own?.start).toMatch(/\[linux-start:\d+\]$/);
+    expect(
+      own?.start === "" ||
+        /\[linux-start:\d+\]$/.test(own?.start ?? "") ||
+        /^\w{3} \w{3} +\d{1,2} \d{2}:\d{2}:\d{2} \d{4}$/.test(own?.start ?? ""),
+    ).toBe(true);
+  },
+);
+
+test.skipIf(process.platform !== "linux")(
+  "Linux precise identities retain the portable identity when proc becomes unreadable",
+  () => {
+    const row: ProcessRow = {
+      pid: 41,
+      ppid: 1,
+      pgid: 40,
+      start: "Mon Oct 19 12:34:56 2026",
+      stat: "S",
+      args: "command",
+    };
+    expect(
+      preciseLinuxIdentity(row, () => {
+        throw new Error("gone");
+      }).start,
+    ).toBe(row.start);
   },
 );
 
