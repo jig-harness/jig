@@ -114,3 +114,25 @@ test.skipIf(process.platform === "win32")(
   },
   60_000,
 );
+
+test.skipIf(process.platform === "win32")(
+  "a later tick rereads a changed local override",
+  async () => {
+    const run = withLocalSettings(
+      "accounts: {account-a: {max_per_account: 0}}\n",
+    );
+    expectSpawnExit(await run.dispatch(["--json"]), 0);
+    writeFileSync(run.source, "accounts: {account-a: {max_per_account: 1}}\n", {
+      mode: 0o600,
+    });
+    expectSpawnExit(await run.dispatch(["--json"]), 0);
+    const line = await run.dispatch(["line", "--json"]);
+    expectSpawnExit(line, 0);
+    const snapshot = JSON.parse(line.stdout).value.line as LineSnapshot;
+    expect(snapshot.accounts[0]?.cap).toBe(1);
+    expect(snapshot.localSources?.["accounts.account-a.max_per_account"]).toBe(
+      run.source,
+    );
+  },
+  60_000,
+);

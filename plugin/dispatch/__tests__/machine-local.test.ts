@@ -151,6 +151,45 @@ localTest("an override does not conceal a malformed base section", () => {
   expect(readMachineConfig(file).ok).toBe(false);
 });
 
+localTest(
+  "an override does not conceal an invalid base value it replaces",
+  () => {
+    const { file, local } = fixture("load:\n  enforce: nope\n");
+    writeFileSync(local, "load: {enforce: true}\n", { mode: 0o600 });
+    const result = readMachineConfig(file);
+    expect(result.ok).toBe(false);
+    if (!result.ok) {
+      expect(result.failure.reason).toContain(file);
+      expect(result.failure.reason).toContain("load.enforce");
+    }
+  },
+);
+
+localTest(
+  "reports an invalid base account before applying its override",
+  () => {
+    const { file, local } = fixture();
+    writeFileSync(
+      file,
+      `accounts:
+  - name: " "
+    vendor: claude
+    config_dir: /home/account-a
+    identity: account-a
+`,
+    );
+    writeFileSync(local, "accounts: {account-a: {max_per_account: 0}}\n", {
+      mode: 0o600,
+    });
+    const result = readMachineConfig(file);
+    expect(result.ok).toBe(false);
+    if (!result.ok) {
+      expect(result.failure.reason).toContain(file);
+      expect(result.failure.reason).toContain("account");
+    }
+  },
+);
+
 localTest("an empty base still applies and validates the overlay", () => {
   const { file, local } = fixture();
   writeFileSync(file, "");

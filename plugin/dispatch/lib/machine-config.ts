@@ -918,6 +918,10 @@ export function readMachineConfig(
   }
   const decoded = readMachineYaml(raw, file);
   if (!decoded.ok) return decoded;
+  // An overlay can replace individual fields, but it must not make an
+  // otherwise invalid shared machine file acceptable.
+  const baseConfig = parseMachineConfig(decoded.value, file);
+  if (!baseConfig.ok) return invalid(`${file}: ${baseConfig.failure.reason}`);
   const merged = mergeMachineLocal(decoded.value, file);
   if (!merged.ok) return merged;
   const config = parseMachineConfig(merged.value.values, file);

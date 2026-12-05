@@ -428,11 +428,20 @@ function withSettingReasons(
         };
   const load = receipt.load;
   if (load === undefined) return withPriorities;
+  const localSources = { ...withPriorities.localSources };
+  for (const key of ["load.enforce", "load.load_per_core"])
+    delete localSources[key];
+  for (const [key, source] of Object.entries(machine.localSources ?? {}))
+    if (key === "load.enforce" || key === "load.load_per_core")
+      localSources[key] = source;
+  const { localSources: _previousSources, ...withoutPreviousSources } =
+    withPriorities;
   // A partial tick can keep the earlier machine snapshot and still report its own load.
   const threshold = machine.localSources?.["load.load_per_core"];
   const enforce = machine.localSources?.["load.enforce"];
   return {
-    ...withPriorities,
+    ...withoutPreviousSources,
+    ...(Object.keys(localSources).length === 0 ? {} : { localSources }),
     load: {
       ...load,
       ...(enforce === undefined
