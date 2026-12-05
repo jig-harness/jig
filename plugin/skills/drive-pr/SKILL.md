@@ -2127,7 +2127,13 @@ double the spacing up to `review.reviewer_poll_max_seconds` (default 300
 seconds). A completed neutral check titled `Review did not complete` with
 no review of the current head ends the wait with `REVIEWER_FAILED`.
 
-**On a host enrolled in a hub (`hub` in the machine file), the wait holds on the hub's change feed**: no forge call until the pull request moves or the wait reaches `review.reviewer_poll_max_seconds`, then the moved kinds' detectors where the waiting cache can reuse the report it held, a full read otherwise; a failed call polls one `--interval` later, as without a hub.
+**On a host enrolled in a hub (`hub` in the machine file), the wait holds on the hub's change feed.**
+When the pull request moves or the wait reaches `review.reviewer_poll_max_seconds`,
+the drive reads the moved kinds' detectors where it can reuse the cached
+report, or makes a full read otherwise. These reads respect forge quota,
+including when quota defers a poll past the deadline. After a hub failure,
+the drive falls back to timed polling and waits at least a minute before
+asking the hub again. A longer hub retry time extends that wait.
 
 **Unchanged waiting polls use conditional REST detectors.**
 `evaluate()` reuses only an `AWAITING_REVIEWER` observation with a reviewer

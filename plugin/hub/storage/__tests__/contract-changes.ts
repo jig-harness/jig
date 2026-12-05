@@ -389,21 +389,37 @@ export function changesContract(
           { holder, kind, now: T0, until, cap: 3, watchCap: 2 },
           HOST,
         );
-      expect(await take("a")).toEqual({ taken: true });
-      expect(await take("b", T0)).toEqual({ taken: true });
-      expect(await take("c")).toEqual({ taken: true });
-      expect(await take("d", T0 + 1_000, "watch")).toEqual({ taken: true });
-      expect(await take("e")).toEqual({ taken: false });
+      expect(await take("a")).toEqual({ taken: true, freeAt: null });
+      expect(await take("b", T0)).toEqual({ taken: true, freeAt: null });
+      expect(await take("c")).toEqual({ taken: true, freeAt: null });
+      expect(await take("d", T0 + 1_000, "watch")).toEqual({
+        taken: true,
+        freeAt: null,
+      });
+      // All three slots the host holds end together, so the next call may
+      // go out then.
+      expect(await take("e")).toEqual({
+        taken: false,
+        freeAt: T0 + 1_000,
+      });
       expect(await run(releaseChangeHold, { holder: "a" }, HOST)).toEqual({
         released: true,
       });
       // The watch credential holds at most its own cap, the rest stays the host's.
-      expect(await take("f", T0 + 1_000, "watch")).toEqual({ taken: true });
+      expect(await take("f", T0 + 1_000, "watch")).toEqual({
+        taken: true,
+        freeAt: null,
+      });
       expect(await run(releaseChangeHold, { holder: "c" }, HOST)).toEqual({
         released: true,
       });
-      expect(await take("g", T0 + 1_000, "watch")).toEqual({ taken: false });
-      expect(await take("g")).toEqual({ taken: true });
+      // The host's whole share is free but the watch credential's is not:
+      // a watch call waits for its own earliest hold to end.
+      expect(await take("g", T0 + 1_000, "watch")).toEqual({
+        taken: false,
+        freeAt: T0 + 1_000,
+      });
+      expect(await take("g")).toEqual({ taken: true, freeAt: null });
     });
 
     test("a first call is answered at once with the current cursor and a resynchronization", async () => {
