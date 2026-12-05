@@ -352,9 +352,9 @@ export function estimateStore(
         ...(core.unassignedIssues === undefined
           ? {}
           : {
-              unassignedIssues: async (states, signal) =>
+              unassignedIssues: async (states, signal, query) =>
                 pools(
-                  (await core.unassignedIssues?.(states, signal)) ?? [],
+                  (await core.unassignedIssues?.(states, signal, query)) ?? [],
                   signal,
                 ),
             }),

@@ -252,6 +252,19 @@ const SAMPLES: Record<string, readonly Sample[]> = {
         "in_flight_reads USING INTEGER PRIMARY KEY (rowid=?)",
       ],
     },
+    {
+      partition: hostPartition("reporting-host"),
+      input: {
+        table: "hub_reports",
+        column: "receipt_reported_at",
+        before: T0,
+        limit: 500,
+      },
+      searches: [
+        "hub_reports USING INDEX hub_reports_receipt_time (partition=? AND reported_at<?)",
+        "hub_reports USING INTEGER PRIMARY KEY (rowid=?)",
+      ],
+    },
     ...WEBHOOK_TRIM_SAMPLES,
     ...WORLD_TRIM_SAMPLES,
     ...CHANGE_TRIM_SAMPLES,

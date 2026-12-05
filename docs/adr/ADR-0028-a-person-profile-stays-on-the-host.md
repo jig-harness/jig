@@ -5,7 +5,7 @@ status: approved
 description: "A person's own preferences (time zone, routine, timed override, personal chat delivery) will live in one host-local person profile, $JIG_HOME/person.yaml or the file serve[].profile names, read by one fail-closed reader; serve[] in the machine file stays host authorization and identity; individual priorities stay in a sibling file; every weekly schedule and time zone will go through one shared Temporal schedule primitive with five invariants; a routine never widens autonomy; teams, devices and hub sync stay out"
 lifecycle: permanent
 version: "1.0"
-last_updated: 2026-11-27
+last_updated: 2026-12-05
 owner: maintainers
 decision_date: 2026-11-27
 supersedes: ~
@@ -74,6 +74,11 @@ The forces, as the code and the designs stood on 2026-11-27 (the evidence date):
   declarations or identities to the [hub](../../GLOSSARY.md).
 
 ## Decision
+
+The machine file also has an untracked sibling, `$JIG_HOME/dispatch.local.yaml`.
+It supplies a limited set of dispatch settings on each read of the
+machine file. An invalid local file fails the machine configuration read.
+[Host-local dispatch settings](../../plugin/CONFIGURATION.md#host-local-dispatch-settings)
 
 ### 1. A person's profile is host-local, beside the machine file (ruling 1A)
 

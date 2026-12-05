@@ -32,6 +32,7 @@ export async function writeRearmBinding(
   label: string,
   stop: RearmStop | null,
   options: {
+    armHead?: string;
     requestId?: number;
     reason?: string;
     needsPerson?: true;
@@ -39,7 +40,12 @@ export async function writeRearmBinding(
     deadline?: Deadline;
   } = {},
 ): Promise<Outcome<string | null, "refused">> {
-  if (stop === null && options.requestId === undefined) return ok(null);
+  if (
+    stop === null &&
+    options.armHead === undefined &&
+    options.requestId === undefined
+  )
+    return ok(null);
   const wrote = await publish(
     target,
     REARM_REQUEST,
@@ -50,6 +56,7 @@ export async function writeRearmBinding(
       payload: {
         label,
         stopComment: stop?.comment ?? null,
+        armHead: options.armHead,
         requestId: options.requestId,
         reason: options.reason,
         needsPerson: options.needsPerson,
@@ -57,9 +64,11 @@ export async function writeRearmBinding(
         failureGeneration: options.failureStop?.generation,
       },
       text:
-        stop === null
-          ? (options.reason ?? "Withdrew the pending re-arm request.")
-          : `Requested a re-arm of the drive stopped at ledger generation ${stop.generation}.`,
+        options.armHead !== undefined
+          ? `Requested another initial arm at head ${options.armHead}.`
+          : stop === null
+            ? (options.reason ?? "Withdrew the pending re-arm request.")
+            : `Requested a re-arm of the drive stopped at ledger generation ${stop.generation}.`,
     },
     options.deadline,
   );
@@ -140,6 +149,7 @@ export function rearmBinding(
   comments: readonly unknown[],
   label: string,
   stop: RearmStop | null,
+  unarmedHead?: string,
 ): Evidence {
   const records = rearmRecords(target, login, comments, label);
   const newest = latestRequest(records);
@@ -172,12 +182,23 @@ export function rearmBinding(
       sameStop,
     );
   const requestedAt = parseMs(newest.createdAt || at);
-  if (!sameStop) return movedEvidence(evidence, stop);
+  const armHead = payload.armHead;
+  const sameHead =
+    typeof armHead === "string" && armHead !== "" && armHead === unarmedHead;
+  if (!sameStop && !sameHead)
+    return typeof armHead === "string"
+      ? {
+          ...evidence,
+          rearmExpired:
+            "the pull request is no longer unarmed at the requested head",
+        }
+      : movedEvidence(evidence, stop);
   if (!Number.isFinite(requestedAt))
     return { ...evidence, rearmExpired: "the rearm request time did not read" };
   return {
     ...evidence,
     rearm: true,
+    ...(sameHead ? { rearmUnarmed: true } : {}),
     rearmRequestedAt: requestedAt,
     noCause: false,
     legacyNoCause: false,
@@ -210,7 +231,10 @@ function latestRequest(
   records: readonly ListedClaim[],
 ): ListedClaim | undefined {
   return records.findLast(
-    ({ record }) => !record.ok || record.value.payload.stopComment !== null,
+    ({ record }) =>
+      !record.ok ||
+      record.value.payload.stopComment !== null ||
+      typeof record.value.payload.armHead === "string",
   );
 }
 

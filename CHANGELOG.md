@@ -404,6 +404,73 @@ changes are marked **Breaking** and say what a consumer changes.
 - M0's skill-invocation fallback gate recognizes generated-file exemption banners
   within the first 5 lines after a leading frontmatter block of any length.
 
+## [0.367.2] - 2026-12-05
+
+### Security
+
+- Check the Claude Code and Codex account settings before admitting a provider account that relies on its harness's default endpoint. Hold the account when its configured route cannot be verified against the provider's approved hosts. **Consumer action:** required at machine. When a provider account no longer starts, correct or remove the unapproved endpoint in its settings, or add the intended host to `provider_hosts`.
+
+## [0.367.1] - 2026-12-05
+
+### Fixed
+
+- When an initial drive attempt leaves an open pull request without a drive
+  ledger, `jig ask` shows why automatic arming is held at the current head.
+  After fixing the launch problem, an operator can use `jig send … rearm`
+  to request one new attempt at that head. The retry refuses an unreadable or
+  uncertain local drive lock, and a reservation cancelled before launch does
+  not consume it.
+  **Consumer action:** required at machine. Before using recovery on a
+  repository dispatched by several hosts, update Jig on each of them.
+  An older dispatcher can remove the retry request before an updated host
+  acts on it.
+
+## [0.367.0] - 2026-12-05
+
+### Added
+
+- Filter the dispatcher's ready pool by issue type, included labels and excluded labels.
+- Set account slot caps, priorities enforcement, load enforcement and the
+  load threshold in the host's untracked `$JIG_HOME/dispatch.local.yaml`.
+  The dispatcher reads it on every tick and reports where each override
+  came from. A slot cap of zero holds an account out of new launches.
+
+### Changed
+
+- **Breaking:** GitHub Issues ready pools in labels mode must use a labeled state or explicitly set `dispatch.pool.allow_implicit_todo: true` to keep admitting newly filed issues without a state label. **Consumer action:** required at configuration. If you use GitHub Issues in labels mode, check `dispatch.pool.states`: when it includes the implicit `todo` state, choose a labeled state or set `dispatch.pool.allow_implicit_todo: true`.
+
+## [0.366.1] - 2026-12-05
+
+### Fixed
+
+- The hub holds pull requests that exceed its fixed read limits until a new
+  mark or sweep, and backs off per pull request when the forge times out.
+- The hub keeps host tick receipts for seven days and reuses the space freed
+  when they expire.
+
+## [0.366.0] - 2026-12-05
+
+### Changed
+
+- The audit documentation explains how configuration fit checks the dispatcher’s provider allow list and why it carries no maturity score.
+- The hub design, setup guide and configuration reference now link to glossary definitions of hub enrollment, the host and watch credentials, and the pinned hub identity.
+- Exercise credential masking and process output redaction together across quoted, escaped, and nested values.
+
+### Fixed
+
+- When every repository read is refused, the dispatcher exits unsuccessfully and `jig doctor` reports the tick as unhealthy. A pre-reset rate limit behind that exit does not accumulate a separate host-failure alert streak.
+- Drives waiting on the hub skip the forge poll when quota defers it past
+  the deadline. If the hub call fails, the drive honors a longer retry time
+  while continuing to poll the forge within its own quota.
+- A hub refusal can name a retry time in its signed body, which the host
+  transport carries onto the failure: a wait that meets it rests at least
+  that long instead of falling back to the transport's unnamed hold. The
+  hub's `too-many-held-calls` refusal names when its next held call ends.
+
+### Security
+
+- **Breaking:** A provider account's `credential_command` runs in the home directory. It accepts only absolute search directories and command targets outside the launch checkout, after resolving symlinks. **Consumer action:** required at machine. Use a bare command found on an absolute search directory outside the checkout, or an absolute command path; replace relative paths, symlinks into the checkout, and relative arguments such as `./vault.yaml`.
+
 ## [0.365.0] - 2026-12-05
 
 ### Added
@@ -12954,7 +13021,12 @@ warns.**
 - First packaged release of the `resolve-review-comments` skill, installed per
   worktree from a pinned release.
 
-[Unreleased]: https://github.com/jig-harness/jig/compare/v0.365.0...HEAD
+[Unreleased]: https://github.com/jig-harness/jig/compare/v0.367.2...HEAD
+[0.367.2]: https://github.com/jig-harness/jig/compare/v0.367.1...v0.367.2
+[0.367.1]: https://github.com/jig-harness/jig/compare/v0.367.0...v0.367.1
+[0.367.0]: https://github.com/jig-harness/jig/compare/v0.366.1...v0.367.0
+[0.366.1]: https://github.com/jig-harness/jig/compare/v0.366.0...v0.366.1
+[0.366.0]: https://github.com/jig-harness/jig/compare/v0.365.0...v0.366.0
 [0.365.0]: https://github.com/jig-harness/jig/compare/v0.364.2...v0.365.0
 [0.364.2]: https://github.com/jig-harness/jig/compare/v0.364.1...v0.364.2
 [0.364.1]: https://github.com/jig-harness/jig/compare/v0.364.0...v0.364.1

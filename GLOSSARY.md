@@ -3025,6 +3025,17 @@ make, use the entry's term instead.
   process with SQLite, first). Optional: a host that never enrolls, or
   whose hub does not answer, dispatches alone. See
   [design/control-plane.md](design/control-plane.md).
+- <a id="hub-enrollment"></a>**Hub enrollment** — the process of registering a
+  dispatcher host with a *hub*. A hub administrator approves which repositories
+  and tracker queues the host may access. The host saves the hub's verified
+  identity and receives a *host credential* and a *watch credential*.
+- <a id="host-credential"></a>**Host credential** — the secret a dispatcher
+  presents to the hub on its own behalf. The hub uses it to identify the host
+  and limit its requests to the repositories and tracker queues it was approved for.
+- <a id="pinned-hub-identity"></a>**Pinned hub identity** — the fingerprint of
+  the hub's public signing key that a host verifies and saves at enrollment.
+  The host uses the saved fingerprint to check that replies are signed by
+  the hub it joined.
 - **Portable core** — the part of the *hub* that holds all its logic and
   runs on every platform unchanged, because it reaches storage, request
   serving, scheduling, outbound calls and observability only through
@@ -3109,10 +3120,9 @@ make, use the entry's term instead.
   cursor that expired, or a subscription the cursor did not cover yet. The
   subscriber treats each target named as moved in every kind once and reads
   it, then carries on from the fresh cursor.
-- **Watch credential** — the second credential a host receives when it
-  enrolls in a *hub*, beside its own. It can wait on the *change feed* within
-  the host's scope and do nothing else, so a session that holds it can
-  neither report, claim nor read for its host.
+- <a id="watch-credential"></a>**Watch credential** — a separate secret a
+  drive pass uses to wait for updates on the hub's *change feed* for work
+  within the host's approved scope. Waiting for updates is its only permission.
 - **Ed25519** — a public-key signature system. The hub signs its replies with
   its private key and hosts pin and verify its public-key fingerprint at
   enrollment.

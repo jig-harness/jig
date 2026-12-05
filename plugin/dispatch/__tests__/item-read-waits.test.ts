@@ -2,9 +2,10 @@
  * dispatch: a read a tick makes for one item, a failed call stopped. The
  * item's row carries the call's failure class, so a class that clears by
  * waiting (a rate limit, a forge that did not answer) leaves the tick's exit
- * at 0 below `failures.notify_after`, as the same refusal of a repository's
- * read does, and a refused credential fails the tick and is told at once.
- * Each tick runs as the installed command in a child with its own home.
+ * at 0 below `failures.notify_after` while another repository was read, as
+ * the same refusal of one repository's read does. A refused credential fails
+ * the tick and is told at once. Each tick runs as the installed command in a
+ * child with its own home.
  */
 import { afterEach, describe, expect, it } from "bun:test";
 import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts";

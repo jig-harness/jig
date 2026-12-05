@@ -99,6 +99,15 @@ function budgetOf(receipt: HealthReceipt): LineTick["budget"] {
   return null;
 }
 
+/** A refusal means the tick read nothing when the repository was not identified or its reads stopped before planning. */
+export function readRefused(report: HealthReceipt["repos"][number]): boolean {
+  return (
+    report.refused !== null &&
+    (report.slug === null ||
+      broughtNothing({ ...report, section: report.section ?? null }))
+  );
+}
+
 /** One tick's entry; `sweep` says whether it read every repository the machine file lists. */
 export function tickHealthOf(receipt: HealthReceipt, sweep: boolean): LineTick {
   const tookMs = Math.max(
@@ -122,13 +131,7 @@ export function tickHealthOf(receipt: HealthReceipt, sweep: boolean): LineTick {
       (receipt.defect === undefined ? 0 : 1) +
       repos.filter((r) => r.defect !== null).length +
       receipt.repos.reduce((n, r) => n + (r.stageDefects?.length ?? 0), 0),
-    // A report that has a section was opened: a defect after its reads kept what they read, one before its needs were planned brought nothing.
-    refused: receipt.repos.flatMap((r) =>
-      r.refused !== null &&
-      (r.slug === null || broughtNothing({ ...r, section: r.section ?? null }))
-        ? [r.slug ?? r.path]
-        : [],
-    ),
+    refused: receipt.repos.filter(readRefused).map((r) => r.slug ?? r.path),
   };
 }
 

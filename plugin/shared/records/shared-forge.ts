@@ -154,6 +154,16 @@ function refusedEnd(c: ReadClaim, draft: LaunchDraft): boolean {
   );
 }
 
+/** Whether the current claim spent the explicit request, even if its wrapper refused. */
+function spentRequest(c: ReadClaim, draft: LaunchDraft): boolean {
+  const end = c.says.value.end;
+  return (
+    draft.onceOnFacts === true &&
+    end !== null &&
+    !(end.state === "died" && end.executed === false)
+  );
+}
+
 /**
  * The answer the current claim gives a new launch before anything is posted:
  * the caller's own open claim for the same launch already holds it; another
@@ -172,7 +182,8 @@ function holder(
   const held = current(claims);
   if (held === null) return null;
   if (!open(held))
-    return refusedEnd(held, draft) && sameFacts(held, draft)
+    return (refusedEnd(held, draft) || spentRequest(held, draft)) &&
+      sameFacts(held, draft)
       ? { kind: "held", by: held }
       : null;
   if (sameLaunch(held, draft))

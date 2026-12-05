@@ -84,6 +84,8 @@ export interface DispatchSection {
   /** The ready pool (`dispatch.pool`): unassigned items in these states are pickups too; absent = no pool. */
   pool?: {
     states: import("../../skills/do-item/scripts/lib/tracker/port.ts").CanonicalState[];
+    allowImplicitTodo?: true;
+    query?: import("../../skills/do-item/scripts/lib/tracker/port.ts").PoolQuery;
   };
 }
 

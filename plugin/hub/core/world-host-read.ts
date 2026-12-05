@@ -30,7 +30,7 @@ import {
 } from "./world-operations.ts";
 import { withWorldReadLease } from "./world-read-lease.ts";
 import { persistWorldRead } from "./world-read-write.ts";
-import type { WorldReader } from "./world-reader.ts";
+import { pullReadHold, type WorldReader } from "./world-reader.ts";
 import { ACTIVE_REPORT_MS, drift } from "./world-refresh.ts";
 import { stepWorldInventory } from "./world-inventory.ts";
 
@@ -217,7 +217,7 @@ export function hostWorldReader(ports: ReadPorts, reader: WorldReader) {
     const first = await load(context);
     if (!first.ok) return first;
     const held = first.value[0];
-    if (fresh(held)) return ok(copied(held));
+    if (pullReadHold(held) !== null || fresh(held)) return ok(copied(held));
 
     const attempt = await withWorldReadLease(
       ports,
@@ -228,7 +228,8 @@ export function hostWorldReader(ports: ReadPorts, reader: WorldReader) {
         const current = await load(unit);
         if (!current.ok) return current;
         const latest = current.value[0];
-        if (fresh(latest)) return ok<ReadResult>(copied(latest));
+        if (pullReadHold(latest) !== null || fresh(latest))
+          return ok<ReadResult>(copied(latest));
 
         const at = ports.clock.now();
         const count = await ports.storage.run(
