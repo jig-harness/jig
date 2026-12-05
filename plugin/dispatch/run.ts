@@ -782,9 +782,7 @@ async function publishEnd(
   // slot, and a tick in between would admit the walled account.
   const wall = await recordDriveWall(record, code);
   const report =
-    isDrive(record) &&
-    record.vendor === "opencode" &&
-    record.provider !== undefined
+    isDrive(record) && record.provider !== undefined
       ? readDriverReport(driverReportFile(id), id)
       : null;
   const refusal = settleProviderEnd(record, ran, {
