@@ -36,12 +36,14 @@ function read(
     .get(account.vendor, account.configDir) ?? null) as CredentialState | null;
 }
 
-function ensure(account: CredentialAccount, root: string): void {
-  stateDb(root)
+function ensure(account: CredentialAccount, root: string): CredentialState {
+  return stateDb(root)
     .query(
-      "INSERT OR IGNORE INTO account_credentials (vendor, config_dir) VALUES (?, ?)",
+      `INSERT INTO account_credentials (vendor, config_dir) VALUES (?, ?)
+       ON CONFLICT (vendor, config_dir) DO UPDATE SET vendor = excluded.vendor
+       RETURNING *`,
     )
-    .run(account.vendor, account.configDir);
+    .get(account.vendor, account.configDir) as CredentialState;
 }
 
 function retryMs(failures: number): number {
@@ -92,8 +94,7 @@ export function holdForCredentialCommand(
   now = currentMs(),
 ): void {
   inTransaction(stateDb(root), () => {
-    ensure(account, root);
-    keepFailure(account, failure, now, root, read(account, root)!);
+    keepFailure(account, failure, now, root, ensure(account, root));
   });
 }
 
@@ -137,10 +138,7 @@ export function credentialCommandRevision(
   account: CredentialAccount,
   root = stateRoot(),
 ): number {
-  return inTransaction(stateDb(root), () => {
-    ensure(account, root);
-    return read(account, root)!.revision;
-  });
+  return inTransaction(stateDb(root), () => ensure(account, root).revision);
 }
 
 /** Reset the command's episode and any check in flight, keeping a newer queued request. */
