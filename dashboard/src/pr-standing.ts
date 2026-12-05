@@ -65,6 +65,7 @@ const NEED_LABEL: Record<LineNeed["cause"], string> = {
   "calls-failing": "A caller's calls all fail",
   "probe-floor": "Probe interval raised to its floor",
   "account-sign-in": "An account needs to sign in again",
+  "account-credential-command": "An account's credential command failed",
   "account-startup": "An account repeatedly failed to start",
   "account-credit": "An account has no credit left",
   "state-storage": "Jig state storage needs attention",

@@ -42,13 +42,23 @@ a repository, `{kind: "pull", repository, pull}` for a pull request,
 `{kind: "linear", id, queue}` for a Linear issue. Repository names use
 `owner/name`, `pull` and `issue` are numbers, `queue` is a team key, and a
 Linear issue `id` is its universally unique identifier (UUID).
+An optional `activeNotOlderThan` sets a stricter confirmation time for
+pull requests the hub sees as active. The dispatcher checks the timestamps
+against its own view of which drives may run or be armed.
 
 The answer gives `targets` in the same order, with `null` for an
 unavailable copy. Each copy carries its last authoritative confirmation
 time. A failed refresh includes a `failures` entry with its target index
-and failure code. When a credential's upstream budget stops a refresh,
+and failure code. A target with a refresh already in flight, or whose
+refresh runs out of time, returns its retained copy with an `unreachable`
+entry. A contended store returns a retryable `unavailable` response if
+the request cannot complete. When a credential's upstream budget stops a refresh,
 that entry carries its `resetAt` in epoch milliseconds, and the answer
 includes the latest reset time across the requested targets.
+
+A host read of the held copy starts no upstream requests and costs zero
+GraphQL points. When a refresh fits inside the read deadline, it uses the
+same governed calls as a background refresh.
 
 What each GitHub copy holds, and what reading it costs the hub's App
 when no copy is fresh enough (every REST read is conditional, and an
@@ -82,10 +92,13 @@ after that, its comments move only by their webhooks.
 An enrolled dispatcher's tick reads through the hub which repository each
 checkout is and the forge's part of its observe phase for the open pull
 requests: their drive ledgers, and what the pickup arms, adoption and work
-links read of them. It asks each pull request within its freshness bound
-(10 minutes for one whose drive may run or be armed, 75 for the rest), and
-reads the forge itself, for the whole of that part, when the hub does not
-hold one in full and current: a pull request the copy has closed, or whose
+links read of them. Each repository uses one read for its facts and one
+per page of up to 50 open pull requests. The tick allows up to two seconds
+per call and four seconds for these reads together. It asks for both pull
+request freshness bounds in each page (10 minutes for one whose drive may
+run or be armed, 75 for the rest). The dispatcher reads the forge itself
+for a repository's pull requests when the hub cannot supply each in full
+and current: a pull request the copy has closed, or whose
 mergeability was read for another head than the one it holds, is read on
 the forge too. A pull request's comments are listed on the forge when one
 is by a person whose association in the copy is not trusted: the App may

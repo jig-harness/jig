@@ -1,5 +1,6 @@
 /** The fields every kind of machine-file account has: its name, its slots and the stages it serves. */
 import { ok } from "../../shared/outcome.ts";
+import { ACCOUNT_NAME } from "../../shared/address.ts";
 import { accountStages, type ServedStage } from "./account-stages.ts";
 import { type Checked, invalid, text } from "./machine-values.ts";
 
@@ -7,7 +8,7 @@ import { type Checked, invalid, text } from "./machine-values.ts";
 export function accountName(value: unknown, where: string): Checked<string> {
   const name = text(value, `${where}.name`);
   if (!name.ok) return name;
-  return /^[A-Za-z0-9][A-Za-z0-9_.-]*$/.test(name.value)
+  return ACCOUNT_NAME.test(name.value)
     ? name
     : invalid(
         `${where}.name must be letters, digits, dot, dash or underscore: ${name.value}`,

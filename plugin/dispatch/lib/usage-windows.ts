@@ -52,9 +52,11 @@ import {
 } from "../../shared/outbound/opencode-go-usage.ts";
 import { currentMs, isoFromMs, parseMs } from "../../shared/time.ts";
 import { stateRoot } from "../receipts.ts";
+import { providerSignInNeeded } from "./account-startup.ts";
 import type { LineUsage } from "./dashboard-contract.ts";
 import type { MachineAccount } from "./machine-config.ts";
 import {
+  credentialResolved,
   type HeldFailure,
   heldRefusal,
   holdForCredential,
@@ -271,6 +273,7 @@ function settleRead(
     },
     at.root,
   );
+  credentialResolved(account, at.root, at.nowMs);
   return parkSpent(account, windows, at.nowMs, at);
 }
 
@@ -367,7 +370,11 @@ export async function usageGate(
     say: options.say ?? sayToLog,
   };
   const kept = readUsageReading(account, at.root);
-  if (fresh(kept, at.nowMs))
+  if (
+    fresh(kept, at.nowMs) &&
+    (kept.failure?.code !== "unauthorized" ||
+      providerSignInNeeded(account, at.root))
+  )
     return decideKept(account, kept, options.wallBackoffMs, at);
   const read = await readUsage({
     baseUrl,

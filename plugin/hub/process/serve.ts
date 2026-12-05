@@ -54,7 +54,7 @@ import {
   type Identity,
   type StatReader,
 } from "./settings.ts";
-import { openHubSqlite } from "./sqlite.ts";
+import { type HubSqlite, openHubSqlite } from "./sqlite.ts";
 import { outboundPort } from "./outbound.ts";
 import { secretsProvider } from "./webhook-secrets.ts";
 
@@ -220,6 +220,20 @@ async function armHubJobs(
     : ok(undefined);
 }
 
+/** Opens the ordinary worker store and the fail-fast store used by host reads. */
+function openHubStores(
+  file: string,
+): Outcome<{ sqlite: HubSqlite; hostSqlite: HubSqlite }, "unavailable"> {
+  const opened = openHubSqlite(file);
+  if (!opened.ok) return opened;
+  const hostOpened = openHubSqlite(file, 0);
+  if (!hostOpened.ok) {
+    opened.value.close();
+    return hostOpened;
+  }
+  return ok({ sqlite: opened.value, hostSqlite: hostOpened.value });
+}
+
 /** Starts the hub; it runs until `options.stop` aborts. */
 export async function startHub(
   options: HubOptions,
@@ -234,9 +248,12 @@ export async function startHub(
   const kept = prepareDatabaseDirectory(options);
   if (!kept.ok) return kept;
   const file = join(settings.database, DATABASE_FILE);
-  const opened = openHubSqlite(file);
+  // Host calls fail fast under writer contention so their deadline remains
+  // useful. Webhook intake keeps the ordinary busy timeout: GitHub does not
+  // retry failed deliveries unless its optional App redrive is configured.
+  const opened = openHubStores(file);
   if (!opened.ok) return opened;
-  const sqlite = opened.value;
+  const { sqlite, hostSqlite } = opened.value;
   const jobs = options.jobs ?? { module: HUB_JOBS, names: JOB_NAMES };
   const app = settings.webhookSources.github?.app ?? null;
   const linear = settings.webhookSources.linear;
@@ -263,12 +280,20 @@ export async function startHub(
     observability,
     changes,
   };
+  const hostBase = {
+    ...base,
+    storage: signalingStorage(
+      createStorage(hostSqlite.db, hostSqlite),
+      changes,
+    ),
+  };
   const identity = await runUnit(
     base,
     { name: "hub:identity", timeoutMs: 2_000 },
     (context) => loadIdentity(base.storage, context),
   );
   if (!identity.ok) {
+    hostSqlite.close();
     sqlite.close();
     return failed("unavailable", identity.failure.reason);
   }
@@ -289,6 +314,7 @@ export async function startHub(
     outbound: outboundPort({
       ...outboundSetup,
       database: file,
+      listener: true,
     }),
     scheduling,
     serving: processServing(
@@ -301,6 +327,7 @@ export async function startHub(
   const shutdown = async () => {
     scheduling.stop();
     await runner.stop();
+    hostSqlite.close();
     sqlite.close();
     rmSync(join(settings.database, SERVE_RECORD), { force: true });
     restoreReporter();
@@ -317,14 +344,18 @@ export async function startHub(
   const routes = options.routes ?? {
     ...intakeRoutes(ports, settings, options),
     host: hostRoutes({
-      ports,
+      ports: hostBase,
       identity: identity.value,
       releaseAt: version.ok ? version.value.releaseAt : 0,
       readWorld: hostWorldReader(
-        ports,
-        worldReader(ports, settings.webhookSources.linear?.queues ?? []),
+        { ...ports, ...hostBase },
+        worldReader(
+          { ...ports, ...hostBase },
+          settings.webhookSources.linear?.queues ?? [],
+        ),
+        (thrown) => hostSqlite.classify(thrown) === "unavailable",
       ),
-      changes: hostChanges({ ports, identity: identity.value }),
+      changes: hostChanges({ ports: hostBase, identity: identity.value }),
     }),
   };
   return listen(ports, {
