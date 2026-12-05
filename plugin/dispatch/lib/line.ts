@@ -921,6 +921,9 @@ export function buildLine(input: LineInput): LineSnapshot {
     exitStatus: input.exitStatus,
     apply: input.apply,
     applyWithheld: input.applyWithheld,
+    ...(input.machine.localSources === undefined
+      ? {}
+      : { localSources: input.machine.localSources }),
     intervalMs: input.machine.intervalMs,
     longestTickMs: Math.max(...recentTicksMs),
     recentTicksMs,

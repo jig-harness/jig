@@ -165,6 +165,13 @@ with the peripheral lane's one-week carried debt, not slots held back for a
 lane. An account's `max_per_account` stays a safety ceiling on one account's
 concurrent sessions, not the means of allocation.
 
+Keep the machine file's defaults in `$JIG_HOME/dispatch.yaml`. The
+untracked sibling `$JIG_HOME/dispatch.local.yaml` can set account slot
+caps, priorities enforcement, load enforcement and the load threshold
+for the next tick. A slot cap of zero holds an account out of new
+launches. The configuration reference lists the accepted keys.
+[Host-local dispatch settings](../plugin/CONFIGURATION.md#host-local-dispatch-settings)
+
 The weights live in the host's **weights file**
 ([glossary](../GLOSSARY.md)), `$JIG_HOME/weights.local.yaml`
 (`~/.jig/weights.local.yaml` by default), beside the machine file. It is

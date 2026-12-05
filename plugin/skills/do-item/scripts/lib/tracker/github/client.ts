@@ -18,7 +18,11 @@ import {
   gitHubFacets,
 } from "./facets.ts";
 import type { GitHubSettings } from "./settings.ts";
-import { type DependencyState, TrackerRequestError } from "../port.ts";
+import {
+  type CanonicalState,
+  type DependencyState,
+  TrackerRequestError,
+} from "../port.ts";
 import type { GitHubModel } from "./model.ts";
 import {
   type Board,
@@ -27,6 +31,8 @@ import {
   onePage,
   PAGE,
   parseIssue,
+  poolCountFields,
+  unassignedOpenState,
   type ReadContext,
   record,
   str,
@@ -49,8 +55,8 @@ export interface IssueListing {
   since?: string;
   /** The milestone's number, as GitHub's filter takes it. */
   milestoneNumber?: string;
-  /** Assigned to this login. */
-  assignee?: string;
+  /** Assigned to this login, or unassigned with null. */
+  assignee?: string | null;
   /** Of this issue type, by name. */
   type?: string;
 }
@@ -86,6 +92,10 @@ export interface Client {
     extra?: string,
     signal?: AbortSignal,
   ): Promise<Array<{ issue: GhIssue; raw: Record<string, unknown> }>>;
+  countUnassigned(
+    states: readonly CanonicalState[],
+    signal?: AbortSignal,
+  ): Promise<number>;
   /**
    * The home repository's node id. A call with a `signal` asks afresh and
    * leaves the remembered answer alone, so an abort never poisons it.
@@ -326,6 +336,22 @@ export function gitHubClient(opts: ClientOptions): Client {
         const raw = record(n, "issue");
         return { issue: parseIssue(raw, ctx), raw };
       });
+    },
+
+    async countUnassigned(states, signal) {
+      const nodes = await pageAll(
+        transport,
+        LIST_QUERY(poolCountFields(ctx.board)),
+        { ...repoVars, states: ["OPEN"], filterBy: { assignee: null } },
+        (d) => record(d.repository, "repository").issues,
+        `unassigned issue count of ${slug(home)}`,
+        signal,
+      );
+      const wanted = new Set(states);
+      return nodes.filter((node) => {
+        const state = unassignedOpenState(node, ctx.board, model);
+        return state !== null && wanted.has(state);
+      }).length;
     },
 
     repositoryId(signal) {
