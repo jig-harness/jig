@@ -55,6 +55,10 @@ import { maskCredentialShapes } from "../../shared/credentials.ts";
 import { ok } from "../../shared/outcome.ts";
 import { isTimeZone } from "../../shared/time.ts";
 import { accountName, slotsAndStages } from "./account-fields.ts";
+import {
+  isRelativeCommandPath,
+  RELATIVE_COMMAND,
+} from "./credential-command.ts";
 import { credentialEnvNames } from "./credential-env.ts";
 import { duration } from "./duration.ts";
 import type { MachineAccount } from "./machine-config.ts";
@@ -271,6 +275,8 @@ export function credentialSettings(
         : invalid(`credential_command[${i}] must be a nonempty string`),
     );
     if (!words.ok) return words;
+    if (isRelativeCommandPath(words.value[0] ?? ""))
+      return invalid(RELATIVE_COMMAND);
     credentialCommand = words.value;
   }
   const timeout =

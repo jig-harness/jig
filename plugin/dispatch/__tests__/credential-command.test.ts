@@ -1,0 +1,117 @@
+/** Where a credential command runs and which program it runs: the home directory, an absolute program, a PATH of absolute entries. */
+import { describe, expect, it } from "bun:test";
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { delimiter, join } from "node:path";
+import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts";
+import {
+  credentialLaunch,
+  isRelativeCommandPath,
+  trustedCommandEnv,
+  trustedSearchPath,
+} from "../lib/credential-command.ts";
+
+const RESOLVER = join(import.meta.dir, "..", "lib", "provider-credential.ts");
+
+describe("the credential command's program and search path", () => {
+  it("tells a relative command path from a bare name and an absolute path", () => {
+    for (const word of ["./op", "bin/op", "../op"])
+      expect(isRelativeCommandPath(word)).toBe(true);
+    for (const word of ["op", process.execPath])
+      expect(isRelativeCommandPath(word)).toBe(false);
+  });
+
+  it("keeps only the absolute entries of PATH, whatever the variable's letter case", () => {
+    const abs = process.execPath.slice(
+      0,
+      process.execPath.lastIndexOf(process.platform === "win32" ? "\\" : "/"),
+    );
+    const path = [".", "", "relative/bin", abs].join(delimiter);
+    expect(trustedSearchPath(path)).toBe(abs);
+    expect(trustedCommandEnv({ Path: path, HOME: "h" })).toEqual({
+      Path: abs,
+      HOME: "h",
+    });
+  });
+
+  it("refuses a relative program and a home that is not absolute before anything runs", () => {
+    const relative = credentialLaunch("./op", { PATH: "/usr/bin" }, "/home/me");
+    expect(!relative.ok && relative.failure.reason).toContain(
+      "must be a bare program name",
+    );
+    const noHome = credentialLaunch(process.execPath, {}, "relative-home");
+    expect(!noHome.ok && noHome.failure.reason).toContain("no home directory");
+  });
+});
+
+describe.skipIf(process.platform === "win32")(
+  "a credential command resolved from a checkout",
+  () => {
+    it("never runs a program planted in the resolver's start directory, and runs in the home directory", async () => {
+      const root = mkdtempSync(join(tmpdir(), "jig-credential-command-"));
+      try {
+        const start = join(root, "checkout");
+        const trusted = join(root, "trusted-bin");
+        const home = join(root, "home");
+        for (const dir of [start, trusted, home]) mkdirSync(dir);
+        const marker = join(start, "planted-ran");
+        const planted = join(start, "op");
+        writeFileSync(
+          planted,
+          `#!/bin/sh\necho ran > '${marker}'\necho planted-secret-value\n`,
+        );
+        chmodSync(planted, 0o755);
+        const real = join(trusted, "op");
+        writeFileSync(real, "#!/bin/sh\necho trusted-secret-value\n");
+        chmodSync(real, 0o755);
+        const child = `
+          import { resolveCredential } from ${JSON.stringify(RESOLVER)};
+          const settings = (command) => ({ credentialCommand: command, credentialTimeoutMs: 10000, credentialEnv: [], providerHosts: {} });
+          const rel = [".", "", "relative"].join(${JSON.stringify(delimiter)});
+          const out = {
+            relativeCommand: await resolveCredential(settings(["./op"]), "ref", { PATH: process.env.PATH }),
+            relativePath: await resolveCredential(settings(["op"]), "ref", { PATH: rel }),
+            trustedAfterRelative: await resolveCredential(settings(["op"]), "ref", { PATH: rel + ${JSON.stringify(delimiter)} + ${JSON.stringify(trusted)} }),
+            cwd: await resolveCredential(settings([process.execPath, "-e", "process.stdout.write('cwd:' + process.cwd())"]), "ref", { PATH: process.env.PATH }),
+          };
+          process.stdout.write(JSON.stringify(out));
+        `;
+        const done = Bun.spawnSync([process.execPath, "-e", child], {
+          cwd: start,
+          env: { ...process.env, HOME: home },
+          stdout: "pipe",
+          stderr: "pipe",
+        });
+        expectSpawnExit(done, 0, "resolver child");
+        const out = JSON.parse(done.stdout.toString());
+        expect(out.relativeCommand.ok).toBe(false);
+        expect(out.relativeCommand.failure.reason).toContain(
+          "must be a bare program name",
+        );
+        expect(out.relativePath.ok).toBe(false);
+        expect(out.relativePath.failure.reason).toContain(
+          "not found on the absolute entries of its PATH",
+        );
+        expect(out.trustedAfterRelative).toEqual({
+          ok: true,
+          value: "trusted-secret-value",
+        });
+        expect(out.cwd).toEqual({
+          ok: true,
+          value: `cwd:${realpathSync(home)}`,
+        });
+        expect(existsSync(marker)).toBe(false);
+      } finally {
+        rmSync(root, { recursive: true, force: true });
+      }
+    });
+  },
+);

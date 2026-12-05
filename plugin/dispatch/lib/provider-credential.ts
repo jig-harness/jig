@@ -11,7 +11,9 @@
  * whatever the command's exit, that holds more distinct values than
  * `MOST_VALUES_PER_COMMAND`. It runs with the base and the
  * `credential_env` variables of the resolving process's environment
- * (`credential-env.ts`), the same in the tick and in the wrapper.
+ * (`credential-env.ts`), the same in the tick and in the wrapper, in the home
+ * directory and with a `PATH` of absolute entries only
+ * (`credential-command.ts`).
  *
  * A non-zero exit or a refused value is `unauthorized`: the credential is
  * missing, expired or refused. The account is then held for `wall_backoff`
@@ -34,6 +36,7 @@ import {
   type Outcome,
 } from "../../shared/outcome.ts";
 import { run } from "../../shared/proc.ts";
+import { credentialLaunch } from "./credential-command.ts";
 import { currentMs, isoFromMs } from "../../shared/time.ts";
 import { stateRoot } from "../receipts.ts";
 import { OMITTED_LINE_TEXT } from "./provider-held.ts";
@@ -287,9 +290,13 @@ export async function resolveCredential(
     1,
     Math.ceil(settings.credentialTimeoutMs / 1000),
   );
-  const done = await run([...command, reference], {
+  const [program, ...args] = command;
+  const launch = credentialLaunch(program ?? "", env);
+  if (!launch.ok) return launch;
+  const done = await run([launch.value.program, ...args, reference], {
     timeoutSec,
-    env,
+    cwd: launch.value.cwd,
+    env: launch.value.env,
     // Keep only the bounded failure tail to teach the process what to mask;
     // error output never appears in the outcome reason.
     stderr: "pipe",

@@ -300,6 +300,13 @@ The contract of the command:
 
 - It is an argument list, run without a shell. Jig appends the reference as
   the last argument, as one argument, so a quote or other shell character in a reference is not interpreted. The loader itself refuses a reference with whitespace in it, so address a vault item whose name has a space by its item ID, which 1Password's reference syntax accepts in place of the name.
+- Its first word is a bare program name, looked up on `PATH`, or an absolute
+  path; the loader refuses a relative path (`./op`, `bin/op`). It runs in the
+  home directory, never the directory the wrapper started in, which can be a
+  launch's checkout, with only the absolute entries of its `PATH`, and a bare
+  name is resolved to its absolute path on that `PATH` before it starts
+  (`plugin/dispatch/lib/credential-command.ts`), so no program planted in a
+  checkout runs with the vault's variables.
 - It runs with a small base of the host's environment (`PATH`, the home, the
   user, the locale and the temporary directory) and the variables
   `credential_env` names, such as a vault's session or service-account token
