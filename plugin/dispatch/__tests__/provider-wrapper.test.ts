@@ -93,6 +93,52 @@ async function stageWithVaultWithheld(
   ) as Record<string, string | null>;
 }
 
+/** Write the provider-account machine settings a wrapper re-reads before launch. */
+function providerMachine(
+  w: World,
+  configDir: string,
+  options: {
+    name?: string;
+    provider?: string;
+    baseUrl?: string;
+    credentialEnv?: string[];
+  } = {},
+): void {
+  const {
+    name = "router",
+    provider = "openrouter",
+    baseUrl,
+    credentialEnv,
+  } = options;
+  const command = join(w.root, "credential.ts");
+  writeFileSync(
+    command,
+    `process.stdout.write(${JSON.stringify(`${SENTINEL}\n`)});\n`,
+  );
+  mkdirSync(join(w.home, ".jig"), { recursive: true });
+  writeFileSync(
+    join(w.home, ".jig", "dispatch.yaml"),
+    dump({
+      runtime: "orca",
+      repositories: [{ path: w.repo, stages: ["rearm"] }],
+      credential_command: [process.execPath, command],
+      ...(credentialEnv === undefined ? {} : { credential_env: credentialEnv }),
+      accounts: [
+        {
+          name,
+          kind: "provider",
+          harness: "claude-code",
+          provider,
+          ...(baseUrl === undefined ? {} : { base_url: baseUrl }),
+          credential: REFERENCE,
+          spend_cap: { daily: "20.00" },
+          config_dir: configDir,
+        },
+      ],
+    }),
+  );
+}
+
 it.skipIf(process.platform === "win32")(
   "hands the resolved credential through the supervisor to the stage and to nothing it records",
   async () => {
@@ -212,31 +258,10 @@ it.skipIf(process.platform === "win32")(
     const configDir = join(w.root, "config-default-route");
     mkdirSync(configDir, { recursive: true });
     writeFileSync(join(configDir, OWNED_MARKER), "");
-    const command = join(w.root, "credential.ts");
-    writeFileSync(
-      command,
-      `process.stdout.write(${JSON.stringify(`${SENTINEL}\n`)});\n`,
-    );
-    mkdirSync(join(w.home, ".jig"), { recursive: true });
-    writeFileSync(
-      join(w.home, ".jig", "dispatch.yaml"),
-      dump({
-        runtime: "orca",
-        repositories: [{ path: w.repo, stages: ["rearm"] }],
-        credential_command: [process.execPath, command],
-        accounts: [
-          {
-            name: "default-route",
-            kind: "provider",
-            harness: "claude-code",
-            provider: "anthropic",
-            credential: REFERENCE,
-            spend_cap: { daily: "20.00" },
-            config_dir: configDir,
-          },
-        ],
-      }),
-    );
+    providerMachine(w, configDir, {
+      name: "default-route",
+      provider: "anthropic",
+    });
     const id = "20261123T080000Z-abcdef25";
     earlierRecord(w, {
       id,
@@ -293,32 +318,7 @@ it.skipIf(process.platform === "win32")(
     current = w;
     const configDir = join(w.root, "config-router");
     mkdirSync(configDir, { recursive: true });
-    const command = join(w.root, "credential.ts");
-    writeFileSync(
-      command,
-      `process.stdout.write(${JSON.stringify(`${SENTINEL}\n`)});\n`,
-    );
-    mkdirSync(join(w.home, ".jig"), { recursive: true });
-    writeFileSync(
-      join(w.home, ".jig", "dispatch.yaml"),
-      dump({
-        runtime: "orca",
-        repositories: [{ path: w.repo, stages: ["rearm"] }],
-        credential_command: [process.execPath, command],
-        accounts: [
-          {
-            name: "router",
-            kind: "provider",
-            harness: "claude-code",
-            provider: "openrouter",
-            base_url: "https://openrouter.ai/api",
-            credential: REFERENCE,
-            spend_cap: { daily: "20.00" },
-            config_dir: configDir,
-          },
-        ],
-      }),
-    );
+    providerMachine(w, configDir, { baseUrl: "https://openrouter.ai/api" });
     const id = "20261123T080000Z-abcdef24";
     earlierRecord(w, {
       id,
