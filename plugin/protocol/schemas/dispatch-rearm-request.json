@@ -74,6 +74,7 @@
             }
           ]
         },
+        "armHead": true,
         "requestId": true,
         "reason": true,
         "needsPerson": true,

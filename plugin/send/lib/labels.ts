@@ -8,8 +8,9 @@
  * repository's prefix.
  *
  * Checked before the write: `drive` only on an open pull request with no
- * drive ledger and no `drive` label yet; `rearm` on a stopped drive with a
- * known local tree and no person's stop; `withdraw-rearm` only where a
+ * drive ledger, no prior attempt holding the head and no `drive` label yet;
+ * `rearm` on a held initial arm or a stopped drive with a known local tree
+ * and no person's stop; `withdraw-rearm` only where a
  * request label remains; `hold` only where no `hold` label
  * is; `release` only where one is.
  */
@@ -27,7 +28,11 @@ import {
 } from "../../dispatch/lib/rearm-binding.ts";
 import { recordRearmLockRead } from "../../dispatch/lib/rearm-lock-needs.ts";
 import { readSection } from "../../dispatch/lib/section.ts";
-import { type DriveReading, readDrive } from "../../ask/lib/drive.ts";
+import {
+  armRecovery,
+  type DriveReading,
+  readDrive,
+} from "../../ask/lib/drive.ts";
 import { DRIVE_EXIT } from "../../skills/drive-pr/scripts/lib/status/terminal-states.ts";
 import {
   readComments,
@@ -48,6 +53,7 @@ interface PullFacts {
   url: string;
   tree?: string;
   stop?: RearmStop;
+  armHead?: string;
   /** The stop spent the drive's round budget (`MAX_ROUNDS`), which the re-arm extends. */
   budgetSpent?: boolean;
 }
@@ -110,6 +116,15 @@ async function driveFacts(
     return refused(
       `whether pull request ${pr} has a drive ledger cannot be told: ${d.ledger}`,
     );
+  if (d.armHold?.kind === "unread") return refused(d.armHold.why);
+  if (d.armHold?.kind === "armed") {
+    if (verb === "drive") return refused(armRecovery(d.armHold.why, ctx.name));
+    if (d.records.some((r) => pendingRearm(r.record)))
+      return refused(
+        `pull request ${pr} still has a delivered rearm awaiting acknowledgment; let the tick finish removing its request label before sending another`,
+      );
+    return ok({ labels: doc.labels, url: doc.url, armHead: doc.head });
+  }
   if (verb === "rearm") return rearmFacts(d, ctx, doc, dryRun);
   if (d.ledger !== null)
     return refused(
@@ -236,10 +251,17 @@ const ACTS: Record<LabelVerb, string> = {
 };
 
 /** The tick reading a label: under the followup stage for a follow-up's, the rearm stage for a drive's. */
-function tickReader(ctx: AskContext, verb: LabelVerb): TickReader {
+function tickReader(
+  ctx: AskContext,
+  verb: LabelVerb,
+  armHead: string | undefined,
+): TickReader {
   return {
     stage: ctx.address.station === "followup" ? "followup" : "rearm",
-    reader: (tick) => `${tick}, ${ACTS[verb]}`,
+    reader: (tick) =>
+      armHead === undefined
+        ? `${tick}, ${ACTS[verb]}`
+        : `${tick}, which attempts one fresh arm at head ${armHead} and consumes the request once launched`,
   };
 }
 
@@ -281,6 +303,7 @@ async function rearmWriteFault(
   target: ClaimTarget,
   label: string,
   stop: RearmStop | undefined,
+  armHead: string | undefined,
   requestId: number | undefined,
 ): Promise<Outcome<void, "refused">> {
   const [pull, comments] = await Promise.all([
@@ -300,7 +323,7 @@ async function rearmWriteFault(
       comments.failure.cause,
     );
   const carries = pull.value.labels.includes(label);
-  if (stop === undefined) {
+  if (stop === undefined && armHead === undefined) {
     const newest = latestRearmBinding(target, ctx.login, comments.value, label);
     return carries && newest?.id === requestId
       ? ok(undefined)
@@ -308,13 +331,20 @@ async function rearmWriteFault(
           "the pending rearm request changed before it could be withdrawn",
         );
   }
-  const { canonical } = snapshotFromListing(comments.value, ctx.login);
-  return !carries &&
-    pull.value.state === "OPEN" &&
-    canonical?.comment.id === stop.comment &&
-    canonical.parsed.kind === "ledger" &&
-    canonical.parsed.ledger.generation === stop.generation &&
-    rearmableStop(canonical.parsed.ledger)
+  const { canonical, malformed } = snapshotFromListing(
+    comments.value,
+    ctx.login,
+  );
+  const stillMatches =
+    armHead !== undefined
+      ? pull.value.head === armHead &&
+        canonical === null &&
+        malformed.length === 0
+      : canonical?.comment.id === stop?.comment &&
+        canonical?.parsed.kind === "ledger" &&
+        canonical.parsed.ledger.generation === stop?.generation &&
+        rearmableStop(canonical.parsed.ledger);
+  return !carries && pull.value.state === "OPEN" && stillMatches
     ? ok(undefined)
     : refused(
         "the pull request, drive stop or pending rearm request changed before the request could be sent",
@@ -365,10 +395,18 @@ async function bindRearm(
   target: { repo: string; number: number },
   label: string,
   verb: LabelVerb,
-  stop: Parameters<typeof rearmWriteFault>[3],
+  stop: RearmStop | undefined,
+  armHead: string | undefined,
   requestId: number | undefined,
 ): Promise<Outcome<{ url: string | null; unsent?: string }, "refused">> {
-  const fault = await rearmWriteFault(ctx, target, label, stop, requestId);
+  const fault = await rearmWriteFault(
+    ctx,
+    target,
+    label,
+    stop,
+    armHead,
+    requestId,
+  );
   if (!fault.ok) return fault;
   const bound = await writeRearmBinding(
     target,
@@ -377,6 +415,7 @@ async function bindRearm(
     stop ?? null,
     {
       ...(requestId === undefined ? {} : { requestId }),
+      ...(armHead === undefined ? {} : { armHead }),
     },
   );
   if (!bound.ok) return bound;
@@ -408,10 +447,10 @@ export async function planLabel(
   const add = verb !== "release" && verb !== "withdraw-rearm";
   const stateFault = labelStateFault(verb, pr, label, carries);
   if (stateFault !== null) return refused(stateFault);
-  const { url, stop } = facts.value;
+  const { url, stop, armHead } = facts.value;
   const target = { repo: ctx.address.repo, number: pr };
-  const tick = tickReader(ctx, verb);
-  const rearm = stop !== undefined || verb === "withdraw-rearm";
+  const tick = tickReader(ctx, verb, armHead);
+  const rearm = verb === "rearm" || verb === "withdraw-rearm";
   let requestId: number | undefined;
   if (verb === "withdraw-rearm") {
     const current = await currentRequestId(ctx, target, label);
@@ -441,6 +480,7 @@ export async function planLabel(
           label,
           verb,
           stop,
+          armHead,
           requestId,
         );
         if (!bound.ok) return bound;
