@@ -338,6 +338,23 @@ test("a host enrolls by pinned identity, reports in scope, and backfills after e
         )
       ).status,
     ).toBe(403);
+    const writer = openHubSqlite(join(hub.database, DATABASE_FILE));
+    if (!writer.ok) throw new Error(writer.failure.reason);
+    writer.value.client.run("BEGIN IMMEDIATE");
+    try {
+      const refused = await call(host, "report", report([row]), credential);
+      expect(refused.status).toBe(409);
+      expect(refused.body).toEqual({
+        error: {
+          code: "report-busy",
+          reason: expect.any(String),
+          retryMs: expect.any(Number),
+        },
+      });
+    } finally {
+      writer.value.client.run("ROLLBACK");
+      writer.value.close();
+    }
     expect(
       (await call(host, "report", report([row]), credential)).body,
     ).toEqual({ acknowledgement: 3 });

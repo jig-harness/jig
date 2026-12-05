@@ -12,7 +12,7 @@ import { recordCall } from "../../shared/outbound/ledger.ts";
 import { httpTransport } from "../../skills/do-item/scripts/lib/tracker/linear-transport.ts";
 import type { OutboundPort } from "../core/outbound.ts";
 import { exposure } from "./settings.ts";
-import { classifyBunSqlite } from "./sqlite.ts";
+import { classifyBunSqlite, sqliteUnavailable } from "./sqlite.ts";
 
 const classifySqlite = classifyBunSqlite(() => false);
 
@@ -122,7 +122,7 @@ export function linearAppOutbound(
       } catch (error) {
         if (
           error instanceof Defect ||
-          (listener && classifySqlite(error) === "unavailable")
+          (listener && sqliteUnavailable(classifySqlite(error)))
         )
           throw error;
         return { ok: false, failure: failureOf(error) };

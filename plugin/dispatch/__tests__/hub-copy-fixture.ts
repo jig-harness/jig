@@ -333,7 +333,11 @@ export const fromCopy =
  * stopping would), `report` acknowledges. `requests` lists the paths it was
  * called on, `reads` the targets of each `read`.
  */
-export function signedHub(answer: ReadAnswer, repositories = [SLUG]) {
+export function signedHub(
+  answer: ReadAnswer,
+  repositories = [SLUG],
+  report?: (page: unknown) => { status: number; body: unknown },
+) {
   const identity = generateKeyPairSync("ed25519");
   const key = identity.publicKey.export({ type: "spki", format: "der" });
   const fingerprint = createHash("sha256").update(key).digest("hex");
@@ -393,6 +397,16 @@ export function signedHub(answer: ReadAnswer, repositories = [SLUG]) {
       const page = (await request.json()) as {
         records?: { revision: number }[];
       };
+      if (report !== undefined) {
+        const reply = report(page);
+        return signed(
+          request,
+          reply.status,
+          typeof reply.body === "string"
+            ? reply.body
+            : JSON.stringify(reply.body),
+        );
+      }
       return signed(
         request,
         200,
