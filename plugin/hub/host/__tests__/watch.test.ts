@@ -181,18 +181,14 @@ test("a watch call carries the cursor, the pull request and a hold, under the wa
   expect(slow).toMatchObject({ ok: false, failure: { code: "unreachable" } });
 }, 15_000);
 
-test("a signed hub refusal keeps the transport's retry time", async () => {
+/** A watch call the hub answers with `body` at `status`, signed as the hub signs. */
+async function watchRefusedBy(body: unknown, status: number) {
   const fetchImpl: typeof fetch = Object.assign(
     async (_address: Parameters<typeof fetch>[0], input?: RequestInit) =>
-      signedAnswer(
-        key,
-        new Headers(input?.headers),
-        { error: { code: "too-many-held-calls" } },
-        429,
-      ),
+      signedAnswer(key, new Headers(input?.headers), body, status),
     { preconnect: fetch.preconnect },
   );
-  const answer = await watchPull(
+  return watchPull(
     {
       target: { url, fingerprint: key.fingerprint },
       credential: "w".repeat(43),
@@ -206,6 +202,13 @@ test("a signed hub refusal keeps the transport's retry time", async () => {
       governor: budgetGovernor(memoryBudgetStore()),
     },
   );
+}
+
+test("a signed hub refusal that names no time rests on the transport's fallback", async () => {
+  const answer = await watchRefusedBy(
+    { error: { code: "too-many-held-calls" } },
+    429,
+  );
   expect(answer).toMatchObject({
     ok: false,
     failure: { code: "too-many-held-calls" },
@@ -214,6 +217,26 @@ test("a signed hub refusal keeps the transport's retry time", async () => {
     code: "rate-limited",
     until: expect.any(Number),
   });
+});
+
+test("a signed hub refusal keeps the retry time its body names, not the fallback's", async () => {
+  // Longer than the transport's unnamed hold, so the failure's time can
+  // only be the signed one.
+  const before = Date.now();
+  const answer = await watchRefusedBy(
+    { error: { code: "too-many-held-calls", retryMs: 120_000 } },
+    429,
+  );
+  expect(answer).toMatchObject({
+    ok: false,
+    failure: { code: "too-many-held-calls" },
+  });
+  const outbound = outboundOf(answer.ok ? null : answer.failure);
+  expect(outbound).toMatchObject({
+    code: "rate-limited",
+    retryAfterMs: 120_000,
+  });
+  expect(outbound?.until ?? 0).toBeGreaterThanOrEqual(before + 120_000);
 });
 
 test("the host watches only the hub its machine file names and it enrolled in", () => {
