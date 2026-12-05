@@ -10,6 +10,8 @@ function cache(): typeof pickupReads {
   return {
     get: <T>(key: string) => (entries.get(key) ?? null) as T | null,
     set: (key, value) => void entries.set(key, value),
+    read: <T>(key: string) => (entries.get(key) ?? null) as T | null,
+    keep: (key, value) => void entries.set(key, value),
     prune: (prefix, liveKeys) => {
       for (const key of entries.keys())
         if (key.startsWith(prefix) && !liveKeys.includes(key))

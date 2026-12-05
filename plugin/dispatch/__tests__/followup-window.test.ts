@@ -192,7 +192,7 @@ describe("the follow-up window", () => {
   });
 
   it("warns when the owed list does not save, or does not read, and looks back to the stage's start", () => {
-    const warn = spyOn(log, "warn").mockImplementation(() => {});
+    const warn = spyOn(log, "warn").mockImplementation(() => undefined);
     const broken = () => {
       throw new Error("database is locked");
     };
