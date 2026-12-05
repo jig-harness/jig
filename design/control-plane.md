@@ -1531,7 +1531,8 @@ external monitor for the stopped-host notice.
    retention (one constant), so the copy's merge listing, kept with each
    merge's time and the retention's start it covers, covers the window
    unless the copy was read after the tick's window began or the window
-   reaches back further (the first tick after an upgrade), where the
+   reaches back further (the first tick after an upgrade, or of a checkout
+   with an earlier stage start), where the
    merges are listed on the forge. The listing is as current as the
    repository's last read: a merge whose event was lost is planned once a
    later read names it, inside the 7 days. The sweep re-reads every pull request the copy holds that

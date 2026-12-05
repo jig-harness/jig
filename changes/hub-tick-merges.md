@@ -21,8 +21,9 @@ release: minor
   `only_labeled`; a tick that does not see it leaves it there. Only a merge no tick of the host
   saw within 7 days of merging gets no follow-up, such as one merged while
   the host was down longer than that. The first tick after the upgrade
-  still looks back to the stage's start, so no follow-up owed today is
-  lost. The 7 days are the hub's closed-work retention, one constant.
+  still looks back to the stage's start, as does the first of each other
+  checkout of the repository whose stage started earlier, so no follow-up
+  owed today is lost. The 7 days are the hub's closed-work retention, one constant.
 
 ### Added
 

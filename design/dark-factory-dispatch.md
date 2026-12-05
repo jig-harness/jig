@@ -1115,9 +1115,12 @@ a tick plans it done and this host owes no answer on its marker (a claim
 of this host's that carries no answer yet, which the host writes from its
 outcome record, or markers that did not read), and once a tick sees it outside the repository's label scope (under
 `only_labeled`). A merge a tick did not see stays on the list. Only a merge no tick of this host saw within its
-first 7 days gets no follow-up. A tick that finds no owed list (the first
-after an upgrade, or after the dispatch state was lost) looks back to the
-stage's start, and keeps the list from what it plans. One with no
+first 7 days gets no follow-up. The list records the earliest
+stage start a saving tick has looked from. A tick that finds no owed list
+(the first after an upgrade, or after the dispatch state was lost), cannot
+read it, or whose stage start is earlier than that (another checkout of the
+repository saved the list first) looks back to its stage's start, and keeps
+the list from what it plans. A list that cannot be read is not written over. One with no
 follow-up marker is a follow-up wanted; one with a marker is classified by
 it (see Guards against a second launch), so a marker whose launch record
 this machine no longer has is still found and reported. A merge
@@ -2347,7 +2350,8 @@ per kind of record, each row under a unique key:
   than done, each with its merge time, which keep a merge from before the
   7-day look-back in view (see The records it reads). Losing it loses
   no follow-up: a tick that finds none looks back to the follow-up stage's
-  start.
+  start. It also records the earliest stage start looked from, so a checkout
+  that starts earlier looks back to its own.
 
 The receipts stay files, one per tick, since a receipt is a run's
 narrative for a person and for the morning report. The account walls stay

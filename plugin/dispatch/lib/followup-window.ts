@@ -20,11 +20,14 @@
  * only a merge no tick of this host saw within its first 7 days gets no
  * follow-up.
  *
- * A tick that finds no list (the first after an upgrade, or after the state
- * was lost) or cannot read it looks back to the stage's start, and keeps the
- * list from what it plans then. A list that does not read, or does not save,
- * is warned of: while saves keep failing, a merge not in the saved list
- * leaves view once it is 7 days old.
+ * The list records the earliest stage start a saving tick has looked from
+ * (`from`). A tick that finds no list (the first after an upgrade, or after
+ * the state was lost), cannot read it, or whose stage start is earlier than
+ * `from` (another checkout saved the list first) looks back to its stage's
+ * start, and keeps the list from what it plans then. The list is written only
+ * over what was read: when the read fails, the kept list stays as it is. A
+ * list that does not read, or does not save, is warned of: while saves keep
+ * failing, a merge not in the saved list leaves view once it is 7 days old.
  */
 import { CLOSED_WORK_MS } from "../../shared/closed-work.ts";
 import { failureFields } from "../../shared/errors.ts";
@@ -44,29 +47,34 @@ export interface FollowupWindow {
 
 interface OwedList {
   v: 1;
+  /** The earliest stage start a saving tick has looked from. */
+  from: string;
   /** Each owed merge's merge time, by pull request number. */
   merges: Record<string, string>;
 }
+
+const isTime = (value: unknown): value is string =>
+  typeof value === "string" && Number.isFinite(parseMs(value));
 
 const keyOf = (slug: string) => `followup:owed:${slug}`;
 
 function owedList(value: unknown): OwedList | null {
   if (!isRecord(value) || value.v !== 1 || !isRecord(value.merges)) return null;
+  if (!isTime(value.from)) return null;
   for (const [pr, at] of Object.entries(value.merges))
-    if (
-      !/^[1-9]\d*$/.test(pr) ||
-      typeof at !== "string" ||
-      !Number.isFinite(parseMs(at))
-    )
-      return null;
+    if (!/^[1-9]\d*$/.test(pr) || !isTime(at)) return null;
   return value as unknown as OwedList;
 }
 
-/** The list kept for `slug`; null when none is, and, with a warning, when it does not read. */
+/**
+ * The list kept for `slug`; null when none is, or what is kept is no list,
+ * and "failed" when the read itself failed, so what is kept is not known.
+ * Both of the last two are warned of.
+ */
 function readOwed(
   slug: string,
   store: Pick<typeof pickupReads, "read">,
-): OwedList | null {
+): OwedList | "failed" | null {
   try {
     const kept = store.read<unknown>(keyOf(slug));
     if (kept === null) return null;
@@ -79,14 +87,15 @@ function readOwed(
       repository: slug,
       ...failureFields(error),
     });
-    return null;
+    return "failed";
   }
 }
 
 /**
  * The window of `slug`'s tick at `nowMs`, its follow-up stage started at
  * `since`: from the later of `since` and the look-back's start, with the
- * owed merges from before it; from `since` alone while no owed list reads.
+ * owed merges from before it; from `since` alone while no owed list reads, or
+ * the one that does has not looked back as far as `since`.
  */
 export function followupWindow(
   slug: string,
@@ -95,8 +104,9 @@ export function followupWindow(
   store: Pick<typeof pickupReads, "read"> = pickupReads,
 ): FollowupWindow {
   const kept = readOwed(slug, store);
-  if (kept === null) return { start: since, owed: new Map() };
   const sinceMs = parseMs(since);
+  if (kept === null || kept === "failed" || sinceMs < parseMs(kept.from))
+    return { start: since, owed: new Map() };
   const startMs = Math.max(sinceMs, nowMs - CLOSED_WORK_MS);
   const start = startMs === sinceMs ? since : isoFromMs(startMs);
   const owed = new Map<number, string>();
@@ -140,15 +150,17 @@ function owesAnswer(pr: MarkedPr): boolean {
 }
 
 /**
- * Update the owed list of `slug` from what a tick saw: `merged` the merges it
+ * Update the owed list of `slug` from what a tick whose follow-up stage
+ * started at `since` saw: `merged` the merges it
  * read whole, `quiet` its report's quiet rows, where a done follow-up is
  * `followup-done`, and `outOfScope` the merges it listed outside the label
  * scope. A merge planned other than done is owed; one planned done stays
  * owed while this host still owes the answer on its marker (`owesAnswer`);
- * one the tick did not see stays as it was.
+ * one the tick did not see stays as it was. Nothing is written when the kept
+ * list cannot be read.
  */
 export function keepOwedFollowups(
-  slug: string,
+  { slug, since }: { slug: string; since: string },
   merged: readonly MarkedPr[],
   quiet: RepoReport["quiet"],
   outOfScope: readonly number[] = [],
@@ -157,14 +169,18 @@ export function keepOwedFollowups(
   const done = new Set(
     quiet.filter((q) => q.class === "followup-done").map((q) => q.target),
   );
-  const merges = { ...readOwed(slug, store)?.merges };
+  const kept = readOwed(slug, store);
+  if (kept === "failed") return;
+  const from =
+    kept !== null && parseMs(kept.from) < parseMs(since) ? kept.from : since;
+  const merges = { ...kept?.merges };
   for (const pr of outOfScope) delete merges[String(pr)];
   for (const pr of merged)
     if (!done.has(`PR #${pr.number}`) || owesAnswer(pr))
       merges[String(pr.number)] = pr.mergedAt;
     else delete merges[String(pr.number)];
   try {
-    store.keep(keyOf(slug), { v: 1, merges } satisfies OwedList);
+    store.keep(keyOf(slug), { v: 1, from, merges } satisfies OwedList);
   } catch (error) {
     log.warn("the owed follow-up list was not saved", {
       repository: slug,

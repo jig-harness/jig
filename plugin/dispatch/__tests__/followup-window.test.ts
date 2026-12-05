@@ -5,7 +5,7 @@
  * still owes; with no owed list (the first tick after an upgrade) it looks
  * back to the stage's start, so no owed follow-up is lost.
  */
-import { describe, expect, it, spyOn } from "bun:test";
+import { describe, expect, it, mock, spyOn } from "bun:test";
 import { CLOSED_WORK_MS } from "../../shared/closed-work.ts";
 import { log } from "../../shared/log.ts";
 import { isoFromMs, parseMs } from "../../shared/time.ts";
@@ -19,6 +19,7 @@ const NOW = parseMs("2026-12-05T12:00:00Z");
 const DAY = 24 * 60 * 60 * 1000;
 const at = (daysAgo: number) => isoFromMs(NOW - daysAgo * DAY);
 const SLUG = "example-org/example-repo";
+const STAGE = { slug: SLUG, since: at(30) };
 
 /** A kept-reads store in memory. */
 function store(initial: Record<string, unknown> = {}) {
@@ -34,7 +35,7 @@ describe("the follow-up window", () => {
   it("looks back to the stage's start while no owed list reads", () => {
     for (const kept of [
       {},
-      { [`followup:owed:${SLUG}`]: { v: 1, merges: { x: 1 } } },
+      { [`followup:owed:${SLUG}`]: { v: 1, from: at(30), merges: { x: 1 } } },
     ]) {
       const window = followupWindow(SLUG, at(30), NOW, store(kept));
       expect(window).toEqual({
@@ -48,6 +49,7 @@ describe("the follow-up window", () => {
     const kept = store({
       [`followup:owed:${SLUG}`]: {
         v: 1,
+        from: at(30),
         merges: { "4": at(9), "5": at(2), "3": at(40) },
       },
     });
@@ -60,7 +62,9 @@ describe("the follow-up window", () => {
   });
 
   it("starts at the stage's start when that is later than the look-back's", () => {
-    const kept = store({ [`followup:owed:${SLUG}`]: { v: 1, merges: {} } });
+    const kept = store({
+      [`followup:owed:${SLUG}`]: { v: 1, from: at(30), merges: {} },
+    });
     const window = followupWindow(SLUG, at(2), NOW, kept);
     expect(window).toEqual({ start: at(2), owed: new Map() });
   });
@@ -75,7 +79,7 @@ describe("the follow-up window", () => {
       run,
     });
     keepOwedFollowups(
-      SLUG,
+      STAGE,
       [
         // This host's outcome says done; the answer is not on the marker yet.
         {
@@ -106,6 +110,7 @@ describe("the follow-up window", () => {
     );
     expect(kept.values.get(`followup:owed:${SLUG}`)).toEqual({
       v: 1,
+      from: at(30),
       merges: { "4": at(9) },
     });
   });
@@ -120,7 +125,7 @@ describe("the follow-up window", () => {
       run,
     });
     keepOwedFollowups(
-      SLUG,
+      STAGE,
       [
         // This host's outcome record says done; an earlier settle answered failed.
         {
@@ -154,6 +159,7 @@ describe("the follow-up window", () => {
     );
     expect(kept.values.get(`followup:owed:${SLUG}`)).toEqual({
       v: 1,
+      from: at(30),
       merges: { "5": at(9), "6": at(9) },
     });
   });
@@ -161,7 +167,7 @@ describe("the follow-up window", () => {
   it("keeps as owed every merge a tick planned other than done", () => {
     const kept = store();
     keepOwedFollowups(
-      SLUG,
+      STAGE,
       [
         { number: 4, mergedAt: at(9), markers: [] },
         {
@@ -188,6 +194,7 @@ describe("the follow-up window", () => {
     );
     expect(kept.values.get(`followup:owed:${SLUG}`)).toEqual({
       v: 1,
+      from: at(30),
       merges: { "4": at(9), "6": at(1) },
     });
   });
@@ -198,9 +205,12 @@ describe("the follow-up window", () => {
       throw new Error("database is locked");
     };
     try {
-      keepOwedFollowups(SLUG, [], [], [], { read: () => null, keep: broken });
+      keepOwedFollowups(STAGE, [], [], [], { read: () => null, keep: broken });
       expect(warn).toHaveBeenCalledTimes(1);
-      for (const read of [broken, <T>() => ({ v: 1, merges: { x: 1 } }) as T])
+      for (const read of [
+        broken,
+        <T>() => ({ v: 1, from: at(30), merges: { x: 1 } }) as T,
+      ])
         expect(followupWindow(SLUG, at(30), NOW, { read }).start).toBe(at(30));
       expect(warn).toHaveBeenCalledTimes(3);
       followupWindow(SLUG, at(30), NOW, store());
@@ -214,11 +224,12 @@ describe("the follow-up window", () => {
     const kept = store({
       [`followup:owed:${SLUG}`]: {
         v: 1,
+        from: at(30),
         merges: { "4": at(9), "5": at(8) },
       },
     });
     keepOwedFollowups(
-      SLUG,
+      STAGE,
       [{ number: 6, mergedAt: at(1), markers: [] }] as never,
       [],
       [5],
@@ -226,7 +237,42 @@ describe("the follow-up window", () => {
     );
     expect(kept.values.get(`followup:owed:${SLUG}`)).toEqual({
       v: 1,
+      from: at(30),
       merges: { "4": at(9), "6": at(1) },
     });
+  });
+
+  it("writes nothing over a list it could not read", () => {
+    const warn = spyOn(log, "warn").mockImplementation(() => undefined);
+    const keep = mock(() => undefined);
+    try {
+      keepOwedFollowups(
+        STAGE,
+        [{ number: 6, mergedAt: at(1), markers: [] }] as never,
+        [],
+        [],
+        {
+          read: () => {
+            throw new Error("database is locked");
+          },
+          keep,
+        },
+      );
+      expect(keep).not.toHaveBeenCalled();
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  it("looks back to a stage start earlier than any the list has looked from, and then records it", () => {
+    const kept = store();
+    keepOwedFollowups({ slug: SLUG, since: at(10) }, [], [], [], kept);
+    expect(followupWindow(SLUG, at(30), NOW, kept).start).toBe(at(30));
+    keepOwedFollowups(STAGE, [], [], [], kept);
+    keepOwedFollowups({ slug: SLUG, since: at(10) }, [], [], [], kept);
+    for (const since of [at(30), at(10)])
+      expect(followupWindow(SLUG, since, NOW, kept).start).toBe(
+        isoFromMs(NOW - CLOSED_WORK_MS),
+      );
   });
 });

@@ -213,7 +213,7 @@ export function planObserved(
   // The merges planned other than done stay in view past the look-back.
   if (forge.ok && input.section.followupCommand !== null)
     keepOwedFollowups(
-      repo.slug,
+      { slug: repo.slug, since: report.followupSince as string },
       forge.merged,
       report.quiet,
       forge.mergedOutOfScope,

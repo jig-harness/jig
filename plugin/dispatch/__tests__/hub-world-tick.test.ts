@@ -268,7 +268,7 @@ describe("the hub's world view", () => {
       },
     };
     const owed = spyOn(pickupReads, "read").mockImplementation(
-      <T>() => ({ v: 1, merges: {} }) as T,
+      <T>() => ({ v: 1, from: "2000-01-01T00:00:00.000Z", merges: {} }) as T,
     );
     try {
       const view = hubWorldView(
