@@ -171,6 +171,15 @@ export function composeDriverReport(input: {
     cause,
     stall === null ? null : finishNext(stall.state),
   );
+  // Only a status probe that explicitly classified its exit as a tool
+  // failure is safe for the dispatcher's bounded automatic retry. The
+  // generic exit-1 registry entry deliberately remains person-owned.
+  if (failure === "tool") {
+    base.suggested_next = {
+      step: "The line re-drives this confirmed tool failure once for the current head.",
+      owner: "line",
+    };
+  }
   if (unscanned !== null) base.suggested_next = unscanned.next;
   const ask = parkAsk(code, state);
   return checkedDriverReport(base, ask, state, stop);

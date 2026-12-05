@@ -151,6 +151,27 @@ describe("the driver's closing report", () => {
     expect(plain.concluded).not.toContain("usage-limit scan");
   });
 
+  test("marks an explicitly classified probe tool failure as line-retryable", () => {
+    driverRuntime.stopProbe = {
+      code: DRIVE_EXIT.INDETERMINATE,
+      state: "INDETERMINATE",
+      reason: "the probe's helper failed",
+      failure: "tool",
+    };
+    try {
+      const report = composeDriverReport({
+        pr: "42",
+        code: DRIVE_EXIT.INDETERMINATE,
+        state: null,
+        round: null,
+      });
+      expect(report.cause).toBe("tool-failed");
+      expect(report.suggested_next?.owner).toBe("line");
+    } finally {
+      driverRuntime.stopProbe = null;
+    }
+  });
+
   test("takes the cause and the next step from the registry's entry for the exit", () => {
     const report = composeDriverReport({
       pr: "42",
