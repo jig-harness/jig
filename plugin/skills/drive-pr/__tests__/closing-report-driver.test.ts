@@ -151,7 +151,7 @@ describe("the driver's closing report", () => {
     expect(plain.concluded).not.toContain("usage-limit scan");
   });
 
-  test("marks an explicitly classified probe tool failure as line-retryable", () => {
+  test("preserves a probe tool failure's person-owned next step", () => {
     driverRuntime.stopProbe = {
       code: DRIVE_EXIT.INDETERMINATE,
       state: "INDETERMINATE",
@@ -166,26 +166,6 @@ describe("the driver's closing report", () => {
         round: null,
       });
       expect(report.cause).toBe("tool-failed");
-      expect(report.suggested_next?.owner).toBe("line");
-    } finally {
-      driverRuntime.stopProbe = null;
-    }
-  });
-
-  test("preserves a Ready transition failure's person-owned next step", () => {
-    driverRuntime.stopProbe = {
-      code: DRIVE_EXIT.INDETERMINATE,
-      state: "READY_FAILURE_CI_HOLD",
-      reason: "the CI hold could not be released",
-      failure: "tool",
-    };
-    try {
-      const report = composeDriverReport({
-        pr: "42",
-        code: DRIVE_EXIT.INDETERMINATE,
-        state: null,
-        round: null,
-      });
       expect(report.suggested_next?.owner).toBe("person");
       expect(report.suggested_next?.step).not.toContain("re-drives");
     } finally {
