@@ -47,6 +47,24 @@ const LEAK_CLASSES: { name: string; text: string }[] = [
   },
 ];
 
+// Exercise the continuation after a quoted segment with either quote style.
+// The final fragment belongs to the same value after punctuation and an escape.
+for (const quote of ["'", '"']) {
+  for (const punctuation of ["/", "="]) {
+    LEAK_CLASSES.push({
+      name: `a ${quote} quoted segment followed by ${punctuation} and a continued line`,
+      text: `password=${quote}alphaone${quote}${punctuation}bravoone\\\ncharlieone`,
+    });
+
+    for (const depth of [1, 64, 65]) {
+      LEAK_CLASSES.push({
+        name: `a ${quote} quoted segment followed by ${punctuation} and a continued line at depth ${depth}`,
+        text: `password=${"[".repeat(depth)}${quote}alphaone${quote}${punctuation}bravoone\\\ncharlieone${"]".repeat(depth)}`,
+      });
+    }
+  }
+}
+
 /** The words of `text` that hold a synthetic value. */
 function secretWords(text: string): string[] {
   return text.match(/[a-z]+one/g) ?? [];
