@@ -69,7 +69,12 @@ import {
   onProviderAccount,
   providerBlockOf,
 } from "./provider.ts";
-import { isWorkLine, markStartup, signInBlockOf } from "./sign-in.ts";
+import {
+  afterStartup,
+  isWorkLine,
+  markStartup,
+  signInBlockOf,
+} from "./sign-in.ts";
 
 // The measured notice (this file's header comment) is a SELF-CONTAINED text
 // block — the phrase, then the reset clause, and nothing else. Every earlier
@@ -876,7 +881,7 @@ export const claudeAdapter: QuotaAdapter = {
       if (!mayHoldWall(body)) continue;
 
       // A refused sign-in counts only before the pass's first model turn.
-      let worked = false;
+      let worked = afterStartup(path);
       for (const line of body.split("\n")) {
         worked ||= isWorkLine(line);
         if (!mayHoldWall(line)) continue;

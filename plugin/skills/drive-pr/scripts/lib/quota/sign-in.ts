@@ -17,6 +17,7 @@
  * or the error code, is kept as evidence, never the rest of the vendor's
  * message.
  */
+import { basename, dirname } from "node:path";
 import { signInPhrase } from "../../../../../shared/sign-in-phrase.ts";
 import { textOf } from "./record-text.ts";
 import type { QuotaBlock } from "./types.ts";
@@ -42,6 +43,15 @@ export function isWorkLine(line: string): boolean {
     line.includes('"type":"assistant"') &&
     !line.includes('"isApiErrorMessage":true')
   );
+}
+
+/**
+ * Whether a transcript at `path` is a subagent's, under the pass's
+ * `<session>/subagents/`: a pass starts one only after its own first model
+ * turn, so nothing read there is at the pass's startup.
+ */
+export function afterStartup(path: string): boolean {
+  return basename(dirname(path)) === "subagents";
 }
 
 /** Whether a transcript's text can hold a refused sign-in: the cheap reject before parsing. */

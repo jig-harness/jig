@@ -25,7 +25,7 @@ import {
   onProviderAccount,
   providerBlockOf,
 } from "../scripts/lib/quota/provider.ts";
-import { signInBlockOf } from "../scripts/lib/quota/sign-in.ts";
+import { afterStartup, signInBlockOf } from "../scripts/lib/quota/sign-in.ts";
 import { parseMs } from "../../../shared/time.ts";
 
 const FIXTURES = resolve(
@@ -193,6 +193,13 @@ describe("a refused sign-in", () => {
     expect(signInBlockOf(coded, SEEN, "t", "claude")).toMatchObject({
       evidence: "the account's sign-in was refused (authentication_failed)",
     });
+  });
+
+  test("is never at the pass's startup in a subagent's transcript", () => {
+    expect(afterStartup(join("p", "s", "subagents", "agent-1.jsonl"))).toBe(
+      true,
+    );
+    expect(afterStartup(join("p", "s.jsonl"))).toBe(false);
   });
 
   test("is no API error record's unless the record says it is one", () => {
