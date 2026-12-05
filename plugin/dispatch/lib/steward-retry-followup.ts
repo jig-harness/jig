@@ -7,6 +7,8 @@ import {
   labelName,
 } from "../../shared/pr-labels/projection.ts";
 import { listCommentsKept } from "../../shared/records/comment-pages.ts";
+import { readClaim } from "../../shared/records/forge-claims.ts";
+import { FOLLOWUP_CLAIM } from "../../shared/records/launch-claims.ts";
 import type { ClaimSays } from "../../shared/records/shared.ts";
 import { sharedClaimsFrom } from "../../shared/records/shared-forge.ts";
 import { currentMs } from "../../shared/time.ts";
@@ -270,18 +272,26 @@ async function readClaims(
     { timeoutSec },
     COMMENT_PAGES,
   );
-  return comments.ok
-    ? ok(
-        sharedClaimsFrom(
-          "followup",
-          await verifyGitHubListing(repo, comments.value, login, {
-            timeoutSec,
-          }),
-          { repo, pr },
-          login,
-        ),
-      )
-    : comments;
+  if (!comments.ok) return comments;
+  const verified = await verifyGitHubListing(repo, comments.value, login, {
+    timeoutSec,
+  });
+  if (
+    verified.some(
+      (comment) =>
+        isRecord(comment) &&
+        comment.authorRepositoryWriter === null &&
+        readClaim(FOLLOWUP_CLAIM, String(comment.body ?? ""), {
+          repo,
+          number: pr,
+        }) !== null,
+    )
+  )
+    return failed(
+      "unreadable",
+      "a relevant follow-up marker author's repository permission could not be verified",
+    );
+  return ok(sharedClaimsFrom("followup", verified, { repo, pr }, login));
 }
 
 function soleTrusted<T extends { id: number; trusted: boolean }>(

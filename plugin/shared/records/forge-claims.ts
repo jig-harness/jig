@@ -511,6 +511,21 @@ export async function list(
     (c) => isRecord(c) && readClaim(kind, textOf(c.body), target) !== null,
     self,
   );
+  // A relevant claim whose writer could not be verified is not the same as
+  // an untrusted claim.  Ignoring it would let a competing claim win while
+  // the authority of the first one is unknown.
+  if (
+    verified.some(
+      (comment) =>
+        isRecord(comment) &&
+        comment.authorRepositoryWriter === null &&
+        readClaim(kind, textOf(comment.body), target) !== null,
+    )
+  )
+    return failed(
+      "unreadable",
+      "a relevant claim author's repository permission could not be verified",
+    );
   return ok(listedFrom(kind, verified, target, self));
 }
 

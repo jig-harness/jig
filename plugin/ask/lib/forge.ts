@@ -304,7 +304,13 @@ export function commentFields(c: unknown): CommentFields | null {
     id: c.id,
     login: isRecord(c.user) ? text(c.user.login) : "",
     association: text(c.author_association),
-    authorRepositoryWriter: c.authorRepositoryWriter === true,
+    // Preserve an unreadable permission check.  Callers that decide from a
+    // ledger or claim must fail closed rather than treating it as a known
+    // non-writer.
+    authorRepositoryWriter:
+      c.authorRepositoryWriter === null
+        ? null
+        : c.authorRepositoryWriter === true,
     createdAt: text(c.created_at),
     updatedAt: text(c.updated_at),
     url: text(c.html_url),
