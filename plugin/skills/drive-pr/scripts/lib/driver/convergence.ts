@@ -14,7 +14,68 @@ import {
   requiredFailureMayBeStale,
   evaluateFinalCi,
 } from "./convergence-ci.ts";
+import { DRIVE_EXIT } from "../status/terminal-states.ts";
+import { shellQuote } from "../cli.ts";
+import { readCiState } from "../ci-hold-state.ts";
+import { ciHoldTimeoutSeconds, run, tsArgv } from "../proc.ts";
+import {
+  childFailureDetail,
+  logChildStderr,
+  stopReadyFailureCiHold,
+} from "./failure-stop.ts";
+import { ciHold } from "./paths.ts";
 import { pendingRetryDisposition } from "./ci-recovery.ts";
+
+/** Release a drive-owned transition only at the head certified by convergence. */
+async function settleHoldAfterReadyError(
+  context: DriveRoundContext,
+  status: Record<string, unknown>,
+  head: string,
+): Promise<void> {
+  if (context.dryRun) return;
+  const reviewer = status.reviewer as { reviewedShaSource?: unknown } | null;
+  if (reviewer?.reviewedShaSource === "draft-skip") return;
+
+  const hold = await readCiState(context.pr);
+  if (hold === null || hold.phase === "released") return;
+
+  if (hold.phase === "acquiring") {
+    stopReadyFailureCiHold(
+      "The drive could not verify which label transition its interrupted hold acquisition created.",
+    );
+    return;
+  }
+
+  const transition = hold.phase === "held" ? hold.eventId : hold.heldEventId;
+  const args = [
+    "release",
+    context.pr,
+    "--expect-head",
+    head,
+    "--expect-transition",
+    transition,
+  ];
+  const command = ["ci-hold.ts", ...args].map(shellQuote).join(" ");
+  if (hold.adopted === true) {
+    stopReadyFailureCiHold(
+      `The drive kept an adopted CI hold. To release that transition on the reviewed head, run ${command}.`,
+    );
+    return;
+  }
+  const release = await run(tsArgv(ciHold, args), {
+    timeoutSec: ciHoldTimeoutSeconds(),
+  });
+  logChildStderr(release);
+  if (release.code === 0) {
+    console.error(
+      "Settled the CI hold on the reviewed head after the Ready-mark error.",
+    );
+    return;
+  }
+  stopReadyFailureCiHold(
+    `CI hold release was not confirmed. Retry the guarded release with ${command}. The release reported ${childFailureDetail(release)}.`,
+  );
+}
 
 export async function runConvergencePhase(
   context: DriveRoundContext,
@@ -29,6 +90,8 @@ export async function runConvergencePhase(
   const { reviewedHead, economy } = prepareConvergenceWorktreeResult;
   {
     const stage = await settleConvergedReady(context, status);
+    if (stage === DRIVE_EXIT.INDETERMINATE)
+      await settleHoldAfterReadyError(context, status, reviewedHead);
     if (stage !== null) return stage;
   }
   const releaseAndReadFinalCiResult = await releaseAndReadFinalCi(

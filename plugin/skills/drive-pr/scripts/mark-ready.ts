@@ -180,10 +180,14 @@ type Snapshot =
  * of failure, as the `isDraft` read in `evaluate()`.
  */
 async function readSnapshot(pr: string): Promise<Snapshot> {
-  const view = await ghCall(["pr", "view", pr, "--json", "state,isDraft"], {
-    stderr: "ignore",
-  });
-  if (view.code !== 0) return { kind: "unreadable", why: "the read failed" };
+  const view = await ghCall(["pr", "view", pr, "--json", "state,isDraft"]);
+  if (view.code !== 0) {
+    const detail = view.stderrTail.trim();
+    return {
+      kind: "unreadable",
+      why: `the read failed (exit ${view.code})${detail === "" ? "" : `: ${detail}`}`,
+    };
+  }
   let parsed: Record<string, unknown>;
   try {
     parsed = JSON.parse(view.stdout) as Record<string, unknown>;
@@ -276,6 +280,89 @@ async function claimAndCommit(
     : "failed";
 }
 
+async function readDurableMark(pr: string): Promise<string> {
+  // The durable claim is read FIRST, before the PR is even looked at. A drive
+  // that already marked this PR owes nothing regardless of what the live flag
+  // now says — and "what the live flag now says" is exactly the case that must
+  // not re-fire: a human who converted the PR back to draft made a deliberate
+  // decision. Retry an unreadable record before deciding whether there is any
+  // transition to perform.
+  const readMark = () =>
+    run(tsArgv(driveState, ["ready-marked", pr]), {
+      stderr: "inherit",
+      timeoutSec: helperTimeoutSeconds(),
+    });
+  let markedRes = await readMark();
+  if (markedRes.code !== 0 || !isDigits(markedRes.stdout.trim())) {
+    const reason =
+      markedRes.code === 0
+        ? "the durable value was not a round number"
+        : `the state helper exited ${markedRes.code}`;
+    console.error(
+      `mark-ready.ts: cannot read the durable ready-mark for PR #${pr} (${reason}); retrying once.`,
+    );
+    markedRes = await readMark();
+  }
+  if (markedRes.code !== 0) {
+    fail(
+      1,
+      `mark-ready.ts: cannot read the durable ready-mark for PR #${pr}.`,
+      'Refusing to decide the transition on an unreadable claim: guessing "not yet"',
+      "risks re-marking a PR a human deliberately converted back to draft.",
+    );
+  }
+  const markedRaw = markedRes.stdout.trim();
+  if (!isDigits(markedRaw)) {
+    fail(
+      1,
+      `mark-ready.ts: the durable ready-mark for PR #${pr} is not a number ('${markedRaw}').`,
+    );
+  }
+  return markedRaw;
+}
+
+async function confirmDurableMark(
+  pr: string,
+  markedRaw: string,
+): Promise<number> {
+  // The convergence caller relies on this read to distinguish a pull
+  // request that was marked Ready from one that is still open now.
+  let liveness = await readSnapshot(pr);
+  if (liveness.kind === "unreadable") {
+    console.error(
+      `mark-ready.ts: cannot confirm liveness for PR #${pr} (${liveness.why}); retrying once.`,
+    );
+    liveness = await readSnapshot(pr);
+  }
+  if (liveness.kind !== "ok") {
+    fail(
+      1,
+      `mark-ready.ts: PR #${pr} was recorded Ready in round ${markedRaw}, but its current`,
+      `liveness could not be confirmed (${liveness.why}). Not reporting 'already-marked' on`,
+      "an unconfirmed read — that could report full convergence about a PR that has",
+      "since closed. Re-run once the read succeeds.",
+    );
+  }
+  if (liveness.state !== "OPEN") {
+    console.error(
+      `mark-ready.ts: PR #${pr} is ${liveness.state} — nothing to mark Ready (it was recorded`,
+    );
+    console.error(`  Ready in round ${markedRaw}, but is no longer open).`);
+    process.stdout.write("not-open\n");
+    return 5;
+  }
+  // A prior call may have completed the durable transition just before it
+  // was interrupted, leaving only this standalone session's admission
+  // leases behind. Reconcile those leases on the durable-success path; the
+  // cleanup verifies their current holder before removing either row.
+  await (await standaloneReadyCleanup(pr))();
+  console.error(
+    `mark-ready.ts: PR #${pr} was already marked Ready by this drive (round ${markedRaw}) — not re-marking.`,
+  );
+  process.stdout.write("already-marked\n");
+  return 0;
+}
+
 async function main(): Promise<number> {
   const a = parseArgs(process.argv.slice(2));
   if (a.pr !== "" && !isDigits(a.pr)) {
@@ -305,82 +392,9 @@ async function main(): Promise<number> {
     );
   }
 
-  // The durable claim is read FIRST, before the PR is even looked at. A drive
-  // that already marked this PR owes nothing regardless of what the live flag
-  // now says — and "what the live flag now says" is exactly the case that must
-  // not re-fire: a human who converted the PR back to draft made a deliberate
-  // decision, and a transition re-derived from `isDraft` would undo it on the
-  // next round, and the round after that, forever (the endless-loop shape,
-  // pointed at a human). Reading state first also means the common case — every
-  // round after the first — costs no network call at all.
-  const markedRes = await run(tsArgv(driveState, ["ready-marked", pr]), {
-    stderr: "inherit",
-    timeoutSec: helperTimeoutSeconds(),
-  });
-  if (markedRes.code !== 0) {
-    fail(
-      1,
-      `mark-ready.ts: cannot read the durable ready-mark for PR #${pr}.`,
-      'Refusing to decide the transition on an unreadable claim: guessing "not yet"',
-      "risks re-marking a PR a human deliberately converted back to draft.",
-    );
-  }
-  const markedRaw = markedRes.stdout.trim();
-  if (!isDigits(markedRaw)) {
-    fail(
-      1,
-      `mark-ready.ts: the durable ready-mark for PR #${pr} is not a number ('${markedRaw}').`,
-    );
-  }
-  if (Number.parseInt(markedRaw, 10) !== 0) {
-    // LIVENESS CHECKED even on this fast path: without it, a PR that merged or
-    // closed AFTER the durable mark was written still reports `already-marked`
-    // (exit 0) here. On the post-round caller that is harmless — the next loop
-    // iteration's own drive-status.ts gate independently discovers PR_NOT_OPEN
-    // — but on the CONVERGED-with-no-round-to-run caller, this exit 0 IS the
-    // drive's final report, so a stale `already-marked` would report full
-    // convergence about a PR that is no longer open.
-    //
-    // An UNREADABLE liveness read now FAILS the call rather than falling
-    // through to `already-marked`: the
-    // converged-path caller already treats a nonzero, non-5 exit here as
-    // "stop rather than falsely report convergence" (its own `rc.code !== 0`
-    // branch), so failing is what actually reaches that protection — a
-    // silent degrade to `already-marked` looked safe ("this branch already
-    // KNOWS the PR was Ready as of an earlier, confirmed observation") but
-    // that reasoning conflates "was Ready then" with "is still open now",
-    // which is exactly the fact this read could not confirm. The ordinary
-    // post-round caller treats this failure the same bounded, retriable way
-    // it treats any other mark-ready.ts failure.
-    const liveness = await readSnapshot(pr);
-    if (liveness.kind !== "ok") {
-      fail(
-        1,
-        `mark-ready.ts: PR #${pr} was recorded Ready in round ${markedRaw}, but its current`,
-        `liveness could not be confirmed (${liveness.why}). Not reporting 'already-marked' on`,
-        "an unconfirmed read — that could report full convergence about a PR that has",
-        "since closed. Re-run once the read succeeds.",
-      );
-    }
-    if (liveness.state !== "OPEN") {
-      console.error(
-        `mark-ready.ts: PR #${pr} is ${liveness.state} — nothing to mark Ready (it was recorded`,
-      );
-      console.error(`  Ready in round ${markedRaw}, but is no longer open).`);
-      process.stdout.write("not-open\n");
-      return 5;
-    }
-    // A prior call may have completed the durable transition just before it
-    // was interrupted, leaving only this standalone session's admission
-    // leases behind. Reconcile those leases on the durable-success path; the
-    // cleanup verifies their current holder before removing either row.
-    await (await standaloneReadyCleanup(pr))();
-    console.error(
-      `mark-ready.ts: PR #${pr} was already marked Ready by this drive (round ${markedRaw}) — not re-marking.`,
-    );
-    process.stdout.write("already-marked\n");
-    return 0;
-  }
+  const markedRaw = await readDurableMark(pr);
+  if (Number.parseInt(markedRaw, 10) !== 0)
+    return confirmDurableMark(pr, markedRaw);
 
   // Liveness is checked FIRST and wins, the same precedence every other gate in
   // this skill enforces — and it is not moot here, because GitHub keeps

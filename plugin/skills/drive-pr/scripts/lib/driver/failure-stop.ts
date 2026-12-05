@@ -1,7 +1,11 @@
 /** Preserve an indeterminate driver stop in the same channels as probe stops. */
 import { ExitError } from "../cli.ts";
 import { ciHoldTimeoutSeconds, type RunResult } from "../proc.ts";
-import { recordProbeStop, type ProbeFailure } from "../status/probe-stop.ts";
+import {
+  READY_FAILURE_CI_HOLD,
+  recordProbeStop,
+  type ProbeFailure,
+} from "../status/probe-stop.ts";
 import { DRIVE_EXIT } from "../status/terminal-states.ts";
 import { driverRuntime } from "./runtime.ts";
 
@@ -14,6 +18,10 @@ export function stopFinalCi(
   failure?: DriverFailure,
 ): number {
   return recordFailure("FINAL_CI_FAILURE", `${step}: ${detail}`, failure);
+}
+
+export function stopReadyFailureCiHold(reason: string): void {
+  recordFailure(READY_FAILURE_CI_HOLD, reason, "tool");
 }
 
 /** Return the boundary's exit code and record an exception once. */
