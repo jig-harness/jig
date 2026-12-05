@@ -3,7 +3,11 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts";
 import { stoppedLedger } from "../../dispatch/__tests__/fixtures.ts";
-import { writeRecord } from "../../dispatch/lib/launches.ts";
+import {
+  claimRecord,
+  recordExit,
+  writeRecord,
+} from "../../dispatch/lib/launches.ts";
 import { REARM_REQUEST } from "../../dispatch/lib/rearm-binding.ts";
 import { claimBody, readClaim } from "../../shared/records/forge-claims.ts";
 import { localWriter } from "../../shared/records/writer.ts";
@@ -39,7 +43,130 @@ function world() {
   return current;
 }
 
+function refusedInitialArm(w: SendWorld, head: string): void {
+  const id = "20261105T100000Z-abcdef12";
+  const at = "2026-11-05T10:00:00Z";
+  writeRecord(
+    {
+      version: 1,
+      id,
+      token: "token",
+      action: "rearm",
+      repo: REPO,
+      repoPath: w.repo,
+      pr: 12,
+      item: null,
+      account: "a",
+      vendor: "claude",
+      configDir: w.root,
+      wallBackoffMs: 1,
+      replaces: null,
+      facts: `no ledger, head ${head}`,
+      createdAt: at,
+      workspace: { id: "ws", path: w.tree },
+      attempts: [],
+      agentId: null,
+      model: null,
+      effort: null,
+      released: false,
+      command: null,
+      marker: null,
+    },
+    w.state,
+  );
+  claimRecord(
+    id,
+    {
+      hostId: "",
+      host: "h",
+      bootId: "b",
+      pid: 1,
+      start: "s",
+      claimedAt: at,
+    },
+    w.state,
+  );
+  recordExit(
+    id,
+    {
+      at,
+      code: 2,
+      signal: null,
+      beforeStage: true,
+      wrapperRefused: "changed",
+    },
+    w.state,
+  );
+}
+
 describe("jig send rearm", () => {
+  it("reports a refused initial arm and binds the operator retry to its head", async () => {
+    const w = world();
+    pullRequest(w, 12, [], []);
+    const head = "a".repeat(40);
+    refusedInitialArm(w, head);
+
+    const ask = await w.jig(["ask", ADDRESS, "--json"]);
+    expectSpawnExit(ask, 0);
+    expect(JSON.parse(ask.stdout).waitsOn).toMatchObject({
+      person: "re-arm",
+      why: expect.stringContaining(`jig send ${ADDRESS} rearm`),
+    });
+    const drive = await w.send([ADDRESS, "drive"]);
+    expectSpawnExit(drive, 1);
+    expect(drive.stderr).toContain(`jig send ${ADDRESS} rearm`);
+    pullRequest(w, 12, ["jig:drive"], []);
+    const alreadyLabeled = await w.send([ADDRESS, "drive"]);
+    expectSpawnExit(alreadyLabeled, 1);
+    expect(alreadyLabeled.stderr).toContain(`jig send ${ADDRESS} rearm`);
+    const dry = await w.send([ADDRESS, "rearm", "--dry-run"]);
+    expectSpawnExit(dry, 0);
+    expect(dry.stdout).toContain(head);
+    expect(w.writes()).toEqual([]);
+    const rearm = await w.send([ADDRESS, "rearm"]);
+    expectSpawnExit(rearm, 0);
+    expect(w.writes()).toContainEqual([
+      "pr",
+      "edit",
+      "12",
+      "--repo",
+      REPO,
+      "--add-label",
+      "jig:rearm",
+    ]);
+    const { body } = JSON.parse(
+      readFileSync(join(w.dir, "gh-posted-comment.json"), "utf8"),
+    );
+    expect(readClaim(REARM_REQUEST, body)).toMatchObject({
+      ok: true,
+      value: { payload: { label: "jig:rearm", armHead: head } },
+    });
+  }, 20_000);
+
+  for (const state of [null, "contested", "unreadable"] as const) {
+    it(`refuses an initial-arm retry when the local lock ${state === null ? "listing failed" : `is ${state}`}`, async () => {
+      const w = world();
+      pullRequest(w, 12, [], []);
+      refusedInitialArm(w, "a".repeat(40));
+      const listing = w.env.JIG_ASK_DRIVES_SCRIPT as string;
+      writeFileSync(
+        listing,
+        state === null
+          ? "process.exit(1);"
+          : `console.log(JSON.stringify({ rows: [{ kind: "pr", key: "12", state: ${JSON.stringify(state)}, diag: { worktree: ${JSON.stringify(w.tree)} } }] }));`,
+      );
+
+      const retry = await w.send([ADDRESS, "rearm"]);
+      expectSpawnExit(retry, 1);
+      expect(retry.stderr).toContain(
+        state === null
+          ? "the driver lock could not be read"
+          : `the local driver lock is ${state}`,
+      );
+      expect(w.writes()).toEqual([]);
+    }, 20_000);
+  }
+
   it("withdraws a pending rearm and refuses if there is no request label", async () => {
     const w = world();
     const ledger = stoppedLedger(12, 12);
