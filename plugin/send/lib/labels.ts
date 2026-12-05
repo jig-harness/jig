@@ -119,6 +119,8 @@ async function driveFacts(
   if (d.armHold?.kind === "unread") return refused(d.armHold.why);
   if (d.armHold?.kind === "armed") {
     if (verb === "drive") return refused(armRecovery(d.armHold.why, ctx.name));
+    const fault = lockFault(d, ctx, d.ledger, dryRun);
+    if (fault !== null) return refused(fault);
     if (d.records.some((r) => pendingRearm(r.record)))
       return refused(
         `pull request ${pr} still has a delivered rearm awaiting acknowledgment; let the tick finish removing its request label before sending another`,
@@ -199,7 +201,7 @@ function rearmFault(
 function lockFault(
   d: DriveReading,
   ctx: AskContext,
-  ledger: Ledger,
+  ledger: Ledger | null,
   dryRun: boolean,
 ): string | null {
   const unread = ctx.reading
@@ -207,11 +209,12 @@ function lockFault(
     .records.find((s) => s.record === "drive-lock" && !s.read);
   const reason =
     unread === undefined ? null : (unread.detail ?? "no reason given");
-  const report = dryRun ? "" : noteLockRead(ctx, ledger, reason);
+  const report =
+    dryRun || ledger === null ? "" : noteLockRead(ctx, ledger, reason);
   if (reason !== null)
     return `the driver lock could not be read: ${reason}; rearm waits until its state is known${report}`;
   if (d.row !== null && d.row.lock !== "empty" && d.row.lock !== "stale")
-    return `the local driver lock is ${d.row.lock}: rearm requires a stopped drive with no live or uncertain lock`;
+    return `the local driver lock is ${d.row.lock}: rearm requires no live or uncertain lock`;
   return null;
 }
 

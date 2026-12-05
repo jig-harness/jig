@@ -191,6 +191,52 @@ describe("an operator retries an unarmed head", () => {
         );
       }
     });
+
+  it("does not spend a request whose reservation was cancelled before execution", () => {
+    const pr: DrivenPr = {
+      ...SILENT,
+      class: "unarmed",
+      evidence: { headSha: "abc" },
+    };
+    const request: DrivenPr = {
+      ...pr,
+      evidence: { ...pr.evidence, rearm: true, rearmRequestId: 99 },
+    };
+    const cancelledRecord = record("20260101T030100Z-cccccccc", {
+      action: "rearm",
+      facts: factsOf(request),
+      cancelledAt: NOW,
+      attempts: [
+        {
+          at: NOW,
+          outcome: "failed",
+          detail: "the shared claim withdrawal failed",
+        },
+      ],
+    });
+    const cancelled: ReadRecord = {
+      record: cancelledRecord,
+      state: {
+        kind: "died",
+        reason: "cancelled before execution",
+        process: { ...WHO, pid: 0 },
+      },
+      result: null,
+    };
+
+    const end = endOfRecord(cancelled, NOW);
+    expect(end).toMatchObject({ state: "died", executed: false });
+    expect(driveHold(request, [cancelled]).kind).toBe("none");
+    const shared = foreignClaim(request, "rearm", end);
+    expect(foreignHold(request, ok([shared]), "local-host").kind).toBe("none");
+
+    const executed = refused(
+      "changed",
+      { action: "rearm", facts: factsOf(request) },
+      "20260101T030200Z-dddddddd",
+    );
+    expect(driveHold(request, [executed]).kind).toBe("armed");
+  });
 });
 
 describe("a refusal that repeats every tick", () => {

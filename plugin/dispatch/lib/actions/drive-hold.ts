@@ -61,6 +61,7 @@ import { isRecovery, RECOVERY_FACTS, sameFacts } from "../recovery-facts.ts";
 import { DRIVER_REFUSAL_EXITS } from "../../../skills/drive-pr/scripts/lib/status/terminal-states.ts";
 import { testLockNote } from "../test-lock-waits.ts";
 import {
+  cancelledBeforeExecution,
   neverRan,
   parkedBeforeStage,
   refusedBeforeStage,
@@ -176,12 +177,13 @@ function standingRefusal(pr: DrivenPr, mine: ReadRecord[]): DriveHold | null {
 }
 
 export function driveHold(pr: DrivenPr, records: ReadRecord[]): DriveHold {
-  // An account park spends an explicit initial-arm request, but no ordinary arm.
+  // An account park spends an explicit initial-arm request, but no ordinary arm; a cancellation before execution spends nothing.
   const mine = records
     .filter(
       (r) =>
         isDrive(r.record) &&
         r.record.pr === pr.number &&
+        !cancelledBeforeExecution(r) &&
         (!parkedBeforeStage(r) || initialArmRequest(r.record.facts)),
     )
     .sort((a, b) => a.record.createdAt.localeCompare(b.record.createdAt));
