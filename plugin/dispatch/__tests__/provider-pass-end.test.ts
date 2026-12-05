@@ -676,6 +676,30 @@ describe("a provider's refusal of a pass", () => {
     expect(creditNeeds([metered], currentMs(), root)).toEqual([]);
   });
 
+  it("preserves a refusal when a stopped pass exits zero, then clears it on a completed pass", () => {
+    const metered = account("router", "pay-per-token");
+    const root = temp("provider-end-state-");
+    const options = { readMachine: machine(metered), root };
+    settleProviderEnd(
+      launchOn(metered),
+      { code: 1, output: answer("codex-401.txt") },
+      options,
+    );
+    const started = currentMs();
+    for (const flags of [{ interrupted: true }, { timedOut: true }] as const) {
+      settleProviderEnd(
+        launchOn(metered),
+        { code: 0, started, ...flags },
+        options,
+      );
+      expect(accountStartupNeeds([metered], root)).toMatchObject([
+        { cause: "account-sign-in" },
+      ]);
+    }
+    settleProviderEnd(launchOn(metered), { code: 0, started }, options);
+    expect(accountStartupNeeds([metered], root)).toEqual([]);
+  });
+
   it("another tool's 401 in the pass's output holds nothing", () => {
     const metered = account("router", "pay-per-token");
     const root = temp("provider-end-state-");

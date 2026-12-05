@@ -28,7 +28,7 @@
  */
 import { harnessNamed } from "../../shared/agent-harness/index.ts";
 import { redactExact } from "../../shared/credentials.ts";
-import { Defect } from "../../shared/errors.ts";
+import { Defect, swallow } from "../../shared/errors.ts";
 import { failed, ok, type Outcome } from "../../shared/outcome.ts";
 import { currentIso } from "../../shared/time.ts";
 import { passEnvironment, providerPassEnvironment } from "./accounts.ts";
@@ -43,12 +43,15 @@ import {
 } from "./machine-config.ts";
 import { providerHold } from "./provider-account.ts";
 import {
-  credentialResolved,
   type HeldFailure,
   heldRefusal,
-  holdForCredential,
   resolveCredential,
+  type CredentialCode,
 } from "./provider-credential.ts";
+import {
+  commandResolved,
+  holdForCredentialCommand,
+} from "./credential-state.ts";
 import { credentialEnvOf, withheldNames } from "./credential-env.ts";
 import {
   CREDENTIAL_HANDOFF,
@@ -139,26 +142,29 @@ function admittedAccount(
   return same ? account : undefined;
 }
 
-/** A credential that did not resolve: a refused one holds the account, marked when its hold could not be written. */
+/** A failed command holds the account, marked when its hold could not be written. */
 function unresolved(
   account: MachineAccount,
-  failure: { code: "unauthorized" | "unreachable"; reason: string },
-  wallBackoffMs: number,
+  failure: { code: CredentialCode; reason: string },
 ): LaunchOutcome {
   const { code, reason } = failure;
-  return code === "unauthorized"
-    ? heldRefusal(
-        code,
-        reason,
-        holdForCredential(account, reason, wallBackoffMs),
-      )
-    : { ok: false, failure: { code, reason } };
+  if (code === "unreachable") return { ok: false, failure };
+  try {
+    holdForCredentialCommand(account, failure);
+    return heldRefusal(code, reason, true);
+  } catch (error) {
+    swallow(
+      error,
+      "the failed credential command's hold could not be recorded",
+    );
+    return heldRefusal(code, reason, false);
+  }
 }
 
 /**
  * Resolve a provider launch's credential from the machine file `machine`
- * the wrapper read, before its stage starts. A refused credential holds the
- * account (`holdForCredential`); every failure starts nothing.
+ * the wrapper read, before its stage starts. A failed command holds the
+ * account. Every failure prevents the stage from starting.
  */
 async function resolveLaunchCredential(
   record: ProviderLaunchRecord,
@@ -178,9 +184,12 @@ async function resolveLaunchCredential(
     credentialEnvOf(machine),
     record.workspace?.path,
   );
-  if (!value.ok)
-    return unresolved(account, value.failure, machine.wallBackoffMs);
-  credentialResolved(account);
+  if (!value.ok) return unresolved(account, value.failure);
+  try {
+    commandResolved(account);
+  } catch (error) {
+    swallow(error, "the resolved credential command could not be recorded");
+  }
   holdCredential(record.id, value.value);
   // Before the first stage writes a session there: only a directory Jig marks has its sessions removed.
   if (!claimAccountDirectory(account.configDir))

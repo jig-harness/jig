@@ -175,6 +175,12 @@
       "The last unresolved startup incident and the consecutive failure count for each account, keyed by vendor and configuration directory. The tick uses it to show one need for the account until it is seen working again."
     ],
     [
+      "dispatch-account-credential",
+      "dispatch/lib/credential-state.ts",
+      "account_credentials",
+      "One row per provider account for credential command failures, backoff, checks in progress and the pending retest or clear request. The tick reserves a check before resolving the reference. The row carries no credential value or command output."
+    ],
+    [
       "dispatch-person-pickup-hold",
       "dispatch/lib/person-pickup-holds.ts",
       "pickup_holds",

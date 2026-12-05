@@ -112,6 +112,7 @@ import { processRuntime } from "./lib/runtime/process.ts";
 import { orcaRuntime } from "./lib/runtime/orca.ts";
 import { withRescueComments } from "./lib/runtime/rescue-comment.ts";
 import type { SessionRuntime } from "./lib/runtime/port.ts";
+import { credentialCheckReport } from "./lib/credential-recheck.ts";
 import { signInFallbackReport } from "./lib/actions/account-sign-in.ts";
 import { retireStaleWeightsRecords } from "./lib/actions/notify.ts";
 import { standingWeightsKeys } from "./lib/failure-notices.ts";
@@ -469,6 +470,13 @@ async function startAct(started: StartedTick): Promise<void> {
   }
   // Read again under the lock, so retirement, planning and admission share one reading of the host.
   Object.assign(context, readHostInputs(options));
+  Object.assign(
+    receipt,
+    await credentialCheckReport(
+      options,
+      deadlineOf(options.machine, context.startedMs),
+    ),
+  );
   const attempt = applyState(
     options,
     runtime,

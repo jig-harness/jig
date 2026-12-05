@@ -130,6 +130,7 @@ export type NeedCause =
   | "epic-plan"
   | "tracker-unreachable"
   | "account-sign-in"
+  | "account-credential-command"
   | "account-startup"
   | "account-credit"
   | "low-quota"
