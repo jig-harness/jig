@@ -404,6 +404,12 @@ changes are marked **Breaking** and say what a consumer changes.
 - M0's skill-invocation fallback gate recognizes generated-file exemption banners
   within the first 5 lines after a leading frontmatter block of any length.
 
+## [0.367.2] - 2026-12-05
+
+### Security
+
+- Check the Claude Code and Codex account settings before admitting a provider account that relies on its harness's default endpoint. Hold the account when its configured route cannot be verified against the provider's approved hosts. **Consumer action:** required at machine. When a provider account no longer starts, correct or remove the unapproved endpoint in its settings, or add the intended host to `provider_hosts`.
+
 ## [0.367.1] - 2026-12-05
 
 ### Fixed
@@ -13015,7 +13021,8 @@ warns.**
 - First packaged release of the `resolve-review-comments` skill, installed per
   worktree from a pinned release.
 
-[Unreleased]: https://github.com/jig-harness/jig/compare/v0.367.1...HEAD
+[Unreleased]: https://github.com/jig-harness/jig/compare/v0.367.2...HEAD
+[0.367.2]: https://github.com/jig-harness/jig/compare/v0.367.1...v0.367.2
 [0.367.1]: https://github.com/jig-harness/jig/compare/v0.367.0...v0.367.1
 [0.367.0]: https://github.com/jig-harness/jig/compare/v0.366.1...v0.367.0
 [0.366.1]: https://github.com/jig-harness/jig/compare/v0.366.0...v0.366.1
