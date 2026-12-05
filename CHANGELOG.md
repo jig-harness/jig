@@ -404,6 +404,12 @@ changes are marked **Breaking** and say what a consumer changes.
 - M0's skill-invocation fallback gate recognizes generated-file exemption banners
   within the first 5 lines after a leading frontmatter block of any length.
 
+## [0.367.4] - 2026-12-05
+
+### Fixed
+
+- A person's off-hours autonomy level and schedule take precedence over the repository's settings. Environment settings take precedence over both, and the trusted repository ceiling still caps the effective level. The configuration inspection (`jig-config.ts`) reports the off-hours fields under the same precedence, so it names the settings that apply.
+
 ## [0.367.3] - 2026-12-05
 
 ### Fixed
@@ -13042,7 +13048,8 @@ warns.**
 - First packaged release of the `resolve-review-comments` skill, installed per
   worktree from a pinned release.
 
-[Unreleased]: https://github.com/jig-harness/jig/compare/v0.367.3...HEAD
+[Unreleased]: https://github.com/jig-harness/jig/compare/v0.367.4...HEAD
+[0.367.4]: https://github.com/jig-harness/jig/compare/v0.367.3...v0.367.4
 [0.367.3]: https://github.com/jig-harness/jig/compare/v0.367.2...v0.367.3
 [0.367.2]: https://github.com/jig-harness/jig/compare/v0.367.1...v0.367.2
 [0.367.1]: https://github.com/jig-harness/jig/compare/v0.367.0...v0.367.1
