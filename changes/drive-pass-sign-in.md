@@ -19,10 +19,13 @@ release: patch
 - The reading that decides whether a refusal came at the pass's startup
   counts only the turns of this invocation: a deliberately resumed
   session's earlier turns no longer read as the pass's work (which charged a
-  repair and lost the park), and a transcript whose beginning the reader's
-  tail cap omits no longer reads as "no work before the refusal" (which
-  released a repair pass uncharged while it may have left work or an open
-  merge behind).
+  repair and lost the park), a transcript whose beginning the reader's tail
+  cap omits no longer reads as "no work before the refusal" (which released
+  a repair pass uncharged while it may have left work or an open merge
+  behind), and a refusal the pass retried past no longer stands once its
+  own turns follow it in the transcript (which released a repair uncharged
+  and parked the drive as a refused sign-in although the pass may have
+  changed the tree).
 - On a provider account, a credential refused after the pass's first model
   turn is an ordinary failed pass, as a subscription account's later refused
   sign-in already was, instead of parking the drive as a sign-in refusal.

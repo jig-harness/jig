@@ -894,7 +894,35 @@ export const claudeAdapter: QuotaAdapter = {
       // uncharged, or skips its settleMerge, on evidence it cannot see.
       let worked = afterStartup(path) || !tailFromStart;
       for (const line of body.split("\n")) {
+        const workedBefore = worked;
         worked ||= isWorkLine(line) && workLineOfThisPass(line, sinceFloorMs);
+        // A startup refusal this file already selected is evidence only
+        // while this pass never ran a model turn after it: a retry that
+        // succeeds makes the earlier refusal stale, and a pass that then
+        // works and stops for an unrelated reason is an ordinary failed
+        // pass whose stop settles what it left — not a sign-in park that
+        // releases a repair uncharged while the tree may have changed. The
+        // startup reading is therefore settled over the whole transcript,
+        // not at the position the scan had reached when the refusal record
+        // passed: `worked` turning true drops a refusal block this same file
+        // selected while the pass still read as un-started. Same file only —
+        // a work line in another transcript does not prove THIS pass
+        // progressed (a human's concurrent session writes those after the
+        // floor too) — and a wall the refusal had already shadowed in the
+        // newest-wins comparison goes with it: the miss degrades to an
+        // ordinary pass failure, the fail-closed direction every
+        // attribution check in this file takes.
+        if (
+          worked &&
+          !workedBefore &&
+          best !== null &&
+          best.window === "unauthorized" &&
+          bestPath === path
+        ) {
+          best = null;
+          bestAt = -1;
+          bestPath = "";
+        }
         if (!mayHoldWall(line)) continue;
         let record: Record<string, unknown>;
         try {

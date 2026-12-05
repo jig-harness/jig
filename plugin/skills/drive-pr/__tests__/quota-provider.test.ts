@@ -203,6 +203,19 @@ describe("on a subscription account", () => {
     ).toBeNull();
   });
 
+  test("a refused sign-in the pass retried past is no wall: the startup reading is settled over the whole transcript", () => {
+    // The refusal comes first, this pass's own model turn follows (the
+    // retry that succeeded), and the pass then stops on an unrelated
+    // error. The refusal selected while the scan still read the pass as
+    // un-started is stale the moment its own turns appear: reporting it
+    // would park the drive on a sign-in the account has evidently since
+    // given and release a repair pass uncharged while the tree may have
+    // changed.
+    expect(
+      detect("claude-code-transcript-sign-in-recovered.jsonl", {}),
+    ).toBeNull();
+  });
+
   test("a resumed session's earlier turns do not end this pass's startup", () => {
     // The transcript an explicit `--resume <id>` pass appends to carries
     // the earlier invocation's turns before this pass's spawn; a refusal
@@ -264,6 +277,13 @@ test("a provider's refused credential parks only before the pass's first model t
   // reads, not a block the review path would still park on.
   expect(
     detect("claude-code-transcript-sign-in-after-work.jsonl", PROVIDER),
+  ).toBeNull();
+  // The same holds for a credential refused before the first turn and
+  // then retried past: this pass's own turn after the refusal settles the
+  // startup reading, and the unrelated error that stopped the pass is no
+  // provider refusal to report in its place.
+  expect(
+    detect("claude-code-transcript-sign-in-recovered.jsonl", PROVIDER),
   ).toBeNull();
 });
 

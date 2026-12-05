@@ -40,14 +40,25 @@ const CONFLICTING: Fixture = {
  * does before its first call fails, and exits 1. With `afterWork` it first
  * records a model turn; with `pastWork` that turn is timestamped an hour
  * before the pass was spawned, as a deliberately resumed session's earlier
- * invocation would be.
+ * invocation would be. With `recovered` the model turn comes AFTER the
+ * refused sign-in: the retry succeeded, and the pass stops later for an
+ * unrelated reason.
  */
 function refusedClaude(
   dir: string,
   afterWork = false,
   pastWork = false,
+  recovered = false,
 ): string {
   const stub = join(dir, "claude");
+  const workLine = `JSON.stringify({ type: 'assistant', cwd: process.cwd(), timestamp: ${
+    pastWork
+      ? "new Date(Date.now() - 3_600_000).toISOString()"
+      : "new Date().toISOString()"
+  }, sessionId: sid, message: { role: 'assistant', content: [{ type: 'text', text: 'Merging the base.' }] } })`;
+  const out = recovered
+    ? `[JSON.stringify(record), ${workLine}]`
+    : `[...lines, JSON.stringify(record)]`;
   writeFakeProgram(
     stub,
     [
@@ -59,15 +70,7 @@ function refusedClaude(
       "const i = argv.indexOf('--session-id');",
       "const sid = i >= 0 && i + 1 < argv.length ? argv[i + 1] : randomUUID();",
       "const lines = [];",
-      ...(afterWork
-        ? [
-            `lines.push(JSON.stringify({ type: 'assistant', cwd: process.cwd(), timestamp: ${
-              pastWork
-                ? "new Date(Date.now() - 3_600_000).toISOString()"
-                : "new Date().toISOString()"
-            }, sessionId: sid, message: { role: 'assistant', content: [{ type: 'text', text: 'Merging the base.' }] } }));`,
-          ]
-        : []),
+      ...(afterWork ? [`lines.push(${workLine});`] : []),
       "const record = {",
       "  type: 'assistant',",
       "  cwd: process.cwd(),",
@@ -80,7 +83,7 @@ function refusedClaude(
       "};",
       "writeFileSync(",
       "  join(process.env.DRIVE_PR_TEST_PROJ_DIR, sid + '.jsonl'),",
-      "  [...lines, JSON.stringify(record)].join('\\n') + '\\n',",
+      `  ${out}.join('\\n') + '\\n',`,
       ");",
       "process.stderr.write('PASS_TASK=' + (process.env.DRIVE_PR_ROUND_TASK ?? 'review') + '\\n');",
       "process.exit(1);",
@@ -99,6 +102,7 @@ async function driveRefused(
   env: Record<string, string> = {},
   afterWork = false,
   pastWork = false,
+  recovered = false,
 ): Promise<{ stderr: string; exitCode: number } & Drive> {
   const { dir, stateDir } =
     "dir" in fixture ? fixture : writeFixture(fixture, scratchClean.dir);
@@ -112,7 +116,7 @@ async function driveRefused(
       "--max-rounds",
       "2",
       "--",
-      refusedClaude(dir, afterWork, pastWork),
+      refusedClaude(dir, afterWork, pastWork, recovered),
       "--pr-999",
     ],
     scratchClean.dir,
@@ -173,6 +177,30 @@ describe("a pass refused its account's sign-in", () => {
     expect(stderr).toContain("PASS_TASK=conflict-resolve");
     expect(stderr).toContain("the conflict-resolution pass failed");
     expect(stderr).not.toContain("refused its account's sign-in");
+    const saved = readState(stateDir, "999") as { quotaPark: unknown };
+    expect(saved.quotaPark).toBeNull();
+  });
+
+  it("leaves a refusal the pass retried past an ordinary failed conflict pass, though the scan met the refusal first", async () => {
+    // The transcript holds the refused sign-in first and this pass's own
+    // model turn after it — the retry succeeded — before the pass stops
+    // for an unrelated reason. The startup reading is settled over the
+    // whole transcript, so the refusal the scan selected while the pass
+    // still read as un-started is stale: the repair is charged and the
+    // stop settles the tree, not a sign-in park that releases the repair
+    // uncharged while the pass may have changed it.
+    const { stderr, exitCode, stateDir } = await driveRefused(
+      CONFLICTING,
+      { DRIVE_PR_CONFLICT_REPAIR_ROUNDS: "1" },
+      false,
+      false,
+      true,
+    );
+    expectSpawnExit({ exitCode, stdout: null, stderr }, 9);
+    expect(stderr).toContain("PASS_TASK=conflict-resolve");
+    expect(stderr).toContain("the conflict-resolution pass failed");
+    expect(stderr).not.toContain("refused its account's sign-in");
+    expect(stderr).not.toContain("not charged to the repair budget");
     const saved = readState(stateDir, "999") as { quotaPark: unknown };
     expect(saved.quotaPark).toBeNull();
   });
