@@ -38,6 +38,7 @@ import { currentMs } from "../../shared/time.ts";
 import { isRecord } from "../../shared/guards.ts";
 import { readClaim } from "../../shared/records/forge-claims.ts";
 import { kindOf } from "../../shared/records/launch-claims.ts";
+import { REARM_REQUEST } from "./rearm-binding.ts";
 import {
   repositoryAuthorTrust,
   verifyGitHubComments,
@@ -86,7 +87,7 @@ function isSharedRecordComment(
   if (typeof body !== "string") return false;
   if (body.trimStart().startsWith("<!-- drive-pr-ledger -->")) return true;
   const target = { repo, number: pr };
-  return [kindOf("drive"), kindOf("followup")].some(
+  return [kindOf("drive"), kindOf("followup"), REARM_REQUEST].some(
     (kind) => readClaim(kind, body, target) !== null,
   );
 }

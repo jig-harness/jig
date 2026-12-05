@@ -28,6 +28,7 @@ import {
 } from "../../shared/records/launch-claims.ts";
 import { forgeComment } from "../../skills/drive-pr/__tests__/ledger-forge-fixtures.ts";
 import { manualMarker } from "../lib/followup-marker.ts";
+import { REARM_REQUEST } from "../lib/rearm-binding.ts";
 import { recordExit } from "../lib/launches.ts";
 import { closeStateDb, existingStateDb, stateDb } from "../lib/state.ts";
 import {
@@ -742,6 +743,40 @@ describe("the tick's comment listings", () => {
       value: [{ id: 2, body: "another ordinary discussion", ...author }],
     });
     expect(permissions).toEqual([]);
+  });
+
+  it("fails closed when a re-arm binding author's permission cannot be checked", async () => {
+    const comments = tickComments({
+      trust: () =>
+        repositoryAuthorTrust(SLUG, {
+          readPermission: async () => null,
+        }),
+    });
+    comments.seed(
+      SLUG,
+      7,
+      [
+        forgeComment(
+          1,
+          claimBody(REARM_REQUEST, {
+            key: "rearm",
+            writer: { host: "sha256:0123456789abcdef" },
+            payload: { label: "jig:rearm", stopComment: 1 },
+            text: "",
+          }),
+        ),
+      ],
+      1,
+    );
+
+    await expect(comments.read(SLUG, 7)).resolves.toEqual({
+      ok: false,
+      failure: {
+        code: "unreadable",
+        reason:
+          "a comment author's repository permission could not be verified",
+      },
+    });
   });
 
   it("uses the credential for each comment's repository", async () => {
