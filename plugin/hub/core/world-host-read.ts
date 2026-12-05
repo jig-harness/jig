@@ -134,12 +134,23 @@ function refreshFailed({
   };
 }
 
+function propagatedFailure(
+  results: readonly Outcome<ReadResult>[],
+): Outcome<HubResponse> | null {
+  let first: Extract<Outcome<ReadResult>, { ok: false }> | undefined;
+  for (const result of results) {
+    if (result.ok) continue;
+    first ??= result;
+    if (result.failure.code === "defect") return result;
+  }
+  return first && results.every((result) => !result.ok) ? first : null;
+}
+
 function readResponse(
   results: readonly Outcome<ReadResult>[],
 ): Outcome<HubResponse> {
-  const first = results[0];
-  if (first?.ok === false && results.every((result) => !result.ok))
-    return first;
+  const failure = propagatedFailure(results);
+  if (failure) return failure;
   const targets: Array<HeldTarget | null> = [];
   const resets: number[] = [];
   const failures: { index: number; code: FailureClass; resetAt?: number }[] =

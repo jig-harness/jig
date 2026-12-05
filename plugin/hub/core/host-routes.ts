@@ -193,23 +193,29 @@ async function authenticate(
   context: UnitContext,
   bearer: string,
   now: number,
+  pendingOnBusy = false,
 ) {
   const run = directory(ports.storage, context);
   const input = { hash: await hashText(bearer), now };
   const presented = await run(authenticateHost, input);
-  return presented.ok && presented.value?.kind === "pending"
-    ? run(promoteHostCredential, input)
-    : presented;
+  if (!presented.ok || presented.value?.kind !== "pending") return presented;
+  const promoted = await run(promoteHostCredential, input);
+  return pendingOnBusy && !promoted.ok && promoted.failure.code === "busy"
+    ? presented
+    : promoted;
 }
 
 /**
  * A host call behind the host credential; `watch` lets the watch
  * credential call it too, which every call but `changes` refuses.
+ * `pendingOnBusy` lets only that call use an authenticated pending credential
+ * when its promotion cannot write; the other calls still require promotion.
  */
 function wrapHost(
   options: HostOptions,
   handler: (input: AuthContext) => Answer,
   watch = false,
+  pendingOnBusy = false,
 ): RequestHandler {
   return async (context, request) => {
     if (request.method !== "POST")
@@ -228,10 +234,18 @@ function wrapHost(
       context,
       bearer,
       request.receivedAt,
+      pendingOnBusy,
     );
     if (!auth.ok) return auth;
     const kind = auth.value?.kind;
-    if (!auth.value || !(kind === "host" || (watch && kind === "watch")))
+    if (
+      !auth.value ||
+      !(
+        kind === "host" ||
+        (watch && kind === "watch") ||
+        (pendingOnBusy && kind === "pending")
+      )
+    )
       return ok(codedResponse(401, "invalid-credential", AUTH_FAILURE));
     const body = bodyOf(request);
     if (!body)
@@ -308,8 +322,11 @@ export function hostRoutes(
   if (readWorld)
     routes.set(
       "read",
-      wrapHost(options, ({ context, auth, body }) =>
-        readWorld(context, auth, body),
+      wrapHost(
+        options,
+        ({ context, auth, body }) => readWorld(context, auth, body),
+        false,
+        true,
       ),
     );
   if (changes)

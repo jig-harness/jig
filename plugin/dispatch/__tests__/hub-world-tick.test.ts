@@ -8,10 +8,12 @@
  * (fixtures.ts); the hub is a local server that signs its answers as a
  * real one does.
  */
+import { Database } from "bun:sqlite";
 import { afterEach, describe, expect, it } from "bun:test";
 import { mkdirSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts";
+import { reportHostTick } from "../../hub/host/report.ts";
 import { currentIso, currentMs } from "../../shared/time.ts";
 import type { HubReadTarget } from "../lib/hub-tick.ts";
 import { cloneReadSeconds, hubWorldView } from "../lib/hub-world.ts";
@@ -118,6 +120,44 @@ function enroll(w: World, url: string, fingerprint: string): void {
   );
 }
 
+/** Stage `count` unacknowledged records, 500 to a report page. */
+async function seedReportPages(w: World, count: number): Promise<void> {
+  const root = dispatchState(w);
+  const staged = await reportHostTick(
+    root,
+    {
+      knownIncarnation: false,
+      acknowledgement: 0,
+      repositories: [SLUG],
+      capabilities: ["report-v1"],
+    },
+    async () => null,
+  );
+  expect(staged.ok).toBe(true);
+  const db = new Database(join(root, "hub-report.sqlite"));
+  try {
+    const insert = db.query(`INSERT INTO report_records
+      (repository, kind, key, generation, revision, body, observed_at)
+      VALUES (?, 'line', ?, 0, ?, ?, ?)`);
+    db.transaction(() => {
+      db.run("DELETE FROM report_records");
+      for (let revision = 1; revision <= count; revision++)
+        insert.run(
+          SLUG.toLowerCase(),
+          `seed-${revision}`,
+          revision,
+          JSON.stringify({ seed: revision }),
+          currentMs(),
+        );
+      db.query("UPDATE report_state SET revision = ?, acknowledgement = 0").run(
+        count,
+      );
+    })();
+  } finally {
+    db.close();
+  }
+}
+
 /** One tick of the fixture's world, as its receipt. */
 async function tick(w: World): Promise<TickReceipt> {
   const r = await w.dispatch([
@@ -168,6 +208,64 @@ describe("an enrolled tick's world view", () => {
       expect(receipt.hub).toBeUndefined();
     } finally {
       await hub.server.stop(true);
+    }
+  }, 90_000);
+
+  it("defers the next report page when a successful answer spends the tick budget", async () => {
+    const w = fixture();
+    const entry = join(w.root, "report-budget.ts");
+    const client = resolve(import.meta.dir, "../../hub/host/client.ts");
+    const hubTick = resolve(import.meta.dir, "../lib/hub-tick.ts");
+    const machineConfig = resolve(import.meta.dir, "../lib/machine-config.ts");
+    const fingerprint = "f".repeat(64);
+    writeFileSync(
+      entry,
+      `import { mock, spyOn } from "bun:test";
+const client = ${JSON.stringify(client)};
+const real = await import(client);
+let now = 0;
+const pages = [];
+mock.module(client, () => ({
+  ...real,
+  callHub: async (_target, call, body, options) => {
+    now += options.timeoutMs;
+    if (call === "hello") return { ok: true, value: { fingerprint: ${JSON.stringify(fingerprint)}, body: {
+      knownIncarnation: false,
+      acknowledgement: 0,
+      repositories: [${JSON.stringify(SLUG)}],
+      capabilities: ["report-v1"],
+    } } };
+    if (call === "report") {
+      pages.push(body);
+      return { ok: true, value: { fingerprint: ${JSON.stringify(fingerprint)}, body: {
+        acknowledgement: body.records.at(-1)?.revision ?? 0,
+      } } };
+    }
+    throw new Error("unexpected hub call: " + call);
+  },
+}));
+spyOn(performance, "now").mockImplementation(() => now);
+const { beginHubTick } = await import(${JSON.stringify(hubTick)});
+const { readMachineConfig } = await import(${JSON.stringify(machineConfig)});
+const machine = readMachineConfig();
+if (!machine.ok) throw new Error(machine.failure.reason);
+const tick = await beginHubTick(machine.value);
+if (!tick) throw new Error("the enrolled tick is absent");
+await tick.report();
+console.log(JSON.stringify({ pages, status: tick.status() }));
+`,
+    );
+    try {
+      enroll(w, "http://127.0.0.1:1", fingerprint);
+      await seedReportPages(w, 1_001);
+      const result = await w.dispatch([], entry);
+      expectSpawnExit(result, 0);
+      const { pages, status } = JSON.parse(result.stdout);
+      expect(pages).toHaveLength(2);
+      expect(status).toBeUndefined();
+    } finally {
+      w.close();
+      current = null;
     }
   }, 90_000);
 

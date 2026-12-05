@@ -4,7 +4,21 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { failed, ok } from "../../../shared/outcome.ts";
 import { fakePorts } from "../../core/__tests__/fake-ports.ts";
-import type { Authorized } from "../../core/host-operations.ts";
+import {
+  generateIdentity,
+  hashText,
+  openIdentity,
+  randomToken,
+} from "../../core/host-crypto.ts";
+import {
+  approveJoin,
+  type Authorized,
+  offerRotation,
+  openJoin,
+  redeemJoin,
+} from "../../core/host-operations.ts";
+import { hostRoutes } from "../../core/host-routes.ts";
+import { NONCE_HEADER } from "../../core/host-wire.ts";
 import {
   releaseInFlightRead,
   takeInFlightRead,
@@ -13,6 +27,7 @@ import {
   DIRECTORY_PARTITION,
   repositoryPartition,
 } from "../../core/partitions.ts";
+import { listenerHandlers } from "../../core/routes.ts";
 import type { UnitContext } from "../../core/unit.ts";
 import { hostWorldReader } from "../../core/world-host-read.ts";
 import type { worldReader } from "../../core/world-reader.ts";
@@ -310,16 +325,75 @@ test("a host answers all fifty held copies while a writer owns the database", as
       );
       expect(saved.ok).toBe(true);
     }
+
+    const identity = await openIdentity(await generateIdentity());
+    const credential = randomToken();
+    const pending = randomToken();
+    const watch = randomToken();
+    const scope = { repositories: [REPO], queues: ["ENG"] };
+    const request = host("a").request;
+    expect(
+      await ports.storage.run(context, DIRECTORY_PARTITION, openJoin, {
+        code: "ABCD2345",
+        request,
+        expiresAt: at + 60_000,
+        pollHash: "poll",
+        address: "127.0.0.1",
+      }),
+    ).toEqual(ok(true));
+    expect(
+      await ports.storage.run(context, DIRECTORY_PARTITION, approveJoin, {
+        code: "ABCD2345",
+        now: at,
+        actor: "admin",
+        grant: "grant",
+        refused: false,
+        scope,
+        fingerprint: "key",
+      }),
+    ).toEqual(ok(true));
+    expect(
+      await ports.storage.run(context, DIRECTORY_PARTITION, redeemJoin, {
+        code: "ABCD2345",
+        now: at,
+        grant: "grant",
+        host: "a",
+        request,
+        scope,
+        credentialHash: await hashText(credential),
+        watchHash: await hashText(watch),
+        expiresAt: at + 60_000,
+      }),
+    ).toEqual(ok(true));
+    expect(
+      await ports.storage.run(context, DIRECTORY_PARTITION, offerRotation, {
+        host: "a",
+        currentHash: await hashText(credential),
+        nextHash: await hashText(pending),
+        expiresAt: at + 60_000,
+        now: at,
+      }),
+    ).toEqual(ok(at + 60_000));
+
     const reader = upstream(async () => {
       throw new Error("a locked refresh cannot reach upstream");
     });
-    const read = hostWorldReader(ports, reader);
+    const read = hostWorldReader(ports, reader, (thrown) => {
+      const code = listener.value.classify(thrown);
+      return code === "busy" || code === "unavailable" ? code : null;
+    });
+    const routes = listenerHandlers({
+      host: hostRoutes({ ports, identity, releaseAt: 0, readWorld: read }),
+      webhooks: new Map(),
+      feed: new Map(),
+    });
     const bound = startListener(
       ports,
       {
         name: "host",
         bind: { hostname: "127.0.0.1", port: 0 },
-        handler: (unit) => read(unit, host("a"), { targets, notOlderThan: at }),
+        handler: routes.host,
+        hostIdentity: identity,
       },
       new AbortController().signal,
     );
@@ -328,6 +402,12 @@ test("a host answers all fifty held copies while a writer owns the database", as
       writer.value.client.run("BEGIN IMMEDIATE");
       const answer = await fetch(`${bound.value.address}/v1/read`, {
         method: "POST",
+        headers: {
+          authorization: `Bearer ${pending}`,
+          "content-type": "application/json",
+          [NONCE_HEADER]: randomToken(),
+        },
+        body: JSON.stringify({ targets, notOlderThan: at }),
         signal: AbortSignal.timeout(1_500),
       });
       expect(answer.status).toBe(200);
@@ -339,6 +419,22 @@ test("a host answers all fifty held copies while a writer owns the database", as
         failures: targets
           .slice(25)
           .map((_, index) => ({ index: index + 25, code: "unreachable" })),
+      });
+      expect(ports.defects).toEqual([]);
+
+      const write = await fetch(`${bound.value.address}/v1/report`, {
+        method: "POST",
+        headers: {
+          authorization: `Bearer ${pending}`,
+          "content-type": "application/json",
+          [NONCE_HEADER]: randomToken(),
+        },
+        body: JSON.stringify({}),
+        signal: AbortSignal.timeout(1_500),
+      });
+      expect(write.status).toBe(409);
+      expect(await write.json()).toMatchObject({
+        error: { code: "report-busy" },
       });
     } finally {
       await bound.value.stop();
@@ -415,6 +511,42 @@ test("a copy read failure is isolated from other targets", async () => {
       targets: [null, { target: "pull:1", confirmedAt: at - 1 }],
       failures: [{ index: 0, code: "unreachable" }],
     });
+  } finally {
+    close();
+  }
+});
+
+test("a target defect survives a sibling's fresh copy", async () => {
+  const { ports, context, close } = fixture();
+  try {
+    const at = await saveStalePull(ports, context);
+    const saved = await ports.storage.run(
+      context,
+      repositoryPartition(REPO),
+      writeWorld,
+      {
+        writes: [{ target: "pull:2", kind: "pull", facts: [] }],
+        read: { at: at - 2, swept: false },
+        now: at - 2,
+        applied: [],
+      },
+    );
+    expect(saved.ok).toBe(true);
+    const read = hostWorldReader(
+      ports,
+      upstream(async () => {
+        throw new Error("a programming defect");
+      }),
+    );
+    const answer = await read(context, host("a"), {
+      targets: [TARGET, { ...TARGET, pull: 2 }],
+      notOlderThan: at - 1,
+    });
+    expect(answer).toMatchObject({
+      ok: false,
+      failure: { code: "defect" },
+    });
+    expect(ports.defects).toHaveLength(1);
   } finally {
     close();
   }

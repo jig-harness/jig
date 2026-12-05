@@ -290,7 +290,7 @@ export async function beginHubTick(
       spent += Math.ceil(performance.now() - waiting);
       if (remaining() <= 0) return REPORT_DEFERRED;
     }
-    return null;
+    return call === "report" ? REPORT_DEFERRED : null;
   }
 
   // Two parallel rounds, with one elapsed-time deadline per repository. The
