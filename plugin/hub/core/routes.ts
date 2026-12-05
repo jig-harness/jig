@@ -44,16 +44,25 @@ export function emptyRoutes(): HubRoutes {
   return { host: new Map(), webhooks: new Map(), feed: new Map() };
 }
 
-/** A JSON response with a stable code, as every refusal of the router is. */
+/**
+ * A JSON response with a stable code, as every refusal of the router is.
+ * The signature covers the body, so `retryMs` — how long the hub asks the
+ * caller to wait before trying again — is authenticated there, which the
+ * unauthenticated `Retry-After` header never is; a refusal that names no
+ * time carries none.
+ */
 export function codedResponse(
   status: number,
   code: string,
   reason: string,
+  retryMs?: number,
 ): HubResponse {
   return {
     status,
     headers: { "content-type": "application/json" },
-    body: JSON.stringify({ error: { code, reason } }),
+    body: JSON.stringify({
+      error: { code, reason, ...(retryMs === undefined ? {} : { retryMs }) },
+    }),
   };
 }
 

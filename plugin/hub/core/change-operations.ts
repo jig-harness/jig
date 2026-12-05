@@ -63,7 +63,10 @@ export const readChanges = operation<
  * `holder` until `until`, held by its `kind` of credential: taken only while
  * fewer than `cap` calls, and for a watch call fewer than `watchCap` watch
  * calls, are held past `now`. A held call that was never released stops
- * counting at its `until`.
+ * counting at its `until`. When it is not taken, `freeAt` names the earliest
+ * time a live hold that fills the caps ends — the all-calls cap, and for a
+ * watch call the watch cap — which is when the hub's next slot for this
+ * call frees; `null` when no live hold names one.
  */
 export const takeChangeHold = operation<
   {
@@ -74,7 +77,7 @@ export const takeChangeHold = operation<
     readonly cap: number;
     readonly watchCap: number;
   },
-  { readonly taken: boolean }
+  { readonly taken: boolean; readonly freeAt: number | null }
 >("takeChangeHold", "change");
 
 /** Releases `holder`'s held call. */
