@@ -55,6 +55,10 @@ import { maskCredentialShapes } from "../../shared/credentials.ts";
 import { ok } from "../../shared/outcome.ts";
 import { isTimeZone } from "../../shared/time.ts";
 import { accountName, slotsAndStages } from "./account-fields.ts";
+import {
+  isRelativeCommandPath,
+  RELATIVE_COMMAND,
+} from "./credential-command.ts";
 import { credentialEnvNames } from "./credential-env.ts";
 import { defaultRouteRefusal } from "./provider-default-route.ts";
 import { duration } from "./duration.ts";
@@ -275,25 +279,31 @@ function isCredentialReference(reference: string): boolean {
   );
 }
 
+/** `credential_command`: its argument list, its first word a bare name or an absolute path; `null` when unset. */
+function credentialCommandOf(raw: unknown): Checked<string[] | null> {
+  if (raw === undefined || raw === null) return ok(null);
+  if (!Array.isArray(raw) || raw.length === 0)
+    return invalid(
+      "credential_command must be a nonempty list of arguments, run without a shell",
+    );
+  const words = each(raw, (word, i) =>
+    typeof word === "string" && word !== "" && !/[\0\r\n]/.test(word)
+      ? ok(word)
+      : invalid(`credential_command[${i}] must be a nonempty string`),
+  );
+  if (!words.ok) return words;
+  return isRelativeCommandPath(words.value[0] ?? "")
+    ? invalid(RELATIVE_COMMAND)
+    : words;
+}
+
 /** The `credential_command`, `credential_timeout`, `credential_env` and `provider_hosts` settings. */
 export function credentialSettings(
   top: Record<string, unknown>,
 ): Checked<CredentialSettings> {
-  const raw = top.credential_command;
-  let credentialCommand: string[] | null = null;
-  if (raw !== undefined && raw !== null) {
-    if (!Array.isArray(raw) || raw.length === 0)
-      return invalid(
-        "credential_command must be a nonempty list of arguments, run without a shell",
-      );
-    const words = each(raw, (word, i) =>
-      typeof word === "string" && word !== "" && !/[\0\r\n]/.test(word)
-        ? ok(word)
-        : invalid(`credential_command[${i}] must be a nonempty string`),
-    );
-    if (!words.ok) return words;
-    credentialCommand = words.value;
-  }
+  const command = credentialCommandOf(top.credential_command);
+  if (!command.ok) return command;
+  const credentialCommand = command.value;
   const timeout =
     top.credential_timeout === undefined || top.credential_timeout === null
       ? ok(DEFAULT_CREDENTIAL_TIMEOUT_MS)
