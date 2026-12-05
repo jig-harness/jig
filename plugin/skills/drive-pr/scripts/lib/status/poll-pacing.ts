@@ -343,9 +343,15 @@ export class StatusPollPacing {
     this.maximumMs = Math.max(baseMs, policy.maxIntervalSeconds * 1000);
   }
 
-  /** The earliest a poll due at `pollAt` may start, once the quota policy has had its say; `started` is when the wait began. */
-  earliestPoll(started: number, pollAt: number): number {
-    return this.quota.next(started, pollAt, this.maximumMs, this.baseMs).at;
+  /** The next wake for a poll due at `pollAt`, subject to quota and the deadline. */
+  pollWakeAt(started: number, pollAt: number, deadline: number): number {
+    const budget = this.quota.next(
+      started,
+      pollAt,
+      this.maximumMs,
+      this.baseMs,
+    );
+    return this.wakeTime(budget.at, pollAt, deadline, this.deps.now()).wakeAt;
   }
 
   /** Record a wait another waiter held, under `operation`, with the polls it stood in for. */

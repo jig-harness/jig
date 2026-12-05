@@ -2,7 +2,7 @@
   "$comment": "Derived from the changelog's released sections by the changelog skill (consumer-actions-record.ts); the release step rewrites it, so never edit it by hand.",
   "schema": 1,
   "latestRelease": {
-    "version": "0.365.0",
+    "version": "0.366.0",
     "date": "2026-12-05"
   },
   "releases": [
@@ -600,6 +600,20 @@
           "levels": ["machine"],
           "description": "The hub applies GitHub and Linear deliveries to its retained copy, checks active pull requests every ten minutes, and runs an hourly reconciliation sweep. Enrolled hosts can request the copy and its last confirmation time. Concurrent stale reads of the same target share one refresh.",
           "instruction": "To enable Linear reconciliation on a hub that receives Linear webhooks, configure its application's read-only OAuth access token in `webhooks.linear.token_file`. [Hub setup](plugin/hub/README.md#the-linear-application).",
+          "hints": []
+        }
+      ],
+      "retracts": []
+    },
+    {
+      "version": "0.366.0",
+      "actions": [
+        {
+          "id": "0.366.0#dabdd808",
+          "strength": "required",
+          "levels": ["machine"],
+          "description": "**Breaking:** A provider account's `credential_command` runs in the home directory. It accepts only absolute search directories and command targets outside the launch checkout, after resolving symlinks.",
+          "instruction": "Use a bare command found on an absolute search directory outside the checkout, or an absolute command path; replace relative paths, symlinks into the checkout, and relative arguments such as `./vault.yaml`.",
           "hints": []
         }
       ],

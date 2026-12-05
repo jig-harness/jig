@@ -15,7 +15,7 @@ it stopped, so its work waits until a person notices. A person with several mach
 them. With this built, an optional service, the [hub](../GLOSSARY.md),
 is told of every change by the forge's and the tracker's
 [webhooks](../GLOSSARY.md), keeps one [world view](../GLOSSARY.md) of
-them for every host enrolled in it and is the only one of them that reads
+them for every host [enrolled](../GLOSSARY.md#hub-enrollment) in it and is the only one of them that reads
 the forge and the tracker for the dispatcher, bar the check each host makes
 on the forge itself just before a write. Its [change feed](../GLOSSARY.md) tells a host's
 dispatcher when a target moved, so it stops polling and reads only what
@@ -320,7 +320,7 @@ The hub serves several kinds of caller, and only one of them is public:
   GitHub delivery refused that way is redriven from the delivery log
   ([The world view](#the-world-view-events-first-reconciled)).
 - **The host protocol, `/v1/`**, is reached by enrolled hosts only, with
-  the host's credential. It listens on the loopback interface and on the
+  the [host credential](../GLOSSARY.md#host-credential). It listens on the loopback interface and on the
   private network's interface only, never on every interface, so a hub on
   a machine with a public address is still unreachable there.
 - **The page and the source feed** are reached through a
@@ -331,7 +331,7 @@ The hub serves several kinds of caller, and only one of them is public:
   reach only a network port, the feed listens on loopback and takes only
   requests that carry a secret the front adds, held in the hub's settings.
 
-**A host pins its hub's identity at enrollment.** The hub holds an
+**A host [pins its hub's identity](../GLOSSARY.md#pinned-hub-identity) at enrollment.** The hub holds an
 identity key pair (Ed25519) of its own, made when its database is first
 created. `jig hub join` prints the fingerprint of the key the hub
 presents, `jig hub approve` shows the person who approves the same
@@ -910,8 +910,8 @@ instead, and read the forge only when their target moved.
 - **Who may subscribe.** The host's enrollment identity, nothing else:
   every call is bound to the host's credential, and a subscription outside
   its approved scope is refused with a coded failure. A drive pass uses a
-  second credential the host receives at enrollment beside its own, which
-  can call `changes` within the host's scope and nothing else, so a
+  [watch credential](../GLOSSARY.md#watch-credential) the host receives at
+  enrollment, which can call `changes` within the host's scope and nothing else, so a
   session that reads it can neither report, claim nor renew for its host.
   Answers are signed like every other.
 - **Transport.** A long poll over HTTPS is the baseline, since it passes
