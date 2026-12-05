@@ -360,6 +360,9 @@ export function heldMerge(held: HubHeld, withLabels: boolean): Held<MergedPr> {
     return notHeld(number.value, "is not merged");
   const labelled = withLabels ? mergeLabels(held, number.value) : ok(null);
   if (!labelled.ok) return labelled;
+  // GitHub's empty description is held as null; no fact is a copy held in part.
+  if (withLabels && fact(held, "body") === undefined)
+    return notHeld(number.value, "holds no body");
   const t = read.value;
   return ok({
     number: number.value,

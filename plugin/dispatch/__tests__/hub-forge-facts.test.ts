@@ -316,6 +316,9 @@ describe("a merged pull request from the hub's copy", () => {
     expect(code(merge({}, ["mergedAt"]))).toBe("not-held");
     expect(code(merge({}, ["labels"]))).toBe("not-held");
     expect(code(merge({}, ["labels"]), false)).toBe("served");
+    // A copy with no description is not one with an empty description.
+    expect(code(merge({}, ["body"]))).toBe("not-held");
+    expect(code(merge({}, ["body"]), false)).toBe("served");
     expect(code(merge({ labels: "drive" }))).toBe("malformed");
     expect(code(merge({ title: 7 }))).toBe("malformed");
     // A read the hub held at its fixed limits is not the whole pull request.

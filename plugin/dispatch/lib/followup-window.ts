@@ -17,15 +17,18 @@
  * (under `only_labeled`), when the tick no longer reads it. So only a merge
  * no tick of this host saw within its first 7 days gets no follow-up.
  *
- * The list is kept state, but losing it never loses a follow-up: a tick
- * that finds no list (the first after an upgrade, or after the state was
- * lost) looks back to the stage's start, and keeps the list from what it
- * plans then.
+ * A tick that finds no list (the first after an upgrade, or after the state
+ * was lost) or cannot read it looks back to the stage's start, and keeps the
+ * list from what it plans then. A list that does not read, or does not save,
+ * is warned of: while saves keep failing, a merge not in the saved list
+ * leaves view once it is 7 days old.
  */
 import { CLOSED_WORK_MS } from "../../shared/closed-work.ts";
+import { failureFields } from "../../shared/errors.ts";
 import { isRecord } from "../../shared/guards.ts";
+import { log } from "../../shared/log.ts";
 import { isoFromMs, parseMs } from "../../shared/time.ts";
-import { type PickupReads, pickupReads } from "./pickup-reads.ts";
+import { pickupReads } from "./pickup-reads.ts";
 import type { MarkedPr, MergedPr, RepoReport } from "./types.ts";
 
 /** The merges one tick looks at. */
@@ -58,6 +61,27 @@ function owedList(value: unknown): OwedList | null {
   return value as unknown as OwedList;
 }
 
+/** The list kept for `slug`; null when none is, and, with a warning, when it does not read. */
+function readOwed(
+  slug: string,
+  store: Pick<typeof pickupReads, "read">,
+): OwedList | null {
+  try {
+    const kept = store.read<unknown>(keyOf(slug));
+    if (kept === null) return null;
+    const list = owedList(kept);
+    if (list === null)
+      log.warn("the owed follow-up list does not read", { repository: slug });
+    return list;
+  } catch (error) {
+    log.warn("the owed follow-up list does not read", {
+      repository: slug,
+      ...failureFields(error),
+    });
+    return null;
+  }
+}
+
 /**
  * The window of `slug`'s tick at `nowMs`, its follow-up stage started at
  * `since`: from the later of `since` and the look-back's start, with the
@@ -67,9 +91,9 @@ export function followupWindow(
   slug: string,
   since: string,
   nowMs: number,
-  store: Pick<PickupReads, "get"> = pickupReads,
+  store: Pick<typeof pickupReads, "read"> = pickupReads,
 ): FollowupWindow {
-  const kept = owedList(store.get<unknown>(keyOf(slug)));
+  const kept = readOwed(slug, store);
   if (kept === null) return { start: since, owed: new Map(), listFrom: since };
   const sinceMs = parseMs(since);
   const startMs = Math.max(sinceMs, nowMs - CLOSED_WORK_MS);
@@ -130,7 +154,7 @@ export function keepOwedFollowups(
   slug: string,
   merged: readonly MarkedPr[],
   quiet: RepoReport["quiet"],
-  store: Pick<PickupReads, "set"> = pickupReads,
+  store: Pick<typeof pickupReads, "keep"> = pickupReads,
 ): void {
   const done = new Set(
     quiet.filter((q) => q.class === "followup-done").map((q) => q.target),
@@ -139,5 +163,12 @@ export function keepOwedFollowups(
   for (const pr of merged)
     if (!done.has(`PR #${pr.number}`) || owesAnswer(pr))
       merges[String(pr.number)] = pr.mergedAt;
-  store.set(keyOf(slug), { v: 1, merges } satisfies OwedList);
+  try {
+    store.keep(keyOf(slug), { v: 1, merges } satisfies OwedList);
+  } catch (error) {
+    log.warn("the owed follow-up list was not saved", {
+      repository: slug,
+      ...failureFields(error),
+    });
+  }
 }

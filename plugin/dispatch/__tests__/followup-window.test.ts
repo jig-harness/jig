@@ -5,8 +5,9 @@
  * still owes; with no owed list (the first tick after an upgrade) it looks
  * back to the stage's start, so no owed follow-up is lost.
  */
-import { describe, expect, it } from "bun:test";
+import { describe, expect, it, spyOn } from "bun:test";
 import { CLOSED_WORK_MS } from "../../shared/closed-work.ts";
+import { log } from "../../shared/log.ts";
 import { isoFromMs, parseMs } from "../../shared/time.ts";
 import {
   followupWindow,
@@ -23,8 +24,8 @@ const SLUG = "example-org/example-repo";
 function store(initial: Record<string, unknown> = {}) {
   const values = new Map<string, unknown>(Object.entries(initial));
   return {
-    get: <T>(key: string) => (values.get(key) ?? null) as T | null,
-    set: (key: string, value: unknown) => void values.set(key, value),
+    read: <T>(key: string) => (values.get(key) ?? null) as T | null,
+    keep: (key: string, value: unknown) => void values.set(key, value),
     values,
   };
 }
@@ -188,5 +189,23 @@ describe("the follow-up window", () => {
       v: 1,
       merges: { "4": at(9), "6": at(1) },
     });
+  });
+
+  it("warns when the owed list does not save, or does not read, and looks back to the stage's start", () => {
+    const warn = spyOn(log, "warn").mockImplementation(() => {});
+    const broken = () => {
+      throw new Error("database is locked");
+    };
+    try {
+      keepOwedFollowups(SLUG, [], [], { keep: broken });
+      expect(warn).toHaveBeenCalledTimes(1);
+      for (const read of [broken, <T>() => ({ v: 1, merges: { x: 1 } }) as T])
+        expect(followupWindow(SLUG, at(30), NOW, { read }).start).toBe(at(30));
+      expect(warn).toHaveBeenCalledTimes(3);
+      followupWindow(SLUG, at(30), NOW, store());
+      expect(warn).toHaveBeenCalledTimes(3);
+    } finally {
+      warn.mockRestore();
+    }
   });
 });
