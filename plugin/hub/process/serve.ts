@@ -234,7 +234,9 @@ export async function startHub(
   const kept = prepareDatabaseDirectory(options);
   if (!kept.ok) return kept;
   const file = join(settings.database, DATABASE_FILE);
-  const opened = openHubSqlite(file);
+  // This connection serves every listener on the main thread. The worker
+  // has its own connection and can wait for writes there.
+  const opened = openHubSqlite(file, 0);
   if (!opened.ok) return opened;
   const sqlite = opened.value;
   const jobs = options.jobs ?? { module: HUB_JOBS, names: JOB_NAMES };
@@ -289,6 +291,7 @@ export async function startHub(
     outbound: outboundPort({
       ...outboundSetup,
       database: file,
+      listener: true,
     }),
     scheduling,
     serving: processServing(
@@ -323,6 +326,7 @@ export async function startHub(
       readWorld: hostWorldReader(
         ports,
         worldReader(ports, settings.webhookSources.linear?.queues ?? []),
+        (thrown) => sqlite.classify(thrown) === "unavailable",
       ),
       changes: hostChanges({ ports, identity: identity.value }),
     }),

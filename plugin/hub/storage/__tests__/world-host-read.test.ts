@@ -1,14 +1,24 @@
-import { expect, test } from "bun:test";
+import { afterAll, expect, test } from "bun:test";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { ok } from "../../../shared/outcome.ts";
 import { fakePorts } from "../../core/__tests__/fake-ports.ts";
 import type { Authorized } from "../../core/host-operations.ts";
-import { DIRECTORY_PARTITION } from "../../core/partitions.ts";
+import { takeInFlightRead } from "../../core/operations.ts";
+import {
+  DIRECTORY_PARTITION,
+  repositoryPartition,
+} from "../../core/partitions.ts";
 import type { UnitContext } from "../../core/unit.ts";
 import { hostWorldReader } from "../../core/world-host-read.ts";
 import type { worldReader } from "../../core/world-reader.ts";
 import { writeWorld } from "../../core/world-operations.ts";
 import { openHubSqlite } from "../../process/sqlite.ts";
 import { createStorage } from "../storage.ts";
+
+const scratch = mkdtempSync(join(tmpdir(), "hub-host-read-"));
+afterAll(() => rmSync(scratch, { recursive: true, force: true }));
 
 const REPO = "example/repository";
 const TARGET = { kind: "pull", repository: REPO, pull: 1 };
@@ -62,6 +72,49 @@ function upstream(
   };
 }
 
+test("a host reads the stale copy while the worker holds its refresh lease", async () => {
+  const { ports, context, close } = fixture();
+  try {
+    const at = ports.clock.now();
+    const partition = repositoryPartition(REPO);
+    const saved = await ports.storage.run(context, partition, writeWorld, {
+      writes: [{ target: "pull:1", kind: "pull", facts: [] }],
+      read: { at: at - 1, swept: false },
+      now: at - 1,
+      applied: [],
+    });
+    expect(saved.ok).toBe(true);
+    const lease = await ports.storage.run(
+      context,
+      partition,
+      takeInFlightRead,
+      {
+        target: "pull:1",
+        holder: "worker",
+        now: at,
+      },
+    );
+    expect(lease.ok && lease.value.taken).toBe(true);
+    const read = hostWorldReader(
+      ports,
+      upstream(async () => {
+        throw new Error("the worker owns the upstream read");
+      }),
+    );
+    const answer = await read(
+      { ...context, signal: AbortSignal.timeout(250), deadlineAt: at + 250 },
+      host("a"),
+      { targets: [TARGET], notOlderThan: at },
+    );
+    expect(answer.ok && JSON.parse(answer.value.body)).toMatchObject({
+      targets: [{ confirmedAt: at - 1 }],
+      failures: [{ index: 0, code: "unreachable" }],
+    });
+  } finally {
+    close();
+  }
+});
+
 test("two hosts sharing a stale pull cause one authoritative read", async () => {
   const { ports, context, close } = fixture();
   try {
@@ -91,15 +144,96 @@ test("two hosts sharing a stale pull cause one authoritative read", async () => 
     const input = { targets: [TARGET], notOlderThan: ports.clock.now() };
     const a = read(context, host("a"), input);
     await began.promise;
-    const b = read(context, host("b"), input);
+    const second = await read(context, host("b"), input);
     finish.resolve();
-    const [first, second] = await Promise.all([a, b]);
+    const first = await a;
     expect(count).toBe(1);
-    expect(first).toEqual(second);
+    expect(second.ok && JSON.parse(second.value.body)).toEqual({
+      targets: [null],
+      failures: [{ index: 0, code: "unreachable" }],
+    });
     expect(
       first.ok && JSON.parse(first.value.body).targets[0].confirmedAt,
     ).toBe(ports.clock.now());
   } finally {
+    close();
+  }
+});
+
+test("a slow upstream refresh returns the held copy before the host deadline", async () => {
+  const { ports, context, close } = fixture();
+  try {
+    const at = ports.clock.now();
+    const saved = await ports.storage.run(
+      context,
+      repositoryPartition(REPO),
+      writeWorld,
+      {
+        writes: [{ target: "pull:1", kind: "pull", facts: [] }],
+        read: { at: at - 1, swept: false },
+        now: at - 1,
+        applied: [],
+      },
+    );
+    expect(saved.ok).toBe(true);
+    const refresh = Promise.withResolvers<never>();
+    const began = Promise.withResolvers<AbortSignal>();
+    const read = hostWorldReader(
+      ports,
+      upstream(async (unit) => {
+        began.resolve(unit.signal);
+        return refresh.promise;
+      }),
+    );
+    const signal = AbortSignal.timeout(500);
+    const answer = await read(
+      { ...context, signal, deadlineAt: at + 500 },
+      host("a"),
+      { targets: [TARGET], notOlderThan: at },
+    );
+    expect(signal.aborted).toBe(false);
+    expect((await began.promise).aborted).toBe(true);
+    expect(answer.ok && JSON.parse(answer.value.body)).toMatchObject({
+      targets: [{ confirmedAt: at - 1 }],
+      failures: [{ index: 0, code: "unreachable" }],
+    });
+  } finally {
+    close();
+  }
+});
+
+test("SQLite contention during refresh is unavailable without a defect", async () => {
+  const { ports, context, close } = fixture();
+  const file = join(scratch, "outbound-budget.sqlite");
+  const writer = openHubSqlite(file);
+  const budget = openHubSqlite(file, 0);
+  if (!writer.ok || !budget.ok)
+    throw new Error("could not open test databases");
+  try {
+    writer.value.client.run("BEGIN IMMEDIATE");
+    const read = hostWorldReader(
+      ports,
+      upstream(async () => {
+        budget.value.client.run("BEGIN IMMEDIATE");
+        return ok({ writes: [], notModified: false });
+      }),
+      (thrown) => budget.value.classify(thrown) === "unavailable",
+    );
+    const answer = await read(context, host("a"), {
+      targets: [TARGET],
+      notOlderThan: ports.clock.now(),
+    });
+    expect(answer).toMatchObject({
+      ok: false,
+      failure: {
+        code: "unavailable",
+        reason: expect.stringContaining("database is locked"),
+      },
+    });
+    expect(ports.defects).toEqual([]);
+  } finally {
+    budget.value.close();
+    writer.value.close();
     close();
   }
 });
