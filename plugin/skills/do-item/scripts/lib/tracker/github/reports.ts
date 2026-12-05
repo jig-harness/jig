@@ -22,6 +22,7 @@ import type {
   IssueFact,
   LabelledIssueState,
   LedgerIssue,
+  PoolQuery,
   StartedIssueActivity,
   WindowSpec,
 } from "../port.ts";
@@ -64,6 +65,7 @@ type ReportOps = Pick<
   | "poolIssue"
   | "assignedIssues"
   | "unassignedIssues"
+  | "unassignedCount"
   | "openPopulation"
   | "facetReport"
   | "dispatchSource"
@@ -95,6 +97,9 @@ const CLOSED_STATES: ReadonlySet<string> = new Set([
   "canceled",
   "duplicate",
 ]);
+
+/** Above this many alternative pushdowns, one broad listing is cheaper. */
+const MAX_SELECTOR_REQUESTS = 4;
 
 const LABELED_EVENTS = `timelineItems(itemTypes: [LABELED_EVENT], last: ${PAGE}) {
   nodes { ... on LabeledEvent { createdAt label { name } } }
@@ -172,9 +177,7 @@ export function reportOperations(client: Client, readers: Readers): ReportOps {
       title: issue.title,
       url: issue.url,
       ...(await client.facets.read(issue, raw, labels, signal)),
-      hiddenLabels: labels.filter((l) =>
-        model.priorityLabels.some((p) => same(p, l)),
-      ),
+      hiddenLabels: labels.filter(model.isReserved),
       createdAt: issue.createdAt,
       updatedAt: issue.updatedAt,
       // The state's id is its canonical key: GitHub has no state objects,
@@ -288,6 +291,51 @@ export function reportOperations(client: Client, readers: Readers): ReportOps {
     };
   }
 
+  /** Alternative listings that each implement one necessary selector group. */
+  function selectorGroups(selectors?: PoolQuery): IssueListing[][] {
+    const groups: IssueListing[][] = (selectors?.withSomeOf ?? []).map(
+      (labels) => labels.map((label) => ({ labels: [label] })),
+    );
+    const types = selectors?.facets?.oneOf?.type;
+    if (client.facetSlots.type.store === "native" && types !== undefined)
+      groups.push(
+        (client.facetSlots.type.map?.names ?? []).flatMap(([value, names]) =>
+          types.some((type) => same(type, value))
+            ? names.map((type) => ({ type }))
+            : [],
+        ),
+      );
+    return groups;
+  }
+
+  /** The union of the cheapest selector group's listings, deduplicated by issue. */
+  async function selectedIssues(
+    filter: IssueListing,
+    selectors: PoolQuery | undefined,
+    signal?: AbortSignal,
+  ) {
+    // Each group is necessary and GitHub's issue listing has no OR filter.
+    // Beyond the cap, one broad listing avoids repeating every page per label.
+    const fewest =
+      selectorGroups(selectors).sort((a, b) => a.length - b.length)[0] ?? [];
+    const narrow =
+      fewest.length === 0 || fewest.length > MAX_SELECTOR_REQUESTS
+        ? [{}]
+        : fewest;
+    const byKey = new Map<
+      string,
+      Awaited<ReturnType<Client["list"]>>[number]
+    >();
+    for (const selector of narrow)
+      for (const found of await client.list(
+        { ...filter, ...selector },
+        OPEN_CHILDREN,
+        signal,
+      ))
+        byKey.set(found.issue.key, found);
+    return [...byKey.values()];
+  }
+
   /**
    * The issues in one of `states`, narrowed by `listing`. The state is a
    * label or a board column, so it is applied locally; the listing is
@@ -297,6 +345,7 @@ export function reportOperations(client: Client, readers: Readers): ReportOps {
     states: ReadonlyArray<CanonicalState>,
     listing: { assignee?: string; openOnly?: true },
     signal?: AbortSignal,
+    selectors?: PoolQuery,
   ): Promise<CorePoolIssue[]> {
     if (states.length === 0)
       throw new TrackerRequestError(
@@ -307,21 +356,20 @@ export function reportOperations(client: Client, readers: Readers): ReportOps {
     const closed =
       openOnly !== true && states.some((s) => CLOSED_STATES.has(s));
     const open = openOnly === true || states.some((s) => !CLOSED_STATES.has(s));
-    const read = await client.list(
-      {
-        states: [
-          ...(open ? ["OPEN" as const] : []),
-          ...(closed ? ["CLOSED" as const] : []),
-        ],
-        ...query,
-      },
-      OPEN_CHILDREN,
-      signal,
-    );
+    const filter: IssueListing = {
+      states: [
+        ...(open ? ["OPEN" as const] : []),
+        ...(closed ? ["CLOSED" as const] : []),
+      ],
+      ...query,
+      ...(openOnly === true ? { assignee: null } : {}),
+    };
+    const found = await selectedIssues(filter, selectors, signal);
     return pools(
-      read.filter(
+      found.filter(
         ({ issue }) =>
           (openOnly !== true || issue.open) &&
+          (openOnly !== true || issue.assignee === null) &&
           states.includes(
             model.stateOf({ ...issue, labels: wholeLabels(issue) }),
           ),
@@ -566,14 +614,8 @@ export function reportOperations(client: Client, readers: Readers): ReportOps {
         signal,
       );
       const out: CorePoolIssue[] = [];
-      for (const { issue, raw } of read) {
-        const one = await pool(issue, raw, signal);
-        // The priority labels the pool form hides, so a retired one is seen.
-        const hidden = wholeLabels(issue).filter((l) =>
-          model.priorityLabels.some((p) => same(p, l)),
-        );
-        out.push(hidden.length === 0 ? one : { ...one, hiddenLabels: hidden });
-      }
+      for (const { issue, raw } of read)
+        out.push(await pool(issue, raw, signal));
       return out;
     },
 
@@ -583,9 +625,9 @@ export function reportOperations(client: Client, readers: Readers): ReportOps {
       return inStates(states, { assignee: identity }, signal);
     },
 
-    async unassignedIssues(states, signal) {
-      const read = await inStates(states, { openOnly: true }, signal);
-      return read.filter((i) => i.assignee === null);
-    },
+    unassignedCount: (states, signal) => client.countUnassigned(states, signal),
+
+    unassignedIssues: (states, signal, query) =>
+      inStates(states, { openOnly: true }, signal, query),
   };
 }

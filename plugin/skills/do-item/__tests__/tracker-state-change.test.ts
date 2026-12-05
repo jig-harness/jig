@@ -106,7 +106,7 @@ describe("GitHub adapter: ready-pool reads", () => {
     expect((await read.unassigned(["todo"])).map((i) => i.identifier)).toEqual([
       "#1",
     ]);
-    expect(calls[0]?.variables.filterBy).toEqual({});
+    expect(calls[0]?.variables.filterBy).toEqual({ assignee: null });
     await expect(read.unassigned([])).rejects.toThrow("at least one state");
   });
 

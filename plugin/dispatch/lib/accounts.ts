@@ -537,7 +537,7 @@ function describeSlots(table: Slots[], launch: LaunchKind): string {
       const weight = `${s.account.name} weight ${s.weight.configured ?? "unreadable"} (effective ${effectiveAccountWeight(s, refused)})`;
       if (refused !== null) return `${weight} (${refused})`;
       const capped = capRefusal(s.spend);
-      return `${weight}, ${s.held}/${s.account.maxPerAccount}${s.wall === null ? "" : ` (walled until ${s.wall.resetAt})`}${s.wallUnrecorded ? " (wall not recorded)" : ""}${capped === null ? capNote(s.spend) : ` (${capped})`}`;
+      return `${weight}, ${s.held}/${s.account.maxPerAccount}${s.account.maxPerAccountSource === undefined ? "" : ` (max_per_account from ${s.account.maxPerAccountSource})`}${s.wall === null ? "" : ` (walled until ${s.wall.resetAt})`}${s.wallUnrecorded ? " (wall not recorded)" : ""}${capped === null ? capNote(s.spend) : ` (${capped})`}`;
     })
     .join(", ");
 }
@@ -547,6 +547,13 @@ function accountWeightBlock(slots: Slots): string | null {
   return slots.weight.configured === null || slots.weight.configured === 0
     ? `weight ${slots.weight.configured ?? "unreadable"}: ${slots.weight.reason}`
     : null;
+}
+
+/** A zero cap closes even a slot already reserved by this account. */
+function zeroCapBlock(slots: Slots): string | null {
+  if (slots.account.maxPerAccount !== 0) return null;
+  const source = slots.account.maxPerAccountSource;
+  return `${slots.account.name}: max_per_account is 0${source === undefined ? "" : ` (from ${source})`}`;
 }
 
 /** Whether an account still satisfies the local conditions on its reserved launch. */
@@ -573,6 +580,8 @@ export function replaySlotBlock(
   if (refused !== null) return `${slots.account.name}: ${refused}`;
   const weightBlock = accountWeightBlock(slots);
   if (weightBlock !== null) return `${slots.account.name}: ${weightBlock}`;
+  const zeroCap = zeroCapBlock(slots);
+  if (zeroCap !== null) return zeroCap;
   if (
     harnessNamed(record.vendor)?.capabilities.bypassOptIn === true &&
     !codex.on
@@ -598,7 +607,10 @@ function closed(slots: Slots, launch: LaunchKind): string | null {
   if (slots.wall !== null) return `walled until ${slots.wall.resetAt}`;
   const capped = capRefusal(slots.spend);
   if (capped !== null) return capped;
-  return slots.held >= slots.account.maxPerAccount ? "full" : null;
+  return (
+    zeroCapBlock(slots) ??
+    (slots.held >= slots.account.maxPerAccount ? "full" : null)
+  );
 }
 
 /** A slot can clear this wait only if it is the reason an eligible account is closed. */
@@ -754,6 +766,8 @@ export function admitTakeover(
   const closedSlot = takenSlotBlock(slots);
   if (closedSlot !== null) return { waits: closedSlot };
   // A record that no longer holds its slot gave it back: the takeover needs a free one.
+  const zeroCap = zeroCapBlock(slots);
+  if (zeroCap !== null) return { waits: zeroCap };
   if (!holds(replaced.state) && slots.held >= slots.account.maxPerAccount)
     return {
       waits: `no free slot on ${describeSlots([slots], launch)}`,
@@ -789,6 +803,8 @@ export function admitHostDriverTakeover(
   if (refusal !== null) return { waits: `${slots.account.name}: ${refusal}` };
   const closedSlot = takenSlotBlock(slots);
   if (closedSlot !== null) return { waits: closedSlot };
+  const zeroCap = zeroCapBlock(slots);
+  if (zeroCap !== null) return { waits: zeroCap };
   return { admitted: slots };
 }
 
