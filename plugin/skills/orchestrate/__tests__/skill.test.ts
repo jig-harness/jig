@@ -120,6 +120,9 @@ describe("orchestrate's contract", () => {
     expect(step).toContain(launch);
     expect(step.indexOf(reserve)).toBeLessThan(step.indexOf(launch));
     expect(step).toContain("repository-qualified station address");
+    expect(step).toContain(
+      "Before every send, including another check in the same coordinator session",
+    );
     expect(step).toContain("use the head only for a drive");
     expect(step).toContain("an unresolved pending entry counts as a recovery");
     expect(step).toContain(

@@ -255,8 +255,9 @@ and no wider. Under the grant, send each recovery through `/jig:operator` in
 a fresh session whose brief quotes the grant and its date, names the address
 and the recovery, and asks for the dry run and the send's result back.
 
-1. Check the journal for the repository-qualified station address. To match
-   attempts, use the head only for a drive.
+1. Before every send, including another check in the same coordinator
+   session, check the journal for the repository-qualified station address.
+   To match attempts, use the head only for a drive.
    A drive already re-armed under the grant that stopped again on the same
    head is no longer transient. A pickup or follow-up address already recovered
    under the grant that raises its need again also goes to the person.

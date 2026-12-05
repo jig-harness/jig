@@ -439,7 +439,8 @@ fields named here from its `value.line`. The recoveries:
 
 Run the dry run, and send only when the dry run shows exactly that
 recovery: the address and the verb the brief names. A `rearm` is a label
-command and shows no decision. For the other two, match the dry run's
+command and shows no decision; send it by repeating the dry-run command
+without `--dry-run`. For the other two, match the dry run's
 `decision` row to the `digest` of the entry in that need's `decisions`
 whose `answer.address` and `key` match the dry run's address and answer
 key. That entry must have `answer.framedBy` set to `dispatcher`. The dry

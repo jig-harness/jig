@@ -368,6 +368,7 @@ describe("its rules for sending", () => {
     expect(text).toContain("have `answer.framedBy` set to `dispatcher`");
     expect(text).toContain("to the `digest` of the entry");
     expect(text).toContain("A `rearm` is a label command");
+    expect(text).toContain("repeating the dry-run command without `--dry-run`");
     for (const id of ["release", "rerun"] as const)
       expect(text).toContain(`--choose '${STATION_OPTIONS[id].name}'`);
   });
