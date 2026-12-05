@@ -3,7 +3,7 @@
 **What problem this solves.** Several machines that dispatch the same
 repositories each read the forge and the tracker for themselves, and none
 sees what the others are doing. The [hub](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md) is an optional
-service they enroll in. It receives each host's reports for a shared view
+service they [enroll in](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md#hub-enrollment). It receives each host's reports for a shared view
 of their work. Each host can dispatch directly when its hub is unavailable.
 The design is
 [design/control-plane.md](https://github.com/jig-harness/jig/blob/main/design/control-plane.md).
@@ -59,6 +59,16 @@ answer of `304 Not Modified` costs no request of the primary rate limit):
 | Repository | `slug` and `defaultBranch`; `openPulls`; `openIssues`, its open GitHub issues, pull requests left out (null when its open issues and open pull requests together pass 300, since GitHub's issue listing counts both); `recentMerges`, the ones merged in the closed-work retention (7 days) among the 100 closed pull requests updated last; either is null when its listing fails for a reason other than a rate limit or a refused credential, and the rest of the read stands | 1 for the repository, 1 per 100 open pull requests, 1 per 100 open issues and pull requests together (at most 3), 1 for the closed pull requests | 0 |
 | Pull request | Its header (title, state, head, draft, mergeability, null while GitHub computes it, with the head it was computed for, merge and its time, creation and update time, link, author, body, base branch and head, head branch and repository), `labels`, each check run (with its link and suite), status (with its link) and review, each conversation comment (`comment:<id>`: author, the author's association, body, times, link), which carry the drive ledgers and follow-up markers, and its details: each review thread with whether it is resolved, its thread inventory, and the issues it closes (`closing`); `commentsHeld` is false for one with more comments than its 500 facts hold, and then none are kept, not even from a comment's webhook | 1 for the header, 1 per 100 of each of check runs, labels, statuses, reviews and conversation comments; for an active one also 1 per 100 review comments | 1 per 50 review threads for its details, read on every read of an active one, and of another one when the copy holds no thread inventory yet or a REST resource moved; 0 otherwise |
 | GitHub issue | Title, state, body, creation time, `labels` and `assignees`; a transferred one is closed | 1 | 0 |
+
+A pull request that exceeds the fact cap or either page cap keeps its header
+and a `pullReadIncomplete` reason. The dispatcher then reads on the forge.
+A delivery or head change that marks the pull request, or the hourly sweep,
+can clear the hold with a complete read. The cap is 100 requests per REST
+listing and 100 requests for review threads. Each REST request costs zero
+GraphQL points. A review thread page costs one request and one GraphQL point,
+including the first page with closing references. A fixed cap ends the read
+without any additional request. Marked reads whose upstream request times out
+back off per target.
 
 The configuration file on the default branch is not kept: reading a file
 needs the Contents permission, which the App is never given, so a host
@@ -143,9 +153,9 @@ When nothing moved, the hub holds the call for `holdMs` (at most 55,000,
 the default), then answers with no change and the same cursor. Give the
 call a deadline of 60 seconds. A host holds at most 32 calls at once, one
 for its scope and one per running drive pass; the next is refused with 429
-and `too-many-held-calls`. The watch credential the host received at
+and `too-many-held-calls`. The [watch credential](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md#watch-credential) the host received at
 enrollment may also call `changes`, within the host's scope, but holds at
-most 31 of the 32: one is kept for the host's own credential, so its scope
+most 31 of the 32: one is kept for the [host credential](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md#host-credential), so its scope
 call always fits beside 31 drive passes. Every other call refuses the watch
 credential. A call whose client disconnects frees its place at once.
 Answers are signed like every other host-protocol answer.
@@ -172,7 +182,7 @@ release is never sent one.
 ## Enrolling a dispatcher
 
 On the hub, run `jig hub status` as its OS user and give the joining
-operator the displayed fingerprint over a trusted channel. The dispatcher
+operator the displayed [hub identity fingerprint](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md#pinned-hub-identity) over a trusted channel. The dispatcher
 host runs `jig hub join https://hub.example.net --fingerprint FINGERPRINT`.
 For a remote host, set up a private HTTPS front that forwards `/v1/`
 to the process adapter's loopback HTTP listener. Keep that front
@@ -188,7 +198,7 @@ calling address and requested scope, then enter the fingerprint displayed
 on the joining host to approve it.
 The approval grants the displayed repositories and tracker queues and is
 recorded in the audit trail. The waiting host receives its credentials,
-then saves the pinned address in its machine file.
+then saves the hub address and verified fingerprint in its machine file.
 
 `jig hub status` lists the host ID and its scope. Pass that ID to
 `jig hub revoke HOST` on the hub to end the host's access.
@@ -493,12 +503,13 @@ database directory. Keep a copy off the hub in storage accessible only to
 its operator. The backup holds the private identity key and credential
 hashes. The settings file is backed up separately, encrypted.
 
-Copied report bodies expire 30 days after their last accepted revision,
-including active copies whose bodies have stayed the same. A host's
-previous incarnation expires after 7 days when its replacement begins
-reporting. The hub keeps each active incarnation's last revision numbers
-so late requests still get the right replay decision. A restored hub
-requests a replay of retained records.
+Tick receipts expire 7 days after the hub accepted them. Other copied
+report bodies expire 30 days after their last accepted revision, including
+active copies whose bodies have stayed the same. A host's previous
+incarnation's report rows expire 7 days after its replacement begins
+reporting. The hub keeps each incarnation's acknowledgement and the
+latest revisions of other active records for replay handling. A restored
+hub requests a replay of retained records.
 
 ## Rotation
 

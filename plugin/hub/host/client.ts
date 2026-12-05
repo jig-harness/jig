@@ -11,6 +11,7 @@ import {
   sendServiceHttp,
   serviceOrigin,
 } from "../../shared/outbound/http.ts";
+import { currentMs } from "../../shared/time.ts";
 import { CHANGES_DEADLINE_MS } from "../core/change-request.ts";
 import {
   KEY_HEADER,
@@ -117,6 +118,22 @@ function refusalCode(body: unknown): string | undefined {
     : undefined;
 }
 
+/**
+ * The retry time a signed refusal body names, whole milliseconds from now;
+ * `undefined` when it names none. The signature covers the body, so this is
+ * the one retry time the transport trusts — the `Retry-After` header is not
+ * signed and never reaches a failure.
+ */
+function refusalRetryMs(body: unknown): number | undefined {
+  if (!isMapping(body) || !isMapping(body.error)) return undefined;
+  const retryMs = body.error.retryMs;
+  return typeof retryMs === "number" &&
+    Number.isSafeInteger(retryMs) &&
+    retryMs >= 0
+    ? retryMs
+    : undefined;
+}
+
 function httpRequest(
   url: URL,
   nonce: string,
@@ -192,6 +209,7 @@ export async function callHub<T>(
       "the hub request must carry JSON of at most 1 MiB",
     );
   let protocolCode: string | undefined;
+  let retryMs: number | undefined;
   const answer = await sendServiceHttp(
     httpRequest(
       new URL(`/v1/${call}`, origin.value),
@@ -207,12 +225,27 @@ export async function callHub<T>(
         nonce,
         target.fingerprint,
       );
-      if (verified.ok && !response.ok)
+      if (verified.ok && !response.ok) {
         protocolCode = refusalCode(verified.value.body);
+        retryMs = refusalRetryMs(verified.value.body);
+      }
       return verified;
     },
   );
-  return answer.ok || protocolCode === undefined
-    ? answer
-    : { ok: false, failure: { ...answer.failure, protocolCode } };
+  if (answer.ok || protocolCode === undefined) return answer;
+  return {
+    ok: false,
+    failure: {
+      ...answer.failure,
+      protocolCode,
+      // The signed retry time outlasts the transport's own fallback: the
+      // wait rests to the later of the two.
+      ...(retryMs === undefined
+        ? {}
+        : {
+            retryAfterMs: retryMs,
+            until: Math.max(answer.failure.until ?? 0, currentMs() + retryMs),
+          }),
+    },
+  };
 }

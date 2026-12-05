@@ -412,9 +412,54 @@ function addTickLocked(receipt: TickReceipt, sweep: boolean): Outcome<void> {
   );
 }
 
-/** The line with the host's load the tick read, when it read one. */
-function withLoad(line: LineSnapshot, receipt: TickReceipt): LineSnapshot {
-  return receipt.load === undefined ? line : { ...line, load: receipt.load };
+/** Explain the local settings that shaped this tick's reported decisions. */
+function withSettingReasons(
+  line: LineSnapshot,
+  receipt: TickReceipt,
+  machine: MachineConfig,
+): LineSnapshot {
+  const priorities = line.localSources?.["priorities.enforce"];
+  const withPriorities =
+    priorities === undefined
+      ? line
+      : {
+          ...line,
+          prioritiesEnforceReason: `priorities.enforce from ${priorities}`,
+        };
+  const load = receipt.load;
+  if (load === undefined) return withPriorities;
+  const localSources = { ...withPriorities.localSources };
+  for (const key of ["load.enforce", "load.load_per_core"])
+    delete localSources[key];
+  for (const [key, source] of Object.entries(machine.localSources ?? {}))
+    if (key === "load.enforce" || key === "load.load_per_core")
+      localSources[key] = source;
+  const { localSources: _previousSources, ...withoutPreviousSources } =
+    withPriorities;
+  // A partial tick can keep the earlier machine snapshot and still report its own load.
+  const threshold = machine.localSources?.["load.load_per_core"];
+  const enforce = machine.localSources?.["load.enforce"];
+  return {
+    ...withoutPreviousSources,
+    ...(Object.keys(localSources).length === 0 ? {} : { localSources }),
+    load: {
+      ...load,
+      ...(enforce === undefined
+        ? {}
+        : { enforceReason: `load.enforce from ${enforce}` }),
+      gauges:
+        threshold === undefined
+          ? load.gauges
+          : load.gauges.map((gauge) =>
+              gauge.gauge === "processors"
+                ? {
+                    ...gauge,
+                    line: `${gauge.line} (load.load_per_core from ${threshold})`,
+                  }
+                : gauge,
+            ),
+    },
+  };
 }
 
 /** Keep a partial or failed tick in history, preserving the last complete snapshot. */
@@ -654,7 +699,7 @@ function writeKept(
         before ?? {},
       );
       writeWithParks(
-        withLoad({ ...line, ticks }, receipt),
+        withSettingReasons({ ...line, ticks }, receipt, machine),
         parked,
         receiptText ?? receiptJson(receipt),
         before?.needs ?? null,

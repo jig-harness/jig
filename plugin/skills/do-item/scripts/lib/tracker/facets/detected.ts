@@ -243,7 +243,7 @@ export function defaultedTracker(inputs: DefaultInputs): Tracker {
     ...(base.unassignedIssues === undefined
       ? {}
       : {
-          async unassignedIssues(states, options) {
+          async unassignedIssues(states, options, query) {
             const s = await settle(readSignal(options));
             refuseBlocked(s);
             const read = s.tracker.unassignedIssues;
@@ -252,7 +252,7 @@ export function defaultedTracker(inputs: DefaultInputs): Tracker {
                 "invalid",
                 "this issue service reads no ready pool",
               );
-            return read(states, options);
+            return read(states, options, query);
           },
         }),
     ledger: (query, onPage) => on((t) => t.ledger(query, onPage), ["priority"]),

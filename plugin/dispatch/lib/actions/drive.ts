@@ -80,6 +80,7 @@ import { rearmTrack } from "./rearm-track.ts";
 import { clearRearmRequest } from "../rearm-waits.ts";
 import { currentIso } from "../../../shared/time.ts";
 import { originalTree } from "./rearm-worktree.ts";
+import { initialArmRequest } from "../unarmed-facts.ts";
 
 export type { ApplyState } from "./launch.ts";
 /** A fresh read of one pull request's drive, whether a person's `hold` label is on it, and how a launch claims it where another host reads it. */
@@ -375,7 +376,7 @@ async function replayOriginalTree(
 ): ReturnType<typeof originalTree> {
   if (
     record.redrive?.uncleanTree === true ||
-    record.rearmLabel != null ||
+    (record.rearmLabel != null && !initialArmRequest(record.facts)) ||
     (record.stewardDecision !== undefined &&
       record.redrive?.mechanicalStop !== "ci-repair")
   ) {
@@ -757,7 +758,8 @@ async function admitAndOpen(
       sessions,
       named,
       action.redrive?.tree?.actor,
-      action.redrive?.uncleanTree === true || pr.evidence.rearm === true
+      action.redrive?.uncleanTree === true ||
+        (pr.evidence.rearm === true && pr.class !== "unarmed")
         ? String(pr.evidence.driverActor)
         : null,
       String(pr.evidence.driverClone),

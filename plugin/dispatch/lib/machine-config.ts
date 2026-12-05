@@ -135,6 +135,7 @@ import {
   path,
 } from "./machine-values.ts";
 import { machineAccounts } from "./machine-accounts.ts";
+import { mergeMachineLocal } from "./machine-local.ts";
 import {
   type CredentialSettings,
   credentialSettings,
@@ -180,6 +181,8 @@ export interface MachineAccount {
   identity: string;
   /** Sessions the dispatcher may hold on it at once. */
   maxPerAccount: number;
+  /** The local file that supplied the cap, when it overrode the base. */
+  maxPerAccountSource?: string;
   /** The launching stages it serves (`account-stages.ts`); absent, every one. */
   stages?: ServedStage[];
   /** A provider account's fields (`kind: provider`); absent for a subscription account, whose vendor is its provider. */
@@ -214,6 +217,8 @@ export interface MachineConfig {
   process?: ProcessSettings;
   steward?: StewardSettings;
   path: string;
+  /** Local overrides by setting path, with the file each came from. */
+  localSources?: Record<string, string>;
   /** The hub identity this host enrolled with, pinned by its public-key fingerprint. */
   hub?: MachineHub;
   /** People authorized by this host, never by a repository overlay. */
@@ -911,17 +916,36 @@ export function readMachineConfig(
       error,
     );
   }
-  return parseMachineConfigText(raw, file);
+  const decoded = readMachineYaml(raw, file);
+  if (!decoded.ok) return decoded;
+  // An overlay can replace individual fields, but it must not make an
+  // otherwise invalid shared machine file acceptable.
+  const baseConfig = parseMachineConfig(decoded.value, file);
+  if (!baseConfig.ok) return invalid(`${file}: ${baseConfig.failure.reason}`);
+  const merged = mergeMachineLocal(decoded.value, file);
+  if (!merged.ok) return merged;
+  const config = parseMachineConfig(merged.value.values, file);
+  if (!config.ok) return invalid(`${file}: ${config.failure.reason}`);
+  const sources = merged.value.sources;
+  const accounts = config.value.accounts.map((account) => {
+    const source = sources[`accounts.${account.name}.max_per_account`];
+    return source === undefined
+      ? account
+      : { ...account, maxPerAccountSource: source };
+  });
+  return ok({
+    ...config.value,
+    accounts,
+    ...(Object.keys(sources).length ? { localSources: sources } : {}),
+  });
 }
 
-/** The machine file's text, already read, parsed and validated; `file` names it in reasons. */
-export function parseMachineConfigText(
+function readMachineYaml(
   raw: string,
   file: string,
-): Outcome<MachineConfig, MachineConfigCode> {
-  let values: unknown;
+): Outcome<unknown, "unreadable"> {
   try {
-    values = load(raw);
+    return ok(load(raw));
   } catch (error) {
     return failed(
       "unreadable",
@@ -929,7 +953,16 @@ export function parseMachineConfigText(
       error,
     );
   }
-  const config = parseMachineConfig(values, file);
+}
+
+/** The machine file's text, already read, parsed and validated; `file` names it in reasons. */
+export function parseMachineConfigText(
+  raw: string,
+  file: string,
+): Outcome<MachineConfig, MachineConfigCode> {
+  const values = readMachineYaml(raw, file);
+  if (!values.ok) return values;
+  const config = parseMachineConfig(values.value, file);
   if (!config.ok) return invalid(`${file}: ${config.failure.reason}`);
   return config;
 }
