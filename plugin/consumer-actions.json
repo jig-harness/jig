@@ -2,7 +2,7 @@
   "$comment": "Derived from the changelog's released sections by the changelog skill (consumer-actions-record.ts); the release step rewrites it, so never edit it by hand.",
   "schema": 1,
   "latestRelease": {
-    "version": "0.367.1",
+    "version": "0.367.2",
     "date": "2026-12-05"
   },
   "releases": [
@@ -642,6 +642,20 @@
           "levels": ["machine"],
           "description": "When an initial drive attempt leaves an open pull request without a drive ledger, `jig ask` shows why automatic arming is held at the current head. After fixing the launch problem, an operator can use `jig send … rearm` to request one new attempt at that head. The retry refuses an unreadable or uncertain local drive lock, and a reservation cancelled before launch does not consume it.",
           "instruction": "Before using recovery on a repository dispatched by several hosts, update Jig on each of them. An older dispatcher can remove the retry request before an updated host acts on it.",
+          "hints": []
+        }
+      ],
+      "retracts": []
+    },
+    {
+      "version": "0.367.2",
+      "actions": [
+        {
+          "id": "0.367.2#25f8291b",
+          "strength": "required",
+          "levels": ["machine"],
+          "description": "Check the Claude Code and Codex account settings before admitting a provider account that relies on its harness's default endpoint. Hold the account when its configured route cannot be verified against the provider's approved hosts.",
+          "instruction": "When a provider account no longer starts, correct or remove the unapproved endpoint in its settings, or add the intended host to `provider_hosts`.",
           "hints": []
         }
       ],
