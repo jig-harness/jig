@@ -47,7 +47,15 @@ pull requests the hub sees as active. The dispatcher checks the timestamps
 against its own view of which drives may run or be armed.
 
 The answer gives `targets` in the same order, with `null` for an
-unavailable copy. Each copy carries its last authoritative confirmation
+unavailable copy. The signed JSON body fits within 1 MiB of UTF-8. A
+`"deferred"` slot asks the dispatcher to request that target in another
+page. An `"oversized"` slot means the copy cannot fit on its own. For open
+pull requests, the dispatcher reads those slots individually on the forge.
+Each continuation costs one hub request and zero host GraphQL points. Each
+individual pull request fallback uses one GraphQL request and reports the
+forge's point cost. Its comments use the tick's existing comment reader.
+
+Each copy carries its last authoritative confirmation
 time. A failed refresh includes a `failures` entry with its target index
 and failure code. A target with a refresh already in flight, or whose
 refresh runs out of time, returns its retained copy with an `unreachable`

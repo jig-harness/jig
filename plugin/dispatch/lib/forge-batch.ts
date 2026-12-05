@@ -88,6 +88,15 @@ const COMMENTS = `comments(first: ${ITEMS}) {
           nodes { databaseId fullDatabaseId url createdAt updatedAt authorAssociation body author { __typename login } }
         }`;
 
+/** Fields shared by the open listing and a pull request read on its own. */
+const PULL_FIELDS = `number url title body headRefName isCrossRepository createdAt headRefOid baseRefName baseRefOid mergeable isDraft updatedAt
+        author { __typename login }
+        labels(first: ${ITEMS}) { pageInfo { hasNextPage } nodes { name } }
+        baseRef { target { oid } }
+        headRef { target { ... on Commit { statusCheckRollup { contexts(first: ${ITEMS}) { pageInfo { hasNextPage } nodes { __typename ... on CheckRun { name detailsUrl conclusion } ... on StatusContext { context targetUrl state } } } } } } }
+        reviewThreads(first: ${ITEMS}) { pageInfo { hasNextPage } nodes { isResolved } }
+        closingIssuesReferences(first: ${CLOSING}) { pageInfo { hasNextPage } nodes { number repository { nameWithOwner } } }`;
+
 // A full page is bounded at 25,050 connection nodes:
 // PAGE * (1 + 4 * ITEMS + CLOSING), including the pull requests.
 // The state page omits the comments connection and fits the same bound.
@@ -102,13 +111,7 @@ function repositoryQuery(mode: RepositoryReadMode): string {
     pullRequests(states: OPEN, first: $first, after: $after, orderBy: {field: CREATED_AT, direction: DESC}) {
       pageInfo { hasNextPage endCursor }
       nodes {
-        number url title body headRefName isCrossRepository createdAt headRefOid baseRefName baseRefOid mergeable isDraft updatedAt
-        author { __typename login }
-        labels(first: ${ITEMS}) { pageInfo { hasNextPage } nodes { name } }
-        baseRef { target { oid } }
-        headRef { target { ... on Commit { statusCheckRollup { contexts(first: ${ITEMS}) { pageInfo { hasNextPage } nodes { __typename ... on CheckRun { name detailsUrl conclusion } ... on StatusContext { context targetUrl state } } } } } } }
-        reviewThreads(first: ${ITEMS}) { pageInfo { hasNextPage } nodes { isResolved } }
-        closingIssuesReferences(first: ${CLOSING}) { pageInfo { hasNextPage } nodes { number repository { nameWithOwner } } }
+        ${PULL_FIELDS}
         ${mode === "full" ? COMMENTS : ""}
       }
     }
@@ -127,7 +130,7 @@ export interface CommentsRead {
   pages: number;
   /** The forge's points the pages cost, as the forge counts them. */
   cost: number;
-  /** `hub` where the hub's copy answered instead of the forge (`hub-forge.ts`): no page was asked. */
+  /** `hub` when the listing came from the hub, with any oversized copies read separately. */
   source?: "hub";
 }
 
@@ -161,6 +164,57 @@ type Asked<T> = Outcome<T, "unreadable" | "too-costly">;
 export interface PageSizes {
   get(key: string): unknown;
   set(key: string, size: KeptSize): void;
+}
+
+// One pull request and 3 * ITEMS + CLOSING connection nodes.
+const ONE_OPEN_PULL = `query DispatchOpenPull($owner: String!, $name: String!, $number: Int!) {
+  rateLimit { cost remaining }
+  repository(owner: $owner, name: $name) {
+    pullRequest(number: $number) { state ${PULL_FIELDS} }
+  }
+}`;
+
+/** One governed GraphQL request, with its point cost returned by rateLimit. */
+export async function readOpenPull(
+  slug: string,
+  pull: number,
+  bound?: TickBound,
+): Promise<Read<{ node: Record<string, unknown> | null; cost: number }>> {
+  const [owner, name] = slug.split("/");
+  const answer = await heldAsk(
+    () =>
+      graphql(
+        [
+          "-f",
+          `query=${ONE_OPEN_PULL}`,
+          "-f",
+          `owner=${owner}`,
+          "-f",
+          `name=${name}`,
+          "-F",
+          `number=${pull}`,
+        ],
+        undefined,
+        slug,
+      ),
+    bound,
+    "the oversized pull request was asked",
+  )();
+  if (!answer.ok) {
+    const carried = outboundOf(answer.failure);
+    return carried === null
+      ? partial(answer.failure.reason)
+      : failedBy("unreadable", carried);
+  }
+  const raw = field(answer.value, "data", "repository", "pullRequest");
+  const cost = field(answer.value, "data", "rateLimit", "cost");
+  if (typeof cost !== "number" || field(raw, "number") !== pull)
+    return partial(`the forge did not answer PR #${pull}`);
+  const state = field(raw, "state");
+  if (state === "CLOSED" || state === "MERGED") return ok({ node: null, cost });
+  if (state !== "OPEN") return partial(`PR #${pull}'s state did not read`);
+  const node = listedPullRequest(raw);
+  return node.ok ? ok({ node: node.value, cost }) : node;
 }
 
 /** One page of the repository's query in the checkout at `path`, `size` pull requests after the cursor `after`. */

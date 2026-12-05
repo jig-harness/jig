@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ok } from "../../../shared/outcome.ts";
 import { fakePorts } from "../../core/__tests__/fake-ports.ts";
+import { MAX_HOST_BODY_BYTES } from "../../core/host-read-size.ts";
 import type { Authorized } from "../../core/host-operations.ts";
 import { takeInFlightRead } from "../../core/operations.ts";
 import {
@@ -91,6 +92,58 @@ async function saveStalePull(
   expect(saved.ok).toBe(true);
   return at;
 }
+
+test("a host read defers copies that fit alone and marks copies that cannot", async () => {
+  const { ports, context, close } = fixture();
+  try {
+    const at = ports.clock.now();
+    const pulls = [1, 2, 3];
+    const saved = await ports.storage.run(
+      context,
+      repositoryPartition(REPO),
+      writeWorld,
+      {
+        writes: pulls.map((pull) => ({
+          target: `pull:${pull}`,
+          kind: "pull" as const,
+          facts: [
+            {
+              fact: "payload",
+              value: "🌊".repeat(pull === 3 ? 270_000 : 150_000),
+              version: at,
+            },
+          ],
+        })),
+        read: { at, swept: false },
+        now: at,
+        applied: [],
+      },
+    );
+    expect(saved.ok).toBe(true);
+    const read = hostWorldReader(
+      ports,
+      upstream(async () => {
+        throw new Error("fresh copies should not refresh");
+      }),
+    );
+    const answer = await read(context, host("a"), {
+      targets: pulls.map((pull) => ({ ...TARGET, pull })),
+      notOlderThan: at,
+    });
+    expect(answer.ok).toBe(true);
+    if (!answer.ok) return;
+    expect(Buffer.byteLength(answer.value.body)).toBeLessThanOrEqual(
+      MAX_HOST_BODY_BYTES,
+    );
+    expect(JSON.parse(answer.value.body).targets).toEqual([
+      expect.objectContaining({ target: "pull:1" }),
+      "deferred",
+      "oversized",
+    ]);
+  } finally {
+    close();
+  }
+});
 
 test("a host reads the stale copy while the worker holds its refresh lease", async () => {
   const { ports, context, close } = fixture();

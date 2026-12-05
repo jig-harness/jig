@@ -250,6 +250,69 @@ describe("an enrolled tick's forge part", () => {
     ).toEqual([]);
   }, 120_000);
 
+  it("reads 50 pull requests in byte-bounded hub pages without a forge listing", async () => {
+    const { receipt, hub, calls } = await hubTick(
+      (copy) => {
+        for (const [key, pull] of copy)
+          if (key.startsWith("pull:"))
+            pull.facts.large = {
+              value: "🌊".repeat(7_000),
+              confirmedAt: pull.confirmedAt,
+            };
+        return fromCopy(copy);
+      },
+      (w) =>
+        w.setPrs(
+          "open",
+          Array.from({ length: 50 }, (_, index) => fullPr(index + 7)),
+        ),
+    );
+    const pages = hub.reads.filter((targets) => targets[0]?.kind === "pull");
+    expect(pages[0]).toHaveLength(50);
+    expect(pages.length).toBeGreaterThan(1);
+    expect(hub.answerBytes.every((size) => size <= 1_048_576)).toBe(true);
+    expect(receipt.hub).toBeUndefined();
+    const forge = receipt.repos[0]?.records.find(
+      (record) => record.record === "forge" && record.ok,
+    );
+    expect(forge?.detail).toContain(
+      "50 open pull request(s) (from the hub's copy",
+    );
+    expect(
+      calls.filter(
+        (call) =>
+          [...FORGE_PART, "DispatchOpenPull", "DispatchComments"].some((part) =>
+            call.includes(part),
+          ) || /issues\/(?!5\/)[0-9]+\/comments/.test(call),
+      ),
+    ).toEqual([]);
+  }, 120_000);
+
+  it("reads only the oversized pull request on the forge", async () => {
+    const direct = await directOutcome();
+    const { receipt, calls, hub } = await hubTick((copy) => {
+      const oversized = copy.get("pull:8");
+      if (oversized === undefined) throw new Error("fixture has no PR #8");
+      oversized.facts.large = {
+        value: "🌊".repeat(270_000),
+        confirmedAt: oversized.confirmedAt,
+      };
+      return fromCopy(copy);
+    });
+    expect(hub.answerBytes.every((size) => size <= 1_048_576)).toBe(true);
+    expect(receipt.hub).toBeUndefined();
+    expect(outcome(receipt)).toEqual(direct);
+    expect(calls.filter((call) => call.includes("DispatchOpenPull"))).toEqual([
+      expect.stringContaining("number=8"),
+    ]);
+    expect(calls.some((call) => call.includes("DispatchRepository"))).toBe(
+      false,
+    );
+    expect(calls.some((call) => call.includes("issues/7/comments"))).toBe(
+      false,
+    );
+  }, 120_000);
+
   it("plans the same when the hub stops answering after the repository's read, and notes it", async () => {
     const direct = await directOutcome();
     const { receipt, calls } = await hubTick(

@@ -112,7 +112,7 @@ const repoLabels = () => (fs.existsSync(F + "/labels-repo.json") ? JSON.parse(fs
   .map((l) => (typeof l === "string" ? { name: l, description: "", color: "ededed" } : l));
 const release = require(${JSON.stringify(RELEASE_FAKE)}).releaseForgeAnswer(F, args);
 if (release !== undefined) out(release);
-if (args[0] === "api" && args[1] === "graphql" && args.some((a) => a.includes("query DispatchRepository"))) {
+if (args[0] === "api" && args[1] === "graphql" && args.some((a) => a.includes("query DispatchRepository") || a.includes("query DispatchOpenPull"))) {
   const answer = require(${JSON.stringify(QUERY_FAKE)}).repositoryQuery(F, args, process.cwd());
   if (answer === null) { process.stderr.write("gh: HTTP 422\\n"); process.exit(1); }
   out(answer);

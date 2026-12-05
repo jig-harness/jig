@@ -4,7 +4,7 @@ import {
   type FailureClass,
   type OutboundFailure,
 } from "../../shared/outbound/failure.ts";
-import { hostJson } from "./host-enrollment.ts";
+import { packHostRead } from "./host-read-size.ts";
 import type { Authorized } from "./host-operations.ts";
 import { asObject, scopeCovers } from "./host-wire.ts";
 import { readInFlightRead } from "./operations.ts";
@@ -153,13 +153,14 @@ function readResponse(
     targets.push(copy);
     if (resetAt !== undefined) resets.push(resetAt);
   }
-  return ok(
-    hostJson({
-      targets,
+  return ok({
+    status: 200,
+    headers: { "content-type": "application/json" },
+    body: packHostRead(targets, {
       ...(failures.length === 0 ? {} : { failures }),
       ...(resets.length === 0 ? {} : { resetAt: Math.max(...resets) }),
     }),
-  );
+  });
 }
 
 async function readQueue(

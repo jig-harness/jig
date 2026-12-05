@@ -1,3 +1,4 @@
+import { MAX_HOST_BODY_BYTES } from "../core/host-read-size.ts";
 /** The sole host transport for the hub. Trust an answer only after checking its key and request nonce. */
 import { Buffer } from "node:buffer";
 import { createHash, createPublicKey, randomBytes, verify } from "node:crypto";
@@ -40,7 +41,6 @@ type HubCallResult<T> =
   | { ok: true; value: { body: T; fingerprint: string } }
   | { ok: false; failure: OutboundFailure & { protocolCode?: string } };
 
-const MAX_BODY_BYTES = 1_048_576;
 const CALL_DEADLINE_MS = 2_000;
 
 /** A call that the hub may hold has a longer ceiling than the others: `changes` waits for something to move. */
@@ -56,7 +56,7 @@ export function hubOrigin(raw: string): Outcome<URL, "invalid"> {
   return serviceOrigin(raw);
 }
 
-async function boundedBody(response: Response): Promise<string | null> {
+async function boundedBody(response: Response): Promise<string | number> {
   const reader = response.body?.getReader();
   if (reader === undefined) return "";
   const chunks: Uint8Array[] = [];
@@ -70,9 +70,9 @@ async function boundedBody(response: Response): Promise<string | null> {
           ignoreBOM: true,
         }).decode(Buffer.concat(chunks, size));
       size += value.byteLength;
-      if (size > MAX_BODY_BYTES) {
+      if (size > MAX_HOST_BODY_BYTES) {
         void reader.cancel().catch(() => undefined);
-        return null;
+        return size;
       }
       chunks.push(value);
     }
@@ -175,7 +175,11 @@ async function verifiedBody<T>(
   pin: string | undefined,
 ): Promise<HubCallResult<T>> {
   const raw = await boundedBody(response);
-  if (raw === null) return failed("too-costly", "the hub answer exceeds 1 MiB");
+  if (typeof raw === "number")
+    return failed(
+      "too-costly",
+      `the hub answer exceeds 1 MiB (read at least ${raw} bytes)`,
+    );
   const fingerprint = signedBy(response, nonce, raw, pin);
   if (fingerprint === null)
     return failed(
@@ -210,7 +214,7 @@ export async function callHub<T>(
     return failed("invalid", "invalid hub fingerprint");
   const nonce = randomBytes(24).toString("base64url");
   const payload = JSON.stringify(body);
-  if (payload === undefined || Buffer.byteLength(payload) > MAX_BODY_BYTES)
+  if (payload === undefined || Buffer.byteLength(payload) > MAX_HOST_BODY_BYTES)
     return failed(
       "too-costly",
       "the hub request must carry JSON of at most 1 MiB",

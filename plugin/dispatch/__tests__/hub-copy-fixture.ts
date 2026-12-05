@@ -12,6 +12,7 @@ import { createHash, generateKeyPairSync, sign } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts";
+import { packHostRead } from "../../hub/core/host-read-size.ts";
 import { currentMs } from "../../shared/time.ts";
 import {
   KEY_HEADER,
@@ -310,8 +311,8 @@ export function signedHub(answer: ReadAnswer, repositories = [SLUG]) {
   const fingerprint = createHash("sha256").update(key).digest("hex");
   const requests: string[] = [];
   const reads: ReadTarget[][] = [];
-  const signed = (request: Request, status: number, value: unknown) => {
-    const body = JSON.stringify(value);
+  const answerBytes: number[] = [];
+  const signed = (request: Request, status: number, body: string) => {
     const nonce = request.headers.get(NONCE_HEADER) ?? "";
     return new Response(body, {
       status,
@@ -332,32 +333,46 @@ export function signedHub(answer: ReadAnswer, repositories = [SLUG]) {
       const path = new URL(request.url).pathname;
       requests.push(path);
       if (path === "/v1/hello")
-        return signed(request, 200, {
-          repositories,
-          capabilities: ["report-v1", "read-v1"],
-          knownIncarnation: false,
-          acknowledgement: 0,
-        });
+        return signed(
+          request,
+          200,
+          JSON.stringify({
+            repositories,
+            capabilities: ["report-v1", "read-v1"],
+            knownIncarnation: false,
+            acknowledgement: 0,
+          }),
+        );
       if (path === "/v1/read") {
         const body = (await request.json()) as {
           targets: ReadTarget[];
         };
         reads.push(body.targets);
         const targets = await answer(body.targets);
+        const wire = packHostRead(targets ?? []);
+        answerBytes.push(Buffer.byteLength(wire));
         return targets === null
-          ? signed(request, 503, {
-              error: { code: "unavailable", reason: "the hub is stopping" },
-            })
-          : signed(request, 200, { targets });
+          ? signed(
+              request,
+              503,
+              JSON.stringify({
+                error: { code: "unavailable", reason: "the hub is stopping" },
+              }),
+            )
+          : signed(request, 200, wire);
       }
       // A report is acknowledged up to its last record.
       const page = (await request.json()) as {
         records?: { revision: number }[];
       };
-      return signed(request, 200, {
-        acknowledgement: page.records?.at(-1)?.revision ?? 0,
-      });
+      return signed(
+        request,
+        200,
+        JSON.stringify({
+          acknowledgement: page.records?.at(-1)?.revision ?? 0,
+        }),
+      );
     },
   });
-  return { server, fingerprint, requests, reads };
+  return { server, fingerprint, requests, reads, answerBytes };
 }
