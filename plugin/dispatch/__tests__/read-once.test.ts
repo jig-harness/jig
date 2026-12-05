@@ -603,13 +603,20 @@ describe("a kept merge read", () => {
     expect(
       keptMarkers(untrustedMarker, same, 1_000_001, "dispatcher"),
     ).toBeNull();
+    const trustedClaimSet = trustedClaims.claims;
+    if (trustedClaimSet === null) {
+      throw new Error("test fixture must include claims");
+    }
     expect(
       keptClaims(
         {
           ...trustedClaims,
           claims: {
             readAtMs: 1_000_000,
-            claims: [{ ...trustedClaims.claims!.claims[0]!, trusted: false }],
+            claims: trustedClaimSet.claims.map((claim) => ({
+              ...claim,
+              trusted: false,
+            })),
           },
         },
         same,

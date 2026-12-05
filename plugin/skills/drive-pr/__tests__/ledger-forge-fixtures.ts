@@ -96,7 +96,7 @@ if (permission) {
   const configured = overrides[author];
   if (configured === null) process.exit(1);
   const explicitWriter = fs.readdirSync(F)
-    .filter((name) => /^comments(?:-[0-9]+)?\\.json$/.test(name))
+    .filter((name) => /^(?:comments|review-comments)-?[0-9]*\\.json$/.test(name))
     .flatMap((name) => JSON.parse(text(name)))
     .some((comment) => comment.user?.login === author &&
       ["OWNER", "MEMBER", "COLLABORATOR"].includes(comment.author_association));

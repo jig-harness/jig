@@ -5,6 +5,7 @@ import { ghRepoEnvFor } from "../../../../../shared/gh-repo-env.ts";
 import { isRecord, valueAt } from "../../../../../shared/guards.ts";
 import {
   type RepositoryAuthorTrust,
+  readGitHubRepositoryLogin,
   repositoryAuthorTrust,
 } from "../../../../../shared/trusted-authors.ts";
 import { swallow } from "../../../../../shared/errors.ts";
@@ -153,9 +154,13 @@ export async function threadComments(
           target,
           verifyTime === undefined ? {} : { timeoutSec: verifyTime },
         );
+  const self = await readGitHubRepositoryLogin(target, {
+    env: ghRepoEnvFor(target),
+    ...(verifyTime === undefined ? {} : { timeoutSec: verifyTime }),
+  });
   return {
     ...thread,
-    comments: await verifyParkComments(thread.comments, verify),
+    comments: await verifyParkComments(thread.comments, verify, self),
   };
 }
 
