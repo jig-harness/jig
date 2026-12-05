@@ -13,14 +13,16 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts";
 import { packHostRead } from "../../hub/core/host-read-size.ts";
-import { currentMs } from "../../shared/time.ts";
 import {
   KEY_HEADER,
   NONCE_HEADER,
   SIGNATURE_HEADER,
   signedBody,
 } from "../../hub/core/host-wire.ts";
+import { writeHubCredentials } from "../../hub/host/credentials.ts";
+import { currentMs } from "../../shared/time.ts";
 import { SLUG, type World } from "./fixtures.ts";
+import { dispatchState } from "./launch-fixtures.ts";
 
 /**
  * Commit `yaml` as the checkout's `.config/jig.yaml` and push it to the
@@ -55,6 +57,32 @@ export function publishConfig(w: World, yaml: string): void {
   );
   git("push", "-q", "origin", "HEAD:main");
   git("config", "remote.origin.gh-resolved", SLUG);
+}
+
+/**
+ * Hold the fixture host's hub credentials for the hub at `url`, where the
+ * tick's dispatch state reads them, written as a host writes them
+ * (`writeHubCredentials`). The machine file that names the hub is each
+ * test's own: its accounts, stages and repositories are what the test
+ * enrolls.
+ */
+export function holdHubCredentials(
+  w: World,
+  url: string,
+  fingerprint: string,
+): void {
+  const held = writeHubCredentials(
+    {
+      host: "fictional-test-host",
+      credential: "h".repeat(43),
+      watchCredential: "w".repeat(43),
+      expiresAt: currentMs() + 60_000,
+      url,
+      fingerprint,
+    },
+    join(dispatchState(w), "hub", "credentials.json"),
+  );
+  if (!held.ok) throw new Error(held.failure.reason);
 }
 
 /** One target of the copy as `read` answers it. */
