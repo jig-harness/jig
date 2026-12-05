@@ -132,7 +132,11 @@ async function startItems(
   return results;
 }
 
-async function readArguments(argv: string[], stdin: () => Promise<string>) {
+/** The command line `start` takes: its target, keys and whether it waits. */
+export async function readArguments(
+  argv: string[],
+  stdin: () => Promise<string>,
+) {
   const { positionals, values } = parse(argv);
   const target = values.to?.trim();
   if (!target) throw new UsageError("start requires --to <identity|factory>");

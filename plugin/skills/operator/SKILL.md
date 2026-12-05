@@ -284,7 +284,7 @@ are not proof that full CI passed.
 | stop a drive | `jig send drive@<owner>/<name> <PR> stop --dry-run` |
 | start a steward pass for a repository now | `jig send steward@<owner>/<name> start --dry-run` |
 
-`jig send steward@<owner>/<name> start` asks the dispatcher of the host that owns the repository to start
+`start` asks the dispatcher of the host that owns the repository to start
 one steward pass on its next tick, even when the judgment backlog is empty
 or every member of it was already judged: for a person who settled a
 parked item by hand, or who doubts the backlog. Send it on that host; any
