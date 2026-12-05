@@ -31,6 +31,7 @@ import {
   valueAt,
 } from "../../../shared/config-layers.ts";
 import { consumerRoot, layeredConfig } from "../../../shared/consumer.ts";
+import { offHoursConfig } from "../../../shared/autonomy.ts";
 
 const USAGE = "usage: jig-config.ts [<field>] [--json]";
 
@@ -52,20 +53,54 @@ export interface FieldReport {
   source: string;
 }
 
+/**
+ * The off-hours fields, the one section the configuration reads in personal
+ * precedence order: the user's settings over the repository's, the
+ * environment over both (`offHoursConfig`). The report shows those fields
+ * the same way, so an inspection names the settings that apply.
+ */
+const OFF_HOURS = ["autonomy", "off_hours"];
+
+/** Whether `path` is at or under `prefix`. */
+function under(path: readonly string[], prefix: readonly string[]): boolean {
+  return prefix.every((key, index) => path[index] === key);
+}
+
 /** The report for every field at or under `field` (all when empty). */
 export function report(
   config: LayeredConfig,
   field = "",
 ): Record<string, FieldReport> {
+  const personal = offHoursConfig(config);
   const prefix = field === "" ? [] : parseField(field);
-  const scope = valueAt(config.values, prefix);
+  const leaves = leafFields(valueAt(config.values, prefix), prefix).filter(
+    (leaf) => !under(leaf, OFF_HOURS),
+  );
+  // The off-hours subtree, enumerated from the personally ordered layers: a
+  // mapping inherits either field from a lower layer, and a section a higher
+  // layer nulls is that layer's one null leaf, not the lower layer's fields.
+  // A subtree no layer sets at all, not even a null that clears it, stays
+  // out of the report.
+  const at = under(prefix, OFF_HOURS)
+    ? prefix
+    : under(OFF_HOURS, prefix)
+      ? OFF_HOURS
+      : undefined;
+  if (
+    at !== undefined &&
+    (valueAt(personal.values, at) !== undefined ||
+      layerOf(personal, at) !== undefined)
+  )
+    leaves.push(...leafFields(valueAt(personal.values, at), at));
   const out: Record<string, FieldReport> = {};
-  for (const leaf of leafFields(scope, prefix))
+  for (const leaf of leaves) {
+    const read = under(leaf, OFF_HOURS) ? personal : config;
     out[formatField(leaf)] = {
-      value: valueAt(config.values, leaf),
-      layer: layerOf(config, leaf)?.name ?? "default",
-      source: sourceOf(config, leaf),
+      value: valueAt(read.values, leaf),
+      layer: layerOf(read, leaf)?.name ?? "default",
+      source: sourceOf(read, leaf),
     };
+  }
   return out;
 }
 
