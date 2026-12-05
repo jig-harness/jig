@@ -570,10 +570,12 @@ test("marked upstream timeouts back off per target", async () => {
   try {
     const reads: string[] = [];
     const reader: WorldReader = {
-      read: async (_context, input) => {
+      read: async (context, input) => {
         reads.push(input.target);
+        expect(context.deadlineAt - ports.clock.now()).toBe(25_000);
+        ports.advance(25_000);
         return reads.length <= 2
-          ? failed("too-costly", "the upstream request timed out")
+          ? failed("unreachable", "the upstream request timed out")
           : ok({ writes: [pull(1, false)], notModified: false });
       },
       inventory: async () => ok({ writes: [], next: null }),

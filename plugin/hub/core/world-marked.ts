@@ -13,11 +13,41 @@ import { refreshWorld, type WorldJobPorts } from "./world-refresh.ts";
 
 export const MARKED_JOB = "world:marked";
 const TIMEOUT_MS = 30_000;
+const READ_TIMEOUT_MS = 25_000;
 
 type Progress = {
   readonly partitions: readonly string[];
   readonly index: number;
 };
+
+/** The bounded context and cleanup for one upstream marked read. */
+function readBudget(
+  ports: WorldJobPorts,
+  context: UnitContext,
+): {
+  readonly context: UnitContext;
+  readonly expired: () => boolean;
+  readonly close: () => void;
+} {
+  const deadlineAt = Math.min(
+    context.deadlineAt,
+    ports.clock.now() + READ_TIMEOUT_MS,
+  );
+  const stop = new AbortController();
+  const timer = setTimeout(
+    () => stop.abort(),
+    Math.max(0, deadlineAt - ports.clock.now()),
+  );
+  return {
+    context: {
+      ...context,
+      deadlineAt,
+      signal: AbortSignal.any([context.signal, stop.signal]),
+    },
+    expired: () => stop.signal.aborted || ports.clock.now() >= deadlineAt,
+    close: () => clearTimeout(timer),
+  };
+}
 
 async function retryMarkedRead(
   ports: WorldJobPorts,
@@ -97,23 +127,33 @@ export function markedHandler(
             done: false,
           });
         const { target, kind } = due.value;
+        const budget = readBudget(ports, unit);
         const read = await refreshWorld(
           ports,
           reader,
-          unit,
+          budget.context,
           partition,
           target,
           kind,
           false,
         );
+        budget.close();
         if (!read.ok) {
+          const failure =
+            budget.expired() && !unit.signal.aborted
+              ? {
+                  ...read.failure,
+                  code: "too-costly" as const,
+                  reason: "the upstream marked read exhausted its retry budget",
+                }
+              : read.failure;
           const handled = await retryMarkedRead(
             ports,
             unit,
             partition,
             target,
             recoverAt,
-            read.failure,
+            failure,
           );
           return handled.ok ? ok({ progress, done: false }) : handled;
         }
