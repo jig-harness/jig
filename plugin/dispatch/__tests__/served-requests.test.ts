@@ -535,6 +535,10 @@ describe("a served queue's cost in tracker requests", () => {
         ),
       }),
       expect.objectContaining({
+        target: "the items factory@example.com claimed",
+        reason: expect.stringContaining("stalls, double claims"),
+      }),
+      expect.objectContaining({
         target: "the items person@example.com claimed",
         reason: expect.stringContaining("stalls, double claims"),
       }),

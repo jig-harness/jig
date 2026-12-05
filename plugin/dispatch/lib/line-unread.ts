@@ -134,7 +134,9 @@ export function unreadNeeds(
       freshTargets.has(`${need.stage}:${need.target}`)
     )
       return false;
-    if (need.cause === "stalled") return unreadStalls.has(need.target);
+    if (need.cause === "stalled")
+      return input?.claimsUnread === true || unreadStalls.has(need.target);
+    if (need.cause === "double-claim") return input?.claimsUnread === true;
     if (need.cause === "pickup-question") return input?.claimsUnread === true;
     return (
       need.stage === "rearm" &&

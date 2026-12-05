@@ -322,7 +322,7 @@ function failedFactory(
       ...(stores === undefined ? {} : { facets: stores }),
     },
     wanted: [],
-    unplaced: [],
+    unplaced: [claimsUnreadRow(identity, reason)],
     claimed: null,
   };
 }
@@ -910,7 +910,13 @@ function limitedFactory(
       ...(stores === undefined ? {} : { facets: stores }),
     },
     wanted: [],
-    unplaced: [limitedRow(tracker, limited, view)],
+    unplaced: [
+      limitedRow(tracker, limited, view),
+      claimsUnreadRow(
+        identity,
+        "the issue service's rate limit stopped the assigned-item read",
+      ),
+    ],
     claimed: null,
   };
 }
