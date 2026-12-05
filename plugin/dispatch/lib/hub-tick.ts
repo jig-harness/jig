@@ -2,6 +2,7 @@
 import { randomInt, randomUUID } from "node:crypto";
 import { readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { REPORT_BUSY_CODE } from "../../hub/core/host-wire.ts";
 import { callHub } from "../../hub/host/client.ts";
 import {
   readHubCredentials,
@@ -27,6 +28,8 @@ const TICK_MS = 10_000;
 /** Time for the two rounds of world reads, with repositories read concurrently. */
 const WORLD_READ_MS = 2 * CALL_MS;
 const RETRY_MS = 60_000;
+const REPORT_RETRIES = 2;
+const REPORT_DEFERRED = Symbol("report deferred");
 
 type HubStatus = NonNullable<TickReceipt["hub"]>;
 
@@ -256,20 +259,38 @@ export async function beginHubTick(
   }
   let credential = credentials.value.credential;
 
-  async function send(call: string, body: unknown): Promise<unknown> {
-    const timeoutMs = Math.min(CALL_MS, TICK_MS - WORLD_READ_MS - spent);
-    if (failure !== undefined || timeoutMs <= 0) return null;
-    const began = performance.now();
-    const answer = await callHub<unknown>(target, call, body, {
-      credential,
-      timeoutMs,
-    });
-    spent += Math.ceil(performance.now() - began);
-    if (!answer.ok) {
-      stop(answer.failure.protocolCode ?? answer.failure.code);
-      return null;
+  const remaining = () => TICK_MS - WORLD_READ_MS - spent;
+  let reportRetries = REPORT_RETRIES;
+  async function send(
+    call: "hello" | "report",
+    body: unknown,
+  ): Promise<unknown> {
+    while (failure === undefined && remaining() > 0) {
+      const began = performance.now();
+      const answer = await callHub<unknown>(target, call, body, {
+        credential,
+        timeoutMs: Math.min(CALL_MS, remaining()),
+      });
+      spent += Math.ceil(performance.now() - began);
+      if (answer.ok) return answer.value.body;
+      const { protocolCode, code, retryAfterMs } = answer.failure;
+      if (
+        call !== "report" ||
+        protocolCode !== REPORT_BUSY_CODE ||
+        retryAfterMs === undefined
+      ) {
+        stop(protocolCode ?? code);
+        return null;
+      }
+      if (reportRetries === 0 || retryAfterMs >= remaining())
+        return REPORT_DEFERRED;
+      reportRetries--;
+      const waiting = performance.now();
+      await Bun.sleep(retryAfterMs);
+      spent += Math.ceil(performance.now() - waiting);
+      if (remaining() <= 0) return REPORT_DEFERRED;
     }
-    return answer.value.body;
+    return call === "report" ? REPORT_DEFERRED : null;
   }
 
   // Two parallel rounds, with one elapsed-time deadline per repository. The
@@ -392,6 +413,12 @@ export async function beginHubTick(
     async report() {
       const reported = await reportHostTick(root, hello, async (page) => {
         const body = await send("report", page);
+        if (body === REPORT_DEFERRED) {
+          console.warn(
+            "jig dispatch: the hub report is still busy and will be retried on a later tick",
+          );
+          return null;
+        }
         if (isMapping(body) && validRevision(body.acknowledgement))
           return { acknowledgement: body.acknowledgement };
         if (failure === undefined) stop("invalid-acknowledgement");
