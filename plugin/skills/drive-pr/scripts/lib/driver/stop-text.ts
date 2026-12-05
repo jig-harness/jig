@@ -3,7 +3,8 @@
  * at a stop that needs a person (`orca-card.ts`), and the first part of the
  * closing report's `concluded` (`closing-report.ts`). A park names the first
  * parked item's question and how many more wait; a usage-limit stop names the
- * wall and when it resets; a check-runs listing cut short names the pages it
+ * wall and when it resets; a refused sign-in asks a person to sign the account
+ * in again; a check-runs listing cut short names the pages it
  * read; every other exit says what the terminal-state registry's
  * `report.stop` says for it.
  */
@@ -67,9 +68,15 @@ function parkStop(pr: string, code: number, state: DriveState | null): string {
   return `PR #${pr} parked${prefix} ${oneLine(first.reason)}${more}`;
 }
 
-/** A usage-limit stop's line: the wall, and when it resets. */
+/** A usage-limit stop's line: the wall, and when it resets — a refused sign-in asks a person to sign in, not to wait out a reset. */
 function quotaStop(pr: string, code: number, state: DriveState | null): string {
   const park = state?.quotaPark ?? null;
+  // A refused sign-in or credential has no reset (`quota/index.ts`'s
+  // `describe`): it lifts when the account is signed in again or the
+  // credential replaced, so the line says that rather than naming a reset
+  // that never comes.
+  if (park?.window === "unauthorized")
+    return `PR #${pr} stopped on ${oneLine(park.vendor)}'s refused sign-in or credential: sign the account in again or replace the credential, then re-arm (exit ${code})`;
   const wall =
     park === null
       ? "a usage limit"

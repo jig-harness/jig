@@ -23,10 +23,11 @@
  * send again: the send never changes an existing assignment.
  */
 import { OVERLAY_RELPATH } from "../../shared/config-layers.ts";
-import { ok, type Outcome } from "../../shared/outcome.ts";
+import { failed, ok, type Outcome } from "../../shared/outcome.ts";
+import { failedBy, outboundFailure } from "../../shared/outbound/failure.ts";
+import { parseMs } from "../../shared/time.ts";
 import { type Clock, systemClock } from "../../shared/clock.ts";
 import { within } from "../../ask/lib/reading.ts";
-import { assignPickup } from "../../dispatch/lib/requests.ts";
 import { openTracker } from "../../skills/do-item/scripts/lib/tracker/index.ts";
 import { issueKeysOf } from "../../skills/do-item/scripts/lib/tracker/keys.ts";
 import { AssignerUnknown } from "../../skills/do-item/scripts/lib/tracker/assigner-unknown.ts";
@@ -37,9 +38,15 @@ import {
 } from "../../skills/do-item/scripts/lib/tracker/assignment-window.ts";
 import type {
   CanonicalState,
-  Issue,
   Tracker,
 } from "../../skills/do-item/scripts/lib/tracker/port.ts";
+import {
+  lineMove,
+  startDeadlineMs,
+  startWithClaimLock,
+  startWriteDetails,
+  startStateRefusal,
+} from "../../skills/do-item/scripts/lib/tracker/start-for-line.ts";
 import { type RepoTracker, readPickup } from "../../ask/lib/pickup.ts";
 import { readTrackerConfig } from "./answer-tracker.ts";
 import { formatAddress } from "../../shared/address.ts";
@@ -141,29 +148,6 @@ export async function assignableFrom(
   return from.ok ? from : refused(`${key}: ${from.failure.reason}; send again`);
 }
 
-/** Wait out the tracker's creation window, then write the assignment (and the move). */
-export async function writeAfterWindow(
-  tracker: Parameters<typeof assignPickup>[0],
-  item: {
-    key: string;
-    identity: string;
-    move: CanonicalState | null;
-    moveFor: Parameters<typeof assignPickup>[4];
-    from: number | null;
-  },
-  clock: Pick<Clock, "now" | "sleep">,
-): ReturnType<typeof assignPickup> {
-  const { waitMs } = waitBeforeAssigning(item.from, clock.now());
-  if (waitMs > 0) await clock.sleep(waitMs);
-  return assignPickup(
-    tracker,
-    item.key,
-    item.identity,
-    item.move,
-    item.moveFor,
-  );
-}
-
 /** The plan of an assignment, or why the item cannot take it. */
 export async function planAssign(
   written: AskContext,
@@ -197,24 +181,14 @@ export async function planAssign(
       `${key} is assigned to ${issue.assignee}; assigning it to ${identity} would take it from them, so unassign it first if that is meant`,
     );
   const states = tracked.states as CanonicalState[];
-  const moveFor = (
-    stateName: string,
-    current: Issue = issue,
-  ): CanonicalState | null =>
-    states.some((state) => tracker.stateName(state, current) === stateName)
-      ? null
-      : (states.find((state) => tracker.stateName(state, current) !== null) ??
-        states[0] ??
-        null);
-  if (!states.some((state) => tracker.stateName(state, issue) !== null))
+  const ready = lineMove(tracker, issue, states, true);
+  if (ready === null)
     return refused(
       `${key}'s workflow has no configured dispatch state, so it cannot be assigned to ${identity}`,
     );
-  if (issue.state.type === "started")
-    return refused(
-      `${key} is ${issue.state.name}, a state of work in progress; assign does not move it back to a dispatch state`,
-    );
-  const move = moveFor(issue.state.name);
+  const stateRefusal = startStateRefusal(tracker, issue);
+  if (stateRefusal !== null) return refused(`${key}: ${stateRefusal}`);
+  const { move, name } = ready;
   const from = await assignableFrom(tracker, key, sec);
   if (!from.ok) return from;
   const { until } = waitBeforeAssigning(from.value, clock.now());
@@ -226,7 +200,7 @@ export async function planAssign(
     record: `${key} assigned to ${identity}${
       move === null
         ? `, in ${issue.state.name}, a dispatch state`
-        : `, and moved from ${issue.state.name} to ${tracker.stateName(move, issue)}, a dispatch state`
+        : `, and moved from ${issue.state.name} to ${name}, a dispatch state`
     }`,
     where: issue.url ?? key,
     reader: TICK.reader(NEXT_TICK),
@@ -237,12 +211,44 @@ export async function planAssign(
         ? null
         : `${windowWords(tracker)}: the send waits until ${until}, then writes the assignment`,
     write: async () => {
-      const wrote = await writeAfterWindow(
-        tracker,
-        { key, identity, move, moveFor, from: from.value },
-        clock,
+      const signal = AbortSignal.timeout(
+        startDeadlineMs(true, tracker.creationQuietMs ?? 0),
       );
-      return wrote.ok ? ok(issue.url ?? key) : wrote;
+      const wrote = await startWithClaimLock(
+        openTracker(tracked.config, tracked.root, signal),
+        key,
+        identity,
+        {
+          states,
+          factory: true,
+          wait: true,
+          clock,
+          signal,
+          expectedMove: move,
+        },
+      );
+      if (wrote.outcome === "started") return ok(issue.url ?? key);
+      const reason = wrote.reason ?? "the tracker did not start the item";
+      const detail = [
+        wrote.failure ? `${wrote.failure}: ${reason}` : reason,
+        ...(wrote.until === undefined
+          ? []
+          : [`try again at or after ${wrote.until}`]),
+        ...startWriteDetails(wrote),
+      ].join("; ");
+      return wrote.failure === undefined
+        ? failed("refused", detail, wrote)
+        : failedBy(
+            "refused",
+            outboundFailure(wrote.failure, reason, {
+              ...(wrote.until === undefined
+                ? {}
+                : { until: parseMs(wrote.until) }),
+              ...(wrote.sent === true ? { sent: true } : {}),
+              cause: wrote,
+            }),
+            detail,
+          );
     },
   });
 }

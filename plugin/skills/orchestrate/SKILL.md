@@ -209,8 +209,19 @@ handoff has no plan keeper.
 
 After approval, send the first wave to a fresh filing session using
 `/jig:file-issue`. Each issue carries the decisions in its body: its pickup
-session sees nothing else. Start the issues through the dispatcher, using
-the configured mechanism and identity established in step 6.
+session sees nothing else. On a host with a dispatcher, start the approved
+keys from the repository root with the tracker identity established in
+step 6. Use `factory` for the repository's factory identity. The tracker
+credential must belong to a person allowed to start work in that
+repository. Run the command in the foreground and allow up to six minutes
+per item for the tracker's creation window and requests.
+
+```bash
+bun "${CLAUDE_SKILL_DIR}/../do-item/scripts/tracker.ts" start "<KEY>" "<KEY>" --to "<identity>"
+```
+
+Read each item's result. A refusal of one item leaves the other results
+usable.
 Where the host has no dispatcher, use its configured work-start procedure
 (a single issue's pickup belongs to `/jig:do-item`); if none is configured,
 ask the person how to start the filed issues. Record what actually started.
@@ -254,13 +265,29 @@ in `state.md` under `## Cautions`, so a successor acts under the same grant
 and no wider. Under the grant, send each recovery through `/jig:operator` in
 a fresh session whose brief quotes the grant and its date, names the address
 and the recovery, and asks for the dry run and the send's result back.
-Before each one, check the journal. A drive already re-armed under the
-grant that stopped again on the same head is no longer transient, and
-neither is a pickup or follow-up address already recovered under the grant
-that raises its need again (a stalled pickup may have no pull request, so no
-head): bring it to the person instead. Append each recovery sent to the
-journal, with its address, its head where it has one, its reason and the
-link the send printed, and report it at the person's next return.
+
+1. Before every send, including another check in the same coordinator
+   session, check the journal for the repository-qualified station address.
+   To match attempts, use the head only for a drive.
+   A drive already re-armed under the grant that stopped again on the same
+   head is no longer transient. A pickup or follow-up address already recovered
+   under the grant that raises its need again also goes to the person.
+2. Before starting the operator session, append a pending recovery to the
+   journal with the address, the drive head where applicable, the recovery
+   and its reason. Start the operator session only after that append
+   succeeds.
+3. When the result comes back, append `sent` and `next` to the journal,
+   referring to the pending entry by its journal timestamp, and report them at the person's next
+   return. If the result confirms that no write took place, append that
+   outcome against the same entry.
+4. On resumption, an unresolved pending entry counts as a recovery against
+   the limit. The earlier coordinator may have stopped after the send and
+   before the result reached the journal. Check the earlier operator's
+   result or reconcile it using read-only evidence tied to that attempt.
+   Record a confirmed send against the pending entry. Clear the entry only
+   with evidence that the operator finished without writing. Silence or a
+   missing receipt leaves it pending. Apply the same limit before sending
+   again, and bring an unresolved attempt to the person if the need stands.
 
 Without a grant, and for anything outside it, bring the act to the person
 with a recommendation. These stay the person's whatever a grant says: scope,
