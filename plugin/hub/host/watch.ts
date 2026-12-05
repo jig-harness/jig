@@ -12,6 +12,7 @@ import { readMachineConfig } from "../../dispatch/lib/machine-config.ts";
 import { isMapping } from "../../shared/config-layers.ts";
 import { failed, ok, type Outcome } from "../../shared/outcome.ts";
 import type { BudgetGovernor } from "../../shared/outbound/budget.ts";
+import { failedBy } from "../../shared/outbound/failure.ts";
 import {
   CHANGE_KINDS,
   type ChangeKind,
@@ -145,10 +146,9 @@ export async function watchPull(
     },
   );
   if (!answer.ok)
-    return failed(
-      answer.failure.protocolCode ?? answer.failure.code,
-      answer.failure.reason,
-    );
+    return answer.failure.protocolCode === undefined
+      ? answer
+      : failedBy(answer.failure.protocolCode, answer.failure);
   const read = readWatchAnswer(answer.value.body, pull);
   return read === null
     ? failed("invalid", "the hub's changes answer is not one")

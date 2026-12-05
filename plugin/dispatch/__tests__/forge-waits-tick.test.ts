@@ -1,7 +1,7 @@
 /**
  * dispatch: a tick whose forge refuses or does not answer. A rate-limited
- * repository does not fail the tick, and its report shows the forge's last
- * reading with its age; a forge that did not answer gets no second request
+ * repository's report shows the forge's last reading with its age. A tick
+ * that reads no repository fails. An unanswered forge gets no second request
  * in the same tick, and the next tick sends it one probe before it reads
  * on. Each tick runs as the installed command in a child with its own home.
  */
@@ -73,7 +73,7 @@ function unanswered(w: World): Record<string, unknown> {
 }
 
 describe("a forge that refuses or does not answer", () => {
-  it("lets a tick with a rate-limited repository exit 0, showing the last reading with its age", async () => {
+  it("fails a tick whose only repository read was rate-limited, showing the last reading with its age", async () => {
     const w = fixture();
     const budget = { JIG_FORGE_BUDGET: "on" };
     const before = await tick(w, budget);
@@ -85,7 +85,7 @@ describe("a forge that refuses or does not answer", () => {
 
     writeFileSync(join(w.dir, "forge-rate-limited"), "");
     const limited = await tick(w, budget);
-    expect(limited.exit).toBe(0);
+    expect(limited.exit).toBe(1);
     const repo = limited.receipt.repos[0];
     expect(repo?.refusedBy?.class).toBe("rate-limited");
     expect(repo?.refusedBy?.until).toBeString();
@@ -120,7 +120,7 @@ describe("a forge that refuses or does not answer", () => {
     const w = fixture();
     writeFileSync(join(w.dir, "forge-unreachable"), "");
     const first = await tick(w);
-    expect(first.exit).toBe(0);
+    expect(first.exit).toBe(1);
     // The budget read and the repository's query leave together; the reads
     // that follow a failed query (the repository view, the listings) never do.
     const sent = calls(w);
@@ -136,7 +136,7 @@ describe("a forge that refuses or does not answer", () => {
 
     // Still down: the next tick's probe is its only request.
     const second = await tick(w);
-    expect(second.exit).toBe(0);
+    expect(second.exit).toBe(1);
     expect(calls(w)).toHaveLength(1);
 
     // Back: the probe is answered and the tick reads on, releasing the hold.

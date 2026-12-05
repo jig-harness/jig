@@ -468,7 +468,11 @@ export function hostChanges(options: ChangesOptions) {
       watchCap: cap - 1,
     });
     if (!taken.ok) return taken;
-    if (!taken.value.taken)
+    if (!taken.value.taken) {
+      // The signed refusal names when the hub's next slot for this call
+      // frees, so the caller rests at least that long rather than to the
+      // transport's own fallback.
+      const freeAt = taken.value.freeAt;
       return ok(
         codedResponse(
           429,
@@ -476,8 +480,10 @@ export function hostChanges(options: ChangesOptions) {
           kind === "watch"
             ? `this host already holds ${cap} changes calls, or ${cap - 1} with its watch credential`
             : `this host already holds ${cap} changes calls`,
+          freeAt === null ? undefined : Math.max(0, freeAt - ports.clock.now()),
         ),
       );
+    }
     try {
       if (opened.kind !== "open")
         return await fresh(

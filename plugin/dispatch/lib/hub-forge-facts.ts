@@ -32,6 +32,7 @@
  * (`baseTipOid`) is not served either: the hub cannot read a branch, so a
  * reader that needs it reads it (`sources/pr-files.ts`).
  */
+import { PULL_READ_INCOMPLETE } from "../../hub/core/world-operations.ts";
 import { isRecord } from "../../shared/guards.ts";
 import { failed, ok, type Outcome } from "../../shared/outcome.ts";
 import { TRUSTED_ASSOCIATIONS } from "../../shared/trusted-authors.ts";
@@ -350,6 +351,9 @@ export function heldOpenPull(
   const number = pullNumber(held);
   if (number === null)
     return failed("malformed", `${held.target} is not a pull request`);
+  const hold = fact(held, PULL_READ_INCOMPLETE);
+  if (typeof hold === "string")
+    return notHeld(number, `is incomplete (${hold})`);
   const read = fields(held, number);
   if (!read.ok) return read;
   const f = read.value;

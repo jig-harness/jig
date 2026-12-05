@@ -404,6 +404,29 @@ changes are marked **Breaking** and say what a consumer changes.
 - M0's skill-invocation fallback gate recognizes generated-file exemption banners
   within the first 5 lines after a leading frontmatter block of any length.
 
+## [0.366.0] - 2026-12-05
+
+### Changed
+
+- The audit documentation explains how configuration fit checks the dispatcher’s provider allow list and why it carries no maturity score.
+- The hub design, setup guide and configuration reference now link to glossary definitions of hub enrollment, the host and watch credentials, and the pinned hub identity.
+- Exercise credential masking and process output redaction together across quoted, escaped, and nested values.
+
+### Fixed
+
+- When every repository read is refused, the dispatcher exits unsuccessfully and `jig doctor` reports the tick as unhealthy. A pre-reset rate limit behind that exit does not accumulate a separate host-failure alert streak.
+- Drives waiting on the hub skip the forge poll when quota defers it past
+  the deadline. If the hub call fails, the drive honors a longer retry time
+  while continuing to poll the forge within its own quota.
+- A hub refusal can name a retry time in its signed body, which the host
+  transport carries onto the failure: a wait that meets it rests at least
+  that long instead of falling back to the transport's unnamed hold. The
+  hub's `too-many-held-calls` refusal names when its next held call ends.
+
+### Security
+
+- **Breaking:** A provider account's `credential_command` runs in the home directory. It accepts only absolute search directories and command targets outside the launch checkout, after resolving symlinks. **Consumer action:** required at machine. Use a bare command found on an absolute search directory outside the checkout, or an absolute command path; replace relative paths, symlinks into the checkout, and relative arguments such as `./vault.yaml`.
+
 ## [0.365.0] - 2026-12-05
 
 ### Added
@@ -12954,7 +12977,8 @@ warns.**
 - First packaged release of the `resolve-review-comments` skill, installed per
   worktree from a pinned release.
 
-[Unreleased]: https://github.com/jig-harness/jig/compare/v0.365.0...HEAD
+[Unreleased]: https://github.com/jig-harness/jig/compare/v0.366.0...HEAD
+[0.366.0]: https://github.com/jig-harness/jig/compare/v0.365.0...v0.366.0
 [0.365.0]: https://github.com/jig-harness/jig/compare/v0.364.2...v0.365.0
 [0.364.2]: https://github.com/jig-harness/jig/compare/v0.364.1...v0.364.2
 [0.364.1]: https://github.com/jig-harness/jig/compare/v0.364.0...v0.364.1

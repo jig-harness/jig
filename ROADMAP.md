@@ -189,30 +189,23 @@ plugin is Orca-bound.
 
 ### 59. Provider accounts and an agent-harness interface
 
-A team that holds its own key with a model provider cannot have the
-dispatcher use it. The dispatcher bills each run to a subscription account
-and starts each stage on one of two agent programs. With this item, a host
-lists provider accounts beside its subscriptions. Each account names its
-provider, a reference to its credential and a daily spend cap, and Jig never
-stores the credential itself. The cost of every run goes into a ledger. A
-provider that runs out of credit parks its own account and raises one
-question for a person. The dispatcher retries a provider that asks Jig to slow
-down, and asks nobody.
+A team can run Claude Code or Codex on its own model provider account, within
+the repository's provider allow list and the account's daily spend cap for
+metered use.
 
-Each repository names the providers its code may be sent to, and the
-dispatcher starts no run for it on another. A repository that names none
-keeps the subscription accounts it uses now.
-
-Choosing an agent becomes an interface, with Claude Code and Codex as its
-first two implementations. A third joins without a change to its callers.
-The first to try is OpenCode, an agent program that reaches each provider
-through its own API. It runs as an opt-in trial on one stage, with Melious,
-OpenCode Go and OpenRouter among the providers tried, and pi is the
-alternative. A consumer
-subscription login for Claude or Google never goes through a third-party
-harness. A model Jig does not list runs on configuration alone.
-Jig measures a fast model offline against the steward's recorded decisions,
-and nothing switches until the measurement says it should.
+- Finish handling provider costs and failures, including refusals inside
+  Codex review runs. Check costs, caps and retries over a week of runs.
+- Verify that a team can select a model outside Jig's catalog through
+  configuration alone.
+- Route the remaining agent-program calls through the shared
+  [interface](GLOSSARY.md#agent-harness).
+- Measure a fast model offline against recorded decisions from the agent
+  that reviews stalled work, the [steward](GLOSSARY.md#steward).
+- Test OpenCode on one stage in an opt-in trial, with pi as the alternative.
+  Verify what OpenCode runs cost and read usage limits for a flat-rate plan
+  beyond OpenCode Go.
+- Let each stage set its own agent instructions and skills. Use the trial
+  results to decide which agent program Jig should run by default.
 
 ## Next
 
