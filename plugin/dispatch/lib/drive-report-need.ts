@@ -84,7 +84,15 @@ export function withToolFailureRearm(
   );
   if (stop === null) return pr;
   const report = stop.report?.report;
-  if (report?.cause !== "tool-failed" || report.question !== undefined)
+  // An exit-1 report's generic cause can say `tool-failed` even when the
+  // next action deliberately needs a person (for example, a non-retryable
+  // Ready-mark observation). Only the driver's explicit `line` next step is
+  // affirmative evidence that another unattended attempt is safe.
+  if (
+    report?.cause !== "tool-failed" ||
+    report.question !== undefined ||
+    report.suggested_next.owner !== "line"
+  )
     return pr;
   const { action, facts, heads, id, rearmRequestId } = stop.record;
   const previousHead = prHeadOf(heads);

@@ -25,6 +25,8 @@ import {
 } from "./failure-stop.ts";
 import { ciHold } from "./paths.ts";
 import { pendingRetryDisposition } from "./ci-recovery.ts";
+import { driverRuntime } from "./runtime.ts";
+import { SINGLE_INSTANCE_LOCK_EXIT } from "./settings.ts";
 
 /** Release a drive-owned transition only at the head certified by convergence. */
 async function settleHoldAfterReadyError(
@@ -90,6 +92,15 @@ export async function runConvergencePhase(
   const { reviewedHead, economy } = prepareConvergenceWorktreeResult;
   {
     const stage = await settleConvergedReady(context, status);
+    // Ready marking may wait for its full deadline. The heartbeat can detect
+    // a takeover while it waits, so do not release a CI hold after ownership
+    // has moved to another driver.
+    if (driverRuntime.compromised !== "") {
+      console.error(
+        `drive.ts: the ${driverRuntime.compromised} lock was recovered by another driver — not settling the CI hold after Ready marking.`,
+      );
+      return SINGLE_INSTANCE_LOCK_EXIT;
+    }
     if (stage === DRIVE_EXIT.INDETERMINATE)
       await settleHoldAfterReadyError(context, status, reviewedHead);
     if (stage !== null) return stage;
