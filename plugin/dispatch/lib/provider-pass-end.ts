@@ -326,6 +326,7 @@ export function settleProviderEnd(
     readMachine?: () => ReturnType<typeof readMachineConfig>;
     root?: string;
     drivePassesCompleted?: boolean;
+    driveRefusalRecorded?: boolean;
   } = {},
 ): RefusalEnd {
   const provider = record.provider;
@@ -340,6 +341,8 @@ export function settleProviderEnd(
     const machine = read.ok ? read.value : null;
     const account = accountOf(record, machine);
     settleCost({ ...record, provider }, account, ran, at);
+    if (options.driveRefusalRecorded === true)
+      return { refused: true, parked: true };
     return parkOnRefusal(record, account, machine, ran, at);
   } catch (error) {
     swallow(error, "the provider launch's end was not settled");

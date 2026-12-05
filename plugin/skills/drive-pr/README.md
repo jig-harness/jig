@@ -791,6 +791,10 @@ mechanical state rather than on anyone's judgement:
   reset any account may re-arm; if the reset time was never known and you
   know the limit has lifted, add `--window-reopened`. Only a person passes it:
   the skill forbids an agent to, as it does for `clear-lease`.
+  If a provider account runs out of credit during a review, CI repair, or
+  conflict-resolution pass, the dispatcher parks that account and reports
+  the credit problem. It can re-arm the drive on another eligible account
+  or use the original account once its park lifts.
 - **Round budget spent ([`MAX_ROUNDS`](../../protocol/drive-exits.md)).** Read the handoff file for what keeps the review
   open first. A re-arm with `--rearm-budget` grants one more round budget:
   `drive.max_rounds` (or `--max-rounds`) more distinct heads, counting the

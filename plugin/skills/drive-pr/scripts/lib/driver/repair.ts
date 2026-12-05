@@ -145,11 +145,8 @@ export interface RepairCi {
  *
  * What it therefore does NOT get, stated rather than discovered later:
  *
- *   - NO QUOTA HANDLING. A repair pass that dies on a subscription wall is
- *     an ordinary failed pass here, and the caller falls back to the stop it
- *     would have taken anyway. It does not park the drive. That is a bounded
- *     degradation of a path that previously did not exist at all, never a
- *     regression of the quota handling a REVIEW round still gets in full.
+ *   - The result carries a refusal printed by the current provider pass.
+ *     Callers can park the drive after settling the repair and its mailbox.
  *   - NO DURABLE ROUND ACCOUNTING. A repair is bounded by its in-memory
  *     budget, not by `--max-rounds`; see `ciRepairRounds`'s header.
  *
@@ -329,6 +326,7 @@ export async function runRepairPass(
     dispatched: true,
     code: res.code,
     timedOut: res.timedOut,
+    providerWall: res.providerWall,
     postPassMailboxExit:
       typeof mailboxAfterRepairPass === "number"
         ? mailboxAfterRepairPass

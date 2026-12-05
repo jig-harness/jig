@@ -16,10 +16,12 @@ import { run } from "../../shared/proc.ts";
 import type { ProviderRefusalClass } from "../../shared/outbound/provider-refusal.ts";
 import { currentMs, isoFromMs, parseMs } from "../../shared/time.ts";
 import { driveState } from "../../skills/drive-pr/scripts/lib/driver/paths.ts";
-import type { LaunchRecord } from "./launches.ts";
+import { launchOf } from "../../shared/launched-session.ts";
+import { readRecord, isDrive, type LaunchRecord } from "./launches.ts";
 import { readMachineConfig } from "./machine-config.ts";
 import { parkForRefusal, parkZone } from "./provider-park.ts";
-import { writeWall } from "./walls.ts";
+import type { RefusalEnd } from "./provider-pass-end.ts";
+import { accountWall, writeWall } from "./walls.ts";
 
 const BUNFIG = resolve(import.meta.dir, "../bunfig.toml");
 
@@ -124,11 +126,11 @@ function parkedByClass(
 
 async function writeAccountWall(
   record: LaunchRecord & { pr: number },
-): Promise<boolean> {
+): Promise<RefusalEnd> {
   const now = currentMs();
   const park = await parkOf(record.pr);
   const parked = parkedByClass(record, park, now);
-  if (parked !== null) return parked;
+  if (parked !== null) return { refused: true, parked };
   const recorded = park?.resetAt ?? null;
   const reset = recorded !== null && parseMs(recorded) > now ? recorded : null;
   const path = writeWall({
@@ -142,17 +144,49 @@ async function writeAccountWall(
         : `the drive's quota park on PR #${record.pr}`,
   });
   console.error(`jig dispatch run: ${record.account} is walled (${path})`);
-  return true;
+  return { refused: false, parked: true };
 }
 
-/** Whether the account's wall was recorded; a failure is the exit's to carry, not a reason to lose the exit. */
+/** Whether the drive's wall was recorded and whether it named a provider refusal. */
 export async function tryWriteWall(
   record: LaunchRecord & { pr: number },
-): Promise<boolean> {
+): Promise<RefusalEnd> {
   try {
     return await writeAccountWall(record);
   } catch (error) {
     swallow(error, `the wall of ${record.account} could not be recorded`);
+    return { refused: false, parked: false };
+  }
+}
+
+/** A dispatched re-arm may bill the same provider account once its host park lifts. */
+export function providerDriveAccountAvailable(
+  pr: number,
+  identity: string,
+  nowMs: number,
+  launch = launchOf(process.env),
+  root?: string,
+): boolean {
+  if (launch === null) return false;
+  try {
+    const record = readRecord(launch, root);
+    return (
+      record !== null &&
+      isDrive(record) &&
+      record.pr === pr &&
+      record.provider?.identity === identity &&
+      accountWall(
+        {
+          name: record.account,
+          vendor: record.vendor,
+          configDir: record.configDir,
+        },
+        nowMs,
+        root,
+      ) === null
+    );
+  } catch (error) {
+    swallow(error, "provider account availability could not be established");
     return false;
   }
 }

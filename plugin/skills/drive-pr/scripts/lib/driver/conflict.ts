@@ -6,6 +6,7 @@ import {
 } from "./settings.ts";
 
 import { driverRuntime } from "./runtime.ts";
+import { handleRepairProviderWall } from "./review-quota.ts";
 
 import type { DriveRoundContext } from "./round-context.ts";
 
@@ -157,7 +158,10 @@ async function attemptConflictRepair(
     return "continue";
   }
   const settlement = await settleMerge();
-  if (settlement !== null || resolveCode !== 0)
+  if (
+    settlement !== null ||
+    (resolveCode !== 0 && resolve.providerWall == null)
+  )
     recordConflictSettlement(context.pr, resolveCode, settlement);
   // Same post-pass mailbox precedence as the CI-repair call site
   // above — see its own comment for why.
@@ -170,6 +174,8 @@ async function attemptConflictRepair(
     );
     return 5;
   }
+  if (resolve.providerWall != null)
+    return await handleRepairProviderWall(resolve.providerWall, context);
   if (resolveCode === 0) return "continue";
   console.error(
     "the conflict-resolution pass failed; stopping with the manual fix below.",

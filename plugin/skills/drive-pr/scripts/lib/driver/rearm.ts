@@ -31,6 +31,7 @@
  *     the drive posts with the operator's own credentials, so a comment that
  *     merely mentions a parked key must not unpark it.
  */
+import { providerDriveAccountAvailable } from "../../../../../dispatch/lib/drive-wall.ts";
 import type { ProbeStop } from "../status/probe-stop.ts";
 import type { StallReasons, StopFinish } from "../state/events.ts";
 import { fail, shellQuote } from "./../cli.ts";
@@ -168,6 +169,22 @@ export function parseJson(text: string, what: string): unknown {
   }
 }
 
+function providerAccountReopened(
+  pr: number,
+  park: NonNullable<DriveState["quotaPark"]>,
+  identity: ReturnType<typeof resolveAccountIdentity>,
+  hash: string | null,
+  now: Temporal.Instant,
+): boolean {
+  return (
+    park.window === "too-costly" &&
+    hash !== null &&
+    hash === park.account &&
+    identity.account !== null &&
+    providerDriveAccountAvailable(pr, identity.account, now.epochMilliseconds)
+  );
+}
+
 /**
  * Admit or refuse a re-arm of a quota-parked drive; `null` admits. See the
  * module header for the rule.
@@ -199,6 +216,12 @@ export function admitQuotaRearm(
   if (mine !== null && wall !== null && mine !== wall) {
     console.error(
       `re-arm: PR #${pr} was quota-parked on account ${wall}; this pass bills ${mine} (${formatAccountIdentity(identity)}), a different account — driving on.`,
+    );
+    return null;
+  }
+  if (providerAccountReopened(state.pr, park, identity, mine, now)) {
+    console.error(
+      `re-arm: PR #${pr}'s provider account ${mine} is available again; driving on.`,
     );
     return null;
   }

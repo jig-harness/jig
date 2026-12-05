@@ -20,6 +20,11 @@ import { runObservedPass } from "../driver-observation.ts";
 import type { RunOptions, RunResult } from "../proc.ts";
 import { readDriveState } from "./rearm.ts";
 import { driverRuntime } from "./runtime.ts";
+import { observeProviderWall } from "./pass-provider-wall.ts";
+import { PROVIDER_IDENTITY, PROVIDER_IDENTITY_VARIABLE } from "../identity.ts";
+import type { QuotaBlock } from "../quota/types.ts";
+
+export type RoundPassResult = RunResult & { providerWall: QuotaBlock | null };
 
 /** The variable a pass reads its round from. */
 export const ROUND_VARIABLE = "DRIVE_PR_ROUND";
@@ -113,7 +118,7 @@ export async function runRoundPass(
   argv: string[],
   { pr, round, session }: { pr: string; round: number; session: string | null },
   options: RunOptions,
-): Promise<RunResult> {
+): Promise<RoundPassResult> {
   const launch = driverReportPath() === null ? null : launchOf(process.env);
   let startedAt: string | null = null;
   const keep = (id: string) => {
@@ -125,12 +130,26 @@ export async function runRoundPass(
     launch !== null && harness?.capabilities.sessionId === "printed"
       ? printedSession(harness, keep)
       : null;
+  const providerIdentity = (options.env ?? process.env)[
+    PROVIDER_IDENTITY_VARIABLE
+  ];
+  const wall =
+    harness !== null && PROVIDER_IDENTITY.test(providerIdentity ?? "")
+      ? observeProviderWall(harness.name)
+      : null;
   const result = await runObservedPass(argv, {
     ...options,
     stdout: "inherit",
     stderr: "inherit",
     detached: true,
-    ...(startup === null ? {} : { onInheritedOutput: startup.observe }),
+    ...(startup === null && wall === null
+      ? {}
+      : {
+          onInheritedOutput: (stream, bytes) => {
+            startup?.observe(stream, bytes);
+            wall?.observe(stream, bytes);
+          },
+        }),
     onSpawn: (handle) => {
       driverRuntime.incompletePasses += 1;
       startedAt = currentIso();
@@ -152,5 +171,11 @@ export async function runRoundPass(
   )
     driverRuntime.incompletePasses -= 1;
   startup?.finish();
-  return result;
+  return {
+    ...result,
+    providerWall:
+      result.code !== 0 && !result.timedOut && !result.spawnFailed
+        ? (wall?.finish() ?? null)
+        : null,
+  };
 }

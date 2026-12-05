@@ -16,6 +16,8 @@ import {
 } from "./settings.ts";
 
 import { recordQuotaPark } from "./repair.ts";
+import { repairRound } from "./pass-round.ts";
+import { onProviderAccount } from "../quota/provider.ts";
 
 import { ledgerRenewal } from "./ledger.ts";
 
@@ -207,6 +209,16 @@ async function handleSleepableQuota(
   return await waitThroughQuotaWindow(plan, context);
 }
 
+/** The repair has settled and its mailbox exit has already been honored. */
+export async function handleRepairProviderWall(
+  block: QuotaBlock,
+  context: DriveRoundContext,
+): Promise<number | "continue"> {
+  context.passIdentity = resolveAccountIdentity(context.agent);
+  const round = await repairRound(context.pr);
+  return await handleQuotaBlock(block, Temporal.Now.instant(), round, context);
+}
+
 export async function handleQuotaBlock(
   block: QuotaBlock,
   now: Temporal.Instant,
@@ -214,7 +226,12 @@ export async function handleQuotaBlock(
   context: DriveRoundContext,
 ): Promise<number | "continue"> {
   const plan = planFor(block, now);
-  console.error(`pass on round ${round} hit a quota wall.`);
+  console.error(
+    onProviderAccount() &&
+      ["too-costly", "unauthorized", "rate-limited"].includes(block.window)
+      ? `pass on round ${round} stopped on its provider account (${block.window}).`
+      : `pass on round ${round} hit a quota wall.`,
+  );
   console.error(`  ${describeQuota(block)}`);
   console.error(`  evidence read from ${block.source}`);
   if (plan.action === "sleep") {

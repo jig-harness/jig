@@ -9,6 +9,7 @@ import {
   copyFileSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   rmSync,
 } from "node:fs";
@@ -29,7 +30,8 @@ import { currentMs, isoFromMs, parseMs } from "../../shared/time.ts";
 import { DRIVE_EXIT } from "../../skills/drive-pr/scripts/lib/status/terminal-states.ts";
 import { accountStartupNeeds } from "../lib/account-startup.ts";
 import { admitRearm, type LaunchKind, slotTable } from "../lib/accounts.ts";
-import type { LaunchRecord } from "../lib/launches.ts";
+import { writeRecord, type LaunchRecord } from "../lib/launches.ts";
+import { providerDriveAccountAvailable } from "../lib/drive-wall.ts";
 import type { MachineAccount, MachineConfig } from "../lib/machine-config.ts";
 import {
   providerIdentity,
@@ -657,6 +659,87 @@ describe("a provider's refusal of a pass", () => {
     ).toEqual({
       waits: expect.stringContaining("walled until"),
     });
+  });
+
+  it("walls a spent OpenCode account until its park lifts", () => {
+    const metered = {
+      ...account("opencode-credit", "pay-per-token"),
+      vendor: "opencode" as const,
+    };
+    const root = temp("provider-end-state-");
+    const record = launchOn(metered, "rearm");
+    const launch = {
+      ...record,
+      vendor: metered.vendor,
+      provider: { ...record.provider!, harness: "opencode" as const },
+      pr: 7,
+    };
+    writeRecord(launch, root);
+    const before = currentMs();
+    const settled = settleProviderEnd(
+      launch,
+      { code: 1, output: answer("opencode-200-spent-credit.txt") },
+      { readMachine: machine(metered), root },
+    );
+    expect(settled).toEqual({ refused: true, parked: true });
+    const wallDir = join(root, "walls", metered.name);
+    const files = readdirSync(wallDir);
+    expect(
+      settleProviderEnd(
+        launch,
+        {
+          code: DRIVE_EXIT.QUOTA_PARKED,
+          output: answer("opencode-200-spent-credit.txt"),
+        },
+        { readMachine: machine(metered), root, driveRefusalRecorded: true },
+      ),
+    ).toEqual({ refused: true, parked: true });
+    expect(readdirSync(wallDir)).toEqual(files);
+    const wall = accountWall(metered, before, root);
+    expect(wall).toMatchObject({ refusal: "too-costly" });
+    expect(creditNeeds([metered], before, root)).toEqual([
+      expect.objectContaining({
+        cause: "account-credit",
+        target: `credit of account ${metered.name}`,
+      }),
+    ]);
+    expect(
+      admitRearm(slotTable([metered], [], before, root), null, pass()),
+    ).toEqual({
+      waits: expect.stringContaining("walled until"),
+    });
+    expect(
+      providerDriveAccountAvailable(
+        7,
+        metered.identity,
+        before,
+        launch.id,
+        root,
+      ),
+    ).toBe(false);
+    const after = parseMs(wall?.resetAt ?? "") + 1;
+    expect(
+      providerDriveAccountAvailable(
+        7,
+        metered.identity,
+        after,
+        launch.id,
+        root,
+      ),
+    ).toBe(true);
+    expect(
+      providerDriveAccountAvailable(
+        8,
+        metered.identity,
+        after,
+        launch.id,
+        root,
+      ),
+    ).toBe(false);
+    expect(
+      "admitted" in
+        admitRearm(slotTable([metered], [], after, root), null, pass()),
+    ).toBe(true);
   });
 
   it("401: the account fails as unauthorized, held with its one sign-in need", () => {

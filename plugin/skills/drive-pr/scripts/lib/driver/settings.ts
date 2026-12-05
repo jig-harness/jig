@@ -326,6 +326,7 @@ export type RepairDispatch =
       code: number;
       /** The pass was killed at its deadline. */
       timedOut: boolean;
+      providerWall?: import("../quota/types.ts").QuotaBlock | null;
       postPassMailboxExit: number | null;
     }
   | { dispatched: false; resumed: true }

@@ -12,6 +12,7 @@ import { ciRepairSkillSetting } from "./../overlay.ts";
 import { type RepairCi, runRepairPass } from "./repair.ts";
 import type { DriveRoundContext } from "./round-context.ts";
 import { driverRuntime } from "./runtime.ts";
+import { handleRepairProviderWall } from "./review-quota.ts";
 import { stopFinalCi } from "./failure-stop.ts";
 
 /**
@@ -97,6 +98,8 @@ export async function runChargedRepair(
     );
     return 5;
   }
+  if (repair.providerWall != null)
+    return await handleRepairProviderWall(repair.providerWall, context);
   if (repair.code !== 0) {
     if (
       context.held.length > 0 &&

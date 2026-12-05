@@ -18,7 +18,7 @@
  * - **401 is `unauthorized`**: the credential is missing, expired or refused.
  * - **OpenCode 2.x's event** carries a flat `error` object
  *   (`error.{type, status, message, response.body, retryAfterMs}`). It is read
- *   by its HTTP `status` first, else by its `type`: `provider.auth` as a 401,
+ *   by a refusal HTTP `status` first, else by its `type`: `provider.auth` as a 401,
  *   `provider.quota` as a 402, `provider.rate-limit` as a 429, and any other
  *   provider error (`provider.*` except `provider.no-route` and
  *   `provider.internal`) whose message names an entitlement (402) or usage
@@ -66,9 +66,11 @@ const CLASS_OF_STATUS: Readonly<Record<number, ProviderRefusalClass>> = {
   429: "rate-limited",
 };
 
-/** A 429 that says the credit or the quota is spent, not that requests come too fast. */
-const SPENT =
-  /insufficient[_ ]quota|exceeded your current quota|insufficient (?:credits|balance|funds)|credit balance is too low/i;
+/** Provider wording for a spent balance or quota. */
+const SPENT_MESSAGE =
+  /\binsufficient quota\b|exceeded your current quota|insufficient (?:credits|balance|funds)|credit balance is too low/i;
+const SPENT_CODE = "insufficient_quota";
+const BILLING_ERROR = "billing_error";
 
 /** An error that says the plan does not cover the request: waiting does not clear it. */
 const ENTITLEMENT = /entitlement/i;
@@ -76,7 +78,7 @@ const ENTITLEMENT = /entitlement/i;
 /** An error that says a usage window's allowance is spent: its reset clears it. */
 const ALLOWANCE_SPENT = /\bquota\b|\ballowance\b|usage limit/i;
 
-/** OpenCode 2.x provider error types that map directly to refusal HTTP statuses when no `status` is carried. */
+/** OpenCode 2.x provider error types that map directly to refusal HTTP statuses when no refusal status is carried. */
 const OPENCODE_STATUS_OF_TYPE: Readonly<Record<string, number>> = {
   "provider.auth": 401,
   "provider.quota": 402,
@@ -117,28 +119,49 @@ function eventDetail(error: unknown): string {
     .join("\n");
 }
 
-/** The status an OpenCode 2.x error event reports: its `status`, else what its `type` and message say; `null` when it reports none of these. */
-function eventStatus(error: unknown): number | null {
+/** Read a billing code from the provider's JSON body, including a wrapped error. */
+function spentEventBody(error: unknown): boolean {
+  const body = field(field(error, "response"), "body");
+  if (typeof body !== "string") return false;
+  try {
+    const value: unknown = JSON.parse(body);
+    const detail = field(value, "error") ?? value;
+    return (
+      field(detail, "code") === SPENT_CODE ||
+      field(detail, "type") === BILLING_ERROR
+    );
+  } catch {
+    return false;
+  }
+}
+
+/** The status an OpenCode 2.x error event reports: its refusal status, else what its type and detail say; `null` when it reports none of these. */
+function eventStatus(error: unknown, spent: boolean): number | null {
   const code = field(error, "status");
-  if (typeof code === "number")
-    return CLASS_OF_STATUS[code] === undefined ? null : code;
+  if (typeof code === "number" && CLASS_OF_STATUS[code] !== undefined)
+    return code;
   const type = field(error, "type");
   if (typeof type !== "string") return null;
   if (Object.hasOwn(OPENCODE_STATUS_OF_TYPE, type))
     return OPENCODE_STATUS_OF_TYPE[type] ?? null;
   if (!type.startsWith("provider.") || OPENCODE_NON_REFUSAL_TYPES.has(type))
     return null;
+  if (spent) return 402;
   const message = field(error, "message");
   if (typeof message !== "string") return null;
-  if (ENTITLEMENT.test(message)) return 402;
+  if (ENTITLEMENT.test(message) || SPENT_MESSAGE.test(message)) return 402;
   return ALLOWANCE_SPENT.test(message) ? 429 : null;
 }
 
+interface RefusalEvidence {
+  status: number;
+  detail: string;
+  spent: boolean;
+}
+
 /** The last OpenCode error event in `text` that reports a refusal: its status and the detail the class and the reset are read from. */
-function openCodeRefusal(
-  text: string,
-): { status: number; detail: string } | null {
-  let found: { status: number; detail: string } | null = null;
+function openCodeRefusal(text: string): RefusalEvidence | null {
+  let found: RefusalEvidence | null = null;
   for (const line of text.split("\n")) {
     const trimmed = line.trim();
     if (!trimmed.startsWith("{") || !trimmed.includes('"error"')) continue;
@@ -150,17 +173,22 @@ function openCodeRefusal(
     }
     if (field(event, "type") !== "error") continue;
     const error = field(event, "error");
-    const detail = eventDetail(error);
-    const status = eventStatus(error);
-    if (status !== null) found = { status, detail };
+    const spent = spentEventBody(error);
+    const status = eventStatus(error, spent);
+    if (status !== null) found = { status, detail: eventDetail(error), spent };
   }
   return found;
 }
 
 /** The last status in `text` this reading knows a class for; `null` when none is. */
-function reportedStatus(text: string): number | null {
+function reportedStatus(
+  text: string,
+  harness: string | undefined,
+): number | null {
   let found: number | null = null;
   for (const match of text.matchAll(STATUS_PATTERN)) {
+    const source = match[1] === undefined ? "codex" : "claude";
+    if (harness !== undefined && harness !== source) continue;
     const status = Number(match[1] ?? match[2]);
     if (CLASS_OF_STATUS[status] !== undefined) found = status;
   }
@@ -206,27 +234,44 @@ function namedReset(
   return Number.isFinite(atMs) ? { atMs, clause: `resets at ${at[1]}` } : null;
 }
 
+function refusalEvidence(
+  text: string,
+  status: number | null,
+  harness: string | undefined,
+): RefusalEvidence | null {
+  const known = status !== null && CLASS_OF_STATUS[status] !== undefined;
+  const printed = known ? status : reportedStatus(text, harness);
+  if (printed !== null) return { status: printed, detail: text, spent: false };
+  return harness === undefined || harness === "opencode"
+    ? openCodeRefusal(text)
+    : null;
+}
+
 /**
  * The refusal `text` reports, read at `observedMs`; `status` is the one a
- * structured record carries, which outranks any status in the text. `null`
- * when it reports none of these classes.
+ * structured record carries, which outranks any status in the text. When the
+ * emitting harness is known, read only its error format. Return `null` when
+ * the output reports none of these classes.
  */
 export function classifyProviderRefusal(
   text: string,
   observedMs: number,
   status: number | null = null,
+  harness?: string,
 ): ProviderRefusal | null {
-  const known = status !== null && CLASS_OF_STATUS[status] !== undefined;
-  const printed = known ? status : reportedStatus(text);
-  const event = printed === null ? openCodeRefusal(text) : null;
-  const reported = printed ?? event?.status ?? null;
-  if (reported === null) return null;
-  const read = event?.detail ?? text;
+  const evidence = refusalEvidence(text, status, harness);
+  if (evidence === null) return null;
+  const { status: reported, detail, spent } = evidence;
   let refusalClass = CLASS_OF_STATUS[reported] as ProviderRefusalClass;
-  if (refusalClass === "rate-limited" && SPENT.test(read))
+  if (
+    refusalClass === "rate-limited" &&
+    (spent ||
+      SPENT_MESSAGE.test(detail) ||
+      /\binsufficient_quota\b/i.test(detail))
+  )
     refusalClass = "too-costly";
   const reset =
-    refusalClass === "rate-limited" ? namedReset(read, observedMs) : null;
+    refusalClass === "rate-limited" ? namedReset(detail, observedMs) : null;
   const believed = reset !== null && reset.atMs > observedMs ? reset : null;
   return {
     class: refusalClass,

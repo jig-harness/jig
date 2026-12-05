@@ -23,6 +23,7 @@ import {
   driveExitReport,
   TERMINAL_STATES,
 } from "../status/terminal-states.ts";
+import { isAccountHash } from "../identity.ts";
 import { driverRuntime } from "./runtime.ts";
 
 /** The exit `drive.ts` ends with for `state`, as the registry gives it. */
@@ -70,6 +71,18 @@ function parkStop(pr: string, code: number, state: DriveState | null): string {
 /** A usage-limit stop's line: the wall, and when it resets. */
 function quotaStop(pr: string, code: number, state: DriveState | null): string {
   const park = state?.quotaPark ?? null;
+  if (
+    park !== null &&
+    ["too-costly", "unauthorized", "rate-limited"].includes(park.window)
+  ) {
+    const account =
+      park.account !== undefined && isAccountHash(park.account)
+        ? ` ending in ${park.account.slice(-8)}`
+        : "";
+    const reset =
+      park.resetAt === null ? "" : `, which resets at ${park.resetAt}`;
+    return `PR #${pr} stopped on its ${oneLine(park.vendor)} provider account${account} (${park.window})${reset} (exit ${code})`;
+  }
   const wall =
     park === null
       ? "a usage limit"

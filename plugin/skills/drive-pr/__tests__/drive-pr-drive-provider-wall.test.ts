@@ -1,0 +1,129 @@
+import { describe, expect, it } from "bun:test";
+import { readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { expectSpawnExit } from "../../../../lib/test-helpers/expect-spawn-exit.ts";
+import { QUOTA_PARKED_EXIT } from "../scripts/lib/driver/settings.ts";
+import {
+  DORMANT_ARM,
+  REVIEWER_RUN,
+  scratchClean,
+  useDrivePrSuite,
+  writeFixture,
+} from "./drive-pr-harness.ts";
+import {
+  skipLongDriveFixture,
+  spawnDriveIn,
+  state,
+} from "./drive-loop-harness.ts";
+
+useDrivePrSuite();
+
+const ANSWER = readFileSync(
+  join(
+    import.meta.dir,
+    "../../../shared/__tests__/fixtures/provider-answers/opencode-200-spent-credit.txt",
+  ),
+  "utf8",
+).trimEnd();
+
+describe.skipIf(skipLongDriveFixture)(
+  "drive.ts on a spent provider account",
+  () => {
+    for (const task of ["review", "ci-repair", "conflict-resolve"] as const) {
+      it(`parks the account after a failed ${task} pass`, async () => {
+        const fixture = {
+          threads:
+            task === "review"
+              ? [{ id: "PRRT_a", path: "a.ts", bot: true }]
+              : [],
+          head: scratchClean.head,
+          reviewedSha: scratchClean.head,
+          checkRuns: [REVIEWER_RUN, DORMANT_ARM],
+          ...(task === "ci-repair"
+            ? {
+                statuses: [
+                  { context: "build", state: "failure", description: "failed" },
+                ],
+              }
+            : {}),
+          ...(task === "conflict-resolve"
+            ? { mergeable: "CONFLICTING", mergeStateStatus: "DIRTY" }
+            : {}),
+        };
+        const { dir, stateDir } = writeFixture(fixture, scratchClean.dir);
+        const agent = join(dir, "opencode");
+        writeFileSync(
+          agent,
+          [
+            "#!/bin/sh",
+            'printf "%s\\n" "provider fixture task: ${DRIVE_PR_ROUND_TASK:-review}" >&2',
+            'printf "%s" "$1"',
+            "exit 1",
+          ].join("\n"),
+          { mode: 0o755 },
+        );
+        const overlay = join(dir, "provider-wall.yaml");
+        const launch = "20261115T080000Z-abcdef02";
+        const report = join(dir, "runs", launch, "drive-report.json");
+        writeFileSync(
+          overlay,
+          [
+            "repository:",
+            "  base_branch: develop",
+            "review:",
+            '  bots: ["review-bot[bot]"]',
+            "  reviewer_app: example-review",
+            "ci:",
+            "  required_checks: [build]",
+            "",
+          ].join("\n"),
+        );
+        const proc = spawnDriveIn(
+          dir,
+          stateDir,
+          [
+            "--keep-draft",
+            "--no-head-sync",
+            "--",
+            agent,
+            ANSWER,
+            "pass for 999",
+          ],
+          undefined,
+          {
+            env: {
+              JIG_OVERLAY: overlay,
+              JIG_LAUNCH: launch,
+              JIG_DRIVER_REPORT: report,
+              JIG_PROVIDER_IDENTITY: "provider:example:0123456789ab",
+              DRIVE_PR_CI_REPAIR_ROUNDS: "1",
+              DRIVE_PR_CONFLICT_REPAIR_ROUNDS: "1",
+            },
+          },
+        );
+        const [stdout, stderr, exitCode] = await Promise.all([
+          new Response(proc.stdout).text(),
+          new Response(proc.stderr).text(),
+          proc.exited,
+        ]);
+        expect(stderr).toContain(`provider fixture task: ${task}`);
+        expectSpawnExit({ stdout, stderr, exitCode }, QUOTA_PARKED_EXIT);
+        expect(stderr).toContain("provider account");
+        expect(stderr).toContain("too-costly");
+        expect(JSON.parse(readFileSync(report, "utf8")).report).toMatchObject({
+          concluded: expect.stringMatching(
+            /provider account ending in [0-9a-f]{8} \(too-costly\)/,
+          ),
+          suggested_next: { owner: "line" },
+        });
+        const persisted = await state(stateDir, ["get", "999"]);
+        expect(JSON.parse(persisted.stdout).quotaPark).toMatchObject({
+          vendor: "opencode",
+          window: "too-costly",
+          resetAt: null,
+          account: expect.stringMatching(/^acct-/),
+        });
+      }, 60_000);
+    }
+  },
+);
