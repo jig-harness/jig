@@ -268,7 +268,7 @@ async function readRequest(run: Retirement, pr: number, open: boolean) {
   const source = `PR #${pr} rearm request`;
   const viewRoom = deadline(state);
   if (viewRoom === null) return null;
-  const view = await pullStateLabels(slug, pr, viewRoom.timeoutSec);
+  const view = await pullStateLabels(slug, pr, viewRoom.timeoutSec, open);
   if (!view.ok) {
     recordFault(run, source, view.failure);
     return null;
@@ -289,30 +289,43 @@ async function readRequest(run: Retirement, pr: number, open: boolean) {
     login,
     commentsRoom,
   );
-  const snapshot = open ? snapshotFromListing(verified, login) : null;
-  const canonical = snapshot?.canonical;
-  if (
-    (canonical != null && canonical.parsed.kind !== "ledger") ||
-    (canonical == null && (snapshot?.malformed.length ?? 0) > 0)
-  ) {
+  const binding = readBinding(run, pr, verified, open, view.value.head);
+  return binding === null ? null : { prState, evidence: binding };
+}
+
+/** Recheck the request against the live ledger stop or the head it asked to arm. */
+function readBinding(
+  run: Retirement,
+  pr: number,
+  comments: readonly unknown[],
+  open: boolean,
+  head: string | undefined,
+): Evidence | null {
+  const { slug, label, login } = run;
+  const source = `PR #${pr} rearm request`;
+  const target = { repo: slug, number: pr };
+  if (!open) return rearmBinding(target, login, comments, label, null);
+  const { canonical, malformed } = snapshotFromListing(comments, login);
+  if (canonical === null && malformed.length === 0) {
+    if (head) return rearmBinding(target, login, comments, label, null, head);
+    recordFault(run, source, {
+      code: "unreadable",
+      reason: "the pull request head could not be read again",
+    });
+    return null;
+  }
+  if (canonical?.parsed.kind !== "ledger") {
     recordFault(run, source, {
       code: "unreadable",
       reason: "the drive ledger could not be read again",
     });
     return null;
   }
-  const stop =
-    canonical?.parsed.kind === "ledger" &&
-    rearmableStop(canonical.parsed.ledger)
-      ? {
-          comment: canonical.comment.id,
-          generation: canonical.parsed.ledger.generation,
-        }
-      : null;
-  return {
-    prState,
-    evidence: rearmBinding(target, login, verified, label, stop),
-  };
+  const { ledger } = canonical.parsed;
+  const stop = rearmableStop(ledger)
+    ? { comment: canonical.comment.id, generation: ledger.generation }
+    : null;
+  return rearmBinding(target, login, comments, label, stop);
 }
 
 async function retireClosed(run: Retirement): Promise<void> {

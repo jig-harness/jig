@@ -30,6 +30,7 @@
  *   past the lease window is taken over by this host, under the ledger's own
  *   rule, never by a claim alone.
  */
+import { initialArmRequest, matchesUnarmedFacts } from "./unarmed-facts.ts";
 import { recoveryReservationRefusal } from "./no-cause-stops.ts";
 import { budgeted, sameFacts } from "./recovery-facts.ts";
 import { endedOnLimit } from "./forge-limit-redrive.ts";
@@ -304,7 +305,9 @@ function armedOrRedriven(
   });
   if (pr.class === "unarmed") {
     const facts = factsOf(pr);
-    const armed = theirs.findLast((c) => c.says.value.facts === facts);
+    const armed = theirs.findLast((c) =>
+      matchesUnarmedFacts(c.says.value.facts, facts),
+    );
     return armed === undefined
       ? null
       : {
@@ -451,7 +454,7 @@ export function launchClaimer(ctx: SharedContext): LaunchClaimer {
         };
       const a = answer.value;
       if (a.kind === "holds") return checkedReservation(ctx, record, a.id);
-      const why = lostWhy(a);
+      const why = lostWhy(a, record);
       // Only another claim's standing is a loss; a read that does not settle is not.
       const uncertain = !["held", "earlier", "done"].includes(a.kind);
       if (!("id" in a)) return { refused: why, uncertain };
@@ -528,21 +531,27 @@ function launchDraft(
     earlier: record.redrive?.earlier ?? [],
     conflictStop: record.redrive?.conflictStop === true,
     ...(replay ? { replay } : {}),
+    ...(initialArmRequest(record.facts) ? { onceOnFacts: true } : {}),
     refusals: record.rearmLabel != null ? [] : [...DRIVER_REFUSAL_EXITS],
     writer: localWriter("forge", ctx.login),
   };
 }
 
 /** Why a claim the caller does not hold starts nothing. */
-function lostWhy(a: Exclude<ClaimAnswer, { kind: "holds" }>): string {
+function lostWhy(
+  a: Exclude<ClaimAnswer, { kind: "holds" }>,
+  record: LaunchRecord,
+): string {
   switch (a.kind) {
     case "held": {
       const who = a.by.says.ok
         ? claimWords(a.by as ReadClaim)
         : `launch claim comment ${a.by.id}`;
-      return a.by.says.ok && a.by.says.value.end !== null
-        ? `${who} ended on drive.ts's refusal on these same ledger facts; it is not launched again until they change`
-        : `${who} holds its launch: that host has not written its end`;
+      if (!a.by.says.ok || a.by.says.value.end === null)
+        return `${who} holds its launch: that host has not written its end`;
+      return initialArmRequest(record.facts)
+        ? `${who} already attempted this initial arm request`
+        : `${who} ended on drive.ts's refusal on these same ledger facts; it is not launched again until they change`;
     }
     case "earlier":
       return `an earlier launch claim (comment ${a.by.id}) won the attempt; this one stands down`;

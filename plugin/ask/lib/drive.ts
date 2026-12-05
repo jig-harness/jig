@@ -46,6 +46,10 @@ import {
 } from "../../shared/records/shared.ts";
 import { settleNoCauseStops } from "../../dispatch/lib/no-cause-stops.ts";
 import { settleConflictStops } from "../../dispatch/lib/actions/drive-hold.ts";
+import {
+  unarmedHold,
+  type UnarmedHold,
+} from "../../dispatch/lib/unarmed-hold.ts";
 import { settlesWithPerson } from "../../dispatch/lib/redrive-settle.ts";
 import { isDrive } from "../../dispatch/lib/launches.ts";
 import { settleSharedConflictStops } from "../../dispatch/lib/shared-launches.ts";
@@ -703,10 +707,17 @@ export interface DriveReading {
   /** The drive ledger, why it does not read, or `null` when there is none. */
   ledger: Ledger | string | null;
   ledgerCommentId: number | null;
+  /** Why the current head of a pull request with no ledger is held from arming. */
+  armHold: UnarmedHold | null;
   /** The drive as its own listing in a checkout here reads it. */
   row: DriveRow | null;
   /** This machine's launch records of the drive. */
   records: ReadRecord[];
+}
+
+/** The operator action for a spent initial arm. */
+export function armRecovery(hold: string, address: string): string {
+  return `${hold}. After fixing the launch problem, run jig send ${address} rearm to request another attempt at this head`;
 }
 
 /** The `drive` station's answer. */
@@ -728,6 +739,7 @@ export async function readDrive(
       comments: null,
       ledger: null,
       ledgerCommentId: null,
+      armHold: null,
       row: null,
       records: [],
     };
@@ -770,6 +782,10 @@ export async function readDrive(
           "the pull request did not read, so whether it is open, merged or closed is not known",
       };
   const holder = holderOf(reads, read, ctx);
+  const armHold =
+    pull.read && doc.state === "OPEN" && ledger === null && holder === "none"
+      ? unarmedHold(pr, doc.head, reads.records, reads.claims, ctx.host ?? "")
+      : null;
   const base = await baseHeadOf(ctx, read, doc);
   const presence = await silentPresence(read, doc, holder);
   const entries = recordEntries(reads, read, ctx);
@@ -796,6 +812,7 @@ export async function readDrive(
       presence,
       merge: await convergedWait(ctx, read, doc),
       unread: typeof ledger === "string",
+      armHold,
     }),
     last: lastOf(reads),
     entries,
@@ -807,6 +824,7 @@ export async function readDrive(
     comments,
     ledger,
     ledgerCommentId: reads.snapshot?.canonical?.comment.id ?? null,
+    armHold,
     row: reads.row,
     records: reads.records,
   };
@@ -920,6 +938,7 @@ function driveWait(
     presence: DriverPresence | null;
     merge: WaitsOn;
     unread: boolean;
+    armHold: UnarmedHold | null;
   },
 ): WaitsOn {
   if (!facts.read)
@@ -943,7 +962,12 @@ function driveWait(
     running,
   );
   if (diagnosis !== null) return diagnosis;
-  if (ledger === null) return running ?? "none";
+  if (ledger === null) {
+    const hold = facts.armHold;
+    if (hold?.kind === "armed")
+      return personWait("re-arm", armRecovery(hold.why, ctx.name));
+    return hold === null ? (running ?? "none") : { waiting: hold.why };
+  }
   return waitsOnOf(ledger, reads, ctx, holder, facts.base, facts.merge);
 }
 
