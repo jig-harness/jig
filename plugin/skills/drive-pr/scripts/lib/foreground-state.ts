@@ -22,16 +22,30 @@ export interface Result {
   treeWitnessed?: boolean;
 }
 
+function decodeTimeZone(encoded: string | undefined): string | undefined {
+  if (encoded === undefined) return undefined;
+  try {
+    const zone: unknown = JSON.parse(encoded);
+    return typeof zone === "string" && !zone.includes("\0") ? zone : undefined;
+  } catch (error) {
+    swallow(error, "launch timezone is unavailable");
+    return undefined;
+  }
+}
+
 function readPidRecord(
   dir: string,
   name: string,
-): { pid: number; start: string } | null {
+): { pid: number; start: string; timeZone?: string } | null {
   try {
-    const [number, start = ""] = readFileSync(at(dir, name), "utf8")
+    const [number, start = "", zone] = readFileSync(at(dir, name), "utf8")
       .trim()
       .split("\n");
     const pid = Number(number);
-    return Number.isSafeInteger(pid) && pid > 0 ? { pid, start } : null;
+    const timeZone = decodeTimeZone(zone);
+    return Number.isSafeInteger(pid) && pid > 0
+      ? { pid, start, ...(timeZone !== undefined ? { timeZone } : {}) }
+      : null;
   } catch (error) {
     swallow(error, "pid record is unavailable");
     return null;
@@ -126,7 +140,11 @@ export function killZero(pid: number): boolean {
 }
 
 /** Never walk from a root whose process number belongs to another identity. */
-function liveTree(roots: RecordedPid[], rows: PsRow[]): boolean {
+function liveTree(
+  roots: RecordedPid[],
+  rows: PsRow[],
+  timeZone: string | undefined,
+): boolean {
   const children = new Map<number, PsRow[]>();
   for (const row of rows) {
     children.set(row.ppid, [...(children.get(row.ppid) ?? []), row]);
@@ -138,7 +156,7 @@ function liveTree(roots: RecordedPid[], rows: PsRow[]): boolean {
     const root = stack.pop() as RecordedPid;
     if (seen.has(root.pid)) continue;
     const row = byPid.get(root.pid);
-    if (row && reusedAfterRecording(row, root)) continue;
+    if (row && reusedAfterRecording(row, root, timeZone)) continue;
     seen.add(root.pid);
     if (row && !row.stat.startsWith("Z")) return true;
     for (const c of children.get(root.pid) ?? [])
@@ -150,12 +168,21 @@ function liveTree(roots: RecordedPid[], rows: PsRow[]): boolean {
 /** Slack for coarse file timestamps against the process creation clock. */
 const RECORD_CLOCK_SLACK_MS = 2000;
 
-/** Legacy records retain a conservative time check when no identity was bound. */
-function reusedAfterRecording(row: PsRow, root: RecordedPid): boolean {
-  if (root.start && row.start) return row.start !== root.start;
+/** POSIX text from a legacy generation has no timezone provenance. */
+function reusedAfterRecording(
+  row: PsRow,
+  root: RecordedPid,
+  timeZone: string | undefined,
+): boolean {
+  if (
+    (timeZone !== undefined || process.platform === "win32") &&
+    root.start &&
+    row.start
+  )
+    return row.start !== root.start;
   const { recordedAt } = root;
   if (recordedAt === null) return false;
-  const created = processStartMs(row.start);
+  const created = processStartMs(row.start, timeZone);
   return (
     Number.isFinite(created) && created > recordedAt + RECORD_CLOCK_SLACK_MS
   );
@@ -223,15 +250,19 @@ export async function running(
 ): Promise<boolean> {
   const result = readResult(dir);
   if (result !== null) return unresolvedResult(result);
-  if (readPid(dir, "launcher.pid") === null) return unrecordedClaimRunning(dir);
+  const launcher = readPidRecord(dir, "launcher.pid");
+  if (launcher === null) return unrecordedClaimRunning(dir);
+  const { timeZone } = launcher;
   const snapshotStarted = currentMs();
   // Read records after enumeration. A writer can hand off to a newly recorded
   // runner and exit before enumeration completes.
-  const rows = await processTable();
+  const snapshot = await processTable(undefined, timeZone);
+  const rows =
+    readPidRecord(dir, "launcher.pid")?.timeZone === timeZone ? snapshot : null;
   const roots = recordedPidFiles(dir);
   const terminal = readResult(dir);
   if (terminal !== null) return unresolvedResult(terminal);
-  if (rows !== null && liveTree(roots, rows)) return true;
+  if (rows !== null && liveTree(roots, rows, timeZone)) return true;
   const records = recordedPidFiles(dir);
   const probed = (recorded: RecordedPid) => {
     if (rows === null) return true;
@@ -240,7 +271,8 @@ export async function running(
     if (
       rows.some(
         (row) =>
-          row.pid === recorded.pid && reusedAfterRecording(row, recorded),
+          row.pid === recorded.pid &&
+          reusedAfterRecording(row, recorded, timeZone),
       )
     )
       return false;

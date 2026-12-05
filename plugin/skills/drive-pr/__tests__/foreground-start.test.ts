@@ -96,6 +96,28 @@ const unanswering = {
   endCaptured: async () => "unconfirmed" as const,
 };
 
+test("an unreadable result cannot confirm startup before the command is recorded", async () => {
+  const runner = spawn(process.execPath, ["-e", "setInterval(()=>{},1000)"], {
+    stdio: "ignore",
+  });
+  try {
+    const status = await handOffToRunner(
+      runner,
+      { registry: undefined, entry: "x" },
+      {
+        ...unanswering,
+        settled: () => true,
+        result: () => "unreadable",
+      },
+      0,
+      "launched",
+    );
+    expect(status).toBe(1);
+  } finally {
+    runner.kill("SIGKILL");
+  }
+}, 60_000);
+
 test("a runner that answers the cancel request is not killed, and its witnessed result decides the verdict", async () => {
   const runner = spawn(process.execPath, ["-e", "setInterval(()=>{},1000)"], {
     stdio: "ignore",
@@ -129,31 +151,46 @@ test("a runner that answers the cancel request is not killed, and its witnessed 
   }
 }, 60_000);
 
-test("a launch that cannot capture the runner's tree leaves the runner alive and records the failure unwitnessed", async () => {
-  const runner = spawn(process.execPath, ["-e", "setInterval(()=>{},1000)"], {
-    stdio: "ignore",
-  });
-  const recorded: boolean[] = [];
-  try {
-    const status = await handOffToRunner(
-      runner,
-      { registry: undefined, entry: "x" },
-      {
-        ...unanswering,
-        recordFailure: (witnessed) => recorded.push(witnessed),
-        captureRunnerTree: async () => null,
-        endCaptured: async () => "unconfirmed",
-      },
-      0,
-      "launched",
-    );
-    expect(status).toBe(1);
-    expect(recorded).toEqual([false]);
-    expect(alive(runner)).toBe(true);
-  } finally {
-    runner.kill("SIGKILL");
-  }
-}, 60_000);
+test.each([
+  ["succeed", false],
+  ["fail", true],
+])(
+  "a launch without a tree capture stays unwitnessed when cancellation writes %s",
+  async (_label, rejectWrites) => {
+    const runner = spawn(process.execPath, ["-e", "setInterval(()=>{},1000)"], {
+      stdio: "ignore",
+    });
+    const recorded: boolean[] = [];
+    try {
+      const status = await handOffToRunner(
+        runner,
+        { registry: undefined, entry: "x" },
+        {
+          ...unanswering,
+          requestCancel: () => {
+            if (rejectWrites)
+              throw new Error("cancel request could not be written");
+          },
+          recordFailure: (witnessed) => {
+            recorded.push(witnessed);
+            if (rejectWrites)
+              throw new Error("cancel result could not be written");
+          },
+          captureRunnerTree: async () => null,
+          endCaptured: async () => "unconfirmed",
+        },
+        0,
+        "launched",
+      );
+      expect(status).toBe(1);
+      expect(recorded).toEqual([false]);
+      expect(alive(runner)).toBe(true);
+    } finally {
+      runner.kill("SIGKILL");
+    }
+  },
+  60_000,
+);
 
 test("a launch that ran out of budget ends a command the runner started but had not published", async () => {
   // The runner has a child and has written no pid file: only the tree finds it.

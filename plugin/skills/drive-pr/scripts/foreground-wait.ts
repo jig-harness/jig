@@ -127,6 +127,7 @@ import {
   type Target,
   witnessStep,
 } from "./lib/process-witness.ts";
+import { swallow } from "../../../shared/errors.ts";
 import { currentMs } from "../../../shared/time.ts";
 import {
   blocksAdmission,
@@ -139,6 +140,12 @@ import {
 } from "./lib/foreground-state.ts";
 
 const ROOT = join(process.cwd(), ".context", "foreground-wait");
+// ps formats lstart in the caller's timezone. Keep every identity in this
+// generation comparable even when a later wait has a different environment.
+const PROCESS_TIME_ZONE =
+  process.platform === "win32"
+    ? undefined
+    : (process.env.TZ ?? Temporal.Now.timeZoneId());
 /**
  * Grace before force termination: POSIX first sends SIGTERM; Windows has no
  * generic cooperative CLI signal and gives the command time to exit. This,
@@ -300,7 +307,9 @@ function commitRunnerAdmission(
 /** POSIX records the same opaque start value as cancellation. */
 async function launcherStartIdentity(): Promise<string | undefined> {
   if (process.platform === "win32") return undefined;
-  return (await processTable())?.find((row) => row.pid === process.pid)?.start;
+  return (await processTable(undefined, PROCESS_TIME_ZONE))?.find(
+    (row) => row.pid === process.pid,
+  )?.start;
 }
 
 async function launch(argv: string[]): Promise<number> {
@@ -338,7 +347,14 @@ async function launch(argv: string[]): Promise<number> {
       throw err;
     }
     const dir = genDir(next);
-    if (!claimGenerationLauncher(dir, process.pid, launcherStart)) {
+    if (
+      !claimGenerationLauncher(
+        dir,
+        process.pid,
+        launcherStart,
+        PROCESS_TIME_ZONE,
+      )
+    ) {
       console.error(
         "foreground-wait: launch claim belongs to another launcher; retained its evidence",
       );
@@ -416,6 +432,7 @@ async function bindRunner(): Promise<{
   while (currentMs() < deadline) {
     const rows = await processTable(
       Math.max(0.001, Math.min(5, (deadline - currentMs()) / 1000)),
+      PROCESS_TIME_ZONE,
     );
     const own = rows?.find(
       (row) =>
@@ -441,8 +458,11 @@ async function run(
   const refuse = (note: string): void => {
     try {
       appendFileSync(log, `foreground-wait: ${note}\n`);
-    } catch {
-      // The result is independent of the log; still try to publish it.
+    } catch (error) {
+      swallow(
+        error,
+        "could not write foreground startup log; still publishing result",
+      );
     }
     publish(
       dir,
@@ -472,6 +492,7 @@ async function run(
     );
     writeAtomic(dir, "runner.pid", String(process.pid));
   } catch (error) {
+    swallow(error, "could not publish foreground supervisor identity");
     return refuse(
       `${LAUNCH_CANCELLED_NOTE}: could not publish runner.pid and its identity (${(error as Error).message})`,
     );
@@ -513,6 +534,7 @@ async function run(
             0.001,
             Math.min(5, (cancellationDeadline - currentMs()) / 1000),
           ),
+      PROCESS_TIME_ZONE,
     );
 
   let witnessing = false;
@@ -531,6 +553,7 @@ async function run(
       writeAtomic(dir, "cmd.pid", `${command.pid}\n${command.start}`);
       commandRecorded = true;
     } catch (error) {
+      swallow(error, "could not publish foreground command identity");
       void terminate(
         125,
         `${LAUNCH_CANCELLED_NOTE}: could not publish cmd.pid (${(error as Error).message})`,
@@ -795,22 +818,25 @@ async function run(
       treeWitnessed: !tree.unverifiable && !tree.unresolved,
     });
   });
-  // Track the tree while the command runs (no signalling), so a `ps` failure at
-  // termination time still leaves the descendants known and the command's
-  // identity recorded.
+  const checkLaunchCancellation = () => {
+    if (existsSync(at(dir, CANCEL_FILE)))
+      void terminate(
+        125,
+        `${LAUNCH_CANCELLED_NOTE}: the command was ended as it started`,
+      );
+  };
+  // Cancellation is checked independently of process enumeration: a launch
+  // still waiting for cmd.pid can time out even while the command is alive.
+  checkLaunchCancellation();
   void track();
   timers.push(
     setInterval(() => {
+      checkLaunchCancellation();
       void track();
     }, TRACK_POLL_MS) as unknown as NodeJS.Timeout,
   );
   const seconds = deadlineSec() ?? DEFAULT_DEADLINE_SEC;
   armCommandDeadline(seconds, timers, terminate);
-  if (existsSync(at(dir, CANCEL_FILE)))
-    void terminate(
-      125,
-      `${LAUNCH_CANCELLED_NOTE}: the command was ended as it started`,
-    );
 }
 
 /** Relay the rest of the log and report a published result. */

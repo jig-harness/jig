@@ -8,13 +8,18 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { delimiter, join, resolve } from "node:path";
 import { expectSpawnExit } from "../../../../lib/test-helpers/expect-spawn-exit.ts";
 import { processTable } from "../../../shared/process-table.ts";
 import {
   identityTargetsGone,
   signalIdentityTargets,
 } from "../../../shared/process-tree.ts";
+import { writeFakeProgram } from "../../../../lib/test-helpers/fake-program.ts";
+import {
+  byPlatform,
+  skipsOnWindows,
+} from "../../../../lib/test-helpers/windows-skip.ts";
 import { hostEnv } from "../../../../lib/test-helpers/host-env.ts";
 
 // A launch whose runner cannot be waited on: refused up front under Codex,
@@ -356,7 +361,7 @@ test(
     for (const name of ["launcher.pid", "runner.pid", "cmd.pid"])
       writeFileSync(
         join(generation(), name),
-        `${process.pid}\nTue Jan 1 00:00:00 2000\n`,
+        `${process.pid}\nTue Jan 1 00:00:00 2000\n"Etc/UTC"\n`,
       );
     expectSpawnExit(run("wait", "--max-sec", "1"), 21);
     expectSpawnExit(
@@ -364,6 +369,89 @@ test(
       0,
     );
     expectSpawnExit(run("wait", "--max-sec", "5"), 0);
+  },
+  T,
+);
+
+test.skipIf(
+  skipsOnWindows(
+    "process-lifecycle",
+    "POSIX ps writes starts in the caller's timezone",
+  ),
+)(
+  "wait and launch recognize the same live generation from a different timezone",
+  async () => {
+    const launched = spawnScript(
+      { ...hostEnv, ...PACING, TZ: "Pacific/Honolulu" },
+      "launch",
+      "--",
+      ...bunCommand("setInterval(() => {}, 1000)"),
+    );
+    expectSpawnExit(launched, 0);
+    // Use this test process's native snapshots for cleanup, before asserting.
+    await track();
+    const env = { ...hostEnv, ...PACING, TZ: "Pacific/Kiritimati" };
+    expectSpawnExit(spawnScript(env, "wait", "--max-sec", "1"), 20);
+    expectSpawnExit(spawnScript(env, "launch", "--", ...bunCommand("")), 3);
+    const legacy = join(generation(), "launcher.pid");
+    writeFileSync(legacy, `${pidOf("launcher.pid")}\n`);
+    expectSpawnExit(spawnScript(env, "wait", "--max-sec", "1"), 20);
+  },
+  T,
+);
+
+test(
+  "the runner responds to launch cancellation while command snapshots are unavailable",
+  () => {
+    const native = byPlatform("native source of process identity", {
+      windows: "powershell.exe",
+      posix: "ps",
+    });
+    const actual = Bun.which(native);
+    expect(actual).not.toBeNull();
+    const shim = join(cwd, "shim");
+    mkdirSync(shim);
+    const runnerPid = join(generation(), "runner.pid");
+    writeFileSync(join(cwd, "bunfig.toml"), 'preload = ["./runner.ts"]\n');
+    writeFileSync(
+      join(cwd, "runner.ts"),
+      'if (process.argv[2] === "_run") process.env.FGWAIT_FIXTURE_RUNNER = "1";\n',
+    );
+    const cancel = join(generation(), "cancel");
+    writeFakeProgram(
+      join(shim, native),
+      `#!/usr/bin/env bun
+    const fs = require("node:fs");
+    if (process.env.FGWAIT_FIXTURE_RUNNER === "1" &&
+        fs.existsSync(${JSON.stringify(runnerPid)}) &&
+        !fs.existsSync(${JSON.stringify(cancel)})) process.exit(1);
+    const result = Bun.spawnSync([${JSON.stringify(actual)}, ...process.argv.slice(2)], {stdio:["ignore","inherit","inherit"]});
+    process.exit(result.exitCode);`,
+    );
+    const launched = spawnScript(
+      {
+        ...hostEnv,
+        ...PACING,
+        DRIVE_PR_FOREGROUND_WAIT_CANCEL_MS: "4000",
+        DRIVE_PR_FOREGROUND_WAIT_KILL_GRACE_MS: "100",
+        PATH: `${shim}${delimiter}${process.env.PATH}`,
+      },
+      "launch",
+      "--",
+      ...bunCommand(
+        'require("node:fs").writeFileSync("started", "1"); setInterval(() => {}, 1000)',
+      ),
+    );
+    expectSpawnExit(launched, 1);
+    expect(existsSync(join(cwd, "started"))).toBe(true);
+    const result = JSON.parse(
+      readFileSync(join(generation(), "result.json"), "utf8"),
+    );
+    expect(result).toMatchObject({
+      exitCode: 125,
+      treeWitnessed: true,
+      note: "launch cancelled: the command was ended as it started",
+    });
   },
   T,
 );
@@ -377,13 +465,19 @@ test.each([["runner.pid"], ["cmd.pid"]])(
       `
       import { mock } from "bun:test";
       import * as fs from "node:fs";
-      import { basename } from "node:path";
+      import { basename, dirname, join } from "node:path";
       const rename = fs.renameSync;
       mock.module("node:fs", () => ({
         ...fs,
         renameSync(from, to) {
           if (basename(to) === ${JSON.stringify(name)}) {
-            fs.writeFileSync("failed-pid", fs.readFileSync(from));
+            const runner = JSON.parse(fs.readFileSync(join(dirname(to), "runner.identity.json"), "utf8"));
+            const targets = [{ pid: runner.pid, start: runner.start }];
+            if (basename(to) === "cmd.pid") {
+              const [pid, start] = fs.readFileSync(from, "utf8").trim().split("\\n");
+              targets.push({ pid: Number(pid), start });
+            }
+            fs.writeFileSync("failed-identities.json", JSON.stringify(targets));
             throw new Error("pid publication failed");
           }
           rename(from, to);
@@ -397,14 +491,11 @@ test.each([["runner.pid"], ["cmd.pid"]])(
       "--",
       ...bunCommand("setInterval(() => {}, 1000)"),
     );
-    // Capture the fixture's live identities for cleanup before asserting.
-    await track();
-    const recorded = Number.parseInt(
-      readFileSync(join(cwd, "failed-pid"), "utf8"),
-      10,
+    // The injected write still owns these identities; a later PID lookup
+    // could capture an unrelated process after the original has exited.
+    tracked = JSON.parse(
+      readFileSync(join(cwd, "failed-identities.json"), "utf8"),
     );
-    const target = (await processTable())?.find((row) => row.pid === recorded);
-    if (target) tracked.push(target);
     expectSpawnExit(launched, 1);
     expect(launched.stderr.toString()).toContain(`could not publish ${name}`);
     expect(await identityTargetsGone(tracked)).toBe(true);

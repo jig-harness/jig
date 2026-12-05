@@ -131,6 +131,7 @@ const WINDOWS_SNAPSHOT =
 /** Unavailable or malformed enumeration is unknown, never an empty tree. */
 export async function processTable(
   timeoutSec = 5,
+  timeZone?: string,
 ): Promise<ProcessRow[] | null> {
   const windows = process.platform === "win32";
   const argv = windows
@@ -150,7 +151,11 @@ export async function processTable(
     const child = fixtureObserver(() =>
       spawn(argv[0] as string, argv.slice(1), {
         stdio: ["ignore", "pipe", "pipe"],
-        env: { ...process.env, LC_ALL: "C" },
+        env: {
+          ...process.env,
+          LC_ALL: "C",
+          ...(!windows && timeZone !== undefined ? { TZ: timeZone } : {}),
+        },
         windowsHide: true,
       }),
     );

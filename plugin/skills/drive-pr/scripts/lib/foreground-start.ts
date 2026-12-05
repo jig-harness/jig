@@ -5,6 +5,7 @@
 // the recorded runner's tree in that interval would end the runner and miss
 // the command it started next, which would then run on unsupervised.
 import type { spawn } from "node:child_process";
+import { swallow } from "../../../../shared/errors.ts";
 import {
   handoffProcessRegistration,
   processCompletionPath,
@@ -92,6 +93,12 @@ export async function handOffToRunner(
     await new Promise((resolve) => setTimeout(resolve, START_POLL_MS));
   }
   const result = progress.result();
+  if (result === "unreadable" && !progress.commandStarted()) {
+    console.error(
+      "foreground-wait: launch failed: startup result is unreadable",
+    );
+    return 1;
+  }
   if (result === null && !progress.commandStarted()) {
     console.error(
       "foreground-wait: launch failed: supervisor exited without recording startup",
@@ -152,7 +159,11 @@ async function abandonLaunch(
   launchedLine: string,
 ): Promise<number> {
   const exited = () => runner.exitCode !== null || runner.signalCode !== null;
-  progress.requestCancel();
+  try {
+    progress.requestCancel();
+  } catch (error) {
+    swallow(error, "launch cancellation request could not be recorded");
+  }
   await waitFor(() => progress.settled() || exited(), CLEANUP_MS);
   const outcome = outcomeOf(progress);
   if (outcome !== null && !outcome.cancelled && progress.commandStarted()) {
@@ -167,7 +178,11 @@ async function abandonLaunch(
     const forced = await endUnansweringRunner(runner, progress);
     witnessed = forced.witnessed;
     started = started || forced.started;
-    progress.recordFailure(witnessed, LAUNCH_CANCELLED_NOTE);
+    try {
+      progress.recordFailure(witnessed, LAUNCH_CANCELLED_NOTE);
+    } catch (error) {
+      swallow(error, "launch cancellation outcome could not be recorded");
+    }
   }
   if (witnessed && !started) {
     console.error(
