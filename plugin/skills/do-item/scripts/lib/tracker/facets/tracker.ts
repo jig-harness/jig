@@ -143,7 +143,11 @@ export interface CoreTracker
   getIssue(key: string): Promise<CoreIssue | null>;
   openIssues(query: PoolQuery): Promise<CorePoolIssue[]>;
   openChildren(key: string): Promise<CorePoolIssue[]>;
-  poolIssue(key: string, signal?: AbortSignal): Promise<CorePoolIssue | null>;
+  poolIssue(
+    key: string,
+    signal?: AbortSignal,
+    verifySize?: true,
+  ): Promise<CorePoolIssue | null>;
   poolIssues?(
     keys: ReadonlyArray<string>,
     signal?: AbortSignal,
@@ -234,6 +238,43 @@ export function withFacets(
     const slot = facets[f];
     if (usable(slot) && slot.store === "label" && !coreFacets.has(f))
       codecs.set(f, labelCodec(slot));
+  }
+
+  /** Read every label and distinguish no size from untrustworthy size data. */
+  async function mergeItemEvidence(key: string, signal?: AbortSignal) {
+    const issue = await rest.poolIssue(key, signal, true);
+    if (issue === null) return null;
+    refuseTruncatedLabels([issue]);
+    const labels = [...issue.labels, ...(issue.hiddenLabels ?? [])];
+    const slot = facets.size;
+    if (slot.store === null) {
+      if (slot.problem !== null)
+        throw new TrackerRequestError(
+          "unresolved",
+          `issue ${key}: size could not be read (${slot.problem})`,
+        );
+      return { labels, size: null };
+    }
+    const codec = codecs.get("size");
+    if (codec !== undefined) {
+      const size = codec.read(labels);
+      if (size === null && labels.some((label) => codec.owns(label)))
+        throw new TrackerRequestError(
+          "invalid",
+          `issue ${key} carries conflicting sizes`,
+        );
+      return { labels, size };
+    }
+    if (
+      !coreFacets.has("size") ||
+      issue.size === undefined ||
+      issue.unmappedFacets?.includes("size")
+    )
+      throw new TrackerRequestError(
+        "unresolved",
+        `issue ${key} has an unread or unmapped size`,
+      );
+    return { labels, size: issue.size };
   }
 
   function withValues<T extends CoreIssue | CorePoolIssue>(
@@ -645,6 +686,9 @@ export function withFacets(
   return {
     ...rest,
     ...trackerFootprints(core, core.adapter === "github"),
+    ...(core.adapter === "github" || core.adapter === "linear"
+      ? { mergeItemEvidence }
+      : {}),
     ...(_native === undefined
       ? {}
       : {

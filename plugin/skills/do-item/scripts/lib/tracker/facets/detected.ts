@@ -231,6 +231,23 @@ export function defaultedTracker(inputs: DefaultInputs): Tracker {
           },
         }),
     getIssue: (key) => on((t) => t.getIssue(key)),
+    ...(base.mergeItemEvidence === undefined
+      ? {}
+      : {
+          mergeItemEvidence: (key, signal) =>
+            on(
+              (tracker) => {
+                if (tracker.mergeItemEvidence === undefined)
+                  throw new TrackerRequestError(
+                    "invalid",
+                    "the issue service cannot verify merge evidence",
+                  );
+                return tracker.mergeItemEvidence(key, signal);
+              },
+              ["size"],
+              signal,
+            ),
+        }),
     openIssues: (query) => on((t) => t.openIssues(query)),
     openChildren: (key) => on((t) => t.openChildren(key)),
     poolIssue: (key, signal) =>

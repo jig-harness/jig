@@ -794,7 +794,7 @@
       "options": null,
       "option": null,
       "reversible": null,
-      "meaning": "Merge the pull request: only a person merges."
+      "meaning": "Merge the pull request when it waits for a person."
     },
     {
       "kind": "act",

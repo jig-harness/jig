@@ -204,6 +204,32 @@ describe("GitHub's field default: a facet the configuration does not name", () =
     );
   });
 
+  it("refuses an unmapped merge size in a detected Effort field", async () => {
+    const { t, calls } = gitHubDefaulted(
+      repository({
+        other: () =>
+          oneIssue(
+            issueNode({
+              number: 9,
+              labels: ["area:x"],
+              issueType: "Docs",
+              extra: {
+                subIssues: conn([]),
+                issueFieldValues: conn([selected("Effort", "Unmapped")]),
+              },
+            }),
+          ),
+      }),
+      JIG,
+    );
+    await expect(t.mergeItemEvidence?.("#9")).rejects.toThrow("unmapped size");
+    expect(calls.map((call) => call.op)).toEqual([
+      ...DETECTION,
+      "TrackerIssue",
+      "TrackerFacetStores",
+    ]);
+  });
+
   it("stays in labels where its issues carry them or a key of today names them, reporting where it could move", async () => {
     const { t, calls } = gitHubDefaulted(
       repository({

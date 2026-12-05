@@ -8,9 +8,9 @@
  * prefix are in `pr-conventions.ts`.
  *
  * Every declared field is optional and has a default, so a repository without
- * the section still gets one explicit, conservative policy: no stacking, draft
- * pull requests, a human merges (merging is not configurable). Unlike the
- * other overlay sections, an unknown key inside `pull_requests` is an error: a
+ * the section defaults to draft pull requests with stacking disabled and a
+ * person merging. The dispatcher reads delegated merge policy separately
+ * from the default branch. An unknown key inside `pull_requests` is an error: a
  * misspelt `stacking` would otherwise silently fall back to the default it was
  * written to change.
  *
@@ -82,6 +82,7 @@ export interface PrPolicy {
 
 /** The fields `pull_requests` may hold; any other key is refused. */
 export const KNOWN_KEYS = [
+  "merge",
   "stacking",
   "max_stack_depth",
   "open_as",
@@ -203,8 +204,7 @@ const isReviewerList = (list: unknown): list is string[] =>
   list.length > 0 &&
   list.every((r) => typeof r === "string" && REVIEWER.test(r));
 
-/** Validate the `pull_requests` section of a parsed overlay. */
-export function parsePrPolicy(overlay: Record<string, unknown>): PrPolicy {
+function prSection(overlay: Record<string, unknown>): Record<string, unknown> {
   const raw = overlay.pull_requests;
   if (raw !== undefined && raw !== null && !isRecord(raw))
     throw new Error("pull_requests must be a mapping");
@@ -214,12 +214,18 @@ export function parsePrPolicy(overlay: Record<string, unknown>): PrPolicy {
       throw new Error(
         `pull_requests.${key} is not a known field (${KNOWN_KEYS.join(", ")})`,
       );
+  return section;
+}
 
+function parseBranchName(section: Record<string, unknown>): string {
   const branchName = section.branch_name ?? DEFAULT_BRANCH_PATTERN;
   if (typeof branchName !== "string" || branchName.trim() === "")
     throw new Error("pull_requests.branch_name must be a nonempty string");
   validateBranchPattern(branchName);
+  return branchName;
+}
 
+function parseLabels(section: Record<string, unknown>): string[] {
   const labels = section.labels ?? [];
   if (
     !Array.isArray(labels) ||
@@ -229,17 +235,22 @@ export function parsePrPolicy(overlay: Record<string, unknown>): PrPolicy {
     throw new Error(
       "pull_requests.labels must be a list of distinct nonempty label names",
     );
+  return labels;
+}
 
-  const { labelsFromIssue, reviewersFromIssue } = parseIssueMaps(section);
-  const titleFormat = oneOf(section, "title_format", TITLE_FORMATS);
-
+function parseStacking(
+  section: Record<string, unknown>,
+): Pick<PrPolicy, "stacking" | "maxStackDepth"> {
   const stacking = oneOf(section, "stacking", STACKING_MODES) ?? "none";
   const maxStackDepth = positiveInt(section, "max_stack_depth");
   if (maxStackDepth !== null && stacking === "none")
     throw new Error(
       "pull_requests.max_stack_depth needs pull_requests.stacking set to native or branch",
     );
+  return { stacking, maxStackDepth };
+}
 
+function parseMarkReady(section: Record<string, unknown>): MarkReady {
   const rawMarkReady = section.mark_ready ?? 1;
   if (
     !(
@@ -253,16 +264,28 @@ export function parsePrPolicy(overlay: Record<string, unknown>): PrPolicy {
     throw new Error(
       `pull_requests.mark_ready must be a round number of at least 1, converged or never (got ${JSON.stringify(rawMarkReady)})`,
     );
+  return rawMarkReady;
+}
+
+/** Validate the `pull_requests` section of a parsed overlay. */
+export function parsePrPolicy(overlay: Record<string, unknown>): PrPolicy {
+  const section = prSection(overlay);
+  const branchName = parseBranchName(section);
+  const labels = parseLabels(section);
+  const { labelsFromIssue, reviewersFromIssue } = parseIssueMaps(section);
+  const titleFormat = oneOf(section, "title_format", TITLE_FORMATS);
+  const { stacking, maxStackDepth } = parseStacking(section);
+  const markReady = parseMarkReady(section);
 
   return {
     stacking,
     maxStackDepth,
     openAs: oneOf(section, "open_as", OPEN_AS),
-    markReady: rawMarkReady as MarkReady,
+    markReady,
     branchName,
     issueLink: oneOf(section, "issue_link", ISSUE_LINKS) ?? "closes",
     sizeBudget: positiveInt(section, "size_budget"),
-    labels: labels as string[],
+    labels,
     labelsFromIssue,
     reviewersFromIssue,
     titleFormat,
