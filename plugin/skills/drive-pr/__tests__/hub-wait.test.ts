@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import type { BudgetWindow } from "../../../shared/outbound/budget.ts";
+import { outboundFailure } from "../../../shared/outbound/failure.ts";
 import type { ChangeKind } from "../../../hub/core/change-kinds.ts";
 import type { WatchAnswer } from "../../../hub/host/watch.ts";
 import { failed, ok, type Outcome } from "../../../shared/outcome.ts";
@@ -132,6 +133,7 @@ function fixture(
         (row) => ledger.push(row),
         () => hub.wait(signal, deadline),
       ),
+    waitWithoutHub: (deadline: number) => pacing.wait("waiting", deadline),
   };
 }
 
@@ -230,6 +232,37 @@ describe("a drive's wait on the hub's change feed", () => {
     ]);
   });
 
+  test.each([
+    ["the ceiling poll", quiet, 80 * second],
+    ["a woken poll", moves(5 * second, ["checks"]), 5 * second],
+    ["the fallback poll", stops(5 * second), 5 * second],
+  ] as const)(
+    "quota past the deadline suppresses %s",
+    async (_, next, exhaustedAt) => {
+      const deadline = 100 * second;
+      const opts = {
+        balance: (t: number) =>
+          t < exhaustedAt
+            ? { windows: {} }
+            : {
+                windows: {
+                  requests: [
+                    { limit: 5000, remaining: 0, resetAt: 400 * second },
+                  ],
+                },
+              },
+      };
+      const probe = fixture([minted], next, opts);
+      await probe.hub.mark();
+      expect(await probe.wait(deadline)).toBe(false);
+      expect(probe.now()).toBe(deadline);
+
+      const plain = fixture([], quiet, { ...opts, startAt: exhaustedAt });
+      expect(await plain.waitWithoutHub(deadline)).toBe(false);
+      expect(plain.now()).toBe(deadline);
+    },
+  );
+
   test("a quota exhausted while the woken poll waited defers it again", async () => {
     // The wake lands at 30 seconds with the quota already gone until 150;
     // a second exhaustion recorded while that poll slept must still defer
@@ -288,6 +321,31 @@ describe("a drive's wait on the hub's change feed", () => {
     expect(await probe.wait(1800 * second)).toBe(true);
     expect(probe.now() - started).toBe(base);
   });
+
+  test.each([
+    ["a reset time", { until: 180 * second }, 180 * second],
+    ["a retry delay", { retryAfterMs: 180 * second }, 180 * second + 5],
+  ] as const)(
+    "a failed hub call rests until %s",
+    async (_, retry, resumeAt) => {
+      const refusal: Step = () => ({
+        tookMs: 0,
+        answer: {
+          ok: false,
+          failure: outboundFailure("rate-limited", "try again later", retry),
+        },
+      });
+      const probe = fixture([minted, refusal]);
+      await probe.hub.mark();
+      expect(await probe.wait(1800 * second)).toBe(true);
+      probe.advance(resumeAt - probe.now() - 1);
+      await probe.hub.mark();
+      expect(probe.calls).toHaveLength(2);
+      probe.advance(1);
+      await probe.hub.mark();
+      expect(probe.calls).toHaveLength(3);
+    },
+  );
 
   test("with no cursor it waits as without a hub", async () => {
     const probe = fixture([stops(0)]);

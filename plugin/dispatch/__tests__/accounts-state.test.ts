@@ -4,6 +4,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   admitRearm,
+  replaySlotBlock,
+  hasFullAccount,
   admitTakeover,
   notAdmitted,
   passEnvironment,
@@ -70,6 +72,55 @@ function read(accountName: string, state: ReadRecord["state"]): ReadRecord {
     result: null,
   };
 }
+
+it("a zero cap refuses a takeover even when the replaced record holds a slot", () => {
+  const capped = { ...account("a"), maxPerAccount: 0 };
+  const replaced = read("a", { kind: "alive", process });
+  const slots = [
+    {
+      account: capped,
+      held: 1,
+      weight: { configured: 100, reason: "default" },
+      wall: null,
+      wallUnrecorded: false,
+    },
+  ];
+  expect(admitTakeover(slots, replaced, 5400, ON)).toHaveProperty("waits");
+});
+
+it("zero cap stops a reserved launch replay and names its source", () => {
+  const capped = {
+    ...account("a"),
+    maxPerAccount: 0,
+    maxPerAccountSource: "/host/dispatch.local.yaml",
+  };
+  const slots = {
+    account: capped,
+    held: 1,
+    weight: { configured: 100, reason: "default" },
+    wall: null,
+    wallUnrecorded: false,
+  };
+  expect(hasFullAccount([slots], PASS, new Set())).toBe(false);
+  expect(
+    hasFullAccount(
+      [{ ...slots, account: { ...capped, maxPerAccount: 1 } }],
+      PASS,
+      new Set(),
+    ),
+  ).toBe(true);
+  const record = read("a", { kind: "pending" }).record;
+  const reason = replaySlotBlock(slots, record, ON);
+  expect(reason).toContain("max_per_account");
+  expect(reason).toContain("/host/dispatch.local.yaml");
+  expect(
+    replaySlotBlock(
+      { ...slots, account: { ...capped, maxPerAccount: 1 } },
+      record,
+      ON,
+    ),
+  ).toBeNull();
+});
 
 describe("a Codex account on a host's opt-in", () => {
   const OFF = { on: false, why: "the host's reason" } as const;

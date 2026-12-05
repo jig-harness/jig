@@ -166,6 +166,27 @@ export function poolFilter(
   };
 }
 
+/** Match ready-pool label names with the same case folding as dispatch. */
+function readyLabelClauses(query?: PoolQuery): Record<string, unknown>[] {
+  const include = (query?.withSomeOf ?? []).map((labels) => ({
+    labels: {
+      some: { or: labels.map((name) => ({ name: { eqIgnoreCase: name } })) },
+    },
+  }));
+  const exclude = (query?.withNoneOf ?? []).map((name) => ({
+    labels: { every: { name: { neqIgnoreCase: name } } },
+  }));
+  return [...include, ...exclude];
+}
+
+const READY_COUNT = `
+query TrackerUnassignedCount($filter: IssueFilter!, $after: String) {
+  issues(first: 250, after: $after, filter: $filter) {
+    pageInfo { hasNextPage endCursor }
+    nodes { id }
+  }
+}`;
+
 type Pager = (
   transport: LinearTransport,
   query: string,
@@ -248,6 +269,7 @@ export function assignedOperations(
   CoreTracker,
   | "assignedIssues"
   | "unassignedIssues"
+  | "unassignedCount"
   | "assignedBy"
   | "stateChangedBy"
   | "viewer"
@@ -259,19 +281,18 @@ export function assignedOperations(
   | "openPopulation"
 > {
   const { team, states, transport, pageAll } = opts;
-  /** This team's open issues in `wanted`, narrowed by `who`. */
-  async function inStates(
+  /** This team's issues in `wanted`, narrowed by `who`. */
+  function stateFilter(
     who: Record<string, unknown>,
     wanted: ReadonlyArray<CanonicalState>,
     where: string,
-    signal?: AbortSignal,
   ) {
     if (wanted.length === 0)
       throw new TrackerRequestError(
         "invalid",
         `${where}: a query of issues by state needs at least one state`,
       );
-    const filter = {
+    return {
       and: [
         { team: { key: { eq: team } } },
         who,
@@ -286,16 +307,25 @@ export function assignedOperations(
         },
       ],
     };
+  }
+  async function inStates(
+    who: Record<string, unknown>,
+    wanted: ReadonlyArray<CanonicalState>,
+    where: string,
+    signal?: AbortSignal,
+  ) {
     const nodes = await pageAll(
       transport,
       opts.poolQuery,
-      { filter },
+      { filter: stateFilter(who, wanted, where) },
       (d) => d.issues,
       where,
       signal,
     );
     return nodes.map(opts.parsePool);
   }
+  const unassignedOpen = [{ assignee: { null: true } }, OPEN];
+  const unassignedWhere = `unassigned issues of ${team}`;
   return {
     ...claimOperations(transport, pageAll),
     ...stateChangeOperations({ team, transport, pageAll }),
@@ -325,13 +355,29 @@ export function assignedOperations(
         `issues assigned to ${identity}`,
         signal,
       ),
-    unassignedIssues: (wanted, signal) =>
+    unassignedIssues: (wanted, signal, query) =>
       inStates(
-        { and: [{ assignee: { null: true } }, OPEN] },
+        { and: [...unassignedOpen, ...readyLabelClauses(query)] },
         wanted,
-        `unassigned issues of ${team}`,
+        unassignedWhere,
         signal,
       ),
+    async unassignedCount(wanted, signal) {
+      const filter = stateFilter(
+        { and: unassignedOpen },
+        wanted,
+        unassignedWhere,
+      );
+      const ids = await pageAll(
+        transport,
+        READY_COUNT,
+        { filter },
+        (d) => d.issues,
+        unassignedWhere,
+        signal,
+      );
+      return ids.length;
+    },
 
     async assignedBy(key, assignee, signal) {
       let current: unknown = null;

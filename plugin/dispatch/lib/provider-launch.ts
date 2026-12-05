@@ -41,6 +41,7 @@ import {
   type MachineConfigCode,
   readMachineConfig,
 } from "./machine-config.ts";
+import { providerHold } from "./provider-account.ts";
 import {
   credentialResolved,
   type HeldFailure,
@@ -113,6 +114,11 @@ type ProviderLaunchRecord = LaunchRecord & {
   provider: NonNullable<LaunchRecord["provider"]>;
 };
 
+/** Whether the account still has a verified route before its harness reads it. */
+function hasVerifiedRoute(account: MachineAccount | undefined): boolean {
+  return account?.provider !== undefined && providerHold(account) === null;
+}
+
 /** The machine file's account `record` was admitted on, as its canonical launch fields still describe it; `undefined` when it is no longer that account. */
 function admittedAccount(
   record: ProviderLaunchRecord,
@@ -123,6 +129,7 @@ function admittedAccount(
   // The canonical launch fields: what the stage's environment is built from.
   const same =
     provider !== undefined &&
+    hasVerifiedRoute(account) &&
     account?.identity === record.provider.identity &&
     provider.harness === record.provider.harness &&
     provider.baseUrl === record.provider.baseUrl &&
@@ -169,6 +176,7 @@ async function resolveLaunchCredential(
     machine.credentials,
     account.provider.credential,
     credentialEnvOf(machine),
+    record.workspace?.path,
   );
   if (!value.ok)
     return unresolved(account, value.failure, machine.wallBackoffMs);

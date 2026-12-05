@@ -36,12 +36,17 @@ export function weightReport(
         : slots.held >= slots.account.maxPerAccount
           ? "at safety ceiling"
           : null);
+  const source = slots.account.maxPerAccountSource;
+  const reasons = [
+    ...(why === null ? [] : [why]),
+    slots.weight.reason,
+    ...(source === undefined ? [] : [`max_per_account from ${source}`]),
+  ];
   return {
     account: slots.account.name,
     configured: slots.weight.configured,
     effective: effectiveAccountWeight(slots, refusal),
-    reason:
-      why === null ? slots.weight.reason : `${why}; ${slots.weight.reason}`,
+    reason: reasons.join("; "),
     ...(slots.account.stages === undefined
       ? {}
       : { stages: [...slots.account.stages] }),

@@ -691,19 +691,20 @@ export function closedWithLabel(
   );
 }
 
-/** A pull request’s state and labels, checked together before a request is retired. */
+type PullState = "OPEN" | "CLOSED" | "MERGED";
+
+/** A pull request’s state, labels, and head, checked together before a request is retired. */
 export async function pullStateLabels(
   slug: string,
   pr: number,
   timeoutSec?: number,
+  includeHead = false,
 ): Promise<
-  Outcome<
-    { state: "OPEN" | "CLOSED" | "MERGED"; labels: string[] },
-    "unreadable"
-  >
+  Outcome<{ state: PullState; labels: string[]; head?: string }, "unreadable">
 > {
+  const fields = includeHead ? "state,labels,headRefOid" : "state,labels";
   const view = await ghJson(
-    ["pr", "view", String(pr), "--repo", slug, "--json", "state,labels"],
+    ["pr", "view", String(pr), "--repo", slug, "--json", fields],
     "the pull request view",
     undefined,
     timeoutSec,
@@ -713,7 +714,14 @@ export async function pullStateLabels(
   if (state !== "OPEN" && state !== "CLOSED" && state !== "MERGED")
     return unreadable(`PR #${pr} has an unknown state`);
   const labels = labelNames(field(view.value, "labels"), `PR #${pr}`);
-  return labels.ok ? ok({ state, labels: labels.value }) : labels;
+  const head = field(view.value, "headRefOid");
+  return labels.ok
+    ? ok({
+        state,
+        labels: labels.value,
+        ...(typeof head === "string" ? { head } : {}),
+      })
+    : labels;
 }
 
 /** One page of a pull request's review threads: whether each is resolved. */
