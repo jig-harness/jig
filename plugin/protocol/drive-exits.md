@@ -111,7 +111,7 @@ person re-arms the drive once the failure is addressed. A repository's `autonomy
 | `DRIVE_HELD_BY_OTHER_WORKTREE` | state | 13 | 13 | yes | Another live working tree, or a driver in another clone, is driving this pull request. Nothing was changed; that driver is the one to finish. |
 | `STALLED` | driver-only | — | 14 | yes | Rounds stopped changing anything the drive can see. Read what the passes decided, and what the tree still holds, before re-arming. |
 | `PASS_DEADLINE` | driver-only | — | 15 | yes | A pass ran past its deadline and was stopped more often than the drive restarts one. Check the tree for the stopped pass's leftovers before re-arming. |
-| `QUOTA_PARKED` | driver-only | — | 16 | yes | A pass hit an agent subscription's usage limit that does not reset soon. Re-arm after the reset, or from a session that bills another account. `drive.ts` also exits `16` when it refuses such a re-arm while the limit holds, from a session that bills the same account or one it cannot tell. |
+| `QUOTA_PARKED` | driver-only | — | 16 | yes | A pass hit an agent subscription's usage limit that does not reset soon, or its account's sign-in was refused. Re-arm after the reset or once the account is signed in again, or from a session that bills another account. `drive.ts` also exits `16` when it refuses such a re-arm while the limit holds, from a session that bills the same account or one it cannot tell. |
 | `MAILBOX_STOPPED` | driver-only | — | 18 | yes | A person or a tool told the drive to stop through its mailbox, and it stopped at a round boundary. A stop that names this driver's generation ends this driver alone; one that names none stops every later driver too, so resume it before re-arming. |
 | `MAILBOX_PAUSE_TIMEOUT` | driver-only | — | 19 | yes | A pause sent through the drive's mailbox lasted longer than the drive waits. Resume it, then re-arm. |
 | `TAKEN_OVER` | driver-only | — | 20 | yes | Another clone took the drive over and drives it now. Nothing to recover here. |
@@ -174,7 +174,7 @@ fall short of its goal.
 | `DRIVE_HELD_BY_OTHER_WORKTREE` | 13 | refused: another working tree or clone drives this pull request | `refused` | `line` | — | The driver in the other working tree or clone finishes the drive. |
 | `STALLED` | 14 | stalled: its passes changed nothing | `unknown` | `person` | `Investigate` | Read what the passes decided and what the working tree holds, then re-arm the drive. |
 | `PASS_DEADLINE` | 15 | stopped: its passes kept running out of time | `deadline` | `person` | `Investigate` | Check the working tree for the stopped pass's leftovers, then re-arm the drive. |
-| `QUOTA_PARKED` | 16 | stopped on a usage limit | `usage-limit` | `line` | — | The line re-arms the drive after the limit resets, or on an account the limit does not hold. |
+| `QUOTA_PARKED` | 16 | stopped on a usage limit, or on the account's refused sign-in | `usage-limit` | `line` | — | The line re-arms the drive after the limit resets, or on an account the limit does not hold; a refused sign-in is lifted by signing the account in again. |
 | `MAILBOX_STOPPED` | 18 | stopped: a person or a tool told it to stop through its mailbox | — | `none` | — | Nothing until a person re-arms the drive. |
 | `MAILBOX_PAUSE_TIMEOUT` | 19 | stopped: a pause sent through its mailbox outlasted its wait | `deadline` | `person` | `Do` | Resume the drive through its mailbox, then re-arm it. |
 | `TAKEN_OVER` | 20 | stopped: another clone took the drive over | — | `line` | — | The clone that took the drive over drives it now. |

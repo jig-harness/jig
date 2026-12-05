@@ -10,6 +10,8 @@ import type {
   LineNeed,
   LineSnapshot,
 } from "../../dispatch/lib/dashboard-contract.ts";
+import { buildLine } from "../../dispatch/lib/line.ts";
+import { input, PATH, report } from "../../dispatch/__tests__/line-fixtures.ts";
 import { writeLine } from "../../dispatch/lib/line-store.ts";
 import {
   stationContextOf,
@@ -139,6 +141,113 @@ describe("jig send … answer to a need's decision", () => {
     expect(dry.stdout).toContain(
       `jig send ${FOLLOWUP} answer followup --approve --decision ${DIGEST}`,
     );
+    expect(w.writes()).toEqual([]);
+  });
+
+  it("shows why the same recommended option can belong to a different need", async () => {
+    const w = world();
+    const casesOfNeed: Pick<Action, "cause" | "target" | "evidence">[] = [
+      {
+        cause: "stalled",
+        target: "#513",
+        evidence: {
+          state: "In Progress",
+          url: `https://github.com/${REPO}/issues/513`,
+        },
+      },
+      { cause: "followup-failed", target: "PR #12", evidence: { marker: 41 } },
+      { cause: "followup-stale", target: "PR #13", evidence: { marker: 42 } },
+      {
+        cause: "followup-failed",
+        target: "PR #14",
+        evidence: { marker: 43, retryFollowupNeed: true },
+      },
+    ];
+    const actions: Action[] = casesOfNeed.map((facts) => ({
+      stage: "notify",
+      record: "forge",
+      reason: "a stopped station",
+      ...facts,
+    }));
+    const snapshot = buildLine(
+      input({
+        reports: [report({ slug: REPO, actions })],
+        inputs: new Map([
+          [
+            PATH,
+            {
+              drives: [],
+              known: [],
+              links: { itemsOf: () => [], prsOf: () => [] },
+              sessions: { ok: true, source: "test", workspaces: [] },
+              tracker: { adapter: "github" },
+            },
+          ],
+        ]),
+      }),
+    );
+    writeLine(snapshot, "{}", w.state);
+    pullRequest(w, 13, [], []);
+    pullRequest(w, 14, [], []);
+
+    const shown = await w.jig(["dispatch", "line", "--json"]);
+    expectSpawnExit(shown, 0);
+    const needs: LineNeed[] = JSON.parse(shown.stdout).value.line.needs;
+    const cases = [
+      [
+        "#513",
+        "pickup",
+        "stalled",
+        "Release the claim",
+        "No session holds the item",
+      ],
+      [
+        "PR #12",
+        "followup",
+        "followup-failed",
+        "Run it again",
+        "stopped without asking a person anything",
+      ],
+      [
+        "PR #13",
+        "followup",
+        "followup-stale",
+        "Run it again",
+        "No session is joined to the claim",
+      ],
+      [
+        "PR #14",
+        "followup",
+        "followup-failed",
+        "Run it again",
+        "policy requires your authorization",
+      ],
+    ] as const;
+    for (const [target, stage, cause, option, why] of cases) {
+      const need = needs.find((entry) => entry.target === target);
+      expect(need).toMatchObject({ repo: REPO, stage, cause, question: null });
+      const address = `${stage}@${REPO}#${need?.pr ?? need?.item?.slice(1)}`;
+      const decision = need?.decisions[0];
+      expect(decision?.answer).toMatchObject({
+        address,
+        framedBy: "dispatcher",
+      });
+      expect(decision?.decision?.call.why).toContain(why);
+      const dry = await w.send([
+        address,
+        "answer",
+        stage,
+        "--choose",
+        option,
+        "--dry-run",
+      ]);
+      expectSpawnExit(dry, 0);
+      expect(dry.stdout).toContain(`decision   ${decision?.digest}`);
+      expect(dry.stdout).toContain(
+        `option     ${option} (the recommended option)`,
+      );
+      expect(dry.stdout).toContain(`--decision ${decision?.digest}`);
+    }
     expect(w.writes()).toEqual([]);
   });
 

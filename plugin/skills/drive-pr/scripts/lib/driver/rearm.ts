@@ -13,7 +13,11 @@
  *     from the pass command it will spawn. Either side unknown, or both
  *     equal, refuses with the wall's account named, because a successor on
  *     the same subscription is behind the same wall. A reset already past,
- *     or a person's `--window-reopened`, admits any account.
+ *     or a person's `--window-reopened`, admits any account. A refused
+ *     sign-in or a provider's refused credential (the park's window
+ *     `unauthorized`) has no reset and admits any account: it lifts when the account is signed in again, which nothing
+ *     here can see, and a pass still refused meets the refusal at once,
+ *     before any work or billed call, and parks again uncharged.
  *   - HITL_PARKED. An answer is a comment by an
  *     author GitHub verifies as a repository writer or the signed-in viewer, later than
  *     the park, on the item's thread or as a pull-request comment with a line
@@ -189,6 +193,12 @@ export function admitQuotaRearm(
   if (windowReopened) {
     console.error(
       `re-arm: PR #${pr} was quota-parked (reset ${park.resetAt ?? "unresolved"}); --window-reopened says the window is open again.`,
+    );
+    return null;
+  }
+  if (park.window === "unauthorized") {
+    console.error(
+      `re-arm: PR #${pr} was parked on its account's refused sign-in; driving on (a pass still refused parks again before it does any work).`,
     );
     return null;
   }

@@ -20,10 +20,10 @@ import {
   passedStartupWindow,
   quickStartupDeath,
   readsStartup,
-  type SignInPhrase,
   type StartupFailure,
   usageNotice,
 } from "./session-startup.ts";
+import type { SignInPhrase } from "../../shared/sign-in-phrase.ts";
 
 /** Whether the wrapper runs a record's stage as a pass of its own: a follow-up's or a pickup's, under its own deadline, its last question kept. */
 export function ownPass(record: LaunchRecord): boolean {
