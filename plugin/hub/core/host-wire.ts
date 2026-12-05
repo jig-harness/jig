@@ -10,6 +10,7 @@ export const ROTATE_MS = 14 * DAY_MS;
 export const VERSION_SKEW_MS = 60 * DAY_MS;
 export const REPORT_LIMIT = 500;
 export const REPORT_BYTES = 1_048_576;
+export const REPORT_BUSY_CODE = "report-busy";
 export const JOIN_CODE = /^[ABCDEFGHJKLMNPQRSTUVWXYZ23456789]{8}$/;
 export const HOST_ID = /^[a-f0-9]{32}$/;
 

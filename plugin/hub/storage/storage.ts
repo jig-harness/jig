@@ -15,10 +15,10 @@
  * What the platform throws becomes a failure
  * ([ADR-0012](../../../docs/adr/ADR-0012-failures-as-values.md)), as the
  * adapter's classifier says, since only the adapter knows its driver's
- * errors: a broken constraint is `refused`; a closed or busy database, a
- * file it cannot read, is `unavailable`. Anything else is a defect: a
- * `Defect`, or a throw the classifier does not recognize as the database's
- * (an operation's own bug), is thrown on to the unit's defect boundary
+ * errors: a broken constraint is `refused`, a database lock is `busy`, and
+ * a database that otherwise cannot answer is `unavailable`. A `Defect`, or
+ * a throw the classifier does not recognize as the database's (an
+ * operation's own bug), is thrown on to the unit's defect boundary
  * (`runUnit`), never answered as a failure, so a bug is reported with its
  * stack rather than hidden as an unavailable store.
  */
@@ -65,10 +65,10 @@ type Failed = {
 
 /**
  * What a throw from the database is: a refusal (a broken constraint), the
- * store being unavailable (closed, busy, unreadable), or a defect (not the
- * database's answer at all).
+ * store being busy or unavailable (closed, unreadable), or a defect
+ * (not the database's answer at all).
  */
-export type ThrownClass = "refused" | "unavailable" | "defect";
+export type ThrownClass = Exclude<StorageFailureCode, "aborted"> | "defect";
 
 /** What the adapter tells the storage implementation about its driver. */
 export interface StorageOptions {
@@ -98,12 +98,8 @@ function failureOf(
       `${what} broke a constraint: ${messageOf(thrown)}`,
       thrown,
     );
-  if (kind === "unavailable")
-    return failed(
-      "unavailable",
-      `${what} could not run: ${messageOf(thrown)}`,
-      thrown,
-    );
+  if (kind !== "defect")
+    return failed(kind, `${what} could not run: ${messageOf(thrown)}`, thrown);
   throw new Defect(`${what} threw: ${messageOf(thrown)}`, { cause: thrown });
 }
 

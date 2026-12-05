@@ -16,13 +16,14 @@ import type { Outcome } from "../../shared/outcome.ts";
 import type { UnitContext } from "./unit.ts";
 
 /**
- * How a storage call fails: the store could not be reached or opened
- * (`unavailable`), the unit's signal stopped the call (`aborted`), or the
- * store refused the operation (`refused`: an operation it does not hold,
- * or input that breaks a constraint). A change whose condition did not
+ * How a storage call fails: a database lock prevented it (`busy`), the
+ * store could not otherwise answer (`unavailable`), the unit's signal
+ * stopped the call (`aborted`), or the store refused the operation
+ * (`refused`: an operation it does not hold, or input that breaks a
+ * constraint). A change whose condition did not
  * hold is no failure: the operation's result says it was not applied.
  */
-export type StorageFailureCode = "unavailable" | "aborted" | "refused";
+export type StorageFailureCode = "busy" | "unavailable" | "aborted" | "refused";
 
 /** Whether an operation reads or changes the tables. */
 export type OperationKind = "read" | "change";
