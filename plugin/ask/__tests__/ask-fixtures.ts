@@ -95,7 +95,7 @@ if (args[0] === "api" && args[1] === "graphql" && args.some((a) => a.startsWith(
     process.exit(1);
   }
   const file = F + "/thread-" + key + ".json";
-  const body = fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, "utf8")) : { data: { node: { comments: { pageInfo: { hasNextPage: false }, nodes: [] } } } };
+  const body = fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, "utf8")) : { data: { node: { repository: { nameWithOwner: ${JSON.stringify(REPO)} }, comments: { pageInfo: { hasNextPage: false }, nodes: [] } } } };
   process.stdout.write(JSON.stringify(body));
   process.exit(0);
 }
