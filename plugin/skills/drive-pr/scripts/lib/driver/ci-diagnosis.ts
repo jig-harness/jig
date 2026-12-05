@@ -348,12 +348,28 @@ export async function diagnoseCi(
       return result.resumed ? "continue" : result.code;
     }
     const receipt = await judgeReceipt(context.pr, readDiagnosis(report));
-    if (result.providerWall != null)
+    if (result.providerWall != null) {
+      // The reservation prevents a crashed diagnosis from being repeated, but
+      // a provider wall is recoverable on a different account. Replace it
+      // before parking so a re-arm does not mistake this pass for a crash.
+      if (
+        !(await recordSkipped(
+          context.pr,
+          head,
+          "the diagnosing pass stopped at a provider credit wall",
+        ))
+      )
+        return stopFinalCi(
+          "record CI diagnosis",
+          "could not release the diagnosis reservation after a provider credit wall",
+          "tool",
+        );
       return await handleRepairProviderWall(
         result.providerWall,
         context,
         result.providerIdentity,
       );
+    }
     return await settleDiagnosis(context.pr, head, result, receipt);
   } finally {
     rmSync(dir, { recursive: true, force: true });
