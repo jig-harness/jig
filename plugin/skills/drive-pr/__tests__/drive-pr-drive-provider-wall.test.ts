@@ -56,7 +56,8 @@ describe.skipIf(skipLongDriveFixture)(
           agent,
           [
             "#!/bin/sh",
-            'printf "%s\\n" "provider fixture task: ${DRIVE_PR_ROUND_TASK:-review}" >&2',
+            'printf "%s\\n" "provider fixture task: $' +
+              '{DRIVE_PR_ROUND_TASK:-review}" >&2',
             'printf "%s" "$1"',
             "exit 1",
           ].join("\n"),

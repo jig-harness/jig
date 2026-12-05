@@ -202,8 +202,14 @@ function reportedStatus(
 ): number | null {
   let found: number | null = null;
   for (const match of text.matchAll(STATUS_PATTERN)) {
-    const source = match[1] === undefined ? "codex" : "claude";
-    if (harness !== undefined && harness !== source) continue;
+    const apiErrorFormat = match[1] !== undefined;
+    if (
+      harness !== undefined &&
+      (harness === "opencode" ||
+        (apiErrorFormat && !harness.startsWith("cla")) ||
+        (!apiErrorFormat && !harness.startsWith("co")))
+    )
+      continue;
     const status = Number(match[1] ?? match[2]);
     if (CLASS_OF_STATUS[status] !== undefined) found = status;
   }

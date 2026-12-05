@@ -668,10 +668,12 @@ describe("a provider's refusal of a pass", () => {
     };
     const root = temp("provider-end-state-");
     const record = launchOn(metered, "rearm");
+    const provider = record.provider;
+    if (provider === undefined) throw new Error("provider launch is required");
     const launch = {
       ...record,
       vendor: metered.vendor,
-      provider: { ...record.provider!, harness: "opencode" as const },
+      provider: { ...provider, harness: "opencode" as const },
       pr: 7,
     };
     writeRecord(launch, root);
