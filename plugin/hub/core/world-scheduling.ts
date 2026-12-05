@@ -373,6 +373,9 @@ async function discoverPulls(
  * Whether a target the sweep lists is a pull request closed without a
  * merge: no host reads one (the open listing leaves it out, the follow-ups
  * read merges only), so it is not read again before trimming removes it.
+ * It is told by its merge time, held as null: the merge listing writes a
+ * merge's time, where its `merged` flag may still be the one read while it
+ * was open, when the merge's webhook was lost.
  */
 async function closedUnmerged(
   ports: WorldJobPorts,
@@ -385,7 +388,7 @@ async function closedUnmerged(
     targets: [target.target],
   });
   if (!held.ok) return held;
-  return ok(held.value[0]?.facts.merged?.value === false);
+  return ok(held.value[0]?.facts.mergedAt?.value === null);
 }
 
 async function readPull(

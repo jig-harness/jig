@@ -201,7 +201,7 @@ test("dropped active and inactive changes are found on their own cadence and cou
   }
 });
 
-test("the sweep re-reads a merged pull request the copy still holds, so its copy stays inside its bound, and neither a closed unmerged one nor the active re-validation does", async () => {
+test("the sweep re-reads a merged pull request the copy still holds, one whose merge webhook was lost among them, so its copy stays inside its bound, and neither a closed unmerged one nor the active re-validation does", async () => {
   const { close, context, ports, put } = fixture();
   try {
     const merged: TargetWrite = {
@@ -213,9 +213,22 @@ test("the sweep re-reads a merged pull request the copy still holds, so its copy
     const unmerged: TargetWrite = {
       ...pull(3, false),
       open: { value: false, version: START },
-      facts: [{ fact: "merged", value: false, version: START }],
+      facts: [
+        { fact: "merged", value: false, version: START },
+        { fact: "mergedAt", value: null, version: START },
+      ],
     };
-    expect((await put([pull(1, false), merged, unmerged])).ok).toBe(true);
+    // Merged while its merge webhook was lost: the copy keeps `merged: false`
+    // from when it was open, and the merge listing wrote its merge time.
+    const lost: TargetWrite = {
+      ...pull(4, false),
+      open: { value: false, version: START + 1 },
+      facts: [
+        { fact: "merged", value: false, version: START - 1 },
+        { fact: "mergedAt", value: isoFromMs(START), version: START + 1 },
+      ],
+    };
+    expect((await put([pull(1, false), merged, unmerged, lost])).ok).toBe(true);
     const reads: string[] = [];
     const reader: WorldReader = {
       read: async (_context, input) => {
@@ -223,9 +236,8 @@ test("the sweep re-reads a merged pull request the copy still holds, so its copy
         const write =
           input.kind === "repo"
             ? { target: input.target, kind: "repo" as const, facts: [] }
-            : input.target === merged.target
-              ? merged
-              : pull(1, false);
+            : ([merged, lost].find((one) => one.target === input.target) ??
+              pull(1, false));
         return ok({ writes: [write], notModified: true });
       },
       inventory: async () => ok({ writes: [], next: null }),
@@ -235,11 +247,11 @@ test("the sweep re-reads a merged pull request the copy still holds, so its copy
     expect((await sweep(context(), { job: SWEEP_JOB, dueAt: START })).ok).toBe(
       true,
     );
-    expect(reads).toEqual(["repo", "pull:001", "pull:002"]);
+    expect(reads).toEqual(["repo", "pull:001", "pull:002", "pull:004"]);
     expect(
       (await active(context(), { job: ACTIVE_JOB, dueAt: START })).ok,
     ).toBe(true);
-    expect(reads).toHaveLength(3);
+    expect(reads).toHaveLength(4);
   } finally {
     close();
   }
