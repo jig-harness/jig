@@ -12,9 +12,9 @@ import { afterEach, expect, it } from "bun:test";
 import { writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts";
-import type { LineSnapshot } from "../lib/dashboard-contract.ts";
+import type { LineNeed, LineSnapshot } from "../lib/dashboard-contract.ts";
 import { refusedRepos } from "../lib/line-unread.ts";
-import { recordExit } from "../lib/launches.ts";
+import { type LaunchRecord, recordExit } from "../lib/launches.ts";
 import type { TickReceipt } from "../receipts.ts";
 import { SLUG, type World, world } from "./fixtures.ts";
 import {
@@ -98,23 +98,45 @@ async function run(
   return JSON.parse(r.stdout) as Ran;
 }
 
+/**
+ * The world a defect test runs in: a machine that notifies, the stuck record
+ * whose need a whole read raises, the entry whose tick throws the injected
+ * defect, and that record's need on a line.
+ */
+function defectWorld(
+  config: string,
+  module: string,
+  name: string,
+): {
+  w: World;
+  record: LaunchRecord;
+  entry: string;
+  known: (line: LineSnapshot) => LineNeed | undefined;
+} {
+  const w = world();
+  current = w;
+  w.setConfig(config);
+  machineFile(w, [], {}, ["notify"]);
+  const record = earlierRecord(w, {
+    id: "20261030T200000Z-aaaaaaaa",
+    account: "a",
+    repo: SLUG,
+    attempts: [
+      { at: "2026-10-30T20:00:00.000Z", outcome: "sent", detail: "started" },
+    ],
+  });
+  return {
+    w,
+    record,
+    entry: tickEntry(w, module, name),
+    known: (line: LineSnapshot) =>
+      line.needs.find((n) => n.stuckRecord === record.id),
+  };
+}
+
 for (const [module, name, phase, config] of DEFECTS) {
   it(`keeps a repository's needs from the tick before when ${name} throws in the ${phase} phase before they are planned, names that reading, and lets the next whole read replace it`, async () => {
-    const w = world();
-    current = w;
-    w.setConfig(config);
-    machineFile(w, [], {}, ["notify"]);
-    const record = earlierRecord(w, {
-      id: "20261030T200000Z-aaaaaaaa",
-      account: "a",
-      repo: SLUG,
-      attempts: [
-        { at: "2026-10-30T20:00:00.000Z", outcome: "sent", detail: "started" },
-      ],
-    });
-    const entry = tickEntry(w, module, name);
-    const known = (line: LineSnapshot) =>
-      line.needs.find((n) => n.stuckRecord === record.id);
+    const { w, record, entry, known } = defectWorld(config, module, name);
 
     const first = await run(w, entry, false, 0);
     expect(known(first.line)).toBeDefined();
@@ -170,21 +192,7 @@ for (const [module, name, phase, config] of DEFECTS) {
   });
 
   it(`leaves the line's first write holding no part of the repository when ${name} throws in the ${phase} phase before the plan is whole, and the next whole read fills it`, async () => {
-    const w = world();
-    current = w;
-    w.setConfig(config);
-    machineFile(w, [], {}, ["notify"]);
-    const record = earlierRecord(w, {
-      id: "20261030T200000Z-aaaaaaaa",
-      account: "a",
-      repo: SLUG,
-      attempts: [
-        { at: "2026-10-30T20:00:00.000Z", outcome: "sent", detail: "started" },
-      ],
-    });
-    const entry = tickEntry(w, module, name);
-    const known = (line: LineSnapshot) =>
-      line.needs.find((n) => n.stuckRecord === record.id);
+    const { w, entry, known } = defectWorld(config, module, name);
 
     // The first tick that would write the line fails the repository's turn.
     const first = await run(w, entry, true, 1);
