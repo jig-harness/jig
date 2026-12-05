@@ -119,14 +119,16 @@ describe("a tick's entry on the strip", () => {
     expect(readNothing(tickHealthOf(receipt({ repos: [] }), true))).toBe(false);
   });
 
-  for (const [phase, refused] of [
-    ["plan", []],
-    ["labels", []],
-    ["forge", ["acme/web"]],
-    ["observe", ["acme/web"]],
-    ["board", ["acme/web"]],
+  for (const [phase, planned, refused] of [
+    ["labels", true, []],
+    ["log", true, []],
+    ["plan", true, []],
+    ["plan", false, ["acme/web"]],
+    ["apply", false, ["acme/web"]],
+    ["forge", false, ["acme/web"]],
+    ["observe", false, ["acme/web"]],
   ] as const) {
-    it(`counts a repository whose turn a defect stopped in the ${phase} phase after it opened as ${refused.length === 0 ? "read" : "refused"}`, () => {
+    it(`counts a repository whose turn a defect stopped in the ${phase} phase after it opened, ${planned ? "planned" : "not yet planned"}, as ${refused.length === 0 ? "read" : "refused"}`, () => {
       const tick = tickHealthOf(
         receipt({
           repos: [
@@ -136,6 +138,7 @@ describe("a tick's entry on the strip", () => {
               refused: "a defect stopped this repository's turn",
               section: {} as never,
               defect: { code: "defect", phase, reason: "thrown" },
+              ...(planned ? { planned: true as const } : {}),
             },
           ],
         }),

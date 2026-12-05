@@ -36,7 +36,7 @@ export type HealthReceipt = Pick<
       | "stageDefects"
       | "shared"
     > &
-      Partial<Pick<TickReceipt["repos"][number], "section">>
+      Partial<Pick<TickReceipt["repos"][number], "section" | "planned">>
   >;
   busy?: ReadonlyArray<{ path: string }>;
   lowBudget?: {
@@ -122,7 +122,7 @@ export function tickHealthOf(receipt: HealthReceipt, sweep: boolean): LineTick {
       (receipt.defect === undefined ? 0 : 1) +
       repos.filter((r) => r.defect !== null).length +
       receipt.repos.reduce((n, r) => n + (r.stageDefects?.length ?? 0), 0),
-    // A report that has a section was opened: a defect after its reads kept what they read, one while it was still reading brought nothing.
+    // A report that has a section was opened: a defect after its reads kept what they read, one before its needs were planned brought nothing.
     refused: receipt.repos.flatMap((r) =>
       r.refused !== null &&
       (r.slug === null || broughtNothing({ ...r, section: r.section ?? null }))

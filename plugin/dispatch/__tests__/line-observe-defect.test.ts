@@ -1,8 +1,9 @@
 /**
- * A defect that stops a repository's turn while it is still reading leaves
- * that repository's part of the line as the tick before read it: its needs
- * stay, the line says it is incomplete with the time of the reading it keeps,
- * and the next tick that reads it whole replaces that part.
+ * A defect that stops a repository's turn after it started reading but
+ * before the plan built its needs leaves that repository's part of the line
+ * as the tick before read it: its needs stay, the line says it is incomplete
+ * with the time of the reading it keeps, and the next tick that reads it
+ * whole replaces that part.
  */
 import { afterEach, expect, it } from "bun:test";
 import { writeFileSync } from "node:fs";
@@ -27,18 +28,27 @@ interface Ran {
   line: LineSnapshot;
 }
 
-/** A tick whose overlap read, part of the observe phase, throws when `JIG_TEST_OBSERVE_DEFECT` is set. */
-function tickEntry(w: World): string {
-  const entry = join(w.root, "observe-defect.ts");
-  const overlap = `${DISPATCH}/lib/overlap-observe.ts`;
+/** Where the defect is thrown: the module, its function, and the phase the receipt names. */
+const DEFECTS = [
+  // Part of the reads, after the tracker, the forge and the sessions.
+  ["overlap-observe", "readOverlapFacts", "observe"],
+  // `--apply`'s work on the ledgers before the plan.
+  ["refresh-converged", "refreshConverged", "apply"],
+  // The plan itself, before it built anything.
+  ["tick-plan", "planObserved", "plan"],
+] as const;
+
+/** A tick whose `name` in `module` throws, before it runs, when `JIG_TEST_DEFECT` is set. */
+function tickEntry(w: World, module: string, name: string): string {
+  const entry = join(w.root, "reading-defect.ts");
   writeFileSync(
     entry,
     `import { mock } from "bun:test";
-const path = ${JSON.stringify(overlap)};
+const path = ${JSON.stringify(`${DISPATCH}/lib/${module}.ts`)};
 const real = await import(path);
-const original = real.readOverlapFacts;
-mock.module(path, () => ({ ...real, readOverlapFacts: async (...args) => {
-  if (process.env.JIG_TEST_OBSERVE_DEFECT === "1") throw new Error("overlap read failed");
+const original = real.${name};
+mock.module(path, () => ({ ...real, ${name}: (...args) => {
+  if (process.env.JIG_TEST_DEFECT === "1") throw new Error("injected defect");
   return original(...args);
 } }));
 const { runTick } = await import(${JSON.stringify(`${DISPATCH}/tick.ts`)});
@@ -68,70 +78,73 @@ async function run(
   const r = await w.dispatch(
     [w.repo],
     entry,
-    defect ? { JIG_TEST_OBSERVE_DEFECT: "1" } : {},
+    defect ? { JIG_TEST_DEFECT: "1" } : {},
   );
   expectSpawnExit(r, exit);
   return JSON.parse(r.stdout) as Ran;
 }
 
-it("keeps a repository's needs from the tick before when a defect stops its reads, names that reading, and lets the next whole read replace it", async () => {
-  const w = world();
-  current = w;
-  w.setConfig("dispatch: {}\n");
-  machineFile(w, [], {}, ["notify"]);
-  const record = earlierRecord(w, {
-    id: "20261030T200000Z-aaaaaaaa",
-    account: "a",
-    repo: SLUG,
-    attempts: [
-      { at: "2026-10-30T20:00:00.000Z", outcome: "sent", detail: "started" },
-    ],
-  });
-  const entry = tickEntry(w);
-  const known = (line: LineSnapshot) =>
-    line.needs.find((n) => n.stuckRecord === record.id);
-
-  const first = await run(w, entry, false, 0);
-  expect(known(first.line)).toBeDefined();
-  expect(refusedRepos(first.line)).toEqual([]);
-
-  const second = await run(w, entry, true, 1);
-  expect(second.receipt.repos[0]?.defect?.phase).toBe("observe");
-  expect(second.receipt.repos[0]?.section).not.toBeNull();
-  expect(known(second.line)).toEqual(known(first.line));
-  const entryOf = second.line.repos.find((r) => r.path === w.repo);
-  expect(entryOf).toMatchObject({
-    unobserved: true,
-    runId: first.receipt.runId,
-    readAt: first.receipt.startedAt,
-    triedAt: second.receipt.startedAt,
-  });
-  expect(refusedRepos(second.line)).toEqual([
-    {
+for (const [module, name, phase] of DEFECTS) {
+  it(`keeps a repository's needs from the tick before when the ${phase} phase throws before they are planned, names that reading, and lets the next whole read replace it`, async () => {
+    const w = world();
+    current = w;
+    w.setConfig("dispatch: {}\n");
+    machineFile(w, [], {}, ["notify"]);
+    const record = earlierRecord(w, {
+      id: "20261030T200000Z-aaaaaaaa",
+      account: "a",
       repo: SLUG,
-      refused: expect.stringContaining("overlap read failed"),
-      readAt: first.receipt.startedAt,
-    },
-  ]);
-  const waiting = await w.dispatch(["ask", "--waiting", "--json"], JIG);
-  expectSpawnExit(waiting, 0);
-  expect(JSON.parse(waiting.stdout).incomplete).toEqual([
-    {
-      repo: SLUG,
-      refused: expect.stringContaining("overlap read failed"),
-      readAt: first.receipt.startedAt,
-    },
-  ]);
-  expect(second.line.ticks?.at(-1)?.refused).toEqual([SLUG]);
+      attempts: [
+        { at: "2026-10-30T20:00:00.000Z", outcome: "sent", detail: "started" },
+      ],
+    });
+    const entry = tickEntry(w, module, name);
+    const known = (line: LineSnapshot) =>
+      line.needs.find((n) => n.stuckRecord === record.id);
 
-  const third = await run(w, entry, false, 0);
-  expect(known(third.line)).toBeDefined();
-  const after = third.line.repos.find((r) => r.path === w.repo);
-  expect(after?.unobserved).toBeUndefined();
-  expect(after?.refused).toBeNull();
-  expect(after?.readAt).toBe(third.receipt.startedAt);
-  expect(refusedRepos(third.line)).toEqual([]);
-  const answered = await w.dispatch(["ask", "--waiting", "--json"], JIG);
-  expectSpawnExit(answered, 0);
-  expect(JSON.parse(answered.stdout).incomplete).toEqual([]);
-});
+    const first = await run(w, entry, false, 0);
+    expect(known(first.line)).toBeDefined();
+    expect(refusedRepos(first.line)).toEqual([]);
+
+    const second = await run(w, entry, true, 1);
+    expect(second.receipt.repos[0]?.defect?.phase).toBe(phase);
+    expect(second.receipt.repos[0]?.section).not.toBeNull();
+    expect(second.receipt.repos[0]?.planned).toBeUndefined();
+    expect(known(second.line)).toEqual(known(first.line));
+    const entryOf = second.line.repos.find((r) => r.path === w.repo);
+    expect(entryOf).toMatchObject({
+      unobserved: true,
+      runId: first.receipt.runId,
+      readAt: first.receipt.startedAt,
+      triedAt: second.receipt.startedAt,
+    });
+    expect(refusedRepos(second.line)).toEqual([
+      {
+        repo: SLUG,
+        refused: expect.stringContaining("injected defect"),
+        readAt: first.receipt.startedAt,
+      },
+    ]);
+    const waiting = await w.dispatch(["ask", "--waiting", "--json"], JIG);
+    expectSpawnExit(waiting, 0);
+    expect(JSON.parse(waiting.stdout).incomplete).toEqual([
+      {
+        repo: SLUG,
+        refused: expect.stringContaining("injected defect"),
+        readAt: first.receipt.startedAt,
+      },
+    ]);
+    expect(second.line.ticks?.at(-1)?.refused).toEqual([SLUG]);
+
+    const third = await run(w, entry, false, 0);
+    expect(known(third.line)).toBeDefined();
+    const after = third.line.repos.find((r) => r.path === w.repo);
+    expect(after?.unobserved).toBeUndefined();
+    expect(after?.refused).toBeNull();
+    expect(after?.readAt).toBe(third.receipt.startedAt);
+    expect(refusedRepos(third.line)).toEqual([]);
+    const answered = await w.dispatch(["ask", "--waiting", "--json"], JIG);
+    expectSpawnExit(answered, 0);
+    expect(JSON.parse(answered.stdout).incomplete).toEqual([]);
+  });
+}
