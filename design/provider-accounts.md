@@ -55,8 +55,12 @@ from the events an OpenCode launch prints. A refusal read from a drive's
 events parks the account when the drive exits with a failure. Jig does not
 read the usage windows of a flat-rate plan other than OpenCode Go, and the
 session's content stays in the account's database until the idle sweep.
-An OpenCode pass's cost remains unknown, and a drive's OpenCode passes do
-not apply the `routing.models` row.
+For metered OpenCode passes, Jig settles costs reported by completed steps
+and estimates unpriced usage when configured model rates cover it. When
+usage may be incomplete or some usage cannot be priced, the ledger marks
+the total unknown and retains any known amount. The budget keeps the
+reservation alongside that amount. A drive's OpenCode passes do not apply
+the `routing.models` row.
 
 ## How it works
 
@@ -508,9 +512,10 @@ a pass meets the provider's 429 partway through.
   account's row. A window spent shows as the account's wall, with its reset.
 - **What it does not catch.** A reading is up to 5 minutes old, and a pass
   that runs for hours can spend a window after its launch was admitted: the
-  provider's 429 then ends that pass. A later dispatch launch reads and parks
-  the account before it starts; an OpenCode drive pass does not read a
-  provider refusal itself, so it has no earlier park backstop.
+  provider's 429 then ends that pass. A failed OpenCode drive can park the
+  account when its events report the refusal. A later dispatch launch can
+  also park the account before it starts if the usage-window read shows
+  an exhausted window.
 
 ### The open model vocabulary
 
@@ -759,8 +764,7 @@ The sub-issues of the epic, one pull request each. The first wave:
 - **The measurement**: the replay, the report and its verdict.
 
 Then OpenCode as the opt-in third harness on one stage, pi the alternative.
-Later: reading an OpenCode pass's cost and the usage windows of flat-rate
-plans other than OpenCode Go;
+Later: reading the usage windows of flat-rate plans other than OpenCode Go;
 per-stage profiles; and the ruling on a default harness from the trial.
 
 ## Left out
