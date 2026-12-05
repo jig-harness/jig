@@ -151,49 +151,33 @@ describe("the driver's closing report", () => {
     expect(plain.concluded).not.toContain("usage-limit scan");
   });
 
-  test("preserves a probe tool failure's person-owned next step", () => {
-    driverRuntime.stopProbe = {
-      code: DRIVE_EXIT.INDETERMINATE,
-      state: "INDETERMINATE",
-      reason: "the probe's helper failed",
-      failure: "tool",
-    };
-    try {
-      const report = composeDriverReport({
-        pr: "42",
+  test("preserves a person-owned next step, for a probe failure and a Ready transition failure", () => {
+    for (const probe of [
+      { state: "INDETERMINATE", reason: "the probe's helper failed" },
+      {
+        state: "READY_FAILURE_CI_HOLD",
+        reason: "the CI hold could not be released",
+      },
+    ]) {
+      driverRuntime.stopProbe = {
         code: DRIVE_EXIT.INDETERMINATE,
-        state: null,
-        round: null,
-      });
-      expect(report.cause).toBe("tool-failed");
-      expect(report.suggested_next?.owner).toBe("person");
-      expect(report.suggested_next?.step).not.toContain("re-drives");
-      expect(report.retry_safe).toBeUndefined();
-    } finally {
-      driverRuntime.stopProbe = null;
-    }
-  });
-
-  test("preserves a Ready transition failure's person-owned next step", () => {
-    driverRuntime.stopProbe = {
-      code: DRIVE_EXIT.INDETERMINATE,
-      state: "READY_FAILURE_CI_HOLD",
-      reason: "the CI hold could not be released",
-      failure: "tool",
-    };
-    try {
-      const report = composeDriverReport({
-        pr: "42",
-        code: DRIVE_EXIT.INDETERMINATE,
-        state: null,
-        round: null,
-      });
-      expect(report.cause).toBe("tool-failed");
-      expect(report.suggested_next?.owner).toBe("person");
-      expect(report.suggested_next?.step).not.toContain("re-drives");
-      expect(report.retry_safe).toBeUndefined();
-    } finally {
-      driverRuntime.stopProbe = null;
+        failure: "tool",
+        ...probe,
+      };
+      try {
+        const report = composeDriverReport({
+          pr: "42",
+          code: DRIVE_EXIT.INDETERMINATE,
+          state: null,
+          round: null,
+        });
+        expect(report.cause).toBe("tool-failed");
+        expect(report.suggested_next?.owner).toBe("person");
+        expect(report.suggested_next?.step).not.toContain("re-drives");
+        expect(report.retry_safe).toBeUndefined();
+      } finally {
+        driverRuntime.stopProbe = null;
+      }
     }
   });
 
