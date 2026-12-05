@@ -843,11 +843,15 @@ async function run(
     });
   });
   const checkLaunchCancellation = () => {
-    if (existsSync(at(dir, CANCEL_FILE)))
+    if (existsSync(at(dir, CANCEL_FILE))) {
+      // The command may have started, but without its recorded identity the
+      // launcher could not safely hand its supervision off.
+      if (!commandRecorded) startupFailed = true;
       void terminate(
         125,
         `${LAUNCH_CANCELLED_NOTE}: the command was ended as it started`,
       );
+    }
   };
   // Cancellation is checked independently of process enumeration: a launch
   // still waiting for cmd.pid can time out even while the command is alive.
