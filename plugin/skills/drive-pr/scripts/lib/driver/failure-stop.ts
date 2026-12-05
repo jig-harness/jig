@@ -12,14 +12,34 @@ import { driverRuntime } from "./runtime.ts";
 type DriverFailure = Extract<ProbeFailure, "read" | "tool">;
 const DRIVER_FAILURE = "DRIVER_FAILURE";
 
+/**
+ * Record a final-CI stop. `retrySafe` is passed only by a step that knows
+ * its own failure left the forge unambiguous — it mutated nothing there,
+ * or its mutation is one a re-drive reconciles by its own reads — and is
+ * the classification the closing report carries as `retry_safe`, which
+ * the dispatcher's bounded re-drive requires. A step that cannot vouch
+ * for that (an ambiguous CI-hold label release above all) passes nothing
+ * and the stop stays a person's.
+ */
 export function stopFinalCi(
   step: string,
   detail: string,
   failure?: DriverFailure,
+  retrySafe?: boolean,
 ): number {
-  return recordFailure("FINAL_CI_FAILURE", `${step}: ${detail}`, failure);
+  return recordFailure(
+    "FINAL_CI_FAILURE",
+    `${step}: ${detail}`,
+    failure,
+    retrySafe,
+  );
 }
 
+/**
+ * The stop of a Ready-mark error's guarded CI-hold release. Never
+ * retry-safe: the label removal may have half-happened, and only a person
+ * can read which state the forge is in.
+ */
 export function stopReadyFailureCiHold(reason: string): void {
   recordFailure(READY_FAILURE_CI_HOLD, reason, "tool");
 }
@@ -32,6 +52,11 @@ export function driverExceptionExit(error: unknown): number {
     : recordDriverException(error);
 }
 
+/**
+ * An uncaught driver error is never retry-safe: the exception escaped from
+ * the middle of whatever the driver was doing, so its stop cannot vouch
+ * for the forge's state, and a person reads the message.
+ */
 function recordDriverException(error: unknown): number {
   const message = error instanceof Error ? error.message : String(error);
   console.error(`drive.ts: uncaught driver error: ${message || "no message"}`);
@@ -62,9 +87,15 @@ function recordFailure(
   state: string,
   reason: string,
   failure: DriverFailure | undefined,
+  retrySafe?: boolean,
 ): number {
   const code = DRIVE_EXIT.INDETERMINATE;
-  driverRuntime.stopProbe = recordProbeStop(code, { state, reason, failure });
+  driverRuntime.stopProbe = recordProbeStop(code, {
+    state,
+    reason,
+    failure,
+    retrySafe: retrySafe === true ? true : undefined,
+  });
   return code;
 }
 

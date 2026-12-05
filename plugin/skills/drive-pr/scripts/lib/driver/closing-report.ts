@@ -11,6 +11,11 @@
  *   not name has cause `unknown` and asks a person to investigate. A stall
  *   whose passes all ended `finish-round.ts` on the same state takes its
  *   cause from that state (`state/round-finish.ts`).
+ * - A tool failure the failing step recorded as retry-safe (the probe's
+ *   explicit field, `status/probe-stop.ts`) replaces the registry's
+ *   person-owned step with the line-owned re-drive and carries the
+ *   validated `retry_safe` signal, which the dispatcher's bounded re-arm
+ *   requires; every other tool failure keeps the person-owned step.
  * - `concluded` is the stop's own text (`stop-text.ts`) followed by the
  *   `concluded` of the last round report of this launch, the stop's text
  *   first and the round's cut to the room left in the 600 characters; the
@@ -51,7 +56,11 @@ import { launchOf } from "../../../../../shared/launched-session.ts";
 import type { ParkedItem } from "../state/park-frame.ts";
 import { readRoundReport } from "../state/round-report.ts";
 import type { DriveState } from "../state/schema.ts";
-import { probeFailure, type ProbeFailure } from "../status/probe-stop.ts";
+import {
+  probeFailure,
+  type ProbeFailure,
+  type ProbeStop,
+} from "../status/probe-stop.ts";
 import { driveExitReport } from "../status/terminal-states.ts";
 import { readDriveState } from "./rearm.ts";
 import { driverRuntime } from "./runtime.ts";
@@ -129,6 +138,31 @@ const failureCause = {
   tool: "tool-failed",
 } satisfies Record<ProbeFailure, ReportCause>;
 
+/** The line-owned next step a retry-safe tool failure advertises. */
+const RETRY_SAFE_NEXT = {
+  step: "The line re-drives this retry-safe tool failure once for the current head.",
+  owner: "line",
+} as const;
+
+/**
+ * The signal a tool failure carries when the failing step itself recorded
+ * it as retry-safe: the line-owned next step and the validated `retry_safe`
+ * field, which the dispatcher's bounded re-arm requires. Every other tool
+ * failure keeps the registry's person-owned step — a generic
+ * classification cannot distinguish an ambiguous remote mutation from a
+ * safe retry, and the Ready/CI-hold release failure and an uncaught driver
+ * error never record the field.
+ */
+function applyRetrySafeStep(
+  report: ClosingReport,
+  failure: ProbeFailure | null,
+  probe: ProbeStop | null,
+): void {
+  if (failure !== "tool" || probe?.retrySafe !== true) return;
+  report.suggested_next = { ...RETRY_SAFE_NEXT };
+  report.retry_safe = true;
+}
+
 /**
  * The driver's closing report for pull request `pr`'s stop with exit
  * `code`, from the drive's state (`null` when it could not be read) and the
@@ -171,6 +205,7 @@ export function composeDriverReport(input: {
     cause,
     stall === null ? null : finishNext(stall.state),
   );
+  applyRetrySafeStep(base, failure, probe);
   if (unscanned !== null) base.suggested_next = unscanned.next;
   const ask = parkAsk(code, state);
   return checkedDriverReport(base, ask, state, stop);

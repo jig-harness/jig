@@ -219,16 +219,51 @@ describe("a drive's closing report on its need", () => {
 });
 
 describe("tool-failure recovery", () => {
-  it("does not re-arm an exit-1 report that still directs a person", () => {
-    const pr: DrivenPr = {
-      ...drive("needs-person"),
-      evidence: {
-        generation: 3,
-        exit: 1,
-        heartbeat: STOPPED,
-        headSha: "a".repeat(40),
+  const stoppedToolFailure = (): DrivenPr => ({
+    ...drive("needs-person"),
+    evidence: {
+      generation: 3,
+      exit: 1,
+      heartbeat: STOPPED,
+      headSha: "a".repeat(40),
+    },
+  });
+
+  it("re-arms an exit-1 tool-failed report that carries the retry-safe signal", () => {
+    const report: ClosingReport = {
+      ...closing(),
+      cause: "tool-failed",
+      suggested_next: {
+        step: "The line re-drives this retry-safe tool failure once for the current head.",
+        owner: "line",
+      },
+      retry_safe: true,
+    };
+
+    expect(
+      withToolFailureRearm(stoppedToolFailure(), [launch(1, report)]),
+    ).toMatchObject({
+      class: "re-armable",
+      why: expect.stringContaining("re-arm the drive"),
+    });
+  });
+
+  it("does not re-arm an exit-1 report whose line next step carries no retry-safe signal", () => {
+    const pr = stoppedToolFailure();
+    const report: ClosingReport = {
+      ...closing(),
+      cause: "tool-failed",
+      suggested_next: {
+        step: "The line re-drives this confirmed tool failure once for the current head.",
+        owner: "line",
       },
     };
+
+    expect(withToolFailureRearm(pr, [launch(1, report)])).toEqual(pr);
+  });
+
+  it("does not re-arm an exit-1 report that still directs a person", () => {
+    const pr = stoppedToolFailure();
     const report: ClosingReport = {
       ...closing(),
       cause: "tool-failed",

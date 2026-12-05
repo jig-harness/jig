@@ -282,6 +282,18 @@ async function claimAndCommit(
     : "failed";
 }
 
+/** Whether a durable ready-mark read is unusable as a round number. */
+function unusableMark(res: Awaited<ReturnType<typeof run>>): boolean {
+  return res.code !== 0 || !isDigits(res.stdout.trim());
+}
+
+/** Why a first read of the durable ready-mark was unusable. */
+function unusableMarkWhy(res: Awaited<ReturnType<typeof run>>): string {
+  return res.code === 0
+    ? "the durable value was not a round number"
+    : `the state helper exited ${res.code}`;
+}
+
 async function readDurableMark(pr: string): Promise<string> {
   // The durable claim is read FIRST, before the PR is even looked at. A drive
   // that already marked this PR owes nothing regardless of what the live flag
@@ -295,13 +307,9 @@ async function readDurableMark(pr: string): Promise<string> {
       timeoutSec: helperTimeoutSeconds(),
     });
   let markedRes = await readMark();
-  if (markedRes.code !== 0 || !isDigits(markedRes.stdout.trim())) {
-    const reason =
-      markedRes.code === 0
-        ? "the durable value was not a round number"
-        : `the state helper exited ${markedRes.code}`;
+  if (unusableMark(markedRes)) {
     console.error(
-      `mark-ready.ts: cannot read the durable ready-mark for PR #${pr} (${reason}); retrying once.`,
+      `mark-ready.ts: cannot read the durable ready-mark for PR #${pr} (${unusableMarkWhy(markedRes)}); retrying once.`,
     );
     markedRes = await readMark();
   }

@@ -66,7 +66,12 @@ export function stoppingLaunch(
     : null;
 }
 
-/** A tool failure reported by the driver that wrote this stop can be re-armed once on the current head. */
+/**
+ * A tool failure the driver itself recorded as retry-safe can be re-armed
+ * once on the current head: the report carries the failing step's explicit
+ * `retry_safe` signal beside its line-owned next step, and both are
+ * required.
+ */
 export function withToolFailureRearm(
   pr: DrivenPr,
   launches: readonly ReadRecord[],
@@ -85,13 +90,17 @@ export function withToolFailureRearm(
   if (stop === null) return pr;
   const report = stop.report?.report;
   // An exit-1 report's generic cause can say `tool-failed` even when the
-  // next action deliberately needs a person (for example, a non-retryable
-  // Ready-mark observation). Only the driver's explicit `line` next step is
-  // affirmative evidence that another unattended attempt is safe.
+  // next action deliberately needs a person (an uncaught driver error, or
+  // a CI-hold release whose label removal may have half-happened). The
+  // affirmative evidence is the driver's explicit `retry_safe` signal —
+  // the failing step's own classification that another unattended
+  // attempt is safe, validated with the line-owned next step it travels
+  // with — so the re-drive requires both.
   if (
     report?.cause !== "tool-failed" ||
     report.question !== undefined ||
-    report.suggested_next.owner !== "line"
+    report.suggested_next.owner !== "line" ||
+    report.retry_safe !== true
   )
     return pr;
   const { action, facts, heads, id, rearmRequestId } = stop.record;

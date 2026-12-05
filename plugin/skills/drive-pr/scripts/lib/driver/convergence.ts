@@ -28,15 +28,23 @@ import { pendingRetryDisposition } from "./ci-recovery.ts";
 import { driverRuntime } from "./runtime.ts";
 import { SINGLE_INSTANCE_LOCK_EXIT } from "./settings.ts";
 
+/** Whether the Ready-mark error leaves no CI-hold transition for this driver to settle. */
+function nothingToSettle(
+  context: DriveRoundContext,
+  status: Record<string, unknown>,
+): boolean {
+  if (context.dryRun) return true;
+  const reviewer = status.reviewer as { reviewedShaSource?: unknown } | null;
+  return reviewer?.reviewedShaSource === "draft-skip";
+}
+
 /** Release a drive-owned transition only at the head certified by convergence. */
 async function settleHoldAfterReadyError(
   context: DriveRoundContext,
   status: Record<string, unknown>,
   head: string,
 ): Promise<void> {
-  if (context.dryRun) return;
-  const reviewer = status.reviewer as { reviewedShaSource?: unknown } | null;
-  if (reviewer?.reviewedShaSource === "draft-skip") return;
+  if (nothingToSettle(context, status)) return;
 
   const hold = await readCiState(context.pr);
   if (hold === null || hold.phase === "released") return;

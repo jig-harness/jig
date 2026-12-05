@@ -120,6 +120,7 @@ describe("a failed re-arm", () => {
         "A tool stopped the drive before the pull request was settled.",
       suggested_next: { step: "Re-arm the drive.", owner: "line" },
       cause: "tool-failed",
+      retry_safe: true,
     };
     recordReport(old.id, report, "driver", dispatchState(w));
 
