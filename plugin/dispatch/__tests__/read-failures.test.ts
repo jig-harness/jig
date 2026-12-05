@@ -1,8 +1,9 @@
 /**
  * dispatch: what a tick does with a read a failed call stopped, for each
- * failure class. A class that clears by waiting does not fail the tick
+ * failure class. A class that clears by waiting does not fail the turn
  * under its threshold; a rate limit before its reset never does; any other
- * class fails it at once, which is when a person is told.
+ * class fails it at once, which is when a person is told. The tick's close
+ * decides the separate all-refused exit.
  */
 import { describe, expect, it } from "bun:test";
 import {
