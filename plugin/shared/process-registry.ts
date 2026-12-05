@@ -60,7 +60,14 @@ export function processCompletionPath(dir: string, entry: string): string {
 export function publishProcessCompletion(
   dir: string,
   entry: string,
-  result: { exitCode: number; treeWitnessed?: boolean },
+  result: {
+    exitCode: number;
+    treeWitnessed?: boolean;
+    /** Whether the runner got as far as spawning the command. */
+    started?: boolean;
+    /** Whether launch can safely hand the command off to its caller. */
+    startupSucceeded?: boolean;
+  },
 ): void {
   if (
     !Number.isInteger(result.exitCode) ||
@@ -79,6 +86,12 @@ export function publishProcessCompletion(
         JSON.stringify({
           exitCode: result.exitCode,
           treeWitnessed: result.treeWitnessed,
+          ...(typeof result.started === "boolean"
+            ? { started: result.started }
+            : {}),
+          ...(typeof result.startupSucceeded === "boolean"
+            ? { startupSucceeded: result.startupSucceeded }
+            : {}),
         }),
       );
     } finally {

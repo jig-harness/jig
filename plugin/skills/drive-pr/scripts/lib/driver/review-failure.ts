@@ -7,7 +7,7 @@ import { stopAtCeiling, wallClockReached } from "./circuit-breaker.ts";
 
 import { PASS_DEADLINE_EXIT } from "./settings.ts";
 
-import type { run } from "./../proc.ts";
+import type { RoundPassResult } from "./pass-round.ts";
 
 import type { PreparedSpawn, QuotaSnapshot } from "../quota/index.ts";
 
@@ -155,7 +155,7 @@ async function restartAfterDeadline(
 }
 
 export async function handleFailedReviewPass(
-  passRes: Awaited<ReturnType<typeof run>>,
+  passRes: RoundPassResult,
   passDeadlineSec: number,
   round: number,
   passHandle: RunHandle | null,
@@ -186,19 +186,21 @@ export async function handleFailedReviewPass(
   // lines apart for what is, in substance, one detect-then-decide step.
   const now = Temporal.Now.instant();
   driverRuntime.quotaScanTruncated = [];
-  const block = detectQuotaBlock(
-    {
-      cwd: process.cwd(),
-      since: passStartedAt,
-      now,
-      preexistingSessions,
-      ...(prepared !== null ? { correlation: prepared.correlation } : {}),
-      onScanTruncated: (vendor) => {
-        driverRuntime.quotaScanTruncated.push(vendor);
+  const block =
+    passRes.providerWall ??
+    detectQuotaBlock(
+      {
+        cwd: process.cwd(),
+        since: passStartedAt,
+        now,
+        preexistingSessions,
+        ...(prepared !== null ? { correlation: prepared.correlation } : {}),
+        onScanTruncated: (vendor) => {
+          driverRuntime.quotaScanTruncated.push(vendor);
+        },
       },
-    },
-    preexistingSnapshot.truncatedByVendor,
-  );
+      preexistingSnapshot.truncatedByVendor,
+    );
   if (block !== null) {
     // A wall was found, so no adapter's cut-short walk speaks for this stop.
     driverRuntime.quotaScanTruncated = [];
