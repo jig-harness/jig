@@ -8,6 +8,7 @@
  */
 import type { TickReceipt } from "../receipts.ts";
 import type { LineTick, LineTickRepo } from "./dashboard-contract.ts";
+import { broughtNothing } from "./line-unread.ts";
 import { parseMs } from "../../shared/time.ts";
 
 /** The recent ticks the line keeps: an hour of wake-ups at one a minute, or four hours of the default interval. */
@@ -35,7 +36,7 @@ export type HealthReceipt = Pick<
       | "stageDefects"
       | "shared"
     > &
-      Partial<Pick<TickReceipt["repos"][number], "section">>
+      Partial<Pick<TickReceipt["repos"][number], "section" | "planned">>
   >;
   busy?: ReadonlyArray<{ path: string }>;
   lowBudget?: {
@@ -98,9 +99,13 @@ function budgetOf(receipt: HealthReceipt): LineTick["budget"] {
   return null;
 }
 
-/** A section means the repository opened and kept what its earlier phases read. */
+/** A refusal means the tick read nothing when the repository was not identified or its reads stopped before planning. */
 export function readRefused(report: HealthReceipt["repos"][number]): boolean {
-  return report.refused !== null && (report.section ?? null) === null;
+  return (
+    report.refused !== null &&
+    (report.slug === null ||
+      broughtNothing({ ...report, section: report.section ?? null }))
+  );
 }
 
 /** One tick's entry; `sweep` says whether it read every repository the machine file lists. */

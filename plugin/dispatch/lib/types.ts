@@ -841,6 +841,8 @@ export interface RepoReport {
   defect?: Defect;
   /** The defects a stage of `--apply` caught, each of which stopped its own stage only; absent when there were none. */
   stageDefects?: Defect[];
+  /** Set once the plan built the repository's needs and queue from what the turn read (`planObserved`); a defect before then leaves them partial. */
+  planned?: true;
   /** Milliseconds each phase of the repository's turn took; absent from a receipt written before phases were timed. */
   phasesMs?: Partial<Record<RepoPhase, number>>;
   section: DispatchSection | null;
