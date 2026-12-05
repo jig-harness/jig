@@ -42,7 +42,7 @@ import { type LedgerFindings, outboundNeeds } from "./outbound-report.ts";
 import { preflightNeeds } from "./preflight.ts";
 import { groupItems } from "./release-groups.ts";
 import { boardUnread, readyOf, storedDrive } from "./line-ready.ts";
-import { unreadStallNeeds } from "./line-unread.ts";
+import { unreadNeeds, waitingReadFailures } from "./line-unread.ts";
 import { needWorkspace } from "./line-workspace.ts";
 import type { MachineConfig } from "./machine-config.ts";
 import type { SessionsReport } from "./runtime/port.ts";
@@ -67,9 +67,11 @@ const RECENT_TICKS = 288;
 export interface RepoLineInput {
   drives: DrivenPr[];
   finalParks?: FinalParks[];
-  /** The open pull requests the forge listed; `null` when its listing did not read. */
+  /** The open pull requests from a complete forge read. */
   open?: number[] | null;
-  /** Every pull request and item the tick read a title or a link for. */
+  openBeforeForgeFailure?: number[];
+  disputedDrives?: ReadonlySet<number>;
+  claimsUnread?: boolean;
   known: Array<{ target: string; title: string; url: string | null }>;
   sessions: SessionsReport;
   /** The repository's configured tracker; `null` when its configuration does not read. */
@@ -545,7 +547,11 @@ function needsOf(
       },
     ];
   });
-  return [...planned, ...refused, ...unreadStallNeeds(view.report, previous)];
+  const current = [...planned, ...refused];
+  return [
+    ...current,
+    ...unreadNeeds(view.report, view.input, previous, current),
+  ];
 }
 
 function queued(
@@ -753,6 +759,7 @@ function repoOf(
         source: r.source,
         detail: r.detail,
       })),
+    ...waitingReadFailures(report, input),
     notes: [
       ...report.records
         .filter((r) => r.ok && r.record === "tracker")

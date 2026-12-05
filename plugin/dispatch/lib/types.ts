@@ -387,6 +387,8 @@ export type MarkedPr = MergedPr & {
 export interface Unplaced {
   /** Credential-isolated tracker scope, for one outage notice across repositories. */
   scopeFailure?: string;
+  /** Identity whose served queue could not confirm its claims. */
+  servedClaimsUnread?: string;
   target: string;
   record: RecordName;
   reason: string;

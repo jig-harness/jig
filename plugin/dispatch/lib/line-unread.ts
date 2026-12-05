@@ -15,6 +15,7 @@ import type {
   LineSnapshot,
   LineTick,
 } from "./dashboard-contract.ts";
+import type { RepoLineInput } from "./line.ts";
 import type { RepoReport } from "./types.ts";
 
 /** Whether the tick that wrote the entry read nothing of its repository: it found no slug, or got no further than opening it. */
@@ -39,12 +40,24 @@ export interface RefusedRepo {
   refused: string;
   /** When the tick its part of the line is from started; `null` when no tick has read it, so the line holds nothing of it. */
   readAt: string | null;
+  /** The tick read the repository but missed inputs to its waiting list. */
+  partial?: true;
 }
 
 /** The line's repositories whose newest read was refused, in the machine file's order. */
 export function refusedRepos(line: LineSnapshot): RefusedRepo[] {
   return line.repos.flatMap((r) => {
-    if (r.refused === null) return [];
+    if (r.refused === null) {
+      if (!r.waitingUnread?.length) return [];
+      return [
+        {
+          repo: r.slug ?? r.path,
+          refused: r.waitingUnread.join("; "),
+          readAt: r.readAt ?? line.startedAt,
+          partial: true,
+        },
+      ];
+    }
     const known = retainedSlug(r);
     // An entry that read nothing holds the part its path last had, if any, with that reading's time.
     const readAt = !unread(r)
@@ -92,20 +105,73 @@ export function readNothing(
   return refused.length > 0 && refused.length >= tick.repos.length;
 }
 
-/** Keep an existing stall visible while a brief outage leaves its carrier unknown. */
-export function unreadStallNeeds(
+/** Keep a waiting card when the tick could not reread the facts that produced it. */
+export function unreadNeeds(
   report: Pick<RepoReport, "slug" | "quiet">,
+  input: RepoLineInput | undefined,
   previous: readonly LineNeed[],
+  current: readonly LineNeed[],
 ): LineNeed[] {
-  const targets = new Set(
+  const unreadStalls = new Set(
     report.quiet
       .filter((q) => q.class === "claimed-unread")
       .map((q) => q.target),
   );
-  return previous.filter(
-    (need) =>
-      need.repo === report.slug &&
-      need.cause === "stalled" &&
-      targets.has(need.target),
+  const openBeforeFailure = input?.openBeforeForgeFailure;
+  const openDrives =
+    openBeforeFailure === undefined ? null : new Set(openBeforeFailure);
+  const unreadDrives = new Set(
+    input?.drives
+      .filter((d) => d.readFailed || d.forgeUndecided)
+      .map((d) => d.number),
   );
+  const freshTargets = new Set(
+    current.map((need) => `${need.stage}:${need.target}`),
+  );
+  return previous.filter((need) => {
+    if (
+      need.repo !== report.slug ||
+      freshTargets.has(`${need.stage}:${need.target}`)
+    )
+      return false;
+    if (need.cause === "stalled")
+      return input?.claimsUnread === true || unreadStalls.has(need.target);
+    if (need.cause === "double-claim") return input?.claimsUnread === true;
+    if (need.cause === "pickup-question") return input?.claimsUnread === true;
+    return (
+      need.stage === "rearm" &&
+      (need.cause === "parked" || need.cause === "needs-person") &&
+      need.pr !== null &&
+      ((input?.open === null &&
+        (openDrives === null || openDrives.has(need.pr))) ||
+        unreadDrives.has(need.pr) ||
+        input?.disputedDrives?.has(need.pr) === true)
+    );
+  });
+}
+
+/** Reasons the repository was read but some waiting cards could not be recomputed. */
+export function waitingReadFailures(
+  report: Pick<RepoReport, "records" | "unplaced">,
+  input: RepoLineInput | undefined,
+): Pick<LineRepo, "waitingUnread"> {
+  const disputed = new Set(
+    Array.from(input?.disputedDrives ?? [], (pr) => `PR #${pr}`),
+  );
+  const waitingUnread = report.unplaced.flatMap((u) =>
+    u.servedClaimsUnread !== undefined
+      ? [u.reason]
+      : u.record === "forge" &&
+          (u.readFailed === true || disputed.has(u.target))
+        ? [`${u.target}: ${u.reason}`]
+        : [],
+  );
+  if (input?.open === null) {
+    waitingUnread.push(
+      ...report.records
+        .filter((r) => r.record === "forge" && !r.ok)
+        .map((r) => r.detail),
+    );
+  }
+  return waitingUnread.length === 0 ? {} : { waitingUnread };
 }
