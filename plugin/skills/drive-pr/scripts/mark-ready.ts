@@ -168,6 +168,14 @@ type Snapshot =
   | { kind: "ok"; state: string; draft: boolean }
   | { kind: "unreadable"; why: string };
 
+function unreadableView(view: { code: number; stderrTail: string }): Snapshot {
+  const detail = view.stderrTail.trim();
+  return {
+    kind: "unreadable",
+    why: `the read failed (exit ${view.code})${detail === "" ? "" : `: ${detail}`}`,
+  };
+}
+
 /**
  * Liveness and draftness in ONE read, for the reason `evaluate()` reads its own
  * snapshot in one: two calls are two instants, and this decides an
@@ -181,13 +189,7 @@ type Snapshot =
  */
 async function readSnapshot(pr: string): Promise<Snapshot> {
   const view = await ghCall(["pr", "view", pr, "--json", "state,isDraft"]);
-  if (view.code !== 0) {
-    const detail = view.stderrTail.trim();
-    return {
-      kind: "unreadable",
-      why: `the read failed (exit ${view.code})${detail === "" ? "" : `: ${detail}`}`,
-    };
-  }
+  if (view.code !== 0) return unreadableView(view);
   let parsed: Record<string, unknown>;
   try {
     parsed = JSON.parse(view.stdout) as Record<string, unknown>;

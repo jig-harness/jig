@@ -129,6 +129,17 @@ const failureCause = {
   tool: "tool-failed",
 } satisfies Record<ProbeFailure, ReportCause>;
 
+function applyToolFailureRetry(
+  report: ClosingReport,
+  failure: ProbeFailure | null,
+): void {
+  if (failure !== "tool") return;
+  report.suggested_next = {
+    step: "The line re-drives this confirmed tool failure once for the current head.",
+    owner: "line",
+  };
+}
+
 /**
  * The driver's closing report for pull request `pr`'s stop with exit
  * `code`, from the drive's state (`null` when it could not be read) and the
@@ -174,12 +185,7 @@ export function composeDriverReport(input: {
   // Only a status probe that explicitly classified its exit as a tool
   // failure is safe for the dispatcher's bounded automatic retry. The
   // generic exit-1 registry entry deliberately remains person-owned.
-  if (failure === "tool") {
-    base.suggested_next = {
-      step: "The line re-drives this confirmed tool failure once for the current head.",
-      owner: "line",
-    };
-  }
+  applyToolFailureRetry(base, failure);
   if (unscanned !== null) base.suggested_next = unscanned.next;
   const ask = parkAsk(code, state);
   return checkedDriverReport(base, ask, state, stop);
