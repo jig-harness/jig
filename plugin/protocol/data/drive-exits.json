@@ -497,6 +497,19 @@
       "cause": "tool-failed",
       "nextOwner": "line",
       "nextStep": "The line re-drives it once for this head; a second such stop on the head is a systematic read failure for a person."
+    },
+    {
+      "name": "PASS_PERMISSION_REQUIRED",
+      "kind": "driver-only",
+      "exit": 26,
+      "driveStatusExit": null,
+      "driveExit": 26,
+      "endsDrive": true,
+      "meaning": "A headless pass stopped because a tool requested input it could not answer. The stop names the account and tool and records the work it left so a re-arm can continue in the same tree.",
+      "stop": "stopped after a headless pass could not answer a tool permission",
+      "cause": "tool-failed",
+      "nextOwner": "line",
+      "nextStep": "Re-arm the drive in its existing worktree."
     }
   ]
 }

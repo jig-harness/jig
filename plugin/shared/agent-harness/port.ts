@@ -94,17 +94,21 @@ export interface HarnessEnvironment {
     host: HostEnvironment,
     phase?: "bootstrap" | "stage",
   ): Record<string, string>;
+  /** Settings a driver adds to the environment immediately before a headless pass. */
+  headlessVariables?(env: HostEnvironment): Record<string, string>;
   /** Variables a launch of this harness removes, whatever the host set them to. */
   launchUnset: readonly string[];
   /**
    * The variables that hold a provider account's launch to its provider,
    * beyond the routing table's credential and base URL: for a harness that
    * reaches many providers, the inline configuration that sends `provider`
-   * to `baseUrl`. `null` for a harness the routing table's variables hold.
+   * to `baseUrl`, with headless defaults when requested. `null` for a harness
+   * the routing table's variables hold.
    */
   providerPin(
     provider: string,
     baseUrl: string | null,
+    headless?: boolean,
   ): Record<string, string> | null;
   /**
    * Configuration files under `configDir` (relative paths to file contents)
@@ -220,7 +224,8 @@ export type StopClass =
   | "rate-limited"
   | "too-costly"
   | "timeout"
-  | "auth";
+  | "auth"
+  | "permission-required";
 
 export interface ProviderModelRoute {
   provider: string;
@@ -273,5 +278,7 @@ export interface AgentHarness {
     code: number | null,
     output: string,
   ): Outcome<StopClass, NotSupplied>;
+  /** The tool named by an unanswered permission request in the pass output. */
+  permissionRequestIn?(output: string): string | null;
   readonly capabilities: HarnessCapabilities;
 }

@@ -242,6 +242,7 @@ export function withProviderVariables(
   env: Record<string, string>,
   launch: ProviderLaunch,
   credential: string | null,
+  headless = false,
 ): Record<string, string> {
   withoutVariables(env, PROVIDER_KEYS, ROUTING_PREFIXES);
   env[PROVIDER_IDENTITY_VARIABLE] = launch.identity;
@@ -256,7 +257,11 @@ export function withProviderVariables(
     throw new Defect(`no agent harness runs the program of ${launch.harness}`);
   Object.assign(
     env,
-    harness.environment.providerPin(launch.provider, launch.baseUrl) ?? {},
+    harness.environment.providerPin(
+      launch.provider,
+      launch.baseUrl,
+      headless,
+    ) ?? {},
   );
   if (credential !== null) {
     env[route.credential] = credential;

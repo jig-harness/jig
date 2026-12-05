@@ -371,6 +371,13 @@ const MECHANICAL_STOPS: ReadonlyMap<
     },
   ],
   [
+    DRIVE_EXIT.PASS_PERMISSION_REQUIRED,
+    {
+      kind: "permission-required",
+      words: "a headless pass could not answer a tool permission",
+    },
+  ],
+  [
     DRIVE_EXIT.CI_INFRA_PERSISTED,
     {
       kind: "ci-infra",

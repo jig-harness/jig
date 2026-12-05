@@ -54,10 +54,13 @@
 import { existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { isAbsolute, join } from "node:path";
+import { isRecord } from "../guards.ts";
 import { swallow } from "../errors.ts";
+import { attempt } from "../outcome.ts";
 import { resolved, tokenFingerprint, unresolved } from "./account-identity.ts";
 import {
   openCodeSessionIn,
+  openCodePermissionRequestIn,
   openCodeStop,
   openCodeUsage,
 } from "./opencode-events.ts";
@@ -236,15 +239,135 @@ function accountVariables(
   };
 }
 
+// V2 matches the last applicable permission rule. Start with a definite
+// answer for unknown tools and grant the tools used in a coding pass.
+const HEADLESS_PERMISSIONS = [
+  { action: "*", resource: "*", effect: "deny" },
+  ...[
+    "read",
+    "edit",
+    "glob",
+    "grep",
+    "shell",
+    "skill",
+    "subagent",
+    "external_directory",
+  ].map((action) => ({ action, resource: "*", effect: "allow" })),
+  { action: "read", resource: "*.env", effect: "deny" },
+  { action: "read", resource: "*.env.*", effect: "deny" },
+  { action: "read", resource: "*.env.example", effect: "allow" },
+];
+const BLOCKED_TOOLS = ["websearch", "webfetch", "question"];
+const HEADLESS_PERMISSION_DENIALS = BLOCKED_TOOLS.map((action) => ({
+  action,
+  resource: "*",
+  effect: "deny",
+}));
+const HEADLESS_TOOL_DENIALS = BLOCKED_TOOLS.map((action) => ({
+  action: "tool.use",
+  resource: `${action}:*`,
+  effect: "deny",
+}));
+
+// OpenCode reads the legacy keys before native permissions. Carry the
+// authored rules after the headless defaults so they retain precedence.
+const LEGACY_ACTIONS = new Map([
+  ["bash", "shell"],
+  ["task", "subagent"],
+  ["write", "edit"],
+  ["patch", "edit"],
+  ["apply_patch", "edit"],
+  ["experimental_image_generate", "generate_image"],
+  ["experimental_video_generate", "generate_video"],
+]);
+
+function legacyPermissions(config: Record<string, unknown>) {
+  const tools = isRecord(config.tools) ? Object.entries(config.tools) : [];
+  const permission = config.permission;
+  const rules =
+    typeof permission === "string"
+      ? [["*", permission] as const]
+      : isRecord(permission)
+        ? Object.entries(permission)
+        : [];
+  return [
+    ...tools
+      .filter(([, enabled]) => typeof enabled === "boolean")
+      .map(([tool, enabled]) => ({
+        action: LEGACY_ACTIONS.get(tool) ?? tool,
+        resource: "*",
+        effect: enabled ? "allow" : "deny",
+      })),
+    ...rules.flatMap(([tool, rule]) => {
+      const action = LEGACY_ACTIONS.get(tool) ?? tool;
+      const resources = isRecord(rule) ? Object.entries(rule) : [["*", rule]];
+      return resources.map(([resource, effect]) => ({
+        action,
+        resource,
+        effect,
+      }));
+    }),
+  ];
+}
+
+function headlessConfig(
+  config: Record<string, unknown>,
+): Record<string, unknown> {
+  const permissions: unknown[] = Array.isArray(config.permissions)
+    ? config.permissions
+    : [];
+  const policies: unknown[] = Array.isArray(config.policies)
+    ? config.policies
+    : [];
+  return {
+    ...config,
+    permissions: [
+      ...HEADLESS_PERMISSIONS,
+      ...[...legacyPermissions(config), ...permissions].map((rule) =>
+        isRecord(rule) && rule.effect === "ask"
+          ? { ...rule, effect: "deny" }
+          : rule,
+      ),
+      ...HEADLESS_PERMISSION_DENIALS,
+    ],
+    policies: [...policies, ...HEADLESS_TOOL_DENIALS],
+    websearch: false,
+  };
+}
+
+/** A driver child can inherit the inline settings of a manual or provider launch. */
+function headlessVariables(host: HostEnvironment): Record<string, string> {
+  const raw = host[OPENCODE_CONFIG_CONTENT] ?? "{}";
+  const parsed = attempt(
+    "invalid-config",
+    "Read OpenCode inline configuration",
+    (): unknown => Bun.JSONC.parse(raw),
+  );
+  // Keep the original value when OpenCode needs to report an invalid config.
+  if (!parsed.ok) return {};
+  const config = parsed.value;
+  if (
+    !isRecord(config) ||
+    (config.permissions !== undefined && !Array.isArray(config.permissions)) ||
+    (config.policies !== undefined && !Array.isArray(config.policies))
+  )
+    return {};
+  return {
+    [OPENCODE_CONFIG_CONTENT]: JSON.stringify(headlessConfig(config)),
+  };
+}
+
 /**
  * Native OpenCode 2.x inline settings (`OPENCODE_CONFIG_CONTENT`, evaluated
  * last-wins so they outrank any repository `opencode.json`): the account's
  * endpoint, with session sharing and self-update turned off. Provider and
  * plugin access are enforced by `providerPinFiles` in the global layer.
+ * Headless launches also decide tool requests without an input channel.
  */
 function providerPin(
   provider: string,
   baseUrl: string | null,
+  headless = false,
 ): Record<string, string> {
   const config = {
     providers: {
@@ -253,7 +376,11 @@ function providerPin(
     share: "disabled",
     update: "disable",
   };
-  return { [OPENCODE_CONFIG_CONTENT]: JSON.stringify(config) };
+  return {
+    [OPENCODE_CONFIG_CONTENT]: JSON.stringify(
+      headless ? headlessConfig(config) : config,
+    ),
+  };
 }
 
 /**
@@ -406,6 +533,7 @@ const environment: HarnessEnvironment = {
   accountVariables,
   launchUnset: ["PWD"],
   providerPin,
+  headlessVariables,
   providerPinFiles,
   skillsDirectory: "config/opencode/skills",
   credentialVariables: CREDENTIALS,
@@ -501,5 +629,6 @@ export const opencode: AgentHarness = {
   transcript: () => null,
   usage: openCodeUsage,
   classifyStop: openCodeStop,
+  permissionRequestIn: openCodePermissionRequestIn,
   capabilities,
 };

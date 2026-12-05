@@ -185,11 +185,13 @@ export function providerPassEnvironment(
   launch: ProviderLaunch,
   credential: string | null,
   withheld: readonly string[],
+  headless = true,
 ): Record<string, string> {
   return withProviderVariables(
     passEnvironment(base, account, withheld),
     launch,
     credential,
+    headless,
   );
 }
 

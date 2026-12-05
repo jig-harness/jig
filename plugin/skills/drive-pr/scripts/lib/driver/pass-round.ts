@@ -7,6 +7,7 @@
  * dispatcher's wrapper (`shared/driver-report.ts`), the driver records each
  * known session id on the launch record, round by round.
  */
+import { StringDecoder } from "node:string_decoder";
 import { recordRoundSession } from "../../../../../dispatch/lib/round-sessions.ts";
 import {
   type AgentHarness,
@@ -23,8 +24,6 @@ import { driverRuntime } from "./runtime.ts";
 import { observeProviderWall } from "./pass-provider-wall.ts";
 import { PROVIDER_IDENTITY, PROVIDER_IDENTITY_VARIABLE } from "../identity.ts";
 import type { QuotaBlock } from "../quota/types.ts";
-
-export type RoundPassResult = RunResult & { providerWall: QuotaBlock | null };
 
 /** The variable a pass reads its round from. */
 export const ROUND_VARIABLE = "DRIVE_PR_ROUND";
@@ -113,6 +112,97 @@ function printedSession(harness: AgentHarness, keep: (id: string) => void) {
   };
 }
 
+// Keep only one bounded event line per stream and the classified tool name.
+const EVENT_BYTES = 16 * 1024;
+
+function permissionObserver(read: (line: string) => string | null) {
+  function stream() {
+    const decoder = new StringDecoder("utf8");
+    let line = "";
+    let overlong = false;
+    const complete = () => {
+      if (!overlong && tool === null) tool = read(line);
+      line = "";
+      overlong = false;
+    };
+    return {
+      write(bytes: Buffer) {
+        const parts = decoder.write(bytes).split("\n");
+        for (const [index, part] of parts.entries()) {
+          if (index > 0) complete();
+          if (line.length + part.length > EVENT_BYTES) overlong = true;
+          if (!overlong) line += part;
+        }
+      },
+      finish() {
+        line += decoder.end();
+        complete();
+      },
+    };
+  }
+  let tool: string | null = null;
+  const streams = { stdout: stream(), stderr: stream() };
+  return {
+    observe(stream: keyof typeof streams, bytes: Buffer) {
+      if (tool === null) streams[stream].write(bytes);
+    },
+    finish() {
+      streams.stdout.finish();
+      streams.stderr.finish();
+      return tool;
+    },
+  };
+}
+
+export interface RoundPassResult extends RunResult {
+  providerWall: QuotaBlock | null;
+  permissionRequest: string | null;
+}
+
+function observePassOutput(
+  harness: AgentHarness | null,
+  options: RunOptions,
+  keep: ((id: string) => void) | null,
+) {
+  const startup =
+    keep !== null && harness?.capabilities.sessionId === "printed"
+      ? printedSession(harness, keep)
+      : null;
+  const identity = (options.env ?? process.env)[PROVIDER_IDENTITY_VARIABLE];
+  const wall =
+    harness !== null && PROVIDER_IDENTITY.test(identity ?? "")
+      ? observeProviderWall(harness.name)
+      : null;
+  const permission =
+    harness?.permissionRequestIn === undefined
+      ? null
+      : permissionObserver(
+          (line) => harness.permissionRequestIn?.(line) ?? null,
+        );
+  const onInheritedOutput: RunOptions["onInheritedOutput"] =
+    startup === null && wall === null && permission === null
+      ? options.onInheritedOutput
+      : (stream, bytes) => {
+          startup?.observe(stream, bytes);
+          wall?.observe(stream, bytes);
+          permission?.observe(stream, bytes);
+          options.onInheritedOutput?.(stream, bytes);
+        };
+  return {
+    options: onInheritedOutput === undefined ? {} : { onInheritedOutput },
+    finish(result: RunResult): RoundPassResult {
+      startup?.finish();
+      const request = permission?.finish() ?? null;
+      const passEnded = !result.timedOut && !result.spawnFailed;
+      return {
+        ...result,
+        providerWall: passEnded ? (wall?.finish() ?? null) : null,
+        permissionRequest: passEnded && result.code !== 0 ? request : null,
+      };
+    },
+  };
+}
+
 /** Stamp a pass's round at spawn and record its id as soon as it is known. */
 export async function runRoundPass(
   argv: string[],
@@ -126,30 +216,27 @@ export async function runRoundPass(
       recordSession(launch, pr, round, id, startedAt);
   };
   const harness = harnessOfProgram(argv[0]);
-  const startup =
-    launch !== null && harness?.capabilities.sessionId === "printed"
-      ? printedSession(harness, keep)
-      : null;
-  const providerIdentity = (options.env ?? process.env)[
-    PROVIDER_IDENTITY_VARIABLE
-  ];
-  const wall =
-    harness !== null && PROVIDER_IDENTITY.test(providerIdentity ?? "")
-      ? observeProviderWall(harness.name)
-      : null;
+  const output = observePassOutput(
+    harness,
+    options,
+    launch === null ? null : keep,
+  );
   const result = await runObservedPass(argv, {
     ...options,
+    ...(harness?.environment.headlessVariables === undefined
+      ? {}
+      : {
+          env: {
+            ...(options.env ?? process.env),
+            ...harness.environment.headlessVariables(
+              options.env ?? process.env,
+            ),
+          },
+        }),
     stdout: "inherit",
     stderr: "inherit",
     detached: true,
-    ...(startup === null && wall === null
-      ? {}
-      : {
-          onInheritedOutput: (stream, bytes) => {
-            startup?.observe(stream, bytes);
-            wall?.observe(stream, bytes);
-          },
-        }),
+    ...output.options,
     onSpawn: (handle) => {
       driverRuntime.incompletePasses += 1;
       startedAt = currentIso();
@@ -170,10 +257,5 @@ export async function runRoundPass(
     driverRuntime.compromised === ""
   )
     driverRuntime.incompletePasses -= 1;
-  startup?.finish();
-  return {
-    ...result,
-    providerWall:
-      !result.timedOut && !result.spawnFailed ? (wall?.finish() ?? null) : null,
-  };
+  return output.finish(result);
 }

@@ -72,6 +72,31 @@ describe("a stopped ledger's class", () => {
       expect<[string, string]>([name, ledgerClass(name)]).toEqual([name, cls]);
   });
 
+  it("keys a permission stop to a single re-drive per head in its original tree", () => {
+    const exit = DRIVE_EXIT.PASS_PERMISSION_REQUIRED;
+    const ledger = stoppedLedger(7, exit, {
+      events: [
+        {
+          kind: "stop",
+          at: "2026-10-30T22:00:00.000Z",
+          round: 1,
+          cause: String(exit),
+          leftWork: true,
+          tree: "wt-0123456789abcdef@machine",
+        },
+      ],
+    });
+    const classified = classifyLedger(ledger, NOW, WINDOW, undefined, {
+      head: "abc123",
+      mergeable: "MERGEABLE",
+    });
+    expect(classified.class).toBe("stale");
+    expect(classified.stale).toMatchObject({
+      mechanicalStop: "permission-required",
+      change: `head abc123, stopped ${exit}`,
+      tree: { actor: "wt-0123456789abcdef" },
+    });
+  });
   it("reads the pull request beside CONVERGED, PR_CONFLICTING, STALLED, CI_REPAIR_SPENT and PASS_DEADLINE, and the parks beside HITL_PARKED", () => {
     // With nothing read from the forge or the parks, none of them can be placed yet.
     expect(ledgerClass("CONVERGED")).toBe("unplaced");
@@ -110,6 +135,7 @@ describe("an ended drive's outcome class", () => {
       ["PR_CONFLICTING", "gates failed"],
       ["WORKTREE_UNCLEAN", "gates failed"],
       ["PASS_DEADLINE", "gates failed"],
+      ["PASS_PERMISSION_REQUIRED", "tool failed"],
       ["CI_REPAIR_SPENT", "gates failed"],
     ];
     for (const [name, cls] of cases)
@@ -155,6 +181,7 @@ describe("which drive exits close the run tab", () => {
       "WORKTREE_UNCLEAN",
       "STALLED",
       "PASS_DEADLINE",
+      "PASS_PERMISSION_REQUIRED",
       "CHECK_RUNS_UNREADABLE",
     ];
     for (const name of keeps)

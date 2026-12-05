@@ -361,6 +361,10 @@ const DRIVE_EXITS: ReadonlyMap<number, [OutcomeClass, string]> = new Map([
   [DRIVE_EXIT.PR_CONFLICTING, ["gates failed", "conflicting with its base"]],
   [DRIVE_EXIT.WORKTREE_UNCLEAN, ["gates failed", "worktree unclean"]],
   [DRIVE_EXIT.PASS_DEADLINE, ["gates failed", "pass deadline"]],
+  [
+    DRIVE_EXIT.PASS_PERMISSION_REQUIRED,
+    ["tool failed", "unanswered tool permission"],
+  ],
   [DRIVE_EXIT.CI_REPAIR_SPENT, ["gates failed", "CI repair unresolved"]],
   [
     DRIVE_EXIT.CI_INFRA_PERSISTED,
@@ -604,6 +608,7 @@ const REDRIVEN: ReadonlyMap<string, string> = new Map([
   ["ci-infra", "a drive whose checks kept failing on the infrastructure"],
   ["check-runs", "a drive whose check-runs listing could not be read"],
   ["probe-read", "a drive whose status probe could not read the forge"],
+  ["permission-required", "a headless drive that stopped on a tool permission"],
   ["forge-limit", "a drive that stopped on the forge's rate limit"],
 ]);
 

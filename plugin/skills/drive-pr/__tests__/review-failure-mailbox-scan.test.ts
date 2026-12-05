@@ -60,7 +60,7 @@ async function failedPass(
     truncatedByVendor: new Map([["claude", true]]),
   };
   return await handleFailedReviewPass(
-    { code: 1, timedOut: false } as never,
+    { code: 1, timedOut: false, permissionRequest: null, providerWall: null },
     5400,
     3,
     null,

@@ -422,6 +422,24 @@ const CLASS_OF_REFUSAL = {
   unauthorized: "auth",
 } as const satisfies Record<string, StopClass>;
 
+// OpenCode 2.4.4 reports input cancellation as a generic error. Match its
+// message prefix and leave unrecognized errors to the generic classifier.
+// Only report known tool titles because request titles can contain arbitrary text.
+const INPUT_REQUEST = "Cancelled a request for input this run cannot answer: ";
+const KNOWN_INPUT_REQUESTS = new Set(["Web Search", "Web Fetch", "Question"]);
+
+export function openCodePermissionRequestIn(output: string): string | null {
+  for (const event of events(output)) {
+    if (event.type !== "error") continue;
+    const message = mapping(event.error)?.message;
+    if (typeof message !== "string" || !message.startsWith(INPUT_REQUEST))
+      continue;
+    const tool = message.slice(INPUT_REQUEST.length);
+    return KNOWN_INPUT_REQUESTS.has(tool) ? tool : "an OpenCode tool";
+  }
+  return null;
+}
+
 /**
  * An exit and the pass's printed events as a failure class: `ok` for exit
  * 0, `timeout` for a pass a signal stopped (the deadline's kill), the
@@ -435,5 +453,10 @@ export function openCodeStop(
   if (code === 0) return ok("ok");
   if (code === null) return ok("timeout");
   const refusal = classifyProviderRefusal(output, 0);
-  return ok(refusal === null ? "failure" : CLASS_OF_REFUSAL[refusal.class]);
+  if (refusal !== null) return ok(CLASS_OF_REFUSAL[refusal.class]);
+  return ok(
+    openCodePermissionRequestIn(output) === null
+      ? "failure"
+      : "permission-required",
+  );
 }

@@ -90,6 +90,7 @@ export async function runChargedRepair(
   // stands either way, since the pass ran.
   if (driverRuntime.compromised !== "") return await afterTakeover(context);
   if (repair.postPassMailboxExit !== null) return repair.postPassMailboxExit;
+  if (repair.postPassStop !== undefined) return repair.postPassStop;
   // `guarded-push.ts` exits 5 inside the pass when the pull request merged or
   // closed: report that, not a CI stop nobody can push a fix to.
   if (repair.code === 5) {

@@ -585,6 +585,15 @@ describe("OpenCode's printed events", () => {
     const cases: Array<[string, StopClass]> = [
       [
         errorEvent({
+          type: "unknown",
+          message:
+            "Cancelled a request for input this run cannot answer: Web Search",
+        }),
+        "permission-required",
+      ],
+
+      [
+        errorEvent({
           type: "provider.rate-limit",
           status: 429,
           message: "slow down",
