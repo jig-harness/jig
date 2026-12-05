@@ -282,18 +282,7 @@ are not proof that full CI passed.
 | hold a drive's pushes | `jig send drive@<owner>/<name> <PR> hold-push --dry-run` |
 | withdraw a pause | `jig send drive@<owner>/<name> <PR> resume pause --dry-run` |
 | stop a drive | `jig send drive@<owner>/<name> <PR> stop --dry-run` |
-| hand a tracker item to the line | `jig send pickup@<owner>/<name> <item key> assign --dry-run` |
 | start a steward pass for a repository now | `jig send steward@<owner>/<name> start --dry-run` |
-
-`assign` hands an unassigned item to the repository's factory identity. On
-a tracker whose history leaves out changes made just after an issue's
-creation (Linear: its first three minutes), the dispatcher never sees an
-assignment made then, so the send waits until that window has passed and
-then writes; its `note` row names the time. Run such a send with the
-command tool's timeout above four minutes. An item already assigned to the
-factory identity whose history does not show who made the assignment (none
-recorded, or one made by an automation) is refused with the remedy: the person unassigns it on the tracker and sends again. The send
-never changes an existing assignment.
 
 `start` asks the dispatcher of the host that owns the repository to start
 one steward pass on its next tick, even when the judgment backlog is empty
@@ -470,3 +459,21 @@ and the write comes after the tracker's creation window when the send
 waited for it. That link shows the request landed; do not run `jig ask` right
 after it to check, since the forge can take a moment to list a new
 comment. A failed write (`jig send: not sent: …`) is reported as it is.
+
+## Start tracker items
+
+When the person asks to start existing items, confirm the repository, keys
+and target from that instruction. From the repository root, run one of
+these commands on the host that serves the target. The configured tracker
+credential must belong to a person allowed to start work in that repository.
+
+```bash
+bun "${CLAUDE_SKILL_DIR}/../do-item/scripts/tracker.ts" start "<KEY>" --to factory
+bun "${CLAUDE_SKILL_DIR}/../do-item/scripts/tracker.ts" start "<KEY>" "<KEY>" --to "<served tracker identity>"
+```
+
+Run it in the foreground. Allow up to six minutes per item for the
+tracker's creation window and requests. The command reports each item's
+state and what it wrote, with the assigner from tracker history when
+confirmed. Use `--stdin` to read the keys from standard input. Existing
+assignments are preserved.

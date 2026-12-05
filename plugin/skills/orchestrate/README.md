@@ -9,7 +9,9 @@ The session splits the topic into tracks, surveys them in parallel, brings
 back decisions with recommendations, and records the person's answers.
 Verified defects are filed separately. Work spanning several pull requests
 gets a plan for review; after approval the first wave becomes issues and
-starts through the host's configured delivery mechanism. A separate plan
+starts through the host's configured delivery mechanism. On a dispatcher
+host, the tracker script queues the approved keys for the configured
+factory identity or a served person. A separate plan
 keeper keeps the plan, and the topic's notebook keeps what was agreed and
 what is still owed.
 

@@ -10,6 +10,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { askCommand } from "../../../ask/cli.ts";
 import { sendCommand } from "../../../send/cli.ts";
+import { readArguments } from "../../do-item/scripts/lib/start-command.ts";
 import { SEND_VERBS } from "../../../send/lib/verb-values.ts";
 import { STATION_OPTIONS } from "../../../shared/decisions/station.ts";
 import { isVerb, parseRequest } from "../../../send/lib/verbs.ts";
@@ -22,6 +23,10 @@ const frontmatter = /^---\n([\s\S]*?)\n---\n/.exec(skill)?.[1] ?? "";
 const field = (name: string) =>
   new RegExp(`^${name}: "(.*)"$`, "m").exec(frontmatter)?.[1] ?? "";
 const body = skill.slice(frontmatter.length + 8);
+/** The one section whose commands are `tracker.ts start`, not ask or send. */
+const startSection =
+  /^## Start tracker items\n[\s\S]*?(?=^## |(?![\s\S]))/m.exec(skill)?.[0] ??
+  "";
 
 /** What each placeholder the skill writes stands for, in a form the commands accept. */
 const PLACEHOLDERS: Record<string, string> = {
@@ -243,10 +248,32 @@ describe("the commands it names", () => {
       ...optionNames(sendCommand.usage),
     ]);
     const named = new Set(
-      [...skill.matchAll(/(?<![\w-])--[a-z][a-z-]*/g)].map((m) => m[0]),
+      [
+        ...skill
+          .replace(startSection, "")
+          .matchAll(/(?<![\w-])--[a-z][a-z-]*/g),
+      ].map((m) => m[0]),
     );
     expect(named.size).toBeGreaterThan(0);
     expect([...named].filter((n) => !known.has(n))).toEqual([]);
+  });
+});
+
+describe("its start commands", () => {
+  test("parse with tracker.ts start's own arguments", async () => {
+    const lines = [...startSection.matchAll(/```bash\n([\s\S]*?)```/g)].flatMap(
+      (m) => (m[1] ?? "").trim().split("\n"),
+    );
+    expect(lines).toHaveLength(2);
+    for (const line of lines) {
+      const argv = (line.match(/"[^"]*"|\S+/g) ?? []).map((word) =>
+        word.replaceAll('"', ""),
+      );
+      expect(argv.slice(0, 3).join(" "), line).toMatch(
+        /^bun \$\{CLAUDE_SKILL_DIR\}\/\.\.\/do-item\/scripts\/tracker\.ts start$/,
+      );
+      await readArguments(argv.slice(3), async () => "");
+    }
   });
 });
 

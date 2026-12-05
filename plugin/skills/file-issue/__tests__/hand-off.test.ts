@@ -24,21 +24,34 @@ import type {
   TrackerUser,
 } from "../../do-item/scripts/lib/tracker/port.ts";
 import { parse as parseHandOffArgs } from "../scripts/hand-off.ts";
-import { type HandOffTracker, handOff } from "../scripts/lib/hand-off.ts";
+import {
+  type StartTracker,
+  type StartOptions,
+  startForLine,
+} from "../../do-item/scripts/lib/tracker/start-for-line.ts";
+import { handOffResult } from "../scripts/lib/hand-off.ts";
 
-describe("handOff on Linear", () => {
+function start(
+  tracker: StartTracker,
+  key: string,
+  identity: string,
+  options: Omit<StartOptions, "states">,
+) {
+  return startForLine(tracker, key, identity, { states: ["todo"], ...options });
+}
+
+describe("starting a Linear item for the line", () => {
   it("writes the assignment after the creation window, and the assigner read finds it", async () => {
     const clock = fakeClock(T0 + 58_000);
     const linear = fakeLinear(clock);
-    const result = await handOff(linear.tracker, "ENG-1", FACTORY, {
+    const result = await start(linear.tracker, "ENG-1", FACTORY, {
       wait: true,
       clock,
     });
-    expect(result).toMatchObject({ handedOver: true, to: FACTORY });
+    expect(result).toMatchObject({ outcome: "started", to: FACTORY });
     expect(linear.writes).toHaveLength(1);
     const written = linear.writes[0]?.at ?? 0;
     expect(written).toBeGreaterThanOrEqual(T0 + LINEAR_CREATION_QUIET_MS);
-    expect(result.handedOver && result.confirmedAt).toBe(iso(written));
     expect(clock.waits).toEqual([
       LINEAR_CREATION_QUIET_MS + WINDOW_MARGIN_MS - 58_000,
     ]);
@@ -57,101 +70,63 @@ describe("handOff on Linear", () => {
     ).rejects.toBeInstanceOf(AssignerUnknown);
   });
 
-  it("ends a hand-off that outruns its own deadline without writing", async () => {
+  it("classifies an expired deadline before assignment", async () => {
     const clock = fakeClock(T0 + 58_000);
     const linear = fakeLinear(clock);
-    const slow: HandOffTracker = {
+    const signal = AbortSignal.timeout(20);
+    const slow: StartTracker = {
       ...linear.tracker,
-      poolIssue: (_key, signal) =>
+      poolIssue: (_key, stop) =>
         new Promise((_, reject) =>
-          signal?.addEventListener("abort", () => reject(signal.reason)),
+          stop?.addEventListener("abort", () => reject(stop.reason)),
         ),
     };
-    const result = await handOff(slow, "ENG-1", FACTORY, {
+    const result = await start(slow, "ENG-1", FACTORY, {
       wait: true,
       clock,
-      deadlineMs: 20,
+      signal,
     });
-    expect(result.handedOver).toBe(false);
+    expect(result).toMatchObject({ outcome: "failed", failure: "unreachable" });
     expect(linear.writes).toHaveLength(0);
   });
 
-  it("aborts the operation signal its tracker was opened with when the deadline expires", async () => {
-    const clock = fakeClock(T0 + 58_000);
+  it("reports an unconfirmed assignment when its bound tracker request expires", async () => {
+    const clock = fakeClock(T0 + 10 * 60_000);
     const linear = fakeLinear(clock);
-    const operation = new AbortController();
-    const slow: HandOffTracker = {
+    const signal = AbortSignal.timeout(50);
+    const bound: StartTracker = {
       ...linear.tracker,
-      poolIssue: (_key, signal) =>
+      assignUnassigned: () =>
         new Promise((_, reject) =>
-          signal?.addEventListener("abort", () => reject(signal.reason)),
+          signal.addEventListener("abort", () => reject(signal.reason)),
         ),
     };
-    await handOff(slow, "ENG-1", FACTORY, {
+    const result = await start(bound, "ENG-1", FACTORY, {
       wait: true,
       clock,
-      deadlineMs: 20,
-      operation,
+      signal,
     });
-    expect(operation.signal.aborted).toBe(true);
-  });
-
-  it("stops an assignment request blocked on the bound operation signal when the deadline expires, and starts no later mutation", async () => {
-    const clock = fakeClock(T0 + 10 * 60_000);
-    const linear = fakeLinear(clock);
-    const operation = new AbortController();
-    const mutations: string[] = [];
-    // As the CLI binds it: assign takes no signal, the tracker holds the operation's.
-    const bound: HandOffTracker = {
-      ...linear.tracker,
-      assign: async () => {
-        mutations.push("assign");
-      },
-      assignUnassigned: (_key, _user) =>
-        new Promise((_, reject) => {
-          mutations.push("assign started");
-          operation.signal.addEventListener("abort", () =>
-            reject(operation.signal.reason),
-          );
-        }),
-    };
-    const result = await handOff(bound, "ENG-1", FACTORY, {
-      wait: true,
-      clock,
-      deadlineMs: 50,
-      operation,
+    expect(result).toMatchObject({
+      outcome: "failed",
+      failure: "unreachable",
+      sent: true,
     });
-    expect(result.handedOver).toBe(false);
-    expect(operation.signal.aborted).toBe(true);
-    expect(mutations).toEqual(["assign started"]);
     expect(linear.writes).toHaveLength(0);
-  });
-
-  it("detaches its deadline from the supplied controller once it returns", async () => {
-    const clock = fakeClock(T0 + 10 * 60_000);
-    const linear = fakeLinear(clock);
-    const operation = new AbortController();
-    const result = await handOff(linear.tracker, "ENG-1", FACTORY, {
-      wait: false,
-      clock,
-      deadlineMs: 30,
-      operation,
-    });
-    expect(result.handedOver).toBe(true);
-    await new Promise((resolve) => setTimeout(resolve, 80));
-    expect(operation.signal.aborted).toBe(false);
   });
 
   it("without waiting, names the time from which the hand-off may run and writes nothing", async () => {
     const clock = fakeClock(T0 + 58_000);
     const linear = fakeLinear(clock);
-    const result = await handOff(linear.tracker, "ENG-1", FACTORY, {
+    const result = await start(linear.tracker, "ENG-1", FACTORY, {
       wait: false,
       clock,
     });
     const earliest = iso(T0 + LINEAR_CREATION_QUIET_MS + WINDOW_MARGIN_MS);
-    expect(result).toMatchObject({ handedOver: false, earliest });
-    expect(!result.handedOver && result.remedy).toContain(earliest);
+    expect(result).toMatchObject({ outcome: "refused", until: earliest });
+    expect(handOffResult(result)).toMatchObject({
+      handedOver: false,
+      earliest,
+    });
     expect(linear.writes).toEqual([]);
     expect(clock.waits).toEqual([]);
   });
@@ -159,31 +134,26 @@ describe("handOff on Linear", () => {
   it("writes at once once the window has passed", async () => {
     const clock = fakeClock(T0 + 10 * 60_000);
     const linear = fakeLinear(clock);
-    const result = await handOff(linear.tracker, "ENG-1", FACTORY, {
+    const result = await start(linear.tracker, "ENG-1", FACTORY, {
       wait: false,
       clock,
     });
-    expect(result.handedOver).toBe(true);
+    expect(result.outcome).toBe("started");
     expect(clock.waits).toEqual([]);
     expect(linear.writes).toEqual([
       { at: T0 + 10 * 60_000, from: null, to: FACTORY },
     ]);
   });
 
-  it("leaves an assignment its history does not show as it is, and says how to repair it", async () => {
+  it("leaves an assignment its history does not show as it is", async () => {
     const clock = fakeClock(T0 + 10 * 60_000);
     const linear = fakeLinear(clock, { assignee: FACTORY });
-    const result = await handOff(linear.tracker, "ENG-1", FACTORY, {
+    const result = await start(linear.tracker, "ENG-1", FACTORY, {
       wait: true,
       clock,
     });
-    expect(result.handedOver).toBe(false);
-    expect(!result.handedOver && result.reason).toContain(
-      "its history holds no assignment of",
-    );
-    expect(!result.handedOver && result.remedy).toContain(
-      "unassign ENG-1 on the tracker, then assign it to",
-    );
+    expect(result.outcome).not.toBe("started");
+    expect(result.reason).toContain("its history holds no assignment of");
     expect(linear.writes).toEqual([]);
   });
 
@@ -193,11 +163,19 @@ describe("handOff on Linear", () => {
       assignee: FACTORY,
       history: [{ createdAt: iso(T0 + 5 * 60_000), toAssignee: FACTORY }],
     });
-    const result = await handOff(linear.tracker, "ENG-1", FACTORY, {
+    const result = await start(linear.tracker, "ENG-1", FACTORY, {
       wait: true,
       clock,
     });
-    expect(result).toMatchObject({ handedOver: true, confirmedAt: null });
+    expect(result).toMatchObject({
+      outcome: "started",
+      assigned: false,
+      assignedBy: "lead",
+    });
+    expect(handOffResult(result)).toMatchObject({
+      handedOver: true,
+      confirmedAt: null,
+    });
     expect(linear.writes).toEqual([]);
   });
 
@@ -209,14 +187,12 @@ describe("handOff on Linear", () => {
       await sleep(ms);
       linear.setAssignee("dana@example.com");
     };
-    const result = await handOff(linear.tracker, "ENG-1", FACTORY, {
+    const result = await start(linear.tracker, "ENG-1", FACTORY, {
       wait: true,
       clock,
     });
-    expect(result.handedOver).toBe(false);
-    expect(!result.handedOver && result.reason).toContain(
-      "was assigned to dana@example.com while the hand-off waited",
-    );
+    expect(result.outcome).not.toBe("started");
+    expect(result.reason).toContain("assigned to dana@example.com");
     expect(linear.writes).toEqual([]);
   });
 
@@ -229,12 +205,12 @@ describe("handOff on Linear", () => {
       reads += 1;
       if (reads === 2) linear.setAssignee("dana@example.com");
     });
-    const result = await handOff(linear.tracker, "ENG-1", FACTORY, {
+    const result = await start(linear.tracker, "ENG-1", FACTORY, {
       wait: true,
       clock,
     });
-    expect(result.handedOver).toBe(false);
-    expect(!result.handedOver && result.reason).toContain("was not assigned");
+    expect(result.outcome).not.toBe("started");
+    expect(result.reason).toContain("assigned to dana@example.com");
     expect(linear.writes).toEqual([]);
     const held = await linear.tracker.poolIssue("ENG-1");
     expect(held?.assignee?.id).toBe("dana@example.com");
@@ -252,28 +228,24 @@ describe("handOff on Linear", () => {
         },
       ],
     });
-    const result = await handOff(linear.tracker, "ENG-1", FACTORY, {
+    const result = await start(linear.tracker, "ENG-1", FACTORY, {
       wait: true,
       clock,
     });
-    expect(result.handedOver).toBe(false);
-    expect(!result.handedOver && result.reason).toContain(
-      "who may not start work",
-    );
+    expect(result.outcome).not.toBe("started");
+    expect(result.reason).toContain("may not start work");
     expect(linear.writes).toEqual([]);
   });
 
   it("refuses to take an issue from someone else", async () => {
     const clock = fakeClock(T0 + 10 * 60_000);
     const linear = fakeLinear(clock, { assignee: "dana@example.com" });
-    const result = await handOff(linear.tracker, "ENG-1", FACTORY, {
+    const result = await start(linear.tracker, "ENG-1", FACTORY, {
       wait: true,
       clock,
     });
-    expect(result.handedOver).toBe(false);
-    expect(!result.handedOver && result.reason).toContain(
-      "assigned to dana@example.com",
-    );
+    expect(result.outcome).not.toBe("started");
+    expect(result.reason).toContain("assigned to dana@example.com");
     expect(linear.writes).toEqual([]);
   });
 
@@ -281,21 +253,21 @@ describe("handOff on Linear", () => {
     const clock = fakeClock(T0 + 10 * 60_000);
     const linear = fakeLinear(clock);
     linear.failAssign();
-    const result = await handOff(linear.tracker, "ENG-1", FACTORY, {
+    const result = await start(linear.tracker, "ENG-1", FACTORY, {
       wait: true,
       clock,
     });
-    expect(result.handedOver).toBe(false);
-    expect(!result.handedOver && result.reason).toContain(
-      "could not assign ENG-1",
-    );
-    expect(!result.handedOver && result.remedy).toContain(
-      "run the hand-off again",
-    );
+    expect(result.outcome).not.toBe("started");
+    expect(result.reason).toContain("Linear refused the update");
+    expect(result).toMatchObject({ outcome: "failed", sent: true });
+    expect(handOffResult(result)).toMatchObject({
+      handedOver: false,
+      reason: expect.stringContaining("the request may have been applied"),
+    });
   });
 });
 
-describe("handOff on a tracker whose history records every change", () => {
+describe("starting immediately when the tracker records every assignment", () => {
   it("assigns a just-filed issue without waiting", async () => {
     const clock = fakeClock(T0 + 1_000);
     const assigned: string[] = [];
@@ -314,24 +286,29 @@ describe("handOff on a tracker whose history records every change", () => {
       type: null,
       size: null,
     } as unknown as PoolIssue;
-    const github: HandOffTracker = {
-      adapter: "github",
+    const github: StartTracker = {
+      stateName: ((canonical: string) =>
+        canonical === "todo" ? "Todo" : null) as StartTracker["stateName"],
+      transition: async () => {
+        throw new Error("Todo needs no move");
+      },
       poolIssue: async () => pool,
       user: async (login) => ({ id: `U_${login}`, name: login }),
-      assign: async (key, user) => {
+      assignUnassigned: async (key, user) => {
         assigned.push(key);
         assignee = user;
+        return { assigned: true };
       },
       assignees: async () => (assignee === null ? [] : [assignee]),
       assignedBy: async () => ({ id: "m", name: "maintainer", trusted: true }),
     };
-    const result = await handOff(github, "#7", "factory-bot", {
+    const result = await start(github, "#7", "factory-bot", {
       wait: true,
       clock,
     });
     expect(result).toMatchObject({
-      handedOver: true,
-      confirmedAt: iso(T0 + 1_000),
+      outcome: "started",
+      assigned: true,
     });
     expect(assigned).toEqual(["#7"]);
     expect(clock.waits).toEqual([]);

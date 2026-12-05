@@ -204,6 +204,24 @@ describe("defaultBranchSetting", () => {
 });
 
 describe("defaultBranchSettings", () => {
+  it("reads settings from repository.remote when it is not origin", async () => {
+    const dir = clone(
+      "repository:\n  remote: upstream\ndo_item:\n  claim_from: [backlog]\n",
+    );
+    git(dir, "remote", "add", "upstream", ".");
+    git(dir, "update-ref", "refs/remotes/upstream/main", "HEAD");
+    git(
+      dir,
+      "symbolic-ref",
+      "refs/remotes/upstream/HEAD",
+      "refs/remotes/upstream/main",
+    );
+    expect(await runner(["settings", dir, "do_item", "claim_from"])).toEqual({
+      ok: true,
+      value: { claim_from: ["backlog"] },
+    });
+  });
+
   it("reads several fields from one default-branch read, unset ones as null", async () => {
     const dir = clone(
       "do_item:\n  claim_from: [todo]\n",

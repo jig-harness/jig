@@ -3,6 +3,7 @@ import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { expectSpawnExit } from "../../../../lib/test-helpers/expect-spawn-exit.ts";
+import { readArguments } from "../../do-item/scripts/lib/start-command.ts";
 import { STATE_SECTIONS } from "../scripts/notebook.ts";
 
 const directory = resolve(import.meta.dir, "..");
@@ -209,8 +210,8 @@ describe("orchestrate's contract", () => {
 
   test("the configuration command printed by the skill parses with its real CLI", () => {
     const blocks = [...skill.matchAll(/```bash\n([\s\S]*?)```/g)];
-    expect(blocks).toHaveLength(2);
-    for (const [, block] of blocks.slice(1)) {
+    expect(blocks).toHaveLength(3);
+    for (const [, block] of blocks.slice(1, 2)) {
       const line = (block ?? "").trim();
       const match =
         /^bun "\$\{CLAUDE_SKILL_DIR\}([^"]+)" dispatch\.identity --json$/.exec(
@@ -232,5 +233,18 @@ describe("orchestrate's contract", () => {
       if (result.exitCode === 0) expectSpawnExit(result, 0);
       else expectSpawnExit(result, 2);
     }
+  });
+
+  test("the start command printed by the skill parses with its real arguments", async () => {
+    const blocks = [...skill.matchAll(/```bash\n([\s\S]*?)```/g)];
+    const line = (blocks[2]?.[1] ?? "").trim();
+    const argv = (line.match(/"[^"]*"|\S+/g) ?? []).map((word) =>
+      word.replaceAll('"', ""),
+    );
+    expect(argv.slice(0, 3).join(" "), line).toMatch(
+      /^bun \$\{CLAUDE_SKILL_DIR\}\/\.\.\/do-item\/scripts\/tracker\.ts start$/,
+    );
+    const parsed = await readArguments(argv.slice(3), async () => "");
+    expect(parsed.supplied).toEqual(["<KEY>", "<KEY>"]);
   });
 });
