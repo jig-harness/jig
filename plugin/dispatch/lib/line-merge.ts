@@ -18,7 +18,11 @@
  * receipt beside it, except the recent tick durations and their maximum,
  * which every tick that reads adds its own to): a tick the timer asked for every repository writes it,
  * busy ones or not, and a wake-up for a few leaves it as it was, so a timer
- * that stopped still shows as one while woken ticks run.
+ * that stopped still shows as one while woken ticks run. The line a tick
+ * writes first, with no line before, is `fresh` with the parts of
+ * repositories that brought nothing left out (`withoutUnreadParts`): there
+ * is no earlier part to keep, so the line holds none of such a report's
+ * partial turn.
  */
 import type { LineRepo, LineSnapshot } from "./dashboard-contract.ts";
 import { retainedSlug, unread } from "./line-unread.ts";
@@ -34,6 +38,34 @@ export function readBy(
     repos: line.repos.map((r) =>
       unread(r) ? { ...r, triedAt: at } : { ...r, runId, readAt: at },
     ),
+  };
+}
+
+/**
+ * `fresh` with every part of a repository that brought nothing left out:
+ * the line a tick writes first, with no line before to keep a part from,
+ * holds no need, queue entry, session, Ready card or held answer of such a
+ * report's partial turn — its entry says the refusal, as a later merge
+ * keeps the part the line before held. Host-wide records stay, as the
+ * merge keeps them for the tick that writes the machine's part.
+ */
+export function withoutUnreadParts(fresh: LineSnapshot): LineSnapshot {
+  // A repository the tick read: an entry that brought nothing, or found no slug, is not one.
+  const read = new Set(
+    fresh.repos.flatMap((r) => (unread(r) || r.slug === null ? [] : [r.slug])),
+  );
+  const part = <T extends { repo: string }>(now: readonly T[]): T[] =>
+    now.filter((x) => x.repo === "host" || read.has(x.repo));
+  return {
+    ...fresh,
+    sessions: part(fresh.sessions),
+    needs: part(fresh.needs),
+    ...(fresh.answeredHolds === undefined
+      ? {}
+      : { answeredHolds: part(fresh.answeredHolds) }),
+    ...(fresh.carried === undefined ? {} : { carried: part(fresh.carried) }),
+    queue: part(fresh.queue),
+    ...(fresh.ready === undefined ? {} : { ready: part(fresh.ready) }),
   };
 }
 

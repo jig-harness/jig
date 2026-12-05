@@ -16,4 +16,7 @@ release: patch
   defect after the plan (the outcome log, `--apply`'s stages, the labels)
   still leaves what was read and planned on the line. The tick strip counts
   a repository a defect stopped before its plan as one the tick could not
-  read.
+  read. The line a tick writes first, with no earlier line to keep a part
+  from, holds none of such a report's partial part: no need, queue entry,
+  session or Ready card of the stopped turn is published, and the repository
+  is named as not read with no reading's time.

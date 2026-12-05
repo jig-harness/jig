@@ -3,7 +3,10 @@
  * before the plan built its needs leaves that repository's part of the line
  * as the tick before read it: its needs stay, the line says it is incomplete
  * with the time of the reading it keeps, and the next tick that reads it
- * whole replaces that part.
+ * whole replaces that part with its own reading. The line a tick writes
+ * first holds no part of a repository whose report brought nothing: there
+ * is no earlier part to keep, so its entry says the refusal and the line
+ * holds none of the partial turn.
  */
 import { afterEach, expect, it } from "bun:test";
 import { writeFileSync } from "node:fs";
@@ -11,9 +14,14 @@ import { join, resolve } from "node:path";
 import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts";
 import type { LineSnapshot } from "../lib/dashboard-contract.ts";
 import { refusedRepos } from "../lib/line-unread.ts";
+import { recordExit } from "../lib/launches.ts";
 import type { TickReceipt } from "../receipts.ts";
 import { SLUG, type World, world } from "./fixtures.ts";
-import { earlierRecord, machineFile } from "./launch-fixtures.ts";
+import {
+  dispatchState,
+  earlierRecord,
+  machineFile,
+} from "./launch-fixtures.ts";
 
 const DISPATCH = resolve(import.meta.dir, "..");
 const JIG = resolve(import.meta.dir, "../../jig.ts");
@@ -142,8 +150,15 @@ for (const [module, name, phase, config] of DEFECTS) {
     ]);
     expect(second.line.ticks?.at(-1)?.refused).toEqual([SLUG]);
 
+    // The recovery criterion: the third tick replaces the retained part with its own reading, not the retained data behind a cleared flag. End the record the retained need is about, so a whole read no longer raises it.
+    recordExit(
+      record.id,
+      { at: "2026-10-30T21:00:00.000Z", code: 0, signal: null },
+      dispatchState(w),
+    );
     const third = await run(w, entry, false, 0);
-    expect(known(third.line)).toBeDefined();
+    expect(known(third.line)).toBeUndefined();
+    expect(third.line.sessions.filter((s) => s.repo === SLUG)).toEqual([]);
     const after = third.line.repos.find((r) => r.path === w.repo);
     expect(after?.unobserved).toBeUndefined();
     expect(after?.refused).toBeNull();
@@ -152,5 +167,66 @@ for (const [module, name, phase, config] of DEFECTS) {
     const answered = await w.dispatch(["ask", "--waiting", "--json"], JIG);
     expectSpawnExit(answered, 0);
     expect(JSON.parse(answered.stdout).incomplete).toEqual([]);
+  });
+
+  it(`leaves the line's first write holding no part of the repository when ${name} throws in the ${phase} phase before the plan is whole, and the next whole read fills it`, async () => {
+    const w = world();
+    current = w;
+    w.setConfig(config);
+    machineFile(w, [], {}, ["notify"]);
+    const record = earlierRecord(w, {
+      id: "20261030T200000Z-aaaaaaaa",
+      account: "a",
+      repo: SLUG,
+      attempts: [
+        { at: "2026-10-30T20:00:00.000Z", outcome: "sent", detail: "started" },
+      ],
+    });
+    const entry = tickEntry(w, module, name);
+    const known = (line: LineSnapshot) =>
+      line.needs.find((n) => n.stuckRecord === record.id);
+
+    // The first tick that would write the line fails the repository's turn.
+    const first = await run(w, entry, true, 1);
+    expect(first.receipt.repos[0]?.defect?.phase).toBe(phase);
+    expect(first.receipt.repos[0]?.section).not.toBeNull();
+    expect(first.receipt.repos[0]?.planned).toBeUndefined();
+    // The entry is asserted field by field: an asymmetric matcher inside
+    // `toMatchObject` would overwrite the entry's own field with the matcher.
+    const entryOf = first.line.repos.find((r) => r.path === w.repo);
+    expect(entryOf?.unobserved).toBe(true);
+    expect(entryOf?.refused).toContain("injected defect");
+    // The line holds no part of the repository: no need, queue entry, session
+    // or Ready card of the partial turn is published, and no reading is named.
+    expect(known(first.line)).toBeUndefined();
+    expect(first.line.needs.filter((n) => n.repo === SLUG)).toEqual([]);
+    expect(first.line.queue.filter((q) => q.repo === SLUG)).toEqual([]);
+    expect(first.line.sessions.filter((s) => s.repo === SLUG)).toEqual([]);
+    expect((first.line.ready ?? []).filter((r) => r.repo === SLUG)).toEqual([]);
+    expect(refusedRepos(first.line)).toEqual([
+      {
+        repo: SLUG,
+        refused: expect.stringContaining("injected defect"),
+        readAt: null,
+      },
+    ]);
+    const waiting = await w.dispatch(["ask", "--waiting", "--json"], JIG);
+    expectSpawnExit(waiting, 0);
+    expect(JSON.parse(waiting.stdout).incomplete).toEqual([
+      {
+        repo: SLUG,
+        refused: expect.stringContaining("injected defect"),
+        readAt: null,
+      },
+    ]);
+
+    // The next whole read publishes the repository's part.
+    const second = await run(w, entry, false, 0);
+    expect(known(second.line)).toBeDefined();
+    const after = second.line.repos.find((r) => r.path === w.repo);
+    expect(after?.unobserved).toBeUndefined();
+    expect(after?.refused).toBeNull();
+    expect(after?.readAt).toBe(second.receipt.startedAt);
+    expect(refusedRepos(second.line)).toEqual([]);
   });
 }
