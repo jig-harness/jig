@@ -312,10 +312,11 @@ function unavailable(
 
 /**
  * A pull's cursor advances after its successful write. A timeout redoes at
- * most that pull. The sweep reads every pull request the copy holds, closed
- * ones too: a closed one is held only within the closed-work retention, and
- * a merge's comments carry the follow-up markers a host reads within the
- * `background` bound. The active re-validation reads open ones only.
+ * most that pull. The sweep reads every pull request the copy holds that is
+ * open or merged: a merge is held only within the closed-work retention,
+ * and its comments carry the follow-up markers a host reads within the
+ * `background` bound; one closed without a merge is skipped
+ * (`closedUnmerged`). The active re-validation reads open ones only.
  */
 async function readRepositories(
   ports: WorldJobPorts,

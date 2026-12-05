@@ -3,7 +3,7 @@
  * back 7 days for merges, from the follow-up stage's start where that is
  * later, and keeps in view the merges from before it whose follow-up it
  * still owes; with no owed list (the first tick after an upgrade) it looks
- * back to the stage's start, as before, so no owed follow-up is lost.
+ * back to the stage's start, so no owed follow-up is lost.
  */
 import { describe, expect, it } from "bun:test";
 import { CLOSED_WORK_MS } from "../../shared/closed-work.ts";
@@ -30,7 +30,7 @@ function store(initial: Record<string, unknown> = {}) {
 }
 
 describe("the follow-up window", () => {
-  it("looks back to the stage's start while no owed list reads, as before the look-back", () => {
+  it("looks back to the stage's start while no owed list reads", () => {
     for (const kept of [
       {},
       { [`followup:owed:${SLUG}`]: { v: 1, merges: { x: 1 } } },

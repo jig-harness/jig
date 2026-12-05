@@ -19,7 +19,7 @@
  *
  * The list is kept state, but losing it never loses a follow-up: a tick
  * that finds no list (the first after an upgrade, or after the state was
- * lost) looks back to the stage's start, as before the look-back, and keeps
+ * lost) looks back to the stage's start, and keeps
  * the list from what it plans then.
  */
 import { CLOSED_WORK_MS } from "../../shared/closed-work.ts";

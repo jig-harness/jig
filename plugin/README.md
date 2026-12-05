@@ -954,7 +954,9 @@ re-armed three times in a week proposes a reflection rule.
 See [steward](skills/steward/README.md) for setup and record boundaries.
 
 **Follow-ups** (the `followup` stage) start one headless pass per pull
-request merged since the stage was switched on (`followup_since`), running
+request merged in the [follow-up look-back](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md) (7 days, never
+before the stage was switched on, `followup_since`), and per earlier merge
+whose follow-up the host has seen and still owes, running
 the repository's `dispatch.followup_command` on it (another skill or
 procedure the repository names, which the pass's prompt opens with) in the
 pull request's workspace; a repository that names none runs the plugin's

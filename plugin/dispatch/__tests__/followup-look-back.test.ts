@@ -1,7 +1,7 @@
 /**
  * dispatch: the 7-day look-back for merges, with no hub
  * (`lib/followup-window.ts`). A tick that holds no owed list (the first
- * after an upgrade) looks back to the follow-up stage's start, as before,
+ * after an upgrade) looks back to the follow-up stage's start,
  * and keeps the merges it planned other than done as owed. A later tick
  * looks back 7 days, and still plans every owed merge from before that,
  * its markers read on the forge: one it wanted and did not start yet, one a

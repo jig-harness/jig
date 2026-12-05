@@ -474,7 +474,7 @@ the file modes are not.
 | Admitted delivery ids | 7 days | Longer than GitHub keeps a delivery for redelivery (3 days) and Linear retries one, so a late duplicate is still recognized |
 | A delivery's body | Until it is applied, then 24 hours, subject to a 100 MiB per-repository body budget | Long enough to read back when an apply is questioned without letting one repository exhaust its partition; a new body that would exceed the budget is admitted by id but not retained and is marked for authoritative re-read. A delivery not yet applied, kept body or none, keeps its rows, and a delivery's row stays as long as its body |
 | Bodies and validators of conditional reads | 24 hours since last use, as the drive's read cache keeps them | A validator older than that rarely matches |
-| World-view facts of closed work | 7 days after the work closed | The dashboard's recent-closed view |
+| World-view facts of closed work | 7 days after the work closed | The dashboard's recent-closed view, and the 7 days every host looks back for merges that want a follow-up, so the copy covers that look-back |
 | Host tick receipts | 7 days after the hub accepted them | The dashboard's recent receipts and a full week of acceptance measurements |
 | Copies of host records, correspondence and comment text included | 30 days after their work closed; a retired incarnation's rows 7 days after its host's next incarnation first reports | As long as a dashboard shows closed work |
 | The cost ledger (hourly totals) | 35 days | Five weekly comparisons of the hub's spend ([What it spends](#what-it-spends-and-how-that-is-checked)) |
@@ -790,8 +790,9 @@ hub serves the copies the hosts reported.
 - **A reconciliation sweep catches what the events missed.** A webhook can
   be lost, late, sent twice or out of order, so the
   [reconciliation sweep](../GLOSSARY.md) reads every target the hub
-  serves hourly, the closed pull requests it still holds among them, since
-  a merge's comments carry its follow-up markers. On GitHub it reads each target's REST resources (the pull
+  serves hourly, the merges it still holds among them, since a merge's
+  comments carry its follow-up markers (a pull request closed without a
+  merge, which no host reads, is not read again). On GitHub it reads each target's REST resources (the pull
   request, its labels, its reviews, its head commit's check runs and
   statuses) with conditional requests that name the version the hub holds,
   which cost nothing against GitHub's hourly limit when nothing changed.
@@ -1522,20 +1523,20 @@ external monitor for the stopped-host notice.
    after fetching the default branch. A pull request's comments it lists
    itself when one is by a person the copy's association does not trust,
    since the App may see a private member as a contributor. The merges and
-   their follow-up markers it reads through the hub where its follow-up
-   window starts inside what the copy's merge listing covers (the
-   closed-work retention's start, kept beside the listing), the sweep
-   re-reading every pull request the copy holds, closed ones too, so a
-   merge's copy stays inside its bound; a window that starts earlier, as a
-   host's does from a week after its first tick, lists them on the forge.
+   their follow-up markers it reads through the hub: every host, with a
+   hub or without, looks back 7 days for merges, the closed-work
+   retention (one constant), so the copy's merge listing, kept with each
+   merge's time and the retention's start it covers, always covers the
+   window, and the sweep re-reads every pull request the copy holds that
+   is open or merged, so a merge's copy stays inside its bound. A merge from
+   before the window whose follow-up the host has seen and still owes stays
+   in view from the host's own list of owed merges, and is read on the
+   forge, since the copy no longer holds it.
    Still its own: the tracker's queues, which the copy does not hold as the
    tracker adapters read them (a GitHub Issues queue's fields, types and
-   board status; a Linear queue's state names, assignees' emails and
-   display names, labels, estimates, relations and parents; any Jira
-   queue), and for which nothing `hello` or `read` carries shows that the
-   hub's tracker application sees a queue as the host's own credential
-   does; the forge's login; and the fall-back share, since `hello` names no
-   shared budget yet.
+   board status, a Linear queue's relations, parents and labels, any Jira
+   queue); the forge's login; and the fall-back share, since `hello` names
+   no shared budget yet.
 9. Drive passes on the change feed, built whatever drive polling's share
    of the busiest shared credential's spend (the measurement before the
    first wave tracks that share; it does not gate this step): the drive's
