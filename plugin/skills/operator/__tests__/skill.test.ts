@@ -10,6 +10,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { askCommand } from "../../../ask/cli.ts";
 import { sendCommand } from "../../../send/cli.ts";
+import { readArguments } from "../../do-item/scripts/lib/start-command.ts";
 import { SEND_VERBS } from "../../../send/lib/verb-values.ts";
 import { STATION_OPTIONS } from "../../../shared/decisions/station.ts";
 import { isVerb, parseRequest } from "../../../send/lib/verbs.ts";
@@ -22,6 +23,10 @@ const frontmatter = /^---\n([\s\S]*?)\n---\n/.exec(skill)?.[1] ?? "";
 const field = (name: string) =>
   new RegExp(`^${name}: "(.*)"$`, "m").exec(frontmatter)?.[1] ?? "";
 const body = skill.slice(frontmatter.length + 8);
+/** The one section whose commands are `tracker.ts start`, not ask or send. */
+const startSection =
+  /^## Start tracker items\n[\s\S]*?(?=^## |(?![\s\S]))/m.exec(skill)?.[0] ??
+  "";
 
 /** What each placeholder the skill writes stands for, in a form the commands accept. */
 const PLACEHOLDERS: Record<string, string> = {
@@ -243,10 +248,32 @@ describe("the commands it names", () => {
       ...optionNames(sendCommand.usage),
     ]);
     const named = new Set(
-      [...skill.matchAll(/(?<![\w-])--[a-z][a-z-]*/g)].map((m) => m[0]),
+      [
+        ...skill
+          .replace(startSection, "")
+          .matchAll(/(?<![\w-])--[a-z][a-z-]*/g),
+      ].map((m) => m[0]),
     );
     expect(named.size).toBeGreaterThan(0);
     expect([...named].filter((n) => !known.has(n))).toEqual([]);
+  });
+});
+
+describe("its start commands", () => {
+  test("parse with tracker.ts start's own arguments", async () => {
+    const lines = [...startSection.matchAll(/```bash\n([\s\S]*?)```/g)].flatMap(
+      (m) => (m[1] ?? "").trim().split("\n"),
+    );
+    expect(lines).toHaveLength(2);
+    for (const line of lines) {
+      const argv = (line.match(/"[^"]*"|\S+/g) ?? []).map((word) =>
+        word.replaceAll('"', ""),
+      );
+      expect(argv.slice(0, 3).join(" "), line).toMatch(
+        /^bun \$\{CLAUDE_SKILL_DIR\}\/\.\.\/do-item\/scripts\/tracker\.ts start$/,
+      );
+      await readArguments(argv.slice(3), async () => "");
+    }
   });
 });
 
@@ -352,7 +379,7 @@ describe("its rules for sending", () => {
       "send only when the dry run shows exactly that recovery",
     );
     expect(text).toContain("return it unsent");
-    expect(text).toContain("recommended by the decision it shows");
+    expect(text).toContain("(the recommended option)");
     expect(text).toContain("`jig dispatch line --json`");
     expect(text).toContain(
       "`queue` holds an entry with that `repo` and `pr` whose `source` is `re-armable`",
@@ -365,11 +392,27 @@ describe("its rules for sending", () => {
       "`refused` null, an empty `failedReads` and a `readAt` later than",
     );
     expect(text).toContain("a failed read leaves a need out too");
-    expect(text).toContain("has `answer.framedBy` `dispatcher`");
-    expect(text).toContain("the `digest` the dry run shows");
+    expect(text).toContain("have `answer.framedBy` set to `dispatcher`");
+    expect(text).toContain("to the `digest` of the entry");
     expect(text).toContain("A `rearm` is a label command");
+    expect(text).toContain("repeating the dry-run command without `--dry-run`");
     for (const id of ["release", "rerun"] as const)
       expect(text).toContain(`--choose '${STATION_OPTIONS[id].name}'`);
+  });
+
+  test("identifies the need and the dry-run recommendation before a recovery", () => {
+    const text = skill
+      .split("### Under a standing grant")[1]
+      ?.split("### After a send")[0]
+      ?.replace(/\s+/g, " ");
+    expect(text).toContain("`stage: pickup` and `cause: stalled`");
+    expect(text).toContain("`stage: followup` and `cause: followup-failed`");
+    expect(text).toContain("`question` is null");
+    expect(text).toContain("requires a person's authorization");
+    expect(text).toContain("dry run's `decision` row");
+    expect(text).toContain("`option` row");
+    expect(text).toContain("(the recommended option)");
+    expect(text).toContain("Work left only in the earlier workspace");
   });
 
   test("says what follows a send: the link, the reader, and its next run", () => {

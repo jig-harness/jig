@@ -12,7 +12,19 @@ import { NO_BACKGROUND_TASKS } from "../pass-command.ts";
 import { refreshAccountIdentityBeforeSpawn } from "./identity.ts";
 
 import { driverRuntime } from "./runtime.ts";
-import { prepareQuotaSpawn, reportPreparedQuotaSpawn } from "../quota/index.ts";
+import {
+  describe as describeQuota,
+  detectQuotaBlock,
+  planFor,
+  prepareQuotaSpawn,
+  type PreparedSpawn,
+  type QuotaBlock,
+  type QuotaSnapshot,
+  reportPreparedQuotaSpawn,
+  snapshotQuotaSessions,
+} from "../quota/index.ts";
+import { resolveAccountIdentity } from "../identity.ts";
+import { parkOnWall, refusedSignIn, wallHeadline } from "./wall-park.ts";
 
 import { DRIVER_REPORT_VARIABLE } from "../../../../../shared/driver-report.ts";
 import {
@@ -24,12 +36,9 @@ import {
 
 import { span } from "./../../../../../shared/trace.ts";
 
-import { run, tsArgv, helperTimeoutSeconds } from "./../proc.ts";
-
 import { finishDriverPassRegistrations, touchLock } from "./lifecycle.ts";
 
 import type { FailingStatus } from "./../../../../../shared/ci-status.ts";
-import { isoOf } from "../../../../../shared/time.ts";
 
 export const DIAGNOSIS_REPORT_VARIABLE = "DRIVE_PR_CI_DIAGNOSIS_REPORT";
 export const DIAGNOSIS_HEAD_VARIABLE = "DRIVE_PR_CI_DIAGNOSIS_HEAD";
@@ -145,11 +154,16 @@ export interface RepairCi {
  *
  * What it therefore does NOT get, stated rather than discovered later:
  *
- *   - NO QUOTA HANDLING. A repair pass that dies on a subscription wall is
- *     an ordinary failed pass here, and the caller falls back to the stop it
- *     would have taken anyway. It does not park the drive. That is a bounded
- *     degradation of a path that previously did not exist at all, never a
- *     regression of the quota handling a REVIEW round still gets in full.
+ *   - NO USAGE-WALL HANDLING. A repair pass that dies on a subscription
+ *     wall is an ordinary failed pass here, and the caller falls back to the
+ *     stop it would have taken anyway. It does not park the drive. That is a
+ *     bounded degradation of a path that previously did not exist at all,
+ *     never a regression of the quota handling a REVIEW round still gets in
+ *     full. The one wall it does read is a refused sign-in
+ *     (`signInRefusal`): the pass did no work, so it comes back as not
+ *     dispatched, charging no repair budget, and the drive parks as a review
+ *     pass would (`QUOTA_PARKED`), for a re-arm once the account is signed
+ *     in again or on another account.
  *   - NO DURABLE ROUND ACCOUNTING. A repair is bounded by its in-memory
  *     budget, not by `--max-rounds`; see `ciRepairRounds`'s header.
  *
@@ -237,6 +251,12 @@ export async function runRepairPass(
   const resolvedDeadlineSec =
     typeof deadlineSec === "function" ? deadlineSec() : deadlineSec;
   const session = prepared?.correlation.sessionId ?? null;
+  // The before half of reading a refused sign-in, taken last before the
+  // spawn as a review pass takes its own (`review-dispatch.ts`), and the
+  // account the pass bills, as it is spawned.
+  const identity = resolveAccountIdentity(agent);
+  const preexisting = snapshotQuotaSessions();
+  const passStartedAt = Temporal.Now.instant();
   const res = await span("pass", { kind: "repair" }, () =>
     runRoundPass(
       prepared?.argv ?? agent,
@@ -296,6 +316,108 @@ export async function runRepairPass(
     };
   }
   for (const lock of locks) touchLock(lock);
+  await refreshIdentityAfterRepair(locks, agent);
+  // A pass refused its account's sign-in did no work: it is reported as not
+  // dispatched, so no caller charges its budget, and the drive parks on the
+  // account rather than stopping on the pull request.
+  const signedOut = await stopIfSignInRefused(
+    res,
+    task,
+    { since: passStartedAt, snapshot: preexisting, prepared },
+    { pr, agent, identity, mailboxCheckpoint },
+  );
+  if (signedOut !== null)
+    return { dispatched: false, resumed: false, code: signedOut };
+  // A directive sent WHILE this repair pass ran must still be honored before
+  // its result is reported — the same gap the ordinary-pass path had at its
+  // own post-pass point. `clear`/`resumed` both leave `postPassMailboxExit`
+  // null: the pass already ran, so the caller reports its real result either
+  // way, once it has committed the budget this confirmed dispatch earned.
+  const mailboxAfterRepairPass = await mailboxCheckpoint();
+  return {
+    dispatched: true,
+    code: res.code,
+    timedOut: res.timedOut,
+    postPassMailboxExit:
+      typeof mailboxAfterRepairPass === "number"
+        ? mailboxAfterRepairPass
+        : null,
+  };
+}
+
+/** The refused sign-in a failed repair pass's own transcript records, read at `now`; `null` for any other failure. */
+function signInRefusal(
+  since: Temporal.Instant,
+  snapshot: QuotaSnapshot,
+  prepared: PreparedSpawn | null,
+): { block: QuotaBlock; now: Temporal.Instant } | null {
+  const now = Temporal.Now.instant();
+  const block = detectQuotaBlock(
+    {
+      cwd: process.cwd(),
+      since,
+      now,
+      preexistingSessions: snapshot.files,
+      ...(prepared !== null ? { correlation: prepared.correlation } : {}),
+    },
+    snapshot.truncatedByVendor,
+  );
+  // Only a refusal before the pass's first model turn left the tree as it
+  // was; a later one, a provider's refused credential included, stays an
+  // ordinary failed pass whose stop settles what it left.
+  return block !== null && refusedSignIn(block) && block.atStartup === true
+    ? { block, now }
+    : null;
+}
+
+/**
+ * Stop the drive on a repair pass's refused sign-in, uncharged: the exit it
+ * stops with, or `null` when the pass succeeded, was killed at its deadline,
+ * lost its lock, or failed for any other reason.
+ */
+async function stopIfSignInRefused(
+  res: { code: number; timedOut: boolean },
+  task: RepairTask,
+  spawned: {
+    since: Temporal.Instant;
+    snapshot: QuotaSnapshot;
+    prepared: PreparedSpawn | null;
+  },
+  stop: Parameters<typeof parkOnWall>[2],
+): Promise<number | null> {
+  if (res.code === 0 || res.timedOut || driverRuntime.compromised !== "")
+    return null;
+  const refusal = signInRefusal(
+    spawned.since,
+    spawned.snapshot,
+    spawned.prepared,
+  );
+  if (refusal === null) return null;
+  const { block, now } = refusal;
+  console.error(wallHeadline(block, `the ${task} pass`));
+  console.error(`  ${describeQuota(block)}`);
+  console.error(`  evidence read from ${block.source}`);
+  console.error(
+    "  The pass did no work, so it is not charged to the repair budget.",
+  );
+  const plan = planFor(block, now);
+  return await parkOnWall(
+    block,
+    plan.action === "stop"
+      ? plan.why
+      : "a refused sign-in is not slept through",
+    stop,
+  );
+}
+
+/**
+ * The account-identity refresh after a repair pass, as the ordinary pass
+ * takes it after its own.
+ */
+async function refreshIdentityAfterRepair(
+  locks: DriveLock[],
+  agent: string[],
+): Promise<void> {
   // Mirror the ordinary-pass path's post-pass refresh, bounded retry
   // included: `activePass` is already `null` (above), which is the exact
   // window a file-backed login change during THIS repair pass needs closed
@@ -317,69 +439,6 @@ export async function runRepairPass(
     // stall over a DISPLAY value.
     console.error(
       "  the account-identity claim rewrite did not land after the repair pass — proceeding with a possibly-stale display; the heartbeat retries before the next spawn.",
-    );
-  }
-  // A directive sent WHILE this repair pass ran must still be honored before
-  // its result is reported — the same gap the ordinary-pass path had at its
-  // own post-pass point. `clear`/`resumed` both leave `postPassMailboxExit`
-  // null: the pass already ran, so the caller reports its real result either
-  // way, once it has committed the budget this confirmed dispatch earned.
-  const mailboxAfterRepairPass = await mailboxCheckpoint();
-  return {
-    dispatched: true,
-    code: res.code,
-    timedOut: res.timedOut,
-    postPassMailboxExit:
-      typeof mailboxAfterRepairPass === "number"
-        ? mailboxAfterRepairPass
-        : null,
-  };
-}
-
-/**
- * Record the quota wall this drive is parking on.
- *
- * Called on BOTH quota paths, which is the whole point: the `stop` path
- * exits and lets the claim age toward `stale`, while the `sleep` path holds
- * its locks and keeps refreshing them for up to `maxSleepMs` (six hours by
- * default) with no pass running and no progress to stamp. Without a record,
- * `--doctor` reads that second case as a live driver with hours-stale
- * progress and no pass child — the exact shape of `WEDGED` — and reports a
- * drive that is doing precisely what it was designed to do as stuck.
- * `QUOTA_PARKED` outranks `WEDGED` in `lib/doctor.ts`'s precedence order, so
- * recording it here is what makes the sleeping case classify honestly.
- *
- * Best-effort by design: a failure to record must not fail the wall handling
- * itself. Losing the record costs a `--doctor` verdict — `WEDGED` on the
- * sleeping path, `UNKNOWN` on the exiting one — never a false `HEALTHY`, and
- * never the drive.
- */
-export async function recordQuotaPark(
-  driveStatePath: string,
-  pr: string,
-  block: { vendor: string; window: string; resetAt: Temporal.Instant | null },
-  account: string | null,
-): Promise<void> {
-  const park = await run(
-    tsArgv(driveStatePath, [
-      "quota-park",
-      pr,
-      "--vendor",
-      block.vendor,
-      "--window",
-      block.window,
-      ...(block.resetAt !== null ? ["--reset-at", isoOf(block.resetAt)] : []),
-      // Whose wall it is: a re-arm from another account may pass it.
-      ...(account !== null ? ["--account", account] : []),
-    ]),
-    // Deadlined per `references/consistency.md` — on the exiting
-    // path an undeadlined hang would hold the drive's locks open
-    // indefinitely at the one moment whose whole job is to release them.
-    { stderr: "inherit", timeoutSec: helperTimeoutSeconds() },
-  );
-  if (park.code !== 0) {
-    console.error(
-      `drive.ts: could not record the quota park for PR #${pr} (drive-state.ts exited ${park.code}) — continuing anyway.`,
     );
   }
 }

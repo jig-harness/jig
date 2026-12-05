@@ -404,6 +404,67 @@ changes are marked **Breaking** and say what a consumer changes.
 - M0's skill-invocation fallback gate recognizes generated-file exemption banners
   within the first 5 lines after a leading frontmatter block of any length.
 
+## [0.368.0] - 2026-12-05
+
+### Added
+
+- Use `tracker.ts start` to put existing tracker items in a dispatcher
+  pickup state and assign them to the factory identity or a served person.
+  It accepts multiple keys and checks tracker history for the assigner.
+  Filing, orchestration and operator instructions use the same command. **Consumer action:** none.
+
+### Fixed
+
+- A coordinator records each standing-grant recovery before handing it to the
+  operator, so an interruption after the send cannot cause a second retry.
+- The operator matches a stale pickup or failed follow-up to its line entry
+  and checks the option, recommendation and digest in the dry run. Releasing
+  a stale claim resets the tracker state for a fresh pickup. Unpushed work
+  stays in the earlier workspace and requires separate recovery.
+- Before re-arming a drive under a standing grant, the operator checks that
+  the repository's line entry has no refusal or failed reads and was read
+  after the last drive ledger write. It also checks for a re-armable queue
+  entry and the absence of a need for that pull request.
+- The plugin and adoption guides point to the [Antigravity CLI install instructions](plugin/README.md#antigravity-cli) for interactive Jig sessions.
+- A drive pass whose account's sign-in is refused as it starts (an expired
+  or revoked Claude Code login) no longer reads as a failure of the pull
+  request. A
+  conflict-resolution, CI-repair, CI-diagnosis or backlog-verification pass
+  refused this way is not charged to its repair budget and no longer stops
+  the drive as a manual conflict repair or CI stop; like a review pass that
+  meets it, the drive stops with `QUOTA_PARKED`, its park naming the refused
+  sign-in. Another account may re-arm it at once, and the same account once
+  it is signed in again, without `--window-reopened`; this holds as well for
+  a park on a provider account's refused credential. `drives.ts --doctor`
+  reports the park as a refused sign-in, and the dispatcher, reading that
+  park, raises its one sign-in need for the account beside the wall.
+- The reading that decides whether a refusal came at the pass's startup
+  counts only the turns of this invocation: a deliberately resumed
+  session's earlier turns no longer read as the pass's work (which charged a
+  repair and lost the park), a transcript whose beginning the reader's tail
+  cap omits no longer reads as "no work before the refusal" (which released
+  a repair pass uncharged while it may have left work or an open merge
+  behind), and a refusal the pass retried past no longer stands once its
+  own turns follow it in the transcript (which released a repair uncharged
+  and parked the drive as a refused sign-in although the pass may have
+  changed the tree).
+- On a provider account, a credential refused after the pass's first model
+  turn is an ordinary failed pass, as a subscription account's later refused
+  sign-in already was, instead of parking the drive as a sign-in refusal.
+- A `QUOTA_PARKED` stop on a refused sign-in or credential says so in its
+  stop line and closing report — cause `needs-person`, a sign-in step owned
+  by a person — instead of a usage-limit cause instructing the line to wait
+  for a reset that never comes.
+- The dispatcher, recording a drive's refused sign-in on the account's
+  wall, also drops the cached sign-in probe, so the next launch probes the
+  account again instead of riding a ten-minute-old success over the wall.
+
+## [0.367.4] - 2026-12-05
+
+### Fixed
+
+- A person's off-hours autonomy level and schedule take precedence over the repository's settings. Environment settings take precedence over both, and the trusted repository ceiling still caps the effective level. The configuration inspection (`jig-config.ts`) reports the off-hours fields under the same precedence, so it names the settings that apply.
+
 ## [0.367.3] - 2026-12-05
 
 ### Fixed
@@ -13042,7 +13103,9 @@ warns.**
 - First packaged release of the `resolve-review-comments` skill, installed per
   worktree from a pinned release.
 
-[Unreleased]: https://github.com/jig-harness/jig/compare/v0.367.3...HEAD
+[Unreleased]: https://github.com/jig-harness/jig/compare/v0.368.0...HEAD
+[0.368.0]: https://github.com/jig-harness/jig/compare/v0.367.4...v0.368.0
+[0.367.4]: https://github.com/jig-harness/jig/compare/v0.367.3...v0.367.4
 [0.367.3]: https://github.com/jig-harness/jig/compare/v0.367.2...v0.367.3
 [0.367.2]: https://github.com/jig-harness/jig/compare/v0.367.1...v0.367.2
 [0.367.1]: https://github.com/jig-harness/jig/compare/v0.367.0...v0.367.1

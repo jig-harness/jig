@@ -467,7 +467,9 @@ const EXIT_WHY: Record<number, (ledger: Ledger) => string> = {
   [DRIVE_EXIT.MAILBOX_PAUSE_TIMEOUT]: () =>
     `stopped ${DRIVE_EXIT.MAILBOX_PAUSE_TIMEOUT} (a mailbox pause): a person's stop is never re-armed`,
   [DRIVE_EXIT.QUOTA_PARKED]: (ledger) =>
-    `stopped ${DRIVE_EXIT.QUOTA_PARKED} (quota-parked; wall resets ${ledger.quotaPark?.resetAt ?? "at an unknown time"}): re-arm on an account other than the wall's, or after the reset`,
+    ledger.quotaPark?.window === "unauthorized"
+      ? `stopped ${DRIVE_EXIT.QUOTA_PARKED} (parked on its account's refused sign-in): re-arm on another account, or once that account is signed in again`
+      : `stopped ${DRIVE_EXIT.QUOTA_PARKED} (quota-parked; wall resets ${ledger.quotaPark?.resetAt ?? "at an unknown time"}): re-arm on an account other than the wall's, or after the reset`,
   [DRIVE_EXIT.NOT_SETTLED]: () =>
     `stopped ${DRIVE_EXIT.NOT_SETTLED} (not judgeable yet): re-arm on any account`,
   [DRIVE_EXIT.SINGLE_INSTANCE_LOCK]: () =>
