@@ -192,6 +192,9 @@ export const hubReports = sqliteTable(
     index("hub_reports_kind_time")
       .on(t.partition, t.kind, t.reportedAt)
       .where(isNotNull(t.body)),
+    index("hub_reports_receipt_time")
+      .on(t.partition, t.reportedAt)
+      .where(sql`${t.kind} = 'receipt'`),
   ],
 );
 
@@ -375,6 +378,7 @@ export const worldTargets = sqliteTable(
     confirmedAt: integer("confirmed_at"),
     sweptAt: integer("swept_at"),
     closedAt: integer("closed_at"),
+    readRetryDelay: integer("read_retry_delay").notNull().default(0),
   },
   (table) => [
     primaryKey({ columns: [table.partition, table.target] }),

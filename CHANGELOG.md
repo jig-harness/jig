@@ -404,6 +404,15 @@ changes are marked **Breaking** and say what a consumer changes.
 - M0's skill-invocation fallback gate recognizes generated-file exemption banners
   within the first 5 lines after a leading frontmatter block of any length.
 
+## [0.366.1] - 2026-12-05
+
+### Fixed
+
+- The hub holds pull requests that exceed its fixed read limits until a new
+  mark or sweep, and backs off per pull request when the forge times out.
+- The hub keeps host tick receipts for seven days and reuses the space freed
+  when they expire.
+
 ## [0.366.0] - 2026-12-05
 
 ### Changed
@@ -12977,7 +12986,8 @@ warns.**
 - First packaged release of the `resolve-review-comments` skill, installed per
   worktree from a pinned release.
 
-[Unreleased]: https://github.com/jig-harness/jig/compare/v0.366.0...HEAD
+[Unreleased]: https://github.com/jig-harness/jig/compare/v0.366.1...HEAD
+[0.366.1]: https://github.com/jig-harness/jig/compare/v0.366.0...v0.366.1
 [0.366.0]: https://github.com/jig-harness/jig/compare/v0.365.0...v0.366.0
 [0.365.0]: https://github.com/jig-harness/jig/compare/v0.364.2...v0.365.0
 [0.364.2]: https://github.com/jig-harness/jig/compare/v0.364.1...v0.364.2

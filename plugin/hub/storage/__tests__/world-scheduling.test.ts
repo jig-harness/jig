@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { isoFromMs } from "../../../shared/time.ts";
 import { failed, ok } from "../../../shared/outcome.ts";
 import { fakePorts } from "../../core/__tests__/fake-ports.ts";
 import {
@@ -16,13 +17,14 @@ import {
 import type { UnitContext } from "../../core/unit.ts";
 import {
   queueTarget,
+  readWorldTargets,
   writeWorld,
   type TargetWrite,
 } from "../../core/world-operations.ts";
 import { stepWorldInventory } from "../../core/world-inventory.ts";
 import { withWorldReadLease } from "../../core/world-read-lease.ts";
 import { MARKED_JOB, markedHandler } from "../../core/world-marked.ts";
-import type { WorldReader } from "../../core/world-reader.ts";
+import { worldReader, type WorldReader } from "../../core/world-reader.ts";
 import { ACTIVE_INTERVAL_MS } from "../../core/world-refresh.ts";
 import {
   ACTIVE_JOB,
@@ -421,12 +423,181 @@ test("a marked read that fails stays due, and is taken again once its claim laps
     expect(reads).toEqual(["pull:001"]);
     ports.advance(30_000);
     refuse = false;
-    expect((await run()).ok).toBe(true);
+    expect(await run()).toEqual(ok(undefined));
     expect(reads).toEqual(["pull:001", "pull:001"]);
     // A read that succeeded completes its mark.
     ports.advance(60_000);
-    expect((await run()).ok).toBe(true);
+    expect(await run()).toEqual(ok(undefined));
     expect(reads).toHaveLength(2);
+  } finally {
+    close();
+  }
+});
+
+test.each(["facts", "threads"])(
+  "a pull over its %s cap waits for a new mark",
+  async (cap) => {
+    const { close, context, ports, put } = fixture();
+    try {
+      let capped = true;
+      let reads = 0;
+      let pages = 0;
+      const forge = worldReader(
+        {
+          ...ports,
+          outbound: {
+            call: async (_unit, request) => {
+              let body: unknown = [];
+              if (request.path.endsWith("/pulls/1")) {
+                reads++;
+                body = {
+                  state: "open",
+                  labels: [{ name: "drive" }],
+                  updated_at: isoFromMs(capped ? START : ports.clock.now()),
+                  draft: false,
+                  head: { sha: "a".repeat(40) },
+                };
+              } else if (request.path.includes("/check-runs?")) {
+                body = { check_runs: [] };
+              } else if (
+                request.path.includes("/reviews?") &&
+                cap === "facts" &&
+                capped
+              ) {
+                body = Array.from({ length: 500 }, (_, id) => ({
+                  id: id + 1,
+                  state: "APPROVED",
+                  submitted_at: isoFromMs(START),
+                }));
+              } else if (request.path === "/graphql") {
+                const more = cap === "threads" && capped;
+                body = {
+                  repository: {
+                    pullRequest: {
+                      reviewThreads: {
+                        nodes: [],
+                        pageInfo: {
+                          hasNextPage: more,
+                          endCursor: String(++pages),
+                        },
+                      },
+                      closingIssuesReferences: {
+                        nodes: [],
+                        pageInfo: { hasNextPage: false },
+                      },
+                    },
+                  },
+                };
+              }
+              return ok({ body, status: 200, notModified: true });
+            },
+          },
+        },
+        [],
+      );
+      const reader: WorldReader = {
+        ...forge,
+        read: (unit, input) =>
+          input.kind === "repo"
+            ? Promise.resolve(ok({ writes: [], notModified: true }))
+            : forge.read(unit, input),
+      };
+      const handler = markedHandler(ports, reader, setup.repositories);
+      const run = () =>
+        handler(context(), { job: MARKED_JOB, dueAt: ports.clock.now() });
+      const target = "pull:1";
+      const mark = () =>
+        put([
+          {
+            ...pull(1, true, START + 1),
+            target,
+            mark: true,
+            driveLabel: { value: true, version: START },
+          },
+        ]);
+      const readCopy = () =>
+        ports.storage.run(context(), PARTITION, readWorldTargets, {
+          targets: [target],
+        });
+      expect((await mark()).ok).toBe(true);
+      ports.advance(10_000);
+      expect(await run()).toEqual(ok(undefined));
+      expect(reads).toBe(1);
+      expect(await readCopy()).toMatchObject({
+        ok: true,
+        value: [
+          {
+            facts: {
+              pullReadIncomplete: { value: expect.stringContaining("cap") },
+            },
+          },
+        ],
+      });
+      ports.advance(120_000);
+      expect(await run()).toEqual(ok(undefined));
+      expect(reads).toBe(1);
+      const active = reconciliationHandler(ports, reader, setup, true);
+      expect(
+        (await active(context(), { job: ACTIVE_JOB, dueAt: ports.clock.now() }))
+          .ok,
+      ).toBe(true);
+      expect(reads).toBe(1);
+      capped = false;
+      if (cap === "facts") {
+        expect((await mark()).ok).toBe(true);
+        ports.advance(10_000);
+        expect(await run()).toEqual(ok(undefined));
+      } else {
+        const sweep = reconciliationHandler(ports, reader, setup, false);
+        expect(
+          (await sweep(context(), { job: SWEEP_JOB, dueAt: ports.clock.now() }))
+            .ok,
+        ).toBe(true);
+      }
+      expect(reads).toBe(2);
+      expect(await readCopy()).toMatchObject({
+        ok: true,
+        value: [{ facts: { pullReadIncomplete: { value: false } } }],
+      });
+    } finally {
+      close();
+    }
+  },
+);
+
+test("marked upstream timeouts back off per target", async () => {
+  const { close, context, ports, put } = fixture();
+  try {
+    const reads: string[] = [];
+    const reader: WorldReader = {
+      read: async (context, input) => {
+        reads.push(input.target);
+        expect(context.deadlineAt - ports.clock.now()).toBe(25_000);
+        ports.advance(25_000);
+        return reads.length <= 2
+          ? failed("unreachable", "the upstream request timed out")
+          : ok({ writes: [pull(1, false)], notModified: false });
+      },
+      inventory: async () => ok({ writes: [], next: null }),
+    };
+    const handler = markedHandler(ports, reader, setup.repositories);
+    const run = () =>
+      handler(context(), { job: MARKED_JOB, dueAt: ports.clock.now() });
+    expect((await put([{ ...pull(1, false), mark: true }])).ok).toBe(true);
+    ports.advance(10_000);
+    expect(await run()).toEqual(ok(undefined));
+    ports.advance(59_999);
+    expect(await run()).toEqual(ok(undefined));
+    expect(reads).toHaveLength(1);
+    ports.advance(1);
+    expect(await run()).toEqual(ok(undefined));
+    expect(reads).toHaveLength(2);
+    ports.advance(119_999);
+    expect(await run()).toEqual(ok(undefined));
+    expect(reads).toHaveLength(2);
+    ports.advance(1);
+    expect(await run()).toEqual(ok(undefined));
+    expect(reads).toHaveLength(3);
   } finally {
     close();
   }

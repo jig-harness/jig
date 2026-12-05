@@ -7,6 +7,7 @@ import type { HubPorts } from "./ports.ts";
 import type { UnitContext } from "./unit.ts";
 import {
   issueTarget,
+  PULL_READ_INCOMPLETE,
   type FactWrite,
   type HeldTarget,
   type TargetKind,
@@ -85,13 +86,19 @@ const THREADS = `query HubWorldThreads($owner: String!, $repo: String!, $number:
   }
 }`;
 
+export function pullReadHold(held: HeldTarget | undefined): string | null {
+  const reason = held?.facts[PULL_READ_INCOMPLETE]?.value;
+  return typeof reason === "string" ? reason : null;
+}
+
 const invalid = (reason: string) => ({
   ok: false as const,
   failure: outboundFailure("invalid", reason),
 });
+const FIXED_CAP = Symbol("fixed cap");
 const tooMany = (reason: string) => ({
   ok: false as const,
-  failure: outboundFailure("too-costly", reason),
+  failure: outboundFailure("too-costly", reason, { cause: FIXED_CAP }),
 });
 
 function connection(
@@ -301,6 +308,7 @@ function pullResourceFacts(
 function wantsDetails(input: WorldReadTarget, reading: PullReading): boolean {
   return (
     input.active ||
+    pullReadHold(input.held ?? undefined) !== null ||
     input.held?.facts.threadInventory === undefined ||
     !reading.answer.notModified ||
     !reading.family.notModified
@@ -482,13 +490,31 @@ export function worldReader(
       head,
       input.active,
     );
-    if (!family.ok) return family;
-    return pullFacts(context, repository, number, input, {
-      answer: answer.value,
-      header,
-      head,
-      startedAt,
-      family: family.value,
+    const read = family.ok
+      ? await pullFacts(context, repository, number, input, {
+          answer: answer.value,
+          header,
+          head,
+          startedAt,
+          family: family.value,
+        })
+      : family;
+    if (read.ok || read.failure.cause !== FIXED_CAP) return read;
+    return ok({
+      writes: [
+        {
+          ...header,
+          facts: [
+            ...header.facts,
+            {
+              fact: PULL_READ_INCOMPLETE,
+              value: read.failure.reason,
+              version: startedAt,
+            },
+          ],
+        },
+      ],
+      notModified: false,
     });
   }
 
@@ -574,6 +600,13 @@ export function worldReader(
       value: labels.value.includes("drive"),
       version: labels.version,
     };
+    facts.set(PULL_READ_INCOMPLETE, {
+      fact: PULL_READ_INCOMPLETE,
+      value: false,
+      version: reading.startedAt,
+    });
+    if (facts.size >= MAX_TARGET_FACTS)
+      return tooMany("the hub's pull request read exceeded its fact cap");
     const replaces = ["check:", "status:", "review:"];
     if (wantsDetails(input, reading)) {
       const threads = await readThreads(context, repository, number);
