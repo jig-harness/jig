@@ -156,10 +156,11 @@ units off the webhook listener's event loop.
 - A [change feed](../../GLOSSARY.md) keeps a growing version per target and
   the kinds of fact that moved. Dispatchers, and drive passes on an
   enrolled host, wait on it from a cursor, a long poll as the baseline
-  with server-sent events and WebSocket connections as options, and read
-  only for the kinds that moved: a dispatcher through the hub's read, a
-  drive pass from the forge with its host's credentials and conditional
-  requests. It passes signals, not data;
+  with server-sent events and WebSocket connections as options. A dispatcher
+  reads through the hub; a drive pass reads from the forge with its host's
+  credentials and conditional requests. The drive pass reads only for the
+  kinds that moved when its waiting cache can reuse the report it held;
+  otherwise it reads in full. It passes signals, not data;
   without a hub they poll as they do today. Its value is mainly the
   dispatchers', which use it from the first wave. Drive passes join it in
   the first wave too, whatever drive polling's share of the busiest shared
@@ -425,7 +426,8 @@ credential's spend. The measurement before the first wave still records
 that share, as a number to track rather than a condition of the step.
 A woken drive reads only the kinds that moved when its waiting cache can
 reuse the report it held. Otherwise it reads in full. A drive polls once
-when its wait reaches the backoff ceiling and polls as it would without a
+when its wait reaches the backoff ceiling because a reviewer run can stall
+without moving anything carried by the feed, and polls as it would without a
 hub when the feed does not answer. Each host counts the polls
 its drive passes did not make, per repository and day, against the
 drive's base poll interval, and sends the count in its `report` to a hub
