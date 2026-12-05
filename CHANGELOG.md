@@ -404,6 +404,16 @@ changes are marked **Breaking** and say what a consumer changes.
 - M0's skill-invocation fallback gate recognizes generated-file exemption banners
   within the first 5 lines after a leading frontmatter block of any length.
 
+## [0.369.0] - 2026-12-05
+
+### Added
+
+- On the dispatcher host, `jig ask 'account@host#name'` shows the latest credential need. Send `retest` or `clear` to that address to queue a local credential check or remove the need and its credential wall.
+
+### Fixed
+
+- A failing vault command raises a command-specific need. Vault rate limits back off before asking a person. The dispatcher rechecks standing needs without making a model request and clears command failures when the vault recovers. A provider's own refusal remains visible until a successful launch or a person's clear request.
+
 ## [0.368.4] - 2026-12-05
 
 ### Fixed
@@ -13139,7 +13149,8 @@ warns.**
 - First packaged release of the `resolve-review-comments` skill, installed per
   worktree from a pinned release.
 
-[Unreleased]: https://github.com/jig-harness/jig/compare/v0.368.4...HEAD
+[Unreleased]: https://github.com/jig-harness/jig/compare/v0.369.0...HEAD
+[0.369.0]: https://github.com/jig-harness/jig/compare/v0.368.4...v0.369.0
 [0.368.4]: https://github.com/jig-harness/jig/compare/v0.368.3...v0.368.4
 [0.368.3]: https://github.com/jig-harness/jig/compare/v0.368.2...v0.368.3
 [0.368.2]: https://github.com/jig-harness/jig/compare/v0.368.1...v0.368.2
