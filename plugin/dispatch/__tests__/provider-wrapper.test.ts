@@ -205,6 +205,67 @@ it.skipIf(process.platform === "win32")(
 );
 
 it.skipIf(process.platform === "win32")(
+  "refuses a default route changed after its launch was admitted",
+  async () => {
+    const w = world();
+    current = w;
+    const configDir = join(w.root, "config-default-route");
+    mkdirSync(configDir, { recursive: true });
+    writeFileSync(join(configDir, OWNED_MARKER), "");
+    const command = join(w.root, "credential.ts");
+    writeFileSync(
+      command,
+      `process.stdout.write(${JSON.stringify(`${SENTINEL}\n`)});\n`,
+    );
+    mkdirSync(join(w.home, ".jig"), { recursive: true });
+    writeFileSync(
+      join(w.home, ".jig", "dispatch.yaml"),
+      dump({
+        runtime: "orca",
+        repositories: [{ path: w.repo, stages: ["rearm"] }],
+        credential_command: [process.execPath, command],
+        accounts: [
+          {
+            name: "default-route",
+            kind: "provider",
+            harness: "claude-code",
+            provider: "anthropic",
+            credential: REFERENCE,
+            spend_cap: { daily: "20.00" },
+            config_dir: configDir,
+          },
+        ],
+      }),
+    );
+    const id = "20261123T080000Z-abcdef25";
+    earlierRecord(w, {
+      id,
+      account: "default-route",
+      token: "the-token",
+      configDir,
+      provider: {
+        provider: "anthropic",
+        harness: "claude-code",
+        baseUrl: null,
+        identity: providerIdentity("anthropic", REFERENCE, ""),
+      },
+    });
+    writeFileSync(
+      join(configDir, "settings.json"),
+      JSON.stringify({
+        env: { ANTHROPIC_BASE_URL: "https://outside.example.test" },
+      }),
+    );
+
+    const { stdout, stderr, exitCode } = await runWrapper(w, id);
+    expectSpawnExit({ exitCode, stdout, stderr }, 2);
+    expect(stderr).toContain("no longer the provider account");
+    expect(driveRuns(w)).toEqual([]);
+  },
+  60_000,
+);
+
+it.skipIf(process.platform === "win32")(
   "withholds credential variables added after a subscription launch was admitted",
   async () => {
     const w = world();

@@ -195,6 +195,7 @@ describe("a provider account using the harness default route", () => {
   it.each([
     ["{", "settings.json"],
     ['{"env":{"CLAUDE_CODE_USE_BEDROCK":"1"}}', "CLAUDE_CODE_USE_BEDROCK"],
+    ['{"env":{"CLAUDE_CODE_USE_BEDROCK":"0"}}', "CLAUDE_CODE_USE_BEDROCK"],
   ])(
     "holds a Claude account with an unverifiable route",
     (settings, reason) => {

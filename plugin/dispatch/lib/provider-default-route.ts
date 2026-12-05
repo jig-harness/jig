@@ -60,11 +60,9 @@ function claudeRouteRefusal(
       const refusal = check(value, "settings.json env.ANTHROPIC_BASE_URL");
       if (refusal !== null) return refusal;
     }
-    if (
-      CLAUDE_PROVIDER_SWITCHES.has(name) &&
-      (typeof value !== "string" ||
-        !["", "0", "false", "no", "off"].includes(value.toLowerCase()))
-    )
+    // Claude Code versions have disagreed about false-looking values here;
+    // the only route we can verify across versions is one without a switch.
+    if (CLAUDE_PROVIDER_SWITCHES.has(name))
       return `settings.json env.${name} can select a different provider`;
   }
   return null;
