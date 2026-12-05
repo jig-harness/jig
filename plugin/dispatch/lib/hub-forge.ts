@@ -15,13 +15,15 @@
  * look-back, the hub's closed-work retention) and their follow-up markers
  * come from the copy too, where the window starts no earlier than what the
  * copy's merge listing covers (`mergesSince`, the retention's start when the
- * listing was read), which a window that looks back 7 days always does:
- * every merge the forge's listing would give is then in it. A listed merge
+ * listing was read): a copy read after the tick's window began sends the
+ * merges to the forge. The listing is as current as the repository's last
+ * read, so a merge it does not name yet is planned once a later read names
+ * it, inside the look-back. A listed merge
  * from before the window's start, by the time the listing keeps with it
  * (`recentMergeTimes`), is not asked, since the hub's trimming may have
  * removed it already. The merges are asked in the same round as the open
- * pulls, in parallel with them and under the same deadline, at no bound:
- * the hub answers from its copy and never reads a merge through, so the
+ * pulls, in parallel with them and under the same deadline, from the copy
+ * alone: the hub never reads a merge through, so the
  * merges spend neither the host's read-through allowance nor time the open
  * pulls need. A merge is used only when its copy was confirmed within the
  * `background` bound, which the hub's sweep keeps it inside, and is served
@@ -59,8 +61,7 @@ import { currentMs, isoFromMs, parseMs } from "../../shared/time.ts";
 import { snapshotFromListing } from "../../skills/drive-pr/scripts/lib/state/ledger-forge.ts";
 import { DRIVE_EXIT } from "../../skills/drive-pr/scripts/lib/status/terminal-states.ts";
 import { PAGE, type RepositoryRead } from "./forge-batch.ts";
-import { mergedSince } from "./forge.ts";
-import { heldRead } from "./sources/bounded.ts";
+import type { TickBound } from "./sources/bounded.ts";
 import {
   type Held,
   heldComments,
@@ -78,7 +79,7 @@ import {
   followupWindow,
   inWindow,
 } from "./followup-window.ts";
-import type { ForgeReads, MergedRead } from "./tick-forge.ts";
+import { type ForgeReads, listOwed, type MergedRead } from "./tick-forge.ts";
 import type { TickReads } from "./tick-reads.ts";
 import type { MergedPr } from "./types.ts";
 import { FRESHNESS_BOUND_MS, type ForgeRequest } from "./world-view.ts";
@@ -94,8 +95,17 @@ function numbers(value: unknown): number[] | null {
 }
 
 /**
+ * The merges one `read` names. A merge's copy holds its conversation and
+ * description, and the host refuses an answer over 1 MiB, so a page is a
+ * fifth of what a read may name; a page still over it sends the merges to
+ * the forge.
+ */
+export const MERGE_READ_TARGETS = 10;
+
+/**
  * Each of `pulls` as the hub holds it, asked in parallel pages of at most
- * `HUB_READ_TARGETS` within the tick's shared read deadline (`hub-tick.ts`),
+ * `HUB_READ_TARGETS` (`MERGE_READ_TARGETS` for the merges') within the
+ * tick's shared read deadline (`hub-tick.ts`),
  * at `notOlderThan` and, for a target the hub refreshes at the tighter
  * bound, `activeNotOlderThan`; `part` names the merges' pages, whose failure
  * is theirs alone. Not held when any is not, malformed when an answer names
@@ -107,10 +117,12 @@ async function readPages(
   pulls: readonly number[],
   bounds: { notOlderThan: number; activeNotOlderThan?: number },
   part?: "merges",
+  bound?: TickBound,
 ): Promise<Held<Map<number, HubHeld>>> {
+  const size = part === "merges" ? MERGE_READ_TARGETS : HUB_READ_TARGETS;
   const batches: number[][] = [];
-  for (let at = 0; at < pulls.length; at += HUB_READ_TARGETS)
-    batches.push(pulls.slice(at, at + HUB_READ_TARGETS));
+  for (let at = 0; at < pulls.length; at += size)
+    batches.push(pulls.slice(at, at + size));
   const pages = await Promise.all(
     batches.map((batch) =>
       hub.read(
@@ -118,6 +130,7 @@ async function readPages(
         bounds.notOlderThan,
         bounds.activeNotOlderThan,
         part,
+        bound,
       ),
     ),
   );
@@ -317,18 +330,29 @@ function mergeListing(
   const [listing, covered, at] = facts;
   const pulls = numbers(listing.value);
   const times = pulls === null ? null : mergeTimes(at.value, pulls);
-  return times === null || typeof covered.value !== "number"
-    ? unreadable
-    : ok({ times, from: covered.value });
+  const from = covered.value;
+  return times === null || !isEpochMs(from) ? unreadable : ok({ times, from });
 }
+
+/** The latest epoch milliseconds a date holds. */
+const MAX_EPOCH_MS = 8.64e15;
+
+const isEpochMs = (value: unknown): value is number =>
+  typeof value === "number" &&
+  Number.isSafeInteger(value) &&
+  value >= 0 &&
+  value <= MAX_EPOCH_MS;
 
 /** Whether every one of `facts` is held, all confirmed by the same read. */
 function readTogether<T extends ReadonlyArray<HubHeldFact | undefined>>(
   facts: T,
 ): facts is T & { readonly [K in keyof T]: HubHeldFact } {
   const [first] = facts;
-  return facts.every(
-    (one) => one !== undefined && one.confirmedAt === first?.confirmedAt,
+  return (
+    first?.confirmedAt != null &&
+    facts.every(
+      (one) => one !== undefined && one.confirmedAt === first.confirmedAt,
+    )
   );
 }
 
@@ -360,8 +384,9 @@ interface HeldMerges {
 /**
  * The copies of the merges the copy of `repo` lists merged since the start
  * of `window`, requested in the same round, beside the open pulls and in
- * parallel with them. They are asked at no bound (`notOlderThan` 0), so the
- * hub answers from its copy and never reads a merge through: a merge's
+ * parallel with them. They are asked from the copy alone (the `merges` part,
+ * `copyOnly`) at no bound (`notOlderThan` 0), so the hub never reads a
+ * merge through, one it lists without a confirmed copy included: a merge's
  * refresh would spend the host's read-through allowance and the round's
  * deadline the open pulls need, and the sweep keeps every merge inside its
  * bound anyway. `heldMerges` checks the bound where the copies are used.
@@ -371,10 +396,18 @@ export function readHubMerges(
   repository: string,
   repo: HubHeld,
   window: FollowupWindow,
+  bound?: TickBound,
 ): Promise<Held<Map<number, HubHeld>>> {
   const listed = listedMerges(repo, window.start);
   return listed.ok
-    ? readPages(hub, repository, listed.value, { notOlderThan: 0 }, "merges")
+    ? readPages(
+        hub,
+        repository,
+        listed.value,
+        { notOlderThan: 0 },
+        "merges",
+        bound,
+      )
     : Promise.resolve(listed);
 }
 
@@ -440,8 +473,7 @@ function seedListings(
 /**
  * `served`, the window's merges from the copy, with the merges from before
  * the window's start this host still owes a follow-up, which the copy no
- * longer holds: listed on the forge in one listing bounded to the days
- * before the window's start, their markers read there.
+ * longer holds: listed on the forge (`listOwed`), their markers read there.
  */
 async function withOwed(
   served: readonly MergedPr[],
@@ -450,15 +482,9 @@ async function withOwed(
   read: MergedRead,
   reads: TickReads,
 ): Promise<Outcome<MergedPr[], "unreadable">> {
-  if (window.owed.size === 0) return ok([...served]);
-  const listed = await reads.pool.run(() =>
-    heldRead(reads.bound, "the owed merged pull requests were listed", () =>
-      mergedSince(slug, window.listFrom, read, window.start),
-    ),
-  );
-  if (!listed.ok) return listed;
-  const owed = listed.value.filter((pr) => window.owed.has(pr.number));
-  return ok([...served, ...owed].sort((a, b) => a.number - b.number));
+  const owed = await listOwed(reads, slug, window, read);
+  if (!owed.ok) return owed;
+  return ok([...served, ...owed.value].sort((a, b) => a.number - b.number));
 }
 
 /**

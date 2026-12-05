@@ -58,11 +58,7 @@ import {
   readFailureOf,
 } from "./read-failures.ts";
 import { ok, type Failure, type Outcome } from "../../shared/outcome.ts";
-import {
-  type FollowupWindow,
-  followupWindow,
-  inWindow,
-} from "./followup-window.ts";
+import { type FollowupWindow, followupWindow } from "./followup-window.ts";
 import type {
   DispatchSection,
   MarkedPr,
@@ -70,7 +66,7 @@ import type {
   RepoReport,
   RepoTarget,
 } from "./types.ts";
-import { currentMs } from "../../shared/time.ts";
+import { currentMs, isoFromMs, parseMs } from "../../shared/time.ts";
 
 /** What the forge gave one repository's tick. */
 export interface ForgeRead {
@@ -91,6 +87,8 @@ export interface ForgeRead {
   created: Map<number, string>;
   drives: Awaited<ReturnType<typeof readDrives>>;
   merged: MarkedPr[];
+  /** Under `only_labeled`, the merges the tick listed that carry no label of the set. */
+  mergedOutOfScope?: number[];
   login: string | null;
   /** What links each open pull request to its items (`work-links.ts`), where the repository's query read them all; absent when it did not. */
   linkTexts?: PrLinkText[];
@@ -267,10 +265,14 @@ export async function readForge(
     }
     const listed = merges === null ? [] : merges.value;
     remember(listed);
+    const labelled = managed(listed);
+    out.mergedOutOfScope = listed
+      .filter((p) => !labelled.includes(p))
+      .map((p) => p.number);
     const marked = await withMarkers(
       shared(out.login),
       repo.slug,
-      managed(listed),
+      labelled,
       nowMs,
       out.login,
       (pr) => {
@@ -286,7 +288,7 @@ export async function readForge(
     const detail = `${out.open.length} open pull request(s)${queryNote(queried)}, ${out.drives.length} with a drive ledger${labelNote(labels, unlabeled)}${adoptionNote(adoption, out.drives)}; ${
       section.followupCommand === null
         ? "no dispatch.followup_command, and the follow-up stage is off on this host: no follow-ups"
-        : `${out.merged.length} merged since ${window.start}${owedNote(window)} (${marked.kept} unchanged since a tick read their markers, not read again${commentsNote(marked.queried)})`
+        : `${mergedNote(out.merged, window)} (${marked.kept} unchanged since a tick read their markers, not read again${commentsNote(marked.queried)})`
     }`;
     report.records.push({
       record: "forge",
@@ -319,21 +321,58 @@ function listMerges(
   return listedInWindow(reads, slug, window, read);
 }
 
-/** The merges `window` looks at, listed on the forge in one listing from its `listFrom`. */
+/** The merges `window` looks at, listed on the forge: those since its start, and the owed ones from before it. */
 async function listedInWindow(
   reads: Pick<ForgeReads, "pool" | "bound">,
   slug: string,
   window: FollowupWindow,
   read: MergedRead,
 ): Promise<Outcome<MergedPr[], "unreadable">> {
-  const listed = await reads.pool.run(() =>
-    heldRead(reads.bound, "the merged pull requests were listed", () =>
-      mergedSince(slug, window.listFrom, read),
+  const [listed, owed] = await Promise.all([
+    reads.pool.run(() =>
+      heldRead(reads.bound, "the merged pull requests were listed", () =>
+        mergedSince(slug, window.start, read),
+      ),
     ),
+    listOwed(reads, slug, window, read),
+  ]);
+  if (!listed.ok) return listed;
+  if (!owed.ok) return owed;
+  return ok(
+    [...listed.value, ...owed.value].sort((a, b) => a.number - b.number),
   );
-  return listed.ok
-    ? ok(listed.value.filter((pr) => inWindow(window, pr)))
-    : listed;
+}
+
+/**
+ * The merges `window` owes from before its start, listed a merge day at a
+ * time: a listing holds at most the forge's result cap, which one listing
+ * across every day since the oldest owed merge could pass.
+ */
+export async function listOwed(
+  reads: Pick<ForgeReads, "pool" | "bound">,
+  slug: string,
+  window: FollowupWindow,
+  read: MergedRead,
+): Promise<Outcome<MergedPr[], "unreadable">> {
+  const days = new Set(
+    [...window.owed.values()].map((at) => isoFromMs(parseMs(at)).slice(0, 10)),
+  );
+  const listings = await Promise.all(
+    [...days].map((day) => {
+      const from = `${day}T00:00:00.000Z`;
+      return reads.pool.run(() =>
+        heldRead(reads.bound, "the owed merged pull requests were listed", () =>
+          mergedSince(slug, from, read, isoFromMs(parseMs(from) + DAY_MS - 1)),
+        ),
+      );
+    }),
+  );
+  const owed: MergedPr[] = [];
+  for (const listed of listings) {
+    if (!listed.ok) return listed;
+    owed.push(...listed.value.filter((pr) => window.owed.has(pr.number)));
+  }
+  return ok(owed);
 }
 
 /** What the query read of one open pull request that links it to its items. */
@@ -424,10 +463,17 @@ function commentsNote(queried: CommentsOutcome | null): string {
 }
 
 /** The owed merges from before the window's start, where there are any. */
-function owedNote(window: FollowupWindow): string {
-  return window.owed.size === 0
-    ? ""
-    : ` and ${window.owed.size} from before it whose follow-up this host still owes`;
+/** How many of the merges read are since the window's start, and how many are owed ones from before it. */
+function mergedNote(
+  merged: readonly { mergedAt: string }[],
+  window: FollowupWindow,
+): string {
+  const startMs = parseMs(window.start);
+  const owed = merged.filter((pr) => parseMs(pr.mergedAt) < startMs).length;
+  const recent = `${merged.length - owed} merged since ${window.start}`;
+  return owed === 0
+    ? recent
+    : `${recent} and ${owed} from before it whose follow-up this host still owes`;
 }
 
 function labelNote(labels: LabelConfig | null, unlabeled: number): string {
@@ -436,6 +482,9 @@ function labelNote(labels: LabelConfig | null, unlabeled: number): string {
     ? ` (dispatch labels on, only labelled pull requests: ${unlabeled} carry no label of the set and are not read)`
     : " (dispatch labels on)";
 }
+
+/** The length of a UTC day. */
+const DAY_MS = 86_400_000;
 
 /** How many merges' markers to read make one query cheaper than a listing each. */
 const QUERY_FROM = 2;

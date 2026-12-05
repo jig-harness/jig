@@ -212,7 +212,12 @@ export function planObserved(
   planRepo(context, repo.slug, report, input);
   // The merges planned other than done stay in view past the look-back.
   if (forge.ok && input.section.followupCommand !== null)
-    keepOwedFollowups(repo.slug, forge.merged, report.quiet);
+    keepOwedFollowups(
+      repo.slug,
+      forge.merged,
+      report.quiet,
+      forge.mergedOutOfScope,
+    );
   if (onlyLabeled) report.inScope = [...forge.inScope];
   // Weigh overlap after the priorities ranking so its tiers preserve that rank.
   context.overlaps ??= [];

@@ -323,9 +323,7 @@ describe("an enrolled tick's forge part", () => {
     try {
       enroll(w, hub.server.url.origin, hub.fingerprint);
       const before = forgeCalls(w).length;
-      const tickedFrom = currentMs();
       const receipt = await tick(w, {}, stageStart);
-      const tickedTo = currentMs();
       const calls = forgeCalls(w).slice(before);
       expect(outcome(receipt)).toEqual(direct);
       expect([5, 6, 4].map((pull) => asked(hub, pull))).toEqual([
@@ -342,9 +340,13 @@ describe("an enrolled tick's forge part", () => {
       );
       const day = (ms: number) => isoFromMs(ms).slice(0, 10);
       expect(range?.[1]).toBe(day(parseMs(owedAt) - DAY_MS));
-      expect(
-        [tickedFrom, tickedTo].map((at) => day(at - 6 * DAY_MS)),
-      ).toContain(range?.[2] ?? "");
+      expect(range?.[2]).toBe(day(parseMs(owedAt) + DAY_MS));
+      const detail = receipt.repos[0]?.records.find(
+        (record) => record.record === "forge" && record.ok,
+      )?.detail;
+      expect(detail).toMatch(
+        /; 2 merged since \S+ and 1 from before it whose follow-up/,
+      );
       expect(making(calls, ["issues/5/comments", "issues/6/comments"])).toEqual(
         [],
       );
@@ -395,6 +397,54 @@ describe("an enrolled tick's forge part", () => {
     expect(making(calls, ["--state merged"])).toHaveLength(1);
     expect(making(calls, FORGE_PART)).toEqual([]);
     expect(receipt.stderr).toContain("before the merges the hub lists");
+  }, 120_000);
+
+  it("does not use a merge listing whose start is no date, or whose facts no read confirmed", async () => {
+    const direct = await directOutcome();
+    for (const garble of [
+      (facts: Record<string, { value: unknown; confirmedAt: unknown }>) => {
+        if (facts.mergesSince) facts.mergesSince.value = 1e20;
+      },
+      (facts: Record<string, { value: unknown; confirmedAt: unknown }>) => {
+        for (const name of [
+          "recentMerges",
+          "mergesSince",
+          "recentMergeTimes",
+        ]) {
+          const fact = facts[name];
+          if (fact) fact.confirmedAt = null;
+        }
+      },
+    ]) {
+      const { receipt, calls } = await hubTick((copy) => {
+        garble(copy.get("repo")?.facts as never);
+        return fromCopy(copy);
+      });
+      expect(outcome(receipt)).toEqual(direct);
+      expect(making(calls, ["--state merged"])).toHaveLength(1);
+      expect(making(calls, FORGE_PART)).toEqual([]);
+    }
+  }, 180_000);
+
+  it("plans a merge the hub's listing has not caught up with at a later tick, once the listing names it", async () => {
+    const w = fixture();
+    const copy = heldCopy(w);
+    const listing = copy.get("repo")?.facts.recentMerges as { value: number[] };
+    const full = listing.value;
+    listing.value = full.filter((pull) => pull !== 5);
+    const hub = signedHub(fromCopy(copy));
+    const followups = (receipt: TickReceipt) =>
+      outcome(receipt).actions.filter(([stage]) => stage === "followup");
+    try {
+      enroll(w, hub.server.url.origin, hub.fingerprint);
+      expect(followups(await tick(w))).toEqual([]);
+      listing.value = full;
+      expect(followups(await tick(w)).map(([, target]) => target)).toEqual([
+        "PR #5",
+      ]);
+    } finally {
+      await hub.server.stop(true);
+    }
   }, 120_000);
 
   it("lists the merges on the forge, and warns, when the copy's merge listing does not read", async () => {
@@ -487,6 +537,7 @@ describe("an enrolled tick's forge part", () => {
     expect(making(calls, ["--state merged"])).toHaveLength(1);
     const merges = hub.reads.findIndex(isMerges);
     expect(hub.bounds[merges]).toBe(0);
+    expect(hub.copyOnly).toEqual(hub.reads.map((_, at) => at === merges));
     expect(
       hub.bounds.filter(
         (_, at) => at !== merges && hub.reads[at]?.[0]?.kind === "pull",

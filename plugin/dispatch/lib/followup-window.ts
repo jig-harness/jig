@@ -3,7 +3,7 @@
  * look-back. Every host, with a hub or without, lists the pull requests
  * merged since the later of the follow-up stage's start (`followupSince`)
  * and `CLOSED_WORK_MS` before now, the hub's closed-work retention, so the
- * hub's copy of the recent merges always covers what a host asks it for.
+ * hub's copy of the recent merges can cover what a host asks it for.
  *
  * A merge this host has seen and still owes a follow-up stays in view past
  * the look-back: every merge a tick planned other than done (wanted and
@@ -13,9 +13,12 @@
  * kept reads, with its merge time; the next tick lists it beside the
  * window's merges and reads its markers on the forge. A merge leaves the
  * list once a tick plans it done and this host owes no answer on its
- * marker (`owesAnswer`), or once it leaves the repository's label scope
- * (under `only_labeled`), when the tick no longer reads it. So only a merge
- * no tick of this host saw within its first 7 days gets no follow-up.
+ * marker (`owesAnswer`), or once a tick sees it outside the repository's
+ * label scope (under `only_labeled`). A merge a tick did not see stays: a
+ * listing that misses one says nothing about its follow-up, and a checkout
+ * of the same repository with a later stage start does not look at it. So
+ * only a merge no tick of this host saw within its first 7 days gets no
+ * follow-up.
  *
  * A tick that finds no list (the first after an upgrade, or after the state
  * was lost) or cannot read it looks back to the stage's start, and keeps the
@@ -37,8 +40,6 @@ export interface FollowupWindow {
   start: string;
   /** The merges this host still owes a follow-up from before `start`, with their merge times. */
   owed: ReadonlyMap<number, string>;
-  /** Where a listing that holds the window and the owed merges starts. */
-  listFrom: string;
 }
 
 interface OwedList {
@@ -94,24 +95,18 @@ export function followupWindow(
   store: Pick<typeof pickupReads, "read"> = pickupReads,
 ): FollowupWindow {
   const kept = readOwed(slug, store);
-  if (kept === null) return { start: since, owed: new Map(), listFrom: since };
+  if (kept === null) return { start: since, owed: new Map() };
   const sinceMs = parseMs(since);
   const startMs = Math.max(sinceMs, nowMs - CLOSED_WORK_MS);
   const start = startMs === sinceMs ? since : isoFromMs(startMs);
   const owed = new Map<number, string>();
-  let earliest = startMs;
   for (const [pr, at] of Object.entries(kept.merges)) {
     const mergedMs = parseMs(at);
     // In the window anyway, or before the stage's start a person set.
     if (mergedMs >= startMs || mergedMs < sinceMs) continue;
     owed.set(Number(pr), at);
-    earliest = Math.min(earliest, mergedMs);
   }
-  return {
-    start,
-    owed,
-    listFrom: earliest === startMs ? start : isoFromMs(earliest),
-  };
+  return { start, owed };
 }
 
 /** Whether `pr` is one the window looks at: merged since its start, or owed from before it. */
@@ -145,24 +140,29 @@ function owesAnswer(pr: MarkedPr): boolean {
 }
 
 /**
- * Keep the merges of `slug` a tick planned other than done as its owed
- * list: `merged` the merges it read whole, `quiet` its report's quiet rows,
- * where a done follow-up is `followup-done`. A merge planned done stays owed
- * while this host still owes the answer on its marker (`owesAnswer`).
+ * Update the owed list of `slug` from what a tick saw: `merged` the merges it
+ * read whole, `quiet` its report's quiet rows, where a done follow-up is
+ * `followup-done`, and `outOfScope` the merges it listed outside the label
+ * scope. A merge planned other than done is owed; one planned done stays
+ * owed while this host still owes the answer on its marker (`owesAnswer`);
+ * one the tick did not see stays as it was.
  */
 export function keepOwedFollowups(
   slug: string,
   merged: readonly MarkedPr[],
   quiet: RepoReport["quiet"],
-  store: Pick<typeof pickupReads, "keep"> = pickupReads,
+  outOfScope: readonly number[] = [],
+  store: Pick<typeof pickupReads, "read" | "keep"> = pickupReads,
 ): void {
   const done = new Set(
     quiet.filter((q) => q.class === "followup-done").map((q) => q.target),
   );
-  const merges: Record<string, string> = {};
+  const merges = { ...readOwed(slug, store)?.merges };
+  for (const pr of outOfScope) delete merges[String(pr)];
   for (const pr of merged)
     if (!done.has(`PR #${pr.number}`) || owesAnswer(pr))
       merges[String(pr.number)] = pr.mergedAt;
+    else delete merges[String(pr.number)];
   try {
     store.keep(keyOf(slug), { v: 1, merges } satisfies OwedList);
   } catch (error) {

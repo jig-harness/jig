@@ -4,7 +4,7 @@
  * (`hub/core/trimming.ts`), and every dispatcher, with a hub or without,
  * looks back this far for merges that want a follow-up
  * (`dispatch/lib/followup-window.ts`). One constant, so the hub's copy of
- * the recent merges always covers the window a host asks it for.
+ * the recent merges can cover the window a host asks it for.
  */
 
 /** Seven days, in milliseconds. */

@@ -33,6 +33,7 @@
  * (`baseTipOid`) is not served either: the hub cannot read a branch, so a
  * reader that needs it reads it (`sources/pr-files.ts`).
  */
+import { parseMs } from "../../shared/time.ts";
 import { PULL_READ_INCOMPLETE } from "../../hub/core/world-operations.ts";
 import { isRecord } from "../../shared/guards.ts";
 import { failed, ok, type Outcome } from "../../shared/outcome.ts";
@@ -364,6 +365,14 @@ export function heldMerge(held: HubHeld, withLabels: boolean): Held<MergedPr> {
   if (withLabels && fact(held, "body") === undefined)
     return notHeld(number.value, "holds no body");
   const t = read.value;
+  if (!Number.isFinite(parseMs(t.mergedAt)))
+    return failed(
+      "malformed",
+      `the mergedAt of PR #${number.value} does not read`,
+    );
+  const body = fact(held, "body");
+  if (withLabels && body !== null && typeof body !== "string")
+    return failed("malformed", `the body of PR #${number.value} does not read`);
   return ok({
     number: number.value,
     url: t.url,
@@ -373,7 +382,7 @@ export function heldMerge(held: HubHeld, withLabels: boolean): Held<MergedPr> {
     createdAt: t.created,
     ...(labelled.value === null
       ? {}
-      : { labels: labelled.value, body: text(fact(held, "body")) ?? "" }),
+      : { labels: labelled.value, body: text(body) ?? "" }),
   });
 }
 

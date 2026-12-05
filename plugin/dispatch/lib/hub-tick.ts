@@ -21,6 +21,7 @@ import { log } from "../../shared/log.ts";
 import { currentMs, isoFromMs } from "../../shared/time.ts";
 import { stateRoot, type TickReceipt } from "../receipts.ts";
 import type { MachineConfig } from "./machine-config.ts";
+import type { TickBound } from "./sources/bounded.ts";
 
 const CALL_MS = 2_000;
 const TICK_MS = 10_000;
@@ -80,13 +81,15 @@ export interface HubTick {
    * copies. A failed call or exhausted read deadline returns null. The
    * `merges` part shares its round's deadline, but its failure is its own:
    * it holds no later read of the repository's other part and leaves the
-   * receipt's hub status alone.
+   * receipt's hub status alone, is answered from the copy alone (the hub
+   * reads nothing through for it) and ends with the tick's `bound`.
    */
   read(
     targets: readonly HubReadTarget[],
     notOlderThan: number,
     activeNotOlderThan?: number,
     part?: "merges",
+    bound?: TickBound,
   ): Promise<(HubHeld | null)[] | null>;
   report(): Promise<void>;
 }
@@ -320,6 +323,7 @@ export async function beginHubTick(
     notOlderThan: number,
     activeNotOlderThan?: number,
     part?: "merges",
+    bound?: TickBound,
   ): Promise<(HubHeld | null)[] | null> {
     const repository = targets[0]?.repository;
     if (
@@ -332,15 +336,26 @@ export async function beginHubTick(
     if (!hello.repositories.includes(repository))
       return targets.map(() => null);
     const began = performance.now();
-    const timeoutMs = roundTimeLeft(targets, repository, began);
-    if (timeoutMs <= 0) return null;
+    const timeoutMs = Math.min(
+      roundTimeLeft(targets, repository, began),
+      bound === undefined
+        ? Number.POSITIVE_INFINITY
+        : Math.floor(bound.deadline - currentMs()),
+    );
+    if (timeoutMs <= 0 || bound?.signal.aborted === true) return null;
     const answer = await callHub<unknown>(
       target,
       "read",
-      { targets, notOlderThan, activeNotOlderThan },
+      {
+        targets,
+        notOlderThan,
+        activeNotOlderThan,
+        ...(part === "merges" ? { copyOnly: true } : {}),
+      },
       {
         credential,
         timeoutMs,
+        ...(bound === undefined ? {} : { signal: bound.signal }),
         // The merges' failures hold only the merges' later reads.
         readRepository:
           part === undefined ? repository : `${repository}#${part}`,

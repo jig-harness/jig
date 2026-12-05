@@ -40,7 +40,6 @@ describe("the follow-up window", () => {
       expect(window).toEqual({
         start: at(30),
         owed: new Map(),
-        listFrom: at(30),
       });
     }
   });
@@ -55,7 +54,6 @@ describe("the follow-up window", () => {
     const window = followupWindow(SLUG, at(30), NOW, kept);
     expect(window.start).toBe(isoFromMs(NOW - CLOSED_WORK_MS));
     expect([...window.owed]).toEqual([[4, at(9)]]);
-    expect(window.listFrom).toBe(at(9));
     expect(inWindow(window, { number: 4, mergedAt: at(9) })).toBe(true);
     expect(inWindow(window, { number: 6, mergedAt: at(8) })).toBe(false);
     expect(inWindow(window, { number: 7, mergedAt: at(1) })).toBe(true);
@@ -64,7 +62,7 @@ describe("the follow-up window", () => {
   it("starts at the stage's start when that is later than the look-back's", () => {
     const kept = store({ [`followup:owed:${SLUG}`]: { v: 1, merges: {} } });
     const window = followupWindow(SLUG, at(2), NOW, kept);
-    expect(window).toEqual({ start: at(2), owed: new Map(), listFrom: at(2) });
+    expect(window).toEqual({ start: at(2), owed: new Map() });
   });
 
   it("keeps owed a merge planned done until its marker carries the answer, so another host never runs it again", () => {
@@ -103,6 +101,7 @@ describe("the follow-up window", () => {
         class: "followup-done" as const,
         why: "done",
       })),
+      [],
       kept,
     );
     expect(kept.values.get(`followup:owed:${SLUG}`)).toEqual({
@@ -150,6 +149,7 @@ describe("the follow-up window", () => {
         class: "followup-done" as const,
         why: "done",
       })),
+      [],
       kept,
     );
     expect(kept.values.get(`followup:owed:${SLUG}`)).toEqual({
@@ -183,6 +183,7 @@ describe("the follow-up window", () => {
         { target: "PR #5", class: "followup-done", why: "done" },
         { target: "PR #6", class: "followup-held", why: "a person's run" },
       ],
+      [],
       kept,
     );
     expect(kept.values.get(`followup:owed:${SLUG}`)).toEqual({
@@ -197,7 +198,7 @@ describe("the follow-up window", () => {
       throw new Error("database is locked");
     };
     try {
-      keepOwedFollowups(SLUG, [], [], { keep: broken });
+      keepOwedFollowups(SLUG, [], [], [], { read: () => null, keep: broken });
       expect(warn).toHaveBeenCalledTimes(1);
       for (const read of [broken, <T>() => ({ v: 1, merges: { x: 1 } }) as T])
         expect(followupWindow(SLUG, at(30), NOW, { read }).start).toBe(at(30));
@@ -207,5 +208,25 @@ describe("the follow-up window", () => {
     } finally {
       warn.mockRestore();
     }
+  });
+
+  it("keeps an owed merge a tick did not see, and lets one it saw outside the label scope go", () => {
+    const kept = store({
+      [`followup:owed:${SLUG}`]: {
+        v: 1,
+        merges: { "4": at(9), "5": at(8) },
+      },
+    });
+    keepOwedFollowups(
+      SLUG,
+      [{ number: 6, mergedAt: at(1), markers: [] }] as never,
+      [],
+      [5],
+      kept,
+    );
+    expect(kept.values.get(`followup:owed:${SLUG}`)).toEqual({
+      v: 1,
+      merges: { "4": at(9), "6": at(1) },
+    });
   });
 });

@@ -542,3 +542,32 @@ test("a GitHub issue of a repository in scope reads through, and one outside it 
     close();
   }
 });
+
+test("a copy-only read reads nothing through, for a target never confirmed or never held", async () => {
+  const { ports, context, close } = fixture();
+  try {
+    const at = await saveStalePull(ports, context);
+    const read = hostWorldReader(
+      ports,
+      upstream(async () => {
+        throw new Error("a copy-only read must not reach the forge");
+      }),
+    );
+    const answer = await read(context, host("a"), {
+      targets: [TARGET, { ...TARGET, pull: 2 }],
+      notOlderThan: at,
+      copyOnly: true,
+    });
+    expect(answer.ok && JSON.parse(answer.value.body)).toEqual({
+      targets: [expect.objectContaining({ target: "pull:1" }), null],
+    });
+    const garbled = await read(context, host("a"), {
+      targets: [TARGET],
+      notOlderThan: at,
+      copyOnly: "yes",
+    });
+    expect(garbled.ok && garbled.value.status).toBe(400);
+  } finally {
+    close();
+  }
+});

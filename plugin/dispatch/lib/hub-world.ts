@@ -41,6 +41,7 @@
  * logged as a warning, an expected gap at debug level. A failed read leaves
  * the other repositories' reads in flight and the receipt notes the failure.
  */
+import type { Held } from "./hub-forge-facts.ts";
 import { forgeBranchFile } from "../../shared/clone-file.ts";
 import { OVERLAY_RELPATH } from "../../shared/config-layers.ts";
 import { swallow } from "../../shared/errors.ts";
@@ -189,7 +190,11 @@ export function hubWorldView(
   own?: HubViewReads,
 ): WorldView {
   const repositories = new Map<string, Promise<HeldRepository | null>>();
-  const pulls = new Map<string, ReturnType<typeof startPulls>>();
+  const pulls = new Map<string, Promise<Held<Map<number, HubHeld>> | null>>();
+  const mergeCopies = new Map<
+    string,
+    Promise<Held<Map<number, HubHeld>> | null>
+  >();
   const lookup = (name: string) => {
     let read = repositories.get(name);
     if (read === undefined) {
@@ -212,39 +217,56 @@ export function hubWorldView(
     }
     return lookup(slug.toLowerCase());
   };
-  // The open pulls and the window's merges: one round, asked together. The
-  // window is the tick's own, counted from `tickMs`: one counted from the
+  /** The read `key` names in `held`, started by `start` where none is. */
+  function once<T>(
+    held: Map<string, Promise<T>>,
+    key: string,
+    start: () => Promise<T>,
+  ): Promise<T> {
+    let read = held.get(key);
+    if (read === undefined) {
+      read = start();
+      held.set(key, read);
+    }
+    return read;
+  }
+  const openCopies = (name: string) =>
+    once(pulls, name, async () => {
+      const repo = await repository(name);
+      return repo === null
+        ? null
+        : readHubPulls(hub, name, repo.held, currentMs());
+    });
+  // The window is the tick's own, counted from `tickMs`: one counted from the
   // time of asking would leave an owed merge at its edge unasked and unlisted.
-  async function startPulls(
-    name: string,
-    since: string | null,
-    tickMs: number,
-  ): Promise<HubCopies | null> {
-    const repo = await repository(name);
-    if (repo === null) return null;
-    const now = currentMs();
-    const [open, merges] = await Promise.all([
-      readHubPulls(hub, name, repo.held, now),
-      since === null
+  // Checkouts of one repository share its open pulls, and its merges only
+  // where their follow-up stages started together: each start names its own.
+  const windowMerges = (name: string, since: string, tickMs: number) =>
+    once(mergeCopies, `${name} ${since}`, async () => {
+      const repo = await repository(name);
+      return repo === null
         ? null
         : readHubMerges(
             hub,
             name,
             repo.held,
             followupWindow(repo.slug, since, tickMs),
-          ),
-    ]);
-    return { pulls: open, merges };
-  }
-  const pullCopies = (slug: string, since: string | null, tickMs: number) => {
+            own?.bound,
+          );
+    });
+  // The open pulls and the window's merges: one round, asked together.
+  async function pullCopies(
+    slug: string,
+    since: string | null,
+    tickMs: number,
+  ): Promise<HubCopies | null> {
     const name = slug.toLowerCase();
-    let read = pulls.get(name);
-    if (read === undefined) {
-      read = startPulls(name, since, tickMs);
-      pulls.set(name, read);
-    }
-    return read;
-  };
+    const [open, merges] = await Promise.all([
+      openCopies(name),
+      since === null ? null : windowMerges(name, since, tickMs),
+    ]);
+    return open === null ? null : { pulls: open, merges };
+  }
   return {
     async target(path) {
       const slug = slugOf(path);

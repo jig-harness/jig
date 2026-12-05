@@ -321,6 +321,9 @@ describe("a merged pull request from the hub's copy", () => {
     expect(code(merge({}, ["body"]), false)).toBe("served");
     expect(code(merge({ labels: "drive" }))).toBe("malformed");
     expect(code(merge({ title: 7 }))).toBe("malformed");
+    expect(code(merge({ mergedAt: "yesterday" }))).toBe("malformed");
+    expect(code(merge({ body: 7 }))).toBe("malformed");
+    expect(code(merge({ body: 7 }), false)).toBe("served");
     // A read the hub held at its fixed limits is not the whole pull request.
     expect(code(merge({ pullReadIncomplete: "too many comments" }))).toBe(
       "not-held",

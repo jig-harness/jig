@@ -474,7 +474,7 @@ the file modes are not.
 | Admitted delivery ids | 7 days | Longer than GitHub keeps a delivery for redelivery (3 days) and Linear retries one, so a late duplicate is still recognized |
 | A delivery's body | Until it is applied, then 24 hours, subject to a 100 MiB per-repository body budget | Long enough to read back when an apply is questioned without letting one repository exhaust its partition; a new body that would exceed the budget is admitted by id but not retained and is marked for authoritative re-read. A delivery not yet applied, kept body or none, keeps its rows, and a delivery's row stays as long as its body |
 | Bodies and validators of conditional reads | 24 hours since last use, as the drive's read cache keeps them | A validator older than that rarely matches |
-| World-view facts of closed work | 7 days after the work closed | The dashboard's recent-closed view, and the 7 days every host looks back for merges that want a follow-up, so the copy covers that look-back |
+| World-view facts of closed work | 7 days after the work closed | The dashboard's recent-closed view, and the 7 days every host looks back for merges that want a follow-up, so the copy's listing can cover that look-back |
 | Host tick receipts | 7 days after the hub accepted them | The dashboard's recent receipts and a full week of acceptance measurements |
 | Copies of host records, correspondence and comment text included | 30 days after their work closed; a retired incarnation's rows 7 days after its host's next incarnation first reports | As long as a dashboard shows closed work |
 | The cost ledger (hourly totals) | 35 days | Five weekly comparisons of the hub's spend ([What it spends](#what-it-spends-and-how-that-is-checked)) |
@@ -665,8 +665,10 @@ hub's identity key ([Reaching the hub](#reaching-the-hub-only-the-webhook-path-i
   a bound has expired regardless (the hub was down, a re-validation is
   late), the hub tries to refresh it within the read's time budget. A
   target already being refreshed or still stale when the refresh budget
-  expires returns the held copy with a failure entry. A host may cause
-  at most 30 read-throughs a minute. The host decides whether to use the
+  expires returns the held copy with a failure entry. A read
+  marked `copyOnly` is answered from the copy alone, whatever its age and
+  for a target the copy never confirmed or does not hold: nothing is read
+  through. A host may cause at most 30 read-throughs a minute. The host decides whether to use the
   held copy based on its confirmation time. When the hub's own budget is
   spent it says so with the time it resets, and the host reads for itself
   only within its share. A target no event feed covers (a tracker whose
@@ -1527,12 +1529,14 @@ external monitor for the stopped-host notice.
    their follow-up markers it reads through the hub: every host, with a
    hub or without, looks back 7 days for merges, the closed-work
    retention (one constant), so the copy's merge listing, kept with each
-   merge's time and the retention's start it covers, always covers the
-   window, and the sweep re-reads every pull request the copy holds that
+   merge's time and the retention's start it covers, covers the window
+   unless the copy was read after the tick's window began or the window
+   reaches back further (the first tick after an upgrade), where the
+   merges are listed on the forge. The listing is as current as the
+   repository's last read: a merge whose event was lost is planned once a
+   later read names it, inside the 7 days. The sweep re-reads every pull request the copy holds that
    is open or merged, so a merge's copy stays inside its bound. The tick
-   asks for the window's merges in the open pull requests' round, under
-   the same deadline, with no bound, so the hub answers from its copy and
-   no merge spends the host's read-throughs, and checks the bound itself; a
+   asks for the window's merges in the open pull requests' round, under the same deadline, from the copy alone (`copyOnly`), in pages of 10 and within the tick's own bound, so no merge spends the host's read-throughs, and checks the bound itself; a
    merges read that fails or runs out of time sends only the merges to the
    forge, and leaves the open pull requests' reads and the receipt's hub
    status alone. A merge from

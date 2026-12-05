@@ -328,6 +328,7 @@ export function signedHub(answer: ReadAnswer, repositories = [SLUG]) {
   const requests: string[] = [];
   const reads: ReadTarget[][] = [];
   const bounds: number[] = [];
+  const copyOnly: boolean[] = [];
   const signed = (request: Request, status: number, value: unknown) => {
     const body = JSON.stringify(value);
     const nonce = request.headers.get(NONCE_HEADER) ?? "";
@@ -360,9 +361,11 @@ export function signedHub(answer: ReadAnswer, repositories = [SLUG]) {
         const body = (await request.json()) as {
           targets: ReadTarget[];
           notOlderThan: number;
+          copyOnly?: boolean;
         };
         reads.push(body.targets);
         bounds.push(body.notOlderThan);
+        copyOnly.push(body.copyOnly === true);
         const targets = await answer(body.targets);
         return targets === null
           ? signed(request, 503, {
@@ -379,5 +382,5 @@ export function signedHub(answer: ReadAnswer, repositories = [SLUG]) {
       });
     },
   });
-  return { server, fingerprint, requests, reads, bounds };
+  return { server, fingerprint, requests, reads, bounds, copyOnly };
 }

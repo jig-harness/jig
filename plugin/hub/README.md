@@ -93,14 +93,15 @@ merged (a merge is held only within the closed-work retention; one closed
 without a merge, which no host reads, is not read again), so its copy stays
 inside the 75-minute bound. Each such re-read is the pull request's row
 above, every request conditional: about 6 requests a merge an hour, answered `304 Not Modified` while nothing moved, and no GraphQL point
-unless a resource moved.
+unless a resource moved, the copy holds no thread inventory yet, or it
+holds the last read as incomplete.
 
 An enrolled dispatcher's tick reads through the hub which repository each
 checkout is and the forge's part of its observe phase for the open pull
 requests: their drive ledgers, and what the pickup arms, adoption and work
 links read of them. Each repository uses one read for its facts, then, in
 one round, one per page of up to 50 open pull requests and, where it reads
-follow-ups, one per page of up to 50 of its window's merges. The tick
+follow-ups, one per page of up to 10 of its window's merges. The tick
 allows up to two seconds per call and four seconds for these reads
 together: a round's pages are sent together and share its deadline. It asks for both pull
 request freshness bounds in each page (10 minutes for one whose drive may
@@ -115,10 +116,14 @@ private reads as a contributor outside the organization), so the copy's
 association never decides that a comment, a drive ledger among them, is
 untrusted. Its merges and their follow-up markers it reads from the copy
 too. Every dispatcher looks back 7 days for merges, the same period the hub
-keeps closed work, so its window starts no earlier than `mergesSince`: each
+keeps closed work, so its window starts no earlier than `mergesSince` unless the copy was
+read after the tick's window began. The listing is as current as the
+repository's last read, at most its 75-minute bound old: a merge whose
+event was lost is missing from it until a later read, and the hub tick
+plans it then, where a direct tick plans it at once. Each
 listed merge merged since the window's start, by `recentMergeTimes`, is
-asked in the open pull requests' round with no bound (`notOlderThan` 0),
-so the hub answers from its copy and never reads a merge through, and
+asked in the open pull requests' round from the copy alone (`copyOnly`,
+`notOlderThan` 0), so the hub never reads a merge through, and
 used only when its copy was confirmed within the 75-minute bound, which
 the sweep keeps it inside. It is served without its update time, so no
 marker reading the host kept is paired with it, its comments as for an
