@@ -504,32 +504,23 @@ The issue was filed unassigned; never assign it in the creation itself or
 by hand right after it. On a tracker whose history leaves out changes made
 just after an issue's creation (the [creation window](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md#creation-window); Linear: its first three minutes), the
 dispatcher never sees who made such an assignment and never starts the
-item. Hand the issue (with sub-issues, the one to start, usually the
-parent) over with the command for its taker, in the foreground and with
-the command tool's timeout above four minutes: each waits until that window
-has passed (up to about three minutes after the filing), then writes.
+item. Start the issue (with sub-issues, usually the parent) with the
+tracker command from the repository root. The tracker credential must
+belong to a person allowed to start work in that repository. Run it in the
+foreground and allow up to six minutes for the creation window and tracker
+requests.
 
-- **The factory identity**: `jig send pickup@<owner>/<name>#<KEY> assign`
-  (`<owner>/<name>` is this repository). It also moves the item into a
-  dispatch state the tick reads.
-- **A served person**:
+```bash
+bun "${CLAUDE_SKILL_DIR}/../do-item/scripts/tracker.ts" start "<KEY>" --to "<served tracker identity>"
+bun "${CLAUDE_SKILL_DIR}/../do-item/scripts/tracker.ts" start "<KEY>" --to factory
+```
 
-  ```bash
-  bun "${CLAUDE_SKILL_DIR}/scripts/hand-off.ts" "<KEY>" --to "<their tracker identity>"
-  ```
-
-  It prints JSON: exit `0` with `confirmedAt` (the time the tracker's history confirmed the
-  assignment with a trusted assigner, or `null` when the issue was already
-  assigned and its history shows it); exit `3` when the issue was not handed over, with `reason`,
-  `earliest` (the earliest time to run it again, when it waits on that) and
-  `remedy`; exit `2` a malformed command line.
-
-Neither changes an existing assignment. When the session cannot wait (it
-ends, or the write fails), do not report the issue as handed over: put the
-command, and the earliest time it may run, in the report so a person or the
-next session finishes it. For an issue already assigned whose history does
-not show the assignment, report the remedy as printed: unassign it on the
-tracker, then assign it again after the window.
+The command puts the issue in a dispatch state and confirms the assignee
+and who assigned it from tracker history. Use the result for that key in
+the filing report. If the command refuses or fails, report its reason and
+any writes it says it made. When the result names an earliest retry time,
+include the command and that time so the next session can finish the
+hand-off. The command preserves an existing assignment.
 
 ### 13. Report
 
@@ -544,8 +535,8 @@ tracker, then assign it again after the window.
 - Parent: <key, or none> · Sub-issues: <keys, or none>
 - Relations: <KEY blocks …, related …, or none>
 - Footprint: <paths and areas recorded, or none (filed from a description)>
-- Hand-off: <assigned to <identity> at <time>; the dispatcher sees it from its next tick after then | not handed over: <reason>; run `<command>` at or after <earliest time> | none asked>
-- Next: `/jig:do-item <KEY>` (or the first child to pick up)
+- Hand-off: <ready for pickup by <identity>; assignment by <assigner> confirmed | not handed over: <reason>; run `<command>` at or after <earliest time> | none asked>
+- Next: dispatcher pickup if handed over, or `/jig:do-item <KEY>` (or its first child) for a manual pickup
 ```
 
 ## Plan an existing issue
