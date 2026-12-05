@@ -227,6 +227,10 @@ const takeChangeHoldImpl = implement(
       .select({
         all: sql<number>`count(*)`,
         watch: sql<number>`coalesce(sum(${changeHolds.kind} = 'watch'), 0)`,
+        allFree: sql<number | null>`min(${changeHolds.untilAt})`,
+        watchFree: sql<
+          number | null
+        >`min(case when ${changeHolds.kind} = 'watch' then ${changeHolds.untilAt} end)`,
       })
       .from(changeHolds)
       .where(
@@ -243,10 +247,27 @@ const takeChangeHoldImpl = implement(
       statements: [held, take],
       // A change runs in one immediate transaction: no other call counts between.
       run: () => {
-        const live = held.get() ?? { all: 0, watch: 0 };
+        const live = held.get() ?? {
+          all: 0,
+          watch: 0,
+          allFree: null,
+          watchFree: null,
+        };
         const room =
           live.all < cap && (kind === "host" || live.watch < watchCap);
-        return { taken: room && take.all().length > 0 };
+        const taken = room && take.all().length > 0;
+        if (taken) return { taken, freeAt: null };
+        // The call can go out once every cap it fills has cleared: the
+        // host's whole share, and for a watch call the watch credential's
+        // own — the later of the earliest ends, since both must clear.
+        const clears = [
+          live.all >= cap ? live.allFree : null,
+          kind === "watch" && live.watch >= watchCap ? live.watchFree : null,
+        ].filter((at): at is number => at !== null);
+        return {
+          taken,
+          freeAt: clears.length === 0 ? null : Math.max(...clears),
+        };
       },
     });
   },

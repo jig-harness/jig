@@ -20,11 +20,11 @@
  * call the hub fails costs at most one `--interval` from when it was sent,
  * and a hub that hangs at most the call's deadline — which carries the
  * hold the call asks for, so it is not bounded by the interval — then a
- * poll; the
- * probe then waits as without a hub for a minute before asking the hub
- * again. Every call, its slack included, ends by the deadline's final
- * margin, so the final evaluation a wait owes still starts before
- * `--timeout`, and no held call is sent sooner than a second after the one
+ * poll. The probe then waits as without a hub for at least a minute
+ * before asking the hub again, honoring any longer retry time. Every
+ * call, its slack included, ends by the deadline's final margin, so
+ * an evaluation the quota allows can still start before `--timeout`.
+ * No held call is sent sooner than a second after the one
  * before. The quota policy is re-read after each sleep and immediately
  * before each poll, as `StatusPollPacing.wait` does, so a balance exhausted
  * by another process during the held calls still defers the poll. Each wait
@@ -34,7 +34,8 @@
  * the hub.
  */
 import { type Clock, systemClock } from "../../../../../shared/clock.ts";
-import type { Outcome } from "../../../../../shared/outcome.ts";
+import type { Failure, Outcome } from "../../../../../shared/outcome.ts";
+import { outboundOf } from "../../../../../shared/outbound/failure.ts";
 import { isoFromMs } from "../../../../../shared/time.ts";
 import type { ChangeKind } from "../../../../../hub/core/change-kinds.ts";
 import { countDrivePollsSaved } from "../../../../../hub/host/drive-polls.ts";
@@ -124,7 +125,7 @@ export class HubWait {
     if (timeoutMs < 1) return;
     const answer = await this.deps.watch(null, 0, timeoutMs);
     if (answer.ok) this.cursor = answer.value.cursor;
-    else this.rest(answer.failure.code, answer.failure.reason);
+    else this.rest(answer.failure);
   }
 
   /** The kinds the feed said moved before this poll, once; null for a poll the feed did not ask for. */
@@ -160,20 +161,20 @@ export class HubWait {
     if (this.cursor === null || started < this.restUntil)
       return this.pacing.wait(signal, deadline, undefined, maximumMs);
     const ceiling = Math.max(this.baseMs, maximumMs ?? this.ceilingMs);
-    let lastAt = margin;
+    const ceilingAt = started + ceiling;
     for (;;) {
       // The quota policy is re-read here and after each sleep below, as
       // `StatusPollPacing.wait` does, so a balance exhausted by another
       // process during the held calls still defers this wait's poll.
-      lastAt = Math.min(
-        this.pacing.earliestPoll(started, started + ceiling),
-        margin,
-      );
+      const lastAt = this.pacing.pollWakeAt(started, ceilingAt, deadline);
       await this.sleepUntil(
         Math.min(this.lastCallAt + CALL_SPACING_MS, lastAt),
       );
       const now = this.deps.now();
-      if (now >= lastAt) break;
+      if (now >= lastAt) {
+        await this.sleepToPoll(started, ceilingAt, deadline);
+        break;
+      }
       // The call, its slack included, ends by the final margin, so a hub
       // that hangs or answers late still leaves the deadline's final
       // evaluation its time. Its deadline carries the hold it asks for
@@ -187,21 +188,21 @@ export class HubWait {
         timeoutMs - CALL_SLACK_MS,
       );
       if (holdMs < MIN_HOLD_MS) {
-        await this.sleepToPoll(started, started + ceiling, margin);
+        await this.sleepToPoll(started, ceilingAt, deadline);
         break;
       }
       this.lastCallAt = now;
       const answer = await this.deps.watch(this.cursor, holdMs, timeoutMs);
       if (!answer.ok) {
-        this.rest(answer.failure.code, answer.failure.reason);
+        this.rest(answer.failure);
         // A failed call costs at most one interval from when it was sent.
-        await this.sleepToPoll(started, now + this.baseMs, margin);
+        await this.sleepToPoll(started, now + this.baseMs, deadline);
         break;
       }
       this.cursor = answer.value.cursor;
       if (answer.value.moved.length > 0) {
         // A wake polls no sooner than one interval after the last poll.
-        await this.sleepToPoll(started, started + this.baseMs, margin);
+        await this.sleepToPoll(started, started + this.baseMs, deadline);
         this.moved = answer.value.moved;
         break;
       }
@@ -218,10 +219,10 @@ export class HubWait {
   private async sleepToPoll(
     started: number,
     pollAt: number,
-    margin: number,
+    deadline: number,
   ): Promise<void> {
     for (;;) {
-      const at = Math.min(this.pacing.earliestPoll(started, pollAt), margin);
+      const at = this.pacing.pollWakeAt(started, pollAt, deadline);
       if (at <= this.deps.now()) return;
       await this.sleepUntil(at);
     }
@@ -232,11 +233,17 @@ export class HubWait {
     if (at > now) await this.deps.sleep(at - now);
   }
 
-  private rest(code: string, reason: string): void {
+  private rest(failure: Failure): void {
+    const now = this.deps.now();
+    const outbound = outboundOf(failure);
     this.cursor = null;
-    this.restUntil = this.deps.now() + HUB_RETRY_MS;
+    this.restUntil = Math.max(
+      now + HUB_RETRY_MS,
+      outbound?.until ?? 0,
+      now + (outbound?.retryAfterMs ?? 0),
+    );
     this.deps.note(
-      `the hub's change feed did not answer (${code}: ${reason}); polling as without a hub for ${HUB_RETRY_MS / 1000}s`,
+      `the hub's change feed did not answer (${failure.code}: ${failure.reason}); polling as without a hub for ${Math.ceil((this.restUntil - now) / 1000)}s`,
     );
   }
 
