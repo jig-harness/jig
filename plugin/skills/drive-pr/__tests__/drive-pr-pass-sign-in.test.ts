@@ -37,9 +37,16 @@ const CONFLICTING: Fixture = {
 /**
  * A stand-in `claude` whose sign-in is refused: it records the vendor's
  * authentication error under the session id it was given, as Claude Code
- * does before its first call fails, and exits 1.
+ * does before its first call fails, and exits 1. With `afterWork` it first
+ * records a model turn; with `pastWork` that turn is timestamped an hour
+ * before the pass was spawned, as a deliberately resumed session's earlier
+ * invocation would be.
  */
-function refusedClaude(dir: string, afterWork = false): string {
+function refusedClaude(
+  dir: string,
+  afterWork = false,
+  pastWork = false,
+): string {
   const stub = join(dir, "claude");
   writeFakeProgram(
     stub,
@@ -54,7 +61,11 @@ function refusedClaude(dir: string, afterWork = false): string {
       "const lines = [];",
       ...(afterWork
         ? [
-            "lines.push(JSON.stringify({ type: 'assistant', cwd: process.cwd(), timestamp: new Date().toISOString(), sessionId: sid, message: { role: 'assistant', content: [{ type: 'text', text: 'Merging the base.' }] } }));",
+            `lines.push(JSON.stringify({ type: 'assistant', cwd: process.cwd(), timestamp: ${
+              pastWork
+                ? "new Date(Date.now() - 3_600_000).toISOString()"
+                : "new Date().toISOString()"
+            }, sessionId: sid, message: { role: 'assistant', content: [{ type: 'text', text: 'Merging the base.' }] } }));`,
           ]
         : []),
       "const record = {",
@@ -87,6 +98,7 @@ async function driveRefused(
   fixture: Fixture | Drive,
   env: Record<string, string> = {},
   afterWork = false,
+  pastWork = false,
 ): Promise<{ stderr: string; exitCode: number } & Drive> {
   const { dir, stateDir } =
     "dir" in fixture ? fixture : writeFixture(fixture, scratchClean.dir);
@@ -100,7 +112,7 @@ async function driveRefused(
       "--max-rounds",
       "2",
       "--",
-      refusedClaude(dir, afterWork),
+      refusedClaude(dir, afterWork, pastWork),
       "--pr-999",
     ],
     scratchClean.dir,
@@ -179,6 +191,44 @@ describe("a pass refused its account's sign-in", () => {
     expect(stderr).not.toContain("not charged to the repair budget");
     const saved = readState(stateDir, "999") as { quotaPark: unknown };
     expect(saved.quotaPark).toBeNull();
+  });
+
+  it("leaves a provider's credential refused after a review pass's first model turn an ordinary failed pass, not a sign-in park", async () => {
+    const { stderr, exitCode, stateDir } = await driveRefused(
+      { threads: [{ id: "PRRT_a", path: "a.ts", bot: true }] },
+      { JIG_PROVIDER_IDENTITY: "provider:example:0123456789ab" },
+      true,
+    );
+    expectSpawnExit({ exitCode, stdout: null, stderr }, 1);
+    expect(stderr).toContain("pass failed on round 1");
+    expect(stderr).not.toContain("refused its account's sign-in");
+    const saved = readState(stateDir, "999") as { quotaPark: unknown };
+    expect(saved.quotaPark).toBeNull();
+  });
+
+  it("parks a pass refused at its startup whose resumed session carries the earlier invocation's turns", async () => {
+    // The work turn the stub records is timestamped an hour before the
+    // pass was spawned, as the transcript of a deliberately resumed
+    // session holds the earlier invocation's turns: it must not read as
+    // this pass's work, or the startup refusal is charged as an
+    // after-work failure.
+    const { stderr, exitCode, stateDir } = await driveRefused(
+      CONFLICTING,
+      { DRIVE_PR_CONFLICT_REPAIR_ROUNDS: "1" },
+      true,
+      true,
+    );
+    expectSpawnExit({ exitCode, stdout: null, stderr }, QUOTA_PARKED_EXIT);
+    expect(stderr).toContain(
+      "the conflict-resolve pass was refused its account's sign-in.",
+    );
+    expect(stderr).toContain(
+      "The pass did no work, so it is not charged to the repair budget.",
+    );
+    const saved = readState(stateDir, "999") as {
+      quotaPark: { window: string };
+    };
+    expect(saved.quotaPark.window).toBe("unauthorized");
   });
 
   it("parks a review pass's drive the same way", async () => {

@@ -556,10 +556,16 @@ export const TERMINAL_STATES: Readonly<
     meaning:
       "A pass hit an agent subscription's usage limit that does not reset soon, or its account's sign-in was refused. Re-arm after the reset or once the account is signed in again, or from a session that bills another account. `drive.ts` also exits `16` when it refuses such a re-arm while the limit holds, from a session that bills the same account or one it cannot tell.",
     report: {
-      stop: "stopped on a usage limit",
+      // The stop's text, cause and next step are the usage-limit park's, the
+      // common case; a park whose window is `unauthorized` (a refused sign-in
+      // or credential) is reported conditionally on that window —
+      // `driver/stop-text.ts` names the sign-in instead of a reset, and
+      // `driver/closing-report.ts` records cause `needs-person` with a
+      // sign-in step for a person, never this row's wait for the reset.
+      stop: "stopped on a usage limit, or on the account's refused sign-in",
       cause: "usage-limit",
       next: {
-        step: "The line re-arms the drive after the limit resets, or on an account the limit does not hold.",
+        step: "The line re-arms the drive after the limit resets, or on an account the limit does not hold; a refused sign-in is lifted by signing the account in again.",
         owner: "line",
       },
     },

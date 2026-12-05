@@ -50,7 +50,7 @@ import {
   type PreparedSpawn,
   type QuotaAdapter,
   type QuotaBlock,
-  readBoundedTail,
+  readBoundedTailInfo,
   reportTruncatedScan,
   scanBudgetExceeded,
 } from "./types.ts";
@@ -74,6 +74,7 @@ import {
   isWorkLine,
   markStartup,
   signInBlockOf,
+  workLineOfThisPass,
 } from "./sign-in.ts";
 
 // The measured notice (this file's header comment) is a SELF-CONTAINED text
@@ -870,8 +871,11 @@ export const claudeAdapter: QuotaAdapter = {
         continue;
       }
       let body: string;
+      let tailFromStart: boolean;
       try {
-        body = readBoundedTail(path);
+        const tail = readBoundedTailInfo(path);
+        body = tail.text;
+        tailFromStart = tail.fromStart;
       } catch {
         if (lookup.own.has(path)) ownReadFailed = true;
         continue;
@@ -881,9 +885,16 @@ export const claudeAdapter: QuotaAdapter = {
       if (!mayHoldWall(body)) continue;
 
       // A refused sign-in counts only before the pass's first model turn.
-      let worked = afterStartup(path);
+      // Two reads of the transcript cannot establish "before": a tail that
+      // begins mid-file (`readBoundedTailInfo`'s cap) cannot show the turns
+      // the beginning held, and a deliberately resumed session's file
+      // carries the earlier invocation's turns before this pass's spawn
+      // (`workLineOfThisPass` names which turns count). Both read as after
+      // the startup — the direction that never releases a repair pass
+      // uncharged, or skips its settleMerge, on evidence it cannot see.
+      let worked = afterStartup(path) || !tailFromStart;
       for (const line of body.split("\n")) {
-        worked ||= isWorkLine(line);
+        worked ||= isWorkLine(line) && workLineOfThisPass(line, sinceFloorMs);
         if (!mayHoldWall(line)) continue;
         let record: Record<string, unknown>;
         try {
@@ -957,7 +968,7 @@ export const claudeAdapter: QuotaAdapter = {
         bestAt = ts;
         bestPath = path;
         best = markStartup(
-          providerBlockOf(record, ts, path, claudeVendor, provider) ??
+          providerBlockOf(record, ts, path, claudeVendor, provider, !worked) ??
             (worked ? null : signInBlockOf(record, ts, path, claudeVendor)) ??
             blockOf(record, ts, path),
           worked,

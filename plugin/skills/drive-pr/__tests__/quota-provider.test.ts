@@ -8,12 +8,12 @@
  */
 import { afterEach, describe, expect, test } from "bun:test";
 import {
-  copyFileSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
   rmSync,
   utimesSync,
+  writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -25,7 +25,11 @@ import {
   onProviderAccount,
   providerBlockOf,
 } from "../scripts/lib/quota/provider.ts";
-import { afterStartup, signInBlockOf } from "../scripts/lib/quota/sign-in.ts";
+import {
+  afterStartup,
+  signInBlockOf,
+  workLineOfThisPass,
+} from "../scripts/lib/quota/sign-in.ts";
 import { parseMs } from "../../../shared/time.ts";
 
 const FIXTURES = resolve(
@@ -34,6 +38,21 @@ const FIXTURES = resolve(
 );
 const CLAUDE = resolve(import.meta.dir, "../scripts/lib/quota/claude.ts");
 const SEEN = parseMs("2026-11-29T09:00:05.000Z");
+/** The session every fixture record carries, the id an exact resume binds to. */
+const SESSION = "0b6d8f2e-1c3a-4e5f-9a7b-2d4c6e8f0a1b";
+
+/** A work line carrying no timestamp field, as a torn or foreign-shaped record could. */
+function workLineWithoutTimestamp(): string {
+  return JSON.stringify({
+    type: "assistant",
+    cwd: "/work/tree",
+    sessionId: SESSION,
+    message: {
+      role: "assistant",
+      content: [{ type: "text", text: "A turn." }],
+    },
+  });
+}
 
 const roots: string[] = [];
 afterEach(() => {
@@ -46,14 +65,18 @@ function record(name: string): Record<string, unknown> {
   return JSON.parse(lines.at(-1) as string) as Record<string, unknown>;
 }
 
-/** What the Claude reader finds in `fixture`, run in a child with `env`. */
-function detect(fixture: string, env: Record<string, string>): unknown {
+/** What the Claude reader finds in a transcript this test writes, run in a child with `env`, correlated to the exact session `correlation` names when it names one. */
+function detectWritten(
+  content: string,
+  env: Record<string, string>,
+  correlation?: string,
+): unknown {
   const root = mkdtempSync(join(tmpdir(), "quota-provider-"));
   roots.push(root);
   const project = join(root, "projects", "work-tree");
   mkdirSync(project, { recursive: true });
   const file = join(project, "0b6d8f2e-1c3a-4e5f-9a7b-2d4c6e8f0a1b.jsonl");
-  copyFileSync(join(FIXTURES, fixture), file);
+  writeFileSync(file, content);
   const written = (SEEN + 1_000) / 1_000;
   utimesSync(file, written, written);
   const script = `
@@ -62,6 +85,11 @@ function detect(fixture: string, env: Record<string, string>): unknown {
       cwd: "/work/tree",
       since: Temporal.Instant.from("2026-11-29T09:00:00Z"),
       now: Temporal.Instant.from("2026-11-29T09:01:00Z"),
+      ${
+        correlation === undefined
+          ? ""
+          : `correlation: { vendor: "claude", sessionId: ${JSON.stringify(correlation)} },`
+      }
     });
     console.log(JSON.stringify(block === null ? null : { ...block, resetAt: block.resetAt?.toString() ?? null, observedAt: block.observedAt.toString() }));
   `;
@@ -84,6 +112,19 @@ function detect(fixture: string, env: Record<string, string>): unknown {
   });
   expectSpawnExit(result, 0);
   return JSON.parse(result.stdout.toString());
+}
+
+/** What the Claude reader finds in `fixture`, run in a child with `env`. */
+function detect(
+  fixture: string,
+  env: Record<string, string>,
+  correlation?: string,
+): unknown {
+  return detectWritten(
+    readFileSync(join(FIXTURES, fixture), "utf8"),
+    env,
+    correlation,
+  );
 }
 
 const PROVIDER = { JIG_PROVIDER_IDENTITY: "provider:example:0123456789ab" };
@@ -161,15 +202,69 @@ describe("on a subscription account", () => {
       detect("claude-code-transcript-sign-in-after-work.jsonl", {}),
     ).toBeNull();
   });
+
+  test("a resumed session's earlier turns do not end this pass's startup", () => {
+    // The transcript an explicit `--resume <id>` pass appends to carries
+    // the earlier invocation's turns before this pass's spawn; a refusal
+    // this pass met before its own first turn still parks, because those
+    // turns are not this pass's work.
+    expect(
+      detect("claude-code-transcript-sign-in-resumed.jsonl", {}, SESSION),
+    ).toMatchObject({ window: "unauthorized", atStartup: true });
+  });
+
+  test("a transcript whose beginning the bounded tail omitted reads as after the startup", () => {
+    // A transcript larger than the tail cap shows only its end: the work
+    // turn at its beginning is invisible, so absence of earlier work is
+    // not established and a later refusal is an ordinary failed pass, not
+    // a startup park that releases the repair uncharged.
+    const work = JSON.stringify({
+      type: "assistant",
+      cwd: "/work/tree",
+      sessionId: SESSION,
+      timestamp: "2026-11-29T09:00:01.000Z",
+      message: {
+        id: "msg_1",
+        role: "assistant",
+        content: [{ type: "text", text: "Work before the refusal." }],
+      },
+    });
+    const filler = JSON.stringify({
+      type: "user",
+      cwd: "/work/tree",
+      sessionId: SESSION,
+      timestamp: "2026-11-29T09:00:02.000Z",
+      message: { role: "user", content: "x".repeat(9 * 1024 * 1024) },
+    });
+    const refusal = readFileSync(
+      join(FIXTURES, "claude-code-transcript-sign-in.jsonl"),
+      "utf8",
+    )
+      .trim()
+      .split("\n")
+      .at(-1);
+    expect(detectWritten(`${work}\n${filler}\n${refusal}\n`, {})).toBeNull();
+  });
+
+  test("a work line whose timestamp cannot be read counts as work, never as the startup", () => {
+    expect(workLineOfThisPass(workLineWithoutTimestamp(), 0)).toBe(true);
+    expect(
+      workLineOfThisPass(workLineWithoutTimestamp(), Number.MAX_SAFE_INTEGER),
+    ).toBe(true);
+  });
 });
 
-test("a provider's refused credential says whether it came before the pass's first model turn", () => {
+test("a provider's refused credential parks only before the pass's first model turn", () => {
   expect(
     detect("claude-code-transcript-sign-in.jsonl", PROVIDER),
   ).toMatchObject({ window: "unauthorized", atStartup: true });
+  // After the first model turn the pass may have changed the tree, so the
+  // refusal is an ordinary failed pass whose stop settles what it left —
+  // no block at all, exactly as a subscription account's later refusal
+  // reads, not a block the review path would still park on.
   expect(
     detect("claude-code-transcript-sign-in-after-work.jsonl", PROVIDER),
-  ).toMatchObject({ window: "unauthorized", atStartup: false });
+  ).toBeNull();
 });
 
 describe("a refused sign-in", () => {
@@ -225,4 +320,15 @@ test("the provider reading is off unless the dispatcher declared a provider acco
   ).toMatchObject({
     window: "unauthorized",
   });
+  // A usage refusal stays a wall after the pass's first model turn; a
+  // refused credential does not, on either reading of the same record.
+  expect(
+    providerBlockOf(unauthorized, SEEN, "t", "claude", true, false),
+  ).toBeNull();
+  expect(isWallRecord(unauthorized, true, false)).toBe(false);
+  expect(isWallRecord(unauthorized, true)).toBe(true);
+  expect(
+    providerBlockOf(refusal, SEEN, "t", "claude", true, false),
+  ).not.toBeNull();
+  expect(isWallRecord(refusal, true, false)).toBe(true);
 });

@@ -601,10 +601,20 @@ export function gitCleanEnv(): Record<string, string> {
     // one>" (measured on the `drive.ts loop control` `set-ci-hold` fixtures
     // specifically, the same shape as the `DRIVE_PR_SESSION` measurement
     // above).
+    //
+    // `JIG_PROVIDER_IDENTITY` is the fourth, same shape: a driver spawned on
+    // a provider account exports it into its pass, and a suite run from
+    // inside that pass inherits the REAL account's identity — so every
+    // subscription-account scenario in the quota tests reads as a provider
+    // one and fails (measured on `drive-pr-pass-sign-in.test.ts`'s
+    // conflict-park fixture, which parked as the provider account's refused
+    // credential instead of the subscription sign-in it stages). Every test
+    // that wants one sets it EXPLICITLY in its own `env`, which still wins.
     if (
       k.startsWith("GIT_") ||
       k.startsWith("DRIVE_PR_") ||
       k === "CLAUDE_PID" ||
+      k === "JIG_PROVIDER_IDENTITY" ||
       v === undefined
     ) {
       continue;

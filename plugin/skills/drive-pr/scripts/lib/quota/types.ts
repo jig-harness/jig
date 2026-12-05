@@ -569,10 +569,31 @@ export function readFullySync(
   return filled;
 }
 
+/** A bounded tail read: its text, and whether the read reached the file's first byte. */
+export interface BoundedTailRead {
+  text: string;
+  /**
+   * Whether `text` starts at the file's beginning. A tail that begins
+   * mid-file has dropped the prefix the cap left out, so nothing the
+   * beginning held is visible in `text` — a caller reading "was there no
+   * earlier work" from the tail cannot answer it from a `fromStart: false`
+   * read.
+   */
+  fromStart: boolean;
+}
+
 export function readBoundedTail(
   path: string,
   maxBytes: number = MAX_TRANSCRIPT_READ_BYTES,
 ): string {
+  return readBoundedTailInfo(path, maxBytes).text;
+}
+
+/** `readBoundedTail` with the bounds it read, for a caller that must know what the tail left out. */
+export function readBoundedTailInfo(
+  path: string,
+  maxBytes: number = MAX_TRANSCRIPT_READ_BYTES,
+): BoundedTailRead {
   const fd = openSync(path, "r");
   try {
     const size = fstatSync(fd).size;
@@ -580,14 +601,20 @@ export function readBoundedTail(
     if (start === 0) {
       const buf = Buffer.alloc(size);
       const filled = readFullySync(fd, buf, 0);
-      return buf.subarray(0, filled).toString("utf8");
+      return {
+        text: buf.subarray(0, filled).toString("utf8"),
+        fromStart: true,
+      };
     }
     const length = size - start;
     const buf = Buffer.alloc(length);
     const filled = readFullySync(fd, buf, start);
     const text = buf.subarray(0, filled).toString("utf8");
     const firstNewline = text.indexOf("\n");
-    return firstNewline === -1 ? "" : text.slice(firstNewline + 1);
+    return {
+      text: firstNewline === -1 ? "" : text.slice(firstNewline + 1),
+      fromStart: false,
+    };
   } finally {
     closeSync(fd);
   }

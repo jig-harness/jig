@@ -5,12 +5,13 @@
  * refusal leave none here.
  */
 import { afterEach, expect, test } from "bun:test";
-import { mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { accountStartupNeeds } from "../lib/account-startup.ts";
 import { recordSignInRefusal } from "../lib/drive-wall.ts";
 import type { MachineAccount } from "../lib/machine-config.ts";
+import { entryFile, writeJsonFile } from "../../shared/gh-cache-storage.ts";
 import { parseMs } from "../../shared/time.ts";
 
 const NOW = parseMs("2026-12-05T10:00:00.000Z");
@@ -53,6 +54,23 @@ test("a subscription account's refused sign-in raises the sign-in need once", ()
     since: "2026-12-05T10:00:00.000Z",
   });
   expect(needs[0]?.reason).toContain("Sign in again for main");
+});
+
+test("a subscription account's refused sign-in drops the cached sign-in probe", () => {
+  // A successful probe is reused for ten minutes (`claude-sign-in.ts`);
+  // without dropping it, the next launch over the wall this refusal writes
+  // would be admitted on the stale success once the wall's backoff has
+  // expired inside that window.
+  const root = stateRoot();
+  const record = { vendor: "claude" as const, configDir: "/accounts/main" };
+  const dir = join(root, "claude-sign-in");
+  const file = entryFile(dir, "claude", record.configDir);
+  writeJsonFile(dir, file, { failure: null, at: NOW });
+  expect(existsSync(file)).toBe(true);
+  expect(
+    recordSignInRefusal(record, { window: "unauthorized" }, NOW + 1_000, root),
+  ).toBe(true);
+  expect(existsSync(file)).toBe(false);
 });
 
 test("a usage wall or a provider account's refusal raises no sign-in need here", () => {

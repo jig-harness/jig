@@ -120,6 +120,21 @@ describe("the stop's comment", () => {
     );
   });
 
+  test("a refused sign-in asks a person to sign the account in again, never to wait out a reset", () => {
+    const state: DriveState = {
+      ...freshState(42),
+      quotaPark: {
+        vendor: "claude",
+        window: "unauthorized",
+        resetAt: null,
+        at: "2026-11-02T10:00:00Z",
+      },
+    };
+    expect(stopComment("42", QUOTA_PARKED_EXIT, state)).toBe(
+      "PR #42 stopped on claude's refused sign-in or credential: sign the account in again or replace the credential, then re-arm (exit 16)",
+    );
+  });
+
   test("each failure stop says what stopped it", () => {
     const causes: Array<[number, string]> = [
       [1, "stopped on a failure; the drive's log says what failed"],

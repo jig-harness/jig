@@ -4,8 +4,10 @@
  * an expired or revoked login stops a pass before it can do anything, and no
  * retry on that account can do better until a person signs it in again.
  * Only a refusal before the pass's first model turn counts (`isWorkLine`):
- * one that comes later stopped a pass that may have changed the tree, which
- * stays an ordinary failed pass whose stop settles what it left. The block's
+ * the turns that end the startup are this invocation's own — a resumed
+ * session's earlier turns do not (`workLineOfThisPass`). One that comes
+ * later stopped a pass that may have changed the tree, which stays an
+ * ordinary failed pass whose stop settles what it left. The block's
  * window is `unauthorized`, which `planFor` never sleeps through: the drive
  * parks (`QUOTA_PARKED`) with the class in its park, so a re-arm on another
  * account may take the pull request at once and the dispatcher holds the
@@ -19,6 +21,7 @@
  */
 import { basename, dirname } from "node:path";
 import { signInPhrase } from "../../../../../shared/sign-in-phrase.ts";
+import { parseMs } from "../../../../../shared/time.ts";
 import { textOf } from "./record-text.ts";
 import type { QuotaBlock } from "./types.ts";
 
@@ -43,6 +46,30 @@ export function isWorkLine(line: string): boolean {
     line.includes('"type":"assistant"') &&
     !line.includes('"isApiErrorMessage":true')
   );
+}
+
+/**
+ * Whether a work line was written at or after `sinceFloorMs`, the floor of
+ * the pass's spawn. A deliberately resumed session appends to a transcript
+ * that carries the EARLIER invocation's turns too, and one of those must not
+ * read as this pass's work: without the timestamp check, a pass refused
+ * before its own first turn counts the earlier invocation's turns and its
+ * startup refusal is misread as an after-work refusal — charging the repair
+ * and losing the park. A line whose timestamp cannot be read cannot be
+ * attributed to an invocation either way and counts as work: the direction
+ * that degrades to an ordinary pass failure rather than releasing a repair
+ * pass uncharged on evidence it cannot attribute, the same fail-closed side
+ * every other attribution check in this module takes.
+ */
+export function workLineOfThisPass(
+  line: string,
+  sinceFloorMs: number,
+): boolean {
+  const at = /"timestamp":"([^"]+)"/.exec(line);
+  const raw = at?.[1];
+  if (raw === undefined) return true;
+  const ts = parseMs(raw);
+  return !Number.isFinite(ts) || ts >= sinceFloorMs;
 }
 
 /**

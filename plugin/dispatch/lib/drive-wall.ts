@@ -22,6 +22,7 @@ import { currentMs, isoFromMs, parseMs } from "../../shared/time.ts";
 import { driveState } from "../../skills/drive-pr/scripts/lib/driver/paths.ts";
 import type { LaunchRecord } from "./launches.ts";
 import { recordAccountStartupProblem } from "./account-startup.ts";
+import { forgetClaudeSignIn } from "./claude-sign-in.ts";
 import { readMachineConfig } from "./machine-config.ts";
 import { parkForRefusal, parkZone } from "./provider-park.ts";
 import { writeWall } from "./walls.ts";
@@ -154,6 +155,17 @@ export function recordSignInRefusal(
       error,
       `the sign-in need of ${record.vendor} could not be recorded`,
     );
+  }
+  // The cached sign-in probe goes with it: a successful probe is reused for
+  // ten minutes (`claude-sign-in.ts`), and one taken before this refusal
+  // would let `prelaunchSignIn` admit the next launch over the wall this
+  // refusal just wrote, once the wall's backoff has expired inside that
+  // window. `pass-startup.ts` drops the same cache for the same refusal on
+  // its own path; a failure here is reported and leaves the wall standing.
+  try {
+    forgetClaudeSignIn(record.configDir, root);
+  } catch (error) {
+    swallow(error, "the cached sign-in probe could not be dropped");
   }
   return true;
 }
