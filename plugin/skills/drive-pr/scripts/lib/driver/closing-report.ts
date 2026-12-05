@@ -51,7 +51,12 @@ import { launchOf } from "../../../../../shared/launched-session.ts";
 import type { ParkedItem } from "../state/park-frame.ts";
 import { readRoundReport } from "../state/round-report.ts";
 import type { DriveState } from "../state/schema.ts";
-import { probeFailure, type ProbeFailure } from "../status/probe-stop.ts";
+import {
+  probeFailure,
+  READY_FAILURE_CI_HOLD,
+  type ProbeFailure,
+  type ProbeStop,
+} from "../status/probe-stop.ts";
 import { driveExitReport } from "../status/terminal-states.ts";
 import { readDriveState } from "./rearm.ts";
 import { driverRuntime } from "./runtime.ts";
@@ -131,9 +136,14 @@ const failureCause = {
 
 function applyToolFailureRetry(
   report: ClosingReport,
-  failure: ProbeFailure | null,
+  probe: ProbeStop | null,
 ): void {
-  if (failure !== "tool") return;
+  if (
+    probe === null ||
+    probeFailure(probe) !== "tool" ||
+    probe.state === READY_FAILURE_CI_HOLD
+  )
+    return;
   report.suggested_next = {
     step: "The line re-drives this confirmed tool failure once for the current head.",
     owner: "line",
@@ -185,7 +195,7 @@ export function composeDriverReport(input: {
   // Only a status probe that explicitly classified its exit as a tool
   // failure is safe for the dispatcher's bounded automatic retry. The
   // generic exit-1 registry entry deliberately remains person-owned.
-  applyToolFailureRetry(base, failure);
+  applyToolFailureRetry(base, probe);
   if (unscanned !== null) base.suggested_next = unscanned.next;
   const ask = parkAsk(code, state);
   return checkedDriverReport(base, ask, state, stop);

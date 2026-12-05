@@ -172,6 +172,27 @@ describe("the driver's closing report", () => {
     }
   });
 
+  test("preserves a Ready transition failure's person-owned next step", () => {
+    driverRuntime.stopProbe = {
+      code: DRIVE_EXIT.INDETERMINATE,
+      state: "READY_FAILURE_CI_HOLD",
+      reason: "the CI hold could not be released",
+      failure: "tool",
+    };
+    try {
+      const report = composeDriverReport({
+        pr: "42",
+        code: DRIVE_EXIT.INDETERMINATE,
+        state: null,
+        round: null,
+      });
+      expect(report.suggested_next?.owner).toBe("person");
+      expect(report.suggested_next?.step).not.toContain("re-drives");
+    } finally {
+      driverRuntime.stopProbe = null;
+    }
+  });
+
   test("takes the cause and the next step from the registry's entry for the exit", () => {
     const report = composeDriverReport({
       pr: "42",
