@@ -175,7 +175,11 @@ async function attemptConflictRepair(
     return 5;
   }
   if (resolve.providerWall != null)
-    return await handleRepairProviderWall(resolve.providerWall, context);
+    return await handleRepairProviderWall(
+      resolve.providerWall,
+      context,
+      resolve.providerIdentity,
+    );
   if (resolveCode === 0) return "continue";
   console.error(
     "the conflict-resolution pass failed; stopping with the manual fix below.",

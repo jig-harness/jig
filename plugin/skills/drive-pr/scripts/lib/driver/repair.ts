@@ -10,6 +10,7 @@ import type { DriveLock } from "./locks.ts";
 import { NO_BACKGROUND_TASKS } from "../pass-command.ts";
 
 import { refreshAccountIdentityBeforeSpawn } from "./identity.ts";
+import { resolveAccountIdentity } from "../identity.ts";
 
 import { driverRuntime } from "./runtime.ts";
 import { prepareQuotaSpawn, reportPreparedQuotaSpawn } from "../quota/index.ts";
@@ -234,6 +235,9 @@ export async function runRepairPass(
   const resolvedDeadlineSec =
     typeof deadlineSec === "function" ? deadlineSec() : deadlineSec;
   const session = prepared?.correlation.sessionId ?? null;
+  // Attribute a wall to the credentials that started this pass, not a login
+  // that may replace them while it runs.
+  const providerIdentity = resolveAccountIdentity(agent);
   const res = await span("pass", { kind: "repair" }, () =>
     runRoundPass(
       prepared?.argv ?? agent,
@@ -327,6 +331,7 @@ export async function runRepairPass(
     code: res.code,
     timedOut: res.timedOut,
     providerWall: res.providerWall,
+    providerIdentity,
     postPassMailboxExit:
       typeof mailboxAfterRepairPass === "number"
         ? mailboxAfterRepairPass

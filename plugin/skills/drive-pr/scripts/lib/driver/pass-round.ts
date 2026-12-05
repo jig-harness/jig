@@ -174,8 +174,6 @@ export async function runRoundPass(
   return {
     ...result,
     providerWall:
-      result.code !== 0 && !result.timedOut && !result.spawnFailed
-        ? (wall?.finish() ?? null)
-        : null,
+      !result.timedOut && !result.spawnFailed ? (wall?.finish() ?? null) : null,
   };
 }

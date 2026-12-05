@@ -99,7 +99,11 @@ export async function runChargedRepair(
     return 5;
   }
   if (repair.providerWall != null)
-    return await handleRepairProviderWall(repair.providerWall, context);
+    return await handleRepairProviderWall(
+      repair.providerWall,
+      context,
+      repair.providerIdentity,
+    );
   if (repair.code !== 0) {
     if (
       context.held.length > 0 &&

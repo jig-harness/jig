@@ -25,6 +25,7 @@ import { stopFinalCi } from "./failure-stop.ts";
 import { mirrorNow } from "./ledger.ts";
 import { readDriveState } from "./rearm.ts";
 import { type RepairCi, runRepairPass } from "./repair.ts";
+import { handleRepairProviderWall } from "./review-quota.ts";
 import type { DriveRoundContext } from "./round-context.ts";
 import { driverRuntime } from "./runtime.ts";
 import { CI_REPAIR_SPENT_EXIT } from "./settings.ts";
@@ -347,6 +348,12 @@ export async function diagnoseCi(
       return result.resumed ? "continue" : result.code;
     }
     const receipt = await judgeReceipt(context.pr, readDiagnosis(report));
+    if (result.providerWall != null)
+      return await handleRepairProviderWall(
+        result.providerWall,
+        context,
+        result.providerIdentity,
+      );
     return await settleDiagnosis(context.pr, head, result, receipt);
   } finally {
     rmSync(dir, { recursive: true, force: true });

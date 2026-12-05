@@ -120,33 +120,47 @@ function eventDetail(error: unknown): string {
 }
 
 /** Read a billing code from the provider's JSON body, including a wrapped error. */
-function spentEventBody(error: unknown): boolean {
+function spentEventBody(error: unknown): {
+  spent: boolean;
+  conflicting: boolean;
+} {
   const body = field(field(error, "response"), "body");
-  if (typeof body !== "string") return false;
+  if (typeof body !== "string") return { spent: false, conflicting: false };
   try {
     const value: unknown = JSON.parse(body);
     const detail = field(value, "error") ?? value;
-    return (
-      field(detail, "code") === SPENT_CODE ||
-      field(detail, "type") === BILLING_ERROR
-    );
+    const code = field(detail, "code");
+    const type = field(detail, "type");
+    return {
+      spent: code === SPENT_CODE || type === BILLING_ERROR,
+      conflicting:
+        (typeof code === "string" && code !== SPENT_CODE) ||
+        (typeof type === "string" && type !== BILLING_ERROR),
+    };
   } catch {
-    return false;
+    return { spent: false, conflicting: false };
   }
 }
 
 /** The status an OpenCode 2.x error event reports: its refusal status, else what its type and detail say; `null` when it reports none of these. */
-function eventStatus(error: unknown, spent: boolean): number | null {
+function eventStatus(
+  error: unknown,
+  spent: { spent: boolean; conflicting: boolean },
+): number | null {
   const code = field(error, "status");
   if (typeof code === "number" && CLASS_OF_STATUS[code] !== undefined)
     return code;
+  // An explicit non-refusal status remains authoritative, except OpenCode's
+  // successful HTTP envelope around a provider refusal.
+  if (typeof code === "number" && code !== 200) return null;
   const type = field(error, "type");
   if (typeof type !== "string") return null;
   if (Object.hasOwn(OPENCODE_STATUS_OF_TYPE, type))
     return OPENCODE_STATUS_OF_TYPE[type] ?? null;
   if (!type.startsWith("provider.") || OPENCODE_NON_REFUSAL_TYPES.has(type))
     return null;
-  if (spent) return 402;
+  if (spent.spent) return 402;
+  if (spent.conflicting) return null;
   const message = field(error, "message");
   if (typeof message !== "string") return null;
   if (ENTITLEMENT.test(message) || SPENT_MESSAGE.test(message)) return 402;
@@ -173,9 +187,10 @@ function openCodeRefusal(text: string): RefusalEvidence | null {
     }
     if (field(event, "type") !== "error") continue;
     const error = field(event, "error");
-    const spent = spentEventBody(error);
-    const status = eventStatus(error, spent);
-    if (status !== null) found = { status, detail: eventDetail(error), spent };
+    const body = spentEventBody(error);
+    const status = eventStatus(error, body);
+    if (status !== null)
+      found = { status, detail: eventDetail(error), spent: body.spent };
   }
   return found;
 }

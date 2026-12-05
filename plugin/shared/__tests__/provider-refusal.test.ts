@@ -248,6 +248,19 @@ describe("OpenCode 2.x error events", () => {
         AT,
       ),
     ).toBeNull();
+    expect(
+      classifyProviderRefusal(
+        JSON.stringify({
+          type: "error",
+          error: {
+            type: "provider.quota",
+            status: 500,
+            message: "Insufficient credits",
+          },
+        }),
+        AT,
+      ),
+    ).toBeNull();
   });
 
   test("treat provider.no-route and provider.internal 500 as non-refusal failures", () => {

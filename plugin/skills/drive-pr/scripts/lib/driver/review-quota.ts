@@ -213,8 +213,9 @@ async function handleSleepableQuota(
 export async function handleRepairProviderWall(
   block: QuotaBlock,
   context: DriveRoundContext,
+  identity?: AccountIdentity,
 ): Promise<number | "continue"> {
-  context.passIdentity = resolveAccountIdentity(context.agent);
+  context.passIdentity = identity ?? resolveAccountIdentity(context.agent);
   const round = await repairRound(context.pr);
   return await handleQuotaBlock(block, Temporal.Now.instant(), round, context);
 }
