@@ -348,7 +348,9 @@ function decideScope(
 function queryNote(queried: RepositoryOutcome): string {
   if (!queried.ok)
     return ` (the repository query did not read, so each was read on its own: ${queried.failure.reason})`;
-  const { pages, cost, overflow, pageSize, mode } = queried.value;
+  const { pages, cost, overflow, pageSize, mode, source } = queried.value;
+  if (source === "hub")
+    return ` (from the hub's copy${overflow.length === 0 ? "" : `; ${overflow.length} whose comments it does not hold, listed on their own`})`;
   const own =
     mode === "state"
       ? "; comments revalidated separately"

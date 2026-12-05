@@ -127,6 +127,8 @@ export interface CommentsRead {
   pages: number;
   /** The forge's points the pages cost, as the forge counts them. */
   cost: number;
+  /** `hub` where the hub's copy answered instead of the forge (`hub-forge.ts`): no page was asked. */
+  source?: "hub";
 }
 
 /** What one repository's query read. */

@@ -218,19 +218,22 @@ function directWorldView(
 
 /**
  * The world view one tick reads through: its caller's `world` over the
- * direct one, else the view `served` makes over the direct one (the hub's,
- * for an enrolled host: `hub-world.ts`), else the direct one over its
- * shared reads.
+ * direct one, else the view `served` makes over the direct one and the
+ * tick's shared reads (the hub's, for an enrolled host: `hub-world.ts`),
+ * else the direct one over its shared reads.
  */
 export function tickWorld(
   options: Pick<TickOptions, "world">,
   reads: TickReads,
   bound: TickBound | undefined,
-  served?: (direct: WorldView) => WorldView,
+  served?: (
+    direct: WorldView,
+    own: { reads: TickReads; bound: TickBound | undefined },
+  ) => WorldView,
 ): WorldView {
   const direct = directWorldView(reads, bound);
   if (options.world !== undefined) return options.world(direct);
-  return served === undefined ? direct : served(direct);
+  return served === undefined ? direct : served(direct, { reads, bound });
 }
 
 /** The world view a phase reads through: the tick's, else the direct one over its shared reads. */

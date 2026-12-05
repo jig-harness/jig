@@ -67,13 +67,19 @@ const LINEAR_INVENTORY = `query HubWorldInventory($team: String!, $after: String
     nodes { ${LINEAR_FIELDS} }
   }
 }`;
-const THREADS = `query HubWorldThreads($owner: String!, $repo: String!, $number: Int!, $after: String) {
+/** The most closing references a details read takes; a pull request that closes more holds them as incomplete. */
+const CLOSING = 100;
+const THREADS = `query HubWorldThreads($owner: String!, $repo: String!, $number: Int!, $after: String, $first: Boolean!) {
   rateLimit { cost }
   repository(owner: $owner, name: $repo) {
     pullRequest(number: $number) {
       reviewThreads(first: ${PAGE}, after: $after) {
         pageInfo { hasNextPage endCursor }
         nodes { id isResolved }
+      }
+      closingIssuesReferences(first: ${CLOSING}) @include(if: $first) {
+        pageInfo { hasNextPage }
+        nodes { number repository { nameWithOwner } }
       }
     }
   }
@@ -106,6 +112,63 @@ function connection(
     nodes: page.nodes,
     next: info.hasNextPage ? String(info.endCursor) : null,
   });
+}
+
+/**
+ * The issues a pull request closes, as `closing`: each issue's number and
+ * repository, and whether one page held them all; null when they do not
+ * read.
+ */
+function closingFact(value: unknown): Omit<FactWrite, "version"> | null {
+  const page = record(value);
+  const more = record(page?.pageInfo)?.hasNextPage;
+  if (!Array.isArray(page?.nodes) || typeof more !== "boolean") return null;
+  const refs: { number: number; repository: string }[] = [];
+  for (const node of page.nodes) {
+    const number = record(node)?.number;
+    const repository = record(record(node)?.repository)?.nameWithOwner;
+    if (
+      typeof number !== "number" ||
+      typeof repository !== "string" ||
+      repository === ""
+    )
+      return null;
+    refs.push({ number, repository });
+  }
+  return { fact: "closing", value: { refs, complete: !more } };
+}
+
+/**
+ * One page of a details read: each review thread with whether it is
+ * resolved, the issues the pull request closes when it is the `first`,
+ * and the next page's cursor.
+ */
+function threadPage(
+  body: unknown,
+  first: boolean,
+  version: number,
+): OutboundOutcome<{ facts: FactWrite[]; next: string | null }> {
+  const pullRequest = record(record(record(body)?.repository)?.pullRequest);
+  const facts: FactWrite[] = [];
+  if (first) {
+    const closing = closingFact(pullRequest?.closingIssuesReferences);
+    if (closing === null)
+      return invalid("the hub's closing references do not read");
+    facts.push({ ...closing, version });
+  }
+  const result = connection(pullRequest?.reviewThreads);
+  if (!result.ok) return result;
+  for (const value of result.value.nodes) {
+    const node = record(value);
+    if (typeof node?.id !== "string" || typeof node.isResolved !== "boolean")
+      return invalid("the hub's thread page contains an unreadable thread");
+    facts.push({
+      fact: `thread:${node.id}`,
+      value: { resolved: node.isResolved },
+      version,
+    });
+  }
+  return ok({ facts, next: result.value.next });
 }
 
 /** Fingerprint the REST observations on which the last thread inventory was based. */
@@ -228,6 +291,53 @@ function pullResourceFacts(
   return ok(facts);
 }
 
+/**
+ * Whether a pull request read also reads its details (its review threads
+ * and the issues it closes). An active one always does: resolving a thread
+ * does not necessarily alter a REST resource. Every other one does when the
+ * copy holds no thread inventory yet or a REST resource moved, as a review
+ * or a comment landing does.
+ */
+function wantsDetails(input: WorldReadTarget, reading: PullReading): boolean {
+  return (
+    input.active ||
+    input.held?.facts.threadInventory === undefined ||
+    !reading.answer.notModified ||
+    !reading.family.notModified
+  );
+}
+
+/**
+ * What a details read adds beside the threads: the fingerprint of the REST
+ * observations its thread inventory was based on, and for an active one the
+ * review comments' fingerprint, which moves with them, whatever else moved
+ * in the same read (they have no facts of their own; only an active read
+ * lists them).
+ */
+function inventoryFacts(
+  input: WorldReadTarget,
+  reading: PullReading,
+  version: number,
+): FactWrite[] {
+  const { answer, family } = reading;
+  return [
+    ...(input.active
+      ? [
+          {
+            fact: "reviewComments",
+            value: restFingerprint(family.items.comments),
+            version,
+          },
+        ]
+      : []),
+    {
+      fact: "threadInventory",
+      value: restFingerprint([answer.body, family.items]),
+      version,
+    },
+  ];
+}
+
 /** Construct a reader over the caller's ports and the configured Linear queues. */
 export function worldReader(
   ports: Pick<HubPorts, "outbound" | "clock">,
@@ -300,6 +410,11 @@ export function worldReader(
     return ok({ items, notModified });
   }
 
+  /**
+   * A pull request's review threads, each with whether it is resolved, and
+   * on the first page the issues it closes (`closing`): the facts a pull
+   * request's REST resources do not carry.
+   */
   async function readThreads(
     context: UnitContext,
     repository: string,
@@ -322,25 +437,13 @@ export function worldReader(
           repo,
           number,
           after,
+          first: after === null,
         },
       );
       if (!answer.ok) return answer;
-      const project = record(record(answer.value.body)?.repository);
-      const result = connection(record(project?.pullRequest)?.reviewThreads);
+      const result = threadPage(answer.value.body, after === null, version);
       if (!result.ok) return result;
-      for (const value of result.value.nodes) {
-        const node = record(value);
-        if (
-          typeof node?.id !== "string" ||
-          typeof node.isResolved !== "boolean"
-        )
-          return invalid("the hub's thread page contains an unreadable thread");
-        writes.push({
-          fact: `thread:${node.id}`,
-          value: { resolved: node.isResolved },
-          version,
-        });
-      }
+      writes.push(...result.value.facts);
       if (result.value.next === null) return ok(writes);
       if (visited.has(result.value.next))
         return invalid("the hub's thread pagination repeated a page");
@@ -363,7 +466,7 @@ export function worldReader(
     const startedAt = ports.clock.now();
     const answer = await rest(context, repository, route);
     if (!answer.ok) return answer;
-    const header = pullWrite(input.target, answer.value.body);
+    const header = pullWrite(input.target, answer.value.body, true);
     const head = record(record(answer.value.body)?.head)?.sha;
     if (
       header === null ||
@@ -472,27 +575,12 @@ export function worldReader(
       version: labels.version,
     };
     const replaces = ["check:", "status:", "review:"];
-    // Active pull requests re-read thread state independently of REST
-    // validators: resolving a thread does not necessarily alter a REST resource.
-    const fingerprint = input.active
-      ? restFingerprint([answer.body, family.items])
-      : null;
-    if (fingerprint !== null) {
+    if (wantsDetails(input, reading)) {
       const threads = await readThreads(context, repository, number);
       if (!threads.ok) return threads;
       for (const thread of threads.value) keepNewest(facts, thread);
-      // Review comments have no facts of their own: this one moves with them,
-      // whatever else moved in the same read.
-      facts.set("reviewComments", {
-        fact: "reviewComments",
-        value: restFingerprint(family.items.comments),
-        version: ports.clock.now(),
-      });
-      facts.set("threadInventory", {
-        fact: "threadInventory",
-        value: fingerprint,
-        version: ports.clock.now(),
-      });
+      for (const fact of inventoryFacts(input, reading, ports.clock.now()))
+        facts.set(fact.fact, fact);
       replaces.push("thread:");
     }
     const commented = withComments(facts, reading, replaces, ports.clock.now());

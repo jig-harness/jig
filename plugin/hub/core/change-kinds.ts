@@ -36,6 +36,9 @@ export function isChangeKind(value: unknown): value is ChangeKind {
  */
 const INVENTORY = "threadInventory";
 
+/** A pull request's update time. */
+const UPDATED_AT = "updatedAt";
+
 /** The kind a fact belongs to; a fact this list does not know is `state`. */
 function factKind(fact: string): ChangeKind {
   if (fact === "head") return "head";
@@ -70,7 +73,11 @@ export function movedKinds(
   moved: readonly ChangeKind[] = [],
 ): ChangeKind[] {
   const kinds = new Set<ChangeKind>(moved);
-  const named = facts.filter((fact) => fact !== INVENTORY);
+  // A pull request's update time moves with whatever else changed on it,
+  // and names no kind of its own.
+  const named = facts.filter(
+    (fact) => fact !== INVENTORY && fact !== UPDATED_AT,
+  );
   for (const fact of named) kinds.add(factKind(fact));
   if (named.length === 0 && facts.includes(INVENTORY)) kinds.add("reviews");
   return CHANGE_KINDS.filter((kind) => kinds.has(kind));

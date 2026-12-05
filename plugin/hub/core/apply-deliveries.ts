@@ -357,6 +357,21 @@ async function applyGitHub(
   return ok([{ target: "repo", kind: "repo", facts: [], mark: true }]);
 }
 
+/** The pull request actions that move a repository's listings: its open pull requests and its recent merges. */
+const LISTING_ACTIONS: ReadonlySet<unknown> = new Set([
+  "opened",
+  "closed",
+  "reopened",
+]);
+
+/** Whether a GitHub delivery moves the repository's own listings, which its read keeps; a pull request delivery whose body is not kept may, its action unknown. */
+function movesListings(delivery: UnappliedDelivery): boolean {
+  if (delivery.event === "issues") return true;
+  if (delivery.event !== "pull_request") return false;
+  if (delivery.body === null) return true;
+  return LISTING_ACTIONS.has(parsePayload(delivery.body)?.action);
+}
+
 async function applyOne(
   ports: HubPorts,
   context: UnitContext,
@@ -377,11 +392,13 @@ async function applyOne(
         ? ok([issue])
         : await applyGitHub(ports, context, world, delivery, now);
   if (!writes.ok) return writes;
-  // Issue deliveries can change the open-issue inventory. Mark the
-  // inventory in the same transaction so the authoritative refresh follows
-  // the event rather than waiting for the hourly sweep.
+  // Issue deliveries can change the open-issue inventory, and a pull
+  // request opened, closed or reopened the open pull requests and the
+  // recent merges. Mark the inventory in the same transaction so the
+  // authoritative refresh follows the event rather than waiting for the
+  // hourly sweep.
   const inventoryWrite =
-    delivery.source === "github" && delivery.event === "issues"
+    delivery.source === "github" && movesListings(delivery)
       ? [{ target: "repo", kind: "repo" as const, facts: [], mark: true }]
       : [];
   const applied = [
