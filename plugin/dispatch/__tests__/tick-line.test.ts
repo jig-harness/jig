@@ -9,7 +9,13 @@
 import { Database } from "bun:sqlite";
 import { afterEach, describe, expect, it } from "bun:test";
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { join, resolve } from "node:path";
 import { hostname } from "node:os";
 import { scopedStateDir } from "../../skills/drive-pr/__tests__/scoped-state-dir.ts";
@@ -79,6 +85,25 @@ function fixture(): World {
   mkdirSync(ws, { recursive: true });
   w.setWorkspaces([{ branch: HEAD, linkedPR: 7, path: ws }]);
   return w;
+}
+
+function parkedComment(pr: number) {
+  return ledgerComment(
+    pr * 100 + 1,
+    stoppedLedger(pr, 8, {
+      parked: [
+        {
+          key: "F1",
+          kind: "finding",
+          reason: "Choose a retry budget",
+          round: 2,
+          at: "2026-10-30T21:00:00.000Z",
+          class: "design-choice",
+          record: "Choose a retry budget",
+        },
+      ],
+    }),
+  );
 }
 
 function database(w: World): Database {
@@ -402,24 +427,7 @@ describe("the line a tick leaves", () => {
 
   it("names the parked drive's workspace without a running session in the JSON line", async () => {
     const w = fixture();
-    w.setComments(7, [
-      ledgerComment(
-        701,
-        stoppedLedger(7, 8, {
-          parked: [
-            {
-              key: "F1",
-              kind: "finding",
-              reason: "Choose a retry budget",
-              round: 2,
-              at: "2026-10-30T21:00:00.000Z",
-              class: "design-choice",
-              record: "Choose a retry budget",
-            },
-          ],
-        }),
-      ),
-    ]);
+    w.setComments(7, [parkedComment(7)]);
     machineFile(w, [account(w, "a", "a@example.com")], {}, ["rearm", "notify"]);
     await tick(w);
     const answer = await w.dispatch(["line", "--json"]);
@@ -435,6 +443,55 @@ describe("the line a tick leaves", () => {
         workspace: join(w.root, "ws-7"),
       }),
     );
+  });
+
+  it("keeps a parked drive when its ledger cannot be read, until the forge shows it closed", async () => {
+    const w = fixture();
+    w.setComments(7, [parkedComment(7)]);
+    machineFile(w, [account(w, "a", "a@example.com")], {}, ["rearm", "notify"]);
+    await tick(w);
+    const need = storedLine(w)?.line.needs.find((n) => n.target === "PR #7");
+    expect(need?.cause).toBe("parked");
+
+    w.failCall("/issues/7/comments", "gh: HTTP 422");
+    const receipt = await tick(w, 1);
+    expect(receipt.repos[0]?.unplaced).toContainEqual(
+      expect.objectContaining({ target: "PR #7", readFailed: true }),
+    );
+    expect(storedLine(w)?.line.needs).toContainEqual(need);
+    expect(storedLine(w)?.line.settled ?? []).toEqual([]);
+
+    rmSync(join(w.dir, "forge-fails.json"));
+    w.setPrs("open", []);
+    await tick(w);
+    expect(storedLine(w)?.line.needs).not.toContainEqual(need);
+  });
+
+  it("drops a closed drive while keeping an open one when the merged listing fails", async () => {
+    const w = fixture();
+    w.setConfig(`${CONFIG}dispatch:
+  followup_command: /followup
+`);
+    w.setPrs("open", [openPr(7, HEAD), openPr(8, "feature/8")]);
+    w.setComments(7, [parkedComment(7)]);
+    w.setComments(8, [parkedComment(8)]);
+    machineFile(w, [account(w, "a", "a@example.com")], {}, [
+      "rearm",
+      "notify",
+      "followup",
+    ]);
+    const parks = () =>
+      storedLine(w)
+        ?.line.needs.filter((n) => n.cause === "parked")
+        .map((n) => n.target);
+
+    await tick(w);
+    expect(parks()?.sort()).toEqual(["PR #7", "PR #8"]);
+
+    w.setPrs("open", [openPr(7, HEAD)]);
+    writeFileSync(join(w.dir, "prs-merged-fail"), "");
+    await tick(w, 1);
+    expect(parks()).toEqual(["PR #7"]);
   });
 
   it("holds what the tick launched, on its account, and the receipt beside it", async () => {

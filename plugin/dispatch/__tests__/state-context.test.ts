@@ -7,7 +7,10 @@ import {
 } from "../../skills/do-item/scripts/lib/tracker/port.ts";
 import { freshServedPickup, readServedPickups } from "../lib/sources/served.ts";
 import { issue } from "./served-fixtures.ts";
-import { assignPickup, type AssignTracker } from "../lib/requests.ts";
+import {
+  startForLine,
+  type StartTracker,
+} from "../../skills/do-item/scripts/lib/tracker/start-for-line.ts";
 import { readPickups } from "../lib/sources/tracker.ts";
 import type { DispatchSection } from "../lib/types.ts";
 
@@ -66,7 +69,7 @@ it("refuses an assignment whose dispatch target is absent from the item's workfl
   const tracker = {
     user: async () => ({ id: "factory", name: "factory" }),
     assignees: async () => [],
-    getIssue: async () => ({
+    poolIssue: async () => ({
       nativeType: "Epic",
       state: { name: "Ready", type: "unstarted" },
     }),
@@ -74,19 +77,17 @@ it("refuses an assignment whose dispatch target is absent from the item's workfl
     transition: async () => {
       writes.push("transition");
     },
-    assign: async () => {
+    assignUnassigned: async () => {
       writes.push("assign");
+      return { assigned: true };
     },
-  } as unknown as AssignTracker;
-  const result = await assignPickup(
-    tracker,
-    "ENG-1",
-    "factory",
-    "todo",
-    () => "todo",
-  );
-  expect(result.ok).toBe(false);
-  if (!result.ok) expect(result.failure.reason).toContain("has no todo state");
+  } as unknown as StartTracker;
+  const result = await startForLine(tracker, "ENG-1", "factory", {
+    states: ["todo"],
+    wait: true,
+  });
+  expect(result.outcome).toBe("refused");
+  expect(result.reason).toContain("has no dispatch state");
   expect(writes).toEqual([]);
 });
 

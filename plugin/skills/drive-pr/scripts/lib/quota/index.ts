@@ -315,7 +315,7 @@ const REFUSAL_STOPS: Readonly<Record<string, string>> = {
   "too-costly":
     "the provider refused the account as too costly (its credit is spent), which waiting does not clear",
   unauthorized:
-    "the provider refused the account's credential, which waiting does not clear",
+    "the account's sign-in or credential was refused, which waiting does not clear",
 };
 
 /**
@@ -367,6 +367,10 @@ export function planFor(block: QuotaBlock, now: Temporal.Instant): QuotaPlan {
 /** One-line, log-shaped rendering of a block — the same text in every surface. */
 export function describe(block: QuotaBlock): string {
   const reset = block.resetAt === null ? "unresolved" : isoOf(block.resetAt);
+  // A refused sign-in or credential has no reset: it lifts when the
+  // account is signed in again, or its credential replaced.
+  if (block.window === "unauthorized")
+    return `${block.vendor} account refusal, unauthorized: ${block.evidence}`;
   if (
     block.window === "rate-limited" ||
     Object.hasOwn(REFUSAL_STOPS, block.window)

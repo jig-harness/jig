@@ -37,10 +37,6 @@ function fixture(proc: string): string {
       if (launched.exitCode !== 0) { process.stderr.write(launched.stderr); process.exit(1); }
       const fs = require('node:fs');
       const gens = fs.readdirSync('.context/foreground-wait').filter(n => n.startsWith('gen-'));
-      const cmd = Number(fs.readFileSync('.context/foreground-wait/' + gens[0] + '/cmd.pid', 'utf8'));
-      const { processTable } = await import(${JSON.stringify(join(shared, "process-table.ts"))});
-      const row = ((await processTable()) ?? []).find(r => r.pid === cmd);
-      fs.writeFileSync('.context/foreground-wait/' + gens[0] + '/cmd.identity', JSON.stringify({ pid: cmd, start: row?.start ?? '' }));
     `)};
     const result = await run([process.execPath, '-e', parent], {reapGroup:true});
     if (result.code !== 0 || result.groupSurvived !== true) throw new Error(JSON.stringify(result));
@@ -48,7 +44,10 @@ function fixture(proc: string): string {
     const generation = readdirSync(root).find(name => name.startsWith('gen-'));
     const runner = Number(readFileSync(join(root,generation,'runner.pid'),'utf8'));
     const commandFile = join(root,generation,'cmd.pid');
-    const command = existsSync(commandFile) ? Number(readFileSync(commandFile,'utf8')) : null;
+    const commandIdentity = existsSync(commandFile)
+      ? readFileSync(commandFile,'utf8').trim().split('\\n')
+      : null;
+    const command = commandIdentity ? Number(commandIdentity[0]) : null;
     const { processTable } = await import(${JSON.stringify(join(shared, "process-table.ts"))});
     const { signalIdentityTargets } = await import(${JSON.stringify(join(shared, "process-tree.ts"))});
     const rows = await processTable();
@@ -56,12 +55,12 @@ function fixture(proc: string): string {
     const live = (pid) => rows.find(row => row.pid === pid && !row.stat.startsWith('Z'));
     // Launch returned before the reap began, so the runner had started its command.
     if (command === null) throw new Error('the runner had not started its command when launch returned');
-    // The identity recorded while the launch still owned the command: a reused
-    // pid is another process and is neither the survivor nor ours to kill.
-    const recorded = JSON.parse(readFileSync(join(root,generation,'cmd.identity'),'utf8'));
-    if (!recorded.start) throw new Error('the command identity could not be read');
+    // The launcher recorded the identity while it still owned the command: a
+    // reused pid is another process and is neither the survivor nor ours to kill.
+    const start = commandIdentity?.[1] ?? '';
+    if (!start) throw new Error('the command identity could not be read');
     const found = live(command);
-    const survivor = found && found.start === recorded.start ? found : undefined;
+    const survivor = found && found.start === start ? found : undefined;
     if (survivor) {
       await signalIdentityTargets([survivor], 'SIGKILL');
       throw new Error('the command survived the reap of its registered runner');

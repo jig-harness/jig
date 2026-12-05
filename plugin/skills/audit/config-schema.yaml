@@ -204,7 +204,7 @@ fields:
     items: { type: enum, values: [triage, backlog, todo, in_review, ops_pending, done, canceled, duplicate] }
     distinct: true
     nonempty: true
-    read_by: [dispatch]
+    read_by: [dispatch, do-item]
     repository_only: true
     since: 0.105.0
   dispatch.followup_command:

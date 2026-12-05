@@ -13,7 +13,11 @@
  *     from the pass command it will spawn. Either side unknown, or both
  *     equal, refuses with the wall's account named, because a successor on
  *     the same subscription is behind the same wall. A reset already past,
- *     or a person's `--window-reopened`, admits any account.
+ *     or a person's `--window-reopened`, admits any account. A refused
+ *     sign-in or a provider's refused credential (the park's window
+ *     `unauthorized`) has no reset and admits any account: it lifts when the account is signed in again, which nothing
+ *     here can see, and a pass still refused meets the refusal at once,
+ *     before any work or billed call, and parks again uncharged.
  *   - HITL_PARKED. An answer is a comment by an
  *     author GitHub vouches for as an owner, member or collaborator
  *     (`TRUSTED_ASSOCIATIONS`, the summary-finding guard's rule), later than
@@ -31,6 +35,7 @@
  *     the drive posts with the operator's own credentials, so a comment that
  *     merely mentions a parked key must not unpark it.
  */
+import { providerDriveAccountAvailable } from "../../../../../dispatch/lib/drive-wall.ts";
 import type { ProbeStop } from "../status/probe-stop.ts";
 import type { StallReasons, StopFinish } from "../state/events.ts";
 import { fail, shellQuote } from "./../cli.ts";
@@ -168,6 +173,22 @@ export function parseJson(text: string, what: string): unknown {
   }
 }
 
+function providerAccountReopened(
+  pr: number,
+  park: NonNullable<DriveState["quotaPark"]>,
+  identity: ReturnType<typeof resolveAccountIdentity>,
+  hash: string | null,
+  now: Temporal.Instant,
+): boolean {
+  return (
+    park.window === "too-costly" &&
+    hash !== null &&
+    hash === park.account &&
+    identity.account !== null &&
+    providerDriveAccountAvailable(pr, identity.account, now.epochMilliseconds)
+  );
+}
+
 /**
  * Admit or refuse a re-arm of a quota-parked drive; `null` admits. See the
  * module header for the rule.
@@ -193,12 +214,40 @@ export function admitQuotaRearm(
     );
     return null;
   }
+  if (park.window === "unauthorized") {
+    console.error(
+      `re-arm: PR #${pr} was parked on its account's refused sign-in; driving on (a pass still refused parks again before it does any work).`,
+    );
+    return null;
+  }
+  return rearmByAccount(state, park, agent, now);
+}
+
+/**
+ * The account half of the quota re-arm rule: a pass billing another account
+ * is admitted, the parked provider account's own pass is admitted once its
+ * dispatcher park has lifted, and every other account-named refusal explains
+ * itself and refuses.
+ */
+function rearmByAccount(
+  state: DriveState,
+  park: NonNullable<DriveState["quotaPark"]>,
+  agent: string[],
+  now: Temporal.Instant,
+): number | null {
+  const pr = String(state.pr);
   const identity = resolveAccountIdentity(agent);
   const mine = accountHash(identity);
   const wall = park.account ?? null;
   if (mine !== null && wall !== null && mine !== wall) {
     console.error(
       `re-arm: PR #${pr} was quota-parked on account ${wall}; this pass bills ${mine} (${formatAccountIdentity(identity)}), a different account — driving on.`,
+    );
+    return null;
+  }
+  if (providerAccountReopened(state.pr, park, identity, mine, now)) {
+    console.error(
+      `re-arm: PR #${pr}'s provider account ${mine} is available again; driving on.`,
     );
     return null;
   }

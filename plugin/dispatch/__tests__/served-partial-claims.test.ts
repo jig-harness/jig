@@ -17,6 +17,8 @@ import type { ParkedDecision } from "../../shared/decisions/park.ts";
 import { decisionDigest } from "../../shared/decisions/digest.ts";
 import { recordsWanted, releaseEnded } from "../lib/actions/pickup-hold.ts";
 import type { LaunchRecord, ReadRecord } from "../lib/launches.ts";
+import { refusedRepos } from "../lib/line-unread.ts";
+import { lineInputOf } from "../lib/tick-line.ts";
 import { buildLine } from "../lib/line.ts";
 import type { PickupReads } from "../lib/pickup-reads.ts";
 import { planPickups } from "../lib/plan-pickups.ts";
@@ -87,10 +89,14 @@ function queue() {
   return { tracker, cache };
 }
 
-function read(tracker: Tracker, cache: PickupReads) {
+function read(
+  tracker: Tracker,
+  cache: PickupReads,
+  identity: string | null = null,
+) {
   return readPickups(
     () => tracker,
-    { identity: null } as DispatchSection,
+    { identity } as DispatchSection,
     undefined,
     { people, cache, nowMs: NOW, headroom: true },
   );
@@ -265,6 +271,148 @@ describe("a served queue with an epic whose children cannot be read", () => {
 });
 
 describe("a served queue whose items in progress were not read", () => {
+  it("reports the factory identity's unchecked claims when its read fails", async () => {
+    const { tracker, cache } = queue();
+    tracker.assignedIssues = async () => {
+      throw new Error("queue timed out");
+    };
+
+    const reading = await read(tracker, cache, "alex");
+
+    expect(reading.claimed).toBeNull();
+    expect(reading.unplaced).toContainEqual(
+      expect.objectContaining({
+        servedClaimsUnread: "alex",
+        reason: expect.stringContaining("queue timed out"),
+      }),
+    );
+  });
+
+  it("keeps a pickup question across the failed read and drops it when the claim is gone", async () => {
+    const { tracker, cache } = queue();
+    const sessions = { ok: true as const, source: "test", workspaces: [] };
+    const snapshot = (
+      reading: Awaited<ReturnType<typeof read>>,
+      previousNeeds: ReturnType<typeof buildLine>["needs"] = [],
+    ) =>
+      buildLine(
+        input({
+          previousNeeds,
+          reports: [
+            report({
+              actions: plan(reading.claimed ?? [], [ended("#8", true)]).actions,
+              unplaced: reading.unplaced,
+            }),
+          ],
+          inputs: new Map([
+            [
+              PATH,
+              lineInputOf(
+                [],
+                { open: [], merged: [] },
+                {
+                  pickups: [],
+                  claimed: reading.claimed,
+                },
+                sessions,
+              ),
+            ],
+          ]),
+        }),
+      );
+
+    const before = snapshot(await read(tracker, cache));
+    expect(before.needs[0]?.cause).toBe("pickup-question");
+
+    tracker.assignedIssues = async () => {
+      throw new Error("queue timed out");
+    };
+    const partial = snapshot(await read(tracker, cache), before.needs);
+    expect(partial.needs).toEqual(before.needs);
+    expect(refusedRepos(partial)).toContainEqual(
+      expect.objectContaining({
+        repo: REPO,
+        partial: true,
+        refused: expect.stringContaining(
+          "the items alex claimed could not be read, so stalls, double claims and the questions of started pickups are not checked",
+        ),
+      }),
+    );
+
+    tracker.assignedIssues = async () => [];
+    const recovered = snapshot(await read(tracker, cache), partial.needs);
+    expect(recovered.needs).toEqual([]);
+    expect(refusedRepos(recovered)).toEqual([]);
+  });
+
+  it("keeps existing claim-dependent needs while the assigned-item read is unknown", async () => {
+    const { tracker, cache } = queue();
+    const sessions = { ok: true as const, source: "test", workspaces: [] };
+    const previousNeeds = [
+      {
+        cause: "stalled" as const,
+        act: "Do" as const,
+        stage: "pickup" as const,
+        repo: REPO,
+        target: "#8",
+        pr: null,
+        item: "#8",
+        url: null,
+        title: null,
+        workspace: null,
+        since: "2026-11-18T08:00:00.000Z",
+        reason: "stalled pickup",
+        question: null,
+        decisions: [],
+        notified: null,
+        workspaces: [],
+      },
+      {
+        cause: "double-claim" as const,
+        act: "Do" as const,
+        stage: "pickup" as const,
+        repo: REPO,
+        target: "#9",
+        pr: null,
+        item: "#9",
+        url: null,
+        title: null,
+        workspace: null,
+        since: "2026-11-18T08:00:00.000Z",
+        reason: "double claim",
+        question: null,
+        decisions: [],
+        notified: null,
+        workspaces: [],
+      },
+    ];
+    tracker.assignedIssues = async () => {
+      throw new Error("queue timed out");
+    };
+    const reading = await read(tracker, cache);
+    const line = buildLine(
+      input({
+        previousNeeds,
+        reports: [report({ unplaced: reading.unplaced })],
+        inputs: new Map([
+          [
+            PATH,
+            lineInputOf(
+              [],
+              { open: [], merged: [] },
+              { pickups: [], claimed: reading.claimed },
+              sessions,
+            ),
+          ],
+        ]),
+      }),
+    );
+    expect(line.needs.map((need) => need.cause)).toEqual([
+      "stalled",
+      "double-claim",
+    ]);
+  });
+
   it("leaves the claims unknown and names the identity and what goes unchecked", async () => {
     const { tracker, cache } = queue();
     tracker.assignedIssues = async () => {
@@ -273,6 +421,7 @@ describe("a served queue whose items in progress were not read", () => {
     const reading = await read(tracker, cache);
     expect(reading.claimed).toBeNull();
     expect(reading.unplaced).toContainEqual({
+      servedClaimsUnread: "alex",
       target: "the items alex claimed",
       record: "tracker",
       reason:
