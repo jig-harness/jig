@@ -358,7 +358,7 @@ describe("the merges' follow-up markers", () => {
       .filter((q) => q.class === "followup-done")
       .map((q) => q.target);
 
-  it("are read in one query, and a merge whose updatedAt has not moved is not read again", async () => {
+  it("rechecks trusted follow-up markers when a merged pull request has not changed", async () => {
     const w = settled();
     const first = await tick(w);
     expect(done(first)).toEqual(["PR #9", "PR #10"]);
@@ -371,9 +371,9 @@ describe("the merges' follow-up markers", () => {
     resetCalls(w);
     const second = await tick(w);
     expect(done(second)).toEqual(["PR #9", "PR #10"]);
-    expect(queries(w, "DispatchComments")).toBe(0);
+    expect(queries(w, "DispatchComments")).toBe(1);
     expect(listings(w, 9) + listings(w, 10)).toBe(0);
-    expect(forgeDetail(second)).toContain("(2 unchanged since a tick read");
+    expect(forgeDetail(second)).toContain("(0 unchanged since a tick read");
   });
 
   it("are listed one by one when the query does not read", async () => {
