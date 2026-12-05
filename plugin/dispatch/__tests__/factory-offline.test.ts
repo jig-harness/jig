@@ -113,6 +113,11 @@ it("keeps the factory queue and its age while a scope is unreachable, with claim
   expect(second.claimed).toBeNull();
   expect(second.unplaced).toEqual([
     expect.objectContaining({
+      servedClaimsUnread: "factory@example.com",
+      target: "the items factory@example.com claimed",
+      reason: expect.stringContaining("connection unavailable"),
+    }),
+    expect.objectContaining({
       target: "linear ENG",
       reason: expect.stringContaining("2026-11-10T12:00:00.000Z"),
     }),

@@ -407,6 +407,8 @@ export interface LineRepo {
   refusal?: LineRefusal;
   /** The records that did not read at the newest tick. */
   failedReads: Array<{ record: string; source: string; detail: string }>;
+  /** Reads that could hide a waiting card, with the affected targets. */
+  waitingUnread?: string[];
   /** What each record's read said about what this repository has, such as no pickups. */
   notes: string[];
   /** Why the board read did not place its converged pull requests at the newest tick; `null` when it did, absent when it did not run. */
