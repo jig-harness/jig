@@ -51,6 +51,8 @@
  * harness has no route to its provider, or any provider account while
  * `PROVIDER_ADMISSION_HOLD` names a reason, is never admitted
  * (`provider-account.ts`): it is reported as configured and not admitted.
+ * A provider account using its harness's default route is held if the
+ * account directory can route it outside the provider's allowed hosts.
  * A pay-per-token provider account takes a launch only while its day's
  * spend leaves room for the launch's reservation (`provider-spend.ts`),
  * checked after its wall and before its slots.
