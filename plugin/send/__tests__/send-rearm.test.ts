@@ -328,6 +328,52 @@ describe("jig send rearm", () => {
       "jig:rearm",
     ]);
   });
+  it("rearms a stopped liveness read from the original clone only after a clear recheck", async () => {
+    const w = world();
+    const ledger = stoppedLedger(12, 1);
+    ledger.driver.probe = {
+      code: 1,
+      state: "LIVENESS_READ_FAILED",
+      reason: "confined-helper: environ read failed (EACCES)",
+      failure: "read",
+    };
+    pullRequest(w, 12, [], [ledgerOn(701, ledger)]);
+    const listing = w.env.JIG_ASK_DRIVES_SCRIPT as string;
+    const setLock = (clone: string, fault?: string | null) => {
+      const row = {
+        kind: "pr",
+        key: "12",
+        state: fault === undefined ? "empty" : "stale",
+        diag: { worktree: w.tree },
+        ...(fault === undefined
+          ? {}
+          : { pendingPass: { reason: ledger.driver.probe?.reason, fault } }),
+      };
+      writeFileSync(
+        listing,
+        `console.log(JSON.stringify(${JSON.stringify({ clone, rows: [row] })}));`,
+      );
+    };
+
+    setLock("another-clone", null);
+    const foreign = await w.send([ADDRESS, "rearm", "--dry-run"]);
+    expectSpawnExit(foreign, 1);
+    expect(foreign.stderr).toContain("original clone");
+
+    setLock(
+      ledger.driver.clone,
+      "confined-helper: environ read failed (EACCES)",
+    );
+    const blocked = await w.send([ADDRESS, "rearm", "--dry-run"]);
+    expectSpawnExit(blocked, 1);
+    expect(blocked.stderr).toContain("confined-helper");
+
+    setLock(ledger.driver.clone, null);
+    expectSpawnExit(await w.send([ADDRESS, "rearm", "--dry-run"]), 0);
+    setLock(ledger.driver.clone);
+    expectSpawnExit(await w.send([ADDRESS, "rearm", "--dry-run"]), 0);
+  });
+
   it("refuses a failed lock read and records one investigation need for that stop", async () => {
     const w = world();
     const ledger = stoppedLedger(12, 12);

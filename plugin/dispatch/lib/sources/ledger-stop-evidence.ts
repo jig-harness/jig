@@ -2,7 +2,7 @@ import type { lastStopEvent } from "../../../skills/drive-pr/scripts/lib/state/e
 import type { Ledger } from "../../../skills/drive-pr/scripts/lib/state/ledger.ts";
 import { DRIVE_EXIT } from "../../../skills/drive-pr/scripts/lib/status/terminal-states.ts";
 import type { Evidence, StaleCause } from "../types.ts";
-import { stoppedOnProbeRead } from "./ledger-probe.ts";
+import { stoppedOnLivenessRead, stoppedOnProbeRead } from "./ledger-probe.ts";
 import type { PrFacts } from "./ledgers.ts";
 
 /** Read the base head for conflict stops and other stops that owe conflict recovery. */
@@ -19,6 +19,7 @@ export function readsBaseHead(
     (exit === DRIVE_EXIT.INDETERMINATE &&
       ledger.driver.personStop === undefined &&
       !stoppedOnProbeRead(ledger) &&
+      !stoppedOnLivenessRead(ledger) &&
       mergeable === "CONFLICTING")
   );
 }

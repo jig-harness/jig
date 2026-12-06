@@ -229,8 +229,8 @@ export function takeLockRow(
   return (
     drive.db.run(
       `UPDATE locks SET token = ?, label = ?, pid = ?, host_id = ?, host = ?, boot_id = ?, start = ?, platform = ?, detail = ?, acquired_at = ?, renewed_at = ?
-       WHERE clone = ? AND name = ? AND token = ? AND renewed_at = ?`,
-      [...values, drive.clone, name, seen.token, seen.renewed_at],
+       WHERE clone = ? AND name = ? AND token = ? AND renewed_at = ? AND detail IS ?`,
+      [...values, drive.clone, name, seen.token, seen.renewed_at, seen.detail],
     ).changes === 1
   );
 }

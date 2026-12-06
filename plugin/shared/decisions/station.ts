@@ -103,8 +103,9 @@ export const STATION_KEYS = {
   },
   drive: {
     class: "drive-recovery",
-    options: ["rearm", "hold"],
-    meaning: "A drive that stopped and handed its pull request to a person.",
+    options: ["rearm", "inspect", "hold"],
+    meaning:
+      "A drive that stopped or a takeover that could not read its holder. An unanswered liveness read offers investigation and hold, with a recovery command for once the read succeeds. Other stops offer rearm and hold.",
   },
   launch: {
     class: "launch-recovery",
@@ -286,6 +287,10 @@ export type StationFacts =
       started: string | null;
       /** The re-arm whose launch ended without moving the ledger; `null` for none. */
       failedRearm: string | null;
+      readFailure?: {
+        kind: "pending-pass" | "takeover-doctor";
+        reason: string;
+      };
     }
   | {
       kind: "launch";
@@ -460,6 +465,7 @@ function checkout(
 }
 
 function drive(f: Extract<StationFacts, { kind: "drive" }>): StationDecision {
+  if (f.readFailure !== undefined) return driveReadFailure(f.pr, f.readFailure);
   const exit = f.exit === null ? "with no exit" : `with exit ${f.exit}`;
   const started = f.started === null ? "" : ` (a driver started ${f.started})`;
   const rearm =
@@ -472,7 +478,35 @@ function drive(f: Extract<StationFacts, { kind: "drive" }>): StationDecision {
     "hold",
     "The drive handed it to a person, so re-arming it unchanged may stop it the same way.",
     `The drive stopped ${exit}${started} and handed it to a person.${rearm}`,
+    ["rearm", "hold"],
   );
+}
+
+function driveReadFailure(
+  pr: number,
+  failure: NonNullable<Extract<StationFacts, { kind: "drive" }>["readFailure"]>,
+): StationDecision {
+  const pass = failure.kind === "pending-pass";
+  const framed = decision(
+    "drive",
+    pass
+      ? `How should the retained pass of PR #${pr} be checked?`
+      : `How should the unreadable takeover of PR #${pr} be checked?`,
+    "inspect",
+    "The failed read gives no evidence that it is safe to start another drive.",
+    failure.reason,
+    ["inspect", "hold"],
+  );
+  const inspect = framed.decision.call.options[0];
+  if (inspect !== undefined) {
+    inspect.summary = pass
+      ? `Recheck the processes on the original host with drives.ts --doctor --pr ${pr}. Re-arm from the original clone once the scan is clear.`
+      : `Check drives.ts --doctor --pr ${pr} from the original clone. When it confirms the holder is gone and the tree is ready, retry the drive with --take-over.`;
+    inspect.pay = [
+      "A person checks the failed read before restarting the drive.",
+    ];
+  }
+  return framed;
 }
 
 function launch(f: Extract<StationFacts, { kind: "launch" }>): StationDecision {

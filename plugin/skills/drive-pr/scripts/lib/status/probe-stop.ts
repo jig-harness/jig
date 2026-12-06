@@ -7,6 +7,8 @@ import { terminal } from "./terminal-states.ts";
 const PREFIX = "drive.ts: status probe stopped: ";
 const REASON_LIMIT = 512;
 const FAILURE_KINDS = ["read", "quota", "tool"] as const;
+export const LIVENESS_READ_FAILED = "LIVENESS_READ_FAILED";
+export const TAKEOVER_DOCTOR_READ_FAILED = "TAKEOVER_DOCTOR_READ_FAILED";
 export const READY_FAILURE_CI_HOLD = "READY_FAILURE_CI_HOLD";
 
 export type ProbeFailure = (typeof FAILURE_KINDS)[number];
