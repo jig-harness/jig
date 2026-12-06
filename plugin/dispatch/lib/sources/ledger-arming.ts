@@ -1,7 +1,11 @@
 import { type Adoption, adopts, requiresManualTrustedDrive } from "../adopt.ts";
 import { commandLabel, hasCommand, type LabelConfig } from "../labels.ts";
 import { pickupAsked, type PickupArms } from "../pickup-arms.ts";
-import { rearmBinding, type RearmStop } from "../rearm-binding.ts";
+import {
+  type BlockedStop,
+  rearmBinding,
+  type RearmStop,
+} from "../rearm-binding.ts";
 import type { DrivenPr, Evidence } from "../types.ts";
 import type { OpenPr } from "./ledgers.ts";
 
@@ -82,7 +86,7 @@ export function rearmRequest(
   pr: OpenPr,
   r: RearmReading,
   comments: readonly unknown[],
-  stop: RearmStop | null,
+  stop: RearmStop | BlockedStop | null,
   unarmedHead?: string,
 ): Evidence {
   if (

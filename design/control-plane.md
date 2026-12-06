@@ -1558,7 +1558,15 @@ external monitor for the stopped-host notice.
    status alone. A merge from
    before the window whose follow-up the host has seen and still owes stays
    in view from the host's own list of owed merges, and is read on the
-   forge, since the copy no longer holds it.
+   forge, since the copy no longer holds it. A busy repository's merge
+   listing reads up to 1,000 closed pull requests updated in the
+   retention and past that is kept partial (`mergesCapped`), covering the
+   merges after the last one it read. Up to 5 open pull requests the copy
+   holds no copy of inside their bound (a read-through the hub could not
+   finish inside the call marks its target for a background read) are read
+   on their own on the forge and the rest from the copy; past that the
+   repository's query reads the whole forge part. The receipt names each
+   part the hub did not serve and why (`hubNotServed`).
    Still its own: the tracker's queues, which the copy does not hold as the
    tracker adapters read them (a GitHub Issues queue's fields, types and
    board status, a Linear queue's relations, parents and labels, any Jira

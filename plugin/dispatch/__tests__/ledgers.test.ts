@@ -271,6 +271,33 @@ describe("classifyLedger", () => {
     );
   });
 
+  it("names the CI hold deadlock and offers a re-arm on a fixed build", () => {
+    const ledger = stoppedLedger(7, 14);
+    const head = "c".repeat(40);
+    ledger.lastCountedHead = head;
+    ledger.events = [
+      {
+        at: new Date(NOW).toISOString(),
+        round: 3,
+        kind: "stop",
+        cause: "14",
+        finish: { state: "CI_HOLD_DEADLOCK", reason: "CI hold deadlock" },
+      },
+    ];
+    const forge = { head, mergeable: "MERGEABLE" };
+    const placed = classifyLedger(ledger, NOW, WINDOW, undefined, forge);
+    expect(placed.class).toBe("needs-person");
+    expect(placed.why).toContain("CI hold deadlock");
+    expect(placed.why).toContain("Re-arm on a build with the fix");
+    expect(placed.why).toContain("push the local commits");
+    expect(
+      classifyLedger(ledger, NOW, WINDOW, undefined, {
+        ...forge,
+        head: "d".repeat(40),
+      }).class,
+    ).toBe("stale");
+  });
+
   it("names how a stall's passes finished in the why the steward reads", () => {
     const ledger = stoppedLedger(7, 14);
     const forge = { head: "c".repeat(40), mergeable: "MERGEABLE" };

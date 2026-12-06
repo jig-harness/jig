@@ -130,6 +130,12 @@ export function sharedFinish(
   return { state: last.state, reason: last.reason };
 }
 
+export const CI_HOLD_DEADLOCK = "CI_HOLD_DEADLOCK";
+export const CI_HOLD_DEADLOCK_REASON =
+  "CI hold deadlock: every stalled pass waited for the hold while a required check had already failed on the head and local commits were ready to push";
+export const CI_HOLD_DEADLOCK_NEXT =
+  "Re-arm on a build with the fix, or push the local commits to the pull request branch.";
+
 /** The cause class each `finish-round.ts` state other than `FINISHED` takes. */
 const FINISH_CAUSES: Readonly<
   Record<Exclude<Report["state"], "FINISHED">, ReportCause>
@@ -153,6 +159,7 @@ const FINISH_CAUSES: Readonly<
 
 /** The closing report's cause for a stall held by `state`; `unknown` for a state this release does not know. */
 export function finishCause(state: string): ReportCause {
+  if (state === CI_HOLD_DEADLOCK) return "tool-failed";
   return Object.hasOwn(FINISH_CAUSES, state)
     ? FINISH_CAUSES[state as keyof typeof FINISH_CAUSES]
     : "unknown";
@@ -166,6 +173,8 @@ export function finishCause(state: string): ReportCause {
 export function finishNext(
   state: string,
 ): { step: string; owner: "person"; act: "Investigate" } | null {
+  if (state === CI_HOLD_DEADLOCK)
+    return { step: CI_HOLD_DEADLOCK_NEXT, owner: "person", act: "Investigate" };
   if (state !== "PUSH_FAILED") return null;
   return {
     step: "Fix what refuses the push, named in concluded (the pre-push gates, on the base branch when they fail there too; the remote; the connection), then re-arm the drive: a re-arm before that fails the same push.",

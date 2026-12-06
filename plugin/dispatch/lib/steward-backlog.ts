@@ -77,7 +77,7 @@ export function needFacts(action: Action): string {
     action.cause ?? null,
     e.question ?? null,
     e.record ?? null,
-    e.stuck ?? null,
+    e.stuckKey ?? e.stuck ?? null,
     e.class ?? null,
     e.head ?? null,
     e.exit ?? null,

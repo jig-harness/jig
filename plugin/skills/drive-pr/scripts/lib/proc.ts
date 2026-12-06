@@ -1,4 +1,5 @@
 import { inspectGitOperation } from "./git-operation.ts";
+export { pidAlive } from "./pid-alive.ts";
 import { armProcessDeadline } from "../../../../shared/process-deadline.ts";
 import { shutdownRequested } from "../../../../shared/cleanup.ts";
 import {
@@ -1125,16 +1126,6 @@ export async function resolvePr(
  * pair this with a renewal window of their own — `drive.ts`'s heartbeat, the
  * lease's `lastSeen` — and neither may use it alone.
  */
-export function pidAlive(pid: number, host: string): boolean {
-  if (host !== "" && host !== hostname()) return true;
-  try {
-    process.kill(pid, 0);
-  } catch (e) {
-    // EPERM means the pid exists but belongs to another user — alive.
-    if ((e as NodeJS.ErrnoException).code !== "EPERM") return false;
-  }
-  return true;
-}
 
 /**
  * The command a human should run to check whether `pid` is still alive, for the

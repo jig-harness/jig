@@ -32,7 +32,11 @@ import { listenerHandlers } from "../../core/routes.ts";
 import type { UnitContext } from "../../core/unit.ts";
 import { hostWorldReader } from "../../core/world-host-read.ts";
 import type { worldReader } from "../../core/world-reader.ts";
-import { readWorldTargets, writeWorld } from "../../core/world-operations.ts";
+import {
+  readWorldTargets,
+  takeDueRead,
+  writeWorld,
+} from "../../core/world-operations.ts";
 import { startListener } from "../../process/listeners.ts";
 import { openHubSqlite } from "../../process/sqlite.ts";
 import { createStorage } from "../storage.ts";
@@ -193,7 +197,7 @@ test("a host reads the stale copy while the worker holds its refresh lease", asy
     );
     expect(answer.ok && JSON.parse(answer.value.body)).toMatchObject({
       targets: [{ confirmedAt: at - 1 }],
-      failures: [{ index: 0, code: "unreachable" }],
+      failures: [{ index: 0, code: "unreachable", cause: "refresh-in-flight" }],
     });
   } finally {
     close();
@@ -235,7 +239,7 @@ test("two hosts sharing a stale pull cause one authoritative read", async () => 
     expect(count).toBe(1);
     expect(second.ok && JSON.parse(second.value.body)).toEqual({
       targets: [null],
-      failures: [{ index: 0, code: "unreachable" }],
+      failures: [{ index: 0, code: "unreachable", cause: "refresh-in-flight" }],
     });
     expect(
       first.ok && JSON.parse(first.value.body).targets[0].confirmedAt,
@@ -304,6 +308,93 @@ test("a slow upstream refresh returns the held copy before the host deadline", a
       targets: [{ confirmedAt: at - 1 }],
       failures: [{ index: 0, code: "unreachable" }],
     });
+  } finally {
+    close();
+  }
+});
+
+test("a refresh that cannot finish inside the call answers the stale copy, says so and marks the target for a background read", async () => {
+  const { ports, context, close } = fixture();
+  try {
+    const at = await saveStalePull(ports, context);
+    const events: Array<{ name: string; code?: string; fields?: unknown }> = [];
+    const observed = {
+      ...ports,
+      observability: {
+        ...ports.observability,
+        event: (unit: UnitContext, event: (typeof events)[number]) => {
+          events.push(event);
+          return ports.observability.event(unit, event as never);
+        },
+      },
+    } as typeof ports;
+    const refresh = Promise.withResolvers<never>();
+    const read = hostWorldReader(
+      observed,
+      upstream(async () => refresh.promise),
+    );
+    const answer = await read(
+      { ...context, signal: AbortSignal.timeout(500), deadlineAt: at + 500 },
+      host("a"),
+      { targets: [TARGET], notOlderThan: at },
+    );
+    expect(answer.ok && JSON.parse(answer.value.body)).toMatchObject({
+      targets: [{ target: "pull:1", confirmedAt: at - 1 }],
+      failures: [{ index: 0, code: "unreachable", cause: "refresh-late" }],
+    });
+    expect(events).toContainEqual(
+      expect.objectContaining({
+        name: "hub.world.read-through-late",
+        code: "refresh-late",
+        fields: {
+          target: "pull:1",
+          partition: repositoryPartition(REPO),
+          marked: true,
+        },
+      }),
+    );
+    // The marked-read job takes it once the mark's delay has passed.
+    expect(
+      await ports.storage.run(context, repositoryPartition(REPO), takeDueRead, {
+        now: at + 60_000,
+      }),
+    ).toEqual(ok({ target: "pull:1", kind: "pull" }));
+  } finally {
+    close();
+  }
+});
+
+test("a host whose read-through allowance is spent gets the stale copy with that cause, the target marked", async () => {
+  const { ports, context, close } = fixture();
+  try {
+    const at = await saveStalePull(ports, context);
+    const read = hostWorldReader(
+      ports,
+      upstream(async () => ok({ writes: [], notModified: false })),
+    );
+    const others = Array.from({ length: 30 }, (_, index) => ({
+      ...TARGET,
+      pull: index + 2,
+    }));
+    expect(
+      (await read(context, host("a"), { targets: others, notOlderThan: at }))
+        .ok,
+    ).toBe(true);
+    const answer = await read(context, host("a"), {
+      targets: [TARGET],
+      notOlderThan: at,
+    });
+    expect(answer.ok && JSON.parse(answer.value.body)).toMatchObject({
+      targets: [{ target: "pull:1", confirmedAt: at - 1 }],
+      failures: [
+        { index: 0, code: "rate-limited", cause: "read-through-budget" },
+      ],
+    });
+    expect(
+      await ports.storage.run(context, repositoryPartition(REPO), takeDueRead, {
+        now: at + 60_000,
+      }),
+    ).toEqual(ok({ target: "pull:1", kind: "pull" }));
   } finally {
     close();
   }

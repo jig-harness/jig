@@ -9,6 +9,10 @@
  * `report.stop` says for it.
  */
 import { redactReportText } from "../../../../../shared/closing-report.ts";
+import {
+  CI_HOLD_DEADLOCK,
+  CI_HOLD_DEADLOCK_REASON,
+} from "../state/round-finish.ts";
 import type { ParkedItem } from "../state/park-frame.ts";
 import type { DriveState } from "../state/schema.ts";
 import { diagnosisDetail, latestDiagnosedPark } from "../state/ci-actions.ts";
@@ -155,6 +159,8 @@ function stallStop(
   state: DriveState | null,
   stall: StallFinish | null,
 ): string | null {
+  if (stall?.state === CI_HOLD_DEADLOCK)
+    return `PR #${pr}'s drive stalled: ${CI_HOLD_DEADLOCK_REASON} (exit ${code})`;
   if (stall !== null)
     return `PR #${pr}'s drive stalled: every stalled pass's round ended ${stall.state}: ${oneLine(redactReportText(stall.reason))} (exit ${code})`;
   const reasons =

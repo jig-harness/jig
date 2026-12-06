@@ -166,8 +166,10 @@ const LISTED_COMMITS = 20;
  */
 export async function passLeftovers({
   fingerprint = true,
+  base = unpushedBase(),
 }: {
   fingerprint?: boolean;
+  base?: string;
 } = {}): Promise<PassLeftovers> {
   const anchor = process.env.DRIVE_PR_WORKTREE;
   const opts = {
@@ -188,24 +190,22 @@ export async function passLeftovers({
     ],
     opts,
   );
-  const count = await git(["rev-list", "--count", unpushedRange()], opts);
+  const range = `${base}..HEAD`;
+  const count = await git(["rev-list", "--count", range], opts);
   const log = await git(
     [
       "log",
       "--no-decorate",
       "--format=%h %s",
       `--max-count=${LISTED_COMMITS}`,
-      unpushedRange(),
+      range,
     ],
     opts,
   );
   // Exit 1 is git's "not an ancestor"; anything else is a probe that failed.
-  const based = await git(
-    ["merge-base", "--is-ancestor", unpushedBase(), "HEAD"],
-    opts,
-  );
-  const base = await git(
-    ["rev-parse", "--verify", "--quiet", `${unpushedBase()}^{commit}`],
+  const based = await git(["merge-base", "--is-ancestor", base, "HEAD"], opts);
+  const baseRead = await git(
+    ["rev-parse", "--verify", "--quiet", `${base}^{commit}`],
     opts,
   );
   const head = await git(["rev-parse", "HEAD"], opts);
@@ -220,7 +220,7 @@ export async function passLeftovers({
     count,
     log,
     based,
-    base,
+    base: baseRead,
     head,
     op,
   });
