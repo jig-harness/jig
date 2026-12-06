@@ -29,6 +29,7 @@ export const PARKED_OPTION_FIELDS = {
   keep: s.optional(texts),
   rightWhen: s.optional(text),
   obligation: s.optional(text),
+  next: s.optional(text),
   reversible: s.optional(s.boolean()),
 };
 const PARKED_OPTION_SHAPE = s.object(PARKED_OPTION_FIELDS);

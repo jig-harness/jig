@@ -2092,6 +2092,9 @@ report. In such a pass:
   gets), then stop. Frame the decision as a `parked-decision/v1` record
   (the shape the prompt gives, with the
   [writing rules for text that asks a human to decide](../decide/references/human-call-elaboration.md#writing-rules-for-text-that-asks-a-human-to-decide)),
+  give each option the `next` the prompt describes (`pass`, `hold` or
+  `person`, so an answer that holds the item or leaves its next step to a
+  person holds it rather than starting another pass),
   write it to a file and record `failed --decision <file>` with the command
   the prompt names; when the command refuses the record, fix what it names
   and run it again, and when you cannot frame the decision record `failed`

@@ -117,11 +117,23 @@ const DECISION_SHAPE = `{"schema":"${PARKED_DECISION_SCHEMA}","class":"<the regi
  * so the person answers it in a word; the `Question:` line still ends its
  * output, for a pass that cannot frame and for the routine tags.
  */
-function framingLines(record: Pick<LaunchRecord, "id" | "token">): string[] {
+function framingLines(
+  record: Pick<LaunchRecord, "id" | "token">,
+  pickup = false,
+): string[] {
   return [
     `Frame that decision for the person as a decision record, JSON of this shape, written to a file: ${DECISION_SHAPE}. Give at least two options, each refusal or wait an option of its own; option ids are 1 to 8 letters or digits, names are unique; no secret or personal data. Record your stop with it: ${resultCommand(record, "failed")} --decision <that file>. When the command refuses the record it names what is wrong: fix it and run the command again. When you cannot frame the decision, record failed without --decision.`,
+    ...(pickup ? [NEXT_STEP_LINE] : []),
   ];
 }
+
+/**
+ * How a pickup pass marks what each of its options leaves to the dispatcher
+ * (`call.options[].next`): the dispatcher holds the item on an answer that
+ * chooses `hold` or `person`, and starts another pass only for `pass`.
+ */
+const NEXT_STEP_LINE =
+  'Give each option a "next" saying what the dispatcher does when a person chooses it: "pass" when another pass on this item carries the option out, "hold" when the item is to wait untouched until a person releases it, "person" when a person takes the next step (filing issues, triage, a call made outside the tracker). The dispatcher holds the item for "hold" and "person" and starts no pass on it; an option without "next" starts another pass.';
 
 /**
  * Why a headless pass keeps its work in its own turn: it has no next turn,
@@ -412,7 +424,7 @@ function pickupPassPrompt(
     PUSH_BEFORE_VALIDATION_LINE,
     PUSH_AND_RECORD_LINE,
     `Where a step needs a person's decision, do not guess: carry out what does not depend on it, then stop, and end your output with one line that starts "${QUESTION_PREFIX}" and states what the person must decide, with no secret or personal data in it. The dispatcher sends that line to a person.`,
-    ...framingLines(record),
+    ...framingLines(record, true),
     ...pickupResultLines(record),
     ...reportLines(record),
   ].join("\n");
