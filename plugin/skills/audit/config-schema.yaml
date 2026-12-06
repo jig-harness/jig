@@ -747,6 +747,44 @@ fields:
     read_by: [drive-pr, dispatch]
     since: 0.308.0
 
+  pull_requests.merge.identity.app_id:
+    type: integer
+    min: 1
+    repository_only: true
+    read_by: [dispatch]
+    since: 0.370.0
+  pull_requests.merge.identity.installation_id:
+    type: integer
+    min: 1
+    repository_only: true
+    read_by: [dispatch]
+    since: 0.370.0
+  pull_requests.merge.protected_paths:
+    type: list
+    items: string
+    repository_only: true
+    read_by: [dispatch]
+    since: 0.370.0
+  pull_requests.merge.classes:
+    type: list
+    items:
+      fields:
+        name: string
+        commits: { type: list, items: string }
+        authors: { type: list, items: string }
+        paths: { type: list, items: string }
+        max_size: { type: enum, values: [xs, small, medium, large, xl] }
+        max_changed_lines: integer
+        refuse_labels: { type: list, items: string }
+        refuse_paths: { type: list, items: string }
+        required_checks: { type: list, items: string }
+        reviewer_check: string
+        method: { type: enum, values: [squash, merge, rebase] }
+      optional: [commits, authors, paths, refuse_labels, refuse_paths, method]
+    repository_only: true
+    read_by: [dispatch]
+    since: 0.370.0
+
   drive.validation_plan_command:
     type: command
     read_by: [drive-pr, fix-ci, resolve-conflicts, review, descar]

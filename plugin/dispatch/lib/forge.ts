@@ -610,10 +610,14 @@ export async function branchHead(
 export async function pullRequestLabels(
   slug: string,
   pr: number,
+  timeoutSec?: number,
 ): Promise<Outcome<string[], "unreadable">> {
   const out = await ghJson(
     ["pr", "view", String(pr), "--repo", slug, "--json", "labels"],
     "the pull request view",
+    undefined,
+    timeoutSec,
+    slug,
   );
   if (!out.ok) return out;
   return labelNames(field(out.value, "labels"), `PR #${pr}`);
@@ -951,6 +955,7 @@ const LABEL_EXISTS = /label with name ".*" already exists/;
 export async function createLabel(
   slug: string,
   label: { name: string; color: string; description: string },
+  timeoutSec?: number,
 ): Promise<Outcome<void, "refused" | "exists">> {
   const created = await gh(
     [
@@ -965,6 +970,9 @@ export async function createLabel(
       label.description,
     ],
     "refused",
+    undefined,
+    timeoutSec,
+    slug,
   );
   if (created.ok) return ok(undefined);
   return LABEL_EXISTS.test(created.failure.reason)

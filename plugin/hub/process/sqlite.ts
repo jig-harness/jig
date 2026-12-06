@@ -48,8 +48,6 @@ const CAUSE_DEPTH = 4;
 
 /** The codes of a store that cannot answer now; any other code is a statement the code got wrong. */
 const UNAVAILABLE_CODES = [
-  "SQLITE_BUSY",
-  "SQLITE_LOCKED",
   "SQLITE_IOERR",
   "SQLITE_CANTOPEN",
   "SQLITE_FULL",
@@ -66,9 +64,10 @@ const UNAVAILABLE_CODES = [
 /**
  * Classifies what `bun:sqlite`, or Drizzle wrapping it, threw, walking the
  * chain of causes by type and code, never by message: a `SQLiteError`
- * whose code is a constraint's (`SQLITE_CONSTRAINT…`) is `refused`, and one of the operational
- * codes (busy, locked, unreadable, full) `unavailable`, and any other
- * (invalid SQL, a missing table) a `defect`; the
+ * whose code is a constraint's (`SQLITE_CONSTRAINT…`) is `refused`.
+ * Operational errors like an unreadable or full database are `unavailable`.
+ * Busy and locked codes are `busy`. Errors like invalid SQL or a missing
+ * table are a `defect`. The
  * `RangeError` `bun:sqlite` throws for a closed connection is
  * `unavailable` when `closed()` says this connection was closed. Anything
  * else is a `defect`.
@@ -96,11 +95,17 @@ function classifyLink(link: Error, closed: () => boolean): ThrownClass | null {
   if (link instanceof SQLiteError) {
     const code = typeof link.code === "string" ? link.code : "";
     if (code.startsWith("SQLITE_CONSTRAINT")) return "refused";
+    if (/^SQLITE_(BUSY|LOCKED)(_|$)/.test(code)) return "busy";
     return UNAVAILABLE_CODES.some((prefix) => code.startsWith(prefix))
       ? "unavailable"
       : "defect";
   }
   return link instanceof RangeError && closed() ? "unavailable" : null;
+}
+
+/** Whether the database could not answer, including a lock it could not take. */
+export function sqliteUnavailable(kind: ThrownClass): boolean {
+  return kind === "unavailable" || kind === "busy";
 }
 
 /**

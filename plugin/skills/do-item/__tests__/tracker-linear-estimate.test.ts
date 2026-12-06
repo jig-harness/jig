@@ -187,6 +187,23 @@ describe("Linear: size in the estimate", () => {
     expect((await none.t.poolIssue("ENG-1"))?.size).toBeNull();
   });
 
+  it("keeps a missing merge size distinct from an unmapped or unread estimate", async () => {
+    const unmapped = linear(ESTIMATE, FIBONACCI, { estimate: 13 }).t;
+    const none = linear(ESTIMATE, FIBONACCI, { estimate: null }).t;
+    const unread = linear(ESTIMATE, FIBONACCI).t;
+    expect((await unmapped.getIssue("ENG-1"))?.size).toBeNull();
+    await expect(unmapped.mergeItemEvidence?.("ENG-1")).rejects.toThrow(
+      "unmapped",
+    );
+    expect(await none.mergeItemEvidence?.("ENG-1")).toEqual({
+      labels: ["bug"],
+      size: null,
+    });
+    await expect(unread.mergeItemEvidence?.("ENG-1")).rejects.toThrow(
+      "without its estimate",
+    );
+  });
+
   it("maps each size to the point values names, a T-shirt name included", async () => {
     const named = {
       facets: {

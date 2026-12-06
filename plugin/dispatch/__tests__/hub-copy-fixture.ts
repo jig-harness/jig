@@ -321,7 +321,11 @@ export const fromCopy =
  * called on, `reads` the targets of each `read` and `bounds` its
  * `notOlderThan`.
  */
-export function signedHub(answer: ReadAnswer, repositories = [SLUG]) {
+export function signedHub(
+  answer: ReadAnswer,
+  repositories = [SLUG],
+  report?: (page: unknown) => { status: number; body: unknown },
+) {
   const identity = generateKeyPairSync("ed25519");
   const key = identity.publicKey.export({ type: "spki", format: "der" });
   const fingerprint = createHash("sha256").update(key).digest("hex");
@@ -377,6 +381,10 @@ export function signedHub(answer: ReadAnswer, repositories = [SLUG]) {
       const page = (await request.json()) as {
         records?: { revision: number }[];
       };
+      if (report !== undefined) {
+        const reply = report(page);
+        return signed(request, reply.status, reply.body);
+      }
       return signed(request, 200, {
         acknowledgement: page.records?.at(-1)?.revision ?? 0,
       });

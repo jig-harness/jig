@@ -134,16 +134,31 @@ function refreshFailed({
   };
 }
 
+function propagatedFailure(
+  results: readonly Outcome<ReadResult>[],
+): Outcome<HubResponse> | null {
+  let first: Extract<Outcome<ReadResult>, { ok: false }> | undefined;
+  for (const result of results) {
+    if (result.ok) continue;
+    first ??= result;
+    if (result.failure.code === "defect") return result;
+  }
+  return first && results.every((result) => !result.ok) ? first : null;
+}
+
 function readResponse(
   results: readonly Outcome<ReadResult>[],
 ): Outcome<HubResponse> {
+  const failure = propagatedFailure(results);
+  if (failure) return failure;
   const targets: Array<HeldTarget | null> = [];
   const resets: number[] = [];
   const failures: { index: number; code: FailureClass; resetAt?: number }[] =
     [];
   for (const result of results) {
-    if (!result.ok) return result;
-    const { copy, failure, resetAt } = result.value;
+    const { copy, failure, resetAt } = result.ok
+      ? result.value
+      : { copy: null, ...refreshFailed({ code: "unreachable" }) };
     if (failure !== undefined)
       failures.push({
         index: targets.length,
@@ -191,7 +206,7 @@ async function readQueue(
 export function hostWorldReader(
   ports: ReadPorts,
   reader: WorldReader,
-  storageUnavailable?: (thrown: unknown) => boolean,
+  storageFailure?: (thrown: unknown) => "busy" | "unavailable" | null,
 ) {
   async function one(
     context: UnitContext,
@@ -224,14 +239,30 @@ export function hostWorldReader(
       held?.confirmedAt != null &&
       held.confirmedAt >=
         (target.kind === "pull" ? activeNotOlderThan : notOlderThan);
+    const observeFailure = (code: string) => {
+      ports.observability.event(context, {
+        name: "hub.world.target-unreadable",
+        at: ports.clock.now(),
+        code,
+        fields: { target: target.target, partition },
+      });
+    };
     const first = await load(context);
-    if (!first.ok) return first;
+    if (!first.ok) {
+      observeFailure(first.failure.code);
+      return first;
+    }
     const held = first.value[0];
     if (copyOnly || pullReadHold(held) !== null || fresh(held))
       return ok(copied(held));
 
+    let lastHeld = held;
     const stale = () =>
-      ok({ ...copied(held), ...refreshFailed({ code: "unreachable" }) });
+      ok({ ...copied(lastHeld), ...refreshFailed({ code: "unreachable" }) });
+    const refreshUnavailable = (code: string) => {
+      if (code !== "busy") observeFailure(code);
+      return stale();
+    };
     if (ports.clock.now() >= refreshUntil) return stale();
     const owner = await ports.storage.run(
       context,
@@ -241,7 +272,7 @@ export function hostWorldReader(
         target: target.target,
       },
     );
-    if (!owner.ok) return owner;
+    if (!owner.ok) return refreshUnavailable(owner.failure.code);
     if (owner.value !== null && owner.value.deadlineAt > ports.clock.now())
       return stale();
 
@@ -249,6 +280,7 @@ export function hostWorldReader(
       const current = await load(unit);
       if (!current.ok) return current;
       const latest = current.value[0];
+      lastHeld = latest;
       if (pullReadHold(latest) !== null || fresh(latest))
         return ok<ReadResult>(copied(latest));
 
@@ -313,8 +345,8 @@ export function hostWorldReader(
             try {
               return await refresh(unit);
             } catch (thrown) {
-              if (storageUnavailable?.(thrown))
-                return failed("unavailable", String(thrown), thrown);
+              const code = storageFailure?.(thrown);
+              if (code) return failed(code, String(thrown), thrown);
               throw thrown;
             }
           },
@@ -323,8 +355,19 @@ export function hostWorldReader(
           ? stale()
           : refreshed;
       },
+      (failure) => {
+        ports.observability.event(context, {
+          name: "hub.world.read-lease-release-deferred",
+          at: ports.clock.now(),
+          code: failure.code,
+          fields: { target: target.target, partition },
+        });
+      },
     );
-    if (!attempt.ok) return attempt;
+    if (!attempt.ok)
+      return attempt.failure.code === "defect"
+        ? attempt
+        : refreshUnavailable(attempt.failure.code);
     return attempt.value.taken ? ok(attempt.value.value) : stale();
   }
 

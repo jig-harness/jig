@@ -168,6 +168,7 @@ export function reportOperations(client: Client, readers: Readers): ReportOps {
     issue: GhIssue,
     raw: Record<string, unknown>,
     signal?: AbortSignal,
+    verifySize?: true,
   ): Promise<CorePoolIssue> {
     const labels = wholeLabels(issue);
     const state = model.stateOf({ ...issue, labels });
@@ -176,7 +177,7 @@ export function reportOperations(client: Client, readers: Readers): ReportOps {
       identifier: issue.key,
       title: issue.title,
       url: issue.url,
-      ...(await client.facets.read(issue, raw, labels, signal)),
+      ...(await client.facets.read(issue, raw, labels, signal, verifySize)),
       hiddenLabels: labels.filter(model.isReserved),
       createdAt: issue.createdAt,
       updatedAt: issue.updatedAt,
@@ -602,9 +603,11 @@ export function reportOperations(client: Client, readers: Readers): ReportOps {
       );
     },
 
-    async poolIssue(key, signal) {
+    async poolIssue(key, signal, verifySize) {
       const found = await client.issue(client.ref(key), OPEN_CHILDREN, signal);
-      return found === null ? null : pool(found.issue, found.raw, signal);
+      return found === null
+        ? null
+        : pool(found.issue, found.raw, signal, verifySize);
     },
 
     async openPopulation(signal) {
