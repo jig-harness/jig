@@ -307,6 +307,36 @@ async function finishRun(
   return ok({ progress: at, done: true });
 }
 
+async function canRedeliver(
+  ports: RedrivePorts,
+  context: UnitContext,
+  owners: readonly string[] | undefined,
+  installation: number | null | undefined,
+): Promise<Outcome<boolean, string>> {
+  if (owners === undefined) return ok(true);
+  if (installation == null || owners.length === 0) return ok(false);
+  const owner = await readInstallationOwner(
+    ports.outbound,
+    context,
+    installation,
+  );
+  return owner.ok ? ok(servesGithubOwner(owners, owner.value)) : owner;
+}
+
+function redeliveryRefused(
+  ports: RedrivePorts,
+  context: UnitContext,
+  guid: string,
+  failure: { readonly code: string; readonly reason: string },
+): void {
+  ports.observability.event(context, {
+    name: "hub.webhook.redelivery-refused",
+    at: ports.clock.now(),
+    code: failure.code,
+    fields: { delivery: guid, reason: failure.reason },
+  });
+}
+
 /** Asks GitHub to send the first pending delivery again; a refusal of that delivery alone is recorded and passed, any other failure fails the step. */
 async function askNext(
   ports: RedrivePorts,
@@ -316,26 +346,13 @@ async function askNext(
 ): Promise<Step> {
   const [ask, ...rest] = at.pending as [Ask, ...Ask[]];
   const [id, guid, oldestAt, installation] = ask;
-  if (owners !== undefined) {
-    const skipped = ok({ progress: { ...at, pending: rest }, done: false });
-    if (installation == null || owners.length === 0) return skipped;
-    const owner = await readInstallationOwner(
-      ports.outbound,
-      context,
-      installation,
-    );
-    if (!owner.ok) {
-      if (owner.failure.code !== "not-found") return owner;
-      ports.observability.event(context, {
-        name: "hub.webhook.redelivery-refused",
-        at: ports.clock.now(),
-        code: owner.failure.code,
-        fields: { delivery: guid, reason: owner.failure.reason },
-      });
-      return skipped;
-    }
-    if (!servesGithubOwner(owners, owner.value)) return skipped;
+  const served = await canRedeliver(ports, context, owners, installation);
+  if (!served.ok) {
+    if (served.failure.code !== "not-found") return served;
+    redeliveryRefused(ports, context, guid, served.failure);
   }
+  if (!served.ok || !served.value)
+    return ok({ progress: { ...at, pending: rest }, done: false });
   const sent = await ports.outbound.call(context, {
     system: "github",
     operation: REDELIVER_OPERATION,
@@ -352,13 +369,7 @@ async function askNext(
       at: now,
       fields: { delivery: guid },
     });
-  else
-    ports.observability.event(context, {
-      name: "hub.webhook.redelivery-refused",
-      at: now,
-      code: sent.failure.code,
-      fields: { delivery: guid, reason: sent.failure.reason },
-    });
+  else redeliveryRefused(ports, context, guid, sent.failure);
   const holdFrom = sent.ok
     ? Math.min(at.holdFrom ?? oldestAt, oldestAt)
     : at.holdFrom;

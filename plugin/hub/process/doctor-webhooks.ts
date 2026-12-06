@@ -171,6 +171,46 @@ function installationLabel(
   });
 }
 
+type InstallationLabel = { owner: string; label: string };
+
+function installationLabels(
+  body: unknown,
+): Outcome<InstallationLabel[], "invalid"> {
+  if (!Array.isArray(body))
+    return failed("invalid", "GitHub's answer is not a list of installations");
+  const labels: InstallationLabel[] = [];
+  for (const entry of body) {
+    const installation = installationLabel(entry);
+    if (!installation.ok) return installation;
+    labels.push(installation.value);
+  }
+  return ok(labels);
+}
+
+async function listInstallations(
+  app: GithubAppSettings,
+  probes: WebhookDoctorProbes,
+): Promise<Outcome<InstallationLabel[], string>> {
+  const context = probeContext(probes.now());
+  const seen = new Set<string>();
+  const labels: InstallationLabel[] = [];
+  let path: string | null = `${INSTALLATIONS_PATH}?per_page=100`;
+  while (path !== null) {
+    if (context.signal.aborted || probes.now() >= context.deadlineAt)
+      return failed("unreachable", "the inventory probe timed out");
+    if (seen.has(path) || path.split("?", 1)[0] !== INSTALLATIONS_PATH)
+      return failed("invalid", "GitHub supplied an invalid next page");
+    seen.add(path);
+    const page = await probes.github(app, path, context);
+    if (!page.ok) return page;
+    const listed = installationLabels(page.value.body);
+    if (!listed.ok) return listed;
+    labels.push(...listed.value);
+    path = page.value.next ?? null;
+  }
+  return ok(labels);
+}
+
 /** The App's installation inventory, including accounts outside the served list. */
 async function installationsCheck(
   app: GithubAppSettings,
@@ -178,45 +218,32 @@ async function installationsCheck(
   probes: WebhookDoctorProbes,
 ): Promise<DoctorCheck> {
   const id = "hub:github-installations";
-  const unreadable = (reason: string) =>
-    check(id, "fail", `cannot read the App's installations: ${reason}`);
-  const context = probeContext(probes.now());
-  const seen = new Set<string>();
-  const labels: string[] = [];
-  let outside = false;
-  let path: string | null = `${INSTALLATIONS_PATH}?per_page=100`;
-  while (path !== null) {
-    if (context.signal.aborted || probes.now() >= context.deadlineAt)
-      return unreadable("the inventory probe timed out");
-    if (seen.has(path) || path.split("?", 1)[0] !== INSTALLATIONS_PATH)
-      return unreadable("GitHub supplied an invalid next page");
-    seen.add(path);
-    const page = await probes.github(app, path, context);
-    if (!page.ok) return unreadable(page.failure.reason);
-    if (!Array.isArray(page.value.body))
-      return unreadable("GitHub's answer is not a list of installations");
-    for (const entry of page.value.body) {
-      const installation = installationLabel(entry);
-      if (!installation.ok) return unreadable(installation.failure.reason);
-      const { owner, label } = installation.value;
-      const unlisted = !servesGithubOwner(owners, owner);
-      labels.push(
-        unlisted ? `${label} is outside webhooks.github.owners` : label,
-      );
-      outside ||= unlisted;
-    }
-    path = page.value.next ?? null;
-  }
+  const listed = await listInstallations(app, probes);
+  if (!listed.ok)
+    return check(
+      id,
+      "fail",
+      `cannot read the App's installations: ${listed.failure.reason}`,
+    );
+  const installations = listed.value.map(({ owner, label }) => {
+    const served = servesGithubOwner(owners, owner);
+    return {
+      served,
+      label: served ? label : `${label} is outside webhooks.github.owners`,
+    };
+  });
   const detail =
-    labels.length === 0 ? "the App has no installations" : labels.join(", ");
-  return outside
-    ? check(
+    installations.length === 0
+      ? "the App has no installations"
+      : installations.map(({ label }) => label).join(", ");
+  return installations.every(({ served }) => served)
+    ? check(id, "pass", detail)
+    : check(
         id,
         "fail",
         detail,
         "uninstall the App from the unlisted accounts, or add their logins to webhooks.github.owners",
-      )
-    : check(id, "pass", detail);
+      );
 }
 
 /** The App's webhook subscription, from its delivery log: failing when the last hour's deliveries mostly failed. */
