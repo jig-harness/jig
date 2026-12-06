@@ -227,16 +227,30 @@ function insideCheckout(path: string): boolean {
 }
 
 /**
+ * Whether POSIX mode bits alone establish protection on `platform`. Only Linux
+ * is trusted here: on macOS, access-control lists can grant another account
+ * write or directory-modification permissions independently of mode bits, and
+ * Windows uses a different access-control model that Node does not expose here.
+ * On other platforms a verifier is treated as unavailable rather than trusted
+ * unchecked.
+ */
+function modeBitsTrusted(platform: NodeJS.Platform): boolean {
+  return platform === "linux";
+}
+
+/**
  * Whether an object is a verifier the machine's own: owned by the collector's
  * account or root, writable by neither group nor others, and carrying no
  * other hard link. A checkout can hard-link a file it may write and change the
  * executable through the alias, so the root's protection has to reach the
- * file's contents and aliases. Those POSIX checks do not describe Windows'
- * access-control model, which Node does not expose here, so a verifier is
- * refused there rather than trusted unchecked.
+ * file's contents and aliases. Mode-bit protection is trusted on Linux only;
+ * on other platforms the verifier is refused rather than trusted unchecked.
  */
-function verifierFileProtected(stat: BigIntStats): boolean {
-  if (process.platform === "win32") return false;
+function verifierFileProtected(
+  stat: BigIntStats,
+  platform: NodeJS.Platform,
+): boolean {
+  if (!modeBitsTrusted(platform)) return false;
   const uid = process.getuid?.();
   return (
     stat.nlink === 1n &&
@@ -246,7 +260,11 @@ function verifierFileProtected(stat: BigIntStats): boolean {
 }
 
 /** Whether a directory is the machine's own and writable by no group or other. */
-function verifierDirectoryProtected(stat: BigIntStats): boolean {
+function verifierDirectoryProtected(
+  stat: BigIntStats,
+  platform: NodeJS.Platform,
+): boolean {
+  if (!modeBitsTrusted(platform)) return false;
   const uid = process.getuid?.();
   return (
     stat.isDirectory() &&
@@ -279,7 +297,11 @@ function protectedChain(root: string, executable: string): string[] {
  * directory's owner or root rename the entry, and the entry below it on the
  * path is checked to be the machine's own too.
  */
-function verifierAncestorProtected(stat: BigIntStats): boolean {
+function verifierAncestorProtected(
+  stat: BigIntStats,
+  platform: NodeJS.Platform,
+): boolean {
+  if (!modeBitsTrusted(platform)) return false;
   const uid = process.getuid?.();
   return (
     stat.isDirectory() &&
@@ -315,13 +337,22 @@ function directoryIs(
  * directory, or a symbolic link to one, after these checks but before the
  * verifier is opened; checking the whole path leaves no such gap.
  */
-function chainProtected(root: string, executable: string): boolean {
+function chainProtected(
+  root: string,
+  executable: string,
+  platform: NodeJS.Platform,
+): boolean {
+  if (!modeBitsTrusted(platform)) return false;
   return (
     protectedChain(root, executable).every((directory) =>
-      directoryIs(directory, verifierDirectoryProtected),
+      directoryIs(directory, (stat) =>
+        verifierDirectoryProtected(stat, platform),
+      ),
     ) &&
     rootAncestors(root).every((directory) =>
-      directoryIs(directory, verifierAncestorProtected),
+      directoryIs(directory, (stat) =>
+        verifierAncestorProtected(stat, platform),
+      ),
     )
   );
 }
@@ -339,14 +370,17 @@ function authorizedExecutable(
   root: string,
   executable: string,
   roots: VerifierRoots,
+  platform: NodeJS.Platform,
 ): boolean {
+  if (!modeBitsTrusted(platform)) return false;
   const trusted = roots.trusted.map(canonicalRoot);
   const excluded = [root, ...roots.excluded].map(canonicalRoot);
   return (
     realpathSync.native(executable) === executable &&
     trusted.some(
       (candidate) =>
-        inside(candidate, executable) && chainProtected(candidate, executable),
+        inside(candidate, executable) &&
+        chainProtected(candidate, executable, platform),
     ) &&
     !insideCheckout(executable) &&
     !excluded.some((candidate) => inside(candidate, executable))
@@ -367,16 +401,17 @@ function pinnedVerifier(
   roots: VerifierRoots,
   scratch: string,
   deadline: number,
+  platform: NodeJS.Platform,
 ): string | null {
-  if (process.platform === "win32") return null;
-  if (!authorizedExecutable(root, executable, roots)) return null;
+  if (!modeBitsTrusted(platform)) return null;
+  if (!authorizedExecutable(root, executable, roots, platform)) return null;
   const source = openSync(
     executable,
     constants.O_RDONLY | constants.O_NOFOLLOW,
   );
   try {
     const start = fstatSync(source, { bigint: true });
-    if (!start.isFile() || !verifierFileProtected(start)) return null;
+    if (!start.isFile() || !verifierFileProtected(start, platform)) return null;
     const pinned = join(scratch, "verifier");
     const target = openSync(pinned, "wx", 0o700);
     try {
@@ -483,17 +518,26 @@ async function verify(
   observed: Observation,
   deadline: number,
   roots: VerifierRoots,
+  platform: NodeJS.Platform,
 ): Promise<Check> {
   if (!observed.regular) return { outcome: "not-a-regular-file" };
   if (executable === null) return { outcome: "unavailable" };
   if ((observed.size ?? 0n) > MAX_SNAPSHOT_BYTES)
     return { outcome: "too-large" };
+  if (!modeBitsTrusted(platform)) return { outcome: "unavailable" };
   let scratch: string | undefined;
   try {
     const temporaryRoot = realpathSync.native(tmpdir());
     if (inside(root, temporaryRoot)) return { outcome: "unavailable" };
     scratch = mkdtempSync(join(temporaryRoot, "jig-gc-verify-"));
-    const pinned = pinnedVerifier(root, executable, roots, scratch, deadline);
+    const pinned = pinnedVerifier(
+      root,
+      executable,
+      roots,
+      scratch,
+      deadline,
+      platform,
+    );
     if (pinned === null) return { outcome: "unavailable" };
     return await verifySnapshot(
       root,
@@ -516,6 +560,7 @@ export async function inspectVerifiedFiles(
   entries: readonly string[],
   rules: VerifiedFiles,
   roots: VerifierRoots = NO_ROOTS,
+  platform: NodeJS.Platform = process.platform,
 ): Promise<VerifiedFileEvidence> {
   const deadline = currentMs() + VERIFY_LIMIT_MS;
   const results: VerificationResult[] = [];
@@ -530,7 +575,15 @@ export async function inspectVerifiedFiles(
       );
       const result =
         listed && observed.identity !== "absent"
-          ? await verify(canonical, path, executable, observed, deadline, roots)
+          ? await verify(
+              canonical,
+              path,
+              executable,
+              observed,
+              deadline,
+              roots,
+              platform,
+            )
           : undefined;
       if (result) results.push({ path, outcome: result.outcome });
       if (result) files.set(path, result.outcome === "verified");

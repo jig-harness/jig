@@ -85,33 +85,37 @@ describe.skipIf(
     expect(existsSync(f.tree)).toBe(false);
   }, 60_000);
 
-  test("a verified file is preserved, since a removal cannot exclude writers, and other files stay protected", () => {
-    const f = setup(undefined, true);
-    writeFakeProgram(
-      f.verifier,
-      `#!${process.execPath}\nprocess.exit(await Bun.file(process.argv.at(-1)).text() === "generated" ? 0 : 1);\n`,
-    );
-    mkdirSync(join(f.tree, "output"));
-    writeFileSync(join(f.tree, "output/generated"), "generated");
-    idle(f);
-    const preserved = line(gc(f, []));
-    expect(preserved.outcome).toBe("finding");
-    expect(preserved.reason).toContain(
-      "verified file output/generated is preserved",
-    );
-    expect(preserved.reason).toContain("cannot exclude writers");
-    expect(preserved.details).toMatchObject({
-      setAside: [{ path: "output/generated", rule: "verified-file" }],
-      verifiedFiles: [{ path: "output/generated", outcome: "verified" }],
-    });
-    writeFileSync(join(f.tree, "output/note"), "local data");
-    idle(f);
-    expect(line(gc(f, ["--collect"])).outcome).toBe("finding");
-    expect(existsSync(join(f.tree, "output/generated"))).toBe(true);
-    expect(readFileSync(join(f.tree, "output/generated"), "utf8")).toBe(
-      "generated",
-    );
-  }, 60_000);
+  test.skipIf(process.platform !== "linux")(
+    "a verified file is preserved, since a removal cannot exclude writers, and other files stay protected",
+    () => {
+      const f = setup(undefined, true);
+      writeFakeProgram(
+        f.verifier,
+        `#!${process.execPath}\nprocess.exit(await Bun.file(process.argv.at(-1)).text() === "generated" ? 0 : 1);\n`,
+      );
+      mkdirSync(join(f.tree, "output"));
+      writeFileSync(join(f.tree, "output/generated"), "generated");
+      idle(f);
+      const preserved = line(gc(f, []));
+      expect(preserved.outcome).toBe("finding");
+      expect(preserved.reason).toContain(
+        "verified file output/generated is preserved",
+      );
+      expect(preserved.reason).toContain("cannot exclude writers");
+      expect(preserved.details).toMatchObject({
+        setAside: [{ path: "output/generated", rule: "verified-file" }],
+        verifiedFiles: [{ path: "output/generated", outcome: "verified" }],
+      });
+      writeFileSync(join(f.tree, "output/note"), "local data");
+      idle(f);
+      expect(line(gc(f, ["--collect"])).outcome).toBe("finding");
+      expect(existsSync(join(f.tree, "output/generated"))).toBe(true);
+      expect(readFileSync(join(f.tree, "output/generated"), "utf8")).toBe(
+        "generated",
+      );
+    },
+    60_000,
+  );
 
   test("a verifier outside the machine's trusted installation roots never runs", () => {
     const f = setup(undefined, true);
@@ -187,24 +191,28 @@ describe.skipIf(
     expect(existsSync(ran)).toBe(false);
   }, 60_000);
 
-  test("a verifier below a protected subdirectory of a protected trusted root still runs", () => {
-    const f = setup(undefined, true);
-    const install = join(f.root, "trusted-install");
-    const subdirectory = join(install, "bin");
-    const elsewhere = join(subdirectory, "verify-output");
-    const ran = join(f.root, "nested-protected-verifier-ran");
-    mkdirSync(subdirectory, { recursive: true });
-    recordingVerifier(elsewhere, ran);
-    declareVerifier(f, elsewhere, {
-      roots: [install],
-      message:
-        "declare a verifier below a protected root's protected subdirectory",
-    });
-    chmodSync(subdirectory, 0o755);
-    chmodSync(install, 0o700);
-    expectVerifiedFile(f, "verified");
-    expect(existsSync(ran)).toBe(true);
-  }, 60_000);
+  test.skipIf(process.platform !== "linux")(
+    "a verifier below a protected subdirectory of a protected trusted root still runs",
+    () => {
+      const f = setup(undefined, true);
+      const install = join(f.root, "trusted-install");
+      const subdirectory = join(install, "bin");
+      const elsewhere = join(subdirectory, "verify-output");
+      const ran = join(f.root, "nested-protected-verifier-ran");
+      mkdirSync(subdirectory, { recursive: true });
+      recordingVerifier(elsewhere, ran);
+      declareVerifier(f, elsewhere, {
+        roots: [install],
+        message:
+          "declare a verifier below a protected root's protected subdirectory",
+      });
+      chmodSync(subdirectory, 0o755);
+      chmodSync(install, 0o700);
+      expectVerifiedFile(f, "verified");
+      expect(existsSync(ran)).toBe(true);
+    },
+    60_000,
+  );
 
   /**
    * A protected trusted root at `shared/trusted-install`, whose parent
@@ -235,34 +243,77 @@ describe.skipIf(
     expect(existsSync(ran)).toBe(false);
   }, 60_000);
 
-  test("a verifier below a protected trusted root whose writable parent is sticky still runs", () => {
-    const f = setup(undefined, true);
-    const ran = join(f.root, "parent-sticky-verifier-ran");
-    verifierBelowParent(f, 0o1777, ran);
-    expectVerifiedFile(f, "verified");
-    expect(existsSync(ran)).toBe(true);
-  }, 60_000);
+  test.skipIf(process.platform !== "linux")(
+    "a verifier below a protected trusted root whose writable parent is sticky still runs",
+    () => {
+      const f = setup(undefined, true);
+      const ran = join(f.root, "parent-sticky-verifier-ran");
+      verifierBelowParent(f, 0o1777, ran);
+      expectVerifiedFile(f, "verified");
+      expect(existsSync(ran)).toBe(true);
+    },
+    60_000,
+  );
 
-  test("a verifier runs from a private copy, not the authorized pathname", () => {
-    const f = setup(undefined, true);
-    const executedAt = join(f.root, "verifier-path");
-    writeFakeProgram(
-      f.verifier,
-      `#!/bin/sh\nprintf '%s' "$0" > ${JSON.stringify(executedAt)}\nexit 0\n`,
-    );
+  test("on non-Linux platforms, a protected verifier is unavailable and keeps the worktree", () => {
+    const f = setup(["output"], true);
+    const ran = join(f.root, "non-linux-verifier-ran");
+    recordingVerifier(f.verifier, ran);
     mkdirSync(join(f.tree, "output"));
     writeFileSync(join(f.tree, "output/generated"), "generated");
     idle(f);
-    expect(line(gc(f, []))).toMatchObject({
+    const kept = line(gc(f, ["--collect"], "darwin"));
+    expect(kept).toMatchObject({
       outcome: "finding",
+      reason: expect.stringContaining(
+        "ignored file output/generated failed content proof: unavailable",
+      ),
       details: {
-        verifiedFiles: [{ path: "output/generated", outcome: "verified" }],
+        verifiedFiles: [{ path: "output/generated", outcome: "unavailable" }],
       },
     });
-    const executed = readFileSync(executedAt, "utf8");
-    expect(executed).toContain("jig-gc-verify-");
-    expect(executed).not.toBe(f.verifier);
+    expect(existsSync(ran)).toBe(false);
+    expect(existsSync(f.tree)).toBe(true);
+    expect(readFileSync(join(f.tree, "output/generated"), "utf8")).toBe(
+      "generated",
+    );
+    // On Linux, the same protected verifier runs, proving only the platform
+    // boundary refused it above.
+    if (process.platform === "linux") {
+      expect(line(gc(f, []))).toMatchObject({
+        outcome: "finding",
+        details: {
+          verifiedFiles: [{ path: "output/generated", outcome: "verified" }],
+        },
+      });
+      expect(existsSync(ran)).toBe(true);
+    }
   }, 60_000);
+
+  test.skipIf(process.platform !== "linux")(
+    "a verifier runs from a private copy, not the authorized pathname",
+    () => {
+      const f = setup(undefined, true);
+      const executedAt = join(f.root, "verifier-path");
+      writeFakeProgram(
+        f.verifier,
+        `#!/bin/sh\nprintf '%s' "$0" > ${JSON.stringify(executedAt)}\nexit 0\n`,
+      );
+      mkdirSync(join(f.tree, "output"));
+      writeFileSync(join(f.tree, "output/generated"), "generated");
+      idle(f);
+      expect(line(gc(f, []))).toMatchObject({
+        outcome: "finding",
+        details: {
+          verifiedFiles: [{ path: "output/generated", outcome: "verified" }],
+        },
+      });
+      const executed = readFileSync(executedAt, "utf8");
+      expect(executed).toContain("jig-gc-verify-");
+      expect(executed).not.toBe(f.verifier);
+    },
+    60_000,
+  );
 
   test("a trusted root that holds the declared worktree roots never authorizes a verifier there", () => {
     const f = setup(undefined, true);
@@ -319,69 +370,81 @@ describe.skipIf(
     expect(existsSync(ran)).toBe(false);
   }, 60_000);
 
-  test("report keeps a rejected file, verifier error, or non-regular replacement", () => {
-    const f = setup(undefined, true);
-    mkdirSync(join(f.tree, "output"));
-    const candidate = join(f.tree, "output/generated");
-    writeFileSync(candidate, "locally authored");
-    const kept = (outcome: string) => {
+  test.skipIf(process.platform !== "linux")(
+    "report keeps a rejected file, verifier error, or non-regular replacement",
+    () => {
+      const f = setup(undefined, true);
+      mkdirSync(join(f.tree, "output"));
+      const candidate = join(f.tree, "output/generated");
+      writeFileSync(candidate, "locally authored");
+      const kept = (outcome: string) => {
+        idle(f);
+        expect(line(gc(f, []))).toMatchObject({
+          outcome: "finding",
+          details: { verifiedFiles: [{ path: "output/generated", outcome }] },
+        });
+      };
+      writeFakeProgram(f.verifier, "#!/bin/sh\nexit 1\n");
+      kept("rejected");
+      writeFakeProgram(f.verifier, "#!/bin/sh\nexit 2\n");
+      kept("verifier-error");
+      rmSync(candidate);
+      mkdirSync(candidate);
+      kept("not-a-regular-file");
+      rmSync(candidate, { recursive: true });
+      symlinkSync(join(f.tree, "change.txt"), candidate);
+      kept("not-a-regular-file");
+    },
+    60_000,
+  );
+
+  test.skipIf(process.platform !== "linux")(
+    "report keeps an ignored file when its verifier exceeds the deadline",
+    () => {
+      const f = setup(undefined, true);
+      mkdirSync(join(f.tree, "output"));
+      writeFileSync(join(f.tree, "output/generated"), "generated");
+      writeFakeProgram(
+        f.verifier,
+        `#!${process.execPath}\nsetInterval(() => {}, 1_000);\n`,
+      );
       idle(f);
       expect(line(gc(f, []))).toMatchObject({
         outcome: "finding",
-        details: { verifiedFiles: [{ path: "output/generated", outcome }] },
+        details: {
+          verifiedFiles: [{ path: "output/generated", outcome: "timed-out" }],
+        },
       });
-    };
-    writeFakeProgram(f.verifier, "#!/bin/sh\nexit 1\n");
-    kept("rejected");
-    writeFakeProgram(f.verifier, "#!/bin/sh\nexit 2\n");
-    kept("verifier-error");
-    rmSync(candidate);
-    mkdirSync(candidate);
-    kept("not-a-regular-file");
-    rmSync(candidate, { recursive: true });
-    symlinkSync(join(f.tree, "change.txt"), candidate);
-    kept("not-a-regular-file");
-  }, 60_000);
+    },
+    60_000,
+  );
 
-  test("report keeps an ignored file when its verifier exceeds the deadline", () => {
-    const f = setup(undefined, true);
-    mkdirSync(join(f.tree, "output"));
-    writeFileSync(join(f.tree, "output/generated"), "generated");
-    writeFakeProgram(
-      f.verifier,
-      `#!${process.execPath}\nsetInterval(() => {}, 1_000);\n`,
-    );
-    idle(f);
-    expect(line(gc(f, []))).toMatchObject({
-      outcome: "finding",
-      details: {
-        verifiedFiles: [{ path: "output/generated", outcome: "timed-out" }],
-      },
-    });
-  }, 60_000);
-
-  test("report keeps a file that changes while its earlier bytes are being verified", () => {
-    const f = setup(undefined, true);
-    mkdirSync(join(f.tree, "output"));
-    const candidate = join(f.tree, "output/generated");
-    writeFileSync(candidate, "generated");
-    writeFakeProgram(
-      f.verifier,
-      `#!${process.execPath}
+  test.skipIf(process.platform !== "linux")(
+    "report keeps a file that changes while its earlier bytes are being verified",
+    () => {
+      const f = setup(undefined, true);
+      mkdirSync(join(f.tree, "output"));
+      const candidate = join(f.tree, "output/generated");
+      writeFileSync(candidate, "generated");
+      writeFakeProgram(
+        f.verifier,
+        `#!${process.execPath}
 const content = await Bun.file(process.argv.at(-1)).text();
 await Bun.write(${JSON.stringify(candidate)}, "new local data");
 process.exit(content === "generated" ? 0 : 1);
 `,
-    );
-    idle(f);
-    expect(line(gc(f, []))).toMatchObject({
-      outcome: "finding",
-      details: {
-        verifiedFiles: [{ path: "output/generated", outcome: "changed" }],
-      },
-    });
-    expect(readFileSync(candidate, "utf8")).toBe("new local data");
-  }, 60_000);
+      );
+      idle(f);
+      expect(line(gc(f, []))).toMatchObject({
+        outcome: "finding",
+        details: {
+          verifiedFiles: [{ path: "output/generated", outcome: "changed" }],
+        },
+      });
+      expect(readFileSync(candidate, "utf8")).toBe("new local data");
+    },
+    60_000,
+  );
 
   test("an undeclared ignored note beside a declared output keeps the worktree", () => {
     const f = setup(["dist"]);

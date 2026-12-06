@@ -200,8 +200,10 @@ opens the file once, checks those protections on that open object, copies its
 bytes into the private temporary directory, and checks that the copy left the
 object unchanged; it runs that copy, never the authorized pathname again, so
 replacing the file or its directory after the checks cannot change what
-executes. Windows access control cannot be established this way, so a verifier
-is unavailable there rather than trusted unchecked. A verifier that resolves
+executes. Mode-bit checks establish that protection on Linux only; on other
+platforms — including macOS, where access-control lists can grant write or
+directory permissions independently of mode bits, and Windows — a verifier is
+unavailable rather than trusted unchecked. A verifier that resolves
 nowhere trusted is unavailable, which keeps the worktree.
 
 Only an exact file-and-verifier pair in both the fetched base configuration

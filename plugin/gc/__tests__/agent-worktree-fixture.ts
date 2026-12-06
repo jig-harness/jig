@@ -237,13 +237,21 @@ export function idle(f: Fixture): void {
   age(join(f.repo, ".git", "worktrees", "agent-a1"));
 }
 
-export function gc(f: Fixture, args: string[]) {
+export function gc(f: Fixture, args: string[], platform?: NodeJS.Platform) {
+  let entry = script;
+  if (platform !== undefined) {
+    entry = join(f.root, `run-gc-${platform}.ts`);
+    writeFileSync(
+      entry,
+      `Object.defineProperty(process, "platform", { value: ${JSON.stringify(platform)} });\nconst { main } = await import(${JSON.stringify(script)});\nprocess.exit(await main(process.argv.slice(2)));\n`,
+    );
+  }
   return Bun.spawnSync(
     [
       process.execPath,
       "--no-env-file",
       `--config=${join(dirname(script), "gc", "bunfig.toml")}`,
-      script,
+      entry,
       "gc",
       "--repo",
       f.repo,
@@ -254,7 +262,12 @@ export function gc(f: Fixture, args: string[]) {
     ],
     {
       cwd: f.repo,
-      env: f.env,
+      // Keep collecting runs inside this wrapper process when simulating
+      // another platform, instead of letting gcMain re-exec plugin/jig.ts.
+      env:
+        platform === undefined
+          ? f.env
+          : { ...f.env, JIG_GC_HEAVY_LOCK: "held" },
       stdout: "pipe",
       stderr: "pipe",
       timeout: 60_000,
