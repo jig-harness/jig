@@ -13,7 +13,6 @@ import {
   rmSync,
   writeSync,
   type BigIntStats,
-  type Stats,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, isAbsolute, join, relative, sep } from "node:path";
@@ -118,6 +117,21 @@ function writeChunk(fd: number, chunk: Buffer): boolean {
   return true;
 }
 
+/** Copy an open file's bytes into another descriptor within the deadline. */
+function copyContents(
+  source: number,
+  target: number,
+  deadline: number,
+): boolean {
+  const buffer = Buffer.alloc(64 * 1024);
+  while (currentMs() < deadline) {
+    const length = readSync(source, buffer, 0, buffer.length, null);
+    if (length === 0) return true;
+    if (!writeChunk(target, buffer.subarray(0, length))) return false;
+  }
+  return false;
+}
+
 function hashOpenFile(
   fd: number,
   deadline: number,
@@ -213,64 +227,120 @@ function insideCheckout(path: string): boolean {
 }
 
 /**
- * Whether the verifier file itself, not only the installation root above it,
- * is protected. A checkout can hard-link a file it may write and change the
- * executable through that alias, so a protected root reaches the file only
- * when the file is the machine's own: owned by the collector's account or
- * root, writable by neither group nor others, and carrying no other hard
- * link. Windows keeps its own access-control model, and these POSIX bits say
- * nothing there; the root's own protection covers it.
+ * Whether an object is a verifier the machine's own: owned by the collector's
+ * account or root, writable by neither group nor others, and carrying no
+ * other hard link. A checkout can hard-link a file it may write and change the
+ * executable through the alias, so the root's protection has to reach the
+ * file's contents and aliases. Those POSIX checks do not describe Windows'
+ * access-control model, which Node does not expose here, so a verifier is
+ * refused there rather than trusted unchecked.
  */
-function verifierFileProtected(stat: Stats): boolean {
-  if (process.platform === "win32") return true;
+function verifierFileProtected(stat: BigIntStats): boolean {
+  if (process.platform === "win32") return false;
   const uid = process.getuid?.();
   return (
-    stat.nlink === 1 &&
-    (stat.mode & 0o022) === 0 &&
-    (stat.uid === 0 || (uid !== undefined && stat.uid === uid))
+    stat.nlink === 1n &&
+    (stat.mode & 0o022n) === 0n &&
+    (stat.uid === 0n || (uid !== undefined && stat.uid === BigInt(uid)))
+  );
+}
+
+/** Whether a directory is the machine's own and writable by no group or other. */
+function verifierDirectoryProtected(stat: BigIntStats): boolean {
+  const uid = process.getuid?.();
+  return (
+    stat.isDirectory() &&
+    (stat.mode & 0o022n) === 0n &&
+    (stat.uid === 0n || (uid !== undefined && stat.uid === BigInt(uid)))
   );
 }
 
 /**
- * A verifier the machine trusts: canonical, a file, beneath one of the
- * machine's trusted installation roots, and inside no checkout that
- * carries Git's marker. Trust comes from the installation root being
- * writable only by the machine: a checkout changes independently of the
- * machine's policy, whatever repository it belongs to, so it never
- * widens this, and the marker scan below refuses the layouts it can see.
- * The file's own ownership, permissions and link count are then checked,
- * because a directory's protection does not by itself stop a checkout
- * from hard-linking the file and changing it through the alias.
+ * Whether every directory from a trusted root down to the verifier's parent is
+ * the machine's own and writable by no group or other. A protected root can
+ * hold a group-writable subdirectory, and another account could replace the
+ * verifier there after the checks below but before it is opened.
  */
-function trustedExecutable(
+function chainProtected(root: string, executable: string): boolean {
+  let at = root;
+  for (const part of relative(root, dirname(executable)).split(sep)) {
+    at = part === "" ? at : join(at, part);
+    const stat = lstatSync(at, { bigint: true, throwIfNoEntry: false });
+    if (stat === undefined || !verifierDirectoryProtected(stat)) return false;
+  }
+  return true;
+}
+
+/**
+ * Whether `executable` is a path the machine may authorize: canonical, beneath
+ * a trusted installation root whose whole chain down to it is protected,
+ * inside no checkout that carries Git's marker, and beneath no excluded root.
+ * Trust comes from the installation root being writable only by the machine: a
+ * checkout changes independently of the machine's policy, whatever repository
+ * it belongs to, so it never widens this, and the marker scan below refuses
+ * the layouts it can see.
+ */
+function authorizedExecutable(
   root: string,
   executable: string,
   roots: VerifierRoots,
 ): boolean {
   const trusted = roots.trusted.map(canonicalRoot);
   const excluded = [root, ...roots.excluded].map(canonicalRoot);
-  const stat = lstatSync(executable);
   return (
     realpathSync.native(executable) === executable &&
-    trusted.some((candidate) => inside(candidate, executable)) &&
+    trusted.some(
+      (candidate) =>
+        inside(candidate, executable) && chainProtected(candidate, executable),
+    ) &&
     !insideCheckout(executable) &&
-    !excluded.some((candidate) => inside(candidate, executable)) &&
-    stat.isFile() &&
-    verifierFileProtected(stat) &&
-    (process.platform !== "win32" || /\.(exe|com)$/i.test(executable))
+    !excluded.some((candidate) => inside(candidate, executable))
   );
 }
 
+/**
+ * Copy the authorized verifier into `scratch`, a directory only this account
+ * can write, and return the copy's path. The file's protection is checked on
+ * the opened object, not on a pathname looked up later, and the copy is kept
+ * only when the object's version is unchanged by it. The copy is what runs, so
+ * a checkout that replaces the file or its directory after the checks, or
+ * writes through a hard link made after them, cannot change what executes.
+ */
+function pinnedVerifier(
+  root: string,
+  executable: string,
+  roots: VerifierRoots,
+  scratch: string,
+  deadline: number,
+): string | null {
+  if (process.platform === "win32") return null;
+  if (!authorizedExecutable(root, executable, roots)) return null;
+  const source = openSync(
+    executable,
+    constants.O_RDONLY | constants.O_NOFOLLOW,
+  );
+  try {
+    const start = fstatSync(source, { bigint: true });
+    if (!start.isFile() || !verifierFileProtected(start)) return null;
+    const pinned = join(scratch, "verifier");
+    const target = openSync(pinned, "wx", 0o700);
+    try {
+      if (!copyContents(source, target, deadline)) return null;
+    } finally {
+      closeSync(target);
+    }
+    if (version(start) !== version(fstatSync(source, { bigint: true })))
+      return null;
+    chmodSync(pinned, 0o700);
+    return pinned;
+  } finally {
+    closeSync(source);
+  }
+}
+
 function verifierEnvironment(directory: string): NodeJS.ProcessEnv {
-  const windows = process.platform === "win32";
-  const systemRoot = process.env.SystemRoot;
   return {
-    ...(windows
-      ? {
-          SystemRoot: systemRoot,
-          PATH: systemRoot ? join(systemRoot, "System32") : "",
-        }
-      : { PATH: "/usr/bin:/bin" }),
+    PATH: "/usr/bin:/bin",
     TMPDIR: directory,
     TMP: directory,
     TEMP: directory,
@@ -366,16 +436,14 @@ async function verify(
   let scratch: string | undefined;
   try {
     const temporaryRoot = realpathSync.native(tmpdir());
-    if (
-      !trustedExecutable(root, executable, roots) ||
-      inside(root, temporaryRoot)
-    )
-      return { outcome: "unavailable" };
+    if (inside(root, temporaryRoot)) return { outcome: "unavailable" };
     scratch = mkdtempSync(join(temporaryRoot, "jig-gc-verify-"));
+    const pinned = pinnedVerifier(root, executable, roots, scratch, deadline);
+    if (pinned === null) return { outcome: "unavailable" };
     return await verifySnapshot(
       root,
       path,
-      executable,
+      pinned,
       observed,
       deadline,
       scratch,

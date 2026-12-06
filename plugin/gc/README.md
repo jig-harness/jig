@@ -188,25 +188,31 @@ itself must be protected the same way: owned by the collector's account or
 root, writable by neither group nor others, and carrying no other hard link.
 A checkout can hard-link a file it may write and change the executable
 through the alias, so the root's protection has to reach the file's contents
-and aliases, not only its path; a file that fails these checks is refused.
-Its path
-must be absolute and canonical, without symbolic links. On Windows use a
-native `.exe` or `.com` executable. A verifier that resolves nowhere trusted
-is unavailable, which keeps the worktree.
+and aliases, not only its path; every directory from the trusted root down to
+the file must also be the machine's own and writable by no group or other. A
+file that fails these checks is refused.
+Its path must be absolute and canonical, without symbolic links. Jig then
+opens the file once, checks those protections on that open object, copies its
+bytes into the private temporary directory, and checks that the copy left the
+object unchanged; it runs that copy, never the authorized pathname again, so
+replacing the file or its directory after the checks cannot change what
+executes. Windows access control cannot be established this way, so a verifier
+is unavailable there rather than trusted unchecked. A verifier that resolves
+nowhere trusted is unavailable, which keeps the worktree.
 
 Only an exact file-and-verifier pair in both the fetched base configuration
 and the machine's installed bounds can run. A report for the installed
 repository fetches the same base when verifying files. Checkout configuration
 can identify a file that needs protection but cannot authorize a verifier.
 
-Jig runs the executable in a private temporary directory with one argument,
-the absolute path to a read-only copy of the ignored file's bytes. Standard
-input is empty. The environment includes temporary-directory variables and a
-system-only `PATH`. Windows also passes `SystemRoot`. Verifiers can name
-other trusted tools by absolute path. Treat the copy as untrusted data and
-compare it against independently trusted inputs. Exit zero only when the file
-can be reproduced, exit one when it cannot, and use any other exit code for
-an error. Output is excluded from receipts.
+Jig runs its private copy of the executable in a private temporary directory
+with one argument, the absolute path to a read-only copy of the ignored file's
+bytes. Standard input is empty. The environment includes temporary-directory
+variables and a system-only `PATH`. Verifiers can name other trusted tools by
+absolute path. Treat the copy as untrusted data and compare it against
+independently trusted inputs. Exit zero only when the file can be reproduced,
+exit one when it cannot, and use any other exit code for an error. Output is
+excluded from receipts.
 
 A file larger than 256 MiB or a check that exceeds the shared 30-second
 verification window per worktree keeps the worktree. Missing authorization,

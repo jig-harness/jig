@@ -414,6 +414,91 @@ describe.skipIf(
     expect(existsSync(ran)).toBe(false);
   }, 60_000);
 
+  test("a verifier beneath a group-writable directory in the trusted chain is refused", () => {
+    const f = setup(undefined, true);
+    const install = join(f.root, "trusted-install");
+    const elsewhere = join(install, "verify-output");
+    const ran = join(f.root, "chain-verifier-ran");
+    mkdirSync(install, { recursive: true });
+    writeFakeProgram(
+      elsewhere,
+      `#!/bin/sh\ntouch ${JSON.stringify(ran)}\nexit 0\n`,
+    );
+    chmodSync(install, 0o777);
+    writeFileSync(
+      join(f.repo, ".config/jig.yaml"),
+      dump({
+        gc: {
+          kinds: ["worktrees"],
+          worktree_roots: [join(f.root, "worktrees")],
+          scratch_prefixes: [],
+          verified_files: { "output/generated": elsewhere },
+        },
+      }),
+    );
+    // The fetched base declaration names the verifier too, so only the
+    // protection of the directories above it can refuse it.
+    f.command(["git", "add", ".config/jig.yaml"]);
+    f.command([
+      "git",
+      "commit",
+      "-m",
+      "declare a verifier below a writable directory",
+    ]);
+    f.command(["git", "push", "origin", "main"]);
+    const installed = f.machine.repositories[0];
+    if (installed === undefined)
+      throw new Error("the fixture names no installed repository");
+    writeFileSync(
+      join(f.user, ".jig", "jig.yaml"),
+      dump({
+        gc: {
+          ...f.machine,
+          repositories: [
+            {
+              ...installed,
+              bounds: {
+                ...installed.bounds,
+                verified_files: { "output/generated": elsewhere },
+              },
+            },
+          ],
+        },
+      }),
+    );
+    mkdirSync(join(f.tree, "output"));
+    writeFileSync(join(f.tree, "output/generated"), "generated");
+    idle(f);
+    expect(line(gc(f, []))).toMatchObject({
+      outcome: "finding",
+      details: {
+        verifiedFiles: [{ path: "output/generated", outcome: "unavailable" }],
+      },
+    });
+    expect(existsSync(ran)).toBe(false);
+  }, 60_000);
+
+  test("a verifier runs from a private copy, not the authorized pathname", () => {
+    const f = setup(undefined, true);
+    const executedAt = join(f.root, "verifier-path");
+    writeFakeProgram(
+      f.verifier,
+      `#!/bin/sh\nprintf '%s' "$0" > ${JSON.stringify(executedAt)}\nexit 0\n`,
+    );
+    mkdirSync(join(f.tree, "output"));
+    writeFileSync(join(f.tree, "output/generated"), "generated");
+    idle(f);
+    expect(line(gc(f, []))).toMatchObject({
+      outcome: "finding",
+      details: {
+        verifiedFiles: [{ path: "output/generated", outcome: "verified" }],
+      },
+    });
+    const executed = readFileSync(executedAt, "utf8");
+    expect(executed).toContain("jig-gc-verify-");
+    expect(executed).not.toBe(f.verifier);
+  }, 60_000);
+
   test("a trusted root that holds the declared worktree roots never authorizes a verifier there", () => {
     const f = setup(undefined, true);
     const trees = join(f.root, "worktrees");
