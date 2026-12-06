@@ -165,7 +165,10 @@ level, which the level itself answers.
 
 2. **Only taxonomy labels.** A label the taxonomy lacks is a change to the
    taxonomy, not to this issue: say so and leave it off. Never create a
-   label in the tracker from here.
+   label in the tracker from here. A value an open category defines whose
+   label the tracker does not carry yet is a person's step, not a taxonomy
+   change: the `--check-tracker` refusal names it, so name it to the user
+   and stop, and file once they have created it in the tracker.
    A label of a category the taxonomy marks `field_only: true` is a value
    the tracker keeps in a field it reads as labels but never writes (a Jira
    field behind `issue_tracker.jira.field_labels`, such as Fix versions as
