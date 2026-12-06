@@ -262,6 +262,44 @@ test("a runner that answers the cancel request is not killed, and its witnessed 
   }
 }, 60_000);
 
+test("a startup timeout with a note-less authority that says startup failed does not launch", async () => {
+  // The budget expires before the runner publishes the result carrying the
+  // cancellation note, so the abandon path reads the completion authority:
+  // it omits the note but keeps the explicit failed startup, and the command's
+  // identity was already recorded. That must not read as a successful handoff.
+  const runner = testRunner();
+  let cancelled = false;
+  try {
+    const status = await handOffToRunner(
+      runner,
+      { registry: undefined, entry: "x" },
+      {
+        ...unanswering,
+        commandStarted: () => cancelled,
+        requestCancel: () => {
+          cancelled = true;
+        },
+        result: () =>
+          cancelled
+            ? {
+                treeWitnessed: true,
+                started: true,
+                startupSucceeded: false,
+              }
+            : null,
+        captureRunnerTree: async () => {
+          throw new Error("an answering runner is never captured");
+        },
+      },
+      0,
+      "launched",
+    );
+    expect(status).toBe(1);
+  } finally {
+    runner.kill("SIGKILL");
+  }
+}, 60_000);
+
 test.each([
   ["succeed", false],
   ["fail", true],

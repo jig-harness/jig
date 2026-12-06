@@ -182,12 +182,23 @@ async function abandonLaunch(
   } catch (error) {
     swallow(error, "launch cancellation request could not be recorded");
   }
-  let reply: StartupResult | null = null;
+  const answered: { reply: StartupResult | null } = { reply: null };
   await waitFor(() => {
-    reply = readableResult(progress);
-    return reply !== null || exited();
+    answered.reply = readableResult(progress);
+    return answered.reply !== null || exited();
   }, CLEANUP_MS);
-  const outcome = outcomeOf(reply);
+  const outcome = outcomeOf(answered.reply);
+  // The completion authority omits the cancellation note but keeps the
+  // runner's explicit startup outcome, and a cancelled launch can record the
+  // command's identity while it ends it. A recorded identity therefore never
+  // turns an explicit failed startup into a successful handoff here either.
+  if (answered.reply?.startupSucceeded === false) {
+    await waitFor(exited, CLEANUP_MS);
+    console.error(
+      "foreground-wait: launch failed: the runner reported a failed startup",
+    );
+    return 1;
+  }
   if (outcome !== null && !outcome.cancelled && progress.commandStarted()) {
     console.log(launchedLine);
     return 0;
