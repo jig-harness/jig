@@ -12,6 +12,12 @@
  * holds the address; `1` when the key names nothing; `2` on a malformed
  * address, an unknown station or another usage error.
  */
+import { describeHold } from "../dispatch/lib/answered-holds.ts";
+import {
+  RESTORE_CARD_OPTION,
+  stationSendCommand,
+} from "../shared/decisions/station.ts";
+import { lineHiddenCards } from "./lib/line-needs.ts";
 import { ExitError } from "../shared/cli.ts";
 import { layeredConfig } from "../shared/consumer.ts";
 import { attempt } from "../shared/outcome.ts";
@@ -250,9 +256,33 @@ async function loginFor(r: Reading, address: Address): Promise<string | null> {
   return login;
 }
 
+/** How the latest tick's hidden decisions on this address can be answered. */
+function hiddenDetails(ctx: AskContext): string {
+  return lineHiddenCards(ctx)
+    .flatMap(({ need, heldBy }) =>
+      need.decisions.map((decision) => {
+        const restore = stationSendCommand(
+          { address: ctx.name },
+          decision.key,
+          { form: "choose", option: RESTORE_CARD_OPTION },
+          decision.digest,
+        );
+        const answer = stationSendCommand(
+          { address: ctx.name },
+          decision.key,
+          { form: "approve" },
+          decision.digest,
+        );
+        return `${describeHold(heldBy)}. To bring it back, run ${restore} --dry-run. To answer it, run ${answer} --dry-run or use --choose with another option.`;
+      }),
+    )
+    .join(" ");
+}
+
 /** The answer as `--json` prints it, with the thread cut to its window. */
 function answerOf(found: StationAnswer, ctx: AskContext): AskAnswer {
   const { address } = ctx;
+  const hidden = found.found ? hiddenDetails(ctx) : "";
   const answer: AskAnswer = {
     v: ANSWER_VERSION,
     address: ctx.name,
@@ -263,7 +293,10 @@ function answerOf(found: StationAnswer, ctx: AskContext): AskAnswer {
     url: found.url,
     holder: found.holder,
     state: found.state,
-    stateDetail: found.stateDetail,
+    stateDetail:
+      hidden === ""
+        ? found.stateDetail
+        : `${found.stateDetail}. Hidden in the newest line. ${hidden}`,
     waitsOn: found.waitsOn,
     ...(found.overlap === undefined ? {} : { overlap: found.overlap }),
     ...(found.footprint === undefined ? {} : { footprint: found.footprint }),

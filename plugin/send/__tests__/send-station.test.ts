@@ -10,6 +10,7 @@ import type {
   LineNeed,
   LineSnapshot,
 } from "../../dispatch/lib/dashboard-contract.ts";
+import { pullDoc } from "../../ask/__tests__/ask-fixtures.ts";
 import { buildLine } from "../../dispatch/lib/line.ts";
 import { input, PATH, report } from "../../dispatch/__tests__/line-fixtures.ts";
 import { writeLine } from "../../dispatch/lib/line-store.ts";
@@ -17,6 +18,12 @@ import {
   stationContextOf,
   stationDecision,
 } from "../../dispatch/lib/line-station.ts";
+import {
+  settleStationAnswers,
+  type StationPorts,
+} from "../../dispatch/lib/station-answers.ts";
+import type { CommentLike } from "../../skills/drive-pr/scripts/lib/answer-forms.ts";
+import { ok, failed } from "../../shared/outcome.ts";
 import type { Action } from "../../dispatch/lib/types.ts";
 import { decodeMarker } from "../../shared/records/envelope.ts";
 import {
@@ -329,6 +336,241 @@ describe("jig send … answer to a need's decision", () => {
       const r = await w.send(args);
       expectSpawnExit(r, 1, args.join(" "));
       expect(r.stderr).toContain(says);
+    }
+    expect(w.writes()).toEqual([]);
+  });
+});
+
+describe("a hidden follow-up decision", () => {
+  const action: Action = {
+    stage: "notify",
+    target: "PR #12",
+    record: "forge",
+    cause: "followup-failed",
+    reason: "failed follow-up",
+    evidence: { marker: 41, record: "20261112T101301Z-33c6fa5f" },
+  };
+
+  function comment(
+    body: string,
+    number: number,
+    author = "maintainer",
+  ): CommentLike {
+    return {
+      body,
+      at: `2026-11-12T11:00:0${number}.000Z`,
+      author,
+      association: "OWNER",
+      url: `https://github.com/${REPO}/pull/12#issuecomment-${number}`,
+    };
+  }
+
+  async function hiddenWorld() {
+    const w = world();
+    w.api(
+      `repos/${REPO}/pulls/12`,
+      pullDoc(12, {
+        state: "closed",
+        merged: true,
+        merged_at: "2026-11-12T10:00:00.000Z",
+      }),
+    );
+    const comments: CommentLike[] = [];
+    const releases: Array<[number, number | null]> = [];
+    const unused = async () => failed("refused", "unexpected station step");
+    const ports: StationPorts = {
+      self: "maintainer",
+      issueRepository: REPO,
+      comments: async () => ok(comments),
+      trackerComments: async () =>
+        failed("unreadable", "unexpected tracker read"),
+      rerunFollowup: async (pr, marker) => {
+        releases.push([pr, marker]);
+        return ok("released");
+      },
+      doneFollowup: unused,
+      releasePickup: unused,
+      detachCheckout: unused,
+      rearmDrive: unused,
+      clearRecord: unused,
+    };
+    // Give the original choice the ordinary jig send marker, as its author
+    // shares the dispatcher's forge identity.
+    const sent = await w.send([
+      FOLLOWUP,
+      "answer",
+      "followup",
+      "--choose",
+      "Leave it to me",
+      "--note",
+      "after the fix",
+      "--decision",
+      DIGEST,
+    ]);
+    expectSpawnExit(sent, 0);
+    comments.push(comment(posted(w)[0]?.body ?? "", 1));
+    async function tick(): Promise<LineSnapshot> {
+      const reportEntry = report({ slug: REPO, actions: [{ ...action }] });
+      await settleStationAnswers(
+        REPO,
+        reportEntry,
+        stationContextOf(REPO, { tracker: { adapter: "github" } }),
+        ports,
+        w.state,
+      );
+      const snapshot = buildLine(input({ reports: [reportEntry] }));
+      writeLine(snapshot, "{}", w.state);
+      return snapshot;
+    }
+    const hidden = await tick();
+    expect(hidden.needs).toEqual([]);
+    expect(hidden.answeredHolds).toHaveLength(1);
+    return { w, comments, releases, tick, hidden };
+  }
+
+  it("answers the hidden decision and releases the follow-up claim on the next tick", async () => {
+    const { w, comments, releases, tick } = await hiddenWorld();
+    const sent = await w.send([
+      FOLLOWUP,
+      "answer",
+      "followup",
+      "--choose",
+      "Run it again",
+      "--decision",
+      DIGEST,
+    ]);
+    expectSpawnExit(sent, 0);
+    comments.push(comment(posted(w)[1]?.body ?? "", 2));
+    await tick();
+    expect(releases).toEqual([[12, 41]]);
+  });
+
+  it("previews the hold and brings the original decision back without releasing the claim", async () => {
+    const { w, comments, releases, tick } = await hiddenWorld();
+    const restore = [
+      FOLLOWUP,
+      "answer",
+      "followup",
+      "--choose",
+      "Bring this card back",
+    ];
+    const ask = await w.jig(["ask", FOLLOWUP]);
+    expectSpawnExit(ask, 0);
+    expect(ask.stdout).toContain("Bring this card back");
+    expect(ask.stdout).toContain("maintainer");
+    const dry = await w.send([...restore, "--dry-run"]);
+    expectSpawnExit(dry, 0);
+    expect(dry.stdout).toContain("maintainer");
+    expect(dry.stdout).toContain(comments[0]?.at ?? "");
+    expect(dry.stdout).toContain("after the fix");
+    expect(posted(w)).toHaveLength(1);
+    const sent = await w.send([...restore, "--decision", DIGEST]);
+    expectSpawnExit(sent, 0);
+    comments.push(comment(posted(w)[1]?.body ?? "", 2));
+    const visible = await tick();
+    expect(visible.answeredHolds).toEqual([]);
+    expect(visible.needs[0]?.decisions[0]?.digest).toBe(DIGEST);
+    expect(visible.needs[0]?.decisions[0]?.options).toEqual(
+      FAILED.decisions[0]?.options,
+    );
+    expect(releases).toEqual([]);
+    const refused = await w.send([...restore, "--dry-run"]);
+    expectSpawnExit(refused, 1);
+    expect(refused.stderr).toContain("listed");
+  });
+
+  it("binds an answer to the hidden framing when another decision shares its key", async () => {
+    const { w, hidden } = await hiddenWorld();
+    const listed = needOf(
+      { ...action, cause: "followup-failed", evidence: { marker: 42 } },
+      {},
+    );
+    writeLine({ ...hidden, needs: [listed] }, "{}", w.state);
+    const prefix = [FOLLOWUP, "answer", "followup"];
+    const ambiguous = await w.send([...prefix, "--approve", "--dry-run"]);
+    expectSpawnExit(ambiguous, 1);
+    expect(ambiguous.stderr).toContain(DIGEST);
+    const direct = await w.send([
+      ...prefix,
+      "--approve",
+      "--decision",
+      DIGEST,
+      "--dry-run",
+    ]);
+    expectSpawnExit(direct, 0);
+    expect(direct.stdout).toContain("after the fix");
+    const restore = await w.send([
+      ...prefix,
+      "--choose",
+      "Bring this card back",
+      "--dry-run",
+    ]);
+    expectSpawnExit(restore, 0);
+    expect(restore.stdout).toContain(DIGEST);
+  });
+
+  it("ignores stale and unrelated withdrawals and keeps each person's own hold", async () => {
+    const { w, comments, releases, tick } = await hiddenWorld();
+    const held = `answer followup: choose Leave it to me [${DIGEST}]\nnote followup: after the fix`;
+    const restore = (digest: string) =>
+      `answer followup: choose Bring this card back [${digest}]`;
+    comments.push(
+      comment(held, 2, "other-owner"),
+      comment(restore("0123456789ab"), 3, "other-owner"),
+      comment(restore(DIGEST), 4, "unrelated-owner"),
+    );
+    expect((await tick()).answeredHolds?.[0]?.heldBy?.author).toBe(
+      "maintainer",
+    );
+    const sent = await w.send([
+      FOLLOWUP,
+      "answer",
+      "followup",
+      "--choose",
+      "Bring this card back",
+      "--decision",
+      DIGEST,
+    ]);
+    expectSpawnExit(sent, 0);
+    comments.push(comment(posted(w)[1]?.body ?? "", 5));
+    expect((await tick()).answeredHolds?.[0]?.heldBy?.author).toBe(
+      "other-owner",
+    );
+    const refused = await w.send([
+      FOLLOWUP,
+      "answer",
+      "followup",
+      "--choose",
+      "Bring this card back",
+      "--dry-run",
+    ]);
+    expectSpawnExit(refused, 1);
+    expect(refused.stderr).toContain("other-owner hid this card");
+    comments.push(comment(restore(DIGEST), 6, "other-owner"));
+    expect((await tick()).needs[0]?.decisions[0]?.answers).toBeUndefined();
+    expect(releases).toEqual([]);
+    comments.push(
+      comment(`answer followup: approve [${DIGEST}]`, 7, "unrelated-owner"),
+    );
+    await tick();
+    expect(releases).toEqual([[12, 41]]);
+  });
+
+  it("reports when the address has no listed or hidden decision", async () => {
+    const w = world();
+    writeLine(line([]), "{}", w.state);
+    for (const choice of ["Run it again", "Bring this card back"]) {
+      const result = await w.send([
+        FOLLOWUP,
+        "answer",
+        "followup",
+        "--choose",
+        choice,
+        "--dry-run",
+      ]);
+      expectSpawnExit(result, 1);
+      expect(result.stderr).toContain(FOLLOWUP);
+      expect(result.stderr).toContain("no listed or hidden");
     }
     expect(w.writes()).toEqual([]);
   });

@@ -1,4 +1,5 @@
 /** The newest tick's needs and queue for this repository, with the line's source recorded once. */
+import { hiddenCardsFor } from "../../dispatch/lib/answered-holds.ts";
 import { readLine } from "../../dispatch/lib/line-store.ts";
 import type {
   LineNeed,
@@ -47,4 +48,9 @@ export function busyHolderNeed(
     (n) =>
       n.cause === "busy-holder" && (n.pr === pr || n.target === `PR #${pr}`),
   );
+}
+
+/** Answered holds on this address from the same tick as its other readings. */
+export function lineHiddenCards(ctx: AskContext) {
+  return hiddenCardsFor(lineOf(ctx), ctx.address);
 }
