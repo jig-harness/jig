@@ -148,7 +148,7 @@ export interface PickupInput extends ConditionalPickups {
   /** First tick in the current run of unread open pull requests. */
   prUnreadSince?: number;
   nowMs: number;
-  /** The items an untaken continuation's scope names: a pickup of one launches apart from other items. */
+  /** The items whose pickup launches apart from other items: those an untaken continuation's scope names, and those with an untaken answer of their own (`keptApartKeys`). */
   scopedItems?: ReadonlySet<string>;
   values?: Record<string, unknown>;
   /** The repository's checkout: the label taxonomy the size facet's values come from is read here. */
