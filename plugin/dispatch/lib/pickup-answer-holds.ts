@@ -9,7 +9,8 @@ import { failed, ok, type Outcome } from "../../shared/outcome.ts";
 import type { PendingAnswer } from "../../skills/drive-pr/scripts/lib/state/pass-handoff.ts";
 import type { LineDecision } from "./dashboard-contract.ts";
 import { pickupClaimed } from "./actions/pickup-hold.ts";
-import { wholeBatchQuestion } from "./batch-question.ts";
+import { releaseNamedSiblings, wholeBatchQuestion } from "./batch-question.ts";
+import { holdsItem } from "./launch-pickups.ts";
 import { readEnded } from "./launches.ts";
 import { setPersonPickupHold } from "./person-pickup-holds.ts";
 import { parsePickupPr } from "./pickup-condition.ts";
@@ -66,7 +67,12 @@ export function pickupHoldOf(
   return next === "person" ? "person" : "hold";
 }
 
-/** The members of launch record `record` that releasing its whole-batch anchor `item` frees besides it: those its pass never claimed. */
+/**
+ * The members of launch record `record` that releasing `item` frees besides
+ * it, read as `releaseRecord` settles them: a whole-batch anchor frees the
+ * members its pass never claimed, and the last named member of a named
+ * question frees its unnamed siblings.
+ */
 function releasedSiblings(
   item: string,
   record: string | null,
@@ -75,10 +81,33 @@ function releasedSiblings(
 ): string[] {
   if (record === null) return [];
   const ended = root === undefined ? read(record) : read(record, root);
-  if (ended === null || !wholeBatchQuestion(ended)) return [];
-  if (ended.record.item !== item) return [];
+  if (ended === null) return [];
   const members = ended.record.batchItems?.map((i) => i.key) ?? [];
-  return members.filter((m) => m !== item && !pickupClaimed(ended.record, m));
+  if (!members.includes(item)) return [];
+  const freed =
+    wholeBatchQuestion(ended) && item === ended.record.item
+      ? members.filter((m) => m === item || !pickupClaimed(ended.record, m))
+      : releaseNamedSiblings(ended, [item]);
+  return freed.filter((m) => m !== item);
+}
+
+/** The members a carried anchor's continuation may release: those its pass never claimed that the record still holds. */
+function carriedCandidates(
+  item: string,
+  record: string,
+  root: string | undefined,
+  read: typeof readEnded,
+): string[] {
+  const ended = root === undefined ? read(record) : read(record, root);
+  if (ended === null) return [];
+  return (ended.record.batchItems ?? [])
+    .map((i) => i.key)
+    .filter(
+      (m) =>
+        m !== item &&
+        !pickupClaimed(ended.record, m) &&
+        holdsItem(ended.record, m),
+    );
 }
 
 /** Hold each member for a person as the anchor is held; the first refusal. */
@@ -107,19 +136,23 @@ async function continueHeld(
   answer: PendingAnswer,
   record: string,
   lead: string,
-  run: { ports: StationPorts; root: string | undefined },
+  run: {
+    ports: StationPorts;
+    root: string | undefined;
+    read: typeof readEnded;
+  },
 ): Promise<Outcome<string | BatchContinuation, StepFailure>> {
   if (run.ports.continueBatch === undefined) return refused(lead);
-  const continued = await run.ports.continueBatch(action.target, record);
-  if (!continued.ok) return continued;
-  // The released members carry no answer: each is held as the anchor is, so none starts a pickup before a person releases it.
+  // The members the continuation may release carry no answer: each is held as the anchor is, before the release, so none can start a pickup before a person releases it, and a refused or interrupted answer is retried with the holds standing.
   const memberHold = holdMembers(
     row.repo,
-    continued.value.scope,
+    carriedCandidates(action.target, record, run.root, run.read),
     answer.author,
     run.root,
   );
   if (!memberHold.ok) return memberHold;
+  const continued = await run.ports.continueBatch(action.target, record);
+  if (!continued.ok) return continued;
   const members = continued.value.scope.join(", ");
   return ok({
     ...continued.value,
@@ -169,17 +202,13 @@ export async function holdPickupForPerson(
       : `held ${action.target}`;
   const until = "no pickup starts until a person releases the hold";
   const record = evidenceText(action, "record");
-  const siblings = releasedSiblings(
-    action.target,
-    record,
-    run.root,
-    run.read ?? readEnded,
-  );
+  const read = run.read ?? readEnded;
+  const siblings = releasedSiblings(action.target, record, run.root, read);
+  // The release frees these siblings; each is held as the anchor is before it, so none can start a pickup in between.
+  const siblingHold = holdMembers(row.repo, siblings, answer.author, run.root);
+  if (!siblingHold.ok) return siblingHold;
   const released = await run.ports.releasePickup(action.target, record);
   if (released.ok) {
-    // Releasing a whole-batch anchor frees the siblings its pass never claimed; each is held as the anchor is.
-    const memberHold = holdMembers(row.repo, siblings, answer.author, run.root);
-    if (!memberHold.ok) return memberHold;
     const also =
       siblings.length === 0 ? "" : `; held ${siblings.join(", ")} the same way`;
     return ok(`${what}; ${until}; ${released.value}${also}`);
@@ -189,7 +218,10 @@ export async function holdPickupForPerson(
     record !== null &&
     run.ports.continueBatch !== undefined
   ) {
-    return continueHeld(row, action, answer, record, `${what}; ${until}`, run);
+    return continueHeld(row, action, answer, record, `${what}; ${until}`, {
+      ...run,
+      read,
+    });
   }
   return refused(
     `${what}; ${until}; its claim was not released: ${released.failure.reason}; answer again to try the release afresh`,
