@@ -3,8 +3,9 @@
  * answers as a real hub does (`signedHub`), and the copy a hub would hold of
  * a world's fake forge (`heldCopy`), built from the same files the world's
  * `gh` answers from (fixtures.ts): its open and merged pull requests as the
- * listing gives them, each one's comments as their listing gives them, its
- * unresolved review threads (`threads-<pr>`). The copy holds each as
+ * listing gives them (the merges with the closed-work retention's start
+ * their listing covers), each one's comments as their listing gives them,
+ * its unresolved review threads (`threads-<pr>`). The copy holds each as
  * GitHub's REST resources give it (`plugin/hub/core/world-facts.ts`), so a
  * tick through the hub takes apart the same facts as a direct one.
  */
@@ -13,6 +14,8 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts";
 import { packHostRead } from "../../hub/core/host-read-size.ts";
+import { CLOSED_WORK_MS } from "../../shared/closed-work.ts";
+import { currentMs, parseMs } from "../../shared/time.ts";
 import {
   KEY_HEADER,
   NONCE_HEADER,
@@ -20,7 +23,6 @@ import {
   signedBody,
 } from "../../hub/core/host-wire.ts";
 import { writeHubCredentials } from "../../hub/host/credentials.ts";
-import { currentMs } from "../../shared/time.ts";
 import { SLUG, type World } from "./fixtures.ts";
 import { dispatchState } from "./launch-fixtures.ts";
 
@@ -293,7 +295,21 @@ export function heldCopy(w: World, at = currentMs()): Copy {
       ),
       openIssues: held([], at),
       recentMerges: held(
-        merged.map((p) => p.number).sort((a, b) => a - b),
+        merged
+          .filter((p) => parseMs(p.mergedAt ?? "") >= at - CLOSED_WORK_MS)
+          .map((p) => p.number)
+          .sort((a, b) => a - b),
+        at,
+      ),
+      // The listing covers every merge since the closed-work retention's
+      // start, which the hub's trimming would have removed before it.
+      mergesSince: held(at - CLOSED_WORK_MS, at),
+      recentMergeTimes: held(
+        Object.fromEntries(
+          merged
+            .filter((p) => parseMs(p.mergedAt ?? "") >= at - CLOSED_WORK_MS)
+            .map((p) => [String(p.number), parseMs(p.mergedAt ?? "")]),
+        ),
         at,
       ),
     },
@@ -331,7 +347,8 @@ export const fromCopy =
  * A hub that signs its answers: `hello` serves reads for the fixture's
  * repository, `read` answers as `answer` says (a failed call as a hub
  * stopping would), `report` acknowledges. `requests` lists the paths it was
- * called on, `reads` the targets of each `read`.
+ * called on, `reads` the targets of each `read` and `bounds` its
+ * `notOlderThan`.
  */
 export function signedHub(
   answer: ReadAnswer,
@@ -343,6 +360,8 @@ export function signedHub(
   const fingerprint = createHash("sha256").update(key).digest("hex");
   const requests: string[] = [];
   const reads: ReadTarget[][] = [];
+  const bounds: number[] = [];
+  const copyOnly: boolean[] = [];
   const answerBytes: number[] = [];
   const signed = (request: Request, status: number, body: string) => {
     const nonce = request.headers.get(NONCE_HEADER) ?? "";
@@ -378,8 +397,12 @@ export function signedHub(
       if (path === "/v1/read") {
         const body = (await request.json()) as {
           targets: ReadTarget[];
+          notOlderThan: number;
+          copyOnly?: boolean;
         };
         reads.push(body.targets);
+        bounds.push(body.notOlderThan);
+        copyOnly.push(body.copyOnly === true);
         const targets = await answer(body.targets);
         const wire = packHostRead(targets ?? []);
         answerBytes.push(Buffer.byteLength(wire));
@@ -416,5 +439,13 @@ export function signedHub(
       );
     },
   });
-  return { server, fingerprint, requests, reads, answerBytes };
+  return {
+    server,
+    fingerprint,
+    requests,
+    reads,
+    bounds,
+    copyOnly,
+    answerBytes,
+  };
 }

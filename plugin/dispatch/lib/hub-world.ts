@@ -23,12 +23,17 @@
  * - **The forge's part**: the open pull requests with their drive ledgers,
  *   and what the pickup arms, adoption and work links read of them, from
  *   the copy (`hub-forge.ts`), taken apart by the same readers as the
- *   forge's (`tick-forge.ts`). The merges and their follow-up markers are
- *   read on the forge (`hub-forge.ts` says why). The forge's login stays a
- *   host read: it names the host's own credential, which the hub never sees.
+ *   forge's (`tick-forge.ts`). The merges and their follow-up markers come
+ *   from the copy where the follow-up window starts inside what its merge
+ *   listing covers, asked in the open pulls' round, and from the forge
+ *   otherwise (`hub-forge.ts` says when).
+ *   The forge's login stays a host read: it names the host's own credential,
+ *   which the hub never sees.
  * - **The tracker's queues** are read by the direct view: the copy does not
- *   hold what the tracker adapters' queue reads return (`plugin/hub/README.md`
- *   says what is missing).
+ *   hold what the tracker adapters' queue reads return, and nothing the
+ *   host and the hub exchange shows that the hub's tracker application sees
+ *   a queue as the host's own credential does (`plugin/hub/README.md` says
+ *   what is missing).
  *
  * Any read the hub does not answer, or answers without a copy inside the
  * bound, or holds only in part or out of date, is made by the direct view
@@ -36,6 +41,7 @@
  * logged as a warning, an expected gap at debug level. A failed read leaves
  * the other repositories' reads in flight and the receipt notes the failure.
  */
+import type { Held } from "./hub-forge-facts.ts";
 import { forgeBranchFile } from "../../shared/clone-file.ts";
 import { OVERLAY_RELPATH } from "../../shared/config-layers.ts";
 import { swallow } from "../../shared/errors.ts";
@@ -43,10 +49,18 @@ import { log } from "../../shared/log.ts";
 import { ok } from "../../shared/outcome.ts";
 import { originRepo, repoOfName } from "../../shared/outbound/github-scope.ts";
 import { currentMs } from "../../shared/time.ts";
-import { hubForgeReads, readHubPulls } from "./hub-forge.ts";
+import { followupWindow } from "./followup-window.ts";
+import {
+  type HubCopies,
+  hubForgeReads,
+  readHubMerges,
+  readHubPulls,
+} from "./hub-forge.ts";
 import type { HubHeld, HubTick } from "./hub-tick.ts";
 import { secondsLeft, type TickBound } from "./sources/bounded.ts";
+import { releaseStationOn } from "./release-handoff.ts";
 import { readForge } from "./tick-forge.ts";
+import type { OpenedRepo } from "./tick-observe.ts";
 import type { TickReads } from "./tick-reads.ts";
 import {
   FRESHNESS_BOUND_MS,
@@ -147,6 +161,13 @@ function notServed(
   else log.debug(message, { repository, reason: failure.reason });
 }
 
+/** Where `opened`'s follow-up window starts, when its forge part reads merges (`tick-observe.ts` asks for them under the same condition); null when it reads none. */
+function followupStart(opened: OpenedRepo): string | null {
+  return opened.section.followupCommand !== null || releaseStationOn(opened)
+    ? opened.report.followupSince
+    : null;
+}
+
 /** What the hub's view reads beside the hub: the tick's own reads and bound, for the forge part. */
 export interface HubViewReads {
   reads: TickReads;
@@ -170,7 +191,14 @@ export function hubWorldView(
   own?: HubViewReads,
 ): WorldView {
   const repositories = new Map<string, Promise<HeldRepository | null>>();
-  const pulls = new Map<string, ReturnType<typeof startPulls>>();
+  const pulls = new Map<
+    string,
+    ReturnType<typeof readHubPulls> | Promise<null>
+  >();
+  const mergeCopies = new Map<
+    string,
+    Promise<Held<Map<number, HubHeld>> | null>
+  >();
   const lookup = (name: string) => {
     let read = repositories.get(name);
     if (read === undefined) {
@@ -193,21 +221,56 @@ export function hubWorldView(
     }
     return lookup(slug.toLowerCase());
   };
-  async function startPulls(name: string) {
-    const repo = await repository(name);
-    return repo === null
-      ? null
-      : readHubPulls(hub, name, repo.held, currentMs());
-  }
-  const pullCopies = (slug: string) => {
-    const name = slug.toLowerCase();
-    let read = pulls.get(name);
+  /** The read `key` names in `held`, started by `start` where none is. */
+  function once<T>(
+    held: Map<string, Promise<T>>,
+    key: string,
+    start: () => Promise<T>,
+  ): Promise<T> {
+    let read = held.get(key);
     if (read === undefined) {
-      read = startPulls(name);
-      pulls.set(name, read);
+      read = start();
+      held.set(key, read);
     }
     return read;
-  };
+  }
+  const openCopies = (name: string) =>
+    once(pulls, name, async () => {
+      const repo = await repository(name);
+      return repo === null
+        ? null
+        : readHubPulls(hub, name, repo.held, currentMs());
+    });
+  // The window is the tick's own, counted from `tickMs`: one counted from the
+  // time of asking would leave an owed merge at its edge unasked and unlisted.
+  // Checkouts of one repository share its open pulls, and its merges only
+  // where their follow-up stages started together: each start names its own.
+  const windowMerges = (name: string, since: string, tickMs: number) =>
+    once(mergeCopies, `${name} ${since}`, async () => {
+      const repo = await repository(name);
+      return repo === null
+        ? null
+        : readHubMerges(
+            hub,
+            name,
+            repo.held,
+            followupWindow(repo.slug, since, tickMs),
+            own?.bound,
+          );
+    });
+  // The open pulls and the window's merges: one round, asked together.
+  async function pullCopies(
+    slug: string,
+    since: string | null,
+    tickMs: number,
+  ): Promise<HubCopies | null> {
+    const name = slug.toLowerCase();
+    const [open, merges] = await Promise.all([
+      openCopies(name),
+      since === null ? null : windowMerges(name, since, tickMs),
+    ]);
+    return open === null ? null : { pulls: open, merges };
+  }
   return {
     async target(path) {
       const slug = slugOf(path);
@@ -256,14 +319,22 @@ export function hubWorldView(
         direct.gatherQueues(opened, context),
         ...(own === undefined
           ? []
-          : opened.map(({ repo }) => pullCopies(repo.slug))),
+          : opened.map((one) =>
+              pullCopies(one.repo.slug, followupStart(one), context.nowMs),
+            )),
       ]);
     },
     tracker: (request) => direct.tracker(request),
     async forge(request) {
       if (own === undefined) return direct.forge(request);
       const [copies, login] = await Promise.all([
-        pullCopies(request.repo.slug),
+        pullCopies(
+          request.repo.slug,
+          request.section.followupCommand === null
+            ? null
+            : request.report.followupSince,
+          request.nowMs,
+        ),
         loginOf(own.reads),
       ]);
       const served =

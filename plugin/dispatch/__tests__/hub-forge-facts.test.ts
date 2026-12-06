@@ -4,13 +4,18 @@
  * the repository's query gives it and as the hub's REST facts hold it, reads
  * as the same listed pull request (its checks, threads, closing references,
  * author and head repository included), its comments as the same listing,
- * and a copy held only in part is not served at all.
+ * a merged one as the merged listing gives it, and a copy held only in part
+ * is not served at all.
  */
 import { describe, expect, it } from "bun:test";
 import { listedPullRequest, restComment } from "../lib/forge-batch.ts";
 import { listedOpen } from "../lib/forge.ts";
 import { mayBeActive } from "../lib/hub-forge.ts";
-import { heldComments, heldOpenPull } from "../lib/hub-forge-facts.ts";
+import {
+  heldComments,
+  heldMerge,
+  heldOpenPull,
+} from "../lib/hub-forge-facts.ts";
 import type { HubHeld } from "../lib/hub-tick.ts";
 import { ledgerComment, stoppedLedger } from "./fixtures.ts";
 
@@ -269,6 +274,60 @@ describe("an open pull request from the hub's copy", () => {
   it("is malformed when a fact it holds does not read", () => {
     expect(refusal(held({ draft: "no" }))).toBe("malformed");
     expect(refusal(held({ closing: { refs: "none" } }))).toBe("malformed");
+  });
+});
+
+describe("a merged pull request from the hub's copy", () => {
+  const MERGED_AT = "2026-11-30T12:00:00Z";
+  const merge = (
+    extra: Record<string, unknown> = {},
+    without: string[] = [],
+  ) => ({
+    ...held(
+      { state: "closed", merged: true, mergedAt: MERGED_AT, ...extra },
+      without,
+    ),
+    open: false,
+  });
+  const code = (copy: HubHeld, withLabels = true) => {
+    const read = heldMerge(copy, withLabels);
+    return read.ok ? "served" : read.failure.code;
+  };
+
+  it("lists as the merged listing gives it, its labels and description only where the listing reads them, and no update time", () => {
+    const listed = {
+      number: 7,
+      url: `https://github.com/${SLUG}/pull/7`,
+      title: "Bump a dependency",
+      head: "renovate/dep",
+      mergedAt: MERGED_AT,
+      createdAt: AT,
+    };
+    expect(heldMerge(merge(), true)).toEqual({
+      ok: true,
+      value: { ...listed, labels: ["dependencies", "drive"], body: "" },
+    });
+    expect(heldMerge(merge(), false)).toEqual({ ok: true, value: listed });
+  });
+
+  it("is not served when the copy holds it open, unmerged or in part, and is malformed when a fact does not read", () => {
+    expect(code({ ...merge(), open: true })).toBe("not-held");
+    expect(code(merge({ merged: false }))).toBe("not-held");
+    expect(code(merge({}, ["mergedAt"]))).toBe("not-held");
+    expect(code(merge({}, ["labels"]))).toBe("not-held");
+    expect(code(merge({}, ["labels"]), false)).toBe("served");
+    // A copy with no description is not one with an empty description.
+    expect(code(merge({}, ["body"]))).toBe("not-held");
+    expect(code(merge({}, ["body"]), false)).toBe("served");
+    expect(code(merge({ labels: "drive" }))).toBe("malformed");
+    expect(code(merge({ title: 7 }))).toBe("malformed");
+    expect(code(merge({ mergedAt: "yesterday" }))).toBe("malformed");
+    expect(code(merge({ body: 7 }))).toBe("malformed");
+    expect(code(merge({ body: 7 }), false)).toBe("served");
+    // A read the hub held at its fixed limits is not the whole pull request.
+    expect(code(merge({ pullReadIncomplete: "too many comments" }))).toBe(
+      "not-held",
+    );
   });
 });
 

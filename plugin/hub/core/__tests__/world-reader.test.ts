@@ -465,6 +465,9 @@ test("a repository read keeps its name, default branch, open issues and recent m
     openPulls: [7],
     openIssues: [12],
     recentMerges: [5],
+    // Every merge since the closed-work retention's start is listed.
+    mergesSince: now - 7 * 24 * 60 * 60 * 1000,
+    recentMergeTimes: { "5": now },
     defaultBranch: "main",
     slug: "owner/project",
   });
@@ -738,6 +741,8 @@ test("a repository read whose closed or issue listing fails keeps its open pull 
     openPulls: [7],
     openIssues: [],
     recentMerges: null,
+    mergesSince: null,
+    recentMergeTimes: null,
   });
   failing = { path: "/issues?state=open", code: "server-fault" };
   expect(await facts()).toMatchObject({

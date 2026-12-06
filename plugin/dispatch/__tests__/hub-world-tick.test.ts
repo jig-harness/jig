@@ -9,14 +9,15 @@
  * real one does.
  */
 import { Database } from "bun:sqlite";
-import { afterEach, describe, expect, it } from "bun:test";
+import { afterEach, describe, expect, it, spyOn } from "bun:test";
 import { writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts";
 import { reportHostTick } from "../../hub/host/report.ts";
-import { currentIso, currentMs } from "../../shared/time.ts";
+import { currentIso, currentMs, isoFromMs } from "../../shared/time.ts";
 import type { HubReadTarget } from "../lib/hub-tick.ts";
 import { cloneReadSeconds, hubWorldView } from "../lib/hub-world.ts";
+import { pickupReads } from "../lib/pickup-reads.ts";
 import type { WorldView } from "../lib/world-view.ts";
 import type { TickReceipt } from "../receipts.ts";
 import {
@@ -336,6 +337,67 @@ describe("the hub's world view", () => {
     expect(b).toMatchObject({
       ok: true,
       value: { value: { slug: "owner/b" } },
+    });
+  });
+
+  it("asks for the merges of the tick's own follow-up window, however long after the tick started it asks", async () => {
+    const day = 24 * 60 * 60_000;
+    // The tick started an hour before the hub is asked, and one merge is
+    // inside its 7-day look-back only as the tick counts it.
+    const tickMs = currentMs() - 60 * 60_000;
+    const mergedMs = tickMs - 7 * day + 30 * 60_000;
+    const asked: HubReadTarget[] = [];
+    const held = (value: unknown) => ({ value, confirmedAt: 1 });
+    const hub = {
+      read: async (targets: readonly HubReadTarget[]) => {
+        asked.push(...targets);
+        return targets.map((target) =>
+          target.kind !== "repo"
+            ? null
+            : {
+                target: "repo",
+                open: false,
+                confirmedAt: currentMs(),
+                facts: {
+                  slug: held(target.repository),
+                  defaultBranch: held("main"),
+                  openPulls: held([]),
+                  recentMerges: held([4]),
+                  mergesSince: held(tickMs - 30 * day),
+                  recentMergeTimes: held({ "4": mergedMs }),
+                },
+              },
+        );
+      },
+    };
+    const owed = spyOn(pickupReads, "read").mockImplementation(
+      <T>() => ({ v: 1, from: "2000-01-01T00:00:00.000Z", merges: {} }) as T,
+    );
+    try {
+      const view = hubWorldView(
+        { gatherQueues: async () => undefined } as unknown as WorldView,
+        hub,
+        [],
+        () => null,
+        { reads: {} as never },
+      );
+      await view.gatherQueues(
+        [
+          {
+            repo: { slug: "owner/a", path: "/a", defaultBranch: "main" },
+            section: { followupCommand: "followup {pr}" },
+            report: { followupSince: isoFromMs(tickMs - 30 * day) },
+          },
+        ] as never,
+        { nowMs: tickMs } as never,
+      );
+    } finally {
+      owed.mockRestore();
+    }
+    expect(asked).toContainEqual({
+      kind: "pull",
+      repository: "owner/a",
+      pull: 4,
     });
   });
 

@@ -1563,6 +1563,12 @@ make, use the entry's term instead.
   run at once, beside the drive launches' allowance, so a follow-up never
   waits for a drive's launch and a drive's launch never waits behind
   follow-ups. Both share the accounts' slots.
+- **Follow-up look-back** — how far back the *dispatcher* looks for
+  merged pull requests that want a follow-up: 7 days, from the follow-up
+  stage's start where that is later, the same period the hub keeps closed
+  work. A merge the host saw and still owes a follow-up stays in view past
+  it, from the host's own list of owed merges; only a merge no tick of the
+  host saw within 7 days of merging gets no follow-up.
 - **Permission mode (of a pass)** — the setting of an agent tool that
   decides which of its actions ask a person first. Claude Code's
   `default` mode asks before most edits and commands; a pass of a *PR

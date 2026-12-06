@@ -216,6 +216,7 @@ export function hostWorldReader(
     notOlderThan: number,
     activeNotOlderThan: number,
     refreshUntil: number,
+    copyOnly: boolean,
   ): Promise<Outcome<ReadResult>> {
     const { partition } = target;
     const load = (unit: UnitContext) =>
@@ -253,7 +254,8 @@ export function hostWorldReader(
       return first;
     }
     const held = first.value[0];
-    if (pullReadHold(held) !== null || fresh(held)) return ok(copied(held));
+    if (copyOnly || pullReadHold(held) !== null || fresh(held))
+      return ok(copied(held));
 
     let lastHeld = held;
     const stale = () =>
@@ -375,13 +377,19 @@ export function hostWorldReader(
     auth: Authorized,
     body: Record<string, unknown>,
   ): Promise<Outcome<HubResponse>> => {
-    const { targets, notOlderThan, activeNotOlderThan = notOlderThan } = body;
+    const {
+      targets,
+      notOlderThan,
+      activeNotOlderThan = notOlderThan,
+      copyOnly = false,
+    } = body;
     if (
       !Array.isArray(targets) ||
       targets.length > MAX_TARGETS ||
       typeof notOlderThan !== "number" ||
       !Number.isSafeInteger(notOlderThan) ||
       notOlderThan < 0 ||
+      typeof copyOnly !== "boolean" ||
       typeof activeNotOlderThan !== "number" ||
       !Number.isSafeInteger(activeNotOlderThan) ||
       activeNotOlderThan < notOlderThan
@@ -429,6 +437,7 @@ export function hostWorldReader(
             notOlderThan,
             activeNotOlderThan,
             refreshUntil,
+            copyOnly,
           ),
         ),
       ),
