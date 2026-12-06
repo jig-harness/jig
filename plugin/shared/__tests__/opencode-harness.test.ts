@@ -473,6 +473,7 @@ describe("OpenCode's printed events", () => {
     const mixedCollector = openCodeUsageCollector();
     mixedCollector.write(`${mixed}\n`);
     expect(mixedCollector.finish()).toEqual(split);
+    expect(mixedCollector.diagnostic()?.costUsd).toBeNull();
     // Zero tokens with zero cost stays $0.00.
     expect(opencode.usage(stepFinish(completeTokens(0, 0), 0))).toEqual({
       ok: true,

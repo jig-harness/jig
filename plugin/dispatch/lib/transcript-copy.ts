@@ -50,7 +50,7 @@ import {
   OMITTED_LINE_TEXT,
 } from "./provider-held.ts";
 import { swallow } from "../../shared/errors.ts";
-import { redactStrings } from "../../shared/redact.ts";
+import { redact, redactStrings } from "../../shared/redact.ts";
 import { LAUNCH_RECORD_ID } from "../../shared/records/launch-claims.ts";
 import { currentIso, parseMs } from "../../shared/time.ts";
 import {
@@ -343,7 +343,7 @@ export function redactDiagnosticText(
     redactExact(text, "<redacted>", secrets),
     secrets,
   );
-  const masked = maskCredentials(exact, "<redacted>");
+  const masked = redact(maskCredentials(exact, "<redacted>"));
   if (
     stringLeaksDecoded(masked, secrets, 0) ||
     walkLayers(
@@ -697,8 +697,8 @@ export function pruneTranscriptCopies(
       const id = entry.name;
       if (!entry.isDirectory() || !LAUNCH_RECORD_ID.test(id)) return true;
       if (!copyDue(root, id, nowMs, days, applied)) return true;
-      rmSync(runDir(root, id), { recursive: true, force: true });
       forgetCopy(root, id);
+      rmSync(runDir(root, id), { recursive: true, force: true });
       removed.push(id);
       return removed.length < PRUNE_ENTRIES;
     });

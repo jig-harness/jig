@@ -228,7 +228,10 @@ function stepSum() {
           readable && steps > 0 && tokensComplete && finiteTokens
             ? tokens
             : null,
-        costUsd: readable && steps > 0 && costComplete ? count(cost) : null,
+        costUsd:
+          readable && steps > 0 && costComplete && pricedSteps === steps
+            ? count(cost)
+            : null,
       };
     },
   };
