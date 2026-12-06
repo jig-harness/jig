@@ -48,6 +48,7 @@ const BY_NAME: Record<DriveExitName, ExitClass> = {
   DRIVE_HELD_BY_OTHER_WORKTREE: fixed("refused"),
   STALLED: readsPr("stale"),
   PASS_DEADLINE: readsPr("stale"),
+  PASS_PERMISSION_REQUIRED: fixed("re-armable"),
   QUOTA_PARKED: fixed("re-armable"),
   MAILBOX_STOPPED: fixed("stopped-by-person"),
   MAILBOX_PAUSE_TIMEOUT: fixed("stopped-by-person"),

@@ -416,11 +416,42 @@ async function settleUndiagnosed(
   return null;
 }
 
+/** A permission stop keeps a completed diagnosis, or releases its reservation for a re-arm. */
+async function settleInterruptedDiagnosis(
+  pr: string,
+  head: string,
+  exit: number,
+  receipt: Receipt,
+): Promise<number> {
+  if ("text" in receipt) {
+    const outcome = await pushedHeadOutcome(
+      pr,
+      head,
+      receipt,
+      " (pass stopped on a tool permission)",
+    );
+    // A park the receipt names is a person's decision: `pushedHeadOutcome`
+    // returns it even when the pass also pushed. Everything else on a
+    // permission stop stays re-armable, so the interrupted pass is retried.
+    return outcome === "continue" || outcome === CI_REPAIR_SPENT_EXIT
+      ? exit
+      : outcome;
+  }
+  const reason = "the diagnosing pass stopped on a tool permission";
+  return (await recordSkipped(pr, head, reason))
+    ? exit
+    : stopFinalCi("release CI diagnosis reservation", reason, "tool");
+}
+
 /** The drive's next step once the diagnosing pass ran and left `receipt`. */
 async function settleDiagnosis(
   pr: string,
   head: string,
-  result: { code: number; postPassMailboxExit: number | null },
+  result: {
+    code: number;
+    postPassMailboxExit: number | null;
+    postPassStop?: number;
+  },
   receipt: Receipt,
 ): Promise<number | "continue"> {
   if (result.postPassMailboxExit !== null)
@@ -431,6 +462,13 @@ async function settleDiagnosis(
       receipt,
     );
   if (result.code === 5) return 5;
+  if (result.postPassStop !== undefined)
+    return await settleInterruptedDiagnosis(
+      pr,
+      head,
+      result.postPassStop,
+      receipt,
+    );
   const undiagnosed = await settleUndiagnosed(pr, head, result.code, receipt);
   if (undiagnosed !== null) return undiagnosed;
   if (!("text" in receipt))
@@ -558,5 +596,7 @@ async function pushedHeadOutcome(
   if (current.ok && current.value.state !== "OPEN") return 5;
   if (!recorded)
     return stopFinalCi("record CI diagnosis", outcome, "tool", true);
-  return verified ? "continue" : exit;
+  // An open park outranks a verified push: the decision the receipt names is
+  // still a person's to make.
+  return verified && !parked ? "continue" : exit;
 }

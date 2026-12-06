@@ -108,6 +108,7 @@ async function afterVerification(
 ): Promise<number | "continue"> {
   if (result.postPassMailboxExit !== null) return result.postPassMailboxExit;
   if (driverRuntime.compromised !== "") return SINGLE_INSTANCE_LOCK_EXIT;
+  if (result.postPassStop !== undefined) return result.postPassStop;
   if (result.timedOut) {
     // An unwitnessed termination leaves `runRepairPass`'s locks cleared, so
     // no state write may follow: a survivor could race it.

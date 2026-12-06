@@ -2712,6 +2712,29 @@ records the resolved launch model with the pass's spend and prices it only
 by that model's `models` entry, whose `id` may be written with or without
 the provider prefix and variant.
 
+For a headless OpenCode launch, Jig supplies explicit permissions for
+reading and editing files, finding files and text, running shell commands,
+loading skills and starting subagents. OpenCode can use these tools outside
+the checkout, including to read installed Jig skills. The permissions deny
+reads of `*.env` and `*.env.*` files except `*.env.example`. The policy
+defaults to denying other actions, including `websearch`, `webfetch` and
+`question`. Jig disables OpenCode's web-search tool because its provider
+setup can itself prompt for input. These defaults come from Jig's OpenCode
+harness. For a provider account, the denials for those three tools sit in
+the account's global `opencode.json` policy file, the layer OpenCode loads
+before a repository's or an inline configuration's rules, so an earlier
+`tool.use` allow in either cannot re-enable them. A manually armed drive
+carries forward the rules in its inline OpenCode configuration, converts
+prompts to denials and appends the same denials there. To run a
+stage with a different harness, change which accounts serve that stage in
+`accounts[].stages`. An interactive attach uses OpenCode's interactive
+tool settings.
+
+If a headless pass still cancels a tool's request for input, the drive
+reports the tool, account and any unfinished work. When the pass left work,
+the dispatcher rearms the drive in that checkout using the normal account
+admission rules.
+
 The OpenCode launch refreshes Jig's skill definitions under
 `$XDG_CONFIG_HOME/opencode/skills` in the claimed `config_dir`. OpenCode
 discovers skills by names such as `drive-pr`. Their scripts and references

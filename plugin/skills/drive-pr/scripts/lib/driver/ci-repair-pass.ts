@@ -80,6 +80,10 @@ export async function runChargedRepair(
   // top) or ended the drive (stop, pause timeout, unreadable, a takeover):
   // nothing was dispatched, so nothing was charged.
   if (!repair.dispatched) return repair.resumed ? "continue" : repair.code;
+  // A permission stop is a recoverable interruption: the pass left its work
+  // for a re-arm, so it spends no repair charge and the next drive continues
+  // the same head instead of falling through to diagnosis.
+  if (repair.postPassStop !== undefined) return repair.postPassStop;
   context.ciRepairs += 1;
   const charges = chargeRepair(head, failing, attempts);
   const charged = `head ${head}: ${charges.map((charge) => `${charge}/${context.ciRepairBudget}`).join(", ")}`;
