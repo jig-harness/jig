@@ -366,6 +366,7 @@ const UNHELD_OUTCOMES: readonly string[] = [
   "conflicting",
   "workflow-change",
   "timed-out",
+  "required-check-failed",
   "adopted",
 ];
 

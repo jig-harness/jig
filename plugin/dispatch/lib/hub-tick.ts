@@ -109,6 +109,13 @@ export interface HubTick {
     bound?: TickBound,
     continuation?: boolean,
   ): Promise<HubReadSlot[] | null>;
+  /**
+   * Why the last `read` naming `target` (`pull:<n>`, `issue:<n>` or `repo`)
+   * of `repository` left it without a copy inside its bound, or answered it
+   * stale: the copy the hub holds and the cause its answer gave
+   * (`unheldReasons`). Undefined for a target answered fresh or never asked.
+   */
+  unheld?(repository: string, target: string): string | undefined;
   report(): Promise<void>;
 }
 
@@ -160,6 +167,104 @@ function readSlots(
       ? slot
       : heldTarget(slot, notOlderThan),
   );
+}
+
+/** What a hub answer's `failures` entry's `cause` says of the copy's refresh. */
+const CAUSES: Readonly<Record<string, string>> = {
+  "refresh-late":
+    "its refresh did not finish inside the call, so the hub reads it in the background",
+  "read-through-budget":
+    "the hub's read-through allowance for the minute is spent, so it reads it in the background",
+  "refresh-in-flight": "another read of it is in flight",
+};
+
+/** The `failures` entries of a read's answer by target index, malformed ones left out. */
+function failuresOf(
+  body: Record<string, unknown>,
+  count: number,
+): Map<number, { code: string; cause?: string }> {
+  const failures = new Map<number, { code: string; cause?: string }>();
+  if (!Array.isArray(body.failures)) return failures;
+  for (const entry of body.failures as unknown[]) {
+    if (
+      !isMapping(entry) ||
+      !validRevision(entry.index) ||
+      entry.index >= count ||
+      typeof entry.code !== "string"
+    )
+      continue;
+    failures.set(entry.index, {
+      code: entry.code,
+      ...(typeof entry.cause === "string" ? { cause: entry.cause } : {}),
+    });
+  }
+  return failures;
+}
+
+/**
+ * Why the hub's answer `body` to a read of `targets` leaves each target
+ * without a copy confirmed since `notOlderThan`, or answers it stale, by
+ * target name: when the copy it holds was confirmed, and the cause of its
+ * `failures` entry (`plugin/hub/core/world-host-read.ts`). A target answered
+ * fresh, deferred or oversized has none.
+ */
+export function unheldReasons(
+  body: unknown,
+  targets: readonly HubReadTarget[],
+  notOlderThan: number,
+): Map<string, string> {
+  const reasons = new Map<string, string>();
+  if (!isMapping(body) || !Array.isArray(body.targets)) return reasons;
+  const slots = body.targets as unknown[];
+  const failures = failuresOf(body, slots.length);
+  const names = targetNames(targets);
+  for (const [index, name] of names.entries()) {
+    const reason = unheldReason(
+      slots[index],
+      failures.get(index),
+      notOlderThan,
+    );
+    if (reason !== null) reasons.set(name, reason);
+  }
+  return reasons;
+}
+
+/** Why one answer `slot`, with its `failures` entry, is unheld; null for one answered fresh, deferred or oversized. */
+function unheldReason(
+  slot: unknown,
+  failure: { code: string; cause?: string } | undefined,
+  notOlderThan: number,
+): string | null {
+  if (typeof slot === "string") return null;
+  const confirmedAt = isMapping(slot) ? slot.confirmedAt : undefined;
+  const held = validRevision(confirmedAt) ? confirmedAt : null;
+  if (failure === undefined && held !== null && held >= notOlderThan)
+    return null;
+  const copy =
+    held === null
+      ? "the hub holds no copy of it"
+      : `its copy was confirmed at ${isoFromMs(held)}, outside the bound`;
+  if (failure === undefined) return copy;
+  const why =
+    CAUSES[failure.cause ?? ""] ?? `its refresh failed (${failure.code})`;
+  return `${copy}; ${why}`;
+}
+
+/** Keep in `unheld`, by repository and target, why the answer `body` left each of `targets` unheld; forget a reason a target answered fresh. */
+function rememberUnheld(
+  unheld: Map<string, string>,
+  repository: string,
+  targets: readonly HubReadTarget[],
+  body: unknown,
+  notOlderThan: number,
+): void {
+  const reasons = unheldReasons(body, targets, notOlderThan);
+  for (const name of targetNames(targets)) {
+    const reason = reasons.get(name);
+    const key = `${repository.toLowerCase()} ${name}`;
+    if (reason === undefined) unheld.delete(key);
+    else unheld.set(key, reason);
+  }
 }
 
 function validRevision(value: unknown): value is number {
@@ -293,6 +398,7 @@ export async function beginHubTick(
     status,
     observe,
     read: () => Promise.resolve(null),
+    unheld: () => undefined,
     report: () => Promise.resolve(),
   };
   if (failure !== undefined && currentMs() < failure.retryAt) return local;
@@ -366,6 +472,9 @@ export async function beginHubTick(
       elapsedMs: Math.ceil(performance.now() - began),
       reason,
     });
+    if (part === undefined)
+      for (const target of targetNames(targets))
+        unheld.set(`${repository.toLowerCase()} ${target}`, reason);
     return null;
   }
 
@@ -384,6 +493,8 @@ export async function beginHubTick(
     return slots;
   }
 
+  // Why each target a read left unheld was, by repository and target.
+  const unheld = new Map<string, string>();
   // Each round has an elapsed-time deadline per repository. The
   // clone and the direct reads between them do not spend this budget.
   const readDeadlines = new Map<string, number>();
@@ -449,6 +560,13 @@ export async function beginHubTick(
     );
     if (!answer.ok)
       return noteReadFailure(repository, targets, began, answer.failure, part);
+    rememberUnheld(
+      unheld,
+      repository,
+      targets,
+      answer.value.body,
+      notOlderThan,
+    );
     return recordSlots(
       readSlots(answer.value.body, targets.length, notOlderThan),
       part,
@@ -509,6 +627,8 @@ export async function beginHubTick(
     status,
     observe,
     read,
+    unheld: (repository, target) =>
+      unheld.get(`${repository.toLowerCase()} ${target}`),
     async report() {
       const reported = await reportHostTick(root, hello, async (page) => {
         const body = await send("report", page);

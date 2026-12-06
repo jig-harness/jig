@@ -25,6 +25,20 @@ export interface RearmStop {
   generation: number;
 }
 
+/**
+ * A running ledger a person's request may name, which this host cannot yet
+ * show its driver gone: the request waits on it (`blocked`, why) rather than
+ * expiring.
+ */
+export interface BlockedStop extends RearmStop {
+  blocked: string;
+}
+
+/** The words a request waiting on a running ledger's driver carries. */
+export function blockedRearmWhy(why: string): string {
+  return `waiting: the drive is recorded running and this host could not show its driver gone (${why}); the request binds once it does`;
+}
+
 /** The label is the delivery signal. Publish its binding before adding or removing it. */
 export async function writeRearmBinding(
   target: ClaimTarget,
@@ -142,13 +156,35 @@ function movedEvidence(evidence: Evidence, stop: RearmStop | null): Evidence {
   };
 }
 
+function isBlocked(stop: RearmStop | BlockedStop | null): stop is BlockedStop {
+  return stop !== null && "blocked" in stop;
+}
+
+/** A request this ledger does not bind: waiting on a running ledger it names, or expired. */
+function unboundEvidence(
+  evidence: Evidence,
+  stop: RearmStop | BlockedStop | null,
+  sameStop: boolean,
+  armHead: unknown,
+): Evidence {
+  if (isBlocked(stop) && sameStop)
+    return { ...evidence, rearmBlocked: stop.blocked };
+  if (typeof armHead === "string")
+    return {
+      ...evidence,
+      rearmExpired:
+        "the pull request is no longer unarmed at the requested head",
+    };
+  return movedEvidence(evidence, isBlocked(stop) ? null : stop);
+}
+
 /** Read the newest trusted binding for the carried label from the tick's comment listing. */
 export function rearmBinding(
   target: ClaimTarget,
   login: string | null,
   comments: readonly unknown[],
   label: string,
-  stop: RearmStop | null,
+  stop: RearmStop | BlockedStop | null,
   unarmedHead?: string,
 ): Evidence {
   const records = rearmRecords(target, login, comments, label);
@@ -185,14 +221,8 @@ export function rearmBinding(
   const armHead = payload.armHead;
   const sameHead =
     typeof armHead === "string" && armHead !== "" && armHead === unarmedHead;
-  if (!sameStop && !sameHead)
-    return typeof armHead === "string"
-      ? {
-          ...evidence,
-          rearmExpired:
-            "the pull request is no longer unarmed at the requested head",
-        }
-      : movedEvidence(evidence, stop);
+  if (!sameHead && (!sameStop || isBlocked(stop)))
+    return unboundEvidence(evidence, stop, sameStop, armHead);
   if (!Number.isFinite(requestedAt))
     return { ...evidence, rearmExpired: "the rearm request time did not read" };
   return {
