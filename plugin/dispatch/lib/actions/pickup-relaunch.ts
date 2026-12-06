@@ -32,12 +32,7 @@ import { readPickupTree, type TreeReader, unshipped } from "../pickup-tree.ts";
 import { holdsItem } from "../launch-pickups.ts";
 import { dispatched, type SessionsReport } from "../runtime/port.ts";
 import { sessionIdFor } from "../session.ts";
-import {
-  gateFailure,
-  keptRedBases,
-  redBaseRecovery,
-  redBases,
-} from "../red-base.ts";
+import { redBaseRecovery } from "../red-base.ts";
 import type {
   Action,
   LaunchOutcome,
@@ -136,7 +131,6 @@ function rulesChanged(
 function relaunchedAlready(
   records: readonly ReadRecord[],
   read: { item: string; relaunch: PickupRelaunch; own: string | undefined },
-  redRuns: ReadonlySet<string>,
 ): string | null {
   const { item, relaunch, own } = read;
   const bySource =
@@ -149,8 +143,7 @@ function relaunchedAlready(
       (bySource
         ? r.record.relaunchOf === relaunch.record
         : r.record.relaunchHead === relaunch.head &&
-          !redBaseRecovery(r.record.relaunchDependency) &&
-          !redRuns.has(r.record.id)),
+          !redBaseRecovery(r.record.relaunchDependency)),
   );
   if (again === undefined) return null;
   return relaunch.lockWait === true
@@ -180,18 +173,7 @@ function recordsChanged(
   const served = source.record.servedPerson;
   if (served !== undefined && !ctx.serves.includes(served))
     return `${served} is no longer served by this host`;
-  const candidates = records.filter(
-    (row) => row.record.item === item && gateFailure(row) !== undefined,
-  );
-  const redRuns = new Set(
-    candidates.length === 0
-      ? []
-      : [
-          ...(keptRedBases(repo.slug)?.clusters ?? []),
-          ...redBases(repo.slug, records, ctx.section),
-        ].flatMap((base) => base.runs.map((run) => run.id)),
-  );
-  const again = relaunchedAlready(records, read, redRuns);
+  const again = relaunchedAlready(records, read);
   if (again !== null) return again;
   const other = holdingRecords(item, records).find((r) => r.record.id !== own);
   return other === undefined

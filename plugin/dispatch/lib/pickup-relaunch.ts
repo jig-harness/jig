@@ -60,7 +60,6 @@ export interface RelaunchInput {
   lockWait?: boolean;
   /** The pickup failed after recording its own claim and may resume from a clean tree. */
   failedPickup?: boolean;
-  redBaseRuns?: ReadonlyMap<string, string>;
 }
 
 /** What the rule makes of a stalled pickup. */
@@ -104,8 +103,7 @@ function relaunchedAt(
       r.record.item === key &&
       r.record.relaunchOf !== undefined &&
       r.record.relaunchHead === head &&
-      !redBaseRecovery(r.record.relaunchDependency) &&
-      input.redBaseRuns?.has(r.record.id) !== true,
+      !redBaseRecovery(r.record.relaunchDependency),
   );
 }
 

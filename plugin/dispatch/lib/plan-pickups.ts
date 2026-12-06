@@ -124,6 +124,7 @@ import {
   activeRedBase,
   type RedBase,
   expeditedPickup,
+  gateFailure,
   redBaseNeed,
   redBases,
 } from "./red-base.ts";
@@ -453,6 +454,42 @@ function planFresh(
 }
 
 /**
+ * Whether the item already ended more than one launch that failed this base:
+ * after a pause lifted on the base, its first fresh pickup that failed the
+ * same base again earns no second one — the ordinary stopped path decides.
+ */
+function failedAtBase(input: PickupInput, key: string, base: string): boolean {
+  return (
+    input.launches.filter(
+      (row) =>
+        row.record.item === key &&
+        row.state.kind === "ended" &&
+        gateFailure(row)?.base === base,
+    ).length > 1
+  );
+}
+
+/**
+ * What a red-base cluster does with an item whose stopped unclaimed pickup
+ * contributed to it: the hold's reason while the pause covers it, `"fresh"`
+ * when it resumes — the pause is lifted or the item is expedited — or `null`
+ * when the ordinary stopped path decides, because its resume at this base
+ * already failed: the failure is the item's own, and a person decides.
+ */
+function redBaseStopped(
+  plan: PickupPlan,
+  input: PickupInput,
+  item: WantedItem,
+  base: string,
+): string | "fresh" | null {
+  if (plan.redBase !== undefined)
+    return expeditedPickup(input.section, item.queueIssue?.priority)
+      ? "fresh"
+      : plan.redBase;
+  return failedAtBase(input, item.key, base) ? null : "fresh";
+}
+
+/**
  * An item whose latest pickup ended without claiming it: held while the
  * repository's start rules refused it, a need when its pass stopped on a
  * question, else a need that asks whether to pick it up again.
@@ -465,13 +502,18 @@ function planStopped(
 ): void {
   const base = input.redBaseRuns?.get(hold.record.record.id);
   if (base !== undefined && !asksPerson(hold.record)) {
-    if (plan.redBase !== undefined)
+    const resume = redBaseStopped(plan, input, item, base);
+    if (resume === "fresh") {
+      planFresh(item, null, input, plan);
+    } else if (resume !== null) {
       plan.quiet.push({
         target: item.key,
         class: "red-base",
-        why: plan.redBase,
+        why: resume,
       });
-    else planFresh(item, null, input, plan);
+    } else {
+      plan.actions.push(endedNeed(input.slug, item, hold.record, hold.why));
+    }
     return;
   }
   const why = hold.why;
@@ -816,11 +858,22 @@ function redBaseClaim(
       input.prOpen?.prs !== null &&
       carriageOf(item, input, pr).kind === "none"
     ) {
-      const resume = relaunchStep(item, latest, {
-        ...input,
-        dependency: `red base ${base}`,
-      });
-      return relaunched(resume, item.key, plan);
+      // One recovery per item and base: a recovery that failed the
+      // acknowledged base again goes to the ordinary paths below, its
+      // ordinary retry allowance kept for the resume that follows it.
+      const dependency = `red base ${base}`;
+      const recovered = input.launches.some(
+        (row) =>
+          row.record.item === item.key &&
+          row.record.relaunchDependency === dependency,
+      );
+      if (!recovered) {
+        const resume = relaunchStep(item, latest, {
+          ...input,
+          dependency,
+        });
+        return relaunched(resume, item.key, plan);
+      }
     }
   }
   return false;

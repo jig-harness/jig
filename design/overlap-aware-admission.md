@@ -341,12 +341,15 @@ meets the serialized area's drive order, which goes by closeness to merge.
 
 ### Pausing pickups on a red base
 
-The dispatcher infers a red base when pickups of distinct items in the same
+The dispatcher infers a [red base](../GLOSSARY.md) when pickups of distinct
+items in the same
 repository report the same failing check at the same starting base commit.
 The defaults are three items in one hour, set by
 `dispatch.red_base_failures` and `dispatch.red_base_window`. Each pickup
-reports the failing check's stable identifier and the full base commit in
-its closing report. Repeating an item gives no additional vote.
+that knows both reports the failing check's stable identifier and the full
+base commit in its closing report; a closing report omits them when either
+fact is unknown, and only ended pickups that failed with that evidence
+count. Repeating an item gives no additional vote.
 
 The receipt and dashboard show one repository need with the check, commit,
 and run identifiers. Ordinary new pickups and relaunches wait. Expedited
@@ -355,8 +358,10 @@ The dispatcher reads the integration branch head to clear the pause when
 the base advances. A maintainer can also acknowledge a specific commit with
 `dispatch.red_base_resume_at`. Affected claimed pickups resume in their
 existing trees under their original claims, subject to the relaunch policy.
-Failures attributed to the old base give those pickups a separate recovery
-attempt and leave their ordinary retry allowance available.
+Failures attributed to the old base give those pickups one separate
+recovery attempt per base and leave their ordinary retry allowance
+available; a recovery or resumed pickup that fails the acknowledged commit
+again goes to a person, not another launch.
 
 ### Hard holds stay declared
 

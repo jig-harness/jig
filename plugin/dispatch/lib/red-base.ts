@@ -22,10 +22,19 @@ interface RedBaseReading {
   head?: string;
   clusters: RedBase[];
   problem?: string;
+  /** The stored value parsed wrong: `settleRedBases` replaces it rather than holding on it. */
+  malformed?: true;
 }
 
 export interface RedBase extends GateFailure {
   runs: FailureRun[];
+  /**
+   * The integration head that was observed different from this cluster's
+   * base while the cluster was retained only for its live runs: such a
+   * cluster never becomes the active pause again while the head is unread,
+   * since a base the head was seen past cannot become the head again.
+   */
+  clearedHead?: string;
 }
 
 export function gateFailure(row: ReadRecord): GateFailure | undefined {
@@ -78,6 +87,50 @@ function clusteredRuns(
   return [];
 }
 
+/** How many runs a cluster retains: the newest, beside every live launch's. */
+const RETAINED_RUNS = 10;
+
+/** One cluster's accumulated runs, keyed by id so a newer vote can replace an earlier one. */
+type SeededGroup = Omit<RedBase, "runs"> & { runs: Map<string, FailureRun> };
+
+/**
+ * The prior clusters with each still-readable launch's current vote applied:
+ * a corrected closing report drops the vote its earlier one left, and a run
+ * whose check changed is counted under its current check alone. A collected
+ * launch keeps the vote its last readable report cast.
+ */
+function seededGroups(
+  slug: string,
+  launches: readonly ReadRecord[],
+  prior: readonly RedBase[],
+): Map<string, SeededGroup> {
+  const groups = new Map(
+    prior.map((group) => [
+      keyOf(group),
+      { ...group, runs: new Map(group.runs.map((run) => [run.id, run])) },
+    ]),
+  );
+  const currentKey = new Map<string, string | null>();
+  for (const row of launches) {
+    if (
+      row.record.repo !== slug ||
+      row.state.kind !== "ended" ||
+      row.record.item === null
+    )
+      continue;
+    const failure = gateFailure(row);
+    currentKey.set(
+      row.record.id,
+      failure === undefined ? null : keyOf(failure),
+    );
+  }
+  for (const [key, group] of groups)
+    for (const id of group.runs.keys())
+      if (currentKey.get(id) !== undefined && currentKey.get(id) !== key)
+        group.runs.delete(id);
+  return groups;
+}
+
 /** One cluster per base and check. Established clusters outlive their detection window. */
 export function redBases(
   slug: string,
@@ -86,12 +139,7 @@ export function redBases(
   prior: readonly RedBase[] = [],
 ): RedBase[] {
   const established = new Set(prior.map(keyOf));
-  const groups = new Map(
-    prior.map((group) => [
-      keyOf(group),
-      { ...group, runs: new Map(group.runs.map((run) => [run.id, run])) },
-    ]),
-  );
+  const groups = seededGroups(slug, launches, prior);
   for (const row of launches) {
     if (row.record.repo !== slug) continue;
     const evidence = failureRun(row);
@@ -107,14 +155,27 @@ export function redBases(
   }
   const threshold = section.redBaseFailures ?? 3;
   const window = section.redBaseWindowMs ?? 60 * 60_000;
+  const live = new Set(launches.map((row) => row.record.id));
+  const retain = Math.max(threshold, RETAINED_RUNS);
   return [...groups].flatMap(([key, group]) => {
     const ordered = [...group.runs.values()].sort((a, b) => a.at - b.at);
-    const runs = established.has(key)
-      ? ordered
-      : clusteredRuns(ordered, threshold, window);
+    const runs = (
+      established.has(key) ? ordered : clusteredRuns(ordered, threshold, window)
+    ).filter(
+      (run, index, all) => live.has(run.id) || index >= all.length - retain,
+    );
     return runs.length === 0
       ? []
-      : [{ base: group.base, check: group.check, runs }];
+      : [
+          {
+            base: group.base,
+            check: group.check,
+            runs,
+            ...(group.clearedHead === undefined
+              ? {}
+              : { clearedHead: group.clearedHead }),
+          },
+        ];
   });
 }
 
@@ -128,7 +189,9 @@ export function activeRedBase(
     .filter(
       (group) =>
         group.base !== acknowledged &&
-        (head === undefined || group.base === head),
+        (head === undefined
+          ? group.clearedHead === undefined
+          : head === group.base),
     )
     .sort((a, b) => (b.runs[0]?.at ?? 0) - (a.runs[0]?.at ?? 0))[0];
 }
@@ -197,7 +260,7 @@ function isRun(value: unknown): value is FailureRun {
   );
 }
 
-type RedBaseStore = Pick<typeof pickupReads, "read" | "set">;
+type RedBaseStore = Pick<typeof pickupReads, "read" | "keep">;
 
 function isCluster(value: unknown): value is RedBase {
   return (
@@ -227,10 +290,35 @@ export function keptRedBases(
     return {
       clusters: [],
       problem: "the stored red-base reading is malformed",
+      malformed: true,
     };
   return typeof value.head === "string"
     ? { head: value.head, clusters: value.clusters }
     : { clusters: value.clusters };
+}
+
+/**
+ * The saved reading, or why it could not be saved: a pause the cache never
+ * recorded must not let a later tick resume ordinary pickups as though it
+ * never happened, so a failed write of a reading that holds clusters is
+ * returned as the reading's problem. A write that only clears an already
+ * empty reading needs no one's attention.
+ */
+function persist(
+  slug: string,
+  apply: boolean,
+  kept: RedBaseReading | null,
+  reading: RedBaseReading,
+  store: RedBaseStore,
+): string | null {
+  if (!apply || JSON.stringify(kept) === JSON.stringify(reading)) return null;
+  const saved = attempt("unreadable", "saving the red-base reading", () =>
+    store.keep(readingKey(slug), reading),
+  );
+  if (saved.ok) return null;
+  return reading.clusters.length > 0 || (kept?.clusters.length ?? 0) > 0
+    ? saved.failure.reason
+    : null;
 }
 
 /** Keep an established pause through launch-record collection and failed head reads. */
@@ -243,22 +331,47 @@ export function settleRedBases(
   store: RedBaseStore = pickupReads,
 ): RedBaseReading {
   const kept = keptRedBases(slug, store);
-  const groups = redBases(slug, launches, section, kept?.clusters);
-  if (kept?.problem !== undefined)
-    return { clusters: groups, problem: kept.problem };
-  if (groups.length === 0) return kept ?? { clusters: [] };
-  const known = new Set(kept?.clusters.map((group) => group.base));
-  const newlySuspect = groups.some((group) => !known.has(group.base));
-  const head = observedHead ?? (newlySuspect ? undefined : kept?.head);
+  if (kept !== null && kept.problem !== undefined && kept.malformed !== true)
+    return {
+      clusters: redBases(slug, launches, section),
+      problem: kept.problem,
+    };
+  // A stored reading that parsed wrong is replaced by what the launch
+  // records still say: one malformed value must not hold the repository
+  // forever, and neither the head it never read nor the clusters it no
+  // longer proves survive it.
+  const prior = kept?.malformed === true ? [] : (kept?.clusters ?? []);
+  const groups = redBases(slug, launches, section, prior);
+  if (groups.length === 0 && kept === null) return { clusters: [] };
+  const known = new Set(prior.map((group) => group.base));
+  const savedHead = kept?.malformed === true ? undefined : kept?.head;
   const live = new Set(launches.map((row) => row.record.id));
-  const clusters = groups.filter(
-    (group) =>
-      (group.base !== section.redBaseResumeAt &&
-        (head === undefined || head === group.base)) ||
-      group.runs.some((run) => live.has(run.id)),
-  );
-  const reading = { ...(head === undefined ? {} : { head }), clusters };
-  if (apply && JSON.stringify(kept) !== JSON.stringify(reading))
-    store.set(readingKey(slug), reading);
-  return reading;
+  const newlySuspect = groups.some((group) => !known.has(group.base));
+  const head = observedHead ?? (newlySuspect ? undefined : savedHead);
+  const clusters = groups.flatMap((group) => {
+    const stillLive = group.runs.some((run) => live.has(run.id));
+    const eligible =
+      group.base !== section.redBaseResumeAt &&
+      (head === undefined
+        ? group.clearedHead === undefined
+        : head === group.base);
+    if (eligible) {
+      const { clearedHead: cleared, ...rest } = group;
+      return cleared === undefined ? [group] : [rest];
+    }
+    if (!stillLive) return [];
+    // Retained only for its live runs, under a head this cluster no longer
+    // matches: the head that cleared it stays on the cluster, so a later
+    // unread head cannot make it the active pause again.
+    const clearedHead = head ?? group.clearedHead;
+    return [
+      { ...group, ...(clearedHead === undefined ? {} : { clearedHead }) },
+    ];
+  });
+  const reading: RedBaseReading = {
+    ...(head === undefined ? {} : { head }),
+    clusters,
+  };
+  const unsaved = persist(slug, apply, kept, reading, store);
+  return unsaved === null ? reading : { ...reading, problem: unsaved };
 }

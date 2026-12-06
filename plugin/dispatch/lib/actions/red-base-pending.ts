@@ -21,11 +21,12 @@ export function releaseRedBaseReservations(
   );
   for (const record of replayable(state, slug, ["pickup"])) {
     if (record.item === null) continue;
-    const items = record.batchItems?.map((item) => item.key) ?? [record.item];
+    // A batch's expedition is its target's, never its members' own, so the
+    // reservation of a batch record waits or goes with its target item.
     if (
       record.relaunchOf === undefined &&
       record.stewardResume === undefined &&
-      items.every((key) => expedited.has(key))
+      expedited.has(record.item)
     )
       continue;
     if (releaseReservation(state, record, report)) {

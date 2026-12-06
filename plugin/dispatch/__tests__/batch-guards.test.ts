@@ -147,6 +147,19 @@ it("holds a pending batch whose secondary member lost its priority", async () =>
   expect(block).toContain("no priority");
   expect(block).toContain("#2");
 });
+it("admits a red-base paused batch through its target's expedition", async () => {
+  const { state, ctx, record } = guards();
+  ctx.sessions = async () => ({ ok: true, workspaces: [] }) as never;
+  ctx.redBase = "the repository base is red";
+  expect(await pendingBatchBlock(state, repo, ctx, record, 1)).toBeNull();
+  // The member's own rank does not admit it: only the target's does.
+  expect(await pendingBatchBlock(state, repo, ctx, record, 2)).toContain(
+    "the repository base is red",
+  );
+  expect(await pendingBatchBlock(state, repo, ctx, record)).toContain(
+    "the repository base is red",
+  );
+});
 function endedBatch(
   w: ReturnType<typeof world>,
   init: Parameters<typeof earlierRecord>[1],

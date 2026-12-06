@@ -189,10 +189,12 @@ function pickupAdmission(
   issue: PoolIssue,
   key: string,
   blockingFor: string | undefined,
+  /** The priority whose expedition lifts the red-base hold: a batch member's launch is exempt through its target's priority, never its own. */
+  redBasePriority?: number,
 ): string | null {
   if (
     ctx.redBase !== undefined &&
-    !expeditedPickup(ctx.section, issue.priority)
+    !expeditedPickup(ctx.section, redBasePriority ?? issue.priority)
   )
     return ctx.redBase;
   return heldForPriority(ctx, issue, key, blockingFor);
@@ -210,6 +212,8 @@ export async function changed(
     ancestorEpic?: string;
     factoryAncestor?: string;
     blockingFor?: string;
+    /** The batch target's priority, when this check is a batch member's: the red-base hold reads it, not the member's own. */
+    redBasePriority?: number;
   },
 ): Promise<{ issue: PoolIssue } | { why: string }> {
   const issue =
@@ -231,7 +235,13 @@ export async function changed(
           served.blockingFor,
         );
   if (typeof issue === "string") return { why: issue };
-  const unranked = pickupAdmission(ctx, issue, key, served?.blockingFor);
+  const unranked = pickupAdmission(
+    ctx,
+    issue,
+    key,
+    served?.blockingFor,
+    served?.redBasePriority,
+  );
   if (unranked !== null) return { why: unranked };
   // Item keys repeat across repositories: only this repository's records hold it.
   const local = personPickupHolds(repo.slug, state.root);
@@ -325,6 +335,11 @@ async function launchOne(
   // A launch the host would hold anyway spends no tracker read.
   const local = localHold(state, repo.slug, action, deadlineSec(ctx));
   if (local !== null) return local;
+  const served = servedEvidence(action, chain.value);
+  // The batch target's priority is read first: its expedition is what lifts
+  // the red-base hold for every member's fresh checks.
+  const before = await changed(state, repo, ctx, action.target, served);
+  if ("why" in before) return waits(action, before.why);
   const checkBatch = async () => {
     for (const member of batch ?? []) {
       const fresh = await changed(state, repo, ctx, member.key, {
@@ -332,6 +347,7 @@ async function launchOne(
         ...(member.ancestor === undefined
           ? {}
           : { ancestorEpic: member.ancestor }),
+        redBasePriority: before.issue.priority,
       });
       if ("why" in fresh) return `${member.key}: ${fresh.why}`;
     }
@@ -339,9 +355,6 @@ async function launchOne(
   };
   const beforeBatch = await checkBatch();
   if (beforeBatch !== null) return waits(action, beforeBatch);
-  const served = servedEvidence(action, chain.value);
-  const before = await changed(state, repo, ctx, action.target, served);
-  if ("why" in before) return waits(action, before.why);
   const admitted = await admitAccount(
     state,
     repo.slug,
@@ -583,7 +596,13 @@ async function retryPending(
             ctx.servedPolicy,
             record.blockingFor,
           );
-    const batchBlock = await pendingBatchBlock(state, repo, ctx, record);
+    const batchBlock = await pendingBatchBlock(
+      state,
+      repo,
+      ctx,
+      record,
+      typeof fresh === "string" ? undefined : fresh.priority,
+    );
     const blocked =
       ctx.serialUndecided ??
       unauthorized ??
@@ -739,6 +758,7 @@ export async function pendingBatchBlock(
   repo: RepoTarget,
   ctx: PickupContext,
   record: LaunchRecord,
+  targetPriority?: number,
 ): Promise<string | null> {
   let batchBlock: string | null = null;
   for (const member of record.batchItems ?? []) {
@@ -752,7 +772,7 @@ export async function pendingBatchBlock(
     const unranked =
       typeof check === "string"
         ? null
-        : pickupAdmission(ctx, check, member.key, undefined);
+        : pickupAdmission(ctx, check, member.key, undefined, targetPriority);
     batchBlock =
       typeof check === "string"
         ? `${member.key}: ${check}`

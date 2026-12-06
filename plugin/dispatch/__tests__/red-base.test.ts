@@ -6,7 +6,12 @@ import { closingReportOf } from "../../shared/closing-report.ts";
 import { isoFromMs, parseMs } from "../../shared/time.ts";
 import type { ApplyState } from "../lib/actions/launch.ts";
 import { releaseRedBaseReservations } from "../lib/actions/red-base-pending.ts";
-import { claimRecord, type ReadRecord, writeRecord } from "../lib/launches.ts";
+import {
+  claimRecord,
+  type LaunchRecord,
+  type ReadRecord,
+  writeRecord,
+} from "../lib/launches.ts";
 import { planTick } from "../lib/plan.ts";
 import { activeRedBase, settleRedBases } from "../lib/red-base.ts";
 import { emptyReport } from "../lib/tick-context.ts";
@@ -205,6 +210,77 @@ describe("a repository whose base repeatedly fails a check", () => {
     expect(plan.actions.map((action) => action.stage)).toContain("rearm");
     expect(plan.actions.map((action) => action.stage)).toContain("followup");
   });
+
+  /** A failed pickup of an item no launch claimed. */
+  function unclaimed(n: number, minutesAgo = n) {
+    const row = failedPickup(n, BASE, CHECK, minutesAgo);
+    const record = { ...row.record };
+    delete record.claimedItems;
+    return { ...row, record };
+  }
+
+  it("admits an expedited stopped item through the pause", () => {
+    const candidate = input([failedPickup(1), failedPickup(2), unclaimed(7)]);
+    candidate.claimed = (candidate.claimed ?? []).filter((c) => c.key !== "#7");
+    candidate.pickups = [wanted(4, 2), wanted(7, 1)];
+    const plan = planTick(candidate);
+    expect(plan.actions.some((action) => action.cause === "red-base")).toBe(
+      true,
+    );
+    expect(pick(plan).map((action) => action.target)).toContain("#7");
+    expect(pick(plan).map((action) => action.target)).not.toContain("#4");
+  });
+
+  it("gives a stopped item one fresh resume at an acknowledged base, then a person decides", () => {
+    const candidate = input([
+      failedPickup(1),
+      failedPickup(2),
+      unclaimed(5),
+      unclaimed(5, 2),
+      unclaimed(6),
+    ]);
+    candidate.claimed = (candidate.claimed ?? []).filter(
+      (c) => c.key !== "#5" && c.key !== "#6",
+    );
+    candidate.pickups = [wanted(4, 2), wanted(5, 2), wanted(6, 2)];
+    candidate.section.redBaseResumeAt = BASE;
+    const plan = planTick(candidate);
+    const targets = pick(plan).map((action) => action.target);
+    expect(targets).toContain("#6");
+    expect(targets).not.toContain("#5");
+    expect(
+      plan.actions.some(
+        (action) => action.target === "#5" && action.cause === "pickup-ended",
+      ),
+    ).toBe(true);
+  });
+
+  it("plans one red-base recovery per item and base, however often it fails there", () => {
+    const recovered = {
+      ...failedPickup(1),
+      record: {
+        ...failedPickup(1).record,
+        id: "run-1-recovery",
+        relaunchOf: "run-1",
+        relaunchDependency: `red base ${BASE}`,
+      },
+    };
+    const candidate = input(
+      [recovered, failedPickup(2), failedPickup(3)],
+      NEXT,
+    );
+    candidate.section.redBaseResumeAt = BASE;
+    const plan = planTick(candidate);
+    const resumes = pick(plan).filter(
+      (action) => action.relaunch !== undefined,
+    );
+    expect(resumes.map((action) => action.target)).toEqual(["#2", "#3"]);
+    expect(
+      resumes.every(
+        (action) => action.relaunch?.dependency === `red base ${BASE}`,
+      ),
+    ).toBe(true);
+  });
 });
 
 it("checks gate-failure reports before keeping their evidence", () => {
@@ -236,10 +312,7 @@ it("checks gate-failure reports before keeping their evidence", () => {
 
 it("keeps a pause after launch collection and clears it on a confirmed new head", () => {
   const entries = new Map<string, unknown>();
-  const store = {
-    read: <T>(key: string) => (entries.get(key) ?? null) as T | null,
-    set: (key: string, value: unknown) => void entries.set(key, value),
-  };
+  const store = readingStore(entries);
   const section = input([]).section;
   const reading = settleRedBases(SLUG, cluster(), section, BASE, true, store);
   expect(reading.clusters).toHaveLength(1);
@@ -260,6 +333,158 @@ it("keeps a pause after launch collection and clears it on a confirmed new head"
     activeRedBase(unread.clusters, unread.head, undefined),
   ).toBeUndefined();
 });
+
+it("a cluster the head moved past never pauses again while the head is unread", () => {
+  const entries = new Map<string, unknown>();
+  const store = readingStore(entries);
+  const section = input([]).section;
+  settleRedBases(SLUG, cluster(), section, BASE, true, store);
+  const late = failedPickup(9);
+  const resumed = settleRedBases(SLUG, [late], section, NEXT, true, store);
+  expect(resumed.clusters[0]?.clearedHead).toBe(NEXT);
+  // A separate cluster appears and the head read fails: the new cluster
+  // pauses the repository, the one the head was seen past never returns.
+  const OTHER = "d".repeat(40);
+  const suspect = [
+    late,
+    failedPickup(11, OTHER),
+    failedPickup(12, OTHER),
+    failedPickup(13, OTHER),
+  ];
+  const unread = settleRedBases(SLUG, suspect, section, undefined, true, store);
+  expect(unread.head).toBeUndefined();
+  expect(activeRedBase(unread.clusters, undefined, undefined)?.base).toBe(
+    OTHER,
+  );
+  expect(
+    unread.clusters.some(
+      (group) => group.base === BASE && group.clearedHead === NEXT,
+    ),
+  ).toBe(true);
+});
+
+it("a corrected closing report drops the vote its earlier one left", () => {
+  const entries = new Map<string, unknown>();
+  const store = readingStore(entries);
+  const section = input([]).section;
+  settleRedBases(SLUG, cluster(), section, BASE, true, store);
+  /** The pickup's row with its closing report corrected past the failure. */
+  const correctedRow = (n: number) => {
+    const row = failedPickup(n);
+    const { gate_failure: _corrected, ...rest } = row.report.report;
+    const report = { ...rest, cause: "tool-failed" as const };
+    return { ...row, report: { ...row.report, report } };
+  };
+  const after = settleRedBases(
+    SLUG,
+    [failedPickup(1), correctedRow(2), failedPickup(3)],
+    section,
+    BASE,
+    true,
+    store,
+  );
+  expect(after.clusters).toHaveLength(1);
+  expect(after.clusters[0]?.runs.map((run) => run.id)).toEqual([
+    "run-3",
+    "run-1",
+  ]);
+  // A cluster whose every vote is corrected is gone, and the pause with it.
+  const cleared = settleRedBases(
+    SLUG,
+    [1, 2, 3].map(correctedRow),
+    section,
+    BASE,
+    true,
+    store,
+  );
+  expect(cleared.clusters).toHaveLength(0);
+});
+
+it("retains only a bounded set of witnesses for a collected cluster", () => {
+  const entries = new Map<string, unknown>();
+  const store = readingStore(entries);
+  const section = input([]).section;
+  const many = Array.from({ length: 15 }, (_, i) =>
+    failedPickup((i % 3) + 1, BASE, CHECK, i + 1),
+  );
+  const runs = many.map((row) => ({
+    id: row.record.id,
+    item: row.record.item,
+    at: parseMs(row.state.exit.at),
+  }));
+  entries.set(`red-base:${SLUG}`, {
+    head: BASE,
+    clusters: [{ base: BASE, check: CHECK, runs }],
+  });
+  // Every contributing launch has been collected: the cluster survives with
+  // its newest witnesses, not its whole history.
+  const kept = settleRedBases(SLUG, [], section, BASE, true, store);
+  expect(kept.clusters).toHaveLength(1);
+  expect(kept.clusters[0]?.runs).toHaveLength(10);
+  expect(kept.clusters[0]?.runs.at(-1)?.id).toBe("run-1");
+});
+
+it("replaces a malformed stored reading instead of holding on it", () => {
+  const entries = new Map<string, unknown>();
+  const store = readingStore(entries);
+  entries.set(`red-base:${SLUG}`, { clusters: "not a reading" });
+  const reading = settleRedBases(
+    SLUG,
+    cluster(),
+    input([]).section,
+    BASE,
+    true,
+    store,
+  );
+  expect(reading.problem).toBeUndefined();
+  expect(reading.clusters).toHaveLength(1);
+  const stored = entries.get(`red-base:${SLUG}`) as {
+    clusters: unknown[];
+  };
+  expect(Array.isArray(stored.clusters)).toBe(true);
+});
+
+it("a reading the cache refused to save holds the repository with its reason", () => {
+  const entries = new Map<string, unknown>();
+  entries.set(`red-base:${SLUG}`, {
+    head: BASE,
+    clusters: [
+      {
+        base: BASE,
+        check: CHECK,
+        runs: cluster().map((row) => ({
+          id: row.record.id,
+          item: row.record.item,
+          at: parseMs(row.state.exit.at),
+        })),
+      },
+    ],
+  });
+  const store = {
+    read: <T>(key: string) => (entries.get(key) ?? null) as T | null,
+    keep: () => {
+      throw new Error("the cache is closed");
+    },
+  };
+  const reading = settleRedBases(
+    SLUG,
+    [failedPickup(9)],
+    input([]).section,
+    undefined,
+    true,
+    store,
+  );
+  expect(reading.clusters).toHaveLength(1);
+  expect(reading.problem).toContain("saving the red-base reading");
+});
+
+/** A store over `entries`, with the write path that reports its failures. */
+function readingStore(entries: Map<string, unknown>) {
+  return {
+    read: <T>(key: string) => (entries.get(key) ?? null) as T | null,
+    keep: (key: string, value: unknown) => void entries.set(key, value),
+  };
+}
 
 it.each([false, true])(
   "releases paused pickup capacity unless its wrapper claimed the reservation (%s)",
@@ -318,3 +543,54 @@ it.each([false, true])(
     }
   },
 );
+
+it("keeps a paused batch's reservation while its target item is expedited", () => {
+  const root = mkdtempSync(join(tmpdir(), "jig-red-base-"));
+  try {
+    const record = {
+      ...failedPickup(8).record,
+      id: "20261118T075900Z-batchba",
+      version: 1,
+      vendor: "claude",
+      account: "test",
+      configDir: "/example/config",
+      replaces: null,
+      attempts: [],
+      batchItems: [
+        { key: "#8", person: "alex" },
+        { key: "#4", person: "alex" },
+      ],
+    } as unknown as LaunchRecord;
+    writeRecord({ ...record, attempts: [] }, root);
+    const state = {
+      root,
+      records: [{ record, state: { kind: "pending" }, result: null }],
+      table: [
+        {
+          held: 1,
+          account: {
+            name: record.account,
+            vendor: record.vendor,
+            configDir: record.configDir,
+            maxPerAccount: 1,
+          },
+        },
+      ],
+    } as unknown as ApplyState;
+    const report = {
+      ...emptyReport("/example/repo", ""),
+      redBase: "the repository base is red",
+    };
+    releaseRedBaseReservations(state, SLUG, report, input([]).section, [
+      wanted(4, 2),
+      wanted(8, 1),
+    ]);
+    // The batch is expedited by its target #8; its sibling #4 does not make
+    // the launch wait.
+    expect(state.table[0]?.held).toBe(1);
+    expect(state.records).toHaveLength(1);
+    expect(report.launches).toHaveLength(0);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
