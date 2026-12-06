@@ -1602,11 +1602,10 @@ another POSIX host only a process still in the pass's process group is
 found, and on Windows none is, so never rely on that cleanup there. On
 Linux, the driver retries unreadable environments only for possible pass
 descendants. A live, older ancestor outside the driver's pre-pass parent
-chain can rule out a candidate. Under a shared pre-pass ancestor, the
-scanner checks that the younger branch is in a separate Linux control
-group, that its root has a readable environment and that the chain has no
-pass identity. The original clone repeats the same check when re-arming
-a retained pass. If the scan still cannot answer, the driver
+chain can rule out a candidate, and so can a younger ancestor reached
+before any of the driver's ancestors whose readable, well-formed
+environment lacks the pass token and which is outside the pass's process group and cgroup, both known. The original
+clone repeats the same check when re-arming a retained pass. If the scan still cannot answer, the driver
 retains both locks, records the program names and read errors in its stop,
 and reports `LIVENESS_READ_FAILED`. Re-arm from the original clone once its
 scan shows no remaining pass processes. Another clone cannot clear that
