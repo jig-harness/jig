@@ -15,7 +15,7 @@ import {
   type BigIntStats,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { isAbsolute, join, relative, sep } from "node:path";
+import { dirname, isAbsolute, join, relative, sep } from "node:path";
 import { run } from "../../shared/proc.ts";
 import { currentMs } from "../../shared/time.ts";
 import { relatedPath, type VerifiedFiles } from "../verified-files.ts";
@@ -181,10 +181,33 @@ function canonicalRoot(path: string): string {
 }
 
 /**
+ * Whether `path` sits inside a Git checkout: one of its ancestors carries
+ * Git's checkout marker, a `.git` directory or the `.git` file a linked
+ * worktree or submodule has. A checkout of any repository changes
+ * independently of the machine's policy, so no inventory of this
+ * repository's roots needs to be complete for it to stay untrusted. An
+ * unreadable ancestor is left to the caller's error path, which refuses
+ * verification.
+ */
+function insideCheckout(path: string): boolean {
+  let directory = dirname(path);
+  for (;;) {
+    if (
+      lstatSync(join(directory, ".git"), { throwIfNoEntry: false }) !==
+      undefined
+    )
+      return true;
+    const parent = dirname(directory);
+    if (parent === directory) return false;
+    directory = parent;
+  }
+}
+
+/**
  * A verifier the machine trusts: canonical, a file, beneath one of the
- * machine's installation roots, and beneath none of the roots worktrees
- * appear in, the candidate included. A checkout can change independently of
- * the machine's policy, so it never widens this.
+ * machine's installation roots, and inside no checkout, the candidate's
+ * included. A checkout can change independently of the machine's policy,
+ * whatever repository it belongs to, so it never widens this.
  */
 function trustedExecutable(
   root: string,
@@ -196,6 +219,7 @@ function trustedExecutable(
   return (
     realpathSync.native(executable) === executable &&
     trusted.some((candidate) => inside(candidate, executable)) &&
+    !insideCheckout(executable) &&
     !excluded.some((candidate) => inside(candidate, executable)) &&
     lstatSync(executable).isFile() &&
     (process.platform !== "win32" || /\.(exe|com)$/i.test(executable))
