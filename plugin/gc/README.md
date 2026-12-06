@@ -183,7 +183,13 @@ check, a verifier whose path has a Git checkout marker in an ancestor — a
 refused, whichever repository owns it. That check cannot recognize a working
 tree that reaches an external Git directory through `core.worktree` or
 `GIT_DIR`/`GIT_WORK_TREE`, because such a tree carries no marker; keep
-checkout content out of an installation root instead. Its path
+checkout content out of an installation root instead. The verifier file
+itself must be protected the same way: owned by the collector's account or
+root, writable by neither group nor others, and carrying no other hard link.
+A checkout can hard-link a file it may write and change the executable
+through the alias, so the root's protection has to reach the file's contents
+and aliases, not only its path; a file that fails these checks is refused.
+Its path
 must be absolute and canonical, without symbolic links. On Windows use a
 native `.exe` or `.com` executable. A verifier that resolves nowhere trusted
 is unavailable, which keeps the worktree.

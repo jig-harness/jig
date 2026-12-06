@@ -14,6 +14,7 @@ import { afterAll, describe, expect, test } from "bun:test";
 import {
   chmodSync,
   existsSync,
+  linkSync,
   lstatSync,
   lutimesSync,
   mkdirSync,
@@ -361,6 +362,46 @@ describe.skipIf(
         },
       }),
     );
+    mkdirSync(join(f.tree, "output"));
+    writeFileSync(join(f.tree, "output/generated"), "generated");
+    idle(f);
+    expect(line(gc(f, []))).toMatchObject({
+      outcome: "finding",
+      details: {
+        verifiedFiles: [{ path: "output/generated", outcome: "unavailable" }],
+      },
+    });
+    expect(existsSync(ran)).toBe(false);
+  }, 60_000);
+
+  test("a verifier with another hard link is refused, since a checkout can change it through the alias", () => {
+    const f = setup(undefined, true);
+    const ran = join(f.root, "linked-verifier-ran");
+    writeFakeProgram(
+      f.verifier,
+      `#!/bin/sh\ntouch ${JSON.stringify(ran)}\nexit 0\n`,
+    );
+    linkSync(f.verifier, join(f.root, "verifier-alias"));
+    mkdirSync(join(f.tree, "output"));
+    writeFileSync(join(f.tree, "output/generated"), "generated");
+    idle(f);
+    expect(line(gc(f, []))).toMatchObject({
+      outcome: "finding",
+      details: {
+        verifiedFiles: [{ path: "output/generated", outcome: "unavailable" }],
+      },
+    });
+    expect(existsSync(ran)).toBe(false);
+  }, 60_000);
+
+  test("a verifier writable by group or others is refused, since a checkout can change it through a link", () => {
+    const f = setup(undefined, true);
+    const ran = join(f.root, "writable-verifier-ran");
+    writeFakeProgram(
+      f.verifier,
+      `#!/bin/sh\ntouch ${JSON.stringify(ran)}\nexit 0\n`,
+    );
+    chmodSync(f.verifier, 0o777);
     mkdirSync(join(f.tree, "output"));
     writeFileSync(join(f.tree, "output/generated"), "generated");
     idle(f);

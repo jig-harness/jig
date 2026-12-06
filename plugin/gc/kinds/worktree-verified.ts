@@ -13,6 +13,7 @@ import {
   rmSync,
   writeSync,
   type BigIntStats,
+  type Stats,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, isAbsolute, join, relative, sep } from "node:path";
@@ -212,12 +213,34 @@ function insideCheckout(path: string): boolean {
 }
 
 /**
+ * Whether the verifier file itself, not only the installation root above it,
+ * is protected. A checkout can hard-link a file it may write and change the
+ * executable through that alias, so a protected root reaches the file only
+ * when the file is the machine's own: owned by the collector's account or
+ * root, writable by neither group nor others, and carrying no other hard
+ * link. Windows keeps its own access-control model, and these POSIX bits say
+ * nothing there; the root's own protection covers it.
+ */
+function verifierFileProtected(stat: Stats): boolean {
+  if (process.platform === "win32") return true;
+  const uid = process.getuid?.();
+  return (
+    stat.nlink === 1 &&
+    (stat.mode & 0o022) === 0 &&
+    (stat.uid === 0 || (uid !== undefined && stat.uid === uid))
+  );
+}
+
+/**
  * A verifier the machine trusts: canonical, a file, beneath one of the
  * machine's trusted installation roots, and inside no checkout that
  * carries Git's marker. Trust comes from the installation root being
  * writable only by the machine: a checkout changes independently of the
  * machine's policy, whatever repository it belongs to, so it never
  * widens this, and the marker scan below refuses the layouts it can see.
+ * The file's own ownership, permissions and link count are then checked,
+ * because a directory's protection does not by itself stop a checkout
+ * from hard-linking the file and changing it through the alias.
  */
 function trustedExecutable(
   root: string,
@@ -226,12 +249,14 @@ function trustedExecutable(
 ): boolean {
   const trusted = roots.trusted.map(canonicalRoot);
   const excluded = [root, ...roots.excluded].map(canonicalRoot);
+  const stat = lstatSync(executable);
   return (
     realpathSync.native(executable) === executable &&
     trusted.some((candidate) => inside(candidate, executable)) &&
     !insideCheckout(executable) &&
     !excluded.some((candidate) => inside(candidate, executable)) &&
-    lstatSync(executable).isFile() &&
+    stat.isFile() &&
+    verifierFileProtected(stat) &&
     (process.platform !== "win32" || /\.(exe|com)$/i.test(executable))
   );
 }
