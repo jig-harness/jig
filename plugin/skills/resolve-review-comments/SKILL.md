@@ -528,7 +528,10 @@ For a drive, a tracker or label refusal uses the Deferred section link
 returned by the batch command. Where no adapter can file
 (`bun "${CLAUDE_SKILL_DIR}/scripts/defer-in-pr.ts" route` prints `pr-body`),
 record the finding in the pull request's own `## Deferred` section with
-`scripts/defer-in-pr.ts` and reply with the section's link. Follow
+`scripts/defer-in-pr.ts` and reply with the section's link. When
+`file-deferred.ts` files the section, it uses declared tracker labels and flags
+from the areas covering the thread's file, honors exemptions those flags
+activate, and leaves entries with unmet label prerequisites for a person. Follow
 [deferral-protocol.md](references/deferral-protocol.md) exactly — it specifies
 the `pr-followup` label, the backlog and related-link rule, and the batching
 contract (it, not this line, owns the batch key — restating it here is how the

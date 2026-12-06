@@ -394,6 +394,26 @@ function flagErrors(
     });
 }
 
+/** The unmet prerequisites of labels already chosen for a filing. */
+export function labelPrerequisiteErrors(
+  labels: string[],
+  taxonomy: Taxonomy,
+  type?: string,
+): string[] {
+  const parsed = parse(labels, taxonomy, []);
+  const present = new Set(labels);
+  if (type !== undefined) present.add(type);
+  return [
+    ...taxonomy.categories.flatMap((category) => {
+      const found = of(parsed.categories, category.id);
+      return found.length === 0
+        ? []
+        : categoryChecks(category, found, present).errors;
+    }),
+    ...flagErrors(parsed, taxonomy, present),
+  ];
+}
+
 /**
  * The labels the rules read as present: the issue's own, and the epic label
  * where its tracker type makes it an epic.
