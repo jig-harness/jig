@@ -315,7 +315,17 @@ function observeHold(
     at,
     null,
   );
-  const until = governor.heldUntil?.(key) ?? failure.until ?? null;
+  const held = governor.heldUntil?.(key);
+  // The deadline the next call on this machine is refused by. A governor
+  // that cannot render its hold still recorded the fallback floor above,
+  // so a signed retry is never answered as a hold shorter than the one
+  // the record keeps.
+  const until =
+    held !== undefined
+      ? held
+      : useFallbackFloor
+        ? Math.max(failure.until ?? 0, at + UNNAMED_WAIT.floorMs)
+        : (failure.until ?? null);
   return until === null ? failure : { ...failure, until };
 }
 

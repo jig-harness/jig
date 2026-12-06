@@ -134,6 +134,14 @@ function fixture(
         () => hub.wait(signal, deadline),
       ),
     waitWithoutHub: (deadline: number) => pacing.wait("waiting", deadline),
+    beforeEvaluation: (
+      cache: Parameters<HubWait["beforeEvaluation"]>[0],
+      deadline: number,
+    ) =>
+      withLedgerWriter(
+        (row) => ledger.push(row),
+        () => hub.beforeEvaluation(cache, deadline),
+      ),
   };
 }
 
@@ -367,13 +375,74 @@ describe("a drive's wait on the hub's change feed", () => {
           },
         }),
       ]);
-      expect(await probe.hub.beforeEvaluation(undefined, deadline)).toBe(
-        evaluate,
-      );
+      expect(await probe.beforeEvaluation(undefined, deadline)).toBe(evaluate);
       expect(probe.now()).toBe(at);
       expect(probe.calls).toHaveLength(1);
     },
   );
+
+  test("an initial hub refusal re-reads the quota the hold's sleep defers to", async () => {
+    // The hold ends at 120 seconds; the quota gives out at 60 and returns
+    // at 150, and the sleep re-reads it, so the evaluation waits for the
+    // quota's reset rather than leaving at the hold's end.
+    const probe = fixture(
+      [
+        () => ({
+          tookMs: 0,
+          answer: {
+            ok: false,
+            failure: outboundFailure("rate-limited", "try again later", {
+              until: 120 * second,
+            }),
+          },
+        }),
+      ],
+      quiet,
+      {
+        balance: (t) =>
+          t < 60 * second
+            ? { windows: {} }
+            : {
+                windows: {
+                  requests: [
+                    { limit: 5000, remaining: 0, resetAt: 150 * second },
+                  ],
+                },
+              },
+      },
+    );
+    expect(await probe.beforeEvaluation(undefined, 180 * second)).toBe(true);
+    expect(probe.now()).toBe(150 * second);
+    expect(probe.calls).toHaveLength(1);
+  });
+
+  test("a rate limit that outlasts the budget still records the polls it suppressed", async () => {
+    const probe = fixture([
+      minted,
+      () => ({
+        tookMs: 0,
+        answer: {
+          ok: false,
+          failure: outboundFailure("rate-limited", "try again later", {
+            until: 200 * second,
+          }),
+        },
+      }),
+    ]);
+    await probe.hub.mark();
+    const started = probe.now();
+    const deadline = 100 * second;
+    expect(await probe.wait(deadline)).toBe(false);
+    expect(probe.now()).toBe(deadline);
+    // The wait ran to the deadline: the three base-interval polls it
+    // suppressed stand recorded, on the host's count and in the ledger.
+    expect(probe.saved).toEqual([{ polls: 3, at: started + 3 * base }]);
+    expect(
+      probe.ledger
+        .filter((row) => row.operation === "drive-status hub poll skipped")
+        .map((row) => row.cost),
+    ).toEqual([3]);
+  });
 
   test("with no cursor it waits as without a hub", async () => {
     const probe = fixture([stops(0)]);
@@ -416,13 +485,13 @@ describe("a drive's wait on the hub's change feed", () => {
     const deadline = 100 * second;
     const near = fixture([hangs]);
     near.advance(deadline - 1_500);
-    await near.hub.beforeEvaluation(undefined, deadline);
+    await near.beforeEvaluation(undefined, deadline);
     expect(near.calls).toHaveLength(1);
     expect(near.now()).toBeLessThanOrEqual(deadline - second);
 
     const inside = fixture([hangs]);
     inside.advance(deadline - 800);
-    await inside.hub.beforeEvaluation(undefined, deadline);
+    await inside.beforeEvaluation(undefined, deadline);
     expect(inside.calls).toEqual([]);
     expect(inside.now()).toBe(deadline - 800);
   });
