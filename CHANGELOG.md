@@ -404,6 +404,12 @@ changes are marked **Breaking** and say what a consumer changes.
 - M0's skill-invocation fallback gate recognizes generated-file exemption banners
   within the first 5 lines after a leading frontmatter block of any length.
 
+## [0.373.0] - 2026-12-06
+
+### Added
+
+- The dispatcher pauses ordinary pickups when several items fail the same check at the same base commit. One repository need shows the evidence, and affected pickups can resume when the base advances. Expedited pickups, drives and follow-ups continue.
+
 ## [0.372.5] - 2026-12-06
 
 ### Fixed
@@ -13394,7 +13400,8 @@ warns.**
 - First packaged release of the `resolve-review-comments` skill, installed per
   worktree from a pinned release.
 
-[Unreleased]: https://github.com/jig-harness/jig/compare/v0.372.5...HEAD
+[Unreleased]: https://github.com/jig-harness/jig/compare/v0.373.0...HEAD
+[0.373.0]: https://github.com/jig-harness/jig/compare/v0.372.5...v0.373.0
 [0.372.5]: https://github.com/jig-harness/jig/compare/v0.372.4...v0.372.5
 [0.372.4]: https://github.com/jig-harness/jig/compare/v0.372.3...v0.372.4
 [0.372.3]: https://github.com/jig-harness/jig/compare/v0.372.2...v0.372.3
