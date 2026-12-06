@@ -685,14 +685,22 @@ export async function beginHubTick(
         },
         measured,
       );
-      if (!reported.ok)
-        reportFailure ??= {
-          code: reported.failure.code,
-          reason: reported.failure.reason,
-        };
-      if (reportFailure === undefined) return;
-      console.error(`jig dispatch: hub report failed: ${reportFailure.reason}`);
-      if (receipt !== undefined) receipt.hubReportFailure = reportFailure;
+      // A sending failure and the queue's own (a record passed over for its
+      // size, a local fault) can both happen in one tick: log each.
+      if (reportFailure !== undefined)
+        console.error(
+          `jig dispatch: hub report failed: ${reportFailure.reason}`,
+        );
+      if (!reported.ok) {
+        const { code, reason, cause } = reported.failure;
+        console.error(
+          `jig dispatch: hub report failed: ${reason}`,
+          ...(cause === undefined ? [] : [cause]),
+        );
+        reportFailure ??= { code, reason };
+      }
+      if (receipt !== undefined && reportFailure !== undefined)
+        receipt.hubReportFailure = reportFailure;
     },
   };
 }
