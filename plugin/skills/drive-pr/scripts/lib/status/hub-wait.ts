@@ -15,20 +15,24 @@
  * as an unchanged pull request does without a hub: a reviewer's run that
  * stalls changes nothing the feed carries, and only a read sees it.
  *
- * A cursor is taken before each evaluation that has none (`mark`), so a
- * change after that evaluation's reads always lands after the cursor. A
+ * A cursor is taken before each iteration's forge work when none is held
+ * (`mark`), so a change that work makes always lands after the cursor. A
  * call the hub fails costs at most one `--interval` from when it was sent,
  * and a hub that hangs at most the call's deadline — which carries the
  * hold the call asks for, so it is not bounded by the interval — then a
- * poll. The probe then waits as without a hub for at least a minute
- * before asking the hub again, honoring any longer retry time. Every
- * call, its slack included, ends by the deadline's final margin, so
+ * poll. A refusal that rate-limits holds the next poll and hub call until
+ * both the transport's fallback and any signed retry have elapsed, and the
+ * hold gates the iteration's forge work, so nothing reads or mutates the
+ * forge during it. The probe then waits as without a hub for at least a
+ * minute before asking the hub again, honoring any longer retry time.
+ * Every call, its slack included, ends by the deadline's final margin, so
  * an evaluation the quota allows can still start before `--timeout`.
  * No held call is sent sooner than a second after the one
- * before. The quota policy is re-read after each sleep and immediately
- * before each poll, as `StatusPollPacing.wait` does, so a balance exhausted
- * by another process during the held calls still defers the poll. Each wait
- * records the base-interval polls it stood in for in the outbound ledger
+ * before. The quota policy is re-read after each sleep — a hold's
+ * included — and immediately before each poll, as `StatusPollPacing.wait`
+ * does, so a balance exhausted by another process during the held calls
+ * still defers the poll. Each wait records the base-interval polls it
+ * stood in for in the outbound ledger
  * (`drive-status hub poll skipped`) and adds each to the host's count for
  * the UTC day it would have happened in, which the dispatcher reports to
  * the hub.
@@ -84,6 +88,7 @@ export interface HubWaitDependencies extends Clock {
 export class HubWait {
   private cursor: string | null = null;
   private restUntil = 0;
+  private retryUntil = 0;
   private moved: readonly ChangeKind[] | null = null;
   private lastCallAt = Number.NEGATIVE_INFINITY;
   private readonly baseMs: number;
@@ -109,11 +114,12 @@ export class HubWait {
   }
 
   /**
-   * Take a cursor before an evaluation reads the forge. The hub answers a
-   * first call at once, with every kind to resynchronize; the evaluation
-   * that follows reads every kind, so that answer asks for nothing more.
-   * The call ends by the deadline's final margin, so the evaluation after
-   * it still starts before `deadline`; inside that margin none is made.
+   * Take a cursor before an iteration's forge work, so a change that work
+   * makes lands after the cursor. The hub answers a first call at once,
+   * with every kind to resynchronize; the evaluation that follows reads
+   * every kind, so that answer asks for nothing more. The call ends by the
+   * deadline's final margin, so the evaluation after it still starts
+   * before `deadline`; inside that margin none is made.
    */
   async mark(deadline = Number.POSITIVE_INFINITY): Promise<void> {
     const now = this.deps.now();
@@ -135,13 +141,28 @@ export class HubWait {
     return moved;
   }
 
-  /** Before an evaluation: take a cursor if none is held, and hand the kinds that moved to the waiting cache. */
+  /**
+   * Before an iteration's forge work: take a cursor if none is held, wait
+   * out a rate limit's hold on the poll — re-reading the quota policy as
+   * the poll paths do, and recording the wait with the polls it stood in
+   * for — and hand the kinds that moved to the waiting cache. False when
+   * the hold extends past the deadline's final margin.
+   */
   async beforeEvaluation(
     cache: { wokenBy(moved: readonly ChangeKind[] | null): void } | undefined,
     deadline: number,
-  ): Promise<void> {
+  ): Promise<boolean> {
     await this.mark(deadline);
+    const started = this.deps.now();
+    if (started >= this.retryUntil) {
+      cache?.wokenBy(this.takeMoved());
+      return true;
+    }
+    if (this.retryUntil >= deadline - FINAL_EVALUATION_MARGIN_MS) return false;
+    await this.sleepToPoll(started, this.retryUntil, deadline);
+    if (!this.finish(started, deadline)) return false;
     cache?.wokenBy(this.takeMoved());
+    return true;
   }
 
   /** Wait as `StatusPollPacing.wait` does, on the feed where it can; true when the caller polls now. */
@@ -195,9 +216,7 @@ export class HubWait {
       const answer = await this.deps.watch(this.cursor, holdMs, timeoutMs);
       if (!answer.ok) {
         this.rest(answer.failure);
-        // A failed call costs at most one interval from when it was sent.
-        await this.sleepToPoll(started, now + this.baseMs, deadline);
-        break;
+        return this.pollAfterRefusal(started, now, deadline);
       }
       this.cursor = answer.value.cursor;
       if (answer.value.moved.length > 0) {
@@ -207,6 +226,27 @@ export class HubWait {
         break;
       }
     }
+    return this.finish(started, deadline);
+  }
+
+  /** Allow one interval after an ordinary failure, or wait out a rate limit. */
+  private async pollAfterRefusal(
+    started: number,
+    sentAt: number,
+    deadline: number,
+  ): Promise<boolean> {
+    if (this.retryUntil >= deadline - FINAL_EVALUATION_MARGIN_MS) {
+      // The hold outlasts the budget, but the wait still ran to the
+      // deadline: record it with the polls it stood in for, as the path
+      // that polls does.
+      await this.sleepUntil(deadline);
+      return this.finish(started, deadline);
+    }
+    await this.sleepToPoll(
+      started,
+      Math.max(sentAt + this.baseMs, this.retryUntil),
+      deadline,
+    );
     return this.finish(started, deadline);
   }
 
@@ -237,13 +277,15 @@ export class HubWait {
     const now = this.deps.now();
     const outbound = outboundOf(failure);
     this.cursor = null;
-    this.restUntil = Math.max(
-      now + HUB_RETRY_MS,
-      outbound?.until ?? 0,
-      now + (outbound?.retryAfterMs ?? 0),
-    );
+    const retryAt = outbound?.until ?? now + (outbound?.retryAfterMs ?? 0);
+    this.retryUntil = outbound?.code === "rate-limited" ? retryAt : 0;
+    this.restUntil = Math.max(now + HUB_RETRY_MS, retryAt);
+    const next =
+      this.retryUntil > now
+        ? `next poll deferred for ${Math.ceil((this.retryUntil - now) / 1000)}s`
+        : `polling as without a hub for ${Math.ceil((this.restUntil - now) / 1000)}s`;
     this.deps.note(
-      `the hub's change feed did not answer (${failure.code}: ${failure.reason}); polling as without a hub for ${Math.ceil((this.restUntil - now) / 1000)}s`,
+      `the hub's change feed did not answer (${failure.code}: ${failure.reason}); ${next}`,
     );
   }
 

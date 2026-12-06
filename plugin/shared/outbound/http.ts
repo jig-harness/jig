@@ -97,6 +97,7 @@ interface HttpExchange<T> {
   read(response: Response, tookMs: number): Promise<HttpResult<T>>;
   budgetAddress: string;
   unansweredScope?: string;
+  useFallbackFloor?: boolean;
 }
 
 export type HttpResult<T> =
@@ -296,6 +297,7 @@ function observeHold(
   key: string,
   at: number,
   failure: OutboundFailure | null,
+  useFallbackFloor = false,
 ): OutboundFailure | null {
   if (failure?.code !== "rate-limited") {
     governor.observe(key, {}, at, null);
@@ -303,13 +305,27 @@ function observeHold(
   }
   governor.observe(
     key,
-    failure.until === undefined
-      ? { unnamedRefusal: UNNAMED_WAIT, why: failure.reason }
-      : { limitedUntil: failure.until, why: failure.reason },
+    {
+      ...(failure.until === undefined ? {} : { limitedUntil: failure.until }),
+      ...(failure.until === undefined || useFallbackFloor
+        ? { unnamedRefusal: UNNAMED_WAIT }
+        : {}),
+      why: failure.reason,
+    },
     at,
     null,
   );
-  const until = failure.until ?? governor.heldUntil?.(key) ?? null;
+  const held = governor.heldUntil?.(key);
+  // The deadline the next call on this machine is refused by. A governor
+  // that cannot render its hold still recorded the fallback floor above,
+  // so a signed retry is never answered as a hold shorter than the one
+  // the record keeps.
+  const until =
+    held !== undefined
+      ? held
+      : useFallbackFloor
+        ? Math.max(failure.until ?? 0, at + UNNAMED_WAIT.floorMs)
+        : (failure.until ?? null);
   return until === null ? failure : { ...failure, until };
 }
 
@@ -356,6 +372,7 @@ async function sendOnce<T>(
       key,
       admission.at,
       answer.ok ? null : answer.failure,
+      exchange.useFallbackFloor,
     );
     return failure === null ? answer : { ok: false, failure };
   } catch (error) {
@@ -452,7 +469,10 @@ export function sendServiceHttp<T>(
   request: HttpRequest,
   origin: URL,
   verify: (response: Response) => Promise<HttpResult<T>>,
-  unansweredScope?: string,
+  options: {
+    unansweredScope?: string;
+    signedRetryMs?: (value: T) => number | undefined;
+  } = {},
 ): Promise<HttpResult<T>> {
   return exchangeHttp(request, {
     address: (raw) => {
@@ -466,13 +486,22 @@ export function sendServiceHttp<T>(
         : failed("invalid", "it differs from the configured service origin");
     },
     budgetAddress: origin.origin,
-    ...(unansweredScope === undefined ? {} : { unansweredScope }),
+    ...(options.unansweredScope === undefined
+      ? {}
+      : { unansweredScope: options.unansweredScope }),
+    useFallbackFloor: true,
     async read(response, tookMs) {
       const verified = await verify(response);
       if (!verified.ok) return verified;
       // The service signature authenticates the status, but not Retry-After.
       const failure = answerFailure(request, response, tookMs, false);
-      return failure === null ? verified : { ok: false, failure };
+      if (failure === null) return verified;
+      const wait = options.signedRetryMs?.(verified.value);
+      if (wait === undefined) return { ok: false, failure };
+      const until = currentMs() + wait;
+      // The budget must be able to render the deadline when it refuses a call.
+      if (until > 8.64e15) return { ok: false, failure };
+      return { ok: false, failure: { ...failure, retryAfterMs: wait, until } };
     },
   });
 }
