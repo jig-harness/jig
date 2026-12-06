@@ -178,7 +178,7 @@ import {
 } from "./ledger-stop-evidence.ts";
 import { readFacts } from "./ledger-facts.ts";
 import { undecided } from "./ledger-undecided.ts";
-import { pushFailedStallClass } from "./push-failed-stall.ts";
+import { blockedPushStallClass } from "./blocked-push-stall.ts";
 import {
   conflictNote,
   probeEvidence,
@@ -426,8 +426,8 @@ function mechanicalStopClass(
       }
     : MECHANICAL_STOPS.get(exit);
   if (stop === undefined) return null;
-  const pushFailed = pushFailedStallClass(ledger, exit, forge);
-  if (pushFailed !== null) return pushFailed;
+  const blockedPush = blockedPushStallClass(ledger, exit, forge);
+  if (blockedPush !== null) return blockedPush;
   const head = forge.head;
   if (head === null || head === "")
     return {

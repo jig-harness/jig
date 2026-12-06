@@ -44,6 +44,9 @@ import {
 } from "./../state/events.ts";
 
 import {
+  CI_HOLD_DEADLOCK,
+  CI_HOLD_DEADLOCK_REASON,
+  CI_HOLD_DEADLOCK_NEXT,
   finishSince,
   readRoundFinishes,
   type RoundFinish,
@@ -150,13 +153,47 @@ export async function checkRoundStall(
     const economyReport = await loopEconomy(context.pr);
     process.stderr.write(await leftoverReport());
     process.stderr.write(economyReport);
-    driverRuntime.stopLeftWork = await measureStop();
-    driverRuntime.stallFinish = held;
+    await recordStallOutcome(status, held);
     driverRuntime.stallReasons = reasons;
     return STALLED_EXIT;
   }
 
   return null;
+}
+
+/** Capture the stall's remaining work against the head the gate observed. */
+async function recordStallOutcome(
+  status: Record<string, unknown>,
+  held: { state: string; reason: string } | null,
+): Promise<void> {
+  const apiHead = (status.head as Record<string, unknown> | undefined)?.api;
+  const holdWaitHead =
+    held?.state === "CI_HOLD_WAIT" &&
+    typeof apiHead === "string" &&
+    /^[0-9a-f]{40}$/.test(apiHead)
+      ? apiHead
+      : undefined;
+  const leftovers = await passLeftovers({
+    fingerprint: false,
+    ...(holdWaitHead === undefined ? {} : { base: holdWaitHead }),
+  });
+  if (
+    holdWaitHead !== undefined &&
+    (leftovers.unpushed === null || leftovers.onRemote === null)
+  )
+    console.error(
+      "  CI hold stall: could not read local commits against the pull request head.",
+    );
+  const holdDeadlock =
+    holdWaitHead !== undefined &&
+    leftovers.onRemote === true &&
+    (leftovers.unpushed ?? 0) > 0;
+  driverRuntime.stopLeftWork = await measureStop(leftovers);
+  driverRuntime.stallFinish = holdDeadlock
+    ? { state: CI_HOLD_DEADLOCK, reason: CI_HOLD_DEADLOCK_REASON }
+    : held;
+  if (holdDeadlock)
+    console.error(`  ${CI_HOLD_DEADLOCK_REASON}. ${CI_HOLD_DEADLOCK_NEXT}`);
 }
 
 /** What the stalled passes recorded as they finished, as the stop prints it: the state they all ended on, and how each finished. */

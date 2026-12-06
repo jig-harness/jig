@@ -16,6 +16,8 @@ import {
   writeRoundReport,
 } from "../scripts/lib/state/round-report.ts";
 import {
+  gitCleanEnv,
+  makeScratchRepo,
   park,
   SCRIPTS,
   scratchClean,
@@ -71,15 +73,30 @@ async function stallEndingEvery(state: string, reason: string) {
  */
 async function stallEndingWith(
   byRound: (round: number) => { state: string; reason: string } | null,
+  withUnpushedCommit = false,
 ) {
   const { file, env } = dispatched();
+  const repo = withUnpushedCommit
+    ? makeScratchRepo("hold-wait-with-unpushed-commit")
+    : scratchClean;
+  const git = (...args: string[]) =>
+    Bun.spawnSync(["git", ...args], { cwd: repo.dir, env: gitCleanEnv() });
+  const prHead = withUnpushedCommit ? git("rev-parse", "HEAD~1") : null;
+  let head = repo.head;
+  if (prHead !== null) {
+    expectSpawnExit(prHead, 0);
+    head = prHead.stdout.toString().trim();
+    expectSpawnExit(git("remote", "add", "origin", "."), 0);
+    expectSpawnExit(git("update-ref", "refs/remotes/origin/main", head), 0);
+    expectSpawnExit(git("branch", "--set-upstream-to=origin/main"), 0);
+  }
   const { dir, stateDir } = writeFixture(
     {
       threads: [{ id: "PRRT_a", path: "a.ts", bot: true }],
-      head: scratchClean.head,
-      reviewedSha: scratchClean.head,
+      head,
+      reviewedSha: head,
     },
-    scratchClean.dir,
+    repo.dir,
   );
   const finishes = Object.fromEntries(
     Array.from({ length: 10 }, (_, i) => [i + 1, byRound(i + 1)]),
@@ -117,7 +134,7 @@ async function stallEndingWith(
     dir,
     stateDir,
     ["--max-rounds", "10", "--", ...pass],
-    undefined,
+    repo.dir,
     { env: { ...env, DRIVE_PR_STALL_ROUNDS: "2" } },
   );
   expectSpawnExit({ ...r, stdout: null }, 14);
@@ -273,6 +290,27 @@ describe("drive.ts's closing report", () => {
       "PR #999's drive stalled: every stalled pass's round ended CI_HOLD_WAIT: the CI hold is not ready on the current PR head (exit 14)",
     );
     expect(report.cause).toBe("environment");
+  }, 120_000);
+
+  it("names the CI hold deadlock when every stalled pass left a commit to push", async () => {
+    const { r, report, stateDir } = await stallEndingWith(
+      () => ({ state: "CI_HOLD_WAIT", reason: "the CI hold is not ready" }),
+      true,
+    );
+    expect(r.stderr).toContain("CI hold deadlock");
+    expect(report.concluded).toContain("CI hold deadlock");
+    expect(report.cause).toBe("tool-failed");
+    expect(report.suggested_next.step).toContain(
+      "Re-arm on a build with the fix",
+    );
+    const state = readState(stateDir, "999") as {
+      events: { kind: string; finish?: unknown }[];
+    };
+    expect(
+      state.events.findLast((event) => event.kind === "stop"),
+    ).toMatchObject({
+      finish: { state: "CI_HOLD_DEADLOCK" },
+    });
   }, 120_000);
 
   it("at a stall whose every pass's push failed, names the push's failure in the stop event and the report, and sends a person to fix it", async () => {
