@@ -279,10 +279,15 @@ function* launchRecords(db: Database, scope: string): Iterable<SourceRecord> {
 /** How long a receipt file may still change: the tick that wrote it amends it while it reviews progress. */
 const RECEIPT_SETTLE_MS = 15 * 60_000;
 
-/** A file's modification time, or now when it cannot be read, so it is read again. */
+/**
+ * When a file last changed, or now when it cannot be read, so it is read
+ * again. The status-change time counts too: an amendment that restores the
+ * original modification time still moves it, and nothing can set it back.
+ */
 function fileMtimeMs(path: string): number {
   try {
-    return statSync(path).mtimeMs;
+    const stat = statSync(path);
+    return Math.max(stat.mtimeMs, stat.ctimeMs);
   } catch {
     return Number.POSITIVE_INFINITY;
   }

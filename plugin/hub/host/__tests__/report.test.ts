@@ -1,6 +1,6 @@
 import { afterEach, expect, test } from "bun:test";
 import { Database } from "bun:sqlite";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync, utimesSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -9,7 +9,11 @@ import {
   statePath,
 } from "../../../dispatch/lib/state.ts";
 import { emptyReport } from "../../../dispatch/lib/tick-context.ts";
-import { newRunId, writeReceipt } from "../../../dispatch/receipts.ts";
+import {
+  amendReceipt,
+  newRunId,
+  writeReceipt,
+} from "../../../dispatch/receipts.ts";
 import { closeDatabase } from "../../../shared/records/db.ts";
 import { isoFromMs, currentMs } from "../../../shared/time.ts";
 import {
@@ -351,6 +355,33 @@ test("receipts keep per-repository detail and omit host-wide channel starts", as
   expect(pages[0]?.records[0]?.kind).toBe("receipt");
   expect(JSON.stringify(pages)).not.toContain("private");
   expect(JSON.stringify(pages)).not.toContain("channelStarts");
+});
+
+test("a receipt amended with its original modification time is read again", async () => {
+  const path = root();
+  const now = Temporal.Now.instant();
+  const report = (reason: string) => ({
+    ...emptyReport(REPO, reason),
+    slug: REPO,
+  });
+  const receipt = {
+    version: 1 as const,
+    runId: newRunId(now),
+    startedAt: now.toString(),
+    finishedAt: now.toString(),
+    completed: true,
+    apply: true,
+    exitStatus: 0,
+    repos: [report("first reading")],
+  };
+  const file = writeReceipt(receipt, path);
+  const old = (currentMs() - 3_600_000) / 1000;
+  utimesSync(file, old, old);
+  await reportHostTick(path, hello, async () => null);
+  amendReceipt({ ...receipt, repos: [report("amended reading")] }, path);
+  const pages: ReportPage[] = [];
+  await reportHostTick(path, hello, collect(pages));
+  expect(JSON.stringify(pages)).toContain("amended reading");
 });
 
 test("an enrolled tick trims expired observations even when it sees nothing new", () => {
