@@ -404,6 +404,26 @@ changes are marked **Breaking** and say what a consumer changes.
 - M0's skill-invocation fallback gate recognizes generated-file exemption banners
   within the first 5 lines after a leading frontmatter block of any length.
 
+## [0.374.0] - 2026-12-06
+
+### Added
+
+- A decision a dispatched pickup pass frames can say, for each option, what
+  the dispatcher does when a person chooses it: `call.options[].next` is
+  `pass` (another pass carries the option out, the default), `hold` (the
+  item waits untouched) or `person` (a person takes the next step). The
+  pickup prompt asks passes to set it.
+
+### Fixed
+
+- An answer to a pickup pass's question that chooses an option marked
+  `hold` or `person` now holds the item for a person, reads `held`, and
+  starts no new pass until a person releases the hold; before, every answer
+  released the item and a new pass started on it.
+- An item with an answer of its own that no launch has taken yet now
+  launches alone, never as a member of another item's batch, so its own
+  launch is handed its answer instead of the batch lead's.
+
 ## [0.373.0] - 2026-12-06
 
 ### Added
@@ -13400,7 +13420,8 @@ warns.**
 - First packaged release of the `resolve-review-comments` skill, installed per
   worktree from a pinned release.
 
-[Unreleased]: https://github.com/jig-harness/jig/compare/v0.373.0...HEAD
+[Unreleased]: https://github.com/jig-harness/jig/compare/v0.374.0...HEAD
+[0.374.0]: https://github.com/jig-harness/jig/compare/v0.373.0...v0.374.0
 [0.373.0]: https://github.com/jig-harness/jig/compare/v0.372.5...v0.373.0
 [0.372.5]: https://github.com/jig-harness/jig/compare/v0.372.4...v0.372.5
 [0.372.4]: https://github.com/jig-harness/jig/compare/v0.372.3...v0.372.4
