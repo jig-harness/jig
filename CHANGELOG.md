@@ -404,6 +404,12 @@ changes are marked **Breaking** and say what a consumer changes.
 - M0's skill-invocation fallback gate recognizes generated-file exemption banners
   within the first 5 lines after a leading frontmatter block of any length.
 
+## [0.375.0] - 2026-12-06
+
+### Added
+
+- Worktree garbage collection can [verify the contents of individual ignored files](plugin/gc/README.md#content-verifiers) before considering them regenerable. A verifier must resolve beneath an installation root the machine owns and nothing else can write; the verifier file itself must also be owned by the machine's account, writable by neither group nor others, free of other hard links, and beneath directories of the same protection down from the trusted root, with every directory above that root the machine's own and either writable by no group or other or sticky, so a checkout cannot change it through a hard link or a group-writable directory, and no other account can swap the root's path; a verifier with a Git checkout marker in an ancestor is refused, though a worktree reaching an external Git directory carries no marker, so the installation root's own protection is what makes it trustworthy. Jig checks the authorized file on an opened descriptor and runs a private copy of it, so replacing the file after the checks cannot change what executes; mode-bit protection is trusted on Linux only, so on other platforms (including macOS, where access-control lists supplement mode bits, and Windows) a verifier is unavailable. Reports show the check's outcome, and every worktree the declaration covers is preserved rather than removed until a removal can exclude writers, since a covered file landing after the last check, or appearing at a path absent then, would be lost.
+
 ## [0.374.1] - 2026-12-06
 
 ### Changed
@@ -13454,7 +13460,8 @@ warns.**
 - First packaged release of the `resolve-review-comments` skill, installed per
   worktree from a pinned release.
 
-[Unreleased]: https://github.com/jig-harness/jig/compare/v0.374.1...HEAD
+[Unreleased]: https://github.com/jig-harness/jig/compare/v0.375.0...HEAD
+[0.375.0]: https://github.com/jig-harness/jig/compare/v0.374.1...v0.375.0
 [0.374.1]: https://github.com/jig-harness/jig/compare/v0.374.0...v0.374.1
 [0.374.0]: https://github.com/jig-harness/jig/compare/v0.373.0...v0.374.0
 [0.373.0]: https://github.com/jig-harness/jig/compare/v0.372.5...v0.373.0
