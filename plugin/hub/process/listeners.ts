@@ -28,6 +28,7 @@ import type {
   RequestHandler,
 } from "../core/serving.ts";
 import { runUnit } from "../core/unit.ts";
+import { classifyBunSqlite, sqliteUnavailable } from "./sqlite.ts";
 
 /** The largest body the webhook listener reads: GitHub's cap on a payload. */
 const WEBHOOK_BODY_LIMIT = 25 * 1024 * 1024;
@@ -37,6 +38,14 @@ const REQUEST_BODY_LIMIT = 1024 * 1024;
 const HOST_TRANSPORT_LIMIT = 2 * REPORT_BYTES;
 /** How long one request's unit may run before it answers 503. */
 const REQUEST_TIMEOUT_MS = 10_000;
+/** Leave time within the host's two-second call for transit and signing. */
+const HOST_READ_TIMEOUT_MS = 1_500;
+const STORAGE_RETRY_MS = 250;
+const classifySqlite = classifyBunSqlite(() => false);
+/** Bun's own idle timeout, in seconds. */
+const BUN_IDLE_S = 10;
+/** How far a long call's connection outlasts its deadline, in seconds. */
+const IDLE_MARGIN_S = 15;
 /** The header the front adds to a feed request on a port. */
 export const FRONT_SECRET_HEADER = "x-jig-front-secret";
 
@@ -56,6 +65,8 @@ export interface ListenerSpec {
   /** For a feed on a port: the secret every request must carry. */
   readonly secret?: string;
   readonly timeoutMs?: number;
+  /** Paths whose units may run longer than `timeoutMs`, and how long. */
+  readonly longCalls?: Readonly<Record<string, number>>;
   readonly hostIdentity?: HostIdentity;
 }
 
@@ -116,6 +127,45 @@ function secretMatches(given: string | null, secret: string): boolean {
   return timingSafeEqual(digest(given), digest(secret));
 }
 
+/** How long a request to `path` may run: its long call's deadline, or the listener's. */
+function unitTimeout(
+  spec: Pick<ListenerSpec, "name" | "longCalls" | "timeoutMs">,
+  path: string,
+): number {
+  const long = Object.hasOwn(spec.longCalls ?? {}, path)
+    ? spec.longCalls?.[path]
+    : undefined;
+  const normal = spec.timeoutMs ?? REQUEST_TIMEOUT_MS;
+  if (spec.name === "host" && path === "/v1/read")
+    return Math.min(normal, HOST_READ_TIMEOUT_MS);
+  return long ?? normal;
+}
+
+/**
+ * What stops a request's unit: the server's stop, and for a long call the
+ * client going away too, so a held call frees its slot. Every other call
+ * (a webhook's intake, a report) runs to its end however its sender left.
+ */
+export function unitStop(
+  spec: Pick<ListenerSpec, "longCalls">,
+  path: string,
+  stop: AbortSignal,
+  client: AbortSignal,
+): AbortSignal {
+  return Object.hasOwn(spec.longCalls ?? {}, path)
+    ? AbortSignal.any([stop, client])
+    : stop;
+}
+
+function storageUnavailable(): HubResponse {
+  return codedResponse(
+    503,
+    "unavailable",
+    "the hub's storage could not answer",
+    STORAGE_RETRY_MS,
+  );
+}
+
 /** The fetch handler for one listener: each request one unit, its failure a coded answer. */
 function fetchHandler(
   ports: Pick<HubPorts, "clock" | "observability">,
@@ -160,15 +210,30 @@ function fetchHandler(
       ports,
       {
         name: `${spec.name}:${received.path}`,
-        timeoutMs: spec.timeoutMs ?? REQUEST_TIMEOUT_MS,
-        stop,
+        timeoutMs: unitTimeout(spec, received.path),
+        stop: unitStop(spec, received.path, stop, request.signal),
       },
-      (context) => spec.handler(context, received),
+      async (context) => {
+        if (spec.name !== "host") return spec.handler(context, received);
+        try {
+          return await spec.handler(context, received);
+        } catch (thrown) {
+          if (sqliteUnavailable(classifySqlite(thrown)))
+            return failed("unavailable", String(thrown), thrown);
+          throw thrown;
+        }
+      },
     );
     if (answered.ok) return answer(answered.value);
     console.error(
       `jig hub ${spec.name}: ${answered.failure.code}: ${answered.failure.reason}`,
     );
+    if (
+      spec.name === "host" &&
+      (answered.failure.code === "unavailable" ||
+        answered.failure.code === "busy")
+    )
+      return answer(storageUnavailable());
     const late = answered.failure.code === "deadline-passed";
     return answer(
       codedResponse(
@@ -178,6 +243,18 @@ function fetchHandler(
       ),
     );
   };
+}
+
+/**
+ * How long, in seconds, a connection may send nothing before Bun closes it:
+ * its default, unless the listener holds a call longer, when it outlasts
+ * that call's deadline.
+ */
+export function idleSeconds(spec: Pick<ListenerSpec, "longCalls">): number {
+  const longest = Math.max(0, ...Object.values(spec.longCalls ?? {}));
+  return longest === 0
+    ? BUN_IDLE_S
+    : Math.max(BUN_IDLE_S, Math.ceil(longest / 1000) + IDLE_MARGIN_S);
 }
 
 /** Removes a socket a stopped hub left behind; anything else at the path stays, and binding then fails. */
@@ -276,6 +353,7 @@ export function startListener(
                   : spec.hostIdentity
                     ? HOST_TRANSPORT_LIMIT
                     : REQUEST_BODY_LIMIT,
+              idleTimeout: idleSeconds(spec),
             }),
         );
   if (!started.ok)

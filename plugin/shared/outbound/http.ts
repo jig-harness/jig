@@ -40,6 +40,7 @@
  * address from the environment cannot aim a post at the machine's network.
  */
 import { failed, ok, type Outcome } from "../outcome.ts";
+import { errnoCode } from "../errors.ts";
 import { currentMs, isoFromMs } from "../time.ts";
 import {
   type BudgetGovernor,
@@ -95,6 +96,8 @@ interface HttpExchange<T> {
   address(raw: string): Outcome<URL, "invalid">;
   read(response: Response, tookMs: number): Promise<HttpResult<T>>;
   budgetAddress: string;
+  unansweredScope?: string;
+  useFallbackFloor?: boolean;
 }
 
 export type HttpResult<T> =
@@ -112,14 +115,18 @@ function unsent(failure: OutboundFailure): HttpResult<never> {
 const UNNAMED_WAIT = { floorMs: 60_000, capMs: 15 * 60_000 };
 
 const governors = new Map<string, BudgetGovernor>();
+const nonblockingGovernors = new Map<string, BudgetGovernor>();
 
 /** The machine's budget record, in the database the ledger writes (a test's isolated one, `withLedgerPath`). */
-function machineGovernor(): BudgetGovernor {
+function machineGovernor(nonblocking: boolean): BudgetGovernor {
   const path = currentLedgerPath();
-  let governor = governors.get(path);
+  const cache = nonblocking ? nonblockingGovernors : governors;
+  let governor = cache.get(path);
   if (governor === undefined) {
-    governor = budgetGovernor(sqliteBudgetStore(path));
-    governors.set(path, governor);
+    governor = budgetGovernor(
+      sqliteBudgetStore(path, nonblocking ? 0 : undefined),
+    );
+    cache.set(path, governor);
   }
   return governor;
 }
@@ -250,13 +257,30 @@ function admitted(
   governor: BudgetGovernor,
   key: string,
   request: HttpRequest,
+  nonblocking: boolean,
 ): { held: OutboundFailure } | { at: number } {
   try {
     return {
-      at: governor.admit(request.system, key, { windows: [], reserve: null }),
+      at: governor.admit(request.system, key, {
+        windows: [],
+        reserve: null,
+        ...(nonblocking ? { nonblocking } : {}),
+      }),
     };
   } catch (error) {
-    if (!isRateLimited(error)) return { at: currentMs() };
+    if (!isRateLimited(error)) {
+      if (
+        nonblocking &&
+        /^SQLITE_(BUSY|LOCKED)(_|$)/.test(errnoCode(error) ?? "")
+      )
+        return {
+          held: outboundFailure(
+            "unreachable",
+            `${request.destination} was not asked because the local request budget was busy`,
+          ),
+        };
+      return { at: currentMs() };
+    }
     return {
       held: outboundFailure(
         "rate-limited",
@@ -273,6 +297,7 @@ function observeHold(
   key: string,
   at: number,
   failure: OutboundFailure | null,
+  useFallbackFloor = false,
 ): OutboundFailure | null {
   if (failure?.code !== "rate-limited") {
     governor.observe(key, {}, at, null);
@@ -280,13 +305,27 @@ function observeHold(
   }
   governor.observe(
     key,
-    failure.until === undefined
-      ? { unnamedRefusal: UNNAMED_WAIT, why: failure.reason }
-      : { limitedUntil: failure.until, why: failure.reason },
+    {
+      ...(failure.until === undefined ? {} : { limitedUntil: failure.until }),
+      ...(failure.until === undefined || useFallbackFloor
+        ? { unnamedRefusal: UNNAMED_WAIT }
+        : {}),
+      why: failure.reason,
+    },
     at,
     null,
   );
-  const until = failure.until ?? governor.heldUntil?.(key) ?? null;
+  const held = governor.heldUntil?.(key);
+  // The deadline the next call on this machine is refused by. A governor
+  // that cannot render its hold still recorded the fallback floor above,
+  // so a signed retry is never answered as a hold shorter than the one
+  // the record keeps.
+  const until =
+    held !== undefined
+      ? held
+      : useFallbackFloor
+        ? Math.max(failure.until ?? 0, at + UNNAMED_WAIT.floorMs)
+        : (failure.until ?? null);
   return until === null ? failure : { ...failure, until };
 }
 
@@ -311,9 +350,10 @@ async function sendOnce<T>(
 ): Promise<HttpResult<T>> {
   const refused = notSendable(request, exchange.address);
   if (refused !== null) return unsent(refused);
-  const governor = request.governor ?? machineGovernor();
+  const nonblocking = exchange.unansweredScope !== undefined;
+  const governor = request.governor ?? machineGovernor(nonblocking);
   const key = credentialKey(request.system, exchange.budgetAddress);
-  const admission = admitted(governor, key, request);
+  const admission = admitted(governor, key, request, nonblocking);
   if ("held" in admission) {
     record(request, key, 0, 0, admission.held);
     return unsent(admission.held);
@@ -332,6 +372,7 @@ async function sendOnce<T>(
       key,
       admission.at,
       answer.ok ? null : answer.failure,
+      exchange.useFallbackFloor,
     );
     return failure === null ? answer : { ok: false, failure };
   } catch (error) {
@@ -428,6 +469,10 @@ export function sendServiceHttp<T>(
   request: HttpRequest,
   origin: URL,
   verify: (response: Response) => Promise<HttpResult<T>>,
+  options: {
+    unansweredScope?: string;
+    signedRetryMs?: (value: T) => number | undefined;
+  } = {},
 ): Promise<HttpResult<T>> {
   return exchangeHttp(request, {
     address: (raw) => {
@@ -441,12 +486,22 @@ export function sendServiceHttp<T>(
         : failed("invalid", "it differs from the configured service origin");
     },
     budgetAddress: origin.origin,
+    ...(options.unansweredScope === undefined
+      ? {}
+      : { unansweredScope: options.unansweredScope }),
+    useFallbackFloor: true,
     async read(response, tookMs) {
       const verified = await verify(response);
       if (!verified.ok) return verified;
       // The service signature authenticates the status, but not Retry-After.
       const failure = answerFailure(request, response, tookMs, false);
-      return failure === null ? verified : { ok: false, failure };
+      if (failure === null) return verified;
+      const wait = options.signedRetryMs?.(verified.value);
+      if (wait === undefined) return { ok: false, failure };
+      const until = currentMs() + wait;
+      // The budget must be able to render the deadline when it refuses a call.
+      if (until > 8.64e15) return { ok: false, failure };
+      return { ok: false, failure: { ...failure, retryAfterMs: wait, until } };
     },
   });
 }
@@ -463,8 +518,13 @@ async function exchangeHttp<T>(
   );
   try {
     return await guarded<HttpResult<T>>(
-      // The hold is the destination's, whatever name a caller gives it.
-      credentialKey(request.system, exchange.budgetAddress),
+      // Independent reads within a service can hold separately while sharing its budget.
+      credentialKey(
+        request.system,
+        exchange.unansweredScope === undefined
+          ? exchange.budgetAddress
+          : JSON.stringify([exchange.budgetAddress, exchange.unansweredScope]),
+      ),
       () => sendOnce(request, exchange, deadline, signal, timeoutMs),
       (answer) => (answer.ok ? null : answer.failure),
       (held) => unsent(held),

@@ -84,6 +84,8 @@ export interface DispatchSection {
   /** The ready pool (`dispatch.pool`): unassigned items in these states are pickups too; absent = no pool. */
   pool?: {
     states: import("../../skills/do-item/scripts/lib/tracker/port.ts").CanonicalState[];
+    allowImplicitTodo?: true;
+    query?: import("../../skills/do-item/scripts/lib/tracker/port.ts").PoolQuery;
   };
 }
 
@@ -247,7 +249,8 @@ export interface StaleCause {
    * a spent CI-repair budget (`21`), a pass deadline with its restarts
    * spent (`15`), checks still failing on the infrastructure through their
    * re-runs (`23`, `ci-infra`), or a check-runs listing cut short (`25`,
-   * `check-runs`) or a status probe read failure (`1`, `probe-read`). Re-driven
+   * `check-runs`), a status probe read failure (`1`, `probe-read`), or an
+   * unanswered tool permission (`26`, `permission-required`). Re-driven
    * once per head commit, a `ci-infra` stop once per
    * stop after its backoff; a re-drive that leaves the same stop standing is
    * a person's. The forge's rate limit for the drive's credential spent past
@@ -261,6 +264,7 @@ export interface StaleCause {
     | "ci-infra"
     | "check-runs"
     | "probe-read"
+    | "permission-required"
     | "forge-limit";
   /** When the re-drive may start: a `ci-infra` stop's backoff end (`infra-backoff.ts`), a `forge-limit` stop's reset (`forge-limit-redrive.ts`). */
   notBefore?: string;
@@ -271,7 +275,7 @@ export interface StaleCause {
    */
   recovery?: true;
   /**
-   * For a stall, check-runs listing stop or pass deadline that left work in
+   * For a stall, check-runs listing stop, permission stop or pass deadline that left work in
    * its tree: that tree, as the ledger names it
    * (`wt-<key>`), and whether it is on this host. The re-drive runs there,
    * never in a fresh tree, which would not carry the work.
@@ -387,6 +391,8 @@ export type MarkedPr = MergedPr & {
 export interface Unplaced {
   /** Credential-isolated tracker scope, for one outage notice across repositories. */
   scopeFailure?: string;
+  /** Identity whose served queue could not confirm its claims. */
+  servedClaimsUnread?: string;
   target: string;
   record: RecordName;
   reason: string;
@@ -771,6 +777,7 @@ export type RepoPhase =
  * projects its labels and reports its shared records.
  */
 export type ApplyStage =
+  | "merge"
   | "steward"
   | "rearm"
   | "pickup"
@@ -839,6 +846,8 @@ export interface RepoReport {
   defect?: Defect;
   /** The defects a stage of `--apply` caught, each of which stopped its own stage only; absent when there were none. */
   stageDefects?: Defect[];
+  /** Set once the plan built the repository's needs and queue from what the turn read (`planObserved`); a defect before then leaves them partial. */
+  planned?: true;
   /** Milliseconds each phase of the repository's turn took; absent from a receipt written before phases were timed. */
   phasesMs?: Partial<Record<RepoPhase, number>>;
   section: DispatchSection | null;
@@ -893,6 +902,8 @@ export interface RepoReport {
     /** `answered-hold`: a need a person answered with the hold option, kept off Needs you for its facts (`station-answers.ts`). */
     class: LedgerClass | PickupClass | FollowupClass | "answered-hold";
     why: string;
+    /** The need and its counted answer when a person chose to hide the card. */
+    hidden?: import("./answered-holds.ts").HiddenAction;
     /** A notice whose cause this tick could not settle. Keep its delivery records. */
     standingNoticeKey?: string;
     /** For `claimed-carried`: the pull request that carries the item, and its drive's state. */

@@ -71,6 +71,7 @@ function driveState(exit: number, byPerson = false): Projected {
 /** The exits the dispatcher re-arms: `stale` for both readers. */
 const REARMED: ReadonlySet<number> = new Set([
   DRIVE_EXIT.NOT_SETTLED,
+  DRIVE_EXIT.PASS_PERMISSION_REQUIRED,
   DRIVE_EXIT.QUOTA_PARKED,
 ]);
 

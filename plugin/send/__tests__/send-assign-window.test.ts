@@ -18,12 +18,11 @@ import {
   WINDOW_MARGIN_MS,
   waitBeforeAssigning,
 } from "../../skills/do-item/scripts/lib/tracker/assignment-window.ts";
-import type { Issue } from "../../skills/do-item/scripts/lib/tracker/port.ts";
 import {
-  assignableFrom,
-  unseenAssignment,
-  writeAfterWindow,
-} from "../lib/assign.ts";
+  startForLine,
+  type StartTracker,
+} from "../../skills/do-item/scripts/lib/tracker/start-for-line.ts";
+import { assignableFrom, unseenAssignment } from "../lib/assign.ts";
 
 const FROM = T0 + LINEAR_CREATION_QUIET_MS + WINDOW_MARGIN_MS;
 
@@ -34,29 +33,17 @@ describe("jig send assign on Linear", () => {
     const from = await assignableFrom(linear.tracker, "ENG-1", 30);
     expect(from).toEqual({ ok: true, value: FROM });
     if (!from.ok) return;
-    const unstarted = {
-      state: { id: "s-todo", name: "Todo", type: "unstarted" },
-    } as unknown as Issue;
-    const tracker = {
+    const tracker: StartTracker = {
       ...linear.tracker,
-      getIssue: async () => unstarted,
-      user: linear.tracker.user.bind(linear.tracker),
-      assignees: linear.tracker.assignees.bind(linear.tracker),
-      assign: linear.tracker.assign.bind(linear.tracker),
+      stateName: (state: string) => (state === "todo" ? "Todo" : null),
       transition: async () => undefined,
-    };
-    const wrote = await writeAfterWindow(
-      tracker,
-      {
-        key: "ENG-1",
-        identity: FACTORY,
-        move: null,
-        moveFor: () => null,
-        from: from.value,
-      },
+    } as StartTracker;
+    const wrote = await startForLine(tracker, "ENG-1", FACTORY, {
+      states: ["todo"],
+      wait: true,
       clock,
-    );
-    expect(wrote.ok).toBe(true);
+    });
+    expect(wrote.outcome).toBe("started");
     expect(clock.waits).toEqual([FROM - (T0 + 58_000)]);
     expect(linear.writes).toEqual([{ at: FROM, from: null, to: FACTORY }]);
     expect(waitBeforeAssigning(FROM, FROM + 1)).toEqual({

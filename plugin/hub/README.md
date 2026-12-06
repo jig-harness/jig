@@ -3,7 +3,7 @@
 **What problem this solves.** Several machines that dispatch the same
 repositories each read the forge and the tracker for themselves, and none
 sees what the others are doing. The [hub](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md) is an optional
-service they enroll in. It receives each host's reports for a shared view
+service they [enroll in](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md#hub-enrollment). It receives each host's reports for a shared view
 of their work. Each host can dispatch directly when its hub is unavailable.
 The design is
 [design/control-plane.md](https://github.com/jig-harness/jig/blob/main/design/control-plane.md).
@@ -23,7 +23,7 @@ own paths:
 | --- | --- | --- |
 | Host protocol | `/v1/` | the addresses in `host.listen`: loopback and the private network's interface only, never every interface |
 | Webhooks | `/webhooks/<source>`, and 404 to everything else | `webhooks.listen`; a [tunnel](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md) publishes this path and nothing else |
-| Feed | the page and the change feed | a Unix socket only the front's user may open, or loopback with a secret the [private-network front](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md) adds |
+| Feed | the page and the source feed | a Unix socket only the front's user may open, or loopback with a secret the [private-network front](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md) adds |
 
 Its background work (trimming old rows, backing up enrollments, applying
 webhooks, [redrive](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md),
@@ -37,22 +37,205 @@ An enrolled host can send `POST /v1/read` when `hello` advertises
 `read-v1`. The request includes `notOlderThan` in epoch milliseconds
 and up to 50 entries in `targets`. Use `{kind: "repo", repository}` for
 a repository, `{kind: "pull", repository, pull}` for a pull request,
+`{kind: "issue", repository, issue}` for a GitHub issue,
 `{kind: "queue", queue}` for a Linear team, and
 `{kind: "linear", id, queue}` for a Linear issue. Repository names use
-`owner/name`, `pull` is a number, `queue` is a team key, and a Linear
-issue `id` is its universally unique identifier (UUID).
+`owner/name`, `pull` and `issue` are numbers, `queue` is a team key, and a
+Linear issue `id` is its universally unique identifier (UUID).
+An optional `activeNotOlderThan` sets a stricter confirmation time for
+pull requests the hub sees as active. The dispatcher checks the timestamps
+against its own view of which drives may run or be armed.
 
 The answer gives `targets` in the same order, with `null` for an
-unavailable copy. Each copy carries its last authoritative confirmation
+unavailable copy. The signed JSON body fits within 1 MiB of UTF-8. A
+`"deferred"` slot asks the dispatcher to request that target in another
+page. An `"oversized"` slot means the copy cannot fit on its own. For open
+pull requests, the dispatcher reads those slots individually on the forge.
+Each continuation costs one hub request and zero host GraphQL points. Each
+individual pull request fallback uses one GraphQL request and reports the
+forge's point cost. Its comments use the tick's existing comment reader.
+
+Each copy carries its last authoritative confirmation
 time. A failed refresh includes a `failures` entry with its target index
-and failure code. When a credential's upstream budget stops a refresh,
+and failure code. A target with a refresh already in flight, or whose
+refresh runs out of time, returns its retained copy with an `unreachable`
+entry. A contended store returns a retryable `unavailable` response if
+the request cannot complete. When a credential's upstream budget stops a refresh,
 that entry carries its `resetAt` in epoch milliseconds, and the answer
 includes the latest reset time across the requested targets.
+
+A host read of the held copy starts no upstream requests and costs zero
+GraphQL points. When a refresh fits inside the read deadline, it uses the
+same governed calls as a background refresh.
+
+What each GitHub copy holds, and what reading it costs the hub's App
+when no copy is fresh enough (every REST read is conditional, and an
+answer of `304 Not Modified` costs no request of the primary rate limit):
+
+| Target | Facts | Requests | GraphQL points |
+| --- | --- | --- | --- |
+| Repository | `slug` and `defaultBranch`; `openPulls`; `openIssues`, its open GitHub issues, pull requests left out (null when its open issues and open pull requests together pass 300, since GitHub's issue listing counts both); `recentMerges`, every one merged in the closed-work retention (7 days), from the closed pull requests updated last (null past 300 of those), with `mergesSince`, the retention's start the listing covers, and `recentMergeTimes`, each listed merge's time (both null with it); either listing is null when its listing fails for a reason other than a rate limit or a refused credential, and the rest of the read stands | 1 for the repository, 1 per 100 open pull requests, 1 per 100 open issues and pull requests together (at most 3), 1 per 100 closed pull requests updated within the retention (at most 3) | 0 |
+| Pull request | Its header (title, state, head, draft, mergeability, null while GitHub computes it, with the head it was computed for, merge and its time, creation and update time, link, author, body, base branch and head, head branch and repository), `labels`, each check run (with its link and suite), status (with its link) and review, each conversation comment (`comment:<id>`: author, the author's association, body, times, link), which carry the drive ledgers and follow-up markers, and its details: each review thread with whether it is resolved, its thread inventory, and the issues it closes (`closing`); `commentsHeld` is false for one with more comments than its 500 facts hold, and then none are kept, not even from a comment's webhook | 1 for the header, 1 per 100 of each of check runs, labels, statuses, reviews and conversation comments; for an active one also 1 per 100 review comments | 1 per 50 review threads for its details, read on every read of an active one, and of another one when the copy holds no thread inventory yet or a REST resource moved; 0 otherwise |
+| GitHub issue | Title, state, body, creation time, `labels` and `assignees`; a transferred one is closed | 1 | 0 |
+
+A pull request that exceeds the fact cap or either page cap keeps its header
+and a `pullReadIncomplete` reason. The dispatcher then reads on the forge.
+A delivery or head change that marks the pull request, or the hourly sweep,
+can clear the hold with a complete read. The cap is 100 requests per REST
+listing and 100 requests for review threads. Each REST request costs zero
+GraphQL points. A review thread page costs one request and one GraphQL point,
+including the first page with closing references. A fixed cap ends the read
+without any additional request. Marked reads whose upstream request times out
+back off per target.
+
+The configuration file on the default branch is not kept: reading a file
+needs the Contents permission, which the App is never given, so a host
+reads it in its own clone. A pull request opened, closed or reopened marks
+the repository to be read again, so its open pull requests and recent
+merges follow the event; so does a pull request delivery whose body was not
+kept, its action unknown. A pull request merged while it was not open in
+the copy is found by the repository read and read once for its comments;
+after that, its comments move by their webhooks, and the hourly sweep reads
+it again with every other pull request the copy holds that is open or
+merged (a merge is held only within the closed-work retention; one closed
+without a merge, which no host reads, is not read again), so its copy stays
+inside the 75-minute bound. Each such re-read is the pull request's row
+above, every request conditional: about 6 requests a merge an hour, answered `304 Not Modified` while nothing moved, and no GraphQL point
+unless a resource moved, the copy holds no thread inventory yet, or it
+holds the last read as incomplete.
+
+An enrolled dispatcher's tick reads through the hub which repository each
+checkout is and the forge's part of its observe phase for the open pull
+requests: their drive ledgers, and what the pickup arms, adoption and work
+links read of them. Each repository uses one read for its facts, then, in
+one round, one per page of up to 50 open pull requests and, where it reads
+follow-ups, one per page of up to 10 of its window's merges. The tick
+allows up to two seconds per call and four seconds for the facts and these
+first pages together: a round's pages are sent together and share its
+deadline. A separate four-second window serves the continuation pages a
+deferred answer asks for, so the sequential rounds can take up to about
+eight seconds. It asks for both pull
+request freshness bounds in each page (10 minutes for one whose drive may
+run or be armed, 75 for the rest). The dispatcher reads the forge itself
+for a repository's pull requests when the hub cannot supply each in full
+and current: a pull request the copy has closed, or whose
+mergeability was read for another head than the one it holds, is read on
+the forge too. A pull request's comments are listed on the forge when one
+is by a person whose association in the copy is not trusted: the App may
+be told another association than the host is (a member whose membership is
+private reads as a contributor outside the organization), so the copy's
+association never decides that a comment, a drive ledger among them, is
+untrusted. Its merges and their follow-up markers it reads from the copy
+too. Every dispatcher looks back 7 days for merges, the same period the hub
+keeps closed work, so its window starts no earlier than `mergesSince` unless the copy was
+read after the tick's window began. The listing is as current as the
+repository's last read, at most its 75-minute bound old: a merge whose
+event was lost is missing from it until a later read, and the hub tick
+plans it then, where a direct tick plans it at once. Each
+listed merge merged since the window's start, by `recentMergeTimes`, is
+asked in the open pull requests' round from the copy alone (`copyOnly`,
+`notOlderThan` 0), so the hub never reads a merge through, and
+used only when its copy was confirmed within the 75-minute bound, which
+the sweep keeps it inside. It is served without its update time, so no
+marker reading the host kept is paired with it, its comments as for an
+open pull request; a listed merge from before the window is not asked,
+since the trimming job may have removed it. A merge from before the window
+whose follow-up the host has seen and still owes it lists on the forge.
+A window that starts earlier (the host's first tick after an upgrade
+looks back to the stage's start), a listing the copy does not hold, a
+merge it holds in part, outside its bound or whose read it held at its
+limits, or a merges page that fails or runs out of time sends the merges
+alone to the forge, leaving the open pull requests' copies, their later
+reads and the receipt's hub status alone.
+Its configuration file it reads in its clone, after
+checking that the clone's remote is the forge's repository and that the
+repository's own `HEAD` still names the default branch, and fetching it.
+The forge's login it reads with its own credential, and its tracker queues
+on the tracker, as without a hub: the copy does not hold what the tracker
+adapters' queue reads return (the issue fields, types and board status of
+a GitHub Issues queue, a Linear queue's relations, parents and labels),
+and keeps no Jira queue.
+
+An enrolled host can wait for something to move with `POST /v1/changes`
+when `hello` advertises `changes-v1`: the
+[change feed](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md).
+Each pull request, GitHub issue and Linear issue the hub keeps has a
+version that only grows. An applied webhook delivery, the ten-minute
+re-validation of active pull requests and the hourly sweep each move it
+when they change what the hub holds: a comment on a pull request moves its
+`comments`, a merge its `state`. The request
+subscribes to `scope: true` (every repository and queue the host's approved
+scope covers), to up to 50 `targets`, or to both. A target is
+`{kind: "pull", repository, pull}`, `{kind: "issue", repository, issue}`
+or `{kind: "linear", queue, id}`, as for `read`, with an optional `after` (only versions after this one) and an
+optional `kinds`, some of `head`, `checks`, `reviews`, `comments`, `labels`
+and `state` (every kind when absent). A Linear target answers only the moves
+under the `queue` it names: when its issue moves to another team, subscribe
+under that one. A target outside the approved scope is refused with
+`outside-scope`.
+
+The answer names what moved and never the facts themselves: `changes` lists
+each move after the request's `cursor`, in order for each repository and for
+the Linear issues, with no gap, as the target, its new `version` and the
+`kinds` that moved. A Linear issue only ever moves `state`: the hub keeps no
+labels or comments for it. An issue moved from one served team to another
+shows as a move to the hosts of both teams. Read the facts with `read`, or
+from the forge. Send the answer's `cursor` with the next call. The cursor is
+opaque. It is good for 24 hours, the time the hub keeps its change log, and
+only on the hub that issued it. A cursor with no matching move for 24 hours
+is therefore answered `cursor-expired` once.
+
+A call without a cursor is answered at once with one and with `resync`. The
+`resync` names the repositories, queues and targets to treat as moved in
+every kind once, and its `code` says why. A first call gets `first-call`.
+A cursor that is too old, that another hub issued, or whose log the hub no
+longer holds in full gets `cursor-expired`. The last case covers a log the
+hub started again: a restore from its enrollment backup rebuilds the change
+tables, so it always starts a new log. A file-system snapshot of the whole
+database put back in place keeps the old log, and is detected only while
+that log is behind the cursor.
+A cursor this hub can no longer read, such as one longer than it accepts
+or one from the release before an upgrade, also gets `cursor-expired`; a
+string that is no cursor at all is refused with 400 `invalid-cursor`.
+Anything the call subscribes to that the cursor did not cover gets
+`subscription-added`: a repository, a queue the host's scope gained, a
+target, or a kind of a target. An answer with `more: true` has more to
+give: call again at once.
+
+When nothing moved, the hub holds the call for `holdMs` (at most 55,000,
+the default), then answers with no change and the same cursor. Give the
+call a deadline of 60 seconds. A host holds at most 32 calls at once, one
+for its scope and one per running drive pass; the next is refused with 429
+and `too-many-held-calls`. The [watch credential](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md#watch-credential) the host received at
+enrollment may also call `changes`, within the host's scope, but holds at
+most 31 of the 32: one is kept for the [host credential](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md#host-credential), so its scope
+call always fits beside 31 drive passes. Every other call refuses the watch
+credential. A call whose client disconnects frees its place at once.
+Answers are signed like every other host-protocol answer.
+
+A drive pass on an enrolled host uses that watch credential while it
+waits for its reviewer or for the forge to show a push: in place of its
+sleep between polls it holds a `changes` call for its own pull request
+(a 20-second hold, a 25-second deadline) and reads the forge only when the
+answer says the pull request moved — re-reading only the kinds that moved
+where its waiting cache can reuse the report it held, and reading in full
+otherwise. When a
+call fails it polls one interval later and waits as without a hub for a
+minute. Each host counts the polls its drive passes did not make, per
+repository and the UTC day each would have happened in. The count is
+taken against the drive's base poll
+interval (`--interval`, 30 seconds for the driver): a wait the hub held
+for 105 seconds counts the three polls that interval would have made, less
+the one it ends with, not what the backoff without a hub would have made.
+Its `report` sends the counts as
+`drive-polls-saved` records (`{day, polls}`, keyed by the day) to a hub
+whose `hello` answer names `report-drive-polls-v1`; a hub on an earlier
+release is never sent one.
 
 ## Enrolling a dispatcher
 
 On the hub, run `jig hub status` as its OS user and give the joining
-operator the displayed fingerprint over a trusted channel. The dispatcher
+operator the displayed [hub identity fingerprint](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md#pinned-hub-identity) over a trusted channel. The dispatcher
 host runs `jig hub join https://hub.example.net --fingerprint FINGERPRINT`.
 For a remote host, set up a private HTTPS front that forwards `/v1/`
 to the process adapter's loopback HTTP listener. Keep that front
@@ -68,7 +251,7 @@ calling address and requested scope, then enter the fingerprint displayed
 on the joining host to approve it.
 The approval grants the displayed repositories and tracker queues and is
 recorded in the audit trail. The waiting host receives its credentials,
-then saves the pinned address in its machine file.
+then saves the hub address and verified fingerprint in its machine file.
 
 `jig hub status` lists the host ID and its scope. Pass that ID to
 `jig hub revoke HOST` on the hub to end the host's access.
@@ -244,12 +427,21 @@ acknowledged at once; a delivery whose id, or whose exact body, the hub
 already holds is acknowledged and changes nothing. GitHub's `ping` is
 acknowledged and not kept.
 
-The hub keeps a delivery's id 7 days and its body until it is applied
-and 24 hours after. Each repository, and the directory that takes Linear's
-deliveries, holds at most 100 MiB of bodies: a delivery whose body would
-pass that is admitted by its id alone and counted as `admitted-reread`:
-it is marked for the hub to read what it is about from the forge or the
-tracker when deliveries are applied.
+The hub keeps a delivery's body until 24 hours after it is applied, and
+its id for 7 days and as long as it keeps the body. Each repository and
+the directory that takes Linear's deliveries each have a 100 MiB budget for
+bodies awaiting application. A delivery whose body would exceed that
+budget is admitted by id and counted as `admitted-reread`. Applying it
+marks its target for a read from the forge or tracker. The marked job
+takes up to eight reads per partition on each pass through the partitions.
+It saves its place when the remaining job time cannot cover another
+read's full budget.
+
+For GitHub, `hub_webhook_held_body_bytes` logs the partition's pending bytes
+after each admission and application. To measure the share of admissions that require a
+re-read over an interval, divide the `hub_webhook_deliveries` count for
+`admitted-reread` by the sum of the counts for `admitted` and
+`admitted-reread` over that same interval, with `source=github`.
 
 The hub writes nothing on GitHub or Linear. The one request it sends that
 is not a read is asking GitHub to deliver one of the App's own webhooks
@@ -372,12 +564,13 @@ database directory. Keep a copy off the hub in storage accessible only to
 its operator. The backup holds the private identity key and credential
 hashes. The settings file is backed up separately, encrypted.
 
-Copied report bodies expire 30 days after their last accepted revision,
-including active copies whose bodies have stayed the same. A host's
-previous incarnation expires after 7 days when its replacement begins
-reporting. The hub keeps each active incarnation's last revision numbers
-so late requests still get the right replay decision. A restored hub
-requests a replay of retained records.
+Tick receipts expire 7 days after the hub accepted them. Other copied
+report bodies expire 30 days after their last accepted revision, including
+active copies whose bodies have stayed the same. A host's previous
+incarnation's report rows expire 7 days after its replacement begins
+reporting. The hub keeps each incarnation's acknowledgement and the
+latest revisions of other active records for replay handling. A restored
+hub requests a replay of retained records.
 
 ## Rotation
 

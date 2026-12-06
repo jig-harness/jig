@@ -64,6 +64,11 @@ import {
   jobSchedules,
 } from "./schema.ts";
 import {
+  CHANGE_IMPLEMENTATIONS,
+  CHANGE_TRIMMABLE,
+  trimChangeLog,
+} from "./change-log.ts";
+import {
   WEBHOOK_IMPLEMENTATIONS,
   WEBHOOK_TRIMMABLE,
 } from "./webhook-operations.ts";
@@ -519,6 +524,12 @@ const TRIMMABLE: Readonly<
     partition: hubEnrollmentAudit.partition,
     columns: { occurred_at: hubEnrollmentAudit.occurredAt },
   },
+  hub_reports: {
+    table: hubReports,
+    partition: hubReports.partition,
+    columns: { receipt_reported_at: hubReports.reportedAt },
+    only: { receipt_reported_at: sql`${hubReports.kind} = 'receipt'` },
+  },
   in_flight_reads: {
     table: inFlightReads,
     partition: inFlightReads.partition,
@@ -526,6 +537,7 @@ const TRIMMABLE: Readonly<
   },
   ...WEBHOOK_TRIMMABLE,
   ...WORLD_TRIMMABLE,
+  ...CHANGE_TRIMMABLE,
 };
 
 /** Expire payloads while retaining revision comparisons in the active incarnation. */
@@ -631,6 +643,8 @@ const trimExpiredImpl = implement(
       return trimRetiredReports(db, partition, before, limit);
     if (table === "world_targets" && column === "closed_at")
       return trimClosedWork(db, partition, before, limit);
+    if (table === "change_log" && column === "at")
+      return trimChangeLog(db, partition, before, limit);
     const target = trimTarget(table, column);
     if (target === null)
       return refuse(
@@ -673,6 +687,7 @@ export const IMPLEMENTATIONS: ReadonlyMap<
       ...reportOperations(),
       ...WEBHOOK_IMPLEMENTATIONS,
       ...WORLD_IMPLEMENTATIONS,
+      ...CHANGE_IMPLEMENTATIONS,
     ] as unknown as Implementation<unknown, unknown>[]
   ).map((implementation) => [implementation.op.name, implementation]),
 );

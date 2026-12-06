@@ -9,15 +9,23 @@
  * implementation (`plugin/hub/storage/world-operations.ts`) holds the
  * statements behind each.
  */
+import type { ChangeKind } from "./change-kinds.ts";
 import type { JsonValue } from "./operations.ts";
 import { operation } from "./storage.ts";
 import type { GitHubReadHint } from "./webhook-operations.ts";
 
-/** What a target is: a pull request, a repository's open pull requests, or a tracker issue. */
-export type TargetKind = "pull" | "repo" | "linear";
+/**
+ * What a target is: a pull request, a repository (its open pull requests,
+ * open issues, recent merges and configuration), a Linear issue, or a
+ * GitHub issue of a repository whose queue is on GitHub Issues.
+ */
+export type TargetKind = "pull" | "repo" | "linear" | "issue";
 
 /** The target tracker issue `id` is held as. */
 export const issueTarget = (id: string) => `linear:${id}`;
+
+/** The target GitHub issue `number` of a repository partition is held as. */
+export const githubIssueTarget = (number: number) => `issue:${number}`;
 
 /** The target that confirms a complete team inventory. */
 export const queueTarget = (team: string) => `queue:${team}`;
@@ -68,6 +76,11 @@ export interface TargetWrite {
   readonly forHead?: string;
   /** Where a tracker issue is, when this write says. */
   readonly placement?: Placement;
+  /**
+   * Kinds that moved whether or not a fact the copy keeps did: a comment
+   * on the pull request, whose text the hub keeps no copy of.
+   */
+  readonly moved?: readonly ChangeKind[];
 }
 
 /** One delivery's body row, applied or not. */
@@ -98,6 +111,12 @@ export interface DeliveryKey {
  * read, read by one begun no earlier than that time. A newer placement the
  * departure still bounds marks the target. It then takes no fact as old as
  * the departure. `changed` lists, per target, the facts whose value moved.
+ * A pull request or tracker issue whose facts moved, or whose write names
+ * `moved` kinds, has its version bumped in the partition's change log in
+ * the same transaction (`change-kinds.ts` says which kind each fact is);
+ * `bumped` counts those bumps. When `applied` is nonempty,
+ * `heldBodyBytes` is the partition's unapplied body total after that
+ * transaction.
  */
 export const writeWorld = operation<
   {
@@ -112,6 +131,8 @@ export const writeWorld = operation<
       readonly facts: readonly string[];
     }[];
     readonly conflicts: readonly string[];
+    readonly bumped: number;
+    readonly heldBodyBytes?: number;
   }
 >("writeWorld", "change");
 
@@ -158,11 +179,18 @@ export const takeDueRead = operation<
   { readonly target: string; readonly kind: TargetKind } | null
 >("takeDueRead", "change");
 
-/** Clears a claimed mark after success, preserving a new mark made while it ran. */
+/** Clears a completed mark, or postpones a timed-out read, preserving a newer mark. */
 export const completeDueRead = operation<
-  { readonly target: string; readonly recoverAt: number },
+  {
+    readonly target: string;
+    readonly recoverAt: number;
+    readonly retryFrom?: number;
+  },
   { readonly completed: boolean }
 >("completeDueRead", "change");
+
+/** The reason a pull request is held in part, or false after a complete read. */
+export const PULL_READ_INCOMPLETE = "pullReadIncomplete";
 
 /** One target as the re-validation and the sweep list it. */
 export interface ListedTarget {
@@ -181,7 +209,7 @@ export const listTargets = operation<
     readonly limit: number;
     readonly openOnly: boolean;
     readonly activeSince: number;
-    /** Restrict the listing to active targets when true, or inactive targets when false. */
+    /** True for active targets, false for the sweep of inactive and held targets. */
     readonly activeOnly?: boolean;
   },
   ListedTarget[]
@@ -235,11 +263,17 @@ export const readDriveReports = operation<
 /**
  * Departs the tracker issues of team `scope` the sweep did not read since
  * `before`, keeping a tombstone against late deliveries. Issues reached
- * by a concurrent write or owed a read stay; `removed` names the departures.
+ * by a concurrent write or owed a read stay; `removed` names the departures,
+ * each of which bumps its issue's version with `state` (`bumped` counts them).
  */
 export const removeUnswept = operation<
-  { readonly scope: string; readonly before: number },
-  { readonly removed: readonly string[] }
+  {
+    readonly scope: string;
+    readonly before: number;
+    /** When the departures commit, which their bumps are stamped with. */
+    readonly now: number;
+  },
+  { readonly removed: readonly string[]; readonly bumped: number }
 >("removeUnswept", "change");
 
 /** One fact of the copy. */

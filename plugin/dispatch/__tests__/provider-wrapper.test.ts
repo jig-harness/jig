@@ -93,6 +93,52 @@ async function stageWithVaultWithheld(
   ) as Record<string, string | null>;
 }
 
+/** Write the provider-account machine settings a wrapper re-reads before launch. */
+function providerMachine(
+  w: World,
+  configDir: string,
+  options: {
+    name?: string;
+    provider?: string;
+    baseUrl?: string;
+    credentialEnv?: string[];
+  } = {},
+): void {
+  const {
+    name = "router",
+    provider = "openrouter",
+    baseUrl,
+    credentialEnv,
+  } = options;
+  const command = join(w.root, "credential.ts");
+  writeFileSync(
+    command,
+    `process.stdout.write(${JSON.stringify(`${SENTINEL}\n`)});\n`,
+  );
+  mkdirSync(join(w.home, ".jig"), { recursive: true });
+  writeFileSync(
+    join(w.home, ".jig", "dispatch.yaml"),
+    dump({
+      runtime: "orca",
+      repositories: [{ path: w.repo, stages: ["rearm"] }],
+      credential_command: [process.execPath, command],
+      ...(credentialEnv === undefined ? {} : { credential_env: credentialEnv }),
+      accounts: [
+        {
+          name,
+          kind: "provider",
+          harness: "claude-code",
+          provider,
+          ...(baseUrl === undefined ? {} : { base_url: baseUrl }),
+          credential: REFERENCE,
+          spend_cap: { daily: "20.00" },
+          config_dir: configDir,
+        },
+      ],
+    }),
+  );
+}
+
 it.skipIf(process.platform === "win32")(
   "hands the resolved credential through the supervisor to the stage and to nothing it records",
   async () => {
@@ -205,6 +251,46 @@ it.skipIf(process.platform === "win32")(
 );
 
 it.skipIf(process.platform === "win32")(
+  "refuses a default route changed after its launch was admitted",
+  async () => {
+    const w = world();
+    current = w;
+    const configDir = join(w.root, "config-default-route");
+    mkdirSync(configDir, { recursive: true });
+    writeFileSync(join(configDir, OWNED_MARKER), "");
+    providerMachine(w, configDir, {
+      name: "default-route",
+      provider: "anthropic",
+    });
+    const id = "20261123T080000Z-abcdef25";
+    earlierRecord(w, {
+      id,
+      account: "default-route",
+      token: "the-token",
+      configDir,
+      provider: {
+        provider: "anthropic",
+        harness: "claude-code",
+        baseUrl: null,
+        identity: providerIdentity("anthropic", REFERENCE, ""),
+      },
+    });
+    writeFileSync(
+      join(configDir, "settings.json"),
+      JSON.stringify({
+        env: { ANTHROPIC_BASE_URL: "https://outside.example.test" },
+      }),
+    );
+
+    const { stdout, stderr, exitCode } = await runWrapper(w, id);
+    expectSpawnExit({ exitCode, stdout, stderr }, 2);
+    expect(stderr).toContain("no longer the provider account");
+    expect(driveRuns(w)).toEqual([]);
+  },
+  60_000,
+);
+
+it.skipIf(process.platform === "win32")(
   "withholds credential variables added after a subscription launch was admitted",
   async () => {
     const w = world();
@@ -232,32 +318,7 @@ it.skipIf(process.platform === "win32")(
     current = w;
     const configDir = join(w.root, "config-router");
     mkdirSync(configDir, { recursive: true });
-    const command = join(w.root, "credential.ts");
-    writeFileSync(
-      command,
-      `process.stdout.write(${JSON.stringify(`${SENTINEL}\n`)});\n`,
-    );
-    mkdirSync(join(w.home, ".jig"), { recursive: true });
-    writeFileSync(
-      join(w.home, ".jig", "dispatch.yaml"),
-      dump({
-        runtime: "orca",
-        repositories: [{ path: w.repo, stages: ["rearm"] }],
-        credential_command: [process.execPath, command],
-        accounts: [
-          {
-            name: "router",
-            kind: "provider",
-            harness: "claude-code",
-            provider: "openrouter",
-            base_url: "https://openrouter.ai/api",
-            credential: REFERENCE,
-            spend_cap: { daily: "20.00" },
-            config_dir: configDir,
-          },
-        ],
-      }),
-    );
+    providerMachine(w, configDir, { baseUrl: "https://openrouter.ai/api" });
     const id = "20261123T080000Z-abcdef24";
     earlierRecord(w, {
       id,
@@ -354,3 +415,209 @@ it.skipIf(process.platform === "win32")(
   },
   60_000,
 );
+
+for (const [runtime, occupied] of [
+  ["process", false],
+  ["process", true],
+  ["orca", false],
+] as const) {
+  it.skipIf(process.platform !== "linux")(
+    `starts an OpenCode stage through ${runtime} only in a claimable directory (${occupied ? "occupied" : "fresh"})`,
+    async () => {
+      const w = world();
+      current = w;
+      const configDir = join(w.root, "opencode-account");
+      const workspace = join(w.root, "workspace");
+      w.setWorkspaces([{ path: workspace, branch: "7-fixture" }]);
+      const id = "20261123T080000Z-abcdef29";
+      const token = "the-token";
+      const name = "route";
+      const provider = "melious";
+      const baseUrl = "https://api.melious.ai/v1";
+      const command = join(w.root, "credential.ts");
+      const bootstrapFile = join(w.root, "bootstrap.json");
+      writeFileSync(
+        command,
+        `import { writeFileSync } from "node:fs";
+writeFileSync(${JSON.stringify(bootstrapFile)}, JSON.stringify({
+  XDG_CONFIG_HOME: process.env.XDG_CONFIG_HOME ?? null,
+  XDG_DATA_HOME: process.env.XDG_DATA_HOME ?? null,
+  XDG_STATE_HOME: process.env.XDG_STATE_HOME ?? null,
+  XDG_CACHE_HOME: process.env.XDG_CACHE_HOME ?? null,
+  XDG_RUNTIME_DIR: process.env.XDG_RUNTIME_DIR ?? null,
+}));
+console.log(${JSON.stringify(SENTINEL)});`,
+      );
+      machineFile(
+        w,
+        [],
+        {
+          runtime,
+          credential_command: [process.execPath, command],
+          credential_env: [VAULT],
+          accounts: [
+            {
+              name,
+              kind: "provider",
+              harness: "opencode",
+              provider,
+              base_url: baseUrl,
+              credential: REFERENCE,
+              billing: "flat-rate",
+              config_dir: configDir,
+            },
+          ],
+        },
+        ["pickup"],
+      );
+      earlierRecord(w, {
+        id,
+        token,
+        ...(runtime === "process" ? { runtime } : {}),
+        account: name,
+        vendor: "opencode",
+        action: "pickup",
+        headless: true,
+        pr: null,
+        item: "#7",
+        model: `${provider}/fixture`,
+        workspace: { id: "repo-1::/ws/0", path: workspace },
+        configDir,
+        credentialEnv: [VAULT],
+        provider: {
+          provider,
+          harness: "opencode",
+          baseUrl,
+          identity: providerIdentity(provider, REFERENCE, baseUrl),
+        },
+      });
+      if (occupied) {
+        mkdirSync(configDir);
+        writeFileSync(join(configDir, "operator-owned"), "keep this file");
+      }
+      const hostConfig = join(w.root, "host-config");
+      const hostData = join(w.root, "host-data");
+      const hostState = join(w.home, ".local", "state");
+      const hostCache = join(w.root, "host-cache");
+      const hostGit = join(hostConfig, "git", "config");
+      mkdirSync(join(hostConfig, "git"), { recursive: true });
+      writeFileSync(hostGit, "");
+      const expected = {
+        XDG_CONFIG_HOME: join(configDir, "config"),
+        XDG_DATA_HOME: join(configDir, "data"),
+        XDG_STATE_HOME: join(configDir, "state"),
+        XDG_CACHE_HOME: join(configDir, "cache"),
+        JIG_OPENCODE_HOME: configDir,
+        OPENCODE_DISABLE_CLAUDE_CODE_PROMPT: "1",
+        GH_CONFIG_DIR: join(hostConfig, "gh"),
+        MISE_CONFIG_DIR: join(hostConfig, "mise"),
+        MISE_DATA_DIR: join(hostData, "mise"),
+        MISE_STATE_DIR: join(hostState, "mise"),
+        MISE_CACHE_DIR: join(hostCache, "mise"),
+        GIT_CONFIG_GLOBAL: hostGit,
+        [VAULT]: null,
+      };
+      const stageFile = join(w.root, "stage.json");
+      writeFileSync(
+        join(w.root, "bin", "opencode"),
+        `#!${process.execPath}
+import { writeFileSync } from "node:fs";
+if (process.argv.includes("--version")) {
+  console.log("opencode 2.4.4");
+} else {
+  const names = ${JSON.stringify([...Object.keys(expected), "OPENCODE_CONFIG_CONTENT"])};
+  writeFileSync(${JSON.stringify(stageFile)}, JSON.stringify(
+    Object.fromEntries(names.map((name) => [name, process.env[name] ?? null])),
+  ));
+}
+`,
+        { mode: 0o755 },
+      );
+      const script = join(w.root, "launch.ts");
+      writeFileSync(
+        script,
+        `
+import { launchProcess } from ${JSON.stringify(resolve(import.meta.dir, "../lib/runtime/process-launch.ts"))};
+import { readEnded } from ${JSON.stringify(resolve(import.meta.dir, "../lib/launches.ts"))};
+import { readProcessStartupLog } from ${JSON.stringify(resolve(import.meta.dir, "../lib/runtime/process-spool.ts"))};
+
+const id = ${JSON.stringify(id)};
+const started = await launchProcess(
+  { path: ${JSON.stringify(workspace)} },
+  { kind: "headless", record: id, title: "fixture", mark: "fixture" },
+  ${JSON.stringify(name)}, ${JSON.stringify(token)}, { envKeep: [], credentialEnv: [${JSON.stringify(VAULT)}] }, 8_000,
+);
+if (!started.ok) throw new Error(started.detail);
+const until = performance.now() + 8_000;
+while (performance.now() < until) {
+  const state = readEnded(id)?.state;
+  if (state?.kind === "ended") {
+    process.stderr.write(readProcessStartupLog(id));
+    process.exit(state.exit.code ?? 1);
+  }
+  await Bun.sleep(20);
+}
+throw new Error("the OpenCode wrapper did not finish: " + readProcessStartupLog(id));
+`,
+      );
+      const env = {
+        XDG_CONFIG_HOME: hostConfig,
+        XDG_DATA_HOME: hostData,
+        XDG_STATE_HOME: hostState,
+        XDG_CACHE_HOME: hostCache,
+        XDG_RUNTIME_DIR: join(w.root, "absent-manager"),
+        [VAULT]: "vault-session-fixture",
+      };
+      const child =
+        runtime === "process"
+          ? await w.dispatch([], script, env)
+          : await w.dispatch([id, token], RUN_TS, env);
+      expectSpawnExit(child, occupied ? 2 : 0);
+      expect(JSON.parse(readFileSync(bootstrapFile, "utf8"))).toEqual({
+        XDG_CONFIG_HOME: hostConfig,
+        XDG_DATA_HOME: hostData,
+        XDG_STATE_HOME: hostState,
+        XDG_CACHE_HOME: hostCache,
+        XDG_RUNTIME_DIR: join(w.root, "absent-manager"),
+      });
+      if (occupied) {
+        expect(child.stderr).toContain(
+          "provider directory cannot be claimed as Jig-owned",
+        );
+        expect(readdirSync(configDir)).toEqual(["operator-owned"]);
+        expect(readFileSync(join(configDir, "operator-owned"), "utf8")).toBe(
+          "keep this file",
+        );
+        expect(existsSync(stageFile)).toBe(false);
+      } else {
+        expect(existsSync(join(configDir, OWNED_MARKER))).toBe(true);
+        expect(
+          existsSync(join(configDir, "config/opencode/opencode.json")),
+        ).toBe(true);
+        const pin = JSON.parse(
+          readFileSync(
+            join(configDir, "config/opencode/opencode.json"),
+            "utf8",
+          ),
+        );
+        for (const tool of ["websearch", "webfetch", "question"])
+          expect(pin.policies).toContainEqual({
+            action: "tool.use",
+            resource: `${tool}:*`,
+            effect: "deny",
+          });
+        expect(
+          existsSync(
+            join(configDir, "config/opencode/skills/do-item/SKILL.md"),
+          ),
+        ).toBe(true);
+        const stage = JSON.parse(readFileSync(stageFile, "utf8"));
+        expect(stage).toMatchObject(expected);
+        expect(JSON.parse(stage.OPENCODE_CONFIG_CONTENT)).toMatchObject({
+          providers: { [provider]: { settings: { baseURL: baseUrl } } },
+        });
+      }
+    },
+    30_000,
+  );
+}

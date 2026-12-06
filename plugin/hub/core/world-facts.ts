@@ -23,7 +23,18 @@ export function sourceVersion(value: unknown): number | null {
   return Number.isSafeInteger(version) && version >= 0 ? version : null;
 }
 
-export function pullWrite(target: string, value: unknown): TargetWrite | null {
+/**
+ * A pull request's own facts at its `updated_at`. Its mergeability is kept
+ * as GitHub computed it, with the head it was computed for
+ * (`mergeableHead`); `authoritative`, a read of the pull request itself,
+ * also keeps a null one, which says GitHub is computing it, where a
+ * delivery's null says only that its payload did not carry it.
+ */
+export function pullWrite(
+  target: string,
+  value: unknown,
+  authoritative = false,
+): TargetWrite | null {
   const pull = record(value);
   const version = sourceVersion(pull?.updated_at);
   if (pull === null || version === null) return null;
@@ -40,9 +51,32 @@ export function pullWrite(target: string, value: unknown): TargetWrite | null {
   put("state", pull.state);
   put("head", record(pull.head)?.sha);
   put("draft", pull.draft);
-  // A null mergeability means that GitHub has not calculated it.
-  if (typeof pull.mergeable === "boolean") put("mergeable", pull.mergeable);
+  if (
+    typeof pull.mergeable === "boolean" ||
+    (authoritative && pull.mergeable === null)
+  ) {
+    put("mergeable", pull.mergeable);
+    // The head it was computed for: a push the copy takes later leaves it behind.
+    put("mergeableHead", record(pull.head)?.sha);
+  }
   put("merged", pull.merged);
+  put("url", pull.html_url);
+  put("updatedAt", pull.updated_at);
+  // What the dispatcher's pickup arms, adoption, work links and follow-ups
+  // read of a pull request beside its state.
+  put("created", pull.created_at);
+  put("mergedAt", pull.merged_at);
+  put("body", pull.body);
+  put("author", record(pull.user)?.login);
+  const base = record(pull.base);
+  put("baseRef", base?.ref);
+  put("baseHead", base?.sha);
+  const headSide = record(pull.head);
+  put("headRef", headSide?.ref);
+  if (headSide !== null && "repo" in headSide) {
+    const repo = record(headSide.repo);
+    put("headRepo", repo === null ? null : repo.full_name);
+  }
   const labels = labelFact(pull.labels, version);
   if (labels !== null) facts.push(labels);
   return {
@@ -115,6 +149,7 @@ export function checkFact(
     fallback,
   );
   if (check === null || id === null || version === null) return null;
+  const suite = record(check.check_suite)?.id;
   return {
     fact: `check:${id}`,
     value: {
@@ -123,6 +158,10 @@ export function checkFact(
       conclusion:
         typeof check.conclusion === "string" ? check.conclusion : null,
       head: typeof check.head_sha === "string" ? check.head_sha : null,
+      // The run's link and its suite: which run of a name is the latest, and
+      // the link a reader tells one run from another by.
+      url: typeof check.details_url === "string" ? check.details_url : null,
+      suite: itemKey(suite),
     },
     version,
   };
@@ -178,6 +217,7 @@ export function statusFact(value: unknown, head?: string): FactWrite | null {
     value: {
       state: status.state,
       head: head ?? (typeof status.sha === "string" ? status.sha : null),
+      url: typeof status.target_url === "string" ? status.target_url : null,
     },
     version,
   };
@@ -236,5 +276,95 @@ export function linearWrite(
     facts: served
       ? [{ fact: "issue", value: linearDetails(issue, scope), version }]
       : [],
+  };
+}
+
+/**
+ * A GitHub issue (not a pull request) as a queue item: its title, state,
+ * labels, assignees, body and creation time, at its `updated_at`.
+ */
+export function githubIssueWrite(
+  target: string,
+  value: unknown,
+): TargetWrite | null {
+  const issue = record(value);
+  const version = sourceVersion(issue?.updated_at);
+  if (
+    issue === null ||
+    version === null ||
+    record(issue.pull_request) !== null ||
+    typeof issue.state !== "string"
+  )
+    return null;
+  const facts: FactWrite[] = [];
+  const put = (fact: string, field: unknown) => {
+    if (
+      typeof field === "string" ||
+      typeof field === "number" ||
+      field === null
+    )
+      facts.push({ fact, value: field, version });
+  };
+  put("number", issue.number);
+  put("title", issue.title);
+  put("state", issue.state);
+  put("body", issue.body);
+  put("created", issue.created_at);
+  const labels = labelFact(issue.labels, version);
+  if (labels !== null) facts.push(labels);
+  if (Array.isArray(issue.assignees)) {
+    const logins = issue.assignees.map(
+      (assignee: unknown) => record(assignee)?.login,
+    );
+    if (logins.every((login) => typeof login === "string"))
+      facts.push({
+        fact: "assignees",
+        value: [...logins].sort((left, right) => left.localeCompare(right)),
+        version,
+      });
+  }
+  return {
+    target,
+    kind: "issue",
+    facts,
+    open: { value: issue.state === "open", version },
+  };
+}
+
+/**
+ * One comment on a pull request or an issue, which carries the drive
+ * ledgers and the follow-up markers: its author and the author's
+ * association with the repository, its body and times, at its
+ * `updated_at`. A deleted comment clears its fact at `deletedAt`, the time
+ * the deletion was received, which follows every edit.
+ */
+export function commentFact(
+  value: unknown,
+  deletedAt?: number,
+): FactWrite | null {
+  const comment = record(value);
+  const id = itemKey(comment?.id);
+  if (comment === null || id === null) return null;
+  if (deletedAt !== undefined)
+    return { fact: `comment:${id}`, value: null, version: deletedAt };
+  const version = observedVersion([comment.updated_at, comment.created_at]);
+  if (version === null || typeof comment.body !== "string") return null;
+  const login = record(comment.user)?.login;
+  return {
+    fact: `comment:${id}`,
+    value: {
+      author: typeof login === "string" ? login : null,
+      association:
+        typeof comment.author_association === "string"
+          ? comment.author_association
+          : null,
+      body: comment.body,
+      createdAt:
+        typeof comment.created_at === "string" ? comment.created_at : null,
+      updatedAt:
+        typeof comment.updated_at === "string" ? comment.updated_at : null,
+      url: typeof comment.html_url === "string" ? comment.html_url : null,
+    },
+    version,
   };
 }

@@ -799,6 +799,9 @@ make, use the entry's term instead.
   choose), how branches are named, how titles and commit messages carry the
   issue key, whether they open as drafts and when they are marked Ready, how
   a pull request links its issue, and how large it may be.
+- **Merge class** — a repository rule that selects pull requests whose
+  exact reviewed head the dispatcher may merge. The default branch defines
+  the class, its checks and its exclusions. See [delegated merge](plugin/CONFIGURATION.md#delegated-merge).
 - **Merge base** — the most recent commit two branches share. A merge
   compares each branch with it to see what each side changed; a pull
   request's own changes are its diff against the merge base with its base
@@ -1560,6 +1563,12 @@ make, use the entry's term instead.
   run at once, beside the drive launches' allowance, so a follow-up never
   waits for a drive's launch and a drive's launch never waits behind
   follow-ups. Both share the accounts' slots.
+- **Follow-up look-back** — how far back the *dispatcher* looks for
+  merged pull requests that want a follow-up: 7 days, from the follow-up
+  stage's start where that is later, the same period the hub keeps closed
+  work. A merge the host saw and still owes a follow-up stays in view past
+  it, from the host's own list of owed merges; only a merge no tick of the
+  host saw within 7 days of merging gets no follow-up.
 - **Permission mode (of a pass)** — the setting of an agent tool that
   decides which of its actions ask a person first. Claude Code's
   `default` mode asks before most edits and commands; a pass of a *PR
@@ -2217,8 +2226,12 @@ make, use the entry's term instead.
 
 - **Plugin** — an installable bundle of skills and other agent extensions
   that an agent tool loads in every session. Jig ships its skills and
-  its review agent as one plugin for Claude Code and Codex, installed once
-  per machine ([plugin/README.md](plugin/README.md)).
+  its review agent as one plugin you install once per machine user in Claude Code
+  or Codex. [Antigravity CLI](plugin/README.md#antigravity-cli) converts the
+  skills for interactive sessions; contested findings use the installed arbiter
+  rubric because its review agent is Claude Code-specific.
+- **Command-line interface (CLI)** — a program operated by typing commands in
+  a terminal rather than using a graphical interface.
 - **Turn budget** — the number of agentic turns (API round-trips: one request
   to the model and its reply, which may hold several content blocks) an agent
   runtime allows one prompt before it aborts the session outright, with no
@@ -3025,6 +3038,17 @@ make, use the entry's term instead.
   process with SQLite, first). Optional: a host that never enrolls, or
   whose hub does not answer, dispatches alone. See
   [design/control-plane.md](design/control-plane.md).
+- <a id="hub-enrollment"></a>**Hub enrollment** — the process of registering a
+  dispatcher host with a *hub*. A hub administrator approves which repositories
+  and tracker queues the host may access. The host saves the hub's verified
+  identity and receives a *host credential* and a *watch credential*.
+- <a id="host-credential"></a>**Host credential** — the secret a dispatcher
+  presents to the hub on its own behalf. The hub uses it to identify the host
+  and limit its requests to the repositories and tracker queues it was approved for.
+- <a id="pinned-hub-identity"></a>**Pinned hub identity** — the fingerprint of
+  the hub's public signing key that a host verifies and saves at enrollment.
+  The host uses the saved fingerprint to check that replies are signed by
+  the hub it joined.
 - **Portable core** — the part of the *hub* that holds all its logic and
   runs on every platform unchanged, because it reaches storage, request
   serving, scheduling, outbound calls and observability only through
@@ -3092,6 +3116,26 @@ make, use the entry's term instead.
   the forge. It
   carries no facts. Not the *source feed*, which serves records to a
   dashboard. See [design/control-plane.md](design/control-plane.md#the-change-feed).
+- **Long poll** — a web request the server holds open until it has
+  something to answer or a time limit passes, then answers; the client sends
+  the next one at once. It waits for news without polling and passes every
+  proxy and *tunnel*, which is why the *change feed* uses it.
+- **Change log** — the *hub*'s record, per partition, of each time a
+  target's version grew and which kinds moved, numbered in order. The
+  *change feed* answers from it; it keeps 24 hours, so a subscriber away
+  longer is asked to *resync*.
+- **Cursor** — the token a *change feed* answer hands its subscriber,
+  saying how far into each *change log* it has read and what it subscribed
+  to. The subscriber sends it back unread on its next call; the hub signs
+  it, so it cannot be forged or used by another host.
+- **Resynchronization (resync)** — what the *change feed* asks of a
+  subscriber whose cursor cannot say everything that moved: a first call, a
+  cursor that expired, or a subscription the cursor did not cover yet. The
+  subscriber treats each target named as moved in every kind once and reads
+  it, then carries on from the fresh cursor.
+- <a id="watch-credential"></a>**Watch credential** — a separate secret a
+  drive pass uses to wait for updates on the hub's *change feed* for work
+  within the host's approved scope. Waiting for updates is its only permission.
 - **Ed25519** — a public-key signature system. The hub signs its replies with
   its private key and hosts pin and verify its public-key fingerprint at
   enrollment.

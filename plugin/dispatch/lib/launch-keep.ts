@@ -1,4 +1,5 @@
 /** Which launch records pruning keeps as the only evidence of what was already done. */
+import { UNARMED_FACTS, unarmedHeadFacts } from "./unarmed-facts.ts";
 import { neverRan, refusedBeforeStage } from "./cancellation.ts";
 import { DRIVE_EXIT } from "../../skills/drive-pr/scripts/lib/status/terminal-states.ts";
 import type { ReadRecord } from "./launches.ts";
@@ -55,9 +56,6 @@ export function idsOf(
 ): Set<string> {
   return new Set(records.filter(keep).map((r) => r.record.id));
 }
-
-/** The facts a launch carries when it armed a pull request that had no drive ledger. */
-export const UNARMED_FACTS = "no ledger, head ";
 
 /**
  * The ids of each pull request's latest re-arm record that carries the heads
@@ -175,7 +173,7 @@ export function latestArms(records: ReadRecord[]): Set<string> {
   return idsOf(
     latestBy(records, (r) =>
       isDrive(r.record.action) && r.record.facts?.startsWith(UNARMED_FACTS)
-        ? `${r.record.repo}#${String(r.record.pr)}\0${r.record.facts}`
+        ? `${r.record.repo}#${String(r.record.pr)}\0${unarmedHeadFacts(r.record.facts)}`
         : null,
     ),
     () => true,

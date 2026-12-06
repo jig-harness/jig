@@ -72,6 +72,7 @@
  * open is refused as before, the wrapper says so with the stage's own exit
  * code, and the tick finds the launch's wrapper gone without an exit.
  */
+import { CREDENTIAL_STATE_SQL } from "./credential-schema.ts";
 import { PICKUP_SUCCESSOR_SCHEMA } from "./pickup-successor-schema.ts";
 import { type Database, SQLiteError } from "bun:sqlite";
 import { existsSync } from "node:fs";
@@ -707,6 +708,7 @@ export const MIGRATIONS: readonly Migration[] = [
     additive: true,
     sql: PROGRESS_REVIEW_TABLES_SQL,
   },
+  { additive: true, sql: CREDENTIAL_STATE_SQL },
 ];
 
 /** The schema version this plugin writes. */

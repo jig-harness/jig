@@ -25,6 +25,7 @@ import { stopFinalCi } from "./failure-stop.ts";
 import { mirrorNow } from "./ledger.ts";
 import { readDriveState } from "./rearm.ts";
 import { type RepairCi, runRepairPass } from "./repair.ts";
+import { handleRepairProviderWall } from "./review-quota.ts";
 import type { DriveRoundContext } from "./round-context.ts";
 import { driverRuntime } from "./runtime.ts";
 import { CI_REPAIR_SPENT_EXIT } from "./settings.ts";
@@ -230,7 +231,9 @@ async function stopWithDiagnosis(
 ): Promise<number> {
   return (await record(pr, head, detail))
     ? CI_REPAIR_SPENT_EXIT
-    : stopFinalCi("record CI diagnosis", detail, "tool");
+    : // The receipt is a local drive-state write; a re-drive re-reads the
+      // head's attempts and records it again.
+      stopFinalCi("record CI diagnosis", detail, "tool", true);
 }
 
 /**
@@ -343,10 +346,33 @@ export async function diagnoseCi(
           "record CI diagnosis",
           "could not record the skipped pass",
           "tool",
+          true,
         );
       return result.resumed ? "continue" : result.code;
     }
     const receipt = await judgeReceipt(context.pr, readDiagnosis(report));
+    if (result.providerWall != null) {
+      // The reservation prevents a crashed diagnosis from being repeated, but
+      // a provider wall is recoverable on a different account. Replace it
+      // before parking so a re-arm does not mistake this pass for a crash.
+      if (
+        !(await recordSkipped(
+          context.pr,
+          head,
+          "the diagnosing pass stopped at a provider credit wall",
+        ))
+      )
+        return stopFinalCi(
+          "record CI diagnosis",
+          "could not release the diagnosis reservation after a provider credit wall",
+          "tool",
+        );
+      return await handleRepairProviderWall(
+        result.providerWall,
+        context,
+        result.providerIdentity,
+      );
+    }
     return await settleDiagnosis(context.pr, head, result, receipt);
   } finally {
     rmSync(dir, { recursive: true, force: true });
@@ -390,11 +416,42 @@ async function settleUndiagnosed(
   return null;
 }
 
+/** A permission stop keeps a completed diagnosis, or releases its reservation for a re-arm. */
+async function settleInterruptedDiagnosis(
+  pr: string,
+  head: string,
+  exit: number,
+  receipt: Receipt,
+): Promise<number> {
+  if ("text" in receipt) {
+    const outcome = await pushedHeadOutcome(
+      pr,
+      head,
+      receipt,
+      " (pass stopped on a tool permission)",
+    );
+    // A park the receipt names is a person's decision: `pushedHeadOutcome`
+    // returns it even when the pass also pushed. Everything else on a
+    // permission stop stays re-armable, so the interrupted pass is retried.
+    return outcome === "continue" || outcome === CI_REPAIR_SPENT_EXIT
+      ? exit
+      : outcome;
+  }
+  const reason = "the diagnosing pass stopped on a tool permission";
+  return (await recordSkipped(pr, head, reason))
+    ? exit
+    : stopFinalCi("release CI diagnosis reservation", reason, "tool");
+}
+
 /** The drive's next step once the diagnosing pass ran and left `receipt`. */
 async function settleDiagnosis(
   pr: string,
   head: string,
-  result: { code: number; postPassMailboxExit: number | null },
+  result: {
+    code: number;
+    postPassMailboxExit: number | null;
+    postPassStop?: number;
+  },
   receipt: Receipt,
 ): Promise<number | "continue"> {
   if (result.postPassMailboxExit !== null)
@@ -405,10 +462,18 @@ async function settleDiagnosis(
       receipt,
     );
   if (result.code === 5) return 5;
+  if (result.postPassStop !== undefined)
+    return await settleInterruptedDiagnosis(
+      pr,
+      head,
+      result.postPassStop,
+      receipt,
+    );
   const undiagnosed = await settleUndiagnosed(pr, head, result.code, receipt);
   if (undiagnosed !== null) return undiagnosed;
   if (!("text" in receipt))
-    return stopFinalCi("read CI diagnosis", INCOMPLETE, "tool");
+    // The receipt is a local file read.
+    return stopFinalCi("read CI diagnosis", INCOMPLETE, "tool", true);
   const replaced =
     receipt.pushedHead !== undefined && receipt.pushedHead !== head;
   if (result.code !== 0 && !replaced) {
@@ -417,7 +482,7 @@ async function settleDiagnosis(
     // The decision the receipt names stays open: hand it back, not a failure.
     return (await reportOutcome(pr, head, detail))
       ? DRIVE_EXIT.HITL_PARKED
-      : stopFinalCi("record CI diagnosis park", detail, "tool");
+      : stopFinalCi("record CI diagnosis park", detail, "tool", true);
   }
   const note = result.code === 0 ? "" : ` (pass exit ${result.code})`;
   return await pushedHeadOutcome(pr, head, receipt, note);
@@ -448,7 +513,7 @@ async function standDownOutcome(
   const recorded = await recordSkipped(pr, head, STOOD_DOWN, earlier + 1);
   return recorded
     ? "continue"
-    : stopFinalCi("record CI diagnosis", STOOD_DOWN, "tool");
+    : stopFinalCi("record CI diagnosis", STOOD_DOWN, "tool", true);
 }
 
 /** The pass reported that the pull request left the failing head. */
@@ -470,6 +535,7 @@ async function staleHeadOutcome(
           "record CI diagnosis",
           `could not record the move to ${current.value.head}`,
           "tool",
+          true,
         );
   }
   return await stopWithDiagnosis(
@@ -516,6 +582,7 @@ async function pushedHeadOutcome(
           "record CI diagnosis",
           "could not record the pass's report of no replacement head",
           "tool",
+          true,
         );
   }
   const current = await readPrSnapshot(pr, null);
@@ -527,6 +594,9 @@ async function pushedHeadOutcome(
     `${diagnosis} ${redactReportText(outcome)}`,
   );
   if (current.ok && current.value.state !== "OPEN") return 5;
-  if (!recorded) return stopFinalCi("record CI diagnosis", outcome, "tool");
-  return verified ? "continue" : exit;
+  if (!recorded)
+    return stopFinalCi("record CI diagnosis", outcome, "tool", true);
+  // An open park outranks a verified push: the decision the receipt names is
+  // still a person's to make.
+  return verified && !parked ? "continue" : exit;
 }

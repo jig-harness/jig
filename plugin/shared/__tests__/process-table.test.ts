@@ -7,9 +7,11 @@ import { expect, test } from "bun:test";
 import {
   parsePosixProcessTable,
   parseWindowsProcessTable,
+  preciseLinuxIdentity,
   processTable,
   type ProcessRow,
 } from "../process-table.ts";
+import { identityPrecisionUnavailable } from "../process-uncertainty.ts";
 
 test("POSIX snapshot preserves identity, group and command whitespace", () => {
   expect(
@@ -99,6 +101,73 @@ test("host snapshot includes this process with a usable identity", async () => {
   ).toBeTruthy();
   expect(own?.ppid).toBe(process.ppid);
 }, 30_000);
+
+test.skipIf(process.platform !== "linux")(
+  "Linux callers can add the kernel creation tick to ps's coarse identity",
+  async () => {
+    const own = (await processTable(5, undefined, true))?.find(
+      (row) => row.pid === process.pid,
+    );
+    expect(
+      own?.start === "" ||
+        /\[linux-start:\d+\]$/.test(own?.start ?? "") ||
+        /^\w{3} \w{3} +\d{1,2} \d{2}:\d{2}:\d{2} \d{4}$/.test(own?.start ?? ""),
+    ).toBe(true);
+  },
+);
+
+test.skipIf(process.platform !== "linux")(
+  "Linux precise identities retain the portable identity when proc becomes unreadable",
+  () => {
+    const row: ProcessRow = {
+      pid: 41,
+      ppid: 1,
+      pgid: 40,
+      start: "Mon Oct 19 12:34:56 2026",
+      stat: "S",
+      args: "command",
+    };
+    expect(
+      preciseLinuxIdentity(row, () => {
+        throw new Error("gone");
+      }).start,
+    ).toBe(row.start);
+  },
+);
+
+test.skipIf(process.platform !== "linux")(
+  "Linux precise identities bind proc metadata to the process-table row",
+  () => {
+    const row: ProcessRow = {
+      pid: 41,
+      ppid: 1,
+      pgid: 40,
+      start: "Mon Oct 19 12:34:56 2026",
+      stat: "S",
+      args: "command",
+    };
+    const stat = ["S", "1", "40", ...Array(16).fill("0"), "1234"].join(" ");
+    expect(preciseLinuxIdentity(row, () => `41 (command) ${stat}`).start).toBe(
+      `${row.start} [linux-start:1234]`,
+    );
+    expect(
+      preciseLinuxIdentity(
+        row,
+        () => `41 (command) S 2 40 ${Array(17).fill("0").join(" ")}`,
+      ).start,
+    ).toBe("");
+  },
+);
+
+test("Linux precision changes in either direction remain unknown", () => {
+  const coarse = "Mon Oct 19 12:34:56 2026";
+  const precise = `${coarse} [linux-start:1234]`;
+  expect(identityPrecisionUnavailable(coarse, precise)).toBe(true);
+  expect(identityPrecisionUnavailable(precise, coarse)).toBe(true);
+  expect(
+    identityPrecisionUnavailable(precise, `${coarse} [linux-start:5678]`),
+  ).toBe(false);
+});
 
 test("inaccessible identities preserve the pid without authorizing a kill", () => {
   expect(

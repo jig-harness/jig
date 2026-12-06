@@ -32,11 +32,11 @@ const version = hubVersion();
 const scope = { repositories: ["acme/widgets"], queues: ["dispatch"] };
 const user = userInfo();
 
-async function fixture() {
+async function fixture(settingsUser = user.username, operatorUser?: string) {
   const root = mkdtempSync(join(tmpdir(), "jig-hub-enrollment-"));
   const file = join(root, "settings.yaml");
   const database = join(root, "data");
-  const contents = `user: ${user.username}\ndatabase: ${database}\nhost:\n  listen: [127.0.0.1:0]\nwebhooks:\n  listen: 127.0.0.1:0\nfeed:\n  socket: ${join(root, "feed.sock")}\n`;
+  const contents = `user: ${settingsUser}\ndatabase: ${database}\nhost:\n  listen: [127.0.0.1:0]\nwebhooks:\n  listen: 127.0.0.1:0\nfeed:\n  socket: ${join(root, "feed.sock")}\n`;
   writeFileSync(file, contents, { mode: 0o600 });
   const settings = parseHubSettings(contents, file);
   if (!settings.ok) throw new Error(settings.failure.reason);
@@ -66,9 +66,13 @@ async function fixture() {
       return listener.address;
     },
     operator(action: string, ...args: string[]) {
+      const env = { ...process.env };
+      delete env.USER;
+      if (operatorUser !== undefined) env.USER = operatorUser;
       return Bun.spawnSync(
         [process.execPath, jig, "hub", action, "--settings", file, ...args],
         {
+          env,
           stdout: "pipe",
           stderr: "pipe",
         },
@@ -85,6 +89,26 @@ async function fixture() {
     },
   };
 }
+
+test.skipIf(process.platform === "win32" || user.uid === 0)(
+  "hub status and approve refuse a different account even when USER names it",
+  async () => {
+    const hub = await fixture("root", "root");
+    try {
+      for (const result of [
+        hub.operator("status"),
+        hub.operator("approve", "unused-code", "--deny"),
+      ]) {
+        expectSpawnExit(result, 1);
+        expect(result.stderr.toString()).toContain(
+          "this command runs as the configured hub user (root)",
+        );
+      }
+    } finally {
+      await hub.close();
+    }
+  },
+);
 
 async function call<T>(
   address: string,
@@ -275,8 +299,23 @@ test("a host enrolls by pinned identity, reports in scope, and backfills after e
       ...scope,
       knownIncarnation: false,
       acknowledgement: 0,
-      capabilities: ["report-v1", "read-v1"],
+      capabilities: [
+        "report-v1",
+        "report-drive-polls-v1",
+        "read-v1",
+        "changes-v1",
+      ],
     });
+    // The watch credential reaches the change feed, signed like every answer.
+    const watched = await call<{ cursor: string; resync: { code: string } }>(
+      host,
+      "changes",
+      { scope: true },
+      watchCredential,
+    );
+    expect(watched.status).toBe(200);
+    expect(watched.body.resync.code).toBe("first-call");
+    expect(typeof watched.body.cursor).toBe("string");
     const worldRead = {
       targets: [{ kind: "pull", repository: "acme/widgets", pull: 1 }],
       notOlderThan: 0,
@@ -323,6 +362,23 @@ test("a host enrolls by pinned identity, reports in scope, and backfills after e
         )
       ).status,
     ).toBe(403);
+    const writer = openHubSqlite(join(hub.database, DATABASE_FILE));
+    if (!writer.ok) throw new Error(writer.failure.reason);
+    writer.value.client.run("BEGIN IMMEDIATE");
+    try {
+      const refused = await call(host, "report", report([row]), credential);
+      expect(refused.status).toBe(409);
+      expect(refused.body).toEqual({
+        error: {
+          code: "report-busy",
+          reason: expect.any(String),
+          retryMs: expect.any(Number),
+        },
+      });
+    } finally {
+      writer.value.client.run("ROLLBACK");
+      writer.value.close();
+    }
     expect(
       (await call(host, "report", report([row]), credential)).body,
     ).toEqual({ acknowledgement: 3 });

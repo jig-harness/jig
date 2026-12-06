@@ -15,13 +15,14 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { Database } from "bun:sqlite";
-import { dirname, join } from "node:path";
+import { delimiter, dirname, join } from "node:path";
+import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts";
+import { writeFakeProgram } from "../../../lib/test-helpers/fake-program.ts";
 import { withAccountDirectory } from "../../shared/agent-harness/index.ts";
 import {
   OPENCODE_CONFIG_CONTENT,
   opencode,
 } from "../../shared/agent-harness/opencode.ts";
-import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts";
 import { SECRET_VARIABLES } from "../../shared/credentials.ts";
 import {
   admitRearm,
@@ -206,6 +207,77 @@ describe("an OpenCode provider account in the machine file", () => {
   });
 });
 
+it.each(["orca", "process"] as const)(
+  "keeps the %s runtime's Bun identity and tracker probes outside unclaimed OpenCode directories",
+  (runtime) => {
+    const root = temp();
+    const identity = account(MELIOUS, join(root, "identity"));
+    const tracker = account(MELIOUS, join(root, "tracker"));
+    writeFakeProgram(
+      join(root, "gh"),
+      `#!/bin/sh
+set -eu
+state_dir="\${XDG_STATE_HOME:-$HOME/.local/state}/gh"
+mkdir -p "$state_dir"
+echo fixture > "$state_dir/device-id"
+echo '{"data":{"repository":{"id":"fixture-repo"}}}'
+`,
+    );
+    const run = Bun.spawnSync(
+      [
+        process.execPath,
+        "--no-env-file",
+        "--eval",
+        `
+          import { checkIdentity } from "../lib/accounts.ts";
+          import { newPreflight } from "../lib/preflight.ts";
+          import { report } from "./line-fixtures.ts";
+          const identity = ${JSON.stringify(identity)};
+          const tracker = ${JSON.stringify(tracker)};
+          const runtime = ${JSON.stringify(runtime)};
+          const envKeep = ["JIG_FORGE_BUDGET"];
+          const settings = runtime === "process" ? { envKeep } : undefined;
+          const preflight = newPreflight({ runtime, process: { envKeep } });
+          const target = {
+            slug: "example-org/web",
+            tracker: "github:example-org/web",
+            path: process.env.HOME,
+            values: {},
+            report: report(),
+          };
+          console.log(JSON.stringify(await checkIdentity(identity, 15, settings, [])));
+          console.log(JSON.stringify(await preflight.probe(tracker, target, 15)));
+        `,
+      ],
+      {
+        cwd: import.meta.dir,
+        env: {
+          HOME: root,
+          PATH: [root, process.env.PATH].join(delimiter),
+          JIG_FORGE_BUDGET: "off",
+        },
+        stdout: "pipe",
+        stderr: "pipe",
+        timeout: 35_000,
+      },
+    );
+    expectSpawnExit(run, 0, "OpenCode dispatch probes");
+    expect(
+      run.stdout
+        .toString()
+        .trim()
+        .split("\n")
+        .map((line) => JSON.parse(line)),
+    ).toEqual([{ ok: true }, { ok: true }]);
+    expect(existsSync(join(root, ".local", "state", "gh", "device-id"))).toBe(
+      true,
+    );
+    expect(existsSync(identity.configDir)).toBe(false);
+    expect(existsSync(tracker.configDir)).toBe(false);
+  },
+  40_000,
+);
+
 describe("an OpenCode provider account's stage model", () => {
   for (const [entry, model] of [
     [MELIOUS, "melious/kimi-k3#high"],
@@ -300,13 +372,61 @@ describe("an OpenCode provider account's launch", () => {
     expect(env.OPENCODE_CONFIG).toBeUndefined();
     expect(env.OPENCODE_AUTH_CONTENT).toBeUndefined();
     const config = JSON.parse(env[OPENCODE_CONFIG_CONTENT] ?? "{}");
-    expect(config).toEqual({
+    expect(config).toMatchObject({
       providers: {
         melious: { settings: { baseURL: "https://api.melious.ai/v1" } },
       },
       share: "disabled",
       update: "disable",
     });
+  });
+
+  it("decides the tools of a headless command without asking for input", () => {
+    const admitted = eu;
+    const { record: drive } = record({
+      vendor: admitted.vendor,
+      account: admitted.name,
+      configDir: admitted.configDir,
+    });
+    stampProvider(drive, admitted);
+    const stage = stageCommand(drive);
+    const pass = stage.argv.slice(stage.argv.indexOf("--") + 1);
+    expect(pass.slice(0, 2)).toEqual(["opencode", "run"]);
+    expect(pass[pass.indexOf("--format") + 1]).toBe("json");
+    const config = JSON.parse(env[OPENCODE_CONFIG_CONTENT] ?? "{}");
+    const rules = config.permissions;
+    expect(config.websearch).toBe(false);
+    expect(rules[0]).toEqual({ action: "*", resource: "*", effect: "deny" });
+    expect(rules).toContainEqual({
+      action: "shell",
+      resource: "*",
+      effect: "allow",
+    });
+    for (const action of ["websearch", "webfetch", "question"]) {
+      expect(rules).toContainEqual({ action, resource: "*", effect: "deny" });
+      expect(config.policies).toContainEqual({
+        action: "tool.use",
+        resource: `${action}:*`,
+        effect: "deny",
+      });
+    }
+    expect(
+      rules.every(
+        (rule: { effect: string }) =>
+          rule.effect === "allow" || rule.effect === "deny",
+      ),
+    ).toBe(true);
+    const attached = providerPassEnvironment(
+      HOST,
+      eu,
+      launch,
+      "resolved-key",
+      [],
+      false,
+    );
+    expect(
+      JSON.parse(attached[OPENCODE_CONFIG_CONTENT] ?? "{}"),
+    ).not.toHaveProperty("permissions");
   });
 
   it("keeps its state beneath the account's directory and drops the host's PWD", () => {
@@ -325,7 +445,9 @@ describe("an OpenCode provider account's launch", () => {
       undefined,
       launch,
     );
-    expect(processed.XDG_DATA_HOME).toBe("/accounts/eu/data");
+    expect(processed.XDG_DATA_HOME).toBe(HOST.XDG_DATA_HOME);
+    expect(processed.JIG_OPENCODE_HOME).toBe("/accounts/eu");
+    expect(processed.MISE_DATA_DIR).toBe(join(HOST.XDG_DATA_HOME, "mise"));
     expect(processed.PWD).toBeUndefined();
     expect(processed.MELIOUS_API_KEY).toBeUndefined();
     expect(JSON.parse(processed[OPENCODE_CONFIG_CONTENT] ?? "{}")).toEqual({

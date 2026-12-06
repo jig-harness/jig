@@ -2,8 +2,8 @@
   "$comment": "Derived from the changelog's released sections by the changelog skill (consumer-actions-record.ts); the release step rewrites it, so never edit it by hand.",
   "schema": 1,
   "latestRelease": {
-    "version": "0.361.0",
-    "date": "2026-12-03"
+    "version": "0.371.2",
+    "date": "2026-12-06"
   },
   "releases": [
     {
@@ -600,6 +600,62 @@
           "levels": ["machine"],
           "description": "The hub applies GitHub and Linear deliveries to its retained copy, checks active pull requests every ten minutes, and runs an hourly reconciliation sweep. Enrolled hosts can request the copy and its last confirmation time. Concurrent stale reads of the same target share one refresh.",
           "instruction": "To enable Linear reconciliation on a hub that receives Linear webhooks, configure its application's read-only OAuth access token in `webhooks.linear.token_file`. [Hub setup](plugin/hub/README.md#the-linear-application).",
+          "hints": []
+        }
+      ],
+      "retracts": []
+    },
+    {
+      "version": "0.366.0",
+      "actions": [
+        {
+          "id": "0.366.0#dabdd808",
+          "strength": "required",
+          "levels": ["machine"],
+          "description": "**Breaking:** A provider account's `credential_command` runs in the home directory. It accepts only absolute search directories and command targets outside the launch checkout, after resolving symlinks.",
+          "instruction": "Use a bare command found on an absolute search directory outside the checkout, or an absolute command path; replace relative paths, symlinks into the checkout, and relative arguments such as `./vault.yaml`.",
+          "hints": []
+        }
+      ],
+      "retracts": []
+    },
+    {
+      "version": "0.367.0",
+      "actions": [
+        {
+          "id": "0.367.0#10a00037",
+          "strength": "required",
+          "levels": ["configuration"],
+          "description": "**Breaking:** GitHub Issues ready pools in labels mode must use a labeled state or explicitly set `dispatch.pool.allow_implicit_todo: true` to keep admitting newly filed issues without a state label.",
+          "instruction": "If you use GitHub Issues in labels mode, check `dispatch.pool.states`: when it includes the implicit `todo` state, choose a labeled state or set `dispatch.pool.allow_implicit_todo: true`.",
+          "hints": []
+        }
+      ],
+      "retracts": []
+    },
+    {
+      "version": "0.367.1",
+      "actions": [
+        {
+          "id": "0.367.1#67c40300",
+          "strength": "required",
+          "levels": ["machine"],
+          "description": "When an initial drive attempt leaves an open pull request without a drive ledger, `jig ask` shows why automatic arming is held at the current head. After fixing the launch problem, an operator can use `jig send … rearm` to request one new attempt at that head. The retry refuses an unreadable or uncertain local drive lock, and a reservation cancelled before launch does not consume it.",
+          "instruction": "Before using recovery on a repository dispatched by several hosts, update Jig on each of them. An older dispatcher can remove the retry request before an updated host acts on it.",
+          "hints": []
+        }
+      ],
+      "retracts": []
+    },
+    {
+      "version": "0.367.2",
+      "actions": [
+        {
+          "id": "0.367.2#25f8291b",
+          "strength": "required",
+          "levels": ["machine"],
+          "description": "Check the Claude Code and Codex account settings before admitting a provider account that relies on its harness's default endpoint. Hold the account when its configured route cannot be verified against the provider's approved hosts.",
+          "instruction": "When a provider account no longer starts, correct or remove the unapproved endpoint in its settings, or add the intended host to `provider_hosts`.",
           "hints": []
         }
       ],

@@ -18,6 +18,7 @@ import {
 } from "../../shared/records/shared.ts";
 import { forgeShared } from "../../shared/records/shared-forge.ts";
 import { settleNoCauseStops } from "./no-cause-stops.ts";
+import { withToolFailureRearm } from "./drive-report-need.ts";
 import { settleFailedRearms, withRearmHeads } from "./failed-rearms.ts";
 import {
   NOT_SETTLED_DEFAULTS,
@@ -265,9 +266,15 @@ export async function readDriveClaims(
     : new Map();
   if (forge.ok)
     await addEndedLaunches(reading, forge, records, claims, nowMs, reads);
+  const own = records.filter((r) => r.record.repo === ctx.slug);
   const weighed = await withHeadReviews(
     ctx.slug,
-    await withRearmHeads(ctx.slug, forge.drives, forge.open, records),
+    await withRearmHeads(
+      ctx.slug,
+      forge.drives.map((pr) => withToolFailureRearm(pr, own)),
+      forge.open,
+      records,
+    ),
     records,
     notSettled,
     nowMs,

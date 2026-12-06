@@ -207,6 +207,8 @@ const ENTRY_FIELDS = {
     path: isString,
     stages: Array.isArray,
     failedReads: Array.isArray,
+    waitingUnread: (v) =>
+      v === undefined || (Array.isArray(v) && v.every(isString)),
     notes: Array.isArray,
   },
 } satisfies Record<string, Fields>;
@@ -297,7 +299,19 @@ const LINE_FIELDS: Fields = {
   needs: listOf(ENTRY_FIELDS.needs),
   answeredHolds: (value) =>
     value === undefined ||
-    listOf({ repo: isString, target: isString, why: isString })(value),
+    listOf({
+      repo: isString,
+      target: isString,
+      why: isString,
+      need: (v) => v === undefined || hasFields(v, ENTRY_FIELDS.needs),
+      heldBy: (v) =>
+        v === undefined ||
+        hasFields(v, {
+          author: isString,
+          at: isTime,
+          note: (note) => note === undefined || isString(note),
+        }),
+    })(value),
   settled: (value) =>
     value === undefined ||
     listOf({

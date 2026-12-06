@@ -51,6 +51,8 @@
  * harness has no route to its provider, or any provider account while
  * `PROVIDER_ADMISSION_HOLD` names a reason, is never admitted
  * (`provider-account.ts`): it is reported as configured and not admitted.
+ * A provider account using its harness's default route is held if the
+ * account directory can route it outside the provider's allowed hosts.
  * A pay-per-token provider account takes a launch only while its day's
  * spend leaves room for the launch's reservation (`provider-spend.ts`),
  * checked after its wall and before its slots.
@@ -139,6 +141,7 @@ export function passEnvironment(
   base: Env,
   account: { vendor: HarnessName; configDir: string },
   withheld: readonly string[],
+  phase: "bootstrap" | "stage" = "stage",
 ): Record<string, string> {
   const env: Record<string, string> = {};
   for (const [key, value] of Object.entries(base))
@@ -162,6 +165,7 @@ export function passEnvironment(
     harnessOrDefault(account.vendor),
     account.configDir,
     base,
+    phase,
   );
   // The harness may restore host anchors (`GH_CONFIG_DIR`…) from `base`; a name the credential command supplies never reaches the pass.
   withoutVariables(scoped, [...withheld], []);
@@ -181,11 +185,13 @@ export function providerPassEnvironment(
   launch: ProviderLaunch,
   credential: string | null,
   withheld: readonly string[],
+  headless = true,
 ): Record<string, string> {
   return withProviderVariables(
     passEnvironment(base, account, withheld),
     launch,
     credential,
+    headless,
   );
 }
 
@@ -535,7 +541,7 @@ function describeSlots(table: Slots[], launch: LaunchKind): string {
       const weight = `${s.account.name} weight ${s.weight.configured ?? "unreadable"} (effective ${effectiveAccountWeight(s, refused)})`;
       if (refused !== null) return `${weight} (${refused})`;
       const capped = capRefusal(s.spend);
-      return `${weight}, ${s.held}/${s.account.maxPerAccount}${s.wall === null ? "" : ` (walled until ${s.wall.resetAt})`}${s.wallUnrecorded ? " (wall not recorded)" : ""}${capped === null ? capNote(s.spend) : ` (${capped})`}`;
+      return `${weight}, ${s.held}/${s.account.maxPerAccount}${s.account.maxPerAccountSource === undefined ? "" : ` (max_per_account from ${s.account.maxPerAccountSource})`}${s.wall === null ? "" : ` (walled until ${s.wall.resetAt})`}${s.wallUnrecorded ? " (wall not recorded)" : ""}${capped === null ? capNote(s.spend) : ` (${capped})`}`;
     })
     .join(", ");
 }
@@ -545,6 +551,13 @@ function accountWeightBlock(slots: Slots): string | null {
   return slots.weight.configured === null || slots.weight.configured === 0
     ? `weight ${slots.weight.configured ?? "unreadable"}: ${slots.weight.reason}`
     : null;
+}
+
+/** A zero cap closes even a slot already reserved by this account. */
+function zeroCapBlock(slots: Slots): string | null {
+  if (slots.account.maxPerAccount !== 0) return null;
+  const source = slots.account.maxPerAccountSource;
+  return `${slots.account.name}: max_per_account is 0${source === undefined ? "" : ` (from ${source})`}`;
 }
 
 /** Whether an account still satisfies the local conditions on its reserved launch. */
@@ -571,6 +584,8 @@ export function replaySlotBlock(
   if (refused !== null) return `${slots.account.name}: ${refused}`;
   const weightBlock = accountWeightBlock(slots);
   if (weightBlock !== null) return `${slots.account.name}: ${weightBlock}`;
+  const zeroCap = zeroCapBlock(slots);
+  if (zeroCap !== null) return zeroCap;
   if (
     harnessNamed(record.vendor)?.capabilities.bypassOptIn === true &&
     !codex.on
@@ -596,7 +611,10 @@ function closed(slots: Slots, launch: LaunchKind): string | null {
   if (slots.wall !== null) return `walled until ${slots.wall.resetAt}`;
   const capped = capRefusal(slots.spend);
   if (capped !== null) return capped;
-  return slots.held >= slots.account.maxPerAccount ? "full" : null;
+  return (
+    zeroCapBlock(slots) ??
+    (slots.held >= slots.account.maxPerAccount ? "full" : null)
+  );
 }
 
 /** A slot can clear this wait only if it is the reason an eligible account is closed. */
@@ -752,6 +770,8 @@ export function admitTakeover(
   const closedSlot = takenSlotBlock(slots);
   if (closedSlot !== null) return { waits: closedSlot };
   // A record that no longer holds its slot gave it back: the takeover needs a free one.
+  const zeroCap = zeroCapBlock(slots);
+  if (zeroCap !== null) return { waits: zeroCap };
   if (!holds(replaced.state) && slots.held >= slots.account.maxPerAccount)
     return {
       waits: `no free slot on ${describeSlots([slots], launch)}`,
@@ -787,6 +807,8 @@ export function admitHostDriverTakeover(
   if (refusal !== null) return { waits: `${slots.account.name}: ${refusal}` };
   const closedSlot = takenSlotBlock(slots);
   if (closedSlot !== null) return { waits: closedSlot };
+  const zeroCap = zeroCapBlock(slots);
+  if (zeroCap !== null) return { waits: zeroCap };
   return { admitted: slots };
 }
 
@@ -807,9 +829,9 @@ export type IdentityCheck = { ok: true } | { ok: false; reason: string };
 /**
  * Resolve, with the drive's own resolver, the identity a pass billed to
  * `account` would run under, and compare it with the account's `identity`.
- * The resolver runs in a child given the wrapper's environment, so what it
- * reads is what the pass reads; `withheld` names the credential command's
- * variables (`credential_env`) of the configuration the tick read.
+ * The resolver runs in a child given the bootstrap environment with the
+ * account's identity and configuration directory. `withheld` names the
+ * credential command's variables (`credential_env`) of the tick's configuration.
  */
 export async function checkIdentity(
   account: MachineAccount,
@@ -827,7 +849,7 @@ export async function checkIdentity(
   const provider = providerLaunchOf(account);
   const environment =
     settings === undefined
-      ? passEnvironment(process.env, selected, withheld)
+      ? passEnvironment(process.env, selected, withheld, "bootstrap")
       : processEnvironment(
           process.env,
           settings,

@@ -100,3 +100,58 @@ test("the sweep expires superseded incarnations and aging report bodies without 
     sqlite.close();
   }
 });
+
+test("the sweep removes receipts after seven days and acknowledges mixed replays without restoring them", async () => {
+  const opened = openHubSqlite(":memory:");
+  if (!opened.ok) throw new Error(opened.failure.reason);
+  const sqlite = opened.value;
+  try {
+    const storage = createStorage(sqlite.db, sqlite);
+    const ports = Object.assign(fakePorts(), { storage });
+    const partition = hostPartition("reporting-host");
+    const context = {
+      unit: "report-retention",
+      signal: new AbortController().signal,
+      deadlineAt: Number.MAX_SAFE_INTEGER,
+    };
+    const handler = jobHandlers(ports, sqlite).get(TRIM_JOB);
+    if (!handler) throw new Error("the trim job is absent");
+    const expired = { ...record, kind: "receipt", key: "tick-old" };
+    const current = { ...expired, key: "tick-current", revision: 3 };
+    const write = (records: ReportRecord[]) =>
+      storage.run(context, partition, writeReport, {
+        incarnation: "current",
+        records,
+        now: ports.clock.now(),
+      });
+    const sweep = () =>
+      handler(context, { job: TRIM_JOB, dueAt: ports.clock.now() });
+    const copies = sqlite.client.query<{ key: string; held: number }, []>(
+      "SELECT key, body IS NOT NULL AS held FROM hub_reports ORDER BY key",
+    );
+    expect(await write([expired, { ...record, revision: 2 }])).toEqual({
+      ok: true,
+      value: { stale: false, acknowledgement: 2 },
+    });
+    ports.advance(7 * DAY_MS);
+    expect(await sweep()).toEqual({ ok: true, value: undefined });
+    expect(copies.all()).toEqual([
+      { key: "comment", held: 1 },
+      { key: "tick-old", held: 1 },
+    ]);
+
+    ports.advance(1);
+    expect(await sweep()).toEqual({ ok: true, value: undefined });
+    expect(copies.all()).toEqual([{ key: "comment", held: 1 }]);
+    expect(await write([expired, current])).toEqual({
+      ok: true,
+      value: { stale: false, acknowledgement: 3 },
+    });
+    expect(copies.all()).toEqual([
+      { key: "comment", held: 1 },
+      { key: "tick-current", held: 1 },
+    ]);
+  } finally {
+    sqlite.close();
+  }
+});

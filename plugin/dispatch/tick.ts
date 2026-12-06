@@ -96,6 +96,7 @@ import { defectOf, logDefect } from "./lib/defect.ts";
 import { applyInTurns } from "./lib/apply-order.ts";
 import { hostTurns } from "./lib/host-order.ts";
 import { beginHubTick } from "./lib/hub-tick.ts";
+import { hubServed } from "./lib/hub-world.ts";
 import { tickWorld, worldOf } from "./lib/world-view.ts";
 import {
   type ActedRepository,
@@ -111,6 +112,7 @@ import { processRuntime } from "./lib/runtime/process.ts";
 import { orcaRuntime } from "./lib/runtime/orca.ts";
 import { withRescueComments } from "./lib/runtime/rescue-comment.ts";
 import type { SessionRuntime } from "./lib/runtime/port.ts";
+import { readActInputs } from "./lib/tick-act-inputs.ts";
 import { signInFallbackReport } from "./lib/actions/account-sign-in.ts";
 import { retireStaleWeightsRecords } from "./lib/actions/notify.ts";
 import { standingWeightsKeys } from "./lib/failure-notices.ts";
@@ -144,6 +146,7 @@ import {
   startTurn,
 } from "./lib/tick-repo.ts";
 import { noteBudget, routeReflection } from "./lib/tick-close.ts";
+import { readRefused } from "./lib/tick-health.ts";
 import { noCredentialExit, settleNoCredential } from "./lib/no-credential.ts";
 import { tickReceiptOrigin, upgradeField } from "./lib/tick-starter.ts";
 import { forgetMissingCredentials } from "../shared/outbound/missing-credential.ts";
@@ -278,7 +281,7 @@ async function startTick(
     reflections: [],
     pending: [],
     reads,
-    world: tickWorld(options, reads, bound),
+    world: tickWorld(options, reads, bound, hubServed(hub, options.repos)),
     rerunsHeld: rerunsHeld(),
   };
   return {
@@ -466,7 +469,7 @@ async function startAct(started: StartedTick): Promise<void> {
     logDefect("the follow-up outcomes", receipt.defect, error);
   }
   // Read again under the lock, so retirement, planning and admission share one reading of the host.
-  Object.assign(context, readHostInputs(options));
+  await readActInputs(context, receipt);
   const attempt = applyState(
     options,
     runtime,
@@ -660,11 +663,15 @@ async function closeTick(
   await fillBudgets(context.reads);
   await noteBudget(receipt, context);
   await routeReflection(receipt, context);
+  const allRefused =
+    receipt.repos.length > 0 && receipt.repos.every(readRefused);
   // Anything else that failed keeps its exit; with nothing else, a missing tracker credential has its class's.
-  receipt.exitStatus =
+  const otherExit =
     failed || !copied || settleFailed || retireFailed || withheld !== undefined
       ? 1
-      : (noCredentialExit(receipt) ?? 0);
+      : noCredentialExit(receipt);
+  const allRefusedExit = otherExit === null && allRefused;
+  receipt.exitStatus = otherExit ?? (allRefusedExit ? 1 : 0);
   Object.assign(receipt, signInFallbackReport(context.apply?.signInChecks));
   const held = [...heldSystems()].map(([system, f]) => ({
     system,
@@ -674,7 +681,7 @@ async function closeTick(
   if (held.length > 0) receipt.unanswered = held;
   // A defect the start kept on the receipt stays: the tick ran, but not whole.
   receipt.completed = receipt.defect === undefined;
-  settleFailures(receipt, context);
+  settleFailures(receipt, context, allRefusedExit);
   receipt.finishedAt = currentIso();
   const costs = ledgerReport({ since: context.startedMs - 3_600_000 });
   receipt.outbound = systemSpending(

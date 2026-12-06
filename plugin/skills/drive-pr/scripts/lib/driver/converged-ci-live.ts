@@ -388,10 +388,13 @@ export async function convergedStopExit(
     console.error(`converged CI: parking: ${verdict.reason}`);
     if (await parkConvergedCi(pr, verdict.reason, verdict.labelCaused, owned))
       return DRIVE_EXIT.HITL_PARKED;
+    // The park is a local drive-state write; a re-drive re-watches and
+    // parks again.
     return stopFinalCi(
       "record the converged CI park",
       `the park could not be recorded: ${verdict.reason}`,
       "tool",
+      true,
     );
   } catch (err) {
     return stopFinalCi(
@@ -429,10 +432,14 @@ export async function stopAfterConvergedLabel(
     return {
       exit:
         limit === null
-          ? stopFinalCi(
+          ? // The label projection's write is reconciled by a re-drive's
+            // own recheck, which reads a label that stands; the reason's
+            // own direction is a new drive.
+            stopFinalCi(
               "write the converged label",
               "retrying the converged label requires a new drive to watch its CI",
               "tool",
+              true,
             )
           : stopOnLimit(pr, limit),
       ownership,

@@ -482,6 +482,17 @@ A completed neutral check titled `Review did not complete` stops
 the drive with [`REVIEWER_FAILED`](../../protocol/drive-exits.md) if the
 reviewer has no review of that head.
 
+On a machine enrolled in a [hub](../../hub/README.md), a drive waiting for
+its reviewer or for GitHub to show its push waits on the hub's change feed
+instead of polling: it reads GitHub only when the hub says the pull request
+moved, and then only what moved, or once the wait reaches
+`review.reviewer_poll_max_seconds`. Both reads respect GitHub quota. If
+quota defers the next poll past the deadline, the wait ends without a poll.
+After a hub failure, the drive falls back to timed polling for at least a
+minute and honors any longer hub retry time. If the hub rate-limits the
+drive, it waits for both the transport's fallback hold and any signed retry
+delay before reading the hub or GitHub again.
+
 ### The background time limit
 
 None of the limits above bounds the whole drive, but the harness that starts
@@ -708,6 +719,12 @@ person to fix that before re-arming, never re-driven onto it until a push
 moves the pull request's head. A short usage
 limit is slept through, as before.
 
+When a headless pass stops because it could not answer a tool request,
+the drive reports `PASS_PERMISSION_REQUIRED` with the account, tool and
+work left in the checkout. The dispatcher can re-drive that stop once per
+pull request head. If the pass left edits or unpushed commits, the re-drive
+uses the original checkout and tells the next pass what it inherits.
+
 The driver disables Claude Code's background tasks in its spawned passes
 with `CLAUDE_CODE_DISABLE_BACKGROUND_TASKS=1`. A pass can still leave a
 process running when it exits (a command sent to the background in the
@@ -736,7 +753,9 @@ held fixes. Validate, commit and push them, then re-arm in that tree. Other
 runtimes follow the same foreground completion rule. Codex's default Linux
 sandbox ends the processes a tool call started when the call returns, so as
 a conservative policy the foreground wait refuses to launch there, and a pass runs a long step through Codex's own command
-session instead.
+session instead. If foreground wait cannot record a started command, it
+cancels the command and checks that its process tree stopped. A reused process
+number does not count as evidence that the earlier launch is running.
 
 The same holds for other work nobody pushed: a pass that ended its turn after
 committing or after editing and still exited `0`, or a drive armed over
@@ -781,7 +800,15 @@ mechanical state rather than on anyone's judgement:
   fingerprint names a credential, not the account behind it. After the
   reset any account may re-arm; if the reset time was never known and you
   know the limit has lifted, add `--window-reopened`. Only a person passes it:
-  the skill forbids an agent to, as it does for `clear-lease`.
+  the skill forbids an agent to, as it does for `clear-lease`. A pass whose
+  account's sign-in was refused as it started (a review pass, or a conflict
+  or CI repair pass, which is then not charged to its repair budget) parks
+  the same way; its park names the refused sign-in, and any account may
+  re-arm once that account is signed in again.
+  If a provider account runs out of credit during a review, CI repair, or
+  conflict-resolution pass, the dispatcher parks that account and reports
+  the credit problem. It can re-arm the drive on another eligible account
+  or use the original account once its park lifts.
 - **Round budget spent ([`MAX_ROUNDS`](../../protocol/drive-exits.md)).** Read the handoff file for what keeps the review
   open first. A re-arm with `--rearm-budget` grants one more round budget:
   `drive.max_rounds` (or `--max-rounds`) more distinct heads, counting the

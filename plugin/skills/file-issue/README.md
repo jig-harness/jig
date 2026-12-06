@@ -43,15 +43,12 @@ When `do-item` files a carve-out from a child of a planned GitHub epic,
 the new issue is standalone. GitHub's native related links connect it to both
 the originating child and the epic.
 
-When you say who takes the work, the filing hands the issue to the line:
-`jig send … assign` for the repository's factory identity, `hand-off.ts`
-for a person this host serves. Linear leaves changes made in an issue's
-first three minutes out of its history, and the dispatcher reads who made
-an assignment from that history, so both wait until those minutes have
-passed and then write. The report says when the assignment was written,
-or, when it was not, the command to run and the earliest time to run it.
-An issue already assigned is never changed: if its history does not show
-the assignment, unassign it and assign it again after the window.
+When you say who takes the work, filing uses the tracker script to move
+the issue to a dispatcher pickup state and assign it to the factory
+identity or a person the host serves. Linear leaves changes made in an
+issue's first three minutes out of its history, so Jig waits before
+assigning and checks who made the assignment. The filing report includes
+the result and any retry time. Existing assignments are preserved.
 
 The confirmation follows the repository's
 [autonomy level](https://github.com/jig-harness/jig/blob/main/plugin/CONFIGURATION.md#autonomy).
@@ -303,7 +300,9 @@ check at once. `--settle <seconds>` (at most 600) reads an incomplete issue
 again every 15 seconds for that long before judging it, since a filing may
 set a field just after creating the issue. With `--yes` an issue still
 incomplete and not started gets a comment naming what it lacks and moves to
-triage; with `file_issue.sweep.move: false` it gets the comment and stays. A
+triage; with `file_issue.sweep.move: false` it gets the comment and stays. If a
+read before either write finds different gaps, the check retries with those
+gaps while the issue is still incomplete and eligible. A
 started issue, one already in triage and a closed one are reported and left
 alone. It prints the key and what is missing, never a title or a body. Exit
 `0` means it ran; `1` a store problem, a failed read or a refused write; `2`
@@ -393,7 +392,7 @@ The body is written for a reader who arrives after the code has moved
 | `scripts/check-label-taxonomy.ts` | The taxonomy lint |
 | `scripts/validate-labels.ts` | The label validator |
 | `scripts/check-fields.ts` | The weekly sweep and the move between stores |
-| `scripts/hand-off.ts`, `scripts/lib/hand-off.ts` | The hand-off of a filed issue to a served person, after the tracker's creation window |
+| `../do-item/scripts/tracker.ts` | The start operation queues a filed issue for the factory identity or a served person after the tracker's creation window |
 | `scripts/lib/sweep.ts` | The sweep's reads, moves and bounds |
 | `scripts/lib/move.ts`, `scripts/lib/move-record.ts` | The move's phases and its record |
 | `scripts/lib/pace.ts` | How the sweep and the move pace their writes and report a failure |

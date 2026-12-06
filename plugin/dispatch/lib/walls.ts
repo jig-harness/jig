@@ -17,11 +17,12 @@ import {
   rmSync,
   writeFileSync,
 } from "node:fs";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { isMapping } from "../../shared/config-layers.ts";
 import { swallow } from "../../shared/errors.ts";
 import { stateRoot } from "../receipts.ts";
 import { currentMs, parseMs } from "../../shared/time.ts";
+import { credentialCommandWall } from "./credential-state.ts";
 
 export interface Wall {
   account: string;
@@ -73,24 +74,29 @@ function readWallFile(path: string): Wall | null {
   }
 }
 
-/** The walls of one directory still ahead of `nowMs`; the ones whose reset has passed are removed. */
-function liveWalls(dir: string, nowMs: number): Wall[] {
-  let names: string[];
+function wallDirectoryEntries(dir: string): string[] {
   try {
-    names = readdirSync(dir).filter((n) => n.endsWith(".json"));
+    return readdirSync(dir);
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === "ENOENT") return [];
     throw error;
   }
-  const live: Wall[] = [];
-  for (const name of names) {
-    const wall = readWallFile(join(dir, name));
+}
+
+/** When a clock is given, remove expired walls during the read. */
+function* wallFiles(
+  dir: string,
+  nowMs?: number,
+): Generator<{ path: string; wall: Wall }> {
+  for (const name of wallDirectoryEntries(dir)) {
+    if (!name.endsWith(".json")) continue;
+    const path = join(dir, name);
+    const wall = readWallFile(path);
     if (wall === null) continue;
-    if (parseMs(wall.resetAt) <= nowMs)
-      rmSync(join(dir, name), { force: true });
-    else live.push(wall);
+    if (nowMs !== undefined && parseMs(wall.resetAt) <= nowMs)
+      rmSync(path, { force: true });
+    else yield { path, wall };
   }
-  return live;
 }
 
 function latestOf(walls: Wall[]): Wall | null {
@@ -111,38 +117,60 @@ export function wallOf(
   nowMs: number,
   root = stateRoot(),
 ): Wall | null {
-  return latestOf(liveWalls(wallsDir(account, root), nowMs));
+  return latestOf(
+    Array.from(wallFiles(wallsDir(account, root), nowMs), ({ wall }) => wall),
+  );
 }
 
-/**
- * The wall in effect on a listed account: a wall written with the account's
- * vendor and configuration directory belongs to it under whatever name it was
- * written, and one written without them to the account of that name.
- */
+type WallAccount = { name: string; vendor: string; configDir: string };
+
+function belongsTo(wall: Wall, dir: string, account: WallAccount): boolean {
+  if (typeof wall.vendor !== "string" || typeof wall.configDir !== "string")
+    return dir === account.name;
+  return wall.vendor === account.vendor && wall.configDir === account.configDir;
+}
+
+/** Read the wall files belonging to an account even across a rename. */
+function* accountWallFiles(
+  account: WallAccount,
+  root: string,
+  nowMs?: number,
+): Generator<{ path: string; wall: Wall }> {
+  for (const dir of wallDirectoryEntries(join(root, "walls")))
+    for (const entry of wallFiles(wallsDir(dir, root), nowMs))
+      if (belongsTo(entry.wall, dir, account)) yield entry;
+}
+
+/** The wall in effect on the account, including a failed credential resolution. */
 export function accountWall(
-  account: { name: string; vendor: string; configDir: string },
+  account: WallAccount,
   nowMs: number,
   root = stateRoot(),
 ): Wall | null {
-  let dirs: string[];
-  try {
-    dirs = readdirSync(join(root, "walls"));
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
-    throw error;
-  }
   const mine: Wall[] = [];
-  for (const dir of dirs)
-    for (const wall of liveWalls(join(root, "walls", dir), nowMs)) {
-      const stamped =
-        typeof wall.vendor === "string" && typeof wall.configDir === "string";
-      if (
-        stamped
-          ? wall.vendor === account.vendor &&
-            wall.configDir === account.configDir
-          : dir === account.name
-      )
-        mine.push(wall);
-    }
+  for (const { wall } of accountWallFiles(account, root, nowMs))
+    mine.push(wall);
+  const command = credentialCommandWall(account, nowMs, root);
+  if (command !== null) mine.push({ account: account.name, ...command });
   return latestOf(mine);
+}
+
+/** Lift credential refusal walls, including those written before they had a class. */
+export function clearCredentialWalls(
+  account: WallAccount,
+  before: number,
+  root = stateRoot(),
+): void {
+  for (const { path, wall } of accountWallFiles(account, root)) {
+    const credential =
+      wall.refusal === "unauthorized" ||
+      (wall.refusal === undefined &&
+        typeof wall.source === "string" &&
+        wall.source.startsWith("the credential was refused (unauthorized):"));
+    const writtenAt =
+      wall.since === undefined
+        ? Number(basename(path).split("-", 1)[0])
+        : parseMs(wall.since);
+    if (credential && writtenAt <= before) rmSync(path, { force: true });
+  }
 }

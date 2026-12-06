@@ -12,7 +12,13 @@ import { emptyReport } from "../../../dispatch/lib/tick-context.ts";
 import { newRunId, writeReceipt } from "../../../dispatch/receipts.ts";
 import { closeDatabase } from "../../../shared/records/db.ts";
 import { isoFromMs, currentMs } from "../../../shared/time.ts";
-import { REPORT_BYTES, REPORT_LIMIT } from "../../core/host-wire.ts";
+import {
+  DRIVE_POLLS_CAPABILITY,
+  readReport,
+  REPORT_BYTES,
+  REPORT_LIMIT,
+} from "../../core/host-wire.ts";
+import { countDrivePollsSaved } from "../drive-polls.ts";
 import {
   hostIncarnation,
   hostReportObservations,
@@ -41,6 +47,7 @@ afterEach(() => {
     closeStateDb(path);
     closeDatabase(join(path, "hub-report.sqlite"));
     closeDatabase(join(path, "hub-report-observations.sqlite"));
+    closeDatabase(join(path, "hub-drive-polls.sqlite"));
     rmSync(path, { recursive: true, force: true });
   }
 });
@@ -371,4 +378,78 @@ test("an enrolled tick trims expired observations even when it sees nothing new"
   } finally {
     local.close();
   }
+});
+
+test("the polls drive passes did not make reach a hub that accepts them, per repository and day", async () => {
+  const path = root();
+  stateDb(path);
+  const now = currentMs();
+  const day = isoFromMs(now).slice(0, 10);
+  expect(countDrivePollsSaved("Example/Allowed", 3, now, path).ok).toBe(true);
+  expect(countDrivePollsSaved(REPO, 2, now, path).ok).toBe(true);
+  expect(countDrivePollsSaved("example/private", 9, now, path).ok).toBe(true);
+  expect(countDrivePollsSaved(REPO, 0, now, path).ok).toBe(true);
+
+  const older: ReportPage[] = [];
+  await reportHostTick(path, hello, collect(older));
+  expect(
+    older.flatMap((page) => page.records).map((record) => record.kind),
+  ).not.toContain("drive-polls-saved");
+
+  const pages: ReportPage[] = [];
+  const capable = { ...hello, capabilities: [DRIVE_POLLS_CAPABILITY] };
+  await reportHostTick(path, capable, collect(pages));
+  const sent = pages
+    .flatMap((page) => page.records)
+    .filter((record) => record.kind === "drive-polls-saved");
+  expect(sent).toEqual([
+    {
+      repository: REPO,
+      kind: "drive-polls-saved",
+      key: day,
+      generation: 0,
+      revision: expect.any(Number),
+      body: { day, polls: 5 },
+    },
+  ]);
+  // The hub's reader accepts the page it was sent.
+  const page = pages.at(-1);
+  expect(page && readReport({ ...page })).not.toBeNull();
+
+  // A later count resends the day's total.
+  expect(countDrivePollsSaved(REPO, 4, now + 1, path).ok).toBe(true);
+  const later: ReportPage[] = [];
+  await reportHostTick(
+    path,
+    {
+      ...capable,
+      knownIncarnation: true,
+      acknowledgement: sent[0]?.revision ?? 0,
+    },
+    collect(later),
+  );
+  expect(
+    later
+      .flatMap((one) => one.records)
+      .filter((record) => record.kind === "drive-polls-saved")
+      .map((record) => record.body),
+  ).toEqual([{ day, polls: 9 }]);
+});
+
+test("a count staged for one hub is not sent to a hub that does not accept it", async () => {
+  const path = root();
+  outcome(path, REPO, "r", { note: "sent beside the count" });
+  expect(countDrivePollsSaved(REPO, 2, currentMs(), path).ok).toBe(true);
+  // A hub that accepted the kind, whose answer was lost.
+  await reportHostTick(
+    path,
+    { ...hello, capabilities: [DRIVE_POLLS_CAPABILITY] },
+    async () => null,
+  );
+  const pages: ReportPage[] = [];
+  await reportHostTick(path, hello, collect(pages));
+  expect(pages).toHaveLength(1);
+  expect(
+    pages.flatMap((page) => page.records).map((record) => record.kind),
+  ).not.toContain("drive-polls-saved");
 });

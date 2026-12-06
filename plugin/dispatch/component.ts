@@ -46,6 +46,7 @@ import {
 import { dashboardJobSpec } from "./dashboard-install.ts";
 import { installLabels } from "./install-labels.ts";
 import { keylessCheck } from "./lib/keyless-doctor.ts";
+import { wakeDoctorCheck } from "./lib/wake-tick.ts";
 import { currentMs } from "../shared/time.ts";
 import {
   type MachineConfig,
@@ -141,35 +142,42 @@ export function localPrioritiesCheck(
   };
 }
 
-async function doctor({ job }: DoctorContext): Promise<DoctorCheck[]> {
+function machineFileCheck(path: string, installed: boolean): DoctorCheck {
   const id = "dispatch:machine-file";
-  const path = machineConfigPath(job?.env ?? process.env);
   const machine = readMachineConfig(path);
-  let file: DoctorCheck;
   if (!machine.ok)
-    file = {
+    return {
       id,
       status: "fail",
       detail: machine.failure.reason,
-      fix: `edit ${path}: CONFIGURATION.md's section on the machine's dispatch file lists its settings`,
+      fix: "correct the file named in the error using CONFIGURATION.md's machine dispatch settings",
     };
-  else {
-    file =
-      machine.value === null
-        ? {
-            id,
-            status: "skip",
-            detail: `no ${path}: the dispatcher is not set up on this machine`,
-          }
-        : { id, status: "pass", detail: `${path} reads` };
-    if (file.status === "skip" && job !== null)
-      file = {
-        id,
-        status: "fail",
-        detail: `no ${path}, but the dispatcher's timer is installed: every tick fails without it`,
-        fix: `write ${path} (CONFIGURATION.md's section on the machine's dispatch file), or remove the timer with jig uninstall dispatch --machine`,
-      };
-  }
+  if (machine.value === null)
+    return installed
+      ? {
+          id,
+          status: "fail",
+          detail: `no ${path}, but the dispatcher's timer is installed: every tick fails without it`,
+          fix: `write ${path} (CONFIGURATION.md's section on the machine's dispatch file), or remove the timer with jig uninstall dispatch --machine`,
+        }
+      : {
+          id,
+          status: "skip",
+          detail: `no ${path}: the dispatcher is not set up on this machine`,
+        };
+  const sources = Object.entries(machine.value.localSources ?? {}).map(
+    ([key, source]) => `${key} from ${source}`,
+  );
+  return {
+    id,
+    status: "pass",
+    detail: [`${path} reads`, ...sources].join("; "),
+  };
+}
+
+async function doctor({ job }: DoctorContext): Promise<DoctorCheck[]> {
+  const path = machineConfigPath(job?.env ?? process.env);
+  const file = machineFileCheck(path, job !== null);
   const local = localPrioritiesCheck(job?.env ?? process.env);
   if (file.status === "skip" && job === null)
     return [
@@ -181,8 +189,11 @@ async function doctor({ job }: DoctorContext): Promise<DoctorCheck[]> {
       },
       local,
     ];
-  // The ticks of the last day that had no tracker credential, with their callers.
-  return [file, orcaCheck(job), keylessCheck({ nowMs: currentMs() }), local];
+  return [file, orcaCheck(job), ...(await tickHealthChecks()), local];
+}
+
+async function tickHealthChecks(): Promise<DoctorCheck[]> {
+  return [keylessCheck({ nowMs: currentMs() }), await wakeDoctorCheck()];
 }
 
 export const dispatchComponent: Component<DispatchArguments> = {

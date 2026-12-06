@@ -42,8 +42,7 @@ export type TakeAnswer =
 /**
  * Takes `target`'s in-flight read for `holder` until `now` plus
  * `IN_FLIGHT_READ_MS`: only when no row is there or its deadline has
- * passed. A unit that finds it held waits for the read's result in
- * storage instead of reading again.
+ * passed. A unit that finds it held leaves the owner's refresh in flight.
  */
 export const takeInFlightRead = operation<
   { target: string; holder: string; now: number },

@@ -9,7 +9,9 @@ The session splits the topic into tracks, surveys them in parallel, brings
 back decisions with recommendations, and records the person's answers.
 Verified defects are filed separately. Work spanning several pull requests
 gets a plan for review; after approval the first wave becomes issues and
-starts through the host's configured delivery mechanism. A separate plan
+starts through the host's configured delivery mechanism. On a dispatcher
+host, the tracker script queues the approved keys for the configured
+factory identity or a served person. A separate plan
 keeper keeps the plan, and the topic's notebook keeps what was agreed and
 what is still owed.
 
@@ -31,9 +33,11 @@ While started work runs, each check on it does two more things. First,
 some stops need nobody's judgment to clear: a drive that stopped on a
 passing failure, a claim no session holds any more, a follow-up that failed
 without asking anyone anything. If you give the session a standing grant for such
-recoveries, it sends them through [operator](../operator/SKILL.md) without
-asking each time, notes each one in the journal and tells you at your next
-return. Scope, architecture, merges, changes of policy and questions the
+recoveries, it journals the pending attempt before asking the operator to
+send it and records the result when it comes back. An interrupted attempt
+counts toward the retry limit until there is evidence that no send took
+place. The session reports each send at your next return. Scope,
+architecture, merges, changes of policy and questions the
 repository reserves for a person stay yours, grant or not. Second, it
 compares the sessions running with the slots the accounts offer. When far
 fewer run than could while work is waiting, it finds out why (an item held

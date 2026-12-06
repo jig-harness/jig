@@ -8,6 +8,7 @@ import type { LoadKind } from "../lib/dashboard-contract.ts";
 import { LOAD_DEFAULTS, type LoadSettings } from "../lib/load-config.ts";
 import type { LoadReading } from "../lib/load-read.ts";
 import {
+  accountsReading,
   factorText,
   judge,
   loadReport,
@@ -22,6 +23,35 @@ const GIB = 1024 ** 3;
 /** 16 GiB of memory: 15% of it, 2.4 GiB, is kept free. */
 const TOTAL = 16 * GIB;
 const FLOOR = TOTAL * 0.15;
+
+it("does not charge held slots of zero-cap accounts against other accounts", () => {
+  const accounts = accountsReading(
+    [
+      {
+        account: { name: "a", maxPerAccount: 0 },
+        held: 1,
+        wall: null,
+        wallUnrecorded: false,
+      },
+      {
+        account: { name: "b", maxPerAccount: 2 },
+        held: 0,
+        wall: null,
+        wallUnrecorded: false,
+      },
+    ],
+    [],
+  );
+  expect(accounts).toEqual({ held: 0, capacity: 2 });
+  expect(
+    judge(
+      state({}, { enforce: true }, new Map(), accounts),
+      "pickup",
+      "o/r",
+      "#12",
+    ),
+  ).toBeNull();
+});
 
 function reading(fields: Partial<LoadReading> = {}): LoadReading {
   return {

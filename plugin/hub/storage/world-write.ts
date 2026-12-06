@@ -22,13 +22,16 @@ import {
   type SQLiteColumn,
   sql,
 } from "../../shared/vendor/drizzle.mjs";
+import { isChangeKind, movedKinds } from "../core/change-kinds.ts";
 import type { JsonValue } from "../core/operations.ts";
 import {
   type FactWrite,
+  PULL_READ_INCOMPLETE,
   type TargetKind,
   type TargetWrite,
   writeWorld,
 } from "../core/world-operations.ts";
+import { bumpStatements } from "./change-log.ts";
 import { type HubDatabase, implement } from "./prepared.ts";
 import { webhookBodies, worldFacts, worldTargets } from "./schema.ts";
 
@@ -114,18 +117,67 @@ function boundOut(
     : placement.version >= held.placementVersion;
 }
 
-/** Whether a read contradicted the held departure with an older return. */
-function stalePlacement(
-  held: { departed: number; placementVersion: number },
-  placement: TargetWrite["placement"],
+/** A target's flags and placement as held before a write moves them. */
+type HeldFlags = {
+  readonly scope: string | null;
+  readonly open: number;
+  readonly openVersion: number;
+  readonly driveLabel: number;
+  readonly driveLabelVersion: number;
+  readonly departed: number;
+  readonly placementVersion: number;
+};
+
+/** Each flag the write names: whether it says otherwise, its version and the held one's. */
+function flagClaims(held: HeldFlags, write: TargetWrite) {
+  const { open, driveLabel, placement } = write;
+  const claims: { differs: boolean; version: number; heldVersion: number }[] =
+    [];
+  if (open !== undefined)
+    claims.push({
+      differs: open.value !== (held.open === 1),
+      version: open.version,
+      heldVersion: held.openVersion,
+    });
+  if (driveLabel !== undefined)
+    claims.push({
+      differs: driveLabel.value !== (held.driveLabel === 1),
+      version: driveLabel.version,
+      heldVersion: held.driveLabelVersion,
+    });
+  if (placement !== undefined)
+    claims.push({
+      differs:
+        placement.departed !== (held.departed === 1) ||
+        (placement.scope !== null &&
+          held.scope !== null &&
+          placement.scope !== held.scope),
+      version: placement.version,
+      heldVersion: held.placementVersion,
+    });
+  return claims;
+}
+
+/**
+ * How a write's flags and placement meet the held ones, under the rule its
+ * facts follow: a delivery at the held version that says otherwise cannot
+ * be ordered (`conflict`), and a read older than the held one that says
+ * otherwise is behind it (`stale`). A held version of 0 was never given.
+ */
+function flagOrder(
+  held: HeldFlags | undefined,
+  write: TargetWrite,
   readAt: number | null,
-): boolean {
-  return (
-    readAt !== null &&
-    held.departed === 1 &&
-    placement?.departed === false &&
-    placement.version < held.placementVersion
-  );
+): { conflict: boolean; stale: boolean } {
+  let conflict = false;
+  let stale = false;
+  if (held === undefined) return { conflict, stale };
+  for (const { differs, version, heldVersion } of flagClaims(held, write)) {
+    if (!differs || heldVersion === 0) continue;
+    if (readAt === null) conflict ||= version === heldVersion;
+    else stale ||= version < heldVersion;
+  }
+  return { conflict, stale };
 }
 
 /** The updates of a write's flags and placement, each gated by its own version. */
@@ -363,12 +415,15 @@ export function forgetContent(
     })
     .prepare();
   const { erased, purge } = erasure(db, partition, target, at, at);
+  const bumps = bumpStatements(db, partition, at);
   return {
-    statements: [stamped, erased, purge],
+    statements: [stamped, erased, purge, ...bumps.statements],
+    /** Departs the target; 1 when that cleared a held fact, which bumps its version. */
     run: () => {
       stamped.run();
       erased.run();
-      purge.all();
+      const cleared = purge.all().some((row) => row.droppedAt === null);
+      return cleared && bumps.bump(target, ["state"]) ? 1 : 0;
     },
   };
 }
@@ -427,6 +482,19 @@ function targetStatements(
       .onConflictDoNothing()
       .prepare(),
     flags: flagStatements(db, partition, write, read?.at ?? null),
+    prior: db
+      .select({
+        scope: worldTargets.scope,
+        open: worldTargets.open,
+        openVersion: worldTargets.openVersion,
+        driveLabel: worldTargets.driveLabel,
+        driveLabelVersion: worldTargets.driveLabelVersion,
+        departed: worldTargets.departed,
+        placementVersion: worldTargets.placementVersion,
+      })
+      .from(worldTargets)
+      .where(ofTarget(partition, target))
+      .prepare(),
     placed: db
       .select({
         departed: worldTargets.departed,
@@ -470,6 +538,7 @@ function targetStatements(
       .update(worldTargets)
       .set({
         readDueAt: dueOnMark(now),
+        readRetryDelay: 0,
         markedAt: sql`coalesce(${worldTargets.markedAt}, ${now})`,
       })
       .where(ofTarget(partition, target))
@@ -649,14 +718,40 @@ function eraseFacts(statements: TargetStatements) {
   return { changed, written: false, conflict: false, stale: false };
 }
 
-/** Runs one target's write: which facts moved, and whether it met a conflict. */
+/**
+ * The team a tracker issue's placement moved it out of, when the write
+ * placed it in another: null when it stayed, departed or was not placed.
+ */
+function leftTeam(
+  before: string | null | undefined,
+  write: TargetWrite,
+  placed: boolean,
+): string | null {
+  const into = write.placement?.scope ?? null;
+  return placed && before != null && into !== null && into !== before
+    ? before
+    : null;
+}
+
+/**
+ * Runs one target's write: which facts moved, whether it met a conflict,
+ * and the team a placement moved a tracker issue out of.
+ */
 function runTarget(
   statements: TargetStatements,
   write: TargetWrite,
   readAt: number | null,
-): { changed: string[]; conflict: boolean } {
+): { changed: string[]; conflict: boolean; left: string | null } {
   statements.ensure.run();
+  const before = statements.prior.all()[0];
+  const order = flagOrder(before, write, readAt);
   const flagged = statements.flags.map((flag) => flag.all().length > 0);
+  // The placement's update, when the write has one, is the last flag.
+  const left = leftTeam(
+    before?.scope,
+    write,
+    write.placement !== undefined && flagged.at(-1) === true,
+  );
   const placed = statements.placed.all()[0];
   const result =
     placed?.departed === 1
@@ -664,21 +759,20 @@ function runTarget(
       : placeFacts(statements, write, readAt);
   const unplaced =
     placed !== undefined && boundOut(placed, write.placement, readAt);
-  const placementWasStale =
-    placed !== undefined && stalePlacement(placed, write.placement, readAt);
+  const conflict = result.conflict || unplaced || order.conflict;
   settleTarget(
     statements,
     write,
     readAt,
     {
       ...result,
-      conflict: result.conflict || unplaced,
-      // A read the departure bounds out confirms nothing.
-      stale: result.stale || unplaced || placementWasStale,
+      conflict,
+      // A read the departure bounds out, or one behind a held flag, confirms nothing.
+      stale: result.stale || unplaced || order.stale,
     },
     flagged.includes(true),
   );
-  return { changed: result.changed, conflict: result.conflict || unplaced };
+  return { changed: result.changed, conflict, left };
 }
 
 /** Stamps and marks a target as its facts' write came out. */
@@ -694,7 +788,15 @@ function settleTarget(
   statements.swept?.run();
   // Any accepted write stamps the target, moved or not: the sweep spares it.
   if (flagged || written || changed.length > 0) statements.copied.run();
-  const behind = stale && readAt !== null;
+  // A fixed-cap read waits for a new delivery or sweep even when its
+  // header is stale. Keep any mark a separate write has already made.
+  const behind =
+    stale &&
+    readAt !== null &&
+    !write.facts.some(
+      ({ fact, value }) =>
+        fact === PULL_READ_INCOMPLETE && typeof value === "string",
+    );
   if (write.mark === true || conflict || behind) statements.mark.run();
 }
 
@@ -711,6 +813,8 @@ function unbounded(write: TargetWrite): string | null {
     )
   )
     return "a fact's name may not start with the listing mark";
+  if (!(write.moved ?? []).every(isChangeKind))
+    return "a write's moved kinds are the change feed's kinds";
   return null;
 }
 
@@ -748,11 +852,28 @@ export const writeWorldImpl = implement(
         )
         .prepare(),
     );
+    const heldTotal =
+      applies.length === 0
+        ? null
+        : db
+            .select({
+              bytes: sql<number>`coalesce(sum(${webhookBodies.size}), 0)`,
+            })
+            .from(webhookBodies)
+            .where(
+              and(
+                eq(webhookBodies.partition, partition),
+                isNull(webhookBodies.appliedAt),
+              ),
+            )
+            .prepare();
+    const bumps = bumpStatements(db, partition, now);
     return ok({
       statements: [
         ...prepared.flatMap((s) =>
           [
             s.ensure,
+            s.prior,
             ...s.flags,
             s.placed,
             s.erased,
@@ -768,19 +889,45 @@ export const writeWorldImpl = implement(
           ].filter((statement) => statement !== null),
         ),
         ...applies,
+        ...(heldTotal === null ? [] : [heldTotal]),
+        ...bumps.statements,
       ],
       run: () => {
         const changed: { target: string; facts: string[] }[] = [];
         const conflicts: string[] = [];
+        let bumped = 0;
         prepared.forEach((statements, at) => {
           const write = writes[at] as TargetWrite;
           const result = runTarget(statements, write, read?.at ?? null);
           if (result.changed.length > 0)
             changed.push({ target: write.target, facts: result.changed });
           if (result.conflict) conflicts.push(write.target);
+          // The facts that moved, and what the write says moved that the
+          // copy keeps no fact of, bump the target in the same transaction.
+          // A tracker issue placed in another team moved its `state` for
+          // the hosts of both teams: the new one sees it arrive, the old
+          // one sees it go.
+          const moved = [
+            ...(write.moved ?? []),
+            ...(result.left === null ? [] : (["state"] as const)),
+          ];
+          const kinds = movedKinds(result.changed, moved);
+          if (bumps.bump(write.target, kinds)) bumped++;
+          if (
+            result.left !== null &&
+            bumps.bump(write.target, ["state"], result.left)
+          )
+            bumped++;
         });
         for (const apply of applies) apply.run();
-        return { changed, conflicts };
+        return {
+          changed,
+          conflicts,
+          bumped,
+          ...(heldTotal === null
+            ? {}
+            : { heldBodyBytes: Number(heldTotal.all()[0]?.bytes ?? 0) }),
+        };
       },
     });
   },

@@ -3,12 +3,14 @@ import type { ReadRecord } from "./launches.ts";
 /**
  * Why a launch's wrapper refused it before its stage started
  * (`LaunchExit.wrapperRefused`): its account parked on a spent usage window
- * (`rate-limited`), its credential refused (`unauthorized`) or not resolved
- * in time (`unreachable`), or the account no longer the one admitted
- * (`changed`).
+ * (`rate-limited`), the provider refused its key (`unauthorized`), the
+ * credential command failed or hit its own rate limit, the command timed
+ * out (`unreachable`), or the account changed since admission (`changed`).
  */
 export type WrapperRefusal =
   | "rate-limited"
+  | "credential-command"
+  | "credential-rate-limited"
   | "unauthorized"
   | "unreachable"
   | "changed";
@@ -23,10 +25,12 @@ export function refusedBeforeStage(r: ReadRecord): boolean {
   return r.state.kind === "ended" && r.state.exit.wrapperRefused !== undefined;
 }
 
-/** The wrapper refusals that park or hold the account (`rate-limited`, `unauthorized`): the account's wall answers them, so they spend no attempt. */
+/** An account wall answers these wrapper refusals, so they spend no attempt. */
 const PARKING: ReadonlySet<WrapperRefusal> = new Set([
   "rate-limited",
   "unauthorized",
+  "credential-command",
+  "credential-rate-limited",
 ]);
 
 /**

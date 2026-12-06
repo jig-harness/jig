@@ -12,18 +12,31 @@ export interface PickupReads {
   set(key: string, value: unknown): void;
 }
 
-/** Cache failures cost a fresh read; they never authorize a launch. */
+/**
+ * Cache failures cost a fresh read; they never authorize a launch. `read` and
+ * `keep` are for state whose caller must hear of a failure: they throw it.
+ */
 export const pickupReads: PickupReads & {
+  read<T>(key: string): T | null;
+  keep(key: string, value: unknown): void;
   /** Drop retired keys within an ASCII prefix from a complete population read. */
   prune(prefix: string, liveKeys: readonly string[]): void;
 } = {
+  read<T>(key: string): T | null {
+    const row = stateDb()
+      .query("SELECT value FROM pickup_reads WHERE key = ?")
+      .get(key) as { value: string } | null;
+    const parsed: unknown = row === null ? null : JSON.parse(row.value);
+    return parsed as T | null;
+  },
+  keep(key, value) {
+    stateDb()
+      .query("INSERT OR REPLACE INTO pickup_reads (key,value) VALUES (?,?)")
+      .run(key, JSON.stringify(value));
+  },
   get<T>(key: string): T | null {
     try {
-      const row = stateDb()
-        .query("SELECT value FROM pickup_reads WHERE key = ?")
-        .get(key) as { value: string } | null;
-      const parsed: unknown = row === null ? null : JSON.parse(row.value);
-      return parsed as T | null;
+      return pickupReads.read<T>(key);
     } catch (error) {
       swallow(error, "read pickup cache");
       return null;
@@ -31,9 +44,7 @@ export const pickupReads: PickupReads & {
   },
   set(key, value) {
     try {
-      stateDb()
-        .query("INSERT OR REPLACE INTO pickup_reads (key,value) VALUES (?,?)")
-        .run(key, JSON.stringify(value));
+      pickupReads.keep(key, value);
     } catch (error) {
       swallow(error, "write pickup cache");
     }

@@ -314,7 +314,8 @@ function removing(configDir: string): boolean {
     const age =
       currentMs() - statSync(join(configDir, REMOVING_MARKER)).mtimeMs;
     return age < 2 * REMOVALS_TIMEOUT_MS;
-  } catch {
+  } catch (error) {
+    swallow(error, "no removal marker was read");
     return false;
   }
 }

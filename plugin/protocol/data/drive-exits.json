@@ -378,11 +378,11 @@
       "driveStatusExit": null,
       "driveExit": 16,
       "endsDrive": true,
-      "meaning": "A pass hit an agent subscription's usage limit that does not reset soon. Re-arm after the reset, or from a session that bills another account. `drive.ts` also exits `16` when it refuses such a re-arm while the limit holds, from a session that bills the same account or one it cannot tell.",
-      "stop": "stopped on a usage limit",
+      "meaning": "A pass hit an agent subscription's usage limit that does not reset soon, its account's sign-in was refused, or a provider account ran out of credit. Re-arm after the reset, once the account is signed in again, or when the provider account's park lifts, or from a session that bills another account. `drive.ts` also exits `16` when it refuses such a re-arm while the wall holds, from a session that bills the same account or one it cannot tell.",
+      "stop": "stopped on a usage limit, or on the account's refused sign-in",
       "cause": "usage-limit",
       "nextOwner": "line",
-      "nextStep": "The line re-arms the drive after the limit resets, or on an account the limit does not hold."
+      "nextStep": "The line re-arms the drive after the limit resets, or on an account the limit does not hold; a refused sign-in is lifted by signing the account in again, and a parked provider account once its park lifts."
     },
     {
       "name": "PUSH_HELD",
@@ -497,6 +497,19 @@
       "cause": "tool-failed",
       "nextOwner": "line",
       "nextStep": "The line re-drives it once for this head; a second such stop on the head is a systematic read failure for a person."
+    },
+    {
+      "name": "PASS_PERMISSION_REQUIRED",
+      "kind": "driver-only",
+      "exit": 26,
+      "driveStatusExit": null,
+      "driveExit": 26,
+      "endsDrive": true,
+      "meaning": "A headless pass stopped because a tool requested input it could not answer. The stop names the account and tool and records the work it left so a re-arm can continue in the same tree.",
+      "stop": "stopped after a headless pass could not answer a tool permission",
+      "cause": "tool-failed",
+      "nextOwner": "line",
+      "nextStep": "Re-arm the drive in its existing worktree."
     }
   ]
 }

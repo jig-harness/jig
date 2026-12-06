@@ -104,6 +104,7 @@ export function accountsReading(
 ): AccountsReading {
   const open = table.filter(
     (s) =>
+      s.account.maxPerAccount > 0 &&
       s.wall === null &&
       !s.wallUnrecorded &&
       (s.weight === undefined || (s.weight.configured ?? 0) > 0) &&

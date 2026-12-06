@@ -55,7 +55,12 @@ import { maskCredentialShapes } from "../../shared/credentials.ts";
 import { ok } from "../../shared/outcome.ts";
 import { isTimeZone } from "../../shared/time.ts";
 import { accountName, slotsAndStages } from "./account-fields.ts";
+import {
+  isRelativeCommandPath,
+  RELATIVE_COMMAND,
+} from "./credential-command.ts";
 import { credentialEnvNames } from "./credential-env.ts";
+import { defaultRouteRefusal } from "./provider-default-route.ts";
 import { duration } from "./duration.ts";
 import type { MachineAccount } from "./machine-config.ts";
 import {
@@ -104,15 +109,33 @@ export function setProviderAdmissionHold(reason: string | null): () => void {
  * way.
  */
 export function providerHold(
-  account: Pick<MachineAccount, "provider">,
+  account: Pick<MachineAccount, "configDir" | "provider">,
 ): string | null {
   const provider = account.provider;
   if (provider === undefined) return null;
   const unrouted = unroutedProvider(provider.harness, provider.provider);
   if (unrouted !== null) return `configured, not admitted: ${unrouted}`;
-  return admissionHold === null
-    ? null
-    : `configured, not admitted: ${admissionHold}`;
+  if (admissionHold !== null)
+    return `configured, not admitted: ${admissionHold}`;
+  if (
+    provider.baseUrl !== null ||
+    DEFAULT_ENDPOINT_PROVIDER[provider.harness] !== provider.provider
+  )
+    return null;
+  const refusal = defaultRouteRefusal(
+    provider.harness,
+    account.configDir,
+    (value, setting) =>
+      endpointUrl(
+        value,
+        setting,
+        provider.provider,
+        provider.extraRouteHosts ?? [],
+      ).ok
+        ? null
+        : `${setting} does not name a permitted endpoint; use the provider's own host or one in provider_hosts.${provider.provider}`,
+  );
+  return refusal === null ? null : `configured, not admitted: ${refusal}`;
 }
 
 /**
@@ -147,6 +170,8 @@ export interface ProviderAccount {
   provider: string;
   /** Where the harness sends its requests; `null` for the program's own default. */
   baseUrl: string | null;
+  /** Extra machine-approved hosts for a route read from the account directory. */
+  extraRouteHosts?: readonly string[];
   /** The credential reference, never the credential. */
   credential: string;
   billing: Billing;
@@ -254,25 +279,31 @@ function isCredentialReference(reference: string): boolean {
   );
 }
 
+/** `credential_command`: its argument list, its first word a bare name or an absolute path; `null` when unset. */
+function credentialCommandOf(raw: unknown): Checked<string[] | null> {
+  if (raw === undefined || raw === null) return ok(null);
+  if (!Array.isArray(raw) || raw.length === 0)
+    return invalid(
+      "credential_command must be a nonempty list of arguments, run without a shell",
+    );
+  const words = each(raw, (word, i) =>
+    typeof word === "string" && word !== "" && !/[\0\r\n]/.test(word)
+      ? ok(word)
+      : invalid(`credential_command[${i}] must be a nonempty string`),
+  );
+  if (!words.ok) return words;
+  return isRelativeCommandPath(words.value[0] ?? "")
+    ? invalid(RELATIVE_COMMAND)
+    : words;
+}
+
 /** The `credential_command`, `credential_timeout`, `credential_env` and `provider_hosts` settings. */
 export function credentialSettings(
   top: Record<string, unknown>,
 ): Checked<CredentialSettings> {
-  const raw = top.credential_command;
-  let credentialCommand: string[] | null = null;
-  if (raw !== undefined && raw !== null) {
-    if (!Array.isArray(raw) || raw.length === 0)
-      return invalid(
-        "credential_command must be a nonempty list of arguments, run without a shell",
-      );
-    const words = each(raw, (word, i) =>
-      typeof word === "string" && word !== "" && !/[\0\r\n]/.test(word)
-        ? ok(word)
-        : invalid(`credential_command[${i}] must be a nonempty string`),
-    );
-    if (!words.ok) return words;
-    credentialCommand = words.value;
-  }
+  const command = credentialCommandOf(top.credential_command);
+  if (!command.ok) return command;
+  const credentialCommand = command.value;
   const timeout =
     top.credential_timeout === undefined || top.credential_timeout === null
       ? ok(DEFAULT_CREDENTIAL_TIMEOUT_MS)
@@ -417,6 +448,21 @@ function baseUrl(
         : `${where} is required for ${provider} on ${harness}: only ${own} is that harness's own default endpoint`,
     );
   }
+  return endpointUrl(
+    value,
+    where,
+    provider,
+    ownEntry(settings.providerHosts, provider),
+  );
+}
+
+/** The endpoint rule shared by explicit machine URLs and account settings. */
+function endpointUrl(
+  value: unknown,
+  where: string,
+  provider: string,
+  extraHosts: readonly string[],
+): Checked<string> {
   const raw = parseRawBaseUrl(value, where);
   if (!raw.ok) return raw;
   const url = new URL(raw.value);
@@ -426,7 +472,7 @@ function baseUrl(
   const host = url.hostname.toLowerCase();
   const allowed = [
     ...ownEntry(PROVIDER_PROFILE_HOSTS, provider),
-    ...ownEntry(settings.providerHosts, provider),
+    ...extraHosts,
   ];
   if (!allowed.includes(host))
     return invalid(
@@ -685,6 +731,7 @@ export function providerAccount(
   const served = slotsAndStages(value, where, name.value, maxPerAccount);
   if (!served.ok) return served;
   const provider = fields.value;
+  const extraRouteHosts = ownEntry(settings.providerHosts, provider.provider);
   return ok({
     name: name.value,
     vendor: HARNESS_VENDOR[provider.harness],
@@ -695,6 +742,11 @@ export function providerAccount(
       provider.baseUrl,
     ),
     ...served.value,
-    provider,
+    provider: {
+      ...provider,
+      ...(provider.baseUrl === null && extraRouteHosts.length > 0
+        ? { extraRouteHosts }
+        : {}),
+    },
   });
 }

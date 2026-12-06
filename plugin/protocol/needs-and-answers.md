@@ -197,7 +197,7 @@ human-in-the-loop registry) asks a person to decide.
 
 | Act | Meaning |
 | --- | --- |
-| `Merge` | Merge the pull request: only a person merges. |
+| `Merge` | Merge the pull request when it waits for a person. |
 | `Decide` | Choose among the options the decision frames. |
 | `Authorize` | Allow, or refuse, what only a person may allow; refusing is an option of the decision's own. |
 | `Reply` | Answer a person's review thread. |
@@ -247,6 +247,16 @@ keys below, with a fixed set of options, and carries out the option a
 person chooses once. Each set ends with `hold`, which does nothing and
 hides the need until its facts change. An answer naming **Leave it to me**,
 the name `hold` had before, still chooses it.
+
+To bring a hidden card back with its original decision, use
+`jig send <address> answer <key> --choose 'Bring this card back' --dry-run`.
+Run it on the dispatching host as the login that hid the card. The dry run
+identifies the hold and prints a command bound to the decision digest. Send
+that command to withdraw your hold on the next tick. The card stays hidden
+if another person still has a hold answer. To act on the decision directly,
+choose one of its original options in the same way.
+`jig ask <address>` shows the hidden card and its commands. The dashboard's
+hidden-card list offers the same dry runs.
 
 <!-- protocol:generated source=plugin/shared/decisions/station.ts#STATION_KEYS -->
 

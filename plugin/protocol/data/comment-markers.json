@@ -105,7 +105,7 @@
       "version": 1,
       "key": "^rearm$",
       "writtenBy": "Jig",
-      "meaning": "Binds the rearm label to the ledger comment and generation that a person asked to restart. The newest trusted record for the label takes precedence, and a withdrawal ends the request."
+      "meaning": "Binds the rearm label to a stopped ledger's comment and generation or to the head of an initial arm. The newest trusted record for the label takes precedence, and a withdrawal ends the request."
     },
     {
       "kind": "active",
@@ -118,7 +118,7 @@
       "version": 1,
       "key": "^rearm$",
       "writtenBy": "Jig",
-      "meaning": "Binds the rearm label to the ledger comment and generation that a person asked to restart. The newest trusted record for the label takes precedence, and a withdrawal ends the request."
+      "meaning": "Binds the rearm label to a stopped ledger's comment and generation or to the head of an initial arm. The newest trusted record for the label takes precedence, and a withdrawal ends the request."
     },
     {
       "kind": "active",
@@ -145,6 +145,19 @@
       "key": "^[1-9]\\d*$",
       "writtenBy": "Jig",
       "meaning": "The drive's resumable state, mirrored onto the pull request at each round boundary, park and takeover: who drives it, its round, what is parked and how the drive stands, so a drive started in another clone or on another machine resumes where the last one left off. Only a driver writes it; of two ledgers the earliest trusted comment is the ledger."
+    },
+    {
+      "kind": "active",
+      "name": "delegated-merge",
+      "part": "marker",
+      "marker": "jig-delegated-merge",
+      "fieldType": null,
+      "fieldRequired": null,
+      "medium": "forge",
+      "version": 0,
+      "key": null,
+      "writtenBy": "Jig",
+      "meaning": "Records the class, head, passing checks and convergence certificate of a delegated merge. A retry recognizes the comment by head and author."
     },
     {
       "kind": "active",
@@ -4562,6 +4575,7 @@
                 }
               ]
             },
+            "armHead": true,
             "requestId": true,
             "reason": true,
             "needsPerson": true,

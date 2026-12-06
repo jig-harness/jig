@@ -56,6 +56,7 @@ import {
 } from "../../shared/outbound/failure.ts";
 import { ghRunFailure } from "../../shared/outbound/github.ts";
 import type { MergedPr, RepoTarget } from "./types.ts";
+import { mergedRange, mergedWithin } from "./merged-range.ts";
 import { currentMs, parseMs } from "../../shared/time.ts";
 import {
   ended,
@@ -610,10 +611,14 @@ export async function branchHead(
 export async function pullRequestLabels(
   slug: string,
   pr: number,
+  timeoutSec?: number,
 ): Promise<Outcome<string[], "unreadable">> {
   const out = await ghJson(
     ["pr", "view", String(pr), "--repo", slug, "--json", "labels"],
     "the pull request view",
+    undefined,
+    timeoutSec,
+    slug,
   );
   if (!out.ok) return out;
   return labelNames(field(out.value, "labels"), `PR #${pr}`);
@@ -641,16 +646,16 @@ export async function pullRequestHead(
     : failed("unreadable", `PR #${pr}'s head did not read`);
 }
 
-/** Every pull request merged at or after `since` (ISO 8601). */
+/** Every pull request merged at or after `since` (ISO 8601), and before `until` where given: the search then names both moments, and the times are filtered exactly. */
 export async function mergedSince(
   slug: string,
   since: string,
   read = NO_LABELS,
+  until?: string,
 ): Promise<Outcome<MergedPr[], "unreadable">> {
-  const day = since.slice(0, 10);
   const listing = await listPrs(
     slug,
-    ["merged", "--search", `merged:>=${day}`],
+    ["merged", "--search", `merged:${mergedRange(since, until)}`],
     read,
   );
   if (!listing.ok) return listing;
@@ -661,7 +666,7 @@ export async function mergedSince(
         `merged pull request #${p.number} has no valid merge time`,
       );
   const merged = listed
-    .filter((p) => parseMs(p.mergedAt as string) >= parseMs(since))
+    .filter((p) => mergedWithin(p.mergedAt as string, since, until))
     .map((p) => ({
       number: p.number,
       url: p.url,
@@ -691,19 +696,20 @@ export function closedWithLabel(
   );
 }
 
-/** A pull request’s state and labels, checked together before a request is retired. */
+type PullState = "OPEN" | "CLOSED" | "MERGED";
+
+/** A pull request’s state, labels, and head, checked together before a request is retired. */
 export async function pullStateLabels(
   slug: string,
   pr: number,
   timeoutSec?: number,
+  includeHead = false,
 ): Promise<
-  Outcome<
-    { state: "OPEN" | "CLOSED" | "MERGED"; labels: string[] },
-    "unreadable"
-  >
+  Outcome<{ state: PullState; labels: string[]; head?: string }, "unreadable">
 > {
+  const fields = includeHead ? "state,labels,headRefOid" : "state,labels";
   const view = await ghJson(
-    ["pr", "view", String(pr), "--repo", slug, "--json", "state,labels"],
+    ["pr", "view", String(pr), "--repo", slug, "--json", fields],
     "the pull request view",
     undefined,
     timeoutSec,
@@ -713,7 +719,14 @@ export async function pullStateLabels(
   if (state !== "OPEN" && state !== "CLOSED" && state !== "MERGED")
     return unreadable(`PR #${pr} has an unknown state`);
   const labels = labelNames(field(view.value, "labels"), `PR #${pr}`);
-  return labels.ok ? ok({ state, labels: labels.value }) : labels;
+  const head = field(view.value, "headRefOid");
+  return labels.ok
+    ? ok({
+        state,
+        labels: labels.value,
+        ...(typeof head === "string" ? { head } : {}),
+      })
+    : labels;
 }
 
 /** One page of a pull request's review threads: whether each is resolved. */
@@ -934,6 +947,7 @@ const LABEL_EXISTS = /label with name ".*" already exists/;
 export async function createLabel(
   slug: string,
   label: { name: string; color: string; description: string },
+  timeoutSec?: number,
 ): Promise<Outcome<void, "refused" | "exists">> {
   const created = await gh(
     [
@@ -948,6 +962,9 @@ export async function createLabel(
       label.description,
     ],
     "refused",
+    undefined,
+    timeoutSec,
+    slug,
   );
   if (created.ok) return ok(undefined);
   return LABEL_EXISTS.test(created.failure.reason)

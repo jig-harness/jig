@@ -60,6 +60,7 @@ import {
   mergeLine,
   readBy,
   withLastSlugs,
+  withoutUnreadParts,
 } from "./line-merge.ts";
 import { hostTimeZone } from "./host-time.ts";
 import { keepTrackerPart } from "./line-keyless.ts";
@@ -105,6 +106,8 @@ export function lineInputOf(
   drives: DrivenPr[],
   forge: {
     ok?: boolean;
+    openReadable?: boolean;
+    disputed?: ReadonlySet<number>;
     open: ReadonlyArray<{ number: number; url: string; title: string }>;
     merged: ReadonlyArray<{ number: number; url: string; title: string }>;
     linkTexts?: PrLinkText[];
@@ -120,9 +123,15 @@ export function lineInputOf(
   repo: { slug: string; branchPattern: string } | null = null,
 ): RepoLineInput {
   const { keys, adapter } = tracked;
+  const open = forge.open.map((p) => p.number);
   return {
     drives,
-    open: forge.ok === false ? null : forge.open.map((p) => p.number),
+    open: forge.ok === false ? null : open,
+    ...(forge.ok === false && forge.openReadable === true
+      ? { openBeforeForgeFailure: open }
+      : {}),
+    ...(forge.disputed === undefined ? {} : { disputedDrives: forge.disputed }),
+    claimsUnread: tracked.claimed === null,
     known: [
       ...[...forge.open, ...forge.merged].map((p) => ({
         target: `PR #${p.number}`,
@@ -412,9 +421,54 @@ function addTickLocked(receipt: TickReceipt, sweep: boolean): Outcome<void> {
   );
 }
 
-/** The line with the host's load the tick read, when it read one. */
-function withLoad(line: LineSnapshot, receipt: TickReceipt): LineSnapshot {
-  return receipt.load === undefined ? line : { ...line, load: receipt.load };
+/** Explain the local settings that shaped this tick's reported decisions. */
+function withSettingReasons(
+  line: LineSnapshot,
+  receipt: TickReceipt,
+  machine: MachineConfig,
+): LineSnapshot {
+  const priorities = line.localSources?.["priorities.enforce"];
+  const withPriorities =
+    priorities === undefined
+      ? line
+      : {
+          ...line,
+          prioritiesEnforceReason: `priorities.enforce from ${priorities}`,
+        };
+  const load = receipt.load;
+  if (load === undefined) return withPriorities;
+  const localSources = { ...withPriorities.localSources };
+  for (const key of ["load.enforce", "load.load_per_core"])
+    delete localSources[key];
+  for (const [key, source] of Object.entries(machine.localSources ?? {}))
+    if (key === "load.enforce" || key === "load.load_per_core")
+      localSources[key] = source;
+  const { localSources: _previousSources, ...withoutPreviousSources } =
+    withPriorities;
+  // A partial tick can keep the earlier machine snapshot and still report its own load.
+  const threshold = machine.localSources?.["load.load_per_core"];
+  const enforce = machine.localSources?.["load.enforce"];
+  return {
+    ...withoutPreviousSources,
+    ...(Object.keys(localSources).length === 0 ? {} : { localSources }),
+    load: {
+      ...load,
+      ...(enforce === undefined
+        ? {}
+        : { enforceReason: `load.enforce from ${enforce}` }),
+      gauges:
+        threshold === undefined
+          ? load.gauges
+          : load.gauges.map((gauge) =>
+              gauge.gauge === "processors"
+                ? {
+                    ...gauge,
+                    line: `${gauge.line} (load.load_per_core from ${threshold})`,
+                  }
+                : gauge,
+            ),
+    },
+  };
 }
 
 /** Keep a partial or failed tick in history, preserving the last complete snapshot. */
@@ -438,7 +492,8 @@ export function recordTickHealth(
  * Write the line of a finished tick from the machine file. A tick that read
  * every repository replaces the line. One that read only some replaces their
  * part of the line and keeps every other repository's from the line before
- * (`line-merge.ts`); it also writes the machine's part (the accounts, the
+ * (`line-merge.ts`), among them one whose report brought nothing, whose
+ * part the line's first write holds none of; it also writes the machine's part (the accounts, the
  * line's own tick, the receipt beside it) when the timer asked it for every
  * repository and another tick held the rest, and leaves that part as it was
  * when a wake-up asked it for a few. One that read none of them, and was
@@ -608,11 +663,12 @@ function writeKept(
         ...creditNeeds(machine.accounts),
       );
       // Even a whole tick merges: another tick may have written a newer part since this one read.
+      // A first write leaves the part of a report that brought nothing out: there is no earlier part to keep.
       // A tracker the tick had no credential for leaves its repositories' tracker part as last read with one.
       const line = keepTrackerPart(
         withLastSlugs(
           before === null
-            ? fresh
+            ? withoutUnreadParts(fresh)
             : mergeLine(
                 before,
                 fresh,
@@ -654,7 +710,7 @@ function writeKept(
         before ?? {},
       );
       writeWithParks(
-        withLoad({ ...line, ticks }, receipt),
+        withSettingReasons({ ...line, ticks }, receipt, machine),
         parked,
         receiptText ?? receiptJson(receipt),
         before?.needs ?? null,

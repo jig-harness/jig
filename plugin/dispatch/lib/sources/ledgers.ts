@@ -137,12 +137,12 @@ import { forgeLimitStopClass } from "../forge-limit-redrive.ts";
 import { type DriverPresence, driverPresence } from "./silent-driver.ts";
 import { type Adoption, type Author, idleForAdoption } from "../adopt.ts";
 import type { PickupArms } from "../pickup-arms.ts";
-import { unarmed } from "./ledger-arming.ts";
+import { noLedger, rearmRequest } from "./ledger-arming.ts";
 import { type Admit, type BaseHead, baseHeads, classed } from "./base-heads.ts";
 export type { Admit } from "./base-heads.ts";
 import { ended, passedBefore, type TickBound } from "./bounded.ts";
-import { commandLabel, hasCommand, type LabelConfig } from "../labels.ts";
-import { classifyRearm, rearmBinding } from "../rearm-binding.ts";
+import type { LabelConfig } from "../labels.ts";
+import { classifyRearm } from "../rearm-binding.ts";
 import type { Listing } from "../tick-comments.ts";
 import { minutesBetween } from "../text.ts";
 import {
@@ -152,11 +152,7 @@ import {
 } from "./park-reading.ts";
 import { failedRead } from "./ledger-read-failure.ts";
 import { ledgerParks } from "../park-events.ts";
-import {
-  observedParkReceipts,
-  rearmStopOf,
-  type RearmStop,
-} from "./ledger-helpers.ts";
+import { observedParkReceipts, rearmStopOf } from "./ledger-helpers.ts";
 import { readFailureOf } from "../read-failures.ts";
 import {
   listComments,
@@ -375,6 +371,13 @@ const MECHANICAL_STOPS: ReadonlyMap<
     },
   ],
   [
+    DRIVE_EXIT.PASS_PERMISSION_REQUIRED,
+    {
+      kind: "permission-required",
+      words: "a headless pass could not answer a tool permission",
+    },
+  ],
+  [
     DRIVE_EXIT.CI_INFRA_PERSISTED,
     {
       kind: "ci-infra",
@@ -471,7 +474,9 @@ const EXIT_WHY: Record<number, (ledger: Ledger) => string> = {
   [DRIVE_EXIT.MAILBOX_PAUSE_TIMEOUT]: () =>
     `stopped ${DRIVE_EXIT.MAILBOX_PAUSE_TIMEOUT} (a mailbox pause): a person's stop is never re-armed`,
   [DRIVE_EXIT.QUOTA_PARKED]: (ledger) =>
-    `stopped ${DRIVE_EXIT.QUOTA_PARKED} (quota-parked; wall resets ${ledger.quotaPark?.resetAt ?? "at an unknown time"}): re-arm on an account other than the wall's, or after the reset`,
+    ledger.quotaPark?.window === "unauthorized"
+      ? `stopped ${DRIVE_EXIT.QUOTA_PARKED} (parked on its account's refused sign-in): re-arm on another account, or once that account is signed in again`
+      : `stopped ${DRIVE_EXIT.QUOTA_PARKED} (quota-parked; wall resets ${ledger.quotaPark?.resetAt ?? "at an unknown time"}): re-arm on an account other than the wall's, or after the reset`,
   [DRIVE_EXIT.NOT_SETTLED]: () =>
     `stopped ${DRIVE_EXIT.NOT_SETTLED} (not judgeable yet): re-arm on any account`,
   [DRIVE_EXIT.SINGLE_INSTANCE_LOCK]: () =>
@@ -747,55 +752,6 @@ async function factsOf(
   return readsBaseHead(ledger, facts.mergeable)
     ? { ...facts, base: await r.baseHead(pr.baseRefName) }
     : facts;
-}
-
-/** Evidence from a person's explicit request, where its label remains. */
-function rearmRequest(
-  pr: OpenPr,
-  r: Reading,
-  comments: readonly unknown[],
-  stop: RearmStop | null,
-): Evidence {
-  if (
-    r.labels === null ||
-    (stop === null && !hasCommand(r.labels, pr.labels, "rearm"))
-  )
-    return {};
-  const request = rearmBinding(
-    { repo: r.slug, number: pr.number },
-    r.login,
-    comments,
-    commandLabel(r.labels, "rearm"),
-    stop,
-  );
-  if (hasCommand(r.labels, pr.labels, "rearm")) return request;
-  return typeof request.rearmFailure === "string"
-    ? {
-        rearmFailure: request.rearmFailure,
-        rearmRequestId: request.rearmRequestId ?? null,
-      }
-    : {};
-}
-
-/** A vanished ledger leaves a lapsed request, which the tick still retires. */
-function noLedger(
-  pr: OpenPr,
-  base: Omit<DrivenPr, "class" | "why" | "evidence">,
-  r: Reading,
-  comments: readonly unknown[],
-): DrivenPr | null {
-  const drive = unarmed(pr, base, r);
-  const request = rearmRequest(pr, r, comments, null);
-  if (drive !== null)
-    return { ...drive, evidence: { ...drive.evidence, ...request } };
-  return typeof request.rearmExpired === "string"
-    ? {
-        ...base,
-        class: "unplaced",
-        why: request.rearmExpired,
-        evidence: request,
-      }
-    : null;
 }
 
 /** What a silent ledger's evidence adds: whether this host shows its driver gone, and what it showed. */

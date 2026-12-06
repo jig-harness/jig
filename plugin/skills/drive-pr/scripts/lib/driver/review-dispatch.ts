@@ -27,7 +27,11 @@ import {
   pendingPassStart,
 } from "./pending-background.ts";
 
-import { runRoundPass, withPassRound } from "./pass-round.ts";
+import {
+  type RoundPassResult,
+  runRoundPass,
+  withPassRound,
+} from "./pass-round.ts";
 
 import { run, tsArgv, helperTimeoutSeconds } from "./../proc.ts";
 
@@ -224,7 +228,7 @@ export async function dispatchReviewPass(
   | number
   | "continue"
   | {
-      passRes: Awaited<ReturnType<typeof run>>;
+      passRes: RoundPassResult;
       passHandle: RunHandle | null;
       passStartTicks: number | undefined;
     }

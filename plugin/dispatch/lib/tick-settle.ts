@@ -22,7 +22,9 @@
  * waiting does not fail the tick while it is under its threshold
  * (`read-failures.ts`): a rate limit before its reset is neither counted
  * nor cleared, and any other such class fails the tick only once its row
- * reaches `failures.notify_after`.
+ * reaches `failures.notify_after`. When every repository read was refused,
+ * the tick exits 1 instead; a pre-reset rate limit behind that exit leaves
+ * the tick's own row unchanged too.
  */
 import { resolve } from "node:path";
 import { swallow } from "../../shared/errors.ts";
@@ -64,6 +66,7 @@ import { currentMs, isoFromMs } from "../../shared/time.ts";
 import { answeredByAbsence } from "./absence.ts";
 import { repoFailure, tickFailure } from "./tick-failure.ts";
 import { noCredentialExit } from "./no-credential.ts";
+import { readRefused } from "./tick-health.ts";
 
 /** Whether the tick's exit is the missing tracker credential's, with nothing else failed. */
 const keyless = (receipt: TickReceipt): boolean =>
@@ -352,11 +355,13 @@ function dropUnlisted(
  * itself, with `--apply` and a machine file, once its exit is decided; then
  * put the ledger's rows that back off or are notified on the receipt. A
  * write the database refuses is said on the receipt and leaves the exit as
- * it is.
+ * it is. `allRefusedExit` marks an unhealthy exit caused solely by every
+ * repository read being refused, not another failure beside that refusal.
  */
 export function settleFailures(
   receipt: TickReceipt,
   context: TickContext,
+  allRefusedExit = false,
 ): void {
   const { options } = context;
   const machine = options.machine;
@@ -390,12 +395,31 @@ export function settleFailures(
           toldAtOnce(r),
         );
     }
-    const pending = settleTick(receipt, context, root, nowMs, false);
+    const pending = settleTick(
+      receipt,
+      context,
+      root,
+      nowMs,
+      false,
+      allRefusedExit,
+    );
     dropUnlisted(machine, receipt, root);
     reportFailures(receipt, root, settings, nowMs, pending);
   } catch (error) {
     receipt.failuresUnwritten = failureText(error);
   }
+}
+
+/** Whether every refused read is an expected wait for a rate limit's reset. */
+function onlyPreResetRefusals(receipt: TickReceipt, nowMs: number): boolean {
+  return (
+    receipt.repos.length > 0 &&
+    receipt.repos.every((r) => {
+      if (!readRefused(r)) return false;
+      const waiting = waitingFailures(r);
+      return waiting !== null && onlyRateLimited(waiting, nowMs);
+    })
+  );
 }
 
 /**
@@ -404,7 +428,9 @@ export function settleFailures(
  * at once, its reason naming what is missing. At 0 it is
  * cleared only once `final`: before the dashboard's line is written the
  * exit may still become 1, and a streak cleared and begun again would hide
- * a failure that never stops. The key of the row left pending, or `null`.
+ * a failure that never stops. An exit caused solely by all-refused reads
+ * waits out a pre-reset rate limit without counting or clearing this row.
+ * The key of the row left pending, or `null`.
  */
 function settleTick(
   receipt: TickReceipt,
@@ -412,6 +438,7 @@ function settleTick(
   root: string,
   nowMs: number,
   final: boolean,
+  allRefusedExit = false,
 ): string | null {
   const machine = context.options.machine as MachineConfig;
   const scope = tickScope(receipt, context.options.repos);
@@ -420,10 +447,17 @@ function settleTick(
     return scope.key;
   }
   context.tickSettledExit = receipt.exitStatus;
+  const expectedQuotaWait =
+    allRefusedExit &&
+    receipt.exitStatus === 1 &&
+    onlyPreResetRefusals(receipt, nowMs);
   if (receipt.exitStatus === 0) {
     clearFailure("", scope.key, root);
     quietWakeUps(receipt, scope.key, root, nowMs);
-  } else if (receipt.exitStatus === 1 || keyless(receipt))
+  } else if (
+    (receipt.exitStatus === 1 || keyless(receipt)) &&
+    !expectedQuotaWait
+  )
     recordFailure(
       { repo: "", ...scope, kind: "tick" },
       tickFailure(receipt),

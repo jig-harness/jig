@@ -33,7 +33,12 @@ import {
   type ProviderRefusal,
 } from "../outbound/provider-refusal.ts";
 import { currentMs } from "../time.ts";
-import type { HarnessUsage, NotSupplied, StopClass } from "./port.ts";
+import type {
+  HarnessUsage,
+  NotSupplied,
+  PermissionRequestScanner,
+  StopClass,
+} from "./port.ts";
 
 type Event = Record<string, unknown>;
 
@@ -427,6 +432,192 @@ const CLASS_OF_REFUSAL = {
   unauthorized: "auth",
 } as const satisfies Record<string, StopClass>;
 
+// OpenCode 2.4.4 reports input cancellation as a generic error. Match its
+// message prefix and leave unrecognized errors to the generic classifier.
+// Only report known tool titles because request titles can contain arbitrary text.
+const INPUT_REQUEST = "Cancelled a request for input this run cannot answer: ";
+const KNOWN_INPUT_REQUESTS = new Set(["Web Search", "Web Fetch", "Question"]);
+
+/** The tool an error event's type and message name, or `null` for any other event. */
+function permissionTool(type: unknown, message: unknown): string | null {
+  if (type !== "error" || typeof message !== "string") return null;
+  if (!message.startsWith(INPUT_REQUEST)) return null;
+  const tool = message.slice(INPUT_REQUEST.length);
+  return KNOWN_INPUT_REQUESTS.has(tool) ? tool : "an OpenCode tool";
+}
+
+function openCodePermissionRequestIn(output: string): string | null {
+  for (const event of events(output)) {
+    const tool = permissionTool(event.type, mapping(event.error)?.message);
+    if (tool !== null) return tool;
+  }
+  return null;
+}
+
+/** How much of one event field the scanner retains; the prefix and a tool title are far shorter. */
+const SCAN_FIELD_CHARS = 1024;
+
+interface ScanFrame {
+  object: boolean;
+  key: string | null;
+  error: boolean;
+}
+
+interface ScanState {
+  frames: ScanFrame[];
+  type: string | null;
+  message: string | null;
+  found: string | null;
+  inString: boolean;
+  escaped: boolean;
+  isKey: boolean;
+  expectKey: boolean;
+  field: string;
+}
+
+function freshScan(): ScanState {
+  return {
+    frames: [],
+    type: null,
+    message: null,
+    found: null,
+    inString: false,
+    escaped: false,
+    isKey: false,
+    expectKey: false,
+    field: "",
+  };
+}
+
+function scanTop(state: ScanState): ScanFrame | undefined {
+  return state.frames[state.frames.length - 1];
+}
+
+function resetScanLine(state: ScanState): void {
+  state.frames = [];
+  state.type = null;
+  state.message = null;
+  state.inString = false;
+  state.escaped = false;
+  state.isKey = false;
+  state.expectKey = false;
+  state.field = "";
+}
+
+function appendScanField(state: ScanState, character: string): void {
+  if (state.field.length < SCAN_FIELD_CHARS) state.field += character;
+}
+
+function finishScanString(state: ScanState): void {
+  const value = state.field;
+  state.field = "";
+  if (state.isKey) {
+    const frame = scanTop(state);
+    if (frame !== undefined) frame.key = value;
+    state.isKey = false;
+    state.expectKey = false;
+    return;
+  }
+  if (state.frames.length === 1 && scanTop(state)?.key === "type")
+    state.type = value;
+  else if (
+    state.frames.length === 2 &&
+    scanTop(state)?.error === true &&
+    scanTop(state)?.key === "message"
+  )
+    state.message = value;
+  const tool = permissionTool(state.type, state.message);
+  if (tool !== null) state.found = tool;
+}
+
+function scanStringCharacter(state: ScanState, character: string): void {
+  if (state.escaped) {
+    state.escaped = false;
+    appendScanField(state, character);
+    return;
+  }
+  if (character === "\\") {
+    state.escaped = true;
+    return;
+  }
+  if (character === '"') {
+    state.inString = false;
+    finishScanString(state);
+    return;
+  }
+  appendScanField(state, character);
+}
+
+function openScanString(state: ScanState): void {
+  state.inString = true;
+  state.escaped = false;
+  state.field = "";
+  state.isKey = scanTop(state)?.object === true && state.expectKey;
+}
+
+function openScanObject(state: ScanState): void {
+  const parent = scanTop(state);
+  state.frames.push({
+    object: true,
+    key: null,
+    error: state.frames.length === 1 && parent?.key === "error",
+  });
+  state.expectKey = true;
+}
+
+function readScanCharacter(state: ScanState, character: string): void {
+  if (state.inString) {
+    scanStringCharacter(state, character);
+    return;
+  }
+  if (character === "\n") {
+    resetScanLine(state);
+    return;
+  }
+  if (character === '"') {
+    openScanString(state);
+    return;
+  }
+  if (character === "{") {
+    openScanObject(state);
+    return;
+  }
+  if (character === "[") {
+    state.frames.push({ object: false, key: null, error: false });
+    state.expectKey = false;
+    return;
+  }
+  if (character === "}" || character === "]") {
+    state.frames.pop();
+    return;
+  }
+  if (character === ",") {
+    if (scanTop(state)?.object === true) state.expectKey = true;
+    return;
+  }
+  if (character === ":") state.expectKey = false;
+}
+
+/**
+ * A bounded streaming reader for the permission request in a pass's printed
+ * events. OpenCode writes one JSON object per line, and an error event can
+ * carry a large field (a response body, a long title), so this scans the object
+ * as it arrives instead of retaining the line: it keeps only the top-level
+ * `type` and the `error.message` string, each capped, plus the key path it
+ * needs to find them.
+ */
+export function openCodePermissionRequestScanner(): PermissionRequestScanner {
+  const state = freshScan();
+  return {
+    write(piece) {
+      for (const character of piece) readScanCharacter(state, character);
+    },
+    request() {
+      return state.found;
+    },
+  };
+}
+
 /**
  * An exit and the pass's printed events as a failure class: `ok` for exit
  * 0, `timeout` for a pass a signal stopped (the deadline's kill), the
@@ -440,5 +631,10 @@ export function openCodeStop(
   if (code === 0) return ok("ok");
   if (code === null) return ok("timeout");
   const refusal = classifyProviderRefusal(output, 0);
-  return ok(refusal === null ? "failure" : CLASS_OF_REFUSAL[refusal.class]);
+  if (refusal !== null) return ok(CLASS_OF_REFUSAL[refusal.class]);
+  return ok(
+    openCodePermissionRequestIn(output) === null
+      ? "failure"
+      : "permission-required",
+  );
 }

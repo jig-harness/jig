@@ -1,0 +1,451 @@
+/**
+ * The hub for an enrolled tick's tests: a local server that signs its
+ * answers as a real hub does (`signedHub`), and the copy a hub would hold of
+ * a world's fake forge (`heldCopy`), built from the same files the world's
+ * `gh` answers from (fixtures.ts): its open and merged pull requests as the
+ * listing gives them (the merges with the closed-work retention's start
+ * their listing covers), each one's comments as their listing gives them,
+ * its unresolved review threads (`threads-<pr>`). The copy holds each as
+ * GitHub's REST resources give it (`plugin/hub/core/world-facts.ts`), so a
+ * tick through the hub takes apart the same facts as a direct one.
+ */
+import { createHash, generateKeyPairSync, sign } from "node:crypto";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts";
+import { packHostRead } from "../../hub/core/host-read-size.ts";
+import { CLOSED_WORK_MS } from "../../shared/closed-work.ts";
+import { currentMs, parseMs } from "../../shared/time.ts";
+import {
+  KEY_HEADER,
+  NONCE_HEADER,
+  SIGNATURE_HEADER,
+  signedBody,
+} from "../../hub/core/host-wire.ts";
+import { writeHubCredentials } from "../../hub/host/credentials.ts";
+import { SLUG, type World } from "./fixtures.ts";
+import { dispatchState } from "./launch-fixtures.ts";
+
+/**
+ * Commit `yaml` as the checkout's `.config/jig.yaml` and push it to the
+ * origin's default branch (the world's origin, `withOrigin`), so the clone's
+ * fetched default branch holds what the forge's does; and name the forge's
+ * repository the checkout is, as `gh repo set-default` records it (the
+ * world's Git names its remote by the forge's URL, fixtures.ts).
+ */
+export function publishConfig(w: World, yaml: string): void {
+  const git = (...args: string[]) =>
+    expectSpawnExit(
+      Bun.spawnSync(["git", "-C", w.repo, ...args], {
+        env: w.env,
+        stdout: "pipe",
+        stderr: "pipe",
+      }),
+      0,
+      `git ${args.join(" ")}`,
+    );
+  mkdirSync(join(w.repo, ".config"), { recursive: true });
+  writeFileSync(join(w.repo, ".config", "jig.yaml"), yaml);
+  git("add", ".config/jig.yaml");
+  git(
+    "-c",
+    "user.name=Fixture",
+    "-c",
+    "user.email=fixture@example.com",
+    "commit",
+    "-q",
+    "-m",
+    "configure dispatch",
+  );
+  git("push", "-q", "origin", "HEAD:main");
+  git("config", "remote.origin.gh-resolved", SLUG);
+}
+
+/**
+ * Hold the fixture host's hub credentials for the hub at `url`, where the
+ * tick's dispatch state reads them, written as a host writes them
+ * (`writeHubCredentials`). The machine file that names the hub is each
+ * test's own: its accounts, stages and repositories are what the test
+ * enrolls.
+ */
+export function holdHubCredentials(
+  w: World,
+  url: string,
+  fingerprint: string,
+): void {
+  const held = writeHubCredentials(
+    {
+      host: "fictional-test-host",
+      credential: "h".repeat(43),
+      watchCredential: "w".repeat(43),
+      expiresAt: currentMs() + 60_000,
+      url,
+      fingerprint,
+    },
+    join(dispatchState(w), "hub", "credentials.json"),
+  );
+  if (!held.ok) throw new Error(held.failure.reason);
+}
+
+/** One target of the copy as `read` answers it. */
+export interface CopyTarget {
+  target: string;
+  kind: string;
+  open: boolean;
+  departed: false;
+  copiedAt: number;
+  confirmedAt: number;
+  facts: Record<string, unknown>;
+}
+
+/** The copy's targets: the repository's (`repo`) and each pull request's (`pull:<n>`). */
+export type Copy = Map<string, CopyTarget>;
+
+/** A pull request as the fixture's listing gives it. */
+interface Listed {
+  number: number;
+  url?: string;
+  title?: string;
+  body?: string;
+  headRefName?: string;
+  headRefOid?: string;
+  baseRefName?: string;
+  baseRefOid?: string;
+  createdAt?: string;
+  updatedAt?: string;
+  mergedAt?: string;
+  mergeable?: string;
+  isDraft?: boolean;
+  isCrossRepository?: boolean;
+  author?: { login: string; is_bot?: boolean };
+  labels?: Array<{ name: string }>;
+  statusCheckRollup?: Array<Record<string, unknown>>;
+  closingIssuesReferences?: {
+    pageInfo: { hasNextPage: boolean };
+    nodes: Array<{ number: number; repository: { nameWithOwner: string } }>;
+  };
+}
+
+/** A comment as the fixture's listing gives it. */
+interface Comment {
+  id: number;
+  body: string;
+  user?: { login: string };
+  author_association?: string;
+  created_at?: string;
+  updated_at?: string;
+  html_url?: string;
+}
+
+const held = (value: unknown, at: number) => ({
+  value,
+  version: at,
+  copiedAt: at,
+  confirmedAt: at,
+});
+
+const MERGEABLE: Record<string, boolean | null> = {
+  MERGEABLE: true,
+  CONFLICTING: false,
+  UNKNOWN: null,
+};
+
+/** A listed author's REST login: a bot's `app/name` as `name[bot]`. */
+const restLogin = (author: Listed["author"]) =>
+  author === undefined
+    ? undefined
+    : author.login.startsWith("app/")
+      ? `${author.login.slice("app/".length)}[bot]`
+      : author.login;
+
+/** A listed pull request's own facts as GitHub's REST resources give them. */
+function headerFacts(pr: Listed, head: string): Record<string, unknown> {
+  const merged = pr.mergedAt !== undefined;
+  const closing = pr.closingIssuesReferences;
+  return {
+    title: pr.title ?? "",
+    state: merged ? "closed" : "open",
+    head,
+    draft: pr.isDraft ?? false,
+    merged,
+    url: pr.url ?? null,
+    updatedAt: pr.updatedAt ?? null,
+    created: pr.createdAt ?? null,
+    body: pr.body ?? null,
+    author: restLogin(pr.author) ?? null,
+    baseRef: pr.baseRefName ?? null,
+    baseHead: pr.baseRefOid ?? null,
+    headRef: pr.headRefName ?? null,
+    headRepo: pr.isCrossRepository === true ? "someone/fork" : SLUG,
+    mergedAt: pr.mergedAt ?? null,
+    labels: (pr.labels ?? []).map((l) => l.name).sort(),
+    closing: {
+      refs: (closing?.nodes ?? []).map((n) => ({
+        number: n.number,
+        repository: n.repository.nameWithOwner,
+      })),
+      complete: closing?.pageInfo.hasNextPage !== true,
+    },
+    ...(pr.mergeable === undefined
+      ? {}
+      : { mergeable: MERGEABLE[pr.mergeable], mergeableHead: head }),
+  };
+}
+
+/** A listed comment as the copy keeps it. */
+const commentValue = (c: Comment) => ({
+  author: c.user?.login ?? null,
+  association: c.author_association ?? null,
+  body: c.body,
+  createdAt: c.created_at ?? null,
+  updatedAt: c.updated_at ?? null,
+  url: c.html_url ?? null,
+});
+
+/** A listed check, a run or a status, as the copy keeps it under its fact's name. */
+function checkEntry(
+  check: Record<string, unknown>,
+  index: number,
+  head: string,
+): [string, unknown] {
+  const lower = (value: unknown) =>
+    typeof value === "string" ? value.toLowerCase() : null;
+  return check.__typename === "StatusContext"
+    ? [
+        `status:${String(check.context)}`,
+        { state: lower(check.state), head, url: check.targetUrl ?? null },
+      ]
+    : [
+        `check:${index + 1}`,
+        {
+          name: check.name,
+          status: "completed",
+          conclusion: lower(check.conclusion),
+          head,
+          url: check.detailsUrl ?? null,
+          suite: "1",
+        },
+      ];
+}
+
+/** One pull request's facts as the copy holds them, confirmed at `at`. */
+function pullFacts(
+  pr: Listed,
+  comments: readonly Comment[],
+  threads: number,
+  at: number,
+): Record<string, unknown> {
+  const head = pr.headRefOid ?? "a".repeat(40);
+  const facts: Record<string, unknown> = {
+    ...headerFacts(pr, head),
+    commentsHeld: true,
+    threadInventory: "inventory",
+    ...Object.fromEntries(
+      comments.map((c) => [`comment:${c.id}`, commentValue(c)]),
+    ),
+    ...Object.fromEntries(
+      Array.from({ length: threads }, (_, i) => [
+        `thread:T${i}`,
+        { resolved: false },
+      ]),
+    ),
+    ...Object.fromEntries(
+      (pr.statusCheckRollup ?? []).map((check, i) =>
+        checkEntry(check, i, head),
+      ),
+    ),
+  };
+  return Object.fromEntries(
+    Object.entries(facts).map(([name, value]) => [name, held(value, at)]),
+  );
+}
+
+/** The copy a hub holds of `w`'s forge, every target confirmed at `at`. */
+export function heldCopy(w: World, at = currentMs()): Copy {
+  const file = (name: string) => join(w.dir, name);
+  const json = <T>(name: string, fallback: T): T =>
+    existsSync(file(name))
+      ? (JSON.parse(readFileSync(file(name), "utf8")) as T)
+      : fallback;
+  const comments = (pr: number) =>
+    json<Comment[]>(
+      `comments-${pr}.json`,
+      json<Comment[]>("comments.json", []),
+    );
+  const threads = (pr: number) =>
+    existsSync(file(`threads-${pr}`))
+      ? Number(readFileSync(file(`threads-${pr}`), "utf8"))
+      : 0;
+  const open = json<Listed[]>("prs-open.json", []);
+  const merged = json<Listed[]>("prs-merged.json", []);
+  const copy: Copy = new Map();
+  copy.set("repo", {
+    target: "repo",
+    kind: "repo",
+    open: false,
+    departed: false,
+    copiedAt: at,
+    confirmedAt: at,
+    facts: {
+      slug: held(SLUG, at),
+      defaultBranch: held("main", at),
+      openPulls: held(
+        open.map((p) => p.number).sort((a, b) => a - b),
+        at,
+      ),
+      openIssues: held([], at),
+      recentMerges: held(
+        merged
+          .filter((p) => parseMs(p.mergedAt ?? "") >= at - CLOSED_WORK_MS)
+          .map((p) => p.number)
+          .sort((a, b) => a - b),
+        at,
+      ),
+      // The listing covers every merge since the closed-work retention's
+      // start, which the hub's trimming would have removed before it.
+      mergesSince: held(at - CLOSED_WORK_MS, at),
+      recentMergeTimes: held(
+        Object.fromEntries(
+          merged
+            .filter((p) => parseMs(p.mergedAt ?? "") >= at - CLOSED_WORK_MS)
+            .map((p) => [String(p.number), parseMs(p.mergedAt ?? "")]),
+        ),
+        at,
+      ),
+    },
+  });
+  for (const pr of [...open, ...merged])
+    copy.set(`pull:${pr.number}`, {
+      target: `pull:${pr.number}`,
+      kind: "pull",
+      open: pr.mergedAt === undefined,
+      departed: false,
+      copiedAt: at,
+      confirmedAt: at,
+      facts: pullFacts(pr, comments(pr.number), threads(pr.number), at),
+    });
+  return copy;
+}
+
+type ReadTarget = { kind: string; repository: string; pull?: number };
+type Copies = Array<CopyTarget | null> | null;
+
+/** How a fake hub answers a read. Null for the whole call simulates a refusal. */
+export type ReadAnswer = (targets: ReadTarget[]) => Copies | Promise<Copies>;
+
+/** A `read` answered from `copy`. */
+export const fromCopy =
+  (copy: Copy) =>
+  (targets: ReadTarget[]): Copies =>
+    targets.map((t) =>
+      t.kind === "repo"
+        ? (copy.get("repo") ?? null)
+        : (copy.get(`pull:${t.pull}`) ?? null),
+    );
+
+/**
+ * A hub that signs its answers: `hello` serves reads for the fixture's
+ * repository, `read` answers as `answer` says (a failed call as a hub
+ * stopping would), `report` acknowledges. `requests` lists the paths it was
+ * called on, `reads` the targets of each `read` and `bounds` its
+ * `notOlderThan`.
+ */
+export function signedHub(
+  answer: ReadAnswer,
+  repositories = [SLUG],
+  report?: (page: unknown) => { status: number; body: unknown },
+) {
+  const identity = generateKeyPairSync("ed25519");
+  const key = identity.publicKey.export({ type: "spki", format: "der" });
+  const fingerprint = createHash("sha256").update(key).digest("hex");
+  const requests: string[] = [];
+  const reads: ReadTarget[][] = [];
+  const bounds: number[] = [];
+  const copyOnly: boolean[] = [];
+  const answerBytes: number[] = [];
+  const signed = (request: Request, status: number, body: string) => {
+    const nonce = request.headers.get(NONCE_HEADER) ?? "";
+    return new Response(body, {
+      status,
+      headers: {
+        [KEY_HEADER]: key.toString("base64url"),
+        [SIGNATURE_HEADER]: sign(
+          null,
+          Buffer.from(signedBody(nonce, status, body)),
+          identity.privateKey,
+        ).toString("base64url"),
+      },
+    });
+  };
+  const server = Bun.serve({
+    port: 0,
+    hostname: "127.0.0.1",
+    async fetch(request) {
+      const path = new URL(request.url).pathname;
+      requests.push(path);
+      if (path === "/v1/hello")
+        return signed(
+          request,
+          200,
+          JSON.stringify({
+            repositories,
+            capabilities: ["report-v1", "read-v1"],
+            knownIncarnation: false,
+            acknowledgement: 0,
+          }),
+        );
+      if (path === "/v1/read") {
+        const body = (await request.json()) as {
+          targets: ReadTarget[];
+          notOlderThan: number;
+          copyOnly?: boolean;
+        };
+        reads.push(body.targets);
+        bounds.push(body.notOlderThan);
+        copyOnly.push(body.copyOnly === true);
+        const targets = await answer(body.targets);
+        const wire = packHostRead(targets ?? []);
+        answerBytes.push(Buffer.byteLength(wire));
+        return targets === null
+          ? signed(
+              request,
+              503,
+              JSON.stringify({
+                error: { code: "unavailable", reason: "the hub is stopping" },
+              }),
+            )
+          : signed(request, 200, wire);
+      }
+      // A report is acknowledged up to its last record.
+      const page = (await request.json()) as {
+        records?: { revision: number }[];
+      };
+      if (report !== undefined) {
+        const reply = report(page);
+        return signed(
+          request,
+          reply.status,
+          typeof reply.body === "string"
+            ? reply.body
+            : JSON.stringify(reply.body),
+        );
+      }
+      return signed(
+        request,
+        200,
+        JSON.stringify({
+          acknowledgement: page.records?.at(-1)?.revision ?? 0,
+        }),
+      );
+    },
+  });
+  return {
+    server,
+    fingerprint,
+    requests,
+    reads,
+    bounds,
+    copyOnly,
+    answerBytes,
+  };
+}

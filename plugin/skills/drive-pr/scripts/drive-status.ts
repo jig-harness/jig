@@ -321,11 +321,11 @@ import { systemClock } from "../../../shared/clock.ts";
 import { forgeLimitHeld, limitLine, reportLimit } from "./lib/forge-limit.ts";
 import {
   pollDependencies,
-  pollFingerprint,
   readStatusPolling,
   StatusPollPacing,
 } from "./lib/status/poll-pacing.ts";
 import { boundedRealpath, limitedAtStart } from "./lib/status/pre-report.ts";
+import { openHubWait, waitBeforePoll } from "./lib/status/hub-wait.ts";
 
 const here = dirname(fileURLToPath(import.meta.url));
 
@@ -655,6 +655,7 @@ async function main(): Promise<number> {
       );
     }
   }
+  const hubWait = openHubWait(pollPacing, interval * 1000, owner, repo, pr);
   const deadline = currentMs() + timeout * 1000;
   let firstEvaluationDone = false;
   const ctx = {
@@ -1327,6 +1328,11 @@ async function main(): Promise<number> {
   let iterations = 0;
 
   for (;;) {
+    // The hub hold gates this iteration's forge work, so nothing leaves during it.
+    if (hubWait && !(await hubWait.beforeEvaluation(waitingCache, deadline)))
+      return stopForPollBudget(
+        "the hub retry hold extends past the poll budget",
+      );
     // The first evaluation is owed even if startup used the poll window.
     // Later iterations and their reconciliation work need time left.
     const spent = budgetLeftMs() <= 0;
@@ -1523,12 +1529,8 @@ async function main(): Promise<number> {
       }
     }
 
-    // Reconciliation can consume the rest of the poll window. Only the
-    // first evaluation can still start on its own per-call deadlines.
     if (iterations > 1 && budgetLeftMs() <= 0)
-      return stopForPollBudget(
-        "poll budget was spent before status evaluation",
-      );
+      return stopForPollBudget("poll budget spent before status evaluation");
 
     const code = await evaluate(ctx, report);
     firstEvaluationDone = true;
@@ -1747,14 +1749,7 @@ async function main(): Promise<number> {
         if (fits) console.error(`${report.state}: ${report.reason}; waiting`);
         if (
           !fits ||
-          !(await pollPacing.wait(
-            pollFingerprint(report),
-            deadline,
-            undefined,
-            report.state === "AWAITING_REVIEWER"
-              ? reviewerPollMaxSeconds() * 1000
-              : undefined,
-          ))
+          !(await waitBeforePoll(pollPacing, hubWait, report, deadline))
         ) {
           report.reason = `${report.reason} (gave up after ${timeout}s)`;
           await emit(4, false);

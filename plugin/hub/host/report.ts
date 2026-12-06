@@ -35,10 +35,13 @@ import {
 import { currentMs, isoFromMs, parseMs } from "../../shared/time.ts";
 import {
   DAY_MS,
+  DRIVE_POLLS_CAPABILITY,
+  DRIVE_POLLS_KIND,
   REPORT_BYTES as MAX_BYTES,
   REPORT_LIMIT as MAX_RECORDS,
   type ReportRecord,
 } from "../core/host-wire.ts";
+import { drivePollRecords } from "./drive-polls.ts";
 const MAX_PAGES = 10;
 const RETENTION_MS = 30 * DAY_MS;
 const OBSERVATION_DATABASE = "hub-report-observations.sqlite";
@@ -61,6 +64,8 @@ interface ReportHello {
   knownIncarnation: boolean;
   acknowledgement: number;
   repositories: readonly string[];
+  /** What the hub's `hello` answer said it accepts; a kind it does not name is never sent. */
+  capabilities?: readonly string[];
 }
 
 interface ReportState {
@@ -556,6 +561,16 @@ function stageReports(
       cutoff,
     ))
       remember(record);
+    // A hub that does not name the kind refuses any page carrying it, so
+    // the counts wait on this host until a hub that accepts them.
+    if (hello.capabilities?.includes(DRIVE_POLLS_CAPABILITY) === true) {
+      const polls = drivePollRecords(root, cutoff);
+      if (polls.ok) for (const record of polls.value) remember(record);
+      else swallow(polls.failure.cause, polls.failure.reason);
+    } else
+      outbox
+        .query("DELETE FROM report_records WHERE kind = ?")
+        .run(DRIVE_POLLS_KIND);
     outbox
       .query(`INSERT INTO report_state (id, incarnation, revision, acknowledgement, scope)
       VALUES (1, ?, ?, ?, ?) ON CONFLICT (id) DO UPDATE SET

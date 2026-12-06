@@ -313,7 +313,7 @@ function probeScript(): string {
 }
 
 /**
- * `run.ts tracker` in the account's pass environment and the repository's
+ * `run.ts tracker` in the account's bootstrap environment and the repository's
  * checkout, the configuration on its input, its answer the last line it
  * prints. A probe that runs out its time, exits otherwise or prints no
  * answer is an `unreachable` answer that says so: a client that hangs on
@@ -344,7 +344,7 @@ async function spawnTrackerProbe(
   };
   const env =
     processSettings === undefined
-      ? passEnvironment(process.env, selected, withheld)
+      ? passEnvironment(process.env, selected, withheld, "bootstrap")
       : processEnvironment(process.env, processSettings, selected);
   // AsyncLocalStorage does not cross the process boundary. This child opens
   // the tracker on behalf of the tick, so retain that tick's attribution.

@@ -53,6 +53,7 @@ const ACTS: Record<NeedCause, PersonAct> = {
   "epic-plan": "re-run the epic's planner or remove its plan",
   "tracker-unreachable": "authorize the account's tracker credential",
   "account-sign-in": "sign in to the account again",
+  "account-credential-command": "investigate the account's credential command",
   "account-startup": "investigate the account's startup failures",
   "account-credit": "add credit with the provider, then clear the park",
   "low-quota": "inspect the quota spending",
@@ -134,8 +135,16 @@ function shared(need: LineNeed): Omit<WaitingEntry, "address" | "questions"> {
 
 /** A need as an address, or the host target for a host-wide need. */
 function entryOf(need: LineNeed): WaitingEntry | null {
-  if (need.repo === HOST_NEED_REPO)
-    return { address: null, ...shared(need), questions: [] };
+  const host = need.repo === HOST_NEED_REPO;
+  const questions = [
+    ...(need.question ? [need.question] : []),
+    ...need.decisions.map((d) =>
+      !host && d.decision === undefined
+        ? (d.question ?? d.lines.join("\n"))
+        : d.lines.join("\n"),
+    ),
+  ].filter((q) => q.length > 0);
+  if (host) return { address: null, ...shared(need), questions };
   const station = stationOf(need);
   const key =
     station === "pickup"
@@ -147,14 +156,7 @@ function entryOf(need: LineNeed): WaitingEntry | null {
   return {
     address: formatAddress({ station, repo: need.repo, key }),
     ...shared(need),
-    questions: [
-      ...(need.question ? [need.question] : []),
-      ...need.decisions.map((d) =>
-        d.decision === undefined
-          ? (d.question ?? d.lines.join("\n"))
-          : d.lines.join("\n"),
-      ),
-    ].filter((q) => q.length > 0),
+    questions,
   };
 }
 

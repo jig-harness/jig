@@ -130,6 +130,7 @@ export type NeedCause =
   | "epic-plan"
   | "tracker-unreachable"
   | "account-sign-in"
+  | "account-credential-command"
   | "account-startup"
   | "account-credit"
   | "low-quota"
@@ -174,6 +175,18 @@ export interface LineNeed {
   covers?: string[];
   /** For a drive a launch nobody can show running holds: when the hold began, later of the launch and the stop. */
   heldSince?: string | null;
+}
+
+/** A person hid this need. Older snapshots can read the note alone. */
+export interface LineAnsweredHold {
+  repo: string;
+  target: string;
+  why: string;
+  need?: LineNeed;
+  heldBy?: Pick<
+    import("../../shared/decision-card.ts").ShownAnswer,
+    "author" | "at" | "note"
+  >;
 }
 
 /** An account's wall as the newest tick read it. */
@@ -406,6 +419,8 @@ export interface LineRepo {
   refusal?: LineRefusal;
   /** The records that did not read at the newest tick. */
   failedReads: Array<{ record: string; source: string; detail: string }>;
+  /** Reads that could hide a waiting card, with the affected targets. */
+  waitingUnread?: string[];
   /** What each record's read said about what this repository has, such as no pickups. */
   notes: string[];
   /** Why the board read did not place its converged pull requests at the newest tick; `null` when it did, absent when it did not run. */
@@ -416,7 +431,7 @@ export interface LineRepo {
   runId?: string;
   /** When that tick started. Absent from a line written before parts were kept, and from an entry that no tick has read. */
   readAt?: string;
-  /** Set when the newest tick that tried got no further than opening the repository (`refused` says why), so it brought no part of the line, even with a slug. */
+  /** Set when the newest tick that tried got no further than opening the repository, or a defect stopped its turn before its needs were planned from what it read (`refused` says why), so it brought no part of the line, even with a slug. */
   unobserved?: true;
   /** When the newest tick that tried started, read or refused: what ticks that write out of order are ordered by, apart from `readAt`. Set only on an entry that kept an earlier tick's part. */
   triedAt?: string;
@@ -552,6 +567,8 @@ export interface LineLoadHold {
 export interface LineLoad {
   /** Whether it holds the launches a gauge refuses (`load.enforce`). */
   enforce: boolean;
+  /** Where the load enforcement setting came from, when the local file supplied it. */
+  enforceReason?: string;
   /** The fullest gauge's fill; `null` when no gauge read. */
   factor: number | null;
   /** The gauge whose fill is the factor. */
@@ -569,6 +586,10 @@ export interface LineLoad {
 
 /** The line as one tick found it. */
 export interface LineSnapshot {
+  /** Sources of live machine settings used by this tick. */
+  localSources?: Record<string, string>;
+  /** Where the priorities enforcement setting came from, when the local file supplied it. */
+  prioritiesEnforceReason?: string;
   version: 1;
   runId: string;
   startedAt: string;
@@ -600,7 +621,7 @@ export interface LineSnapshot {
   driversUnread?: string;
   needs: LineNeed[];
   /** Decisions answered with hold, still visible until their facts change; absent in older snapshots. */
-  answeredHolds?: Array<{ repo: string; target: string; why: string }>;
+  answeredHolds?: LineAnsweredHold[];
   /** What left the line recently, newest first, and the answers that did not settle their need (`need-leaves.ts`); absent from a line written before leaves were kept. */
   settled?: LineSettled[];
   /** Claimed items no session holds that an open pull request carries while its drive is live (`driving`) or converged, and so not asked about as stalled pickups; absent in older snapshots. */

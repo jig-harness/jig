@@ -1,0 +1,816 @@
+/**
+ * dispatch: an enrolled host's tick reads its forge part through the hub's
+ * copy (`lib/hub-forge.ts`). Over one fixture (a drive running, a drive
+ * stopped, a merge with no follow-up marker, a merge whose follow-up is
+ * done, an assigned item), a tick whose hub holds a fresh copy plans what a
+ * direct tick plans, its drive ledgers and its merged pull requests'
+ * follow-ups included, and asks the forge for none of the observe phase's
+ * reads: no repository query, no open or merged listing, no comment listing,
+ * no configuration file. A follow-up window that starts before what the
+ * copy's merge listing covers, a merge the copy holds in part, or a hub that
+ * stops at the merges sends the merges alone to the forge. A hub that stops
+ * answering after the repository's read, answers for another target, or
+ * holds a pull request in part sends that part to the forge, says why where
+ * the answer did not read, and the plan stays the same. A pull request whose comments the hub's copy holds by
+ * a person it does not trust has them listed on the forge, where the host
+ * may be told otherwise. A clone whose read fails sends the configuration to
+ * the forge and says why. Each tick runs in a child with its own home
+ * (fixtures.ts).
+ */
+import { afterEach, describe, expect, it } from "bun:test";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts";
+import { forgeComment } from "../../skills/drive-pr/__tests__/ledger-forge-fixtures.ts";
+import { currentMs, isoFromMs, parseMs } from "../../shared/time.ts";
+import { manualMarker } from "../lib/followup-marker.ts";
+import type { TickReceipt } from "../receipts.ts";
+import {
+  assignedIssue,
+  ledgerComment,
+  openPr,
+  runningLedger,
+  SLUG,
+  stoppedLedger,
+  TICK_CONFIG,
+  TICK_STAGES,
+  type World,
+  world,
+} from "./fixtures.ts";
+import {
+  type Copy,
+  fromCopy,
+  heldCopy,
+  holdHubCredentials,
+  publishConfig,
+  type ReadAnswer,
+  signedHub,
+} from "./hub-copy-fixture.ts";
+import { account, machineFile } from "./launch-fixtures.ts";
+import { withOrigin } from "./pickup-fixtures.ts";
+
+const HOUR_MS = 60 * 60_000;
+
+let current: World | null = null;
+afterEach(() => {
+  current?.close();
+  current = null;
+});
+
+const created = isoFromMs(currentMs() - 3 * HOUR_MS);
+const mergedAt = isoFromMs(currentMs() - HOUR_MS);
+const since = isoFromMs(currentMs() - 2 * HOUR_MS);
+
+/** An open pull request with every field the forge gives one. */
+const fullPr = (number: number, extra: Record<string, unknown> = {}) => ({
+  ...openPr(number, `feature/${number}`),
+  body: `Closes #${number + 100}`,
+  createdAt: created,
+  updatedAt: created,
+  baseRefOid: "b".repeat(40),
+  isDraft: false,
+  isCrossRepository: false,
+  author: { login: "maintainer", is_bot: false },
+  ...extra,
+});
+
+const DAY_MS = 24 * HOUR_MS;
+
+/** PR #5 and PR #6, merged an hour ago. */
+const MERGES = () => [
+  { ...fullPr(5), mergedAt, updatedAt: mergedAt, body: "" },
+  { ...fullPr(6), mergedAt, updatedAt: mergedAt, body: "" },
+];
+
+/**
+ * PR #7's drive running, PR #8's stopped with no exit (a failing check and
+ * two unresolved threads), PR #5 merged an hour ago with no marker, PR #6
+ * merged an hour ago with a person's follow-up marked done, issue #12
+ * assigned. The configuration is on the forge and on the origin's
+ * default branch alike.
+ */
+function fixture(): World {
+  const w = world();
+  current = w;
+  w.setConfig(TICK_CONFIG);
+  const running = runningLedger(7);
+  w.setPrs("open", [
+    fullPr(7),
+    fullPr(8, {
+      statusCheckRollup: [
+        {
+          __typename: "CheckRun",
+          name: "ci",
+          detailsUrl: "https://ci.example/run/8",
+          conclusion: "FAILURE",
+        },
+      ],
+    }),
+  ]);
+  writeFileSync(join(w.dir, "threads-8"), "2");
+  w.setComments(7, [ledgerComment(701, running)]);
+  w.setComments(8, [ledgerComment(801, stoppedLedger(8, undefined))]);
+  w.setPrs("merged", MERGES());
+  w.setComments(5, []);
+  w.setComments(6, [
+    forgeComment(
+      601,
+      manualMarker(true, {
+        pr: 6,
+        writer: { host: "sha256:0123456789abcdef" },
+      }),
+    ),
+  ]);
+  w.setIssues([assignedIssue(12, "factory-bot", [])]);
+  w.setAssigner(12, "maintainer", "WRITE");
+  withOrigin(w);
+  publishConfig(w, TICK_CONFIG);
+  return w;
+}
+
+/** What the first repository's receipt says: each action, each running drive, each unplaced target. */
+const outcome = (receipt: TickReceipt | undefined) => {
+  const repo = receipt?.repos[0];
+  return {
+    actions: (repo?.actions ?? []).map((a) => [a.stage, a.target, a.reason]),
+    running: (repo?.running ?? []).map((r) => JSON.stringify(r)),
+    unplaced: (repo?.unplaced ?? []).map((u) => [u.target, u.reason]),
+  };
+};
+
+/** Enroll the fixture's host with the hub at `url`: its machine file names it, its credentials are held. */
+function enroll(
+  w: World,
+  url: string,
+  fingerprint: string,
+  paths = [w.repo],
+): void {
+  machineFile(
+    w,
+    [account(w, "a", "a@example.com")],
+    {
+      hub: { url, fingerprint },
+      repositories: paths.map((path) => ({ path, stages: TICK_STAGES })),
+    },
+    TICK_STAGES,
+  );
+  holdHubCredentials(w, url, fingerprint);
+}
+
+async function tick(
+  w: World,
+  env: Record<string, string> = {},
+  from = since,
+): Promise<TickReceipt & { stderr: string }> {
+  const r = await w.dispatch(
+    ["--followup-since", from, "--json"],
+    undefined,
+    env,
+  );
+  expectSpawnExit(r, 0);
+  return { ...(JSON.parse(r.stdout) as TickReceipt), stderr: r.stderr };
+}
+
+/** The forge calls a tick made, one line each. */
+const forgeCalls = (w: World): string[] => {
+  const log = join(w.dir, "gh-calls.log");
+  return existsSync(log)
+    ? readFileSync(log, "utf8").split("\n").filter(Boolean)
+    : [];
+};
+
+/**
+ * The forge part's own reads of the open pull requests: what an enrolled
+ * tick served by its hub never makes.
+ */
+const FORGE_PART = [
+  "DispatchRepository",
+  "--state open",
+  "issues/7/comments",
+  "issues/8/comments",
+  "contents/.config/jig.yaml",
+  "repo view",
+];
+
+/** The forge part's own reads of the merges and their markers. */
+const MERGE_PART = [
+  "--state merged",
+  "DispatchComments",
+  "issues/5/comments",
+  "issues/6/comments",
+];
+
+/** The calls of `calls` that make one of `parts`. */
+const making = (calls: readonly string[], parts: readonly string[]) =>
+  calls.filter((call) => parts.some((part) => call.includes(part)));
+
+/** Whether the hub was asked for PR `pull`. */
+const asked = (hub: { reads: unknown[][] }, pull: number) =>
+  hub.reads.flat().some((t) => (t as { pull?: number }).pull === pull);
+
+/** The outcome of a tick over the fixture with no hub. */
+async function directOutcome() {
+  const w = fixture();
+  machineFile(w, [account(w, "a", "a@example.com")], {}, TICK_STAGES);
+  const receipt = await tick(w);
+  w.close();
+  current = null;
+  return outcome(receipt);
+}
+
+/** A tick over the fixture whose hub answers its reads as `answering` says over the fixture's copy. */
+async function hubTick(
+  answering: (copy: Copy) => ReadAnswer,
+  prepare: (w: World) => void = () => undefined,
+  env: Record<string, string> = {},
+) {
+  const w = fixture();
+  prepare(w);
+  const hub = signedHub(answering(heldCopy(w)));
+  try {
+    enroll(w, hub.server.url.origin, hub.fingerprint);
+    const receipt = await tick(w, env);
+    return { receipt, hub, calls: forgeCalls(w) };
+  } finally {
+    await hub.server.stop(true);
+  }
+}
+
+/** Grow every pull request in the copy a fact of `bytes` characters, so the hub's answers need paging. */
+const enlarge = (copy: Copy, bytes: number) => {
+  for (const [key, pull] of copy)
+    if (key.startsWith("pull:"))
+      pull.facts.large = {
+        value: "🌊".repeat(bytes),
+        confirmedAt: pull.confirmedAt,
+      };
+};
+
+/** Fifty open pull requests on the fixture's world: enough targets to need hub pages. */
+const fiftyOpen = (w: World) =>
+  w.setPrs(
+    "open",
+    Array.from({ length: 50 }, (_, index) => fullPr(index + 7)),
+  );
+
+/**
+ * What both paging tests conclude: every answer byte-bounded, the plan
+ * unchanged with none of the forge part's own reads of the open pull
+ * requests made, and the receipt's detail saying the hub served them.
+ */
+function expectPagedFromHub(
+  receipt: TickReceipt,
+  hub: { answerBytes: number[] },
+  calls: string[],
+): void {
+  expect(hub.answerBytes.every((size) => size <= 1_048_576)).toBe(true);
+  expect(receipt.hub).toBeUndefined();
+  const forge = receipt.repos[0]?.records.find(
+    (record) => record.record === "forge" && record.ok,
+  );
+  expect(forge?.detail).toContain(
+    "50 open pull request(s) (from the hub's copy",
+  );
+  expect(
+    calls.filter(
+      (call) =>
+        [...FORGE_PART, "DispatchOpenPull", "DispatchComments"].some((part) =>
+          call.includes(part),
+        ) || /issues\/(?!5\/)[0-9]+\/comments/.test(call),
+    ),
+  ).toEqual([]);
+}
+
+/** The reads of open pull requests, the merges' copy-only ones apart. */
+const openPullPages = (hub: ReturnType<typeof signedHub>) =>
+  hub.reads.filter(
+    (targets, at) => targets[0]?.kind === "pull" && !hub.copyOnly[at],
+  );
+
+describe("an enrolled tick's forge part", () => {
+  it("plans from the hub's copy what a direct tick plans, and reads none of its open pull requests on the forge", async () => {
+    const direct = await directOutcome();
+    expect(
+      direct.actions.map(([stage, target]) => `${stage} ${target}`),
+    ).toEqual(["pickup #12", "rearm PR #8", "followup PR #5"]);
+    const { receipt, hub, calls } = await hubTick(fromCopy);
+    expect(receipt.hub).toBeUndefined();
+    expect(outcome(receipt)).toEqual(direct);
+    // The open pull requests and the merges, with their markers, from the hub.
+    expect([8, 5, 6].map((pull) => asked(hub, pull))).toEqual([
+      true,
+      true,
+      true,
+    ]);
+    expect(making(calls, [...FORGE_PART, ...MERGE_PART])).toEqual([]);
+  }, 120_000);
+
+  it("serves the look-back's merges from the copy and lists on the forge a merge from before it whose follow-up the host still owes, planning what a direct tick plans", async () => {
+    const stageStart = isoFromMs(currentMs() - 30 * DAY_MS);
+    const owedAt = isoFromMs(currentMs() - 9 * DAY_MS);
+    /** The fixture with PR #4 merged 9 days ago and no marker, the host's first tick seeing it while it looks back to the stage's start. */
+    const seen = async (w: World) => {
+      w.setPrs("merged", [
+        {
+          ...fullPr(4),
+          mergedAt: owedAt,
+          body: "",
+        },
+        ...MERGES(),
+      ]);
+      w.setComments(4, []);
+      machineFile(w, [account(w, "a", "a@example.com")], {}, TICK_STAGES);
+      expect(outcome(await tick(w, {}, stageStart)).actions).toContainEqual([
+        "followup",
+        "PR #4",
+        expect.any(String),
+      ]);
+    };
+    const d = fixture();
+    await seen(d);
+    const direct = outcome(await tick(d, {}, stageStart));
+    d.close();
+    expect(
+      direct.actions.map(([stage, target]) => `${stage} ${target}`),
+    ).toEqual([
+      "pickup #12",
+      "rearm PR #8",
+      "followup PR #4",
+      "followup PR #5",
+    ]);
+    const w = fixture();
+    await seen(w);
+    const hub = signedHub(fromCopy(heldCopy(w)));
+    try {
+      enroll(w, hub.server.url.origin, hub.fingerprint);
+      const before = forgeCalls(w).length;
+      const receipt = await tick(w, {}, stageStart);
+      const calls = forgeCalls(w).slice(before);
+      expect(outcome(receipt)).toEqual(direct);
+      expect([5, 6, 4].map((pull) => asked(hub, pull))).toEqual([
+        true,
+        true,
+        false,
+      ]);
+      // Only the merges before the window, in one listing bounded to the
+      // owed merge's own day.
+      const [owedListing] = making(calls, ["--state merged"]);
+      expect(making(calls, ["--state merged"])).toHaveLength(1);
+      const day = `${isoFromMs(parseMs(owedAt)).slice(0, 10)}T00:00:00Z`;
+      const next = `${isoFromMs(parseMs(day) + DAY_MS).slice(0, 10)}T00:00:00Z`;
+      expect(owedListing).toContain(`merged:${day}..${next}`);
+      const detail = receipt.repos[0]?.records.find(
+        (record) => record.record === "forge" && record.ok,
+      )?.detail;
+      expect(detail).toMatch(
+        /; 2 merged since \S+ and 1 from before it whose follow-up/,
+      );
+      expect(making(calls, ["issues/5/comments", "issues/6/comments"])).toEqual(
+        [],
+      );
+      expect(making(calls, FORGE_PART)).toEqual([]);
+    } finally {
+      await hub.server.stop(true);
+    }
+  }, 180_000);
+
+  it("does not ask for a listed merge that left the look-back, which the hub's trimming may already have removed", async () => {
+    const direct = await directOutcome();
+    const { receipt, hub, calls } = await hubTick((copy) => {
+      const facts = copy.get("repo")?.facts as Record<
+        string,
+        { value: unknown }
+      >;
+      // Listed when the copy read it, merged just before the window's start since, and trimmed.
+      facts.recentMerges = { ...facts.recentMerges, value: [3, 5, 6] };
+      facts.recentMergeTimes = {
+        ...facts.recentMergeTimes,
+        value: {
+          ...(facts.recentMergeTimes?.value as object),
+          "3": parseMs(since) - 1,
+        },
+      };
+      return fromCopy(copy);
+    });
+    expect(outcome(receipt)).toEqual(direct);
+    expect(asked(hub, 3)).toBe(false);
+    expect(making(calls, MERGE_PART)).toEqual([]);
+  }, 120_000);
+
+  it("lists the merges on the forge when the follow-up window starts before what the copy's merge listing covers", async () => {
+    const direct = await directOutcome();
+    const { receipt, hub, calls } = await hubTick(
+      (copy) => {
+        const covered = copy.get("repo")?.facts.mergesSince as
+          | { value: number }
+          | undefined;
+        if (covered !== undefined) covered.value = currentMs() - HOUR_MS;
+        return fromCopy(copy);
+      },
+      () => undefined,
+      { JIG_LOG: "debug" },
+    );
+    expect(outcome(receipt)).toEqual(direct);
+    expect(asked(hub, 5)).toBe(false);
+    expect(making(calls, ["--state merged"])).toHaveLength(1);
+    expect(making(calls, FORGE_PART)).toEqual([]);
+    expect(receipt.stderr).toContain("before the merges the hub lists");
+  }, 120_000);
+
+  it("does not use a merge listing whose start is no date, or whose facts no read confirmed", async () => {
+    const direct = await directOutcome();
+    for (const garble of [
+      (facts: Record<string, { value: unknown; confirmedAt: unknown }>) => {
+        if (facts.mergesSince) facts.mergesSince.value = 1e20;
+      },
+      (facts: Record<string, { value: unknown; confirmedAt: unknown }>) => {
+        for (const name of [
+          "recentMerges",
+          "mergesSince",
+          "recentMergeTimes",
+        ]) {
+          const fact = facts[name];
+          if (fact) fact.confirmedAt = null;
+        }
+      },
+    ]) {
+      const { receipt, calls } = await hubTick((copy) => {
+        garble(copy.get("repo")?.facts as never);
+        return fromCopy(copy);
+      });
+      expect(outcome(receipt)).toEqual(direct);
+      expect(making(calls, ["--state merged"])).toHaveLength(1);
+      expect(making(calls, FORGE_PART)).toEqual([]);
+    }
+  }, 180_000);
+
+  it("plans a merge the hub's listing has not caught up with at a later tick, once the listing names it", async () => {
+    const w = fixture();
+    const copy = heldCopy(w);
+    const listing = copy.get("repo")?.facts.recentMerges as { value: number[] };
+    const full = listing.value;
+    listing.value = full.filter((pull) => pull !== 5);
+    const hub = signedHub(fromCopy(copy));
+    const followups = (receipt: TickReceipt) =>
+      outcome(receipt).actions.filter(([stage]) => stage === "followup");
+    try {
+      enroll(w, hub.server.url.origin, hub.fingerprint);
+      expect(followups(await tick(w))).toEqual([]);
+      listing.value = full;
+      expect(followups(await tick(w)).map(([, target]) => target)).toEqual([
+        "PR #5",
+      ]);
+    } finally {
+      await hub.server.stop(true);
+    }
+  }, 120_000);
+
+  it("lists the merges on the forge, and warns, when the copy's merge listing does not read", async () => {
+    const direct = await directOutcome();
+    const { receipt, calls } = await hubTick((copy) => {
+      const times = copy.get("repo")?.facts.recentMergeTimes as
+        | { value: unknown }
+        | undefined;
+      if (times !== undefined) times.value = {};
+      return fromCopy(copy);
+    });
+    expect(outcome(receipt)).toEqual(direct);
+    expect(making(calls, ["--state merged"])).toHaveLength(1);
+    expect(receipt.stderr).toContain("the hub's merge listing does not read");
+  }, 120_000);
+
+  it("lists the merges on the forge when the copy holds one in part, and reads the open pull requests from the copy", async () => {
+    const direct = await directOutcome();
+    const { receipt, calls } = await hubTick((copy) => {
+      const merge = copy.get("pull:6");
+      if (merge !== undefined) delete merge.facts.mergedAt;
+      return fromCopy(copy);
+    });
+    expect(outcome(receipt)).toEqual(direct);
+    expect(making(calls, ["--state merged"])).toHaveLength(1);
+    expect(making(calls, FORGE_PART)).toEqual([]);
+  }, 120_000);
+
+  it("plans the same when the hub refuses the merges, lists them alone on the forge, and leaves the receipt's hub status alone", async () => {
+    const direct = await directOutcome();
+    const { receipt, calls } = await hubTick(
+      (copy) => (targets) =>
+        targets.some((t) => t.pull === 5) ? null : fromCopy(copy)(targets),
+    );
+    expect(receipt.hub).toBeUndefined();
+    expect(outcome(receipt)).toEqual(direct);
+    expect(making(calls, ["--state merged"])).toHaveLength(1);
+    expect(making(calls, FORGE_PART)).toEqual([]);
+  }, 120_000);
+
+  it("lists on the forge a merge's comments by a person the copy reads as untrusted, and no other merge's", async () => {
+    const direct = await directOutcome();
+    const { receipt, calls } = await hubTick((copy) => {
+      const marker = copy.get("pull:6")?.facts["comment:601"] as
+        | { value: Record<string, unknown> }
+        | undefined;
+      if (marker !== undefined)
+        marker.value = { ...marker.value, association: "CONTRIBUTOR" };
+      return fromCopy(copy);
+    });
+    expect(outcome(receipt)).toEqual(direct);
+    expect(making(calls, MERGE_PART)).toHaveLength(1);
+    expect(
+      making(calls, ["issues/6/comments", "DispatchComments"]),
+    ).toHaveLength(1);
+  }, 120_000);
+
+  it("reads 50 pull requests in byte-bounded hub pages without a forge listing", async () => {
+    const { receipt, hub, calls } = await hubTick((copy) => {
+      enlarge(copy, 7_000);
+      return fromCopy(copy);
+    }, fiftyOpen);
+    const pages = openPullPages(hub);
+    expect(pages[0]).toHaveLength(50);
+    expect(pages.length).toBeGreaterThan(1);
+    expectPagedFromHub(receipt, hub, calls);
+  }, 120_000);
+
+  it("reads 50 copies that fit only one per answer through delayed continuation pages", async () => {
+    const { receipt, hub, calls } = await hubTick((copy) => {
+      enlarge(copy, 140_000);
+      const serve = fromCopy(copy);
+      // A hub that takes its time answering: one page per wave, so the
+      // continuations only fit the window when they share one wave.
+      return async (targets) => {
+        await Bun.sleep(600);
+        return serve(targets);
+      };
+    }, fiftyOpen);
+    const pages = openPullPages(hub);
+    expect(pages[0]).toHaveLength(50);
+    // The first page holds one copy; the 49 continuations ask one each.
+    expect(pages).toHaveLength(50);
+    expectPagedFromHub(receipt, hub, calls);
+  }, 120_000);
+
+  it("reads only the oversized pull request on the forge", async () => {
+    const direct = await directOutcome();
+    const { receipt, calls, hub } = await hubTick((copy) => {
+      const oversized = copy.get("pull:8");
+      if (oversized === undefined) throw new Error("fixture has no PR #8");
+      oversized.facts.large = {
+        value: "🌊".repeat(270_000),
+        confirmedAt: oversized.confirmedAt,
+      };
+      return fromCopy(copy);
+    });
+    expect(hub.answerBytes.every((size) => size <= 1_048_576)).toBe(true);
+    expect(receipt.hub).toBeUndefined();
+    expect(outcome(receipt)).toEqual(direct);
+    expect(calls.filter((call) => call.includes("DispatchOpenPull"))).toEqual([
+      expect.stringContaining("number=8"),
+    ]);
+    expect(calls.some((call) => call.includes("DispatchRepository"))).toBe(
+      false,
+    );
+    expect(calls.some((call) => call.includes("issues/7/comments"))).toBe(
+      false,
+    );
+  }, 120_000);
+
+  it("plans the same when the hub stops answering after the repository's read, and notes it", async () => {
+    const direct = await directOutcome();
+    const { receipt, calls } = await hubTick(
+      (copy) => (targets) =>
+        targets.some((t) => t.kind === "pull") ? null : fromCopy(copy)(targets),
+    );
+    expect(receipt.hub?.code).toBeString();
+    expect(outcome(receipt)).toEqual(direct);
+    expect(calls.some((call) => call.includes("DispatchRepository"))).toBe(
+      true,
+    );
+  }, 120_000);
+
+  it("asks the window's merges in the open pulls' round at no bound, and a merges read that never answers sends only the merges to the forge", async () => {
+    const direct = await directOutcome();
+    const mergesAsked = Promise.withResolvers<void>();
+    const never = Promise.withResolvers<null>();
+    const isMerges = (targets: ReadonlyArray<{ pull?: number }>) =>
+      targets.some((t) => t.pull === 5);
+    const { receipt, hub, calls } = await hubTick((copy) => async (targets) => {
+      if (isMerges(targets)) {
+        mergesAsked.resolve();
+        return never.promise;
+      }
+      // The open pulls answer only once the merges were asked beside them.
+      if (targets.some((t) => t.kind === "pull"))
+        await Promise.race([mergesAsked.promise, Bun.sleep(2_500)]);
+      return fromCopy(copy)(targets);
+    }).finally(() => never.resolve(null));
+    expect(receipt.hub).toBeUndefined();
+    expect(outcome(receipt)).toEqual(direct);
+    expect(making(calls, FORGE_PART)).toEqual([]);
+    expect(making(calls, ["--state merged"])).toHaveLength(1);
+    const merges = hub.reads.findIndex(isMerges);
+    expect(hub.bounds[merges]).toBe(0);
+    expect(hub.copyOnly).toEqual(hub.reads.map((_, at) => at === merges));
+    expect(
+      hub.bounds.filter(
+        (_, at) => at !== merges && hub.reads[at]?.[0]?.kind === "pull",
+      ),
+    ).not.toContain(0);
+  }, 120_000);
+
+  it("uses one repository read and one round of pull reads per repository and isolates one timed-out pull read", async () => {
+    const w = fixture();
+    const healthy = ["example-org/other-repo", "example-org/third-repo"];
+    const paths = [w.repo];
+    for (const slug of healthy) {
+      const path = join(w.root, slug.split("/")[1] as string);
+      for (const args of [
+        ["clone", "-q", w.repo, path],
+        ["-C", path, "config", "remote.origin.gh-resolved", slug],
+      ])
+        expectSpawnExit(
+          Bun.spawnSync(["git", ...args], { env: w.env }),
+          0,
+          `git ${args[0]}`,
+        );
+      paths.push(path);
+    }
+    writeFileSync(
+      join(w.dir, "orca-repos.json"),
+      JSON.stringify({
+        repos: [SLUG, ...healthy].map((slug, index) => ({
+          id: `repo-${index + 1}`,
+          path: paths[index],
+          gitRemoteIdentity: { canonicalKey: `github.com/${slug}` },
+        })),
+      }),
+    );
+
+    const copy = heldCopy(w);
+    const inactive = copy.get("pull:8");
+    if (inactive === undefined) throw new Error("the fixture must hold PR #8");
+    inactive.confirmedAt = currentMs() - HOUR_MS;
+    const neverAnswers = Promise.withResolvers<null>();
+    const hub = signedHub(
+      (targets) => {
+        const repository = targets[0]?.repository;
+        if (repository === SLUG && targets[0]?.kind === "pull")
+          return neverAnswers.promise;
+        return (
+          fromCopy(copy)(targets)?.map((target) =>
+            target?.kind === "repo"
+              ? {
+                  ...target,
+                  facts: { ...target.facts, slug: { value: repository } },
+                }
+              : target,
+          ) ?? null
+        );
+      },
+      [SLUG, ...healthy],
+    );
+    try {
+      enroll(w, hub.server.url.origin, hub.fingerprint, paths);
+      const receipt = await tick(w, { JIG_LOG: "debug" });
+      // Per repository: its read, then its open pulls' page and its merges' page together.
+      for (const slug of [SLUG, ...healthy]) {
+        const reads = hub.reads.filter((one) => one[0]?.repository === slug);
+        expect(reads.map((one) => one[0]?.kind)).toEqual([
+          "repo",
+          "pull",
+          "pull",
+        ]);
+      }
+      expect(receipt.hub?.code).toBe("unreachable");
+      expect(receipt.stderr).toMatch(
+        /the hub read failed.*repository=example-org\/example-repo.*pull:7.*elapsedMs=\d+.*gave no answer within/,
+      );
+      const forge = (slug: string) =>
+        receipt.repos
+          .find((repo) => repo.slug === slug)
+          ?.records.find((record) => record.record === "forge" && record.ok)
+          ?.detail;
+      expect(forge(SLUG)).toBeString();
+      expect(forge(SLUG)).not.toContain("from the hub's copy");
+      for (const slug of healthy)
+        expect(forge(slug), receipt.stderr).toContain("from the hub's copy");
+    } finally {
+      neverAnswers.resolve(null);
+      await hub.server.stop(true);
+    }
+  }, 120_000);
+
+  it("reads the forge for the whole forge part when the copy holds a pull request only in part", async () => {
+    const direct = await directOutcome();
+    const { receipt, calls } = await hubTick((copy) => {
+      const pull = copy.get("pull:8");
+      if (pull !== undefined) delete pull.facts.closing;
+      return fromCopy(copy);
+    });
+    expect(receipt.hub).toBeUndefined();
+    expect(outcome(receipt)).toEqual(direct);
+    expect(calls.some((call) => call.includes("DispatchRepository"))).toBe(
+      true,
+    );
+  }, 120_000);
+
+  it("lists the merges alone on the forge when the copy holds a merge outside its bound, which it was asked without one", async () => {
+    const direct = await directOutcome();
+    const { receipt, calls } = await hubTick((copy) => {
+      const merge = copy.get("pull:5");
+      if (merge !== undefined) merge.confirmedAt = currentMs() - 2 * HOUR_MS;
+      return fromCopy(copy);
+    });
+    expect(receipt.hub).toBeUndefined();
+    expect(outcome(receipt)).toEqual(direct);
+    expect(making(calls, ["--state merged"])).toHaveLength(1);
+    expect(making(calls, FORGE_PART)).toEqual([]);
+  }, 120_000);
+
+  it("lists on the forge only the comments the copy does not hold", async () => {
+    const direct = await directOutcome();
+    const { receipt, calls } = await hubTick((copy) => {
+      const pull = copy.get("pull:8");
+      if (pull !== undefined)
+        pull.facts.commentsHeld = {
+          value: false,
+          version: 0,
+          copiedAt: 0,
+          confirmedAt: 0,
+        };
+      return fromCopy(copy);
+    });
+    expect(outcome(receipt)).toEqual(direct);
+    expect(calls.some((call) => call.includes("issues/8/comments"))).toBe(true);
+    expect(calls.some((call) => call.includes("issues/7/comments"))).toBe(
+      false,
+    );
+    expect(calls.some((call) => call.includes("DispatchRepository"))).toBe(
+      false,
+    );
+  }, 120_000);
+
+  it("reads the forge, and says why, when the hub answers for another pull request than the one asked", async () => {
+    const direct = await directOutcome();
+    const { receipt, calls } = await hubTick(
+      (copy) => (targets) =>
+        fromCopy(copy)(targets)?.map((target) =>
+          target?.target === "pull:8"
+            ? { ...target, target: "pull:9" }
+            : target,
+        ) ?? null,
+    );
+    expect(outcome(receipt)).toEqual(direct);
+    expect(calls.some((call) => call.includes("DispatchRepository"))).toBe(
+      true,
+    );
+    expect(receipt.stderr).toContain("the hub answered pull:9 for PR #8");
+  }, 120_000);
+
+  it("reads the configuration on the forge, and says why, when the clone's remote names another repository", async () => {
+    const direct = await directOutcome();
+    const { receipt, calls } = await hubTick(
+      fromCopy,
+      (w) => {
+        const r = Bun.spawnSync(
+          [
+            "git",
+            "-C",
+            w.repo,
+            "config",
+            "--add",
+            "remote.origin.url",
+            "/elsewhere",
+          ],
+          { env: w.env, stdout: "pipe", stderr: "pipe" },
+        );
+        expectSpawnExit(r, 0, "git config --add");
+      },
+      { JIG_LOG: "debug" },
+    );
+    expect(outcome(receipt)).toEqual(direct);
+    expect(receipt.stderr).toContain(
+      "the configuration file was not read in the clone",
+    );
+    expect(receipt.stderr).toContain("2 URLs");
+    expect(calls.some((call) => call.includes("DispatchRepository"))).toBe(
+      true,
+    );
+  }, 120_000);
+
+  it("lists on the forge the comments of a person the hub's copy reads as untrusted, as a private member reads outside the organization", async () => {
+    const direct = await directOutcome();
+    const { receipt, calls } = await hubTick((copy) => {
+      const ledger = copy.get("pull:8")?.facts["comment:801"] as
+        | { value: Record<string, unknown> }
+        | undefined;
+      if (ledger !== undefined)
+        ledger.value = { ...ledger.value, association: "CONTRIBUTOR" };
+      return fromCopy(copy);
+    });
+    expect(outcome(receipt)).toEqual(direct);
+    expect(calls.some((call) => call.includes("issues/8/comments"))).toBe(true);
+    expect(calls.some((call) => call.includes("DispatchRepository"))).toBe(
+      false,
+    );
+  }, 120_000);
+});

@@ -231,17 +231,27 @@ export function renderSettled(a: SettledAnswer): string {
 /** The repositories the line could not read, after what it found. */
 function incompleteLines(incomplete: WaitingAnswer["incomplete"]): string[] {
   if (incomplete.length === 0) return [];
+  const full = incomplete.filter((r) => r.partial !== true);
+  const partial = incomplete.filter((r) => r.partial === true);
   const count =
-    incomplete.length === 1
-      ? "1 repository was"
-      : `${incomplete.length} repositories were`;
+    full.length === 1 ? "1 repository was" : `${full.length} repositories were`;
   return [
-    `the line is incomplete: ${count} not read, so what waits on ${incomplete.length === 1 ? "it" : "them"} is as of the reading named, or unknown:`,
-    ...incomplete.map((r) =>
-      printable(
-        `  ${r.repo}: ${r.readAt === null ? "never read" : `as read at ${r.readAt}`}; ${r.refused}`,
-      ),
-    ),
+    ...(full.length === 0
+      ? []
+      : [
+          `the line is incomplete: ${count} not read, so what waits on ${full.length === 1 ? "it" : "them"} is as of the reading named, or unknown:`,
+          ...full.map((r) =>
+            printable(
+              `  ${r.repo}: ${r.readAt === null ? "never read" : `as read at ${r.readAt}`}; ${r.refused}`,
+            ),
+          ),
+        ]),
+    ...(partial.length === 0
+      ? []
+      : [
+          "the waiting list could not be checked in full:",
+          ...partial.map((r) => printable(`  ${r.repo}: ${r.refused}`)),
+        ]),
   ];
 }
 

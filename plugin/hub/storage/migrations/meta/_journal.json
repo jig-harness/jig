@@ -50,6 +50,27 @@
       "when": 1796335558304,
       "tag": "0006_delivery_hints",
       "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "6",
+      "when": 1796354242943,
+      "tag": "0007_change_feed",
+      "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "6",
+      "when": 1796466762112,
+      "tag": "0008_world_retry_receipt_retention",
+      "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "6",
+      "when": 1796514811313,
+      "tag": "0009_pending_webhook_sizes",
+      "breakpoints": true
     }
   ]
 }

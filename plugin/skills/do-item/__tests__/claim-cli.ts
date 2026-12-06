@@ -22,7 +22,7 @@ export const FIXTURE = join(
 );
 
 /** Make `dir` a clone whose default branch (`origin/HEAD`) holds `config` as `.config/jig.yaml`. */
-function defaultBranch(dir: string, config: string): void {
+function defaultBranch(dir: string, config: string, fetchable: boolean): void {
   const git = (...args: string[]) => {
     const r = Bun.spawnSync(["git", ...args], {
       cwd: dir,
@@ -42,6 +42,7 @@ function defaultBranch(dir: string, config: string): void {
   writeFileSync(join(dir, ".config", "jig.yaml"), config);
   git("add", ".config/jig.yaml");
   git("commit", "-q", "-m", "base");
+  if (fetchable) git("remote", "add", "origin", ".");
   git("update-ref", "refs/remotes/origin/main", "HEAD");
   git("symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main");
 }
@@ -124,7 +125,13 @@ export async function cli(
     /** Arguments after `claim #5` (or command args when `command` is set). */
     args?: string[];
     /** Command to run instead of `claim`: e.g. `comment`. */
-    command?: "claim" | "comment";
+    command?: "claim" | "comment" | "start";
+    /** A key whose issue read fails at the transport. */
+    inaccessible?: number;
+    /** Report a GraphQL cost for the assignment mutation. */
+    assignmentCost?: number;
+    /** Start with a kept default branch ref and no fetchable remote. */
+    unfetchable?: boolean;
     /** Stdin text for `comment`. */
     stdin?: string;
     /** The repository's labels besides `In Progress`. */
@@ -145,6 +152,8 @@ export async function cli(
       };
       const op = /(?:query|mutation)\s+(\w+)/.exec(query)?.[1];
       await extra.beforeReply?.(op);
+      if (op === "TrackerIssue" && variables.number === extra.inaccessible)
+        return new Response("unavailable", { status: 503 });
       let data: unknown;
       if (op === "TrackerViewer") data = { viewer: user("factory") };
       if (op === "TrackerUser") data = { user: user(String(variables.login)) };
@@ -203,6 +212,40 @@ export async function cli(
       const others = added
         .filter((id) => id !== "LA_ip")
         .map((id) => id.slice("LA_".length));
+      if (op === "TrackerAssignedBy")
+        data = oneIssue({
+          assignees: { nodes: state.logins.map(user) },
+          timelineItems: {
+            pageInfo: { hasPreviousPage: false },
+            nodes: state.logins.map((login) => ({
+              createdAt: currentIso(),
+              actor: { login: "writer" },
+              assignee: { login },
+            })),
+          },
+        });
+      if (op === "TrackerCollaborator")
+        data = {
+          repository: {
+            collaborators: {
+              edges: [{ permission: "WRITE", node: { login: "writer" } }],
+            },
+          },
+        };
+      if (op === "TrackerAddAssignee") {
+        const input = variables.input as { assigneeIds: string[] };
+        state = {
+          ...state,
+          logins: input.assigneeIds.map((id) => id.slice(2)),
+        };
+        writeOps.push(op);
+        data = {
+          addAssigneesToAssignable: { assignable: { __typename: "Issue" } },
+          ...(extra.assignmentCost === undefined
+            ? {}
+            : { rateLimit: { cost: extra.assignmentCost } }),
+        };
+      }
       if (op === "TrackerAssign") writeOps.push(op);
       if (op === "TrackerAddLabels")
         writeOps.push(others.length === 0 ? op : `${op} ${others.join(",")}`);
@@ -270,14 +313,19 @@ export async function cli(
   const base =
     "issue_tracker:\n  adapter: github\n  github:\n    repository: acme/app\n  facets:\n    type: { store: label }\n    priority: { store: label }\n";
   writeFileSync(overlay, base + (extra.overlay ?? ""));
-  if (extra.committed !== undefined) defaultBranch(dir, base + extra.committed);
+  if (extra.committed !== undefined)
+    defaultBranch(
+      dir,
+      base + extra.committed,
+      extra.command === "start" && extra.unfetchable !== true,
+    );
   try {
     const child = Bun.spawn(
       [
         process.execPath,
         join(import.meta.dir, "../scripts/tracker.ts"),
         extra.command ?? "claim",
-        "#5",
+        ...(extra.command === "start" ? [] : ["#5"]),
         ...(extra.args ?? []),
       ],
       {
@@ -288,6 +336,9 @@ export async function cli(
           JIG_USER_LAYER: "off",
           JIG_GITHUB_GRAPHQL_URL: `http://127.0.0.1:${server.port}/graphql`,
           GH_TOKEN: "test-token",
+          ...(extra.command === "start"
+            ? { HOME: dir, USERPROFILE: dir, JIG_HOME: join(dir, ".jig") }
+            : {}),
           ...extra.env,
         },
         ...(extra.stdin === undefined

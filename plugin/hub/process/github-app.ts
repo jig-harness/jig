@@ -12,7 +12,7 @@
  * in a cost ledger, both in the hub's database directory, which the
  * hub's container mounts read-write.
  */
-import { createPrivateKey, type KeyObject, sign } from "node:crypto";
+import { createPrivateKey, type KeyObject } from "node:crypto";
 import { lstatSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { attempt, failed, ok, type Outcome } from "../../shared/outcome.ts";
@@ -22,6 +22,7 @@ import {
 } from "../../shared/outbound/budget-governor.ts";
 import { sqliteBudgetStore } from "../../shared/outbound/budget.ts";
 import { outboundFailure } from "../../shared/outbound/failure.ts";
+import { appJwt } from "../../shared/outbound/github-app-jwt.ts";
 import { githubFetchTransport } from "../../shared/outbound/github-fetch.ts";
 import { type CallRecord, recordCall } from "../../shared/outbound/ledger.ts";
 import { isRecord } from "../../shared/guards.ts";
@@ -42,27 +43,7 @@ const API = "https://api.github.com";
 /** The budget store and cost ledger file, in the database directory. */
 const BUDGET_FILE = "outbound.sqlite";
 
-const base64url = (text: string | Buffer) =>
-  Buffer.from(text).toString("base64url");
-
-/** The App's JWT at `nowMs`: issued a minute back, expiring 9 minutes on. */
-export function appJwt(appId: number, key: KeyObject, nowMs: number): string {
-  const nowSec = Math.floor(nowMs / 1000);
-  const header = base64url(JSON.stringify({ alg: "RS256", typ: "JWT" }));
-  const claims = base64url(
-    JSON.stringify({
-      iat: nowSec - 60,
-      exp: nowSec + 9 * 60,
-      iss: String(appId),
-    }),
-  );
-  const signature = sign(
-    "RSA-SHA256",
-    Buffer.from(`${header}.${claims}`),
-    key,
-  ).toString("base64url");
-  return `${header}.${claims}.${signature}`;
-}
+export { appJwt } from "../../shared/outbound/github-app-jwt.ts";
 
 /** Reads the App's private key, refusing a file another user can read. */
 function readAppKey(
@@ -91,6 +72,7 @@ export interface AppOutboundOptions {
   readonly identity: Pick<Identity, "uid">;
   /** The database directory, where the budget store and ledger are kept. */
   readonly database: string;
+  readonly listener?: boolean;
   /** For a test: the key, the fetch, the budget and the ledger. */
   readonly key?: KeyObject;
   readonly fetch?: (url: string, init: RequestInit) => Promise<Response>;
@@ -119,11 +101,29 @@ function nextPath(headers: Headers): Outcome<string | null, "invalid"> {
       );
 }
 
+/** GitHub's App delivery log uses numeric ids that can exceed JavaScript's safe integer range. */
+function parseDeliveryLog(text: string): unknown {
+  return JSON.parse(
+    text,
+    (key, value: unknown, context?: { source: string }) =>
+      key === "id" &&
+      typeof value === "number" &&
+      !Number.isSafeInteger(value) &&
+      context !== undefined &&
+      /^[1-9]\d*$/.test(context.source)
+        ? context.source
+        : value,
+  );
+}
+
 /** The answer's body as JSON; an empty body is null. */
-function parsed(text: string): Outcome<unknown, "invalid"> {
+function parsed(
+  text: string,
+  deliveryLog: boolean,
+): Outcome<unknown, "invalid"> {
   if (text.trim() === "") return ok(null);
   return attempt("invalid", "GitHub's answer is not JSON", (): unknown =>
-    JSON.parse(text),
+    deliveryLog ? parseDeliveryLog(text) : JSON.parse(text),
   );
 }
 
@@ -174,7 +174,12 @@ export function githubAppOutbound(options: AppOutboundOptions): OutboundPort {
   const fetchApi = options.fetch ?? ((url, init) => fetch(url, init));
   const governor =
     options.governor ??
-    budgetGovernorWith(sqliteBudgetStore(ledger), { share: () => 0.95 });
+    budgetGovernorWith(
+      sqliteBudgetStore(ledger, options.listener ? 0 : undefined),
+      {
+        share: () => 0.95,
+      },
+    );
   const record =
     options.record ?? ((call) => recordCall({ ...call, path: ledger }));
   const transport = githubFetchTransport({
@@ -235,7 +240,11 @@ export function githubAppOutbound(options: AppOutboundOptions): OutboundPort {
           : { conditional: request.conditional }),
       });
       if (!answered.ok) return answered;
-      const body = parsed(answered.value.body);
+      const body = parsed(
+        answered.value.body,
+        request.method === "GET" &&
+          request.path.split("?", 1)[0] === "/app/hook/deliveries",
+      );
       if (!body.ok)
         return {
           ok: false,
