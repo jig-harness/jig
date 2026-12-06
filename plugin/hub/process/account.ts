@@ -18,14 +18,14 @@ function accountUid(user: string): Outcome<number | null, "unreadable"> {
     ? ["-q", "user", "-a", "name", user]
     : ["--", "passwd", user];
   const result = spawnSync(command, args, { encoding: "utf8", timeout: 5000 });
-  const errorCode = (result.error as NodeJS.ErrnoException | undefined)?.code;
-  if (!darwin && (result.status === 2 || errorCode === "ENOENT"))
-    return ok(null);
+  // `getent` exit 2 establishes that its lookup found no matching account.
+  // An ENOENT error only establishes that the utility could not be started.
+  if (!darwin && result.status === 2) return ok(null);
   if (result.status !== 0 || result.error !== undefined) {
     const detail = [
       result.error?.message,
       result.status === null ? result.signal : `exit ${result.status}`,
-      result.stderr.trim(),
+      result.stderr?.trim(),
     ]
       .filter(
         (value): value is string => typeof value === "string" && value !== "",

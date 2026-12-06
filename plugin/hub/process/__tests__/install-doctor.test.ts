@@ -242,13 +242,17 @@ test("only the hub settings mount identifies the hub image", () => {
   expect(hubInstallationSkip()).toBeUndefined();
 });
 
-test("a missing account lookup utility falls back to the settings owner", () => {
+test("an unavailable account lookup utility refuses to infer the hub user", () => {
   const { file } = settingsFile();
   const previousPath = process.env.PATH;
-  process.env.PATH = "";
+  process.env.PATH = "/definitely-not-an-account-lookup-path";
   try {
     const result = configuredHubUid({ user: me.username, path: file });
-    expect(result).toEqual(ok(lstatSync(file).uid));
+    expect(result.ok).toBe(false);
+    if (!result.ok) {
+      expect(result.failure.code).toBe("unreadable");
+      expect(result.failure.reason).toContain("cannot look up the hub's user");
+    }
   } finally {
     process.env.PATH = previousPath;
   }
