@@ -11,7 +11,11 @@ import type { LineDecision } from "./dashboard-contract.ts";
 import { setPersonPickupHold } from "./person-pickup-holds.ts";
 import { parsePickupPr } from "./pickup-condition.ts";
 import type { ActedAnswer, AnswerRow } from "./station-answer-store.ts";
-import type { StationPorts } from "./station-answers.ts";
+import type {
+  BatchContinuation,
+  StationPorts,
+  StepFailure,
+} from "./station-answers.ts";
 import type { Action } from "./types.ts";
 
 const refused = (reason: string) => failed("refused", reason);
@@ -30,9 +34,11 @@ export function pickupWaitPr(
     decision.answer.framedBy !== "session"
   )
     return undefined;
-  return /^wait for (?:pr )?(#[1-9]\d*) to merge$/i.exec(
-    answer.choice?.option ?? "",
-  )?.[1];
+  const name = answer.choice?.option;
+  // An option that names its step is carried out as that step says; the name rule is for legacy options without one.
+  const option = decision.decision?.call.options.find((o) => o.name === name);
+  if (option?.next !== undefined) return undefined;
+  return /^wait for (?:pr )?(#[1-9]\d*) to merge$/i.exec(name ?? "")?.[1];
 }
 
 /**
@@ -62,8 +68,12 @@ export function pickupHoldOf(
  * Hold the item for a person, as the chosen option says, then release the
  * ended pickup's record and claim, so the pickup that starts once a person
  * releases the hold is a fresh one. The hold is written first: no tick in
- * between can start a pass. A release that fails leaves the hold standing,
- * and the detail says so.
+ * between can start a pass. A whole-batch question's anchor that an open
+ * pull request carries goes on to the batch's other members, as any answer
+ * to it does. A release that fails leaves the hold standing and refuses the
+ * answer, so the person answers again: the hold is kept as it is and the
+ * release is tried afresh. A note is refused, since a hold has no place to
+ * keep one.
  */
 export async function holdPickupForPerson(
   row: AnswerRow,
@@ -71,7 +81,9 @@ export async function holdPickupForPerson(
   answer: PendingAnswer,
   kind: "hold" | "person",
   run: { ports: StationPorts; root: string | undefined },
-): Promise<Outcome<string, "refused">> {
+): Promise<Outcome<string | BatchContinuation, StepFailure>> {
+  if (answer.choice?.note !== undefined)
+    return refused("answer without a note to place this hold");
   const held = setPersonPickupHold(
     row.repo,
     action.target,
@@ -88,14 +100,24 @@ export async function holdPickupForPerson(
       ? `held ${action.target} for a person to take the next step`
       : `held ${action.target}`;
   const until = "no pickup starts until a person releases the hold";
-  const released = await run.ports.releasePickup(
-    action.target,
-    evidenceText(action, "record"),
-  );
-  return ok(
-    released.ok
-      ? `${what}; ${until}; ${released.value}`
-      : `${what}; ${until}; its claim was not released: ${released.failure.reason}`,
+  const record = evidenceText(action, "record");
+  const released = await run.ports.releasePickup(action.target, record);
+  if (released.ok) return ok(`${what}; ${until}; ${released.value}`);
+  if (
+    released.failure.code === "carried" &&
+    record !== null &&
+    run.ports.continueBatch !== undefined
+  ) {
+    const continued = await run.ports.continueBatch(action.target, record);
+    return continued.ok
+      ? ok({
+          ...continued.value,
+          detail: `${what}; ${until}; ${continued.value.detail}`,
+        })
+      : continued;
+  }
+  return refused(
+    `${what}; ${until}; its claim was not released: ${released.failure.reason}; answer again to try the release afresh`,
   );
 }
 
