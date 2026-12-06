@@ -8,19 +8,36 @@ export function runningUid(): number {
   return process.geteuid?.() ?? -1;
 }
 
-/** Look up a name in the OS account database without trusting the process environment. */
+/** Look up a name in the OS account database, when its standard utility is available. */
 function accountUid(user: string): Outcome<number | null, "unreadable"> {
   const reason = `cannot look up the hub's user ${user}`;
   if (/[:\0\r\n]/.test(user)) return failed("unreadable", reason);
   const darwin = process.platform === "darwin";
-  const command = darwin ? "/usr/bin/dscacheutil" : "/usr/bin/getent";
+  const command = darwin ? "dscacheutil" : "getent";
   const args = darwin
     ? ["-q", "user", "-a", "name", user]
     : ["--", "passwd", user];
   const result = spawnSync(command, args, { encoding: "utf8", timeout: 5000 });
-  if (!darwin && result.status === 2) return ok(null);
-  if (result.status !== 0 || result.error !== undefined)
-    return failed("unreadable", reason, result.error);
+  const errorCode = (result.error as NodeJS.ErrnoException | undefined)?.code;
+  if (!darwin && (result.status === 2 || errorCode === "ENOENT"))
+    return ok(null);
+  if (result.status !== 0 || result.error !== undefined) {
+    const detail = [
+      result.error?.message,
+      result.status === null ? result.signal : `exit ${result.status}`,
+      result.stderr.trim(),
+    ]
+      .filter(
+        (value): value is string => typeof value === "string" && value !== "",
+      )
+      .join("; ")
+      .slice(0, 500);
+    return failed(
+      "unreadable",
+      detail === "" ? reason : `${reason}: ${detail}`,
+      result.error,
+    );
+  }
   const text = result.stdout.trim();
   return darwin
     ? directoryUid(text, user, reason)

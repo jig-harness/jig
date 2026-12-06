@@ -5,7 +5,7 @@
  * settings, so a bare `jig doctor` passes where no hub is set up. Later
  * steps add their own checks beside these.
  */
-import { existsSync, lstatSync, type Stats } from "node:fs";
+import { lstatSync, type Stats } from "node:fs";
 import { dirname } from "node:path";
 import type { DoctorCheck } from "../../runtime/component.ts";
 import { errnoCode } from "../../shared/errors.ts";
@@ -13,7 +13,6 @@ import { attempt, ok, type Outcome } from "../../shared/outcome.ts";
 import { configuredHubUid, runningUid } from "./account.ts";
 import { containerRuntime, type ContainerRuntime } from "./container.ts";
 import { feedDirectoryMode, feedPathBlocks, groupId } from "./host-paths.ts";
-import { installRecordPath } from "./install.ts";
 import { readServeRecord } from "./serve.ts";
 import {
   defaultSettingsPath,
@@ -269,8 +268,6 @@ function containerCheck(probes: DoctorProbes): DoctorCheck {
 /** Why the host installation checks do not apply to this hub. */
 export function hubInstallationSkip(): string | undefined {
   if (inHubContainer()) return "the hub runs inside a container";
-  if (existsSync(defaultSettingsPath()) && !existsSync(installRecordPath()))
-    return "no install record for the hub";
   return undefined;
 }
 

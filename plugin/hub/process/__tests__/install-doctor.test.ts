@@ -19,6 +19,7 @@ import { join, resolve } from "node:path";
 import { expectSpawnExit } from "../../../../lib/test-helpers/expect-spawn-exit.ts";
 import type { DoctorCheck } from "../../../runtime/component.ts";
 import { failed, ok } from "../../../shared/outcome.ts";
+import { configuredHubUid } from "../account.ts";
 import {
   buildCommand,
   type ContainerRunner,
@@ -26,7 +27,7 @@ import {
   runCommand,
   stopContainer,
 } from "../container.ts";
-import { hubDoctorChecks } from "../doctor.ts";
+import { hubDoctorChecks, hubInstallationSkip } from "../doctor.ts";
 import { feedPathBlocks, prepareHostPaths } from "../host-paths.ts";
 import {
   hubJobSpec,
@@ -34,7 +35,7 @@ import {
   installHub,
   refusal,
 } from "../install.ts";
-import { parseHubSettings } from "../settings.ts";
+import { inHubContainer, parseHubSettings } from "../settings.ts";
 import { lstatSync, statSync } from "node:fs";
 
 const scratch = mkdtempSync(join(tmpdir(), "hub-install-"));
@@ -200,7 +201,7 @@ test("jig doctor hub skips a machine with no hub settings", async () => {
 });
 
 test.skipIf(process.platform === "win32" || me.uid === 0)(
-  "jig doctor hub skips installation checks for an external hub and still checks its webhooks",
+  "jig doctor hub does not treat a missing install record as an external deployment",
   () => {
     const { file } = settingsFile("webhooks:\n  github: {}\n  linear: {}\n");
     const jigHome = join(scratch, "external");
@@ -222,18 +223,8 @@ test.skipIf(process.platform === "win32" || me.uid === 0)(
     const { checks } = JSON.parse(result.stdout.toString()) as {
       checks: DoctorCheck[];
     };
-    for (const id of [
-      "plugin:claude",
-      "plugin:codex",
-      "hub:launcher",
-      "hub:container",
-    ]) {
-      expect(statusOf(checks, id)).toBe("skip");
-      expect(checks.find((check) => check.id === id)?.detail).toMatch(
-        /install|container/,
-      );
-    }
-    expect(statusOf(checks, "hub:user")).toBe("pass");
+    expect(statusOf(checks, "hub:container")).not.toBe("skip");
+    expect(statusOf(checks, "hub:user")).toBe("fail");
     expect(statusOf(checks, "hub:settings-mode")).toBe("pass");
     expect(statusOf(checks, "hub:interfaces")).toBe("pass");
     expect(statusOf(checks, "hub:webhook-secret:github")).toBe("fail");
@@ -242,6 +233,26 @@ test.skipIf(process.platform === "win32" || me.uid === 0)(
     expect(statusOf(checks, "hub:delivery-probe")).toBe("skip");
   },
 );
+
+test("only the hub settings mount identifies the hub image", () => {
+  expect(inHubContainer((path) => path === "/.dockerenv")).toBe(false);
+  expect(inHubContainer((path) => path === "/run/jig-hub/settings.yaml")).toBe(
+    true,
+  );
+  expect(hubInstallationSkip()).toBeUndefined();
+});
+
+test("a missing account lookup utility falls back to the settings owner", () => {
+  const { file } = settingsFile();
+  const previousPath = process.env.PATH;
+  process.env.PATH = "";
+  try {
+    const result = configuredHubUid({ user: me.username, path: file });
+    expect(result).toEqual(ok(lstatSync(file).uid));
+  } finally {
+    process.env.PATH = previousPath;
+  }
+});
 
 test("the image is built from the plugin copy and run with its settings mounted read-only on the host's network", () => {
   expect(buildCommand("podman", "/plugin", "1.2.3", "1.4.4")).toEqual([

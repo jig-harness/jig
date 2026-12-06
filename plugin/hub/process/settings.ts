@@ -121,13 +121,11 @@ function defaultFeedSocket(
 /** The settings mount in the hub image. */
 export const CONTAINER_SETTINGS = "/run/jig-hub/settings.yaml";
 
-/** Whether the process runs in a container, including the hub's image. */
-export function inHubContainer(): boolean {
-  return (
-    existsSync("/.dockerenv") ||
-    existsSync("/run/.containerenv") ||
-    existsSync(CONTAINER_SETTINGS)
-  );
+/** Whether this is the hub image, identified by its settings mount. */
+export function inHubContainer(
+  exists: (path: string) => boolean = existsSync,
+): boolean {
+  return exists(CONTAINER_SETTINGS);
 }
 
 /** The settings file when `--settings` names none. */
