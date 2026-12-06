@@ -1999,6 +1999,12 @@ prints without it. A read that fails is reported in `sources`, never filled
 in from a guess. Nothing on the machine is written but the forge's response
 cache that every drive shares (`~/.cache/jig/gh-cache/`).
 
+On the dispatching host, `jig ask` also shows who hid a card and when. It
+gives the commands to restore the decision or choose an original option
+while the card stays hidden. The dashboard lists these commands under
+cards hidden by answers. [Needs and answers](protocol/needs-and-answers.md#the-dispatchers-own-framings)
+describes how the next tick reads them.
+
 **`--thread`** adds the address's correspondence, each entry one record
 that already exists: a `request` (a `drive`, `rearm` or `hold` dispatch label, shown
 with who set it, when, and when it came off; a tracker assignment the tick
@@ -2323,6 +2329,9 @@ directive. An assignment can be undone on
 the tracker until the tick starts the pick-up. An `answer` the re-arm has
 read cannot be taken back, which is why it is checked, shown and sent in
 your own words; until then, deleting the comment withdraws it.
+For a station decision hidden by an answer, use
+[Bring this card back](protocol/needs-and-answers.md#the-dispatchers-own-framings)
+to withdraw your hold.
 
 A drive stopped with [`WORKTREE_UNCLEAN`](protocol/drive-exits.md) gets one automatic
 recovery pass per pull-request head, in the tree holding its branch. That

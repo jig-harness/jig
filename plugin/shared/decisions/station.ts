@@ -26,6 +26,30 @@
 import { PARKED_DECISION_SCHEMA } from "./decision-values.ts";
 import type { ParkedDecision, ParkedOption } from "./park.ts";
 
+/** The reply that withdraws a hide answer without running a station step. */
+export const RESTORE_CARD_OPTION = "Bring this card back";
+
+export function withRestoreCardOption(
+  decision: ParkedDecision,
+): ParkedDecision {
+  return {
+    ...decision,
+    call: {
+      ...decision.call,
+      options: [
+        ...decision.call.options,
+        {
+          id: "restore",
+          name: RESTORE_CARD_OPTION,
+          summary:
+            "Withdraw your hide answer so the card can return with its original options.",
+          pay: ["Other people who hid the card still hold their own answers."],
+        },
+      ],
+    },
+  };
+}
+
 /** The option ids the tick carries out. `hold` is in every set. */
 export type StationOptionId =
   | "rerun"

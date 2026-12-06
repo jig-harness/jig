@@ -21,7 +21,19 @@
  */
 import { sendVia } from "./via.ts";
 import { ok, type Outcome } from "../../shared/outcome.ts";
-import { stationSendCommand } from "../../shared/decisions/station.ts";
+import {
+  RESTORE_CARD_OPTION,
+  stationOptionId,
+  stationSendCommand,
+  withRestoreCardOption,
+} from "../../shared/decisions/station.ts";
+import { optionNameMatches } from "../../shared/decisions/answer-normalize.ts";
+import {
+  describeHold,
+  type HiddenBy,
+  hiddenCardsFor,
+  targetForStation,
+} from "../../dispatch/lib/answered-holds.ts";
 import { localWriter } from "../../shared/records/writer.ts";
 import { readLine } from "../../dispatch/lib/line-store.ts";
 import type {
@@ -44,11 +56,9 @@ import { currentIso } from "../../shared/time.ts";
 
 type OneAnswer = Extract<AnswerRequest, { all: false }>;
 
-/** The target a need of `ctx`'s address has on the line. */
-function targetOf(ctx: AskContext): string {
-  return ctx.address.station === "pickup"
-    ? ctx.address.key
-    : `PR #${ctx.address.key}`;
+interface Card {
+  need: LineNeed;
+  heldBy?: HiddenBy;
 }
 
 /** The repository and number the answer comment goes on: the pull request, or the forge issue the need links to. */
@@ -66,7 +76,7 @@ function postTarget(
 }
 
 /** The needs of `ctx`'s address in this machine's newest line, or why there is no line to read. */
-export function lineNeeds(ctx: AskContext): LineNeed[] | string {
+export function lineCards(ctx: AskContext): Card[] | string {
   const root = ctx.dispatcher;
   if (root === null)
     return "this machine never dispatched, so it has no line to read the need's decision from; answer on the host that dispatches the repository";
@@ -75,10 +85,17 @@ export function lineNeeds(ctx: AskContext): LineNeed[] | string {
     return `the decision cannot be read from this machine's line: ${line.failure.reason}`;
   if (line.value === null)
     return "the decision cannot be read from this machine's line: no tick has written one yet";
-  const target = targetOf(ctx);
-  return line.value.needs.filter(
-    (n) => n.repo === ctx.address.repo && n.target === target,
-  );
+  const target = targetForStation(ctx.address);
+  return [
+    ...line.value.needs.flatMap((need) => {
+      if (need.repo !== ctx.address.repo || need.target !== target) return [];
+      const decisions = need.decisions.filter(
+        (decision) => decision.answer?.station === ctx.address.station,
+      );
+      return decisions.length === 0 ? [] : [{ need: { ...need, decisions } }];
+    }),
+    ...hiddenCardsFor(line.value, ctx.address),
+  ];
 }
 
 /**
@@ -91,40 +108,82 @@ export function planStationAnswer(
   sender: Sender,
 ): Planned | null {
   const drive = ctx.address.station === "drive";
-  const needs = lineNeeds(ctx);
+  const needs = lineCards(ctx);
   if (typeof needs === "string") return drive ? null : refused(needs);
   const keyed = answerable(needs);
-  const found = keyedDecision(needs, request.key);
+  const found = keyedDecision(needs, request);
+  if (typeof found === "string") return refused(`${ctx.name} ${found}`);
   if (found !== undefined)
-    return planFound(ctx, request, sender, found.need, found.decision);
+    return planFound(
+      ctx,
+      request,
+      sender,
+      found.need,
+      found.decision,
+      found.heldBy,
+    );
   if (drive) return null;
   const keys =
     keyed.length === 0
       ? ""
       : `; its keys are ${keyed.map((k) => k.decision.key).join(", ")}`;
   return refused(
-    `${ctx.name} has no need waiting on a decision keyed ${request.key} in this machine's newest line${keys}`,
+    keys === ""
+      ? `${ctx.name} has no listed or hidden station decision in this machine's newest line`
+      : `${ctx.name} has no listed or hidden station decision keyed ${request.key}${keys}`,
   );
 }
 
-/** Each decision of `needs` a person answers, with its need. */
+/** Each decision of these cards a person can answer, with its need. */
 function answerable(
-  needs: readonly LineNeed[],
-): Array<{ need: LineNeed; decision: LineDecision }> {
-  return needs.flatMap((n) =>
-    n.decisions
-      .filter((d) => d.answer !== undefined)
-      .map((d) => ({ need: n, decision: d })),
+  cards: readonly Card[],
+): Array<Card & { decision: LineDecision }> {
+  return cards.flatMap((card) =>
+    card.need.decisions.map((decision) => ({ ...card, decision })),
   );
 }
 
-/** The decision of `needs` keyed `key`, with its need. */
+/** Select the same key and the framing named by the person, or explain an ambiguity. */
 export function keyedDecision(
-  needs: readonly LineNeed[],
-  key: string,
-): { need: LineNeed; decision: LineDecision } | undefined {
-  return answerable(needs).find(
-    (k) => k.decision.key.toLowerCase() === key.toLowerCase(),
+  cards: readonly Card[],
+  request: OneAnswer,
+): (Card & { decision: LineDecision }) | string | undefined {
+  const withKey = answerable(cards).filter(
+    ({ decision }) => decision.key.toLowerCase() === request.key.toLowerCase(),
+  );
+  const exact = withKey.filter(
+    ({ decision }) =>
+      request.decision !== undefined && decision.digest === request.decision,
+  );
+  if (exact.length === 1) return exact[0];
+  const hidden = restoresCard(request)
+    ? withKey.filter(({ heldBy }) => heldBy !== undefined)
+    : [];
+  const candidates =
+    exact.length > 1 ? exact : hidden.length === 0 ? withKey : hidden;
+  if (candidates.length <= 1) return candidates[0];
+  const choices = candidates
+    .map(
+      ({ decision, heldBy }) =>
+        `${decision.digest ?? "no digest"} (${heldBy === undefined ? "listed" : "hidden"})`,
+    )
+    .join(", ");
+  return `has multiple decisions keyed ${request.key}. Run again with the --decision digest of the card you read: ${choices}`;
+}
+
+function restoresCard(request: OneAnswer): boolean {
+  return (
+    request.form.kind === "choose" &&
+    optionNameMatches({ name: RESTORE_CARD_OPTION }, request.form.option)
+  );
+}
+
+/** Whether a displayed answer belongs to this sender, including tracker name collisions. */
+function sentBy(answer: string, sender: Sender): boolean {
+  const author = answer.toLowerCase();
+  if (author === sender.login.toLowerCase()) return true;
+  return (
+    sender.id !== undefined && author.endsWith(` (${sender.id.toLowerCase()})`)
   );
 }
 
@@ -154,7 +213,14 @@ export function requestFault(
   request: OneAnswer,
   sender: Pick<Sender, "dryRun">,
   decision: LineDecision,
+  heldBy?: HiddenBy,
 ): string | null {
+  if (
+    decision.answer?.framedBy === "dispatcher" &&
+    restoresCard(request) &&
+    heldBy === undefined
+  )
+    return `${request.key} is listed. Only a card hidden by an answer can be brought back`;
   if (request.form.kind === "free") return wordsFault(request.key);
   return answerFault(request, sender, decision);
 }
@@ -178,11 +244,28 @@ export function stationChoice(
   request: OneAnswer,
   sender: Sender,
   decision: LineDecision,
+  heldBy?: HiddenBy,
 ): Outcome<StationChoice, "refused"> {
   const { key, form } = request;
   if (form.kind === "free") return refused(wordsFault(key));
+  const restoring =
+    decision.answer?.framedBy === "dispatcher" && restoresCard(request);
+  if (
+    restoring &&
+    !decision.answers?.some(
+      (answer) =>
+        sentBy(answer.author, sender) &&
+        stationOptionId(answer.choice?.option ?? "") === "hold" &&
+        answer.stale === undefined,
+    )
+  )
+    return refused(
+      `${ctx.name} is hidden. ${heldBy === undefined ? "" : `${describeHold(heldBy)}. `}To bring it back, send as a person who answered with its current hold`,
+    );
   const digest = decision.digest ?? "";
   const item = stationItem(decision);
+  if (restoring && heldBy !== undefined && item.decision !== undefined)
+    item.decision = withRestoreCardOption(item.decision);
   const resolved = resolveChoice(
     item,
     form,
@@ -211,6 +294,9 @@ export function stationChoice(
     detail: [
       ["decision", digest],
       ["option", optionInFull(option, recommended)],
+      ...(heldBy === undefined
+        ? []
+        : [["hidden", describeHold(heldBy)] as [string, string]]),
       ...(sender.dryRun
         ? ([["send", command]] as Array<[string, string]>)
         : []),
@@ -224,10 +310,11 @@ function planFound(
   sender: Sender,
   need: LineNeed,
   decision: LineDecision,
+  heldBy?: HiddenBy,
 ): Planned {
-  const fault = requestFault(request, sender, decision);
+  const fault = requestFault(request, sender, decision, heldBy);
   if (fault !== null) return refused(fault);
-  const chosen = stationChoice(ctx, request, sender, decision);
+  const chosen = stationChoice(ctx, request, sender, decision, heldBy);
   if (!chosen.ok) return chosen;
   const { lines, text, parts, detail } = chosen.value;
   const posted = postTarget(ctx, need);

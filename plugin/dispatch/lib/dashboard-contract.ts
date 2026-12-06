@@ -177,6 +177,18 @@ export interface LineNeed {
   heldSince?: string | null;
 }
 
+/** A person hid this need. Older snapshots can read the note alone. */
+export interface LineAnsweredHold {
+  repo: string;
+  target: string;
+  why: string;
+  need?: LineNeed;
+  heldBy?: Pick<
+    import("../../shared/decision-card.ts").ShownAnswer,
+    "author" | "at" | "note"
+  >;
+}
+
 /** An account's wall as the newest tick read it. */
 export interface LineWall {
   /** When it lifts. */
@@ -609,7 +621,7 @@ export interface LineSnapshot {
   driversUnread?: string;
   needs: LineNeed[];
   /** Decisions answered with hold, still visible until their facts change; absent in older snapshots. */
-  answeredHolds?: Array<{ repo: string; target: string; why: string }>;
+  answeredHolds?: LineAnsweredHold[];
   /** What left the line recently, newest first, and the answers that did not settle their need (`need-leaves.ts`); absent from a line written before leaves were kept. */
   settled?: LineSettled[];
   /** Claimed items no session holds that an open pull request carries while its drive is live (`driving`) or converged, and so not asked about as stalled pickups; absent in older snapshots. */

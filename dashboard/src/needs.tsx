@@ -13,6 +13,7 @@ import { LinkedDetail, WorkLead } from "./work.tsx";
  * the list (`AnsweredHolds`).
  */
 import { type ReactNode, useId, useRef, useState } from "react";
+import { AnsweredHolds } from "./answered-holds.tsx";
 import { DecisionCounts, filterAnswerStates } from "./decision-counts.tsx";
 import { needCard, readyNeedCard, slotCard } from "./cards.ts";
 import { CopyButton } from "./copy.tsx";
@@ -137,46 +138,6 @@ export function ActedAnswers({ need }: { need: Pick<NeedView, "acted"> }) {
         </p>
       ))}
     </>
-  );
-}
-
-/**
- * The cards a person's answer hid while their facts stand, folded into one
- * quiet line with their count, so the notes never push the work down; the
- * line opens to one note per hidden card.
- */
-export function AnsweredHolds({
-  line,
-}: {
-  line: Pick<LineSnapshot, "answeredHolds">;
-}) {
-  const holds = line.answeredHolds ?? [];
-  const [open, setOpen] = useState(false);
-  const id = useId();
-  if (holds.length === 0) return null;
-  const hidden =
-    holds.length === 1
-      ? "1 card hidden by an answer"
-      : `${holds.length} cards hidden by answers`;
-  return (
-    <div className="answeredHolds">
-      <button
-        className="heldToggle"
-        type="button"
-        aria-expanded={open}
-        aria-controls={id}
-        onClick={() => setOpen(!open)}
-      >
-        {hidden} · {open ? "hide" : "show"}
-      </button>
-      <ul id={id} hidden={!open}>
-        {holds.map((h) => (
-          <li className="sm answeredHold" key={`${h.repo} ${h.target}`}>
-            {h.repo} {h.target}: {h.why}
-          </li>
-        ))}
-      </ul>
-    </div>
   );
 }
 
