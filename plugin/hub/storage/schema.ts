@@ -252,8 +252,8 @@ export const webhookDeliveries = sqliteTable(
  * delivery's row with it. A cleared body owes nothing and goes with its
  * delivery's row, 7 days after its arrival, read through
  * `webhook_bodies_bodiless`. `size` is the body's length in bytes, 0
- * when none is kept, so a partition's held bodies are summed from an
- * index. A delivery whose body would take its partition past its budget
+ * when none is kept. The partial index covers the partition's pending
+ * byte total without reading the body rows. A delivery that would exceed the budget
  * keeps none and is marked for an authoritative re-read (`reread` 1). A
  * tracker issue holding a kept body is an issue the hub holds; when it
  * leaves every served queue its bodies are cleared (`body` null).
@@ -274,7 +274,9 @@ export const webhookBodies = sqliteTable(
   (table) => [
     primaryKey({ columns: [table.partition, table.source, table.deliveryId] }),
     index("webhook_bodies_applied").on(table.partition, table.appliedAt),
-    index("webhook_bodies_size").on(table.partition, table.size),
+    index("webhook_bodies_pending_size")
+      .on(table.partition, table.appliedAt, table.size)
+      .where(isNull(table.appliedAt)),
     index("webhook_bodies_bodiless")
       .on(table.partition, table.receivedAt)
       .where(isNull(table.body)),

@@ -1,6 +1,7 @@
 import { afterEach, expect, test } from "bun:test";
 import { ok } from "../../../shared/outcome.ts";
 import { applyHandler } from "../apply-deliveries.ts";
+import type { MetricSample } from "../observability.ts";
 import { DIRECTORY_PARTITION, repositoryPartition } from "../partitions.ts";
 import { runUnit } from "../unit.ts";
 import { admitDelivery } from "../webhook-operations.ts";
@@ -120,6 +121,39 @@ test("a delivery applies its versioned facts and leaves confirmation unchanged",
   expect(harness.rows("webhook_bodies").map((row) => row.applied_at)).toEqual([
     ports.clock.now(),
     ports.clock.now(),
+  ]);
+});
+
+test("applying GitHub deliveries refreshes the pending body total", async () => {
+  harness = intakeHarness();
+  const { ports } = harness;
+  const at = ports.clock.now();
+  const first = pull(at, true);
+  const second = pull(at + 1, false);
+  expect(
+    (await harness.github(first, "a", { event: "pull_request" })).status,
+  ).toBe(202);
+  ports.advance(1);
+  expect(
+    (await harness.github(second, "b", { event: "pull_request" })).status,
+  ).toBe(202);
+  const samples: MetricSample[] = [];
+  const emit = ports.observability.metric;
+  ports.observability.metric = (context, sample) => {
+    samples.push(sample);
+    return emit(context, sample);
+  };
+  expect(await apply()).toEqual(ok(undefined));
+  const held = samples.filter(
+    (sample) => sample.name === "hub_webhook_held_body_bytes",
+  );
+  expect(held.map((sample) => sample.value)).toEqual([
+    new TextEncoder().encode(JSON.stringify(second)).byteLength,
+    0,
+  ]);
+  expect(held.map((sample) => sample.labels)).toEqual([
+    { source: "github", partition: REPO },
+    { source: "github", partition: REPO },
   ]);
 });
 
@@ -323,7 +357,13 @@ test("repositories from new and legacy webhooks share the same lowercase world v
           bodyBudget: 10_000,
         }),
     ),
-  ).toEqual(ok({ admission: "admitted", reread: false }));
+  ).toEqual(
+    ok({
+      admission: "admitted",
+      reread: false,
+      heldBodyBytes: new TextEncoder().encode(JSON.stringify(old)).byteLength,
+    }),
+  );
   expect(await apply([legacy])).toEqual(ok(undefined));
   expect(await world(REPO, ["pull:7"])).toEqual(
     ok([

@@ -20,7 +20,7 @@
  * of its attempts were redeliveries; once read, each GUID whose newest
  * attempt failed, that has fewer than `MOST_REDELIVERIES` redeliveries, and
  * that the directory's index of admitted ids does not hold (an attempt the
- * hub admitted and GitHub saw fail, a 429 among them, is held) is asked for
+ * hub admitted and GitHub saw fail is held) is asked for
  * once (`POST /app/hook/deliveries/{id}/attempts`), one a step. A failed
  * GUID the index does not hold that has reached the cap is recorded as
  * given up (`hub.webhook.redrive-given-up`), once a run.
@@ -31,8 +31,8 @@
  * that clears by waiting (`rate-limited`, `unreachable`, `server-fault`,
  * `too-costly`), and `unauthorized`, which says the App's credential is
  * refused for every delivery alike. A page of the log that fails by
- * waiting fails the step too; one that fails any other way, or is not a
- * list, is recorded (`hub.webhook.redrive-page-unreadable`) and ends the
+ * waiting fails the step too; one that fails any other way or contains
+ * malformed data is recorded (`hub.webhook.redrive-page-unreadable`) and ends the
  * run once it has asked for what it read, the mark left where it was, so
  * the next run reads from the first page again. What a run has read and
  * which deliveries it still has to ask for are its stored progress, so a
@@ -41,7 +41,8 @@
  * redelivery requests to the App's own webhook are the only writes the hub
  * sends to the forge.
  */
-import { ok, type Outcome } from "../../shared/outcome.ts";
+import { isRecord } from "../../shared/guards.ts";
+import { failed, ok, type Outcome } from "../../shared/outcome.ts";
 import type { FailureClass } from "../../shared/outbound/failure.ts";
 import { parseMs } from "../../shared/time.ts";
 import { runJob } from "./jobs.ts";
@@ -71,7 +72,7 @@ const MOST_REDELIVERIES = 3;
 const REDRIVE_TIMEOUT_MS = 5 * 60 * 1000;
 /** The first page of the App's delivery log. */
 export const FIRST_PAGE = "/app/hook/deliveries?per_page=100";
-/** What the cost ledger counts the log's pages under. */
+/** Each log page costs one REST request and no GraphQL points. */
 export const LIST_DELIVERIES_OPERATION = "GET /app/hook/deliveries";
 /** What the cost ledger counts a redelivery under. */
 const REDELIVER_OPERATION = "POST /app/hook/deliveries/{}/attempts";
@@ -100,16 +101,19 @@ export function scheduleRedrive(
   });
 }
 
+/** An exact decimal string. Saved progress from an older run may hold a safe integer. */
+type StoredAttemptId = string | number;
+
 /** What the window holds of one GUID: its newest attempt's id, whether that failed, its redeliveries and its oldest attempt's time. */
 type Seen = readonly [
-  id: number,
+  id: StoredAttemptId,
   failed: boolean,
   redeliveries: number,
   oldestAt: number,
 ];
 
 /** A delivery to ask for: its newest attempt's id, its GUID and its oldest attempt's time. */
-type Ask = readonly [id: number, guid: string, oldestAt: number];
+type Ask = readonly [id: StoredAttemptId, guid: string, oldestAt: number];
 
 /**
  * Where a run is: the page it reads next (null once the window is read),
@@ -130,33 +134,33 @@ type RedriveProgress = {
 
 /** One entry of the delivery log, as far as the job reads it. */
 interface Attempt {
-  readonly id: number;
+  readonly id: string;
   readonly guid: string;
   readonly ok: boolean;
   readonly redelivery: boolean;
   readonly at: number;
 }
 
-function attemptOf(value: unknown): Attempt | null {
-  if (typeof value !== "object" || value === null) return null;
-  const entry = value as Record<string, unknown>;
-  const at =
-    typeof entry.delivered_at === "string"
-      ? parseMs(entry.delivered_at)
-      : Number.NaN;
+function attemptOf(entry: unknown): Outcome<Attempt, "invalid"> {
+  if (!isRecord(entry)) return failed("invalid", "entry must be an object");
+  const { id, guid, delivered_at, status, redelivery } = entry;
   if (
-    !Number.isSafeInteger(entry.id) ||
-    typeof entry.guid !== "string" ||
-    !Number.isFinite(at)
+    typeof id === "number"
+      ? !Number.isSafeInteger(id) || id <= 0
+      : typeof id !== "string" || !/^[1-9]\d*$/.test(id)
   )
-    return null;
-  return {
-    id: entry.id as number,
-    guid: entry.guid,
-    ok: entry.status === "OK",
-    redelivery: entry.redelivery === true,
-    at,
-  };
+    return failed("invalid", "id must be an exact positive integer");
+  if (typeof guid !== "string" || guid.trim() === "")
+    return failed("invalid", "guid must be a non-empty string");
+  const at =
+    typeof delivered_at === "string" ? parseMs(delivered_at) : Number.NaN;
+  if (!Number.isFinite(at))
+    return failed("invalid", "delivered_at must be a timestamp");
+  if (typeof status !== "string" || status.trim() === "")
+    return failed("invalid", "status must be a non-empty string");
+  if (typeof redelivery !== "boolean")
+    return failed("invalid", "redelivery must be a boolean");
+  return ok({ id: String(id), guid, ok: status === "OK", redelivery, at });
 }
 
 export interface RedriveOptions {
@@ -335,16 +339,18 @@ async function readPage(
       code: "invalid",
       reason: `the delivery log's page ${path} is not a list of deliveries`,
     });
-  const attempts = body.map(attemptOf);
-  const unread = attempts.filter((attempt) => attempt === null).length;
-  if (unread > 0)
+  const read: Attempt[] = [];
+  const unread: string[] = [];
+  for (const entry of body) {
+    const attempt = attemptOf(entry);
+    if (attempt.ok) read.push(attempt.value);
+    else unread.push(attempt.failure.reason);
+  }
+  if (unread.length > 0)
     return pageUnread(ports, context, at, {
       code: "invalid",
-      reason: `the delivery log's page ${path} has ${unread} unreadable delivery entries`,
+      reason: `the delivery log's page ${path} has ${unread.length} unreadable delivery entries (${[...new Set(unread)].join(", ")})`,
     });
-  const read = attempts.filter(
-    (attempt): attempt is Attempt => attempt !== null,
-  );
   const recent = read.filter((attempt) => attempt.at >= at.since);
   const seen = gather(at.seen, recent);
   const reached = recent.reduce<number | null>(
