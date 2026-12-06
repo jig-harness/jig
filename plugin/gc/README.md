@@ -113,6 +113,9 @@ writer left, or a repository declaration:
   installed collector after widening this list. Existing installations must
   also refresh after upgrading to a version that adds the default. Absolute paths, traversal,
   globs, Git metadata and `.context/` outside `.context/scratch/` are refused.
+- **`verified-file`**: one ignored regular file whose bytes passed a
+  check under [`gc.verified_files`](#content-verifiers). The receipt lists
+  each attempted check under `details.verifiedFiles`.
 - **`cache-tag`**: a directory holding a `CACHEDIR.TAG` file that starts with
   the [cache directory tag](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md)
   signature. Other tools tag their caches this way, and so do Jig's scripts
@@ -163,6 +166,80 @@ reason; the receipt of a collected worktree names the archive's path. Archives e
 the receipts: the `receipts` kind removes one once `gc.receipts_days` have
 passed since it was written (by its manifest, or by its day directory when
 the copy was cut short before the manifest).
+
+### Content verifiers
+
+Use `gc.verified_files` for ignored files that can hold either generated
+output or local work. For example, `gc.verified_files` can map
+`build/generated.bin` to `/opt/build-tools/verify-generated`. The verifier
+must resolve beneath one of the machine's trusted installation roots
+(`verifier_roots` in [the machine's collection
+policy](../CONFIGURATION.md#the-machines-collection-policy)). Those roots
+must be writable only by the machine: a checkout of any repository can change
+independently of the machine's policy, so the root's own protection is what
+keeps checkout content from supplying or authorizing a verifier. As a second
+check, a verifier whose path has a Git checkout marker in an ancestor — a
+`.git` directory or the `.git` file a linked worktree or submodule has — is
+refused, whichever repository owns it. That check cannot recognize a working
+tree that reaches an external Git directory through `core.worktree` or
+`GIT_DIR`/`GIT_WORK_TREE`, because such a tree carries no marker; keep
+checkout content out of an installation root instead. The verifier file
+itself must be protected the same way: owned by the collector's account or
+root, writable by neither group nor others, and carrying no other hard link.
+A checkout can hard-link a file it may write and change the executable
+through the alias, so the root's protection has to reach the file's contents
+and aliases, not only its path; every directory from the trusted root down to
+the file must also be the machine's own and writable by no group or other,
+and every directory above the trusted root, up to the filesystem root, must
+be the machine's own and either writable by no group or other or sticky (as
+`/tmp` is), so no other account can rename the root, or a directory leading
+to it, and put another path in its place. A file that fails these checks is
+refused.
+Its path must be absolute and canonical, without symbolic links. Jig then
+opens the file once, checks those protections on that open object, copies its
+bytes into the private temporary directory, and checks that the copy left the
+object unchanged; it runs that copy, never the authorized pathname again, so
+replacing the file or its directory after the checks cannot change what
+executes. Mode-bit checks establish that protection on Linux only; on other
+platforms — including macOS, where access-control lists can grant write or
+directory permissions independently of mode bits, and Windows — a verifier is
+unavailable rather than trusted unchecked. A verifier that resolves
+nowhere trusted is unavailable, which keeps the worktree.
+
+Only an exact file-and-verifier pair in both the fetched base configuration
+and the machine's installed bounds can run. A report for the installed
+repository fetches the same base when verifying files. Checkout configuration
+can identify a file that needs protection but cannot authorize a verifier.
+
+Jig runs its private copy of the executable in a private temporary directory
+with one argument, the absolute path to a read-only copy of the ignored file's
+bytes. Standard input is empty. The environment includes temporary-directory
+variables and a system-only `PATH`. Verifiers can name other trusted tools by
+absolute path. Treat the copy as untrusted data and compare it against
+independently trusted inputs. Exit zero only when the file can be reproduced,
+exit one when it cannot, and use any other exit code for an error. Output is
+excluded from receipts.
+
+A file larger than 256 MiB or a check that exceeds the shared 30-second
+verification window per worktree keeps the worktree. Missing authorization,
+errors, inconclusive checks, directories, and symbolic links at the file or
+one of its parents also keep it, even when a broader disposal rule or archive
+would otherwise allow collection.
+
+**Verified content is preserved.** No mechanism excludes writers from a
+worktree through its removal, so a write landing after the last content check
+would be deleted even though the proof promises to keep a changed file, and
+further stat passes only move that window. A covered file can equally appear
+after it, at a path absent when every check ran, so no inspection can clear a
+worktree the declaration covers. Every such worktree is therefore kept, and
+its receipt names each file with the check's outcome, or the declared paths
+when none was present. Every refreshed ignored listing is reconciled with the
+evidence the checks produced: a covered file a later listing names, which no
+check judged because it appeared after the first listing, keeps the worktree
+instead of being accounted for by a broader rule. Collection authority for
+verified content arrives with a mechanism that excludes writers through
+removal; until then the declaration protects those paths, and collection
+revalidation remains the enforcement point.
 
 ### Test scratch
 
