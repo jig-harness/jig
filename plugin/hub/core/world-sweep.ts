@@ -19,6 +19,7 @@ import {
 } from "./world-refresh.ts";
 
 import {
+  batchReadFailure,
   failedToReleaseRead,
   sweepReadResult,
   type ReadResult,
@@ -92,7 +93,11 @@ async function sweepRepositories(
   const enrolled = hosts.value
     .filter((host) => host.revokedAt === null && host.expiresAt > at)
     .flatMap((host) => host.scope.repositories);
-  return ok([...new Set([...known.value, ...enrolled])].sort());
+  return ok(
+    [...new Set([...known.value, ...enrolled])].sort((a, b) =>
+      a.localeCompare(b),
+    ),
+  );
 }
 
 async function startWalk(
@@ -291,10 +296,16 @@ function pullBatchTurn(
   tail: string | undefined,
   skipped: boolean,
 ): Outcome<Turn> {
+  const failure = batchReadFailure(
+    reads.flatMap(({ requested, read }) =>
+      read.ok ? [] : [{ target: requested.target, failure: read.failure }],
+    ),
+  );
+  if (failure !== null) return { ok: false, failure };
   let advanced = skipped;
   let missed = false;
   for (const { requested, read } of reads) {
-    if (!read.ok) return read;
+    if (!read.ok) continue;
     if (read.value.kind === "retry")
       pending.push({ ...requested, retry: read.value.retry });
     if (read.value.kind === "busy") pending.push(requested);
@@ -404,7 +415,6 @@ function idle(startedAt: number): Idle {
 type Chunk = {
   touches: number;
   blocked: number;
-  progressed: boolean;
   outcome: Outcome<void>;
 };
 
@@ -415,7 +425,7 @@ function finishWalk(
 ): StepResult<Progress> {
   const missed = [
     ...new Set([...walk.missed, ...walk.pending.map(laneName)]),
-  ].sort();
+  ].sort((a, b) => a.localeCompare(b));
   const progress = idle(walk.startedAt);
   if (missed.length === 0)
     return { progress, done: true, retainProgress: true };
@@ -426,16 +436,13 @@ function finishWalk(
   return { progress, done: false, yield: true };
 }
 
-function pauseWalk(
-  job: string,
-  walk: Walk,
-  chunk: Chunk,
-): StepResult<Progress> {
-  if (!chunk.progressed)
-    chunk.outcome = failed(
-      "unavailable",
-      `${job} could not advance ${walk.pending.map(laneName).join(", ")}`,
-    );
+/**
+ * Save the checkpoint and let a later chunk continue the walk. A chunk that
+ * cannot advance waits for a read lease it met to expire, which is the
+ * expected transient condition the sweep retries; only the walk's own end
+ * reports the targets it still could not confirm.
+ */
+function pauseWalk(walk: Walk): StepResult<Progress> {
   return { progress: walk, done: false, yield: true };
 }
 
@@ -447,7 +454,6 @@ function advanceWalk(
   chunk: Chunk,
 ): Walk {
   chunk.touches += 1;
-  chunk.progressed ||= turn.progressed;
   chunk.blocked = turn.progressed ? 0 : chunk.blocked + 1;
   const pending = turn.next === null ? rest : [...rest, turn.next];
   const label = laneName(lane);
@@ -506,7 +512,6 @@ export function sweepHandler(
     const chunk: Chunk = {
       touches: 0,
       blocked: 0,
-      progressed: false,
       outcome: ok(undefined),
     };
     const ran = await runJob<Progress, string>(
@@ -525,7 +530,6 @@ export function sweepHandler(
         if (walk?.phase !== "sweep") {
           const started = await startWalk(ports, unit, options);
           if (!started.ok) return started;
-          chunk.progressed = true;
           return ok({ ...started.value, yield: sliceReached(ports, unit) });
         }
         const now = ports.clock.now();
@@ -534,8 +538,7 @@ export function sweepHandler(
         const lane = walk.pending.find((entry) => entry.nextAt <= now);
         if (lane === undefined)
           return ok({ progress: walk, done: false, yield: true });
-        if (sliceReached(ports, unit))
-          return ok(pauseWalk(run.job, walk, chunk));
+        if (sliceReached(ports, unit)) return ok(pauseWalk(walk));
         const result = await (lane.kind === "repo"
           ? readRepository(ports, reader, unit, lane, walk.startedAt)
           : readQueue(ports, reader, unit, lane, walk.startedAt));
@@ -555,7 +558,7 @@ export function sweepHandler(
             sliceReached(ports, unit),
             ports.clock.now(),
           )
-            ? pauseWalk(run.job, progress, chunk)
+            ? pauseWalk(progress)
             : { progress, done: false },
         );
       },

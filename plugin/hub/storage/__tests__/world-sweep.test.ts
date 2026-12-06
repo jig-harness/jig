@@ -170,7 +170,7 @@ test("a repository with hundreds of pulls leaves time for later repositories and
   }
 });
 
-test("a checkpointed time slice succeeds while a wholly blocked chunk fails", async () => {
+test("a chunk blocked only by a held read lease yields without a job failure", async () => {
   const { close, context, job, ports, put } = fixture();
   try {
     expect((await put(LARGE, [pull("pull:1")])).ok).toBe(true);
@@ -197,7 +197,7 @@ test("a checkpointed time slice succeeds while a wholly blocked chunk fails", as
       false,
     );
     const events: HubEvent[] = [];
-    let reported = Promise.withResolvers<HubEvent>();
+    const reported = Promise.withResolvers<HubEvent>();
     const runs: Promise<Outcome<void>>[] = [];
     const scheduler = processScheduling({
       ports: {
@@ -246,17 +246,13 @@ test("a checkpointed time slice succeeds while a wholly blocked chunk fails", as
         )
       ).ok,
     ).toBe(true);
-    expect(await run()).toMatchObject({
-      ok: false,
-      failure: { code: "unavailable" },
-    });
-    expect(await reported.promise).toMatchObject({
-      name: "hub.job.failed",
-      code: "unavailable",
-      fields: { job: SWEEP_JOB },
-    });
-    expect(events).toHaveLength(1);
-    reported = Promise.withResolvers<HubEvent>();
+    // A lease another reader holds is transient: the chunk saves its
+    // checkpoint and yields, and logs no job failure for it.
+    expect(await run()).toEqual(ok(undefined));
+    expect(events).toEqual([]);
+    const paused = await job();
+    expect(paused.ok && paused.value?.finishedAt).toBeNull();
+    expect(paused.ok && paused.value?.progress).not.toBeNull();
 
     ports.advance(15 * MINUTE);
     expect(await run()).toMatchObject({
@@ -268,7 +264,7 @@ test("a checkpointed time slice succeeds while a wholly blocked chunk fails", as
       code: "stale",
       fields: { reason: expect.stringContaining(LARGE) },
     });
-    expect(events).toHaveLength(2);
+    expect(events).toHaveLength(1);
     scheduler.stop();
   } finally {
     close();

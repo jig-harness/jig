@@ -1,6 +1,11 @@
 import { isRecord } from "../../shared/guards.ts";
 import { outboundOf } from "../../shared/outbound/failure.ts";
-import { ok, type Failure, type Outcome } from "../../shared/outcome.ts";
+import {
+  failed,
+  ok,
+  type Failure,
+  type Outcome,
+} from "../../shared/outcome.ts";
 import type { UnitContext } from "./unit.ts";
 import type { WorldJobPorts } from "./world-refresh.ts";
 
@@ -48,6 +53,38 @@ function noteUnreadable(
 
 export function failedToReleaseRead(failure: Failure): boolean {
   return isRecord(failure.cause) && isRecord(failure.cause.release);
+}
+
+/** A read in one batch that failed, and the target it was reading. */
+export type FailedRead = {
+  readonly target: string;
+  readonly failure: Failure;
+};
+
+/**
+ * Report every target that failed in one batch of reads. The batch's answer is
+ * one failure, so the others are named in its reason rather than dropped
+ * behind target order. A read that could not release its lease leaves the
+ * target leased when it returns, which no other report carries, so that
+ * failure is the one reported whenever the batch holds one.
+ */
+export function batchReadFailure(
+  failures: readonly FailedRead[],
+): Failure | null {
+  const reported =
+    failures.find(({ failure }) => failedToReleaseRead(failure)) ?? failures[0];
+  if (reported === undefined) return null;
+  const others = failures
+    .filter((entry) => entry !== reported)
+    .map(
+      ({ target, failure }) => `${target} (${failure.code}: ${failure.reason})`,
+    );
+  if (others.length === 0) return reported.failure;
+  return failed(
+    reported.failure.code,
+    `${reported.failure.reason}; the batch also failed on ${others.join("; ")}`,
+    reported.failure.cause,
+  ).failure;
 }
 
 /** Translate a transient refusal into a scheduled retry within this walk. */
