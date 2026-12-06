@@ -56,11 +56,17 @@ export interface HostDriver {
 const PR_LOCK = /^pr-drive-([0-9]+)$/;
 
 /** Read-only listing root, kept free of the state writer's cleanup hooks. */
-function stateRoot(): string {
+function stateRoot(): Outcome<string, "unreadable"> {
   const override = process.env.DRIVE_PR_STATE_DIR;
-  if (override !== undefined && override !== "" && isAbsolute(override))
-    return resolve(override);
-  return join(homedir(), ".local", "state", "jig", "drive-pr");
+  if (override !== undefined && override !== "") {
+    if (!isAbsolute(override))
+      return failed(
+        "unreadable",
+        `$DRIVE_PR_STATE_DIR must be an absolute path, got: ${override}`,
+      );
+    return ok(resolve(override));
+  }
+  return ok(join(homedir(), ".local", "state", "jig", "drive-pr"));
 }
 
 /** The directory holding the database: an inherited clone's directory stands for the root above it. */
@@ -75,8 +81,10 @@ export function liveHostDrivers(
   root?: string,
 ): Outcome<HostDriver[], "unreadable"> {
   const what = "the drive's database could not be read for its live drivers";
+  const listingRoot = root === undefined ? stateRoot() : ok(root);
+  if (!listingRoot.ok) return listingRoot;
   const path = attempt("unreadable", what, () =>
-    dbPathFor(join(databaseRoot(root ?? stateRoot()), "clone")),
+    dbPathFor(join(databaseRoot(listingRoot.value), "clone")),
   );
   if (!path.ok) return path;
   const opened = openReadOnly({ path: path.value, migrations: MIGRATIONS });
@@ -107,8 +115,10 @@ export function possibleHostDrivers(
 ): Outcome<HostDriver[], "unreadable"> {
   const what =
     "the drive's database could not be read for its possible drivers";
+  const listingRoot = root === undefined ? stateRoot() : ok(root);
+  if (!listingRoot.ok) return listingRoot;
   const path = attempt("unreadable", what, () =>
-    dbPathFor(join(databaseRoot(root ?? stateRoot()), "clone")),
+    dbPathFor(join(databaseRoot(listingRoot.value), "clone")),
   );
   if (!path.ok) return path;
   const opened = openReadOnly({ path: path.value, migrations: MIGRATIONS });
