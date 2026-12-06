@@ -404,6 +404,40 @@ changes are marked **Breaking** and say what a consumer changes.
 - M0's skill-invocation fallback gate recognizes generated-file exemption banners
   within the first 5 lines after a leading frontmatter block of any length.
 
+## [0.374.1] - 2026-12-06
+
+### Changed
+
+- `file-issue` names a value of an open category whose label the tracker
+  does not carry yet as a person's step to create there at its first use,
+  instead of reading it as an unknown label or a change to the taxonomy.
+
+### Fixed
+
+- An enrolled host's hub report no longer marks the hub unreachable when its
+  drain runs out of the tick's send window. A report page is sent only with
+  its full call deadline; a drain the window, the hub's busy answers or the
+  tick's page cap cut short is recorded as `hubReport.deferred` on the tick
+  receipt and goes on next tick. A failed report, and a failure staging the
+  tick's observations, is recorded as `hubReportFailure`: both leave the
+  tick's hub status alone and no longer hold the hub off the next ticks'
+  reads, which only a failed hello or read does.
+- The host's hub outbox (`hub-report.sqlite`) is bounded in bytes as well as
+  in age: over 256 MiB of live pages, it drops the oldest receipts,
+  acknowledged ones before waiting ones, and counts the receipts dropped
+  unsent as `hubReport.dropped` — a count a drain stopped before its receipt
+  keeps in the outbox, naming the run whose receipt was handed it, and the
+  next report clears it only once that run's receipt file is written, so a
+  tick stopped before the write leaves the loss to a later receipt. The
+  bound is on receipts: current-state records are kept, so a host whose
+  current-state records and database overhead alone exceed it stays above
+  the bound, which the tick warns about and records as
+  `hubReport.overbound`. A dropped or oversized receipt is remembered per
+  repository and run, so a file whose one repository's row was dropped
+  still takes an amendment to its surviving rows and, once the hub lost its
+  state, replays the dropped row from its file.
+- On Linux, a review drive no longer stops with `LIVENESS_READ_FAILED` over the sandboxed helpers of a desktop app whose service restarted during the pass. An unreadable process is ruled out when, before reaching any of the driver's own ancestors, its parent chain reaches a live process whose readable, well-formed environment lacks the pass token and which is outside the pass's process group and cgroup. Re-arming a drive stopped this way applies the same check, so it is admitted while those helpers keep running.
+
 ## [0.374.0] - 2026-12-06
 
 ### Added
@@ -13420,7 +13454,8 @@ warns.**
 - First packaged release of the `resolve-review-comments` skill, installed per
   worktree from a pinned release.
 
-[Unreleased]: https://github.com/jig-harness/jig/compare/v0.374.0...HEAD
+[Unreleased]: https://github.com/jig-harness/jig/compare/v0.374.1...HEAD
+[0.374.1]: https://github.com/jig-harness/jig/compare/v0.374.0...v0.374.1
 [0.374.0]: https://github.com/jig-harness/jig/compare/v0.373.0...v0.374.0
 [0.373.0]: https://github.com/jig-harness/jig/compare/v0.372.5...v0.373.0
 [0.372.5]: https://github.com/jig-harness/jig/compare/v0.372.4...v0.372.5
