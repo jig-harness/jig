@@ -48,6 +48,8 @@ import {
   tagPrefixOf,
 } from "./release-needs.ts";
 import { readFailureOf } from "./read-failures.ts";
+import { keptRedBases, redBases } from "./red-base.ts";
+import { baseHeads } from "./sources/base-heads.ts";
 import { planObserved } from "./tick-plan.ts";
 import { logRepo } from "./tick-settle.ts";
 import { sharedReport } from "./tick-shared.ts";
@@ -161,6 +163,40 @@ async function observeArmsSettled(
   });
 }
 
+async function observePickupBase(
+  observation: RepoObservation,
+  context: TickContext,
+  timer: RepoTurn["timer"],
+  bound: ReturnType<typeof tickBound>,
+): Promise<void> {
+  const { opened } = observation;
+  if (
+    opened.stages.has("pickup") &&
+    (redBases(opened.repo.slug, allRecords(context), opened.section).length >
+      0 ||
+      (keptRedBases(opened.repo.slug)?.clusters.length ?? 0) > 0)
+  ) {
+    const { repo, values } = opened;
+    const configured = (
+      values.repository as { base_branch?: unknown } | undefined
+    )?.base_branch;
+    const branch =
+      typeof configured === "string" ? configured : repo.defaultBranch;
+    if (branch === repo.defaultBranch && repo.defaultHead !== undefined)
+      observation.pickupBaseHead = repo.defaultHead;
+    else {
+      const head = await timer.time("forge", () =>
+        baseHeads(
+          repo.slug,
+          (read) => context.reads.pool.run(read),
+          bound,
+        )(branch),
+      );
+      if ("oid" in head) observation.pickupBaseHead = head.oid;
+    }
+  }
+}
+
 /** Derive one repository's work after the tick has gathered its tracker scopes. */
 export async function observeOpenedTurn(
   prepared: { turn: RepoTurn; opened: OpenedRepo },
@@ -197,6 +233,8 @@ export async function observeOpenedTurn(
           ),
         )
       : [];
+
+  await observePickupBase(observation, context, timer, bound);
 
   await observeArmsSettled(prepared, observation, context);
   if (releaseStationOn(opened)) {

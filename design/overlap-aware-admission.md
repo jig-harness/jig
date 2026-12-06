@@ -335,12 +335,28 @@ holds it as planned ahead; a higher-ranked expedited pickup does hold a
 lower-ranked expedited one in the same area. A batch is expedited by its target item's
 priority, as its patience is.
 
-The rule is a priority, not a detection of a red base branch: the tick reads
-no check state for it, and a person or the filing that knows the base is
-broken says so by the item's priority. A repository whose base-branch fixes
-are filed High lists `high` as well; `[]` expedites nothing. A drive of the
-fix's pull request still meets the serialized area's drive order, which goes
-by closeness to merge.
+A repository whose base-branch fixes are filed High lists `high` as well.
+An empty list expedites nothing. A drive of the fix's pull request still
+meets the serialized area's drive order, which goes by closeness to merge.
+
+### Pausing pickups on a red base
+
+The dispatcher infers a red base when pickups of distinct items in the same
+repository report the same failing check at the same starting base commit.
+The defaults are three items in one hour, set by
+`dispatch.red_base_failures` and `dispatch.red_base_window`. Each pickup
+reports the failing check's stable identifier and the full base commit in
+its closing report. Repeating an item gives no additional vote.
+
+The receipt and dashboard show one repository need with the check, commit,
+and run identifiers. Ordinary new pickups and relaunches wait. Expedited
+pickups, pull request drives and follow-ups keep their normal admission rules.
+The dispatcher reads the integration branch head to clear the pause when
+the base advances. A maintainer can also acknowledge a specific commit with
+`dispatch.red_base_resume_at`. Affected claimed pickups resume in their
+existing trees under their original claims, subject to the relaunch policy.
+Failures attributed to the old base give those pickups a separate recovery
+attempt and leave their ordinary retry allowance available.
 
 ### Hard holds stay declared
 

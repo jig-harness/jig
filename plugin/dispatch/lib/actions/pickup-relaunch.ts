@@ -32,6 +32,12 @@ import { readPickupTree, type TreeReader, unshipped } from "../pickup-tree.ts";
 import { holdsItem } from "../launch-pickups.ts";
 import { dispatched, type SessionsReport } from "../runtime/port.ts";
 import { sessionIdFor } from "../session.ts";
+import {
+  gateFailure,
+  keptRedBases,
+  redBaseRecovery,
+  redBases,
+} from "../red-base.ts";
 import type {
   Action,
   LaunchOutcome,
@@ -65,7 +71,10 @@ export interface RelaunchContext {
   deadlineSec: number;
   /** Reads the tree again; `readPickupTree` unless a test gives another. */
   trees?: TreeReader;
-  section: Pick<DispatchSection, "stalledRelaunch">;
+  section: Pick<
+    DispatchSection,
+    "stalledRelaunch" | "redBaseFailures" | "redBaseWindowMs"
+  >;
   rerunsHeld: string | null;
   /** Why serialization could not be decided this tick: no pending relaunch is replayed then. */
   serialUndecided?: string | null;
@@ -92,15 +101,19 @@ async function changed(
     recordsChanged(state, repo, ctx, { item, relaunch, own }) ??
     (await runtimeChanged(ctx, item, relaunch.workspace)) ??
     treeChanged(state, ctx, relaunch) ??
-    (relaunch.failedPickup
+    (checksClaim(relaunch)
       ? await ctx.claimChanged(
           item,
           state.records.find((row) => row.record.id === relaunch.record)?.record
             .servedPerson,
         )
       : null) ??
-    (relaunch.failedPickup ? await ctx.linkedPrChanged(item) : null)
+    (checksClaim(relaunch) ? await ctx.linkedPrChanged(item) : null)
   );
+}
+
+function checksClaim(relaunch: PickupRelaunch): boolean {
+  return relaunch.failedPickup === true || redBaseRecovery(relaunch.dependency);
 }
 
 /** Why the host's rules no longer admit the relaunch; `null` when they still do. */
@@ -109,7 +122,8 @@ function rulesChanged(
   relaunch: PickupRelaunch,
 ): string | null {
   if (
-    relaunch.dependency === undefined &&
+    (relaunch.dependency === undefined ||
+      redBaseRecovery(relaunch.dependency)) &&
     ctx.section.stalledRelaunch === "never"
   )
     return "dispatch.stalled_relaunch is now never";
@@ -122,6 +136,7 @@ function rulesChanged(
 function relaunchedAlready(
   records: readonly ReadRecord[],
   read: { item: string; relaunch: PickupRelaunch; own: string | undefined },
+  redRuns: ReadonlySet<string>,
 ): string | null {
   const { item, relaunch, own } = read;
   const bySource =
@@ -133,7 +148,9 @@ function relaunchedAlready(
       r.record.relaunchOf !== undefined &&
       (bySource
         ? r.record.relaunchOf === relaunch.record
-        : r.record.relaunchHead === relaunch.head),
+        : r.record.relaunchHead === relaunch.head &&
+          !redBaseRecovery(r.record.relaunchDependency) &&
+          !redRuns.has(r.record.id)),
   );
   if (again === undefined) return null;
   return relaunch.lockWait === true
@@ -156,14 +173,25 @@ function recordsChanged(
   if (source === undefined)
     return `the launch record it finishes, ${relaunch.record}, is no longer this host's`;
   if (
-    relaunch.failedPickup === true &&
+    checksClaim(relaunch) &&
     (source.result !== "failed" || !holdsItem(source.record, item))
   )
     return `launch record ${relaunch.record} no longer records a failed pickup holding the item`;
   const served = source.record.servedPerson;
   if (served !== undefined && !ctx.serves.includes(served))
     return `${served} is no longer served by this host`;
-  const again = relaunchedAlready(records, read);
+  const candidates = records.filter(
+    (row) => row.record.item === item && gateFailure(row) !== undefined,
+  );
+  const redRuns = new Set(
+    candidates.length === 0
+      ? []
+      : [
+          ...(keptRedBases(repo.slug)?.clusters ?? []),
+          ...redBases(repo.slug, records, ctx.section),
+        ].flatMap((base) => base.runs.map((run) => run.id)),
+  );
+  const again = relaunchedAlready(records, read, redRuns);
   if (again !== null) return again;
   const other = holdingRecords(item, records).find((r) => r.record.id !== own);
   return other === undefined
@@ -421,7 +449,8 @@ export async function applyRelaunches(
   report: RepoReport,
   ctx: RelaunchContext,
 ): Promise<void> {
-  await retryPending(state, repo, report, ctx);
+  if (report.redBase === undefined)
+    await retryPending(state, repo, report, ctx);
   for (const action of report.actions)
     if (action.stage === "pickup" && action.relaunch !== undefined)
       report.launches.push(

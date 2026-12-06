@@ -109,7 +109,7 @@ function repositoryQuery(mode: RepositoryReadMode): string {
   rateLimit { cost remaining }
   repository(owner: $owner, name: $name) {
     nameWithOwner
-    defaultBranchRef { name target { ... on Commit { file(path: "${OVERLAY_RELPATH}") { object { ... on Blob { text isTruncated } } } } } }
+    defaultBranchRef { name target { ... on Commit { oid file(path: "${OVERLAY_RELPATH}") { object { ... on Blob { text isTruncated } } } } } }
     pullRequests(states: OPEN, first: $first, after: $after, orderBy: {field: CREATED_AT, direction: DESC}) {
       pageInfo { hasNextPage endCursor }
       nodes {
@@ -624,7 +624,13 @@ function targetOf(path: string, repository: unknown): Read<RepoTarget> {
     return partial("the repository query names no owner/name");
   if (!text(branch) || branch === "")
     return partial(`${slug} reports no default branch`);
-  return ok({ path, slug, defaultBranch: branch });
+  const head = field(repository, "defaultBranchRef", "target", "oid");
+  return ok({
+    path,
+    slug,
+    defaultBranch: branch,
+    ...(text(head) ? { defaultHead: head } : {}),
+  });
 }
 
 /** Add one page's pull requests and their comments to `read`; the cursor of the next page, or `null` at the last. */

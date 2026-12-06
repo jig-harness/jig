@@ -25,6 +25,7 @@ import {
   releaseEnded,
   settleAgents,
 } from "./actions/pickup-hold.ts";
+import { settleRedBases } from "./red-base.ts";
 import { planFailureNotices } from "./failure-notices.ts";
 import { readOutcomes, settleFollowups } from "./followup-outcomes.ts";
 import { readReleases, reconcileReleases } from "./followup-releases.ts";
@@ -111,6 +112,9 @@ function observedInput(
     slug: repo.slug,
     values: opened.values,
     root: repo.path,
+    ...(observation.pickupBaseHead === undefined
+      ? {}
+      : { baseHead: observation.pickupBaseHead }),
     section,
     pickups: tracked.pickups,
     claimed: tracked.claimed,
@@ -365,8 +369,17 @@ function planRepo(
   const records = settleRecords(context, repo, input.sessions, nowMs);
   // A follow-up that ended keeps its outcome past its record.
   settleFollowups(records);
+  const redBase = settleRedBases(
+    repo,
+    records,
+    input.section,
+    input.baseHead,
+    context.apply !== null,
+  );
   const plan = planTick({
     ...input,
+    ...(redBase.head === undefined ? {} : { baseHead: redBase.head }),
+    redBaseClusters: redBase.clusters,
     outcomes: readOutcomes(repo),
     releases: reconcileReleases(
       readReleases(
@@ -383,6 +396,7 @@ function planRepo(
     nowMs,
   });
   report.actions.push(...plan.actions);
+  if (plan.redBase !== undefined) report.redBase = plan.redBase;
   if (plan.moves.length > 0) report.prOpenMoves = plan.moves;
   report.running.push(...plan.running);
   const nudges = readNudges(repo);

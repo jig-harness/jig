@@ -59,6 +59,7 @@ import {
   type Workspace,
 } from "../runtime/port.ts";
 import { freshServedPickup } from "../sources/served.ts";
+import { expeditedPickup, keptRedBases } from "../red-base.ts";
 import { freshPickup } from "../sources/tracker.ts";
 import { unrankedHold } from "../pickup-priority.ts";
 import { failureText } from "../text.ts";
@@ -114,6 +115,8 @@ export interface PickupContext {
   rerunsHeld?: string | null;
   /** Why serialization could not be decided this tick: no pending launch is replayed then, as no pickup is placed. */
   serialUndecided?: string | null;
+  redBase?: string;
+  recoveredRedRuns?: ReadonlySet<string>;
   /** Fresh forge check that no linked pull request opened before a failed pickup retries. */
   linkedPrChanged: (item: string) => Promise<string | null>;
 }
@@ -181,6 +184,20 @@ function heldForPriority(
   );
 }
 
+function pickupAdmission(
+  ctx: PickupContext,
+  issue: PoolIssue,
+  key: string,
+  blockingFor: string | undefined,
+): string | null {
+  if (
+    ctx.redBase !== undefined &&
+    !expeditedPickup(ctx.section, issue.priority)
+  )
+    return ctx.redBase;
+  return heldForPriority(ctx, issue, key, blockingFor);
+}
+
 /** Why the item must not be started now; `null` when nothing changed. */
 export async function changed(
   state: ApplyState,
@@ -214,7 +231,7 @@ export async function changed(
           served.blockingFor,
         );
   if (typeof issue === "string") return { why: issue };
-  const unranked = heldForPriority(ctx, issue, key, served?.blockingFor);
+  const unranked = pickupAdmission(ctx, issue, key, served?.blockingFor);
   if (unranked !== null) return { why: unranked };
   // Item keys repeat across repositories: only this repository's records hold it.
   const local = personPickupHolds(repo.slug, state.root);
@@ -230,7 +247,7 @@ export async function changed(
   if (eligible === null) return { why: "a pickup hold still applies" };
   const hold = pickupHold(
     key,
-    eligible,
+    eligible.filter((row) => !ctx.recoveredRedRuns?.has(row.record.id)),
     issue.updatedAt,
     undefined,
     issue.assignee?.name,
@@ -566,6 +583,13 @@ async function retryPending(
             ctx.servedPolicy,
             record.blockingFor,
           );
+    if (
+      report.redBase !== undefined &&
+      (record.batchItems !== undefined ||
+        typeof fresh === "string" ||
+        !expeditedPickup(ctx.section, fresh.priority))
+    )
+      continue;
     const batchBlock = await pendingBatchBlock(state, repo, ctx, record);
     const blocked =
       ctx.serialUndecided ??
@@ -647,6 +671,17 @@ export async function applyPickups(
   report: RepoReport,
   ctx: PickupContext,
 ): Promise<void> {
+  ctx =
+    report.redBase === undefined
+      ? {
+          ...ctx,
+          recoveredRedRuns: new Set(
+            keptRedBases(repo.slug)?.clusters.flatMap((base) =>
+              base.runs.map((run) => run.id),
+            ),
+          ),
+        }
+      : { ...ctx, redBase: report.redBase };
   const wanted = report.actions.filter(
     (a) => a.stage === "pickup" && a.relaunch === undefined,
   );

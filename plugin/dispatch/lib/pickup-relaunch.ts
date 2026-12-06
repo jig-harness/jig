@@ -32,6 +32,7 @@
  * relaunches there rather than once per head, since a push that never got
  * through leaves the head where it was.
  */
+import { redBaseRecovery } from "./red-base.ts";
 import type { ReadRecord } from "./launches.ts";
 import type { HostFault } from "./pickup-host-fault.ts";
 import {
@@ -59,6 +60,7 @@ export interface RelaunchInput {
   lockWait?: boolean;
   /** The pickup failed after recording its own claim and may resume from a clean tree. */
   failedPickup?: boolean;
+  redBaseRuns?: ReadonlyMap<string, string>;
 }
 
 /** What the rule makes of a stalled pickup. */
@@ -94,14 +96,16 @@ function relaunchable(latest: ReadRecord): boolean {
 function relaunchedAt(
   key: string,
   head: string,
-  launches: readonly ReadRecord[],
+  input: RelaunchInput,
 ): ReadRecord | undefined {
-  return launches.find(
+  return input.launches.find(
     (r) =>
       r.record.action === "pickup" &&
       r.record.item === key &&
       r.record.relaunchOf !== undefined &&
-      r.record.relaunchHead === head,
+      r.record.relaunchHead === head &&
+      !redBaseRecovery(r.record.relaunchDependency) &&
+      input.redBaseRuns?.has(r.record.id) !== true,
   );
 }
 
@@ -152,7 +156,7 @@ function earlierRelaunch(
   if (input.dependency !== undefined)
     return input.launches.find((row) => row.record.relaunchOf === record.id);
   if (lockWait) return undefined;
-  return relaunchedAt(key, tree.head, input.launches);
+  return relaunchedAt(key, tree.head, input);
 }
 
 /** What the relaunch is told beside its tree: the fault, dependency and lock wait it resumes after. */

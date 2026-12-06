@@ -45,6 +45,9 @@ export interface DispatchSection {
   stalledScope: StalledScope;
   /** Whether a stalled pickup whose tree holds its unshipped work is relaunched once in that tree to push and record it (`stalled_relaunch`): `finish-once`, or `never`. */
   stalledRelaunch: StalledRelaunch;
+  redBaseFailures?: number;
+  redBaseWindowMs?: number;
+  redBaseResumeAt?: string;
   /** The re-drives per change the repository asks for (`dispatch.redrive`), before the host's `redrive_max` caps them; absent, one of each. */
   redrive?: import("./redrive-config.ts").RedriveCounts;
   /** What a pickup with no priority does (`missing_priority`): `hold`, absent included, keeps it off the line's starts until it has one; `start` starts it ranked after every low-priority item. */
@@ -111,6 +114,7 @@ export interface RepoTarget {
   /** `owner/name` on the forge. */
   slug: string;
   defaultBranch: string;
+  defaultHead?: string;
 }
 
 /** An item the factory identity claimed (in its in-progress state), watched for stalls and double claims. */
@@ -200,7 +204,8 @@ export type PickupClass =
   /** A claimed item with no running session that a merged pull request links: its follow-up settles it (`carried-pr.ts`). */
   | "claimed-merged"
   /** Under the host's `priorities.enforce`: a pickup whose priority lane is out of rotation (`priorities-order.ts`). */
-  | "lane-paused";
+  | "lane-paused"
+  | "red-base";
 
 /** How a merged pull request whose follow-up needs nothing reads: done, or held by a run a person started. */
 export type FollowupClass = "followup-done" | "followup-held";
@@ -421,6 +426,7 @@ export interface Unplaced {
 /** What a notification is about. */
 export type NotifyCause =
   | "double-claim"
+  | "red-base"
   | "busy-holder"
   | "stalled"
   | "waiting"
@@ -825,6 +831,8 @@ export interface EndRunOutcome {
 }
 
 export interface RepoReport {
+  /** Why ordinary pickups and relaunches are held at this repository. */
+  redBase?: string;
   /** The steward on this tick: what it did, and for a pass the judgment backlog or a person's request started or did not start, why (`trigger`). */
   steward?: {
     status: string;

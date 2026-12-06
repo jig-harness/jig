@@ -177,6 +177,8 @@ export interface OpenedRepo {
 
 /** Everything one repository's observe phase read, handed to its plan, act and label phases. */
 export interface RepoObservation {
+  /** Integration branch head used to settle a red-base pause. */
+  pickupBaseHead?: string;
   /** Cached forge budget from this tick, for optional act-phase evidence reads. */
   forgeBudget?: TickBudget;
   opened: OpenedRepo;

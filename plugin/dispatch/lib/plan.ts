@@ -101,6 +101,8 @@ export interface PlanInput {
   root?: string;
   /** The repository's `owner/name`. */
   slug: string;
+  baseHead?: string;
+  redBaseClusters?: import("./red-base.ts").RedBase[];
   /** The board read: the converged pull requests it placed, notified as they enter Ready to merge. */
   board?: BoardRead;
   section: DispatchSection;
@@ -150,7 +152,10 @@ export interface PlanInput {
   nowMs: number;
 }
 
-type Plan = Pick<RepoReport, "actions" | "running" | "unplaced" | "quiet"> & {
+type Plan = Pick<
+  RepoReport,
+  "actions" | "running" | "unplaced" | "quiet" | "redBase"
+> & {
   /** The claimed items idle this tick, for the idle clock. */
   idleNow: string[];
   /** The claimed items whose clock is left as it is. */

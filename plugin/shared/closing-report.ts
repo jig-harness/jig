@@ -14,6 +14,7 @@
  * | `suggested_next` | required: `step` (at most 300 characters) and `owner` (`line`, `person` or `none`), with `act` from the closed list of acts (`acts.ts`) exactly when the owner is a person |
  * | `cause` | when the run fell short: one class of `REPORT_CAUSES` |
  * | `retry_safe` | only on a tool-failure stop the failing step itself classified as retry-safe: `true` (never another value), with `cause` `tool-failed` and a `line`-owned next step. The dispatcher's bounded re-drive of an exit-1 stop requires it, so a report never infers it from the cause alone |
+ * | `gate_failure` | optional with `gates-failed`: the full starting base commit and a stable check identifier |
  * | `evidence` | at most 10 references, never contents: `pr:#12`, `commit:<sha>`, `item:<key>`, `path:<path in the repository>`, `run:<CI run address>` |
  *
  * The record names no secret and no person's data: before the check, every
@@ -95,6 +96,23 @@ export interface SuggestedNext {
   act?: NeedAct;
 }
 
+export interface GateFailure {
+  base: string;
+  check: string;
+}
+
+export function isGateFailure(value: unknown): value is GateFailure {
+  if (typeof value !== "object" || value === null || Array.isArray(value))
+    return false;
+  const { base, check } = value as Json;
+  return (
+    typeof base === "string" &&
+    /^[0-9a-f]{40}$/.test(base) &&
+    typeof check === "string" &&
+    /^[a-zA-Z0-9_][a-zA-Z0-9_./:-]{0,199}$/.test(check)
+  );
+}
+
 export interface ClosingReport {
   schema: typeof CLOSING_REPORT_SCHEMA;
   concluded: string;
@@ -109,6 +127,7 @@ export interface ClosingReport {
    * exit-1 stop requires it (`dispatch/lib/drive-report-need.ts`).
    */
   retry_safe?: true;
+  gate_failure?: GateFailure;
   evidence?: string[];
 }
 
@@ -237,7 +256,14 @@ export function checkClosingReport(value: unknown): string[] {
       value,
       "$",
       ["schema", "concluded", "suggested_next"],
-      ["question", "decision", "cause", "retry_safe", "evidence"],
+      [
+        "question",
+        "decision",
+        "cause",
+        "retry_safe",
+        "gate_failure",
+        "evidence",
+      ],
     )
   )
     return c.problems;
@@ -249,6 +275,16 @@ export function checkClosingReport(value: unknown): string[] {
   if (Object.hasOwn(value, "cause"))
     oneOf(c, value.cause, "$.cause", REPORT_CAUSES);
   checkRetrySafe(c, value);
+  if (Object.hasOwn(value, "gate_failure")) {
+    if (!isGateFailure(value.gate_failure)) {
+      c.fail(
+        "$.gate_failure",
+        "must give a full base commit and a check identifier of up to 200 characters (letters, digits, underscore, dot, slash, colon, hyphen)",
+      );
+    } else if (value.cause !== "gates-failed") {
+      c.fail("$.gate_failure", "requires the gates-failed cause");
+    }
+  }
   if (Object.hasOwn(value, "evidence")) checkEvidence(c, value.evidence);
   return c.problems;
 }

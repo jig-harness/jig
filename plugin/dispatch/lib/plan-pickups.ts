@@ -125,11 +125,21 @@ import type {
   RepoReport,
   WantedItem,
 } from "./types.ts";
+import {
+  activeRedBase,
+  type RedBase,
+  expeditedPickup,
+  redBaseNeed,
+  redBases,
+} from "./red-base.ts";
 import { isoFromMs } from "../../shared/time.ts";
 
 export interface PickupInput extends ConditionalPickups {
   /** The repository's `owner/name`, which every notification names. */
   slug: string;
+  baseHead?: string;
+  redBaseClusters?: RedBase[];
+  redBaseRuns?: ReadonlyMap<string, string>;
   section: DispatchSection;
   pickups: WantedItem[];
   /** `null` when the claimed items could not be read. */
@@ -156,7 +166,7 @@ export interface PickupInput extends ConditionalPickups {
 
 export type PickupPlan = Pick<
   RepoReport,
-  "actions" | "running" | "unplaced" | "quiet"
+  "actions" | "running" | "unplaced" | "quiet" | "redBase"
 > & {
   /** The claimed items idle this tick: the idle clock runs for these and stops for the rest. */
   idleNow: string[];
@@ -236,6 +246,24 @@ export function planPickups(input: PickupInput): PickupPlan {
     moves: [],
   };
   const { launches } = input;
+  const red =
+    input.redBaseClusters ?? redBases(input.slug, launches, input.section);
+  const pause = activeRedBase(
+    red,
+    input.baseHead,
+    input.section.redBaseResumeAt,
+  );
+  input = {
+    ...input,
+    redBaseRuns: new Map(
+      red.flatMap((group) => group.runs.map((run) => [run.id, group.base])),
+    ),
+  };
+  if (pause !== undefined) {
+    const need = redBaseNeed(input.slug, pause);
+    plan.actions.push(need);
+    plan.redBase = need.reason;
+  }
   planConditionNeeds(input, plan);
 
   const joined = (key: string) => {
@@ -259,6 +287,22 @@ export function planPickups(input: PickupInput): PickupPlan {
         latest: w.latest,
       }),
   });
+  if (plan.redBase !== undefined) {
+    const why = plan.redBase;
+    const expedited = new Set(
+      input.pickups
+        .filter((item) =>
+          expeditedPickup(input.section, item.queueIssue?.priority),
+        )
+        .map((item) => item.key),
+    );
+    plan.actions = plan.actions.filter((action) => {
+      if (action.stage !== "pickup" || expedited.has(action.target))
+        return true;
+      plan.quiet.push({ target: action.target, class: "red-base", why });
+      return false;
+    });
+  }
   if (input.values !== undefined && input.root !== undefined)
     plan.actions = batchPickups(
       plan.actions,
@@ -423,6 +467,17 @@ function planStopped(
   hold: Extract<PickupHold, { kind: "ended" | "refused" }>,
   plan: PickupPlan,
 ): void {
+  const base = input.redBaseRuns?.get(hold.record.record.id);
+  if (base !== undefined && !asksPerson(hold.record)) {
+    if (plan.redBase !== undefined)
+      plan.quiet.push({
+        target: item.key,
+        class: "red-base",
+        why: plan.redBase,
+      });
+    else planFresh(item, null, input, plan);
+    return;
+  }
   const why = hold.why;
   if (hold.kind === "refused") {
     plan.quiet.push({ target: item.key, class: "pickup-refused", why });
@@ -751,8 +806,44 @@ function planIdleClaimed(
     })
   )
     return;
+  if (redBaseClaim(item, input, plan, latest, pr)) return;
   if (retryFailedPickup(item, input, plan, { held, pr, latest })) return;
   planIdle(item, input, plan, { held, pr, latest });
+}
+
+/** Pause or resume a claimed item whose failure contributed to a red base. */
+function redBaseClaim(
+  item: ClaimedItem,
+  input: PickupInput,
+  plan: PickupPlan,
+  latest: ReadRecord | undefined,
+  pr: LaunchPrReading,
+): boolean {
+  const base =
+    latest === undefined ? undefined : input.redBaseRuns?.get(latest.record.id);
+  if (base !== undefined && !asksPerson(latest)) {
+    if (plan.redBase !== undefined) {
+      plan.quiet.push({
+        target: item.key,
+        class: "red-base",
+        why: plan.redBase,
+      });
+      return true;
+    }
+    if (
+      input.section.stalledRelaunch !== "never" &&
+      pr.read.kind === "none" &&
+      input.prOpen?.prs !== null &&
+      carriageOf(item, input, pr).kind === "none"
+    ) {
+      const resume = relaunchStep(item, latest, {
+        ...input,
+        dependency: `red base ${base}`,
+      });
+      return relaunched(resume, item.key, plan);
+    }
+  }
+  return false;
 }
 
 /** Retry a failed pickup under its own claim before starting the stall timer. */

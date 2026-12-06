@@ -45,6 +45,7 @@ const ACTS: Record<NeedCause, PersonAct> = {
   "release-owed": "answer",
   "double-claim": "choose the session that keeps the item",
   stalled: "look at the stalled pickup",
+  "red-base": "re-run a check",
   "nudge-unanswered": "answer the waiting session",
   "pickup-question":
     "settle the pickup's question, then return the item to the dispatch states",

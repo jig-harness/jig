@@ -48,6 +48,7 @@ export interface Standing {
 const NEED_LABEL: Record<LineNeed["cause"], string> = {
   parked: "Parked: waiting on a decision",
   stalled: "Stalled: the drive stopped",
+  "red-base": "Red base: ordinary pickups paused",
   "needs-person": "Needs a person",
   "busy-holder": "Inspect the holding worktree",
   "stopped-unknown": "Stopped, cause unknown",
