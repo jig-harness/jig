@@ -58,6 +58,7 @@ import {
 } from "./failure.ts";
 import { guarded } from "./hold.ts";
 import { currentLedgerPath, recordCall } from "./ledger.ts";
+import { waitForRetry } from "./retry.ts";
 
 /** One request. */
 export interface HttpRequest {
@@ -113,6 +114,10 @@ function unsent(failure: OutboundFailure): HttpResult<never> {
 
 /** How long a 429 that names no wait holds the destination: a minute, doubled for each in a row, up to fifteen. */
 const UNNAMED_WAIT = { floorMs: 60_000, capMs: 15 * 60_000 };
+
+// Scoped reads recheck the local budget without blocking the event loop.
+const ADMISSION_WAIT_MS = 100;
+const ADMISSION_POLL_MS = 10;
 
 const governors = new Map<string, BudgetGovernor>();
 const nonblockingGovernors = new Map<string, BudgetGovernor>();
@@ -275,7 +280,7 @@ function admitted(
       )
         return {
           held: outboundFailure(
-            "unreachable",
+            "local-contention",
             `${request.destination} was not asked because the local request budget was busy`,
           ),
         };
@@ -289,6 +294,33 @@ function admitted(
       ),
     };
   }
+}
+
+/** Give the local budget lock a fraction of the time left for a scoped read. */
+async function retryAdmission(
+  governor: BudgetGovernor,
+  key: string,
+  request: HttpRequest,
+  held: OutboundFailure,
+  signal: AbortSignal,
+  deadlineAt: number,
+): Promise<ReturnType<typeof admitted>> {
+  const began = performance.now();
+  const until = began + Math.min(ADMISSION_WAIT_MS, (deadlineAt - began) / 4);
+  while (!signal.aborted) {
+    const remaining = until - performance.now();
+    if (remaining <= 0) break;
+    try {
+      await waitForRetry(Math.min(ADMISSION_POLL_MS, remaining), signal);
+    } catch {
+      break;
+    }
+    if (signal.aborted || performance.now() >= until) break;
+    const admission = admitted(governor, key, request, true);
+    if (!("held" in admission) || admission.held.code !== "local-contention")
+      return admission;
+  }
+  return { held };
 }
 
 /** Record what the destination's answer says of its hold: a 429 holds it, any other answer, a failure included, ends the refusals in a row. */
@@ -347,17 +379,30 @@ async function sendOnce<T>(
   deadline: AbortSignal,
   signal: AbortSignal,
   timeoutMs: number,
+  deadlineAt: number,
 ): Promise<HttpResult<T>> {
   const refused = notSendable(request, exchange.address);
   if (refused !== null) return unsent(refused);
+  if (signal.aborted) return unsent(stoppedFirst(request));
   const nonblocking = exchange.unansweredScope !== undefined;
   const governor = request.governor ?? machineGovernor(nonblocking);
   const key = credentialKey(request.system, exchange.budgetAddress);
-  const admission = admitted(governor, key, request, nonblocking);
+  const admissionBegan = performance.now();
+  let admission = admitted(governor, key, request, nonblocking);
+  if ("held" in admission && admission.held.code === "local-contention")
+    admission = await retryAdmission(
+      governor,
+      key,
+      request,
+      admission.held,
+      signal,
+      deadlineAt,
+    );
   if ("held" in admission) {
-    record(request, key, 0, 0, admission.held);
+    record(request, key, 0, performance.now() - admissionBegan, admission.held);
     return unsent(admission.held);
   }
+  if (signal.aborted) return unsent(stoppedFirst(request));
   const began = currentMs();
   let failure: OutboundFailure | null = null;
   try {
@@ -512,6 +557,7 @@ async function exchangeHttp<T>(
 ): Promise<HttpResult<T>> {
   // The deadline starts before the hold's wait, so it bounds the whole call.
   const timeoutMs = Math.max(1, request.timeoutMs);
+  const deadlineAt = performance.now() + timeoutMs;
   const deadline = AbortSignal.timeout(timeoutMs);
   const signal = AbortSignal.any(
     request.signal === undefined ? [deadline] : [deadline, request.signal],
@@ -525,7 +571,8 @@ async function exchangeHttp<T>(
           ? exchange.budgetAddress
           : JSON.stringify([exchange.budgetAddress, exchange.unansweredScope]),
       ),
-      () => sendOnce(request, exchange, deadline, signal, timeoutMs),
+      () =>
+        sendOnce(request, exchange, deadline, signal, timeoutMs, deadlineAt),
       (answer) => (answer.ok ? null : answer.failure),
       (held) => unsent(held),
       signal,
