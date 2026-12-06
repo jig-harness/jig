@@ -231,6 +231,24 @@ describe("a repository whose base repeatedly fails a check", () => {
     expect(pick(plan).map((action) => action.target)).not.toContain("#4");
   });
 
+  it("does not repeatedly restart an expedited stopped item on the red base", () => {
+    const candidate = input([
+      failedPickup(1),
+      failedPickup(2),
+      unclaimed(7),
+      unclaimed(7, 2),
+    ]);
+    candidate.claimed = (candidate.claimed ?? []).filter((c) => c.key !== "#7");
+    candidate.pickups = [wanted(4, 2), wanted(7, 1)];
+    const plan = planTick(candidate);
+    expect(pick(plan).map((action) => action.target)).not.toContain("#7");
+    expect(
+      plan.actions.some(
+        (action) => action.target === "#7" && action.cause === "pickup-ended",
+      ),
+    ).toBe(true);
+  });
+
   it("gives a stopped item one fresh resume at an acknowledged base, then a person decides", () => {
     const candidate = input([
       failedPickup(1),

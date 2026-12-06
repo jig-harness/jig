@@ -24,7 +24,9 @@ export function redBaseStopped(
 ): string | "fresh" | null {
   if (plan.redBase !== undefined)
     return expeditedPickup(input.section, item.queueIssue?.priority)
-      ? "fresh"
+      ? failedAtBase(input, item.key, base)
+        ? null
+        : "fresh"
       : plan.redBase;
   return failedAtBase(input, item.key, base) ? null : "fresh";
 }
