@@ -745,10 +745,16 @@ process and re-arm. The environment check needs `/proc` (Linux). The driver
 retries unreadable environments for processes that could belong to the pass.
 An ancestry chain that reaches a live process older than the pass can rule
 out a candidate when that ancestor could not have adopted a pass descendant.
+The scan can also rule out a restarted service under a shared service
+manager when its branch is in a separate Linux control group (cgroup v2),
+the branch root has a readable environment and the chain shows no sign of
+the pass.
 If the scan still cannot answer, the driver records a stopped ledger naming
 the failed read and keeps both locks. The dispatcher classifies it as a
 read failure. The doctor report shows the stop. Re-arm from the original
-clone after its process check clears. If the forge could not record the
+clone after its process check clears. The recheck can clear unrelated
+processes while they are still running when the stop recorded the pass's
+control group. If the forge could not record the
 stop, run the driver directly from that clone after the same recheck.
 Use a Jig version that understands the retained-pass check in each clone
 that can drive the pull request. On other POSIX hosts the driver sees only

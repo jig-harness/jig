@@ -42,7 +42,11 @@ function readStat(dir: string): ProcStat | null {
 
 function sameLink(before: ProcStat, after: ProcStat | null): boolean {
   return (
-    after !== null && before.start === after.start && before.ppid === after.ppid
+    after !== null &&
+    before.start === after.start &&
+    before.ppid === after.ppid &&
+    before.pgrp === after.pgrp &&
+    after.state !== "Z"
   );
 }
 
@@ -61,21 +65,83 @@ export function passAncestors(): number[] | undefined {
   return pid === 0 ? pids : undefined;
 }
 
-/**
- * A pass descendant can be reparented to a subreaper. For descendants of
- * this pass, a pre-existing adopter must have been on the driver's parent
- * chain. An older ancestor outside that chain proves different ancestry.
- * Re-read the links so a recycled PID or a reparent during the walk cannot
- * supply the proof.
- */
+function validCgroup(path: string): boolean {
+  return (
+    path.startsWith("/") &&
+    !path.includes("\n") &&
+    !path.includes("//") &&
+    !path.split("/").some((part) => part === "." || part === "..") &&
+    (path.length === 1 || !path.endsWith("/"))
+  );
+}
+
+/** Parse only a canonical unified cgroup v2 membership. */
+export function cgroupOf(dir: string): string | undefined {
+  const text = procFile(dir, "cgroup");
+  const match = text === null ? null : /^0::(\/[^\n]*)\n?$/.exec(text);
+  const path = match?.[1];
+  if (path === undefined || !validCgroup(path)) return undefined;
+  return path;
+}
+
+type Link = { dir: string; stat: ProcStat };
+export interface PassEvidence {
+  start: number;
+  ancestors: readonly number[];
+  entry: string;
+  pgid: number | undefined;
+  cgroup: string | undefined;
+}
+
+/** An independent service branch must have a stable disjoint v2 cgroup. */
+function independentBranch(
+  root: string,
+  young: Link[],
+  pass: PassEvidence,
+): boolean {
+  const { pgid, cgroup, entry } = pass;
+  if (
+    pgid === undefined ||
+    cgroup === undefined ||
+    !validCgroup(cgroup) ||
+    cgroup === "/"
+  )
+    return false;
+  if (
+    young.some(
+      (link) => link.stat.pgrp === pgid || link.dir === `${root}/${pgid}`,
+    )
+  )
+    return false;
+  const serviceRoot = young[young.length - 1];
+  if (serviceRoot === undefined) return false;
+  const service = cgroupOf(serviceRoot.dir);
+  if (
+    service === undefined ||
+    service === "/" ||
+    service === cgroup ||
+    service.startsWith(`${cgroup}/`) ||
+    cgroup.startsWith(`${service}/`)
+  )
+    return false;
+  for (const [index, link] of young.entries()) {
+    if (cgroupOf(link.dir) !== service) return false;
+    const env = procFile(link.dir, "environ");
+    if (index === young.length - 1 && (env === null || env === ""))
+      return false;
+    if (env?.split("\0").includes(entry)) return false;
+  }
+  return young.every((link) => cgroupOf(link.dir) === service);
+}
+
+/** Re-read ancestry and require independent evidence for a new service branch. */
 export function rootedOutsidePass(
   root: string,
   dir: string,
   candidate: ProcStat,
-  passStart: number,
-  adopters: readonly number[],
+  pass: PassEvidence,
 ): boolean {
-  const links = [{ dir, stat: candidate }];
+  const links: Link[] = [{ dir, stat: candidate }];
   let child = candidate;
   while (child.ppid > 1 && links.length < MAX_ANCESTORS) {
     const parentDir = `${root}/${child.ppid}`;
@@ -92,11 +158,17 @@ export function rootedOutsidePass(
     )
       return false;
     links.push({ dir: parentDir, stat: parent });
-    if (parentStart < passStart)
-      return (
-        !adopters.includes(child.ppid) &&
-        links.reverse().every((link) => sameLink(link.stat, readStat(link.dir)))
-      );
+    if (parentStart < pass.start) {
+      if (
+        pass.ancestors.includes(child.ppid) &&
+        !independentBranch(root, links.slice(0, -1), pass)
+      )
+        return false;
+      return links
+        .slice()
+        .reverse()
+        .every((link) => sameLink(link.stat, readStat(link.dir)));
+    }
     child = parent;
   }
   return false;

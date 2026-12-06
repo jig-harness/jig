@@ -22,6 +22,8 @@ const RECORD = s.object({
   start: s.optional(s.integer({ minimum: 0 })),
   ancestors: s.optional(s.array(s.integer({ minimum: 1 }))),
   namespace: s.optional(s.string()),
+  cgroup: s.optional(s.string()),
+  cgroupNamespace: s.optional(s.string()),
   reason: s.string(),
 });
 
@@ -124,6 +126,8 @@ export function rememberPendingPass(
     pgid: number | undefined;
     start: number | undefined;
     ancestors?: number[];
+    cgroup?: string;
+    cgroupNamespace?: string;
   },
   reason: string,
 ): boolean {
@@ -136,6 +140,10 @@ export function rememberPendingPass(
     ...(pass.pgid === undefined ? {} : { pgid: pass.pgid }),
     ...(pass.start === undefined ? {} : { start: pass.start }),
     ...(pass.ancestors === undefined ? {} : { ancestors: pass.ancestors }),
+    ...(pass.cgroup === undefined ? {} : { cgroup: pass.cgroup }),
+    ...(pass.cgroupNamespace === undefined
+      ? {}
+      : { cgroupNamespace: pass.cgroupNamespace }),
     ...(namespace === undefined ? {} : { namespace }),
   };
   try {
