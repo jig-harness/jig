@@ -331,16 +331,13 @@ describe("an enrolled tick's forge part", () => {
         true,
         false,
       ]);
-      // Only the merges before the window, in one listing bounded to them,
-      // each bound a day wider than the merges it must hold.
+      // Only the merges before the window, in one listing bounded to the
+      // owed merge's own day.
       const [owedListing] = making(calls, ["--state merged"]);
       expect(making(calls, ["--state merged"])).toHaveLength(1);
-      const range = /merged:(\d{4}-\d\d-\d\d)\.\.(\d{4}-\d\d-\d\d)/.exec(
-        owedListing ?? "",
-      );
-      const day = (ms: number) => isoFromMs(ms).slice(0, 10);
-      expect(range?.[1]).toBe(day(parseMs(owedAt) - DAY_MS));
-      expect(range?.[2]).toBe(day(parseMs(owedAt) + DAY_MS));
+      const day = `${isoFromMs(parseMs(owedAt)).slice(0, 10)}T00:00:00Z`;
+      const next = `${isoFromMs(parseMs(day) + DAY_MS).slice(0, 10)}T00:00:00Z`;
+      expect(owedListing).toContain(`merged:${day}..${next}`);
       const detail = receipt.repos[0]?.records.find(
         (record) => record.record === "forge" && record.ok,
       )?.detail;

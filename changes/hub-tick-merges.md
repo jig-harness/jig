@@ -24,6 +24,8 @@ release: minor
   still looks back to the stage's start, as does the first of each other
   checkout of the repository whose stage started earlier, so no follow-up
   owed today is lost. The 7 days are the hub's closed-work retention, one constant.
+  A host that reads merges only to adopt release handoffs (the follow-up
+  stage off) still reads back to the stage's start.
 
 ### Added
 

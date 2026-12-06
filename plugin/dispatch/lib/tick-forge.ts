@@ -362,7 +362,7 @@ export async function listOwed(
       const from = `${day}T00:00:00.000Z`;
       return reads.pool.run(() =>
         heldRead(reads.bound, "the owed merged pull requests were listed", () =>
-          mergedSince(slug, from, read, isoFromMs(parseMs(from) + DAY_MS - 1)),
+          mergedSince(slug, from, read, isoFromMs(parseMs(from) + DAY_MS)),
         ),
       );
     }),

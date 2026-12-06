@@ -18,7 +18,8 @@
  * listing that misses one says nothing about its follow-up, and a checkout
  * of the same repository with a later stage start does not look at it. So
  * only a merge no tick of this host saw within its first 7 days gets no
- * follow-up.
+ * follow-up. A tick with no follow-up command saves no list, so a host that
+ * reads merges only to adopt release handoffs looks back to the stage's start.
  *
  * The list records the earliest stage start a saving tick has looked from
  * (`from`). A tick that finds no list (the first after an upgrade, or after

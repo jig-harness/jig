@@ -1120,7 +1120,10 @@ stage start a saving tick has looked from. A tick that finds no owed list
 (the first after an upgrade, or after the dispatch state was lost), cannot
 read it, or whose stage start is earlier than that (another checkout of the
 repository saved the list first) looks back to its stage's start, and keeps
-the list from what it plans. A list that cannot be read is not written over. One with no
+the list from what it plans. A list that cannot be read is not written over.
+A tick that reads merges only to adopt release handoffs (no follow-up
+command, the release station on) saves no list, so it looks back to its
+stage's start every time. One with no
 follow-up marker is a follow-up wanted; one with a marker is classified by
 it (see Guards against a second launch), so a marker whose launch record
 this machine no longer has is still found and reported. A merge

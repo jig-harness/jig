@@ -4,15 +4,18 @@
  */
 import { isoFromMs, parseMs } from "../../shared/time.ts";
 
-/** The UTC day (`YYYY-MM-DD`) `days` days from the moment `at`. */
-const dayOf = (at: string, days: number): string =>
-  isoFromMs(parseMs(at) + days * 86_400_000).slice(0, 10);
+/** The moment `at` as the forge search takes one: UTC, to the second. */
+const stampOf = (at: string): string =>
+  `${isoFromMs(parseMs(at)).slice(0, 19)}Z`;
 
-/** The forge search's `merged:` range: with `until`, the days between, a day wider each way whatever the forge makes of a bare date. */
+/**
+ * The forge search's `merged:` range. With `until` it names both moments, so
+ * the merges counted against the forge's result cap are those between them.
+ */
 export function mergedRange(since: string, until?: string): string {
   return until === undefined
     ? `>=${since.slice(0, 10)}`
-    : `${dayOf(since, -1)}..${dayOf(until, 1)}`;
+    : `${stampOf(since)}..${stampOf(until)}`;
 }
 
 /** Whether `at` is in the range, to the moment. */

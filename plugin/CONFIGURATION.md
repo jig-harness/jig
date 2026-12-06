@@ -2153,7 +2153,9 @@ repository), looks back to its stage's start. That start (`followup_since`) is t
 `jig dispatch --followup-since <date>` sets it, and otherwise each run keeps
 the start the previous run's receipt recorded (the first run starts it at
 its own time), unless the machine file's entry for the repository names
-one.
+one. A host that reads merges only to adopt release handoffs (the notify
+stage on a repository with `changelog.file`, the follow-up stage off) keeps
+no list of owed merges, so each of its runs looks back to the stage's start.
 
 The expectation fields (`drive_rounds_flat`, `pickup_within` and
 `followup_within`) govern the stages' expectations. A stage outside its

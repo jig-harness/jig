@@ -646,7 +646,7 @@ export async function pullRequestHead(
     : failed("unreadable", `PR #${pr}'s head did not read`);
 }
 
-/** Every pull request merged at or after `since` (ISO 8601), and before `until` where given: the search then names the days between, a day wider each way whatever it makes of a bare date, and the times are filtered exactly. */
+/** Every pull request merged at or after `since` (ISO 8601), and before `until` where given: the search then names both moments, and the times are filtered exactly. */
 export async function mergedSince(
   slug: string,
   since: string,
