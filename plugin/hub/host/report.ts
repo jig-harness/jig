@@ -45,16 +45,22 @@ import {
 } from "../core/host-wire.ts";
 import { drivePollRecords } from "./drive-polls.ts";
 import { lineRecords, observedReportStager } from "./line-parts.ts";
-import { boundOutbox, clearPendingDrop, OUTBOX_BYTES } from "./report-bound.ts";
+import {
+  boundOutbox,
+  OUTBOX_BYTES,
+  settlePendingDrop,
+  stampPendingDrop,
+} from "./report-bound.ts";
 import { REPORT_DATABASE, reclaimFreedSpace } from "./report-health.ts";
 import {
+  anyReceiptRejected,
   expireReceipts,
   numberWaitingReceipts,
   returnUnacknowledgedReceipts,
   stageReceipt,
   PENDING_DROP_MIGRATION,
   RECEIPT_LOOKUP_MIGRATION,
-  receiptRejected,
+  REJECTED_RECEIPT_REPOS_MIGRATION,
   receiptStaged,
   rejectReceipt,
   WAITING_RECEIPTS_MIGRATION,
@@ -128,6 +134,7 @@ function reportDb(root: string): Outcome<Database, OpenCode> {
       },
       { additive: true, sql: WAITING_RECEIPTS_MIGRATION },
       { additive: true, sql: RECEIPT_LOOKUP_MIGRATION },
+      { additive: true, sql: REJECTED_RECEIPT_REPOS_MIGRATION },
       { additive: true, sql: PENDING_DROP_MIGRATION },
     ],
   });
@@ -493,11 +500,19 @@ function trimOutbox(outbox: Database, trim: Trim): number {
     outbox.run("DELETE FROM report_records");
     outbox.run("DELETE FROM report_receipts");
   }
-  // A hub that lost its state replays everything the host still holds, so
-  // receipts dropped for the bound are read from their files again; the
-  // staging size check rejects an oversized file once more.
-  if (!trim.sameIncarnation || trim.hubReset)
-    outbox.run("DELETE FROM report_rejected_receipts");
+  // A hub that lost its state replays everything the host still holds, so a
+  // run a rejection marker covers — a repository's row dropped for the byte
+  // bound, a body too large for a page — is read from its file again: the
+  // marked runs' staged rows go with their markers, so the file reads as new
+  // and every repository's row is replayed, and the staging size check
+  // rejects an oversized body once more.
+  if (!trim.sameIncarnation || trim.hubReset) {
+    outbox.run(`DELETE FROM report_records WHERE kind = 'receipt' AND key IN
+      (SELECT key FROM report_rejected_receipt_repos)`);
+    outbox.run(`DELETE FROM report_receipts WHERE key IN
+      (SELECT key FROM report_rejected_receipt_repos)`);
+    outbox.run("DELETE FROM report_rejected_receipt_repos");
+  }
   outbox
     .query(
       "DELETE FROM report_records WHERE observed_at < ? AND kind <> 'receipt'",
@@ -555,14 +570,19 @@ function stageReports(
       acknowledgement,
     });
     const reuse = sameIncarnation && previous.scope === scope;
-    // A receipt file is final once the tick that wrote it has settled: a
-    // file written or amended since then is read again, and the outbox
-    // keeps the body it already holds when nothing changed.
+    // A receipt file is read while it can still change a row. A run no
+    // staged row and no rejection covers was never read; a run whose every
+    // row was dropped or rejected holds nothing to stage, so it is not read
+    // again however its file changes. A run that still holds a staged row is
+    // read only inside the settle window, so an amendment reaches the
+    // surviving rows: the rejections are per repository and run, and a row
+    // dropped for the bound is not staged again from a file read for another
+    // repository's amendment.
     const settled = now - RECEIPT_SETTLE_MS;
     const skipReceipt = (runId: string, path: string): boolean =>
       reuse &&
-      (receiptRejected(outbox, runId) ||
-        (receiptStaged(outbox, runId) && fileMtimeMs(path) < settled));
+      (anyReceiptRejected(outbox, runId) || receiptStaged(outbox, runId)) &&
+      (fileMtimeMs(path) < settled || !receiptStaged(outbox, runId));
     const put = outbox.query(`INSERT INTO report_records
       (repository, kind, key, generation, revision, body, observed_at)
       VALUES (?, ?, ?, ?, ?, ?, ?)
@@ -603,7 +623,8 @@ function stageReports(
       if (bytes > MAX_BYTES) {
         oversized.push({ repository, kind, bytes });
         remove.run(repository, kind, key, observedAt);
-        if (kind === "receipt") rejectReceipt(outbox, key, observedAt);
+        if (kind === "receipt")
+          rejectReceipt(outbox, repository, key, observedAt);
         return;
       }
       const json = JSON.stringify(body);
@@ -823,13 +844,25 @@ function drained(moved: Drain): Outcome<void, ReportFailure> {
  * `measured` is handed how the queue moved whenever staging succeeded,
  * whatever the sending did; a drain that stopped with records waiting for a
  * deferral or the page cap is marked `deferred`.
+ *
+ * A pending loss the byte bound counted earlier is settled first: the row
+ * names the run whose receipt was handed the count, and that run's receipt
+ * file written clears it. `reportedBy`, the run id of the receipt the
+ * caller's `measured` writes the counts on, names this tick's run for the
+ * next report to settle against: with it, the accounting is cleared only
+ * once that receipt file is written and a tick stopped before the write
+ * leaves the loss to a later receipt; without it the loss is re-reported
+ * to the next receipt that records it.
  */
 export async function reportHostTick(
   root: string,
   hello: ReportHello,
   call: (page: ReportPage) => Promise<PageAnswer>,
   measured?: (counts: HubReportCounts) => void,
-  { outboxBytes = OUTBOX_BYTES }: { outboxBytes?: number } = {},
+  {
+    outboxBytes = OUTBOX_BYTES,
+    reportedBy,
+  }: { outboxBytes?: number; reportedBy?: string | undefined } = {},
 ): Promise<Outcome<void, ReportFailure>> {
   if (!Number.isSafeInteger(hello.acknowledgement) || hello.acknowledgement < 0)
     return failed(
@@ -847,6 +880,7 @@ export async function reportHostTick(
         const outbox = opened.value;
         const captured = observationDb(root);
         if (!captured.ok) return captured;
+        settlePendingDrop(outbox, root);
         const staged = stageReports(
           outbox,
           source,
@@ -883,9 +917,11 @@ export async function reportHostTick(
           ...(bound.over !== undefined ? { overbound: bound.over } : {}),
           ...(moved.deferred && waiting > 0 ? { deferred: true as const } : {}),
         });
-        // The loss a receipt just recorded is no longer pending; one no
-        // receipt has recorded yet stays for the next tick's counts.
-        if (measured !== undefined) clearPendingDrop(outbox);
+        // The pending loss is named, not cleared: the next report clears
+        // it only against the receipt file this tick writes, so a stop
+        // before the write leaves the loss to a later receipt.
+        if (measured !== undefined && reportedBy !== undefined)
+          stampPendingDrop(outbox, reportedBy);
         reclaimFreedSpace(outbox);
         return drained(moved);
       },

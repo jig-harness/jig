@@ -39,8 +39,7 @@ CREATE INDEX report_records_waiting ON report_records (revision, observed_at);`;
 /**
  * The outbox migration that indexes receipts by run id, so a receipt file is
  * looked up one at a time, and keeps the run ids of receipt files rejected
- * for their size or dropped for the outbox's byte bound (`report-bound.ts`),
- * so such a file is not read and staged again.
+ * for their size, so an unchanged oversized file is not read again.
  */
 export const RECEIPT_LOOKUP_MIGRATION = `CREATE INDEX report_records_receipt_key ON report_records (key) WHERE kind = 'receipt';
 CREATE INDEX report_receipts_key ON report_receipts (key);
@@ -50,15 +49,35 @@ CREATE TABLE report_rejected_receipts (
 );`;
 
 /**
+ * The outbox migration that records a rejected receipt per repository and
+ * run: a receipt file holds one row per repository, and a rejection — a row
+ * dropped for the outbox's byte bound (`report-bound.ts`), a body too large
+ * for a page — covers only the repository's own row, never its whole run. A
+ * run another repository's row still holds is read again inside its settle
+ * window, so the surviving row takes an amendment, and a hub reset replays
+ * the dropped row (`report.ts`). It replaces the run-wide table above, which
+ * a released copy still writes and reads alone.
+ */
+export const REJECTED_RECEIPT_REPOS_MIGRATION = `CREATE TABLE report_rejected_receipt_repos (
+  repository TEXT NOT NULL,
+  key TEXT NOT NULL,
+  observed_at INTEGER NOT NULL,
+  PRIMARY KEY (repository, key)
+);`;
+
+/**
  * The outbox migration that keeps the byte bound's loss accounting: receipts
- * dropped unsent stay counted here from the deletion until a tick receipt
+ * dropped unsent stay counted here from the deletion until a receipt file
  * has recorded them (`report-bound.ts`), so a drain stopped between the two
- * still reports the loss.
+ * still reports the loss. `reported_by` names the run whose receipt was
+ * handed the count, and the accounting is cleared only once that file is
+ * written.
  */
 export const PENDING_DROP_MIGRATION = `CREATE TABLE report_pending_drop (
   id INTEGER PRIMARY KEY CHECK (id = 1),
   records INTEGER NOT NULL,
-  bytes INTEGER NOT NULL
+  bytes INTEGER NOT NULL,
+  reported_by TEXT
 );`;
 
 /** Whether a receipt file's run id is staged (numbered or waiting). */
@@ -73,26 +92,42 @@ export function receiptStaged(outbox: Database, runId: string): boolean {
   );
 }
 
-/** Whether a receipt file was rejected for its size or dropped for the outbox's byte bound. */
-export function receiptRejected(outbox: Database, runId: string): boolean {
+/** Whether any repository's row of a receipt file was rejected for its size or dropped for the outbox's byte bound. */
+export function anyReceiptRejected(outbox: Database, runId: string): boolean {
   return (
     outbox
-      .query("SELECT 1 FROM report_rejected_receipts WHERE key = ?")
+      .query("SELECT 1 FROM report_rejected_receipt_repos WHERE key = ?")
       .get(runId) !== null
   );
 }
 
-/** Remember a receipt file rejected for its size or dropped for the outbox's byte bound. */
+/** Whether one repository's row of a receipt file was rejected for its size or dropped for the outbox's byte bound. */
+function receiptRejected(
+  outbox: Database,
+  repository: string,
+  runId: string,
+): boolean {
+  return (
+    outbox
+      .query(
+        "SELECT 1 FROM report_rejected_receipt_repos WHERE repository = ? AND key = ?",
+      )
+      .get(repository, runId) !== null
+  );
+}
+
+/** Remember one repository's row of a receipt file rejected for its size or dropped for the outbox's byte bound. */
 export function rejectReceipt(
   outbox: Database,
+  repository: string,
   runId: string,
   observedAt: number,
 ): void {
   outbox
     .query(
-      "INSERT OR REPLACE INTO report_rejected_receipts (key, observed_at) VALUES (?, ?)",
+      "INSERT OR REPLACE INTO report_rejected_receipt_repos (repository, key, observed_at) VALUES (?, ?, ?)",
     )
-    .run(runId, observedAt);
+    .run(repository, runId, observedAt);
 }
 
 /**
@@ -117,7 +152,7 @@ export function expireReceipts(
     )
     .run(cutoff);
   outbox
-    .query("DELETE FROM report_rejected_receipts WHERE observed_at < ?")
+    .query("DELETE FROM report_rejected_receipt_repos WHERE observed_at < ?")
     .run(cutoff);
   const waiting = outbox
     .query("DELETE FROM report_receipts WHERE observed_at < ?")
@@ -147,9 +182,11 @@ export function returnUnacknowledgedReceipts(
 }
 
 /**
- * Stage one repository's receipt to wait for its revision, unless the
- * outbox already holds the same body under a revision. Returns whether it
- * was written.
+ * Stage one repository's receipt to wait for its revision, unless the outbox
+ * already holds the same body under a revision, or a rejection covers the
+ * row — one dropped for the byte bound or too large for a page — so a file
+ * read for another repository's amendment does not stage it again. Returns
+ * whether it was written.
  */
 export function stageReceipt(
   outbox: Database,
@@ -158,6 +195,7 @@ export function stageReceipt(
   body: string,
   observedAt: number,
 ): boolean {
+  if (receiptRejected(outbox, repository, key)) return false;
   const numbered = outbox
     .query<{ same: number }, [string, string, string]>(`SELECT body = ? AS same
     FROM report_records WHERE repository = ? AND kind = 'receipt' AND key = ?`)

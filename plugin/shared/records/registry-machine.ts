@@ -497,7 +497,17 @@ export const MACHINE: RecordKind[] = [
     table: "report_rejected_receipts",
     version: 3,
     meaning:
-      "The run id of a tick receipt file too large for any report page, so the same unchanged file is not read and rejected again; dropped with the receipt retention.",
+      "The run id of a tick receipt file too large for any report page, so the same unchanged file is not read and rejected again; the run-wide shape a released copy writes and reads alone, superseded by the per-repository row below.",
+  },
+  {
+    name: "hub-host-report-rejected-receipt-repo",
+    medium: "machine",
+    owner: "hub/host/report-receipts.ts",
+    at: `${DISPATCH_DIR}hub-report.sqlite`,
+    table: "report_rejected_receipt_repos",
+    version: 4,
+    meaning:
+      "A rejected receipt per repository and run — a row the byte bound dropped, a body too large for a page — so a file another repository's row still holds is read again while it can change and replays the dropped row once the hub loses its state; dropped with the receipt retention.",
   },
   {
     name: "hub-host-report-pending-drop",
@@ -505,9 +515,9 @@ export const MACHINE: RecordKind[] = [
     owner: "hub/host/report-bound.ts",
     at: `${DISPATCH_DIR}hub-report.sqlite`,
     table: "report_pending_drop",
-    version: 4,
+    version: 5,
     meaning:
-      "The receipts the outbox's byte bound dropped unsent, counted from their deletion until a tick receipt has recorded the loss, so a drain stopped in between still reports what it dropped.",
+      "The receipts the outbox's byte bound dropped unsent, counted from their deletion until the receipt file of the run the count was handed to is written and the next report clears it, so a drain or tick stopped in between still reports what it dropped.",
   },
   {
     name: "hub-host-report-observation",

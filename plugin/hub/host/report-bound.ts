@@ -17,20 +17,27 @@
  * trimming reports the bytes still over, and the tick warns and carries them
  * on its receipt as `hubReport.overbound`.
  *
- * A receipt the bound drops is remembered as rejected, so its file is not
- * read and staged again on the next tick. A hub that lost its state and
- * asks for everything again clears the markers, so receipts dropped for the
- * bound are read from their files once more; a file rejected for its size
- * is rejected again by the same check.
+ * A repository's row of a receipt the bound drops is remembered as rejected
+ * for that repository and run alone, so a file another repository's row still
+ * holds is read again while it can change and replays the dropped row once
+ * the hub resets. A hub that lost its state and asks for everything again
+ * clears the markers with the marked runs' staged rows, so receipts dropped
+ * for the bound are read from their files once more; a body too large for a
+ * page is rejected again by the same check.
  *
  * A receipt dropped before the hub acknowledged it is a loss, and the loss
  * is counted on the tick's receipt. The count is written to the outbox with
- * the deletion and read back into every later count until a receipt has
- * recorded it, so a drain that stops between the deletion and the receipt
- * still reports what it dropped.
+ * the deletion and read back into every later count until a receipt file
+ * has recorded it, so a drain that stops between the deletion and the
+ * receipt still reports what it dropped. The row names the run whose
+ * receipt was handed the count, and the next report clears it only once
+ * that run's receipt file is written: a tick that stops before the write
+ * leaves the count in the outbox, and the loss reaches a later receipt
+ * rather than vanishing with a receipt that never existed.
  */
 import type { Database } from "bun:sqlite";
-import type { ReportVolume } from "../../dispatch/receipts.ts";
+import { existsSync } from "node:fs";
+import { type ReportVolume, receiptPathOf } from "../../dispatch/receipts.ts";
 import { inTransaction } from "../../shared/records/db.ts";
 import { rejectReceipt } from "./report-receipts.ts";
 
@@ -39,6 +46,7 @@ export const OUTBOX_BYTES = 256 * 1024 * 1024;
 
 interface Held {
   rowid: number;
+  repository: string;
   key: string;
   bytes: number;
   observedAt: number;
@@ -69,14 +77,14 @@ export interface BoundOutbox {
 // `length` of a blob counts bytes, and every SQLite build has it.
 const TIERS: readonly Tier[] = [
   {
-    rows: `SELECT rowid, key, length(CAST(body AS BLOB)) AS bytes, observed_at AS observedAt
+    rows: `SELECT rowid, repository, key, length(CAST(body AS BLOB)) AS bytes, observed_at AS observedAt
       FROM report_records WHERE kind = 'receipt' AND revision <= ?
       ORDER BY observed_at, rowid`,
     drop: "DELETE FROM report_records WHERE rowid = ?",
     unsent: false,
   },
   {
-    rows: `SELECT rowid, key, length(CAST(body AS BLOB)) AS bytes, observed_at AS observedAt
+    rows: `SELECT rowid, repository, key, length(CAST(body AS BLOB)) AS bytes, observed_at AS observedAt
       FROM report_receipts WHERE ? IS NOT NULL ORDER BY observed_at, rowid`,
     drop: "DELETE FROM report_receipts WHERE rowid = ?",
     unsent: true,
@@ -121,7 +129,12 @@ function pendingDrop(outbox: Database): ReportVolume {
   return { records: row?.records ?? 0, bytes: row?.bytes ?? 0 };
 }
 
-/** Keep the loss accounting with the deletions it belongs to. */
+/**
+ * Keep the loss accounting with the deletions it belongs to. The write
+ * replaces the row, so a count it merges with an earlier one carries no
+ * `reported_by`: the run that records the merged count stamps it after the
+ * receipt was handed it.
+ */
 function rememberDrop(outbox: Database, dropped: ReportVolume): void {
   outbox
     .query(
@@ -130,9 +143,38 @@ function rememberDrop(outbox: Database, dropped: ReportVolume): void {
     .run(dropped.records, dropped.bytes);
 }
 
-/** Clear the loss accounting a tick receipt has recorded. */
-export function clearPendingDrop(outbox: Database): void {
+/** Clear the loss accounting a receipt file has recorded. */
+function clearPendingDrop(outbox: Database): void {
   outbox.query("DELETE FROM report_pending_drop WHERE id = 1").run();
+}
+
+/**
+ * Clear the loss accounting a written receipt has recorded: the row names
+ * the run whose receipt was handed the count, and that run's receipt file
+ * is there, so the count is durable and no later receipt reports it again.
+ * A tick that stopped before the write leaves the row, and its loss reaches
+ * a later receipt instead.
+ */
+export function settlePendingDrop(outbox: Database, root: string): void {
+  const row = outbox
+    .query<{ reportedBy: string | null }, []>(
+      "SELECT reported_by AS reportedBy FROM report_pending_drop WHERE id = 1",
+    )
+    .get();
+  const reportedBy = row?.reportedBy;
+  if (reportedBy === null || reportedBy === undefined) return;
+  const receipt = receiptPathOf(root, reportedBy);
+  if (receipt !== null && existsSync(receipt)) clearPendingDrop(outbox);
+}
+
+/**
+ * Name the run whose receipt file was handed the pending loss, so the
+ * accounting is cleared only once that file is written.
+ */
+export function stampPendingDrop(outbox: Database, runId: string): void {
+  outbox
+    .query("UPDATE report_pending_drop SET reported_by = ? WHERE id = 1")
+    .run(runId);
 }
 
 /**
@@ -163,7 +205,7 @@ export function boundOutbox(
           break;
         }
         drop.run(row.rowid);
-        rejectReceipt(outbox, row.key, row.observedAt);
+        rejectReceipt(outbox, row.repository, row.key, row.observedAt);
         if (tier.unsent) {
           dropped.records++;
           dropped.bytes += row.bytes;

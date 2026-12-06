@@ -16,9 +16,13 @@ release: patch
   in age: over 256 MiB of live pages, it drops the oldest receipts,
   acknowledged ones before waiting ones, and counts the receipts dropped
   unsent as `hubReport.dropped` — a count a drain stopped before its receipt
-  keeps in the outbox, and the next receipt records. The bound is on
-  receipts: current-state records are kept, so a host whose current-state
-  records and database overhead alone exceed it stays above the bound, which
-  the tick warns about and records as `hubReport.overbound`. A hub that lost
-  its state reads the receipts dropped for the bound from their files
-  again.
+  keeps in the outbox, naming the run whose receipt was handed it, and the
+  next report clears it only once that run's receipt file is written, so a
+  tick stopped before the write leaves the loss to a later receipt. The
+  bound is on receipts: current-state records are kept, so a host whose
+  current-state records and database overhead alone exceed it stays above
+  the bound, which the tick warns about and records as
+  `hubReport.overbound`. A dropped or oversized receipt is remembered per
+  repository and run, so a file whose one repository's row was dropped
+  still takes an amendment to its surviving rows and, once the hub lost its
+  state, replays the dropped row from its file.

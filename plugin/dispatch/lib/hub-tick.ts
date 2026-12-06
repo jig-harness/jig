@@ -695,6 +695,9 @@ export async function beginHubTick(
           return null;
         },
         measured,
+        // The tick's receipt file records the counts, so the pending loss
+        // the byte bound counted is cleared only once that file is written.
+        { reportedBy: receipt?.runId },
       );
       // A sending failure and the queue's own (a record passed over for its
       // size, a local fault) can both happen in one tick: log each.

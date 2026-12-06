@@ -281,6 +281,17 @@ export function receiptPaths(root = stateRoot()): string[] {
     );
 }
 
+/**
+ * The path the receipt of `runId` is written to, or `null` when the run id
+ * names no receipt file: a receipt is written under its run's date with the
+ * run id as its name (`writeReceipt`).
+ */
+export function receiptPathOf(root: string, runId: string): string | null {
+  return RUN_ID.test(runId)
+    ? join(receiptsRoot(root), runId.slice(0, 10), `${runId}.json`)
+    : null;
+}
+
 /** Whether a repository entry's `followupSince` is absent or a parseable time. */
 function validFollowupSince(value: unknown): boolean {
   return (
