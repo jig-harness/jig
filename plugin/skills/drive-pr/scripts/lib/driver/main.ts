@@ -33,7 +33,12 @@ import { resolveAccountIdentity } from "./../identity.ts";
 
 import type { ClaimDiag } from "./../claim.ts";
 
-import { type DriveLock, acquire, prLockName, release } from "./locks.ts";
+import {
+  type DriveLock,
+  acquireAfterPendingPass,
+  prLockName,
+  release,
+} from "./locks.ts";
 import { markDriverRecordReleased } from "./../ledger-stop.ts";
 
 import { startDriverObservation } from "../driver-observation.ts";
@@ -384,7 +389,7 @@ async function drive(ctx: DriveContext): Promise<number> {
     // A refusal names the holder's doctor verdict, and the takeover command
     // when a takeover would be admitted.
     await explainingRefusal(lock, driveTs, botsOnly, { pr, agent }, () =>
-      acquire(lock, pr),
+      acquireAfterPendingPass(lock, pr),
     );
     held.push(lock);
     lockResources.use(

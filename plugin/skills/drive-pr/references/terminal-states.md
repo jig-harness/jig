@@ -1154,7 +1154,10 @@ reasons, and so is any write from a process whose driver no longer holds
 the PR's lock, checked again on every rebuild of the write. A driver that
 exits with its locks retained (an unwitnessed `PASS_DEADLINE`) leaves the
 ledger naming it running, so another clone is admitted only once its
-heartbeat passes the lease window. The arbitration holds only once
+heartbeat passes the lease window. A driver that retains its locks after an
+unanswered post-pass process scan records a stopped ledger with the read
+failure. The original clone rechecks the retained pass before replacing its
+locks. Other clones refuse the recorded stop. The arbitration holds only once
 every driver of a PR runs a plugin version that reads the ledger: an older
 driver writes no heartbeat and reads no claim.
 

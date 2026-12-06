@@ -13,6 +13,7 @@
  * this host's started, or a launch that left no report, adds nothing.
  */
 import { asQuestion } from "../../skills/drive-pr/scripts/lib/driver/closing-report.ts";
+import { TAKEOVER_DOCTOR_READ_FAILED } from "../../skills/drive-pr/scripts/lib/status/probe-stop.ts";
 import { DRIVE_EXIT } from "../../skills/drive-pr/scripts/lib/status/terminal-states.ts";
 import { parseMs } from "../../shared/time.ts";
 import { refusedBeforeStage } from "./cancellation.ts";
@@ -37,6 +38,17 @@ export function stoppingLaunch(
   pr: DrivenPr,
   launches: readonly ReadRecord[],
 ): ReadRecord | null {
+  // The unanswered doctor read belongs to the failed takeover, not the old
+  // driver named by the ledger that attempt never moved.
+  if (
+    pr.evidence.probeState === TAKEOVER_DOCTOR_READ_FAILED &&
+    typeof pr.evidence.failedTakeover === "string"
+  )
+    return (
+      launches.find(
+        (launch) => launch.record.id === pr.evidence.failedTakeover,
+      ) ?? null
+    );
   // A launch its wrapper refused before the stage ran nothing and wrote no report.
   const latest = launches
     .filter(

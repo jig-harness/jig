@@ -1096,9 +1096,10 @@ How long one session is allowed to run before handing off is set per drive with
 `--handoff-at` — see § Handing off before you degrade.
 
 When a final CI step exits indeterminate, the drive log and stop record
-name the step and its error. Use that reason to diagnose a stopped drive.
-Dispatch reports a failed read as **read failed** and other tool errors as
-**tool failed**. A failed gate or CI check is reported as **gates failed**.
+name the step and its error. An unanswered pass process scan or takeover
+doctor read also records which read failed. Dispatch reports those read
+failures as **read failed**, tool errors as **tool failed**, and failed gates
+or CI checks as **gates failed**.
 
 ### Picking up a stopped drive
 
@@ -1599,13 +1600,13 @@ restarted, with or without work in the tree, with a notice that starts
 `drive.pass_deadline_retries`. Only Linux's `/proc` shows the token: on
 another POSIX host only a process still in the pass's process group is
 found, and on Windows none is, so never rely on that cleanup there. On
-Linux, an unreadable environment can block cleanup only if the process
-could have started with or after the pass. The driver retries those reads
-within a deadline. If `/proc` cannot be listed but the pass has a process
-group, it falls back to the system process table and can find only tasks that
-remain in that group; a detached task can therefore escape that scan. Without
-that fallback, if it still cannot inspect a possible descendant, or cannot
-list processes, it stops the drive with its locks held. If a pass
+Linux, the driver retries unreadable environments only for possible pass
+descendants. A live, older ancestor outside the driver's pre-pass parent
+chain rules out a candidate. If the scan still cannot answer, the driver
+retains both locks, records the program names and read errors in its stop,
+and reports `LIVENESS_READ_FAILED`. Re-arm from the original clone once its
+scan shows no remaining pass processes. Another clone cannot clear that
+stop from the ledger alone. If a pass
 exits `0` with uncommitted edits and this tree's unverified holds from the
 current round, the driver stops as [`WORKTREE_UNCLEAN`](../../protocol/drive-exits.md), naming the
 unfinished held fixes. This stop does not claim convergence.
