@@ -1009,7 +1009,19 @@ reads, without writing, the run the ledger names (its clone, pull request and
 acquisition time) in this machine's drive database, and calls it ended only on
 the evidence its own recovery accepts, a released witness whose driver pid no
 longer runs, or persisted observations showing the driver and every observed
-or registered pass gone. `drive.ts --take-over` still decides whether the
+or registered pass gone, or on a pull-request lock the run still holds whose
+holder is proved dead on this host (same host and boot, judged by its
+recorded identity), retaining no pending pass that `drive.ts`'s own
+admission would refuse, while a complete listing of this user's processes
+shows none working in the run's tree (any process there, an open shell
+included, keeps the run unknown). A running ledger whose heartbeat is still
+inside the lease window stays `driven`, even if this host later shows its
+driver ended: the driver's own takeover admission remains authoritative until
+that lease expires. A stale running ledger whose driver this host shows ended
+is `silent`. A person's rearm request bound to a running
+ledger binds while this host shows its driver gone, and otherwise waits,
+with why, as a blocked stop does, a person being told if it outlasts the
+wait. `drive.ts --take-over` still decides whether the
 takeover is admitted. Only this takeover draws on the recovery budget: one of
 a driver a launch started is planned from that launch's record or claim,
 outside the budget, whatever this host shows of it. One takeover is made per ledger facts: once it ends
@@ -1066,6 +1078,7 @@ any other way or a person's rearm request starts the count again.
 | Ledger says                                                                                                                                                                                                                                                                            | Class                                                    | The tick                                                                                                                                                                                                                                                                                                                                                                                                             |
 | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | running, heartbeat inside the lease window                                                                                                                                                                                                                                             | driven                                                   | nothing                                                                                                                                                                                                                                                                                                                                                                                                              |
+| running, heartbeat inside the lease window, its driver on this host and its run shown ended by this host                                                                                                                                                                               | silent                                                   | as for a silent ledger past the lease window whose run this host shows ended: takes it over, or binds a person's rearm request to it                                                                                                                                                                                                                                                                                 |
 | running, heartbeat past the lease window                                                                                                                                                                                                                                               | silent                                                   | reconciles a confirmed local stop from a released witness or durable pass observations when re-arms are enabled; otherwise takes it over when this machine's launch record or another host's launch claim started it                                                                                                                                                                                                 |
 | running, heartbeat past the lease window, no launch having started its driver, which ran on this host and whose run this host shows ended, no takeover of this machine's on these ledger facts having ended, budget available                                                          | silent                                                   | takes it over on an admitted account, whichever tool armed it; `drive.ts --take-over` decides                                                                                                                                                                                                                                                                                                                        |
 | running, heartbeat past the lease window, no launch having started its driver, its holder read `DEAD` or `WEDGED` by the clone's drive doctor, no takeover on these ledger facts having ended (this host's or another's)                                                               | silent                                                   | takes it over; `drive.ts --take-over` decides                                                                                                                                                                                                                                                                                                                                                                        |
@@ -1454,7 +1467,19 @@ otherwise a person checks the work before clearing the record. A pickup's
 record held only for want of a cleanup witness, whose wrapper, supervisor
 and child this host judges all gone, reads as died instead: nothing of it is
 left to hold its item or its account's slot, so a claimed item it held takes
-the stalled-pickup path. A pickup that records of unknown state alone have
+the stalled-pickup path. A drive's launch (a re-arm or a takeover) held the
+same way, or held because its stage's cleanup was recorded unconfirmed,
+whose wrapper, supervisor and child this host judges all gone, reads as
+died too once this host also shows that nothing of the drive outlived them:
+no live driver holds its pull request or works its workspace (the drive
+database's pull-request locks) and one complete scan of this user's
+processes shows none working in its workspace, where every pass of the
+drive works. Either read failing, or a launch with no workspace, keeps it
+holding, and its reason then says what was found or why the check could not
+decide. Any process still working in the workspace, an interactive shell or
+a terminal left open in the tree included, keeps the launch holding and its
+driver `unknown` to the drive's presence read: a deliberate false hold a
+person clears, never a false release. A pickup that records of unknown state alone have
 held for longer than the stranded-hold bound (30 minutes) is notified to a
 person as needing them, once per record (once for a batch), naming the
 record, what to settle first where a process may still run, and
@@ -2043,9 +2068,11 @@ passes from triggered ones.
 - **Stop a driver that is making progress.** It takes over only a driver
   whose ledger heartbeat is past the lease window: one this machine's launch
   record or another host's launch claim started, or one no launch started
-  whose holder the repository clone's drive doctor reads `DEAD` or
-  `WEDGED`; and only through `drive.ts --take-over`, which admits it against
-  a wedged or dead driver alone. A driver whose holder is alive and making
+  whose run this host shows ended or whose holder the repository clone's
+  drive doctor reads `DEAD` or `WEDGED`; or a driver whose heartbeat is
+  still inside the window but whose run this host shows ended, which is no
+  longer running at all. It does so only through `drive.ts --take-over`,
+  which admits it against a wedged or dead driver alone. A driver whose holder is alive and making
   progress, or runs in a clone this machine's doctor cannot read, is
   reported, never taken over.
 - **Re-arm a drive a person may have stopped** (an explicit mailbox stop or

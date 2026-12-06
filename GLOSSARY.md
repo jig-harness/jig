@@ -2611,10 +2611,11 @@ make, use the entry's term instead.
   [Plugin README](plugin/README.md#the-dispatcher).
 - **Failure class** — one of the closed set of ways a call to an outside
   system fails: rate limited (with the time it clears), unreachable, too
-  costly, server fault, unauthorized, not found, invalid. Each class has
-  one policy: whether the call is retried, what its reader shows meanwhile,
-  and when a person is told. It names what went wrong outside Jig; the
-  *failure channel* is how a failure travels inside it.
+  costly, server fault, unauthorized, not found, invalid or local contention.
+  Local contention means the local request budget was locked and the request
+  never left the host. Each class has one policy for retries, what its reader
+  shows meanwhile, and when a person is told. The *failure channel* is how
+  the failure travels inside Jig.
 - **Transport profile** — what a *governed transport* declares of its
   system's limits: which exist, how each refills, how an answer reports
   them, what a refusal looks like and who owns the quota. It holds no

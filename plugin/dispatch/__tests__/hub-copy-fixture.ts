@@ -330,8 +330,23 @@ export function heldCopy(w: World, at = currentMs()): Copy {
 type ReadTarget = { kind: string; repository: string; pull?: number };
 type Copies = Array<CopyTarget | null> | null;
 
+/** A `failures` entry of a read's answer: the target's index, its code and why its copy is stale. */
+export interface HubReadFailure {
+  index: number;
+  code: string;
+  cause?: string;
+}
+
+/** An answer whose copies come with `failures` entries, as a hub's refresh that did not finish gives them. */
+export interface FailingCopies {
+  targets: Array<CopyTarget | null>;
+  failures: HubReadFailure[];
+}
+
 /** How a fake hub answers a read. Null for the whole call simulates a refusal. */
-export type ReadAnswer = (targets: ReadTarget[]) => Copies | Promise<Copies>;
+export type ReadAnswer = (
+  targets: ReadTarget[],
+) => Copies | FailingCopies | Promise<Copies | FailingCopies>;
 
 /** A `read` answered from `copy`. */
 export const fromCopy =
@@ -403,10 +418,15 @@ export function signedHub(
         reads.push(body.targets);
         bounds.push(body.notOlderThan);
         copyOnly.push(body.copyOnly === true);
-        const targets = await answer(body.targets);
-        const wire = packHostRead(targets ?? []);
+        const answered = await answer(body.targets);
+        const targets = Array.isArray(answered) ? answered : answered?.targets;
+        const failures =
+          answered !== null && !Array.isArray(answered)
+            ? { failures: answered.failures }
+            : {};
+        const wire = packHostRead(targets ?? [], failures);
         answerBytes.push(Buffer.byteLength(wire));
-        return targets === null
+        return answered === null
           ? signed(
               request,
               503,

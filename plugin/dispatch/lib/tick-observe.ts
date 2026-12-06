@@ -490,6 +490,8 @@ export async function observeRepo(
       report.records.push(...read.records);
       report.unplaced.push(...read.unplaced);
     }
+    if (forgeReport.hubNotServed !== undefined)
+      report.hubNotServed = forgeReport.hubNotServed;
   }
 
   // The launch claims of every host, beside the runtime: which of them a session holds.

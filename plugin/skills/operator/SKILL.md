@@ -304,8 +304,11 @@ hold-push` or `resume stop`. The mailbox verbs (`pause`, `hold-push`,
 elsewhere `send` refuses and names that host.
 
 `rearm` requests the dispatcher's next tick to re-arm a stopped drive on an
-admitted account in its existing worktree. It refuses a running drive, a
-person's recorded stop and a missing local tree. An exit `12` recovery gets
+admitted account in its existing worktree. A drive its ledger records
+running counts as stopped once this host shows its driver gone and no
+launch holds it. It refuses a running drive (saying it may be dead where
+this host cannot show its driver's run ended), a person's recorded stop and
+a missing local tree. An exit `12` recovery gets
 one automatic attempt per head; its repeated stop names `rearm` for the
 person's next attempt after inspecting the handoff.
 

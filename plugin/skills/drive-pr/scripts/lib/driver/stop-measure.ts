@@ -13,12 +13,16 @@ import { hostLabel } from "./../state/ledger-mirror.ts";
 import { passLeftovers } from "./restart.ts";
 
 /** The tree a stop ran in and whether it left work there, measured now. */
-export async function measureStop(): Promise<{
+export async function measureStop(
+  measured?: Awaited<ReturnType<typeof passLeftovers>>,
+): Promise<{
   leftWork: boolean;
   tree: string;
 }> {
   return {
-    leftWork: leftWork(await passLeftovers({ fingerprint: false })),
+    leftWork: leftWork(
+      measured ?? (await passLeftovers({ fingerprint: false })),
+    ),
     tree: `${await resolveActor()}@${hostLabel()}`,
   };
 }

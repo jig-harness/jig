@@ -364,7 +364,8 @@ of a stopped drive, and each takeover of a wedged driver this machine
 started (or another host did: see several hosts, below), or of a silent
 driver no launch started that ran on this host and whose run this host
 shows ended, or whose holder the clone's drive doctor (`drives.ts --json`)
-reads `DEAD` or `WEDGED`,
+reads `DEAD` or `WEDGED` (a running ledger whose driver this host shows
+ended is silent at once, even inside the lease window),
 runs as `drive.ts <PR> [--take-over] -- <pass>` in the pull request's
 workspace, opened from the pull request when none holds it. A wrapper
 (`dispatch/run.ts`) starts the drive in an Orca tab or a managed process,
@@ -434,7 +435,11 @@ every process, and its outcome row says so; hosts are told apart by the
 [process identity](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md)'s
 host id, so a renamed host is still this one. A record whose process cannot
 be checked (claimed on another host, or the process table cannot be read)
-holds its slot until a person clears it:
+holds its slot until a person clears it. A drive's launch whose wrapper,
+supervisor and stage process this host judges all gone holds nothing once
+this host also shows no live driver of its pull request and no process
+working in its workspace: the tick reads it as died at once. Otherwise a
+person clears it:
 
 ```sh
 bun --no-env-file --config=<plugin>/dispatch/bunfig.toml <plugin>/jig.ts dispatch clear <record>

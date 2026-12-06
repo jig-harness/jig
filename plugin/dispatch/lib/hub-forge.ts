@@ -35,19 +35,29 @@
  * the window whose follow-up this host still owes the copy no longer holds:
  * they are listed on the forge, and their markers read there. A window that
  * starts earlier (the first tick after an upgrade looks back to the stage's
- * start), a listing the copy does not hold, or any merge it holds only in
- * part, too large for an answer or outside its bound sends the merges alone to the forge, as without
- * a hub.
+ * start), a listing the copy does not hold, a partial listing (`mergesCapped`:
+ * more closed pull requests were updated in the retention than the hub's read
+ * holds) that starts after the window, or any merge it holds only in part,
+ * too large for an answer or outside its bound sends the merges alone to the
+ * forge, as without a hub. The merges stay all or nothing: the forge's merged
+ * listing is one listing whatever it names, so reading a few merges on their
+ * own would save little.
  *
  * Everything is asked before `readForge` runs, so the hub is never asked in
- * the middle of it. Any open pull request the hub does not answer, or
- * answers without a copy inside its bound, or holds only in part or out of
- * date, sends the whole repository's forge part to the forge: the copy is
- * never mixed into a partial answer, except for copies explicitly marked
- * oversized, which are fetched individually on the forge. The failure is `not-held`
- * for a copy the hub may lack or hold out of date, `malformed` for an
- * answer that does not read or names another target than the one asked. A
- * pull request whose comments the copy does not hold has them listed on the
+ * the middle of it. An open pull request the copy holds too large for an
+ * answer (`oversized`), or holds no copy of inside its bound (absent, or
+ * confirmed too long ago because its refresh did not finish inside the call),
+ * is read on its own on the forge, one GraphQL request each, and the others
+ * come from the copy. Past `STALE_ON_FORGE` pull requests without a copy
+ * inside their bound, the whole repository's forge part goes to the forge,
+ * which one repository query reads more cheaply. An open pull request the
+ * copy holds only in part, an answer the hub did not give, or one that names
+ * another target than the one asked sends the whole forge part to the forge
+ * too: the copy is never mixed into an answer it cannot vouch for. The
+ * failure is `not-held` for a copy the hub may lack or hold out of date,
+ * `malformed` for an answer that does not read or names another target than
+ * the one asked; the repository's report names it (`hubNotServed`). A pull
+ * request whose comments the copy does not hold has them listed on the
  * forge, as one with more comments than the repository's query holds.
  *
  * The comments the copy holds become the tick's listings
@@ -78,6 +88,7 @@ import {
   HUB_READ_TARGETS,
   type HubHeld,
   type HubHeldFact,
+  type HubReadSlot,
   type HubTick,
 } from "./hub-tick.ts";
 import {
@@ -101,10 +112,41 @@ function numbers(value: unknown): number[] | null {
     : null;
 }
 
+/**
+ * Why the hub did not serve a part of a repository's forge read, as its
+ * report names it: the whole forge part, the merges, or one open pull
+ * request (`pull`) read on its own on the forge while the rest came from
+ * the copy.
+ */
+export interface HubNotServed {
+  part: "forge" | "merges" | "pull";
+  code: "not-held" | "malformed";
+  reason: string;
+  /** The pull request, for the `pull` part. */
+  pull?: number;
+}
+
+/** The hub session's reads the hub's view asks: `read`, and `unheld` where the session says why. */
+export type HubReads = Pick<HubTick, "read"> & Partial<Pick<HubTick, "unheld">>;
+
 interface PullCopies {
   held: Map<number, HubHeld>;
   oversized: number[];
+  /** The pull requests the hub holds no copy of inside the bound, with why. */
+  unheld: Map<number, string>;
+  /** Why the hub answered a held copy stale, for those it says so of. */
+  notes: Map<number, string>;
 }
+
+/**
+ * The most open pull requests without a copy inside their bound that a
+ * repository reads on their own on the forge, the rest from the copy. Each
+ * costs one GraphQL request of a few points, so a handful costs less than
+ * the repository's whole query and keeps every other pull request on the
+ * copy; past that, the repository's query, one request for every open pull
+ * request, is cheaper and simpler.
+ */
+export const STALE_ON_FORGE = 5;
 
 /**
  * The merges one `read` names. A merge's copy holds its conversation and
@@ -119,21 +161,28 @@ export const MERGE_READ_TARGETS = 10;
  * tick's shared read deadline (`hub-tick.ts`), at `notOlderThan` and, for a
  * target the hub refreshes at the tighter bound, `activeNotOlderThan`. The
  * copies the hub defers are asked again in continuation pages, and those too
- * large for an answer on their own are named in `oversized`. `part` names the
- * merges' pages, whose failure is theirs alone. Not held when any is not,
- * malformed when an answer names another target. A page costs one hub request
- * and zero host GraphQL points, continuations included.
+ * large for an answer on their own are named in `oversized`, those it holds
+ * no copy of inside the bound in `unheld`, with why (`HubTick.unheld`).
+ * `part` names the merges' pages, whose failure is theirs alone. Not held
+ * when an answer is missing, malformed when an answer names another target.
+ * A page costs one hub request and zero host GraphQL points, continuations
+ * included.
  */
 async function readPages(
-  hub: Pick<HubTick, "read">,
+  hub: HubReads,
   repository: string,
   pulls: readonly number[],
   bounds: { notOlderThan: number; activeNotOlderThan?: number },
   part?: "merges",
   bound?: TickBound,
 ): Promise<Held<PullCopies>> {
-  const held = new Map<number, HubHeld>();
-  const oversized: number[] = [];
+  const found: PullCopies = {
+    held: new Map(),
+    oversized: [],
+    unheld: new Map(),
+    notes: new Map(),
+  };
+  const why = (pull: number) => hub.unheld?.(repository, `pull:${pull}`);
   // One wave: a page's deferred continuations all run together, at most one
   // page's worth in flight, so the continuation window serves them in the
   // waves its per-call deadline covers. A narrower pool queues a page of
@@ -162,20 +211,8 @@ async function readPages(
       );
     const deferred: number[] = [];
     for (const [index, pull] of batch.entries()) {
-      const target = answer[index] ?? null;
-      if (target === READ_OVERSIZED) oversized.push(pull);
-      else if (target === READ_DEFERRED) deferred.push(pull);
-      else if (target === null)
-        return failed(
-          "not-held",
-          `the hub holds no copy of PR #${pull} inside its bound`,
-        );
-      else if (target.target !== `pull:${pull}`)
-        return failed(
-          "malformed",
-          `the hub answered ${target.target} for PR #${pull}`,
-        );
-      else held.set(pull, target);
+      const taken = takeSlot(found, deferred, pull, answer[index] ?? null, why);
+      if (!taken.ok) return taken;
     }
     if (deferred.length === 0) return ok(undefined);
     if (batch.length === 1)
@@ -196,17 +233,47 @@ async function readPages(
     batches.push(page(pulls.slice(at, at + first)));
   for (const result of await Promise.all(batches))
     if (!result.ok) return result;
-  return ok({ held, oversized });
+  return ok(found);
+}
+
+/**
+ * Keep the hub's answer `target` for `pull` in `found`, or in `deferred` for
+ * a copy deferred to another page: a missing copy in `unheld` and a held one
+ * in `held`, with the reason `why` gives for either; malformed when it names
+ * another target.
+ */
+function takeSlot(
+  found: PullCopies,
+  deferred: number[],
+  pull: number,
+  target: HubReadSlot,
+  why: (pull: number) => string | undefined,
+): Held<void> {
+  if (target === READ_OVERSIZED) found.oversized.push(pull);
+  else if (target === READ_DEFERRED) deferred.push(pull);
+  else if (target === null)
+    found.unheld.set(pull, why(pull) ?? "the hub holds no copy of it");
+  else if (target.target !== `pull:${pull}`)
+    return failed(
+      "malformed",
+      `the hub answered ${target.target} for PR #${pull}`,
+    );
+  else {
+    found.held.set(pull, target);
+    const note = why(pull);
+    if (note !== undefined) found.notes.set(pull, note);
+  }
+  return ok(undefined);
 }
 
 /**
  * A repository's open pulls, requested in parallel pages within the tick's
  * shared read deadline. A page costs one hub request and zero GraphQL points
- * on the host. A missing copy or an answer that names another target fails
- * this repository's forge part.
+ * on the host. A missing answer or one that names another target fails this
+ * repository's forge part; a missing copy is named in `unheld`.
  */
 export function readHubPulls(
-  hub: Pick<HubTick, "read">,
+  hub: HubReads,
   repository: string,
   repo: HubHeld,
   now: number,
@@ -247,36 +314,67 @@ export function mayBeActive(
   );
 }
 
-/** The copy of a repository's open pull requests, with the comment listings it holds (null for one whose comments it does not). */
+/**
+ * The copy of a repository's open pull requests inside their bound, with the
+ * comment listings it holds (null for one whose comments it does not), and
+ * the pull requests it holds no copy of inside the bound, with why.
+ */
 interface HeldPulls {
   pulls: Map<number, HubHeld>;
   listings: Map<number, unknown[] | null>;
+  stale: Map<number, string>;
 }
 
 /** Check the copies' age at the point of use, using the host's reading of the drive ledgers. */
 function heldPulls(
-  pulls: Map<number, HubHeld>,
+  copies: PullCopies,
   login: string | null,
   now: number,
-): Held<HeldPulls> {
+): HeldPulls {
+  const pulls = new Map<number, HubHeld>();
   const listings = new Map<number, unknown[] | null>();
+  const stale = new Map(copies.unheld);
   const activeSince = now - FRESHNESS_BOUND_MS.active;
-  for (const [pull, held] of pulls) {
+  for (const [pull, held] of copies.held) {
     const confirmedAt = held.confirmedAt ?? 0;
-    if (confirmedAt < now - FRESHNESS_BOUND_MS.background)
-      return failed(
-        "not-held",
-        `the hub holds no copy of PR #${pull} inside its bound`,
-      );
     const listing = heldComments(held);
-    if (confirmedAt < activeSince && mayBeActive(listing, login))
-      return failed(
-        "not-held",
-        `the hub holds no copy of active PR #${pull} inside its bound`,
+    const outside =
+      confirmedAt < now - FRESHNESS_BOUND_MS.background
+        ? "outside the bound"
+        : confirmedAt < activeSince && mayBeActive(listing, login)
+          ? "outside the active bound of a pull request whose drive may run or be armed"
+          : null;
+    if (outside !== null)
+      stale.set(
+        pull,
+        copies.notes.get(pull) ??
+          `its copy was confirmed at ${isoFromMs(confirmedAt)}, ${outside}`,
       );
-    listings.set(pull, listing);
+    else {
+      pulls.set(pull, held);
+      listings.set(pull, listing);
+    }
   }
-  return ok({ pulls, listings });
+  return { pulls, listings, stale };
+}
+
+/**
+ * The pull requests read on their own on the forge: those too large for an
+ * answer, and those the copy holds no copy of inside their bound, at most
+ * `STALE_ON_FORGE` of them; past that, not held, naming the first one's why.
+ */
+function onTheirOwn(
+  copies: PullCopies,
+  stale: ReadonlyMap<number, string>,
+): Held<number[]> {
+  const unheld = [...stale.keys()].sort((a, b) => a - b);
+  const [first] = unheld;
+  if (first !== undefined && unheld.length > STALE_ON_FORGE)
+    return failed(
+      "not-held",
+      `${unheld.length} open pull requests the hub holds no copy of inside their bound, more than ${STALE_ON_FORGE} read on their own; PR #${first}: ${stale.get(first)}`,
+    );
+  return ok([...copies.oversized, ...unheld]);
 }
 
 /** The open pull requests as the repository's query lists them, the newest first. */
@@ -355,8 +453,9 @@ function mergeTimes(
  */
 function mergeListing(
   repository: HubHeld,
-): Held<{ times: Map<number, number>; from: number }> {
-  const { recentMerges, mergesSince, recentMergeTimes } = repository.facts;
+): Held<{ times: Map<number, number>; from: number; capped: boolean }> {
+  const { recentMerges, mergesSince, recentMergeTimes, mergesCapped } =
+    repository.facts;
   const facts = [recentMerges, mergesSince, recentMergeTimes] as const;
   if (facts.includes(undefined) || recentMerges?.value === null)
     return failed("not-held", "the hub holds no merge listing");
@@ -366,10 +465,19 @@ function mergeListing(
   );
   if (!readTogether(facts)) return unreadable;
   const [listing, covered, at] = facts;
+  // A hub that writes no `mergesCapped` holds no partial listing.
+  if (
+    mergesCapped !== undefined &&
+    (typeof mergesCapped.value !== "boolean" ||
+      mergesCapped.confirmedAt !== listing.confirmedAt)
+  )
+    return unreadable;
   const pulls = numbers(listing.value);
   const times = pulls === null ? null : mergeTimes(at.value, pulls);
   const from = covered.value;
-  return times === null || !isEpochMs(from) ? unreadable : ok({ times, from });
+  return times === null || !isEpochMs(from)
+    ? unreadable
+    : ok({ times, from, capped: mergesCapped?.value === true });
 }
 
 /** The latest epoch milliseconds a date holds. */
@@ -402,12 +510,14 @@ function readTogether<T extends ReadonlyArray<HubHeldFact | undefined>>(
 function listedMerges(repository: HubHeld, start: string): Held<number[]> {
   const listing = mergeListing(repository);
   if (!listing.ok) return listing;
-  const { times, from } = listing.value;
+  const { times, from, capped } = listing.value;
   const startMs = parseMs(start);
   if (!(startMs >= from))
     return failed(
       "not-held",
-      `the follow-up window starts at ${start}, before the merges the hub lists (from ${isoFromMs(from)})`,
+      capped
+        ? `the hub's merge listing is partial (more closed pull requests were updated in its retention than its read holds) and covers the merges from ${isoFromMs(from)}, after the follow-up window's start ${start}`
+        : `the follow-up window starts at ${start}, before the merges the hub lists (from ${isoFromMs(from)})`,
     );
   return ok([...times].filter(([, at]) => at >= startMs).map(([pull]) => pull));
 }
@@ -430,7 +540,7 @@ interface HeldMerges {
  * bound anyway. `heldMerges` checks the bound where the copies are used.
  */
 export async function readHubMerges(
-  hub: Pick<HubTick, "read">,
+  hub: HubReads,
   repository: string,
   repo: HubHeld,
   window: FollowupWindow,
@@ -448,6 +558,12 @@ export async function readHubMerges(
   );
   if (!copies.ok) return copies;
   const [large] = copies.value.oversized;
+  const [missing] = copies.value.unheld;
+  if (missing !== undefined)
+    return failed(
+      "not-held",
+      `the hub holds no copy of merged PR #${missing[0]} inside its bound: ${missing[1]}`,
+    );
   return large === undefined
     ? ok(copies.value.held)
     : failed(
@@ -486,16 +602,23 @@ function heldMerges(
   return ok({ merged, pulls: copies, listings });
 }
 
-/** Note why the copy did not serve the merges: a copy it may lack or hold out of date quietly, an answer that does not read where the host's operator reads. */
+/**
+ * Note on `report` and in the log why the copy did not serve the merges: an
+ * answer that does not read as a warning, a copy the hub may lack or hold out
+ * of date as information.
+ */
 function mergesNotServed(
   repository: string,
   failure: { code: "not-held" | "malformed"; reason: string },
+  report: ForgeRequest["report"],
 ): void {
   const message =
     "the hub's copy did not serve the merges, so they are listed on the forge";
-  if (failure.code === "malformed")
-    log.warn(message, { repository, reason: failure.reason });
-  else log.debug(message, { repository, reason: failure.reason });
+  const { code, reason } = failure;
+  report.hubNotServed ??= [];
+  report.hubNotServed.push({ part: "merges", code, reason });
+  if (code === "malformed") log.warn(message, { repository, reason });
+  else log.info(message, { repository, reason });
 }
 
 /** Hold each comment listing of `listings` as the tick's listing of its pull request, begun when its copy was confirmed. */
@@ -592,44 +715,26 @@ export async function hubForgeReads(
   const { pulls } = copies;
   if (!pulls.ok) return pulls;
   const { slug } = request.repo;
-  const open = [...pulls.value.held.keys()];
-  const copy = heldPulls(pulls.value.held, login, now);
-  if (!copy.ok) return copy;
-  const nodes = openNodes(copy.value, open, slug);
+  const copy = heldPulls(pulls.value, login, now);
+  const own = onTheirOwn(pulls.value, copy.stale);
+  if (!own.ok) return own;
+  const open = [...copy.pulls.keys()];
+  const nodes = openNodes(copy, open, slug);
   if (!nodes.ok) return nodes;
-  const oversized = await Promise.all(
-    pulls.value.oversized.map(async (pull) => ({
-      pull,
-      answer: await reads.pool.run(() => readOpenPull(slug, pull, reads.bound)),
-    })),
-  );
-  let cost = 0;
-  const overflow: number[] = [];
-  for (const { pull, answer } of oversized) {
-    if (!answer.ok) {
-      log.warn("the oversized pull request did not read on the forge", {
-        repository: slug,
-        pull,
-        failure: outboundOf(answer.failure)?.code ?? answer.failure.code,
-        reason: answer.failure.reason,
-      });
-      return failed("not-held", answer.failure.reason, answer.failure);
-    }
-    cost += answer.value.cost;
-    if (answer.value.node !== null) {
-      nodes.value.push(answer.value.node);
-      overflow.push(pull);
-    }
-  }
+  notedOnTheirOwn(slug, pulls.value.oversized, copy.stale, request.report);
+  const single = await readOnTheirOwn(slug, own.value, reads);
+  if (!single.ok) return single;
+  nodes.value.push(...single.value.nodes);
   const merges = servedMerges(copies.merges, request, now);
-  if (merges !== null && !merges.ok) mergesNotServed(slug, merges.failure);
-  seedListings(reads, slug, copy.value.listings, copy.value.pulls);
+  if (merges !== null && !merges.ok)
+    mergesNotServed(slug, merges.failure, request.report);
+  seedListings(reads, slug, copy.listings, copy.pulls);
   if (merges?.ok === true)
     seedListings(reads, slug, merges.value.listings, merges.value.pulls);
-  const read = heldRepositoryRead(copy.value, open, nodes.value, request, now, {
-    overflow,
-    requests: oversized.length,
-    cost,
+  const read = heldRepositoryRead(copy, open, nodes.value, request, now, {
+    overflow: single.value.overflow,
+    requests: own.value.length,
+    cost: single.value.cost,
   });
   return ok({
     repository: () => Promise.resolve(ok(read)),
@@ -641,6 +746,77 @@ export async function hubForgeReads(
     ...(reads.bound === undefined ? {} : { bound: reads.bound }),
     ...(merges?.ok === true ? mergeReads(merges.value, slug, reads) : {}),
   });
+}
+
+/**
+ * Note on `report` and in the log each open pull request the hub holds no
+ * copy of inside its bound, read on its own on the forge, with why.
+ */
+function notedOnTheirOwn(
+  slug: string,
+  oversized: readonly number[],
+  stale: ReadonlyMap<number, string>,
+  report: ForgeRequest["report"],
+): void {
+  if (oversized.length === 0 && stale.size === 0) return;
+  report.hubNotServed ??= [];
+  for (const pull of oversized)
+    report.hubNotServed.push({
+      part: "pull",
+      code: "not-held",
+      reason: "the hub's copy is too large for an answer",
+      pull,
+    });
+  for (const [pull, reason] of stale)
+    report.hubNotServed.push({ part: "pull", code: "not-held", reason, pull });
+  log.info(
+    "the hub holds no copy of these pull requests inside their bound, so each is read on its own on the forge",
+    {
+      repository: slug,
+      reasons: [...stale].map(([pull, why]) => `#${pull}: ${why}`).join("; "),
+    },
+  );
+}
+
+/**
+ * Each of `pulls` read on its own on the forge (`readOpenPull`, one GraphQL
+ * request each, through the tick's pool): its node where it is still open,
+ * and in `overflow`, whose comments are listed on their own. One that does
+ * not read fails the forge part, which the forge then reads whole.
+ */
+async function readOnTheirOwn(
+  slug: string,
+  pulls: readonly number[],
+  reads: TickReads,
+): Promise<
+  Held<{ nodes: Record<string, unknown>[]; overflow: number[]; cost: number }>
+> {
+  const answers = await Promise.all(
+    pulls.map(async (pull) => ({
+      pull,
+      answer: await reads.pool.run(() => readOpenPull(slug, pull, reads.bound)),
+    })),
+  );
+  let cost = 0;
+  const nodes: Record<string, unknown>[] = [];
+  const overflow: number[] = [];
+  for (const { pull, answer } of answers) {
+    if (!answer.ok) {
+      log.warn("a pull request read on its own did not read on the forge", {
+        repository: slug,
+        pull,
+        failure: outboundOf(answer.failure)?.code ?? answer.failure.code,
+        reason: answer.failure.reason,
+      });
+      return failed("not-held", answer.failure.reason, answer.failure);
+    }
+    cost += answer.value.cost;
+    if (answer.value.node !== null) {
+      nodes.push(answer.value.node);
+      overflow.push(pull);
+    }
+  }
+  return ok({ nodes, overflow, cost });
 }
 
 /** The merges `request` reads, from `copies` when they were requested; null where it reads none. */

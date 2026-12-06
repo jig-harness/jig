@@ -217,11 +217,10 @@ export interface WaitingPark {
 
 /**
  * Why a drive's stop no longer settles its pull request: `cause` in words, for
- * the report and the outcome log; `change` names the state that made it so,
- * for which a re-drive is launched once: for a converged drive its head and
- * whether it conflicts, for a stop on a conflict (`conflictStop`: stopped `9`,
- * or parked on a pull request that conflicts) its head and its base branch's
- * head.
+ * the report and the outcome log; `change` names the state that made it so, for
+ * which a re-drive is launched once: for a converged drive its head and whether
+ * it conflicts, for a stop on a conflict (`conflictStop`: stopped `9`, or
+ * parked on a pull request that conflicts) its head and its base branch's head.
  */
 export interface StaleCause {
   cause: string;
@@ -883,6 +882,8 @@ export interface RepoReport {
   board?: BoardRead;
   /** The shared records' part: which host owns the repository, and each read and write this tick made. */
   shared?: SharedReport;
+  /** Where an enrolled host's hub did not serve a part of the forge's read (`hub-world.ts`): the part read on the forge instead, the failure's code and why. */
+  hubNotServed?: import("./hub-forge.ts").HubNotServed[];
   /** The ranking of declared priorities on the owner host (`tick-priorities.ts`), or why it could not be made; dispatch's selection reads it only under the host's `priorities.enforce`, which orders the pickups by it. */
   priorities?:
     | import("./tick-priorities.ts").PrioritiesReport
@@ -921,12 +922,11 @@ export interface LabelWrite {
   add: string[];
   remove: string[];
   /**
-   * `written`: the forge took the change; `failed`: it refused it (a label
-   * that does not exist, no permission), reported and tried again at the
-   * next tick; `would`: a run without `--apply`, for a repository the
-   * machine file does not list, or on a host that does not own it, writes
-   * nothing; `waits`: the tick's time
-   * was spent.
+   * `written`: the forge took the change; `failed`: it refused it (a label that
+   * does not exist, no permission), reported and tried again at the next tick;
+   * `would`: a run without `--apply`, for a repository the machine file does
+   * not list, or on a host that does not own it, writes nothing; `waits`: the
+   * tick's time was spent.
    */
   outcome: "written" | "failed" | "would" | "waits";
   detail: string;
