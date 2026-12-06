@@ -480,6 +480,16 @@ export const MACHINE: RecordKind[] = [
       "The latest scoped body and replication revision for each local record the host reports to the hub. An unacknowledged revision stays available to resend, and the retained records support backfill.",
   },
   {
+    name: "hub-host-report-receipt",
+    medium: "machine",
+    owner: "hub/host/report-receipts.ts",
+    at: `${DISPATCH_DIR}hub-report.sqlite`,
+    table: "report_receipts",
+    version: 2,
+    meaning:
+      "A tick receipt's scoped body waiting for a replication revision. The newest waiting receipts are numbered once every numbered record is acknowledged, and a receipt older than the hub's receipt retention is dropped unsent.",
+  },
+  {
     name: "hub-host-report-observation",
     medium: "machine",
     owner: "hub/host/report.ts",

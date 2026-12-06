@@ -180,7 +180,7 @@ test("each tick's counts carry the records and bytes staged and acknowledged", a
   const [counts] = measured;
   expect(counts?.staged.records).toBe(3);
   expect(counts?.staged.bytes).toBeGreaterThan(0);
-  expect(counts?.acknowledged).toEqual(counts?.staged ?? null);
+  expect(counts?.acknowledged).toEqual(counts?.staged);
   expect(counts?.waiting).toBe(0);
   expect(counts?.acknowledgement).toBe(counts?.revision ?? -1);
 

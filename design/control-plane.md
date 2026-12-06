@@ -476,6 +476,7 @@ the file modes are not.
 | Bodies and validators of conditional reads | 24 hours since last use, as the drive's read cache keeps them | A validator older than that rarely matches |
 | World-view facts of closed work | 7 days after the work closed | The dashboard's recent-closed view, and the 7 days every host looks back for merges that want a follow-up, so the copy's listing can cover that look-back |
 | Host tick receipts | 7 days after the hub accepted them | The dashboard's recent receipts and a full week of acceptance measurements |
+| A host's outbox of records waiting for the hub (`hub-report.sqlite` on the host) | Tick receipts 7 days after the tick, the hub's receipt retention; other records 30 days after they were observed | A receipt the hub would no longer keep is not worth sending, and the outbox's size stays bounded by the enrolled repositories times these periods |
 | Copies of host records, correspondence and comment text included | 30 days after their work closed; a retired incarnation's rows 7 days after its host's next incarnation first reports | As long as a dashboard shows closed work |
 | The cost ledger (hourly totals) | 35 days | Five weekly comparisons of the hub's spend ([What it spends](#what-it-spends-and-how-that-is-checked)) |
 | Structured logs | 14 days | Long enough to read back a week's incident |
@@ -487,6 +488,12 @@ acknowledgement so an old receipt replay leaves the row expired. Other
 report bodies expire after 30 days. All report rows from a superseded
 incarnation expire after 7 days if that comes sooner. The world view
 supplies the verified closing time for close-based retention.
+
+On the host, a receipt waits for its replication revision until every
+record numbered before it is acknowledged; the newest receipts are then
+numbered one page at a time, so the line, launches and outcomes reach the
+hub ahead of a receipt backlog. The host gives the space its trimming frees
+back to the disk after each report, in bounded steps.
 
 SQLite reuses pages freed by trimming for later writes. The process
 adapter leaves those pages in the database file so the hourly job can
