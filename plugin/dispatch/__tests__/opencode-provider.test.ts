@@ -366,13 +366,61 @@ describe("an OpenCode provider account's launch", () => {
     expect(env.OPENCODE_CONFIG).toBeUndefined();
     expect(env.OPENCODE_AUTH_CONTENT).toBeUndefined();
     const config = JSON.parse(env[OPENCODE_CONFIG_CONTENT] ?? "{}");
-    expect(config).toEqual({
+    expect(config).toMatchObject({
       providers: {
         melious: { settings: { baseURL: "https://api.melious.ai/v1" } },
       },
       share: "disabled",
       update: "disable",
     });
+  });
+
+  it("decides the tools of a headless command without asking for input", () => {
+    const admitted = eu;
+    const { record: drive } = record({
+      vendor: admitted.vendor,
+      account: admitted.name,
+      configDir: admitted.configDir,
+    });
+    stampProvider(drive, admitted);
+    const stage = stageCommand(drive);
+    const pass = stage.argv.slice(stage.argv.indexOf("--") + 1);
+    expect(pass.slice(0, 2)).toEqual(["opencode", "run"]);
+    expect(pass[pass.indexOf("--format") + 1]).toBe("json");
+    const config = JSON.parse(env[OPENCODE_CONFIG_CONTENT] ?? "{}");
+    const rules = config.permissions;
+    expect(config.websearch).toBe(false);
+    expect(rules[0]).toEqual({ action: "*", resource: "*", effect: "deny" });
+    expect(rules).toContainEqual({
+      action: "shell",
+      resource: "*",
+      effect: "allow",
+    });
+    for (const action of ["websearch", "webfetch", "question"]) {
+      expect(rules).toContainEqual({ action, resource: "*", effect: "deny" });
+      expect(config.policies).toContainEqual({
+        action: "tool.use",
+        resource: `${action}:*`,
+        effect: "deny",
+      });
+    }
+    expect(
+      rules.every(
+        (rule: { effect: string }) =>
+          rule.effect === "allow" || rule.effect === "deny",
+      ),
+    ).toBe(true);
+    const attached = providerPassEnvironment(
+      HOST,
+      eu,
+      launch,
+      "resolved-key",
+      [],
+      false,
+    );
+    expect(
+      JSON.parse(attached[OPENCODE_CONFIG_CONTENT] ?? "{}"),
+    ).not.toHaveProperty("permissions");
   });
 
   it("keeps its state beneath the account's directory and drops the host's PWD", () => {

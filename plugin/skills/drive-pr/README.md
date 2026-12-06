@@ -717,6 +717,12 @@ person to fix that before re-arming, never re-driven onto it until a push
 moves the pull request's head. A short usage
 limit is slept through, as before.
 
+When a headless pass stops because it could not answer a tool request,
+the drive reports `PASS_PERMISSION_REQUIRED` with the account, tool and
+work left in the checkout. The dispatcher can re-drive that stop once per
+pull request head. If the pass left edits or unpushed commits, the re-drive
+uses the original checkout and tells the next pass what it inherits.
+
 The driver disables Claude Code's background tasks in its spawned passes
 with `CLAUDE_CODE_DISABLE_BACKGROUND_TASKS=1`. A pass can still leave a
 process running when it exits (a command sent to the background in the

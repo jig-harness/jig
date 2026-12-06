@@ -8,6 +8,8 @@ import { stopAtCeiling, wallClockReached } from "./circuit-breaker.ts";
 import { PASS_DEADLINE_EXIT } from "./settings.ts";
 
 import type { RoundPassResult } from "./pass-round.ts";
+import { stopOnPermission } from "./permission-stop.ts";
+import { resolveAccountIdentity } from "./../identity.ts";
 
 import type { PreparedSpawn, QuotaSnapshot } from "../quota/index.ts";
 
@@ -155,7 +157,10 @@ async function restartAfterDeadline(
 }
 
 export async function handleFailedReviewPass(
-  passRes: RoundPassResult,
+  passRes: Pick<
+    RoundPassResult,
+    "code" | "timedOut" | "permissionRequest" | "providerWall"
+  >,
   passDeadlineSec: number,
   round: number,
   passHandle: RunHandle | null,
@@ -219,6 +224,12 @@ export async function handleFailedReviewPass(
     driverRuntime.quotaScanTruncated = [];
     return mailboxBeforeFailureReport;
   }
+  if (passRes.permissionRequest !== null)
+    return await stopOnPermission(
+      passRes.permissionRequest,
+      round,
+      context.passIdentity ?? resolveAccountIdentity(context.agent),
+    );
   console.error(
     `pass failed on round ${round} (exit ${passRes.code}); not driving further`,
   );

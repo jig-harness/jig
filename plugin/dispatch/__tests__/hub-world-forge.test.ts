@@ -18,24 +18,22 @@
  * (fixtures.ts).
  */
 import { afterEach, describe, expect, it } from "bun:test";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts";
 import { forgeComment } from "../../skills/drive-pr/__tests__/ledger-forge-fixtures.ts";
-import {
-  currentIso,
-  currentMs,
-  isoFromMs,
-  parseMs,
-} from "../../shared/time.ts";
+import { currentMs, isoFromMs, parseMs } from "../../shared/time.ts";
 import { manualMarker } from "../lib/followup-marker.ts";
 import type { TickReceipt } from "../receipts.ts";
 import {
   assignedIssue,
   ledgerComment,
   openPr,
+  runningLedger,
   SLUG,
   stoppedLedger,
+  TICK_CONFIG,
+  TICK_STAGES,
   type World,
   world,
 } from "./fixtures.ts";
@@ -43,23 +41,14 @@ import {
   type Copy,
   fromCopy,
   heldCopy,
+  holdHubCredentials,
   publishConfig,
   type ReadAnswer,
   signedHub,
 } from "./hub-copy-fixture.ts";
-import { account, dispatchState, machineFile } from "./launch-fixtures.ts";
+import { account, machineFile } from "./launch-fixtures.ts";
 import { withOrigin } from "./pickup-fixtures.ts";
 
-const CONFIG = `issue_tracker:
-  adapter: github
-  github:
-    repository: ${SLUG}
-dispatch:
-  identity: factory-bot
-  followup_command: /followup
-`;
-
-const STAGES = ["rearm", "pickup", "followup"];
 const HOUR_MS = 60 * 60_000;
 
 let current: World | null = null;
@@ -103,13 +92,8 @@ const MERGES = () => [
 function fixture(): World {
   const w = world();
   current = w;
-  w.setConfig(CONFIG);
-  const running = stoppedLedger(7, undefined);
-  running.driver = {
-    ...running.driver,
-    state: "running",
-    heartbeat: currentIso(),
-  };
+  w.setConfig(TICK_CONFIG);
+  const running = runningLedger(7);
   w.setPrs("open", [
     fullPr(7),
     fullPr(8, {
@@ -140,7 +124,7 @@ function fixture(): World {
   w.setIssues([assignedIssue(12, "factory-bot", [])]);
   w.setAssigner(12, "maintainer", "WRITE");
   withOrigin(w);
-  publishConfig(w, CONFIG);
+  publishConfig(w, TICK_CONFIG);
   return w;
 }
 
@@ -166,25 +150,11 @@ function enroll(
     [account(w, "a", "a@example.com")],
     {
       hub: { url, fingerprint },
-      repositories: paths.map((path) => ({ path, stages: STAGES })),
+      repositories: paths.map((path) => ({ path, stages: TICK_STAGES })),
     },
-    STAGES,
+    TICK_STAGES,
   );
-  const hub = join(dispatchState(w), "hub");
-  mkdirSync(hub, { recursive: true, mode: 0o700 });
-  writeFileSync(
-    join(hub, "credentials.json"),
-    JSON.stringify({
-      schema: "hub-credentials/v1",
-      host: "fictional-test-host",
-      credential: "h".repeat(43),
-      watchCredential: "w".repeat(43),
-      expiresAt: currentMs() + 60_000,
-      fingerprint,
-      url,
-    }),
-    { mode: 0o600 },
-  );
+  holdHubCredentials(w, url, fingerprint);
 }
 
 async function tick(
@@ -241,7 +211,7 @@ const asked = (hub: { reads: unknown[][] }, pull: number) =>
 /** The outcome of a tick over the fixture with no hub. */
 async function directOutcome() {
   const w = fixture();
-  machineFile(w, [account(w, "a", "a@example.com")], {}, STAGES);
+  machineFile(w, [account(w, "a", "a@example.com")], {}, TICK_STAGES);
   const receipt = await tick(w);
   w.close();
   current = null;
@@ -265,6 +235,57 @@ async function hubTick(
     await hub.server.stop(true);
   }
 }
+
+/** Grow every pull request in the copy a fact of `bytes` characters, so the hub's answers need paging. */
+const enlarge = (copy: Copy, bytes: number) => {
+  for (const [key, pull] of copy)
+    if (key.startsWith("pull:"))
+      pull.facts.large = {
+        value: "🌊".repeat(bytes),
+        confirmedAt: pull.confirmedAt,
+      };
+};
+
+/** Fifty open pull requests on the fixture's world: enough targets to need hub pages. */
+const fiftyOpen = (w: World) =>
+  w.setPrs(
+    "open",
+    Array.from({ length: 50 }, (_, index) => fullPr(index + 7)),
+  );
+
+/**
+ * What both paging tests conclude: every answer byte-bounded, the plan
+ * unchanged with none of the forge part's own reads of the open pull
+ * requests made, and the receipt's detail saying the hub served them.
+ */
+function expectPagedFromHub(
+  receipt: TickReceipt,
+  hub: { answerBytes: number[] },
+  calls: string[],
+): void {
+  expect(hub.answerBytes.every((size) => size <= 1_048_576)).toBe(true);
+  expect(receipt.hub).toBeUndefined();
+  const forge = receipt.repos[0]?.records.find(
+    (record) => record.record === "forge" && record.ok,
+  );
+  expect(forge?.detail).toContain(
+    "50 open pull request(s) (from the hub's copy",
+  );
+  expect(
+    calls.filter(
+      (call) =>
+        [...FORGE_PART, "DispatchOpenPull", "DispatchComments"].some((part) =>
+          call.includes(part),
+        ) || /issues\/(?!5\/)[0-9]+\/comments/.test(call),
+    ),
+  ).toEqual([]);
+}
+
+/** The reads of open pull requests, the merges' copy-only ones apart. */
+const openPullPages = (hub: ReturnType<typeof signedHub>) =>
+  hub.reads.filter(
+    (targets, at) => targets[0]?.kind === "pull" && !hub.copyOnly[at],
+  );
 
 describe("an enrolled tick's forge part", () => {
   it("plans from the hub's copy what a direct tick plans, and reads none of its open pull requests on the forge", async () => {
@@ -298,7 +319,7 @@ describe("an enrolled tick's forge part", () => {
         ...MERGES(),
       ]);
       w.setComments(4, []);
-      machineFile(w, [account(w, "a", "a@example.com")], {}, STAGES);
+      machineFile(w, [account(w, "a", "a@example.com")], {}, TICK_STAGES);
       expect(outcome(await tick(w, {}, stageStart)).actions).toContainEqual([
         "followup",
         "PR #4",
@@ -497,6 +518,60 @@ describe("an enrolled tick's forge part", () => {
     expect(
       making(calls, ["issues/6/comments", "DispatchComments"]),
     ).toHaveLength(1);
+  }, 120_000);
+
+  it("reads 50 pull requests in byte-bounded hub pages without a forge listing", async () => {
+    const { receipt, hub, calls } = await hubTick((copy) => {
+      enlarge(copy, 7_000);
+      return fromCopy(copy);
+    }, fiftyOpen);
+    const pages = openPullPages(hub);
+    expect(pages[0]).toHaveLength(50);
+    expect(pages.length).toBeGreaterThan(1);
+    expectPagedFromHub(receipt, hub, calls);
+  }, 120_000);
+
+  it("reads 50 copies that fit only one per answer through delayed continuation pages", async () => {
+    const { receipt, hub, calls } = await hubTick((copy) => {
+      enlarge(copy, 140_000);
+      const serve = fromCopy(copy);
+      // A hub that takes its time answering: one page per wave, so the
+      // continuations only fit the window when they share one wave.
+      return async (targets) => {
+        await Bun.sleep(600);
+        return serve(targets);
+      };
+    }, fiftyOpen);
+    const pages = openPullPages(hub);
+    expect(pages[0]).toHaveLength(50);
+    // The first page holds one copy; the 49 continuations ask one each.
+    expect(pages).toHaveLength(50);
+    expectPagedFromHub(receipt, hub, calls);
+  }, 120_000);
+
+  it("reads only the oversized pull request on the forge", async () => {
+    const direct = await directOutcome();
+    const { receipt, calls, hub } = await hubTick((copy) => {
+      const oversized = copy.get("pull:8");
+      if (oversized === undefined) throw new Error("fixture has no PR #8");
+      oversized.facts.large = {
+        value: "🌊".repeat(270_000),
+        confirmedAt: oversized.confirmedAt,
+      };
+      return fromCopy(copy);
+    });
+    expect(hub.answerBytes.every((size) => size <= 1_048_576)).toBe(true);
+    expect(receipt.hub).toBeUndefined();
+    expect(outcome(receipt)).toEqual(direct);
+    expect(calls.filter((call) => call.includes("DispatchOpenPull"))).toEqual([
+      expect.stringContaining("number=8"),
+    ]);
+    expect(calls.some((call) => call.includes("DispatchRepository"))).toBe(
+      false,
+    );
+    expect(calls.some((call) => call.includes("issues/7/comments"))).toBe(
+      false,
+    );
   }, 120_000);
 
   it("plans the same when the hub stops answering after the repository's read, and notes it", async () => {

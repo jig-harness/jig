@@ -104,12 +104,13 @@ export interface InstallProbes {
  * dispatcher job; `unreadable` when its scheduler cannot be read, which is
  * never taken to mean it is not.
  */
-export async function dispatcherReason(): Promise<
-  Outcome<string | null, "unreadable">
-> {
+export async function dispatcherReason(
+  options: { inspectScheduler?: boolean } = {},
+): Promise<Outcome<string | null, "unreadable">> {
   const machine = machineConfigPath();
   if (existsSync(machine))
     return ok(`this user holds the dispatcher's machine file ${machine}`);
+  if (options.inspectScheduler === false) return ok(null);
   const scheduler = detectScheduler();
   if (!scheduler.ok)
     return failed(

@@ -658,3 +658,129 @@ test("marked upstream timeouts back off per target", async () => {
     close();
   }
 });
+
+test("a burst of slow marked reads yields before the job deadline and resumes", async () => {
+  const { close, context, ports, put } = fixture();
+  try {
+    expect(
+      (
+        await put(
+          [1, 2, 3].map((number) => ({ ...pull(number, false), mark: true })),
+        )
+      ).ok,
+    ).toBe(true);
+    ports.advance(10_000);
+    const reads: string[] = [];
+    const reader: WorldReader = {
+      read: async (unit, input) => {
+        reads.push(input.target);
+        ports.advance(unit.deadlineAt - ports.clock.now());
+        return failed("unreachable", "the upstream request timed out");
+      },
+      inventory: async () => ok({ writes: [], next: null }),
+    };
+    const handler = markedHandler(ports, reader, setup.repositories);
+    const run = () =>
+      handler(context(), { job: MARKED_JOB, dueAt: ports.clock.now() });
+    expect(await run()).toEqual(ok(undefined));
+    expect(reads).toEqual(["pull:001"]);
+    expect(await run()).toEqual(ok(undefined));
+    expect(reads).toEqual(["pull:001", "pull:002"]);
+  } finally {
+    close();
+  }
+});
+
+test("marked reads leave excess work for the next pass through a partition", async () => {
+  const { close, context, ports, put } = fixture();
+  try {
+    expect(
+      (
+        await put(
+          Array.from({ length: 10 }, (_, index) => ({
+            ...pull(index + 1, false),
+            mark: true,
+          })),
+        )
+      ).ok,
+    ).toBe(true);
+    ports.advance(10_000);
+    const reads: string[] = [];
+    const reader: WorldReader = {
+      read: async (_unit, input) => {
+        reads.push(input.target);
+        return ok({ writes: [], notModified: true });
+      },
+      inventory: async () => ok({ writes: [], next: null }),
+    };
+    const handler = markedHandler(ports, reader, setup.repositories);
+    const run = () =>
+      handler(context(), { job: MARKED_JOB, dueAt: ports.clock.now() });
+    expect(await run()).toEqual(ok(undefined));
+    expect(reads).toHaveLength(8);
+    expect(await run()).toEqual(ok(undefined));
+    expect(new Set(reads).size).toBe(10);
+  } finally {
+    close();
+  }
+});
+
+test("marked reads yield before claiming a target that would get a shortened budget", async () => {
+  const { close, context, ports, put } = fixture();
+  try {
+    expect(
+      (
+        await put(
+          [1, 2].map((number) => ({ ...pull(number, false), mark: true })),
+        )
+      ).ok,
+    ).toBe(true);
+    ports.advance(10_000);
+    const reads: [string, number][] = [];
+    const reader: WorldReader = {
+      read: async (unit, input) => {
+        reads.push([input.target, unit.deadlineAt - ports.clock.now()]);
+        if (input.target === "pull:001") ports.advance(24_900);
+        return ok({ writes: [], notModified: true });
+      },
+      inventory: async () => ok({ writes: [], next: null }),
+    };
+    const handler = markedHandler(ports, reader, setup.repositories);
+    const run = () =>
+      handler(context(), { job: MARKED_JOB, dueAt: ports.clock.now() });
+    expect(await run()).toEqual(ok(undefined));
+    expect(reads).toEqual([["pull:001", 25_000]]);
+    expect(await run()).toEqual(ok(undefined));
+    expect(reads).toEqual([
+      ["pull:001", 25_000],
+      ["pull:002", 25_000],
+    ]);
+  } finally {
+    close();
+  }
+});
+
+test("marked reads preserve an authorization failure at the target deadline", async () => {
+  const { close, context, ports, put } = fixture();
+  try {
+    expect((await put([{ ...pull(1, false), mark: true }])).ok).toBe(true);
+    ports.advance(10_000);
+    const refusal = failed(
+      "unauthorized",
+      "the fixture refused its credential",
+    );
+    const reader: WorldReader = {
+      read: async (unit) => {
+        ports.advance(unit.deadlineAt - ports.clock.now());
+        return refusal;
+      },
+      inventory: async () => ok({ writes: [], next: null }),
+    };
+    const handler = markedHandler(ports, reader, setup.repositories);
+    expect(
+      await handler(context(), { job: MARKED_JOB, dueAt: ports.clock.now() }),
+    ).toMatchObject({ ok: false, failure: { code: "unauthorized" } });
+  } finally {
+    close();
+  }
+});

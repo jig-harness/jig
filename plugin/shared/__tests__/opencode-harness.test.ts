@@ -22,7 +22,10 @@ import {
   openCodeVersionProblem,
   opencode,
 } from "../agent-harness/opencode.ts";
-import { openCodeUsageCollector } from "../agent-harness/opencode-events.ts";
+import {
+  openCodePermissionRequestScanner,
+  openCodeUsageCollector,
+} from "../agent-harness/opencode-events.ts";
 import type { StopClass } from "../agent-harness/port.ts";
 import { classifyProviderRefusal } from "../outbound/provider-refusal.ts";
 
@@ -359,6 +362,48 @@ describe("an OpenCode launch's environment", () => {
       ],
     });
   });
+
+  it("denies the input-asking tools in the global layer an earlier allow cannot outrank", () => {
+    const globalPath = join("config", "opencode", "opencode.json");
+    const headless = JSON.parse(
+      opencode.environment.providerPinFiles("melious", true)?.[globalPath] ??
+        "{}",
+    );
+    // Policies load earliest-first, so these rules in the account's own
+    // global file decide before a repository or inline `tool.use` allow.
+    for (const tool of ["websearch", "webfetch", "question"])
+      expect(headless.policies).toContainEqual({
+        action: "tool.use",
+        resource: `${tool}:*`,
+        effect: "deny",
+      });
+    // A host's conflicting earlier allow is still carried, and the inline
+    // layer keeps its own denial after it; neither reaches the global layer.
+    const host = {
+      OPENCODE_CONFIG_CONTENT:
+        '{"policies":[{"action":"tool.use","resource":"websearch:*","effect":"allow"}]}',
+    };
+    const inline = JSON.parse(
+      opencode.environment.headlessVariables?.(host)[OPENCODE_CONFIG_CONTENT] ??
+        "{}",
+    );
+    expect(inline.policies).toEqual([
+      { action: "tool.use", resource: "websearch:*", effect: "allow" },
+      { action: "tool.use", resource: "websearch:*", effect: "deny" },
+      { action: "tool.use", resource: "webfetch:*", effect: "deny" },
+      { action: "tool.use", resource: "question:*", effect: "deny" },
+    ]);
+    // An interactive attach keeps OpenCode's own tool settings.
+    const interactive = JSON.parse(
+      opencode.environment.providerPinFiles("melious", false)?.[globalPath] ??
+        "{}",
+    );
+    expect(
+      interactive.policies.some(
+        (rule: { action: string }) => rule.action === "tool.use",
+      ),
+    ).toBe(false);
+  });
 });
 
 describe("OpenCode's printed events", () => {
@@ -576,6 +621,37 @@ describe("OpenCode's printed events", () => {
     });
   });
 
+  it("reads a permission request from an error event too large to retain whole", () => {
+    const line = JSON.stringify({
+      type: "error",
+      error: {
+        type: "unknown",
+        message:
+          "Cancelled a request for input this run cannot answer: Web Search",
+        response: { body: "x".repeat(64 * 1024) },
+      },
+    });
+    const scanner = openCodePermissionRequestScanner();
+    // Split the message across several fed pieces as a stream would.
+    for (let i = 0; i < line.length; i += 512)
+      scanner.write(line.slice(i, i + 512));
+    expect(scanner.request()).toBe("Web Search");
+  });
+
+  it("classifies an overlong permission tool title without retaining the line", () => {
+    const scanner = openCodePermissionRequestScanner();
+    scanner.write(
+      JSON.stringify({
+        type: "error",
+        error: {
+          type: "unknown",
+          message: `Cancelled a request for input this run cannot answer: ${"T".repeat(32 * 1024)}`,
+        },
+      }),
+    );
+    expect(scanner.request()).toBe("an OpenCode tool");
+  });
+
   it("classify a stop by its exit and the provider's refusal its V2 error event reports", () => {
     const stop = (code: number | null, output: string) =>
       opencode.classifyStop(code, output);
@@ -583,6 +659,15 @@ describe("OpenCode's printed events", () => {
     expect(stop(null, "")).toEqual({ ok: true, value: "timeout" });
     expect(stop(1, "something broke")).toEqual({ ok: true, value: "failure" });
     const cases: Array<[string, StopClass]> = [
+      [
+        errorEvent({
+          type: "unknown",
+          message:
+            "Cancelled a request for input this run cannot answer: Web Search",
+        }),
+        "permission-required",
+      ],
+
       [
         errorEvent({
           type: "provider.rate-limit",

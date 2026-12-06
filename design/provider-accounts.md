@@ -243,8 +243,13 @@ Every pass runs with `--standalone --archived` so it spawns a private
 server honoring that launch's environment and pin rather than attaching to
 a shared background service. Every other `OPENCODE_…` variable the host
 sets (its configuration file, directory, inline configuration or logins) is
-removed with OpenCode's session markers, so the pin is the only
-configuration a launch adds.
+removed with OpenCode's session markers. Headless launches also supply
+definite tool permissions and disable web search in the inline settings,
+and deny the tools that would ask for input (`websearch`, `webfetch`,
+`question`) in the account's global policy file, the layer that outranks a
+repository's or inline configuration's rules.
+The [configuration reference](../plugin/CONFIGURATION.md#provider-accounts)
+describes the tools available to a pass.
 
 **Where OpenCode keeps its state.** OpenCode reads its configuration,
 logins, sessions and caches from the XDG base directories, so a launch puts

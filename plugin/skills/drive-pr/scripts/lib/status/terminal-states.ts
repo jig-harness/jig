@@ -52,36 +52,13 @@
  *                  (`PUSH_HELD`, exit `17`, from `guarded-push.ts`); listed
  *                  so that no code looks free while it is in use.
  *
- * `evaluate.ts`'s own 'state' entries are bound in code (the
- * `EvaluateStateName` union below, consumed by `terminal`): every site in
- * `evaluate.ts` sets both through it. Every 'driver-only' entry is bound the
- * OTHER direction: `lib/driver/settings.ts` exports a named constant for each
- * (`MAX_ROUNDS_EXIT = driverOnlyExitCode('MAX_ROUNDS')`, and so on for every
- * member of `DriverOnlyStateName`), `drive.ts` re-exports them, and every one
- * of `drive.ts`'s own `return` sites for these codes uses the constant, never
- * a bare literal — see `__tests__/terminal-states-consistency.ts`'s
- * `driverOnlyExitBindings`/`findExitConstantMismatches`/
- * `findConstantProvenanceMismatches`/`findBareLiteralExits` for the checks
- * this makes possible: the constants cannot diverge from this table (they
- * ARE this table's own values), and an AST scan catches a future edit that
- * reintroduces a bare literal, or reverts a declaration back to an
- * independent literal. The 'helper' entry is bound the same way:
- * `lib/state/mailbox.ts` exports `PUSH_HELD_EXIT = helperExitCode('PUSH_HELD')`.
- *
- * The 'class-label'/'tombstone' entries remain un-bound — neither is ever
- * itself emitted, so there is no call site to thread through a lookup
- * function the way `terminal`/`driverOnlyExitCode` are.
- *
- * The two `state`-category entries `drive-status.ts` sets OUTSIDE
- * `evaluate` — `SESSION_LEASE_HELD` and `DRIVE_HELD_BY_OTHER_WORKTREE` —
- * are bound too, the same way. Neither is a member of `EvaluateStateName`,
- * whose whole point is "what `evaluate.ts` itself may emit".
- * `outOfBandExitCode` below is their accessor: `lib/state/lease.ts` exports
- * `DRIVE_HELD_ELSEWHERE_EXIT = outOfBandExitCode('DRIVE_HELD_BY_OTHER_WORKTREE')`
- * and `SESSION_LEASE_HELD_EXIT = outOfBandExitCode('SESSION_LEASE_HELD')`,
- * and `drive-status.ts` imports both rather than hand-writing `11`/`13` at
- * its own `case 0` sites; the consistency check's driver-only checks verify
- * this binding against the real files as well.
+ * `evaluate.ts` sets the state and exit together through `terminal`.
+ * `lib/driver/settings.ts` binds driver-only exits with `driverOnlyExitCode`
+ * and `drive.ts` re-exports the constants. `lib/state/lease.ts` binds the
+ * two host lease exits with `outOfBandExitCode`. `lib/state/mailbox.ts`
+ * binds `PUSH_HELD_EXIT` with `helperExitCode`. Class labels and tombstones
+ * have no emitter. The consistency tests check these bindings and scan
+ * the emitters for bare exit literals.
  */
 
 import type {
@@ -548,6 +525,22 @@ export const TERMINAL_STATES: Readonly<
       },
     },
   },
+  PASS_PERMISSION_REQUIRED: {
+    exitCode: 26,
+    category: "driver-only",
+    terminal: true,
+    emittedBy: "drive.ts only (PASS_PERMISSION_REQUIRED_EXIT)",
+    meaning:
+      "A headless pass stopped because a tool requested input it could not answer. The stop names the account and tool and records the work it left so a re-arm can continue in the same tree.",
+    report: {
+      stop: "stopped after a headless pass could not answer a tool permission",
+      cause: "tool-failed",
+      next: {
+        step: "Re-arm the drive in its existing worktree.",
+        owner: "line",
+      },
+    },
+  },
   QUOTA_PARKED: {
     exitCode: 16,
     category: "driver-only",
@@ -749,6 +742,7 @@ export type DriverOnlyStateName =
   | "WORKTREE_UNCLEAN"
   | "STALLED"
   | "PASS_DEADLINE"
+  | "PASS_PERMISSION_REQUIRED"
   | "QUOTA_PARKED"
   | "MAILBOX_STOPPED"
   | "MAILBOX_PAUSE_TIMEOUT"
@@ -902,6 +896,7 @@ export type DriveExitName =
   | "DRIVE_HELD_BY_OTHER_WORKTREE"
   | "STALLED"
   | "PASS_DEADLINE"
+  | "PASS_PERMISSION_REQUIRED"
   | "QUOTA_PARKED"
   | "MAILBOX_STOPPED"
   | "MAILBOX_PAUSE_TIMEOUT"
@@ -927,6 +922,7 @@ const DRIVE_EXIT_NAMES: readonly DriveExitName[] = [
   "DRIVE_HELD_BY_OTHER_WORKTREE",
   "STALLED",
   "PASS_DEADLINE",
+  "PASS_PERMISSION_REQUIRED",
   "QUOTA_PARKED",
   "MAILBOX_STOPPED",
   "MAILBOX_PAUSE_TIMEOUT",

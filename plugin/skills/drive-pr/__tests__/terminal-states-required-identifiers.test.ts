@@ -352,7 +352,7 @@ describe("driverOnlyExitBindings — requires a real module for live export valu
   test("reads all real driver-only values from the actual drive.ts", () => {
     const path = fileURLToPath(new URL("../scripts/drive.ts", import.meta.url));
     const bindings = driverOnlyExitBindings(path);
-    expect(bindings).toHaveLength(12);
+    expect(bindings).toHaveLength(DRIVER_ONLY_STATE_NAMES.length);
     const byName = Object.fromEntries(
       bindings.map((b) => [b.constantName, b.constantValue]),
     );
@@ -362,6 +362,7 @@ describe("driverOnlyExitBindings — requires a real module for live export valu
     expect(byName.WORKTREE_UNCLEAN_EXIT).toBe(12);
     expect(byName.STALLED_EXIT).toBe(14);
     expect(byName.PASS_DEADLINE_EXIT).toBe(15);
+    expect(byName.PASS_PERMISSION_REQUIRED_EXIT).toBe(26);
     expect(byName.QUOTA_PARKED_EXIT).toBe(16);
     expect(byName.MAILBOX_STOPPED_EXIT).toBe(18);
     expect(byName.MAILBOX_PAUSE_TIMEOUT_EXIT).toBe(19);

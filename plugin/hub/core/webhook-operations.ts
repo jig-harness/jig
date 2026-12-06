@@ -39,7 +39,7 @@ export interface DeliveryInput {
   /** The source revision of a Linear issue placement, when supplied. */
   readonly sourceVersion?: number;
   /**
-   * The bytes of bodies the partition may hold: a delivery whose body
+   * The bytes of unapplied bodies the partition may hold: a delivery whose body
    * would take the partition past it is admitted by id with no body kept,
    * and marked for an authoritative re-read.
    */
@@ -63,10 +63,10 @@ export interface Admitted {
  * body hash the partition already holds. A delivery not admitted says
  * which it met.
  */
-export const admitDelivery = operation<DeliveryInput, Admitted>(
-  "admitDelivery",
-  "change",
-);
+export const admitDelivery = operation<
+  DeliveryInput,
+  Admitted & { readonly heldBodyBytes: number | null }
+>("admitDelivery", "change");
 
 /** Where a tracker delivery's issue is: in a served queue, in another named queue, or in none it names. */
 export type IssuePlace = "served" | "elsewhere" | "unnamed";

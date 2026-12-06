@@ -106,7 +106,8 @@ async function readRepository(
     [{ kind: "repo", repository }],
     now - FRESHNESS_BOUND_MS.background,
   );
-  return repositoryFacts(answer?.[0] ?? null);
+  const slot = answer?.[0];
+  return repositoryFacts(typeof slot === "object" ? slot : null);
 }
 
 /** The longest the clone's read of the configuration may take. */
@@ -190,7 +191,10 @@ export function hubWorldView(
   own?: HubViewReads,
 ): WorldView {
   const repositories = new Map<string, Promise<HeldRepository | null>>();
-  const pulls = new Map<string, Promise<Held<Map<number, HubHeld>> | null>>();
+  const pulls = new Map<
+    string,
+    ReturnType<typeof readHubPulls> | Promise<null>
+  >();
   const mergeCopies = new Map<
     string,
     Promise<Held<Map<number, HubHeld>> | null>
@@ -336,7 +340,7 @@ export function hubWorldView(
       const served =
         login === undefined || copies === null
           ? null
-          : hubForgeReads(copies, request, own.reads, login, currentMs());
+          : await hubForgeReads(copies, request, own.reads, login, currentMs());
       if (served === null || !served.ok) {
         if (served !== null) notServed(request.repo.slug, served.failure);
         return direct.forge(request);

@@ -372,6 +372,22 @@ function movesListings(delivery: UnappliedDelivery): boolean {
   return LISTING_ACTIONS.has(parsePayload(delivery.body)?.action);
 }
 
+function observeHeldBodyBytes(
+  ports: HubPorts,
+  context: UnitContext,
+  partition: string,
+  source: string,
+  heldBodyBytes: number | undefined,
+): void {
+  if (source !== "github" || heldBodyBytes === undefined) return;
+  ports.observability.metric(context, {
+    name: "hub_webhook_held_body_bytes",
+    value: heldBodyBytes,
+    at: ports.clock.now(),
+    labels: { source, partition },
+  });
+}
+
 async function applyOne(
   ports: HubPorts,
   context: UnitContext,
@@ -411,14 +427,31 @@ async function applyOne(
     applied: world === partition ? applied : [],
   });
   if (!saved.ok) return saved;
-  if (world === partition) return ok(undefined);
+  if (world === partition) {
+    observeHeldBodyBytes(
+      ports,
+      context,
+      partition,
+      delivery.source,
+      saved.value.heldBodyBytes,
+    );
+    return ok(undefined);
+  }
   const acknowledged = await ports.storage.run(context, partition, writeWorld, {
     writes: [],
     now,
     read: null,
     applied,
   });
-  return acknowledged.ok ? ok(undefined) : acknowledged;
+  if (!acknowledged.ok) return acknowledged;
+  observeHeldBodyBytes(
+    ports,
+    context,
+    partition,
+    delivery.source,
+    acknowledged.value.heldBodyBytes,
+  );
+  return ok(undefined);
 }
 
 /** One bounded page from a partition, applied in receipt order. */

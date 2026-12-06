@@ -48,7 +48,7 @@ const DELIVERY_KEY =
 const DELIVERY_KEY_OF_BODY =
   "webhook_bodies USING INDEX sqlite_autoindex_webhook_bodies_1 (partition=? AND source=? AND delivery_id=?)";
 const BODY_SIZES =
-  "webhook_bodies USING INDEX webhook_bodies_size (partition=?)";
+  "webhook_bodies USING INDEX webhook_bodies_pending_size (partition=? AND applied_at=?)";
 
 const DELIVERY = {
   source: "github",
@@ -260,15 +260,21 @@ export function webhookContract(store: () => { storage: StoragePort }): void {
       const { storage } = store();
       const admit = (input: typeof DELIVERY) =>
         storage.run(context(), P, admitDelivery, input);
-      const admitted = { admission: "admitted", reread: false } as const;
+      const admitted = {
+        admission: "admitted",
+        reread: false,
+        heldBodyBytes: 7,
+      } as const;
       expect(value(await admit(DELIVERY))).toEqual(admitted);
       expect(value(await admit({ ...DELIVERY, bodyHash: "other" }))).toEqual({
         admission: "duplicate-id",
         reread: false,
+        heldBodyBytes: null,
       });
       expect(value(await admit({ ...DELIVERY, deliveryId: "d-2" }))).toEqual({
         admission: "replayed-body",
         reread: false,
+        heldBodyBytes: null,
       });
       // Another partition holds its own deliveries.
       const elsewhere = await storage.run(
@@ -293,16 +299,57 @@ export function webhookContract(store: () => { storage: StoragePort }): void {
       expect(value(await admit("d-1", "123456"))).toEqual({
         admission: "admitted",
         reread: false,
+        heldBodyBytes: 6,
       });
       // 6 bytes held, 5 more would make 11.
       expect(value(await admit("d-2", "12345"))).toEqual({
         admission: "admitted",
         reread: true,
+        heldBodyBytes: 6,
       });
       expect(value(await admit("d-3", "1234"))).toEqual({
         admission: "admitted",
         reread: false,
+        heldBodyBytes: 10,
       });
+    });
+
+    test("100 MiB of applied deliveries do not fill the pending body budget", async () => {
+      const { storage } = store();
+      const budget = 100 * 1024 * 1024;
+      const body = "a".repeat(10 * 1024 * 1024);
+      const applied = [];
+      for (let index = 0; index < 10; index++) {
+        const delivery = { source: "github", deliveryId: `applied-${index}` };
+        expect(
+          value(
+            await storage.run(context(), P, admitDelivery, {
+              ...DELIVERY,
+              ...delivery,
+              bodyHash: delivery.deliveryId,
+              body,
+              bodyBudget: budget,
+            }),
+          ).reread,
+        ).toBe(false);
+        applied.push(delivery);
+      }
+      value(
+        await storage.run(context(), P, writeWorld, {
+          writes: [],
+          now: T0,
+          read: null,
+          applied,
+        }),
+      );
+      expect(
+        value(
+          await storage.run(context(), P, admitDelivery, {
+            ...DELIVERY,
+            bodyBudget: budget,
+          }),
+        ),
+      ).toEqual({ admission: "admitted", reread: false, heldBodyBytes: 7 });
     });
 
     test("the directory's index ignores a held id and reads back only the ids it holds", async () => {
@@ -637,7 +684,7 @@ export function webhookContract(store: () => { storage: StoragePort }): void {
       ).toBe(1);
       expect(
         value(await storage.run(context(), P, admitDelivery, DELIVERY)),
-      ).toEqual({ admission: "admitted", reread: false });
+      ).toEqual({ admission: "admitted", reread: false, heldBodyBytes: 7 });
     });
 
     test("a delivery applied after its row's seven days keeps its row as long as its body", async () => {
@@ -662,7 +709,11 @@ export function webhookContract(store: () => { storage: StoragePort }): void {
       ).toEqual({ deleted: 0 });
       expect(
         value(await storage.run(context(), P, admitDelivery, DELIVERY)),
-      ).toEqual({ admission: "duplicate-id", reread: false });
+      ).toEqual({
+        admission: "duplicate-id",
+        reread: false,
+        heldBodyBytes: null,
+      });
       expect(await trim("webhook_bodies", "applied_at", appliedAt + 1)).toEqual(
         { deleted: 1 },
       );
@@ -684,7 +735,7 @@ export function webhookContract(store: () => { storage: StoragePort }): void {
             bodyBudget: 0,
           }),
         ),
-      ).toEqual({ admission: "admitted", reread: true });
+      ).toEqual({ admission: "admitted", reread: true, heldBodyBytes: 7 });
       const trim = () =>
         storage
           .run(context(), P, trimExpired, {

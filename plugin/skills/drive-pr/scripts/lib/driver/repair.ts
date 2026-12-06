@@ -1,4 +1,5 @@
 /** Dispatch bounded repair passes and record quota parking with the same ownership controls as review passes. */
+import { stopOnPermission } from "./permission-stop.ts";
 import {
   type RepairTask,
   type RepairDispatch,
@@ -23,13 +24,14 @@ import {
   reportPreparedQuotaSpawn,
   snapshotQuotaSessions,
 } from "../quota/index.ts";
-import { resolveAccountIdentity } from "../identity.ts";
+import { resolveAccountIdentity, type AccountIdentity } from "../identity.ts";
 import { parkOnWall, refusedSignIn, wallHeadline } from "./wall-park.ts";
 
 import { DRIVER_REPORT_VARIABLE } from "../../../../../shared/driver-report.ts";
 import {
   repairRound,
   ROUND_VARIABLE,
+  type RoundPassResult,
   runRoundPass,
   withPassRound,
 } from "./pass-round.ts";
@@ -348,6 +350,35 @@ export async function runRepairPass(
       typeof mailboxAfterRepairPass === "number"
         ? mailboxAfterRepairPass
         : null,
+    ...(await repairPermissionStop(
+      res,
+      round,
+      mailboxAfterRepairPass,
+      identity,
+    )),
+  };
+}
+
+async function repairPermissionStop(
+  pass: RoundPassResult,
+  round: number,
+  mailbox: number | "resumed" | "clear",
+  identity: AccountIdentity,
+): Promise<{ postPassStop?: number }> {
+  if (
+    typeof mailbox === "number" ||
+    driverRuntime.compromised !== "" ||
+    pass.code === 5 ||
+    pass.providerWall !== null ||
+    pass.permissionRequest === null
+  )
+    return {};
+  return {
+    postPassStop: await stopOnPermission(
+      pass.permissionRequest,
+      round,
+      identity,
+    ),
   };
 }
 

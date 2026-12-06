@@ -3,7 +3,6 @@ import {
   ghCall,
   ghRepoEnv,
   run,
-  type RunHandle,
 } from "../../skills/drive-pr/scripts/lib/proc.ts";
 import { isRecord, isString, isStringArray } from "../../shared/guards.ts";
 import {
@@ -24,6 +23,7 @@ import {
 import {
   boundAt,
   ended,
+  heldChild,
   secondsLeft,
   type TickBound,
 } from "./sources/bounded.ts";
@@ -48,7 +48,7 @@ process.stdout.write(JSON.stringify(root === undefined || tag === undefined ? nu
 const refused = (why: string) => failed("refused", why);
 
 async function forge(repo: RepoTarget, args: string[], bound?: TickBound) {
-  const reply = await bounded(
+  const reply = await heldChild(
     (onSpawn) =>
       ghCall(args, {
         cwd: repo.path,
@@ -63,31 +63,12 @@ async function forge(repo: RepoTarget, args: string[], bound?: TickBound) {
   return failure === null ? ok(reply.stdout) : failedBy("refused", failure);
 }
 
-/** Run one subprocess under the tick's cancellation signal as well as its deadline. */
-async function bounded<T>(
-  start: (onSpawn: (handle: RunHandle) => void) => Promise<T>,
-  bound: TickBound | undefined,
-): Promise<T> {
-  let stop: (() => void) | undefined;
-  const onSpawn = (handle: RunHandle) => {
-    if (bound === undefined) return;
-    stop = () => void handle.stop();
-    bound.signal.addEventListener("abort", stop, { once: true });
-    if (bound.signal.aborted) stop();
-  };
-  try {
-    return await start(onSpawn);
-  } finally {
-    if (stop !== undefined) bound?.signal.removeEventListener("abort", stop);
-  }
-}
-
 async function refreshIntegration(
   repo: RepoTarget,
   branch: string,
   bound: TickBound | undefined,
 ): Promise<Outcome<null, "refused">> {
-  const reply = await bounded(
+  const reply = await heldChild(
     (onSpawn) =>
       run(["git", "fetch", "origin", branch], {
         cwd: repo.path,
@@ -130,7 +111,7 @@ async function inspectInChild(
   env: Record<string, string>,
   what: string,
 ): Promise<Outcome<unknown, "refused">> {
-  const reply = await bounded(
+  const reply = await heldChild(
     (onSpawn) =>
       run(
         [process.execPath, "--no-env-file", `--config=${BUNFIG}`, "-e", script],

@@ -252,6 +252,11 @@ export const UNSUPPORTED_CLI_EXIT = driverOnlyExitCode("UNSUPPORTED_CLI");
 /** The pass hit its deadline. */
 export const PASS_DEADLINE_EXIT = driverOnlyExitCode("PASS_DEADLINE");
 
+/** A tool requested input that the headless pass could not answer. */
+export const PASS_PERMISSION_REQUIRED_EXIT = driverOnlyExitCode(
+  "PASS_PERMISSION_REQUIRED",
+);
+
 /** The pass died on a usage wall nothing should sleep through. */
 export const QUOTA_PARKED_EXIT = driverOnlyExitCode("QUOTA_PARKED");
 
@@ -332,6 +337,8 @@ export type RepairDispatch =
       /** Account identity captured immediately before this repair pass spawned. */
       providerIdentity?: import("../identity.ts").AccountIdentity;
       postPassMailboxExit: number | null;
+      /** A driver stop classified from the pass after the mailbox checkpoint. */
+      postPassStop?: number;
     }
   | { dispatched: false; resumed: true }
   | { dispatched: false; resumed: false; code: number };
