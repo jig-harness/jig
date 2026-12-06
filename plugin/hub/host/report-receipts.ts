@@ -1,0 +1,214 @@
+/**
+ * The tick receipts waiting in the host's report queue. A receipt is large
+ * (tens to hundreds of kilobytes per repository) and one is written per
+ * enrolled repository every tick, so numbering receipts as they are staged
+ * would put a backlog of them ahead of every later record: the hub's view of
+ * the line, the launches and the outcomes would wait behind receipts the hub
+ * may no longer keep.
+ *
+ * So a receipt waits unnumbered in `report_receipts` and gets its revision
+ * only when every numbered record before it is acknowledged, the newest
+ * receipts first, one page at a time (`numberWaitingReceipts`). A receipt
+ * numbered but not acknowledged goes back to waiting at the next staging
+ * (`returnUnacknowledgedReceipts`), so the current state staged then is sent
+ * ahead of it. A receipt observed longer ago than the hub keeps receipts
+ * (`RECEIPT_RETENTION_MS`) is neither sent nor kept.
+ *
+ * A receipt sent again after it went back to waiting carries a higher
+ * revision, which the hub stores over the copy it may already hold.
+ */
+import type { Database } from "bun:sqlite";
+import { inTransaction } from "../../shared/records/db.ts";
+import {
+  REPORT_BYTES as MAX_BYTES,
+  REPORT_LIMIT as MAX_RECORDS,
+} from "../core/host-wire.ts";
+
+/** The outbox migration that adds the waiting receipts and the indexes the queue's age reads use. */
+export const WAITING_RECEIPTS_MIGRATION = `CREATE TABLE report_receipts (
+  repository TEXT NOT NULL,
+  key TEXT NOT NULL,
+  body TEXT NOT NULL,
+  observed_at INTEGER NOT NULL,
+  PRIMARY KEY (repository, key)
+);
+CREATE INDEX report_receipts_observed ON report_receipts (observed_at);
+CREATE INDEX report_records_observed ON report_records (observed_at);
+CREATE INDEX report_records_waiting ON report_records (revision, observed_at);`;
+
+/**
+ * Drop receipts observed before `cutoff`, numbered or waiting, and waiting
+ * receipts of repositories outside `scope` (a JSON array). Returns how many
+ * receipts were dropped for their age.
+ */
+export function expireReceipts(
+  outbox: Database,
+  cutoff: number,
+  scope: string,
+): number {
+  const numbered = outbox
+    .query(
+      "DELETE FROM report_records WHERE kind = 'receipt' AND observed_at < ?",
+    )
+    .run(cutoff).changes;
+  const waiting = outbox
+    .query("DELETE FROM report_receipts WHERE observed_at < ?")
+    .run(cutoff).changes;
+  outbox
+    .query(
+      "DELETE FROM report_receipts WHERE repository NOT IN (SELECT value FROM json_each(?))",
+    )
+    .run(scope);
+  return numbered + waiting;
+}
+
+/** Put the receipts numbered after `acknowledgement` back among the waiting ones. */
+export function returnUnacknowledgedReceipts(
+  outbox: Database,
+  acknowledgement: number,
+): void {
+  outbox
+    .query(`INSERT INTO report_receipts (repository, key, body, observed_at)
+    SELECT repository, key, body, observed_at FROM report_records
+    WHERE kind = 'receipt' AND revision > ?
+    ON CONFLICT (repository, key) DO NOTHING`)
+    .run(acknowledgement);
+  outbox
+    .query("DELETE FROM report_records WHERE kind = 'receipt' AND revision > ?")
+    .run(acknowledgement);
+}
+
+/** The run ids of the receipts already staged, numbered or waiting. */
+export function stagedReceiptKeys(outbox: Database): Set<string> {
+  return new Set(
+    outbox
+      .query<
+        { key: string },
+        []
+      >(`SELECT key FROM report_records WHERE kind = 'receipt'
+      UNION SELECT key FROM report_receipts`)
+      .all()
+      .map(({ key }) => key),
+  );
+}
+
+/**
+ * Stage one repository's receipt to wait for its revision, unless the
+ * outbox already holds the same body under a revision. Returns whether it
+ * was written.
+ */
+export function stageReceipt(
+  outbox: Database,
+  repository: string,
+  key: string,
+  body: string,
+  observedAt: number,
+): boolean {
+  const numbered = outbox
+    .query<{ same: number }, [string, string, string]>(`SELECT body = ? AS same
+    FROM report_records WHERE repository = ? AND kind = 'receipt' AND key = ?`)
+    .get(body, repository, key);
+  if (numbered?.same === 1) return false;
+  return (
+    outbox
+      .query(`INSERT INTO report_receipts (repository, key, body, observed_at)
+      VALUES (?, ?, ?, ?) ON CONFLICT (repository, key) DO UPDATE SET
+        body = excluded.body, observed_at = excluded.observed_at
+      WHERE excluded.body <> report_receipts.body`)
+      .run(repository, key, body, observedAt).changes > 0
+  );
+}
+
+interface WaitingReceipt {
+  repository: string;
+  key: string;
+  body: string;
+}
+
+/** A receipt's size on the wire, as a record of a report page. */
+function wireBytes(row: WaitingReceipt, revision: number): number {
+  const shell = JSON.stringify({
+    repository: row.repository,
+    kind: "receipt",
+    key: row.key,
+    generation: 0,
+    revision,
+    body: null,
+  });
+  return Buffer.byteLength(shell) - "null".length + Buffer.byteLength(row.body);
+}
+
+/**
+ * Number the newest waiting receipts that fit one page, after every revision
+ * already staged. Returns how many were numbered: none when none wait.
+ */
+export function numberWaitingReceipts(
+  outbox: Database,
+  incarnation: string,
+): number {
+  return inTransaction(outbox, () => {
+    const state = outbox
+      .query<{ revision: number }, []>(
+        "SELECT revision FROM report_state WHERE id = 1",
+      )
+      .get();
+    if (state === null) return 0;
+    let bytes = Buffer.byteLength(JSON.stringify({ incarnation, records: [] }));
+    const chosen: WaitingReceipt[] = [];
+    const rows = outbox.query<
+      WaitingReceipt,
+      [number]
+    >(`SELECT repository, key, body
+      FROM report_receipts ORDER BY observed_at DESC, repository, key LIMIT ?`);
+    for (const row of rows.iterate(MAX_RECORDS)) {
+      const size =
+        wireBytes(row, state.revision + chosen.length + 1) +
+        (chosen.length > 0 ? 1 : 0);
+      // A receipt too large for any page is still numbered alone, so the
+      // page reader skips it and the queue moves past it.
+      if (bytes + size > MAX_BYTES && chosen.length > 0) break;
+      bytes += size;
+      chosen.push(row);
+    }
+    const promote = outbox.query(`INSERT INTO report_records
+      (repository, kind, key, generation, revision, body, observed_at)
+      SELECT repository, 'receipt', key, 0, ?, body, observed_at
+      FROM report_receipts WHERE repository = ? AND key = ?
+      ON CONFLICT (repository, kind, key) DO UPDATE SET
+        generation = excluded.generation, revision = excluded.revision,
+        body = excluded.body, observed_at = excluded.observed_at`);
+    const remove = outbox.query(
+      "DELETE FROM report_receipts WHERE repository = ? AND key = ?",
+    );
+    let revision = state.revision;
+    for (const { repository, key } of chosen) {
+      revision++;
+      promote.run(revision, repository, key);
+      remove.run(repository, key);
+    }
+    outbox
+      .query("UPDATE report_state SET revision = ? WHERE id = 1")
+      .run(revision);
+    return chosen.length;
+  });
+}
+
+/** The records still waiting for the hub after `acknowledgement`, receipts not yet numbered included. */
+export function waitingRecords(
+  outbox: Database,
+  acknowledgement: number,
+): number {
+  const numbered =
+    outbox
+      .query<{ count: number }, [number]>(
+        "SELECT count(*) AS count FROM report_records WHERE revision > ?",
+      )
+      .get(acknowledgement)?.count ?? 0;
+  const receipts =
+    outbox
+      .query<{ count: number }, []>(
+        "SELECT count(*) AS count FROM report_receipts",
+      )
+      .get()?.count ?? 0;
+  return numbered + receipts;
+}

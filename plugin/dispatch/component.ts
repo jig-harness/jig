@@ -5,7 +5,9 @@
  * from `install.ts` and `receipts.ts`. Its own checks for `jig doctor` are
  * that its machine file reads, that Orca, the session runtime it works
  * through, resolves where its timer runs, that no tick of the last day
- * ran without a tracker credential (`lib/keyless-doctor.ts`), and that the
+ * ran without a tracker credential (`lib/keyless-doctor.ts`), that the
+ * host's report queue to the hub is not too old or too large
+ * (`hub/host/report-health.ts`), and that the
  * host's individual priorities file, when there is one, is one a tick uses
  * (`localPrioritiesCheck`).
  *
@@ -53,7 +55,8 @@ import {
   machineConfigPath,
   readMachineConfig,
 } from "./lib/machine-config.ts";
-import { lastTick } from "./receipts.ts";
+import { lastTick, stateRoot } from "./receipts.ts";
+import { hubReportCheck } from "../hub/host/report-health.ts";
 import {
   localPrioritiesPath,
   readLocalPriorities,
@@ -193,7 +196,11 @@ async function doctor({ job }: DoctorContext): Promise<DoctorCheck[]> {
 }
 
 async function tickHealthChecks(): Promise<DoctorCheck[]> {
-  return [keylessCheck({ nowMs: currentMs() }), await wakeDoctorCheck()];
+  return [
+    keylessCheck({ nowMs: currentMs() }),
+    await wakeDoctorCheck(),
+    hubReportCheck(stateRoot(), currentMs()),
+  ];
 }
 
 export const dispatchComponent: Component<DispatchArguments> = {

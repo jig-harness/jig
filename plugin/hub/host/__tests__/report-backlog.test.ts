@@ -1,0 +1,264 @@
+import { afterEach, expect, test } from "bun:test";
+import { Database } from "bun:sqlite";
+import { mkdtempSync, rmSync, statSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { closeStateDb, stateDb } from "../../../dispatch/lib/state.ts";
+import { emptyReport } from "../../../dispatch/lib/tick-context.ts";
+import {
+  type HubReportCounts,
+  newRunId,
+  writeReceipt,
+} from "../../../dispatch/receipts.ts";
+import { closeDatabase } from "../../../shared/records/db.ts";
+import { currentMs, isoFromMs } from "../../../shared/time.ts";
+import {
+  DAY_MS,
+  RECEIPT_RETENTION_MS,
+  REPORT_BYTES,
+} from "../../core/host-wire.ts";
+import { type ReportPage, reportHostTick } from "../report.ts";
+import { BACKLOG_AGE_MS, hubReportCheck } from "../report-health.ts";
+
+const roots: string[] = [];
+const REPO = "example/allowed";
+const hello = {
+  knownIncarnation: false,
+  acknowledgement: 0,
+  repositories: [REPO],
+};
+
+function root(): string {
+  const path = mkdtempSync(join(tmpdir(), "jig-hub-backlog-"));
+  roots.push(path);
+  return path;
+}
+
+afterEach(() => {
+  for (const path of roots.splice(0)) {
+    closeStateDb(path);
+    closeDatabase(join(path, "hub-report.sqlite"));
+    closeDatabase(join(path, "hub-report-observations.sqlite"));
+    rmSync(path, { recursive: true, force: true });
+  }
+});
+
+function outcome(path: string, key: string, at = currentMs()): void {
+  stateDb(path)
+    .query(`INSERT INTO log
+    (key, kind, at, at_ms, repo, stage, bucket, reason, row)
+    VALUES (?, 'event', ?, ?, ?, 'dispatch', '', '', ?)`)
+    .run(key, isoFromMs(at), at, REPO, JSON.stringify({ key }));
+}
+
+/** A completed tick receipt for REPO, started `at`, whose repository section carries `padding`. */
+function receipt(path: string, at: number, padding = ""): string {
+  const started = Temporal.Instant.fromEpochMilliseconds(at);
+  const runId = newRunId(started);
+  writeReceipt(
+    {
+      version: 1,
+      runId,
+      startedAt: isoFromMs(at),
+      finishedAt: isoFromMs(at),
+      completed: true,
+      apply: true,
+      exitStatus: 0,
+      repos: [{ ...emptyReport(REPO, padding || "fixture"), slug: REPO }],
+    },
+    path,
+  );
+  return runId;
+}
+
+function acknowledgeAll(pages: ReportPage[]) {
+  return async (page: ReportPage) => {
+    pages.push(page);
+    return { acknowledgement: page.records.at(-1)?.revision ?? 0 };
+  };
+}
+
+function outbox(path: string): Database {
+  return new Database(join(path, "hub-report.sqlite"), { readonly: true });
+}
+
+function keys(path: string, sql: string): string[] {
+  const db = outbox(path);
+  try {
+    return (db.query(sql).all() as { key: string }[]).map(({ key }) => key);
+  } finally {
+    db.close();
+  }
+}
+
+test("receipts older than the hub keeps receipts are neither sent nor kept", async () => {
+  const path = root();
+  const now = currentMs();
+  const old = receipt(path, now - RECEIPT_RETENTION_MS - DAY_MS);
+  const fresh = receipt(path, now - DAY_MS);
+  // A receipt numbered while it was fresh, and never acknowledged.
+  await reportHostTick(path, hello, async () => null);
+  const staleNumbered = "stale-numbered";
+  const db = new Database(join(path, "hub-report.sqlite"));
+  db.query(`INSERT INTO report_records
+    (repository, kind, key, generation, revision, body, observed_at)
+    VALUES (?, 'receipt', ?, 0, 1000, '{}', ?)`).run(
+    REPO,
+    staleNumbered,
+    now - RECEIPT_RETENTION_MS - 1,
+  );
+  db.close();
+
+  const pages: ReportPage[] = [];
+  let counts: HubReportCounts | undefined;
+  const sent = await reportHostTick(path, hello, acknowledgeAll(pages), (c) => {
+    counts = c;
+  });
+  expect(sent.ok).toBe(true);
+  const sentKeys = pages.flatMap((page) => page.records.map((r) => r.key));
+  expect(sentKeys).toContain(fresh);
+  expect(sentKeys).not.toContain(old);
+  expect(sentKeys).not.toContain(staleNumbered);
+  const kept = keys(
+    path,
+    "SELECT key FROM report_records UNION ALL SELECT key FROM report_receipts",
+  );
+  expect(kept).not.toContain(old);
+  expect(kept).not.toContain(staleNumbered);
+  expect(counts?.expired).toBe(1);
+});
+
+test("a changed outcome is sent and acknowledged on the next tick ahead of a receipt backlog", async () => {
+  const path = root();
+  const now = currentMs();
+  // Each receipt fills about a third of a page.
+  for (let index = 0; index < 30; index++)
+    receipt(path, now - (index + 1) * 60_000, "x".repeat(REPORT_BYTES / 3));
+  // The hub takes one page, then defers the rest, tick after tick.
+  const first: ReportPage[] = [];
+  let calls = 0;
+  await reportHostTick(path, hello, async (page) => {
+    if (calls++ > 0) return null;
+    first.push(page);
+    return { acknowledgement: page.records.at(-1)?.revision ?? 0 };
+  });
+  expect(first[0]?.records.every((r) => r.kind === "receipt")).toBe(true);
+  const checkpoint = first[0]?.records.at(-1)?.revision ?? 0;
+
+  outcome(path, "changed");
+  const next: ReportPage[] = [];
+  await reportHostTick(
+    path,
+    { ...hello, knownIncarnation: true, acknowledgement: checkpoint },
+    async (page) => {
+      next.push(page);
+      return next.length > 1
+        ? null
+        : { acknowledgement: page.records.at(-1)?.revision ?? 0 };
+    },
+  );
+  expect(next[0]?.records.map((r) => r.kind)).toEqual(["outcome"]);
+  expect(next[0]?.records[0]?.key).toBe("changed");
+  // Then the receipts, the newest first.
+  const receipts = next[1]?.records ?? [];
+  expect(receipts.length).toBeGreaterThan(0);
+  const started = receipts.map(
+    (r) => (r.body as { startedAt: string }).startedAt,
+  );
+  expect(started).toEqual([...started].sort().reverse());
+});
+
+test("each tick's counts carry the records and bytes staged and acknowledged", async () => {
+  const path = root();
+  outcome(path, "one");
+  outcome(path, "two");
+  receipt(path, currentMs() - 60_000);
+  const measured: HubReportCounts[] = [];
+  await reportHostTick(path, hello, acknowledgeAll([]), (counts) =>
+    measured.push(counts),
+  );
+  const [counts] = measured;
+  expect(counts?.staged.records).toBe(3);
+  expect(counts?.staged.bytes).toBeGreaterThan(0);
+  expect(counts?.acknowledged).toEqual(counts?.staged ?? null);
+  expect(counts?.waiting).toBe(0);
+  expect(counts?.acknowledgement).toBe(counts?.revision ?? -1);
+
+  outcome(path, "three");
+  await reportHostTick(
+    path,
+    {
+      ...hello,
+      knownIncarnation: true,
+      acknowledgement: counts?.acknowledgement ?? 0,
+    },
+    async () => null,
+    (later) => measured.push(later),
+  );
+  expect(measured[1]?.staged.records).toBe(1);
+  expect(measured[1]?.acknowledged).toEqual({ records: 0, bytes: 0 });
+  expect(measured[1]?.waiting).toBe(1);
+});
+
+test("the doctor fails a queue whose oldest waiting record is older than its threshold, naming the revisions and the age", async () => {
+  const path = root();
+  const now = currentMs();
+  outcome(path, "stuck", now - 2 * DAY_MS);
+  await reportHostTick(path, hello, async () => null);
+  const check = hubReportCheck(path, now);
+  expect(check.status).toBe("fail");
+  expect(check.detail).toContain("acknowledged revision 0 of 1 staged");
+  expect(check.detail).toContain("observed 48 h ago");
+  expect(check.detail).toContain(
+    `older than ${Math.round(BACKLOG_AGE_MS / 3_600_000)} h`,
+  );
+
+  await reportHostTick(path, hello, acknowledgeAll([]));
+  expect(hubReportCheck(path, now).status).toBe("pass");
+  expect(hubReportCheck(root(), now).status).toBe("skip");
+});
+
+test("a record too large for any page is passed over, so the queue moves on", async () => {
+  const path = root();
+  outcome(path, "first");
+  await reportHostTick(path, hello, async () => null);
+  const db = new Database(join(path, "hub-report.sqlite"));
+  db.query("UPDATE report_records SET revision = 2 WHERE key = 'first'").run();
+  db.query(`INSERT INTO report_records
+    (repository, kind, key, generation, revision, body, observed_at)
+    VALUES (?, 'outcome', 'huge', 0, 1, ?, ?)`).run(
+    REPO,
+    JSON.stringify({ wide: "x".repeat(REPORT_BYTES) }),
+    currentMs(),
+  );
+  db.query("UPDATE report_state SET revision = 2").run();
+  db.close();
+  const pages: ReportPage[] = [];
+  const sent = await reportHostTick(path, hello, acknowledgeAll(pages));
+  expect(pages.flatMap((page) => page.records.map((r) => r.key))).toEqual([
+    "first",
+  ]);
+  expect(sent.ok ? null : sent.failure.code).toBe("oversized-report-record");
+});
+
+test("expired receipts' space is given back to the disk", async () => {
+  const path = root();
+  const now = currentMs();
+  await reportHostTick(path, hello, async () => null);
+  const db = new Database(join(path, "hub-report.sqlite"));
+  const put = db.query(`INSERT INTO report_records
+    (repository, kind, key, generation, revision, body, observed_at)
+    VALUES (?, 'receipt', ?, 0, ?, ?, ?)`);
+  const body = JSON.stringify({ wide: "x".repeat(512 * 1024) });
+  for (let index = 1; index <= 64; index++)
+    put.run(REPO, `old-${index}`, index, body, now - RECEIPT_RETENTION_MS - 1);
+  db.close();
+  closeDatabase(join(path, "hub-report.sqlite"));
+  const before = statSync(join(path, "hub-report.sqlite")).size;
+  expect(before).toBeGreaterThan(30 * 1024 * 1024);
+
+  await reportHostTick(path, hello, acknowledgeAll([]));
+  closeDatabase(join(path, "hub-report.sqlite"));
+  const after = statSync(join(path, "hub-report.sqlite")).size;
+  expect(after).toBeLessThan(before / 4);
+});

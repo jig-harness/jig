@@ -11,6 +11,11 @@ export const VERSION_SKEW_MS = 60 * DAY_MS;
 export const REPORT_LIMIT = 500;
 export const REPORT_BYTES = 1_048_576;
 export const REPORT_BUSY_CODE = "report-busy";
+/**
+ * How long the hub keeps a stored tick receipt. A host sends no receipt
+ * observed longer ago than this, and drops it from its outbox.
+ */
+export const RECEIPT_RETENTION_MS = 7 * DAY_MS;
 export const JOIN_CODE = /^[ABCDEFGHJKLMNPQRSTUVWXYZ23456789]{8}$/;
 export const HOST_ID = /^[a-f0-9]{32}$/;
 
