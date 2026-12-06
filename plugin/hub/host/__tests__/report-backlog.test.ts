@@ -94,7 +94,7 @@ function keys(path: string, sql: string): string[] {
 test("receipts older than the hub keeps receipts are neither sent nor kept", async () => {
   const path = root();
   const now = currentMs();
-  const old = receipt(path, now - RECEIPT_RETENTION_MS - DAY_MS);
+  const old = receipt(path, now - RECEIPT_RETENTION_MS - 60_000);
   const fresh = receipt(path, now - DAY_MS);
   // A receipt numbered while it was fresh, and never acknowledged.
   await reportHostTick(path, hello, async () => null);
@@ -205,7 +205,7 @@ test("the doctor fails a queue whose oldest waiting record is older than its thr
   const now = currentMs();
   outcome(path, "stuck", now - 2 * DAY_MS);
   await reportHostTick(path, hello, async () => null);
-  const check = hubReportCheck(path, now);
+  const check = hubReportCheck(path, now, true);
   expect(check.status).toBe("fail");
   expect(check.detail).toContain("acknowledged revision 0 of 1 staged");
   expect(check.detail).toContain("observed 48 h ago");
@@ -214,8 +214,9 @@ test("the doctor fails a queue whose oldest waiting record is older than its thr
   );
 
   await reportHostTick(path, hello, acknowledgeAll([]));
-  expect(hubReportCheck(path, now).status).toBe("pass");
-  expect(hubReportCheck(root(), now).status).toBe("skip");
+  expect(hubReportCheck(path, now, true).status).toBe("pass");
+  expect(hubReportCheck(root(), now, true).status).toBe("skip");
+  expect(hubReportCheck(path, now, false).status).toBe("skip");
 });
 
 test("a record too large for any page is passed over, so the queue moves on", async () => {
@@ -261,4 +262,59 @@ test("expired receipts' space is given back to the disk", async () => {
   closeDatabase(join(path, "hub-report.sqlite"));
   const after = statSync(join(path, "hub-report.sqlite")).size;
   expect(after).toBeLessThan(before / 4);
+});
+
+test("only receipts the hub never acknowledged count as expired", async () => {
+  const path = root();
+  const now = currentMs();
+  receipt(path, now - DAY_MS);
+  const pages: ReportPage[] = [];
+  await reportHostTick(path, hello, acknowledgeAll(pages));
+  const acknowledged = pages.at(-1)?.records.at(-1)?.revision ?? 0;
+  const db = new Database(join(path, "hub-report.sqlite"));
+  db.query(
+    "UPDATE report_records SET observed_at = ? WHERE kind = 'receipt'",
+  ).run(now - RECEIPT_RETENTION_MS - 1);
+  db.query(`INSERT INTO report_receipts (repository, key, body, observed_at)
+    VALUES (?, 'waiting', '{}', ?)`).run(REPO, now - RECEIPT_RETENTION_MS - 1);
+  db.close();
+  let counts: HubReportCounts | undefined;
+  await reportHostTick(
+    path,
+    { ...hello, knownIncarnation: true, acknowledgement: acknowledged },
+    acknowledgeAll([]),
+    (c) => {
+      counts = c;
+    },
+  );
+  expect(counts?.expired).toBe(1);
+  expect(keys(path, "SELECT key FROM report_receipts")).not.toContain(
+    "waiting",
+  );
+});
+
+test("a waiting receipt too large for any page is dropped, and older receipts are still sent", async () => {
+  const path = root();
+  const now = currentMs();
+  const older = receipt(path, now - 2 * 60_000);
+  await reportHostTick(path, hello, async () => null);
+  const db = new Database(join(path, "hub-report.sqlite"));
+  // Put the staged receipt back to waiting, behind a newer one too large to send.
+  db.query(`INSERT INTO report_receipts (repository, key, body, observed_at)
+    SELECT repository, key, body, observed_at FROM report_records WHERE kind = 'receipt'`).run();
+  db.query("DELETE FROM report_records WHERE kind = 'receipt'").run();
+  db.query(`INSERT INTO report_receipts (repository, key, body, observed_at)
+    VALUES (?, 'huge', ?, ?)`).run(
+    REPO,
+    JSON.stringify({ wide: "x".repeat(REPORT_BYTES) }),
+    now - 60_000,
+  );
+  db.close();
+  const pages: ReportPage[] = [];
+  const sent = await reportHostTick(path, hello, acknowledgeAll(pages));
+  expect(pages.flatMap((page) => page.records.map((r) => r.key))).toEqual([
+    older,
+  ]);
+  expect(sent.ok ? null : sent.failure.code).toBe("oversized-report-record");
+  expect(keys(path, "SELECT key FROM report_receipts")).toEqual([]);
 });

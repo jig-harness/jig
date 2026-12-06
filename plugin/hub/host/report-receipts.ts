@@ -39,18 +39,24 @@ CREATE INDEX report_records_waiting ON report_records (revision, observed_at);`;
 /**
  * Drop receipts observed before `cutoff`, numbered or waiting, and waiting
  * receipts of repositories outside `scope` (a JSON array). Returns how many
- * receipts were dropped for their age.
+ * receipts were dropped for their age before the hub acknowledged them.
  */
 export function expireReceipts(
   outbox: Database,
   cutoff: number,
   scope: string,
+  acknowledgement: number,
 ): number {
-  const numbered = outbox
+  const unsent =
+    outbox
+      .query<{ count: number }, [number, number]>(`SELECT count(*) AS count
+      FROM report_records WHERE kind = 'receipt' AND observed_at < ? AND revision > ?`)
+      .get(cutoff, acknowledgement)?.count ?? 0;
+  outbox
     .query(
       "DELETE FROM report_records WHERE kind = 'receipt' AND observed_at < ?",
     )
-    .run(cutoff).changes;
+    .run(cutoff);
   const waiting = outbox
     .query("DELETE FROM report_receipts WHERE observed_at < ?")
     .run(cutoff).changes;
@@ -59,7 +65,7 @@ export function expireReceipts(
       "DELETE FROM report_receipts WHERE repository NOT IN (SELECT value FROM json_each(?))",
     )
     .run(scope);
-  return numbered + waiting;
+  return unsent + waiting;
 }
 
 /** Put the receipts numbered after `acknowledgement` back among the waiting ones. */
@@ -138,36 +144,49 @@ function wireBytes(row: WaitingReceipt, revision: number): number {
   return Buffer.byteLength(shell) - "null".length + Buffer.byteLength(row.body);
 }
 
+/** What numbering the waiting receipts did. */
+export interface Numbered {
+  numbered: number;
+  /** Whether a receipt too large for any page was dropped. */
+  oversized: boolean;
+}
+
 /**
  * Number the newest waiting receipts that fit one page, after every revision
- * already staged. Returns how many were numbered: none when none wait.
+ * already staged. A receipt too large for any page on its own is dropped,
+ * so it never stands before the older receipts.
  */
 export function numberWaitingReceipts(
   outbox: Database,
   incarnation: string,
-): number {
+): Numbered {
   return inTransaction(outbox, () => {
     const state = outbox
       .query<{ revision: number }, []>(
         "SELECT revision FROM report_state WHERE id = 1",
       )
       .get();
-    if (state === null) return 0;
-    let bytes = Buffer.byteLength(JSON.stringify({ incarnation, records: [] }));
+    if (state === null) return { numbered: 0, oversized: false };
+    const empty = Buffer.byteLength(
+      JSON.stringify({ incarnation, records: [] }),
+    );
+    let bytes = empty;
     const chosen: WaitingReceipt[] = [];
+    const tooLarge: WaitingReceipt[] = [];
     const rows = outbox.query<
       WaitingReceipt,
       [number]
     >(`SELECT repository, key, body
       FROM report_receipts ORDER BY observed_at DESC, repository, key LIMIT ?`);
     for (const row of rows.iterate(MAX_RECORDS)) {
-      const size =
-        wireBytes(row, state.revision + chosen.length + 1) +
-        (chosen.length > 0 ? 1 : 0);
-      // A receipt too large for any page is still numbered alone, so the
-      // page reader skips it and the queue moves past it.
-      if (bytes + size > MAX_BYTES && chosen.length > 0) break;
-      bytes += size;
+      const size = wireBytes(row, state.revision + chosen.length + 1);
+      if (empty + size > MAX_BYTES) {
+        tooLarge.push(row);
+        continue;
+      }
+      const added = size + (chosen.length > 0 ? 1 : 0);
+      if (bytes + added > MAX_BYTES) break;
+      bytes += added;
       chosen.push(row);
     }
     const promote = outbox.query(`INSERT INTO report_records
@@ -180,6 +199,7 @@ export function numberWaitingReceipts(
     const remove = outbox.query(
       "DELETE FROM report_receipts WHERE repository = ? AND key = ?",
     );
+    for (const { repository, key } of tooLarge) remove.run(repository, key);
     let revision = state.revision;
     for (const { repository, key } of chosen) {
       revision++;
@@ -189,7 +209,7 @@ export function numberWaitingReceipts(
     outbox
       .query("UPDATE report_state SET revision = ? WHERE id = 1")
       .run(revision);
-    return chosen.length;
+    return { numbered: chosen.length, oversized: tooLarge.length > 0 };
   });
 }
 

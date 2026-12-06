@@ -199,7 +199,11 @@ async function tickHealthChecks(): Promise<DoctorCheck[]> {
   return [
     keylessCheck({ nowMs: currentMs() }),
     await wakeDoctorCheck(),
-    hubReportCheck(stateRoot(), currentMs()),
+    hubReportCheck(
+      stateRoot(),
+      currentMs(),
+      readableMachine()?.hub !== undefined,
+    ),
   ];
 }
 

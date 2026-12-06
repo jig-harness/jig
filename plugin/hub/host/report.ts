@@ -285,11 +285,16 @@ function* observedRecords(
   else if (line.value !== null) yield* lineRecords(line.value);
   // The current tick's receipt is only final after this report call; read
   // completed receipt files, so the next tick sends it with its final result.
-  const oldestDay = isoFromMs(receiptCutoff).slice(0, 10);
+  // A run id opens with its tick's start time, so a receipt the hub would no
+  // longer keep is passed over without reading its file.
+  const oldest = isoFromMs(receiptCutoff);
+  const oldestRun = oldest.replace(/[:.]/g, "-");
   for (const path of receiptPaths(root)) {
+    const runId = basename(path, ".json");
     if (
-      basename(dirname(path)) < oldestDay ||
-      knownReceipts.has(basename(path, ".json"))
+      basename(dirname(path)) < oldest.slice(0, 10) ||
+      runId < oldestRun ||
+      knownReceipts.has(runId)
     )
       continue;
     const receipt = readReceipt(path);
@@ -504,7 +509,12 @@ function trimOutbox(outbox: Database, trim: Trim): number {
         "DELETE FROM report_records WHERE repository NOT IN (SELECT value FROM json_each(?))",
       )
       .run(trim.scope);
-  const expired = expireReceipts(outbox, trim.receiptCutoff, trim.scope);
+  const expired = expireReceipts(
+    outbox,
+    trim.receiptCutoff,
+    trim.scope,
+    trim.acknowledgement,
+  );
   returnUnacknowledgedReceipts(outbox, trim.acknowledgement);
   return expired;
 }
@@ -694,9 +704,11 @@ function nextPage(
 ): PageRead {
   const read = pageAfter(outbox, incarnation, checkpoint);
   if (read.page.records.length > 0) return read;
-  if (numberWaitingReceipts(outbox, incarnation) === 0) return read;
+  const receipts = numberWaitingReceipts(outbox, incarnation);
+  const oversized = read.oversized || receipts.oversized;
+  if (receipts.numbered === 0) return { ...read, oversized };
   const numbered = pageAfter(outbox, incarnation, checkpoint);
-  return { ...numbered, oversized: numbered.oversized || read.oversized };
+  return { ...numbered, oversized: numbered.oversized || oversized };
 }
 
 type ReportFailure =

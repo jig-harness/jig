@@ -57,10 +57,10 @@ export function reclaimFreedSpace(outbox: Database): void {
 /** Older than this, the oldest record waiting for the hub fails the check. */
 export const BACKLOG_AGE_MS = DAY_MS;
 /** More records than this waiting for the hub fail the check. */
-export const BACKLOG_RECORDS = 5_000;
+const BACKLOG_RECORDS = 5_000;
 
 /** Where the host's report queue stands, read without changing it. */
-export interface ReportBacklog {
+interface ReportBacklog {
   revision: number;
   acknowledgement: number;
   /** Numbered records the hub has not acknowledged. */
@@ -91,8 +91,10 @@ function oldest(...times: (number | null)[]): number | null {
 }
 
 /** The queue at `path`, or null when the host keeps none. */
-export function readReportBacklog(path: string): ReportBacklog | null {
+function readReportBacklog(path: string): ReportBacklog | null {
   if (!existsSync(path)) return null;
+  // Opened read-only by hand: the shared reader would migrate the outbox,
+  // and a migration that indexes a large outbox has no place in a doctor run.
   const db = new Database(path, { readonly: true });
   try {
     db.run("PRAGMA busy_timeout = 2000");
@@ -143,10 +145,7 @@ function megabytes(bytes: number): string {
 }
 
 /** What the check says about `backlog` at `nowMs`. */
-export function describeBacklog(
-  backlog: ReportBacklog,
-  nowMs: number,
-): DoctorCheck {
+function describeBacklog(backlog: ReportBacklog, nowMs: number): DoctorCheck {
   const id = "dispatch:hub-report";
   const waiting = backlog.numbered + backlog.receipts;
   const age = backlog.oldestAt === null ? null : nowMs - backlog.oldestAt;
@@ -169,9 +168,22 @@ export function describeBacklog(
   };
 }
 
-/** `jig doctor`'s check of the report queue in the dispatch state directory `root`. */
-export function hubReportCheck(root: string, nowMs: number): DoctorCheck {
+/**
+ * `jig doctor`'s check of the report queue in the dispatch state directory
+ * `root`, on a host whose machine file names a hub (`enrolled`).
+ */
+export function hubReportCheck(
+  root: string,
+  nowMs: number,
+  enrolled: boolean,
+): DoctorCheck {
   const id = "dispatch:hub-report";
+  if (!enrolled)
+    return {
+      id,
+      status: "skip",
+      detail: "the machine file names no hub, so nothing reports to one",
+    };
   try {
     const backlog = readReportBacklog(join(root, REPORT_DATABASE));
     return backlog === null

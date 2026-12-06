@@ -465,7 +465,7 @@ export const MACHINE: RecordKind[] = [
     owner: "hub/host/report.ts",
     at: `${DISPATCH_DIR}hub-report.sqlite`,
     table: "report_state",
-    version: 1,
+    version: 2,
     meaning:
       "The dispatcher's active incarnation, its last replication revision, the hub's last acknowledged revision and the approved scope used to prepare the report queue.",
   },
@@ -475,9 +475,9 @@ export const MACHINE: RecordKind[] = [
     owner: "hub/host/report.ts",
     at: `${DISPATCH_DIR}hub-report.sqlite`,
     table: "report_records",
-    version: 1,
+    version: 2,
     meaning:
-      "The latest scoped body and replication revision for each local record the host reports to the hub. An unacknowledged revision stays available to resend, and the retained records support backfill.",
+      "The latest scoped body and replication revision for each local record the host reports to the hub. An unacknowledged revision stays available to resend, except a receipt's, which goes back to waiting; the retained records support backfill.",
   },
   {
     name: "hub-host-report-receipt",
