@@ -355,59 +355,38 @@ test("reports a line whose needs exceed one page and switches the hub copy on it
       value: { runId: "large", needs },
     });
 
-    const corrupt = await copy.store({
-      incarnation: hostIncarnation(path),
-      records: [
-        {
-          repository: REPO,
-          kind: LINE_PART_KIND,
-          key: `${acknowledgement + 1}:0`,
-          generation: acknowledgement + 1,
-          revision: acknowledgement + 1,
-          body: { chunk: "{}" },
-        },
-        {
-          repository: REPO,
-          kind: LINE_PART_KIND,
-          key: LATEST_LINE_KEY,
-          generation: acknowledgement + 1,
-          revision: acknowledgement + 2,
-          body: {
-            count: 1,
-            digest: createHash("sha256").update("changed").digest("hex"),
+    const storeParts = (digestText: string) =>
+      copy.store({
+        incarnation: hostIncarnation(path),
+        records: [
+          {
+            repository: REPO,
+            kind: LINE_PART_KIND,
+            key: `${acknowledgement + 1}:0`,
+            generation: acknowledgement + 1,
+            revision: acknowledgement + 1,
+            body: { chunk: "{}" },
           },
-        },
-      ],
-    });
+          {
+            repository: REPO,
+            kind: LINE_PART_KIND,
+            key: LATEST_LINE_KEY,
+            generation: acknowledgement + 1,
+            revision: acknowledgement + 2,
+            body: {
+              count: 1,
+              digest: createHash("sha256").update(digestText).digest("hex"),
+            },
+          },
+        ],
+      });
+    const corrupt = await storeParts("changed");
     expect(corrupt).toEqual({
       ok: true,
       value: { stale: true, reason: "incomplete-line" },
     });
 
-    const malformed = await copy.store({
-      incarnation: hostIncarnation(path),
-      records: [
-        {
-          repository: REPO,
-          kind: LINE_PART_KIND,
-          key: `${acknowledgement + 1}:0`,
-          generation: acknowledgement + 1,
-          revision: acknowledgement + 1,
-          body: { chunk: "{}" },
-        },
-        {
-          repository: REPO,
-          kind: LINE_PART_KIND,
-          key: LATEST_LINE_KEY,
-          generation: acknowledgement + 1,
-          revision: acknowledgement + 2,
-          body: {
-            count: 1,
-            digest: createHash("sha256").update("{}").digest("hex"),
-          },
-        },
-      ],
-    });
+    const malformed = await storeParts("{}");
     expect(malformed).toEqual({
       ok: true,
       value: { stale: true, reason: "incomplete-line" },
