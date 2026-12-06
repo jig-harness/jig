@@ -149,12 +149,19 @@ interface ReportTick {
  * faked: a hello takes 100 ms and a report call runs `report`, a function
  * body over `body` and `options` that advances the fake clock `now` and
  * returns the call's result (`acknowledge(body)` acknowledges the page).
- * `seed` unacknowledged records wait in the outbox first.
+ * `seed` unacknowledged records wait in the outbox first. `breakObservations`
+ * puts a directory where the observations database would open, so the tick
+ * cannot stage what it observed, and each tick observes once before it
+ * reports.
  */
 async function reportTicks(
   w: World,
   report: string,
-  { seed = 1_001, ticks = 1 }: { seed?: number; ticks?: number } = {},
+  {
+    seed = 1_001,
+    ticks = 1,
+    breakObservations = false,
+  }: { seed?: number; ticks?: number; breakObservations?: boolean } = {},
 ): Promise<ReportTick[]> {
   const entry = join(w.root, "report-ticks.ts");
   const client = resolve(import.meta.dir, "../../hub/host/client.ts");
@@ -165,7 +172,7 @@ async function reportTicks(
   writeFileSync(
     entry,
     `import { spyOn, mock } from "bun:test";
-import { existsSync } from "node:fs";
+import { existsSync${breakObservations ? ", mkdirSync, rmSync" : ""} } from "node:fs";
 import { join } from "node:path";
 const client = ${JSON.stringify(client)};
 const real = await import(client);
@@ -202,11 +209,13 @@ const { readMachineConfig } = await import(${JSON.stringify(machineConfig)});
 const { stateRoot } = await import(${JSON.stringify(receipts)});
 const machine = readMachineConfig();
 if (!machine.ok) throw new Error(machine.failure.reason);
+${breakObservations ? 'const brokenObservations = join(stateRoot(), "hub-report-observations.sqlite"); rmSync(brokenObservations, { force: true }); mkdirSync(brokenObservations);' : ""}
 const results = [];
 for (let index = 0; index < ${ticks}; index++) {
   pages = [];
   const tick = await beginHubTick(machine.value);
   if (!tick) throw new Error("the enrolled tick is absent");
+  ${breakObservations ? "await tick.observe(async () => 1);" : ""}
   const receipt = {};
   await tick.report(receipt);
   results.push({
@@ -333,6 +342,24 @@ describe("an enrolled tick's world view", () => {
     // The next tick says hello and reports again instead of staying local.
     expect(second?.hellos).toBe(2);
     expect(second?.pages).toEqual([2_000]);
+  }, 90_000);
+
+  it("records a failure staging the tick's observations on the receipt, without holding the hub off the next tick", async () => {
+    const w = fixture();
+    // The observations database cannot open, so the tick cannot stage what
+    // it observed: a local fault, not the hub's.
+    const [first, second] = await reportTicks(w, "return acknowledge(body);", {
+      ticks: 2,
+      breakObservations: true,
+    });
+    expect(first?.status).toBeUndefined();
+    expect(first?.retryRecord).toBe(false);
+    expect(first?.hubReportFailure?.code).toBeString();
+    expect(first?.hubReportFailure?.reason).toBeString();
+    // The next tick says hello and reports again instead of staying local.
+    expect(second?.hellos).toBe(2);
+    expect(second?.status).toBeUndefined();
+    expect(second?.retryRecord).toBe(false);
   }, 90_000);
 
   it("leaves local budget contention out of the hub status and counts it in the ledger", async () => {

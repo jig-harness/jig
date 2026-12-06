@@ -1,4 +1,4 @@
-import { afterEach, expect, test } from "bun:test";
+import { afterEach, expect, spyOn, test } from "bun:test";
 import { Database } from "bun:sqlite";
 import { mkdtempSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -349,8 +349,14 @@ test("a receipt oversized for a page is reported once even when the hub defers",
   receipt(path, currentMs() - 60_000, "x".repeat(REPORT_BYTES + 1000));
   const first = await reportHostTick(path, hello, async () => null);
   expect(first.ok ? null : first.failure.code).toBe("oversized-report-record");
-  // The rejected file is not read and rejected again on later ticks.
-  const second = await reportHostTick(path, hello, async () => null);
+  // The rejected file is not read and rejected again on later ticks of a hub
+  // that still knows this incarnation; one that lost its state reads it
+  // again and rejects it once more.
+  const second = await reportHostTick(
+    path,
+    { ...hello, knownIncarnation: true },
+    async () => null,
+  );
   expect(second.ok).toBe(true);
 });
 
@@ -400,11 +406,13 @@ test("the outbox is kept under its byte bound by dropping the oldest receipts, k
   expect(counts?.dropped?.bytes).toBeGreaterThan(dropped * padding.length);
   expect(counts?.waiting).toBe(2 + receipts.length);
 
-  // A dropped receipt's file is not staged again on the next tick.
+  // A dropped receipt's file is not staged again on the next tick of a hub
+  // that still knows this incarnation; one that lost its state reads it
+  // again.
   let later: HubReportCounts | undefined;
   await reportHostTick(
     path,
-    hello,
+    { ...hello, knownIncarnation: true },
     async () => null,
     (c) => {
       later = c;
@@ -441,6 +449,117 @@ test("acknowledged receipts are dropped for the byte bound before any waiting re
   expect(kept).toEqual([waiting]);
   expect(kept).not.toContain(sent);
   expect(counts?.dropped).toEqual({ records: 0, bytes: 0 });
+});
+
+test("a hub that lost its state replays receipts dropped for the byte bound", async () => {
+  const path = root();
+  const now = currentMs();
+  const padding = "x".repeat(256 * 1024);
+  const runs: string[] = [];
+  for (let index = 0; index < 4; index++)
+    runs.push(receipt(path, now - (index + 1) * 60_000, padding));
+  // Room for about one receipt: the bound drops the oldest three.
+  const tight = Math.round(1.5 * padding.length);
+  const pages: ReportPage[] = [];
+  await reportHostTick(path, hello, acknowledgeAll(pages), undefined, {
+    outboxBytes: tight,
+  });
+  const kept = keys(
+    path,
+    "SELECT key FROM report_receipts UNION ALL SELECT key FROM report_records WHERE kind = 'receipt'",
+  );
+  expect(kept.length).toBeGreaterThan(0);
+  expect(kept.length).toBeLessThan(runs.length);
+  const dropped = runs.filter((run) => !kept.includes(run));
+  expect(dropped.length).toBeGreaterThan(0);
+
+  // The hub loses its state: the receipts dropped for the bound are read
+  // from their files again, and with room for them they stay.
+  let counts: HubReportCounts | undefined;
+  const replay: ReportPage[] = [];
+  await reportHostTick(path, hello, acknowledgeAll(replay), (c) => {
+    counts = c;
+  });
+  expect(counts?.staged.records).toBe(dropped.length);
+  expect(replay.flatMap((page) => page.records.map((r) => r.key))).toEqual(
+    expect.arrayContaining(dropped),
+  );
+  const after = keys(
+    path,
+    "SELECT key FROM report_receipts UNION ALL SELECT key FROM report_records WHERE kind = 'receipt'",
+  );
+  expect(new Set(after)).toEqual(new Set(runs));
+  expect(keys(path, "SELECT key FROM report_rejected_receipts")).toEqual([]);
+});
+
+test("a loss no receipt recorded reaches the next receipt", async () => {
+  const path = root();
+  const now = currentMs();
+  const padding = "x".repeat(256 * 1024);
+  receipt(path, now - 120_000, padding);
+  receipt(path, now - 60_000, padding);
+  // The drain fails after the bound already dropped a receipt, so no receipt
+  // records the loss this tick.
+  const failed = await reportHostTick(
+    path,
+    hello,
+    async () => {
+      throw new Error("the hub call failed");
+    },
+    undefined,
+    { outboxBytes: Math.round(1.5 * padding.length) },
+  );
+  expect(failed.ok).toBe(false);
+  let counts: HubReportCounts | undefined;
+  const next = await reportHostTick(
+    path,
+    { ...hello, knownIncarnation: true },
+    async () => null,
+    (c) => {
+      counts = c;
+    },
+  );
+  expect(next.ok).toBe(true);
+  expect(counts?.dropped?.records).toBe(1);
+  expect(counts?.dropped?.bytes).toBeGreaterThan(0);
+  // The recorded loss is not counted again.
+  let later: HubReportCounts | undefined;
+  await reportHostTick(
+    path,
+    { ...hello, knownIncarnation: true },
+    async () => null,
+    (c) => {
+      later = c;
+    },
+  );
+  expect(later?.dropped).toEqual({ records: 0, bytes: 0 });
+});
+
+test("a bound the receipts cannot reach is carried on the receipt", async () => {
+  const path = root();
+  outcome(path, "kept");
+  const warn = spyOn(console, "warn").mockImplementation(() => undefined);
+  try {
+    let counts: HubReportCounts | undefined;
+    await reportHostTick(
+      path,
+      hello,
+      async () => null,
+      (c) => {
+        counts = c;
+      },
+      { outboxBytes: 4 * 1024 },
+    );
+    expect(counts?.overbound).toBeGreaterThan(0);
+    expect(counts?.dropped).toEqual({ records: 0, bytes: 0 });
+    expect(warn).toHaveBeenCalledWith(
+      expect.stringMatching(
+        /above its byte bound with no receipts left to drop/,
+      ),
+    );
+  } finally {
+    warn.mockRestore();
+  }
 });
 
 test("a drain the caller defers is marked deferred while records wait; a failed one is not", async () => {

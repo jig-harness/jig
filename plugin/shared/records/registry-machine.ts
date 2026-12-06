@@ -500,6 +500,16 @@ export const MACHINE: RecordKind[] = [
       "The run id of a tick receipt file too large for any report page, so the same unchanged file is not read and rejected again; dropped with the receipt retention.",
   },
   {
+    name: "hub-host-report-pending-drop",
+    medium: "machine",
+    owner: "hub/host/report-bound.ts",
+    at: `${DISPATCH_DIR}hub-report.sqlite`,
+    table: "report_pending_drop",
+    version: 4,
+    meaning:
+      "The receipts the outbox's byte bound dropped unsent, counted from their deletion until a tick receipt has recorded the loss, so a drain stopped in between still reports what it dropped.",
+  },
+  {
     name: "hub-host-report-observation",
     medium: "machine",
     owner: "hub/host/report.ts",

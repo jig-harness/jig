@@ -90,6 +90,12 @@ export interface HubReportCounts {
   expired: number;
   /** Receipts dropped unsent to keep the outbox under its byte bound (`hub/host/report-bound.ts`); absent from a receipt written before the bound. */
   dropped?: ReportVolume;
+  /**
+   * Live bytes still above the outbox's byte bound after every eligible
+   * receipt was dropped: current-state records and database overhead alone
+   * exceed it. Absent when the bound was met.
+   */
+  overbound?: number;
   /** The newest revision staged and the hub's acknowledgement, after the tick. */
   revision: number;
   acknowledgement: number;

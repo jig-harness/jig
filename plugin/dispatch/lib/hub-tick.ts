@@ -121,8 +121,9 @@ export interface HubTick {
   unheld?(repository: string, target: string): string | undefined;
   /**
    * Send the host's report queue, and put how it moved on `receipt`. A drain
-   * the tick's send window cuts short is deferred, and a failed report is
-   * recorded as `receipt.hubReportFailure`: neither sets the tick's hub status or
+   * the tick's send window cuts short is deferred, and a failed report or a
+   * failure staging the tick's observations is recorded as
+   * `receipt.hubReportFailure`: neither sets the tick's hub status or
    * holds the hub off the next ticks' reads, which only a failed `hello` or
    * read does.
    */
@@ -391,6 +392,10 @@ export async function beginHubTick(
 
   const scope = hubScope(machine);
   const observations = hostReportObservations(scope.repositories);
+  // A failure staging the tick's observations is a local fault: it reaches
+  // the receipt as `hubReportFailure` and neither sets the tick's hub status
+  // nor holds the hub off the next ticks' reads.
+  let stagingFailure: { code: string; reason: string } | undefined;
   const observe: HubTick["observe"] = async (work) => {
     try {
       return await observations.run(work);
@@ -400,7 +405,10 @@ export async function beginHubTick(
         console.error(
           `jig dispatch: could not stage hub observations: ${staged.failure.reason}`,
         );
-        if (failure === undefined) stop(staged.failure.code);
+        stagingFailure ??= {
+          code: staged.failure.code,
+          reason: staged.failure.reason,
+        };
       }
     }
   };
@@ -409,7 +417,10 @@ export async function beginHubTick(
     observe,
     read: () => Promise.resolve(null),
     unheld: () => undefined,
-    report: () => Promise.resolve(),
+    report: async (receipt) => {
+      if (receipt !== undefined && stagingFailure !== undefined)
+        receipt.hubReportFailure = stagingFailure;
+    },
   };
   if (failure !== undefined && currentMs() < failure.retryAt) return local;
   let spent = 0;
@@ -699,8 +710,9 @@ export async function beginHubTick(
         );
         reportFailure ??= { code, reason };
       }
-      if (receipt !== undefined && reportFailure !== undefined)
-        receipt.hubReportFailure = reportFailure;
+      const failure = reportFailure ?? stagingFailure;
+      if (receipt !== undefined && failure !== undefined)
+        receipt.hubReportFailure = failure;
     },
   };
 }

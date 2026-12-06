@@ -45,13 +45,14 @@ import {
 } from "../core/host-wire.ts";
 import { drivePollRecords } from "./drive-polls.ts";
 import { lineRecords, observedReportStager } from "./line-parts.ts";
-import { boundOutbox, OUTBOX_BYTES } from "./report-bound.ts";
+import { boundOutbox, clearPendingDrop, OUTBOX_BYTES } from "./report-bound.ts";
 import { REPORT_DATABASE, reclaimFreedSpace } from "./report-health.ts";
 import {
   expireReceipts,
   numberWaitingReceipts,
   returnUnacknowledgedReceipts,
   stageReceipt,
+  PENDING_DROP_MIGRATION,
   RECEIPT_LOOKUP_MIGRATION,
   receiptRejected,
   receiptStaged,
@@ -127,6 +128,7 @@ function reportDb(root: string): Outcome<Database, OpenCode> {
       },
       { additive: true, sql: WAITING_RECEIPTS_MIGRATION },
       { additive: true, sql: RECEIPT_LOOKUP_MIGRATION },
+      { additive: true, sql: PENDING_DROP_MIGRATION },
     ],
   });
 }
@@ -472,6 +474,8 @@ interface Staged {
 
 interface Trim {
   sameIncarnation: boolean;
+  /** Whether the hub lost its state and asks for everything the host holds again. */
+  hubReset: boolean;
   scopeChanged: boolean;
   cutoff: number;
   receiptCutoff: number;
@@ -488,8 +492,12 @@ function trimOutbox(outbox: Database, trim: Trim): number {
   if (!trim.sameIncarnation) {
     outbox.run("DELETE FROM report_records");
     outbox.run("DELETE FROM report_receipts");
-    outbox.run("DELETE FROM report_rejected_receipts");
   }
+  // A hub that lost its state replays everything the host still holds, so
+  // receipts dropped for the bound are read from their files again; the
+  // staging size check rejects an oversized file once more.
+  if (!trim.sameIncarnation || trim.hubReset)
+    outbox.run("DELETE FROM report_rejected_receipts");
   outbox
     .query(
       "DELETE FROM report_records WHERE observed_at < ? AND kind <> 'receipt'",
@@ -539,6 +547,7 @@ function stageReports(
     const receiptCutoff = now - RECEIPT_RETENTION_MS;
     const expired = trimOutbox(outbox, {
       sameIncarnation,
+      hubReset: !hello.knownIncarnation,
       scopeChanged: previous?.scope !== scope,
       cutoff,
       receiptCutoff,
@@ -850,11 +859,11 @@ export async function reportHostTick(
           console.warn(
             `jig dispatch: skipped hub report record ${repository} ${kind} (${bytes} bytes exceeds ${MAX_BYTES})`,
           );
-        const dropped = boundOutbox(
-          outbox,
-          staged.acknowledgement,
-          outboxBytes,
-        );
+        const bound = boundOutbox(outbox, staged.acknowledgement, outboxBytes);
+        if (bound.over !== undefined)
+          console.warn(
+            `jig dispatch: the hub outbox stays ${Math.round(bound.over / 1024 / 1024)} MiB above its byte bound with no receipts left to drop; current-state records are kept`,
+          );
         const moved = await drain(
           outbox,
           incarnation,
@@ -867,12 +876,16 @@ export async function reportHostTick(
           staged: staged.staged,
           acknowledged: moved.acknowledged,
           expired: staged.expired,
-          dropped,
+          dropped: bound.dropped,
           revision: localState(outbox)?.revision ?? moved.checkpoint,
           acknowledgement: moved.checkpoint,
           waiting,
+          ...(bound.over !== undefined ? { overbound: bound.over } : {}),
           ...(moved.deferred && waiting > 0 ? { deferred: true as const } : {}),
         });
+        // The loss a receipt just recorded is no longer pending; one no
+        // receipt has recorded yet stays for the next tick's counts.
+        if (measured !== undefined) clearPendingDrop(outbox);
         reclaimFreedSpace(outbox);
         return drained(moved);
       },

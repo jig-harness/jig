@@ -3,25 +3,38 @@
  * are older than the hub keeps them (`RECEIPT_RETENTION_MS`), and other
  * records after the general retention, but that bounds the outbox in time
  * only: its size follows how large receipts are and how many repositories
- * the host serves. Over `OUTBOX_BYTES` of live database pages, receipts are
- * dropped, the oldest first: those the hub already acknowledged, which costs
- * the hub nothing, then those still waiting to be sent (staging has already
+ * the host serves. Over `OUTBOX_BYTES` of live pages, receipts are dropped,
+ * the oldest first: those the hub already acknowledged, which costs the
+ * hub nothing, then those still waiting to be sent (staging has already
  * put the ones numbered but not acknowledged back among them).
  *
  * Current-state records (the line, launches, outcomes and the rest) are kept
  * ahead of every receipt and never dropped for bytes: staging writes each
  * again from its source while the source holds it, so dropping one would
  * only stage it again on the next tick. Their age bound keeps them small.
+ * A host whose current-state records and database overhead alone exceed the
+ * bound therefore stays above it, however many receipts are dropped: the
+ * trimming reports the bytes still over, and the tick warns and carries them
+ * on its receipt as `hubReport.overbound`.
  *
  * A receipt the bound drops is remembered as rejected, so its file is not
- * read and staged again on the next tick.
+ * read and staged again on the next tick. A hub that lost its state and
+ * asks for everything again clears the markers, so receipts dropped for the
+ * bound are read from their files once more; a file rejected for its size
+ * is rejected again by the same check.
+ *
+ * A receipt dropped before the hub acknowledged it is a loss, and the loss
+ * is counted on the tick's receipt. The count is written to the outbox with
+ * the deletion and read back into every later count until a receipt has
+ * recorded it, so a drain that stops between the deletion and the receipt
+ * still reports what it dropped.
  */
 import type { Database } from "bun:sqlite";
 import type { ReportVolume } from "../../dispatch/receipts.ts";
 import { inTransaction } from "../../shared/records/db.ts";
 import { rejectReceipt } from "./report-receipts.ts";
 
-/** The most bytes of live database pages the host outbox keeps. */
+/** The most bytes of live pages the host outbox keeps. */
 export const OUTBOX_BYTES = 256 * 1024 * 1024;
 
 interface Held {
@@ -37,6 +50,20 @@ interface Tier {
   drop: string;
   /** Whether a receipt of the class was never acknowledged by the hub. */
   unsent: boolean;
+}
+
+/** What trimming the outbox to its byte bound did. */
+export interface BoundOutbox {
+  /**
+   * Receipts dropped unsent, including a loss an earlier drain recorded
+   * nowhere but the outbox.
+   */
+  dropped: ReportVolume;
+  /**
+   * Live bytes still above the bound after every eligible receipt was
+   * dropped: current-state records and database overhead alone exceed it.
+   */
+  over?: number;
 }
 
 // `length` of a blob counts bytes, and every SQLite build has it.
@@ -72,51 +99,80 @@ export function outboxBytes(outbox: Database): number {
   );
 }
 
-/** The oldest receipts of `tier` whose bodies cover `excess` bytes. */
-function oldest(
+/** The receipts of `tier`, the oldest first, as far as the caller drops them. */
+function* oldest(
   outbox: Database,
   tier: Tier,
   acknowledgement: number,
-  excess: number,
-): Held[] {
-  const chosen: Held[] = [];
-  let left = excess;
+): Generator<Held> {
   for (const row of outbox
     .query<Held, [number]>(tier.rows)
-    .iterate(acknowledgement)) {
-    if (left <= 0) break;
-    chosen.push(row);
-    left -= row.bytes;
-  }
-  return chosen;
+    .iterate(acknowledgement))
+    yield row;
+}
+
+/** The receipts dropped unsent that no tick receipt has recorded yet. */
+function pendingDrop(outbox: Database): ReportVolume {
+  const row = outbox
+    .query<Record<string, number>, []>(
+      "SELECT records, bytes FROM report_pending_drop WHERE id = 1",
+    )
+    .get();
+  return { records: row?.records ?? 0, bytes: row?.bytes ?? 0 };
+}
+
+/** Keep the loss accounting with the deletions it belongs to. */
+function rememberDrop(outbox: Database, dropped: ReportVolume): void {
+  outbox
+    .query(
+      "INSERT OR REPLACE INTO report_pending_drop (id, records, bytes) VALUES (1, ?, ?)",
+    )
+    .run(dropped.records, dropped.bytes);
+}
+
+/** Clear the loss accounting a tick receipt has recorded. */
+export function clearPendingDrop(outbox: Database): void {
+  outbox.query("DELETE FROM report_pending_drop WHERE id = 1").run();
 }
 
 /**
  * Drop receipts until the outbox's live pages fit in `limit` bytes, in the
  * order the module states. Returns the receipts dropped before the hub
- * acknowledged them, and their bytes.
+ * acknowledged them, their bytes, and any loss an earlier drain recorded
+ * nowhere but the outbox — plus the bytes still over the bound when every
+ * eligible receipt was dropped.
  */
 export function boundOutbox(
   outbox: Database,
   acknowledgement: number,
   limit = OUTBOX_BYTES,
-): ReportVolume {
-  const dropped = { records: 0, bytes: 0 };
-  let excess = outboxBytes(outbox) - limit;
-  if (excess <= 0) return dropped;
+): BoundOutbox {
+  const dropped = pendingDrop(outbox);
+  if (outboxBytes(outbox) <= limit) return { dropped };
   inTransaction(outbox, () => {
+    let under = false;
     for (const tier of TIERS) {
       const drop = outbox.query(tier.drop);
-      for (const row of oldest(outbox, tier, acknowledgement, excess)) {
+      for (const row of oldest(outbox, tier, acknowledgement)) {
+        // Deleting a small receipt can free no whole page, and the rejection
+        // markers take space as well: only the live pages say when the
+        // outbox fits, so they are read again before every receipt the loop
+        // would drop.
+        if (outboxBytes(outbox) <= limit) {
+          under = true;
+          break;
+        }
         drop.run(row.rowid);
         rejectReceipt(outbox, row.key, row.observedAt);
-        excess -= row.bytes;
         if (tier.unsent) {
           dropped.records++;
           dropped.bytes += row.bytes;
         }
       }
+      if (under) break;
     }
+    rememberDrop(outbox, dropped);
   });
-  return dropped;
+  const over = outboxBytes(outbox) - limit;
+  return over > 0 ? { dropped, over } : { dropped };
 }

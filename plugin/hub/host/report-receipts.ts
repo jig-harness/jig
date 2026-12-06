@@ -49,6 +49,18 @@ CREATE TABLE report_rejected_receipts (
   observed_at INTEGER NOT NULL
 );`;
 
+/**
+ * The outbox migration that keeps the byte bound's loss accounting: receipts
+ * dropped unsent stay counted here from the deletion until a tick receipt
+ * has recorded them (`report-bound.ts`), so a drain stopped between the two
+ * still reports the loss.
+ */
+export const PENDING_DROP_MIGRATION = `CREATE TABLE report_pending_drop (
+  id INTEGER PRIMARY KEY CHECK (id = 1),
+  records INTEGER NOT NULL,
+  bytes INTEGER NOT NULL
+);`;
+
 /** Whether a receipt file's run id is staged (numbered or waiting). */
 export function receiptStaged(outbox: Database, runId: string): boolean {
   return (
