@@ -404,6 +404,23 @@ changes are marked **Breaking** and say what a consumer changes.
 - M0's skill-invocation fallback gate recognizes generated-file exemption banners
   within the first 5 lines after a leading frontmatter block of any length.
 
+## [0.370.1] - 2026-12-06
+
+### Fixed
+
+- Applied webhook bodies free admission capacity as soon as the hub applies them. Pending body bytes appear alongside the webhook counters.
+- The hub limits marked reads per partition and resumes from a saved position when a burst uses its job time budget.
+- The hub preserves GitHub's full delivery IDs when requesting redelivery, including IDs larger than JavaScript can represent exactly as numbers.
+- The hub keeps each host read within 1 MiB. The dispatcher requests deferred pull requests in another page and reads individually oversized pull requests on the forge.
+- Hub administrative commands identify the hub user by numeric user ID, so
+  they work in the hub image with `USER` unset. For hubs run outside Jig's
+  installer, `jig doctor hub` explains which installation checks it skips
+  and still checks the hub's settings, interfaces and webhooks.
+- Give headless OpenCode passes a tool permission policy that can run without
+  interactive approval. If OpenCode still cancels a request for input, the
+  drive reports the tool, account and work left in its checkout, and can
+  resume through rearm.
+
 ## [0.370.0] - 2026-12-05
 
 ### Added
@@ -13171,7 +13188,8 @@ warns.**
 - First packaged release of the `resolve-review-comments` skill, installed per
   worktree from a pinned release.
 
-[Unreleased]: https://github.com/jig-harness/jig/compare/v0.370.0...HEAD
+[Unreleased]: https://github.com/jig-harness/jig/compare/v0.370.1...HEAD
+[0.370.1]: https://github.com/jig-harness/jig/compare/v0.370.0...v0.370.1
 [0.370.0]: https://github.com/jig-harness/jig/compare/v0.369.2...v0.370.0
 [0.369.2]: https://github.com/jig-harness/jig/compare/v0.369.1...v0.369.2
 [0.369.1]: https://github.com/jig-harness/jig/compare/v0.369.0...v0.369.1
