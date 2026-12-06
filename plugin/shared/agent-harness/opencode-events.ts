@@ -45,6 +45,11 @@ type Event = Record<string, unknown>;
 /** An OpenCode session id. */
 const SESSION = /^ses_[A-Za-z0-9]{8,64}$/;
 
+/** Whether `value` has the shape of an OpenCode session id. */
+export function isOpenCodeSession(value: string): boolean {
+  return SESSION.test(value);
+}
+
 function mapping(value: unknown): Event | null {
   return typeof value === "object" && value !== null && !Array.isArray(value)
     ? (value as Event)

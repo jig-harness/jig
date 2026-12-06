@@ -46,9 +46,10 @@
  *
  * Its sessions and saved logins live in one SQLite database under the data
  * directory (`opencode.db`), as rows no file is named after: a launch's end
- * removes only the entries that carry its session ids (snapshots, stored
- * diffs), and the database, with every session's content, goes at the idle
- * sweep of the account. Environment-variable credentials are canonical in
+ * removes the entries that carry its session ids (snapshots, stored diffs)
+ * and deletes its sessions' rows with OpenCode's own command
+ * (`sessionRemoval`), and the whole database goes at the idle sweep of the
+ * account. Environment-variable credentials are canonical in
  * OpenCode 2.x; `auth.json` is kept only as a legacy pre-migration fallback.
  * No transcript file per session exists, so `transcript` finds none and a
  * pass's cost is read from what it printed, where a caller holds it.
@@ -61,6 +62,7 @@ import { swallow } from "../errors.ts";
 import { attempt } from "../outcome.ts";
 import { resolved, tokenFingerprint, unresolved } from "./account-identity.ts";
 import {
+  isOpenCodeSession,
   openCodeSessionIn,
   openCodePermissionRequestScanner,
   openCodeStop,
@@ -218,6 +220,25 @@ function hostAnchors(host: HostEnvironment): Record<string, string> {
 }
 
 /**
+ * Git's default ignore and attributes files, which Git reads beneath
+ * `$XDG_CONFIG_HOME/git` when `core.excludesFile` and `core.attributesFile`
+ * name none: copied from the host's XDG configuration directory into the
+ * account's, so the pass's Git honours them without the launch exposing the
+ * rest of the host's XDG configuration or overriding a host that names its
+ * own files.
+ */
+function hostFiles(host: HostEnvironment): Record<string, string> {
+  const config = hostXdg(host, "XDG_CONFIG_HOME");
+  return Object.fromEntries(
+    ["ignore", "attributes"].map((name) => [
+      join("config", "git", name),
+      join(config, "git", name),
+    ]),
+  );
+}
+
+/**
+ * The variables a launch on `configDir` sets.
  * Bootstrap processes get the account name and host anchors. The OpenCode
  * stage also gets the account-scoped XDG directories and prompt isolation.
  * In OpenCode 2.x that flag skips all `CLAUDE.md` files (including repository
@@ -550,6 +571,12 @@ const environment: HarnessEnvironment = {
   headlessVariables,
   providerPinFiles,
   skillsDirectory: "config/opencode/skills",
+  hostFiles,
+  // A private server, never the host's background service, deletes the session and its child sessions.
+  sessionRemoval: (session) =>
+    isOpenCodeSession(session)
+      ? ["opencode", "session", "delete", "--standalone", session]
+      : null,
   credentialVariables: CREDENTIALS,
   isSessionMarker,
   sessionMarkers: () => ({ OPENCODE: "1" }),

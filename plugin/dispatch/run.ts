@@ -198,6 +198,7 @@ import {
   settleProviderEnd,
 } from "./lib/provider-pass-end.ts";
 import { giveBackLaunch } from "./lib/provider-spend.ts";
+import { claimSessionRemoval } from "./lib/provider-transcripts.ts";
 import { type StartupFailure, startupWall } from "./lib/session-startup.ts";
 import { settleUnreported } from "./lib/end-report.ts";
 import { runStewardStage, uncertainRuns } from "./lib/steward-stage.ts";
@@ -785,6 +786,9 @@ async function publishEnd(
     isDrive(record) && record.provider !== undefined
       ? readDriverReport(driverReportFile(id), id)
       : null;
+  // Marked before the exit frees the account's slot, so no tick's idle sweep
+  // can reach the database between the exit and the removal.
+  const releaseRemoval = claimSessionRemoval(record);
   const refusal = settleProviderEnd(record, ran, {
     driveRefusalRecorded: wall.refused && wall.parked,
     drivePassesCompleted:
@@ -797,7 +801,7 @@ async function publishEnd(
     !refusal.parked || (!wall.parked && !refusal.refused),
     wall.refused || refusal.refused,
   );
-  removeProviderSessions(record, ran);
+  removeProviderSessions(record, ran, undefined, releaseRemoval);
   await endSharedClaim(id);
   await labelFollowupRun(id);
   printKeptReport(id);
