@@ -18,6 +18,7 @@ import { Database } from "bun:sqlite";
 import { delimiter, dirname, join } from "node:path";
 import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts";
 import { writeFakeProgram } from "../../../lib/test-helpers/fake-program.ts";
+import { openCodeUsageCollector } from "../../shared/agent-harness/opencode-events.ts";
 import { withAccountDirectory } from "../../shared/agent-harness/index.ts";
 import {
   OPENCODE_CONFIG_CONTENT,
@@ -52,7 +53,14 @@ import { stampProvider } from "../lib/provider-launch.ts";
 import { stageCommand } from "../run.ts";
 import { record } from "./line-fixtures.ts";
 import { processEnvironment } from "../lib/runtime/process-environment.ts";
+import { closeLaunch, holdCredential } from "../lib/provider-held.ts";
+import {
+  readOpenCodeDiagnostic,
+  writeOpenCodeDiagnostic,
+} from "../lib/opencode-diagnostic.ts";
+import { pruneTranscriptCopies, runDir } from "../lib/transcript-copy.ts";
 import { closeStateDb } from "../lib/state.ts";
+import { causeMembers, unreportedRuns } from "../lib/steward-causes.ts";
 
 const roots: string[] = [];
 afterEach(() => {
@@ -643,6 +651,124 @@ describe("an OpenCode account's directory", () => {
     for (const path of WARM)
       expect(existsSync(join(configDir, path))).toBe(true);
   });
+  it("keeps a redacted diagnostic through the idle sweep and removes it at receipt expiry", async () => {
+    const root = temp();
+    const configDir = join(root, "acct");
+    expect(claimAccountDirectory(configDir)).toBe(true);
+    place(configDir, SHARED);
+    const eu = account(MELIOUS, configDir);
+    const provider = providerLaunchOf(eu);
+    if (provider === undefined) throw new Error("not a provider account");
+    const at = new Date().toISOString();
+    const ended = record(
+      {
+        action: "pickup",
+        configDir,
+        endedAt: at,
+        item: "#123",
+        pr: null,
+        provider,
+        token: "opaque-launch-token",
+        vendor: "opencode",
+      },
+      { kind: "ended", exit: { at, code: 1, signal: null }, process: null },
+    );
+    const launch = ended.record;
+    const credential = "opaque-fixture-credential";
+    const bearer = "fixture_bearer_0123456789";
+    const collector = openCodeUsageCollector();
+    const emit = (event: object) =>
+      collector.write(`${JSON.stringify({ sessionID: SESSION, ...event })}\n`);
+    emit({ type: "text", part: { text: "private prompt content" } });
+    emit({ type: "tool_use", part: { output: "private tool output" } });
+    const tokens = {
+      input: 5,
+      cache: { read: 8, write: 2 },
+      output: 3,
+      reasoning: 1,
+    };
+    for (let step = 0; step < 2; step++)
+      emit({ type: "step_finish", part: { tokens, cost: 0.125 } });
+    emit({
+      type: "error",
+      error: {
+        type: "provider.rate-limit",
+        status: 429,
+        message: `provider denied ${credential}, Bearer ${bearer}`,
+        response: { body: "private response body" },
+      },
+    });
+    collector.finish();
+
+    holdCredential(launch.id, credential);
+    try {
+      writeOpenCodeDiagnostic(
+        launch,
+        {
+          code: 1,
+          signal: null,
+          model: "melious/example-model",
+          refusal: collector.refusal(),
+        },
+        collector.diagnostic(),
+        root,
+      );
+    } finally {
+      closeLaunch();
+    }
+
+    expect(await sweepProviderTranscripts([eu], root)).toEqual(["eu"]);
+    for (const path of SHARED)
+      expect(existsSync(join(configDir, path))).toBe(false);
+
+    const artifact = join(runDir(root, launch.id), "opencode-diagnostic.json");
+    const text = readFileSync(artifact, "utf8");
+    for (const excluded of [
+      credential,
+      bearer,
+      "private prompt content",
+      "private tool output",
+      "private response body",
+    ])
+      expect(text).not.toContain(excluded);
+    const diagnostic = readOpenCodeDiagnostic(launch.id, root);
+    expect(diagnostic).toMatchObject({
+      sessionID: SESSION,
+      provider: "melious",
+      model: "melious/example-model",
+      steps: 2,
+      tokens: {
+        input: 10,
+        cache: { read: 16, write: 4 },
+        output: 6,
+        reasoning: 2,
+      },
+      costUsd: 0.25,
+      code: 1,
+      signal: null,
+      stop: "rate-limited",
+      error: {
+        name: "provider.rate-limit",
+        message: expect.stringMatching(
+          /provider denied <redacted>.*<redacted>/,
+        ),
+      },
+    });
+
+    const members = causeMembers([ended], launch.repo, new Set(), root);
+    expect(unreportedRuns([ended], members, root)).toMatchObject([
+      { excerpt: { untrusted: true, diagnostic } },
+    ]);
+
+    const day = 86_400_000;
+    const now = Date.now();
+    expect(pruneTranscriptCopies(now + 29 * day, 30, root)).toEqual([]);
+    expect(pruneTranscriptCopies(now + 30 * day, 30, root)).toEqual([
+      launch.id,
+    ]);
+    expect(existsSync(artifact)).toBe(false);
+  });
+
   it("deletes a launch's own rows from the account's database at its end, in the account's environment and without its key", () => {
     const root = temp();
     const configDir = join(root, "acct");
