@@ -181,6 +181,7 @@ export function liveHolder(stateDir: string, name: string): Claim | null {
  */
 export function liveHolderIn(
   db: Database,
+  stateDir: string,
   clone: string,
   name: string,
 ): Claim | null {
@@ -189,7 +190,21 @@ export function liveHolderIn(
     .get(clone, name) as LockRow | null;
   if (row === null) return null;
   const claim = claimOf(row);
-  return claimAlive(claim) || claim.pendingPassReason !== null ? claim : null;
+  const fallback = fallbackPendingPass({ stateDir, nonce: row.token });
+  if (
+    fallback === null &&
+    !claimAlive(claim) &&
+    claim.pendingPassReason === null
+  )
+    return null;
+  if (claim.pendingPassReason !== null || fallback === null) return claim;
+  return {
+    ...claim,
+    pendingPassReason:
+      fallback === "unreadable"
+        ? "the fallback retained pass identity is unreadable"
+        : fallback.reason,
+  };
 }
 
 /** Take the lock over `seen` (or a free slot); whether this process now holds it. */
@@ -271,7 +286,10 @@ export async function acquireAfterPendingPass(
   pr: string,
 ): Promise<void> {
   const row = readLockRow(driveDb(lock.stateDir), lock.name);
-  const fallback = row === null ? null : fallbackPendingPass(lock);
+  const fallback =
+    row === null
+      ? null
+      : fallbackPendingPass({ stateDir: lock.stateDir, nonce: row.token });
   if (row === null || (pendingPassOf(row) === null && fallback === null))
     return acquire(lock, pr);
   const claim = claimOf(row);
@@ -298,7 +316,10 @@ export function acquireObservedLock(
   const row = readLockRow(driveDb(lock.stateDir), lock.name);
   return (
     (row?.token ?? null) === expectedNonce &&
-    (row === null || pendingPassOf(row) === null) &&
+    (row === null ||
+      (pendingPassOf(row) === null &&
+        fallbackPendingPass({ stateDir: lock.stateDir, nonce: row.token }) ===
+          null)) &&
     takeLock(lock, row)
   );
 }

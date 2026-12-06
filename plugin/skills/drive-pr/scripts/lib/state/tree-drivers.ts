@@ -55,7 +55,12 @@ export function treeDrivers(tree: HeldTree): string[] | { unreadable: string } {
     const clone = basename(stateDir);
     const treeKey = worktreePathKey(tree.path);
     const reasons: string[] = [];
-    const driver = liveHolderIn(db, clone, lockNameOfTreeKey(treeKey));
+    const driver = liveHolderIn(
+      db,
+      stateDir,
+      clone,
+      lockNameOfTreeKey(treeKey),
+    );
     if (driver !== null) {
       const pr = driver.diag ? ` of PR #${driver.diag.pr}` : "";
       reasons.push(
