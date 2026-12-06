@@ -110,6 +110,8 @@ export async function restartAfterPendingTasks(
   pgid: number | undefined,
   start: number | undefined,
   ancestors?: number[],
+  cgroup?: string,
+  cgroupNamespace?: string,
 ): Promise<number | "continue" | null> {
   if (process.platform === "win32") return null;
   const pass = {
@@ -117,6 +119,8 @@ export async function restartAfterPendingTasks(
     pgid,
     start: start ?? passStartLowerBound(),
     ...(ancestors === undefined ? {} : { ancestors }),
+    ...(cgroup === undefined ? {} : { cgroup }),
+    ...(cgroupNamespace === undefined ? {} : { cgroupNamespace }),
   };
   // A process on its way out (a helper closing after its input ended) is
   // given the driver's kill grace before it counts as left running.

@@ -9,6 +9,7 @@ import {
   existsSync,
   mkdirSync,
   readFileSync,
+  readlinkSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
@@ -122,6 +123,7 @@ function writeProcStat(
 function unreadableProc(name: string, start: number, parent = 1): string {
   const root = join(tmpRoot, `${name}-proc`);
   writeProcStat(join(root, "self"), "self", 1);
+  writeFileSync(join(root, "self", "cgroup"), "0::/pass\n");
   const candidate = join(root, String(UNREADABLE_PID));
   writeProcStat(candidate, String(UNREADABLE_PID), start, parent);
   writeFileSync(join(candidate, "cmdline"), "/bin/confined-helper\0arg\0");
@@ -133,6 +135,36 @@ function unreadableProc(name: string, start: number, parent = 1): string {
   else writeFileSync(environ, "", { mode: 0 });
   expect(() => readFileSync(environ)).toThrow(/EACCES|EPERM|EISDIR/);
   return root;
+}
+
+/** A young service branch below an ancestor shared with the driver. */
+function serviceBranch(root: string, token: string): void {
+  const service = UNREADABLE_PID - 2;
+  const helper = UNREADABLE_PID - 1;
+  const shared = process.pid;
+  writeProcStat(join(root, String(shared)), String(shared), 1);
+  writeProcStat(
+    join(root, String(service)),
+    String(service),
+    Number.MAX_SAFE_INTEGER - 2,
+    shared,
+  );
+  writeFileSync(join(root, String(service), "environ"), token);
+  writeProcStat(
+    join(root, String(helper)),
+    String(helper),
+    Number.MAX_SAFE_INTEGER - 1,
+    service,
+  );
+  const environ = join(root, String(helper), "environ");
+  if (process.getuid?.() === 0) mkdirSync(environ);
+  else writeFileSync(environ, "", { mode: 0 });
+  writeProcStat(
+    join(root, String(UNREADABLE_PID)),
+    String(UNREADABLE_PID),
+    Number.MAX_SAFE_INTEGER,
+    helper,
+  );
 }
 
 /** Whether the background `sleep` of run `run` is gone. */
@@ -196,6 +228,112 @@ describe("a successful pass that left a background task running", () => {
       );
       expectSpawnExit({ ...r, stdout: null }, 6);
       expect(r.stderr).not.toContain("possible pass processes");
+    },
+    120_000,
+  );
+
+  for (const scenario of [
+    "clear",
+    "token",
+    "empty",
+    "identity",
+    "same-cgroup",
+    "missing-cgroup",
+    "nested-cgroup",
+    "malformed-cgroup",
+    "different-namespace",
+  ])
+    it.skipIf(process.platform !== "linux")(
+      `checks a young service branch: ${scenario}`,
+      async () => {
+        const name = `service-branch-${scenario}`;
+        const root = unreadableProc(name, Number.MAX_SAFE_INTEGER);
+        serviceBranch(
+          root,
+          scenario === "token"
+            ? "JIG_DRIVE_PASS_TOKEN=fixture\0"
+            : scenario === "empty"
+              ? ""
+              : "OTHER=value\0",
+        );
+        for (const pid of [
+          UNREADABLE_PID,
+          UNREADABLE_PID - 1,
+          UNREADABLE_PID - 2,
+        ]) {
+          if (scenario !== "missing-cgroup")
+            writeFileSync(
+              join(root, String(pid), "cgroup"),
+              `0::/${scenario === "same-cgroup" ? "pass" : scenario === "nested-cgroup" ? "pass/service" : "service"}\n`,
+            );
+        }
+        const script = join(tmpRoot, `${name}.ts`);
+        const scanner = pathToFileURL(
+          join(SCRIPTS, "lib/driver/pass-processes.ts"),
+        ).href;
+        writeFileSync(
+          script,
+          `import { pendingTasks } from ${JSON.stringify(scanner)}; console.log(JSON.stringify(await pendingTasks({ token: "fixture", pgid: ${scenario === "identity" ? UNREADABLE_PID - 2 : 42}, start: 2, cgroup: ${JSON.stringify(scenario === "malformed-cgroup" ? "invalid" : "/pass")}, cgroupNamespace: ${JSON.stringify(scenario === "different-namespace" ? "cgroup:[0]" : readlinkSync("/proc/self/ns/cgroup"))}, ancestors: [${process.pid}] })));`,
+        );
+        const probe = Bun.spawnSync([process.execPath, script], {
+          env: { ...process.env, DRIVE_PR_PROC_ROOT: root },
+          stdout: "pipe",
+          stderr: "pipe",
+          timeout: 10_000,
+        });
+        expectSpawnExit(probe, 0);
+        const result = JSON.parse(probe.stdout.toString());
+        expect(result.unknown).toContain(`pid ${UNREADABLE_PID}`);
+      },
+    );
+
+  it.skipIf(process.platform !== "linux")(
+    "retains a pass while an unreadable service shares its ancestry",
+    async () => {
+      const name = "retained-service-branch";
+      const root = unreadableProc(
+        name,
+        Number.MAX_SAFE_INTEGER,
+        UNREADABLE_PID - 1,
+      );
+      const script = passScript(name, 0, false);
+      const tree = trackedTree(name);
+      const { dir, stateDir } = writeFixture(work, tree);
+      const args = [
+        "--no-head-sync",
+        "--max-rounds",
+        "2",
+        "--",
+        process.execPath,
+        script,
+      ];
+      const settings = {
+        env: { DRIVE_PR_PROC_ROOT: root, DRIVE_PR_LEDGER: "on" },
+      };
+      const stopped = await runDriveIn(dir, stateDir, args, tree, settings);
+      expectSpawnExit({ ...stopped, stdout: null }, 1);
+      expect(stopped.stderr).toContain("NOT releasing this drive's locks");
+      expect(stopped.stderr).toContain("confined-helper");
+      serviceBranch(root, "OTHER=value\0");
+      for (const pid of [
+        UNREADABLE_PID,
+        UNREADABLE_PID - 1,
+        UNREADABLE_PID - 2,
+      ])
+        writeFileSync(
+          join(root, String(pid), "cgroup"),
+          "0::/fixture-service\n",
+        );
+      const rearmed = await runDriveIn(
+        dir,
+        stateDir,
+        ["--take-over", ...args],
+        tree,
+        settings,
+      );
+      expectSpawnExit({ ...rearmed, stdout: null }, 11);
+      expect(rearmed.stderr).toContain("possible pass processes");
+      expect(existsSync(join(root, String(UNREADABLE_PID), "stat"))).toBe(true);
     },
     120_000,
   );

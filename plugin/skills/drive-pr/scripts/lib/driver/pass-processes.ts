@@ -1,6 +1,6 @@
 /** Inspect and, when positively identified, stop processes left by a review pass. */
 import { randomUUID } from "node:crypto";
-import { readdirSync, readFileSync, statSync } from "node:fs";
+import { readdirSync, readFileSync, readlinkSync, statSync } from "node:fs";
 import { basename } from "node:path";
 
 import { errnoCode, swallow } from "../../../../../shared/errors.ts";
@@ -8,6 +8,7 @@ import { processTable } from "../../../../../shared/process-table.ts";
 import { currentMs } from "../../../../../shared/time.ts";
 import { KILL_ESCALATE_MS } from "./../proc.ts";
 import {
+  cgroupOf,
   comparableTicks,
   procFile,
   rootedOutsidePass,
@@ -46,6 +47,8 @@ export interface PendingPass {
   /** Linux creation time in clock ticks since boot. */
   start: number | undefined;
   ancestors?: number[];
+  cgroup?: string;
+  cgroupNamespace?: string;
 }
 
 /**
@@ -78,6 +81,24 @@ function startTicks(dir: string): number | undefined {
 export function pendingPassStart(pid: number | undefined): number | undefined {
   if (process.platform !== "linux" || pid === undefined) return undefined;
   return startTicks(`/proc/${pid}`);
+}
+
+/** The namespace determines how unified cgroup paths are rendered. */
+export function currentCgroupNamespace(): string | undefined {
+  if (process.platform !== "linux") return undefined;
+  try {
+    return readlinkSync("/proc/self/ns/cgroup");
+  } catch (error) {
+    swallow(error, "the current Linux cgroup namespace could not be read");
+    return undefined;
+  }
+}
+
+/** Capture the birth cgroup inherited by the next fork. */
+export function pendingPassCgroup(): string | undefined {
+  return process.platform === "linux"
+    ? cgroupOf(`${procRoot()}/self`)
+    : undefined;
 }
 
 /** The driver predates the pass, even when the pass exited before its PID was read. */
@@ -117,6 +138,7 @@ function carries(
   pgid: number | undefined,
   passStart: number | undefined,
   ancestors: number[] | undefined,
+  cgroup: string | undefined,
 ): Carried {
   const stat = candidateStat(dir);
   if (stat === null) return { kind: "no" };
@@ -134,7 +156,13 @@ function carries(
       !(
         passStart !== undefined &&
         ancestors !== undefined &&
-        rootedOutsidePass(procRoot(), dir, stat, passStart, ancestors)
+        rootedOutsidePass(procRoot(), dir, stat, {
+          start: passStart,
+          ancestors,
+          entry,
+          pgid,
+          cgroup,
+        })
       )
       ? { kind: "unknown", reason: `environ read failed (${environ.code})` }
       : { kind: "no" };
@@ -196,6 +224,8 @@ function pendingTasksLinux({
   pgid,
   start,
   ancestors,
+  cgroup,
+  cgroupNamespace,
 }: PendingPass): { tasks: PendingTask[]; uninspected: string[] } | null {
   let entries: string[];
   try {
@@ -204,6 +234,11 @@ function pendingTasksLinux({
     swallow(err, "the process list could not be read from /proc");
     return null;
   }
+  const comparableCgroup =
+    cgroupNamespace !== undefined &&
+    cgroupNamespace === currentCgroupNamespace()
+      ? cgroup
+      : undefined;
   const entry = token === "" ? null : `${PASS_TOKEN_VARIABLE}=${token}`;
   const tasks: PendingTask[] = [];
   const uninspected: string[] = [];
@@ -211,7 +246,7 @@ function pendingTasksLinux({
     const pid = /^[0-9]+$/.test(name) ? Number.parseInt(name, 10) : null;
     if (pid === null || pid === process.pid) continue;
     const dir = `${procRoot()}/${name}`;
-    const found = carries(dir, entry, pgid, start, ancestors);
+    const found = carries(dir, entry, pgid, start, ancestors, comparableCgroup);
     if (found.kind === "yes")
       tasks.push({
         pid,
