@@ -490,6 +490,16 @@ export const MACHINE: RecordKind[] = [
       "A tick receipt's scoped body waiting for a replication revision. The newest waiting receipts are numbered once every numbered record is acknowledged, and a receipt older than the hub's receipt retention is dropped unsent.",
   },
   {
+    name: "hub-host-report-rejected-receipt",
+    medium: "machine",
+    owner: "hub/host/report-receipts.ts",
+    at: `${DISPATCH_DIR}hub-report.sqlite`,
+    table: "report_rejected_receipts",
+    version: 3,
+    meaning:
+      "The run id of a tick receipt file too large for any report page, so the same unchanged file is not read and rejected again; dropped with the receipt retention.",
+  },
+  {
     name: "hub-host-report-observation",
     medium: "machine",
     owner: "hub/host/report.ts",

@@ -192,17 +192,18 @@ async function doctor({ job }: DoctorContext): Promise<DoctorCheck[]> {
       },
       local,
     ];
-  return [file, orcaCheck(job), ...(await tickHealthChecks()), local];
+  return [file, orcaCheck(job), ...(await tickHealthChecks(path)), local];
 }
 
-async function tickHealthChecks(): Promise<DoctorCheck[]> {
+async function tickHealthChecks(machinePath: string): Promise<DoctorCheck[]> {
+  const machine = readMachineConfig(machinePath);
   return [
     keylessCheck({ nowMs: currentMs() }),
     await wakeDoctorCheck(),
     hubReportCheck(
       stateRoot(),
       currentMs(),
-      readableMachine()?.hub !== undefined,
+      machine.ok && machine.value?.hub !== undefined,
     ),
   ];
 }

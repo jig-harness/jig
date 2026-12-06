@@ -318,3 +318,37 @@ test("a waiting receipt too large for any page is dropped, and older receipts ar
   expect(sent.ok ? null : sent.failure.code).toBe("oversized-report-record");
   expect(keys(path, "SELECT key FROM report_receipts")).toEqual([]);
 });
+
+test("an unacknowledged receipt older than the general retention is still counted as expired", async () => {
+  const path = root();
+  const now = currentMs();
+  await reportHostTick(path, hello, async () => null);
+  const db = new Database(join(path, "hub-report.sqlite"));
+  db.query(`INSERT INTO report_records
+    (repository, kind, key, generation, revision, body, observed_at)
+    VALUES (?, 'receipt', 'ancient', 0, 1000, '{}', ?)`).run(
+    REPO,
+    now - 31 * DAY_MS,
+  );
+  db.close();
+  let counts: HubReportCounts | undefined;
+  await reportHostTick(
+    path,
+    hello,
+    async () => null,
+    (c) => {
+      counts = c;
+    },
+  );
+  expect(counts?.expired).toBe(1);
+});
+
+test("a receipt oversized for a page is reported once even when the hub defers", async () => {
+  const path = root();
+  receipt(path, currentMs() - 60_000, "x".repeat(REPORT_BYTES + 1000));
+  const first = await reportHostTick(path, hello, async () => null);
+  expect(first.ok ? null : first.failure.code).toBe("oversized-report-record");
+  // The rejected file is not read and rejected again on later ticks.
+  const second = await reportHostTick(path, hello, async () => null);
+  expect(second.ok).toBe(true);
+});

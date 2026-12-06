@@ -6,7 +6,7 @@
  */
 import type { Database } from "bun:sqlite";
 import { AsyncLocalStorage } from "node:async_hooks";
-import { existsSync } from "node:fs";
+import { existsSync, statSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import type { LineSnapshot } from "../../dispatch/lib/dashboard-contract.ts";
 import { readLine } from "../../dispatch/lib/line-store.ts";
@@ -51,7 +51,10 @@ import {
   numberWaitingReceipts,
   returnUnacknowledgedReceipts,
   stageReceipt,
-  stagedReceiptKeys,
+  RECEIPT_LOOKUP_MIGRATION,
+  receiptRejected,
+  receiptStaged,
+  rejectReceipt,
   WAITING_RECEIPTS_MIGRATION,
   waitingRecords,
 } from "./report-receipts.ts";
@@ -122,6 +125,7 @@ function reportDb(root: string): Outcome<Database, OpenCode> {
       );`,
       },
       { additive: true, sql: WAITING_RECEIPTS_MIGRATION },
+      { additive: true, sql: RECEIPT_LOOKUP_MIGRATION },
     ],
   });
 }
@@ -272,13 +276,25 @@ function* launchRecords(db: Database, scope: string): Iterable<SourceRecord> {
     };
 }
 
+/** How long a receipt file may still change: the tick that wrote it amends it while it reviews progress. */
+const RECEIPT_SETTLE_MS = 15 * 60_000;
+
+/** A file's modification time, or now when it cannot be read, so it is read again. */
+function fileMtimeMs(path: string): number {
+  try {
+    return statSync(path).mtimeMs;
+  } catch {
+    return Number.POSITIVE_INFINITY;
+  }
+}
+
 function* observedRecords(
   db: Database,
   root: string,
   scope: string,
   cutoff: number,
   receiptCutoff: number,
-  knownReceipts: ReadonlySet<string>,
+  skipReceipt: (runId: string, path: string) => boolean,
 ): Iterable<SourceRecord> {
   const line = readLine(root);
   if (!line.ok) swallow(line.failure.cause, line.failure.reason);
@@ -294,7 +310,7 @@ function* observedRecords(
     if (
       basename(dirname(path)) < oldest.slice(0, 10) ||
       runId < oldestRun ||
-      knownReceipts.has(runId)
+      skipReceipt(runId, path)
     )
       continue;
     const receipt = readReceipt(path);
@@ -498,9 +514,12 @@ function trimOutbox(outbox: Database, trim: Trim): number {
   if (!trim.sameIncarnation) {
     outbox.run("DELETE FROM report_records");
     outbox.run("DELETE FROM report_receipts");
+    outbox.run("DELETE FROM report_rejected_receipts");
   }
   outbox
-    .query("DELETE FROM report_records WHERE observed_at < ?")
+    .query(
+      "DELETE FROM report_records WHERE observed_at < ? AND kind <> 'receipt'",
+    )
     .run(trim.cutoff);
   // Only a narrower scope leaves records of another repository behind.
   if (trim.scopeChanged)
@@ -552,10 +571,15 @@ function stageReports(
       scope,
       acknowledgement,
     });
-    const knownReceipts =
-      sameIncarnation && previous.scope === scope
-        ? stagedReceiptKeys(outbox)
-        : new Set<string>();
+    const reuse = sameIncarnation && previous.scope === scope;
+    // A receipt file is final once the tick that wrote it has settled: a
+    // file written or amended since then is read again, and the outbox
+    // keeps the body it already holds when nothing changed.
+    const settled = now - RECEIPT_SETTLE_MS;
+    const skipReceipt = (runId: string, path: string): boolean =>
+      reuse &&
+      (receiptRejected(outbox, runId) ||
+        (receiptStaged(outbox, runId) && fileMtimeMs(path) < settled));
     const put = outbox.query(`INSERT INTO report_records
       (repository, kind, key, generation, revision, body, observed_at)
       VALUES (?, ?, ?, ?, ?, ?, ?)
@@ -595,6 +619,7 @@ function stageReports(
       if (Buffer.byteLength(singleton) > MAX_BYTES) {
         oversized = true;
         remove.run(repository, kind, key, observedAt);
+        if (kind === "receipt") rejectReceipt(outbox, key, observedAt);
         return;
       }
       const json = JSON.stringify(body);
@@ -625,7 +650,7 @@ function stageReports(
       scope,
       cutoff,
       receiptCutoff,
-      knownReceipts,
+      skipReceipt,
     ))
       remember(record);
     for (const record of storedObservations(
@@ -681,17 +706,30 @@ function pageAfter(
   const rows = outbox.query<StoredRecord, [number, number]>(`SELECT
     repository, kind, key, generation, revision, body
     FROM report_records WHERE revision > ? ORDER BY revision LIMIT ?`);
-  for (const row of rows.iterate(checkpoint, MAX_RECORDS)) {
-    const record = { ...row, body: JSON.parse(row.body) };
-    const size = Buffer.byteLength(JSON.stringify(record));
-    if (empty + size > MAX_BYTES) {
-      oversized = true;
-      continue;
+  // A scan that met only records too large for a page continues past them,
+  // so valid records behind them are not mistaken for an empty queue.
+  let from = checkpoint;
+  for (;;) {
+    let scanned = 0;
+    let full = true;
+    for (const row of rows.iterate(from, MAX_RECORDS)) {
+      scanned++;
+      from = row.revision;
+      const record = { ...row, body: JSON.parse(row.body) };
+      const size = Buffer.byteLength(JSON.stringify(record));
+      if (empty + size > MAX_BYTES) {
+        oversized = true;
+        continue;
+      }
+      bytes += size + (records.length > 0 ? 1 : 0);
+      if (bytes > MAX_BYTES) {
+        full = false;
+        break;
+      }
+      records.push(record);
+      bodyBytes += Buffer.byteLength(row.body);
     }
-    bytes += size + (records.length > 0 ? 1 : 0);
-    if (bytes > MAX_BYTES) break;
-    records.push(record);
-    bodyBytes += Buffer.byteLength(row.body);
+    if (records.length > 0 || !full || scanned < MAX_RECORDS) break;
   }
   return { page: { incarnation, records }, bodyBytes, oversized };
 }
@@ -769,13 +807,20 @@ export async function reportHostTick(
           reclaimFreedSpace(outbox);
           return result;
         };
+        const done = (): Outcome<void, ReportFailure> =>
+          oversized
+            ? failed(
+                "oversized-report-record",
+                "a local record exceeds the hub's report byte limit",
+              )
+            : ok(undefined);
         for (let count = 0; count < MAX_PAGES; count++) {
           const read = nextPage(outbox, incarnation, checkpoint);
           oversized ||= read.oversized;
           const last = read.page.records.at(-1);
           if (last === undefined) break;
           const answer = await call(read.page);
-          if (answer === null) return settle(ok(undefined));
+          if (answer === null) return settle(done());
           if (answer.acknowledgement !== last.revision)
             return settle(
               failed(
@@ -790,14 +835,7 @@ export async function reportHostTick(
           acknowledged.records += read.page.records.length;
           acknowledged.bytes += read.bodyBytes;
         }
-        return settle(
-          oversized
-            ? failed(
-                "oversized-report-record",
-                "a local record exceeds the hub's report byte limit",
-              )
-            : ok(undefined),
-        );
+        return settle(done());
       },
       { root, name: "hub-report", waitMs: 0 },
     );

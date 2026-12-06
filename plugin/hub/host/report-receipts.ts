@@ -37,6 +37,52 @@ CREATE INDEX report_records_observed ON report_records (observed_at);
 CREATE INDEX report_records_waiting ON report_records (revision, observed_at);`;
 
 /**
+ * The outbox migration that indexes receipts by run id, so a receipt file is
+ * looked up one at a time, and keeps the run ids of receipt files rejected
+ * for their size, so an unchanged oversized file is not read again.
+ */
+export const RECEIPT_LOOKUP_MIGRATION = `CREATE INDEX report_records_receipt_key ON report_records (key) WHERE kind = 'receipt';
+CREATE INDEX report_receipts_key ON report_receipts (key);
+CREATE TABLE report_rejected_receipts (
+  key TEXT PRIMARY KEY,
+  observed_at INTEGER NOT NULL
+);`;
+
+/** Whether a receipt file's run id is staged (numbered or waiting). */
+export function receiptStaged(outbox: Database, runId: string): boolean {
+  return (
+    outbox
+      .query(
+        `SELECT 1 FROM report_records WHERE kind = 'receipt' AND key = ?1
+        UNION ALL SELECT 1 FROM report_receipts WHERE key = ?1 LIMIT 1`,
+      )
+      .get(runId) !== null
+  );
+}
+
+/** Whether a receipt file was rejected for its size. */
+export function receiptRejected(outbox: Database, runId: string): boolean {
+  return (
+    outbox
+      .query("SELECT 1 FROM report_rejected_receipts WHERE key = ?")
+      .get(runId) !== null
+  );
+}
+
+/** Remember a receipt file rejected for its size. */
+export function rejectReceipt(
+  outbox: Database,
+  runId: string,
+  observedAt: number,
+): void {
+  outbox
+    .query(
+      "INSERT OR REPLACE INTO report_rejected_receipts (key, observed_at) VALUES (?, ?)",
+    )
+    .run(runId, observedAt);
+}
+
+/**
  * Drop receipts observed before `cutoff`, numbered or waiting, and waiting
  * receipts of repositories outside `scope` (a JSON array). Returns how many
  * receipts were dropped for their age before the hub acknowledged them.
@@ -56,6 +102,9 @@ export function expireReceipts(
     .query(
       "DELETE FROM report_records WHERE kind = 'receipt' AND observed_at < ?",
     )
+    .run(cutoff);
+  outbox
+    .query("DELETE FROM report_rejected_receipts WHERE observed_at < ?")
     .run(cutoff);
   const waiting = outbox
     .query("DELETE FROM report_receipts WHERE observed_at < ?")
@@ -82,20 +131,6 @@ export function returnUnacknowledgedReceipts(
   outbox
     .query("DELETE FROM report_records WHERE kind = 'receipt' AND revision > ?")
     .run(acknowledgement);
-}
-
-/** The run ids of the receipts already staged, numbered or waiting. */
-export function stagedReceiptKeys(outbox: Database): Set<string> {
-  return new Set(
-    outbox
-      .query<
-        { key: string },
-        []
-      >(`SELECT key FROM report_records WHERE kind = 'receipt'
-      UNION SELECT key FROM report_receipts`)
-      .all()
-      .map(({ key }) => key),
-  );
 }
 
 /**
