@@ -8,7 +8,6 @@ import type { Database } from "bun:sqlite";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { existsSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
-import type { LineSnapshot } from "../../dispatch/lib/dashboard-contract.ts";
 import { readLine } from "../../dispatch/lib/line-store.ts";
 import { stateDb } from "../../dispatch/lib/state.ts";
 import {
@@ -42,6 +41,7 @@ import {
   type ReportRecord,
 } from "../core/host-wire.ts";
 import { drivePollRecords } from "./drive-polls.ts";
+import { lineRecords, observedReportStager } from "./line-parts.ts";
 const MAX_PAGES = 10;
 const RETENTION_MS = 30 * DAY_MS;
 const OBSERVATION_DATABASE = "hub-report-observations.sqlite";
@@ -118,38 +118,6 @@ function localState(db: Database): ReportState | null {
       "SELECT incarnation, revision, acknowledgement, scope FROM report_state WHERE id = 1",
     )
     .get();
-}
-
-function* lineRecords(line: LineSnapshot): Iterable<SourceRecord> {
-  const { runId, startedAt, finishedAt, plugin, exitStatus } = line;
-  for (const repo of line.repos) {
-    const repository = repo.slug ?? repo.lastSlug;
-    if (repository === undefined) continue;
-    const scoped = <T extends { repo: string }>(rows: readonly T[] = []) =>
-      rows.filter((entry) => entry.repo === repository);
-    yield {
-      repository,
-      kind: "line",
-      key: "latest",
-      generation: 0,
-      body: {
-        runId,
-        startedAt,
-        finishedAt,
-        plugin,
-        exitStatus,
-        repo,
-        sessions: scoped(line.sessions),
-        needs: scoped(line.needs),
-        queue: scoped(line.queue),
-        ready: scoped(line.ready),
-        carried: scoped(line.carried),
-        parks: scoped(line.parks),
-        settled: scoped(line.settled),
-        answeredHolds: scoped(line.answeredHolds),
-      },
-    };
-  }
 }
 
 /** A receipt's shared header and one repository's result. The host-wide
@@ -461,7 +429,7 @@ function stageReports(
   incarnation: string,
   hello: ReportHello,
   captured: Database,
-): { acknowledgement: number; oversized: boolean } {
+): { acknowledgement: number; oversized: OversizedRecord[] } {
   const repositories = [
     ...new Set(hello.repositories.map((repo) => repo.toLowerCase())),
   ].sort((left, right) => left.localeCompare(right));
@@ -505,7 +473,7 @@ function stageReports(
     const refresh = outbox.query(`UPDATE report_records SET observed_at = ?
       WHERE repository = ? AND kind = ? AND key = ? AND observed_at < ?`);
     const seen = new Set<string>();
-    let oversized = false;
+    const oversized: OversizedRecord[] = [];
     const remove = outbox.query(
       "DELETE FROM report_records WHERE repository = ? AND kind = ? AND key = ? AND observed_at <= ?",
     );
@@ -528,8 +496,9 @@ function stageReports(
       };
       const singleton = JSON.stringify({ incarnation, records: [candidate] });
       if (observedAt < cutoff) return;
-      if (Buffer.byteLength(singleton) > MAX_BYTES) {
-        oversized = true;
+      const bytes = Buffer.byteLength(singleton);
+      if (bytes > MAX_BYTES) {
+        oversized.push({ repository, kind, bytes });
         remove.run(repository, kind, key, observedAt);
         return;
       }
@@ -546,6 +515,13 @@ function stageReports(
       if (changed === 0)
         refresh.run(observedAt, repository, kind, key, observedAt);
     };
+    const stageObserved = observedReportStager(
+      outbox,
+      incarnation,
+      acknowledgement,
+      hello.capabilities,
+      approved,
+    );
     for (const record of observedRecords(
       source,
       root,
@@ -553,7 +529,7 @@ function stageReports(
       cutoff,
       knownReceipts,
     ))
-      remember(record);
+      stageObserved(record, revision + 1, remember);
     for (const record of storedObservations(
       captured,
       incarnation,
@@ -602,10 +578,15 @@ function pageAfter(
   return { incarnation, records };
 }
 
+interface OversizedRecord {
+  readonly repository: string;
+  readonly kind: string;
+  readonly bytes: number;
+}
+
 type ReportFailure =
   | OpenCode
   | "invalid-report-acknowledgement"
-  | "oversized-report-record"
   | "report-unavailable";
 
 export async function reportHostTick(
@@ -637,6 +618,10 @@ export async function reportHostTick(
           hello,
           captured.value,
         );
+        for (const { repository, kind, bytes } of staged.oversized)
+          console.warn(
+            `jig dispatch: skipped hub report record ${repository} ${kind} (${bytes} bytes exceeds ${MAX_BYTES})`,
+          );
         let checkpoint = staged.acknowledgement;
         for (let count = 0; count < MAX_PAGES; count++) {
           const page = pageAfter(outbox, incarnation, checkpoint);
@@ -654,12 +639,7 @@ export async function reportHostTick(
             .query("UPDATE report_state SET acknowledgement = ? WHERE id = 1")
             .run(checkpoint);
         }
-        return staged.oversized
-          ? failed(
-              "oversized-report-record",
-              "a local record exceeds the hub's report byte limit",
-            )
-          : ok(undefined);
+        return ok(undefined);
       },
       { root, name: "hub-report", waitMs: 0 },
     );
