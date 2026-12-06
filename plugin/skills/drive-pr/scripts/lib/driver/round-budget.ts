@@ -44,6 +44,9 @@ import {
 } from "./../state/events.ts";
 
 import {
+  CI_HOLD_DEADLOCK,
+  CI_HOLD_DEADLOCK_REASON,
+  CI_HOLD_DEADLOCK_NEXT,
   finishSince,
   readRoundFinishes,
   type RoundFinish,
@@ -150,13 +153,72 @@ export async function checkRoundStall(
     const economyReport = await loopEconomy(context.pr);
     process.stderr.write(await leftoverReport());
     process.stderr.write(economyReport);
-    driverRuntime.stopLeftWork = await measureStop();
-    driverRuntime.stallFinish = held;
+    await recordStallOutcome(status, held);
     driverRuntime.stallReasons = reasons;
     return STALLED_EXIT;
   }
 
   return null;
+}
+
+/**
+ * Capture the stall's remaining work against the head the gate observed.
+ * The deadlock name needs positive evidence on both sides: local commits the
+ * pull request head lacks, and a failing check the gate's fresh CI read
+ * names on that head. `CI_HOLD_WAIT` also covers ordinary queued or running
+ * checks and transient reads, whose wait clears on its own — naming those a
+ * deadlock parks for a person what a re-drive finishes once the checks
+ * complete. A pull request head the clone cannot read measures the stop's
+ * left work the normal way, against the driven branch's remote ref, so an
+ * unreadable probe never records "no work" over commits the remote lacks.
+ */
+export async function recordStallOutcome(
+  status: Record<string, unknown>,
+  held: { state: string; reason: string } | null,
+): Promise<void> {
+  const apiHead = (status.head as Record<string, unknown> | undefined)?.api;
+  const holdWaitHead =
+    held?.state === "CI_HOLD_WAIT" &&
+    typeof apiHead === "string" &&
+    /^[0-9a-f]{40}$/.test(apiHead)
+      ? apiHead
+      : undefined;
+  const leftovers = await passLeftovers({
+    fingerprint: false,
+    ...(holdWaitHead === undefined ? {} : { base: holdWaitHead }),
+  });
+  const probed =
+    holdWaitHead === undefined ||
+    (leftovers.unpushed !== null && leftovers.onRemote !== null);
+  if (!probed)
+    console.error(
+      "  CI hold stall: could not read local commits against the pull request head.",
+    );
+  const holdDeadlock =
+    holdWaitHead !== undefined &&
+    probed &&
+    leftovers.onRemote === true &&
+    (leftovers.unpushed ?? 0) > 0 &&
+    namedFailingChecks(status);
+  driverRuntime.stopLeftWork = await measureStop(
+    probed ? leftovers : undefined,
+  );
+  driverRuntime.stallFinish = holdDeadlock
+    ? { state: CI_HOLD_DEADLOCK, reason: CI_HOLD_DEADLOCK_REASON }
+    : held;
+  if (holdDeadlock)
+    console.error(`  ${CI_HOLD_DEADLOCK_REASON}. ${CI_HOLD_DEADLOCK_NEXT}`);
+}
+
+/**
+ * Whether the gate's fresh CI read names a failing check on the head — the
+ * evidence that separates a hold waiting on a check that already failed from
+ * one waiting for queued or running checks to finish. `null`, an unreadable
+ * listing, names nothing and never witnesses a deadlock.
+ */
+function namedFailingChecks(status: Record<string, unknown>): boolean {
+  const failing = status.failingCheckNames;
+  return Array.isArray(failing) && failing.length > 0;
 }
 
 /** What the stalled passes recorded as they finished, as the stop prints it: the state they all ended on, and how each finished. */
