@@ -404,6 +404,23 @@ changes are marked **Breaking** and say what a consumer changes.
 - M0's skill-invocation fallback gate recognizes generated-file exemption banners
   within the first 5 lines after a leading frontmatter block of any length.
 
+## [0.372.2] - 2026-12-06
+
+### Added
+
+- Jig keeps a compact, redacted diagnostic summary when an OpenCode run ends. It records the session, model, usage and exit details for inspection after the idle account's database and logs are erased. The usual run retention rules remove the summary.
+
+### Fixed
+
+- Hub reads briefly wait for the local request budget lock. If the lock
+  stays busy, the tick can read directly and the outbound ledger counts
+  local contention separately from hub reachability.
+- The hub's hourly sweep shares time across repositories and tracker queues so
+  a large repository cannot monopolize the walk. It checkpoints partial
+  progress without logging a job failure and names repositories and queues
+  left unconfirmed.
+  **Consumer action:** none.
+
 ## [0.372.1] - 2026-12-06
 
 ### Fixed
@@ -13308,7 +13325,8 @@ warns.**
 - First packaged release of the `resolve-review-comments` skill, installed per
   worktree from a pinned release.
 
-[Unreleased]: https://github.com/jig-harness/jig/compare/v0.372.1...HEAD
+[Unreleased]: https://github.com/jig-harness/jig/compare/v0.372.2...HEAD
+[0.372.2]: https://github.com/jig-harness/jig/compare/v0.372.1...v0.372.2
 [0.372.1]: https://github.com/jig-harness/jig/compare/v0.372.0...v0.372.1
 [0.372.0]: https://github.com/jig-harness/jig/compare/v0.371.3...v0.372.0
 [0.371.3]: https://github.com/jig-harness/jig/compare/v0.371.2...v0.371.3
