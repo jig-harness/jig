@@ -404,6 +404,16 @@ changes are marked **Breaking** and say what a consumer changes.
 - M0's skill-invocation fallback gate recognizes generated-file exemption banners
   within the first 5 lines after a leading frontmatter block of any length.
 
+## [0.371.2] - 2026-12-06
+
+### Fixed
+
+- When issue fields change during the opening check, Jig checks the remaining gaps before commenting and moving the issue to triage.
+- Deferred review findings use flags declared by the change areas, honor exemptions those flags activate, and report unmet label prerequisites before filing.
+- A card hidden by an answer can be brought back with its original decision
+  or answered while hidden. `jig ask` shows who hid it and when, and the
+  dashboard offers commands for both actions.
+
 ## [0.371.1] - 2026-12-06
 
 ### Fixed
@@ -13259,7 +13269,8 @@ warns.**
 - First packaged release of the `resolve-review-comments` skill, installed per
   worktree from a pinned release.
 
-[Unreleased]: https://github.com/jig-harness/jig/compare/v0.371.1...HEAD
+[Unreleased]: https://github.com/jig-harness/jig/compare/v0.371.2...HEAD
+[0.371.2]: https://github.com/jig-harness/jig/compare/v0.371.1...v0.371.2
 [0.371.1]: https://github.com/jig-harness/jig/compare/v0.371.0...v0.371.1
 [0.371.0]: https://github.com/jig-harness/jig/compare/v0.370.1...v0.371.0
 [0.370.1]: https://github.com/jig-harness/jig/compare/v0.370.0...v0.370.1
