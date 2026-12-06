@@ -11,6 +11,8 @@ export const VERSION_SKEW_MS = 60 * DAY_MS;
 export const REPORT_LIMIT = 500;
 export const REPORT_BYTES = 1_048_576;
 export const REPORT_BUSY_CODE = "report-busy";
+/** A `changes` call that could not take its hold while another writer held the database; its answer names a short retry. */
+export const CHANGES_BUSY_CODE = "changes-busy";
 export const JOIN_CODE = /^[ABCDEFGHJKLMNPQRSTUVWXYZ23456789]{8}$/;
 export const HOST_ID = /^[a-f0-9]{32}$/;
 
